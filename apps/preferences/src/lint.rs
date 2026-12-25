@@ -125,6 +125,27 @@ pub(super) fn fresh_prefs() -> Prefs {
     }
 }
 
+/// Clicks what `window` shows as `role`, by the start of its `name`, and says
+/// what it shows then.
+pub(super) fn click(window: &olo_kit::WindowHandle<PanelView>, role: &'static str, name: &'static str) -> Vec<olo_kit::commands::UiNode> {
+    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+    let (tx, rx) = std::sync::mpsc::channel();
+    window.with(move |cx| {
+        cx.refresh();
+        cx.flush_then(move |cx| {
+            let nodes = cx.agent_nodes();
+            let bounds =
+                nodes.iter().find(|n| n.role == role && n.name.as_ref().is_some_and(|text| text.starts_with(olo_kit::words::tr(name)))).unwrap_or_else(|| panic!("missing {role} {name}")).bounds;
+            tx.send([true, false].map(|down| cx.headless_button(bounds.center(), olo_kit::MouseButton::Left, down))).unwrap();
+        });
+    });
+    for queued in rx.recv_timeout(HANG_GUARD).unwrap() {
+        queued.recv_timeout(HANG_GUARD).unwrap();
+    }
+    // The display acknowledges a click when queued. Read after the looper takes it.
+    olo_kit::lint::nodes(window)
+}
+
 /// Doctor cut the Russian Performance row while the tree still gave
 /// agents its whole name. Check the room the window gives that row.
 #[test]
@@ -817,6 +838,37 @@ fn ui_lint_keyboards_tab() {
     }
 }
 
+/// Other Layouts…, as it opens, searched in, and with a layout selected
+/// that doesn't load: that is said at once, in a line it is too long for,
+/// and it can't be used.
+#[ignore = "live: rendering, headless windows"]
+#[test]
+fn ui_lint_keyboard_layouts() {
+    use crate::keyboard_layouts::{dialog, made_up};
+
+    let mut lint = Lint::new();
+    fresh();
+    let mut found = Vec::new();
+    let mut entries = made_up();
+    let german = entries.iter().find(|e| e.is("de", "")).unwrap();
+    entries.push(olo_system::xkb_registry::Entry { layout: "missing".into(), name: "Missing (a layout with a name too long for the line under the list)".into(), ..german.clone() });
+    for typed in ["", "australia dvorak", "nothing", "missing"] {
+        let entries = entries.clone();
+        for f in lint.window(&dialog::options(), move |cx| dialog::Dialog::made_up(entries.clone(), typed, cx)) {
+            found.push(olo_kit::lint::Found { text: format!("Keyboard Layouts, “{typed}”: {}", f.text), ..f });
+        }
+    }
+    let (_, missing) = lint.trees(&dialog::options(), move |cx| dialog::Dialog::made_up(entries.clone(), "missing", cx)).remove(0);
+    // (In the language the lint runs in.)
+    let named = |part: &str| missing.iter().find(|n| n.role != "Row" && n.name.as_ref().is_some_and(|name| name.contains(part)));
+    let problem = olo_kit::words::tr("Couldn’t load {}. Olo is using {}.").replacen("{}", "Missing (", 1);
+    let start = &problem[..problem.find("Missing (").unwrap() + "Missing (".len()];
+    assert!(named(start).is_some() && !named(olo_kit::words::tr("Use Layout")).unwrap().enabled, "{missing:?}");
+    let unread = lint.window(&dialog::options(), |cx| dialog::Dialog::made_up(Vec::new(), "", cx));
+    found.extend(unread.into_iter().map(|f| olo_kit::lint::Found { text: format!("Keyboard Layouts, unread: {}", f.text), ..f }));
+    assert_clean("Keyboard Layouts", &found);
+}
+
 /// Terminal ▸ General's Command Suggestions in each of its states (the
 /// pane's size is the tallest's).
 #[ignore = "live: rendering, headless windows"]
@@ -1182,7 +1234,9 @@ fn ui_lint_settings_index() {
             // Each selection exposes a different set of controls. Use
             // the same route as a search result in Preferences or Palette.
             let selections: Vec<_> = match panel {
-                Panel::Performance => crate::performance::CONDITIONS.iter().map(|g| ("Watchdog", Some(*g), None)).chain([("Supervisor", None, Some("Background"))]).collect(),
+                Panel::Performance => {
+                    crate::performance::CONDITIONS.iter().map(|g| ("Watchdog", Some(*g), None)).chain([("Supervisor", None, Some("Background")), ("Supervisor", None, Some("Cores"))]).collect()
+                }
                 Panel::DefaultApps => crate::default_apps::KINDS.iter().flat_map(|(_, kinds)| kinds.iter().map(|k| ("File Types", None, Some(k.name)))).collect(),
                 _ => Vec::new(),
             };
@@ -1191,11 +1245,19 @@ fn ui_lint_settings_index() {
                     &options,
                     move |cx| PanelView::new(panel, Settings::default(), cx),
                     move |v, cx| {
+                        // (A computer with one kind of core.)
+                        if panel == Panel::Performance && name == Some("Cores") {
+                            crate::performance::one_kind_of_core(v);
+                        }
                         olo_kit::View::message(v, crate::PanelMsg::Show { tab: Some(tab.into()), group: group.map(String::from), name: name.map(String::from) }, cx);
                     },
                 );
                 if let Some(kind) = name {
-                    let role = if panel == Panel::Performance { "TextInput" } else { "ComboBox" };
+                    let role = match (panel, kind) {
+                        (Panel::Performance, "Cores") => "Slider",
+                        (Panel::Performance, _) => "TextInput",
+                        _ => "ComboBox",
+                    };
                     assert!(nodes.iter().any(|n| n.role == role && n.name.as_deref().unwrap_or("").trim_end_matches(':') == kind), "missing {kind} control");
                 } else {
                     assert!(nodes.iter().any(|n| n.role == "Group" && n.name.as_deref() == group), "missing {group:?} thresholds");

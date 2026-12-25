@@ -31,13 +31,28 @@ use std::time::Duration;
 use olo_armada_proto::Principal;
 use olo_armada_proto::files::FileAnswer;
 use olo_armada_proto::folders::{self as fo, FolderAsk, FolderHeader, FolderItem, FolderSaid, ItemKind};
+use olo_files::file::OwnFolder;
+use olo_files::kept::{Quiet, Written};
 use olo_sync::{Condvar, Mutex};
 use sha2::Digest as _;
 
 use super::ArmadaEngine;
 
+#[path = "home_changes.rs"]
+pub(crate) mod changes;
+#[cfg(test)]
+#[path = "home_disk_calls.rs"]
+pub(crate) mod disk_calls;
+#[path = "home_find.rs"]
+pub(crate) mod find;
+#[path = "home_take.rs"]
+pub(crate) mod take;
+#[path = "home_trash.rs"]
+pub(crate) mod trash;
 #[path = "home_upload.rs"]
 pub(crate) mod upload;
+
+pub(crate) use changes::make_folder_at;
 
 /// How many links one path may be led through before it is taken for a loop (as Linux's
 /// own `ELOOP`).
@@ -47,6 +62,8 @@ const MAX_LINKS: usize = 40;
 const STALL: Duration = Duration::from_secs(60);
 /// The most asks a stream may have waiting or running at once; one more is refused.
 const MAX_WAITING: usize = 64;
+/// How many changes (a copy, a move, the Trash, …) one stream runs at once; the rest wait.
+const CHANGES_AT_ONCE: usize = 2;
 
 /// Why a path wasn't found in home, as the person is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,16 +107,26 @@ impl Unfound {
     fn said(&self, path: &str) -> String {
         let shown = if path.is_empty() { "~".to_owned() } else { format!("~/{path}") };
         match self {
-            Unfound::Out { target: Some(target) } => format!("{shown} leads out of your home, to {target}: only your home on this host is shown here"),
-            Unfound::Out { target: None } => "Only your home on this host can be shown here".into(),
-            Unfound::Missing => format!("There’s nothing at {shown}"),
-            Unfound::NotFolder => format!("{shown} isn’t in a folder: part of the way there is a file"),
-            Unfound::Denied => format!("You don’t have permission to open {shown}"),
-            Unfound::Loop => format!("{shown} leads through links that go round in a loop"),
-            Unfound::TooLong { what, bytes, most } => format!("That {what} is too long: {} bytes, at most {}", thousands(*bytes), thousands(*most)),
-            Unfound::Other(why) => format!("{shown} couldn’t be read: {why}"),
+            Unfound::Out { target: Some(target) } => format!(/* words */ "{shown} leads out of your home, to {target}: only your home on this host is shown here."),
+            Unfound::Out { target: None } => /* words */ "Only your home on this host can be shown here.".into(),
+            Unfound::Missing => format!(/* words */ "There’s nothing at {shown}."),
+            Unfound::NotFolder => format!(/* words */ "{shown} isn’t in a folder: part of the way there is a file."),
+            Unfound::Denied => format!(/* words */ "You don’t have permission to open {shown}."),
+            Unfound::Loop => format!(/* words */ "{shown} leads through links that go round in a loop."),
+            Unfound::TooLong { what, bytes, most } => format!("That {what} is too long: {} bytes, at most {}.", thousands(*bytes), thousands(*most)),
+            Unfound::Other(why) => format!(/* words */ "{shown} couldn’t be read: {why}."),
         }
     }
+}
+
+/// Why the host's home couldn't be opened.
+fn no_home(e: &std::io::Error) -> String {
+    format!(/* words */ "This host’s home can’t be opened: {e}.")
+}
+
+/// `words` as a sentence of its own: with a period, where an error had none.
+fn ended(words: &str) -> String {
+    format!("{}.", words.trim_end_matches('.'))
 }
 
 /// `n` with its thousands set apart ("65,536").
@@ -176,6 +203,192 @@ fn open_at(dir: libc::c_int, name: &CStr, flags: libc::c_int) -> std::io::Result
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
+/// `name` made a new file in folder `dir` (held), with `mode` before the umask: never
+/// through a link, never over anything.
+fn create_at(dir: libc::c_int, name: &CStr, mode: libc::mode_t) -> std::io::Result<std::fs::File> {
+    // SAFETY: one name in a folder held; the descriptor returned is ours alone.
+    let fd = unsafe { libc::openat(dir, name.as_ptr(), libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC, libc::c_uint::from(mode)) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: just opened, owned by nothing else.
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+}
+
+/// A call that changes the disk or writes it through, or an item found a moment ago read or
+/// held, which a test can have another program's act come before, or fail (`disk_calls`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DiskCall {
+    Read,
+    /// A file held as it is: failed, its disk holds none.
+    Hold,
+    Sync,
+    /// A [`DiskCall::Sync`] of all that is on the disk, not of a few items.
+    SyncDisk,
+    Rename,
+    /// A file about to be given a second name.
+    Link,
+    Remove,
+    /// A [`DiskCall::Remove`] with every check of the item done: the call itself.
+    Unlink,
+    /// A folder looked at a moment ago opened, to be opened up or shut again.
+    Open,
+    /// A folder that was opened up given its own mode again.
+    Shut,
+    /// An item looked for by its name, which its disk can take its time to say, or can't.
+    Look,
+    /// A folder about to be listed.
+    List,
+    /// The next of a listed folder's entries about to be read.
+    Entry,
+    /// A line of a record about to be written: that is all of the path there is.
+    Write,
+    /// A record about to lose the lines at its end that aren't so.
+    Cut,
+}
+
+#[cfg(test)]
+use disk_calls::before;
+#[cfg(not(test))]
+fn before(_: DiskCall, _: &impl std::os::fd::AsRawFd, _: &CStr) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// [`Quiet::of`]: file `name` of folder `dir` (held), held so that nothing is written to it.
+fn hold(dir: &OwnedFd, name: &CStr) -> std::io::Result<Option<Quiet>> {
+    if before(DiskCall::Hold, dir, name).is_ok() { Quiet::of(dir, name) } else { Ok(None) }
+}
+
+/// [`OwnFolder::open_at`]: folder `name` of folder `dir` (held), whichever has that name by now.
+fn own_folder(dir: &OwnedFd, name: &CStr) -> std::io::Result<OwnFolder> {
+    before(DiskCall::Open, dir, name)?;
+    OwnFolder::open_at(dir.as_raw_fd(), name)
+}
+
+/// [`OwnFolder::shut`]: folder `own`, `name` of folder `dir` (held), given its own mode again
+/// where it was opened up.
+fn shut(own: &OwnFolder, dir: &OwnedFd, name: &CStr) -> std::io::Result<()> {
+    if own.is_opened() {
+        before(DiskCall::Shut, dir, name)?;
+    }
+    own.shut()
+}
+
+/// The mode folder `own`, now in folder `dir` (held), has is on its disk, or why that can't be said:
+/// written by itself, or, only where its mode lets nobody open it, with all there is on that disk.
+/// (A disk that failed to write the folder says so once: asked for all of it after, it can say that
+/// all is written.)
+fn mode_written(own: &OwnFolder, dir: &OwnedFd) -> std::io::Result<()> {
+    match own.list() {
+        Ok(own) => {
+            before(DiskCall::Sync, &own, c"")?;
+            std::fs::File::from(own).sync_all()
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => disk_written(&disk_of(dir, c".")?),
+        Err(e) => Err(e),
+    }
+}
+
+/// The names in folder `dir` (held) are on its disk, or why that can't be said.
+fn names_written(dir: &OwnedFd) -> std::io::Result<()> {
+    before(DiskCall::Sync, dir, c"")?;
+    std::fs::File::from(open_at(dir.as_raw_fd(), c".", libc::O_RDONLY | libc::O_DIRECTORY)?).sync_all()
+}
+
+/// The disk item `name` of folder `dir` (held) is on, opened before anything is written
+/// there: what [`written_through`] then says covers every write from here on.
+fn disk_of(dir: &OwnedFd, name: &CStr) -> std::io::Result<OwnedFd> {
+    open_at(dir.as_raw_fd(), name, libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOCTTY)
+}
+
+/// Items `names` of folder `dir` (held) with everything in them, and the names there and in
+/// folders `also`, are on their disk now, or why that can't be said: written by themselves
+/// where they are few, the files first by what they were written with (`files`), and with
+/// everything written to `disk` ([`disk_of`]) since it was opened where they aren't.
+fn written_through(disk: &OwnedFd, files: Written, dir: &OwnedFd, names: &[&CStr], also: &[&OwnedFd]) -> std::io::Result<()> {
+    before(DiskCall::Sync, disk, c"")?;
+    if files.through()? && olo_files::kept::few_written(dir, names, also)? { Ok(()) } else { disk_written(disk) }
+}
+
+/// Everything written to `disk` ([`disk_of`]) since it was opened is on it now, or why
+/// that can't be said.
+fn disk_written(disk: &OwnedFd) -> std::io::Result<()> {
+    before(DiskCall::SyncDisk, disk, c"")?;
+    // SAFETY: a descriptor of ours.
+    if unsafe { libc::syncfs(disk.as_raw_fd()) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+/// A folder being listed.
+struct Entries(*mut libc::DIR);
+
+impl Drop for Entries {
+    fn drop(&mut self) {
+        // SAFETY: a stream of ours, closed once.
+        unsafe { libc::closedir(self.0) };
+    }
+}
+
+impl Entries {
+    /// Those of folder `dir`, opened to be read.
+    fn of(dir: OwnedFd) -> std::io::Result<Entries> {
+        let open = || {
+            // SAFETY: a descriptor of ours, of a folder.
+            let stream = unsafe { libc::fdopendir(dir.as_raw_fd()) };
+            if stream.is_null() { Err(std::io::Error::last_os_error()) } else { Ok(Entries(stream)) }
+        };
+        let entries = before(DiskCall::List, &dir, c"").and_then(|()| open())?;
+        // (The stream closes it, once there is one.)
+        std::mem::forget(dir);
+        Ok(entries)
+    }
+
+    /// The name of the next, `.` and `..` left out: none at the end.
+    fn next(&mut self) -> std::io::Result<Option<&OsStr>> {
+        loop {
+            // SAFETY: the stream is open.
+            before(DiskCall::Entry, &unsafe { libc::dirfd(self.0) }, c"")?;
+            // (Its end and its failure are both a null: told apart by errno, cleared before
+            // each read, as what was read in between may have set it. Taken for the end, a
+            // folder whose disk failed midway was said listed, short.)
+            // SAFETY: this thread's errno, set to nothing.
+            unsafe { *libc::__errno_location() = 0 };
+            // SAFETY: the stream is open; the entry is read before the next call.
+            let entry = unsafe { libc::readdir(self.0) };
+            if entry.is_null() {
+                let failed = std::io::Error::last_os_error();
+                return if failed.raw_os_error().is_some_and(|e| e != 0) { Err(failed) } else { Ok(None) };
+            }
+            // SAFETY: a name the kernel ended with a nul, in the entry just read.
+            let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
+            if name != b"." && name != b".." {
+                return Ok(Some(OsStr::from_bytes(name)));
+            }
+        }
+    }
+}
+
+/// The names in folder `dir` (held, `O_PATH` or not), read through a descriptor opened
+/// from it.
+fn read_names(dir: &OwnedFd) -> std::io::Result<Vec<OsString>> {
+    read_names_while(dir, &|| true)
+}
+
+/// [`read_names`], for as long as `goes_on` says so before each: `Interrupted` where it ended.
+fn read_names_while(dir: &OwnedFd, goes_on: &dyn Fn() -> bool) -> std::io::Result<Vec<OsString>> {
+    let mut entries = Entries::of(open_at(dir.as_raw_fd(), c".", libc::O_RDONLY | libc::O_DIRECTORY)?)?;
+    let mut names = Vec::new();
+    while goes_on() {
+        let Some(name) = entries.next()? else { return Ok(names) };
+        names.push(name.to_owned());
+    }
+    Err(std::io::ErrorKind::Interrupted.into())
+}
+
+/// An entry's identity, as the stream says it.
+pub(crate) fn ident_of(st: &libc::stat) -> fo::Ident {
+    fo::Ident { dev: st.st_dev, ino: st.st_ino }
+}
+
 fn read_link_at(dir: libc::c_int, name: &CStr) -> std::io::Result<Vec<u8>> {
     let mut buf = vec![0u8; fo::MAX_PATH + 1];
     // SAFETY: the buffer is ours and its length said.
@@ -212,6 +425,32 @@ fn kind_of(st: &libc::stat) -> ItemKind {
 }
 
 // (Both are i64 on each host the daemon is built for, x86_64 and aarch64.)
+/// User `uid`'s name on this host (its number where it has none).
+fn user_name(uid: libc::uid_t) -> String {
+    let mut buf = vec![0 as libc::c_char; 4096];
+    // SAFETY: a passwd and a buffer of ours, their sizes said.
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut out = std::ptr::null_mut();
+    if unsafe { libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) } == 0 && !out.is_null() && !pw.pw_name.is_null() {
+        // SAFETY: a C string in our buffer, set by the call.
+        return unsafe { CStr::from_ptr(pw.pw_name) }.to_string_lossy().into_owned();
+    }
+    uid.to_string()
+}
+
+/// Group `gid`'s name on this host (its number where it has none).
+fn group_name(gid: libc::gid_t) -> String {
+    let mut buf = vec![0 as libc::c_char; 4096];
+    // SAFETY: a group and a buffer of ours, their sizes said.
+    let mut gr: libc::group = unsafe { std::mem::zeroed() };
+    let mut out = std::ptr::null_mut();
+    if unsafe { libc::getgrgid_r(gid, &mut gr, buf.as_mut_ptr(), buf.len(), &mut out) } == 0 && !out.is_null() && !gr.gr_name.is_null() {
+        // SAFETY: a C string in our buffer, set by the call.
+        return unsafe { CStr::from_ptr(gr.gr_name) }.to_string_lossy().into_owned();
+    }
+    gid.to_string()
+}
+
 fn modified_ms(st: &libc::stat) -> Option<i64> {
     (st.st_mtime > 0).then(|| st.st_mtime * 1000 + st.st_mtime_nsec / 1_000_000)
 }
@@ -219,6 +458,7 @@ fn modified_ms(st: &libc::stat) -> Option<i64> {
 impl Home {
     pub(crate) fn open(path: &Path) -> std::io::Result<Home> {
         use std::os::unix::fs::OpenOptionsExt as _;
+        olo_files::kept::watch_starts();
         // (Home itself may be reached through a link, as `/home` is on some systems: it is
         // the account's own, and taken as it is; only what is in it is held to it.)
         let fd: OwnedFd = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC).open(path)?.into();
@@ -230,6 +470,16 @@ impl Home {
     fn inside(&self, target: &[u8]) -> Option<VecDeque<OsString>> {
         let target = Path::new(OsStr::from_bytes(target));
         [Some(&self.path), self.real.as_ref()].into_iter().flatten().find_map(|home| target.strip_prefix(home).ok()).map(|rest| parts_of(rest.as_os_str().as_bytes()))
+    }
+
+    /// `path` (a full path) as a path from home, where it is in home: never one with a
+    /// `..` in it.
+    pub(crate) fn inside_path(&self, path: &Path) -> Option<String> {
+        let parts = self.inside(path.as_os_str().as_bytes())?;
+        if parts.iter().any(|p| p == "..") {
+            return None;
+        }
+        Some(parts.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("/"))
     }
 
     /// What is at `path` (relative to home, `/`-separated), found a part at a time from
@@ -276,16 +526,16 @@ impl Home {
                 held.pop();
                 continue;
             }
-            let dir = held.last().expect("home is held").as_raw_fd();
+            let dir = held.last().expect("home is held");
             let c = cname(&part)?;
-            let fd = open_at(dir, &c, libc::O_PATH).map_err(Unfound::of)?;
+            let fd = before(DiskCall::Look, dir, &c).and_then(|()| open_at(dir.as_raw_fd(), &c, libc::O_PATH)).map_err(Unfound::of)?;
             let st = stat_of(fd.as_raw_fd()).map_err(Unfound::of)?;
             if st.st_mode & libc::S_IFMT == libc::S_IFLNK && (follow || !todo.is_empty()) {
                 links += 1;
                 if links > MAX_LINKS {
                     return Err(Unfound::Loop);
                 }
-                let target = read_link_at(dir, &c).map_err(Unfound::of)?;
+                let target = read_link_at(dir.as_raw_fd(), &c).map_err(Unfound::of)?;
                 let mut led = if target.starts_with(b"/") {
                     let Some(parts) = self.inside(&target) else {
                         return Err(Unfound::Out { target: Some(String::from_utf8_lossy(&target).into_owned()) });
@@ -347,7 +597,8 @@ impl Home {
         let lst = stat_at(dir.fd.as_raw_fd(), &c).ok()?;
         let shown = name.to_string_lossy().into_owned();
         let raw = (shown.as_bytes() != name.as_bytes()).then(|| name.as_bytes().to_vec());
-        let mut item = FolderItem { name: shown, raw, kind: kind_of(&lst), size: lst.st_size as u64, modified_ms: modified_ms(&lst), mode: lst.st_mode, link: None };
+        let mut item =
+            FolderItem { name: shown, raw, kind: kind_of(&lst), size: lst.st_size as u64, modified_ms: modified_ms(&lst), mode: lst.st_mode, link: None, ident: Some(ident_of(&lst)), visit: None };
         if lst.st_mode & libc::S_IFMT == libc::S_IFLNK {
             let target = read_link_at(dir.fd.as_raw_fd(), &c).ok().map(|t| String::from_utf8_lossy(&t).into_owned());
             let mut path = dir.parts.clone();
@@ -374,9 +625,20 @@ impl Home {
     /// `page` (which says false to stop), till all are or `cancel` is set: the folder as
     /// found, its file system's room left, and how many there were.
     pub(crate) fn list(&self, path: &str, hidden: bool, cancel: &AtomicBool, mut page: impl FnMut(Vec<FolderItem>) -> bool) -> Result<(String, Option<u64>, u64), Unfound> {
-        let found = self.find(path, true)?;
+        let mut found = self.find(path, true)?;
         if !found.is_folder() {
             return Err(Unfound::NotFolder);
+        }
+        // (Empty Trash names an item by its visit, too. The Trash and its folder found once more
+        // while both stay as they are: an emptying can have put another in its place.)
+        let mut trash = None;
+        if self.is_trash_files(&found) {
+            let opened = trash::Trash::open(self, false).ok().flatten();
+            let kept = opened.as_ref().and_then(|trash| trash.kept(&trash::until(cancel)).ok());
+            found = self.find(path, true)?;
+            // (With an `info` that can be opened but not listed nothing is kept: each item's record is
+            // looked for there all the same.)
+            trash = kept.as_deref().or(opened.as_ref()).filter(|trash| trash.is_files(&found)).cloned();
         }
         // (Read through the folder found, never opened again by a path.)
         let dir = open_at(found.fd.as_raw_fd(), c".", libc::O_RDONLY | libc::O_DIRECTORY).map_err(Unfound::of)?;
@@ -385,59 +647,83 @@ impl Home {
             let mut vfs: libc::statvfs = unsafe { std::mem::zeroed() };
             (unsafe { libc::fstatvfs(dir.as_raw_fd(), &mut vfs) } == 0).then(|| vfs.f_bavail as u64 * vfs.f_frsize as u64)
         };
-        // SAFETY: a descriptor of ours, of a folder, given to the stream, which closes it.
-        let stream = unsafe { libc::fdopendir(std::os::fd::IntoRawFd::into_raw_fd(dir)) };
-        if stream.is_null() {
-            return Err(Unfound::of(std::io::Error::last_os_error()));
-        }
-        struct Closes(*mut libc::DIR);
-        impl Drop for Closes {
-            fn drop(&mut self) {
-                // SAFETY: a stream of ours, closed once.
-                unsafe { libc::closedir(self.0) };
-            }
-        }
-        let stream = Closes(stream);
+        let mut entries = Entries::of(dir).map_err(Unfound::of)?;
         let (mut items, mut bytes, mut count) = (Vec::new(), 0usize, 0u64);
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err(Unfound::Other("stopped".into()));
             }
-            // (Its end and its failure are both a null: told apart by errno, cleared before
-            // each read, as what was read in between may have set it. Taken for the end, a
-            // folder whose disk failed midway was said listed, short.)
-            // SAFETY: this thread's errno, set to nothing.
-            unsafe { *libc::__errno_location() = 0 };
-            // SAFETY: the stream is open; the entry is read before the next call.
-            let entry = unsafe { libc::readdir(stream.0) };
-            if entry.is_null() {
-                let failed = std::io::Error::last_os_error();
-                if failed.raw_os_error().is_some_and(|e| e != 0) {
-                    return Err(Unfound::Other(format!("{failed}, partway through")));
-                }
-                break;
-            }
-            // SAFETY: a name the kernel ended with a nul, in the entry just read.
-            let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
-            let name = OsStr::from_bytes(name.to_bytes());
-            if name == "." || name == ".." || upload::staging_name(name.as_bytes()) || (!hidden && name.as_bytes().starts_with(b".")) {
+            let Some(name) = entries.next().map_err(|failed| Unfound::Other(format!("{failed}, partway through")))? else { break };
+            if upload::staging_name(name.as_bytes()) || (!hidden && name.as_bytes().starts_with(b".")) {
                 continue;
             }
-            let Some(item) = self.item(&found, name) else { continue };
-            bytes += item.name.len() + item.link.as_ref().map_or(0, String::len) + item.raw.as_ref().map_or(0, |r| 4 * r.len()) + 96;
-            items.push(item);
-            count += 1;
-            if items.len() >= fo::PAGE || bytes >= fo::PAGE_BYTES {
+            let Some(mut item) = self.item(&found, name) else { continue };
+            item.visit = trash.as_ref().and_then(|trash| trash.visit(name).ok()?);
+            // (Measured as it is said: a name's quotes are longer there than on the disk.)
+            let length = said_length(&item) + 1;
+            if items.len() >= fo::PAGE || bytes + length > fo::PAGE_BYTES {
                 bytes = 0;
                 if !page(std::mem::take(&mut items)) {
                     return Err(Unfound::Other("stopped".into()));
                 }
             }
+            bytes += length;
+            items.push(item);
+            count += 1;
         }
         if !items.is_empty() && !page(items) {
             return Err(Unfound::Other("stopped".into()));
         }
-        Ok((found.said(), free, count))
+        Ok((self.said_path(&found.parts), free, count))
+    }
+
+    /// Whether folder `dir` (found) is the one that has the Trash's items.
+    fn is_trash_files(&self, dir: &Found) -> bool {
+        matches!(self.in_trash(&dir.parts), Ok(Some(trash::Part::Own))) && dir.parts.last().is_some_and(|name| name == "files")
+    }
+
+    /// What Get Info shows of item `path` (from home, as [`Self::stat`] said it), besides
+    /// the item: when it was made, whose it is, a folder's items counted, and where an item
+    /// in the Trash came from. Each where the host can say it; none of it outside home.
+    pub(crate) fn details(&self, path: &str, stop: &AtomicBool) -> fo::Details {
+        let mut details = fo::Details::default();
+        // (A link that leads nowhere inside home is what it is itself.)
+        let Ok(found) = self.find(path, true).or_else(|_| self.find(path, false)) else { return details };
+        let fd = found.fd.as_raw_fd();
+        // SAFETY: a statx of a descriptor held, written into a struct of ours.
+        let mut stx: libc::statx = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statx(fd, c"".as_ptr(), libc::AT_EMPTY_PATH, libc::STATX_BTIME, &mut stx) } == 0 && stx.stx_mask & libc::STATX_BTIME != 0 {
+            details.created_ms = Some(stx.stx_btime.tv_sec * 1000 + i64::from(stx.stx_btime.tv_nsec) / 1_000_000);
+        }
+        details.owner = Some(user_name(found.st.st_uid));
+        details.group = Some(group_name(found.st.st_gid));
+        if found.is_folder()
+            && let Ok(dir) = open_at(fd, c".", libc::O_RDONLY | libc::O_DIRECTORY)
+        {
+            let mut count = 0u64;
+            for name in read_names_while(&dir, &|| !stop.load(Ordering::Relaxed)).unwrap_or_default() {
+                if stop.load(Ordering::Relaxed) || count >= fo::MAX_COUNTED {
+                    details.more = count >= fo::MAX_COUNTED;
+                    break;
+                }
+                if !upload::staging_name(name.as_bytes()) {
+                    count += 1;
+                }
+            }
+            details.items = Some(count);
+        }
+        // (An item at the top of the Trash, a link as itself: where its record says it came
+        // from.)
+        if let Ok(own) = self.find(path, false)
+            && matches!(self.in_trash(&own.parts), Ok(Some(trash::Part::Item)))
+            && let Some(name) = own.parts.last()
+            && let Ok(Some(t)) = trash::Trash::open(self, false)
+            && let Some((from, deleted)) = t.origin_of(self, name)
+        {
+            details.trashed_from = Some(from);
+            details.deleted_ms = deleted;
+        }
+        details
     }
 
     /// What is at `path`, as listed (the path as found, its last link followed where it
@@ -456,7 +742,7 @@ impl Home {
             let found = self.find(path, true)?;
             let name = found.parts.last().cloned().unwrap_or_else(|| self.path.file_name().map(OsStr::to_owned).unwrap_or_default());
             let item = FolderItem { name: name.to_string_lossy().into_owned(), kind: kind_of(&found.st), modified_ms: modified_ms(&found.st), mode: found.st.st_mode, ..FolderItem::default() };
-            return Ok((found.said(), Some(item)));
+            return Ok((self.said_path(&found.parts), Some(item)));
         };
         // (Its folder, of its own parts: `a/b/` is `b` in `a`, as `a/./b` is.)
         parts.pop_back();
@@ -469,15 +755,32 @@ impl Home {
         // so, and never looked at; only where nothing is there, a broken link or no item at
         // all, is the folder's own item of it given.)
         let at = match self.find(path, true) {
-            Ok(found) => found.said(),
+            Ok(found) => self.said_path(&found.parts),
             Err(Unfound::Missing) => {
                 let mut parts = dir.parts.clone();
                 parts.push(name.clone());
-                parts.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("/")
+                self.said_path(&parts)
             }
             Err(why) => return Err(why),
         };
         Ok((at, self.item(&dir, &name)))
+    }
+
+    /// `dir` is about to be shown: the Trash, before anything was moved to it, is made, so
+    /// it shows empty and what comes into it is seen. So is what has gone of it.
+    fn trash_shown(&self, dir: &str) {
+        if dir == fo::TRASH_FILES {
+            let _ = trash::Trash::open(self, true);
+        }
+    }
+
+    /// The link at `path` as its folder lists it, not followed; none where the item there
+    /// isn't a link.
+    fn own_link(&self, path: &str) -> Option<(String, Option<FolderItem>)> {
+        let own = self.find(path, false).ok().filter(|f| f.st.st_mode & libc::S_IFMT == libc::S_IFLNK)?;
+        let (name, folder) = own.parts.split_last()?;
+        let folder = self.find_bytes(&folder.iter().map(|p| p.as_bytes()).collect::<Vec<_>>().join(&b'/'), false).ok()?;
+        Some((self.said_path(&own.parts), self.item(&folder, name)))
     }
 }
 
@@ -538,17 +841,81 @@ impl Out {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).write_all(&json).is_ok()
     }
 
+    /// How a change ended, or the names it asks about, in as many lines as it takes: one
+    /// of thousands of items is longer than the app reads in a line.
+    fn say_change(&self, mut said: FolderSaid) -> bool {
+        loop {
+            let part = match &mut said {
+                FolderSaid::Conflicts { id, names } => {
+                    page(names).map(|names| FolderSaid::Part { id: *id, names, placed: Vec::new(), skipped: Vec::new(), receipts: Vec::new(), relinked: Vec::new() })
+                }
+                // (Only an Empty Trash has any `relinked`, and it has nothing else.)
+                FolderSaid::Done { id, placed, skipped, relinked, .. } => match (page(placed), page(skipped), page(relinked)) {
+                    (None, None, None) => None,
+                    (placed, skipped, relinked) => Some(FolderSaid::Part {
+                        id: *id,
+                        names: Vec::new(),
+                        placed: placed.unwrap_or_default(),
+                        skipped: skipped.unwrap_or_default(),
+                        receipts: Vec::new(),
+                        relinked: relinked.unwrap_or_default(),
+                    }),
+                },
+                FolderSaid::Trashed { id, receipts, .. } => {
+                    page(receipts).map(|receipts| FolderSaid::Part { id: *id, names: Vec::new(), placed: Vec::new(), skipped: Vec::new(), receipts, relinked: Vec::new() })
+                }
+                _ => None,
+            };
+            match part {
+                Some(part) if self.say(&part) => {}
+                Some(_) => return false,
+                None => return self.say(&said),
+            }
+        }
+    }
+
     fn refuse(&self, id: Option<u64>, code: &str, words: String) -> bool {
         self.say(&FolderSaid::Refused { id, code: code.into(), words })
     }
 }
 
-/// The asks running or waiting on a stream, and the gate that lets [`fo::MAX_AT_ONCE`] of
-/// them run at once.
-#[derive(Default)]
+/// How many bytes `value` is in a line.
+fn said_length(value: &impl serde::Serialize) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    let _ = serde_json::to_writer(&mut count, value);
+    count.0
+}
+
+/// The first of `items`, as many as fill half a line ([`fo::PAGE_BYTES`]: a change's end
+/// has two lists), taken out of them; none where all of them fit in that.
+fn page<T: serde::Serialize>(items: &mut Vec<T>) -> Option<Vec<T>> {
+    let mut bytes = 0;
+    let past = items.iter().position(|item| {
+        bytes += said_length(item) + 1;
+        bytes > fo::PAGE_BYTES / 2
+    })?;
+    let rest = items.split_off(past.max(1));
+    Some(std::mem::replace(items, rest))
+}
+
+/// The asks running or waiting on a stream of one kind, and the gate that lets `most` of
+/// them run at once: listings [`fo::MAX_AT_ONCE`], changes [`CHANGES_AT_ONCE`], a Find
+/// one. They run on a pool of `most` threads of the stream's own.
 struct Asks {
     state: Mutex<AsksState>,
     turn: Condvar,
+    most: usize,
+    pool: StreamPool,
 }
 
 #[derive(Default)]
@@ -558,6 +925,10 @@ struct AsksState {
 }
 
 impl Asks {
+    fn new(most: usize) -> Arc<Asks> {
+        Arc::new(Asks { state: Mutex::default(), turn: Condvar::new(), most, pool: StreamPool::new(most) })
+    }
+
     /// `id` taken on, with its stop; none where too many are waiting already.
     fn take(&self, id: u64) -> Option<Arc<AtomicBool>> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -572,7 +943,7 @@ impl Asks {
     /// Waits for a turn to run (false: stopped meanwhile).
     fn wait_turn(&self, stop: &AtomicBool) -> bool {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        while st.running >= fo::MAX_AT_ONCE && !stop.load(Ordering::Relaxed) {
+        while st.running >= self.most && !stop.load(Ordering::Relaxed) {
             st = self.turn.wait(st).unwrap_or_else(|e| e.into_inner());
         }
         if stop.load(Ordering::Relaxed) {
@@ -601,6 +972,7 @@ impl Asks {
         self.turn.notify_all();
     }
 
+    /// Every ask stopped, and those not started let go: the stream has ended.
     fn stop_all(&self) {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         for stop in st.stops.values() {
@@ -608,6 +980,7 @@ impl Asks {
         }
         drop(st);
         self.turn.notify_all();
+        self.pool.close();
     }
 }
 
@@ -615,27 +988,31 @@ impl Asks {
 /// asked it by (a folder and a link to it, both shown).
 type Followed = Arc<Mutex<HashMap<PathBuf, Vec<String>>>>;
 
+/// The transfers waiting for the person's choice, by id: [`FolderAsk::Choose`] hands it
+/// on; a Cancel or the stream's end is a Stop.
+type Choices = Arc<Mutex<HashMap<u64, mpsc::Sender<olo_armada_proto::files::home_upload::Choice>>>>;
+
 /// Serves a connection turned to a folders stream (`said`: its header, after
 /// [`fo::FOLDERS_HEADER`]): `principal`'s, on the daemon's own socket where `people`.
-pub fn serve(engine: &ArmadaEngine, said: &str, reader: BufReader<UnixStream>, out: UnixStream, principal: &Principal, people: bool) {
+pub fn serve(engine: &Arc<ArmadaEngine>, said: &str, reader: BufReader<UnixStream>, out: UnixStream, principal: &Principal, people: bool) {
     let _ = out.set_write_timeout(Some(STALL));
     let out = Out(Arc::new(Mutex::new(out)));
     if let Err((code, why)) = super::access::may_use_home_files(engine, principal, people) {
         out.refuse(None, &code, why);
         return;
     }
-    if said.len() > fo::MAX_ASK {
-        out.refuse(None, "too_long", Unfound::TooLong { what: "header", bytes: said.len(), most: fo::MAX_ASK }.said(""));
+    if said.len() > fo::MAX_HEADER {
+        out.refuse(None, "too_long", Unfound::TooLong { what: "header", bytes: said.len(), most: fo::MAX_HEADER }.said(""));
         return;
     }
     if let Err(e) = serde_json::from_str::<FolderHeader>(said) {
-        out.refuse(None, "bad_header", format!("not a folders stream’s header: {e}"));
+        out.refuse(None, "bad_header", format!("Not a folders stream’s header: {e}."));
         return;
     }
     let home = match Home::open(&engine.home_dir) {
         Ok(home) => Arc::new(home),
         Err(e) => {
-            out.refuse(None, "no_home", format!("This host’s home ({}) can’t be opened: {e}", engine.home_dir.display()));
+            out.refuse(None, "no_home", no_home(&e));
             return;
         }
     };
@@ -643,22 +1020,28 @@ pub fn serve(engine: &ArmadaEngine, said: &str, reader: BufReader<UnixStream>, o
     if !out.say(&FolderSaid::Hello { home: engine.home_dir.to_string_lossy().into_owned(), host: host_name() }) {
         return;
     }
-    session(home, reader, out);
+    session(engine, home, reader, out);
     tracing::info!("a person's file manager closed");
 }
 
 /// A stream's asks taken till it ends; all of it let go then: its listings stopped, what
 /// it followed no longer followed.
-fn session(home: Arc<Home>, mut reader: BufReader<UnixStream>, out: Out) {
-    let asks = Arc::new(Asks::default());
-    let pool = StreamPool::new(fo::MAX_AT_ONCE);
+fn session(engine: &Arc<ArmadaEngine>, home: Arc<Home>, mut reader: BufReader<UnixStream>, out: Out) {
+    let asks = Asks::new(fo::MAX_AT_ONCE);
+    let changing = Asks::new(CHANGES_AT_ONCE);
+    let finding = Asks::new(1);
+    let choices: Choices = Arc::default();
+    let ctx = changes::Ctx { engine: engine.clone(), home: home.clone() };
+    // (While a stream is open the host's Find index is kept; the last one's end lets it go
+    // a while after.)
+    let _finds = find::Using::new(&home.path);
     let followed: Followed = Arc::default();
     let mut watch: Option<olo_watch::Watch> = None;
     loop {
         let line = match read_line(&mut reader) {
             Line::End => break,
             Line::TooLong(n) => {
-                if !out.refuse(None, "too_long", format!("That ask is too long: {} bytes, at most {}", thousands(n), thousands(fo::MAX_ASK))) {
+                if !out.refuse(None, "too_long", format!("That ask is too long: {} bytes, at most {}.", thousands(n), thousands(fo::MAX_ASK))) {
                     break;
                 }
                 continue;
@@ -671,16 +1054,17 @@ fn session(home: Arc<Home>, mut reader: BufReader<UnixStream>, out: Out) {
         let ask = match serde_json::from_slice::<FolderAsk>(&line) {
             Ok(ask) => ask,
             Err(e) => {
-                if !out.refuse(None, "bad_ask", format!("not an ask this host knows: {e}")) {
+                if !out.refuse(None, "bad_ask", format!("Not an ask this host knows: {e}.")) {
                     break;
                 }
                 continue;
             }
         };
         match ask {
-            FolderAsk::List { id, dir, hidden } => run(&pool, &asks, &out, id, {
+            FolderAsk::List { id, dir, hidden } => run(&asks, &out, id, {
                 let (home, out) = (home.clone(), out.clone());
                 move |stop: &AtomicBool| {
+                    home.trash_shown(&dir);
                     let listed = home.list(&dir, hidden, stop, |items| !stop.load(Ordering::Relaxed) && out.say(&FolderSaid::Items { id, items }));
                     if stop.load(Ordering::Relaxed) {
                         return;
@@ -691,30 +1075,100 @@ fn session(home: Arc<Home>, mut reader: BufReader<UnixStream>, out: Out) {
                     };
                 }
             }),
-            FolderAsk::Stat { id, path } => run(&pool, &asks, &out, id, {
+            FolderAsk::Stat { id, path, details } => run(&asks, &out, id, {
                 let (home, out) = (home.clone(), out.clone());
                 move |stop: &AtomicBool| {
-                    let found = home.stat(&path);
+                    let found = home.stat(&path).or_else(|why| match details {
+                        // (Get Info of a link that leads nowhere in home is of the link.)
+                        true => home.own_link(&path).ok_or(why),
+                        false => Err(why),
+                    });
                     if stop.load(Ordering::Relaxed) {
                         return;
                     }
                     match found {
-                        Ok((path, item)) => out.say(&FolderSaid::Info { id, path, item }),
-                        Err(Unfound::Missing) => out.say(&FolderSaid::Info { id, path, item: None }),
+                        Ok((found, item)) => {
+                            let details = (details && item.is_some()).then(|| home.details(&path, stop));
+                            out.say(&FolderSaid::Info { id, path: found, item, details })
+                        }
+                        Err(Unfound::Missing) => out.say(&FolderSaid::Info { id, path, item: None, details: None }),
                         Err(why) => out.refuse(Some(id), why.code(), why.said(&path)),
                     };
                 }
             }),
-            FolderAsk::Cancel { id } => asks.stop(id),
+            FolderAsk::Cancel { id } => {
+                for gate in [&asks, &changing, &finding] {
+                    gate.stop(id);
+                }
+                if let Some(choice) = choices.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
+                    let _ = choice.send(olo_armada_proto::files::home_upload::Choice::Stop);
+                }
+            }
+            FolderAsk::Choose { id, choice } => {
+                let waiting = choices.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                if waiting.is_none_or(|w| w.send(choice).is_err()) && !out.refuse(Some(id), "not_asked", "Nothing is waiting for that choice.".into()) {
+                    break;
+                }
+            }
+            FolderAsk::MakeFolder { id, dir, name, unique } => change(&changing, &out, id, {
+                let home = home.clone();
+                move |stop, _| changes::make_folder(&home, id, &dir, &name, unique, stop)
+            }),
+            FolderAsk::Rename { id, path, name, ident } => change(&changing, &out, id, {
+                let home = home.clone();
+                move |stop, _| changes::rename_item(&home, id, &path, &name, ident, stop)
+            }),
+            FolderAsk::Transfer { id, op, sources, dest } => {
+                let (tell, choose) = mpsc::channel();
+                choices.lock().unwrap_or_else(|e| e.into_inner()).insert(id, tell);
+                let (ctx, waiting) = (ctx.clone(), choices.clone());
+                let taken = change_taken(&changing, &out, id, move |stop, say| {
+                    let done = changes::transfer(&ctx, id, op, &sources, &dest, stop, say, &choose);
+                    waiting.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                    done
+                });
+                if !taken {
+                    choices.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                }
+            }
+            FolderAsk::Return { id, items } => change(&changing, &out, id, {
+                let ctx = ctx.clone();
+                move |stop, say| changes::return_items(&ctx, id, &items, stop, say)
+            }),
+            FolderAsk::Trash { id, items } => change(&changing, &out, id, {
+                let home = home.clone();
+                move |stop, say| changes::trash_items(&home, id, &items, stop, say)
+            }),
+            FolderAsk::PutBack { id, receipts } => change(&changing, &out, id, {
+                let home = home.clone();
+                move |stop, say| changes::put_back(&home, id, &receipts, stop, say)
+            }),
+            FolderAsk::Restore { id, items } => change(&changing, &out, id, {
+                let home = home.clone();
+                move |stop, say| changes::restore(&home, id, &items, stop, say)
+            }),
+            FolderAsk::Delete { id, items } => change(&changing, &out, id, {
+                let home = home.clone();
+                move |stop, say| changes::delete(&home, id, &items, stop, say)
+            }),
+            FolderAsk::EmptyTrash { id, only } => change(&changing, &out, id, {
+                let home = home.clone();
+                move |stop, say| changes::empty_trash(&home, id, only.as_deref(), stop, say)
+            }),
+            FolderAsk::Find { id, text, mode, under, everything } => run(&finding, &out, id, {
+                let (home, out) = (home.clone(), out.clone());
+                move |stop: &AtomicBool| find::find(&home, id, &text, mode, &under, everything, stop, &|said| out.say(said))
+            }),
             FolderAsk::Follow { dirs } => {
                 if dirs.len() > fo::MAX_FOLLOWED {
-                    if !out.refuse(None, "too_many", format!("That’s {} folders to follow at once: at most {}", thousands(dirs.len()), fo::MAX_FOLLOWED)) {
+                    if !out.refuse(None, "too_many", format!("That’s {} folders to follow at once: at most {}.", thousands(dirs.len()), fo::MAX_FOLLOWED)) {
                         break;
                     }
                     continue;
                 }
                 let mut paths = HashMap::new();
                 for dir in dirs {
+                    home.trash_shown(&dir);
                     // (Followed only where it is a folder in home now; one that isn't is
                     // told when it is listed.)
                     if let Ok(found) = home.find(&dir, true)
@@ -735,8 +1189,11 @@ fn session(home: Arc<Home>, mut reader: BufReader<UnixStream>, out: Out) {
             }
         }
     }
-    asks.stop_all();
-    drop(pool);
+    for gate in [&asks, &changing, &finding] {
+        gate.stop_all();
+    }
+    // (A transfer waiting for a choice takes the stream's end for a Stop.)
+    choices.lock().unwrap_or_else(|e| e.into_inner()).clear();
     drop(watch);
 }
 
@@ -777,7 +1234,7 @@ struct PoolShared {
     wake: Condvar,
 }
 
-/// Per-stream lazy bounded worker pool for File Manager List/Stat tasks.
+/// Per-stream lazy bounded worker pool for one kind of File Manager ask ([`Asks`]).
 /// Reuses up to `max_workers` threads on this stream without blocking other streams,
 /// propagates spawn errors cleanly, and drops queued tasks immediately on disconnect.
 struct StreamPool {
@@ -882,8 +1339,9 @@ impl StreamPool {
     }
 }
 
-impl Drop for StreamPool {
-    fn drop(&mut self) {
+impl StreamPool {
+    /// Closed: what is queued is let go now, and each thread ends after its task.
+    fn close(&self) {
         let dropped = {
             let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
             q.closed = true;
@@ -902,24 +1360,65 @@ impl Drop for StreamPool {
     }
 }
 
-/// Ask `id` run on this stream's worker pool when its turn comes.
-fn run(pool: &StreamPool, asks: &Arc<Asks>, out: &Out, id: u64, work: impl FnOnce(&AtomicBool) + Send + 'static) {
+impl Drop for StreamPool {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// Change `id` run on the stream's pool, when its turn comes: what it did is said when
+/// it ends, stopped or not; one stopped before its turn came is said refused, as stopped.
+fn change(asks: &Arc<Asks>, out: &Out, id: u64, work: impl FnOnce(&AtomicBool, changes::Say) -> FolderSaid + Send + 'static) {
+    change_taken(asks, out, id, work);
+}
+
+/// [`change`]: whether it was taken on.
+fn change_taken(asks: &Arc<Asks>, out: &Out, id: u64, work: impl FnOnce(&AtomicBool, changes::Say) -> FolderSaid + Send + 'static) -> bool {
+    let said = out.clone();
+    let unstarted = FolderSaid::Refused { id: Some(id), code: "stopped".into(), words: "Stopped before it started: nothing was changed".into() };
+    run_or(asks, out, id, Some(unstarted), move |stop| {
+        let going = said.clone();
+        said.say_change(work(stop, Arc::new(move |s| going.say_change(s))));
+    })
+}
+
+/// Why an ask that no thread could be started for isn't answered.
+fn unstarted_words() -> String {
+    "The host couldn’t start reading it.".into()
+}
+
+/// Ask `id` run on the stream's pool, when its turn comes.
+fn run(asks: &Arc<Asks>, out: &Out, id: u64, work: impl FnOnce(&AtomicBool) + Send + 'static) {
+    run_or(asks, out, id, None, work);
+}
+
+/// [`run`], with what is said where it is stopped before its turn comes: whether it was
+/// taken on.
+fn run_or(asks: &Arc<Asks>, out: &Out, id: u64, unstarted: Option<FolderSaid>, work: impl FnOnce(&AtomicBool) + Send + 'static) -> bool {
     let Some(stop) = asks.take(id) else {
-        out.refuse(Some(id), "busy", format!("{MAX_WAITING} asks are waiting already: ask again once some are answered"));
-        return;
+        out.refuse(Some(id), "busy", format!("{MAX_WAITING} asks are waiting already. Ask again once some are answered."));
+        return false;
     };
-    let asks2 = asks.clone();
-    let sent = pool.submit(Box::new(move || {
+    let (asks2, out2) = (asks.clone(), out.clone());
+    let sent = asks.pool.submit(Box::new(move || {
         let ran = asks2.wait_turn(&stop);
         if ran {
-            work(&stop);
+            // (An ask that fails in itself is answered too, and gives its turn back: the
+            // stream serves on.)
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&stop))).is_err() {
+                out2.refuse(Some(id), "failed", unstarted_words());
+            }
+        } else if let Some(said) = unstarted {
+            out2.say(&said);
         }
         asks2.done(id, ran);
     }));
     if sent.is_err() {
         asks.done(id, false);
-        out.refuse(Some(id), "failed", "the host couldn’t start reading it".into());
+        out.refuse(Some(id), "failed", unstarted_words());
+        return false;
     }
+    true
 }
 
 /// `paths` followed, what changes in them said on `out` as [`FolderSaid::Changed`], each
@@ -963,8 +1462,9 @@ fn said_changes(home: &Home, out: &Out, dirs: &HashMap<PathBuf, Vec<String>>, ch
     }
     for (path, names) in touched {
         let Some(dir) = dirs[path].first() else { continue };
+        let again = || FolderSaid::Changed { dir: dir.clone(), items: Vec::new(), gone: Vec::new(), relist: true };
         let said = match home.find(dir, true) {
-            // (The folder itself changed, or too much to say: list it again.)
+            // (The folder itself changed, or too much to say in a line: list it again.)
             Ok(found) if found.is_folder() && !names.is_empty() => {
                 let (mut items, mut gone) = (Vec::new(), Vec::new());
                 for name in names {
@@ -973,9 +1473,10 @@ fn said_changes(home: &Home, out: &Out, dirs: &HashMap<PathBuf, Vec<String>>, ch
                         None => gone.push(name.to_string_lossy().into_owned()),
                     }
                 }
-                FolderSaid::Changed { dir: dir.clone(), items, gone, relist: false }
+                let said = FolderSaid::Changed { dir: dir.clone(), items, gone, relist: false };
+                if said_length(&said) > fo::PAGE_BYTES { again() } else { said }
             }
-            _ => FolderSaid::Changed { dir: dir.clone(), items: Vec::new(), gone: Vec::new(), relist: true },
+            _ => again(),
         };
         // (Said of each name the folder was asked by.)
         for asked in &dirs[path] {
@@ -998,7 +1499,7 @@ fn said_changes(home: &Home, out: &Out, dirs: &HashMap<PathBuf, Vec<String>>, ch
 pub(crate) fn get(engine: &ArmadaEngine, path: &str, out: &mut UnixStream) -> Option<FileAnswer> {
     let home = match Home::open(&engine.home_dir) {
         Ok(home) => home,
-        Err(e) => return Some(FileAnswer::refused("no_home", format!("This host’s home can’t be opened: {e}"))),
+        Err(e) => return Some(FileAnswer::refused("no_home", no_home(&e))),
     };
     let found = match home.find(path, true) {
         Ok(found) => found,
@@ -1013,10 +1514,10 @@ pub(crate) fn get(engine: &ArmadaEngine, path: &str, out: &mut UnixStream) -> Op
             ItemKind::Pipe => "a pipe",
             _ => "not a file",
         };
-        return Some(FileAnswer::refused("not_a_file", format!("{shown} is {what}: only a file is read")));
+        return Some(FileAnswer::refused("not_a_file", format!("{shown} is {what}: only a file is read.")));
     }
     let Some((parent, name)) = &found.parent else {
-        return Some(FileAnswer::refused("not_a_file", format!("{shown} is a folder: only a file is read")));
+        return Some(FileAnswer::refused("not_a_file", format!("{shown} is a folder: only a file is read.")));
     };
     let Ok(c) = CString::new(name.as_bytes()) else {
         return Some(FileAnswer::refused("not_found", Unfound::Missing.said(path)));
@@ -1031,10 +1532,10 @@ pub(crate) fn get(engine: &ArmadaEngine, path: &str, out: &mut UnixStream) -> Op
         }
     };
     let Ok(before) = stat_of(file.as_raw_fd()) else {
-        return Some(FileAnswer::refused("failed", format!("{shown} couldn’t be read")));
+        return Some(FileAnswer::refused("failed", format!("{shown} couldn’t be read.")));
     };
     if before.st_mode & libc::S_IFMT != libc::S_IFREG || before.st_dev != found.st.st_dev || before.st_ino != found.st.st_ino {
-        return Some(FileAnswer::refused("changed", format!("{shown} changed while it was opened: open it again")));
+        return Some(FileAnswer::refused("changed", format!("{shown} changed while it was opened: open it again.")));
     }
     let size = before.st_size as u64;
     let first = FileAnswer { ok: true, size, ..FileAnswer::default() };
@@ -1062,7 +1563,7 @@ pub(crate) fn get(engine: &ArmadaEngine, path: &str, out: &mut UnixStream) -> Op
     let after = stat_of(file.as_raw_fd()).ok();
     let same = after.is_some_and(|a| a.st_size == before.st_size && a.st_mtime == before.st_mtime && a.st_mtime_nsec == before.st_mtime_nsec && a.st_ctime == before.st_ctime && a.st_ctime_nsec == before.st_ctime_nsec);
     if !same {
-        return Some(FileAnswer::refused("changed", format!("{shown} changed while it was read: open it again")));
+        return Some(FileAnswer::refused("changed", format!("{shown} changed while it was read: open it again.")));
     }
     let hex = digest.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
     Some(FileAnswer { ok: true, size, sha256: Some(hex), ..FileAnswer::default() })
@@ -1075,10 +1576,15 @@ fn say_file(out: &mut UnixStream, answer: &FileAnswer) -> bool {
 }
 
 #[cfg(test)]
+#[path = "home_changes_tests.rs"]
+mod changes_tests;
+
+#[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::io::{BufRead as _, BufReader, Read as _, Write as _};
     use std::os::unix::net::UnixStream;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -1086,13 +1592,15 @@ mod tests {
     use olo_armada_proto::folders::{self as fo, FolderAsk, FolderHeader, FolderItem, FolderSaid, ItemKind};
     use olo_armada_proto::{AgentManifest, CallerContext, CliKind, Principal, Request, RpcEnvelope};
 
-    use super::ArmadaEngine;
+    use olo_sync::Mutex;
+
+    use super::{ArmadaEngine, Home, Out, said_changes};
 
     const REPLY_HANG_GUARD: Duration = Duration::from_secs(75);
 
     /// A daemon whose account's home is a made-up one, and a folder beside it (outside it),
     /// both in the engine's own test folder (gone as the test ends, passed or not).
-    fn test_engine() -> (Arc<ArmadaEngine>, super::super::tests::TestDir) {
+    pub(super) fn test_engine() -> (Arc<ArmadaEngine>, super::super::tests::TestDir) {
         let (eng, dir) = super::super::tests::test_engine();
         for d in ["home", "outside/secrets"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
@@ -1102,13 +1610,13 @@ mod tests {
     }
 
     /// A folders stream on the daemon's socket (or an agent's, by its `principal`).
-    struct Stream {
-        to: UnixStream,
-        from: BufReader<UnixStream>,
+    pub(super) struct Stream {
+        pub(super) to: UnixStream,
+        pub(super) from: BufReader<UnixStream>,
     }
 
     impl Stream {
-        fn open(eng: &Arc<ArmadaEngine>, principal: Principal) -> Stream {
+        pub(super) fn open(eng: &Arc<ArmadaEngine>, principal: Principal) -> Stream {
             let (ours, theirs) = UnixStream::pair().unwrap();
             let people = principal == Principal::Operator;
             let serving = eng.clone();
@@ -1120,28 +1628,31 @@ mod tests {
         }
 
         /// A person's stream, past its hello.
-        fn person(eng: &Arc<ArmadaEngine>) -> Stream {
+        pub(super) fn person(eng: &Arc<ArmadaEngine>) -> Stream {
             let mut s = Stream::open(eng, Principal::Operator);
             assert!(matches!(s.next(), Some(FolderSaid::Hello { .. })));
             s
         }
 
-        fn ask(&mut self, ask: &FolderAsk) {
+        pub(super) fn ask(&mut self, ask: &FolderAsk) {
             self.to.write_all(format!("{}\n", serde_json::to_string(ask).unwrap()).as_bytes()).unwrap();
         }
 
         /// The next line said, or none by the read's time.
-        fn next(&mut self) -> Option<FolderSaid> {
+        pub(super) fn next(&mut self) -> Option<FolderSaid> {
             let mut line = String::new();
             match self.from.read_line(&mut line) {
-                Ok(n) if n > 0 => Some(serde_json::from_str(&line).unwrap_or_else(|e| panic!("not said ({e}): {line:?}"))),
+                Ok(n) if n > 0 => {
+                    assert!(n <= fo::MAX_SAID, "a line of {n} bytes, more than the app reads");
+                    Some(serde_json::from_str(&line).unwrap_or_else(|e| panic!("not said ({e}): {line:?}")))
+                }
                 _ => None,
             }
         }
 
         /// Folder `dir` listed: its items and how it ended (`Listed`, or `Refused`), and how
         /// many lines of items it came in.
-        fn list(&mut self, id: u64, dir: &str, hidden: bool) -> (Vec<FolderItem>, FolderSaid, usize) {
+        pub(super) fn list(&mut self, id: u64, dir: &str, hidden: bool) -> (Vec<FolderItem>, FolderSaid, usize) {
             self.ask(&FolderAsk::List { id, dir: dir.into(), hidden });
             let (mut items, mut lines) = (Vec::new(), 0);
             loop {
@@ -1158,7 +1669,7 @@ mod tests {
         }
 
         fn stat(&mut self, id: u64, path: &str) -> FolderSaid {
-            self.ask(&FolderAsk::Stat { id, path: path.into() });
+            self.ask(&FolderAsk::Stat { id, path: path.into(), details: false });
             self.next().expect("an answer")
         }
     }
@@ -1187,26 +1698,27 @@ mod tests {
         (first, bytes, Some(serde_json::from_str(&line).unwrap()))
     }
 
-    fn refused(said: &FolderSaid) -> (&str, &str) {
+    pub(super) fn refused(said: &FolderSaid) -> (&str, &str) {
         match said {
             FolderSaid::Refused { code, words, .. } => (code, words),
             other => panic!("not refused: {other:?}"),
         }
     }
 
-    fn link(target: impl AsRef<Path>, at: impl AsRef<Path>) {
+    pub(super) fn link(target: impl AsRef<Path>, at: impl AsRef<Path>) {
         std::os::unix::fs::symlink(target, at).unwrap();
     }
 
     /// A folder of 10,000 items comes whole, in lines of a page at most, whatever its size
-    /// (a listing cut at 4,000 showed a folder short with nothing said).
+    /// (a listing cut at 4,000 showed a folder short with nothing said), and none longer than
+    /// the app reads, which ended the stream at a folder of some 1,800 files named as here.
     #[test]
     fn a_big_folder_is_listed_whole_in_pages() {
         let (eng, dir) = test_engine();
         let big = dir.join("home/big");
         std::fs::create_dir(&big).unwrap();
         for i in 0..10_000 {
-            std::fs::write(big.join(format!("f{i:05}")), b"").unwrap();
+            std::fs::write(big.join(format!("f{i:05} from the \"harbour\" survey, the second copy.txt")), b"").unwrap();
         }
         std::fs::write(big.join(".hidden"), b"").unwrap();
         let mut s = Stream::person(&eng);
@@ -1215,6 +1727,33 @@ mod tests {
         assert!(matches!(end, FolderSaid::Listed { count: 10_000, ref dir, .. } if dir == "big"), "{end:?}");
         let (items, _, _) = s.list(2, "big", true);
         assert_eq!(items.len(), 10_001, "hidden files shown when asked");
+    }
+
+    /// A burst of changes longer than the app reads in a line (an archive opened in a folder
+    /// shown) has it list the folder again: such a line ended its stream.
+    #[test]
+    fn a_burst_too_long_for_a_line_has_the_folder_listed_again() {
+        let (_eng, dir) = test_engine();
+        let home = Home::open(&dir.join("home")).unwrap();
+        let folder = home.path.join("many");
+        std::fs::create_dir(&folder).unwrap();
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        ours.set_read_timeout(Some(Duration::from_secs(75))).unwrap();
+        let mut s = Stream { to: ours.try_clone().unwrap(), from: BufReader::new(ours) };
+        let dirs = HashMap::from([(folder.clone(), vec!["many".to_owned()])]);
+        let mut changed: Vec<PathBuf> = (0..3000).map(|i| folder.join(format!("{i:04} from the harbour survey, the second copy.txt"))).collect();
+        for path in &changed {
+            std::fs::write(path, b"").unwrap();
+        }
+        // (Written on a thread: a line of that length is more than the socket holds.)
+        std::thread::spawn(move || {
+            let out = Out(Arc::new(Mutex::new(theirs)));
+            assert!(said_changes(&home, &out, &dirs, &changed));
+            changed.truncate(2);
+            assert!(said_changes(&home, &out, &dirs, &changed));
+        });
+        assert!(matches!(s.next(), Some(FolderSaid::Changed { items, relist: true, .. }) if items.is_empty()));
+        assert!(matches!(s.next(), Some(FolderSaid::Changed { items, relist: false, .. }) if items.len() == 2));
     }
 
     /// Nothing outside home is listed, looked at or read, by any road: `..` above home, a
@@ -1361,7 +1900,7 @@ mod tests {
 
     /// Whether this process watches the file of inode `ino` (its inotify watches, as the
     /// kernel lists them).
-    fn watched(ino: u64) -> bool {
+    pub(super) fn watched(ino: u64) -> bool {
         let wanted = format!(" ino:{ino:x} ");
         std::fs::read_dir("/proc/self/fd").unwrap().flatten().any(|fd| {
             std::fs::read_link(fd.path()).is_ok_and(|to| to.as_os_str() == "anon_inode:inotify")
@@ -1406,7 +1945,7 @@ mod tests {
         let (eng, _dir) = test_engine();
         let mut s = Stream::person(&eng);
         // (An ask of exactly MAX_ASK bytes, its newline after: padded by a field it ignores.)
-        let bare = serde_json::to_string(&FolderAsk::Stat { id: 1, path: String::new() }).unwrap();
+        let bare = serde_json::to_string(&FolderAsk::Stat { id: 1, path: String::new(), details: false }).unwrap();
         let pad = fo::MAX_ASK - bare.len() - r#","pad":"""#.len();
         let at_bound = format!("{},\"pad\":\"{}\"}}", &bare[..bare.len() - 1], "x".repeat(pad));
         assert_eq!(at_bound.len(), fo::MAX_ASK);
@@ -1415,11 +1954,11 @@ mod tests {
         let past = format!("{},\"pad\":\"{}\"}}", &bare[..bare.len() - 1], "x".repeat(pad + 1));
         s.to.write_all(format!("{past}\n").as_bytes()).unwrap();
         let said = s.next().expect("said");
-        assert_eq!(refused(&said), ("too_long", "That ask is too long: 65,537 bytes, at most 65,536"));
+        assert_eq!(refused(&said), ("too_long", "That ask is too long: 16,777,217 bytes, at most 16,777,216."));
         let said = s.stat(2, &"n".repeat(256));
-        assert_eq!(refused(&said), ("too_long", "That name is too long: 256 bytes, at most 255"));
+        assert_eq!(refused(&said), ("too_long", "That name is too long: 256 bytes, at most 255."));
         let said = s.stat(3, &"a/".repeat(2049));
-        assert_eq!(refused(&said), ("too_long", "That path is too long: 4,098 bytes, at most 4,096"));
+        assert_eq!(refused(&said), ("too_long", "That path is too long: 4,098 bytes, at most 4,096."));
         assert!(matches!(s.stat(4, ""), FolderSaid::Info { id: 4, .. }), "the stream goes on");
     }
 

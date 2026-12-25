@@ -57,12 +57,30 @@ pub fn copies() -> u64 {
 /// Puts `item` on the clipboard.
 pub fn write(item: ClipboardItem) {
     COPIES.fetch_add(1, Ordering::AcqRel);
+    display().post(move |on| put(on, item));
+}
+
+fn put(on: &OnDisplay, item: ClipboardItem) {
+    match on.client.wayland() {
+        Some(client) => client.write_to_clipboard(item),
+        None => OFFER.write().unwrap_or_else(|e| e.into_inner()).own = Some(item),
+    }
+    refresh(on);
+}
+
+/// Puts what `with` makes of this program's own copy in its place, if
+/// that is what's on the clipboard: decided on the display thread, so
+/// nothing copied since, here or in another program, is lost to it.
+pub fn replace_own(with: impl FnOnce(&ClipboardItem) -> Option<ClipboardItem> + Send + 'static) {
     display().post(move |on| {
-        match on.client.wayland() {
-            Some(client) => client.write_to_clipboard(item),
-            None => OFFER.write().unwrap_or_else(|e| e.into_inner()).own = Some(item),
+        let own = match on.client.wayland() {
+            Some(client) => client.own_clipboard(),
+            None => OFFER.read().unwrap_or_else(|e| e.into_inner()).own.clone(),
+        };
+        if let Some(item) = own.and_then(|own| with(&own)) {
+            COPIES.fetch_add(1, Ordering::AcqRel);
+            put(on, item);
         }
-        refresh(on);
     });
 }
 

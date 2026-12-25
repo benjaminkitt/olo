@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Comments: two speech balloons standing, a blue one behind to the right, a white one before it with lines of writing. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}</style>
+<defs>
+<radialGradient id="shadow" cx="32" cy="57" r="27" gradientUnits="userSpaceOnUse" gradientTransform="translate(0 49.59) scale(1 .13)"><stop offset="0" stop-opacity="0.32"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<linearGradient id="leaf" x1="0" y1="0" x2="18" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e1e4ec"/></linearGradient>
+<linearGradient id="edge" x1="22" y1="-3" x2="-2" y2="19" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#c9ccd5"/><stop offset="1" stop-color="#6b6f7b"/></linearGradient>
+<linearGradient id="blue" x1="0" y1="0" x2="20" y2="22" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#6db1ff"/><stop offset="0.5" stop-color="#2479f0"/><stop offset="1" stop-color="#0a43ad"/></linearGradient>
+<linearGradient id="blueedge" x1="22" y1="-3" x2="-2" y2="19" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2a6fd8"/><stop offset="1" stop-color="#0b3a8f"/></linearGradient>
+<linearGradient id="ink" x1="0" y1="0" x2="0" y2="12" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#9aa3b4"/><stop offset="1" stop-color="#7b8496"/></linearGradient>
+</defs>
+<ellipse cx="32" cy="57" rx="27" ry="3.4" fill="url(#shadow)"/>
+<!-- The blue balloon behind, its tail to the right. -->
+<g transform="matrix(1.3 -.325 0 1.3 23 14)">
+<path class="o" fill="url(#blueedge)" transform="translate(-3 -2.25)" d="M3.2 0H22.8Q26 0 26 3.2V14.8Q26 18 22.8 18H20.6L22.2 22.5L15.8 18H3.2Q0 18 0 14.8V3.2Q0 0 3.2 0Z"/>
+<path class="o" fill="url(#blue)" d="M3.2 0H22.8Q26 0 26 3.2V14.8Q26 18 22.8 18H20.6L22.2 22.5L15.8 18H3.2Q0 18 0 14.8V3.2Q0 0 3.2 0Z"/>
+</g>
+<!-- The white balloon before it, its tail to the left, three lines of writing on it. -->
+<g transform="matrix(1.38 -.345 0 1.38 7.5 30.5)">
+<path class="o" fill="url(#edge)" transform="translate(-3 -2.25)" d="M3.2 0H22.8Q26 0 26 3.2V14.8Q26 18 22.8 18H10.2L3.8 22.5L5.4 18H3.2Q0 18 0 14.8V3.2Q0 0 3.2 0Z"/>
+<path class="o" fill="url(#leaf)" d="M3.2 0H22.8Q26 0 26 3.2V14.8Q26 18 22.8 18H10.2L3.8 22.5L5.4 18H3.2Q0 18 0 14.8V3.2Q0 0 3.2 0Z"/>
+<g fill="url(#ink)">
+<rect x="4.5" y="4.2" width="17" height="2.2" rx="1.1"/>
+<rect x="4.5" y="8.2" width="17" height="2.2" rx="1.1"/>
+<rect x="4.5" y="12.2" width="10.5" height="2.2" rx="1.1"/>
+</g>
+</g>
+</svg>

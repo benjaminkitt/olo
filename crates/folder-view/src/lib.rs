@@ -19,10 +19,12 @@ mod test_language;
 mod date_test;
 
 pub mod columns;
+pub mod find;
 pub mod folder;
 pub mod fs;
 pub mod goto;
 mod holder;
+pub mod info;
 pub mod items;
 pub mod launchers;
 pub mod model;

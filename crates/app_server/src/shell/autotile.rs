@@ -96,10 +96,13 @@ use tracing::info;
 
 use super::{
     WindowElement,
-    tiling::{Axis, Part, Side, fraction_of, part, resizable},
+    tiling::{Axis, Part, Placed, Side, fraction_of, part, resizable},
     wm::PreZoom,
 };
-use crate::state::{AnvilState, Backend};
+use crate::{
+    desktop::Confined,
+    state::{AnvilState, Backend},
+};
 
 /// How near two edges are to count as one, in fractions of the area.
 const TOL: f32 = 0.01;
@@ -1552,6 +1555,41 @@ fn build_free_region(nodes: Vec<Node>, away: Vec<Node>, layout: olo_protocol::Ti
     away.into_iter().fold(built, |t, k| Node::split(Cut::Columns, 1.0, t, k))
 }
 
+/// `locks` with window `id` locked into `tile`: any lock it had goes, and
+/// so do those in its way (all of them, for a part that is no slot).
+fn lock_into(locks: &mut Vec<(u64, Tile)>, id: u64, tile: Tile) {
+    locks.retain(|(i, _)| *i != id);
+    if slot_mask(tile).is_some() {
+        locks.retain(|(_, other)| !slots_overlap(*other, tile));
+    } else {
+        locks.clear();
+    }
+    locks.push((id, tile));
+}
+
+/// Windows `a` and `b` trade tiles in `tree`, and the locks on them.
+fn trade(tree: &mut Node, locks: Option<&mut Vec<(u64, Tile)>>, a: u64, b: u64) {
+    tree.swap(a, b);
+    for (id, _) in locks.into_iter().flatten() {
+        if *id == a {
+            *id = b;
+        } else if *id == b {
+            *id = a;
+        }
+    }
+}
+
+/// Whether `locked`'s slots cover the whole screen, all four quarters.
+fn covers_all(locked: &[(u64, Tile)]) -> bool {
+    let mut m = 0u8;
+    for &(_, tile) in locked {
+        if let Some(b) = slot_mask(tile) {
+            m |= b;
+        }
+    }
+    m == (Q_TL | Q_TR | Q_BL | Q_BR)
+}
+
 /// Compose an auto-tiling tree with `locked` windows held in their exact screen
 /// slots and `unlocked` windows auto-tiled into the maximal contiguous remaining
 /// space using `layout`.
@@ -1739,11 +1777,19 @@ pub fn compose_with_locks(
     Some(node)
 }
 
-/// What ⌃⌘Z puts back: a tree as it was (with its locked slots), or the
-/// windowing mode there was before auto-tiling.
+/// A tree as it was (none: no tiles there), its key, and its locked slots.
+type TreeWas = ((u32, String), Option<Node>, Vec<(u64, Tile)>);
+
+/// What ⌃⌘Z puts back: a tree as it was (with its locked slots), a window
+/// locked in a slot of another display, or the windowing mode there was
+/// before auto-tiling.
 #[derive(Debug, Clone)]
 enum Undo {
-    Tree((u32, String), Option<Node>, Vec<(u64, Tile)>),
+    Tree(TreeWas),
+    /// The window, where it was (a workspace of a display), and the tree it
+    /// left, if it was in one, and the one it went into. How it was there
+    /// is in `State::arranged`.
+    Moved(WindowElement, (u32, String), Vec<TreeWas>),
     TurnedOn(u32, Vec<String>, olo_protocol::WindowingMode),
 }
 
@@ -1791,6 +1837,10 @@ pub fn new_beside_pinned(at: NewAt, main: Option<u64>, pinned: Option<u64>) -> N
     }
 }
 
+/// The layout a display's tiles are built in, and Main and Stack's main
+/// window's place and count.
+pub(super) type BuiltAs = (olo_protocol::TilingLayout, Tile, u32);
+
 /// app_server's auto-tiling: a tree per workspace and display (by
 /// connector) that has it on.
 #[derive(Debug)]
@@ -1810,7 +1860,7 @@ pub struct AutoTiler {
     pub scroll: HashMap<(u32, String), i32>,
     pub confined: HashSet<u64>,
     pub presel: Option<(u64, olo_protocol::Dir)>,
-    built_as: HashMap<(u32, String), (olo_protocol::TilingLayout, Tile, u32)>,
+    built_as: HashMap<(u32, String), BuiltAs>,
     /// Main and Stack: each tree's main window, and the one before it
     /// (Swap with Previous Main).
     mains: HashMap<(u32, String), Mains>,
@@ -2049,6 +2099,18 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// one tagged `floating`, or a kind that floats (`floating_kind`).
     /// Tiled by hand, it doesn't.
     pub fn floats(&self, w: &WindowElement) -> bool {
+        self.floats_where(w, || self.window_output(w))
+    }
+
+    /// Whether `w` floats once it is on `output`, wherever it is now. One
+    /// with a largest size can fill a small display's tiles and float on a
+    /// bigger one, so where a move would put it is asked of that display.
+    pub(super) fn floats_on(&self, w: &WindowElement, output: &Output) -> bool {
+        self.floats_where(w, || Some(output.clone()))
+    }
+
+    /// [`Self::floats`], `on` the display whose tiles it would have to fill.
+    fn floats_where(&self, w: &WindowElement, on: impl FnOnce() -> Option<Output>) -> bool {
         let WindowSurface::Wayland(t) = w.0.underlying_surface();
         // (On all workspaces, as i3's sticky: a tile belongs to one.)
         if w.meta().pip.get() || t.parent().is_some() || w.meta().all_workspaces.get() {
@@ -2092,7 +2154,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if !(bounded(max.w) || bounded(max.h)) {
             return false;
         }
-        let Some(area) = self.window_output(w).and_then(|o| self.tile_area(&o)) else { return false };
+        let Some(area) = on().and_then(|o| self.tile_area(&o)) else { return false };
         let room = w.inner_size(area.size);
         (bounded(max.w) && max.w < room.w) || (bounded(max.h) && max.h < room.h)
     }
@@ -2157,7 +2219,10 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// `auto_units` for every display at once, in one pass over the
     /// windows (front first; a group counts as its front window).
-    /// `leaves`: the windows in the trees, and the trees' displays.
+    /// `leaves`: the windows in the trees, and the trees' displays. A
+    /// window in hand that is in none of them (from a display in Standard
+    /// mode, say) is no tile till it is let go: held over a display's
+    /// tiles, it took one from under the pointer, and a lock with it.
     fn auto_units_all(&self, leaves: &HashMap<u64, String>) -> HashMap<String, Vec<WindowElement>> {
         let moving = self.auto.moving.as_ref().filter(|m| m.alive());
         let mut fronts = Vec::new();
@@ -2177,10 +2242,32 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 continue;
             }
-            if !(w.meta().placed.get() || leaves.contains_key(&id)) || self.floats(w) {
+            if !(w.meta().placed.get() || leaves.contains_key(&id)) {
                 continue;
             }
-            if let Some(o) = self.window_output(w) {
+            if !leaves.contains_key(&id) && self.snap_holds(w) {
+                continue;
+            }
+            // (On its way, it is on the display it goes to, not on the one
+            // it passes over: Escape glides a window back from another
+            // display's tiles. Whether it floats is asked of that display
+            // too: a window with a largest size can tile on a small one
+            // and float on a bigger one. A tile yet to draw the size it was
+            // asked for is on the display of that tile: let go near the
+            // next display, its middle would be over that one at its new
+            // size, and the look after the one that took it lost it again.
+            // So it is for every display laid out, not only its own, whose
+            // leaves these are: the next one took it too, and dropped a
+            // lock to make room.)
+            let to = self.glide_goal(w).map(|(to, _)| to).or_else(|| self.following_to(w).filter(|_| leaves.contains_key(&id) || self.auto_tiled(w)));
+            let on = match to {
+                Some(to) => self.frame_output(w, Some(to)),
+                None => self.window_output(w),
+            };
+            if self.floats_where(w, || on.clone()) {
+                continue;
+            }
+            if let Some(o) = on {
                 out.entry(o.name()).or_default().push(w.clone());
             }
         }
@@ -2642,16 +2729,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 })
             });
             if has_unlocked {
-                let all_covered = |list: &[(u64, Tile)]| -> bool {
-                    let mut m = 0u8;
-                    for &(_, tile) in list {
-                        if let Some(b) = slot_mask(tile) {
-                            m |= b;
-                        }
-                    }
-                    m == (Q_TL | Q_TR | Q_BL | Q_BR)
-                };
-                while locked_now.len() > 1 && all_covered(&locked_now) {
+                while locked_now.len() > 1 && covers_all(&locked_now) {
                     locked_now.remove(0);
                 }
             }
@@ -2669,31 +2747,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             if let Some(t) = tree.as_mut() {
                 let tiles_now = tiles_with_room(t);
                 let need_compose = locks_changed || switched || windows_changed || tiles_now != tiles_before || self.auto.built_as.get(&key) != Some(&(layout, place, count));
-                if need_compose {
-                    let (ord_l, ord_p) = prev.map_or((layout, place), |(l, p, _)| (l, p));
-                    let all = in_order(ord_l, ord_p, t);
-                    let locked_ids: HashSet<u64> = locked_now.iter().map(|(id, _)| *id).collect();
-                    let mut unlocked = Vec::new();
-                    let mut away = Vec::new();
-                    for n in all {
-                        if n == Node::hole() || n.is_gap() {
-                            continue;
-                        }
-                        if let Node::Window(id) = n
-                            && locked_ids.contains(&id)
-                        {
-                            continue;
-                        }
-                        if has_room(&n) {
-                            unlocked.push(n);
-                        } else {
-                            away.push(n);
-                        }
-                    }
-                    let m = self.auto.mains.get(&key).copied().unwrap_or_default();
-                    if let Some(composed) = compose_with_locks(&locked_now, unlocked, away, layout, place, count as usize, m, aspect) {
-                        *t = composed;
-                    }
+                if need_compose && let Some(composed) = self.compose_locked(&key, t, &locked_now, aspect) {
+                    *t = composed;
                 }
             }
             self.auto.built_locked.insert(key.clone(), locked_now.clone());
@@ -3173,7 +3228,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             Some(free_part) => part(area, free_part, gap),
             None => area,
         };
-        let confine_rect = if locked.is_empty() { screen } else { scroll_area };
+        let strip = if locked.is_empty() { screen } else { scroll_area };
         let order: Vec<u64> = windows_in_order(olo_protocol::TilingLayout::Scrolling, Tile::Left, tree).into_iter().filter(|id| !locked_ids.contains(id)).collect();
         let room = scroll_area.size.w.max(1);
         let mins: HashMap<u64, i32> = units.iter().map(|w| (w.id(), self.min_frame(w).w)).collect();
@@ -3185,7 +3240,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.auto.scroll.insert(key, scroll);
         for (id, rect) in frames {
             let Some(w) = units.iter().find(|w| w.id() == id).cloned() else { continue };
-            *w.meta().confined.borrow_mut() = Some((output.name(), confine_rect));
+            *w.meta().confined.borrow_mut() = Some(Confined { output: output.name(), screen, strip });
             self.auto.confined.insert(id);
             let was_tiled = Self::tiled(&w).is_some();
             let f = (
@@ -3272,13 +3327,20 @@ impl<B: Backend + 'static> AnvilState<B> {
         // (Where it is now is where it stays unless moved here: a move a
         // layout a moment ago queued is given up.)
         self.round_unmove(w);
-        if geo.size == rect.size && super::groups::size_on_the_way(w).is_none() {
+        // An app can answer a size by drawing another: one that never gets
+        // as narrow as its tile, or keeps to whole cells. Asked for that
+        // size again it has nothing new to draw, and waiting for it to
+        // would leave it where it is. (One following an edge drag may have
+        // answered with its frame still to come: that one is waited for.
+        // So is one with a size asked before this one still to draw.)
+        let answered = w.meta().placed.get() && t.with_pending_state(|s| s.size) == Some(w.inner_size(rect.size)) && !self.follows_a_drag(w);
+        if (geo.size == rect.size || answered) && super::groups::size_on_the_way(w).is_none() && !super::grabs::size_in_flight(t) {
             // Drawn at its tile's size, and asked for no other: there now.
             // (Following, it is where it was going: it would move nowhere
             // else, and no commit may come to move it.)
             // (Laid out as a drag is let go: it moves with the drag's last
             // round, as the tiles changing size draw theirs, not before.)
-            if geo != rect {
+            if geo.loc != rect.loc {
                 let Some(loc) = self.space.element_location(w) else { return };
                 if self.round_collecting.is_some() {
                     self.round_move(w, loc + (rect.loc - geo.loc));
@@ -3656,9 +3718,15 @@ impl<B: Backend + 'static> AnvilState<B> {
     fn auto_take_key(&mut self, key: (u32, String), name: &str) -> Option<((u32, String), Node)> {
         let tree = self.auto.trees.remove(&key)?;
         let locks = self.auto.locked.get(&key).cloned().unwrap_or_default();
-        self.auto.undo = Some(Undo::Tree(key.clone(), Some(tree.clone()), locks));
+        self.auto.undo = Some(Undo::Tree((key.clone(), Some(tree.clone()), locks)));
         self.arrangement_step(name, super::tiling::ArrangedKind::Auto);
         Some((key, tree))
+    }
+
+    /// The tree `key` names as it is now, for Undo.
+    fn auto_tree_was(&self, key: (u32, String)) -> TreeWas {
+        let (tree, locks) = (self.auto.trees.get(&key).cloned(), self.auto.locked.get(&key).cloned().unwrap_or_default());
+        (key, tree, locks)
     }
 
     /// Turning auto-tiling on is what ⌃⌘Z would take back: on which
@@ -3818,22 +3886,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         let id = w.id();
         match tile {
             Some(t) => {
-                let locks = self.auto.locked.entry(key.clone()).or_default();
-                locks.retain(|(i, _)| *i != id);
-                if slot_mask(t).is_some() {
-                    locks.retain(|(_, other)| !slots_overlap(*other, t));
-                } else {
-                    locks.clear();
-                }
-                locks.push((id, t));
-                if self.is_zoomed(w) {
-                    self.unzoom_window(w);
-                }
-                info!(window = id, ?t, "locked window to auto-tiling slot");
-                if let Some(o) = &output {
-                    let wt = w.title();
-                    self.show_indicator_on(o, crate::osd::Indicator::SlotLocked { tile: t, locked: true, window: (!wt.trim().is_empty()).then_some(wt) });
-                }
+                lock_into(self.auto.locked.entry(key.clone()).or_default(), id, t);
+                self.locked_into(w, output.as_ref(), t);
             }
             None => {
                 let mut was_tile = None;
@@ -3859,27 +3913,219 @@ impl<B: Backend + 'static> AnvilState<B> {
         true
     }
 
+    /// `w` has just been locked into `tile` on `output`: out of a zoom, and
+    /// said on that display.
+    fn locked_into(&mut self, w: &WindowElement, output: Option<&Output>, tile: Tile) {
+        if self.is_zoomed(w) {
+            self.unzoom_window(w);
+        }
+        info!(window = w.id(), ?tile, "locked window to auto-tiling slot");
+        if let Some(o) = output {
+            let title = w.title();
+            self.show_indicator_on(o, crate::osd::Indicator::SlotLocked { tile, locked: true, window: (!title.trim().is_empty()).then_some(title) });
+        }
+    }
+
     /// Lock `w` into `tile` on `output` (handling cross-display drags onto another
-    /// auto-tiled display cleanly).
-    pub fn lock_slot_on(&mut self, w: &WindowElement, output: &Output, tile: Tile) -> bool {
+    /// auto-tiled display cleanly), `was` how it was before it was moved
+    /// there, for Undo Window Arrangement. False, with nothing locked, if
+    /// `output` doesn't auto-tile or `w` floats there.
+    pub(super) fn lock_slot_on(&mut self, w: &WindowElement, output: &Output, tile: Tile, was: Option<Placed>) -> bool {
         let ws = self.showing(output);
-        if !self.auto_on(output, ws) {
+        let Some(area) = self.tile_area(output).filter(|_| self.auto_on(output, ws) && !self.floats_on(w, output)) else { return false };
+        let key = (ws, output.name());
+        let place = part(area, tile.fraction(), self.tile_gap());
+        // (By the tree it's in, not the display its middle is over: a tile
+        // dragged from one display to the next is over the next while
+        // still in the first's tree, and locked there it would take a slot
+        // from a window of the first.)
+        let from = self.tree_of(w);
+        if from.as_ref() == Some(&key) {
+            self.auto_stop_moving(w);
+            self.bring_onto(w, output, place);
+            return self.lock_slot(w, Some(tile));
+        }
+        if !self.auto_come_in(w, output, place, Some(tile), was, "Lock to Slot") {
             return false;
         }
-        if self.window_output(w).as_ref() != Some(output) {
-            // Move window onto `output` first so `auto_output` puts it into that
-            // display's tree, clearing any lock on the display it left.
-            let id = w.id();
-            for locks in self.auto.locked.values_mut() {
-                locks.retain(|(i, _)| *i != id);
-            }
-            if let Some(area) = self.tile_area(output) {
-                self.space.map_element(w.clone(), area.loc, true);
-            }
-            self.auto.dirty = true;
-            self.auto_tick();
+        self.locked_into(w, Some(output), tile);
+        self.auto.dirty = true;
+        self.auto_tick();
+        true
+    }
+
+    /// `w`, in another display's tiles or in none, comes into `output`'s,
+    /// its middle in `place`: locked into the slot `lock`, or as any new
+    /// window does. It is the step `name` for Undo Window Arrangement,
+    /// which takes it back to how it `was` before it was moved there.
+    /// False, with every lock as it was, if those tiles don't take it.
+    fn auto_come_in(&mut self, w: &WindowElement, output: &Output, place: Rectangle<i32, Logical>, lock: Option<Tile>, was: Option<Placed>, name: &str) -> bool {
+        let (key, id, from) = ((self.showing(output), output.name()), w.id(), self.tree_of(w));
+        // Both displays' tiles and locks as they are, before it leaves the
+        // one and comes into the other: what Undo puts back.
+        let trees: Vec<TreeWas> = from.iter().chain([&key]).map(|k| self.auto_tree_was(k.clone())).collect();
+        let home = from.or_else(|| {
+            let o = self.frame_output(w, was.as_ref().map(|p| p.frame))?;
+            Some((self.showing(&o), o.name()))
+        });
+        self.auto_stop_moving(w);
+        self.bring_onto(w, output, place);
+        for locks in self.auto.locked.values_mut() {
+            locks.retain(|(i, _)| *i != id);
         }
-        self.lock_slot(w, Some(tile))
+        // (Locked as it comes in: unlocked for a moment beside locks that
+        // fill the display, it would cost the oldest its slot
+        // (`auto_output`), one its own slot leaves alone.)
+        if let Some(tile) = lock {
+            lock_into(self.auto.locked.entry(key.clone()).or_default(), id, tile);
+        }
+        self.auto.changed();
+        self.auto_tick();
+        if self.tree_of(w).as_ref() != Some(&key) {
+            // (Not taken: every lock as it was.)
+            for (key, _, locks) in trees {
+                if locks.is_empty() {
+                    self.auto.locked.remove(&key);
+                } else {
+                    self.auto.locked.insert(key, locks);
+                }
+            }
+            self.auto.changed();
+            return false;
+        }
+        self.auto.undo = home.map(|home| Undo::Moved(w.clone(), home, trees));
+        (self.arranged, self.arranged_among) = (was.into_iter().collect(), self.display_frames());
+        self.arrangement_step(name, super::tiling::ArrangedKind::Auto);
+        true
+    }
+
+    /// `w`, let go at an edge of `output` (or sent there by the guide's
+    /// key), is that display's from now, `place` where it goes there. A
+    /// window is on the display it is kept to (a Scrolling column's) or
+    /// else the one under its middle (`window_output`), so it is kept to
+    /// none, and its middle goes in `place` however wide it is. A tile
+    /// wider than the room at the corner it was let go at was over the
+    /// display beside, and the next look moved it there; one put at the
+    /// left of a narrower display had its middle over the display it came
+    /// from still, whose tiles took it back. A glide it is on ends here: one
+    /// let go before it had its own size again was still headed for the
+    /// display it came from, and counted as there (`glide_handed_over`
+    /// tells its app).
+    pub(super) fn bring_onto(&mut self, w: &WindowElement, output: &Output, place: Rectangle<i32, Logical>) {
+        self.unconfine(w);
+        self.glide_stop(w);
+        if self.window_output(w).as_ref() != Some(output)
+            && let Some(frame) = self.heading_frame(w)
+        {
+            let middle = place.loc + place.size.downscale(2).to_point();
+            self.space.map_element(w.clone(), middle - frame.size.downscale(2).to_point(), true);
+        }
+    }
+
+    /// `w` goes to `place` on `output`, whose tiles don't take it: out of
+    /// the tiles it is in, which close up now. (In them still, it was put
+    /// back in its tile over there, and kept to that display if it was a
+    /// Scrolling column: drawn there only, cut off where it had gone.) One
+    /// that is in none, and comes from no display that would tile it, is
+    /// left where it is, to glide from there.
+    pub(super) fn leave_tiles(&mut self, w: &WindowElement, output: &Output, place: Rectangle<i32, Logical>) {
+        self.auto_stop_moving(w);
+        let would_tile = |o: Output| o != *output && self.auto_on(&o, self.showing(&o)) && !self.floats(w);
+        if !self.auto_tiled(w) && !self.window_output(w).is_some_and(would_tile) {
+            return;
+        }
+        self.bring_onto(w, output, place);
+        self.auto.changed();
+        self.auto_tick();
+    }
+
+    /// `w` kept to no display (`confined`): placed on another by hand, a
+    /// Scrolling column kept to the one it left was drawn on neither, and
+    /// stayed in that display's tiles. One still a column is kept to its
+    /// display again as the tiles are laid out.
+    fn unconfine(&mut self, w: &WindowElement) {
+        if self.auto.confined.remove(&w.id()) {
+            *w.meta().confined.borrow_mut() = None;
+        }
+    }
+
+    /// Where `w` goes locked into `tile` on `output` (`lock_slot_on`): the
+    /// tiles built round the locks and laid out with each window's least
+    /// size, as the next look does it. A move's outline shows it, so
+    /// letting go puts the window where the outline was (`snap`), not in
+    /// a half the window beside can't give up. None where `output` has no
+    /// room for windows.
+    pub(super) fn auto_lock_frame(&self, w: &WindowElement, output: &Output, tile: Tile) -> Option<Rectangle<i32, Logical>> {
+        let key = (self.showing(output), output.name());
+        let (area, gap, id) = (self.tile_area(output)?, self.tile_gap(), w.id());
+        let slot = |f: Part| fit(part(area, f, gap), self.min_frame(w), area);
+        // The locks as `lock_slot` leaves them.
+        let mut locks = self.auto.locked.get(&key).cloned().unwrap_or_default();
+        lock_into(&mut locks, id, tile);
+        let Some(tree) = self.auto.trees.get(&key) else { return Some(slot(tile.fraction())) };
+        // As `auto_output` keeps them: those of its windows, the oldest
+        // giving way where the locks would leave no room for the rest.
+        locks.retain(|(i, _)| *i == id || tree.contains(*i));
+        if tree.windows().iter().any(|i| !locks.iter().any(|(l, _)| l == i)) {
+            while locks.len() > 1 && covers_all(&locks) {
+                locks.remove(0);
+            }
+        }
+        // (Scrolling with room left for its strip, by the locks that are
+        // left: the slot as it is, `auto_apply_scrolling`.)
+        if self.layout_of(&key) == olo_protocol::TilingLayout::Scrolling && scrolling_free_part(&locks).is_some() {
+            return Some(slot(tile.fraction()));
+        }
+        let aspect = area.size.w as f32 / area.size.h.max(1) as f32;
+        let composed;
+        let built = if tree.contains(id) && self.auto.built_locked.get(&key) == Some(&locks) {
+            tree
+        } else {
+            composed = self.compose_locked(&key, tree, &locks, aspect).unwrap_or_else(|| tree.clone());
+            &composed
+        };
+        let windows: Vec<WindowElement> = built.windows().into_iter().filter_map(|i| if i == id { Some(w.clone()) } else { self.window_by_id(i) }).collect();
+        let mins = self.auto_mins(&windows, area);
+        let min = |i: u64| mins.get(&i).copied().unwrap_or((0.0, 0.0));
+        let f = layout(built, &min, Inset::of(area, gap)).into_iter().find_map(|(n, p)| (*n == Node::Window(id)).then_some(p))?;
+        Some(slot(f))
+    }
+
+    /// Tree `t` of `key` built again round `locked` (`compose_with_locks`),
+    /// its other tiles in the order it was last built in.
+    fn compose_locked(&self, key: &(u32, String), t: &Node, locked: &[(u64, Tile)], aspect: f32) -> Option<Node> {
+        let layout = self.layout_of(key);
+        let (place, _) = self.main_places(key);
+        let count = self.main_count_of(key);
+        let (ord_l, ord_p) = self.auto.built_as.get(key).map_or((layout, place), |(l, p, _)| (*l, *p));
+        let mut unlocked = Vec::new();
+        let mut away = Vec::new();
+        for n in in_order(ord_l, ord_p, t) {
+            if n == Node::hole() || n.is_gap() {
+                continue;
+            }
+            if let Node::Window(id) = n
+                && locked.iter().any(|(l, _)| *l == id)
+            {
+                continue;
+            }
+            if has_room(&n) {
+                unlocked.push(n);
+            } else {
+                away.push(n);
+            }
+        }
+        let m = self.auto.mains.get(key).copied().unwrap_or_default();
+        compose_with_locks(locked, unlocked, away, layout, place, count as usize, m, aspect)
+    }
+
+    /// `output`'s tiles, their locks, and the layout they are built in (Main
+    /// and Stack's place and count with it), as `auto_lock_frame` works a
+    /// slot out from them (with the windows' least sizes).
+    pub(super) fn auto_tiles_on(&self, output: &Output) -> (Option<&Node>, &[(u64, Tile)], BuiltAs) {
+        let key = (self.showing(output), output.name());
+        let built_as = (self.layout_of(&key), self.main_places(&key).0, self.main_count_of(&key));
+        (self.auto.trees.get(&key), self.auto.locked.get(&key).map_or(&[], Vec::as_slice), built_as)
     }
 
     /// Swap two auto-tiled windows in place (preserving any slot locks on their
@@ -3891,19 +4137,34 @@ impl<B: Backend + 'static> AnvilState<B> {
             return false;
         }
         let Some((key, mut tree)) = self.auto_take(a, "Swap Tiles") else { return false };
-        let (ia, ib) = (a.id(), b.id());
-        tree.swap(ia, ib);
-        if let Some(locks) = self.auto.locked.get_mut(&key) {
-            for (id, _) in locks.iter_mut() {
-                if *id == ia {
-                    *id = ib;
-                } else if *id == ib {
-                    *id = ia;
-                }
-            }
-        }
-        info!(window = ia, with = ib, "swapped auto-tiled windows via drag guide");
+        trade(&mut tree, self.auto.locked.get_mut(&key), a.id(), b.id());
+        info!(window = a.id(), with = b.id(), "swapped auto-tiled windows via drag guide");
         self.auto_put(key, tree);
+        true
+    }
+
+    /// `w`, in no tiles (held over `other`'s display, it came from one in
+    /// Standard mode), trades places with the tile `other`: it comes into
+    /// those tiles as any window does, and there the two trade tiles and
+    /// the locks on them. `was`: how it was before it was moved there, for
+    /// Undo Window Arrangement. False, with nothing traded, if that display
+    /// doesn't take it.
+    pub(super) fn auto_swap_in(&mut self, w: &WindowElement, other: &WindowElement, was: Option<Placed>) -> bool {
+        let Some(key) = self.tree_of(other) else { return false };
+        let Some(output) = self.space.outputs().find(|o| o.name() == key.1).cloned() else { return false };
+        let Some(area) = self.tile_area(&output).filter(|_| self.auto_on(&output, key.0) && !self.floats_on(w, &output)) else { return false };
+        // (Where `other` shows: a Scrolling column can be partly off the
+        // display.)
+        let place = self.space.element_geometry(other).and_then(|f| f.intersection(area)).unwrap_or(area);
+        if !self.auto_come_in(w, &output, place, None, was, "Swap Tiles") {
+            return false;
+        }
+        if let Some(tree) = self.auto.trees.get_mut(&key) {
+            trade(tree, self.auto.locked.get_mut(&key), w.id(), other.id());
+        }
+        info!(window = w.id(), with = other.id(), "swapped a window into the tiles via drag guide");
+        self.auto.dirty = true;
+        self.auto_tick();
         true
     }
 
@@ -4363,7 +4624,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             return false;
         };
         let locks = self.auto.locked.get(&key).cloned().unwrap_or_default();
-        self.auto.undo = Some(Undo::Tree(key.clone(), Some(tree.clone()), locks));
+        self.auto.undo = Some(Undo::Tree((key.clone(), Some(tree.clone()), locks)));
         self.arrangement_step("Balance Tiles", super::tiling::ArrangedKind::Auto);
         let mut ids = tree.windows();
         let order = |s: &Self, id: u64| {
@@ -4388,7 +4649,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let key = (self.showing(&output), output.name());
         if let Some(tree) = self.auto.trees.remove(&key) {
             let locks = self.auto.locked.get(&key).cloned().unwrap_or_default();
-            self.auto.undo = Some(Undo::Tree(key, Some(tree), locks));
+            self.auto.undo = Some(Undo::Tree((key, Some(tree), locks)));
             // (The arranger's step, its name kept: auto-tiling's to undo.)
             if let Some(a) = &mut self.arrangement {
                 a.kind = super::tiling::ArrangedKind::Auto;
@@ -4407,26 +4668,56 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     /// ⌃⌘Z after a change to the tiles: the tree as it was (again, as it
-    /// is now); after turning auto-tiling on, the mode there was, with the
-    /// windows as they were. False if the last arrangement wasn't auto-tiling's.
+    /// is now); after a window was locked in a slot of another display, it
+    /// goes back to its own, both displays' tiles as they were; after
+    /// turning auto-tiling on, the mode there was, with the windows as they
+    /// were. False if the last arrangement wasn't auto-tiling's, or the
+    /// display to go back to is out.
     pub fn auto_undo(&mut self) -> bool {
         match self.auto.undo.take() {
             None => false,
-            Some(Undo::Tree(key, before, before_locks)) => {
-                let now = self.auto.trees.remove(&key);
-                let now_locks = self.auto.locked.remove(&key).unwrap_or_default();
-                if let Some(t) = before {
-                    self.auto.trees.insert(key.clone(), t);
-                }
-                if !before_locks.is_empty() {
-                    self.auto.locked.insert(key.clone(), before_locks);
-                }
-                self.auto.built_locked.remove(&key);
-                self.auto.built_windows.remove(&key);
-                self.auto.undo = Some(Undo::Tree(key, now, now_locks));
+            Some(Undo::Tree(was)) => {
+                let now = self.auto_swap_tree(was);
+                self.auto.undo = Some(Undo::Tree(now));
                 self.auto.dirty = true;
                 self.auto_tick();
                 info!("undid an auto-tiling change");
+                true
+            }
+            // (Closed since: the tiles as they were, less its own.)
+            Some(Undo::Moved(w, home, trees)) if !w.alive() => {
+                let trees = trees.into_iter().map(|t| self.auto_swap_tree(t)).collect();
+                self.auto.undo = Some(Undo::Moved(w, home, trees));
+                self.auto.changed();
+                self.auto_tick();
+                true
+            }
+            Some(Undo::Moved(w, (ws, name), trees)) => {
+                let (Some(home), Some(here)) = (self.space.outputs().find(|o| o.name() == name).cloned(), self.display_of(&w)) else { return false };
+                let now = (self.workspace_of(&w), here.name());
+                let trees = trees.into_iter().map(|t| self.auto_swap_tree(t)).collect();
+                // (Where it is, for Redo, before it moves to that display.)
+                let was = self.placed(std::slice::from_ref(&w));
+                self.glide_handed_over(&w, |s| {
+                    s.auto_stop_moving(&w);
+                    s.unconfine(&w);
+                    if now != (ws, name) {
+                        s.move_to_display_workspace(&w, &home, ws);
+                    }
+                    s.undo_arrangement();
+                    if !was.is_empty() {
+                        s.arranged = was;
+                    }
+                    // (Its middle on that display, however large it still
+                    // is: the tiles there take it as it is over them.)
+                    if let Some(area) = s.tile_area(&home).filter(|_| s.auto_tiled(&w)) {
+                        s.bring_onto(&w, &home, area);
+                    }
+                    s.auto.undo = Some(Undo::Moved(w.clone(), now, trees));
+                    s.auto.changed();
+                    s.auto_tick();
+                });
+                info!("undid a move to another display's tiles");
                 true
             }
             Some(Undo::TurnedOn(ws, outputs, was)) => {
@@ -4441,6 +4732,21 @@ impl<B: Backend + 'static> AnvilState<B> {
                 true
             }
         }
+    }
+
+    /// The tree `was` in place of the one its key names now, and that one.
+    fn auto_swap_tree(&mut self, was: TreeWas) -> TreeWas {
+        let (key, tree, locks) = was;
+        let now = (key.clone(), self.auto.trees.remove(&key), self.auto.locked.remove(&key).unwrap_or_default());
+        self.auto.built_locked.remove(&key);
+        self.auto.built_windows.remove(&key);
+        if !locks.is_empty() {
+            self.auto.locked.insert(key.clone(), locks);
+        }
+        if let Some(t) = tree {
+            self.auto.trees.insert(key, t);
+        }
+        now
     }
 
     /// An arrangement not auto-tiling's was made: ⌃⌘Z undoes that now.
@@ -4463,24 +4769,47 @@ impl<B: Backend + 'static> AnvilState<B> {
         true
     }
 
+    /// Whether `w` is the tile being dragged, or one of its group.
+    pub(super) fn auto_in_hand(&self, w: &WindowElement) -> bool {
+        self.auto.moving.as_ref().is_some_and(|m| m == w || self.groups.mates(m).contains(w))
+    }
+
     /// The dragged tile let go: on the middle of another tile, they swap;
     /// on its edge, it goes beside it there (on another display too);
-    /// anywhere else, back to its tile.
+    /// anywhere else, back to its tile. One that was no tile yet
+    /// (`auto_units_all`) is one now, if the display it is on auto-tiles
+    /// it, and goes from there.
     pub fn auto_dropped(&mut self, w: &WindowElement, pointer: Point<f64, Logical>) {
+        self.glide_handed_over(w, |s| s.auto_let_go(w, pointer));
+    }
+
+    /// `auto_dropped`, its app still to be told if that ended a glide.
+    fn auto_let_go(&mut self, w: &WindowElement, pointer: Point<f64, Logical>) {
         if self.auto.moving.as_ref() != Some(w) {
-            return;
+            if self.auto_tiled(w) {
+                return;
+            }
+            // (Still gliding back to its own size under the pointer, it can
+            // be drawn over the display it came from: it is on the one it
+            // was going to, also once the glide has ended.)
+            if let Some((to, _)) = self.glide_goal(w)
+                && let Some(o) = self.frame_output(w, Some(to)).filter(|o| self.auto_on(o, self.showing(o)) && !self.floats_on(w, o))
+            {
+                self.bring_onto(w, &o, to);
+            }
+            self.auto.changed();
+            self.auto_tick();
+            if !self.auto_moving(w) {
+                return;
+            }
         }
         self.auto.moving = None;
         // A grab can redirect the glide from a previous placement under the pointer.
         // Once let go, the tiler owns the frame. (A size the tiler asks
         // tells the window it's resized no longer. If the tiler only moves
-        // it, `glide_stopped_in_place` tells it after.)
-        let glided = self.gliding(w);
+        // it, `glide_handed_over` tells it after.)
         self.glide_stop(w);
         self.auto_drop(w, pointer);
-        if glided {
-            self.glide_stopped_in_place(w);
-        }
     }
 
     /// `auto_dropped`, once the tile let go of is on no glide of its own.
@@ -4521,7 +4850,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         let mut before = self.auto.trees.remove(&from);
         let locks = self.auto.locked.get(&from).cloned().unwrap_or_default();
-        self.auto.undo = Some(Undo::Tree(from.clone(), before.clone(), locks));
+        self.auto.undo = Some(Undo::Tree((from.clone(), before.clone(), locks)));
         self.arrangement_step("Move Tile", super::tiling::ArrangedKind::Auto);
         if from == to && drop == Drop::Swap {
             if let Some(t) = before.as_mut() {
@@ -4580,7 +4909,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             && let Some(before) = self.auto.trees.remove(&a)
         {
             let locks = self.auto.locked.get(&a).cloned().unwrap_or_default();
-            self.auto.undo = Some(Undo::Tree(a.clone(), Some(before.clone()), locks));
+            self.auto.undo = Some(Undo::Tree((a.clone(), Some(before.clone()), locks)));
             self.arrangement_step("Tile With", super::tiling::ArrangedKind::Auto);
             let mut t = before.without(&|n| *n == Node::Window(other.id())).unwrap_or(Node::Window(w.id()));
             t.split_leaf(w.id(), Node::Window(other.id()), Cut::Columns, !w_left);
@@ -4626,7 +4955,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let Some(key) = self.tree_of(w) else { return };
         let Some(mut tree) = self.auto.trees.remove(&key) else { return };
         let locks = self.auto.locked.get(&key).cloned().unwrap_or_default();
-        self.auto.undo = Some(Undo::Tree(key.clone(), Some(tree.clone()), locks));
+        self.auto.undo = Some(Undo::Tree((key.clone(), Some(tree.clone()), locks)));
         self.arrangement_step("Resize Tiles", super::tiling::ArrangedKind::Auto);
         let parts: HashMap<u64, Part> = tree.windows().into_iter().filter_map(|i| Some((i, Self::custom_part(&self.window_by_id(i)?)?))).collect();
         // Where it can be: not past a window's least size (else the split

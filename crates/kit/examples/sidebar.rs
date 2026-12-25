@@ -53,7 +53,7 @@ fn pages() -> Vec<Row> {
     let slate = style::neutral_bar_rgba(&theme::palette());
     vec![
         Row::new("presentation", "Status").count("2", WARNING_AMBER).tip("2 agents need you"),
-        Row::new("idea", "Agent Pins").count("3", slate).tip("3 pins you haven’t seen"),
+        Row::new("idea", "Agent Pins").count("3", slate).tip("3 pins changed since you last looked"),
         Row::new("activity", "Activity").value("1,428"),
         Row::new("vault", "Vault"),
         Row::new("integrations", "MCPs & Skills"),

@@ -13,7 +13,9 @@ fn working(screen: &str) -> (CodexWaitPty, std::fs::File, usize) {
     let rig = CodexWaitPty::new(CliKind::Codex, false, screen, false);
     until("Codex at its first prompt", HANG_GUARD_SECS, &|| matches!(rig.state(), AgentState::Idle));
     let path = rig.dir.join("codex/orchard.jsonl");
-    let file = std::fs::File::create(&path).unwrap();
+    let mut file = std::fs::File::create(&path).unwrap();
+    // (Said to be the agent's by its first line, as Codex begins every rollout.)
+    writeln!(file, "{}", json!({"type":"session_meta","payload":{"id":"orchard","cwd":rig.dir.join("work")}})).unwrap();
     rig.install_record(&path, Some("lead"));
     rig.eng.hold_clock();
     rig.draw("working");
@@ -231,7 +233,7 @@ fn the_exit_reader_stops_at_codex_inputs_and_accepts_a_completion_without_a_resp
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("answers.jsonl");
     let mut file = std::fs::File::create(&path).unwrap();
-    let read = || crate::harness::extract_last_assistant_message(Some(&path), "• Earlier blue cards.");
+    let read = || crate::harness::extract_last_assistant_message(CliKind::Codex, Some(&path), "• Earlier blue cards.");
     let old = message(None, "Earlier blue cards.");
     for fence in [
         json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"new"}}),
@@ -262,7 +264,7 @@ fn an_empty_completion_keeps_the_current_answer_at_the_prompt_and_on_exit() {
         rig.draw("quit");
         until("the terminal exit", HANG_GUARD_SECS, &|| !events_of(&rig.eng, EventKind::AgentExited).is_empty());
         assert_eq!(events_of(&rig.eng, EventKind::AgentExited)[0].last_message.as_deref(), Some("Four."));
-        assert_eq!(crate::harness::extract_last_assistant_message(Some(&rig.dir.join("codex/orchard.jsonl")), ""), Some("Four.".to_owned()));
+        assert_eq!(crate::harness::extract_last_assistant_message(CliKind::Codex, Some(&rig.dir.join("codex/orchard.jsonl")), ""), Some("Four.".to_owned()));
     }
 }
 
@@ -302,7 +304,7 @@ fn the_exit_reader_never_crosses_a_user_row_an_abort_or_an_unknown_phase() {
     let dir = short_test_dir("null");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("answers.jsonl");
-    let read = || crate::harness::extract_last_assistant_message(Some(&path), "• Four.");
+    let read = || crate::harness::extract_last_assistant_message(CliKind::Codex, Some(&path), "• Four.");
     let answer = message(Some("final_answer"), "Four.");
     let empty = json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"new","last_agent_message":null}});
     for fence in [
@@ -409,7 +411,7 @@ mod joined_reader {
         append(&r, r#"{"type":"event_msg","payload":{"type":"item_completed","turn_id":"red","item":{"type":"UserMessage","content":[{"type":"text","text":"Again"}]}}}"#);
         append(&r, r#"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"blue","last_agent_message":null}}"#);
         let forward = r.codex_exit((0, 0)).map(|answer| answer.text);
-        let reverse = crate::harness::extract_last_assistant_message(Some(&r.path), "");
+        let reverse = crate::harness::extract_last_assistant_message(CliKind::Codex, Some(&r.path), "");
         assert_eq!((forward, reverse), (Some("Six.".into()), Some("Six.".into())));
     }
 
@@ -537,7 +539,7 @@ mod joined_reader {
                 append(&r, &json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"blue","last_agent_message":completion}}).to_string());
                 r.read_on();
                 let forward = r.clone().codex_exit((0, 0)).map(|a| a.text);
-                let reverse = crate::harness::extract_last_assistant_message(Some(&r.path), &screen);
+                let reverse = crate::harness::extract_last_assistant_message(CliKind::Codex, Some(&r.path), &screen);
                 let Decision::End(answer) = r.codex_end(&AgentState::Working, &AgentState::Idle, &screen, None, Instant::now(), Duration::ZERO) else { panic!("missing completion") };
                 let end = answer.map(|a| {
                     assert!(a.from_record);
@@ -579,7 +581,7 @@ mod joined_reader {
         append(&r, &response("", None));
         let exit = r.codex_exit((0, 0)).unwrap();
         assert_eq!(exit.text, FRUIT);
-        assert_eq!(crate::harness::extract_last_assistant_message(Some(&r.path), "").as_deref(), Some(FRUIT));
+        assert_eq!(crate::harness::extract_last_assistant_message(CliKind::Codex, Some(&r.path), "").as_deref(), Some(FRUIT));
     }
 
     #[test]
@@ -634,7 +636,7 @@ mod joined_reader {
                 }
             }
             let forward = r.clone().codex_exit((0, 0)).map(|a| a.text);
-            let reverse = crate::harness::extract_last_assistant_message(Some(&r.path), "");
+            let reverse = crate::harness::extract_last_assistant_message(CliKind::Codex, Some(&r.path), "");
             if [forward.as_deref(), reverse.as_deref()] != [expected; 2] {
                 differences.push((label, forward, reverse, expected));
             }
@@ -644,7 +646,7 @@ mod joined_reader {
             let (_dir, mut r) = rollout(&format!("{START}\n{row}"));
             assert!(r.under_way_now());
             assert!(r.codex_exit((0, 0)).is_none());
-            assert!(crate::harness::extract_last_assistant_message(Some(&r.path), "").is_none());
+            assert!(crate::harness::extract_last_assistant_message(CliKind::Codex, Some(&r.path), "").is_none());
         }
     }
 }

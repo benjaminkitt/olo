@@ -10,8 +10,8 @@ use std::{
 
 pub(crate) mod pager;
 
-use olo_protocol::shortcuts::CommandShortcut;
-use olo_protocol::{Event, NightLightMode, OutputConfig, OutputInfo, Settings, ThemePreference, WindowInfo};
+use olo_protocol::shortcuts::{COMMANDS_ON, CommandShortcut, KeysOn, cannot_lock, commands_on, name_as, name_commands, read_commands};
+use olo_protocol::{Event, KeyboardSettings, NightLightMode, OutputConfig, OutputInfo, Settings, ThemePreference, WindowInfo};
 use olo_theme::ThemeMode;
 use smithay::{
     backend::renderer::Color32F,
@@ -288,11 +288,22 @@ pub struct WindowMeta {
     /// In the scratchpad (`to-scratchpad`): floating, hidden until
     /// `scratchpad` shows it over the active workspace.
     pub scratch: Cell<bool>,
-    /// Kept to one display (its connector and area): drawn and found under
-    /// the pointer there alone, and on it whatever part of it is past its
-    /// edges (a column of the Scrolling layout scrolled out of view, which
-    /// would otherwise show on the display beside it).
-    pub confined: RefCell<Option<(String, Rectangle<i32, Logical>)>>,
+    /// Kept to one display: drawn and found under the pointer there alone
+    /// (`WindowElement::kept_to`), and on it whatever part of it is past
+    /// its edges (a column of the Scrolling layout scrolled out of view,
+    /// which would otherwise show on the display beside it).
+    pub confined: RefCell<Option<Confined>>,
+}
+
+/// The display a window is kept to (`WindowMeta::confined`).
+#[derive(Debug, Clone)]
+pub struct Confined {
+    /// Its connector, and its frame.
+    pub output: String,
+    pub screen: Rectangle<i32, Logical>,
+    /// The part of it the window's column scrolls in: all of it, or what
+    /// the locked slots leave.
+    pub strip: Rectangle<i32, Logical>,
 }
 
 /// How long after Olo asked a window to close its going is the person's
@@ -460,6 +471,19 @@ impl WindowElement {
         self.user_data().get::<WindowMeta>().unwrap()
     }
 
+    /// Where it is drawn and found under the pointer, if it is kept to a
+    /// display (`WindowMeta::confined`): the strip its column scrolls in,
+    /// or while it is zoomed or full screen (asked to be, or still drawn
+    /// so) the whole display, over the locked slots too.
+    pub fn kept_to(&self) -> Option<Rectangle<i32, Logical>> {
+        use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
+        let kept = self.meta().confined.borrow();
+        let kept = kept.as_ref()?;
+        let smithay::desktop::WindowSurface::Wayland(t) = self.0.underlying_surface();
+        let zoomed = || t.with_pending_state(|s| s.states.contains(State::Maximized)) || t.with_committed_state(|s| s.is_some_and(|s| s.states.contains(State::Maximized)));
+        Some(if self.meta().fullscreen.get() || zoomed() { kept.screen } else { kept.strip })
+    }
+
     pub fn id(&self) -> u64 {
         self.meta().id
     }
@@ -537,70 +561,818 @@ pub fn greeter_session() -> bool {
     *GREETER.get_or_init(|| std::env::var_os("OLO_GREETER").is_some())
 }
 
-/// The person's command shortcuts. Only when `commands.json` doesn't
-/// exist yet are those an earlier build kept in the settings
+/// The person's command shortcuts. `keyboard` is that part of the settings,
+/// and `raw` the same part as it is written in their file. Only when `commands.json`
+/// doesn't exist yet are those an earlier build kept in the settings
 /// (`keyboard.commands`) taken from there and saved apart. A file that
-/// exists but can't be read or parsed gives none, and the settings' copy
-/// is never read again once the file exists, even empty.
-pub fn load_commands() -> Vec<CommandShortcut> {
+/// exists but can't be read or parsed gives none and stays as it is. The
+/// settings' copy is never read again once the file can be, even empty.
+///
+/// Those from before shortcuts went by the keyboard's layout stay on the
+/// keys they were on. They are named by the `letters` of the layout they
+/// were recorded on, once xkb can load it (None: it can't). That is the
+/// layout in `raw` until the settings say another: `keyboard` has the
+/// defaults where the rest of them couldn't be read. For those in
+/// `commands.json` the settings are read again ([`recorded_by_the_settings`]).
+/// What can't be done yet is left for the next start ([`EARLIER_COMMANDS`]).
+pub fn load_commands(keyboard: &KeyboardSettings, raw: &str, letters: impl Fn(&KeyboardSettings) -> Option<olo_protocol::letters::Letters>) -> Vec<CommandShortcut> {
     if greeter_session() {
         return Vec::new();
     }
+    let on = serde_json::from_str(raw).ok().and_then(|raw| commands_on(&raw)).unwrap_or_else(|| (keyboard.layout.clone(), keyboard.variant.clone()));
+    let mut file = COMMANDS_FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let has = InSettings::of(raw);
+    let found = find_commands(EarlierCommands { on, in_settings: has.commands.clone(), unread: false }, letters, &mut file, false);
+    *EARLIER_COMMANDS.lock().unwrap() = found.earlier;
+    hold_settings_file().has = has;
+    found.commands
+}
+
+/// `commands.json` as app_server last read it or wrote it: where it is
+/// something else by now, or gone, another program did that. None: there was
+/// none yet. A list that nobody got, as the settings couldn't be read for it,
+/// isn't in here. Held by the thread that reads it or writes it.
+static COMMANDS_FILE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Which list of commands app_server has, by a number: another one with each
+/// list a client saves, and with each it takes from another program's file.
+/// Changed only by the thread that has [`COMMANDS_FILE`].
+static COMMANDS_LIST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// What `commands.json` says. None: there is no such file.
+fn commands_text() -> Result<Option<String>, String> {
+    text_in(&commands_path()).map_err(|e| e.to_string())
+}
+
+/// What the file at `path` says. None: there is no such file. (A folder in its
+/// place says nothing either. A link does, on a disk that isn't there.)
+fn text_in(path: &std::path::Path) -> std::io::Result<Option<String>> {
+    use std::io::ErrorKind::{IsADirectory, NotFound};
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if matches!(e.kind(), NotFound | IsADirectory) && !path.is_symlink() => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn commands_in(text: &str) -> Result<Vec<CommandShortcut>, String> {
+    serde_json::from_str(text).map_err(|e| format!("malformed at line {}, column {}", e.line(), e.column())).and_then(read_commands)
+}
+
+/// What `commands.json` has, or where there is none the settings, and what
+/// is left to do of an earlier version's.
+struct FoundCommands {
+    commands: Vec<CommandShortcut>,
+    earlier: Option<EarlierCommands>,
+}
+
+/// [`load_commands`], with what the settings file has of an `earlier`
+/// version. Reads files, and may write one and compile a layout. `file` is
+/// what [`COMMANDS_FILE`] holds, and `wait` is for [`save_commands`].
+///
+/// Commands in `commands.json` that don't say their layout are on the one that
+/// the settings file has with them ([`recorded_by_the_settings`]), or on the
+/// one in `earlier` if that says none. It is asked for each list that is read
+/// there, and again before the list is written with it. Where it can't be read
+/// the list isn't either, and stays as it is. `file` is then what it was before,
+/// also if the list could be read once: a save must look at it again.
+fn find_commands(mut earlier: EarlierCommands, letters: impl Fn(&KeyboardSettings) -> Option<olo_protocol::letters::Letters>, file: &mut Option<String>, wait: bool) -> FoundCommands {
     let path = commands_path();
-    match std::fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
-            warn!(line = e.line(), column = e.column(), category = ?e.classify(), "ignoring malformed command shortcuts");
-            Vec::new()
-        }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let earlier: Vec<CommandShortcut> = std::fs::read_to_string(config_path())
-                .ok()
-                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-                .and_then(|mut v| v.get_mut("keyboard")?.get_mut("commands").map(serde_json::Value::take))
-                .and_then(|v| serde_json::from_value(v).ok())
-                .unwrap_or_default();
-            if !earlier.is_empty()
-                && let Err(e) = save_commands(&earlier)
-            {
-                warn!(path = %path.display(), "could not move command shortcuts out of the settings: {e}");
+    let (on, had) = (earlier.on.clone(), file.clone());
+    loop {
+        let in_settings = || earlier.in_settings.as_deref().map_or(Ok(Vec::new()), commands_in).map_err(|e| format!("in the settings: {e}"));
+        let text = commands_text();
+        let no_file = matches!(text, Ok(None));
+        let read = || {
+            let saved = text.clone()?.map_or_else(in_settings, |text| commands_in(&text))?;
+            let undated = !no_file && need_layout(&saved);
+            let said = if undated { recorded_by_the_settings().map_err(|e| format!("the settings may say which layout they were recorded on: {e}"))? } else { None };
+            Ok::<_, String>((saved, undated, said))
+        };
+        let (saved, undated, said) = match read() {
+            Ok(read) => read,
+            Err(why) => {
+                warn!(path = %path.display(), "could not read command shortcuts: {why}");
+                *file = had;
+                return FoundCommands { commands: Vec::new(), earlier: Some(EarlierCommands { on, unread: true, ..earlier }) };
             }
-            earlier
+        };
+        (earlier.unread, *file) = (false, text.unwrap_or_default());
+        // (The file may be gone when it is read again. The settings' copy
+        // doesn't come back for that.)
+        if !no_file {
+            earlier.in_settings = None;
         }
-        Err(e) => {
-            warn!(path = %path.display(), "could not read command shortcuts: {e}");
-            Vec::new()
+        earlier.on = said.clone().unwrap_or_else(|| on.clone());
+        let from = file.clone().or_else(|| earlier.in_settings.clone());
+        let mut commands = saved.clone();
+        for command in &mut commands {
+            command.recorded_on(&earlier.on);
+        }
+        name_commands(&mut commands, |layout, variant| letters(&KeyboardSettings { layout: layout.into(), variant: variant.into(), ..Default::default() }));
+        if commands == saved && (commands.is_empty() || !no_file) {
+            return FoundCommands { commands, earlier: None };
+        }
+        let same = || !undated || recorded_by_the_settings().is_ok_and(|now| now == said);
+        match save_commands(&commands, None, from.as_deref(), file, wait, same) {
+            Ok(()) => return FoundCommands { commands, earlier: None },
+            // (There are others by now: those are read.)
+            Err(NotSaved::Changed) => {}
+            Err(NotSaved::Failed(e)) => {
+                warn!(path = %path.display(), "could not save the command shortcuts of an earlier version: {e}");
+                return FoundCommands { commands, earlier: Some(earlier) };
+            }
         }
     }
 }
 
-/// `commands` written to `commands_path`, through a temporary file of
-/// this process's own in the same folder, renamed into place.
-pub(crate) fn save_commands(commands: &[CommandShortcut]) -> std::io::Result<()> {
-    write_private_file(commands_path(), serde_json::to_vec_pretty(commands)?)
+/// Where an earlier version kept the command shortcuts in the settings'
+/// `keyboard`. Both this and [`COMMANDS_ON`] are in the settings file for as
+/// long as [`EARLIER_COMMANDS`] is, and until a thread has taken them out of
+/// it ([`tidy_settings`]).
+const COMMANDS_IN_SETTINGS: &str = "commands";
+
+/// Command shortcuts of an earlier version that couldn't be read, or written
+/// to `commands.json` with the layout they were recorded on. Set as they are
+/// loaded, and by the thread that has [`COMMANDS_FILE`] as soon as it knows
+/// more. (Held to look at it and never while a file is written: the loop
+/// saves the settings with it.)
+static EARLIER_COMMANDS: std::sync::Mutex<Option<EarlierCommands>> = std::sync::Mutex::new(None);
+
+/// The settings file, as far as app_server knows it. Held while app_server
+/// puts that file in place, and by a thread for the rename and no longer: the
+/// loop waits for it to save the settings.
+static SETTINGS_FILE: std::sync::Mutex<SettingsFile> = std::sync::Mutex::new(SettingsFile { has: InSettings { commands: None, on: None, said: None }, older: false, saved: 0 });
+
+struct SettingsFile {
+    /// What app_server read in it as it started, or wrote there itself, and
+    /// hasn't taken out since. Only that may be taken out. What a thread finds
+    /// there and leaves was put there by another program, and nobody has read
+    /// it.
+    has: InSettings,
+    /// It is from before shortcuts went by the letter
+    /// ([`KeyboardSettings::from_before_letters`]).
+    older: bool,
+    /// How many times the loop has saved it.
+    saved: u64,
 }
 
-fn write_private_file(path: PathBuf, bytes: Vec<u8>) -> std::io::Result<()> {
+fn hold_settings_file() -> std::sync::MutexGuard<'static, SettingsFile> {
+    SETTINGS_FILE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The fields of an object in a file, each as it is written there.
+type Fields = std::collections::BTreeMap<String, Box<serde_json::value::RawValue>>;
+
+fn fields(text: &str) -> serde_json::Result<Fields> {
+    serde_json::from_str(text)
+}
+
+/// The settings in `text` with another `keyboard`.
+fn with_keyboard(mut settings: Fields, keyboard: &Fields) -> serde_json::Result<String> {
+    settings.insert("keyboard".into(), serde_json::value::RawValue::from_string(serde_json::to_string_pretty(keyboard)?)?);
+    serde_json::to_string_pretty(&settings)
+}
+
+/// An earlier version's commands in the settings file.
+#[derive(Clone, Default, PartialEq)]
+struct InSettings {
+    /// As they are written there. (A number in what a newer Olo has beside
+    /// one may be longer than this one can hold.)
+    commands: Option<String>,
+    /// The layout they were recorded on, and its variant, where one of them
+    /// doesn't say its own ([`commands_on`]).
+    on: Option<(String, String)>,
+    /// What [`COMMANDS_ON`] says.
+    said: Option<(String, String)>,
+}
+
+impl InSettings {
+    /// Of the settings' `keyboard`, as it is written there.
+    fn of(keyboard: &str) -> InSettings {
+        let fields = fields(keyboard).unwrap_or_default();
+        let commands = fields.get(COMMANDS_IN_SETTINGS).map(|rows| rows.get().to_owned());
+        let say = commands.as_ref().is_none_or(|rows| commands_in(rows).is_ok_and(|rows| rows.iter().all(|c| c.recorded_on.is_some())));
+        let on = if say { None } else { serde_json::from_str(keyboard).ok().and_then(|keyboard| commands_on(&keyboard)) };
+        InSettings { commands, on, said: fields.get(COMMANDS_ON).and_then(|on| serde_json::from_str(on.get()).ok()) }
+    }
+}
+
+/// The settings file as it is there: which one (they may be a link), its
+/// permissions and what it says.
+#[derive(PartialEq)]
+struct SettingsThere {
+    path: PathBuf,
+    mode: u32,
+    text: String,
+}
+
+impl SettingsThere {
+    /// None: nothing has their name.
+    fn read() -> std::io::Result<Option<SettingsThere>> {
+        use std::{io::Read, os::unix::fs::PermissionsExt};
+        let name = config_path();
+        let path = match name.canonicalize() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !name.is_symlink() => return Ok(None),
+            path => path?,
+        };
+        let (mut file, mut text) = (std::fs::File::open(&path)?, String::new());
+        file.read_to_string(&mut text)?;
+        Ok(Some(SettingsThere { mode: file.metadata()?.permissions().mode(), path, text }))
+    }
+}
+
+/// Whether a thread is at [`tidy_settings`], and whether it is asked to look
+/// once more. (Never held while a file is read or written.)
+static TIDYING: std::sync::Mutex<Tidying> = std::sync::Mutex::new(Tidying { asked: false, under_way: false });
+
+struct Tidying {
+    asked: bool,
+    under_way: bool,
+}
+
+fn hold_tidying() -> std::sync::MutexGuard<'static, Tidying> {
+    TIDYING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether nobody is at it or asked to be.
+#[cfg(test)]
+pub(crate) fn settings_are_tidy() -> bool {
+    let tidying = hold_tidying();
+    !tidying.asked && !tidying.under_way
+}
+
+/// [`tidy_settings`] by a thread, as Olo starts. `older`: the settings are
+/// from before shortcuts went by the letter.
+pub(crate) fn tidy_settings_soon(older: bool) {
+    let mut file = hold_settings_file();
+    file.older = older;
+    if !older && file.has == InSettings::default() {
+        return;
+    }
+    drop(file);
+    hold_tidying().asked = true;
+    if let Err(e) = std::thread::Builder::new().name("tidy-settings".into()).spawn(tidy_settings) {
+        warn!("could not bring the settings of an earlier version up to date: {e}");
+    }
+}
+
+/// Bring what an earlier version left in the settings file up to date there.
+/// Its command shortcuts go once they are in `commands.json`, or were never
+/// the ones to go by because there is such a file: they were back at the next
+/// start if that file was gone. Its other shortcuts get the names they have
+/// here.
+///
+/// This reads and writes files, so the loop never does it, and no client waits
+/// for it. One thread at a time does it, for whoever asked meanwhile too.
+/// Where it fails it is tried again with the next save of the commands, or the
+/// loop saves the settings as they are here before that.
+fn tidy_settings() {
+    if std::mem::replace(&mut hold_tidying().under_way, true) {
+        return;
+    }
+    loop {
+        let mut tidying = hold_tidying();
+        if !std::mem::take(&mut tidying.asked) {
+            tidying.under_way = false;
+            return;
+        }
+        drop(tidying);
+        loop {
+            match tidy_once() {
+                Ok(()) => break,
+                // (Another program or the loop wrote it meanwhile. It is read again.)
+                Err(NotSaved::Changed) => {}
+                Err(NotSaved::Failed(e)) => {
+                    warn!(path = %config_path().display(), "could not bring the settings of an earlier version up to date: {e}");
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn tidy_once() -> Result<(), NotSaved> {
+    let file = hold_settings_file();
+    let (had, older, saved) = (file.has.clone(), file.older, file.saved);
+    drop(file);
+    if !older && had == InSettings::default() {
+        return Ok(());
+    }
+    let Some(there) = SettingsThere::read()? else { return Ok(()) };
+    let undated = commands_need_layout();
+    let Some((text, has)) = tidied(&there.text, &had, older, undated)? else { return Ok(()) };
+    let same = || if SettingsThere::read()?.as_ref() == Some(&there) && commands_need_layout() == undated { Ok(()) } else { Err(NotSaved::Changed) };
+    // (Whatever waits for a disk comes before this is held: the loop can still
+    // save them until then. If it did, that is known.)
+    let hold = || {
+        let file = hold_settings_file();
+        if file.saved == saved { Ok(file) } else { Err(NotSaved::Changed) }
+    };
+    let (_folder, mut file) = replace_config_file(&there.path, there.mode, text.as_bytes(), true, same, hold)?;
+    (file.has, file.older) = (has, false);
+    Ok(())
+}
+
+/// Whether one of `commands` doesn't say which layout its keys were recorded
+/// on.
+fn need_layout(commands: &[CommandShortcut]) -> bool {
+    commands.iter().any(|c| c.recorded_on.is_none())
+}
+
+/// Whether a command in `commands.json` doesn't say its layout, or may not, as
+/// the file can't be read. The settings say it then ([`COMMANDS_ON`]), and
+/// there is one after a start only if another program put it there.
+fn commands_need_layout() -> bool {
+    commands_text().and_then(|text| text.map_or(Ok(Vec::new()), |text| commands_in(&text))).map_or(true, |commands| need_layout(&commands))
+}
+
+/// The layout that such commands were recorded on, by the settings file as it
+/// is now ([`commands_on`]). What that says of an earlier version's commands
+/// ([`EARLIER_COMMANDS`]) that were read isn't meant for others. None: it says
+/// none.
+fn recorded_by_the_settings() -> std::io::Result<Option<(String, String)>> {
+    let Some(there) = SettingsThere::read()? else { return Ok(None) };
+    let Some(keyboard) = fields(&there.text)?.remove("keyboard") else { return Ok(None) };
+    let mut keyboard: serde_json::Value = serde_json::from_str(keyboard.get())?;
+    let read = EARLIER_COMMANDS.lock().unwrap().clone().filter(|earlier| !earlier.unread);
+    if read.is_some_and(|earlier| commands_on(&keyboard) == Some(earlier.on))
+        && let Some(keyboard) = keyboard.as_object_mut()
+    {
+        keyboard.remove(COMMANDS_ON);
+    }
+    Ok(commands_on(&keyboard))
+}
+
+/// The settings in `text` as [`tidy_settings`] leaves them, and what may be
+/// taken out of them later ([`SettingsFile::has`]). None: they stay as they are.
+/// Whatever it doesn't change is as it is written there: a backup may have
+/// been restored since app_server read them. So are commands that aren't those
+/// they `had`, or were recorded on another layout, and a layout that they
+/// hadn't, or that commands in their own file are `undated` without.
+fn tidied(text: &str, had: &InSettings, older: bool, undated: bool) -> std::io::Result<Option<(String, InSettings)>> {
+    use serde_json::value::to_raw_value;
+    let mut settings = fields(text)?;
+    let mut keyboard = settings.get("keyboard").map_or(Ok(Fields::new()), |keyboard| fields(keyboard.get()))?;
+    let there = settings.get("keyboard").map(|keyboard| InSettings::of(keyboard.get())).unwrap_or_default();
+    let needed = EARLIER_COMMANDS.lock().unwrap().clone();
+    let gone = there.commands.is_some() && (&there.commands, &there.on) == (&had.commands, &had.on) && needed.as_ref().is_none_or(|e| e.in_settings.is_none());
+    if gone {
+        keyboard.remove(COMMANDS_IN_SETTINGS);
+    }
+    // (Those in `commands.json` may need it still, or another. One that is new
+    // there goes only with the commands it is said of.)
+    let on = needed.map(|e| e.on);
+    let known = there.said == had.said || gone && there.said == there.on;
+    let named = there.said.is_some() && known && there.said != on && (on.is_some() || !undated) && (gone || there.commands.is_none());
+    if named {
+        keyboard.remove(COMMANDS_ON);
+        if let Some(on) = &on {
+            keyboard.insert(COMMANDS_ON.into(), to_raw_value(on)?);
+        }
+    }
+    let mut renamed = false;
+    if older && let Ok(mut now) = serde_json::from_str::<Settings>(text) {
+        let before = serde_json::to_value(&now.keyboard)?;
+        normalize_loaded_settings(&mut now);
+        renamed = now.keyboard.from_before_letters(crate::computer_layout::letters);
+        if renamed {
+            // (From before keyboard profiles, and in the profile by now:
+            // `Settings::migrate`.)
+            settings.remove("shortcuts");
+            keyboard.retain(|field, _| !["command_key", "caps_lock_control", "find_on_command_tap"].contains(&field.as_str()));
+            keyboard = fields(patched(Some(&to_raw_value(&keyboard)?), &before, &serde_json::to_value(&now.keyboard)?)?.get())?;
+        }
+    }
+    if !gone && !named && !renamed {
+        return Ok(None);
+    }
+    // (Not what is in there now: that may be a backup's, which nobody has read.)
+    let said = if named { on } else { had.said.clone().filter(|_| !gone || there.said == had.said) };
+    let left = if gone { InSettings::default() } else { had.clone() };
+    Ok(Some((with_keyboard(settings, &keyboard)?, InSettings { said, ..left })))
+}
+
+/// `there` with whatever is another in `after` than it is in `before`. All
+/// else stays as it is written there, also what this Olo doesn't know.
+fn patched(there: Option<&serde_json::value::RawValue>, before: &serde_json::Value, after: &serde_json::Value) -> serde_json::Result<Box<serde_json::value::RawValue>> {
+    use serde_json::{
+        Value,
+        value::{RawValue, to_raw_value},
+    };
+    let Some(there) = there else { return to_raw_value(after) };
+    if before == after {
+        return Ok(there.to_owned());
+    }
+    match (before, after) {
+        (Value::Object(had), Value::Object(has)) => {
+            if let Ok(mut all) = fields(there.get()) {
+                all.retain(|field, _| has.contains_key(field) || !had.contains_key(field));
+                for (field, value) in has.iter().filter(|(field, value)| had.get(*field) != Some(*value)) {
+                    let one = patched(all.get(field).map(|one| &**one), had.get(field).unwrap_or(&Value::Null), value)?;
+                    all.insert(field.clone(), one);
+                }
+                return to_raw_value(&all);
+            }
+        }
+        (Value::Array(had), Value::Array(has)) => {
+            if let Ok(all) = serde_json::from_str::<Vec<Box<RawValue>>>(there.get())
+                && all.len() == had.len()
+            {
+                let one = |(has, was): (&Value, Option<usize>)| was.map_or_else(|| to_raw_value(has), |at| patched(Some(&all[at]), &had[at], has));
+                return to_raw_value(&has.iter().zip(entries_before(had, has)).map(one).collect::<Result<Vec<_>, _>>()?);
+            }
+        }
+        _ => {}
+    }
+    to_raw_value(after)
+}
+
+/// Which entry of the list `had` each of `has` was: the same one, or a profile
+/// by its name. No two were the same one. (Some have gone from between them,
+/// and others came.)
+fn entries_before(had: &[serde_json::Value], has: &[serde_json::Value]) -> Vec<Option<usize>> {
+    use serde_json::Value;
+    let (mut left, mut was) = ((0..had.len()).collect::<Vec<_>>(), vec![None; has.len()]);
+    type Same = fn(&Value, &Value) -> bool;
+    let named: Same = |a, b| a.get("name").is_some_and(|name| b.get("name") == Some(name));
+    for alike in [Value::eq as Same, named] {
+        for (has, was) in has.iter().zip(&mut was).filter(|(_, was)| was.is_none()) {
+            *was = left.iter().position(|&at| alike(&had[at], has)).map(|at| left.remove(at));
+        }
+    }
+    was
+}
+
+#[derive(Clone)]
+struct EarlierCommands {
+    /// The layout those that don't say were recorded on, and its variant.
+    on: (String, String),
+    /// As that version's settings have them, where they do: maybe their
+    /// only copy.
+    in_settings: Option<String>,
+    /// What there is couldn't be read. It may be all there is, so it is
+    /// never written over ([`AnvilState::set_commands`]).
+    unread: bool,
+}
+
+/// Which of `now` each of `commands` was, before a client changed them. That is
+/// the one with its name, program and keys, where there is one: nobody changed
+/// it. For the others it is one with the same name and program, then one with
+/// its program, then one with its name, and of two like that the one that has
+/// a key of its. No two were the same one.
+fn before_the_change(commands: &[CommandShortcut], now: &[CommandShortcut]) -> Vec<Option<usize>> {
+    let mut left: Vec<usize> = (0..now.len()).collect();
+    let mut was = vec![None; commands.len()];
+    type Same = fn(&CommandShortcut, &CommandShortcut) -> bool;
+    let shares: Same = |c, had| c.keys.iter().any(|keys| had.keys.contains(keys));
+    let named: Same = |c, had| c.name == had.name;
+    let starts: Same = |c, had| c.command == had.command;
+    let alike: [&[Same]; 7] = [&[CommandShortcut::is], &[named, starts, shares], &[named, starts], &[starts, shares], &[starts], &[named, shares], &[named]];
+    for alike in alike {
+        for (c, was) in commands.iter().zip(&mut was).filter(|(_, was)| was.is_none()) {
+            *was = left.iter().position(|&at| alike.iter().all(|same| same(c, &now[at]))).map(|at| left.remove(at));
+        }
+    }
+    was
+}
+
+/// A client from before `recorded_on` sent these `commands`: it has left out
+/// that, and whatever else it didn't know a row has. Each has them again from
+/// the one it was in `now`, but for keys it was given since.
+fn keep_unknown(commands: &mut [CommandShortcut], now: &[CommandShortcut]) {
+    let was = before_the_change(commands, now);
+    for (c, was) in commands.iter_mut().zip(was).filter(|(c, _)| c.recorded_on.is_none()) {
+        let was = was.map(|at| &now[at]);
+        let waited = was.iter().flat_map(|had| had.recorded_on.iter().flatten());
+        c.recorded_on = Some(waited.filter(|r| c.keys.contains(&r.keys)).cloned().collect());
+        for (field, value) in was.iter().flat_map(|had| &had.others) {
+            c.others.entry(field.clone()).or_insert_with(|| value.clone());
+        }
+    }
+}
+
+/// Why [`save_commands`] didn't.
+#[derive(Debug)]
+enum NotSaved {
+    /// Another program has put other commands there, or taken them away.
+    Changed,
+    Failed(std::io::Error),
+}
+
+/// `commands`, written to `commands_path`, through a temporary file of this
+/// process's own in the same folder, renamed into place. `file` is what
+/// [`COMMANDS_FILE`] holds: what is there must be that until the very end, as
+/// a backup may be restored while the disk takes the temporary file. Whoever
+/// is putting a file there is waited for, or with `wait` false (as app_server
+/// starts) nothing is saved. Whatever else `commands` go by must be the `same`
+/// by then too. `now` and `from` are for [`commands_written`].
+fn save_commands(commands: &[CommandShortcut], now: Option<&[CommandShortcut]>, from: Option<&str>, file: &mut Option<String>, wait: bool, same: impl FnOnce() -> bool) -> Result<(), NotSaved> {
+    let text = commands_written(commands, now, from).map_err(|e| NotSaved::Failed(e.into()))?;
+    let same = || if commands_text().is_ok_and(|there| there == *file) && same() { Ok(()) } else { Err(NotSaved::Changed) };
+    replace_config_file(&commands_path(), 0o600, text.as_bytes(), wait, same, || Ok(()))?;
+    *file = Some(text);
+    Ok(())
+}
+
+/// What `commands.json` says of `commands`, which come `from` the list written
+/// there. That was `now` until a client changed it (None: nobody did, and each
+/// is the row of its own number). What a newer Olo has in a row is as it is
+/// written in that list, since a number there may be longer than this one can
+/// hold ([`Rows::written`]). Where that can't be known, it is an error, and
+/// nothing is saved.
+fn commands_written(commands: &[CommandShortcut], now: Option<&[CommandShortcut]>, from: Option<&str>) -> serde_json::Result<String> {
+    use serde_json::value::{RawValue, to_raw_value};
+    #[derive(serde::Serialize)]
+    #[serde(untagged)]
+    enum Row<'a> {
+        Known(&'a CommandShortcut),
+        AsWritten(Fields),
+    }
+    let texts: Vec<Fields> = from.and_then(|from| serde_json::from_str(from).ok()).unwrap_or_default();
+    let had = from.and_then(|from| commands_in(from).ok()).unwrap_or_default();
+    let list = || texts.iter().zip(&had).enumerate();
+    // (The keys that wait in each row, and how that is written.)
+    let texts_of = |row: &Fields| -> Vec<Box<RawValue>> { row.get("recorded_on").and_then(|all| serde_json::from_str(all.get()).ok()).unwrap_or_default() };
+    let waiting: Vec<Vec<_>> = list().map(|(_, (text, had))| had.recorded_on.iter().flatten().zip(texts_of(text)).collect()).collect();
+    let rows = Rows::of(commands, now);
+    let mut written = Vec::new();
+    for (n, c) in commands.iter().enumerate() {
+        if c.others.is_empty() && c.recorded_on.iter().flatten().all(|r| r.others.is_empty()) {
+            written.push(Row::Known(c));
+            continue;
+        }
+        let mut row = fields(&serde_json::to_string(c)?)?;
+        for (field, value) in &c.others {
+            let there = || list().filter_map(|(at, (text, had))| Some((at, text.get(field)?, had.others.get(field)?)));
+            let mut texts: Vec<_> = there().filter(|(.., had)| *had == value).map(|(at, text, _)| (at, text.clone())).collect();
+            // (A client that knows it has changed it, maybe not all of it.)
+            if texts.is_empty() {
+                texts = there().map(|(at, text, had)| Ok((at, patched(Some(text), had, value)?))).collect::<serde_json::Result<_>>()?;
+            }
+            if let Some(text) = rows.written(n, texts)? {
+                row.insert(field.clone(), text);
+            }
+        }
+        if let Some(all) = &c.recorded_on {
+            let one = |(nth, keys): (usize, &KeysOn)| {
+                if keys.others.is_empty() {
+                    return to_raw_value(keys);
+                }
+                // (Some may be there twice. Each is the one it was if all are.)
+                let same = |all: &[KeysOn]| all.iter().filter(|other| *other == keys).count();
+                let mut texts = Vec::new();
+                for (at, row) in waiting.iter().enumerate() {
+                    let had: Vec<_> = row.iter().filter(|(had, _)| *had == keys).map(|(_, text)| (at, text.clone())).collect();
+                    let which = if had.len() == same(all) { same(&all[..nth])..same(&all[..nth]) + 1 } else { 0..had.len() };
+                    texts.extend_from_slice(&had[which]);
+                }
+                rows.written(n, texts)?.map_or_else(|| to_raw_value(keys), Ok)
+            };
+            row.insert("recorded_on".into(), to_raw_value(&all.iter().enumerate().map(one).collect::<serde_json::Result<Vec<_>>>()?)?);
+        }
+        written.push(Row::AsWritten(row));
+    }
+    serde_json::to_string_pretty(&written)
+}
+
+/// Which row of a list each of the `commands` in another was.
+struct Rows<'a> {
+    commands: &'a [CommandShortcut],
+    /// The list before a client changed it. None: it is the same one.
+    now: Option<&'a [CommandShortcut]>,
+    /// The row that a command is, where nobody changed it. (Of two that look
+    /// the same, one may be gone, and nobody knows which.)
+    is: Vec<Option<usize>>,
+    /// The most that each has of any row ([`Rows::alike`]).
+    most: Vec<u8>,
+}
+
+impl<'a> Rows<'a> {
+    fn of(commands: &'a [CommandShortcut], now: Option<&'a [CommandShortcut]>) -> Rows<'a> {
+        let is = match now {
+            None => (0..commands.len()).map(Some).collect(),
+            Some(now) => {
+                let same = |all: &[CommandShortcut], c: &CommandShortcut| all.iter().filter(|other| other.is(c)).count();
+                before_the_change(commands, now).into_iter().zip(commands).map(|(was, c)| was.filter(|&at| c.is(&now[at]) && same(commands, c) == same(now, c))).collect()
+            }
+        };
+        let mut rows = Rows { commands, now, is, most: Vec::new() };
+        rows.most = (0..commands.len()).map(|n| (0..now.map_or(0, <[_]>::len)).map(|at| rows.alike(n, at)).max().unwrap_or(0)).collect();
+        rows
+    }
+
+    /// How much command `n` has of the row `at`: all that a person sees of it
+    /// (4), its name and its program (3), a key of its (2), or one of its name
+    /// and its program (1).
+    fn alike(&self, n: usize, at: usize) -> u8 {
+        let (c, Some(had)) = (&self.commands[n], self.now.and_then(|now| now.get(at))) else { return 0 };
+        match (c.name == had.name, c.command == had.command) {
+            _ if c.is(had) => 4,
+            (true, true) => 3,
+            _ if c.keys.iter().any(|keys| had.keys.contains(keys)) => 2,
+            (named, starts) => (named || starts).into(),
+        }
+    }
+
+    /// The text of something that command `n` has and this Olo doesn't know.
+    /// `texts` has that of each row where it is the same to this Olo, by the
+    /// row's number. A long number may be another in each. So they must all say
+    /// the same, or it must be known which row the command was. It is if nobody
+    /// changed the command. If somebody did, it is a row that the command has
+    /// the name and the program of, or a key. No other of these rows may have
+    /// anything of the command then, but for one that another command has more
+    /// of. Nor may another command have as much of the row. If it isn't known,
+    /// that is an error. None: there are no `texts`.
+    fn written(&self, n: usize, mut texts: Vec<(usize, Box<serde_json::value::RawValue>)>) -> serde_json::Result<Option<Box<serde_json::value::RawValue>>> {
+        // (The spaces in a text say nothing.)
+        let bare = |text: &serde_json::value::RawValue| text.get().split_whitespace().collect::<String>();
+        let one = |texts: &[(usize, Box<serde_json::value::RawValue>)]| texts.windows(2).all(|two| bare(&two[0].1) == bare(&two[1].1));
+        if texts.iter().any(|(at, _)| self.is[n] == Some(*at)) {
+            texts.retain(|(at, _)| self.is[n] == Some(*at));
+        }
+        if !one(&texts) {
+            // (What another command has of a row that it has the most of.)
+            let others = |at| {
+                let most = |other: usize| self.alike(other, at) == self.most[other];
+                (0..self.commands.len()).filter(|&other| other != n && most(other)).map(|other| self.alike(other, at)).max().unwrap_or(0)
+            };
+            texts.retain(|&(at, _)| self.alike(n, at) > 0 && self.alike(n, at) >= others(at));
+            let known = texts.iter().any(|&(at, _)| self.alike(n, at) > 1) && texts.iter().all(|&(at, _)| self.alike(n, at) > others(at));
+            if !known || !one(&texts) {
+                return Err(serde::ser::Error::custom(format!("it isn't known which command “{}” was", self.commands[n].name)));
+            }
+        }
+        Ok(texts.pop().map(|(_, text)| text))
+    }
+}
+
+/// The list the commands here come from, as it is written: `file`, which is
+/// what [`COMMANDS_FILE`] holds, or an earlier version's in the settings.
+fn commands_from(file: &Option<String>) -> Option<String> {
+    file.clone().or_else(|| EARLIER_COMMANDS.lock().unwrap().as_ref().and_then(|e| e.in_settings.clone()))
+}
+
+impl From<std::io::Error> for NotSaved {
+    fn from(e: std::io::Error) -> NotSaved {
+        NotSaved::Failed(e)
+    }
+}
+
+/// The folder `commands.json` and the settings are in, locked for as long as
+/// it is open: only one program at a time puts such a file there. Preferences
+/// locks it as it restores a backup's (`backup.rs`). (The loop doesn't, as it
+/// saves the settings.) On a disk that can't lock a folder it is open and no
+/// more. Any other error says nothing of who else is putting a file there, so
+/// none is put there then.
+///
+/// It keeps other programs out. The threads here have it together, as each
+/// has a file of its own to put there: one that waits for the disk the
+/// settings are on kept every save of the commands waiting too. That is for as
+/// long as it is the folder that has the name: another may be put in its place
+/// while a thread has it, and Preferences locks that one then.
+fn hold_config_folder(wait: bool) -> std::io::Result<std::sync::Arc<std::fs::File>> {
+    use std::{
+        fs::TryLockError,
+        io::ErrorKind,
+        sync::{Arc, Mutex, Weak},
+    };
+    static FOLDER: Mutex<Weak<std::fs::File>> = Mutex::new(Weak::new());
+    let mut held = FOLDER.lock().unwrap_or_else(|e| e.into_inner());
+    let path = commands_path();
+    let path = folder_of(&path);
+    if let Some(folder) = held.upgrade()
+        && is_at(&folder, path)?
+    {
+        return Ok(folder);
+    }
+    loop {
+        let folder = std::fs::File::open(path)?;
+        let locked = if wait { folder.lock().map_err(TryLockError::Error) } else { folder.try_lock() };
+        #[cfg(test)]
+        let locked = match LOCK_ERROR.load(std::sync::atomic::Ordering::SeqCst) {
+            0 => locked,
+            e => Err(TryLockError::Error(std::io::Error::from_raw_os_error(e))),
+        };
+        match locked {
+            Err(TryLockError::WouldBlock) => return Err(ErrorKind::WouldBlock.into()),
+            Err(TryLockError::Error(e)) if e.kind() == ErrorKind::Interrupted => {}
+            Err(TryLockError::Error(e)) if !cannot_lock(&e) => return Err(e),
+            _ => {
+                let folder = Arc::new(folder);
+                *held = Arc::downgrade(&folder);
+                return Ok(folder);
+            }
+        }
+    }
+}
+
+/// The folder a file is in.
+fn folder_of(path: &std::path::Path) -> &std::path::Path {
+    path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."))
+}
+
+/// Whether `path` still leads to the open `folder`.
+fn is_at(folder: &std::fs::File, path: &std::path::Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    #[cfg(test)]
+    {
+        let mut slow = SLOW_FOLDER.0.lock().unwrap();
+        slow.1 |= slow.0.as_deref() == Some(path);
+        drop(SLOW_FOLDER.1.wait_while(slow, |slow| slow.0.as_deref() == Some(path)).unwrap());
+    }
+    let (folder, there) = (folder.metadata()?, path.metadata()?);
+    Ok((folder.dev(), folder.ino()) == (there.dev(), there.ino()))
+}
+
+/// [`replace_file`] for the settings or the commands, with the folder of both
+/// locked ([`hold_config_folder`]) and once `may` says so. Where another
+/// folder has been put in the place of that one, or of the one the file goes
+/// into (the settings may be a link), nothing is put there, and it is read
+/// again. `hold` comes after everything that looks at a disk, and what it
+/// returns is held for the rename.
+fn replace_config_file<T>(
+    path: &std::path::Path,
+    mode: u32,
+    bytes: &[u8],
+    wait: bool,
+    may: impl FnOnce() -> Result<(), NotSaved>,
+    hold: impl FnOnce() -> Result<T, NotSaved>,
+) -> Result<(std::sync::Arc<std::fs::File>, T), NotSaved> {
+    replace_file(path, mode, bytes, |into| {
+        let folder = hold_config_folder(wait)?;
+        may()?;
+        if is_at(&folder, folder_of(&commands_path()))? && is_at(into, folder_of(path))? { Ok((folder, hold()?)) } else { Err(NotSaved::Changed) }
+    })
+}
+
+/// Put `bytes` in the file at `path`, through a temporary file beside it that
+/// nobody else can read. It gets the permissions in `mode`. `may` is asked once
+/// that is on the disk, and what it returns comes back once it is in place. It
+/// is given the folder all this is done in. That stays the one that was opened,
+/// whatever has its name by then.
+fn replace_file<T, E: From<std::io::Error>>(path: &std::path::Path, mode: u32, bytes: &[u8], may: impl FnOnce(&std::fs::File) -> Result<T, E>) -> Result<T, E> {
     static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = path.parent().map(PathBuf::from).unwrap_or_default();
-    std::fs::create_dir_all(&dir)?;
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::{
+        fd::AsRawFd,
+        unix::fs::{OpenOptionsExt, PermissionsExt},
+    };
+    std::fs::create_dir_all(folder_of(path))?;
+    let into = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY).open(folder_of(path))?;
+    let dir = PathBuf::from(format!("/proc/self/fd/{}", into.as_raw_fd()));
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     for _ in 0..32 {
         let tmp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
+            Err(e) => return Err(e.into()),
         };
-        let written = file.write_all(&bytes).and_then(|()| file.sync_all()).and_then(|()| std::fs::rename(&tmp, &path));
+        let put = || {
+            file.write_all(bytes)?;
+            file.set_permissions(std::fs::Permissions::from_mode(mode & 0o777))?;
+            file.sync_all()?;
+            let held = may(&into)?;
+            std::fs::rename(&tmp, dir.join(path.file_name().unwrap_or_default()))?;
+            Ok(held)
+        };
+        let written = put();
         if written.is_err() {
             let _ = std::fs::remove_file(tmp);
         }
         return written;
     }
-    Err(std::io::ErrorKind::AlreadyExists.into())
+    Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into())
 }
+
+/// Programs on a disk that takes its time: looking for one waits until it is
+/// taken out of here.
+#[cfg(test)]
+pub(crate) static SLOW_PROGRAMS: (std::sync::Mutex<Vec<String>>, std::sync::Condvar) = (std::sync::Mutex::new(Vec::new()), std::sync::Condvar::new());
+
+/// A folder on a disk that takes its time: looking whether it is still there
+/// waits until it is taken out of here. And whether anyone has looked.
+#[cfg(test)]
+pub(crate) static SLOW_FOLDER: (std::sync::Mutex<(Option<PathBuf>, bool)>, std::sync::Condvar) = (std::sync::Mutex::new((None, false)), std::sync::Condvar::new());
+
+/// What the disk says when `commands.json`'s folder is to be locked, as errno
+/// has it (0: it is locked).
+#[cfg(test)]
+pub(crate) static LOCK_ERROR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// While this is true, no thread that gives the keys in `commands.json` their
+/// names gets to that file.
+#[cfg(test)]
+pub(crate) static NAMES_HELD: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+/// How many of those threads are done, whether or not they wrote it.
+#[cfg(test)]
+pub(crate) static NAMES_DONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many checks of the commands' programs have said what they found.
+#[cfg(test)]
+pub(crate) static COMMANDS_CHECKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(test)]
 static COMMANDS_STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -623,6 +1395,8 @@ pub(crate) fn command_problem(command: &CommandShortcut) -> Option<String> {
     let Some(program) = argv.first() else {
         return Some("it has no program.".into());
     };
+    #[cfg(test)]
+    drop(SLOW_PROGRAMS.1.wait_while(SLOW_PROGRAMS.0.lock().unwrap(), |slow| slow.contains(program)).unwrap());
     let runnable = |p: &std::path::Path| {
         use std::os::unix::fs::PermissionsExt;
         p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -632,21 +1406,30 @@ pub(crate) fn command_problem(command: &CommandShortcut) -> Option<String> {
     (!found).then(|| "its program isn't installed or can't be run.".into())
 }
 
-fn validate_commands(commands: &[CommandShortcut], profile: &olo_protocol::KeyboardProfile) -> Result<(), String> {
-    let mut used = Vec::<olo_protocol::Keys>::new();
+/// Why `commands` can't be saved, for the person. The ones there are in
+/// `now` can stay as they are, whatever became of their program or of the
+/// keys of the keyboard's layout, and have their keys.
+fn validate_commands(commands: &[CommandShortcut], now: &[CommandShortcut], profile: &olo_protocol::KeyboardProfile) -> Result<(), String> {
+    let mut now: Vec<&CommandShortcut> = now.iter().collect();
+    let parse = |k: &String| k.parse::<olo_protocol::Keys>().ok();
+    let all: Vec<olo_protocol::Keys> = commands.iter().flat_map(|c| &c.keys).filter_map(parse).collect();
     for c in commands {
+        if let Some(at) = now.iter().position(|had| had.is(c)) {
+            now.swap_remove(at);
+            continue;
+        }
         if let Some(problem) = command_problem(c) {
             return Err(format!("“{}”: {problem}", c.name));
         }
         for k in &c.keys {
-            let keys = k.parse::<olo_protocol::Keys>().map_err(|_| format!("“{}”: unknown shortcut.", c.name))?;
+            let keys = parse(k).ok_or_else(|| format!("“{}”: unknown shortcut.", c.name))?;
             if let Some(why) = olo_protocol::shortcuts::refuse_command_keys(&keys, profile) {
                 return Err(format!("“{}”: {k}: {why}", c.name));
             }
-            if used.iter().any(|other| other.clashes(&keys)) {
+            // (Itself is one.)
+            if all.iter().filter(|other| other.clashes(&keys)).count() > 1 {
                 return Err("Two commands use the same shortcut.".into());
             }
-            used.push(keys);
         }
     }
     Ok(())
@@ -733,20 +1516,36 @@ fn write_pagers(next: &olo_protocol::deskbar::Pagers) -> std::io::Result<()> {
         Err(error) => return Err(error),
     };
     saved["entries"] = serde_json::to_value(&next.entries)?;
-    write_private_file(path, serde_json::to_vec_pretty(&saved)?)
+    replace_file(&path, 0o600, &serde_json::to_vec_pretty(&saved)?, |_| Ok::<_, std::io::Error>(()))
 }
 
 pub fn load_settings() -> Settings {
-    let mut settings = match std::fs::read_to_string(config_path()) {
+    read_settings().0
+}
+
+/// [`load_settings`], and the file's own `keyboard` as it is written there,
+/// which may have command shortcuts of an earlier version ([`load_commands`]).
+/// Of one reading: a second could fail where the first didn't, and those would
+/// be lost.
+pub(crate) fn read_settings() -> (Settings, String) {
+    // With nothing chosen yet, the keyboard is the computer's.
+    let first = || {
+        let mut s = Settings::default();
+        s.keyboard.layout_from_computer = Some(true);
+        s
+    };
+    let text = std::fs::read_to_string(config_path());
+    let raw = text.as_ref().ok().and_then(|text| fields(text).ok()).and_then(|mut all| all.remove("keyboard"));
+    let mut settings = match text {
         Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
             warn!(?e, "ignoring malformed settings");
-            Settings::default()
+            first()
         }),
-        Err(_) => Settings::default(),
+        Err(_) => first(),
     };
     settings.deskbar.put_pagers(read_pagers());
     normalize_loaded_settings(&mut settings);
-    settings
+    (settings, raw.map(|keyboard| keyboard.get().to_owned()).unwrap_or_default())
 }
 
 fn pointer_theme_id(id: &str) -> &str {
@@ -779,6 +1578,10 @@ fn normalize_loaded_settings(settings: &mut Settings) {
     // A file from before new windows could open in the middle: cascaded,
     // said, so that Preferences' Revert resets to it.
     settings.tiling.new_window_place = Some(settings.tiling.new_window_place());
+    // A file from before windows could snap at the screen's edges: off,
+    // said, for the same reason.
+    settings.tiling.edge_snap = Some(settings.tiling.edge_snap());
+    settings.keyboard.command_keys.clear();
 }
 
 /// A theme or wallpaper that has gone, named in `settings`, as what's
@@ -825,8 +1628,25 @@ fn write_settings(path: &std::path::Path, settings: &Settings) -> std::io::Resul
     // Old readers must see only measures they can decode.
     let mut disk = settings.clone();
     disk.deskbar.pagers_omitted.0 = true;
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&disk)?)?;
-    std::fs::rename(&tmp, path)
+    disk.keyboard.command_keys.clear();
+    let mut disk = serde_json::to_vec_pretty(&disk)?;
+    let mut file = hold_settings_file();
+    let mut has = InSettings::default();
+    let earlier = EARLIER_COMMANDS.lock().unwrap().clone();
+    if let Some(earlier) = earlier {
+        let settings: Fields = serde_json::from_slice(&disk)?;
+        let mut keyboard = settings.get("keyboard").map_or(Ok(Fields::new()), |keyboard| fields(keyboard.get()))?;
+        keyboard.insert(COMMANDS_ON.into(), serde_json::value::to_raw_value(&earlier.on)?);
+        if let Some(rows) = earlier.in_settings {
+            keyboard.insert(COMMANDS_IN_SETTINGS.into(), serde_json::value::RawValue::from_string(rows)?);
+        }
+        has = InSettings::of(&serde_json::to_string(&keyboard)?);
+        disk = with_keyboard(settings, &keyboard)?.into_bytes();
+    }
+    std::fs::write(&tmp, disk)?;
+    std::fs::rename(&tmp, path)?;
+    *file = SettingsFile { has, older: false, saved: file.saved + 1 };
+    Ok(())
 }
 
 /// `AnvilState::settle_scale` on the settings alone (udev.rs holds the
@@ -1045,6 +1865,10 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
     if settings.tiling.new_window_place.is_none() {
         settings.tiling.new_window_place = Some(current.tiling.new_window_place());
     }
+    // Snapping at the screen's edges, from a client built before it.
+    if settings.tiling.edge_snap.is_none() {
+        settings.tiling.edge_snap = Some(current.tiling.edge_snap());
+    }
     // Deskbar's place, from a client built before it could move.
     if settings.deskbar.place.is_none() {
         settings.deskbar.place = Some(current.deskbar.spot());
@@ -1115,6 +1939,18 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn started_by_tests() -> Vec<String> {
     STARTED.take()
+}
+
+#[cfg(test)]
+thread_local! {
+    static LOOKED_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often a window's display was looked up (`display_of`) since the
+/// last call, in a test.
+#[cfg(test)]
+pub(crate) fn displays_looked_up() -> usize {
+    LOOKED_UP.take()
 }
 
 /// The order of a display's colour stripes as the kernel had it from the
@@ -1220,6 +2056,8 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// The display `w` is on, or was on while hidden or on another
     /// workspace (where it comes back).
     pub(crate) fn display_of(&self, w: &WindowElement) -> Option<Output> {
+        #[cfg(test)]
+        LOOKED_UP.set(LOOKED_UP.get() + 1);
         if self.space.element_location(w).is_some() {
             return self.window_output(w);
         }
@@ -1345,7 +2183,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     pub fn window_by_id(&self, id: u64) -> Option<WindowElement> {
-        self.all_windows().into_iter().find(|w| w.id() == id)
+        self.space.elements().find(|w| w.id() == id).cloned().or_else(|| self.parked.0.borrow().iter().find(|w| w.id() == id).cloned())
     }
 
     /// Set or fade the red dot on the windows the caller may mark.
@@ -1627,6 +2465,12 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// `w` is on the workspace its display shows (if hidden, there).
     pub fn shows(&self, w: &WindowElement) -> bool {
         self.space.element_location(w).is_some() || self.display_of(w).is_some_and(|o| w.meta().workspace.get().is_none_or(|ws| ws == self.showing(&o)))
+    }
+
+    /// The display `w` shows on (`shows`), if it does.
+    pub(crate) fn shown_on(&self, w: &WindowElement) -> Option<Output> {
+        let here = |o: &Output| self.space.element_location(w).is_some() || w.meta().workspace.get().is_none_or(|ws| ws == self.showing(o));
+        self.display_of(w).filter(here)
     }
 
     /// Each display's workspace showing, and which is the active one, as
@@ -2511,9 +3355,13 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     /// A program on PATH may live on a slow mount. Check it once on a
-    /// worker and reuse the result when settings or Rescue change.
+    /// worker and reuse the result when settings or Rescue change. Only the
+    /// check that was started last says anything: one before it may have been
+    /// of other commands.
     pub(crate) fn check_command_programs(&mut self) {
         use smithay::reexports::calloop::channel;
+        self.command_checks += 1;
+        let check = self.command_checks;
         if self.commands.is_empty() {
             return;
         }
@@ -2523,12 +3371,10 @@ impl<B: Backend + 'static> AnvilState<B> {
             .handle
             .insert_source(rx, move |event, _, state| {
                 if let channel::Event::Msg(ready) = event
-                    && state.runnable_commands.is_empty()
-                    && state.commands.len() == ready.len()
+                    && state.command_checks == check
                 {
                     state.runnable_commands = ready;
-                    state.rebind_keys();
-                    state.chords_changed();
+                    state.bind_shortcuts();
                 }
             })
             .is_err()
@@ -2538,8 +3384,157 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         if let Err(e) = std::thread::Builder::new().name("check-commands".into()).spawn(move || {
             let _ = tx.send(rows.iter().map(|c| command_problem(c).is_none()).collect());
+            #[cfg(test)]
+            COMMANDS_CHECKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }) {
             warn!(%e, "could not check command shortcuts");
+        }
+    }
+
+    /// Every shortcut bound to its keys: the profile's, the commands' and
+    /// the apps'.
+    pub(crate) fn bind_shortcuts(&mut self) {
+        self.rebind_keys();
+        self.chords_changed();
+        self.keymap.set_chrome(olo_protocol::app_keys::chrome_keys(&self.settings.keyboard.profile));
+    }
+
+    /// The seat has another keymap: shortcuts go by what its keys type.
+    pub(crate) fn read_letters(&mut self) {
+        let Some(keyboard) = self.seat.get_keyboard() else { return };
+        let (letters, active) = keyboard.with_xkb_state(self, |context| {
+            let xkb = context.xkb().lock().unwrap();
+            // SAFETY: read only, the state's own keymap, not kept.
+            (crate::letters::layouts(unsafe { xkb.keymap() }), xkb.active_layout().0 as usize)
+        });
+        if let Some(letters) = self.keymap.set_letters(letters, active).cloned() {
+            self.letters_changed(letters);
+        }
+    }
+
+    /// The keyboard has another layout. A shortcut's keys are found by it,
+    /// and which of two on the same keys has them can change with it.
+    pub(crate) fn letters_changed(&mut self, letters: olo_protocol::letters::Letters) {
+        if olo_protocol::letters::set_current(letters) {
+            self.bind_shortcuts();
+        }
+    }
+
+    /// Shortcuts from before they went by the letter wait for the layout
+    /// they were recorded on, as long as xkb can't load it. Once the
+    /// keyboard has it, they are named by it. Commands that are being saved
+    /// are named once they are: the save may add one that keeps its keys from
+    /// another. The layouts that came by then name them in the order they
+    /// came, as they would have: of two commands that come to the same keys,
+    /// the first has them.
+    fn name_recorded(&mut self) {
+        if self.rescue.is_some() {
+            return;
+        }
+        let [layout, variant, _] = self.layout_in_use.clone();
+        let on = (layout.as_str(), variant.as_str());
+        let shortcuts = self.settings.keyboard.recorded_on.iter().flatten().any(|r| (r.layout.as_str(), r.variant.as_str()) == on);
+        let commands = self.commands.iter().flat_map(|c| c.recorded_on.iter().flatten()).any(|r| (r.layout.as_str(), r.variant.as_str()) == on);
+        // (One that came already waits with its letters.)
+        let came = self.layouts_to_name.iter().any(|((l, v), _)| (l.as_str(), v.as_str()) == on);
+        let mut named = shortcuts;
+        if (shortcuts || commands && !came)
+            && let Some(letters) = self.own_letters()
+        {
+            self.settings.keyboard.name_recorded(on, &letters);
+            if !came {
+                self.layouts_to_name.push(((layout, variant), letters));
+            }
+        }
+        if !self.saving_commands && !self.layouts_to_name.is_empty() {
+            let mut names = Vec::new();
+            for ((layout, variant), letters) in std::mem::take(&mut self.layouts_to_name) {
+                names.extend(name_commands(&mut self.commands, |l, v| (l == layout && v == variant).then(|| letters.clone())));
+            }
+            if !names.is_empty() {
+                self.named_commands.extend(names.iter().cloned());
+                self.name_saved_commands(names);
+                named = true;
+            }
+        }
+        if named {
+            self.bind_shortcuts();
+        }
+    }
+
+    /// What the keys of the person's own keyboard type, whoever's keymap the
+    /// seat has.
+    fn own_letters(&mut self) -> Option<olo_protocol::letters::Letters> {
+        self.own_keymap();
+        let keyboard = self.seat.get_keyboard().filter(|_| self.has_own_keymap())?;
+        let letters = keyboard.with_xkb_state(self, |context| {
+            let xkb = context.xkb().lock().unwrap();
+            // SAFETY: read only, the state's own keymap, not kept.
+            crate::letters::layouts(unsafe { xkb.keymap() })
+        });
+        letters.into_iter().next()
+    }
+
+    /// Have a thread give the keys in `commands.json` the names they have
+    /// here now: their layout may not be there at the next start. Nothing is
+    /// written once app_server has another list ([`COMMANDS_LIST`]): one that
+    /// a client saved has the names already, and they aren't for one that was
+    /// in another program's file. A file that such a program has put there
+    /// since stays as it is until it is read, and one that it took away stays
+    /// away. Where there was none yet, the commands are an earlier version's,
+    /// and go into it whole.
+    fn name_saved_commands(&self, named: Vec<(KeysOn, String)>) {
+        use std::sync::atomic::Ordering::SeqCst;
+        // (No save is under way, so this is the number of those here.)
+        let list = COMMANDS_LIST.load(SeqCst);
+        let commands = self.commands.clone();
+        let on = EARLIER_COMMANDS.lock().unwrap().as_ref().map(|e| e.on.clone());
+        let write = move || {
+            let mut file = COMMANDS_FILE.lock().unwrap_or_else(|e| e.into_inner());
+            if COMMANDS_LIST.load(SeqCst) != list {
+                return Ok(());
+            }
+            let changed = || "another program has changed it".to_owned();
+            if commands_text()? != *file {
+                return Err(changed());
+            }
+            let from = commands_from(&file);
+            let rows = match file.as_deref() {
+                None => commands,
+                Some(text) => {
+                    let saved = commands_in(text)?;
+                    let mut rows = saved.clone();
+                    if let Some(on) = &on {
+                        rows.iter_mut().for_each(|c| c.recorded_on(on));
+                    }
+                    name_as(&mut rows, &named);
+                    if rows == saved {
+                        return Ok(());
+                    }
+                    rows
+                }
+            };
+            save_commands(&rows, None, from.as_deref(), &mut file, true, || true).map_err(|e| match e {
+                NotSaved::Changed => changed(),
+                NotSaved::Failed(e) => e.to_string(),
+            })?;
+            // (An earlier version's are all in there now.)
+            *EARLIER_COMMANDS.lock().unwrap() = None;
+            drop(file);
+            hold_tidying().asked = true;
+            tidy_settings();
+            Ok(())
+        };
+        let warn = |why: String| warn!("could not save the names of the command shortcuts' keys: {why}");
+        let started = std::thread::Builder::new().name("name-commands".into()).spawn(move || {
+            #[cfg(test)]
+            drop(NAMES_HELD.1.wait_while(NAMES_HELD.0.lock().unwrap(), |held| *held).unwrap());
+            write().unwrap_or_else(warn);
+            #[cfg(test)]
+            NAMES_DONE.fetch_add(1, SeqCst);
+        });
+        if let Err(e) = started {
+            warn(e.to_string());
         }
     }
 
@@ -2551,24 +3546,68 @@ impl<B: Backend + 'static> AnvilState<B> {
                 rows.push(if *ready { command.clone() } else { CommandShortcut::default() });
             }
         }
-        self.keymap.set_bindings(olo_protocol::shortcuts::bindings_with(&self.settings.keyboard.profile, &rows));
+        let bindings = olo_protocol::shortcuts::bindings_with(&self.settings.keyboard.profile, &rows);
+        // Every program's menus say what works: these keys are taken
+        // before a window has them. (One that starts nothing takes none.)
+        let letters = olo_protocol::letters::current();
+        let starts = |keys: &str, n: usize| {
+            let settled = keys.parse().ok().and_then(|keys| letters.settled(keys));
+            settled.is_some_and(|keys| bindings.iter().any(|(k, s)| *k == keys && *s == olo_protocol::shortcuts::Shortcut::Command(n as u16)))
+        };
+        let taken: Vec<String> = rows.iter().enumerate().flat_map(|(n, c)| c.keys.iter().filter(move |keys| starts(keys, n)).cloned()).collect();
+        olo_protocol::shortcuts::set_command_keys(&taken);
+        if self.settings.keyboard.command_keys != taken {
+            self.settings.keyboard.command_keys = taken;
+            self.ipc.broadcast(Event::SettingsChanged { settings: self.told_settings() });
+        }
+        self.keymap.set_bindings(bindings);
         self.chord_let_go();
     }
 
     /// Keep a single writer. A second client can retry after the first
     /// gets its reply. A failed save leaves the old bindings in place.
-    pub fn set_commands(&mut self, commands: Vec<CommandShortcut>, conn: std::rc::Rc<crate::ipc::Conn>) -> Result<(), String> {
+    ///
+    /// `commands` was made of `was`, those the client read (None: it doesn't
+    /// say, and is taken to have read those there are here). Where there are
+    /// others by now, another client's change would be lost, or a backup's
+    /// commands. Names that a layout gave their keys since are no change, but
+    /// keys that were recorded again are, also under the name the layout gave:
+    /// that name is forgotten once its command has other keys, whichever has
+    /// them then.
+    /// What can't be read is never written over. Nor is what another
+    /// program has put there since, or what couldn't be read as app_server
+    /// started and can be now: where that has other commands, they are the
+    /// ones there are from here on, and `commands` isn't saved.
+    pub fn set_commands(&mut self, mut commands: Vec<CommandShortcut>, was: Option<Vec<CommandShortcut>>, recorded: Vec<String>, conn: std::rc::Rc<crate::ipc::Conn>) -> Result<(), String> {
         use olo_protocol::Reply;
         use smithay::reexports::calloop::channel;
+        use std::{collections::HashSet, sync::atomic::Ordering::SeqCst};
+        /// The keys in `rows` that wait for their layout.
+        fn waiting(rows: &[CommandShortcut]) -> HashSet<(&str, &str, &str)> {
+            rows.iter().flat_map(|c| c.recorded_on.iter().flatten()).map(KeysOn::which).collect()
+        }
+        enum Outcome {
+            /// With which of them have a program that can be run, and what
+            /// `named_commands` is from now on.
+            Saved(Vec<CommandShortcut>, Vec<bool>, Vec<(KeysOn, String)>),
+            /// There are others.
+            Found(Vec<CommandShortcut>),
+            Failed(String),
+        }
         if greeter_session() {
             return Err("The login screen has no command shortcuts.".into());
         }
         if self.saving_commands {
             return Err("Another command shortcut is being saved. Try again.".into());
         }
-        let profile = self.settings.keyboard.profile.clone();
-        let (tx, rx) = channel::channel::<Result<Vec<CommandShortcut>, String>>();
         let failed = || "The command shortcuts could not be saved.".to_owned();
+        let profile = self.settings.keyboard.profile.clone();
+        let (now, named) = (self.commands.clone(), self.named_commands.clone());
+        // (Commands that don't say so were recorded on the layout the
+        // settings have, as at a start.)
+        let own = &self.rescue.as_ref().map_or(&self.settings, |r| &r.real).keyboard;
+        let others = EarlierCommands { on: (own.layout.clone(), own.variant.clone()), in_settings: None, unread: false };
+        let (tx, rx) = channel::channel::<Outcome>();
         // A successful worker sends a result and then closes. Only the
         // first event can finish this save or release the next writer.
         let mut reply = Some(conn);
@@ -2577,29 +3616,120 @@ impl<B: Backend + 'static> AnvilState<B> {
             .insert_source(rx, move |event, _, state| {
                 let Some(conn) = reply.take() else { return };
                 state.saving_commands = false;
-                let result = match event {
-                    channel::Event::Msg(result) => result,
-                    channel::Event::Closed => Err(failed()),
+                let (had, keys) = (state.commands.clone(), state.settings.keyboard.command_keys.clone());
+                let outcome = match event {
+                    channel::Event::Msg(outcome) => outcome,
+                    channel::Event::Closed => Outcome::Failed(failed()),
                 };
-                match result {
-                    Ok(rows) => {
-                        state.runnable_commands = vec![true; rows.len()];
-                        state.commands = rows;
+                match outcome {
+                    Outcome::Saved(rows, runnable, named) => {
+                        (state.commands, state.runnable_commands, state.named_commands) = (rows, runnable, named);
+                        // (A check still under way was of the ones before.)
+                        state.command_checks += 1;
+                        state.name_recorded();
                         // Bind against the current profile, even if it changed
                         // while the file was being written.
-                        state.rebind_keys();
-                        state.chords_changed();
+                        state.bind_shortcuts();
                         conn.send(&Reply::Ok);
                     }
-                    Err(message) => conn.send(&Reply::Error { message }),
+                    Outcome::Found(found) => {
+                        state.commands = found;
+                        state.named_commands.clear();
+                        state.runnable_commands.clear();
+                        state.name_recorded();
+                        // (The ones before have no keys any more.)
+                        state.bind_shortcuts();
+                        state.check_command_programs();
+                        conn.send(&Reply::Error { message: failed() });
+                    }
+                    Outcome::Failed(message) => {
+                        state.name_recorded();
+                        conn.send(&Reply::Error { message });
+                    }
+                }
+                // Whoever shows them asks for them again. Clients are told of
+                // the keys that start one, and those may be the same still.
+                if state.commands != had && state.settings.keyboard.command_keys == keys {
+                    state.ipc.broadcast(Event::SettingsChanged { settings: state.told_settings() });
                 }
             })
             .map_err(|_| failed())?;
         if std::thread::Builder::new()
             .name("save-commands".into())
             .spawn(move || {
-                let result = validate_commands(&commands, &profile).and_then(|()| save_commands(&commands).map_err(|_| failed())).map(|()| commands);
-                let _ = tx.send(result);
+                let save = || {
+                    // Without those of keys that no longer wait in what the
+                    // client made of them: recorded again, or gone. Keys may
+                    // have their name already when they are recorded again. The
+                    // client says so then, as nothing else does.
+                    let mut still = named.clone();
+                    still.retain(|(_, name)| !recorded.contains(name));
+                    if let Some(was) = &was {
+                        let (waited, wait) = (waiting(was), waiting(&commands));
+                        still.retain(|(had, _)| !waited.contains(&had.which()) || wait.contains(&had.which()));
+                    }
+                    if let Some(mut was) = was.filter(|was| *was != now) {
+                        // (The client may have asked for them before their
+                        // layout was loaded, whichever there is now.)
+                        name_as(&mut was, &named);
+                        if was != now {
+                            return Outcome::Failed(failed());
+                        }
+                    }
+                    keep_unknown(&mut commands, &now);
+                    name_as(&mut commands, &named);
+                    // Nor those of keys that a command had by that name and
+                    // hasn't now. Whichever has them now, or later, they were
+                    // recorded for it.
+                    let before = before_the_change(&commands, &now);
+                    still.retain(|(_, name)| commands.iter().zip(&before).any(|(c, had)| c.keys.contains(name) && had.is_some_and(|at| now[at].keys.contains(name))));
+                    if let Err(message) = validate_commands(&commands, &now, &profile) {
+                        return Outcome::Failed(message);
+                    }
+                    let runnable = commands.iter().map(|c| command_problem(c).is_none()).collect();
+                    let mut file = COMMANDS_FILE.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        // (What there is of an earlier version's, as far as the
+                        // file has been read by now.)
+                        let unread = EARLIER_COMMANDS.lock().unwrap().clone().filter(|e| e.unread);
+                        if unread.is_some() || !commands_text().is_ok_and(|there| there == *file) {
+                            let found = find_commands(unread.as_ref().unwrap_or(&others).clone(), crate::computer_layout::letters, &mut file, true);
+                            let read = found.earlier.as_ref().is_none_or(|e| !e.unread);
+                            // (Also where this comes to nothing: once the file
+                            // was read, the settings' copy is never used
+                            // again, though the file may go away then.)
+                            if read || unread.is_some() {
+                                *EARLIER_COMMANDS.lock().unwrap() = found.earlier;
+                            }
+                            if !read {
+                                return Outcome::Failed(failed());
+                            }
+                            if found.commands != now {
+                                COMMANDS_LIST.fetch_add(1, SeqCst);
+                                return Outcome::Found(found.commands);
+                            }
+                        }
+                        let from = commands_from(&file);
+                        match save_commands(&commands, Some(&now), from.as_deref(), &mut file, true, || true) {
+                            Ok(()) => {
+                                COMMANDS_LIST.fetch_add(1, SeqCst);
+                                *EARLIER_COMMANDS.lock().unwrap() = None;
+                                return Outcome::Saved(commands, runnable, still);
+                            }
+                            // (Since it was looked at. It is read again.)
+                            Err(NotSaved::Changed) => {}
+                            Err(NotSaved::Failed(why)) => {
+                                warn!(path = %commands_path().display(), "could not save command shortcuts: {why}");
+                                return Outcome::Failed(failed());
+                            }
+                        }
+                    }
+                };
+                let outcome = save();
+                hold_tidying().asked = true;
+                let _ = tx.send(outcome);
+                // (Nobody waits for this.)
+                tidy_settings();
             })
             .is_err()
         {
@@ -3914,7 +5044,16 @@ impl<B: Backend + 'static> AnvilState<B> {
         // chosen, not from a client's copy (which may be older).
         let own = self.rescue.as_ref().map_or(&self.settings, |r| &r.real);
         keep_omitted_rex_settings(&mut settings, own);
+        self.put_choice(settings);
+    }
+
+    /// [`Self::set_settings`], with the keyboard's layout settled.
+    pub(crate) fn put_settings(&mut self, mut settings: Settings) {
+        let own = self.rescue.as_ref().map_or(&self.settings, |r| &r.real);
         keep_sensor_choices(&mut settings, own);
+        settings.keyboard.keep_recorded(&own.keyboard);
+        settings.keyboard.recorded_on.take_if(|waiting| waiting.is_empty());
+        self.layout_choice += u64::from(crate::computer_layout::choice(&settings.keyboard) != crate::computer_layout::choice(&own.keyboard));
         // (Whether new displays are fitted is app_server's to say: a
         // client from before reads none and would send false.)
         settings.display.fits_new = own.display.fits_new;
@@ -3927,6 +5066,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             keep_brightness(&mut settings, &r.real);
             r.real = settings;
             self.settings_changed();
+            self.check_offer();
             return;
         }
         // Apps that float always, or no longer (Preferences ▸ Windows):
@@ -3938,12 +5078,15 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.apply_settings(settings);
         self.let_go(windows);
         save_settings(&self.settings);
+        self.check_offer();
     }
 
     /// `settings` live (all but their brightness, which is kept as it's
     /// set), from what's live now: only what changed is done again.
     pub fn apply_settings(&mut self, mut settings: Settings) {
         keep_brightness(&mut settings, &self.settings);
+        // (Said by `rebind_keys`, never by who sent these.)
+        settings.keyboard.command_keys = self.settings.keyboard.command_keys.clone();
         let mode_choices_changed = settings.power.modes != self.settings.power.modes;
         if settings.power.saver_percent != self.settings.power.saver_percent
             && let Some(tx) = &self.power.policy_tx
@@ -3999,6 +5142,11 @@ impl<B: Backend + 'static> AnvilState<B> {
         if settings.language != self.settings.language {
             self.bundle_language(&settings.language);
         }
+        // A layout xkb couldn't load is tried again when it is chosen
+        // again, and not at each step of a slider.
+        if crate::computer_layout::choice(&settings.keyboard) != crate::computer_layout::choice(&self.settings.keyboard) {
+            self.layout_refused = None;
+        }
         let before = self.passwords_policy();
         // A share of a workspace past the end follows the last one.
         self.sight_changed |= settings.workspace_count != self.settings.workspace_count;
@@ -4016,9 +5164,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if !regrouped.is_empty() {
             self.regroup_apps(&regrouped);
         }
-        self.rebind_keys();
-        self.chords_changed();
-        self.keymap.set_chrome(olo_protocol::app_keys::chrome_keys(&self.settings.keyboard.profile));
+        self.bind_shortcuts();
         // Fewer workspaces: the windows on those gone join the last, and
         // a display showing one goes to it (with its windows).
         let last = self.settings.workspace_count.max(1) - 1;
@@ -4167,13 +5313,42 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// Push touchpad and keyboard settings into libinput / xkb.
     pub fn apply_input_settings(&mut self) {
         let k = self.settings.keyboard.clone();
+        self.own_keymap();
         if let Some(keyboard) = self.seat.get_keyboard() {
             // A new keymap starts with every lock off.
             let was = keyboard.modifier_state().num_lock;
-            let xkb = smithay::input::keyboard::XkbConfig { layout: &k.layout, variant: &k.variant, options: if k.options.is_empty() { None } else { Some(k.options.clone()) }, ..Default::default() };
-            if let Err(e) = keyboard.set_xkb_config(self, xkb) {
-                warn!(?e, "bad keyboard layout");
+            // (Built only for a new layout: every step of the repeat
+            // rate's slider built it again and sent it to every program.)
+            let layout = [k.layout.clone(), k.variant.clone(), k.options.clone()];
+            let starting = !std::mem::replace(&mut self.keymap_built, true);
+            if starting || (self.layout_in_use != layout && self.layout_refused.as_ref() != Some(&layout)) {
+                let mut changed = starting;
+                match keyboard.set_xkb_config(self, xkb_config(&k)) {
+                    Ok(()) => {
+                        (self.layout_in_use, self.layout_refused) = (layout, None);
+                        changed = true;
+                    }
+                    // (xkb has said why itself, on stderr. The layout in
+                    // use stays, and there is none yet at the start.)
+                    Err(e) => {
+                        warn!(?e, layout = k.layout, variant = k.variant, "can't load the keyboard layout");
+                        self.layout_refused = Some(layout);
+                        let us = KeyboardSettings { options: k.options.clone(), ..Default::default() };
+                        if starting {
+                            match keyboard.set_xkb_config(self, xkb_config(&us)) {
+                                Ok(()) => self.layout_in_use = [us.layout, us.variant, us.options],
+                                Err(e) => warn!(?e, "can't load a US keyboard layout with these options either"),
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    self.own_keymap_changed();
+                    self.read_letters();
+                    self.remote_layout_changed();
+                }
             }
+            self.name_recorded();
             keyboard.change_repeat_info(self.settings.keyboard.repeat_rate_hz, self.settings.keyboard.repeat_delay_ms);
             // Num Lock as set at start and when the setting changes;
             // otherwise as the Num Lock key last left it.
@@ -4204,6 +5379,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.pacer.momentum.length = if t.momentum { t.glide.clamp(0.25, 3.0) } else { 0.0 };
         self.backend_data.apply_input_settings(&self.settings);
     }
+}
+
+/// The keyboard's layout as xkb takes it. Its names are C strings: one with
+/// a zero in it, from a client, would end app_server. xkb is asked for one
+/// it doesn't have instead.
+pub(crate) fn xkb_config(k: &KeyboardSettings) -> smithay::input::keyboard::XkbConfig<'_> {
+    fn whole(name: &str) -> &str {
+        if name.contains('\0') { "?" } else { name }
+    }
+    let options = whole(&k.options);
+    smithay::input::keyboard::XkbConfig { layout: whole(&k.layout), variant: whole(&k.variant), options: (!options.is_empty()).then(|| options.to_owned()), ..Default::default() }
 }
 
 /// Preferences' rotation (the picture turned clockwise, as macOS labels
@@ -4520,7 +5706,7 @@ mod settings_tests {
         };
 
         isolated("desktop::settings_tests::command_shortcuts_stay_apart_from_the_settings", || {
-            let speak = CommandShortcut { name: "Speak".into(), command: "/bin/true --voice 'secret arg'".into(), keys: vec!["Cmd+Q".into()] };
+            let speak = CommandShortcut { name: "Speak".into(), command: "/bin/true --voice 'secret arg'".into(), keys: vec!["Cmd+Q".into()], recorded_on: Some(Vec::new()), ..Default::default() };
             let cmd_q = "Cmd+Q".parse::<Keys>().unwrap().first;
             // An earlier build of this pull request kept them in the settings.
             std::fs::create_dir_all(config_path().parent().unwrap()).unwrap();
@@ -4573,23 +5759,22 @@ mod settings_tests {
     fn command_shortcuts_have_a_file_for_each_settings_file() {
         use crate::test_panels::isolated_with_env;
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::test_panels::test_dir::new("commands.");
-        let settings = dir.path().join("sym_s-settings.json");
-        isolated_with_env("desktop::settings_tests::command_shortcuts_have_a_file_for_each_settings_file", &[("OLO_APP_SERVER_SETTINGS", &settings.to_string_lossy())], || {
+        isolated_with_env("desktop::settings_tests::command_shortcuts_have_a_file_for_each_settings_file", &[("OLO_APP_SERVER_SETTINGS", "screens/sym_s-settings.json")], || {
             let settings = config_path();
             std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
             assert_eq!(commands_path(), settings.with_file_name("sym_s-settings.commands.json"));
-            let speak = CommandShortcut { name: "Speak".into(), command: "/bin/true".into(), keys: vec!["Cmd+Q".into()] };
-            save_commands(std::slice::from_ref(&speak)).unwrap();
+            let speak = CommandShortcut { name: "Speak".into(), command: "/bin/true".into(), keys: vec!["Cmd+Q".into()], ..Default::default() };
+            save_commands(std::slice::from_ref(&speak), None, None, &mut None, false, || true).unwrap();
             assert!(!settings.with_file_name("commands.json").exists());
             assert_eq!(std::fs::read_dir(settings.parent().unwrap()).unwrap().count(), 1, "a temporary file was left");
 
             // Unreadable: nothing taken from the settings, nothing written over it.
             std::fs::write(&settings, serde_json::json!({ "keyboard": { "commands": [{ "name": "Old", "command": "/bin/true", "keys": ["Cmd+W"] }] } }).to_string()).unwrap();
             std::fs::set_permissions(commands_path(), std::fs::Permissions::from_mode(0o000)).unwrap();
-            assert_eq!(load_commands(), []);
+            assert_eq!(load_commands(&KeyboardSettings::default(), &read_settings().1, |_| None), []);
             std::fs::set_permissions(commands_path(), std::fs::Permissions::from_mode(0o644)).unwrap();
-            assert_eq!(load_commands(), [speak], "the unreadable file was replaced");
+            let commands = load_commands(&KeyboardSettings::default(), &read_settings().1, |_| None);
+            assert!(matches!(commands.as_slice(), [one] if one.is(&speak)), "the unreadable file was replaced: {commands:?}");
         });
     }
 
@@ -4610,7 +5795,7 @@ mod settings_tests {
             unsafe {
                 libc::umask(0o022);
             }
-            save_commands(&[]).unwrap();
+            save_commands(&[], None, None, &mut None, false, || true).unwrap();
             assert_eq!(std::fs::read_to_string(other).unwrap(), "unchanged");
             assert!(stale.is_symlink());
             assert!(!path.is_symlink());
@@ -4657,6 +5842,10 @@ mod settings_tests {
         old["tiling"].as_object_mut().unwrap().remove("new_window_place");
         old["tiling"]["gap"] = serde_json::json!(12);
         assert_eq!(set(old), NewWindowPlace::Center);
+        // One that sends no tiling settings at all: still the middle.
+        let mut none = serde_json::to_value(&current).unwrap();
+        none.as_object_mut().unwrap().remove("tiling");
+        assert_eq!(set(none), NewWindowPlace::Center);
         // A newer one choosing the cascade again, as Defaults does: the cascade.
         let mut cascade = serde_json::to_value(&current).unwrap();
         cascade["tiling"]["new_window_place"] = serde_json::json!("cascade");
@@ -4666,6 +5855,43 @@ mod settings_tests {
         assert_eq!(loaded.tiling.new_window_place, None);
         normalize_loaded_settings(&mut loaded);
         assert_eq!(loaded.tiling.new_window_place, Some(NewWindowPlace::Cascade));
+    }
+
+    /// Snapping at the screen's edges stays as the person chose it when a
+    /// client from before it saves the settings, and a settings file from
+    /// before it loads with it off.
+    #[test]
+    fn edge_snap_survives_a_client_that_predates_it() {
+        let mut current = Settings::default();
+        current.tiling.edge_snap = Some(true);
+        let set = |wire: serde_json::Value| {
+            let olo_protocol::Request::SetSettings { settings: mut s } = serde_json::from_value(serde_json::json!({ "type": "set_settings", "settings": wire })).unwrap() else {
+                panic!("expected SetSettings");
+            };
+            keep_omitted_rex_settings(&mut s, &current);
+            s.tiling.edge_snap()
+        };
+        // An older Preferences changing the gap sends its settings without it: still on.
+        let mut old = serde_json::to_value(&current).unwrap();
+        old["tiling"].as_object_mut().unwrap().remove("edge_snap");
+        old["tiling"]["gap"] = serde_json::json!(12);
+        assert!(set(old));
+        // One that sends no tiling settings at all: still on.
+        let mut none = serde_json::to_value(&current).unwrap();
+        none.as_object_mut().unwrap().remove("tiling");
+        assert!(set(none));
+        // A newer one turning it off, as Defaults does: off.
+        let mut off = serde_json::to_value(&current).unwrap();
+        off["tiling"]["edge_snap"] = serde_json::json!(false);
+        assert!(!set(off));
+        // A settings file from before it, or with no tiling settings at
+        // all: off, said, so Revert goes back to it.
+        for file in [r#"{"tiling":{"gap":4,"snap":true}}"#, "{}"] {
+            let mut loaded: Settings = serde_json::from_str(file).unwrap();
+            assert_eq!(loaded.tiling.edge_snap, None);
+            normalize_loaded_settings(&mut loaded);
+            assert_eq!(loaded.tiling.edge_snap, Some(false));
+        }
     }
 
     #[cfg(feature = "udev")]

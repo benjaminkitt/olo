@@ -12,6 +12,7 @@
 //! leave out, `key:"two words"`. A `key:` the app doesn't know is only a
 //! word, so `https://example.com` looks for itself.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 // ---- What to look for ----------------------------------------------------
@@ -32,6 +33,8 @@ impl Needle {
 
     /// It, lower-cased.
     pub fn as_str(&self) -> &str {
+        #[cfg(test)]
+        tests::READ.set(tests::READ.get() + 1);
         &self.lower
     }
 
@@ -327,6 +330,8 @@ pub fn filters_only(text: &str, keys: &[&str]) -> String {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facet {
     pub key: String,
+    /// The other keys it is typed by (`who:` for `by:`).
+    pub also: Vec<String>,
     /// What the bar calls it ("Program").
     pub label: String,
     /// What it says with nothing chosen ("Any", "Olo Programs").
@@ -351,7 +356,12 @@ pub struct FacetValue {
 
 impl Facet {
     pub fn new(key: impl Into<String>, label: impl Into<String>) -> Facet {
-        Facet { key: key.into(), label: label.into(), any: crate::words::tr("Any").into(), values: Vec::new(), multiple: false, bar: true }
+        Facet { key: key.into(), also: Vec::new(), label: label.into(), any: crate::words::tr("Any").into(), values: Vec::new(), multiple: false, bar: true }
+    }
+    /// Typed as `key:` too: the same filter, which its menu shows and replaces.
+    pub fn also(mut self, key: impl Into<String>) -> Facet {
+        self.also.push(key.into());
+        self
     }
     /// What it says with nothing chosen.
     pub fn any(mut self, any: impl Into<String>) -> Facet {
@@ -374,6 +384,26 @@ impl Facet {
         self
     }
 
+    fn has_key(&self, key: &str) -> bool {
+        self.key.eq_ignore_ascii_case(key) || self.also.iter().any(|k| k.eq_ignore_ascii_case(key))
+    }
+
+    /// The values chosen for it in `query`, by any of its keys: each once, however often it
+    /// is there.
+    pub fn chosen<'q>(&self, query: &'q Query) -> Vec<&'q Needle> {
+        let mut had = HashSet::new();
+        query.terms.iter().filter(|t| !t.not && t.key.as_deref().is_some_and(|k| self.has_key(k))).flat_map(|t| &t.any).filter(|n| had.insert(n.as_str())).collect()
+    }
+
+    /// `text` with this filter at `values` (none takes it away), by whichever of its keys it
+    /// was there; what is left out with `-key:` stays. `keys` as [`Query::parse`] takes them.
+    pub fn set(&self, text: &mut String, keys: &[&str], values: &[&str]) {
+        for other in &self.also {
+            set_filter(text, keys, other, &[]);
+        }
+        set_filter(text, keys, &self.key, values);
+    }
+
     /// What menus call value `v` (itself, if it isn't one of ours).
     pub fn label_of(&self, v: &str) -> String {
         self.values.iter().find(|x| x.value.eq_ignore_ascii_case(v)).map_or_else(|| v.to_owned(), |x| x.label.clone())
@@ -382,7 +412,7 @@ impl Facet {
 
 /// The keys of `facets`, for [`Query::parse`].
 pub fn keys(facets: &[Facet]) -> Vec<&str> {
-    facets.iter().map(|f| f.key.as_str()).collect()
+    facets.iter().flat_map(|f| std::iter::once(&f.key).chain(&f.also)).map(String::as_str).collect()
 }
 
 /// What a [`SearchField`] offers for the text it has.
@@ -412,7 +442,7 @@ pub fn suggest(text: &str, caret: usize, facets: &[Facet]) -> Vec<Suggestion> {
     let end_space = if t.range.end >= text.len() { " " } else { "" };
     let mut out = Vec::new();
     if let Some((key, _)) = &t.key {
-        let Some(f) = facets.iter().find(|f| f.key.eq_ignore_ascii_case(key)) else { return out };
+        let Some(f) = facets.iter().find(|f| f.has_key(key)) else { return out };
         let (typed, vr) = t.values.last().cloned().unwrap_or_default();
         let n = Needle::new(&typed);
         let others: Vec<&str> = t.values[..t.values.len().saturating_sub(1)].iter().map(|(v, _)| v.as_str()).collect();
@@ -458,6 +488,27 @@ mod tests {
     use super::*;
 
     const KEYS: &[&str] = &["program", "level", "vault"];
+
+    thread_local! {
+        /// How many times a [`Needle`] was read by this thread.
+        pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Thousands of values typed for a filter are each read once to choose from them, and
+    /// each is chosen once, where it was first typed. (Fault: each was read again for every
+    /// one after it, as the window was drawn: ten thousand typed were fifty million.)
+    #[test]
+    fn a_filters_values_are_each_read_once() {
+        const TYPED: usize = 5_000;
+        let values: Vec<String> = (0..TYPED).map(|n| format!("b-{n}")).collect();
+        let query = Query::parse(&format!("by:B-7,{} who:b-3,ann", values.join(",")), &["by", "who"]);
+        let before = READ.get();
+        let chosen = Facet::new("by", "By").also("who").chosen(&query);
+        let read = READ.get() - before;
+        assert!(read <= TYPED + 3, "{read} reads of {} values", TYPED + 3);
+        let first = std::iter::once("b-7").chain(values.iter().map(String::as_str).filter(|v| *v != "b-7")).chain(["ann"]);
+        assert!(chosen.iter().map(|n| n.as_str()).eq(first), "{:?}…", &chosen[..9]);
+    }
 
     fn has(item: &[(&str, &str)], text: &str) -> impl Fn(Option<&str>, &Needle) -> bool {
         let item: Vec<(String, String)> = item.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();

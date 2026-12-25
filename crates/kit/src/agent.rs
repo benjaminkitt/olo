@@ -17,6 +17,11 @@ use olo_kit_base::commands::{self, FieldLabel, FrameMark, FrameTimes, Invocation
 
 pub use olo_interface::agent::Node;
 
+/// What agents read in place of a secret's text, whether a person has it
+/// shown or not: the same bullets for every secret, so not its length
+/// either.
+pub const MASKED: &str = "••••••••••";
+
 /// How long a window's looper has to answer (one that's busy is left
 /// out: an agent isn't kept waiting on it).
 #[cfg(not(all(test, feature = "lint")))]
@@ -614,6 +619,11 @@ mod tests {
             vec![Menu::new("File").item("Save", "save").enabled(false).item("Print", "print").item("Copy", "copy").enabled(false), Menu::new("Edit").item("Copy", "copy")]
         }
 
+        // (Alone in its program: another test's window, left open or still closing, could be the
+        // current one here.)
+        if crate::lint::own_program("agent::tests::invocation_uses_the_current_window_menu").is_some() {
+            return;
+        }
         let _lint = Lint::new();
         let calls = Arc::new(AtomicUsize::new(0));
         let counted = calls.clone();

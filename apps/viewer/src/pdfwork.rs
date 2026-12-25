@@ -56,6 +56,8 @@ pub enum Request {
 }
 
 pub enum Event {
+    /// The file it opened, before it is read.
+    Found(std::fs::Metadata),
     Opened {
         geoms: Vec<PageGeom>,
         model: Model,
@@ -156,11 +158,13 @@ pub fn write_atomic(to: &Path, data: &[u8]) -> std::io::Result<()> {
 }
 
 /// The file at `path`, and what it was as it was read, through the one
-/// descriptor.
-fn read(path: &Path) -> std::io::Result<(Vec<u8>, Identity)> {
+/// descriptor: `found` is told that first.
+fn read(path: &Path, found: impl FnOnce(std::fs::Metadata)) -> std::io::Result<(Vec<u8>, Identity)> {
     use std::io::Read as _;
     let mut file = std::fs::File::open(path)?;
-    let identity = Identity::of(&file.metadata()?);
+    let meta = file.metadata()?;
+    let identity = Identity::of(&meta);
+    found(meta);
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     Ok((bytes, identity))
@@ -173,7 +177,7 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
     std::thread::Builder::new()
         .name("viewer-pdf".into())
         .spawn(move || {
-            let (bytes, mut read_id) = match read(&path) {
+            let (bytes, mut read_id) = match read(&path, |meta| send(Event::Found(meta))) {
                 Ok(read) => read,
                 Err(e) => return send(Event::Failed(e.to_string())),
             };

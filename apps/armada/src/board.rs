@@ -1927,7 +1927,7 @@ mod tests {
             app.last_updated = chrono::NaiveTime::from_hms_opt(16, 36, 0);
             // (Counts on two other tabs, 999 pins and 999 items not seen: the tabs fold in a
             // page as wide as the footer comes into the head at only with them, in Russian too.)
-            app.activity.pins_new = (0..999).map(|i| olo_armada_proto::activity::PinNew { name: format!("pin-{i}"), added: true, seqs: Vec::new() }).collect();
+            app.unseen_pins(999);
             app.activity.unseen = 999;
             app.tab = MainTab::Board;
             app.board_pane.view = BoardView::List;

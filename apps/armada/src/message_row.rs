@@ -202,6 +202,23 @@ pub struct MessageRow {
     pending_history: HashMap<String, Vec<olo_armada_proto::SentMessage>>,
 }
 
+/// Where the one line of a framed field of lines a control's height tall stands, at `scale`:
+/// the room over it inside the well's sides, so its words are on the baseline of a button's
+/// label beside it, and all the room there is for over and under it.
+pub(crate) fn line_in_control(scale: f32) -> (f32, f32) {
+    let (size, side) = (style::PLAIN_SIZE, 2.0 * style::line_pixels(scale) / scale);
+    let line_h = f32::from(TextField::line_height_for(scale, size));
+    let label_baseline = ((m::CONTROL_HEIGHT / 2.0 + size * style::CAP_HEIGHT / 2.0) * scale).round();
+    // (The line as the field shapes it: its ascent and descent as drawn, not the font's
+    // nominal ones.)
+    let run = olo_kit::TextRun { len: 1, font: style::ui_font(olo_kit::FontWeight::NORMAL), color: olo_kit::Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
+    let shaped = olo_kit::thread_text_system().shape_line(SharedString::from("H"), px(size), &[run], None);
+    let middle = (line_h + f32::from(shaped.ascent) - f32::from(shaped.descent)) / 2.0;
+    let line_baseline = ((middle * scale * 64.0).round() / 64.0).floor();
+    let room = (m::CONTROL_HEIGHT - 2.0 * side - line_h).max(0.0);
+    (((label_baseline - line_baseline) / scale - side).clamp(0.0, room), room)
+}
+
 impl MessageRow {
     /// With the drafts kept across an in-place reload (`save_state`).
     pub fn new(from: MessageFrom, drafts: HashMap<String, String>, cx: &mut Cx<ArmadaApp>) -> MessageRow {
@@ -666,25 +683,7 @@ impl ArmadaApp {
         let rows = field.rows_at(px(text_w)).max(1);
         let scrolls = rows > room_for;
         let lines = rows.min(room_for);
-        let label_baseline = ((m::CONTROL_HEIGHT / 2.0 + size * style::CAP_HEIGHT / 2.0) * scale).round();
-        // (The line as the field shapes it: its ascent and descent as drawn, not the
-        // font's nominal ones.)
-        let shaped = {
-            let run = olo_kit::TextRun {
-                len: 1,
-                font: style::ui_font(olo_kit::FontWeight::NORMAL),
-                color: olo_kit::Hsla::default(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-                size: None,
-            };
-            olo_kit::thread_text_system().shape_line(SharedString::from("H"), px(size), &[run], None)
-        };
-        let middle = (line_h + f32::from(shaped.ascent) - f32::from(shaped.descent)) / 2.0;
-        let line_baseline = ((middle * scale * 64.0).round() / 64.0).floor();
-        let room = (m::CONTROL_HEIGHT - 2.0 * side - line_h).max(0.0);
-        let above = ((label_baseline - line_baseline) / scale - side).clamp(0.0, room);
+        let (above, room) = line_in_control(scale);
         let field_h = (lines - 1) as f32 * line_h + m::CONTROL_HEIGHT;
         let p = theme::palette();
         // (The room above and below the lines is the well's, outside what scrolls: inside
@@ -876,16 +875,14 @@ impl ArmadaApp {
 
     /// The Agent Pins tab: its pins over the bar at its foot, to the project's lead (a
     /// fifth of the tab at most, the pins keeping [`PINS_KEEP`]); where the tab is shorter
-    /// than [`PINS_BAR_LEAST`], the pins alone.
+    /// than [`PINS_BAR_LEAST`], the pins alone, and none under the Comments pane while it has
+    /// the board's place. As wide as the board over it.
     pub(crate) fn build_pins_page(&mut self, cx: &mut Cx<Self>, avail_w: f32, avail_h: f32) -> Element {
-        self.pins_bar_drawn = avail_h >= PINS_BAR_LEAST;
-        if !self.pins_bar_drawn {
-            return self.build_pins_tab(cx, avail_w, avail_h);
-        }
+        let board_w = self.board_width(avail_w - self.page_insets()).filter(|_| avail_h >= PINS_BAR_LEAST);
+        self.pins_bar_drawn = board_w.is_some();
         let most_h = (avail_h * 0.2).min(avail_h - PINS_BAR_LEAST + m::CONTROL_HEIGHT).max(m::CONTROL_HEIGHT);
-        let (bar, bar_h) = self.build_message_row(cx, MessageFrom::Pins, avail_w - self.page_insets(), most_h, avail_h < 280.0);
-        let pins = self.build_pins_tab(cx, avail_w, (avail_h - bar_h - m::STACK).max(0.0));
-        div().size_full().flex().flex_col().gap(px(m::STACK)).child(div().flex_1().min_h_0().w_full().child(pins)).child(bar).into_element()
+        let bar = board_w.map(|w| self.build_message_row(cx, MessageFrom::Pins, w, most_h, avail_h < 280.0));
+        self.build_pins_tab(cx, bar, avail_w, avail_h)
     }
 
     pub(crate) fn message_msg(&mut self, msg: MessageMsg, cx: &mut Cx<Self>) {

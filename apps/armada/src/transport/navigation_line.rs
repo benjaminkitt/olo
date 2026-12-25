@@ -51,6 +51,9 @@ pub(crate) struct NavigationLine {
 struct Line {
     pipe: Mutex<RpcPipe>,
     pending: Arc<Mutex<Pending>>,
+    /// How many requests went out on it, and what tells a test that another did.
+    #[cfg(test)]
+    sent: (Mutex<usize>, std::sync::Condvar),
 }
 
 impl ArmadaConn {
@@ -98,6 +101,15 @@ impl NavigationLine {
     pub(crate) fn batch(&self, requests: impl IntoIterator<Item = Request>, wait: Duration) -> Result<Vec<RpcReply>, String> {
         self.lists.batch(requests, wait)
     }
+
+    /// How many requests for lists and marks went out so far, once that is `least` or more.
+    #[cfg(test)]
+    pub(crate) fn sent(&self, least: usize) -> usize {
+        let (sent, more) = &self.lists.sent;
+        let (sent, out) = more.wait_timeout_while(sent.lock().unwrap(), ANSWER_WAIT, |n| *n < least).unwrap();
+        assert!(!out.timed_out(), "hit the hang guard waiting for request {least} to go out: {sent} did");
+        *sent
+    }
 }
 
 impl Line {
@@ -122,7 +134,12 @@ impl Line {
                 PipeEvent::Broken(why) => state.fail(why),
             }
         })?;
-        Ok(Self { pipe: Mutex::new(pipe), pending })
+        Ok(Self {
+            pipe: Mutex::new(pipe),
+            pending,
+            #[cfg(test)]
+            sent: Default::default(),
+        })
     }
 
     fn lost(&self, lost: impl FnOnce(&str) + Send + 'static) {
@@ -161,6 +178,11 @@ impl Line {
                 count += 1;
             }
         }
+        #[cfg(test)]
+        {
+            *self.sent.0.lock().unwrap() += count;
+            self.sent.1.notify_all();
+        }
         let mut replies = Vec::with_capacity(count);
         for _ in 0..count {
             match answers.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
@@ -194,16 +216,16 @@ fn switching_terminals_uses_a_separate_line_from_the_project_lists() {
         host.set_hold_replies(true);
         let reading = conn.clone();
         let loading = std::thread::spawn(move || crate::fetch_project(&reading, "project".into(), None).unwrap());
-        host.wait_until("all five lists before the first reply", ANSWER_WAIT, |h| h.envelopes.load(SeqCst) == 5);
+        host.wait_until("all six lists before the first reply", ANSWER_WAIT, |h| h.envelopes.load(SeqCst) == 6);
         assert!(conn.ordered().call_reply(Request::DaemonStatus, Duration::ZERO).is_err());
         host.set_hold_replies(false);
         loading.join().unwrap();
         conn.call_reply(Request::PtyDetach { tree_id: "project".into(), handle: "a".into(), present: 1, view_seq: Some(2) }).unwrap();
         conn.call_reply(Request::PtyAttach { tree_id: "project".into(), handle: "b".into(), cols: 80, rows: 24, present: Some(1), view_seq: Some(3) }).unwrap();
-        assert_eq!(host.envelopes.load(SeqCst), 8, "{road} lost a terminal request");
+        assert_eq!(host.envelopes.load(SeqCst), 9, "{road} lost a terminal request");
         let streams = host.routes.lock().unwrap();
-        assert!(streams[..5].iter().all(|s| *s == streams[0]));
-        assert!(streams[5..].iter().all(|s| *s != streams[0]), "{road} queued a probe or switch behind a listing");
+        assert!(streams[..6].iter().all(|s| *s == streams[0]));
+        assert!(streams[6..].iter().all(|s| *s != streams[0]), "{road} queued a probe or switch behind a listing");
         assert_eq!(host.streams_opened.load(SeqCst), 2, "{road} opened another socket, stream or SSH command");
     }
 }

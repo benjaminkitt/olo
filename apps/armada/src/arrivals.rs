@@ -129,6 +129,26 @@ impl ArmadaApp {
         }
     }
 
+    /// A note on the desktop of something that went wrong away from this window (a host's
+    /// file dropped on another app's): its title and why. (In a test, kept with the rest.)
+    pub(crate) fn note_said(&mut self, title: String, body: String, cx: &mut Cx<Self>) {
+        #[cfg(test)]
+        {
+            let _ = cx;
+            self.arrivals.said.push((title, body));
+        }
+        #[cfg(not(test))]
+        {
+            let to = cx.messenger();
+            let notifier = self.arrivals.notifier.get_or_insert_with(|| {
+                Notifier::with_events("Olo Agent Armada", "olo-armada", move |e| {
+                    to.send(Msg::Arrival(e));
+                })
+            });
+            notifier.show(None, olo_kit_base::notify::Note::new(title).body(body).icon("agent-armada"));
+        }
+    }
+
     /// A note for each group, pressed, showing its first.
     #[cfg(not(test))]
     fn arrivals_said(&mut self, groups: Vec<(Vec<Arrival>, Many)>, cx: &mut Cx<Self>) {

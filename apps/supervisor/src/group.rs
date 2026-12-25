@@ -2,28 +2,31 @@
 //! them there and has it kept (`olo_system::background`,
 //! `olo_system::session_groups`; kernel/TUNING.md has the why).
 //!
-//! **Who**: compilers and linkers, by their own name
-//! (`olo_protocol::performance::COMPILERS`, of the names the person has
-//! down as background work), found at the supervisor's look and moved by
-//! one write each, checked to be the process seen. Never what starts
-//! them: a build's driver, a cache's server, a shell start programs
-//! someone is waiting for, and what a process starts is born in its
-//! group. What a compiler held until it was moved stays charged where it
-//! was (up to a look's two seconds of its life). Only from the desktop's
-//! own group: what someone put elsewhere stays there.
+//! **Who**: every background program (`who`): what is on the person's
+//! Background list and what that has started, found at the supervisor's
+//! look, or by its name as it starts (`starts`), and moved by one write
+//! each, checked to be the process seen. What it starts is born in its
+//! group. What a program held until it was moved stays charged where it
+//! was. Only from the desktop's own group: what someone put elsewhere (a
+//! unit, a container) stays there. One that is the person's own again (its
+//! window is the active one, its name was taken off the list) goes back
+//! among the desktop's, off the idle processors, with what it has started:
+//! whatever is in the group and is background work no more, also where a
+//! supervisor before this one put it there.
 //!
 //! **Where it runs**: nothing of this on the supervisor's own (realtime)
 //! thread but a list handed over. A thread of its own starts and stops
 //! the keeper (which waits for a process and a thread), reads where a
 //! process is and moves it (a write the kernel may hold), and tries a
-//! refused move again: after 2, 8 and 32 seconds, then says so once.
+//! refused move again: after 2, 8 and 32 seconds, then says so once. One
+//! that is to come out is tried every 32 seconds after that, until it has.
 //!
 //! **Off** is the allowance lifted and read back, and everything still
 //! in the group moved back among the desktop's (off the idle
 //! processors): said as it came out.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc,
@@ -38,39 +41,49 @@ use olo_system::{
     session_groups::{self, Groups},
 };
 
-use crate::sample::Proc;
-
-/// How often a refused move is tried again before it is given up.
+/// How often a refused move is tried again before that is said, and one
+/// into the group given up.
 const TRIES: u32 = 3;
 
-/// The compilers among `procs` not handed over yet (`sent`: those that
-/// were, kept to the processes still there). `background`: whether the
-/// person has a name down as background work. `favoured`: the active
-/// window's app and everything it started, which the supervisor never
-/// lowers either: a compiler among them is left where it is while that
-/// window is in front (and goes in at the first look after).
-pub fn compilers(procs: &[Proc], background: &dyn Fn(&str) -> bool, favoured: &HashSet<i32>, sent: &mut HashMap<i32, u64>) -> Vec<Seen> {
-    let live: HashMap<i32, u64> = procs.iter().map(|p| (p.pid, p.start)).collect();
-    sent.retain(|pid, start| live.get(pid) == Some(start));
-    procs
-        .iter()
-        .filter(|p| {
-            p.state != 'Z' && olo_protocol::performance::COMPILERS.contains(&p.name.as_str()) && background(&p.name) && !favoured.contains(&p.pid) && sent.insert(p.pid, p.start) != Some(p.start)
-        })
-        .map(|p| (p.pid as u32, p.start))
-        .collect()
-}
-
 enum Msg {
-    /// On: keep the group (with this reserve), and these to put in it.
+    /// On: keep the group (with this reserve), these to put in it, and
+    /// these to take out of it.
     Look {
         reserve: f32,
         new: Vec<Seen>,
+        back: Vec<Seen>,
     },
+    /// One that has just started, to put in it while it is kept.
+    Put(Seen),
     Off,
     /// Acknowledge all earlier messages, including the moves they made.
-    #[cfg(test)]
     Flush(mpsc::Sender<()>),
+}
+
+/// Puts a program in the group as it starts (`starts`).
+pub struct Putter(mpsc::Sender<Msg>);
+
+impl Putter {
+    /// One that hands them to a test: whether any has come.
+    #[cfg(test)]
+    pub fn to_a_test() -> (Putter, impl Fn() -> bool) {
+        let (to, from) = mpsc::channel();
+        (Putter(to), move || from.try_recv().is_ok())
+    }
+
+    /// Whether it was handed over.
+    pub fn put(&self, seen: Seen) -> bool {
+        self.0.send(Msg::Put(seen)).is_ok()
+    }
+}
+
+/// What a look at the person's processes says of one of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum There {
+    Seen,
+    /// It hasn't ended, and this look passed it over.
+    PassedOver,
+    Ended,
 }
 
 /// The supervisor's end of it.
@@ -78,7 +91,16 @@ pub struct Group {
     /// None in a session Olo's login didn't divide.
     to: Option<mpsc::Sender<Msg>>,
     notes: mpsc::Receiver<String>,
-    sent: HashMap<i32, u64>,
+    /// The background programs handed over: when each started, by pid.
+    sent: HashMap<u32, u64>,
+    /// All that may be in the group: those, those met as they started, and
+    /// what was in it already. Each until it is to come out, or has ended.
+    inside: HashMap<u32, u64>,
+    /// What was in the group when the thread began to keep it (a supervisor
+    /// before this one left it there), and those of it whose start is still
+    /// to be read.
+    there: mpsc::Receiver<Vec<u32>>,
+    unread: Vec<u32>,
     /// What the thread was last told: on with this reserve, or off.
     told: Option<Option<f32>>,
     /// Whether the thread keeps the group now (another supervisor may:
@@ -113,18 +135,31 @@ impl Group {
     /// guards the allowance, all given (a test's are made up).
     pub fn with(groups: Option<Groups>, desk: String, lock: PathBuf, guard: Option<PathBuf>) -> Group {
         let (said, notes) = mpsc::channel();
+        let (found, there) = mpsc::channel();
         let (kept, left) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let to = groups.and_then(|groups| {
             let (to, from) = mpsc::channel();
             let (kept, left) = (kept.clone(), left.clone());
-            std::thread::Builder::new().name("background group".into()).spawn(move || work(&groups, &desk, &lock, guard.as_deref(), &from, &said, &kept, &left)).ok()?;
+            std::thread::Builder::new().name("background group".into()).spawn(move || work(&groups, &desk, &lock, guard.as_deref(), &from, &said, &found, &kept, &left)).ok()?;
             Some(to)
         });
-        Group { to, notes, sent: HashMap::new(), told: None, kept, left }
+        Group { to, notes, sent: HashMap::new(), inside: HashMap::new(), there, unread: Vec::new(), told: None, kept, left }
+    }
+
+    /// Has the thread say again what is in the group: a program may have
+    /// left something there that no look has seen to be from it. What is no
+    /// background work comes out.
+    pub fn read_again(&self) {
+        self.kept.store(false, Ordering::Relaxed);
+    }
+
+    /// For the thread that hears programs start; None in a session with no
+    /// background group.
+    pub fn putter(&self) -> Option<Putter> {
+        self.to.clone().map(Putter)
     }
 
     /// Whether this session has a background group to keep.
-    #[cfg(test)]
     pub fn available(&self) -> bool {
         self.to.is_some()
     }
@@ -133,10 +168,19 @@ impl Group {
         self.notes.try_iter().collect()
     }
 
-    /// At the supervisor's look, the choice on: the compilers that have
-    /// started since handed over. Never waits. What the thread has said
-    /// since the last look comes back, to be noted.
-    pub fn look(&mut self, procs: &[Proc], background: &dyn Fn(&str) -> bool, favoured: &HashSet<i32>, reserve: f32) -> Vec<String> {
+    /// One put in the group as it started ([`Putter`]).
+    pub fn met(&mut self, (pid, start): Seen) {
+        self.inside.insert(pid, start);
+    }
+
+    /// At the supervisor's look, the choice on: `background`, every
+    /// background program now, of which those not handed over yet are.
+    /// Taken out again are those in it that the look saw and that aren't
+    /// among them, and `back`, the person's own that a background program
+    /// started (born in its group). `there`: what the look says of one.
+    /// Never waits. What the thread has said since the last look comes
+    /// back, to be noted.
+    pub fn look(&mut self, background: &[Seen], back: Vec<Seen>, there: &dyn Fn(Seen) -> There, reserve: f32) -> Vec<String> {
         let Some(to) = &self.to else { return Vec::new() };
         // Not kept (yet, or another supervisor keeps it): nothing was put
         // in, so nothing counts as handed over, and the thread is asked
@@ -145,9 +189,35 @@ impl Group {
         if !kept {
             self.sent.clear();
         }
-        let new = compilers(procs, background, favoured, &mut self.sent);
-        if !new.is_empty() || !kept || self.told != Some(Some(reserve)) {
-            let _ = to.send(Msg::Look { reserve, new });
+        let now: HashMap<u32, u64> = background.iter().copied().collect();
+        // (One that has ended, or is background work no longer, is
+        // forgotten: it is handed over again if it ever is.)
+        self.sent.retain(|pid, start| now.get(pid) == Some(start) || !now.contains_key(pid) && there((*pid, *start)) == There::PassedOver);
+        self.unread.extend(self.there.try_iter().flatten());
+        self.unread.retain(|&pid| match crate::began(pid as i32) {
+            Ok(Some(start)) => {
+                self.inside.entry(pid).or_insert(start);
+                false
+            }
+            Ok(None) => false,
+            Err(_) => true,
+        });
+        let mut out = back;
+        self.inside.retain(|&pid, &mut start| {
+            now.get(&pid) == Some(&start)
+                || match there((pid, start)) {
+                    There::PassedOver => true,
+                    There::Ended => false,
+                    There::Seen => {
+                        out.push((pid, start));
+                        false
+                    }
+                }
+        });
+        let new: Vec<Seen> = background.iter().copied().filter(|&(pid, start)| self.sent.insert(pid, start) != Some(start)).collect();
+        self.inside.extend(new.iter().copied());
+        if !new.is_empty() || !out.is_empty() || !kept || self.told != Some(Some(reserve)) {
+            let _ = to.send(Msg::Look { reserve, new, back: out });
             self.told = Some(Some(reserve));
         }
         self.said()
@@ -160,29 +230,76 @@ impl Group {
             let _ = to.send(Msg::Off);
             self.told = Some(None);
             self.sent.clear();
+            self.inside.clear();
+            self.unread.clear();
         }
         self.said()
     }
+
+    /// The supervisor is ending: off, waited for (a move is a write or
+    /// two; `most`, for a kernel that holds one).
+    pub fn finish(&mut self, most: Duration) -> Vec<String> {
+        let mut said = self.off();
+        if let Some(to) = &self.to {
+            let (done, wait) = mpsc::channel();
+            if to.send(Msg::Flush(done)).is_ok() {
+                let _ = wait.recv_timeout(most);
+            }
+        }
+        said.extend(self.said());
+        said
+    }
+
+    /// Until the thread has done all it was told.
+    #[cfg(test)]
+    pub fn flush(&self, waiting_for: &str) {
+        let (done, reply) = mpsc::channel();
+        self.to.as_ref().unwrap().send(Msg::Flush(done)).unwrap();
+        reply.recv_timeout(crate::fixtures::HANG_GUARD).unwrap_or_else(|e| panic!("group hang guard waiting for {waiting_for}: {e}"));
+    }
+}
+
+/// The processes in `group`, as the kernel says them.
+fn members(group: &std::path::Path) -> std::io::Result<Vec<u32>> {
+    Ok(std::fs::read_to_string(group.join("cgroup.procs"))?.split_ascii_whitespace().filter_map(|pid| pid.parse().ok()).collect())
+}
+
+/// Which way a program is to be moved.
+#[derive(Clone, Copy)]
+enum Way {
+    In,
+    Out,
 }
 
 /// The thread: until the supervisor is gone (its sender dropped), when
 /// the keeper's own end lifts the allowance.
 #[allow(clippy::too_many_arguments)]
-fn work(groups: &Groups, desk: &str, lock: &std::path::Path, guard: Option<&std::path::Path>, from: &mpsc::Receiver<Msg>, notes: &mpsc::Sender<String>, kept: &AtomicBool, busy: &AtomicBool) {
+fn work(
+    groups: &Groups,
+    desk: &str,
+    lock: &std::path::Path,
+    guard: Option<&std::path::Path>,
+    from: &mpsc::Receiver<Msg>,
+    notes: &mpsc::Sender<String>,
+    found: &mpsc::Sender<Vec<u32>>,
+    kept: &AtomicBool,
+    busy: &AtomicBool,
+) {
     let mut keeper: Option<(Keeper, f32)> = None;
     // (Each said once while it stays so.)
-    let (mut not_ours, mut gave_up) = (false, false);
+    let (mut not_ours, mut gave_up, mut stuck) = (false, false, false);
     let left = |left: Option<usize>| match left {
         Some(0) => "nothing is in it".to_owned(),
         Some(n) => format!("{n} still in it couldn't be moved back"),
         None => "what is still in it can't be read".to_owned(),
     };
-    // A move asked for: how often it was refused, and when it is next tried.
-    let mut waiting: HashMap<Seen, (u32, Instant)> = HashMap::new();
+    // A move asked for: which, how often it was refused, and when it is
+    // next tried.
+    let mut waiting: HashMap<Seen, (Way, u32, Instant)> = HashMap::new();
     let mut last_put: Option<Instant> = None;
     let mut last_clear = None;
     loop {
-        let msg = match waiting.values().map(|(_, at)| *at).min() {
+        let msg = match waiting.values().map(|(.., at)| *at).min() {
             Some(at) => match from.recv_timeout(at.saturating_duration_since(Instant::now())) {
                 Ok(msg) => Some(msg),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
@@ -194,10 +311,14 @@ fn work(groups: &Groups, desk: &str, lock: &std::path::Path, guard: Option<&std:
             },
         };
         match msg {
-            #[cfg(test)]
             Some(Msg::Flush(done)) => {
                 let _ = done.send(());
                 continue;
+            }
+            Some(Msg::Put(seen)) => {
+                if keeper.is_some() {
+                    waiting.insert(seen, (Way::In, 0, Instant::now()));
+                }
             }
             Some(Msg::Off) => {
                 waiting.clear();
@@ -244,7 +365,7 @@ fn work(groups: &Groups, desk: &str, lock: &std::path::Path, guard: Option<&std:
                     }
                 }
             }
-            Some(Msg::Look { reserve, new }) => {
+            Some(Msg::Look { reserve, new, back }) => {
                 last_clear = None;
                 match &keeper {
                     Some((k, kept)) if *kept != reserve => {
@@ -255,7 +376,6 @@ fn work(groups: &Groups, desk: &str, lock: &std::path::Path, guard: Option<&std:
                     None => match Keeper::start(groups.clone(), reserve, lock, guard.map(|g| (g, &["--background-guard"][..])), notes.clone()) {
                         Ok(k) => {
                             keeper = Some((k, reserve));
-                            kept.store(true, Ordering::Relaxed);
                             not_ours = false;
                         }
                         Err(why) => {
@@ -266,42 +386,65 @@ fn work(groups: &Groups, desk: &str, lock: &std::path::Path, guard: Option<&std:
                         }
                     },
                 }
-                // (Kept by nobody of ours, nothing is put in it.)
+                // (Asked at each look until what is in it already has been
+                // read.)
+                if keeper.is_some()
+                    && !kept.load(Ordering::Relaxed)
+                    && let Ok(pids) = members(&groups.bg)
+                {
+                    let _ = found.send(pids);
+                    kept.store(true, Ordering::Relaxed);
+                }
+                // (While another supervisor keeps the group, its programs
+                // are in it, so nothing is moved in or out. Once this one
+                // keeps it, what was read of the group says which programs
+                // are to come out.)
                 if keeper.is_some() {
-                    waiting.extend(new.into_iter().map(|seen| (seen, (0, Instant::now()))));
+                    let to = |way| move |seen| (seen, (way, 0, Instant::now()));
+                    waiting.extend(new.into_iter().map(to(Way::In)).chain(back.into_iter().map(to(Way::Out))));
                 }
             }
             None => {}
         }
         let now = Instant::now();
-        let due: Vec<Seen> = waiting.iter().filter(|(_, (_, at))| *at <= now).map(|(seen, _)| *seen).collect();
+        let due: Vec<(Seen, Way, u32)> = waiting.iter().filter(|(_, (.., at))| *at <= now).map(|(seen, &(way, tries, _))| (*seen, way, tries)).collect();
+        let out = due.iter().any(|(_, way, _)| matches!(way, Way::Out));
+        // Who is in the group now, as the group says it.
+        let inside = out.then(|| members(&groups.bg));
         let mut put = 0;
-        for seen in due {
-            let tries = waiting.get(&seen).map_or(0, |(tries, _)| *tries);
-            // Only out of the desktop's own group: already in the
-            // background's, put somewhere by someone (a unit, a
-            // container), or gone, it is left where it is.
-            let moved = if session_groups::of(seen.0).as_deref() == Some(desk) { background::move_to(&groups.bg, seen) } else { Moved::Gone };
-            match moved {
-                Moved::Done => put += 1,
-                Moved::Gone => {}
-                Moved::Refused(why) if tries >= TRIES => {
-                    if !gave_up {
-                        let _ = notes.send(format!("A compiler couldn't be put in the background group: {why}"));
+        for (seen, way, tries) in due {
+            // Only out of the desktop's own group into the background's,
+            // and only out of the background's back: put somewhere else by
+            // someone (a unit, a container), or gone, it is left where it
+            // is.
+            let moved = match (way, &inside) {
+                (Way::In, _) if session_groups::of(seen.0).as_deref() == Some(desk) => background::move_to(&groups.bg, seen),
+                (Way::Out, Some(Ok(inside))) if inside.contains(&seen.0) => background::move_to(&groups.desk, seen),
+                (Way::Out, Some(Err(e))) => Moved::Refused(e.to_string()),
+                _ => Moved::Gone,
+            };
+            match (moved, way) {
+                (Moved::Done, Way::In) => put += 1,
+                (Moved::Done | Moved::Gone, _) => {}
+                (Moved::Refused(why), Way::In) if tries >= TRIES => {
+                    if !std::mem::replace(&mut gave_up, true) {
+                        let _ = notes.send(format!("A background program couldn't be put in the background group: {why}"));
                     }
-                    gave_up = true;
                 }
-                Moved::Refused(_) => {
-                    waiting.insert(seen, (tries + 1, now + Duration::from_secs(2 << (2 * tries))));
+                (Moved::Refused(why), _) => {
+                    if tries == TRIES && !std::mem::replace(&mut stuck, true) {
+                        let _ = notes.send(format!("A program that is background work no more couldn't be taken out of the background group (tried again): {why}"));
+                    }
+                    waiting.insert(seen, (way, (tries + 1).min(TRIES + 1), now + Duration::from_secs(2 << (2 * tries.min(TRIES - 1)))));
                     continue;
                 }
             }
             waiting.remove(&seen);
         }
-        // (Said when a build begins, not for each of its compilers.)
+        // (Said when a build begins, not for each of its programs.)
         if put > 0 {
             if last_put.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) {
-                let _ = notes.send("Compilers are in the background group: kept to the memory that is to be had for nothing".into());
+                let _ = notes.send("Background programs are in the background group: kept to the memory that is to be had for nothing".into());
             }
             last_put = Some(now);
         }
@@ -311,67 +454,45 @@ fn work(groups: &Groups, desk: &str, lock: &std::path::Path, guard: Option<&std:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::detect::Sample;
-    use crate::fixtures::{self, HANG_GUARD, WaitingChild};
+    use crate::fixtures::{self, HANG_GUARD, WaitingChild, now_in};
 
-    fn proc(pid: i32, name: &str, start: u64) -> Proc {
-        Proc { pid, ppid: 1, name: name.into(), state: 'S', start, sample: Sample::default() }
-    }
-
+    /// While another supervisor keeps the group, this one takes none of the
+    /// programs out. Once it keeps the group itself, it takes out what is
+    /// there and is no background work.
     #[test]
-    fn compilers_by_their_own_name_and_once() {
-        let background = |name: &str| name != "as";
-        let mut sent = HashMap::new();
-        let procs = vec![proc(10, "cargo", 1), proc(11, "rustc", 2), proc(12, "kache", 3), proc(13, "ld.lld", 4), proc(14, "as", 5), proc(15, "bash", 6), proc(16, "cc1plus", 7), proc(17, "jato", 8)];
-        // A driver, a cache and a shell stay; a name the person took off
-        // their list stays; the compilers and the linker go.
-        let none = HashSet::new();
-        // …and one the active window's app started waits for that window
-        // to leave the front.
-        let front = HashSet::from([16]);
-        assert_eq!(compilers(&procs, &background, &front, &mut sent), vec![(11, 2), (13, 4)]);
-        assert_eq!(compilers(&procs, &background, &none, &mut sent), vec![(16, 7)]);
-        // Once.
-        assert_eq!(compilers(&procs, &background, &none, &mut sent), vec![]);
-        // A number used again is another process; one that ended is forgotten.
-        let procs = vec![proc(11, "rustc", 9), proc(13, "ld.lld", 4)];
-        assert_eq!(compilers(&procs, &background, &none, &mut sent), vec![(11, 9)]);
-        assert_eq!(sent.len(), 2);
-        let mut zombie = proc(20, "rustc", 1);
-        zombie.state = 'Z';
-        assert_eq!(compilers(&[zombie], &background, &none, &mut sent), vec![]);
-    }
-
-    fn flush(group: &Group, waiting_for: &str) {
-        let (done, reply) = mpsc::channel();
-        group.to.as_ref().unwrap().send(Msg::Flush(done)).unwrap();
-        reply.recv_timeout(HANG_GUARD).unwrap_or_else(|e| panic!("group hang guard waiting for {waiting_for}: {e}"));
-    }
-
-    /// The worker moves our compiler into a group of plain files.
-    /// Turning the group off lifts its allowance and moves the compiler back.
-    #[test]
-    fn puts_a_compiler_in_and_takes_everything_out_when_turned_off() {
+    fn only_the_one_that_keeps_the_group_moves_programs() {
         let dir = fixtures::scratch("olo-supervisor-group-");
-        let (desk, bg) = (dir.path().join("desk"), dir.path().join("bg"));
-        for d in [&desk, &bg] {
-            std::fs::create_dir(d).unwrap();
-            std::fs::write(d.join("cgroup.procs"), "").unwrap();
+        let groups = fixtures::groups(dir.path());
+        let child = WaitingChild::start(fixtures::program(dir.path(), "my-render"));
+        let seen = (child.id(), background::started(child.id()).unwrap());
+        let [mut first, mut second] = [(); 2].map(|()| Group::with(Some(groups.clone()), session_groups::own().unwrap(), dir.path().join("lock"), None));
+        let there = |_| There::Seen;
+        first.look(&[seen], vec![], &there, 0.0);
+        first.flush("the program's move");
+        assert_eq!(now_in(&groups.bg), seen.0.to_string());
+        second.look(&[], vec![seen], &there, 0.0);
+        second.flush("a look at another's group");
+        assert_eq!(now_in(&groups.desk), "");
+        first.finish(HANG_GUARD);
+        // (Plain files: it is there again, as one that was left would be.)
+        std::fs::write(groups.bg.join("cgroup.procs"), seen.0.to_string()).unwrap();
+        std::fs::write(groups.desk.join("cgroup.procs"), "").unwrap();
+        for _ in 0..2 {
+            second.look(&[], vec![], &there, 0.0);
+            second.flush("a look at its own group");
         }
-        std::fs::write(bg.join("cgroup.events"), "populated 1\n").unwrap();
-        std::fs::write(bg.join("memory.high"), "max\n").unwrap();
-        std::fs::write(bg.join("memory.swap.max"), "max").unwrap();
-        std::fs::write(bg.join("memory.reclaim"), "").unwrap();
-        std::fs::write(bg.join("memory.current"), "1073741824\n").unwrap();
-        std::fs::write(bg.join("memory.stat"), "file 0\nshmem 0\ninactive_file 0\n").unwrap();
-        std::fs::write(desk.join("memory.pressure"), "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n").unwrap();
-        // (A link named as a compiler, not a copy: a copy is open to be written while it is
-        // made, and a test forking meanwhile hands its child that descriptor until its exec,
-        // so running the copy failed, "Text file busy", 2026-12-08. A process run through the
-        // link is named for it, as the kernel names it.)
-        let cc1 = dir.path().join("cc1");
-        std::os::unix::fs::symlink("/usr/bin/cat", &cc1).unwrap();
-        let child = WaitingChild::start(&cc1);
+        assert_eq!(now_in(&groups.desk), seen.0.to_string());
+    }
+
+    /// The worker moves a background program into a group of plain files,
+    /// takes it out when it is the person's own again, and puts it in
+    /// once more after that. Turning the group off lifts its allowance and
+    /// moves the program back.
+    #[test]
+    fn puts_a_program_in_and_takes_it_out_again() {
+        let dir = fixtures::scratch("olo-supervisor-group-");
+        let Groups { desk, bg } = fixtures::groups(dir.path());
+        let child = WaitingChild::start(fixtures::program(dir.path(), "my-render"));
         let pid = child.id();
         let start = background::started(pid).unwrap();
         let own = session_groups::own().unwrap();
@@ -387,50 +508,104 @@ mod tests {
             }
         })
         .unwrap();
-        let procs = vec![proc(pid as i32, "cc1", start), proc(1, "cargo", 1)];
-        // With no reserve the compiler keeps its GiB even on a busy host.
-        let mut notes = group.look(&procs, &|_| true, &HashSet::new(), 0.0);
-        flush(&group, "the compiler move");
-        assert_eq!(std::fs::read_to_string(bg.join("cgroup.procs")).unwrap(), pid.to_string());
+        let there = |_| There::Seen;
+        // With no reserve the program keeps its GiB even on a busy host.
+        let mut notes = group.look(&[(pid, start)], vec![], &there, 0.0);
+        group.flush("the program's move");
+        assert_eq!(now_in(&bg), pid.to_string());
         let bytes = allowance.recv_timeout(HANG_GUARD).expect("keeper hang guard waiting for the first memory allowance");
         assert!(bytes >= 1 << 30, "allowance was {bytes} bytes");
 
-        // Off joins the keeper, moves the compiler back and posts its
+        // Its window is the active one, and then another's is.
+        notes.extend(group.look(&[], vec![], &there, 0.0));
+        group.flush("the program to go back");
+        assert_eq!(now_in(&desk), pid.to_string());
+        std::fs::write(bg.join("cgroup.procs"), "").unwrap();
+        notes.extend(group.look(&[(pid, start)], vec![], &there, 0.0));
+        group.flush("the program to go in again");
+        assert_eq!(now_in(&bg), pid.to_string());
+
+        // Off joins the keeper, moves the program back and posts its
         // report before the worker takes another message.
         notes.extend(group.off());
-        flush(&group, "Off to stop the keeper and return the compiler");
+        group.flush("Off to stop the keeper and return the program");
         assert_eq!(background::allowed(&bg), Some(None), "Off should lift the background allowance");
-        assert_eq!(std::fs::read_to_string(desk.join("cgroup.procs")).unwrap(), pid.to_string());
+        assert_eq!(now_in(&desk), pid.to_string());
         notes.extend(group.said());
-        assert!(notes.iter().any(|n| n.starts_with("Compilers are in the background group")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.starts_with("Background programs are in the background group")), "{notes:?}");
         assert!(notes.iter().any(|n| n.starts_with("Turned off: the background group has no allowance")), "{notes:?}");
     }
 
-    /// What the supervisor's own thread pays at each look: the filter of
-    /// its process table (`cargo test --release -p olo-supervisor
-    /// what_a_look_costs -- --ignored --nocapture`).
+    /// A move back that the kernel refuses is made once it no longer does.
+    /// One that has been moved elsewhere since is left there, and one that
+    /// has ended is forgotten (a build starts thousands).
     #[test]
-    #[ignore = "a timing, to read"]
-    fn what_a_look_costs() {
-        let names = ["bash", "olo-app-server", "chrome", "rustc", "cargo", "kache", "cc1plus", "node", "ld.lld", "sleep"];
-        let procs: Vec<Proc> = (0..750).map(|i| proc(1000 + i, names[i as usize % names.len()], 7 * i as u64)).collect();
-        let background = |name: &str| name != "node";
-        let mut sent = HashMap::new();
-        let none = HashSet::new();
-        assert_eq!(compilers(&procs, &background, &none, &mut sent).len(), 225);
-        let n = 2000;
-        let t = Instant::now();
-        for _ in 0..n {
-            std::hint::black_box(compilers(&procs, &background, &none, &mut sent));
+    fn a_program_is_taken_out_once_it_can_be_and_only_from_the_group() {
+        let dir = fixtures::scratch("olo-supervisor-group-");
+        let Groups { desk, bg } = fixtures::groups(dir.path());
+        let child = WaitingChild::start(fixtures::program(dir.path(), "my-render"));
+        let seen = (child.id(), background::started(child.id()).unwrap());
+        let mut group = Group::with(Some(Groups { desk: desk.clone(), bg: bg.clone() }), session_groups::own().unwrap(), dir.path().join("lock"), None);
+        let there = |_| There::Seen;
+        group.look(&[seen], vec![], &there, 0.0);
+        group.flush("the program's move");
+        assert_eq!(now_in(&bg), seen.0.to_string());
+        // (Somebody has put it in a group of theirs.)
+        std::fs::write(bg.join("cgroup.procs"), "").unwrap();
+        group.look(&[], vec![], &there, 0.0);
+        group.flush("the program that isn't in it");
+        assert_eq!(now_in(&desk), "");
+
+        group.look(&[seen], vec![], &there, 0.0);
+        group.flush("the program to go in again");
+        // (No file to write to.)
+        let procs = desk.join("cgroup.procs");
+        std::fs::remove_file(&procs).unwrap();
+        std::fs::create_dir(&procs).unwrap();
+        group.look(&[], vec![], &there, 0.0);
+        group.flush("the move that is refused");
+        std::fs::remove_dir(&procs).unwrap();
+        std::fs::write(&procs, "").unwrap();
+        let (moved, back) = mpsc::channel();
+        let _watch = olo_kit::watch::watch([procs.clone()], move |_| _ = moved.send(())).unwrap();
+        while now_in(&desk) != seen.0.to_string() {
+            back.recv_timeout(HANG_GUARD).expect("group hang guard waiting for the program to be taken out");
         }
-        println!("a look among 750 processes, 225 of them compilers already handed over: {:.1} µs", t.elapsed().as_secs_f64() * 1e6 / f64::from(n));
+        group.met(seen);
+        group.look(&[], vec![], &|_| There::Ended, 0.0);
+        assert!(group.inside.is_empty());
+    }
+
+    /// The supervisor before this one left a program in the group whose
+    /// name is off the list by now: it is taken out, once when it started
+    /// can be told. One that is background work stays.
+    #[test]
+    fn what_was_left_in_the_group_is_taken_out() {
+        let dir = fixtures::scratch("olo-supervisor-group-");
+        let Groups { desk, bg } = fixtures::groups(dir.path());
+        let program = fixtures::program(dir.path(), "my-render");
+        let (render, build) = (WaitingChild::start(&program), WaitingChild::start(&program));
+        let mut group = Group::with(Some(Groups { desk: desk.clone(), bg: bg.clone() }), session_groups::own().unwrap(), dir.path().join("lock"), None);
+        let both = format!("{}\n{}\n", render.id(), build.id());
+        let build = (build.id(), background::started(build.id()).unwrap());
+        let mut look = || {
+            // (A plain file has only what was moved into it last.)
+            std::fs::write(bg.join("cgroup.procs"), &both).unwrap();
+            group.look(&[build], vec![], &|_| There::Seen, 0.0);
+            group.flush("what was in the group");
+            now_in(&desk)
+        };
+        assert_eq!(look(), "");
+        assert_eq!(fixtures::while_told(render.id() as i32, None, &mut look), "");
+        assert_eq!(look(), render.id().to_string());
+        assert_eq!(look(), render.id().to_string());
     }
 
     #[test]
     fn nothing_to_do_where_the_session_isnt_divided() {
         let mut group = Group::with(None, "/user.slice/user-1000.slice/session-3.scope".into(), "/var/tmp/none".into(), None);
         assert!(!group.available());
-        assert!(group.look(&[proc(11, "rustc", 2)], &|_| true, &HashSet::new(), 12.0).is_empty());
+        assert!(group.look(&[(11, 2)], vec![], &|_| There::Seen, 12.0).is_empty());
         assert!(group.off().is_empty());
     }
 }

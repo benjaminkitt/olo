@@ -300,7 +300,8 @@ pub(crate) fn sidebar_facets(agents: &[AgentView], screens: &[&HostScreen]) -> R
         state_values.insert(0, ("running", olo_kit::words::tr("Running")));
     }
     let state_values = state_values.into_iter().map(|(value, label)| FacetValue { value: value.to_owned(), label: label.to_owned(), count: Some(count_state(value)) }).collect();
-    let mut facets = vec![Facet { key: "state".into(), label: olo_kit::words::tr("State").into(), any: olo_kit::words::tr("Any").into(), values: state_values, multiple: true, bar: true }];
+    let mut facets =
+        vec![Facet { key: "state".into(), label: olo_kit::words::tr("State").into(), any: olo_kit::words::tr("Any").into(), values: state_values, multiple: true, bar: true, ..Default::default() }];
 
     // Harness facet: every program present in the project, in stable order.
     let mut harness_counts: BTreeMap<&'static str, (&'static str, usize)> = BTreeMap::new();
@@ -321,7 +322,7 @@ pub(crate) fn sidebar_facets(agents: &[AgentView], screens: &[&HostScreen]) -> R
     }
     if !harness_counts.is_empty() {
         let values = harness_counts.into_iter().map(|(k, (label, c))| FacetValue { value: k.to_owned(), label: label.to_owned(), count: Some(c) }).collect();
-        facets.push(Facet { key: "harness".into(), label: olo_kit::words::tr("Harness").into(), any: olo_kit::words::tr("Any").into(), values, multiple: true, bar: true });
+        facets.push(Facet { key: "harness".into(), label: olo_kit::words::tr("Harness").into(), any: olo_kit::words::tr("Any").into(), values, multiple: true, bar: true, ..Default::default() });
     }
 
     // Tag facet: offered only when the tree has agents with tags.
@@ -335,7 +336,7 @@ pub(crate) fn sidebar_facets(agents: &[AgentView], screens: &[&HostScreen]) -> R
     }
     if !tag_counts.is_empty() {
         let values = tag_counts.into_iter().map(|(t, c)| FacetValue { value: t.clone(), label: t, count: Some(c) }).collect();
-        facets.push(Facet { key: "tag".into(), label: olo_kit::words::tr("Tag").into(), any: olo_kit::words::tr("Any").into(), values, multiple: true, bar: true });
+        facets.push(Facet { key: "tag".into(), label: olo_kit::words::tr("Tag").into(), any: olo_kit::words::tr("Any").into(), values, multiple: true, bar: true, ..Default::default() });
     }
 
     Rc::new(facets)
@@ -756,10 +757,7 @@ fn count_label(n: usize) -> String {
 }
 
 fn chosen_facet_values(f: &Facet, q: &Query) -> Vec<String> {
-    q.values(&f.key)
-        .iter()
-        .map(|n| f.values.iter().find(|v| n.is(&v.value)).map_or_else(|| n.as_str().to_owned(), |v| v.value.clone()))
-        .collect()
+    f.chosen(q).iter().map(|n| f.values.iter().find(|v| n.is(&v.value)).map_or_else(|| n.as_str().to_owned(), |v| v.value.clone())).collect()
 }
 
 /// Build the Filter popup menu for both Sidebar (with facets) and Agent Screens (no facets).
@@ -2053,6 +2051,8 @@ mod tests {
             Some(FilterChoice::SetQuery(next)) => assert!(next.contains("harness:codex") && next.contains("state:working")),
             _ => panic!("expected updated query with harness:codex"),
         }
+        // (A choice typed twice is one: chosen again, it goes.)
+        assert!(matches!(apply_filter_menu_command("facet:state:working", "state:working state:Working", &facets), Some(FilterChoice::SetQuery(next)) if next.is_empty()));
         match apply_filter_menu_command("clear", "state:working", &facets) {
             Some(FilterChoice::SetQuery(next)) => assert!(next.is_empty()),
             _ => panic!("expected empty query on clear"),

@@ -230,7 +230,7 @@ impl ArmadaApp {
 
     /// Each tab's badge, and its tip: the Agent tab's agents that need the person, Status's
     /// decisions that wait on the person (Decisions for Owner: each stands until it is
-    /// decided, as a fault does), Agent Pins' asks (else its pins not seen), the Providers
+    /// decided, as a fault does), Agent Pins' asks (else its pins changed), the Providers
     /// tab's faults.
     pub(crate) fn tab_badges(&self) -> (Vec<Badge>, Vec<Option<SharedString>>) {
         let needing = self.agents.iter().filter(|a| a.needs_someone()).count() as u64;
@@ -243,19 +243,23 @@ impl ArmadaApp {
         // (Agent Pins: in amber, the pins that want the person, each once: its agent asks
         // (`--attention`) till they deal with it, or it waits on their answer by its kind's
         // data (a decision's question, a plan to approve) till its agent sets the answer;
-        // else in slate, those pinned that they haven't seen, gone once shown.)
+        // else in slate, those new or changed since they last looked, as the tab's head
+        // counts them. The tip says those beside the amber count too.)
         let wanting = self.pins.iter().filter(|p| p.wants_person()).count() as u64;
         let waiting = self.pins.iter().filter(|p| p.waits.is_some()).count() as u64;
-        let pinned = if self.tab == MainTab::Pins { 0 } else { self.activity.pins_new.iter().filter(|p| p.added).count() as u64 };
+        let changed = self.pins_changed() as u64;
         let (pins, pins_tip) = if wanting > 0 {
-            let tip = match waiting {
+            let mut tip = match waiting {
                 0 => olo_kit::words::count(wanting, "1 pin asks you to look at it", "{n} pins ask you to look at them"),
                 w if w == wanting => olo_kit::words::count(wanting, "1 pin waits for your answer", "{n} pins wait for your answer"),
                 _ => olo_kit::words::count(wanting, "1 pin waits for you", "{n} pins wait for you"),
             };
+            if changed > 0 {
+                tip = format!("{tip} · {}", olo_kit::words::count(changed, "1 changed", "{n} changed"));
+            }
             (amber(wanting), Some(tip.into()))
-        } else if pinned > 0 {
-            (Some((SharedString::from(pinned.to_string()), slate())), Some(olo_kit::words::count(pinned, "1 pin you haven’t seen", "{n} pins you haven’t seen").into()))
+        } else if changed > 0 {
+            (Some((SharedString::from(changed.to_string()), slate())), Some(olo_kit::words::count(changed, "1 pin changed since you last looked", "{n} pins changed since you last looked").into()))
         } else {
             (None, None)
         };

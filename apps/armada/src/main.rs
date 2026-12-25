@@ -10,6 +10,7 @@
 mod accent;
 #[cfg(test)]
 mod account_tests;
+mod activity_marks;
 mod activity_preview;
 mod activity_tab;
 mod advanced;
@@ -28,6 +29,9 @@ mod fleet;
 mod file_manager;
 mod file_manager_pane;
 mod glibc_compat;
+mod home_download;
+mod home_look;
+mod home_ops;
 mod home_upload;
 mod host_dialog;
 mod host_setup;
@@ -223,6 +227,9 @@ struct SavedWindowState {
     /// older build saved).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     activity_sort: Option<olo_armada_proto::activity::ActivitySort>,
+    /// What Activity's search asks (none in what an older build saved: the whole list).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    activity_query: String,
     /// Activity's preview pane: its height and whether it was put away (none in what an
     /// older build saved).
     #[serde(default)]
@@ -276,6 +283,13 @@ struct SavedWindowState {
     screens_show_stopped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     screen: Option<screens_tab::SavedScreen>,
+    /// Agent Pins' Comments pane: whether it was shown, its open card and what was written in
+    /// it and not sent.
+    #[serde(default, skip_serializing_if = "pins::comments::Saved::is_empty")]
+    pins_comments: pins::comments::Saved,
+    /// Find in Pins, while it was open: what was typed, and the match it was on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pins_find: Option<crate::pins::SavedFind>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -345,6 +359,10 @@ enum AttachAnswer {
     Denied(String),
     /// No terminal to show: what is said in its place.
     Said(String),
+    /// The agent has no terminal, `why` in the host's words. The run shown keeps its last
+    /// screen where this asked for what was missed of it; otherwise `instead` is said in its
+    /// place, known as it was asked for an agent that wasn't running.
+    Gone { instead: Option<String>, why: String },
     /// No answer at all, or a fault said on the status line.
     Failed,
 }
@@ -395,7 +413,7 @@ enum Msg {
     Helm(helm::Message),
     Go(isize),
     ResumeVisit(u64, bool),
-    VisitReady(u64, std::sync::Weak<ArmadaConn>, Result<Option<Box<navigation::Loaded>>, ()>),
+    VisitReady(u64, std::sync::Weak<ArmadaConn>, Result<navigation::Visited, ()>),
     /// The status line's people pressed, where they are: the list of who is here.
     WhosHere(Bounds<Pixels>),
     /// A person chosen from that list (their handle): what they have in front of them now,
@@ -528,6 +546,17 @@ enum Msg {
     /// A file manager's view asked something, or folders followed changed.
     FileManager(crate::file_manager::Told),
     HomeUpload(home_upload::Told),
+    /// A change of a host's files (`home_ops`) said how it goes.
+    HomeOp(home_ops::Told),
+    /// Empty Trash asked in File Manager `.0`: what its host's Trash holds, or why it
+    /// couldn't say.
+    HomeTrashListed(u64, file_manager::Scope, Result<home_ops::InTrash, String>),
+    /// Empty Trash on a host, confirmed in File Manager `.0`, of what was asked about.
+    HomeEmptyTrash(u64, file_manager::Scope, home_ops::InTrash),
+    /// Quick Look on a host's file (`home_look`).
+    HomeLook(home_look::Told),
+    /// The handle the app's window is exported as (for Quick Look's Viewer over it).
+    Exported(Option<String>),
     /// A while after a host's last file manager closed: its stream let go, if none has
     /// been opened since.
     FileManagersGone(String),
@@ -827,8 +856,10 @@ struct FullSnapshot {
     screens_helper_revision: Option<u64>,
     presence: Vec<PresenceEntry>,
     pins: Vec<olo_armada_proto::PinInfo>,
-    /// The host failed to list the project's pins: `pins` is empty, and says nothing of
-    /// which pins there are.
+    /// The project's bands, in their order (none from a host older than `PINS_BOARD`).
+    pin_bands: Vec<olo_armada_proto::pin_board::PinBand>,
+    /// The host failed to list the project's pins, or hasn't said them since it was connected
+    /// again: `pins` (empty, or as the window last had them) say nothing of which there are.
     pins_failed: bool,
     active_tree: Option<String>,
     /// The daemon's status as of this snapshot (how many agents are live on the host,
@@ -857,10 +888,24 @@ struct ProjectLeft {
     vault: VaultSnapshot,
     selected_vault_items: Vec<String>,
     pins: Vec<olo_armada_proto::PinInfo>,
+    pin_bands: Vec<olo_armada_proto::pin_board::PinBand>,
+    /// The connection whose word its pins are: none where its host couldn't list them. On
+    /// another since, they may have changed unheard.
+    pins_by: Option<std::sync::Weak<transport::Calls>>,
+    /// Its pins and bands as the host told them after it was left.
+    pins_told: Option<(Vec<olo_armada_proto::PinInfo>, Vec<olo_armada_proto::pin_board::PinBand>)>,
+    /// The folds of its pins that the window keeps itself.
+    pin_folds: pins::FoldsHere,
     /// The screens selected on Agent Screens.
     screens: crate::screens_tab::ScreensKept,
 }
 
+impl ProjectLeft {
+    /// Its host says on `conn` that its pins are `pins`: they are shown as it is chosen again.
+    fn told_pins(&mut self, conn: &ArmadaConn, pins: Vec<olo_armada_proto::PinInfo>, bands: Vec<olo_armada_proto::pin_board::PinBand>) {
+        (self.pins_by, self.pins_told) = (Some(Arc::downgrade(conn.calls())), Some((pins, bands)));
+    }
+}
 
 struct ArmadaApp {
     standalone: bool,
@@ -1112,6 +1157,17 @@ struct ArmadaApp {
     /// The file managers open, in the order opened: a host's home each, in a folder view.
     file_managers: Vec<crate::file_manager::FileManager>,
     home_uploads: Vec<home_upload::Upload>,
+    /// The changes of hosts' files running or waiting.
+    home_ops: Vec<home_ops::Op>,
+    /// Undo and Redo of each host's files, while it is connected.
+    host_undo: std::collections::HashMap<String, olo_kit::undo::History<home_ops::Change>>,
+    /// Quick Look on a host's file, while it shows.
+    home_look: Option<home_look::Looking>,
+    /// The Get Info and Find windows of hosts' files, by their views' ids.
+    host_windows: Vec<home_look::HostWindow>,
+    /// The handle the window is exported as, once asked and said.
+    exported: Option<String>,
+    export_asked: bool,
     /// The one shown where an agent's terminal shows, when one is chosen in the side list.
     selected_files: Option<u64>,
     /// Whether the file managers show hidden files (View ▸ Show Hidden Files of each).
@@ -1142,6 +1198,8 @@ struct ArmadaApp {
     vault_setting_up: Option<String>,
     /// The tree's Agent Pins, and what the person has put in their controls.
     pins: Vec<olo_armada_proto::PinInfo>,
+    /// The bands the project's pins are grouped in, in their order.
+    pin_bands: Vec<olo_armada_proto::pin_board::PinBand>,
     pictures: picture_window::Windows,
     pins_pane: crate::pins::PinsPane,
     /// Pins the daemon asked this app to draw for their agents (`pin_draw`).
@@ -1524,6 +1582,12 @@ impl ArmadaApp {
             sidebar_folds,
             file_managers: Vec::new(),
             home_uploads: Vec::new(),
+            home_ops: Vec::new(),
+            host_undo: Default::default(),
+            home_look: None,
+            host_windows: Vec::new(),
+            exported: None,
+            export_asked: false,
             selected_files: None,
             hidden_files: saved.as_ref().is_some_and(|s| s.hidden_files),
             program_list: ListModel::new(false),
@@ -1544,12 +1608,17 @@ impl ArmadaApp {
             vault_pane: crate::vault_tab::VaultPane::new(cx, saved.as_ref().and_then(|s| s.vault_split)),
             integrations: integrations_tab::Pane::new(saved.as_ref().map(|s| s.integrations.clone()).unwrap_or_default(), cx),
             pins: Vec::new(),
+            pin_bands: Vec::new(),
             pictures: Default::default(),
-            pins_pane: crate::pins::PinsPane::sorted(
-                saved.as_ref().map(|s| s.table_sorts.iter().filter(|(id, _)| id.starts_with("pin/")).map(|(id, sort)| (id.clone(), sort.clone())).collect()).unwrap_or_default(),
-            ),
+            pins_pane: crate::pins::PinsPane::sorted(saved.as_ref().map(|s| s.table_sorts.iter().filter(|(id, _)| id.starts_with("pin/")).map(|(id, sort)| (id.clone(), sort.clone())).collect()).unwrap_or_default()),
             pin_drawing: Default::default(),
-            activity: crate::activity_tab::ActivityPane::new(files.activity_saved.clone(), saved.as_ref().and_then(|s| s.activity_sort), saved.as_ref().and_then(|s| s.activity_split), cx),
+            activity: crate::activity_tab::ActivityPane::new(
+                files.activity_saved.clone(),
+                saved.as_ref().and_then(|s| s.activity_sort),
+                saved.as_ref().and_then(|s| s.activity_split),
+                saved.as_ref().map(|s| s.activity_query.clone()).unwrap_or_default(),
+                cx,
+            ),
             files,
             settings_unread,
             settings_notice: SettingsNotice::Unread,
@@ -1645,6 +1714,10 @@ impl ArmadaApp {
                 app.add_file_manager(&kept.host, kept.tree_id.clone(), kept.folder.root_path(), Some(kept.folder.clone()), cx);
             }
             app.selected_files = saved.file_manager_shown.and_then(|i| app.file_managers.get(i)).map(|f| f.id);
+            app.comments_restored(saved.pins_comments.clone());
+            if let Some(find) = &saved.pins_find {
+                app.find_restored(find.clone(), cx);
+            }
         }
         if let Some(view) = cli_args.windows(2).find(|w| w[0] == "--board").map(|w| w[1].as_str()) {
             app.board_pane.view = match view {
@@ -1942,7 +2015,7 @@ impl ArmadaApp {
         let shown: Vec<&Child<TextField>> = match self.tab {
             MainTab::Agent if self.current_agent().is_some_and(|agent| agent.cli != CliKind::Command) => vec![&self.agent_message.field],
             MainTab::Board if self.status_bar_drawn => vec![&self.status_message.field],
-            MainTab::Pins => self.pins_pane.fields().chain(self.pins_bar_drawn.then_some(&self.pins_message.field)).collect(),
+            MainTab::Pins => self.pins_pane.fields().chain(self.comment_fields()).chain(self.pins_bar_drawn.then_some(&self.pins_message.field)).collect(),
             MainTab::Activity if !self.activity.split.collapsed() && !self.activity.split.gave_way() => self.pins_pane.fields().collect(),
             MainTab::Screens => vec![&self.screen_name_field],
             MainTab::Integrations if self.integrations.filter_drawn => vec![&self.integrations.filter],
@@ -1960,6 +2033,9 @@ impl ArmadaApp {
         if self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Jobs && !self.jobs.is_empty() && self.jobs_pane.search_focused(cx) {
             return Some(EditTarget::Search(self.jobs_pane.search_view()));
         }
+        if self.tab == MainTab::Activity && self.activity.search.read(cx).is_focused(cx) {
+            return Some(EditTarget::Search(&self.activity.search));
+        }
         if self.tab == MainTab::Screens && self.screens_ready() && self.screens_pane.has_any_screens() && self.screens_pane.search_focused(cx) {
             return Some(EditTarget::Search(self.screens_pane.search_view()));
         }
@@ -1975,7 +2051,7 @@ impl ArmadaApp {
     /// None while disconnected, viewing a shell or file manager, on tabs without a bar, when a
     /// bar gave way in a short tab, or while another text field (a pin's own input or search) has focus.
     pub(crate) fn active_message_bar(&self, cx: &Cx<Self>) -> Option<message_row::MessageFrom> {
-        if self.any_search_focused(cx) || self.tab == MainTab::Pins && self.pins_pane.fields().any(|f| f.is_focused(cx)) {
+        if self.any_search_focused(cx) || self.tab == MainTab::Pins && self.pins_pane.fields().chain(self.comment_fields()).any(|f| f.is_focused(cx)) {
             return None;
         }
         self.visible_bar()
@@ -2328,6 +2404,7 @@ impl ArmadaApp {
         if let Some((_, alert)) = self.starting_project.take() {
             alert.close(cx);
         }
+        self.stop_updating_left(cx);
         // (A job looked up was this project's: chosen still, it stood under the next.)
         self.jobs_pane.let_go_of_held();
         // (What the window shows of a project is that project's alone, from the frame it is
@@ -2335,6 +2412,8 @@ impl ArmadaApp {
         // window last had it, or said to be read. The last one's rows stayed until the
         // chosen one's listing came, under its name, and news of the chosen one's agents
         // meanwhile was added to them: two projects in one list, 2026-12-10.)
+        // (Its open card is left, and its threads go with it: the pane asks for this one's.)
+        self.comments_left(cx);
         let host = self.host_key();
         let left = ProjectLeft {
             agents: std::mem::take(&mut self.agents),
@@ -2344,6 +2423,10 @@ impl ArmadaApp {
             vault: std::mem::take(&mut self.vault),
             selected_vault_items: std::mem::take(&mut self.selected_vault_items),
             pins: std::mem::take(&mut self.pins),
+            pin_bands: std::mem::take(&mut self.pin_bands),
+            pins_by: self.conn.as_ref().filter(|_| !self.pins_pane.unsure).map(|conn| Arc::downgrade(conn.calls())),
+            pins_told: None,
+            pin_folds: self.pins_pane.folds_left(),
             screens: self.screens_pane.keep(),
         };
         // (Its agents are another project's now, as news of them is heard.)
@@ -2395,7 +2478,11 @@ impl ArmadaApp {
         self.vault_changed();
         // (As they were, not through `pins_came`: with the chosen project's pins not read
         // yet, it would take what is attached to them off as if each pin were removed.)
-        self.pins = back.pins;
+        (self.pins, self.pin_bands) = (back.pins, back.pin_bands);
+        self.pane_knows_host();
+        self.pins_pane.folds_back(back.pin_folds);
+        self.find_left();
+        self.find_kept();
         // (Agent Screens lists this project's screens, those selected as it left them: the
         // last one's screen never stays in its watch pane.)
         self.screens_pane.restore(back.screens);
@@ -2413,6 +2500,14 @@ impl ArmadaApp {
             (list.anchor, list.cursor) = (None, None);
         }
         self.activity_tree(cx);
+        // (Told while another was shown: they come as they would have then, what was put in a
+        // pin gone since let go with it.)
+        if let Some((pins, bands)) = back.pins_told {
+            self.pin_bands = bands;
+            self.pins_came(pins, cx);
+        }
+        let by = |conn: &Arc<ArmadaConn>| back.pins_by.as_ref().is_some_and(|by| by.ptr_eq(&Arc::downgrade(conn.calls())));
+        self.pins_pane.unsure = self.active_tree.is_some() && !self.conn.as_ref().is_some_and(by);
         self.sync_terminal_for_selected(cx);
         cx.invalidate();
     }
@@ -2430,9 +2525,10 @@ impl ArmadaApp {
     }
 
     /// The project shown read from the host, its own parts alone: its agents, board, jobs,
-    /// Vault and pins, five requests over one line. The host's parts are the window's
-    /// already, kept current by its news. (A project chosen asked for all fourteen, one
-    /// after another: over a tunnel, the window waited on nine that said nothing of it.)
+    /// Vault, pins and their bands, six requests over one line. The host's parts are the
+    /// window's already, kept current by its news. (A project chosen asked for all fourteen
+    /// there were then, one after another: over a tunnel, the window waited on nine that
+    /// said nothing of it.)
     fn refresh_project(&mut self, cx: &mut Cx<Self>) {
         let (Some(conn), Some(tree)) = (self.conn.clone(), self.active_tree.clone()) else {
             self.refresh_live(cx);
@@ -2783,7 +2879,9 @@ impl ArmadaApp {
         self.set_host_projects(trees, cx);
         // (What was kept of a project gone is let go: one made again of its id is another.)
         let (host, trees) = (self.host_key(), &self.trees);
-        self.left_projects.retain(|(on, tree), _| *on != host || trees.iter().any(|t| t.tree_id == *tree));
+        let there = |tree: &str| trees.iter().any(|t| t.tree_id == tree);
+        self.left_projects.retain(|(on, tree), _| *on != host || there(tree));
+        self.pins_pane.forms_of_projects(&host, there);
         // (Who is in which, read again with them.)
         self.people_changed();
         let kept = self.active_tree.as_deref().is_some_and(|id| self.shown_projects().any(|t| t.tree_id == id));
@@ -2994,7 +3092,11 @@ impl ArmadaApp {
         if snap.pins_failed {
             self.pins_replaced(snap.pins, cx);
         } else {
+            self.pin_bands = snap.pin_bands;
             self.pins_came(snap.pins, cx);
+            if let Some(asked) = snap.asked {
+                self.pushed.pins_loaded(asked);
+            }
         }
 
         // (The agent shown stays, while it is there; its row is lit where the tree is next
@@ -3075,7 +3177,7 @@ impl ArmadaApp {
             });
         }
         for (idx, fm) in self.project_file_managers().enumerate() {
-            let name = if fm.place == "~" { olo_kit::words::tr("Home").to_owned() } else { fm.place.rsplit('/').next().unwrap_or(&fm.place).to_owned() };
+            let name = fm.name();
             out.push(TreeRowInput {
                 key: RowKey::Files(fm.id),
                 parent: None,
@@ -3360,6 +3462,7 @@ impl ArmadaApp {
                 t.begin_attach(agent.pty_id.as_deref(), picture.as_deref(), cx);
             }
         });
+        self.mark_run(cx);
         if !refresh && !another {
             return;
         }
@@ -3414,10 +3517,12 @@ impl ArmadaApp {
         // laid out, or while rows of it are lent to an alert, it is left as it is, and the
         // view says its size once the snapshot is in.)
         let (cols, rows) = self.terminal.read(cx).attach_grid();
-        let live = agent.state.is_live();
+        let not_running = (!agent.state.is_live()).then(|| format!("{}\r\n\x1b[?25l", olo_kit::tr!("{} isn't running. Start it to see its terminal.", handle)));
         // (A start waiting for Codex has no terminal yet: said where it will be, with when
         // and why, never the daemon's "no live PTY" in red.)
         let waits = agent.start_waits.as_ref().map(|wait| format!("{}\r\n\x1b[?25l", olo_kit::tr!("{} starts at {}: {}.", handle, start_wait_time(wait), wait.why)));
+        let starts = waits.is_some();
+        let instead = waits.or(not_running);
         let packed = self.status.as_ref().is_some_and(|s| s.helm_preview >= olo_armada_proto::helm_preview::VERSION);
         let (tree, who) = (tree_id.clone(), handle.clone());
         let (visit, project) = (self.connect_generation, self.project_generation);
@@ -3453,7 +3558,8 @@ impl ArmadaApp {
                 // host, has no screen to show: said where its screen would be. It was
                 // the daemon's "agent `big/w1` has no live PTY", in red in the status
                 // line, for choosing a tree whose first agent wasn't running.)
-                Ok(Err(_)) if !live || waits.is_some() => (AttachAnswer::Said(waits.unwrap_or_else(|| format!("{}\r\n\x1b[?25l", olo_kit::tr!("{} isn't running. Start it to see its terminal.", handle)))), None),
+                Ok(Err((code, why))) if !starts && code == "no_live_pty" => (AttachAnswer::Gone { instead, why }, None),
+                Ok(Err(_)) if instead.is_some() => (AttachAnswer::Said(instead.unwrap_or_default()), None),
                 // (Its program in the middle of drawing past the host's wait: shown when it
                 // next writes, said quietly over the pane, never "invalid value" in red.)
                 Ok(Err((code, _))) if code == "snapshot_err" => (AttachAnswer::Refused, None),
@@ -3484,11 +3590,8 @@ impl ArmadaApp {
                     // The header can now offer Unlock even if the host
                     // already gave us the terminal ID in the agent list.
                     cx.invalidate();
-                    // (One whose program has ended, kept to show why: no cursor, which
-                    // said it could be typed in.)
-                    let ended = self.current_agent_ref().is_some_and(|a| !a.state.is_live());
                     let ready = self.term_sync.take_ready();
-                    let run = self.term_sync.numbered_pty();
+                    let run = self.term_sync.screen_pty().filter(|_| numbered);
                     self.terminal.update(cx, |t, cx| {
                         if let Some(term) = ready {
                             t.install_agent(term, run, cx);
@@ -3496,9 +3599,6 @@ impl ArmadaApp {
                             t.load_host(&bytes, cx);
                         } else {
                             t.load_content(&bytes, cx);
-                        }
-                        if ended {
-                            t.write_vt(b"\x1b[?25l", cx);
                         }
                     });
                 }
@@ -3529,13 +3629,13 @@ impl ArmadaApp {
         if self.term_sync.denied() || self.active_tree.as_deref() != Some(tree) || self.agent_in_front() != Some(handle) {
             return None;
         }
-        Some((tree, handle, self.term_sync.attached_pty()?))
+        Some((tree, handle, self.term_sync.input_pty()?))
     }
 
     fn write_terminal(&self, bytes: Vec<u8>, typed: bool, prediction: u64, keys: Vec<olo_armada_proto::PtyKey>) -> bool {
         let Some((tree, handle, pty)) = self.agent_terminal_target() else { return false };
         // (Its program has ended: what is typed or pasted reaches nothing there.)
-        if self.run_over(pty) {
+        if self.shown_over() {
             return false;
         }
         self.pty_tx.send(PtyWrite {
@@ -4054,17 +4154,25 @@ impl ArmadaApp {
         let files_shown = self.tab == MainTab::Agent && self.shown_file_manager().is_some();
         let edit_field = self.edit_field(cx);
         let editing_field = edit_field.is_some();
+        // (Of the file manager shown: whether Cut acts on its items.)
+        let mut cut_files = false;
         let (copy, paste, select_all) = match edit_field {
             Some(target) => target.edit_state(cx),
             None if let Some(reader) = self.focused_reader(cx).map(|r| r.read(cx)) => (!reader.selected_text().is_empty(), false, !reader.text().is_empty()),
             None if self.focused_reference_agent(cx).is_some() => (true, false, false),
             None if self.vault_details_copyable(cx).is_some() => (true, false, false),
             // (A file manager shown: its location's field takes Copy and Paste while it is
-            // edited; Select All selects its items.)
-            None if files_shown => {
-                let editing = self.shown_file_manager().is_some_and(|f| f.view.read(cx).editing_location());
-                let file_paste = self.shown_file_manager().is_some_and(|f| self.files_can_upload(&f.host)) && home_upload::offer_has_files();
-                (editing, if editing { olo_kit::clipboard::has_text() } else { file_paste }, true)
+            // edited, its items else; Select All selects its items.)
+            None if let Some(fm) = self.shown_file_manager().filter(|_| files_shown) => {
+                let view = fm.view.read(cx);
+                if view.editing_location() {
+                    (true, olo_kit::clipboard::has_text(), true)
+                } else {
+                    let (cut, copy, paste) = view.pane_clipboard();
+                    let changes = self.files_can_change(&fm.host);
+                    cut_files = cut && changes;
+                    (copy && changes, paste && self.files_can_upload(&fm.host) && home_upload::offer_has_files(), true)
+                }
             }
             // (The keyboard in a pin's attach block: Paste attaches files or a picture there.)
             None if self.tab == MainTab::Pins && self.pins_pane.attach_keyboard.is_some() => (false, crate::transfers::offers_files(), false),
@@ -4082,17 +4190,43 @@ impl ArmadaApp {
         let active_bar = self.active_message_bar(cx);
         let earlier_msg = active_bar.is_some_and(|from| self.can_step_history(from, -1));
         let later_msg = active_bar.is_some_and(|from| self.can_step_history(from, 1));
-        let edit_menu = Menu::new("Edit").item("Copy", "terminal.copy").key("c").enabled(copy).item("Paste", "terminal.paste").key("v").enabled(paste);
+        let edit_menu = Menu::new("Edit");
+        // (A File Manager shown: Undo and Redo of its host's changes, named for them, and
+        // Cut before Copy, as Tracker's Edit menu has them.)
+        let edit_menu = if files_shown && !editing_field {
+            let (undo, redo) = self.host_undo_names();
+            olo_kit::undo::edit_items_as(edit_menu, undo.as_deref(), redo.as_deref(), ("files.undo", "files.redo")).separator().item("Cut", "files.cut").key("x").enabled(cut_files)
+        } else {
+            edit_menu
+        };
+        let edit_menu = edit_menu.item("Copy", "terminal.copy").key("c").enabled(copy).item("Paste", "terminal.paste").key("v").enabled(paste);
         let edit_menu = if files_shown && !paste { self.upload_menu_note(edit_menu) } else { edit_menu };
+        // (Select None, over Activity's list: Escape never lets its selection go.)
+        let activity_shown = self.tab == MainTab::Activity && !editing_field;
         let edit_menu = edit_menu
             .separator()
             .item("Select All", "terminal.select_all")
             .key("a")
             .enabled(select_all)
+            .item("Select None", "activity.select_none")
+            .enabled(activity_shown && !self.activity.selected.is_empty())
             .separator()
             .item("Find…", "edit.find")
             .key("f")
-            .enabled(!self.is_disconnected() && !self.connecting)
+            .enabled(if files_shown {
+                self.shown_file_manager().is_some_and(|f| crate::file_manager::scope(&f.host).is_some_and(|scope| crate::file_manager::calls::reached(&scope)))
+            } else {
+                !self.is_disconnected() && !self.connecting
+            });
+        // (Find in Pins again, on the Pins tab: Find Previous has no key, since a terminal's
+        // window can't tell ⇧⌘G from ⌘G; ⇧Return in the bar and its back button step back.)
+        let edit_menu = if self.tab == MainTab::Pins {
+            let finding = self.pins_finding();
+            edit_menu.item("Find Again", "find-again").key("g").enabled(finding).item("Find Previous", "find-previous").enabled(finding)
+        } else {
+            edit_menu
+        };
+        let edit_menu = edit_menu
             .item("Find Agents…", "edit.agents")
             .enabled(!self.is_disconnected() && !self.connecting);
         let edit_menu = self
@@ -4159,6 +4293,22 @@ impl ArmadaApp {
                 .item("MCP Servers", "integrations.servers").checked(!self.integrations.skills())
                 .item("Skills", "integrations.skills").checked(self.integrations.skills());
         }
+        // (The pins' comments and what asks the person: on the Pins tab. Find in Pins is
+        // Edit ▸ Find…'s there.)
+        if self.tab == MainTab::Pins {
+            let here = !self.is_disconnected() && !self.pins.is_empty();
+            let comments = here && self.pins_comments_kept();
+            let me = self.reader_here();
+            let new = self.pins.iter().any(|p| p.thread.as_ref().is_some_and(|t| t.is_open() && t.new_for(&me) > 0));
+            view_menu = view_menu
+                .separator()
+                .item(if self.pins_pane.comments.shown { "Hide Comments" } else { "Show Comments" }, "pins.comments")
+                .enabled(comments)
+                .item("Next New Comment", "pins.next-comment")
+                .enabled(comments && new)
+                .item("Next Pin That Asks", "pins.next-ask")
+                .enabled(here && self.pins.iter().any(|p| p.attention.is_some()));
+        }
         // (The pins folded or opened, all of them: on the Pins tab, where the daemon keeps
         // folds. A pin's own is in its menu and on its box's latch.)
         {
@@ -4166,9 +4316,9 @@ impl ArmadaApp {
             view_menu = view_menu
                 .separator()
                 .item("Collapse All Pins", "pins.fold-all")
-                .enabled(folds && self.pins.iter().any(|p| !p.is_folded()))
+                .enabled(folds && self.pins.iter().any(|p| !self.pins_pane.folded(p)))
                 .item("Expand All Pins", "pins.open-all")
-                .enabled(folds && self.pins.iter().any(olo_armada_proto::PinInfo::is_folded));
+                .enabled(folds && self.pins.iter().any(|p| p.resolved.is_none() && self.pins_pane.own_folded(p)));
         }
 
         // The terminals: the text's size, light or dark, and which of Olo's terminal themes
@@ -4219,14 +4369,20 @@ impl ArmadaApp {
 
         // (While a file manager is shown, its own menu: what it does, as Tracker's window has
         // it, and closing it.)
+        let note = self.files_change_note(cx);
         let files_menu = self.shown_file_manager().filter(|_| self.tab == MainTab::Agent).map(|fm| {
-            self.upload_menu_note(fm.view.read(cx).pane_menu(olo_kit::words::tr("Files"), "files:").separator().item("Upload…", "files.upload").enabled(self.files_can_upload(&fm.host)))
-                .separator()
-                .item("Close File Manager", "files.close")
+            let can_upload = self.files_can_upload(&fm.host) && fm.view.read(cx).pane_takes_items();
+            let upload = |menu: Menu| self.upload_menu_note(menu.item("Upload…", "files.upload").enabled(can_upload));
+            fm.view.read(cx).pane_menu(olo_kit::words::tr("Files"), "files:", upload, note.clone()).separator().item("Close File Manager", "files.close")
         });
         let mut all = vec![armada_menu, edit_menu];
         if jobs_shown {
             all.push(self.job_bar(cx));
+        }
+        // (Activity's Item menu: what can be done with the items selected, as over a row and
+        // under its footer's More.)
+        if self.tab == MainTab::Activity {
+            all.push(self.activity_item_menu(Menu::new("Item"), crate::activity_tab::ItemPlace::Bar));
         }
         all.extend(files_menu);
         // (And, while Agent Screens lists the host's, its commands on the screens selected.)
@@ -5660,6 +5816,7 @@ impl View for ArmadaApp {
             self.activity_looked(cx);
             self.pins_looked(cx);
         }
+        self.glimpses_kept(cx);
     }
 
     fn save_state(&mut self, cx: &mut Cx<Self>) -> Option<String> {
@@ -5680,6 +5837,7 @@ impl View for ArmadaApp {
             table_sorts: self.table_sorts.iter().chain(&self.pins_pane.sorts).map(|(id, sort)| (id.clone(), sort.clone())).collect(),
             jobs: Some(self.jobs_pane.kept()),
             activity_sort: self.activity.sort,
+            activity_query: self.activity.query.clone(),
             activity_split: Some((self.activity.split.height(), self.activity.split.collapsed())),
             message_drafts: self.agent_message.drafts(cx),
             status_drafts: self.status_message.drafts(cx),
@@ -5703,6 +5861,8 @@ impl View for ArmadaApp {
             screens_query: self.screens_pane.query().to_owned(),
             screens_show_stopped: self.screens_pane.show_stopped(),
             screen: self.saved_screen(),
+            pins_comments: self.comments_saved(cx),
+            pins_find: self.find_saved(),
         };
         serde_json::to_string(&saved).ok()
     }
@@ -5740,6 +5900,13 @@ impl View for ArmadaApp {
             "terminal.new" => self.message(Msg::NewTerminal(None), cx),
             "files.new" => self.message(Msg::NewFileManager, cx),
             "files.upload" => self.choose_home_upload(cx),
+            "files.undo" => self.host_undo_redo(false, cx),
+            "files.redo" => self.host_undo_redo(true, cx),
+            "files.cut" => {
+                if let Some(fm) = self.shown_file_manager() {
+                    fm.view.update(cx, |v, cx| v.run("cut", cx));
+                }
+            }
             "files.close" => {
                 if let Some(id) = self.selected_files {
                     self.close_file_manager(id, cx);
@@ -5801,12 +5968,37 @@ impl View for ArmadaApp {
                 self.helm_message(helm::Message::Sidebar(true), cx);
                 self.helm.search.update(cx, |s, cx| s.focus(cx));
             }
+            "edit.find" if self.tab == MainTab::Pins && !self.pins.is_empty() && !self.is_disconnected() => self.message(Msg::Pins(crate::pins::PinsMsg::Find(crate::pins::FindMsg::Open)), cx),
+            "find-again" if self.tab == MainTab::Pins && self.pins_finding() => self.message(Msg::Pins(crate::pins::PinsMsg::Find(crate::pins::FindMsg::Step(false))), cx),
+            "find-previous" if self.tab == MainTab::Pins && self.pins_finding() => self.message(Msg::Pins(crate::pins::PinsMsg::Find(crate::pins::FindMsg::Step(true))), cx),
+            "pins.comments" if self.tab == MainTab::Pins => self.message(Msg::Pins(crate::pins::PinsMsg::ShowComments(None, false)), cx),
+            "pins.comment" if self.tab == MainTab::Pins => {
+                if let Some(pin) = self.pin_in_reach(cx) {
+                    self.message(Msg::Pins(crate::pins::PinsMsg::ShowComments(Some(pin), true)), cx);
+                }
+            }
+            "pins.next-comment" if self.tab == MainTab::Pins => self.next_new_comment(cx),
+            "pins.next-ask" if self.tab == MainTab::Pins => self.next_pin_that_asks(cx),
+            // (A File Manager shown: Find on its host.)
+            "edit.find" if self.tab == MainTab::Agent && self.shown_file_manager().is_some() => {
+                if self.status.as_ref().is_some_and(|s| s.home_find) {
+                    self.open_host_find(cx);
+                } else if let Some(host) = self.shown_file_manager().map(|f| f.host.clone()) {
+                    let why = match self.host_in_sentence(&host) {
+                        Some(name) => olo_kit::tr!("Update Olo on {} to find files.", name),
+                        None => olo_kit::tr!("Update Olo on this computer to find files.").to_owned(),
+                    };
+                    self.say(why, true, cx);
+                }
+            }
             "edit.find" => {
                 if self.is_disconnected() || self.connecting {
                     return true;
                 }
                 if self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Jobs && !self.jobs.is_empty() {
                     self.jobs_pane.focus_search(cx);
+                } else if self.tab == MainTab::Activity && self.activity_searches() {
+                    self.activity.search.update(cx, |s, cx| s.focus(cx));
                 } else if self.tab == MainTab::Screens && self.screens_ready() && self.screens_pane.has_any_screens() {
                     self.screens_pane.focus_search(cx);
                 } else if self.tab == MainTab::Integrations && self.integrations.filter_drawn {
@@ -6017,7 +6209,10 @@ impl View for ArmadaApp {
         let tool_menus = menus.clone();
         let menu_bar = MenuBar::said(cx, menus, Self::menus, olo_kit::menu::on_command, true);
 
-        let show_status_bar = win_h >= 270.0;
+        // (In a horizontal third a File Manager has the line while something is said: what
+        // stopped a copy, or an older daemon with no Find, was said nowhere there.)
+        let said_of_files = self.toast.is_some() && self.tab == MainTab::Agent && self.shown_file_manager().is_some();
+        let show_status_bar = win_h >= 270.0 || said_of_files;
         let tight_v = win_h < TIGHT_WINDOW_H;
 
         // (Folded, no panel is round the page; in one, the panel's foot puts the page's
@@ -6151,6 +6346,7 @@ impl View for ArmadaApp {
 
         // Full-width compact BeOS status strip (22pt); omitted on ultra-short horizontal thirds (<270pt)
         // so 1280×800 horizontal-third tiles keep full readable terminal rows even with alerts open.
+        // (All but a File Manager's while something is said of its files: `said_of_files`.)
         // (Its words on the page's own edge where nothing is beside the page: the page's text,
         // an upload's above it, and the status line's start at one place.)
         let status_inset = if matches!(panes, Panes::Rest) { m::SPACING } else { m::WINDOW_INSET };
@@ -6271,6 +6467,7 @@ impl View for ArmadaApp {
         }
         self.retire_request(cx);
         self.keyboard_after(asked, tab, cx);
+        self.glimpses_kept(cx);
         self.tell_hosts_dialog();
         self.say_where(cx);
         self.quick_review_status();
@@ -6320,6 +6517,7 @@ impl ArmadaApp {
         self.ports = Default::default();
         self.conn = Some(payload.conn);
         self.pins_pane.link += 1;
+        self.comments_reconnected();
         self.activity.preview.retry_link_failures();
         self.typing_through_conn();
         self.connection_error = None;
@@ -6595,13 +6793,15 @@ impl ArmadaApp {
                 }
                 if was == MainTab::Pins && self.tab != MainTab::Pins {
                     self.navigation.mark_pin(None);
-                    self.pins_left();
                 }
                 if was == MainTab::Screens && self.tab != MainTab::Screens {
                     self.screens_left(cx);
                 }
                 self.sync_screens_visibility(cx);
                 self.activity_looked(cx);
+                if was != MainTab::Activity && self.tab == MainTab::Activity {
+                    self.activity_come_back(cx);
+                }
                 self.pins_looked(cx);
                 self.close_fill_sheet();
                 self.sheet = InlineSheet::None;
@@ -7357,6 +7557,7 @@ impl ArmadaApp {
                 // (Ended, as the answer or the agent's record says, whichever came first: the
                 // answer is the run's last screen.)
                 let ended = over.is_some()
+                    || (matches!(answer, AttachAnswer::Gone { .. }) && self.term_sync.missed().is_some())
                     || self.agents.iter().any(|a| a.tree_id == tree && a.handle == handle && !a.state.is_live())
                     || matches!(&answer, AttachAnswer::Snapshot { pty_id, .. } if self.run_over(pty_id));
                 // (Known before the answer is taken: its last screen is shown, and nothing
@@ -7364,6 +7565,22 @@ impl ArmadaApp {
                 if let Some(pty) = over {
                     self.pty_ended(pty, cx);
                 }
+                let answer = match answer {
+                    AttachAnswer::Gone { instead, why } => match (self.term_sync.gone(), instead) {
+                        // (Stopped while this app was behind on it. Said to be not running,
+                        // those words took its last screen's place.)
+                        (Some(run), _) => {
+                            self.pty_ended(run, cx);
+                            AttachAnswer::Failed
+                        }
+                        (None, Some(words)) => AttachAnswer::Said(words),
+                        (None, None) => {
+                            self.say(why, true, cx);
+                            AttachAnswer::Failed
+                        }
+                    },
+                    answer => answer,
+                };
                 let answer = match answer {
                     AttachAnswer::Snapshot { pty_id, seq, bytes } => term_sync::Answer::Snapshot { pty_id, seq, bytes },
                     AttachAnswer::Denied(why) => {
@@ -7390,7 +7607,7 @@ impl ArmadaApp {
                         });
                         term_sync::Answer::Failed
                     }
-                    AttachAnswer::Failed => term_sync::Answer::Failed,
+                    AttachAnswer::Gone { .. } | AttachAnswer::Failed => term_sync::Answer::Failed,
                 };
                 let numbered = matches!(answer, term_sync::Answer::Snapshot { seq: Some(_), .. });
                 let denied = self.term_sync.denied();
@@ -7418,7 +7635,7 @@ impl ArmadaApp {
                 }
                 // (What was held for a run that is over is let go, with the clipboard's text
                 // still asked for it.)
-                let run = self.term_sync.attached_pty().filter(|pty| !self.run_over(pty)).map(str::to_owned);
+                let run = self.term_sync.input_pty().filter(|_| !self.shown_over()).map(str::to_owned);
                 let waiting = self.term_sync.waiting();
                 let held = self.terminal.update(cx, |t, cx| t.finish_picture(&dos, run.as_deref(), waiting, cx));
                 self.apply_term(dos, cx);
@@ -7651,6 +7868,7 @@ impl ArmadaApp {
                         if project_gen == self.project_generation && self.active_tree.as_deref() == Some(tree_id.as_str()) && !self.pushed.pins_since(asked) {
                             let old_pins_badge = self.pin_badge_summary();
                             self.pins_came(pins, cx);
+                            self.pushed.pins_loaded(asked);
                             if !self.helm.active && (self.tab == MainTab::Pins || self.pin_badge_summary() != old_pins_badge) {
                                 cx.invalidate();
                             }
@@ -7834,8 +8052,6 @@ impl ArmadaApp {
                                 self.term_sync.show(None);
                             }
                             self.sync_terminal_for_selected(cx);
-                        } else if ended_shown {
-                            self.terminal.update(cx, |t, cx| t.write_vt(b"\x1b[?25l", cx));
                         }
                         // (Its news may say the run shown has ended before the host's push does,
                         // or where an older host sends none.)
@@ -7970,15 +8186,22 @@ impl ArmadaApp {
                     self.pin_asked_elsewhere(&ev, cx);
                     self.fleet_event(&ev, cx);
                 }
-                ServerPush::PinsUpdated { tree_id, pins } => {
+                ServerPush::PinsUpdated { tree_id, pins, bands } => {
                     if self.active_tree.as_deref() == Some(tree_id.as_str()) {
                         let old_pins_badge = self.pin_badge_summary();
+                        self.pin_bands = bands;
                         self.pins_came(pins, cx);
                         if !self.helm.active && (self.tab == MainTab::Pins || self.pin_badge_summary() != old_pins_badge) {
                             cx.invalidate();
                         }
+                    } else {
+                        let of = (self.host_key(), tree_id);
+                        if let (Some(conn), Some(left)) = (&self.conn, self.left_projects.get_mut(&of)) {
+                            left.told_pins(conn, pins, bands);
+                        }
                     }
                 }
+                ServerPush::PinCommentsUpdated { tree_id, name, thread, said } => self.thread_came(&tree_id, &name, thread, said, cx),
                 ServerPush::RemindersChanged { tree_id, handle } => self.tell_advanced(&tree_id, &handle, advanced::AdvancedMsg::RemindersChanged),
                 // (Pruned, by whoever did it: gone from the list here as from the host.)
                 ServerPush::AgentRemoved { tree_id, agent_id, handle } => self.told_removed(&tree_id, &agent_id, &handle, cx),
@@ -8249,19 +8472,38 @@ impl ArmadaApp {
             }
             Msg::CopyAgentReference { text, handle } => self.copy_agent_reference(text, &handle, cx),
             Msg::HomeUpload(told) => self.home_upload_told(told, cx),
+            Msg::HomeOp(told) => self.home_op_told(told, cx),
+            Msg::HomeTrashListed(win, scope, listed) => self.confirm_empty_host_trash(win, scope, listed, cx),
+            Msg::HomeEmptyTrash(win, scope, listed) => self.empty_host_trash(win, scope, listed, cx),
+            Msg::HomeLook(told) => self.home_look_told(told, cx),
+            Msg::Exported(handle) => self.exported = handle,
+            Msg::FileManager(crate::file_manager::Told::Command(win, command)) => {
+                if command == "upload" && self.selected_files == Some(win) {
+                    self.choose_home_upload(cx);
+                }
+            }
+            Msg::FileManager(crate::file_manager::Told::Claimed(claimed)) => {
+                if let Some((scope, paths, cut, claim)) = claimed.take() {
+                    self.promise_claimed(scope, paths, cut, claim, cx);
+                }
+            }
             Msg::FileManager(crate::file_manager::Told::Asked(source, handed)) => {
                 if let Some(ask) = handed.take() {
                     self.file_manager_asked(source, ask, cx);
                 }
             }
-            Msg::FileManager(crate::file_manager::Told::Changed(changes)) => {
-                for fm in &self.file_managers {
+            // (Not where the host is another computer by now.)
+            Msg::FileManager(crate::file_manager::Told::Changed(scope, changes)) if scope.is_current() => {
+                for fm in self.file_managers.iter().filter(|fm| fm.host == scope.host) {
                     fm.view.send(cx, olo_folder_view::folder::FolderMsg::Changed(changes.clone()));
                 }
+                self.host_windows_changed(&scope, &changes);
             }
+            Msg::FileManager(crate::file_manager::Told::Changed(..)) => {}
             Msg::FileManagersGone(host) => {
                 if !self.file_managers.iter().any(|f| f.host == host) {
                     crate::file_manager::let_go(&host);
+                    self.forget_host_undo(&host);
                 }
             }
             Msg::NewFileManager => {
@@ -9598,16 +9840,22 @@ fn armada_empty_well(icon: &'static str, title: impl Into<SharedString>, detail:
 /// language, words made as it runs (a reason, a path, a name) as they are. (Every well
 /// in Armada was in English: they were made strings, which nothing looks up.)
 fn armada_empty_well_with(icon: &'static str, title: impl Into<SharedString>, detail: impl Into<SharedString>, compact: bool, measure: f32, more: Vec<Element>) -> Element {
-    empty_state(icon, title, detail, compact, measure, more, true)
+    empty_state(icon, title, detail, compact, measure, more, Some(theme::palette().document_background))
+}
+
+/// [`armada_empty_well`] on the panel's ground, for a pane whose well has that ground with
+/// something in it too.
+fn armada_empty_pane(icon: &'static str, title: impl Into<SharedString>, detail: impl Into<SharedString>, compact: bool) -> Element {
+    empty_state(icon, title, detail, compact, 300.0, Vec::new(), Some(theme::palette().panel_background))
 }
 
 /// The same words where the agents' list would be, on the sidebar's own ground: the list
 /// has no well there, and neither has what stands in for it.
 fn side_empty(icon: &'static str, title: impl Into<SharedString>, detail: impl Into<SharedString>, compact: bool, measure: f32, more: Vec<Element>) -> Element {
-    empty_state(icon, title, detail, compact, measure, more, false)
+    empty_state(icon, title, detail, compact, measure, more, None)
 }
 
-fn empty_state(icon: &'static str, title: impl Into<SharedString>, detail: impl Into<SharedString>, compact: bool, measure: f32, more: Vec<Element>, well: bool) -> Element {
+fn empty_state(icon: &'static str, title: impl Into<SharedString>, detail: impl Into<SharedString>, compact: bool, measure: f32, more: Vec<Element>, ground: Option<Rgba>) -> Element {
     let title_s = olo_kit::words::of(title);
     let detail: SharedString = detail.into();
     // (No words under the title, and something under them: no empty line between, which
@@ -9615,15 +9863,16 @@ fn empty_state(icon: &'static str, title: impl Into<SharedString>, detail: impl 
     let said = !detail.is_empty() || more.is_empty();
     let detail_s = olo_kit::words::of(detail);
 
-    let bg = canvas(|g, b| {
-        let p = theme::palette();
-        let inner = style::inset(g, b, 2.0);
-        style::fill_rect(g, inner, style::c(p.document_background));
-        style::sunken(g, b, &p, false);
-    })
-    .paint_key(style::key(("empty-well-bg", icon)))
-    .absolute()
-    .inset_0();
+    // (In a well: its ground and its frame.)
+    let bg = ground.map(|ground| {
+        canvas(move |g, b| {
+            style::fill_rect(g, style::inset(g, b, 2.0), style::c(ground));
+            style::sunken(g, b, &theme::palette(), false);
+        })
+        .paint_key(style::key(("empty-well-bg", icon, ground)))
+        .absolute()
+        .inset_0()
+    });
 
     let mut content = div().w_full().max_w(px(measure)).flex().flex_col().items_center().gap(px(m::TIGHT)).flex_shrink_0();
     if !compact {
@@ -9659,8 +9908,8 @@ fn empty_state(icon: &'static str, title: impl Into<SharedString>, detail: impl 
         .flex()
         .flex_col()
         .items_center()
-        .px(px(if well { m::SECTION } else { m::SPACING }))
-        .children(well.then_some(bg))
+        .px(px(if bg.is_some() { m::SECTION } else { m::SPACING }))
+        .children(bg)
         .child(div().flex_1())
         .child(content)
         .child(div().flex_1())
@@ -10430,7 +10679,7 @@ fn snapshot_from_host(
         .filter(|id| projects::is_shown(&trees, id, makes_projects))
         .or_else(|| projects::shown(&trees, makes_projects).next().map(|t| t.tree_id.clone()));
 
-    let FullSnapshot { agents, board, jobs, jobs_failed, vault, pins, pins_failed, .. } = match active_tree.clone() {
+    let FullSnapshot { agents, board, jobs, jobs_failed, vault, pins, pin_bands, pins_failed, .. } = match active_tree.clone() {
         Some(tree) => fetch_project_until(conn, tree, asked, deadline, dial)?,
         None => {
             let vault = match call(Request::VaultList { tree_id: String::new(), agent_handle: None, from_shell: false }) {
@@ -10506,6 +10755,7 @@ fn snapshot_from_host(
         screens_helper_revision: None,
         presence,
         pins,
+        pin_bands,
         pins_failed,
         active_tree,
         status,
@@ -10516,8 +10766,8 @@ fn snapshot_from_host(
 }
 
 /// Project `tree` read from the host, its own parts alone ([`ArmadaApp::refresh_project`]):
-/// its agents, board, jobs, Vault and pins, five requests where [`fetch_snapshot`] makes
-/// fourteen.
+/// its agents, board, jobs, Vault, pins and their bands, six requests where
+/// [`fetch_snapshot`] makes fifteen.
 fn fetch_project(conn: &Arc<ArmadaConn>, tree: String, asked: Option<u64>) -> Result<FullSnapshot, String> {
     fetch_project_until(conn, tree, asked, std::time::Instant::now() + transport::CONNECT_WAIT, None)
 }
@@ -10529,6 +10779,8 @@ fn fetch_project_until(conn: &Arc<ArmadaConn>, tree: String, asked: Option<u64>,
         Request::JobList { tree_id: tree.clone(), listed: olo_armada_proto::JobsListed::Both },
         Request::VaultList { tree_id: tree.clone(), agent_handle: None, from_shell: false },
         Request::PinList { tree_id: tree.clone() },
+        // (An older host refuses it: no bands, the board it had.)
+        Request::PinBands { tree_id: tree.clone(), ask: olo_armada_proto::pin_board::PinBandAsk::List },
     ];
     let replies = if let Some(line) = conn.navigation_line() {
         line.batch(requests, transport::remaining(deadline)?)?
@@ -10553,7 +10805,11 @@ fn fetch_project_until(conn: &Arc<ArmadaConn>, tree: String, asked: Option<u64>,
         Some(ResponseData::Pins(p)) => (p, false),
         _ => (Vec::new(), true),
     };
-    Ok(FullSnapshot { agents, board, jobs, jobs_failed, vault, pins, pins_failed, active_tree: Some(tree.clone()), asked, asked_for: Some(tree), project_only: true, ..FullSnapshot::default() })
+    let pin_bands = match next() {
+        Some(ResponseData::PinBands(bands)) => bands,
+        _ => Vec::new(),
+    };
+    Ok(FullSnapshot { agents, board, jobs, jobs_failed, vault, pins, pin_bands, pins_failed, active_tree: Some(tree.clone()), asked, asked_for: Some(tree), project_only: true, ..FullSnapshot::default() })
 }
 
 /// The program key used by the sidebar filter. A terminal has its own key.
@@ -10947,9 +11203,21 @@ fn main() {
         main.manage_hosts = windows.iter().find_map(|s| serde_json::from_str(s).ok());
         serde_json::to_string(&main).ok()
     });
+    // (Marks on Activity's items still on their way go first, as they do before the app ends.)
+    olo_kit::upgrade_waits_while(activity_marks::hold_upgrade);
+    olo_kit::on_upgrade_failed(activity_marks::upgrade_failed);
     let restored: Option<SavedWindowState> = olo_kit::restored_state().and_then(|s| serde_json::from_str(&s).ok());
 
     olo_kit::run(APP_ID, move |_app| {
+        // (A new version waits for a download to end: it would begin without it.)
+        olo_kit::upgrade_waits_while(home_ops::downloading);
+        // What a download left that a crash cut short, and a run that ended as its Viewer
+        // did, removed off the looper.
+        let config::AppFiles { downloads, looks, .. } = config::AppFiles::the_accounts();
+        std::thread::spawn(move || {
+            home_download::recover(&downloads);
+            looks.clear();
+        });
         // Apply standalone theme AFTER `olo_kit::run` invokes `theme::init()` so it is never overwritten!
         if let Some(mode) = standalone_mode {
             theme::set_standalone_mode(mode);
@@ -10957,6 +11225,7 @@ fn main() {
         let opts = WindowOptions { min_size: Some((MIN_WIDTH, MIN_HEIGHT)), keep_size: Some(SharedString::from("main")), ..WindowOptions::new("Olo Agent Armada", 1060.0, 680.0) };
         open_window(opts, move |cx| ArmadaApp::new(restored, cx));
     });
+    activity_marks::finish(activity_marks::MOST);
 }
 
 /// The tree's rows, pressed as news arrives (the lead's live run, 2026-12-08: a press on
@@ -13577,6 +13846,9 @@ mod tree_rows {
             count: 1,
             seen: true,
             archived: false,
+            counted_to: None,
+            kept_unread: false,
+            uncounted: false,
             file: None,
         };
         let answered = ActivityItem {
@@ -13593,7 +13865,10 @@ mod tree_rows {
         let page = ActivityPage { total: items.len() as u32, items, marked: true, ..ActivityPage::default() };
         ask(&window, move |app, cx| {
             let conn = Arc::downgrade(app.conn.as_ref().unwrap());
-            app.message(Msg::Activity(activity_tab::ActivityMsg::Listed(conn, activity_tab::Asked { tree: "t".into(), filter: activity_tab::Filter::All, sort: None, past: false }, Ok(page))), cx);
+            app.message(
+                Msg::Activity(activity_tab::ActivityMsg::Listed(conn, activity_tab::Asked { wanted: app.activity.wanted, sort: None, past: false, restart: false, fresh: Vec::new() }, Ok(page))),
+                cx,
+            );
         });
         ask(&window, |_, _| ());
         let nodes = olo_kit::lint::nodes(&window);
@@ -14671,6 +14946,70 @@ mod tree_rows {
     }
 
     #[test]
+    fn harness_change_conversation_pane_can_confirm_the_recorded_one() {
+        let _lint = olo_kit::lint::Lint::new();
+        let mut shown = agent("a", AgentState::Stopped);
+        shown.lineage.conversation_id = Some("recorded".into());
+        shown.lineage.unsure = Some(olo_armada_proto::ConversationUnsure { reported: Some("reported".into()), at_ms: 1, why: "Unsure".into(), passed_over: false });
+        let dir = crate::test_dir::TestDir::new("conversation-review");
+        let sock = dir.join("d.sock");
+        let host_agent = shown.clone();
+        let asked = crate::projects::test_host::serve(&sock, move |req| match req {
+            Request::AgentSetAdvanced { .. } => Ok(ResponseData::Agent(host_agent.clone())),
+            Request::InboxList { .. } => Ok(ResponseData::Inbox(Vec::new())),
+            Request::SessionList { .. } => Ok(ResponseData::Conversations(vec![
+                olo_armada_proto::ConversationInfo { id: "recorded".into(), cli: Some(CliKind::Claude), current: true, there: true, first_words: Some("Recorded work".into()), ..Default::default() },
+                olo_armada_proto::ConversationInfo { id: "reported".into(), cli: Some(CliKind::Claude), reported: true, there: true, first_words: Some("Reported work".into()), ..Default::default() },
+            ])),
+            Request::SessionUse { .. } => Ok(ResponseData::Ok),
+            other => panic!("unexpected {other:?}"),
+        });
+        let user = UserIdentity { handle: "zoe".into(), display_name: String::new(), email: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: ADVANCED_HANG_GUARD });
+        let advanced = advanced::AdvancedWindow::open(conn, HostName::Here, shown, PoolStatus::default(), Vec::new());
+        let applied = ask_with_guard(&advanced, ADVANCED_HANG_GUARD, |w, _| w.opening.1.take().unwrap());
+        let (mut probe, mut reminders) = (false, false);
+        while !probe || !reminders {
+            match applied.recv_timeout(ADVANCED_HANG_GUARD).unwrap() {
+                advanced::Asked::Probe => probe = true,
+                advanced::Asked::Reminders => reminders = true,
+                _ => unreachable!(),
+            }
+        }
+        ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::Show), cx));
+        let until = std::time::Instant::now() + ADVANCED_HANG_GUARD;
+        loop {
+            if olo_kit::lint::nodes(&advanced).iter().any(|node| node.role == "Row" && node.name.as_deref().is_some_and(|name| name.contains("Recorded work"))) {
+                break;
+            }
+            assert!(std::time::Instant::now() < until, "conversations were not listed");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let rows = olo_kit::lint::nodes(&advanced);
+        let row = |name: &str| rows.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|words| words.contains(name))).expect("conversation row");
+        assert_eq!(row("Reported work").selected, Some(true));
+        let recorded = row("Recorded work");
+        let at = point(px(recorded.x + 12.0), px(recorded.y + recorded.height / 2.0));
+        ask(&advanced, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+        ask(&advanced, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).unwrap();
+        ask(&advanced, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(WAIT).unwrap();
+        let nodes = olo_kit::lint::nodes(&advanced);
+        assert!(nodes.iter().any(|node| node.role == "Row" && node.name.as_deref().is_some_and(|name| name.contains("Recorded work")) && node.selected == Some(true)), "{nodes:?}");
+        let button = nodes.into_iter().find(|node| node.name.as_deref() == Some("Resume This One")).expect("Resume This One");
+        assert!(button.enabled);
+        ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::Resume), cx));
+        let until = std::time::Instant::now() + WAIT;
+        loop {
+            if let Request::SessionUse { conversation_id, conversation_cli, .. } = asked.recv_timeout(until.saturating_duration_since(std::time::Instant::now())).expect("SessionUse") {
+                assert_eq!(conversation_id.as_deref(), Some("recorded"));
+                assert_eq!(conversation_cli, Some(CliKind::Claude));
+                break;
+            }
+        }
+        advanced.close();
+    }
+
+    #[test]
     fn an_old_host_says_why_it_cannot_change_an_agents_harness() {
         let _lint = olo_kit::lint::Lint::new();
         let window = files_window();
@@ -15174,18 +15513,69 @@ mod tree_rows {
     /// after its first listing is read: in every listing after, and told to a stream that
     /// follows the folder as it is made, as a host's watch tells it.
     fn folders_host_making(sock: &std::path::Path, made_in: Option<&'static str>) {
-        use olo_armada_proto::folders::{FolderAsk as Ask, FolderItem, FolderSaid as Said, ItemKind};
+        folders_host_serving(sock, made_in, None);
+    }
+
+    /// [`folders_host_making`], which with `gets` serves its files too (every file "twelve
+    /// bytes"), each path asked told there. (Its folder `kinds`, which no listing names, holds
+    /// one of each: a photo and a script kept 755, a program, a link out and a broken one.)
+    /// It renames nothing (every name is taken); and of what is downloaded, it can't read an
+    /// item called `unread…`, and one called `changed…` changes as it is read.
+    fn folders_host_serving(sock: &std::path::Path, made_in: Option<&'static str>, gets: Option<mpsc::Sender<String>>) {
+        use olo_armada_proto::files::{FILES_HEADER, FileAnswer, FileAsk, FileHeader};
+        use olo_armada_proto::folders::{FolderAsk as Ask, FolderItem, FolderSaid as Said, Ident, ItemKind, Visit};
+        use sha2::Digest as _;
         use std::io::{BufRead, Write};
         let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
         let made = Arc::new(std::sync::atomic::AtomicBool::new(false));
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let made = made.clone();
+                let (made, gets) = (made.clone(), gets.clone());
                 std::thread::spawn(move || {
                     let mut out = stream.try_clone().unwrap();
                     let mut lines = std::io::BufReader::new(stream).lines();
+                    let first = lines.next().and_then(Result::ok).unwrap_or_default();
+                    let files = first.strip_prefix(FILES_HEADER).map(|header| serde_json::from_str::<FileHeader>(header.trim()).unwrap().ask);
+                    if let Some(FileAsk::HomeTake {}) = &files {
+                        use olo_armada_proto::files::home_take::{Ask as Take, Entry, Kind, Reply, Skip};
+                        let _ = out.write_all(format!("{}\n", serde_json::to_string(&FileAnswer::go_on()).unwrap()).as_bytes());
+                        let mut say = |reply: Reply| drop(out.write_all(format!("{}\n", serde_json::to_string(&reply).unwrap()).as_bytes()));
+                        let mut asks = lines.map_while(Result::ok).map(|line| serde_json::from_str::<Take>(&line).unwrap());
+                        let names: Vec<Vec<u8>> = asks.by_ref().map_while(|ask| if let Take::Item { path, .. } = ask { Some(path.rsplit('/').next().unwrap().into()) } else { None }).collect();
+                        let mut sent = Vec::new();
+                        for (root, path) in names.into_iter().enumerate() {
+                            if path.starts_with(b"unread") {
+                                say(Reply::Skipped { root, path, why: Skip::Unreadable });
+                            } else {
+                                sent.push(path.clone());
+                                say(Reply::Entry(Entry { root, path, kind: Kind::File { size: 0, executable: 0 }, ident: None }));
+                            }
+                        }
+                        say(Reply::EndManifest);
+                        if asks.any(|ask| matches!(ask, Take::Start)) {
+                            for (entry, name) in sent.iter().enumerate() {
+                                if name.starts_with(b"changed") {
+                                    say(Reply::Changed { entry });
+                                } else {
+                                    say(Reply::File { entry, size: 0 });
+                                    say(Reply::Digest { sha256: sha2::Sha256::digest(b"").iter().map(|b| format!("{b:02x}")).collect() });
+                                }
+                            }
+                            say(Reply::Done);
+                        }
+                        asks.for_each(drop);
+                        return;
+                    }
+                    if let (Some(gets), Some(FileAsk::HomeGet { path })) = (gets, files) {
+                        let _ = gets.send(path);
+                        let bytes = b"twelve bytes";
+                        let sha256 = sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+                        let answer = |sha256| format!("{}\n", serde_json::to_string(&FileAnswer { ok: true, size: bytes.len() as u64, sha256, ..FileAnswer::default() }).unwrap());
+                        let _ = out.write_all(&[answer(None).as_bytes(), bytes, answer(Some(sha256)).as_bytes()].concat());
+                        return;
+                    }
                     // (A folders stream's header, or nothing: this host serves no other.)
-                    if !lines.next().and_then(Result::ok).is_some_and(|l| l.starts_with("FOLDERS ")) {
+                    if !first.starts_with("FOLDERS ") {
                         return;
                     }
                     let mut say = |said: Said| out.write_all(format!("{}\n", serde_json::to_string(&said).unwrap()).as_bytes()).is_ok();
@@ -15200,11 +15590,17 @@ mod tree_rows {
                         mode: if kind == ItemKind::Folder { 0o40755 } else { 0o100644 },
                         ..FolderItem::default()
                     };
+                    let kinds = || {
+                        let link = |name: &str, kind, to: &str| FolderItem { mode: 0o120777, link: Some(to.into()), ..item(name, kind) };
+                        let mut items = ["harbour.jpg", "deploy.sh", "tide-sync"].map(|name| FolderItem { mode: 0o100755, ..item(name, ItemKind::File) }).to_vec();
+                        items.extend([link("Drawings", ItemKind::Out, "/srv/drawings"), link("Old plan", ItemKind::Broken, "plans/2019.pdf")]);
+                        items
+                    };
                     let mut followed: Vec<String> = Vec::new();
                     for line in lines.map_while(Result::ok) {
                         let Ok(ask) = serde_json::from_str::<Ask>(&line) else { return };
                         let said = match ask {
-                            Ask::List { id, dir, .. } => {
+                            Ask::List { id, dir, hidden } => {
                                 let mut items = match dir.as_str() {
                                     "" => vec![
                                         item("src", ItemKind::Folder),
@@ -15213,6 +15609,12 @@ mod tree_rows {
                                     ],
                                     "src" => vec![item("olo", ItemKind::Folder), item("notes.txt", ItemKind::File)],
                                     "src/olo" => Vec::new(),
+                                    "kinds" => kinds(),
+                                    olo_armada_proto::folders::TRASH_FILES => {
+                                        let visit = Some(Visit { record: Some(Ident { dev: 1, ino: 3 }), at_ns: 1 });
+                                        let trashed = |ino, name: &str| FolderItem { ident: Some(Ident { dev: 1, ino }), visit, ..item(name, ItemKind::File) };
+                                        [(1, "old.txt"), (2, ".draft")].into_iter().filter(|(_, name)| hidden || !name.starts_with('.')).map(|(ino, name)| trashed(ino, name)).collect()
+                                    }
                                     _ => {
                                         say(Said::Refused { id: Some(id), code: "missing".into(), words: format!("There’s nothing at ~/{dir}") });
                                         continue;
@@ -15235,10 +15637,17 @@ mod tree_rows {
                                 followed = dirs;
                                 Vec::new()
                             }
-                            Ask::Stat { id, path } => {
+                            Ask::Rename { id, name, .. } => vec![Said::Refused { id: Some(id), code: "taken".into(), words: format!("There’s already an item named “{name}” in this folder.") }],
+                            // (Refused, in words that say what was asked.)
+                            Ask::Transfer { id, op, sources, dest } => {
+                                let from: Vec<_> = sources.into_iter().map(|s| s.path).collect();
+                                vec![Said::Refused { id: Some(id), code: "test".into(), words: format!("{op:?} {} to {dest}", from.join(", ")) }]
+                            }
+                            Ask::Stat { id, path, .. } => {
                                 let name = path.rsplit('/').next().unwrap_or_default().to_owned();
                                 let kind = if name.contains('.') { ItemKind::File } else { ItemKind::Folder };
-                                vec![Said::Info { id, item: Some(item(&name, kind)), path }]
+                                let there = kinds().into_iter().find(|i| path == format!("kinds/{}", i.name)).unwrap_or_else(|| item(&name, kind));
+                                vec![Said::Info { id, item: Some(there), path, details: None }]
                             }
                             _ => Vec::new(),
                         };
@@ -15254,14 +15663,14 @@ mod tree_rows {
     }
 
     /// A window, no host connected (none is in its settings: it connects to nothing).
-    fn files_window() -> WindowHandle<ArmadaApp> {
+    pub(crate) fn files_window() -> WindowHandle<ArmadaApp> {
         let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
         olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx))
     }
 
     /// `window` connected to host `host` ("build-box"), its daemon at `sock`, as a connection
     /// made leaves it; a daemon with file managers' streams, or one from before them.
-    fn connect_files(window: &WindowHandle<ArmadaApp>, host: &'static str, sock: std::path::PathBuf, home_files: bool) {
+    pub(crate) fn connect_files(window: &WindowHandle<ArmadaApp>, host: &'static str, sock: std::path::PathBuf, home_files: bool) {
         let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
         let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock.clone(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
         let status: DaemonStatus = serde_json::from_value(serde_json::json!({
@@ -15288,7 +15697,7 @@ mod tree_rows {
             app.config.active_host_id = Some(host.into());
             app.status = Some(status);
             app.connected_host_id = Some(host.into());
-            crate::file_manager::connected(host, conn.clone());
+            crate::file_manager::connected(host, conn.clone(), &app.host_home());
             app.conn = Some(conn);
             app.file_managers_reached(host, &app.host_home(), cx);
             cx.invalidate();
@@ -15297,13 +15706,13 @@ mod tree_rows {
 
     /// Whether something `window` shows comes to be named `name`, in time (where it doesn't,
     /// what it shows is printed, for the failure to say).
-    fn comes_named(window: &WindowHandle<ArmadaApp>, name: &str) -> bool {
+    pub(crate) fn comes_named(window: &WindowHandle<ArmadaApp>, name: &str) -> bool {
         comes(window, name, |said| said == name)
     }
 
     /// Whether item `name` comes to be listed in the file manager shown (its row says its
     /// name, then its other columns), in time.
-    fn comes_listed(window: &WindowHandle<ArmadaApp>, name: &str) -> bool {
+    pub(crate) fn comes_listed(window: &WindowHandle<ArmadaApp>, name: &str) -> bool {
         let row = format!("{name}  ");
         comes(window, name, |said| said == name || said.starts_with(&row))
     }
@@ -15322,7 +15731,7 @@ mod tree_rows {
         false
     }
 
-    fn armada_path(host: &str, path: &str) -> std::path::PathBuf {
+    pub(crate) fn armada_path(host: &str, path: &str) -> std::path::PathBuf {
         olo_kit_base::tracker::RexPath::new(host, path).with_scheme(olo_kit_base::tracker::RemoteScheme::Armada).to_path_buf()
     }
 
@@ -15717,10 +16126,10 @@ mod tree_rows {
                                 let count = items.len() as u64;
                                 vec![Said::Items { id, items }, Said::Listed { id, dir, free_bytes: Some(1 << 30), count }]
                             }
-                            Ask::Stat { id, path } => {
+                            Ask::Stat { id, path, .. } => {
                                 let _ = looked.send(path.clone());
                                 let item = items.contains(&path.as_str()).then(|| item(&path));
-                                vec![Said::Info { id, item, path }]
+                                vec![Said::Info { id, item, path, details: None }]
                             }
                             _ => Vec::new(),
                         };
@@ -15948,11 +16357,11 @@ mod tree_rows {
         window.close();
     }
 
-    /// Nothing is dragged out of a file manager (its paths are `armada://…`, which a
-    /// terminal, the message bar, Tracker or the desktop doesn't know): a press on a row that
-    /// moves draws a band, as it does past the rows, and selects what it crosses.
+    /// Nothing is dragged out of a File Manager whose host's daemon is from before its files
+    /// could be downloaded (its paths are `armada://…`, which no other app knows): a press on
+    /// a row that moves draws a band, as it does past the rows, and selects what it crosses.
     #[test]
-    fn nothing_is_dragged_out_of_a_file_manager() {
+    fn nothing_is_dragged_out_of_an_older_hosts_file_manager() {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("files-drag-test");
         let sock = dir.join("d.sock");
@@ -15975,6 +16384,446 @@ mod tree_rows {
         let selected = ask(&window, |app, cx| app.shown_file_manager().expect("shown").view.read(cx).selected_paths().len());
         assert!(!dragging, "a drag began out of a file manager");
         assert_eq!(selected, 2, "a press that moved drew no band");
+        window.close();
+    }
+
+    /// What a File Manager says of its files is on the status line in a window too short for
+    /// one too, a horizontal third. (Fault: ⌘F on a host whose daemon has no Find, or a
+    /// failed copy, said nothing there.)
+    #[test]
+    fn a_file_manager_in_a_short_window_still_says_why() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-short-test");
+        let window = agent_then_files("files-short-test", dir.join("d.sock"), |_, _| ());
+        let until = std::time::Instant::now() + WAIT;
+        while !ask(&window, |_, cx| {
+            cx.resize_window(olo_kit::size(px(1060.0), px(250.0)));
+            f32::from(cx.viewport_size().height) == 250.0
+        }) {
+            assert!(std::time::Instant::now() < until, "the window never came to 250 points high");
+        }
+        let status_line = || {
+            ask(&window, |_, _| ());
+            let nodes = olo_kit::lint::nodes(&window);
+            assert!(nodes.iter().any(|n| n.name.as_deref().is_some_and(|n| n.starts_with("README.md  "))), "no files shown");
+            nodes.into_iter().find(|n| n.name.as_deref() == Some("Update Olo on build-box to find files."))
+        };
+        assert!(status_line().is_none());
+        ask(&window, |app, cx| app.command("edit.find", cx));
+        let said = status_line().expect("⌘F on an older daemon said nothing");
+        assert!(said.y + said.height <= 250.0, "said past the window’s foot");
+        window.close();
+    }
+
+    /// Edit's Cut and Copy, and their keys with them, act on the host's items selected: off
+    /// with none, and on a host whose daemon is from before its files could be changed. Files
+    /// ▸ Trash shows the host's, where nothing is cut or uploaded. (Faults: Copy was the location field's
+    /// alone, so ⌘C on a host's file did nothing; and Files ▸ Trash did nothing.)
+    #[test]
+    fn edits_cut_and_copy_act_on_a_hosts_items() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-copy-test");
+        let window = agent_then_files("files-copy-test", dir.join("d.sock"), |_, _| ());
+        let cut_and_copy = |changes: bool, select: bool| {
+            ask(&window, move |app, cx| {
+                let status = app.status.as_mut().unwrap();
+                (status.home_changes, status.home_upload) = (changes, true);
+                let id = app.shown_file_manager().unwrap().id;
+                let _pane = app.build_file_manager_pane(id, cx, 640.0, 480.0);
+                app.shown_file_manager().unwrap().view.update(cx, |view, cx| view.run(if select { "select-all" } else { "" }, cx));
+                let menus = app.menus(cx);
+                let on = |title: &str, command: &str| menus.iter().find(|m| m.title == title).unwrap().find_action(command).unwrap().enabled;
+                (on("Edit", "files.cut"), on("Edit", "terminal.copy"), on("Files", "files.upload"))
+            })
+        };
+        assert_eq!(cut_and_copy(true, false), (false, false, true), "nothing selected");
+        assert_eq!(cut_and_copy(true, true), (true, true, true), "items selected");
+        assert_eq!(cut_and_copy(false, true), (false, false, true), "an older daemon");
+        assert_eq!(cut_and_copy(true, true), (true, true, true));
+        ask(&window, |app, cx| app.command("files:go-trash", cx));
+        assert!(comes_listed(&window, "old.txt"), "Files ▸ Trash didn’t show the host’s Trash");
+        assert_eq!(cut_and_copy(true, true), (false, true, false), "in the Trash");
+        window.close();
+    }
+
+    /// Empty Trash asks with the host's own count of what goes: a hidden item, which the
+    /// pane doesn't list, is one of them. With a Move to Trash not done yet, which goes too,
+    /// it gives no number. (Fault: it counted the rows, so it said one too few, and "The 0
+    /// items in it" till they came.)
+    #[test]
+    fn empty_trash_says_how_many_items_the_host_deletes() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-empty-trash-test");
+        let window = agent_then_files("files-empty-trash-test", dir.join("d.sock"), |app, _| app.status.as_mut().unwrap().home_changes = true);
+        let empty_trash_asks = |asked: usize| {
+            ask(&window, |app, cx| app.command("files:go-trash", cx));
+            assert!(comes_listed(&window, "old.txt"), "Files ▸ Trash didn’t show the host’s Trash");
+            ask(&window, |app, cx| app.command("files:empty-trash", cx));
+            let until = std::time::Instant::now() + WAIT;
+            loop {
+                let alerts = olo_kit::ask_windows(WAIT, |cx| (cx.window_title() == "Empty the Trash on build-box?").then(|| olo_kit::agent::tree(cx).nodes));
+                // (An alert says nothing until it has been drawn once.)
+                let said: std::collections::BTreeSet<String> = alerts.into_iter().flatten().filter_map(|n| n.name).filter(|n| n.contains("deleted for good")).collect();
+                if said.len() == asked {
+                    break said;
+                }
+                assert!(std::time::Instant::now() < until, "Empty Trash never asked");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let two = "The 2 items in it are deleted for good.".to_owned();
+        assert_eq!(empty_trash_asks(1), [two.clone()].into());
+        // (A host that never says it is done.)
+        ask(&window, |app, cx| app.command("files:go-home", cx));
+        assert!(comes_listed(&window, "README.md"), "Home was never shown");
+        ask(&window, |app, cx| {
+            app.shown_file_manager().unwrap().view.update(cx, |view, cx| view.run("select-all", cx));
+            app.command("files:trash", cx)
+        });
+        assert_eq!(empty_trash_asks(2), [two, "The items in it are deleted for good.".to_owned()].into());
+        window.close();
+    }
+
+    /// A right click past the rows of List view, the view a File Manager opens in, offers
+    /// the folder's own menu, as the other views' backgrounds do. (Fault: nothing came up,
+    /// so its New Folder, Paste and Upload… were in no menu under the pointer.)
+    #[test]
+    fn a_right_click_past_a_lists_rows_offers_the_folders_menu() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-context-test");
+        let window = agent_then_files("files-context-test", dir.join("d.sock"), |app, _| app.status.as_mut().unwrap().home_changes = true);
+        let nodes = olo_kit::lint::nodes(&window);
+        let row = nodes.iter().find(|n| n.name.as_deref().is_some_and(|n| n.starts_with("README.md  "))).expect("the row");
+        let at = point(px(row.x + 40.0), px(row.y + 8.0 * row.height));
+        ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
+        for pressed in [true, false] {
+            ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Right, pressed)).recv_timeout(WAIT).expect("the display thread takes the button");
+        }
+        let offered = ask(&window, |_, cx| olo_kit::menu::shown(cx).map(|menu| ["new-folder", "paste", "upload"].map(|command| menu.find_action(command).is_some())));
+        assert_eq!(offered, Some([true; 3]));
+        window.close();
+    }
+
+    /// A File Manager's context menus give each command the keys the menu bar gives it.
+    /// (Fault: they gave none.)
+    #[test]
+    fn a_file_managers_context_menus_give_the_bars_keys() {
+        if !crate::projects::test_host::alone_in("en", "tree_rows::a_file_managers_context_menus_give_the_bars_keys") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        olo_kit_base::keys::set_app_id(APP_ID);
+        let dir = crate::test_dir::TestDir::new("files-keys-shown-test");
+        let window = agent_then_files("files-keys-shown-test", dir.join("d.sock"), |app, _| app.status.as_mut().unwrap().home_changes = true);
+        fn keys_of(menu: &Menu, to: &mut std::collections::BTreeMap<String, Option<String>>) {
+            for item in &menu.items {
+                match item {
+                    olo_kit::menu::MenuItem::Action(a) => drop(to.insert(a.english.to_string(), a.keys.as_ref().map(ToString::to_string))),
+                    olo_kit::menu::MenuItem::Submenu(m) => keys_of(m, to),
+                    olo_kit::menu::MenuItem::Separator => {}
+                }
+            }
+        }
+        let nodes = olo_kit::lint::nodes(&window);
+        let row = nodes.iter().find(|n| n.name.as_deref().is_some_and(|n| n.starts_with("README.md  "))).expect("the row");
+        let (on_item, past) = (point(px(row.x + 40.0), px(row.y + row.height / 2.0)), point(px(row.x + 40.0), px(row.y + 8.0 * row.height)));
+        let offered = |at| {
+            ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
+            for pressed in [true, false] {
+                ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Right, pressed)).recv_timeout(WAIT).expect("the display thread takes the button");
+            }
+            let shown = ask(&window, |app, cx| {
+                let mut menus = app.menus(cx);
+                olo_kit::menu::resolve(&mut menus, true);
+                let (mut bar, mut context) = Default::default();
+                menus.iter().filter(|m| m.title == "Files" || m.title == "Edit").for_each(|m| keys_of(m, &mut bar));
+                keys_of(&olo_kit::menu::shown(cx).expect("a context menu"), &mut context);
+                (context, bar)
+            });
+            ask(&window, |_, cx| cx.headless_key("escape")).recv_timeout(WAIT).expect("the display thread takes the key");
+            shown
+        };
+        for (at, keyed) in [(on_item, 8), (past, 7)] {
+            let (context, bar) = offered(at);
+            for (item, keys) in &context {
+                assert_eq!(Some(keys), bar.get(item), "{item}");
+            }
+            assert_eq!(context.values().flatten().count(), keyed, "{context:?}");
+        }
+        window.close();
+    }
+
+    /// A name the host refuses: the status line says so, and the name is there to edit again,
+    /// all of it selected, while the person is still at its item. Gone to another folder
+    /// before the host answered, they stay there, told the same. (Fault: what was typed was
+    /// gone, and only the host's words were said, which named no item.)
+    #[test]
+    fn a_name_a_host_refuses_is_there_to_edit_again() {
+        use olo_folder_view::folder::FolderWin;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-rename-test");
+        let window = agent_then_files("files-rename-test", dir.join("d.sock"), |app, _| app.status.as_mut().unwrap().home_changes = true);
+        // `typed` given to README.md, and `then` done before the host can have answered.
+        let rename = |typed: &'static str, then: fn(&mut FolderWin, &mut Cx<FolderWin>)| {
+            ask(&window, move |app, cx| {
+                app.shown_file_manager().unwrap().view.update(cx, |view, cx| {
+                    let readme = view.location().join("README.md");
+                    view.edit_name(&readme, cx);
+                    view.editing.as_ref().expect("a name to edit").field.update(cx, |f, cx| f.set_text(typed, cx));
+                    view.end_rename(true, cx);
+                    then(view, cx);
+                });
+            });
+            let why = format!("Couldn’t rename “README.md”: There’s already an item named “{typed}” in this folder.");
+            assert!(comes_named(&window, &why), "why wasn’t said");
+        };
+        rename("src", |_, _| ());
+        let edited = |text: &'static str| {
+            olo_kit::lint::until_drawn(&window, "the name to edit again", move |app, cx| {
+                app.shown_file_manager()
+                    .unwrap()
+                    .view
+                    .update(cx, |view, cx| view.editing.as_ref().is_some_and(|r| r.path.ends_with("README.md") && r.field.is_focused(cx) && r.field.read(cx).text() == text))
+            });
+        };
+        edited("src");
+        ask(&window, |_, cx| cx.headless_key("x->x")).recv_timeout(WAIT).expect("the display thread takes the key");
+        edited("x");
+        ask(&window, |app, cx| app.shown_file_manager().unwrap().view.update(cx, |view, cx| view.end_rename(false, cx)));
+        rename("notes.txt", |view, cx| {
+            let src = view.location().join("src");
+            view.go_to(src, None, cx);
+        });
+        assert!(comes_listed(&window, "olo"), "the other folder isn’t shown");
+        assert!(ask(&window, |app, cx| app.shown_file_manager().unwrap().view.read(cx).editing.is_none()), "taken back to the name");
+        window.close();
+    }
+
+    /// Why some of what was copied out of a host's File Manager didn't come is said once, on
+    /// the desktop and the status line: one reason for all of it by itself, as the title
+    /// names the items; two, each with the items it is of, on the desktop a line each. (Fault:
+    /// a file named twice, under "Some items".)
+    #[test]
+    fn a_download_that_misses_items_says_why_once() {
+        // (A runtime folder of its own, for the socket of the promise the copy is asked by.)
+        let runtime = crate::test_dir::TestDir::make("olo-armada-t.", "run.", 107 - "/olo-promise/4194304-0123456789abcdef.sock".len(), None);
+        let alone = crate::projects::test_host::alone_with("en", "tree_rows::a_download_that_misses_items_says_why_once", |child| {
+            std::fs::set_permissions(&*runtime, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+            child.env("XDG_RUNTIME_DIR", &*runtime);
+        });
+        if !alone {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-missed-test");
+        let host = "files-missed-test";
+        let window = agent_then_files(host, dir.join("d.sock"), |app, _| app.status.as_mut().unwrap().home_changes = true);
+        let copy = |names: &[&str], title: &str, why: &str, status: &str| {
+            let paths: Vec<_> = names.iter().map(|name| armada_path(host, &format!("~/{name}"))).collect();
+            let offered = olo_folder_view::holder().drag_extra(&paths);
+            let (_, promise) = offered.iter().find(|(mime, _)| mime == olo_kit_base::promise::MIME).expect("a promise of the items");
+            let offer = olo_kit_base::promise::Offer::read(promise).unwrap();
+            assert!(olo_kit_base::promise::claim(&offer, &dir).is_ok(), "the app didn’t take the copy on");
+            assert!(comes_named(&window, status), "the status line didn’t say {status}");
+            assert_eq!(ask(&window, |app, _| app.arrivals.said.pop()), Some((title.to_owned(), why.to_owned())));
+        };
+        let title = |names: &str| format!("Couldn’t copy “{names}” from build-box");
+        for (names, on_desktop, in_status, why) in [
+            (&["unread.txt"][..], "unread.txt", "unread.txt", "It couldn’t be read there."),
+            (&["unread.txt", "unread too.txt"], "unread.txt and 1 more", "unread.txt, unread too.txt", "They couldn’t be read there."),
+            (&["changed.txt", "kept.txt"], "changed.txt", "changed.txt", "It changed while it was read."),
+        ] {
+            copy(names, &title(on_desktop), why, &format!("{}: {why}", title(in_status)));
+        }
+        copy(
+            &["changed.txt", "unread.txt", "unread too.txt"],
+            &title("unread.txt and 2 more"),
+            "unread.txt and 1 more: They couldn’t be read there.\nchanged.txt: It changed while it was read.",
+            "Some files changed on the host while they were read and weren’t copied: changed.txt. Some items couldn’t be read on the host and weren’t copied: unread.txt, unread too.txt.",
+        );
+        assert!(dir.join("kept.txt").exists(), "what could be read wasn’t kept");
+        window.close();
+    }
+
+    /// An item dragged within a File Manager onto a folder there is moved into it on the host,
+    /// as Tracker moves a file, while this computer's files are copied there. One let go in
+    /// the folder it came from, an item of another host, and anything over the host's Trash
+    /// are refused as they are dragged. (Fault: a drop's `armada://` addresses were read as no
+    /// files, so nothing happened.)
+    #[test]
+    fn an_item_dropped_on_a_folder_of_its_host_moves_there() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-drop-test");
+        let host = "files-drop-test";
+        let window = agent_then_files(host, dir.join("d.sock"), |app, _| {
+            let status = app.status.as_mut().unwrap();
+            (status.home_changes, status.home_upload) = (true, true);
+        });
+        let nodes = olo_kit::lint::nodes(&window);
+        let row = nodes.iter().find(|n| n.name.as_deref().is_some_and(|n| n.starts_with("src  "))).expect("the folder’s row");
+        let on_folder = point(px(row.x + 40.0), px(row.y + row.height / 2.0));
+        let past_rows = point(px(row.x + 40.0), px(row.y + 8.0 * row.height));
+        let over = |path: std::path::PathBuf, at| {
+            let from_us = olo_folder_view::fs::is_remote(&path);
+            let drag = olo_folder_view::items::offered(&[path], false);
+            let mut types: Vec<String> = drag.types.into_iter().map(|(t, _)| t).collect();
+            if from_us {
+                types.push(olo_kit_base::promise::MIME.into());
+            }
+            let offer = olo_kit::DropOffer { types, copy: true, move_: true, ask: true, from_us, paths: Vec::new() };
+            ask(&window, move |app, cx| app.drop_over(Some(&offer), at, cx).map(|a| (a.action, a.target)))
+        };
+        let readme = armada_path(host, "~/README.md");
+        let into_src = format!("folder:{}", armada_path(host, "~/src").display());
+        assert_eq!(over(readme.clone(), on_folder), Some((olo_kit::DragAction::Move, into_src.clone())));
+        assert_eq!(over(dir.join("notes.txt"), on_folder), Some((olo_kit::DragAction::Copy, into_src.clone())), "a file of this computer’s");
+        assert_eq!(over(readme.clone(), past_rows), None, "where it came from");
+        assert_eq!(over(armada_path("another-host", "~/README.md"), on_folder), None, "another host’s");
+
+        let data = olo_kit_base::files::file_uri(&readme).into_bytes();
+        ask(&window, move |app, cx| {
+            let drop = olo_kit::Dropped { target: into_src, mime: "text/uri-list".into(), data, action: olo_kit::DragAction::Move, position: on_folder, types: Vec::new(), from_us: true };
+            app.dropped(drop, cx);
+        });
+        assert!(comes_named(&window, "Move README.md to src"), "the host wasn’t asked to move it");
+        ask(&window, |app, cx| app.command("files:go-trash", cx));
+        assert!(comes_listed(&window, "old.txt"), "the host’s Trash didn’t show");
+        assert_eq!((over(readme, past_rows), over(dir.join("notes.txt"), past_rows)), (None, None), "over the Trash");
+        window.close();
+    }
+
+    /// Quick Look's card on a host's folder has the keyboard: Space closes it. (Fault: no key
+    /// reached it, so neither the arrows nor Space did anything once it was up.)
+    #[test]
+    fn space_closes_quick_looks_card() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-look-test");
+        let window = agent_then_files("files-look-test", dir.join("d.sock"), |_, _| ());
+        ask(&window, |app, cx| {
+            app.shown_file_manager().unwrap().view.update(cx, |view, cx| {
+                let src = view.location().join("src");
+                view.select_paths(&[src]);
+                cx.invalidate();
+            });
+        });
+        olo_kit::lint::drawn(&window, |_| ());
+        let card = ask(&window, |app, cx| {
+            let id = app.shown_file_manager().unwrap().id;
+            app.host_quick_look(id, cx);
+            app.look_card()
+        })
+        .expect("a card for the folder");
+        olo_kit::lint::drawn(&card, |cx| cx.headless_key("space")).recv_timeout(WAIT).expect("the display thread takes the key");
+        olo_kit::lint::until_drawn(&window, "Quick Look to close", |app, cx| {
+            cx.invalidate();
+            app.look_card().is_none()
+        });
+        window.close();
+    }
+
+    /// Quick Look goes by what an item is, as the list says it, not by its mode: a photo and
+    /// a script kept 755 are fetched and shown, and only shown (`--view-only`); a program,
+    /// a link out of home and a broken link are said on a card, with the list's own word for
+    /// them, and nothing of them is asked of the host. (Faults: every file with an x bit was
+    /// “Program”, a link by its own mode too, so a photo from a camera's card or a script
+    /// was never shown; and the Viewer offered to edit the copy.)
+    #[test]
+    fn quick_look_shows_or_describes_an_item_by_its_kind() {
+        use std::io::BufRead as _;
+        use std::os::unix::{ffi::OsStrExt as _, fs::PermissionsExt as _};
+        const SAYS: &str = "OLO_TEST_VIEWER_SAYS";
+        let bin = crate::test_dir::TestDir::new("look-kinds-bin");
+        // (A stand-in for the Viewer, which writes the arguments it is started with, and each
+        // file it is told to show next, to the pipe the test reads.)
+        let alone = crate::projects::test_host::alone_with("en", "tree_rows::quick_look_shows_or_describes_an_item_by_its_kind", |child| {
+            let viewer = bin.join("olo-viewer");
+            std::fs::write(&viewer, format!("#!/bin/sh\necho \"$*\" > \"${SAYS}\"\nwhile read -r next; do echo \"$next\" > \"${SAYS}\"; done\n")).unwrap();
+            std::fs::set_permissions(&viewer, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let says = bin.join("says");
+            let name = std::ffi::CString::new(says.as_os_str().as_bytes()).unwrap();
+            // SAFETY: a path ending in NUL, in this test's own folder.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            child.env(SAYS, says).env("PATH", std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&path))).unwrap());
+        });
+        if !alone {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let (told, viewer) = mpsc::channel();
+        // (Open to write too, so the pipe doesn't end as each writer does.)
+        let says = std::fs::OpenOptions::new().read(true).write(true).open(std::env::var_os(SAYS).unwrap()).unwrap();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(says).lines().map_while(Result::ok) {
+                if told.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        let dir = crate::test_dir::TestDir::new("look-kinds");
+        let (asked, gets) = mpsc::channel();
+        let sock = dir.join("d.sock");
+        folders_host_serving(&sock, None, Some(asked));
+        let window = files_window();
+        connect_files(&window, "look-kinds", sock, true);
+        // (Another computer: this one's own files are here already, with nothing to fetch.)
+        ask(&window, |app, _| app.config.hosts[0].address = "sam@build-box".into());
+        ask(&window, |app, cx| {
+            app.message(Msg::NewFileManager, cx);
+        });
+        assert!(comes_listed(&window, "README.md"), "no file manager shown");
+        ask(&window, |app, cx| {
+            app.shown_file_manager().unwrap().view.update(cx, |view, cx| {
+                let kinds = view.location().join("kinds");
+                view.go_to(kinds, None, cx);
+            });
+        });
+        assert!(comes_listed(&window, "harbour.jpg"), "the folder isn’t shown");
+        let name_of = |line: &str| line.rsplit('/').next().unwrap_or_default().to_owned();
+        // What Quick Look does on `name`: the Viewer's file, or the card's words.
+        let mut looked = |name: &'static str| -> Vec<String> {
+            ask(&window, move |app, cx| {
+                let id = app.shown_file_manager().unwrap().id;
+                app.close_host_look();
+                app.shown_file_manager().unwrap().view.update(cx, |view, cx| {
+                    view.select_paths(&[armada_path("look-kinds", &format!("~/kinds/{name}"))]);
+                    cx.invalidate();
+                });
+                cx.after_flush(move |cx| {
+                    cx.update_main_view(|app: &mut ArmadaApp, cx| app.host_quick_look(id, cx));
+                });
+            });
+            // (A card for what is being fetched may come first, on a slow computer.)
+            let until = std::time::Instant::now() + WAIT;
+            loop {
+                if let Ok(line) = viewer.recv_timeout(Duration::from_millis(20)) {
+                    return vec![format!("shown by the Viewer{}", if line.contains("--view-only ") { ", to look at only" } else { "" }), name_of(&line)];
+                }
+                if let Some(card) = ask(&window, |app, _| app.look_card()) {
+                    let said: Vec<String> = olo_kit::lint::nodes(&card).into_iter().filter_map(|n| n.name.map(|n| n.to_string())).collect();
+                    if said.iter().any(|s| s == name) && !said.iter().any(|s| s.starts_with("Downloading")) {
+                        // (Its name twice: the window's, and the card's own.)
+                        let mut said: Vec<String> = said.into_iter().filter(|s| !s.starts_with("Modified")).collect();
+                        said.dedup();
+                        return said;
+                    }
+                }
+                assert!(std::time::Instant::now() < until, "Quick Look on {name} showed nothing");
+            }
+        };
+        let shown = ["harbour.jpg", "deploy.sh", "tide-sync", "Drawings", "Old plan"].map(&mut looked);
+        let shown: Vec<Vec<&str>> = shown.iter().map(|s| s.iter().map(String::as_str).collect()).collect();
+        assert_eq!(
+            shown,
+            [
+                vec!["shown by the Viewer, to look at only", "harbour.jpg"],
+                vec!["shown by the Viewer, to look at only", "deploy.sh"],
+                vec!["tide-sync", "Executable · 12 bytes"],
+                vec!["Drawings", "Link to /srv/drawings"],
+                vec!["Old plan", "Broken Link"],
+            ]
+        );
+        assert_eq!(gets.try_iter().collect::<Vec<_>>(), ["kinds/harbour.jpg", "kinds/deploy.sh"], "what was asked of the host");
         window.close();
     }
 
@@ -16626,7 +17475,7 @@ mod projects_shown {
     /// Activity in front, listing two files shop-builder sent (notes.txt and plan.txt, seqs
     /// 1 and 2), the first chosen with a click on its row.
     fn activity_lists_two_files(window: &WindowHandle<ArmadaApp>) {
-        use crate::activity_tab::{ActivityMsg, Asked, Filter};
+        use crate::activity_tab::{ActivityMsg, Asked};
         press_row(window, olo_kit::words::tr("Activity"));
         ask(window, |app, cx| {
             let file = |seq: u64, id: &str, name: &str| -> olo_armada_proto::activity::ActivityItem {
@@ -16639,7 +17488,7 @@ mod projects_shown {
             };
             let page = olo_armada_proto::activity::ActivityPage { total: 2, items: vec![file(1, "f1", "notes.txt"), file(2, "f2", "plan.txt")], marked: true, ..Default::default() };
             let from = Arc::downgrade(app.conn.as_ref().unwrap());
-            app.message(Msg::Activity(ActivityMsg::Listed(from, Asked { tree: "shop".into(), filter: Filter::All, sort: None, past: false }, Ok(page))), cx);
+            app.message(Msg::Activity(ActivityMsg::Listed(from, Asked { wanted: app.activity.wanted, sort: None, past: false, restart: false, fresh: Vec::new() }, Ok(page))), cx);
         });
         ask(window, |_, _| ());
         let row = olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|said| said.contains("notes.txt"))).expect("notes.txt's row");
@@ -16676,8 +17525,13 @@ mod projects_shown {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("activity-back");
         let (asked, _b, window) = shop_and_another_host(&dir);
+        // (Remove File…, from the footer's More.)
+        let remove = || {
+            click_node(&window, "Button", olo_kit::words::tr("More"));
+            assert!(ask(&window, |_, cx| olo_kit::menu::choose_shown(cx, "activity.remove")), "no Remove File… under More");
+        };
         activity_lists_two_files(&window);
-        click_node(&window, "Button", olo_kit::words::tr("Remove File…"));
+        remove();
         assert!(ask(&window, |app, _| app.activity.confirm.is_some()), "Remove File… asked nothing");
         ask(&window, |_, cx| olo_kit::widgets::sidebar::focus(cx, shell::PAGES));
         let mut walked = Vec::new();
@@ -16690,7 +17544,7 @@ mod projects_shown {
         let focused = |window: &WindowHandle<ArmadaApp>| olo_kit::lint::nodes(window).into_iter().find(|n| n.focused).map(|n| (n.role, n.name));
         for case in ["Cancel clicked", "Space on Cancel", "Return", "Escape", "Remove File"] {
             activity_lists_two_files(&window);
-            click_node(&window, "Button", olo_kit::words::tr("Remove File…"));
+            remove();
             assert!(ask(&window, |app, _| app.activity.confirm.is_some()), "{case}: Remove File… asked nothing");
             match case {
                 "Cancel clicked" => click_node(&window, "Button", olo_kit::words::tr("Cancel")),
@@ -16999,6 +17853,324 @@ mod projects_shown {
             assert!(std::time::Instant::now() < until, "Back never came to {page:?}");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    /// Back within Activity brings the search `is:new` with the rows still drawn new, the one
+    /// chosen there among them, though the tab has marked them seen on the host. (Fault: the
+    /// host was asked for them by its marks alone and found none, so Back took the place for
+    /// gone and went past it.)
+    #[test]
+    fn back_within_activity_brings_is_new_with_the_rows_drawn_new() {
+        use crate::activity_tab::{
+            ActivityMsg,
+            tests::{activity_answer, item},
+        };
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("back-is-new");
+        let sock = dir.join("a.sock");
+        let stopped = |seq: u64| olo_armada_proto::activity::ActivityItem { by: Some(format!("b-{seq}")), line: format!("b-{seq} stopped"), seen: seq == 1, ..item(seq) };
+        let items = Arc::new(Mutex::new(vec![stopped(3), stopped(2), stopped(1)]));
+        let answers = host_answers(Arc::new(Mutex::new(vec![project("shop", "Shop", 0)])), Vec::new(), true, None);
+        let on_host = items.clone();
+        let _asked = serve(&sock, move |request| {
+            if let Some(answer) = activity_answer(request, &mut on_host.lock().unwrap()) {
+                return Ok(answer);
+            }
+            let mut answer = answers(request);
+            if let Ok(ResponseData::Hello { status, .. } | ResponseData::DaemonStatus(status)) = &mut answer {
+                (status.activity, status.activity_sort, status.activity_search, status.activity_unread) = (true, true, true, true);
+            }
+            answer
+        });
+        crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+        let window = window_on(vec![local_host("a", &sock)], None);
+        assert!(comes_to(&window, "a", Some("shop")), "Shop isn't shown");
+        ask(&window, |_, cx| cx.headless_active(true));
+        ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Activity.index()), cx));
+        let listed = |what: &str| {
+            olo_kit::lint::until_drawn(&window, what, |app, _| app.activity.listed && !app.activity.asking);
+            ask(&window, |app, _| (app.activity.query.clone(), app.activity.items.iter().map(|i| i.seq).collect::<Vec<_>>()))
+        };
+        assert_eq!(listed("the list").1, [3, 2, 1]);
+        ask(&window, |app, cx| app.activity_search_for("is:new".into(), cx));
+        assert_eq!(listed("what is new").1, [3, 2]);
+        let choose = |seq: u64| {
+            ask(&window, move |app, cx| {
+                app.activity_select(seq, cx);
+                app.message(Msg::Activity(ActivityMsg::Picked), cx);
+            })
+        };
+        choose(3);
+        ask(&window, |app, cx| app.activity_search_for(String::new(), cx));
+        assert_eq!(listed("the whole list").1, [3, 2, 1]);
+        choose(1);
+        assert!(ask(&window, |app, cx| app.command("back", cx)));
+        olo_kit::lint::until_drawn(&window, "Back to a search", |app, _| !app.activity.query.is_empty());
+        assert_eq!(listed("what is new, gone back to"), ("is:new".to_owned(), vec![3, 2]));
+        assert_eq!(ask(&window, |app, _| app.activity.selected.iter().copied().collect::<Vec<_>>()), [3]);
+        // (Activity left, its rows are new no longer. Back comes to the search all the same,
+        // with nothing chosen, and Forward goes to Status again.)
+        let ask_again = |what: &str| {
+            ask(&window, |app, cx| app.message(Msg::Activity(ActivityMsg::Ask), cx));
+            listed(what).1
+        };
+        ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Board.index()), cx));
+        assert_eq!(ask_again("what is new once Activity is left"), Vec::<u64>::new());
+        for _ in 0..2 {
+            back_to(&window, MainTab::Activity);
+            assert_eq!(listed("the search with nothing new"), ("is:new".to_owned(), vec![]));
+            assert_eq!(ask(&window, |app, _| (app.activity.selected.len(), app.activity.want)), (0, None));
+            assert!(ask(&window, |app, cx| app.command("forward", cx)));
+            olo_kit::lint::until_drawn(&window, "Status, gone forward to", |app, _| app.tab == MainTab::Board);
+        }
+        back_to(&window, MainTab::Activity);
+        // (In front with that same search, a place whose row is gone changes nothing on
+        // screen: Back passes it by, to the search before.)
+        items.lock().unwrap().splice(0..0, [stopped(9), stopped(8)]);
+        assert_eq!(ask_again("two new ones"), [9, 8]);
+        choose(8);
+        choose(9);
+        items.lock().unwrap().retain(|i| i.seq != 8);
+        assert_eq!(ask_again("one gone"), [9]);
+        let back = |what: &str, came: fn(&ArmadaApp) -> bool| {
+            assert!(ask(&window, |app, cx| app.command("back", cx)));
+            olo_kit::lint::until_drawn(&window, what, move |app, _| came(app));
+        };
+        back("the search, the row gone passed by", |app| app.activity.selected.is_empty());
+        back("the whole list before it", |app| app.activity.query.is_empty());
+        // (Without `is:`, a place whose row is gone is passed by, wherever Back comes from.)
+        assert_eq!(listed("the whole list, gone back to").1, [9, 3, 2, 1]);
+        choose(1);
+        for tab in [MainTab::Vault, MainTab::Activity, MainTab::Board] {
+            ask(&window, move |app, cx| app.message(Msg::SelectTab(tab.index()), cx));
+        }
+        items.lock().unwrap().retain(|i| i.seq != 1);
+        assert_eq!(ask_again("the list without it"), [9, 3, 2]);
+        back_to(&window, MainTab::Vault);
+        window.close();
+    }
+
+    /// A window on Shop's Activity, its host answering for `items` as they are by then, each
+    /// request once `waits` returns; and what is asked of the host.
+    fn window_on_activity(
+        dir: &crate::test_dir::TestDir,
+        items: Arc<Mutex<Vec<olo_armada_proto::activity::ActivityItem>>>,
+        waits: impl Fn(&Request) + Send + Sync + 'static,
+    ) -> (WindowHandle<ArmadaApp>, std::sync::mpsc::Receiver<Request>) {
+        let sock = dir.join("a.sock");
+        let answers = host_answers(Arc::new(Mutex::new(vec![project("shop", "Shop", 0)])), Vec::new(), true, None);
+        let asked = serve(&sock, move |request| {
+            waits(request);
+            if let Some(answer) = crate::activity_tab::tests::activity_answer(request, &mut items.lock().unwrap()) {
+                return Ok(answer);
+            }
+            let mut answer = answers(request);
+            if let Ok(ResponseData::Hello { status, .. } | ResponseData::DaemonStatus(status)) = &mut answer {
+                (status.activity, status.activity_sort, status.activity_search, status.activity_unread) = (true, true, true, true);
+            }
+            answer
+        });
+        crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+        let window = window_on(vec![local_host("a", &sock)], None);
+        assert!(comes_to(&window, "a", Some("shop")), "Shop isn't shown");
+        ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Activity.index()), cx));
+        (window, asked)
+    }
+
+    /// Item `seq` chosen in Activity's list, as a click on its row does.
+    fn choose_item(window: &WindowHandle<ArmadaApp>, seq: u64) {
+        ask(window, move |app, cx| {
+            app.activity_select(seq, cx);
+            app.message(Msg::Activity(crate::activity_tab::ActivityMsg::Picked), cx);
+        });
+    }
+
+    /// Back to an item just brought back from the archive waits till its host has that, then
+    /// shows it, in an `is:` search too; and gone elsewhere while it waits, or searching for
+    /// something else, the person stays there. (Fault: the host asked before it had the mark,
+    /// the item was taken for gone, and Back passed it by, or came back to an `is:` search with
+    /// nothing selected; and what was typed as it waited gave way to the search gone back to.)
+    #[test]
+    fn back_to_an_item_being_brought_back_waits_for_it_unless_the_person_goes_elsewhere() {
+        use crate::activity_tab::tests::{Held, hold, item, let_go};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("back-brought-back");
+        let row = |seq: u64| olo_armada_proto::activity::ActivityItem { by: Some(format!("b-{seq}")), line: format!("b-{seq} stopped"), seen: true, ..item(seq) };
+        let items = Arc::new(Mutex::new((1..=4).rev().map(row).collect::<Vec<_>>()));
+        let (fours, twos) = (Held::default(), Held::default());
+        let (window, asked) = window_on_activity(&dir, items.clone(), {
+            let (fours, twos) = (fours.clone(), twos.clone());
+            move |request| match request {
+                Request::ActivityMark { seqs, .. } if seqs[..] == [4] => let_go(&fours),
+                Request::ActivityMark { .. } => let_go(&twos),
+                _ => {}
+            }
+        });
+        let shown = |what: &str| {
+            olo_kit::lint::until_drawn(&window, what, |app, _| app.activity.listed && !app.activity.asking);
+            ask(&window, |app, _| (app.activity.query.clone(), app.activity.items.iter().map(|i| i.seq).collect::<Vec<_>>(), app.activity.selected.iter().copied().collect::<Vec<_>>()))
+        };
+        assert_eq!(shown("the list").1, [4, 3, 2, 1]);
+        choose_item(&window, 2);
+        let line = ask(&window, |app, _| app.connections.route("a").and_then(|c| c.navigation_line()).expect("the host's line"));
+        // (4 and 2 archived elsewhere, found in the archive where 4 is chosen, brought back one
+        // after the other, and Back pressed. 4's mark is held till the list 2 was chosen in is
+        // asked for too: marks go one at a time, so the host is asked for it before it has 2's.)
+        let goes_back = || {
+            items.lock().unwrap().iter_mut().filter(|i| i.seq % 2 == 0).for_each(|i| i.archived = true);
+            ask(&window, |app, cx| app.activity_search_for("kind:archived".into(), cx));
+            assert_eq!(shown("the archive").1, [4, 2]);
+            choose_item(&window, 4);
+            hold(&fours, true);
+            hold(&twos, true);
+            let (_, sent) = (asked.try_iter().count(), line.sent(0));
+            ask(&window, |app, cx| {
+                for seq in [4, 2] {
+                    app.activity_select(seq, cx);
+                    assert!(app.command("activity.archive", cx));
+                }
+                assert!(app.command("back", cx));
+            });
+            line.sent(sent + 2);
+            hold(&fours, false);
+            while !matches!(asked.recv_timeout(WAIT).expect("Back asks the host for the list"), Request::ActivityList { .. } | Request::ActivitySearch { .. }) {}
+        };
+        let comes_back_to = |search: &'static str, what: &str| {
+            olo_kit::lint::until_drawn(&window, what, move |app, _| app.activity.query == search);
+            assert_eq!(shown(what), (search.into(), vec![4, 3, 2, 1], vec![2]), "{what}");
+        };
+        let comes_back = |what: &str| comes_back_to("", what);
+        let brought_back = || {
+            hold(&twos, false);
+            olo_kit::lint::until_drawn(&window, "both brought back", |app, _| app.activity_marks_settled(&app.activity.host, "shop").is_some());
+        };
+        goes_back();
+        ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Board.index()), cx));
+        brought_back();
+        assert!(ask(&window, |app, _| app.tab == MainTab::Board), "gone to Status, the person was taken back to Activity");
+        back_to(&window, MainTab::Activity);
+        assert!(ask(&window, |app, cx| app.command("back", cx)), "nothing to go back to from the archive");
+        comes_back("2, gone back to from the archive");
+        // (A search typed as it waits, or a kind chosen in View ▸ Show, is what they stay with.)
+        type Does = fn(&mut ArmadaApp, &mut Cx<ArmadaApp>);
+        let typed: Does = |app, cx| app.activity.search.update(cx, |s, cx| s.choose("b-3", cx));
+        let filtered: Does = |app, cx| assert!(app.command("activity.files", cx));
+        for (search, does) in [("b-3", typed), ("kind:files", filtered)] {
+            goes_back();
+            ask(&window, does);
+            olo_kit::lint::until_drawn(&window, search, move |app, _| app.activity.query == search);
+            brought_back();
+            assert_eq!(ask(&window, |app, _| (app.activity.query.clone(), app.navigation.waiting_for_test())), (search.into(), false), "searching for {search}, the person was taken back");
+            assert!(ask(&window, |app, cx| app.command("back", cx)), "nothing to go back to from {search}");
+            comes_back(search);
+        }
+        goes_back();
+        hold(&twos, false);
+        comes_back("2, gone back to as it was brought back");
+        ask(&window, |app, cx| app.activity_search_for("is:seen".into(), cx));
+        shown("what is seen");
+        choose_item(&window, 1);
+        choose_item(&window, 2);
+        goes_back();
+        hold(&twos, false);
+        comes_back_to("is:seen", "2, gone back to in a search of what is seen");
+        window.close();
+    }
+
+    /// Back comes to an item however far down the list it is by then. (Fault: the list was
+    /// read no further than its newest 5,000, which an item kept unread is listed past: it was
+    /// taken for gone, and Back passed it by.)
+    #[test]
+    fn back_comes_to_an_item_kept_unread_below_five_thousand_newer() {
+        use crate::activity_tab::tests::item;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("back-far-down");
+        let kept = olo_armada_proto::activity::ActivityItem { by: Some("b-1".into()), line: "b-1 stopped".into(), kept_unread: true, ..item(1) };
+        let items = Arc::new(Mutex::new(vec![kept]));
+        let (window, _asked) = window_on_activity(&dir, items.clone(), |_| ());
+        olo_kit::lint::until_drawn(&window, "the list", |app, _| app.activity.listed && !app.activity.items.is_empty());
+        choose_item(&window, 1);
+        ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Board.index()), cx));
+        let newer = olo_armada_proto::activity::ACTIVITY_REACH as u64 + 300;
+        items.lock().unwrap().splice(0..0, (2..=newer).rev().map(|seq| olo_armada_proto::activity::ActivityItem { seen: true, ..item(seq) }));
+        ask(&window, |app, cx| app.message(Msg::Activity(crate::activity_tab::ActivityMsg::Ask), cx));
+        olo_kit::lint::until_drawn(&window, "the newer ones", |app, _| !app.activity.asking && !app.activity.items.iter().any(|i| i.seq == 1));
+        back_to(&window, MainTab::Activity);
+        assert_eq!(ask(&window, |app, _| app.activity.selected.iter().copied().collect::<Vec<_>>()), [1]);
+        window.close();
+    }
+
+    /// Back and Forward between a host that searches Activity and an older one that doesn't
+    /// ask each what it can answer, whichever is in front; and the counts beside the filters
+    /// are the host's shown, none left of the last one's. (Fault: the host in front decided.
+    /// Back to the newer host brought its whole list in place of the search, Forward to the
+    /// older one was refused, and the last project's counts stayed beside Kind and By.)
+    #[test]
+    fn back_between_a_host_that_searches_and_an_older_one_asks_each_its_own() {
+        use crate::activity_tab::{
+            ActivityMsg,
+            tests::{activity_answer, item},
+        };
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("back-two-hosts");
+        let row = |seq: u64, seen: bool| olo_armada_proto::activity::ActivityItem { by: Some(format!("b-{seq}")), line: format!("b-{seq} stopped"), seen, ..item(seq) };
+        let host = |name: &str, tree: TreeSummary, rows: Vec<olo_armada_proto::activity::ActivityItem>, searches: bool| {
+            let sock = dir.join(name);
+            let answers = host_answers(Arc::new(Mutex::new(vec![tree])), Vec::new(), true, None);
+            let rows = Mutex::new(rows);
+            let asked = serve(&sock, move |request| {
+                if !searches && matches!(request, Request::ActivitySearch { .. }) {
+                    return Err(("invalid_json".into(), "unknown variant `activity_search`".into()));
+                }
+                if let Some(answer) = activity_answer(request, &mut rows.lock().unwrap()) {
+                    return Ok(answer);
+                }
+                let mut answer = answers(request);
+                if let Ok(ResponseData::Hello { status, .. } | ResponseData::DaemonStatus(status)) = &mut answer {
+                    (status.activity, status.activity_sort, status.activity_search, status.activity_unread) = (true, true, searches, searches);
+                }
+                answer
+            });
+            crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+            (sock, asked)
+        };
+        let (sock_a, _a) = host("a.sock", project("shop", "Shop", 0), vec![row(3, false), row(2, true), row(1, true)], true);
+        let (sock_b, _b) = host("b.sock", project("yard", "Yard", 0), vec![row(9, false), row(8, true)], false);
+        let window = window_on(vec![local_host("a", &sock_a), local_host("b", &sock_b)], None);
+        assert!(comes_to(&window, "a", Some("shop")), "Shop isn't shown");
+        ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Activity.index()), cx));
+        let listed = |host: &'static str, what: &str| {
+            olo_kit::lint::until_drawn(&window, what, move |app, _| app.connected_host_id.as_deref() == Some(host) && app.activity.listed && !app.activity.asking);
+            ask(&window, |app, _| {
+                (app.activity.items.iter().map(|i| i.seq).collect::<Vec<_>>(), app.activity.selected.iter().copied().collect::<Vec<_>>(), app.activity.counts.as_ref().map(|c| c.all))
+            })
+        };
+        let choose = |seq: u64| {
+            ask(&window, move |app, cx| {
+                app.activity_select(seq, cx);
+                app.message(Msg::Activity(ActivityMsg::Picked), cx);
+            })
+        };
+        assert_eq!(listed("a", "Shop's list").0, [3, 2, 1]);
+        ask(&window, |app, cx| app.activity_search_for("is:seen".into(), cx));
+        assert_eq!(listed("a", "what is seen").0, [2, 1]);
+        choose(2);
+        ask(&window, |app, cx| app.message(Msg::SelectHost(1), cx));
+        assert!(comes_to(&window, "b", Some("yard")), "Yard isn't shown");
+        // (The older host lists by kind alone, and counts nothing.)
+        assert_eq!(listed("b", "Yard's list"), (vec![9, 8], vec![], None));
+        choose(8);
+        // (Yard's list with nothing selected is a place between them.)
+        let go = |by: isize| ask(&window, move |app, cx| app.message(Msg::Go(by), cx));
+        go(-1);
+        assert_eq!(listed("b", "Yard's list, with nothing selected"), (vec![9, 8], vec![], None));
+        go(-1);
+        assert_eq!(listed("a", "Shop's search, gone back to"), (vec![2, 1], vec![2], Some(3)));
+        go(1);
+        assert_eq!(listed("b", "Yard's list, gone forward to"), (vec![9, 8], vec![], None));
+        go(1);
+        assert_eq!(listed("b", "Yard's item, gone forward to"), (vec![9, 8], vec![8], None));
+        window.close();
     }
 
     /// Back from a page chosen by its row brings the agents' filter as it was left: typed
@@ -22072,7 +23244,7 @@ mod terminal_typing_and_status_tests {
             live_a.updated_at = 200;
             app.message(Msg::Heard(from.clone(), Box::new(ServerPush::AgentUpdated(live_a.clone()))), cx);
             app.message(Msg::Heard(from.clone(), Box::new(ServerPush::AgentRemoved { tree_id: "site".into(), handle: "b".into(), agent_id: "id-b".into() })), cx);
-            app.message(Msg::Heard(from.clone(), Box::new(ServerPush::PinsUpdated { tree_id: "site".into(), pins: vec![new_pin.clone()] })), cx);
+            app.message(Msg::Heard(from.clone(), Box::new(ServerPush::PinsUpdated { tree_id: "site".into(), pins: vec![new_pin.clone()], bands: Vec::new() })), cx);
             app.message(Msg::Heard(from.clone(), Box::new(ServerPush::VaultUpdated(new_vault.clone()))), cx);
 
             // Late targeted ActionRefreshed arrives with pre-push snapshots.
@@ -22500,7 +23672,7 @@ mod terminal_typing_and_status_tests {
         window.update(move |app, cx| {
             let from = Arc::downgrade(&conn);
             // Same wants_person() count (1 -> 1), but transitions from attention to waits.
-            app.message(Msg::Heard(from, Box::new(ServerPush::PinsUpdated { tree_id: "site".into(), pins: vec![pin_wait] })), cx);
+            app.message(Msg::Heard(from, Box::new(ServerPush::PinsUpdated { tree_id: "site".into(), pins: vec![pin_wait], bands: Vec::new() })), cx);
             cx.after_flush(move |_| { let _ = done_tx.send(()); });
         });
         done_rx.recv_timeout(TEST_HANG_GUARD).unwrap();

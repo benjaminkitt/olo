@@ -336,7 +336,7 @@ impl TextView {
     /// pointer underlined.
     fn text_links(&self) -> Vec<TextLink> {
         let link = style::c(theme::palette().syntax(olo_theme::Syntax::Link));
-        self.links.iter().enumerate().map(|(i, l)| TextLink { range: l.range.clone(), target: l.target.clone().into(), underline: (self.hovered == Some(i)).then_some(link) }).collect()
+        self.links.iter().enumerate().map(|(i, l)| TextLink { range: l.range.clone(), target: l.target.clone().into(), underline: (self.hovered == Some(i)).then_some(link), focus: None }).collect()
     }
 
     /// Its context menu, on its link `on` (Open Link, Copy Link) or not.
@@ -417,7 +417,7 @@ impl TextView {
 
 /// `runs` cut where `ranges` (in order, apart) start and end, `mark` done
 /// to the pieces inside them: one pass over both.
-fn marked(runs: Vec<TextRun>, ranges: &[Range<usize>], mark: impl Fn(&mut TextRun)) -> Vec<TextRun> {
+pub(crate) fn marked(runs: Vec<TextRun>, ranges: &[Range<usize>], mark: impl Fn(&mut TextRun)) -> Vec<TextRun> {
     if ranges.is_empty() {
         return runs;
     }

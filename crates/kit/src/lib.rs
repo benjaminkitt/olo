@@ -32,6 +32,7 @@ pub mod dnd;
 pub mod due;
 pub mod editor;
 pub mod file_panel;
+pub mod found;
 pub mod glance;
 pub mod go_to;
 pub mod history;
@@ -42,6 +43,7 @@ pub mod links;
 #[cfg(feature = "lint")]
 pub mod lint;
 mod lock;
+pub mod look;
 pub mod menu;
 pub mod offscreen;
 pub mod open_with;

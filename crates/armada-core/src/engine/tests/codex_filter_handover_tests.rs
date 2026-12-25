@@ -780,11 +780,7 @@ fn rearm_requires_independent_work_after_handover_and_manual_session_reset_clear
     let prev_reply = ask(&rig.eng, &CallerContext::operator(), Request::AgentHarnessPreview { tree_id: "site".into(), handle: "builder".into(), choice: choice.clone() });
     assert!(prev_reply.ok, "{:?}", prev_reply.error);
     let Some(ResponseData::HarnessPreview(preview)) = prev_reply.data else { panic!("expected preview") };
-    let change_reply = ask(
-        &rig.eng,
-        &CallerContext::operator(),
-        Request::AgentHarnessChange { tree_id: "site".into(), handle: "builder".into(), choice, confirmed: preview, restart_now: false },
-    );
+    let change_reply = ask(&rig.eng, &CallerContext::operator(), Request::AgentHarnessChange { tree_id: "site".into(), handle: "builder".into(), choice, confirmed: preview, restart_now: false });
     assert!(change_reply.ok, "manual harness change failed: {:?}", change_reply.error);
     assert!(rig.episode().is_none(), "manual harness change must clear open episode");
 }

@@ -80,7 +80,10 @@ SCRATCH = "/var/tmp/olo-words"
 
 
 def english():
-    return [w for w in open(os.path.join(WORDS, "en.txt")).read().split("\n") if w]
+    # (Each word once, where it first stands: a line written twice made its entry twice
+    # in every catalog a merge wrote.)
+    seen = set()
+    return [w for w in open(os.path.join(WORDS, "en.txt")).read().split("\n") if w and not (w in seen or seen.add(w))]
 
 
 def catalog(lang):

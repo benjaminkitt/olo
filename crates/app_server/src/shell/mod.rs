@@ -719,7 +719,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// (`WindowMeta::confined`) at a point outside that display.
     pub fn window_under(&self, pos: impl Into<Point<f64, Logical>>) -> Option<(&WindowElement, Point<i32, Logical>)> {
         let pos = pos.into();
-        let elsewhere = |w: &WindowElement| w.meta().confined.borrow().as_ref().is_some_and(|(_, c)| !c.to_f64().contains(pos));
+        let elsewhere = |w: &WindowElement| w.kept_to().is_some_and(|c| !c.to_f64().contains(pos));
         // (Smithay's own, which reads each window's box from its list: the
         // window there unless it's kept to another display. Looked for one
         // by one instead, each window's box and place searched out, every

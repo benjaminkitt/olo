@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 olo-files.workspace = true
+olo-find.workspace = true
 olo-kit.workspace = true
 olo-kit-base.workspace = true
 olo-protocol.workspace = true

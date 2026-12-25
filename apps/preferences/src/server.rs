@@ -27,6 +27,7 @@ enum Out {
     StartScreenSaver,
     Identify,
     RecordShortcut(bool),
+    LoadKeyboardLayout,
 }
 
 type Change = (Out, Option<Messenger<PanelMsg>>);
@@ -64,7 +65,8 @@ impl Server {
                     }
                 };
                 while let Ok(mut out) = rx.recv() {
-                    // Collapse queued settings into the newest.
+                    // Collapse queued settings into the newest, but for
+                    // each choice of a keyboard layout.
                     while let Ok(next) = rx.try_recv() {
                         if !supersedes(&next.0, &out.0) {
                             write(out);
@@ -93,8 +95,30 @@ impl Server {
         Server { tx: channel().0, pane: None, recorded: Recorded::default() }
     }
 
+    /// A link to the test: `sent` gets the settings, and None for
+    /// `load_keyboard_layout`.
+    #[cfg(test)]
+    pub fn told_to(sent: Sender<Option<Settings>>) -> Server {
+        let (tx, rx) = channel::<Change>();
+        std::thread::spawn(move || {
+            while let Ok((out, _)) = rx.recv() {
+                let _ = match out {
+                    Out::Settings(settings) => sent.send(Some(*settings)),
+                    Out::LoadKeyboardLayout => sent.send(None),
+                    _ => Ok(()),
+                };
+            }
+        });
+        Server { tx, pane: None, recorded: Recorded::default() }
+    }
+
     pub fn set_settings(&self, settings: Settings) {
         self.queue(Out::Settings(Box::new(settings)));
+    }
+
+    /// Load the keyboard's layout again, as the settings have it.
+    pub fn load_keyboard_layout(&self) {
+        self.queue(Out::LoadKeyboardLayout);
     }
 
     pub fn configure_output(&self, name: &str, config: OutputConfig) {
@@ -144,10 +168,15 @@ impl Server {
     }
 }
 
-/// Whether `next` makes `out` pointless to send.
+/// Whether `next` makes `out` pointless to send. Settings with another
+/// keyboard layout don't: app_server hears of every layout chosen. One it
+/// couldn't load, chosen again after another, looks like no choice at all
+/// where it never heard of the other.
 fn supersedes(next: &Out, out: &Out) -> bool {
+    let layout = |s: &Settings| (s.keyboard.layout.clone(), s.keyboard.variant.clone(), s.keyboard.options.clone(), s.keyboard.layout_from_computer);
     match (out, next) {
-        (Out::Settings(_), Out::Settings(_)) | (Out::KeyboardBacklight(_), Out::KeyboardBacklight(_)) => true,
+        (Out::Settings(a), Out::Settings(b)) => layout(a) == layout(b),
+        (Out::KeyboardBacklight(_), Out::KeyboardBacklight(_)) => true,
         (Out::Brightness(a, _), Out::Brightness(b, _)) => a == b,
         _ => false,
     }
@@ -238,6 +267,7 @@ fn send(client: &mut Option<Client>, out: Out) -> Option<Refusal> {
         Out::StartScreenSaver => Request::StartScreenSaver,
         Out::Identify => Request::IdentifyOutputs,
         Out::RecordShortcut(on) => Request::RecordShortcut { on },
+        Out::LoadKeyboardLayout => Request::LoadKeyboardLayout,
     };
     for attempt in 0..2 {
         if client.is_none() {
@@ -402,4 +432,51 @@ fn only_a_closed_connection_repeats_a_change() {
             ("Dieser Energiemodus ist nicht verfügbar.".into(), "This power mode is unavailable".into()),
         ]
     );
+}
+
+/// A layout that couldn't be loaded is chosen again after another one, before
+/// app_server has answered for either. Of the last alone it saw no choice, and
+/// didn't try it again. What a slider passes on its way is still one change.
+#[cfg(test)]
+#[test]
+fn every_layout_chosen_is_sent() {
+    use olo_kit::lint::{HANG_GUARD, own_program_with};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::net::UnixListener,
+    };
+    let home = test_dir::new("writer-");
+    let ran = own_program_with("server::every_layout_chosen_is_sent", |command| {
+        command.env("HOME", home.path()).env(olo_protocol::SOCKET_ENV, home.path().join("server"));
+    });
+    if ran.is_some() {
+        return;
+    }
+    let listener = UnixListener::bind(olo_protocol::socket_path().unwrap()).unwrap();
+    let (tx, heard) = channel();
+    let (answer, answers) = channel::<()>();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        for line in BufReader::new(&stream).lines() {
+            match serde_json::from_str(&line.unwrap()).unwrap() {
+                Request::IdentifyOutputs => {
+                    tx.send(None).unwrap();
+                    answers.recv().unwrap();
+                }
+                Request::SetSettings { settings } => tx.send(Some((settings.keyboard.layout, settings.keyboard.repeat_rate_hz))).unwrap(),
+                _ => panic!("unexpected request"),
+            }
+            writeln!(&stream, "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+        }
+    });
+    let writer = Server::writer(Proxy::new(|_| {}), Recorded::default());
+    writer.identify_outputs();
+    assert_eq!(heard.recv_timeout(HANG_GUARD), Ok(None));
+    for (layout, rate) in [("de", 30), ("fr", 30), ("fr", 40), ("fr", 50)] {
+        let keyboard = olo_protocol::KeyboardSettings { layout: layout.into(), repeat_rate_hz: rate, ..Default::default() };
+        writer.set_settings(Settings { keyboard, ..Default::default() });
+    }
+    answer.send(()).unwrap();
+    drop(writer);
+    assert_eq!(heard.iter().collect::<Vec<_>>(), [Some(("de".into(), 30)), Some(("fr".into(), 50))]);
 }

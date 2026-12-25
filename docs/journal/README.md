@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-24
 
+### Deskbar: Bluetooth in the tray
+
+*19:03* — Bluetooth has an icon in Deskbar's tray, dim while it's off, with a dot at each side while a device is connected. Its menu turns Bluetooth on or off and connects or disconnects the paired devices, and shows the charge of each connected one, AirPods included. A device says “Connecting…” there until it has connected. If it can't, a notification names it. The icon shows only on the person's own desktop, because an agent's screen has the same Bluetooth adapter.
+
+![Deskbar: Bluetooth in the tray](2026-12-24/190329-deskbar-bluetooth-in-the-tray.png)
+
 ### Browser: HTML files from this computer
 
 *00:46* — Type the path of an HTML file in the address bar and Return opens it. The panel shows the path from the home folder. For any other local file it says which files Browser opens, and offers no search, so the path is never sent to the search provider. Open Page… in the File menu is now Open File…, and it is in the ⋮ menu too.
@@ -13,6 +19,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 ![Browser: HTML files from this computer](2026-12-24/004657-browser-html-files-from-this-computer.png)
 
 ## 2026-12-23
+
+### Preferences ▸ Performance: background programs limited to some cores
+
+*23:15* — The Supervisor tab can limit background programs to some of the cores, with a slider for each kind of core the computer has. “Background programs give up their memory first” now covers the whole Background list, where it covered only compilers and linkers. The Scheduler tab names the kept core as Activity Monitor does (CPU 3).
+
+![Preferences ▸ Performance: background programs limited to some cores](2026-12-23/231528-preferences-performance-background-programs-limi.png)
+
+### Activity Monitor: Background in a process’s menu
+
+*23:15* — A program’s menu, and the Process menu, have Background under Priority. It is checked when the program is on the Background list of Preferences ▸ Performance, and choosing it adds the program there or takes it off. While background work isn’t being lowered, adding one offers to turn that on. For a script it names the script, and for a program that a listed one started it says which. A shell and Olo’s own programs can’t be added.
+
+![Activity Monitor: Background in a process’s menu](2026-12-23/231527-activity-monitor-background-in-a-process-s-menu.png)
+
+### Snap at screen edges in Preferences
+
+*21:21* — Preferences ▸ Windows ▸ Placement & Dragging has a new box under the guide's, off by default, with a note on what each edge does.
+
+![Snap at screen edges in Preferences](2026-12-23/212132-snap-at-screen-edges-in-preferences.png)
+
+### Snap at screen edges
+
+*21:21* — With Snap at screen edges on, a tab dragged to the left edge shows a tinted outline of the left half, gaps and margins included, under the window being moved. The guide draws A pressed. The window stays under the pointer at its own size until it is let go.
+
+![Snap at screen edges](2026-12-23/212116-snap-at-screen-edges.png)
 
 ### Remote Desktop: before sign-in that couldn't start
 
@@ -70,6 +100,42 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![The first login asks for the password in Olo's own window](2026-12-22/134533-the-first-login-asks-for-the-password-in-olo-s-o.png)
 
+### Shortcuts go by the letter on every layout
+
+*11:11* — On Dvorak (left) keyboard hints begin with A, O, E and U, the letters of its home row. On a German keyboard (right) Forward is ⌘Ä, the second key right of L.
+
+![Shortcuts go by the letter on every layout](2026-12-22/111140-shortcuts-go-by-the-letter-on-every-layout.png)
+
+### The login screen says which keyboard layout it uses
+
+*11:11* — It has the computer’s layout, so a password is typed on the keys its owner knows. With several layouts it is a choice, and the greeter remembers it.
+
+![The login screen says which keyboard layout it uses](2026-12-22/111139-the-login-screen-says-which-keyboard-layout-it-u.png)
+
+### The computer’s keyboard layout, and every other one
+
+*11:11* — Olo starts on the layout the computer is set to (#222). Preferences, Keyboard, Typing has 20 more in its menu, and Other Layouts… finds all of xkb’s by language, country or name and shows what the keys type.
+
+![The computer’s keyboard layout, and every other one](2026-12-22/111138-the-computer-s-keyboard-layout-and-every-other-o.png)
+
+### Agent Pins: a board with bands and comments
+
+*10:04* — The lead and people put pins in named bands and order them, and each person's folds are their own. People and the project's agents comment on a pin, and an open card has the whole thread with a dot on what is new. The sidebar counts the pins changed since the person last looked. Links in a pin's words can be clicked, and Find looks in folded pins too (issues #166, #208 and #186).
+
+![Agent Pins: a board with bands and comments](2026-12-22/100424-agent-pins-a-board-with-bands-and-comments.png)
+
+### Armada: a host's files, changed and copied from its File Manager
+
+*09:43* — A File Manager on a host now makes, renames, copies, moves and trashes files, with Undo. Space shows a file in Quick Look, and ⌘F searches the host's home by name or contents. Here a film dragged from the host to a folder on this computer is downloading, with its progress and Stop under the list (issues #169 and #183).
+
+![Armada: a host's files, changed and copied from its File Manager](2026-12-22/094313-armada-a-host-s-files-changed-and-copied-from-it.png)
+
+### New Folder in the Save and Folder panels
+
+*09:43* — New Folder is at the left of the foot, with ⇧⌘N, and its name is typed in place. Save goes into the new folder, and a Folder panel keeps it selected. Armada's folder picker on a host has the same button (issue #189).
+
+![New Folder in the Save and Folder panels](2026-12-22/094311-new-folder-in-the-save-and-folder-panels.png)
+
 ### Armada: a Vault item’s details under the list
 
 *06:31* — Selecting an item in the Vault tab shows its username, websites, fields by section and attachments under the list, with its tags, who added it and where it came from beside them. A secret stays as dots until the person presses Reveal or Copy. Each row’s menu has Copy Reference, a line for an agent that names the field and the command that reads it, without the value. Import from Passwords now brings empty fields, every website, sections and attachments.
@@ -81,6 +147,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 *01:12* — Tiles in Helm now draw a lead's terminal in the scheme set in View ▸ Terminal, as the project view does. Here the desktop is light and terminals are Always Dark. Cedar Market's tile has the dark scheme's ground, text, ANSI colours and cursor. Dock Ledger is waiting for its first picture on the same ground. Billing is stopped, so its message stays in the window's colours. Before, the tiles took the desktop's colours, so terminals set to dark showed on white (issue 219).
 
 ![Helm's tiles use the terminal colours you chose](2026-12-22/011221-helm-s-tiles-use-the-terminal-colours-you-chose.png)
+
+### Armada: one Item menu for Activity
+
+*00:23* — The menu bar's Item menu, a row's own menu and the footer's new More hold the same commands. Mark as Unread and Copy Reference are new, and each command acts on every item selected.
+
+![Armada: one Item menu for Activity](2026-12-22/002335-armada-one-item-menu-for-activity.png)
+
+### Armada: Activity searches its whole history
+
+*00:23* — Activity has a search field and two filters, Kind and By. The search reads every item the project keeps, past the newest 5,000 the list reaches, and the count says how many it found: 13 of 332 here.
+
+![Armada: Activity searches its whole history](2026-12-22/002334-armada-activity-searches-its-whole-history.png)
 
 ## 2026-12-21
 

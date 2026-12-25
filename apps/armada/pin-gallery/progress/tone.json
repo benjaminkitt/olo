@@ -1,0 +1,28 @@
+{
+  "title": "Bars with a line and a tone",
+  "view": {
+    "type": "column",
+    "children": [
+      {
+        "type": "progress",
+        "label": "Upload",
+        "value": 3,
+        "max": 8,
+        "detail": "build-2 and build-3 are slow; the rest finished in a minute."
+      },
+      {
+        "type": "progress",
+        "label": "Disk",
+        "value": 91,
+        "tone": "warning",
+        "detail": "Clear the old builds"
+      },
+      {
+        "type": "progress",
+        "label": "Errors",
+        "value": 40,
+        "tone": "error"
+      }
+    ]
+  }
+}

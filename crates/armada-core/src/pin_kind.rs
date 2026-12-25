@@ -18,9 +18,9 @@ pub(crate) fn view_set(pin: &mut PinInfo, view: serde_json::Value) {
 }
 
 /// `pin`'s view made again of its data by its kind, with this build's version of it, where
-/// it says one: else, in words, why not, and the pin as it was.
-pub(crate) fn made(pin: &mut PinInfo) -> Result<(), String> {
-    let Some(name) = pin.kind.clone() else { return Ok(()) };
+/// it says one, and the view it had: else, in words, why not, and the pin as it was.
+pub(crate) fn made(pin: &mut PinInfo) -> Result<Option<serde_json::Value>, String> {
+    let Some(name) = pin.kind.clone() else { return Ok(None) };
     let Some(kind) = pin_kinds::kind(&name) else {
         return Err(format!("pin `{}` is a {name}, a kind this host's Olo Agent Armada doesn't make ({}): set it again with --kind of one of them, or --view", pin.name, pin_kinds::names()));
     };
@@ -36,10 +36,11 @@ pub(crate) fn made(pin: &mut PinInfo) -> Result<(), String> {
     if bytes > PIN_MAX_BYTES {
         return Err(format!("the view a {name} makes of this data would be more than {} KiB as JSON: less data", PIN_MAX_BYTES / 1024));
     }
+    let was = std::mem::take(&mut pin.view);
     view_set(pin, view);
     pin.kind_version = Some(version);
     waits_set(pin);
-    Ok(())
+    Ok(Some(was))
 }
 
 /// What `pin` waits on the person for worked out again from its kind and data
@@ -246,9 +247,7 @@ impl super::ArmadaEngine {
         if let Some(ask) = ask {
             self.pin_asked(tree_id, &by, name, &pin.title, &ask);
         }
-        if let Ok(pins) = self.db.list_pins(tree_id) {
-            self.pins_pushed(tree_id, &pins);
-        }
+        let _ = self.pins_told(tree_id);
     }
 }
 
@@ -283,7 +282,23 @@ mod tests {
     }
 
     fn set(eng: &Arc<ArmadaEngine>, by: &CallerContext, kind: Option<&str>, view: Option<Value>, data: Option<Value>) -> RpcReply {
-        ask(eng, by, Request::PinSet { tree_id: "site".into(), name: "work".into(), title: Some("Work".into()), view, data, owner: None, wide: None, pictures: None, look: false, kind: kind.map(Into::into) })
+        ask(
+            eng,
+            by,
+            Request::PinSet {
+                tree_id: "site".into(),
+                name: "work".into(),
+                title: Some("Work".into()),
+                view,
+                data,
+                owner: None,
+                wide: None,
+                pictures: None,
+                look: false,
+                kind: kind.map(Into::into),
+                board: None,
+            },
+        )
     }
 
     fn kept(eng: &Arc<ArmadaEngine>) -> PinInfo {
@@ -311,7 +326,7 @@ mod tests {
         let pin = kept(&eng);
         assert_eq!((pin.kind.as_deref(), pin.kind_version), (Some("tracker"), Some(tracker_kind.version())));
         assert_eq!(pin.view, tracker_kind.expand(&pin.data).unwrap());
-        assert!(ask(&eng, &b1, Request::PinFold { tree_id: "site".into(), names: vec!["work".into()], fold: Some(true), ids: vec!["web".into()] }).ok);
+        assert!(ask(&eng, &b1, Request::PinFold { tree_id: "site".into(), names: vec!["work".into()], fold: Some(true), ids: vec!["web".into()], mine: false, bands: Vec::new() }).ok);
         let folded = kept(&eng);
         assert_eq!(folded.folds.get("web"), Some(&true));
 
@@ -442,7 +457,19 @@ mod tests {
     }
 
     fn pin_set(eng: &Arc<ArmadaEngine>, by: &CallerContext, name: &str, kind: Option<&str>, view: Option<Value>, data: Value) -> RpcReply {
-        let request = Request::PinSet { tree_id: "site".into(), name: name.into(), title: Some(name.into()), view, data: Some(data), owner: None, wide: None, pictures: None, look: false, kind: kind.map(Into::into) };
+        let request = Request::PinSet {
+            tree_id: "site".into(),
+            name: name.into(),
+            title: Some(name.into()),
+            view,
+            data: Some(data),
+            owner: None,
+            wide: None,
+            pictures: None,
+            look: false,
+            kind: kind.map(Into::into),
+            board: None,
+        };
         ask(eng, by, request)
     }
 
@@ -526,7 +553,7 @@ mod tests {
         let sam = super::super::tests::person("sam");
         let told = || eng.db.list_events_since("site", 0, &[EventKind::PinAsked], 100).unwrap();
         let wants = || -> Vec<olo_armada_proto::activity::ActivityItem> {
-            let request = Request::ActivityList { tree_id: "site".into(), kinds: Vec::new(), archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 };
+            let request = Request::ActivityList { tree_id: "site".into(), kinds: Vec::new(), archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0, counts: false };
             match ask(&eng, &sam, request).data {
                 Some(ResponseData::Activity(page)) => page.items.into_iter().filter(|i| i.kind == ActivityKind::WantsYou).collect(),
                 other => panic!("no page: {other:?}"),
@@ -582,6 +609,7 @@ mod tests {
             pictures: None,
             look: false,
             kind: Some("decision".into()),
+            board: None,
         };
         let set = ask(&eng, &sam, mine);
         assert!(set.ok, "{:?}", set.error);

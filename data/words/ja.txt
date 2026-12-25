@@ -682,6 +682,9 @@ A screen is an Olo desktop of an agent’s own on the host, with Chrome. Setting
 A script of {} failed (code {}).
 {}のスクリプトが失敗しました（コード{}）。
 
+A search takes up to 32 words and filters. Use fewer or shorter words.
+検索に使える単語とフィルターは合わせて32個までです。単語を減らすか、短くしてください。
+
 A setting comes before any [repository].
 最初の[repository]より前に設定があります。
 
@@ -1953,6 +1956,12 @@ Armadaは最初からやり直しました
 
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
 Armadaは設定を保存できません：このホストはArmadaを終了するまで保持され、最初からやり直すとずっと保持されます。
+
+Armada couldn’t confirm which conversation {} is in.
+Armada は {} がどの会話にいるか確認できませんでした。
+
+Armada couldn’t confirm which conversation {} is in. Choose it in Advanced… ▸ Conversation, then try again.
+Armada は {} がどの会話にいるか確認できませんでした。詳細設定… ▸ 会話で選択してから、もう一度お試しください。
 
 Armada couldn’t put the file aside: it may not write in its folder.
 Armadaはファイルを別名にできませんでした：そのフォルダに書き込む権限がありません。
@@ -3562,6 +3571,9 @@ Claude Code and Codex started in a tab of a group whose tabs are in more than on
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
 Claude Code は自身のフックを通じて確認し、フックはカウントダウンの間その答えを保留します。答えるのは、フックが尋ねた内容を示すボックスだけです。
 
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+ここではClaude Codeにログインできません。ログインしたアプリでOAuthをテストしてください。
+
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 Claude Code は、自動承認が許可した後でも、一部のコマンドを人の確認用に保留します。ルートフォルダ（/）から削除するコマンドもその一つです。「はい」にすると、自動承認はカウントダウンの後に{}について「はい」と答え、誰にも確認せずに実行されます。
 
@@ -3687,6 +3699,9 @@ Click and hold
 
 Click pressure:
 クリック圧:
+
+Click to edit location
+クリックして場所を編集
 
 Click with two fingers for a secondary click
 2本指で副ボタンのクリック
@@ -3901,8 +3916,29 @@ Command palette
 Comment
 コメント
 
+Comment Menu
+コメントのメニュー
+
+Comment Role Agent
+エージェント
+
+Comment Role Lead
+リード
+
+Comment Role Person
+人
+
+Comment on Pin
+ピンにコメント
+
 Comment:
 コメント:
+
+Comments
+コメント
+
+Comment…
+コメント…
 
 Compact Context
 コンテキストを圧縮
@@ -4150,6 +4186,9 @@ Contacts
 Container images and Flatpak runtimes
 コンテナイメージとFlatpakランタイム
 
+Content filtered
+コンテンツをフィルタしました
+
 Contents
 内容
 
@@ -4195,6 +4234,9 @@ Cooling
 Copied
 コピーしました
 
+Copied a link to the pin “{}”.
+ピン「{}」へのリンクをコピーしました。
+
 Copied a reference to {}.
 {} への参照をコピーしました。
 
@@ -4209,6 +4251,9 @@ other: {0}のターミナルからコピーしました：{1}文字
 
 Copied references to {n} items.
 other: {n}件の項目への参照をコピーしました。
+
+Copied the pin “{}” as text.
+ピン「{}」をテキストとしてコピーしました。
 
 Copied the reference to “{}”’s {}.
 「{}」の{}への参照をコピーしました。
@@ -4236,6 +4281,9 @@ Coprプロジェクト
 
 Copy
 コピー
+
+Copy Activity Reference
+アクティビティの参照をコピー
 
 Copy Address
 アドレスをコピー
@@ -4314,6 +4362,9 @@ Copy Version Info
 
 Copy a code no tab is waiting for
 どのタブも待っていないコードはコピーする
+
+Copy as Text
+テキストとしてコピー
 
 Copy the Code That Just Came
 今届いたコードをコピー
@@ -4987,6 +5038,9 @@ Delete these {} backups? The space only they took is freed; files other backups 
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
 このバックアップを削除しますか？ このバックアップだけが使用する容量を解放します。他のバックアップにもあるファイルはそちらに残ります。削除は取り消せません。
 
+Delete this comment?
+このコメントを削除しますか？
+
 Delete to the line's start
 行の先頭まで削除
 
@@ -5088,6 +5142,12 @@ Deleting {}: {} of {}
 
 Deleting…
 削除中…
+
+Delivered to {}
+{}に届きました
+
+Delivered to {} · {}
+{}に届きました · {}
 
 Deny
 拒否
@@ -5776,6 +5836,9 @@ Edit
 Edit Account…
 アカウントを編集…
 
+Edit Comment
+コメントを編集
+
 Edit Event…
 予定を編集…
 
@@ -5954,7 +6017,7 @@ English (UK)
 英語（英国）
 
 English (US)
-英語（米国）
+英語 (US)
 
 Enhancement
 機能改善
@@ -6598,6 +6661,9 @@ Find a free hour this week
 Find an app
 アプリを検索
 
+Find in Pins
+ピンを検索
+
 Find in document
 文書内を検索
 
@@ -7165,8 +7231,8 @@ Rexホストにも同じアカウントを持つ専用のToken Managerを置き�
 Give a new key
 新しいキーを割り当てる
 
-Give compilers and linkers only spare memory
-コンパイラとリンカには空きメモリだけを使わせる
+Background programs give up their memory first
+バックグラウンドのプログラムから先にメモリを解放する
 
 Give it a name.
 名前を付けてください。
@@ -7257,6 +7323,15 @@ Go to Folder…
 
 Go to:
 移動先:
+
+Goes to the pin “{}”
+ピン「{}」に移動
+
+Goes to “{}” in the pin “{}”
+ピン「{1}」の「{0}」に移動
+
+Goes to “{}” in this pin
+このピンの「{}」に移動
 
 Going:
 出欠:
@@ -7411,6 +7486,9 @@ Handle
 Handle:
 ハンドル:
 
+Handover:
+引き継ぎ:
+
 Hang Up
 通話を終了
 
@@ -7539,6 +7617,9 @@ Hide All
 
 Hide Chat List
 チャット一覧を隠す
+
+Hide Comments
+コメントを隠す
 
 Hide Deskbar
 Deskbarを隠す
@@ -7749,6 +7830,12 @@ Keep less scrollback on {}?
 
 Keep {n} Lines
 other: {n} 行を残す
+
+Kept for {} until it runs again
+{}が次に動くまで保管しています
+
+Kept for {} until they run again
+{}がそれぞれ次に動くまで保管しています
 
 Key Type
 鍵の種類
@@ -8019,6 +8106,9 @@ Inches of Mercury
 
 Include passwords and sign-ins, sealed with a password
 パスワードとログイン情報をパスワードで保護して含める
+
+Includes {n} files.
+other: {n}個のファイルを含みます。
 
 Includes {}. Built {}. Your windows stay open.
 対象: {}。ビルド日時: {}。ウィンドウは開いたままです。
@@ -8515,6 +8605,9 @@ Its harness says it is in this one
 Launch options to remove · {}
 削除する起動オプション · {}
 
+Looking… ({})
+検索中… ({})
+
 Mail closes its window once the message being sent has gone.
 送信中のメッセージが送られたら、Mailはウィンドウを閉じます。
 
@@ -8545,14 +8638,47 @@ New items are shared with this project’s agents.
 Next Camera
 次のカメラ
 
+Next New Comment
+次の新しいコメント
+
+Next Pin That Asks
+次の確認を求めるピン
+
 No Camera
 カメラなし
+
+No Comments Yet
+コメントはまだありません
+
+No Conversation
+会話なし
 
 No app can use it
 どのアプリも使えません
 
 No built-in camera
 内蔵カメラがありません
+
+No readable transcript was found for the old conversation. The new harness starts without it, and reminders are kept.
+以前の会話に読み取り可能な記録が見つかりませんでした。新しいプログラムは会話を引き継がずに開始し、リマインダーは保持されます。
+
+Not delivered to {}
+{}に届きませんでした
+
+Not delivered to {}: {}
+{}に届きませんでした：{}
+
+Not delivered: {} are commands and take no messages
+届きませんでした：{}はコマンドで、メッセージを受け取りません
+
+Not delivered: {} has left the project
+届きませんでした：{}はプロジェクトを離れました
+
+Not delivered: {} have left the project
+届きませんでした：{}はプロジェクトを離れました
+
+Not delivered: {} is a command and takes no messages
+届きませんでした：{}はコマンドで、メッセージを受け取りません
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 表示しません。共有すると、エージェントがこの鍵で SSH にサインインできます。
@@ -8605,11 +8731,20 @@ Olo のカメラサービスが動作しています（olo-camera.service）。�
 Olo’s fan curve
 Olo のファン曲線
 
+Open Page
+ページを開く
+
+Open Page…
+ページを開く…
+
 Open Pictures Folder
 ピクチャフォルダを開く
 
 Open Videos Folder
 ビデオフォルダを開く
+
+Opens in your browser
+ブラウザで開きます
 
 Photo
 写真
@@ -8622,6 +8757,9 @@ Public Key
 
 Reading fields…
 フィールドを読み込み中…
+
+Recorded Conversation · {}
+記録された会話 · {}
 
 Recording {}
 録画中 {}
@@ -8644,11 +8782,32 @@ Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 このアカウントを削除すると、このホストの保管庫にあるパスワードと鍵も完全に削除されます。
 
+Reopen
+再開
+
+Reopen Pin
+ピンを再開
+
 Reply withheld
 応答が差し止められました
 
 Reply withheld by the provider
 プロバイダーが応答を差し止めました
+
+Reported Conversation · {}
+報告された会話 · {}
+
+Resolve
+解決
+
+Resolve Pin
+ピンを解決
+
+Resolved
+解決済み
+
+Resolved by {} · {}
+{}が解決 · {}
 
 Reveal
 表示
@@ -8671,6 +8830,9 @@ other: {} のスクロール履歴が {n} 行になりました。
 Select an item above to see its fields here.
 上の項目を選ぶと、そのフィールドをここに表示します。
 
+Send Comment
+コメントする
+
 Setting up the Vault service…
 保管庫サービスを設定中…
 
@@ -8679,6 +8841,21 @@ Share For
 
 Share with project’s agents
 プロジェクトのエージェントと共有
+
+Show Comments
+コメントを表示
+
+Show Fewer
+表示を減らす
+
+Show Pins
+ピンを表示
+
+Show the pin
+ピンを表示
+
+Show {n} More
+other: ほか {n} 件を表示
 
 Start Recording
 録画を開始
@@ -8692,11 +8869,29 @@ That camera isn’t connected.
 The Vault service and its passwords and keys stay on this host.
 保管庫サービスと保管庫内のパスワードと鍵はこのホストに残ります。
 
+The agent is no longer there.
+エージェントはもう存在しません。
+
 The camera stopped as the video started.
 ビデオの開始時にカメラが止まりました。
 
 The host answered something else.
 ホストは別のものを返しました。
+
+The link couldn’t be opened.
+リンクを開けませんでした。
+
+The new harness receives the conversation Armada recorded for {}: {}. Reminders are kept.
+新しいプログラムは Armada が {} 用に記録した会話を受け取ります: {}。リマインダーは保持されます。
+
+The new harness receives the conversation {} says it is in: {}. Reminders are kept.
+新しいプログラムは {} が現在の会話として報告した会話を受け取ります: {}。リマインダーは保持されます。
+
+The new harness starts a new conversation.
+新しいプログラムは新規会話を開始します。
+
+The new harness starts a new conversation. Reminders are kept.
+新しいプログラムは新規会話を開始します。リマインダーは保持されます。
 
 The photo couldn’t be saved: {}
 写真を保存できませんでした: {}
@@ -8725,6 +8920,9 @@ Stopped before anything was changed.
 Install {}, which is held back?
 保留中の {} をインストールしますか?
 
+The thread keeps a line that says you deleted one.
+スレッドには、あなたがコメントを削除したことを示す行が残ります。
+
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 更新には {} が必要ですが、pacman.conf (IgnorePkg または IgnoreGroup) またはこの確認画面で保留されています。これがないと更新できません。
 
@@ -8752,6 +8950,9 @@ Timer
 Timer:
 タイマー:
 
+To comment on a pin, choose Comment… from the pin’s menu.
+ピンにコメントするには、ピンのメニューから「コメント…」を選びます。
+
 Update Olo on this computer to see this item’s other fields here.
 この項目のほかのフィールドをここに表示するには、このコンピューターの Olo をアップデートしてください。
 
@@ -8772,6 +8973,12 @@ pacmanのパッケージキャッシュを消去しますか？
 
 Websites
 Web サイト
+
+Write a comment
+コメントを書く
+
+Write a comment…
+コメントを書く…
 
 Your account can’t read {}.
 お使いのアカウントは{}を読み取れません。
@@ -8860,8 +9067,38 @@ Update the Service
 {n} Lines
 other: {n} 行
 
+{n} changed
+other: {n} 件の変更
+
+{n} comments
+other: {n} 件のコメント
+
 {n} interrupted downloads
 other: 中断されたダウンロード{n}件
+
+{n} matches
+other: {n} 件の一致
+
+{n} new
+other: {n} 件の新着
+
+{n} new comments
+other: {n} 件の新しいコメント
+
+{n} pins changed since you last looked
+other: 前回確認してから {n} 件のピンに変更あり
+
+{n} updating
+other: {n} 件を更新中
+
+{} are in the middle of a step. Each reads this when its step ends.
+{}は作業の途中です。それぞれ作業が終わると読みます。
+
+{} deleted a comment · {}
+{}がコメントを削除しました · {}
+
+{} found
+{} 件見つかりました
 
 {} from {} replaces {}, which is removed.
 {1} の {0} が {2} を置き換えます。置き換えられるパッケージは削除されます。
@@ -9579,6 +9816,84 @@ Launching…
 
 Layout:
 配置:
+
+Keyboard layout:
+キーボード配列:
+
+Keyboard:
+キーボード:
+
+Keyboard: {}
+キーボード: {}
+
+This Computer: {}
+このコンピューター: {}
+
+Other Layouts…
+その他の配列…
+
+Keyboard Layouts
+キーボード配列
+
+Use Layout
+配列を使う
+
+Rare Layouts
+まれな配列
+
+No Layouts Found
+配列が見つかりません
+
+Language, country or layout
+言語、国、または配列
+
+Try a language, a country or a layout’s name.
+言語、国、または配列の名前で検索してください。
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+このコンピューターのキーボード配列の一覧を読み込めませんでした。
+
+{n} layouts
+other: {n}件の配列
+
+{n} layouts. Search finds rare ones too.
+other: {n}件の配列。検索ではまれな配列も見つかります。
+
+{}: keyboards there use {} too.
+{}のキーボードでも{}を使います。
+
+Couldn’t load {}. Olo is using {}.
+{}を読み込めませんでした。Olo は{}を使用しています。
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+このコンピューターの配列は現在{}です。Olo は次回の起動時からこの配列を使います。今すぐ使うには、上で選んでください。
+
+This computer also lists {}. To use another layout, choose it above.
+このコンピューターには{}も設定されています。別の配列を使うには、上で選んでください。
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+このコンピューターには{}が設定されていますが、A から Z を入力できません。Olo は英語 (US)を使用しています。
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+このコンピューターには{}が設定されていますが、どれも A から Z を入力できません。Olo は英語 (US)を使用しています。
+
+The login screen uses this computer’s layout, {}.
+ログイン画面では、このコンピューターの配列（{}）を使います。
+
+This computer’s keyboard is {}
+このコンピューターのキーボードは{}です
+
+Olo is set to English (US).
+Olo は英語 (US)に設定されています。
+
+Keep English (US)
+英語 (US)のままにする
+
+“{}” uses these keys on this layout.
+この配列では「{}」がこのキーを使います。
+
+No key types {} on this layout.
+この配列には {} を入力するキーがありません。
 
 Lead Agent Configuration
 リードエージェントの設定
@@ -10327,6 +10642,9 @@ Mar
 Mark
 マーク
 
+Mark Activity as Read or Unread
+アクティビティを既読または未読にする
+
 Mark All as Read
 すべて既読にする
 
@@ -10912,6 +11230,9 @@ Name
 Name looked up in
 名前解決の所要時間
 
+Name or contents
+名前または内容
+
 Name or text
 名前またはテキスト
 
@@ -11043,6 +11364,9 @@ New Instance
 
 New Item
 新規項目
+
+New Items
+新しい項目
 
 New Key
 新しい鍵
@@ -11305,6 +11629,12 @@ No Jobs Yet
 No Keypad
 キーパッドなし
 
+No Matching Items
+一致する項目はありません
+
+No Matching Items Yet
+一致する項目はまだありません
+
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete it.
 Olo Agent Armada のバイナリも systemd サービスもインストールされていません。既存の状態データは指定どおり残しました。このコンピューターからこの項目を削除するには「ホストを削除」をクリックし、状態データも削除するには「戻る」で削除のチェックボックスをオンにしてください。
 
@@ -11355,6 +11685,9 @@ No Olo Agent Armada installation was found on this host.
 
 No Other Windows
 ほかのウィンドウはありません
+
+No Paired Devices
+ペアリング済みのデバイスはありません
 
 No Project
 プロジェクトなし
@@ -13591,6 +13924,12 @@ Passwords：1Passwordとの同期
 Passwords’ password is used now: try again.
 Passwordsのパスワードで、もう一度お試しください。
 
+Past Month
+過去 1 か月
+
+Past Week
+過去 1 週間
+
 Paste
 貼り付け
 
@@ -15526,6 +15865,9 @@ Save Changes
 Save File
 ファイルを保存
 
+Save Files
+ファイルを保存
+
 Save Group
 グループを保存
 
@@ -15778,6 +16120,9 @@ Search
 Search domains:
 検索ドメイン:
 
+Search is too long
+検索が長すぎます
+
 Search:
 検索:
 
@@ -15789,6 +16134,9 @@ Search: name, command, user:, state:, kind:
 
 Search: names, CVEs, kind:, severity:, repo:
 検索：パッケージ名、CVE、kind:、severity:、repo:
+
+Search: words, kind:, by:
+検索：語句、kind:、by:
 
 Search: words, kind:, result:, since:
 検索：語句、kind:、result:、since:
@@ -15844,6 +16192,9 @@ Security:
 Security…
 セキュリティ…
 
+Seen Items
+確認済みの項目
+
 Sees this computer in
 このコンピューターの検出時間
 
@@ -15867,6 +16218,9 @@ Select All Screens
 
 Select Last Output
 直前の出力を選択
+
+Select No Activity
+アクティビティの選択を解除
 
 Select None
 選択を解除
@@ -18274,6 +18628,9 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 ホストがファイル一覧を待っています。アップロードをやり直してください。
 
+The host is still reading its older history, once after an update. This search runs again when that is done.
+ホストは更新後に一度だけ行う古い履歴の読み込みを続けています。完了すると、この検索をもう一度実行します。
+
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 アップロードの完了時に接続が切れました。フォルダにアップロード済みのファイルがあるか確認してください。
 
@@ -19309,8 +19666,8 @@ This will {} and {}.
 This will {}.
 実行内容：{}。
 
-Those in the Background list use only spare memory. When memory runs short, they give it up first and slow down.
-「背景」リストにあるものは、空きメモリだけを使います。メモリが不足すると、まずそのメモリを手放し、動作が遅くなります。
+They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
+メモリが不足すると動作が遅くなります。すでに動作中のプログラムは、次に起動するまで今のメモリを保持します。
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Passwordsがロックされるまで、または最後の使用から10分後まで、それらの端末はあなたの鍵を使えます。鍵自体はこのコンピュータに残ります。
@@ -20266,8 +20623,17 @@ Olo ホストヘルパーを更新
 Update Olo on the host to attach files to a pin.
 ピンにファイルを添付するには、ホストの Olo を更新してください。
 
+Update Olo on the host to copy a reference to an item.
+項目への参照をコピーするには、ホストの Olo を更新してください。
+
+Update Olo on the host to mark items read.
+項目を既読にするには、ホストの Olo を更新してください。
+
 Update Olo on the host to place pins.
 ピンを配置するには、ホストの Olo を更新してください。
+
+Update Olo on the host to search Activity.
+アクティビティを検索するには、ホストの Olo を更新してください。
 
 Update Olo on this computer
 このコンピューターの Olo を更新してください
@@ -20278,14 +20644,23 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 ここで変更するには、このコンピューターの Olo を更新してください。
 
+Update Olo on this computer to copy a reference to an item.
+項目への参照をコピーするには、このコンピューターの Olo を更新してください。
+
 Update Olo on this computer to manage servers for Antigravity.
 Antigravity のサーバーを管理するには、このコンピューターの Olo を更新してください。
 
 Update Olo on this computer to manage servers for Pi.
 Pi のサーバーを管理するには、このコンピューターの Olo を更新してください。
 
+Update Olo on this computer to mark items read.
+項目を既読にするには、このコンピューターの Olo を更新してください。
+
 Update Olo on this computer to place pins.
 ピンを配置するには、このコンピューターの Olo を更新してください。
+
+Update Olo on this computer to search Activity.
+アクティビティを検索するには、このコンピューターの Olo を更新してください。
 
 Update Olo on this host to export non-adjacent actions.
 連続していない操作を書き出すには、このホストの Olo を更新してください。
@@ -20299,14 +20674,23 @@ Update Olo on {} to attach files to a pin.
 Update Olo on {} to change these here.
 ここで変更するには、{}の Olo を更新してください。
 
+Update Olo on {} to copy a reference to an item.
+項目への参照をコピーするには、{}の Olo を更新してください。
+
 Update Olo on {} to manage servers for Antigravity.
 Antigravity のサーバーを管理するには、{}の Olo を更新してください。
 
 Update Olo on {} to manage servers for Pi.
 Pi のサーバーを管理するには、{}の Olo を更新してください。
 
+Update Olo on {} to mark items read.
+項目を既読にするには、{}の Olo を更新してください。
+
 Update Olo on {} to place pins.
 ピンを配置するには、{}の Olo を更新してください。
+
+Update Olo on {} to search Activity.
+アクティビティを検索するには、{}の Olo を更新してください。
 
 Update Olo on “{}” to clear a screen’s history from here.
 ここから画面の履歴を消去するには、「{}」の Olo をアップデートしてください。
@@ -23251,6 +23635,9 @@ the login service didn’t answer in time
 the newest {}
 最新の{}
 
+the newest {} found
+見つかった最新の{}件
+
 the package {}
 パッケージ「{}」
 
@@ -23635,6 +24022,9 @@ other: エージェント{n}件のソケットがログインのランタイム�
 {n} archived items aren’t
 other: アーカイブ済みの{n}件はコピー対象外です
 
+{n} are new.
+other: {n} 件が新着です。
+
 {n} backups
 other: {n}件のバックアップ
 
@@ -23800,6 +24190,9 @@ other: ほか{n}件待機中
 {n} need you
 other: {n} 確認待ち
 
+{n} new
+other: {n} 件の新着
+
 {n} new items in Activity
 other: アクティビティに新しい項目が {n} 件
 
@@ -23859,9 +24252,6 @@ other: {n} 件のピンがあなたを待っています
 
 {n} pins wait for your answer
 other: {n} 件のピンが回答を待っています
-
-{n} pins you haven’t seen
-other: 未確認のピンが {n} 件あります
 
 {n} playing and shown on AirPlay receivers. Click to pause or stop them.
 other: AirPlayで{n}件再生・表示中です。クリックで一時停止または停止。
@@ -24427,6 +24817,9 @@ other: {n} 作業中
 {} for the next {} hours
 今後{1}時間は{0}
 
+{} found so far
+これまでに{}件見つかりました
+
 {} found · {} items searched · {}
 {}件見つかりました · {}件検索 · {}
 
@@ -24633,6 +25026,9 @@ Passwordsの{}で、Passwordsがロックされるまで元に戻せます。
 
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
 {}が入力機器を直接制御しています。対象のマウスは仮想ポインターを経由するため、ここでの設定は反映されません。
+
+{} is in the middle of a step. It reads this when the step ends.
+{}は作業の途中です。作業が終わると読みます。
 
 {} is installed
 {}をインストール済み
@@ -25165,6 +25561,9 @@ other: {} がこのホストのスクロール履歴を {n} 行に設定しま�
 {} starts with these the next time it starts: it isn’t restarted for them.
 {}は次回の起動時にこれらで起動します。これらのために再起動はされません。
 
+{} starts without the old conversation. Its reminders are kept.
+{} は以前の会話を引き継がずに開始します。リマインダーは保持されます。
+
 {} stayed in the Trash.
 ゴミ箱に残りました: {}
 
@@ -25353,6 +25752,9 @@ other: {} がこのホストのスクロール履歴を {n} 行に設定しま�
 
 {} {}, {}, {}
 {2}年{0}{1}日 {3}
+
+{} · edited
+{} · 編集済み
 
 {} · the fan service is stopped
 {} · ファンサービスは停止しています
@@ -29902,8 +30304,8 @@ CPU配分をそろえる
 The desktop and background work are kept apart
 デスクトップとバックグラウンド処理は分かれています
 
-This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
-このセッションは2つに分かれています。コンパイラとリンカにはデスクトップが使わないCPUとメモリだけを割り当てられます（{}の「{}」）。
+This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
+このセッションは2つに分かれています。バックグラウンドのプログラムにはデスクトップが使わないCPUとメモリだけを割り当てられます（{}の「{}」）。
 
 The session delegation setting is installed
 セッションの委譲設定は導入済みです
@@ -29911,11 +30313,11 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 このセッションは設定前に始まったか、ログイン画面が分割を見送ったため、まだ分かれていません。Oloのログイン画面からログインし直してください。分かれない場合はログイン画面が理由をジャーナルに記録します（journalctl -t olo-login）。
 
-Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
-Oloのログイン画面でセッションをデスクトップとバックグラウンド処理に分けると、コンパイラとリンカはCPUが空いたときに動作し、メモリ不足時には最初にメモリを解放します（{}の「{}」）。systemdがこの分割を保つにはログインセッションの設定が必要です。修正すると設定を書き込み、次のセッションから有効になります。ログインし直すか再起動してください。
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Oloのログイン画面でセッションをデスクトップとバックグラウンド処理に分けると、バックグラウンドのプログラムはCPUが空いたときに動作し、メモリ不足時には最初にメモリを解放します（{}の「{}」）。systemdがこの分割を保つにはログインセッションの設定が必要です。修正すると設定を書き込み、次のセッションから有効になります。ログインし直すか再起動してください。
 
-Builds can't be kept apart from the desktop
-ビルドをデスクトップから分離できません
+Background programs can't be kept apart from the desktop
+バックグラウンドのプログラムをデスクトップから分離できません
 
 Let Olo Divide Sessions
 セッションの分割を許可
@@ -29983,14 +30385,14 @@ From an earlier login, until you log out. Intel's driver gives its drawing the h
 From an earlier login, until you log out.
 以前のログインで得た権限がログアウトまで有効です。
 
-Processor {} is kept for the window server
-プロセッサー{}はウィンドウサーバー専用です
+One core is kept for the window server
+1コアはウィンドウサーバー専用です
 
 Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
 すべてのキー入力と描画を処理するapp_serverのイベントループと入力スレッドが専用で使います。個人のプログラムもシステムサービスもここでは動きません。
 
-Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
-プロセッサー{}はapp_serverのイベントループと入力スレッド専用です（{}）。個人のプログラムは別のプロセッサーで動きますが、更新や索引作成、ビルドなどのシステムサービスはここでも動けます。修正すると実行中のサービスを移し、今後systemdが残りの{}個のプロセッサーで起動します。
+One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+1コア（アクティビティモニタでは{}）はapp_serverのイベントループと入力スレッド専用です（{}）。個人のプログラムは別のプロセッサーで動きますが、更新や索引作成、ビルドなどのシステムサービスはここでも動けます。修正すると実行中のサービスを移し、今後systemdが残りの{}個のプロセッサーで起動します。
 
 The system's services can run on the window server's core
 システムサービスがウィンドウサーバーのコアで動くことがあります
@@ -29998,14 +30400,14 @@ The system's services can run on the window server's core
 No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
 ウィンドウサーバー専用のコアはもうありませんが（{}）、systemdはまだほかのプロセッサーだけでシステムサービスを起動します。修正するとすべてのコアを使えるようになります。
 
-The system's services are kept off processor {}
-システムサービスはプロセッサー{}を使えません
+The system's services are kept off one core
+システムサービスは1つのコアを使えません
 
 Let Them Back
 このコアも許可
 
-The system's services are still kept off it.
-システムサービスはまだこのコアを使えません。
+The system’s services are still kept off one core.
+システムサービスはまだ1つのコアを使えません。
 
 Now: {} is scheduling.
 現在のスケジューラーは{}です。
@@ -33127,6 +33529,9 @@ Keep only the latest matching notification
 Layout
 配置
 
+Let go at a side for half the screen, in a corner for a quarter, or at the top for all of it.
+左右の端で離すと画面の半分、隅で離すと4分の1、上端で離すと画面全体に配置します。
+
 Main windows:
 メインウインドウ数:
 
@@ -33186,6 +33591,9 @@ Show the placement guide when dragging a tab
 
 Skip spacing for a single auto-tiled window
 自動タイル表示のウインドウが1つのときは余白をなくす
+
+Snap at screen edges
+画面の端でスナップ
 
 Spacing
 間隔
@@ -34300,14 +34708,77 @@ Edit List…
 The nice value lasts until each program exits.
 nice値は各プログラムが終了するまで有効です。
 
+Programs they start count too. You can also add one in Activity Monitor.
+それらが起動したプログラムも含まれます。アクティビティモニタからも追加できます。
+
+Limit background programs to some of the cores
+バックグラウンドのプログラムが使うコアを制限する
+
+Performance cores
+高性能コア
+
+Efficiency cores
+高効率コア
+
+Background programs need at least one core.
+バックグラウンドのプログラムには少なくとも1コアが必要です。
+
+Other programs can use these cores too.
+ほかのプログラムもこれらのコアを使えます。
+
+Other programs can use these cores too. One more performance core is kept for the window server.
+ほかのプログラムもこれらのコアを使えます。このほかに高性能コア1つをウィンドウサーバー用に確保しています。
+
+Other programs can use these cores too. One more core is kept for the window server.
+ほかのプログラムもこれらのコアを使えます。このほかに1コアをウィンドウサーバー用に確保しています。
+
+These settings can’t be read or changed. Repair or remove {}.
+この設定は読み込みも変更もできません。{} を修復するか削除してください。
+
+Your programs can use every core.
+個人のプログラムはすべてのコアを使えます。
+
+CPU {}
+CPU {}
+
+CPUs {} and {}
+CPU {} と {}
+
+started by {}
+{} が起動
+
+background work started by {}
+{} が起動したバックグラウンド処理
+
+background work (by its name)
+バックグラウンド処理（名前による）
+
+a terminal's job, busy for a minute and more
+1分以上動作し続けているターミナルのジョブ
+
+Core limit
+コアの制限
+
+As background work, it runs only on {}.
+バックグラウンド処理のため、{} だけで動作します。
+
+CPUs {}
+CPU {}
+
+{} ({}): {}, as {}
+{} ({}): {}、理由: {}
+
+Added to the Background list, but Olo isn’t lowering background work now. Turn that on?
+「バックグラウンド」リストに追加しましたが、Olo は現在バックグラウンド作業の優先度を下げていません。オンにしますか？
+
 Condition:
 条件:
 
 LAVD favors short waits but may slow the desktop during heavy builds.
 LAVDは待ち時間を短縮しますが、大規模なビルド中はデスクトップが遅くなる場合があります。
 
-Reserved processors: {}
-予約済みプロセッサ: {}
+One core is kept. Activity Monitor shows it as {}.
+1コアを確保しています。アクティビティモニタでは {} と表示されます。
 
 Turn this off if the pointer or keyboard stops responding.
 ポインタやキーボードが反応しなくなった場合はオフにしてください。
@@ -36585,3 +37056,453 @@ other: ロックしてからのリモートセッション {n} 件
 
 {}, {} to {}, {}
 {}、{}〜{}、{}
+
+Only a file can be shown in Quick Look.
+クイックルックで表示できるのはファイルだけです。
+
+Home on {}
+{}のホーム
+
+Not connected to {}.
+{}に接続されていません。
+
+Find stopped: {}
+検索が停止しました：{}
+
+Find couldn’t start.
+検索を開始できませんでした。
+
+The host stopped answering partway through the download.
+ダウンロードの途中でホストが応答しなくなりました。
+
+The host sent something a download can’t read.
+ホストから、ダウンロードで読み取れないデータが届きました。
+
+The host sent a file it didn’t list.
+ホストから、一覧になかったファイルが届きました。
+
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+ファイルの SHA-256 がホストから届いた値と一致しませんでした。何もダウンロードしていません。
+
+“{}” couldn’t be replaced: {}
+「{}」を置き換えられませんでした：{}
+
+“{}” couldn’t be put in place: {}.
+「{}」を所定の位置に置けませんでした：{}。
+
+Couldn’t start the download.
+ダウンロードを開始できませんでした。
+
+{} Info
+{}の情報
+
+Find on {}
+{}で検索
+
+Folder · more than {} items
+フォルダー · {}件以上
+
+Quick Look downloads the file to this computer first.
+クイックルックは、まずファイルをこのコンピューターにダウンロードします。
+
+Downloading from {}…
+{}からダウンロード中…
+
+Not enough room on this computer to download it.
+このコンピューターに、ダウンロードするための空き容量がありません。
+
+Couldn’t download “{}”
+「{}」をダウンロードできませんでした
+
+Olo Viewer isn’t on this computer.
+このコンピューターに Olo Viewer がありません。
+
+Some files changed on the host while they were read and weren’t copied: {}.
+一部のファイルは読み取り中にホスト上で変更されたため、コピーしませんでした：{}。
+
+Some items weren’t copied (a device, a socket or a pipe): {}.
+一部の項目はコピーしませんでした（デバイス、ソケット、パイプ）：{}。
+
+The originals stay on the host.
+元の項目はホストに残ります。
+
+Some originals stay on the host: {}. The others are in its Trash.
+一部の元の項目はホストに残ります：{}。ほかはホストのゴミ箱にあります。
+
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+「{}」はコピー後にホスト上で変更されました。ホストのゴミ箱に新しい方のバージョンがあります。
+
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+一部の項目はコピー後にホスト上で変更されました。ホストのゴミ箱に新しい方のバージョンがあります：{}。
+
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+コピーしましたが、ホストが元の項目をゴミ箱に移動している間に接続が切れました。一部はまだフォルダに残っている可能性があります。
+
+“{}” has a name that can’t be sent to the host.
+「{}」の名前はホストに送信できません。
+
+Not every item was copied, so the originals stay on the host.
+コピーできなかった項目があるため、元の項目はホストに残ります。
+
+Update Olo on {} to change files here.
+ここでファイルを変更するには、{}の Olo を更新してください。
+
+Update Olo on this computer to change files here.
+ここでファイルを変更するには、このコンピューターの Olo を更新してください。
+
+Files can be changed only inside the home folder on {}.
+ファイルを変更できるのは、{}のホームフォルダー内だけです。
+
+Files can be changed only inside the home folder on this computer.
+ファイルを変更できるのは、このコンピューターのホームフォルダー内だけです。
+
+Only items in the home folder can be changed here.
+ここで変更できるのは、ホームフォルダー内の項目だけです。
+
+Empty the Trash on {}?
+{}のゴミ箱を空にしますか？
+
+Empty the Trash on this computer?
+このコンピューターのゴミ箱を空にしますか？
+
+The items in it are deleted for good.
+中の項目は完全に削除されます。
+
+The Trash is empty.
+ゴミ箱は空です。
+
+Only items in the home folder can be copied.
+コピーできるのは、ホームフォルダー内の項目だけです。
+
+{} names are already taken.
+{}件の名前がすでに使われています。
+
+Couldn’t copy “{}” from {}
+「{}」を{}からコピーできませんでした
+
+{} of {} items
+{}/{}件
+
+Items of another host can’t be copied here. Copy them to this computer first.
+別のホストの項目はここにコピーできません。まずこのコンピューターにコピーしてください。
+
+Uploaded, but these couldn’t be moved to the Trash here: {}
+アップロードしましたが、次の項目をここでゴミ箱に入れられませんでした：{}
+
+Not every item was uploaded, so the originals stay on this computer.
+アップロードできなかった項目があるため、元の項目はこのコンピューターに残ります。
+
+Update Olo on {} to find files.
+ファイルを検索するには、{}の Olo を更新してください。
+
+Update Olo on {} to make folders.
+フォルダーを作成するには、{}の Olo を更新してください。
+
+Update Olo on this computer to make folders.
+フォルダーを作成するには、このコンピューターの Olo を更新してください。
+
+Folders can be made only inside the home folder on {}.
+フォルダーを作成できるのは、{}のホームフォルダー内だけです。
+
+Folders can be made only inside the home folder on this computer.
+フォルダーを作成できるのは、このコンピューターのホームフォルダー内だけです。
+
+The host gave an unexpected reply.
+ホストから予期しない応答がありました。
+
+Indexing the home folder on {}. Results may be incomplete.
+{}のホームフォルダーのインデックスを作成中です。結果が不完全な場合があります。
+
+Empty Trash…
+ゴミ箱を空にする…
+
+More than {} items
+{}件以上
+
+Couldn’t copy from {}: {}
+{}からコピーできませんでした：{}
+
+A name can’t contain “/”.
+名前に「/」は使えません。
+
+Couldn’t make a folder here: {}
+ここにフォルダーを作成できませんでした：{}
+
+Folder · {n} items
+other: フォルダー · {n}件
+
+The {n} items in it are deleted for good.
+other: 中の{n}件は完全に削除されます。
+
+Copying
+コピー中
+
+Moving
+移動中
+
+Duplicating
+複製中
+
+Changing Files
+ファイルを変更中
+
+Copy Queued
+コピー待ち
+
+Move Queued
+移動待ち
+
+Duplicate Queued
+複製待ち
+
+Download Queued
+ダウンロード待ち
+
+Empty Trash Queued
+ゴミ箱を空にする（待機中）
+
+Change Queued
+変更待ち
+
+Copy Name Conflicts
+コピー先の名前の重複
+
+Move Name Conflicts
+移動先の名前の重複
+
+Download Name Conflicts
+ダウンロード先の名前の重複
+
+Undo in File Manager
+ファイルマネージャで元に戻す
+
+Redo in File Manager
+ファイルマネージャでやり直す
+
+Calculating…
+計算中…
+
+Host:
+ホスト:
+
+Owner:
+所有者:
+
+Cut Files
+ファイルを切り取り
+
+Created:
+作成日時:
+
+Modified:
+更新日時:
+
+Permissions:
+アクセス権:
+
+Link to:
+リンク先:
+
+A path in this download is longer than 4,096 bytes.
+このダウンロードに、4,096 バイトを超えるパスがあります。
+
+New folders can be made only in your home on this host.
+新しいフォルダーを作れるのは、このホストのホームフォルダー内だけです。
+
+Nothing was replaced, because the host’s Trash can’t be used. {}
+ホストのゴミ箱を使えないため、何も置き換えませんでした。{}
+
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+このフォルダーはホストのゴミ箱とは別のディスクにあるため、何も置き換えませんでした。代わりに「両方を残す」を選んでください。
+
+That’s more than {} items at once. Choose fewer.
+一度に {} 件を超えています。選ぶ数を減らしてください。
+
+The Trash on this host can’t be made: {}.
+このホストのゴミ箱を作れません：{}。
+
+The Trash on this host can’t be opened: {}
+このホストのゴミ箱を開けません：{}
+
+The Trash on this host can’t take a record: {}.
+このホストのゴミ箱に記録を書き込めません：{}。
+
+The Trash on this host has no free name left for it.
+このホストのゴミ箱に、使える名前が残っていません。
+
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+このホストのゴミ箱はホームフォルダーの外を指しているため、ここからは何も入れません。
+
+The Trash’s own folders can’t be changed from here.
+ゴミ箱自体のフォルダーは、ここからは変更できません。
+
+The folder couldn’t be made: {}.
+フォルダーを作れませんでした：{}。
+
+The host couldn’t finish the download. {}.
+ホストがダウンロードを完了できませんでした。{}。
+
+The host couldn’t read what was asked of it. Start the download again.
+ホストが要求を読み取れませんでした。ダウンロードをやり直してください。
+
+The host’s list of the items to download is damaged, so nothing was downloaded.
+ホストから届いたダウンロード項目の一覧が壊れているため、何もダウンロードしませんでした。
+
+The record of where “{}” came from is damaged.
+「{}」の元の場所の記録が壊れています。
+
+There’s already an item named “{}” in this folder.
+このフォルダーには「{}」という名前の項目がすでにあります。
+
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+元の場所に「{}」という名前の項目がすでにあるため、ゴミ箱に残しました。
+
+There’s no Trash on this host yet.
+このホストにはまだゴミ箱がありません。
+
+There’s no free name left for “{}” in this folder.
+このフォルダーには「{}」に使える名前が残っていません。
+
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+「{}」の元の場所の記録がないため、戻せません：{}。
+
+There’s nothing at {}.
+{} には何もありません。
+
+This download has more than 100,000 items. Download fewer at a time.
+このダウンロードの項目は 100,000 件を超えています。数を減らしてダウンロードしてください。
+
+This download has more than 128 folder levels. Download a folder farther down.
+このダウンロードのフォルダーは 128 階層を超えています。もっと下のフォルダーをダウンロードしてください。
+
+This download has more than 32 MiB of names. Download fewer at a time.
+このダウンロードの名前は合計 32 MiB を超えています。数を減らしてダウンロードしてください。
+
+This download is more than 16 TiB. Download fewer at a time.
+このダウンロードは 16 TiB を超えています。数を減らしてダウンロードしてください。
+
+This host’s home can’t be opened: {}.
+このホストのホームフォルダーを開けません：{}。
+
+Where “{}” came from is on another disk now, so it was left in the Trash.
+「{}」の元の場所は、いまは別のディスクにあるため、ゴミ箱に残しました。
+
+You don’t have permission to make a folder in ~/{}.
+~/{} にフォルダーを作る権限がありません。
+
+You don’t have permission to open {}.
+{} を開く権限がありません。
+
+Your home folder itself can’t be changed from here.
+ホームフォルダー自体は、ここからは変更できません。
+
+Your whole home can’t be downloaded at once. Choose the items in it.
+ホームフォルダー全体を一度にダウンロードすることはできません。中の項目を選んでください。
+
+{} isn’t in a folder: part of the way there is a file.
+{} はフォルダーの中にありません：パスの途中がファイルです。
+
+{} leads out of your home, to {}: only your home on this host is shown here.
+{} はホームフォルダーの外の {} を指しています：ここに表示するのは、このホストのホームフォルダーだけです。
+
+{} leads through links that go round in a loop.
+{} のリンクは循環しています。
+
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{} はもうフォルダーではないため、「{}」をそこに戻せません。
+
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+~/{} はフォルダーではないため、このホストのゴミ箱を使えません。
+
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+「{}」の元の場所は {} で、このホストのホームフォルダーの外にあるため、ここからは戻しません。
+
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+「{}」は名前にできません：名前に「/」は使えず、「.」や「..」にはできません。長さは 255 バイトまでです。
+
+“{}” can’t be copied into itself.
+「{}」をそれ自体の中にコピーすることはできません。
+
+“{}” can’t be moved into itself.
+「{}」をそれ自体の中に移動することはできません。
+
+“{}” changed as it was copied.
+「{}」はコピー中に変更されました。
+
+“{}” couldn’t be copied: {}.
+「{}」をコピーできませんでした：{}。
+
+“{}” couldn’t be moved to the Trash: {}.
+「{}」をゴミ箱に入れられませんでした：{}。
+
+“{}” couldn’t be moved: {}.
+「{}」を移動できませんでした：{}。
+
+“{}” couldn’t be put back: {}.
+「{}」を元に戻せませんでした：{}。
+
+“{}” couldn’t be removed: {}.
+「{}」を削除できませんでした：{}。
+
+“{}” couldn’t be renamed: {}.
+「{}」の名前を変更できませんでした：{}。
+
+“{}” holds another disk’s folder, so it isn’t removed from here.
+「{}」には別のディスクのフォルダーが含まれているため、ここからは削除しません。
+
+“{}” holds folders nested more than 128 deep.
+「{}」には 128 階層を超えるフォルダーが含まれています。
+
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+「{}」には 256 階層を超えるフォルダーが含まれているため、ここからは削除しません。
+
+“{}” is in the Trash already.
+「{}」はすでにゴミ箱にあります。
+
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+「{}」はホームフォルダーのゴミ箱とは別のディスクにあるため、ゴミ箱に入れられません。
+
+“{}” isn’t in the Trash any more.
+「{}」はもうゴミ箱にありません。
+
+“{}” isn’t the item it was, so it was left as it is.
+「{}」は元の項目ではなくなっているため、そのままにしました。
+
+The first {} items found. Type more to narrow the search.
+見つかった最初の {} 項目です。さらに入力すると絞り込めます。
+
+The names of these items are too long to send together. Choose fewer.
+これらの項目の名前は長すぎて一度に送れません。選ぶ数を減らしてください。
+
+Some items couldn’t be read on the host and weren’t copied: {}.
+一部の項目はホスト上で読み取れなかったため、コピーしませんでした：{}。
+
+Couldn’t copy from {}. Copy the items there again.
+{}からコピーできませんでした。そこで項目をもう一度コピーしてください。
+
+Update Olo on this computer to find files.
+ファイルを検索するには、このコンピューターの Olo を更新してください。
+
+Indexing the home folder. Results may be incomplete.
+ホームフォルダーのインデックスを作成中です。結果が不完全な場合があります。
+
+Not connected to this computer.
+このコンピューターに接続されていません。
+
+Couldn’t copy “{}”
+「{}」をコピーできませんでした
+
+No items
+項目がありません
+
+{} couldn’t be read: {}.
+{}を読めませんでした：{}。
+
+“{}” can’t be moved to the Trash: its path is too long.
+「{}」はパスが長すぎるため、ゴミ箱に入れられません。
+
+They couldn’t be read there.
+other: ホスト上で読み取れませんでした。
+
+They changed while they were read.
+other: 読み取り中に変更されました。

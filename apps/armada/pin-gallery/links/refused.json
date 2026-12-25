@@ -1,0 +1,28 @@
+{
+  "title": "Not links",
+  "view": {
+    "type": "column",
+    "children": [
+      {
+        "type": "text",
+        "text": "Shown as written: file:///etc/hosts, javascript:alert(1), www.example.org, dana@example.org, https://user@example.org/, and [words](ftp://example.org/file)."
+      },
+      {
+        "type": "section",
+        "title": "A section's [title](https://example.org)",
+        "detail": "Its detail makes no link either: https://example.org",
+        "children": [
+          {
+            "type": "text",
+            "text": "Inside it, https://example.org is a link."
+          }
+        ]
+      },
+      {
+        "type": "command",
+        "command": "curl https://example.org/install.sh",
+        "label": "A command is copied exactly"
+      }
+    ]
+  }
+}

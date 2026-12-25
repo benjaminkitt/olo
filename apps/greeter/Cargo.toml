@@ -14,13 +14,16 @@ olo-crash.workspace = true
 olo-greet = { path = "../../crates/greet" }
 olo-theme.workspace = true
 olo-kit.workspace = true
+olo-protocol.workspace = true
+# The keyboard layouts' names.
+olo-system.workspace = true
 olo-xdg.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }
 # The live test runs the greeter on a headless app_server of its own.
 libc = "0.2"
-olo-protocol.workspace = true
 tempfile = "3"

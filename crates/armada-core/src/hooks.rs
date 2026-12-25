@@ -27,7 +27,7 @@
 
 use std::time::{Duration, Instant};
 
-use olo_armada_proto::{AgentPolicy, AutoModeRefused, CallerContext, CliKind, EventKind, RefusedCall, ResponseData, now_ms};
+use olo_armada_proto::{AgentPolicy, AutoModeRefused, CallerContext, CliKind, EventKind, RefusedCall, ResponseData, ServerPush, now_ms};
 use serde_json::{Value, json};
 
 use super::ArmadaEngine;
@@ -605,11 +605,20 @@ fn plain_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static AFTER_CODEX_ROLLOUT_LOOKUP: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
 impl ArmadaEngine {
-    /// What agent `me`'s hook reported, taken in: what it is to print, if anything.
-    pub(super) fn agent_hook(&self, me: &StoredAgent, harness: CliKind, report: &Value, sender: Option<i32>) -> Option<String> {
+    /// What a hook of agent `me`'s reported, taken in: what it is to print, if anything.
+    /// `place`: its place among its run's, where that run is going here.
+    fn agent_hook(&self, me: &StoredAgent, harness: CliKind, report: &Value, sender: Option<i32>, place: Option<super::follow::Place<'_>>) -> Option<String> {
         let codex = harness == CliKind::Codex && me.manifest.cli == CliKind::Codex;
         if !codex && (harness != CliKind::Claude || me.manifest.cli != CliKind::Claude) {
+            if let Some(place) = place {
+                place.passed_over();
+            }
             return None;
         }
         // (The daemon takes no hook from Codex that it didn't pass: a report of a Codex run
@@ -617,7 +626,10 @@ impl ArmadaEngine {
         // before started it) changes nothing and is answered with nothing. Any process of its
         // run could call its hook command, and was answered: a conversation recorded, a call
         // allowed. The lead's review of C2.)
-        if codex && !me.lineage.started_with.as_ref().is_some_and(|with| with.codex_hooks) {
+        if codex && !self.codex_hooks_given(me) {
+            if let Some(place) = place {
+                place.passed_over();
+            }
             return None;
         }
         let key = (me.manifest.tree_id.clone(), me.manifest.handle.clone());
@@ -628,19 +640,20 @@ impl ArmadaEngine {
         if subagent && !matches!(event, "PostToolUse" | "PermissionRequest" | "PermissionDenied" | "PreToolUse") {
             return None;
         }
+        // (What it says of its conversation is of the run it came from, not of one started
+        // while its process is looked for.)
+        let run = place.as_ref().map(|place| place.run.clone());
         // (By the engine's clock: a box is matched to its request by it, `match_box`.)
         let now = self.clock_at();
         self.hooks.lock().unwrap_or_else(|e| e.into_inner()).entry(key.clone()).or_default().last_report = Some(now);
-        // (A hook of this run answers: a fixed line may be typed for it again.)
-        let branch_held = !subagent
-            && self.with_run(&key, |m| {
-                m.hook_silent = false;
-                m.branch.is_some()
-            });
-        // (A `/branch`'s two halves are heard one after the other: any other report of its
-        // harness's while one is held settles it, `follow`.)
-        if branch_held && event != "SessionEnd" && !(event == "SessionStart" && report.get("source").and_then(Value::as_str) == Some("fork")) {
-            self.branch_between(me, sender);
+        if !subagent {
+            // (A hook of this run answers: a fixed line may be typed for it again.)
+            self.with_run(&key, |m| m.hook_silent = false);
+            // (Another conversation, where its harness began one, and the end of the one
+            // before: `follow`.)
+            if let Some(place) = place {
+                self.conversation_heard(me, sender, place);
+            }
         }
         // (Claude Code's request let go with no answer ends: its call ran (`PostToolUse` of
         // it), its turn ended, another prompt or request came, its conversation began or
@@ -667,7 +680,6 @@ impl ArmadaEngine {
             // is (the same words, proven on 0.174), unless Codex's own reviewer decides it.
             // Its messages go by the typed road, as without them.)
             "SessionStart" if codex => {
-                self.hook_codex_began(me, report);
                 if report.get("source").and_then(Value::as_str) == Some("compact") {
                     return self.turn_start_handed(me);
                 }
@@ -687,8 +699,6 @@ impl ArmadaEngine {
             // told where its messages will come from.)
             "SessionStart" => {
                 self.hook_began(me, report);
-                // (Another conversation, where its harness began one: `follow`.)
-                self.conversation_reported(me, report, sender);
                 // (Its session begun again after a compaction, manual or automatic: Claude
                 // Code's own word that it compacted, once a compaction. Its screen's line
                 // wasn't read in 2.1.339, and its reminders were never given again.)
@@ -756,7 +766,9 @@ impl ArmadaEngine {
             }
             "Stop" => {
                 self.hook_began(me, report);
-                self.conversation_reported(me, report, sender);
+                if let Some(run) = &run {
+                    self.conversation_reported(me, report, sender, run);
+                }
                 self.turn_end_handed(me)
             }
             // (Its turn ended on an API error, in place of `Stop`: nothing to hand over, and
@@ -764,14 +776,10 @@ impl ArmadaEngine {
             // till its screen is read.)
             "StopFailure" => {
                 self.hook_began(me, report);
-                self.conversation_reported(me, report, sender);
+                if let Some(run) = &run {
+                    self.conversation_reported(me, report, sender, run);
+                }
                 self.turn_failed(me, report);
-                None
-            }
-            // (A conversation's end: `/clear`, `/resume`, `/branch`, its exit. Nothing by
-            // itself; half a `/branch`, `follow`.)
-            "SessionEnd" => {
-                self.conversation_ended(me, report, sender);
                 None
             }
             // (Auto mode's check refused a call. Nothing is answered, whatever it was: the
@@ -788,7 +796,9 @@ impl ArmadaEngine {
             // what auto mode refused in the last is put away; with the fixed line, by what it
             // hands, as every road's hand-over is (`given`).)
             "UserPromptSubmit" => {
-                self.conversation_reported(me, report, sender);
+                if let Some(run) = &run {
+                    self.conversation_reported(me, report, sender, run);
+                }
                 let typists = self.typists.lock().unwrap_or_else(|e| e.into_inner()).remove(&key).unwrap_or_default();
                 let prompt = report.get("prompt").and_then(Value::as_str).unwrap_or_default();
                 if prompt.trim() != super::deliver::FIXED_LINE {
@@ -859,9 +869,9 @@ impl ArmadaEngine {
 
     /// The answer to a hook's report, `Request::AgentHook`: its own agent's word, of itself
     /// alone; a person, who has no hooks, sends none. (Out of `dispatch`, whose frame holds
-    /// every request's locals.)
+    /// every request's locals.) `place`: taken as it asked ([`Self::place_heard`]).
     #[inline(never)]
-    pub(super) fn hook_answer(&self, caller: &CallerContext, harness: CliKind, report: &Value) -> Result<ResponseData, (String, String)> {
+    pub(super) fn hook_answer(&self, caller: &CallerContext, harness: CliKind, report: &Value, place: Option<super::follow::Place<'_>>) -> Result<ResponseData, (String, String)> {
         if harness == CliKind::Command {
             return Ok(self.status_answer(caller, report));
         }
@@ -869,7 +879,7 @@ impl ArmadaEngine {
             return Err(("forbidden".into(), "a hook speaks for the agent whose run it is in: a person sends none".into()));
         };
         let sender = super::follow::sender_of(caller);
-        let stdout = self.agent_hook(&me, harness, report, sender);
+        let stdout = self.agent_hook(&me, harness, report, sender, place);
         if harness == CliKind::Claude && report["hook_event_name"] == "StopFailure" && self.ownership.programs.get().is_some() {
             self.account_failure(caller, &me, report);
         }
@@ -1016,40 +1026,82 @@ impl ArmadaEngine {
         Some(claude_allow())
     }
 
-    /// Codex's conversation, as its own run's `SessionStart` names it (its `session_id`, and
-    /// its rollout under the agent's `CODEX_HOME/sessions`, by its name): taken where none is
-    /// recorded yet, and only where it is the agent's own: its rollout there, naming the
-    /// agent's folder ([`crate::conversations::owner`]), and no other agent's record holding
-    /// its id. A `sessions` folder may be the account's, shared by every Codex agent of it.
-    fn hook_codex_began(&self, me: &StoredAgent, report: &Value) {
-        let Some(id) = report.get("session_id").and_then(Value::as_str).filter(|id| plain_id(id)) else { return };
+    /// Whether `me`'s Codex run was given the daemon's hooks: by its record, which says so of
+    /// the run before until this one's start has saved it, and by its start's own word.
+    fn codex_hooks_given(&self, me: &StoredAgent) -> bool {
+        let key = (me.manifest.tree_id.clone(), me.manifest.handle.clone());
+        let start = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(&key).map(|marks| (marks.saved, marks.codex_hooks));
+        match start {
+            Some((false, given)) => given,
+            Some((true, true)) => true,
+            Some((true, false)) | None => me.lineage.started_with.as_ref().is_some_and(|with| with.codex_hooks),
+        }
+    }
+
+    /// Codex's conversation, as its own run's `SessionStart` names it (its `session_id`, and a
+    /// record under the agent's `CODEX_HOME/sessions`): taken where none is recorded yet, and
+    /// only where it is the agent's own: the one rollout of its name there, whose first line
+    /// says it is that conversation's and names the agent's folder
+    /// ([`crate::conversations::exact_codex_record`]), and no other agent's record holding its
+    /// id. That rollout is what is recorded, whatever file the report named, and its path only
+    /// where it is there still as this is saved. A `sessions` folder may be the account's,
+    /// shared by every Codex agent of it. Taken in its turn (`heard`, [`Self::heard_taken`]),
+    /// after its run has ended too; never after another start or a person's choice. An error is
+    /// a record that couldn't be read or written, Codex's own among them: its report waits.
+    pub(super) fn codex_began(&self, me: &StoredAgent, report: &Value, heard: &super::follow::Heard) -> Result<(), (String, String)> {
+        let Some(id) = report.get("session_id").and_then(Value::as_str).filter(|id| plain_id(id)) else { return Ok(()) };
         if me.lineage.conversation_id.is_some() {
-            return;
+            return Ok(());
         }
         let store = self.store_of(&me.manifest);
-        let sessions = store.codex_sessions();
-        let Some(record) = report
-            .get("transcript_path")
-            .and_then(Value::as_str)
-            .filter(|p| p.len() <= 4096 && !p.contains("/../") && std::path::Path::new(p).starts_with(&sessions) && p.ends_with(&format!("-{id}.jsonl")) && std::path::Path::new(p).is_file())
-            .map(str::to_owned)
-        else {
-            return;
+        if !report.get("transcript_path").and_then(Value::as_str).is_some_and(|path| !path.contains("/../") && std::path::Path::new(path).starts_with(store.codex_sessions())) {
+            return Ok(());
+        }
+        let record = match crate::conversations::codex_record_of(&store, &me.manifest.cwd, id) {
+            Ok(Some(record)) => record,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                return Err((
+                    "conversation_unread".into(),
+                    format!(
+                        "Conversation {id}, which {}’s Codex reported, couldn’t be checked as its own: not all of the records under {} could be read ({error}). Start the agent again once they can be, or choose its conversation with `oa session use`.",
+                        me.manifest.handle,
+                        store.codex_sessions().display()
+                    ),
+                ));
+            }
         };
-        if crate::conversations::owner(CliKind::Codex, &store, &me.manifest.cwd, id) != crate::conversations::Owner::Its {
-            return;
-        }
-        if self.db.find_agent_by_session(id).ok().flatten().is_some_and(|other| other.agent_id != me.agent_id) {
-            return;
-        }
-        let _ = self.db.update_agent(&me.manifest.tree_id, &me.manifest.handle, |now| {
-            if now.lineage.conversation_id.is_none() {
-                now.lineage.conversation_id = Some(id.to_owned());
-                now.lineage.cli_session_id = Some(id.to_owned());
-                now.lineage.transcript_path = Some(record.clone());
+        #[cfg(test)]
+        AFTER_CODEX_ROLLOUT_LOOKUP.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
             }
         });
-        self.account_conversation(me);
+        let path = record.path_now();
+        // (Whoever has it now: an agent that left it keeps it in its history alone.)
+        let starts = self.lock_conversation_starts();
+        if self.conversation_owner(Some(me), CliKind::Codex, id, &starts)?.is_some() {
+            return Ok(());
+        }
+        let saved = self.db.update_agent_if(&me.manifest.tree_id, &me.manifest.handle, |now| {
+            if !self.heard_stands(me, heard, now) || now.lineage.conversation_id.is_some() {
+                return false;
+            }
+            now.lineage.conversation_id = Some(id.to_owned());
+            now.lineage.conversation_cli = Some(CliKind::Codex);
+            now.lineage.cli_session_id = Some(id.to_owned());
+            now.lineage.transcript_path = path;
+            true
+        });
+        let (now, taken) = saved.map_err(|e| e.refusal())?;
+        if taken {
+            self.broadcast(ServerPush::AgentUpdated(self.view_of(&now)));
+        }
+        drop(starts);
+        if taken {
+            self.account_conversation(&self.record_stands(now, Some(&record), Some(&heard.run.pty_id)));
+        }
+        Ok(())
     }
 
     /// `text`, a prompt the daemon is about to type into run `key`, agent `agent_id`'s (what

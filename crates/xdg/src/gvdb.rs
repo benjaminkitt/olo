@@ -79,7 +79,7 @@ pub fn read(b: &[u8]) -> Result<Db, String> {
         let at = items_at + i * ITEM;
         let key_start = u32_at(table, at + 8)?;
         let key_size = u16_at(table, at + 12)? as u32;
-        let key = slice(b, key_start, key_start + key_size, 1)?;
+        let key = slice(b, key_start, key_start.saturating_add(key_size), 1)?;
         items.push(RawItem {
             parent: u32_at(table, at + 4)?,
             key: String::from_utf8(key.to_vec()).map_err(|_| "a key that isn't UTF-8")?,

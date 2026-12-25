@@ -23,6 +23,7 @@ pub mod cursors;
 pub mod dbus_service;
 pub mod desktop_entry;
 pub mod electron;
+pub mod gvdb;
 pub mod launcher;
 /// The rename that never replaces and the Trash: `olo-files`' (the file
 /// rules Tracker, the Armada daemon and the rest share, with nothing of a

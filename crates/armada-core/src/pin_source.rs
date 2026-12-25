@@ -466,7 +466,9 @@ impl ArmadaEngine {
         let mut asked: Option<(Actor, String, super::activity::PinAsk)> = None;
         {
             let _writing = self.pin_writes.lock().unwrap_or_else(|e| e.into_inner());
-            let pin = self.db.get_pin(&key.0, &key.1).ok().flatten();
+            // (One whose changes before can't be written takes no more, as from a request
+            // ([`Self::pin_writable`]): what this run printed is let go, for the next.)
+            let pin = self.db.get_pin(&key.0, &key.1).ok().flatten().filter(|_| self.pin_writable(&key.0, &key.1).is_ok());
             let mut st = self.sources_lock();
             let Some(k) = st.known.get_mut(key).filter(|k| k.set == set) else {
                 self.sources.poke(&mut st);
@@ -516,7 +518,7 @@ impl ArmadaEngine {
                 }
                 let mut made = pin.clone();
                 made.data = data.clone();
-                super::pin_kind::made(&mut made).map(|()| (data, Some(made)))
+                super::pin_kind::made(&mut made).map(|_| (data, Some(made)))
             });
             match data {
                 Ok((data, made)) => {
@@ -566,9 +568,12 @@ impl ArmadaEngine {
                 pin.source_state = Some(saved);
                 let waits_told = self.pin_waits_told(&key.0, &mut pin, &owner);
                 if self.db.save_pin(&pin).is_ok() {
-                    asked = waits_told.map(|ask| (owner, pin.title.clone(), ask));
-                    let pins = self.db.list_pins(&key.0).unwrap_or_default();
-                    self.pins_pushed(&key.0, &pins);
+                    asked = waits_told.map(|ask| (owner.clone(), pin.title.clone(), ask));
+                    // (Counted before the pins are pushed, which say how far it is counted.)
+                    if failed_first.is_some() {
+                        self.pin_changed(&key.0, &key.1, &pin.title, owner);
+                    }
+                    let _ = self.pins_told(&key.0);
                 }
             }
             // (Its end counted, and whoever waits for it let go (a Run asked), once its pin is
@@ -583,13 +588,8 @@ impl ArmadaEngine {
         if let Some((by, title, ask)) = asked {
             self.pin_asked(&key.0, &by, &key.1, &title, &ask);
         }
-        if let Some((title, _, source)) = failed_first {
-            let (tree, name) = key;
-            let owner = Actor { handle: Some(source.set_by.clone()), ..Actor::default() };
-            self.pin_changed(tree, name, &title, owner);
-            if let Some(kept) = told {
-                self.give_own_words(kept);
-            }
+        if let Some(kept) = told {
+            self.give_own_words(kept);
         }
         self.sources_wake();
     }
@@ -608,8 +608,9 @@ impl ArmadaEngine {
         match ask {
             SourceAsk::Set { command, cwd, every_secs, merge, always } => {
                 let actor = self.actor_of(caller, asking.as_ref());
-                let (title, source) = {
+                {
                     let _writing = self.pin_writes.lock().unwrap_or_else(|e| e.into_inner());
+                    self.pin_writable(&tree_id, &name)?;
                     let mut pin = self.db.get_pin(&tree_id, &name).map_err(dbe)?.ok_or_else(no_pin)?;
                     let Some(agent) = asking.as_ref() else {
                         return Err(("pin_forbidden".into(), format!(
@@ -681,20 +682,30 @@ impl ArmadaEngine {
                     if let Some(Some(Some(pgid))) = was.map(|k| k.running) {
                         let_go(&st, pgid);
                     }
-                    (pin.title, source)
-                };
-                let summary = format!("{} set the source of the pin “{title}”: {} in {}, every {} s{}", agent_said(&actor), source.command_said(), source.cwd, source.every_secs, if source.always { ", always" } else { "" });
-                let payload = serde_json::json!({ "name": name, "title": title, "command": source.command, "cwd": source.cwd, "every_secs": source.every_secs, "merge": source.merge, "always": source.always });
-                let _ = self.emit(&tree_id, actor.agent_id.as_deref(), actor.handle.as_deref(), EventKind::PinSourceSet, summary, payload, None);
-                let pins = self.db.list_pins(&tree_id).map_err(dbe)?;
-                self.pins_pushed(&tree_id, &pins);
+                    drop(st);
+                    // (Told before another may change the pin: each in the order it was done.)
+                    let title = pin.title;
+                    let summary = format!(
+                        "{} set the source of the pin “{title}”: {} in {}, every {} s{}",
+                        agent_said(&actor),
+                        source.command_said(),
+                        source.cwd,
+                        source.every_secs,
+                        if source.always { ", always" } else { "" }
+                    );
+                    let payload = serde_json::json!({ "name": name, "title": title, "command": source.command, "cwd": source.cwd, "every_secs": source.every_secs, "merge": source.merge, "always": source.always });
+                    self.pin_event(&tree_id, &name, EventKind::PinSourceSet, summary, payload, &actor);
+                }
+                // (It runs as set, whether or not the pins can be read to answer with.)
                 self.sources_wake();
+                let pins = self.pins_told(&tree_id).map_err(|e| e.refusal_once_kept())?;
                 Ok(ResponseData::Pins(self.sources_as_they_are(pins)))
             }
             SourceAsk::Pause | SourceAsk::Resume | SourceAsk::Off => {
                 let actor = self.actor_of(caller, asking.as_ref());
-                let title = {
+                {
                     let _writing = self.pin_writes.lock().unwrap_or_else(|e| e.into_inner());
+                    self.pin_writable(&tree_id, &name)?;
                     let mut pin = self.db.get_pin(&tree_id, &name).map_err(dbe)?.ok_or_else(no_pin)?;
                     self.may_work_source(&pin, asking.as_ref())?;
                     let Some(source) = pin.source.as_mut() else {
@@ -709,7 +720,7 @@ impl ArmadaEngine {
                         // (A pause by one above stands as theirs: one below asking it again
                         // changes nothing, and nothing is saved or said.)
                         (SourceAsk::Pause, Some((_, rank))) if rank > mine => {
-                            return Ok(ResponseData::Pins(self.sources_as_they_are(self.db.list_pins(&tree_id).map_err(dbe)?)));
+                            return Ok(ResponseData::Pins(self.sources_as_they_are(self.counted_pins(&tree_id).map_err(dbe)?)));
                         }
                         (SourceAsk::Pause, _) => source.paused_by = Some(agent_said(&actor)),
                         (ask, Some((by, rank))) if rank > mine => {
@@ -740,17 +751,16 @@ impl ArmadaEngine {
                             }
                         }
                     }
-                    pin.title
-                };
-                // (Taken off: an item of Activity's own. Paused or resumed: a change.)
-                if matches!(ask, SourceAsk::Off) {
-                    self.source_taken_off(&tree_id, &name, &title, &actor, None);
-                } else {
-                    self.pin_changed(&tree_id, &name, &title, actor);
+                    drop(st);
+                    // (Taken off: an item of Activity's own. Paused or resumed: a change.)
+                    if matches!(ask, SourceAsk::Off) {
+                        self.source_taken_off(&tree_id, &name, &pin.title, &actor, None);
+                    } else {
+                        self.pin_changed(&tree_id, &name, &pin.title, actor);
+                    }
                 }
-                let pins = self.db.list_pins(&tree_id).map_err(dbe)?;
-                self.pins_pushed(&tree_id, &pins);
                 self.sources_wake();
+                let pins = self.pins_told(&tree_id).map_err(|e| e.refusal_once_kept())?;
                 Ok(ResponseData::Pins(self.sources_as_they_are(pins)))
             }
             SourceAsk::Run => {
@@ -767,7 +777,7 @@ impl ArmadaEngine {
                     }
                 }
                 self.run_now_and_wait(&key)?;
-                Ok(ResponseData::Pins(self.sources_as_they_are(self.db.list_pins(&tree_id).map_err(dbe)?)))
+                Ok(ResponseData::Pins(self.sources_as_they_are(self.counted_pins(&tree_id).map_err(|e| e.refusal_once_kept())?)))
             }
             SourceAsk::Unknown => Err(("invalid_request".into(), "a pin's source is set, paused, resumed, run or taken off: this daemon knows no other ask of it (update it)".into())),
         }
@@ -817,8 +827,8 @@ impl ArmadaEngine {
             Some((from, to)) => format!("{who} gave the pin “{title}” to {to}: its source, {from}'s command, was taken off"),
             None => format!("{who} took off the source of the pin “{title}”"),
         };
-        let payload = by.said_in(serde_json::json!({ "name": name, "title": title, "from": given.map(|g| g.0), "to": given.map(|g| g.1) }));
-        let _ = self.emit(tree, by.agent_id.as_deref(), by.handle.as_deref(), EventKind::PinSourceOff, summary, payload, None);
+        let payload = serde_json::json!({ "name": name, "title": title, "from": given.map(|g| g.0), "to": given.map(|g| g.1) });
+        self.pin_event(tree, name, EventKind::PinSourceOff, summary, payload, by);
     }
 
     /// Pin `key`'s source run now (a run under way waited for instead), and its end waited
@@ -985,8 +995,7 @@ impl ArmadaEngine {
             }
         }
         if taken > 0 {
-            let pins = self.db.list_pins(tree).unwrap_or_default();
-            self.pins_pushed(tree, &pins);
+            let _ = self.pins_told(tree);
         }
         taken
     }
@@ -1177,9 +1186,7 @@ fn runs_when_due(weak: &Weak<ArmadaEngine>, sources: &Arc<Sources>) {
             eng.start_run(key, set, owner, source);
         }
         for tree in pushes {
-            if let Ok(pins) = eng.db.list_pins(&tree) {
-                eng.pins_pushed(&tree, &pins);
-            }
+            let _ = eng.pins_told(&tree);
         }
         if ends {
             return;
@@ -1236,7 +1243,23 @@ mod tests {
     /// Pin `name` of `site` made by `caller` (its owner), its data `data`.
     fn pin_made(eng: &Arc<ArmadaEngine>, caller: &CallerContext, name: &str, data: serde_json::Value) {
         let view = serde_json::json!({ "type": "column", "children": [{ "type": "stat", "label": "N", "value": "{{n}}" }] });
-        let made = ask(eng, caller, Request::PinSet { tree_id: "site".into(), name: name.into(), title: Some(format!("Pin {name}")), view: Some(view), data: Some(data), owner: None, wide: None, pictures: None, look: false, kind: None });
+        let made = ask(
+            eng,
+            caller,
+            Request::PinSet {
+                tree_id: "site".into(),
+                name: name.into(),
+                title: Some(format!("Pin {name}")),
+                view: Some(view),
+                data: Some(data),
+                owner: None,
+                wide: None,
+                pictures: None,
+                look: false,
+                kind: None,
+                board: None,
+            },
+        );
         assert!(made.ok, "{name}: {:?}", made.error);
     }
 
@@ -1315,6 +1338,34 @@ mod tests {
         until("its changed output", || Some(kept(&eng, "ci")).filter(|p| p.data["n"] == 2));
         sams.close();
         until("its thread gone with the person", || (!eng.sources.lock().timer).then_some(()));
+    }
+
+    /// A source runs as it is set, or as it is resumed, though the pins can't be read to answer
+    /// with. (Fault: it was kept, and never ran till something else woke what runs them.)
+    #[test]
+    fn a_source_runs_though_the_pins_cant_be_read_as_it_is_set() {
+        for resumed in [false, true] {
+            let (eng, dir) = test_engine();
+            let work = dir.join("work");
+            site(&eng, &work);
+            let b1 = agent_caller(&eng, "site", "b-1");
+            pin_made(&eng, &b1, "ci", serde_json::json!({ "n": 0 }));
+            let always = SourceAsk::Set { command: vec!["touch".into(), "ran".into()], cwd: None, every_secs: 3600, merge: false, always: true };
+            let what = if resumed {
+                for done in [always, SourceAsk::Run, SourceAsk::Pause] {
+                    let said = source(&eng, &b1, "ci", done);
+                    assert!(said.ok, "{:?}", said.error);
+                }
+                until("what runs it gone as it is paused", || (!eng.sources.lock().timer).then_some(()));
+                std::fs::remove_file(work.join("ran")).unwrap();
+                SourceAsk::Resume
+            } else {
+                always
+            };
+            eng.db.with_conn(|c| c.execute("UPDATE events SET payload_json = '{' WHERE act_key = 'ci'", []).unwrap());
+            assert!(!source(&eng, &b1, "ci", what).ok, "the pins were read; resumed: {resumed}");
+            until(if resumed { "its run as it was resumed" } else { "its run as it was set" }, || work.join("ran").exists().then_some(()));
+        }
     }
 
     /// A run that fails changes no data: the pin says its source is failing, and why (the
@@ -1504,7 +1555,23 @@ mod tests {
         let ana = person("ana");
         // (As `oa pin set` asks it: with its look, which a person's own set doesn't draw; the
         // pins it answers say it, on the pin given.)
-        let given = ask(&eng, &ana, Request::PinSet { tree_id: "site".into(), name: "c".into(), title: None, view: None, data: None, owner: Some("b-2".into()), wide: None, pictures: None, look: true, kind: None });
+        let given = ask(
+            &eng,
+            &ana,
+            Request::PinSet {
+                tree_id: "site".into(),
+                name: "c".into(),
+                title: None,
+                view: None,
+                data: None,
+                owner: Some("b-2".into()),
+                wide: None,
+                pictures: None,
+                look: true,
+                kind: None,
+                board: None,
+            },
+        );
         let Some(ResponseData::Pins(pins)) = given.data else { panic!("{:?}", given.error) };
         let said = pins.iter().find(|p| p.name == "c").and_then(|p| p.source_state.as_ref()).and_then(|s| s.taken_off.clone()).unwrap_or_default();
         assert!(said.contains("b-1's command") && said.contains("b-2 sets one"), "{said:?}");

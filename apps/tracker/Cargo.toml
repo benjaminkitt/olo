@@ -35,7 +35,6 @@ libc = "0.2"
 # the file rules, Find's engine (ripgrep's walker and searcher) with them.
 olo-folder-view.workspace = true
 olo-files.workspace = true
-olo-find.workspace = true
 olo-preview = { workspace = true, features = ["kit"] }
 
 [dev-dependencies]

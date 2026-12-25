@@ -1449,19 +1449,32 @@ fn wrapped(value: &str, per: usize) -> Vec<String> {
     vec![chars[..per].iter().collect(), second]
 }
 
+/// What agents read of `f` in place of its value, when that is a secret:
+/// what its row says while hidden, also while a person has it shown. A
+/// one-time password's code, which is always shown, reads as bullets.
+fn withheld(f: &ItemField) -> Option<String> {
+    match f.field_type {
+        ItemFieldType::Concealed | ItemFieldType::SshKey | ItemFieldType::CreditCardNumber => Some(shown(f, false).0),
+        ItemFieldType::Totp => one_time_code(f).map(|_| agent::MASKED.to_owned()),
+        _ => None,
+    }
+}
+
+/// The code of one-time password `f` now; none when its secret can't be read.
+fn one_time_code(f: &ItemField) -> Option<String> {
+    crate::otp_code(&f.value).or_else(|| f.otp().and_then(|o| o.code.clone()))
+}
+
 /// How a field's value reads.
 fn shown(f: &ItemField, revealed: bool) -> (String, bool) {
-    let masked = || "•".repeat(10);
+    let masked = || agent::MASKED.to_owned();
     match f.field_type {
         ItemFieldType::Concealed | ItemFieldType::SshKey if !revealed => (masked(), true),
-        ItemFieldType::Totp => {
-            let code = crate::otp_code(&f.value).or_else(|| f.otp().and_then(|o| o.code.clone()));
-            match code {
-                Some(c) if c.len() == 6 => (format!("{} {}", &c[..3], &c[3..]), true),
-                Some(c) => (c, true),
-                None => (olo_kit::words::tr("Invalid one-time password secret").into(), false),
-            }
-        }
+        ItemFieldType::Totp => match one_time_code(f) {
+            Some(c) if c.len() == 6 => (format!("{} {}", &c[..3], &c[3..]), true),
+            Some(c) => (c, true),
+            None => (olo_kit::words::tr("Invalid one-time password secret").into(), false),
+        },
         ItemFieldType::CreditCardNumber if !revealed => {
             let digits: String = f.value.chars().filter(|c| c.is_ascii_digit()).collect();
             let last = &digits[digits.len().saturating_sub(4)..];
@@ -1683,7 +1696,8 @@ impl Detail {
     }
 
     /// One field: its label, its value (a link's to open, a secret's
-    /// hidden until shown), and, while the pointer is over it, Copy (and
+    /// hidden until shown, and from agents then too), and, while the
+    /// pointer is over it, Copy (and
     /// Show). A click copies it (a link's value opens it); dragged, it
     /// goes out as its value (onto another app's field). `key` is the
     /// field's id (`url:…` for a website).
@@ -1697,6 +1711,10 @@ impl Detail {
         let label: SharedString = if f.title.is_empty() { edit::kind_label(f.field_type).to_lowercase() } else { f.title.clone() }.into();
         let (value, mono) = shown(f, revealed);
         let value: SharedString = value.replace('\n', " ⏎ ").into();
+        // What agents read of it; and whether the row shows a secret
+        // itself, which is drawn with nothing kept or noted of it.
+        let said: SharedString = withheld(f).map_or_else(|| value.clone(), SharedString::from);
+        let bare = said != value;
         // (A long value read whole, an SSH key's public key or its
         // fingerprint, wraps to a second line rather than being cut where
         // keys differ; a longer one's, an RSA key's, ends with the value's
@@ -1719,10 +1737,10 @@ impl Detail {
         let value_font = move || if mono { style::mono_font(FontWeight::NORMAL) } else { style::ui_font(FontWeight::NORMAL) };
         // (A code's pie turns each second: its row is drawn each time.)
         let face_key = totp.is_none().then(|| style::key((&label, &value, &lines, hovered, link, secret, mono, buttons_w.to_bits(), mark.is_some().then_some(searched), &unoffered)));
-        let (face_label, face_value, face_lines) = (label.clone(), value.clone(), lines.clone());
+        let (face_label, face_lines) = (label.clone(), lines.clone());
         let mut face = canvas(move |g, b| {
             let p = theme::palette();
-            let (label, value) = (&face_label, &face_value);
+            let label = &face_label;
             if hovered {
                 // (Square, as a list's selection is; `BAND_PAD` past the
                 // text and the buttons all round.)
@@ -1754,12 +1772,17 @@ impl Detail {
             let room = (b.right() - x - px(m::WINDOW_INSET)).max(px(0.0));
             let mut v: Option<Bounds<Pixels>> = None;
             for (i, line) in face_lines.iter().enumerate() {
-                let runs = marked(line, mark.as_deref().filter(|_| !secret), value_font(), color, &p);
-                let r = style::label_runs_fit(g, x, b.top() + px(FIELD_VALUE_Y + i as f32 * FIELD_LINE), style::Align::Left, line.clone(), style::PLAIN_SIZE, &runs, room);
+                let y = b.top() + px(FIELD_VALUE_Y + i as f32 * FIELD_LINE);
+                let r = if bare {
+                    style::label_secret_fit(g, x, y, style::Align::Left, line.clone(), style::PLAIN_SIZE, value_font(), color, room)
+                } else {
+                    let runs = marked(line, mark.as_deref().filter(|_| !secret), value_font(), color, &p);
+                    style::label_runs_fit(g, x, y, style::Align::Left, line.clone(), style::PLAIN_SIZE, &runs, room)
+                };
                 v = Some(v.map_or(r, |v| v.union(&r)));
             }
             let v = v.unwrap_or(l);
-            agent::record(g, agent::Node { role: "Label", name: Some(label.clone()), value: Some(value.clone()), bounds: l.union(&v), enabled: true, clickable: true, ..Default::default() });
+            agent::record(g, agent::Node { role: "Label", name: Some(label.clone()), value: Some(said.clone()), bounds: l.union(&v), enabled: true, clickable: true, ..Default::default() });
             // A little pie of the code's time left, a ring round it.
             if let Some(t) = &totp {
                 let left = t.now().1 as f32 / t.period.max(1) as f32;

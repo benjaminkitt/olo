@@ -98,7 +98,7 @@ impl<B: Backend> AnvilState<B> {
         let client = moved.meta().owner.borrow().as_ref().map(|(_, c)| c.clone())?;
         // (Not one kept to another display, under `p` only where it isn't
         // drawn: a Scrolling column past its display's edge.)
-        let elsewhere = |w: &WindowElement| w.meta().confined.borrow().as_ref().is_some_and(|(_, c)| !c.to_f64().contains(p));
+        let elsewhere = |w: &WindowElement| w.kept_to().is_some_and(|c| !c.to_f64().contains(p));
         let target = self.space.elements().rev().filter(|w| *w != moved && !w.meta().covered.get() && !elsewhere(w)).find(|w| self.space.element_bbox(w).is_some_and(|b| b.to_f64().contains(p)))?;
         if target.meta().owner.borrow().as_ref().map(|(_, c)| c) != Some(&client) || target.tab_only() || target.frame_keyboard() {
             return None;

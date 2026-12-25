@@ -13,6 +13,7 @@ pub mod image_view;
 pub mod indicator;
 pub mod key_hint;
 pub mod light;
+pub mod link_text;
 pub mod list;
 pub mod menu_field;
 pub mod month;
@@ -39,7 +40,7 @@ pub mod wrap_table;
 
 pub use alert::{
     ALERT_ICON, ALERT_TEXT_X, ALERT_WIDTH, Alert, AlertChain, AlertFrame, AppAlert, ChainPlaces, Conversation, ConversationField, Leaving, Timeout, Unsaved, WAYS_IN, alert_height, alert_title,
-    alert_width, ask_to_save, button_row, open_alert, open_app_alert, open_app_alert_escaping, open_timed_alert, paragraph, paragraph_height,
+    alert_width, ask_to_save, button_row, message_width, open_alert, open_alert_keeping, open_app_alert, open_app_alert_escaping, open_timed_alert, paragraph, paragraph_height, paragraph_lines,
     save_all::{FailureWords, Goes, Kind, Reason, Report, SaveAll, SaveAllAnswer, SaveAllEvent, SaveAllQuestion, StopCheck, UnsavedDoc, WordedSaveAll, ask_to_save_all, halt_save_all},
     ways_in,
 };
@@ -51,11 +52,12 @@ pub use buttons::{
 pub use charts::{CellGrid, Graph, GridCell, LegendItem, SPECTRUM_LABELS, Series, Spectrum, SpectrumSeries, legend, legend_height, nice_ceiling};
 pub use color::{ColorControl, ColorWell, color_control_height};
 pub use control::{Control, ControlState, DISABLED_OPACITY, control};
-pub use find_bar::{find_bar, find_said};
+pub use find_bar::{find_bar, find_row, find_said};
 pub use image_view::{ImageView, image_view};
 pub use indicator::{INDICATOR_GAP, Indicator, indicators};
 pub use key_hint::KeyHint;
 pub use light::{LIGHT, Light, busy_of, light, light_of, paint as paint_light, paint_busy, paint_turning, ring_of, turning_of};
+pub use link_text::{LinkKind, LinkText, LinkTextEvent, Look as LinkLook, Words, WordsLink, link_text};
 pub use list::{Cell, Column, ColumnListView, HEADER_HEIGHT, ListModel, SortKey, list_height};
 pub use menu_field::{ALL_CHOSEN, MenuField, NONE_CHOSEN, divider_for, line_up};
 pub use month::MonthGrid;
@@ -76,5 +78,5 @@ pub use text_view::{TextView, text_view};
 pub use thumbs::{Thumbnail, ThumbnailPicker};
 pub use timeline::Timeline;
 pub use toolbar::{TOOL, ToolBar};
-pub use views::{BBox, EmptyState, Separator, StringView, Tag, caution_mark, error_mark, heading, inline_error, inline_warning, separator, warning_mark};
+pub use views::{BBox, EmptyState, GROUP_HEADING, GroupHeading, Separator, StringView, Tag, caution_mark, error_mark, group_heading, heading, inline_error, inline_warning, separator, warning_mark};
 pub use wrap_table::{ColumnWidth, SHARE_LEAST, WrapColumn, WrapTable};

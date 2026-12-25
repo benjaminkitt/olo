@@ -39,6 +39,9 @@ pub struct Entry {
     /// broken link is ([`Entry::broken`] is set: nothing here to measure,
     /// follow or open), its Kind "Link to /etc".
     pub leads_out: Option<String>,
+    /// Which item of its host's it is, its disk's number and its own, where the host says
+    /// (`armada://`): what tells it from another that has its name later.
+    pub ident: Option<(u64, u64)>,
     /// The application it starts, when it is a launcher (a `.desktop`
     /// file on this computer). Views show that application's name and
     /// icon, and opening the item starts it (`launchers`).
@@ -562,6 +565,7 @@ fn entry_checked(path: &Path, launchers: Option<&std::sync::OnceLock<olo_xdg::la
         launcher,
         downloading: downloading.map(|(_, total)| total),
         leads_out: None,
+        ident: None,
         shown: Shown::default(),
     }))
 }
@@ -648,6 +652,7 @@ pub fn list_counting(dir: &Path, hidden: bool, count: &std::sync::atomic::Atomic
                 app_icon: Some("network"),
                 downloading: None,
                 leads_out: None,
+                ident: None,
                 launcher: None,
                 shown: Shown::default(),
             })
@@ -1029,7 +1034,7 @@ pub fn open_files(entries: &[Entry], from: Option<OpenedFrom>) {
 fn open_one(e: &Entry, from: Option<&OpenedFrom>, folders: usize) {
     match (from, e.is_dir) {
         (_, false) => open_now(e),
-        (Some(f), true) if folders == 1 => crate::ask(crate::FolderAsk::GoIn { win: f.win, path: e.path.clone() }),
+        (Some(f), true) if folders == 1 => crate::ask(crate::FolderAsk::GoIn { win: f.win, path: e.path.clone(), select: None }),
         (Some(f), true) => crate::holder().open_from(f.win, e.path.clone(), Some(f.path.clone())),
         (None, true) => crate::ask(crate::FolderAsk::Open { path: e.path.clone(), from: None }),
     }
@@ -1222,6 +1227,7 @@ pub(crate) mod tests {
             app_icon: None,
             downloading: None,
             leads_out: None,
+            ident: None,
             launcher: None,
             shown: Shown::default(),
         };

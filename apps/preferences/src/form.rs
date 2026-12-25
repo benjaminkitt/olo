@@ -65,7 +65,7 @@ pub struct Fields {
 
 /// How far what follows a setting (a check box or a radio button and its
 /// note) is under the note (`add`).
-const SETTING_GAP: f32 = 14.0;
+pub const SETTING_GAP: f32 = 14.0;
 
 /// How far apart two columns of boxes are: 20 points, wider than the
 /// boxes' 16 from the window's edge or a tab view's frame, so the gutter
@@ -153,7 +153,7 @@ impl<'a, 'b, 'c> Ui<'a, 'b, 'c> {
     }
 
     /// In each box being built: `set`, the setting as it is now.
-    fn probe(&mut self, set: impl Fn(&mut Settings) + 'static) {
+    pub fn probe(&mut self, set: impl Fn(&mut Settings) + 'static) {
         if self.boxes.is_empty() || !self.resets {
             return;
         }
@@ -379,8 +379,11 @@ impl<'a, 'b, 'c> Ui<'a, 'b, 'c> {
     }
 
     pub fn label(&mut self, text: impl Into<SharedString>) {
-        let enabled = self.enabled;
-        self.add(StringView::new(text).dim(!enabled));
+        let mut words = StringView::new(text);
+        if !self.enabled {
+            words = words.color(olo_kit::style::disabled_text(&olo_kit::theme::palette()));
+        }
+        self.add(words);
     }
 
     /// What `build` adds, set in under a check box by as much as its

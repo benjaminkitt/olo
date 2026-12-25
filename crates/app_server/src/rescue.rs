@@ -325,7 +325,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         ACTIVE.store(true, Ordering::Relaxed);
         self.rescue = Some(Rescue { real, workspace, before, since: Instant::now() });
         // (Now that Rescue is on: its keys are Olo's own, not the person's commands.)
-        self.rebind_keys();
+        self.bind_shortcuts();
         self.brighten_for_rescue();
         self.tell_workspaces();
         self.power_changed();
@@ -473,6 +473,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 let mut s = r.real.clone();
                 s.appearance.effective_theme = self.settings.appearance.effective_theme;
                 s.appearance.night_light_active = self.settings.appearance.night_light_active;
+                s.keyboard.command_keys = self.settings.keyboard.command_keys.clone();
                 s
             }
         }

@@ -219,6 +219,10 @@ pub fn serve(engine: &ArmadaEngine, said: &str, mut reader: BufReader<UnixStream
                 Ok(()) => super::home_files::upload::serve(engine, &dir, &mut reader, &mut out),
                 Err((code, why)) => Some(FileAnswer::refused(code, why)),
             },
+            (FileAsk::HomeTake {}, _) => match super::access::may_use_home_files(engine, principal, people) {
+                Ok(()) => super::home_files::take::serve(engine, &mut reader, &mut out),
+                Err((code, why)) => Some(FileAnswer::refused(code, why)),
+            },
             (FileAsk::Send { name, size, note, pin, file }, Principal::Agent { .. }) => Some(send(engine, principal, &name, size, &note, pin.as_deref(), file, &mut reader, &mut out)),
             // (A picture comes from an agent's own run, its shots; a send names no tree, and a
             // person at the host has none of their own to send for.)
@@ -720,13 +724,19 @@ pub(crate) fn write_message(engine: &ArmadaEngine, agent_id: &str, id: &str, tex
 
 /// Write the handover's readable transcript beside the other files for this
 /// agent. A failed read or write never leaves a partial copy under its name.
-pub(super) fn write_handover_copy(engine: &ArmadaEngine, agent_id: &str, cli: olo_armada_proto::CliKind, source: &Path) -> std::io::Result<(PathBuf, u64)> {
+pub(super) fn write_handover_copy(
+    engine: &ArmadaEngine,
+    agent_id: &str,
+    cli: olo_armada_proto::CliKind,
+    source: &Path,
+    stamp: Option<super::handover_copy::TranscriptStamp>,
+) -> std::io::Result<(PathBuf, u64)> {
     let dir = engine.agent_dir(agent_id, AGENT_FILES).map_err(std::io::Error::other)?;
     let folder = HeldDir::open(&dir)?;
     let name = format!("handover-{}.txt", new_id());
     let bytes = publish_text(&folder, &name, |file| {
         let mut out = std::io::BufWriter::new(file);
-        let bytes = super::handover_copy::write(cli, source, &mut out)?;
+        let bytes = super::handover_copy::write(cli, source, stamp, &mut out)?;
         out.flush()?;
         Ok(bytes)
     })?;
@@ -1630,6 +1640,7 @@ pub(super) mod tests {
                 pictures: None,
                 look: false,
                 kind: None,
+                board: None,
             },
         )
         .unwrap();
@@ -1699,7 +1710,11 @@ pub(super) mod tests {
         };
         let set_with = |view: Option<serde_json::Value>, data: Option<serde_json::Value>, pictures: Option<Vec<(&str, &str)>>, wide: Option<bool>| {
             let pictures = pictures.map(|p| p.into_iter().map(|(key, item_id)| olo_armada_proto::PinPictureSet { key: key.into(), item_id: item_id.into() }).collect());
-            pin_request(&eng, Some("lead"), Request::PinSet { tree_id: "t".into(), name: "shots".into(), title: Some("Shots".into()), view, data, owner: None, wide, pictures, look: false, kind: None })
+            pin_request(
+                &eng,
+                Some("lead"),
+                Request::PinSet { tree_id: "t".into(), name: "shots".into(), title: Some("Shots".into()), view, data, owner: None, wide, pictures, look: false, kind: None, board: None },
+            )
         };
         let set = |view, pictures, wide| set_with(view, None, pictures, wide);
         let both = serde_json::json!({ "type": "pictures", "items": [{ "picture": "before" }, { "picture": "after" }] });

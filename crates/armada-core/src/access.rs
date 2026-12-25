@@ -144,9 +144,14 @@ impl ArmadaEngine {
     /// (kept, a harness agent and not a read-only fork); else the one parentless harness
     /// agent that isn't a fork, where there is exactly one; else none.
     pub(crate) fn tree_owner(&self, tree_id: &str) -> Option<String> {
-        let tree = self.db.get_tree(tree_id).ok()?;
-        let agents = self.db.list_stored_agents(Some(tree_id)).ok()?;
-        lead_of(&tree, &agents).map(|lead| lead.manifest.handle.clone())
+        self.tree_owner_read(tree_id).ok()?
+    }
+
+    /// [`Self::tree_owner`], an error where that can't be read.
+    pub(crate) fn tree_owner_read(&self, tree_id: &str) -> Result<Option<String>, crate::db::DbError> {
+        let tree = self.db.get_tree(tree_id)?;
+        let agents = self.db.list_stored_agents(Some(tree_id))?;
+        Ok(lead_of(&tree, &agents).map(|lead| lead.manifest.handle.clone()))
     }
 
     /// `manifest` with its tree's template for its kind applied (once applied, again changes
@@ -439,7 +444,7 @@ impl ArmadaEngine {
                 }
                 Ok(())
             }
-            Request::AgentHarnessPreview { tree_id, .. } | Request::AgentHarnessChange { tree_id, .. } => self.require_project_owner(me, tree_id),
+            Request::AgentHarnessPreview { tree_id, .. } | Request::AgentHarnessChange { tree_id, .. } | Request::AgentHarnessChangeWithHandover { tree_id, .. } => self.require_project_owner(me, tree_id),
             Request::AgentList { tree_id, .. } => {
                 if tree_id.is_none() {
                     *tree_id = Some(tree.clone());
@@ -689,6 +694,10 @@ impl ArmadaEngine {
             | Request::PinData { tree_id, .. }
             | Request::PinRemove { tree_id, .. }
             | Request::PinFold { tree_id, .. }
+            | Request::PinBands { tree_id, .. }
+            | Request::PinResolve { tree_id, .. }
+            | Request::PinComment { tree_id, .. }
+            | Request::PinComments { tree_id, .. }
             | Request::PinLook { tree_id, .. }
             // (Its own pin's or, the lead, any: the engine says which. An agent's ask taken
             // back is its own; a person's Got It is theirs, never an agent's.)
@@ -699,7 +708,11 @@ impl ArmadaEngine {
             | Request::PinFileRemove { tree_id, .. } => own(tree_id),
             // (Its lead every item; another agent what it sent: `files::request`.)
             Request::DeliveryList { tree_id } | Request::DeliveryRemove { tree_id, .. } => own(tree_id),
-            Request::ActivityList { tree_id, .. } | Request::ActivityMark { tree_id, .. } | Request::ActivityDetail { tree_id, .. } => own(tree_id),
+            Request::ActivityList { tree_id, .. }
+            | Request::ActivityMark { tree_id, .. }
+            | Request::ActivityDetail { tree_id, .. }
+            | Request::ActivitySearch { tree_id, .. }
+            | Request::ActivityShow { tree_id, .. } => own(tree_id),
             Request::BoardGet { tree_id } | Request::BoardAdd { tree_id, .. } | Request::BoardRemove { tree_id, .. } | Request::BoardMove { tree_id, .. } => own(tree_id),
 
             Request::ScreenCreate { assign_agent, .. } => {
@@ -755,6 +768,7 @@ impl ArmadaEngine {
             | Request::PastedList { .. }
             | Request::PastedRemove { .. }
             | Request::FsList { .. }
+            | Request::FsMakeFolder { .. }
             | Request::PathLimitsRemove
             | Request::HostSyncRetry
             | Request::HostScreensUpdate { .. }
@@ -855,6 +869,23 @@ impl ArmadaEngine {
         e.payload = serde_json::to_value(&seen).unwrap_or_default();
     }
 
+    /// An item's detail as agent `me` may read it: who answered as who is here is (how the
+    /// host knew them is a person's to read), and an unknown screen's words only where it may
+    /// read them ([`Self::may_read_unknown_screen_tail`]).
+    fn narrow_activity_detail(&self, me: &StoredAgent, detail: &mut olo_armada_proto::activity::ActivityDetail) {
+        if let Some(olo_armada_proto::activity::DetailAnsweredBy::Person { known_by, .. }) = detail.answered_by.as_mut() {
+            *known_by = None;
+        }
+        if let Some(stalled) = detail.unknown_screen.as_mut() {
+            let handle = (!stalled.handle.is_empty()).then_some(stalled.handle.as_str());
+            if !self.may_read_unknown_screen_tail(me, handle) {
+                stalled.screen_tail.clear();
+                stalled.screen_blank = false;
+                stalled.first_words.clear();
+            }
+        }
+    }
+
     /// Whether agent `me` may read the screen tail and held message words of an unknown-screen
     /// stall belonging to `handle` in its own tree: the tree's lead or an agent strictly above
     /// `handle` alone, never the stalled agent itself or siblings.
@@ -872,16 +903,7 @@ impl ArmadaEngine {
             return;
         }
         if !self.may_read_unknown_screen_tail(me, e.handle.as_deref()) {
-            let count = e.payload.get("messages_kept").and_then(|v| v.as_u64()).unwrap_or(1);
-            if let Some(map) = e.payload.as_object_mut() {
-                map.remove("screen_tail");
-                map.remove("first_words");
-                map.remove("oldest_sender");
-            }
-            if let Some(handle) = e.handle.as_deref() {
-                let kept_said = if count == 1 { "1 message".to_owned() } else { format!("{count} messages") };
-                e.summary = format!("{handle}: {kept_said} kept behind an unknown screen");
-            }
+            unknown_screen_hidden(e);
         }
     }
 
@@ -991,21 +1013,38 @@ impl ArmadaEngine {
                     }
                 }
             }
-            ResponseData::ActivityDetail(detail) => {
-                if let Some(olo_armada_proto::activity::DetailAnsweredBy::Person { known_by, .. }) = detail.answered_by.as_mut() {
-                    *known_by = None;
-                }
-                if let Some(stalled) = detail.unknown_screen.as_mut() {
-                    let handle = (!stalled.handle.is_empty()).then_some(stalled.handle.as_str());
-                    if !self.may_read_unknown_screen_tail(me, handle) {
-                        stalled.screen_tail.clear();
-                        stalled.screen_blank = false;
-                        stalled.first_words.clear();
+            ResponseData::ActivityDetail(detail) => self.narrow_activity_detail(me, detail),
+            // (An item whole, as its row and its detail are each narrowed.)
+            ResponseData::ActivityShown(showing) => {
+                for shown in &mut showing.items {
+                    shown.item.known_by = None;
+                    if let Some(answered) = shown.item.answered_by.as_mut() {
+                        answered.known_by = None;
+                    }
+                    if let Some(detail) = shown.detail.as_mut() {
+                        self.narrow_activity_detail(me, detail);
                     }
                 }
             }
             _ => {}
         }
+    }
+}
+
+/// An unknown-screen stall event (`e`) without what only its agent's lead may read: the
+/// screen's last lines, the held message's words and who sent it, its summary said without
+/// them. What an agent below the lead reads of it, and what a search of Activity finds it
+/// by (`activity::search_text`), so that no one finds it by words they can't read.
+pub(crate) fn unknown_screen_hidden(e: &mut olo_armada_proto::ArmadaEvent) {
+    let count = e.payload.get("messages_kept").and_then(|v| v.as_u64()).unwrap_or(1);
+    if let Some(map) = e.payload.as_object_mut() {
+        map.remove("screen_tail");
+        map.remove("first_words");
+        map.remove("oldest_sender");
+    }
+    if let Some(handle) = e.handle.as_deref() {
+        let kept_said = if count == 1 { "1 message".to_owned() } else { format!("{count} messages") };
+        e.summary = format!("{handle}: {kept_said} kept behind an unknown screen");
     }
 }
 

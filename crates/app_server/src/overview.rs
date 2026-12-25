@@ -874,7 +874,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 panes_out.push(Pane { output: output.name(), workspace: *ws, name, rect, current: *ws == current, new: false });
             }
         }
-        for (cell, c) in cells.iter_mut().zip(crate::hints::LETTERS.chars()) {
+        for (cell, c) in cells.iter_mut().zip(crate::hints::letters()) {
             cell.letter = Some(c);
         }
         (panes_out, cells)
@@ -1266,7 +1266,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 o.hovered = None;
             }
             k => {
-                let chosen = crate::hints::letter(k).and_then(|c| o.cells.iter().find(|cell| cell.letter == Some(c))).map(|c| c.window.clone());
+                let chosen = olo_protocol::letters::current().letter(k).and_then(|c| o.cells.iter().find(|cell| cell.letter == Some(c))).map(|c| c.window.clone());
                 if let Some(w) = chosen {
                     self.pick_from_overview(w, key);
                 }

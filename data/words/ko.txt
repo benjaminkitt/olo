@@ -682,6 +682,9 @@ A screen is an Olo desktop of an agent’s own on the host, with Chrome. Setting
 A script of {} failed (code {}).
 {}의 스크립트가 실패했습니다(코드 {}).
 
+A search takes up to 32 words and filters. Use fewer or shorter words.
+검색에는 단어와 필터를 합해 32개까지 쓸 수 있습니다. 단어 수를 줄이거나 더 짧은 단어를 사용하세요.
+
 A setting comes before any [repository].
 [repository] 구역 앞에 설정이 있습니다.
 
@@ -1953,6 +1956,12 @@ Armada가 처음부터 다시 시작했습니다
 
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
 Armada가 설정을 저장할 수 없습니다: 이 호스트는 Armada를 종료할 때까지 유지되고, 처음부터 다시 시작하면 계속 유지됩니다.
+
+Armada couldn’t confirm which conversation {} is in.
+Armada가 {}의 현재 대화를 확인하지 못했습니다.
+
+Armada couldn’t confirm which conversation {} is in. Choose it in Advanced… ▸ Conversation, then try again.
+Armada가 {}의 현재 대화를 확인하지 못했습니다. 고급… ▸ 대화에서 선택한 후 다시 시도하세요.
 
 Armada couldn’t put the file aside: it may not write in its folder.
 Armada가 파일을 따로 둘 수 없었습니다: 그 폴더에 쓸 권한이 없습니다.
@@ -3562,6 +3571,9 @@ Claude Code and Codex started in a tab of a group whose tabs are in more than on
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
 Claude Code는 자체 훅을 통해 묻고, 훅은 카운트다운 동안 답을 보류합니다. 훅이 물은 내용을 보여 주는 상자에만 답합니다.
 
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+여기서는 Claude Code에 로그인할 수 없습니다. 로그인한 프로그램에서 OAuth를 테스트하세요.
+
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 Claude Code는 자동 승인이 허용한 뒤에도 일부 명령을 사람이 확인하도록 맡깁니다. 루트 폴더(/)에서 삭제하는 명령도 그중 하나입니다. 예로 하면 자동 승인이 카운트다운 후 {} 대신 예라고 답하고, 아무에게도 묻지 않고 실행됩니다.
 
@@ -3687,6 +3699,9 @@ Click and hold
 
 Click pressure:
 클릭 압력:
+
+Click to edit location
+클릭하여 위치 편집
 
 Click with two fingers for a secondary click
 두 손가락으로 보조 클릭
@@ -3901,8 +3916,29 @@ Command palette
 Comment
 주석
 
+Comment Menu
+댓글 메뉴
+
+Comment Role Agent
+에이전트
+
+Comment Role Lead
+리드
+
+Comment Role Person
+사람
+
+Comment on Pin
+핀에 댓글 달기
+
 Comment:
 주석:
+
+Comments
+댓글
+
+Comment…
+댓글…
 
 Compact Context
 컨텍스트 압축
@@ -4150,6 +4186,9 @@ Contacts
 Container images and Flatpak runtimes
 컨테이너 이미지 및 Flatpak 런타임
 
+Content filtered
+콘텐츠 필터링됨
+
 Contents
 내용
 
@@ -4195,6 +4234,9 @@ Cooling
 Copied
 복사됨
 
+Copied a link to the pin “{}”.
+핀 “{}”의 링크를 복사했습니다.
+
 Copied a reference to {}.
 {} 참조를 복사했습니다.
 
@@ -4209,6 +4251,9 @@ other: {0}의 터미널에서 복사함: {1}자
 
 Copied references to {n} items.
 other: 항목 {n}개의 참조를 복사했습니다.
+
+Copied the pin “{}” as text.
+핀 “{}”을(를) 텍스트로 복사했습니다.
 
 Copied the reference to “{}”’s {}.
 ‘{}’의 {} 필드 참조를 복사했습니다.
@@ -4236,6 +4281,9 @@ Copr 프로젝트
 
 Copy
 복사
+
+Copy Activity Reference
+활동 참조 복사
 
 Copy Address
 주소 복사
@@ -4314,6 +4362,9 @@ Copy Version Info
 
 Copy a code no tab is waiting for
 기다리는 탭이 없는 코드 복사
+
+Copy as Text
+텍스트로 복사
 
 Copy the Code That Just Came
 방금 받은 코드 복사
@@ -4987,6 +5038,9 @@ Delete these {} backups? The space only they took is freed; files other backups 
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
 이 백업을 삭제할까요? 이 백업에만 쓰인 공간을 비우며 다른 백업과 공유하는 파일은 유지됩니다. 되돌릴 수 없습니다.
 
+Delete this comment?
+이 댓글을 삭제하시겠습니까?
+
 Delete to the line's start
 줄의 처음까지 삭제
 
@@ -5088,6 +5142,12 @@ Deleting {}: {} of {}
 
 Deleting…
 삭제하는 중…
+
+Delivered to {}
+{}에게 전달됨
+
+Delivered to {} · {}
+{}에게 전달됨 · {}
 
 Deny
 거부
@@ -5775,6 +5835,9 @@ Edit
 
 Edit Account…
 계정 편집…
+
+Edit Comment
+댓글 편집
 
 Edit Event…
 일정 편집…
@@ -6598,6 +6661,9 @@ Find a free hour this week
 Find an app
 앱 찾기
 
+Find in Pins
+핀에서 찾기
+
 Find in document
 문서에서 찾기
 
@@ -7165,8 +7231,8 @@ Rex 호스트에 같은 계정으로 자체 Token Manager를 두면 이 컴퓨�
 Give a new key
 새 키 지정
 
-Give compilers and linkers only spare memory
-컴파일러와 링커에 여유 메모리만 주기
+Background programs give up their memory first
+백그라운드 프로그램이 메모리를 먼저 내놓기
 
 Give it a name.
 이름을 입력하세요.
@@ -7257,6 +7323,15 @@ Go to Folder…
 
 Go to:
 이동 위치:
+
+Goes to the pin “{}”
+핀 “{}”(으)로 이동
+
+Goes to “{}” in the pin “{}”
+핀 “{1}”의 “{0}”(으)로 이동
+
+Goes to “{}” in this pin
+이 핀의 “{}”(으)로 이동
 
 Going:
 진행:
@@ -7411,6 +7486,9 @@ Handle
 Handle:
 핸들:
 
+Handover:
+인계:
+
 Hang Up
 전화 끊기
 
@@ -7539,6 +7617,9 @@ Hide All
 
 Hide Chat List
 채팅 목록 가리기
+
+Hide Comments
+댓글 숨기기
 
 Hide Deskbar
 Deskbar 가리기
@@ -7749,6 +7830,12 @@ Keep less scrollback on {}?
 
 Keep {n} Lines
 other: {n}줄 보관
+
+Kept for {} until it runs again
+{}이(가) 다시 실행될 때까지 보관됨
+
+Kept for {} until they run again
+{}이(가) 각각 다시 실행될 때까지 보관됨
 
 Key Type
 키 유형
@@ -8019,6 +8106,9 @@ Inches of Mercury
 
 Include passwords and sign-ins, sealed with a password
 암호와 로그인 정보 포함 (암호로 보호)
+
+Includes {n} files.
+other: 파일 {n}개 포함.
 
 Includes {}. Built {}. Your windows stay open.
 {} 포함. 빌드 시각: {}. 열어 둔 창은 유지됩니다.
@@ -8515,6 +8605,9 @@ Its harness says it is in this one
 Launch options to remove · {}
 삭제할 실행 옵션 · {}
 
+Looking… ({})
+찾는 중… ({})
+
 Mail closes its window once the message being sent has gone.
 보내는 중인 메시지가 전송되면 Mail이 창을 닫습니다.
 
@@ -8545,14 +8638,47 @@ New items are shared with this project’s agents.
 Next Camera
 다음 카메라
 
+Next New Comment
+다음 새 댓글
+
+Next Pin That Asks
+다음 묻는 핀
+
 No Camera
 카메라 없음
+
+No Comments Yet
+아직 댓글이 없습니다
+
+No Conversation
+대화 없음
 
 No app can use it
 어떤 앱도 사용할 수 없음
 
 No built-in camera
 내장 카메라 없음
+
+No readable transcript was found for the old conversation. The new harness starts without it, and reminders are kept.
+이전 대화에서 읽을 수 있는 기록을 찾지 못했습니다. 새 프로그램은 이전 대화 없이 시작하고 리마인더는 유지됩니다.
+
+Not delivered to {}
+{}에게 전달되지 않음
+
+Not delivered to {}: {}
+{}에게 전달되지 않음: {}
+
+Not delivered: {} are commands and take no messages
+전달되지 않음: {}은(는) 명령이라 메시지를 받지 않습니다
+
+Not delivered: {} has left the project
+전달되지 않음: {}이(가) 프로젝트를 떠났습니다
+
+Not delivered: {} have left the project
+전달되지 않음: {}이(가) 프로젝트를 떠났습니다
+
+Not delivered: {} is a command and takes no messages
+전달되지 않음: {}은(는) 명령이라 메시지를 받지 않습니다
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 표시하지 않습니다. 공유하면 에이전트가 이 키로 SSH에 로그인할 수 있습니다.
@@ -8605,11 +8731,20 @@ Olo의 카메라 서비스가 실행 중입니다(olo-camera.service). 카메라
 Olo’s fan curve
 Olo 팬 곡선
 
+Open Page
+페이지 열기
+
+Open Page…
+페이지 열기…
+
 Open Pictures Folder
 사진 폴더 열기
 
 Open Videos Folder
 비디오 폴더 열기
+
+Opens in your browser
+브라우저에서 열림
 
 Photo
 사진
@@ -8622,6 +8757,9 @@ Public Key
 
 Reading fields…
 필드 읽는 중…
+
+Recorded Conversation · {}
+기록된 대화 · {}
 
 Recording {}
 녹화 중 {}
@@ -8644,11 +8782,32 @@ Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 이 계정을 제거하면 이 호스트의 금고에 있는 암호와 키가 영구 삭제됩니다.
 
+Reopen
+다시 열기
+
+Reopen Pin
+핀 다시 열기
+
 Reply withheld
 응답 보류됨
 
 Reply withheld by the provider
 제공자가 응답을 보류함
+
+Reported Conversation · {}
+보고된 대화 · {}
+
+Resolve
+해결
+
+Resolve Pin
+핀 해결
+
+Resolved
+해결됨
+
+Resolved by {} · {}
+{}님이 해결함 · {}
 
 Reveal
 표시
@@ -8671,6 +8830,9 @@ other: {}의 스크롤 기록이 이제 {n}줄입니다.
 Select an item above to see its fields here.
 위에서 항목을 선택하면 그 필드를 여기에서 봅니다.
 
+Send Comment
+댓글 달기
+
 Setting up the Vault service…
 금고 서비스 설정 중…
 
@@ -8679,6 +8841,21 @@ Share For
 
 Share with project’s agents
 프로젝트 에이전트와 공유
+
+Show Comments
+댓글 보기
+
+Show Fewer
+간략히 보기
+
+Show Pins
+핀 보기
+
+Show the pin
+핀 보기
+
+Show {n} More
+other: {n}개 더 보기
 
 Start Recording
 녹화 시작
@@ -8692,11 +8869,29 @@ That camera isn’t connected.
 The Vault service and its passwords and keys stay on this host.
 금고 서비스와 저장된 암호 및 키는 이 호스트에 그대로 남습니다.
 
+The agent is no longer there.
+에이전트가 더 이상 존재하지 않습니다.
+
 The camera stopped as the video started.
 비디오가 시작될 때 카메라가 멈췄습니다.
 
 The host answered something else.
 호스트가 다른 것을 응답했습니다.
+
+The link couldn’t be opened.
+링크를 열 수 없습니다.
+
+The new harness receives the conversation Armada recorded for {}: {}. Reminders are kept.
+새 프로그램은 Armada가 {}에 대해 기록한 대화를 받습니다: {}. 리마인더는 유지됩니다.
+
+The new harness receives the conversation {} says it is in: {}. Reminders are kept.
+새 프로그램은 {}이(가) 현재 대화라고 보고한 대화를 받습니다: {}. 리마인더는 유지됩니다.
+
+The new harness starts a new conversation.
+새 프로그램은 새 대화를 시작합니다.
+
+The new harness starts a new conversation. Reminders are kept.
+새 프로그램은 새 대화를 시작합니다. 리마인더는 유지됩니다.
 
 The photo couldn’t be saved: {}
 사진을 저장하지 못했습니다: {}
@@ -8725,6 +8920,9 @@ Stopped before anything was changed.
 Install {}, which is held back?
 보류된 {}을(를) 설치할까요?
 
+The thread keeps a line that says you deleted one.
+스레드에는 댓글을 삭제했다는 줄이 남습니다.
+
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 업데이트에 {}이(가) 필요하지만 pacman.conf(IgnorePkg 또는 IgnoreGroup)나 이 검토에서 보류하고 있습니다. 이것이 없으면 업데이트할 수 없습니다.
 
@@ -8752,6 +8950,9 @@ Timer
 Timer:
 타이머:
 
+To comment on a pin, choose Comment… from the pin’s menu.
+핀에 댓글을 달려면 핀의 메뉴에서 댓글…을 선택하십시오.
+
 Update Olo on this computer to see this item’s other fields here.
 이 항목의 다른 필드를 여기에서 보려면 이 컴퓨터의 Olo를 업데이트하세요.
 
@@ -8772,6 +8973,12 @@ pacman의 패키지 캐시를 정리할까요?
 
 Websites
 웹사이트
+
+Write a comment
+댓글 쓰기
+
+Write a comment…
+댓글 쓰기…
 
 Your account can’t read {}.
 사용자 계정에서 {}을(를) 읽을 수 없습니다.
@@ -8860,8 +9067,38 @@ Update the Service
 {n} Lines
 other: {n}줄
 
+{n} changed
+other: {n}개 변경됨
+
+{n} comments
+other: 댓글 {n}개
+
 {n} interrupted downloads
 other: 중단된 다운로드 {n}개
+
+{n} matches
+other: {n}개 일치
+
+{n} new
+other: 새 항목 {n}개
+
+{n} new comments
+other: 새 댓글 {n}개
+
+{n} pins changed since you last looked
+other: 마지막으로 본 이후 핀 {n}개 변경됨
+
+{n} updating
+other: {n}개 업데이트 중
+
+{} are in the middle of a step. Each reads this when its step ends.
+{}은(는) 단계를 진행하는 중입니다. 각자 단계가 끝나면 읽습니다.
+
+{} deleted a comment · {}
+{}님이 댓글을 삭제했습니다 · {}
+
+{} found
+{}개 찾음
 
 {} from {} replaces {}, which is removed.
 {1}의 {0}이(가) {2}을(를) 대체하며, 대체되는 패키지는 제거됩니다.
@@ -9579,6 +9816,84 @@ Launching…
 
 Layout:
 배치:
+
+Keyboard layout:
+키보드 배열:
+
+Keyboard:
+키보드:
+
+Keyboard: {}
+키보드: {}
+
+This Computer: {}
+이 컴퓨터: {}
+
+Other Layouts…
+다른 배열…
+
+Keyboard Layouts
+키보드 배열
+
+Use Layout
+배열 사용
+
+Rare Layouts
+드문 배열
+
+No Layouts Found
+배열을 찾을 수 없음
+
+Language, country or layout
+언어, 국가 또는 배열
+
+Try a language, a country or a layout’s name.
+언어, 국가 또는 배열 이름으로 찾아보세요.
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+Olo가 이 컴퓨터의 키보드 배열 목록을 읽을 수 없습니다.
+
+{n} layouts
+other: 배열 {n}개
+
+{n} layouts. Search finds rare ones too.
+other: 배열 {n}개. 검색하면 드문 배열도 찾을 수 있습니다.
+
+{}: keyboards there use {} too.
+{}의 키보드도 {} 배열을 사용합니다.
+
+Couldn’t load {}. Olo is using {}.
+{} 배열을 불러올 수 없습니다. Olo는 {} 배열을 사용 중입니다.
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+이 컴퓨터의 배열이 이제 {} 배열입니다. Olo는 다음에 시작할 때 이 배열을 사용합니다. 지금 사용하려면 위에서 선택하세요.
+
+This computer also lists {}. To use another layout, choose it above.
+이 컴퓨터에는 {} 배열도 있습니다. 다른 배열을 사용하려면 위에서 선택하세요.
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+이 컴퓨터에는 {} 배열이 있지만 A부터 Z까지 입력할 수 없습니다. Olo는 영어 (미국) 배열을 사용 중입니다.
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+이 컴퓨터에는 {} 배열이 있지만 모두 A부터 Z까지 입력할 수 없습니다. Olo는 영어 (미국) 배열을 사용 중입니다.
+
+The login screen uses this computer’s layout, {}.
+로그인 화면은 이 컴퓨터의 배열인 {} 배열을 사용합니다.
+
+This computer’s keyboard is {}
+이 컴퓨터의 키보드: {}
+
+Olo is set to English (US).
+Olo는 영어 (미국) 배열로 설정되어 있습니다.
+
+Keep English (US)
+영어 (미국) 유지
+
+“{}” uses these keys on this layout.
+이 배열에서는 “{}”에서 이 키를 사용합니다.
+
+No key types {} on this layout.
+이 배열에는 {}을(를) 입력하는 키가 없습니다.
 
 Lead Agent Configuration
 리드 에이전트 설정
@@ -10327,6 +10642,9 @@ Mar
 Mark
 표시
 
+Mark Activity as Read or Unread
+활동을 읽음 또는 읽지 않음으로 표시
+
 Mark All as Read
 모두 읽음으로 표시
 
@@ -10912,6 +11230,9 @@ Name
 Name looked up in
 이름 조회 시간
 
+Name or contents
+이름 또는 내용
+
 Name or text
 이름 또는 내용
 
@@ -11042,6 +11363,9 @@ New Instance
 새 인스턴스
 
 New Item
+새 항목
+
+New Items
 새 항목
 
 New Key
@@ -11305,6 +11629,12 @@ No Jobs Yet
 No Keypad
 키패드 없음
 
+No Matching Items
+일치하는 항목 없음
+
+No Matching Items Yet
+아직 일치하는 항목 없음
+
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete it.
 Olo Agent Armada 바이너리나 systemd 서비스가 설치되어 있지 않습니다. 기존 상태 데이터는 요청대로 보관했습니다. 이 컴퓨터에서 이 항목을 지우려면 ‘호스트 제거’를 클릭하고, 상태 데이터도 삭제하려면 ‘뒤로’로 돌아가 제거 상자를 선택하세요.
 
@@ -11355,6 +11685,9 @@ No Olo Agent Armada installation was found on this host.
 
 No Other Windows
 다른 창 없음
+
+No Paired Devices
+페어링된 기기 없음
 
 No Project
 프로젝트 없음
@@ -13591,6 +13924,12 @@ Passwords: 1Password 동기화
 Passwords’ password is used now: try again.
 현재는 Passwords의 암호를 사용합니다. 다시 시도하세요.
 
+Past Month
+지난 1개월
+
+Past Week
+지난 1주
+
 Paste
 붙여넣기
 
@@ -15526,6 +15865,9 @@ Save Changes
 Save File
 파일 저장
 
+Save Files
+파일 저장
+
 Save Group
 그룹 저장
 
@@ -15778,6 +16120,9 @@ Search
 Search domains:
 검색 도메인:
 
+Search is too long
+검색어가 너무 깁니다
+
 Search:
 검색:
 
@@ -15789,6 +16134,9 @@ Search: name, command, user:, state:, kind:
 
 Search: names, CVEs, kind:, severity:, repo:
 검색: 이름, CVE, kind:, severity:, repo:
+
+Search: words, kind:, by:
+검색: 단어, kind:, by:
 
 Search: words, kind:, result:, since:
 검색: 단어, kind:, result:, since:
@@ -15844,6 +16192,9 @@ Security:
 Security…
 보안…
 
+Seen Items
+확인한 항목
+
 Sees this computer in
 이 컴퓨터를 감지하는 데 걸리는 시간
 
@@ -15867,6 +16218,9 @@ Select All Screens
 
 Select Last Output
 마지막 출력 선택
+
+Select No Activity
+활동 선택 해제
 
 Select None
 선택 해제
@@ -18274,6 +18628,9 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 호스트에서 파일 목록을 기다렸습니다. 업로드를 다시 시작하세요.
 
+The host is still reading its older history, once after an update. This search runs again when that is done.
+호스트가 업데이트 후 한 번 하는 이전 기록 읽기를 아직 진행 중입니다. 끝나면 이 검색을 다시 실행합니다.
+
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 업로드를 마치는 동안 연결이 끊겼습니다. 폴더에서 업로드된 파일을 확인하세요.
 
@@ -19309,8 +19666,8 @@ This will {} and {}.
 This will {}.
 {} 작업을 수행합니다.
 
-Those in the Background list use only spare memory. When memory runs short, they give it up first and slow down.
-배경 목록에 있는 것은 여유 메모리만 사용합니다. 메모리가 부족해지면 가장 먼저 메모리를 내놓고 느려집니다.
+They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
+메모리가 부족하면 느려집니다. 이미 실행 중인 프로그램은 다시 시작할 때까지 지금 메모리를 유지합니다.
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 그러면 그 터미널은 Passwords가 잠기거나 마지막 사용 후 10분이 지날 때까지 내 키를 사용할 수 있습니다. 키 자체는 이 컴퓨터에 남습니다.
@@ -20266,8 +20623,17 @@ Olo 호스트 도우미 업데이트
 Update Olo on the host to attach files to a pin.
 핀에 파일을 첨부하려면 호스트의 Olo를 업데이트하세요.
 
+Update Olo on the host to copy a reference to an item.
+항목 참조를 복사하려면 호스트의 Olo를 업데이트하세요.
+
+Update Olo on the host to mark items read.
+항목을 읽음으로 표시하려면 호스트의 Olo를 업데이트하세요.
+
 Update Olo on the host to place pins.
 핀을 배치하려면 호스트의 Olo를 업데이트하세요.
+
+Update Olo on the host to search Activity.
+활동을 검색하려면 호스트의 Olo를 업데이트하세요.
 
 Update Olo on this computer
 이 컴퓨터의 Olo를 업데이트하세요
@@ -20278,14 +20644,23 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 여기서 변경하려면 이 컴퓨터의 Olo를 업데이트하세요.
 
+Update Olo on this computer to copy a reference to an item.
+항목 참조를 복사하려면 이 컴퓨터의 Olo를 업데이트하세요.
+
 Update Olo on this computer to manage servers for Antigravity.
 Antigravity 서버를 관리하려면 이 컴퓨터의 Olo를 업데이트하세요.
 
 Update Olo on this computer to manage servers for Pi.
 Pi 서버를 관리하려면 이 컴퓨터의 Olo를 업데이트하세요.
 
+Update Olo on this computer to mark items read.
+항목을 읽음으로 표시하려면 이 컴퓨터의 Olo를 업데이트하세요.
+
 Update Olo on this computer to place pins.
 핀을 배치하려면 이 컴퓨터의 Olo를 업데이트하세요.
+
+Update Olo on this computer to search Activity.
+활동을 검색하려면 이 컴퓨터의 Olo를 업데이트하세요.
 
 Update Olo on this host to export non-adjacent actions.
 연속되지 않은 작업을 내보내려면 이 호스트에서 Olo를 업데이트하세요.
@@ -20299,14 +20674,23 @@ Update Olo on {} to attach files to a pin.
 Update Olo on {} to change these here.
 여기서 변경하려면 {}의 Olo를 업데이트하세요.
 
+Update Olo on {} to copy a reference to an item.
+항목 참조를 복사하려면 {}의 Olo를 업데이트하세요.
+
 Update Olo on {} to manage servers for Antigravity.
 Antigravity 서버를 관리하려면 {}의 Olo를 업데이트하세요.
 
 Update Olo on {} to manage servers for Pi.
 Pi 서버를 관리하려면 {}의 Olo를 업데이트하세요.
 
+Update Olo on {} to mark items read.
+항목을 읽음으로 표시하려면 {}의 Olo를 업데이트하세요.
+
 Update Olo on {} to place pins.
 핀을 배치하려면 {}의 Olo를 업데이트하세요.
+
+Update Olo on {} to search Activity.
+활동을 검색하려면 {}의 Olo를 업데이트하세요.
 
 Update Olo on “{}” to clear a screen’s history from here.
 여기서 화면 기록을 지우려면 “{}”의 Olo를 업데이트하세요.
@@ -23251,6 +23635,9 @@ the login service didn’t answer in time
 the newest {}
 최신 {}
 
+the newest {} found
+찾은 최신 {}개
+
 the package {}
 패키지 {}
 
@@ -23635,6 +24022,9 @@ other: 에이전트 {n}개의 소켓이 로그인의 런타임 폴더에 있고,
 {n} archived items aren’t
 other: 보관된 항목 {n}개는 제외
 
+{n} are new.
+other: {n}개가 새 항목입니다.
+
 {n} backups
 other: 백업 {n}개
 
@@ -23800,6 +24190,9 @@ other: {n}개 더 대기 중
 {n} need you
 other: {n}개 확인 필요
 
+{n} new
+other: 새 항목 {n}개
+
 {n} new items in Activity
 other: 활동에 새 항목 {n}개
 
@@ -23859,9 +24252,6 @@ other: 핀 {n}개가 기다리고 있습니다
 
 {n} pins wait for your answer
 other: 핀 {n}개가 답변을 기다립니다
-
-{n} pins you haven’t seen
-other: 아직 보지 않은 핀 {n}개
 
 {n} playing and shown on AirPlay receivers. Click to pause or stop them.
 other: AirPlay 수신기에서 재생·표시 중인 항목 {n}개. 클릭해 일시 정지하거나 중지하세요.
@@ -24427,6 +24817,9 @@ other: {n}개 작업 중
 {} for the next {} hours
 앞으로 {1}시간 동안 {0}
 
+{} found so far
+지금까지 {}개 찾음
+
 {} found · {} items searched · {}
 {}개 찾음 · 항목 {}개 검색 · {}
 
@@ -24633,6 +25026,9 @@ Passwords의 {}(으)로 Passwords가 잠길 때까지 되돌릴 수 있습니다
 
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
 {} 프로그램이 입력 장치를 독점하고 있습니다. 해당 마우스는 가상 포인터를 통해 작동하므로 여기서 바꾼 설정이 적용되지 않습니다.
+
+{} is in the middle of a step. It reads this when the step ends.
+{}은(는) 단계를 진행하는 중입니다. 단계가 끝나면 읽습니다.
 
 {} is installed
 {} 설치됨
@@ -25165,6 +25561,9 @@ other: {} 님이 이 호스트의 스크롤 기록을 {n}줄로 설정했습니�
 {} starts with these the next time it starts: it isn’t restarted for them.
 {}은(는) 다음에 시작할 때 이 설정으로 시작합니다. 이를 위해 다시 시작되지는 않습니다.
 
+{} starts without the old conversation. Its reminders are kept.
+{}이(가) 이전 대화 없이 시작합니다. 리마인더는 유지됩니다.
+
 {} stayed in the Trash.
 휴지통에 남았습니다: {}.
 
@@ -25353,6 +25752,9 @@ other: {} 님이 이 호스트의 스크롤 기록을 {n}줄로 설정했습니�
 
 {} {}, {}, {}
 {2}년 {0} {1}일 {3}
+
+{} · edited
+{} · 편집됨
 
 {} · the fan service is stopped
 {} · 팬 서비스가 중지됨
@@ -29902,8 +30304,8 @@ CPU 배분 맞추기
 The desktop and background work are kept apart
 데스크톱과 백그라운드 작업이 분리되어 있습니다
 
-This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
-세션이 둘로 나뉘어 컴파일러와 링커에 데스크톱이 쓰지 않는 프로세서와 메모리만 배정할 수 있습니다({}의 ‘{}’).
+This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
+세션이 둘로 나뉘어 백그라운드 프로그램에 데스크톱이 쓰지 않는 프로세서와 메모리만 배정할 수 있습니다({}의 ‘{}’).
 
 The session delegation setting is installed
 세션 위임 설정이 설치되어 있습니다
@@ -29911,11 +30313,11 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 설정 이전에 시작했거나 로그인 화면에서 분할을 건너뛰어 이 세션은 나뉘지 않았습니다. Olo 로그인 화면에서 다시 로그인하세요. 여전히 같다면 저널에서 이유를 확인하세요(journalctl -t olo-login).
 
-Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
-Olo 로그인 화면은 세션을 데스크톱과 백그라운드 작업으로 나눌 수 있습니다. 컴파일러와 링커는 CPU가 빌 때 실행되고 메모리가 부족하면 가장 먼저 내놓습니다({}의 ‘{}’). 수정하면 systemd가 분할을 유지하는 데 필요한 설정을 기록합니다. 새 세션부터 적용되므로 다시 로그인하거나 재시작하세요.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo 로그인 화면은 세션을 데스크톱과 백그라운드 작업으로 나눌 수 있습니다. 백그라운드 프로그램은 CPU가 빌 때 실행되고 메모리가 부족하면 가장 먼저 내놓습니다({}의 ‘{}’). 수정하면 systemd가 분할을 유지하는 데 필요한 설정을 기록합니다. 새 세션부터 적용되므로 다시 로그인하거나 재시작하세요.
 
-Builds can't be kept apart from the desktop
-빌드를 데스크톱에서 분리할 수 없습니다
+Background programs can't be kept apart from the desktop
+백그라운드 프로그램을 데스크톱에서 분리할 수 없습니다
 
 Let Olo Divide Sessions
 Olo의 세션 분할 허용
@@ -29983,14 +30385,14 @@ From an earlier login, until you log out. Intel's driver gives its drawing the h
 From an earlier login, until you log out.
 이전 로그인에서 받은 권한이 로그아웃할 때까지 유지됩니다.
 
-Processor {} is kept for the window server
-프로세서 {}은 창 서버 전용입니다
+One core is kept for the window server
+코어 하나는 창 서버 전용입니다
 
 Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
 모든 키 입력과 프레임은 app_server의 루프와 입력 스레드를 거칩니다. 이 코어는 두 스레드만 쓰고 개인 프로그램과 시스템 서비스는 다른 코어를 씁니다.
 
-Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
-프로세서 {}은 app_server의 루프와 입력 스레드 전용입니다({}). 개인 프로그램은 다른 프로세서를 쓰지만 업데이트, 색인, 빌드 같은 시스템 서비스는 여기에서 실행될 수 있습니다. 수정하면 실행 중인 서비스를 옮기고 systemd가 앞으로 나머지 {}개 프로세서에서 시작합니다.
+One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+코어 하나(활성 상태 보기의 {})는 app_server의 루프와 입력 스레드 전용입니다({}). 개인 프로그램은 다른 프로세서를 쓰지만 업데이트, 색인, 빌드 같은 시스템 서비스는 여기에서 실행될 수 있습니다. 수정하면 실행 중인 서비스를 옮기고 systemd가 앞으로 나머지 {}개 프로세서에서 시작합니다.
 
 The system's services can run on the window server's core
 시스템 서비스가 창 서버의 코어를 쓸 수 있습니다
@@ -29998,14 +30400,14 @@ The system's services can run on the window server's core
 No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
 이제 창 서버 전용 코어가 없지만({}) systemd는 아직 다른 프로세서에서만 시스템 서비스를 시작합니다. 수정하면 모두 쓸 수 있습니다.
 
-The system's services are kept off processor {}
-시스템 서비스에서 프로세서 {} 사용이 제외되어 있습니다
+The system's services are kept off one core
+시스템 서비스는 코어 하나를 쓸 수 없습니다
 
 Let Them Back
 이 코어도 허용
 
-The system's services are still kept off it.
-시스템 서비스는 아직 이 코어를 쓸 수 없습니다.
+The system’s services are still kept off one core.
+시스템 서비스는 아직 코어 하나를 쓸 수 없습니다.
 
 Now: {} is scheduling.
 현재 스케줄러: {}
@@ -33127,6 +33529,9 @@ Keep only the latest matching notification
 Layout
 배치
 
+Let go at a side for half the screen, in a corner for a quarter, or at the top for all of it.
+옆 가장자리에서 놓으면 화면 절반, 모서리에서는 ¼, 위쪽에서는 화면 전체를 차지합니다.
+
 Main windows:
 기본 창 수:
 
@@ -33186,6 +33591,9 @@ Show the placement guide when dragging a tab
 
 Skip spacing for a single auto-tiled window
 자동 타일 배치된 창이 하나면 여백 없애기
+
+Snap at screen edges
+화면 가장자리에 맞춤
 
 Spacing
 간격
@@ -34300,14 +34708,77 @@ Edit List…
 The nice value lasts until each program exits.
 각 프로그램이 종료될 때까지 nice 값이 유지됩니다.
 
+Programs they start count too. You can also add one in Activity Monitor.
+이 프로그램이 시작한 프로그램도 포함됩니다. 활성 상태 보기에서도 추가할 수 있습니다.
+
+Limit background programs to some of the cores
+백그라운드 프로그램이 쓰는 코어 제한
+
+Performance cores
+성능 코어
+
+Efficiency cores
+효율 코어
+
+Background programs need at least one core.
+백그라운드 프로그램에는 코어가 하나 이상 필요합니다.
+
+Other programs can use these cores too.
+다른 프로그램도 이 코어를 쓸 수 있습니다.
+
+Other programs can use these cores too. One more performance core is kept for the window server.
+다른 프로그램도 이 코어를 쓸 수 있습니다. 성능 코어 하나는 창 서버용으로 따로 남겨 둡니다.
+
+Other programs can use these cores too. One more core is kept for the window server.
+다른 프로그램도 이 코어를 쓸 수 있습니다. 코어 하나는 창 서버용으로 따로 남겨 둡니다.
+
+These settings can’t be read or changed. Repair or remove {}.
+이 설정을 읽거나 바꿀 수 없습니다. {} 파일을 복구하거나 삭제하세요.
+
+Your programs can use every core.
+개인 프로그램이 모든 코어를 쓸 수 있습니다.
+
+CPU {}
+CPU {}
+
+CPUs {} and {}
+CPU {} 및 {}
+
+started by {}
+{}에서 시작함
+
+background work started by {}
+{}에서 시작한 백그라운드 작업
+
+background work (by its name)
+백그라운드 작업(이름 기준)
+
+a terminal's job, busy for a minute and more
+1분 이상 계속 실행 중인 터미널 작업
+
+Core limit
+코어 제한
+
+As background work, it runs only on {}.
+백그라운드 작업이므로 {}에서만 실행됩니다.
+
+CPUs {}
+CPU {}
+
+{} ({}): {}, as {}
+{} ({}): {}, 이유: {}
+
+Added to the Background list, but Olo isn’t lowering background work now. Turn that on?
+‘백그라운드’ 목록에 추가했지만 지금은 Olo가 백그라운드 작업의 우선순위를 낮추지 않습니다. 이 기능을 켤까요?
+
 Condition:
 조건:
 
 LAVD favors short waits but may slow the desktop during heavy builds.
 LAVD는 대기 시간을 줄이지만 대규모 빌드 중에는 데스크톱이 느려질 수 있습니다.
 
-Reserved processors: {}
-예약된 프로세서: {}
+One core is kept. Activity Monitor shows it as {}.
+코어 하나를 남겨 둡니다. 활성 상태 보기에는 {}(으)로 표시됩니다.
 
 Turn this off if the pointer or keyboard stops responding.
 포인터나 키보드가 응답하지 않으면 끄세요.
@@ -36585,3 +37056,453 @@ other: 잠근 후 원격 세션 {n}개
 
 {}, {} to {}, {}
 {}, {}~{}, {}
+
+Only a file can be shown in Quick Look.
+훑어보기에서는 파일만 표시할 수 있습니다.
+
+Home on {}
+{}의 홈
+
+Not connected to {}.
+{}에 연결되지 않았습니다.
+
+Find stopped: {}
+찾기 중지됨: {}
+
+Find couldn’t start.
+찾기를 시작할 수 없습니다.
+
+The host stopped answering partway through the download.
+다운로드 도중 호스트가 응답을 멈췄습니다.
+
+The host sent something a download can’t read.
+호스트가 다운로드에서 읽을 수 없는 데이터를 보냈습니다.
+
+The host sent a file it didn’t list.
+호스트가 목록에 없던 파일을 보냈습니다.
+
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+파일의 SHA-256이 호스트가 보낸 값과 일치하지 않습니다. 아무것도 다운로드하지 않았습니다.
+
+“{}” couldn’t be replaced: {}
+‘{}’을(를) 바꿀 수 없습니다: {}
+
+“{}” couldn’t be put in place: {}.
+‘{}’을(를) 제자리에 둘 수 없습니다: {}.
+
+Couldn’t start the download.
+다운로드를 시작할 수 없습니다.
+
+{} Info
+{} 정보
+
+Find on {}
+{}에서 찾기
+
+Folder · more than {} items
+폴더 · 항목 {}개 이상
+
+Quick Look downloads the file to this computer first.
+훑어보기는 먼저 파일을 이 컴퓨터로 다운로드합니다.
+
+Downloading from {}…
+{}에서 다운로드 중…
+
+Not enough room on this computer to download it.
+이 컴퓨터에 다운로드할 공간이 부족합니다.
+
+Couldn’t download “{}”
+‘{}’을(를) 다운로드할 수 없습니다
+
+Olo Viewer isn’t on this computer.
+이 컴퓨터에 Olo Viewer가 없습니다.
+
+Some files changed on the host while they were read and weren’t copied: {}.
+일부 파일은 읽는 동안 호스트에서 변경되어 복사하지 않았습니다: {}.
+
+Some items weren’t copied (a device, a socket or a pipe): {}.
+일부 항목은 복사하지 않았습니다(장치, 소켓 또는 파이프): {}.
+
+The originals stay on the host.
+원본은 호스트에 남아 있습니다.
+
+Some originals stay on the host: {}. The others are in its Trash.
+일부 원본은 호스트에 남아 있습니다: {}. 나머지는 호스트의 휴지통에 있습니다.
+
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+‘{}’이(가) 복사된 뒤 호스트에서 변경되었습니다. 호스트의 휴지통에 더 새로운 버전이 있습니다.
+
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+일부 항목이 복사된 뒤 호스트에서 변경되었습니다. 호스트의 휴지통에 더 새로운 버전이 있습니다: {}.
+
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+복사했지만 호스트가 원본을 휴지통으로 옮기는 동안 연결이 끊어졌습니다. 일부는 아직 폴더에 있을 수 있습니다.
+
+“{}” has a name that can’t be sent to the host.
+‘{}’의 이름은 호스트로 보낼 수 없습니다.
+
+Not every item was copied, so the originals stay on the host.
+일부 항목을 복사하지 못해 원본은 호스트에 남아 있습니다.
+
+Update Olo on {} to change files here.
+여기서 파일을 변경하려면 {}의 Olo를 업데이트하세요.
+
+Update Olo on this computer to change files here.
+여기서 파일을 변경하려면 이 컴퓨터의 Olo를 업데이트하세요.
+
+Files can be changed only inside the home folder on {}.
+{}의 홈 폴더 안에서만 파일을 변경할 수 있습니다.
+
+Files can be changed only inside the home folder on this computer.
+이 컴퓨터의 홈 폴더 안에서만 파일을 변경할 수 있습니다.
+
+Only items in the home folder can be changed here.
+여기서는 홈 폴더에 있는 항목만 변경할 수 있습니다.
+
+Empty the Trash on {}?
+{}의 휴지통을 비울까요?
+
+Empty the Trash on this computer?
+이 컴퓨터의 휴지통을 비울까요?
+
+The items in it are deleted for good.
+안에 있는 항목은 영구히 삭제됩니다.
+
+The Trash is empty.
+휴지통이 비어 있습니다.
+
+Only items in the home folder can be copied.
+홈 폴더에 있는 항목만 복사할 수 있습니다.
+
+{} names are already taken.
+이름 {}개가 이미 사용 중입니다.
+
+Couldn’t copy “{}” from {}
+‘{}’을(를) {}에서 복사할 수 없습니다
+
+{} of {} items
+항목 {}/{}개
+
+Items of another host can’t be copied here. Copy them to this computer first.
+다른 호스트의 항목은 여기에 복사할 수 없습니다. 먼저 이 컴퓨터로 복사하세요.
+
+Uploaded, but these couldn’t be moved to the Trash here: {}
+업로드했지만 다음 항목을 여기서 휴지통으로 옮기지 못했습니다: {}
+
+Not every item was uploaded, so the originals stay on this computer.
+일부 항목을 업로드하지 못해 원본은 이 컴퓨터에 남아 있습니다.
+
+Update Olo on {} to find files.
+파일을 찾으려면 {}의 Olo를 업데이트하세요.
+
+Update Olo on {} to make folders.
+폴더를 만들려면 {}의 Olo를 업데이트하세요.
+
+Update Olo on this computer to make folders.
+폴더를 만들려면 이 컴퓨터의 Olo를 업데이트하세요.
+
+Folders can be made only inside the home folder on {}.
+{}의 홈 폴더 안에서만 폴더를 만들 수 있습니다.
+
+Folders can be made only inside the home folder on this computer.
+이 컴퓨터의 홈 폴더 안에서만 폴더를 만들 수 있습니다.
+
+The host gave an unexpected reply.
+호스트가 예기치 않은 응답을 보냈습니다.
+
+Indexing the home folder on {}. Results may be incomplete.
+{}의 홈 폴더를 색인하는 중입니다. 결과가 완전하지 않을 수 있습니다.
+
+Empty Trash…
+휴지통 비우기…
+
+More than {} items
+항목 {}개 이상
+
+Couldn’t copy from {}: {}
+{}에서 복사할 수 없습니다: {}
+
+A name can’t contain “/”.
+이름에 ‘/’를 사용할 수 없습니다.
+
+Couldn’t make a folder here: {}
+여기에 폴더를 만들 수 없습니다: {}
+
+Folder · {n} items
+other: 폴더 · 항목 {n}개
+
+The {n} items in it are deleted for good.
+other: 안에 있는 항목 {n}개가 영구히 삭제됩니다.
+
+Copying
+복사 중
+
+Moving
+이동 중
+
+Duplicating
+복제 중
+
+Changing Files
+파일 변경 중
+
+Copy Queued
+복사 대기 중
+
+Move Queued
+이동 대기 중
+
+Duplicate Queued
+복제 대기 중
+
+Download Queued
+다운로드 대기 중
+
+Empty Trash Queued
+휴지통 비우기 대기 중
+
+Change Queued
+변경 대기 중
+
+Copy Name Conflicts
+복사 이름 충돌
+
+Move Name Conflicts
+이동 이름 충돌
+
+Download Name Conflicts
+다운로드 이름 충돌
+
+Undo in File Manager
+파일 관리자에서 실행 취소
+
+Redo in File Manager
+파일 관리자에서 다시 실행
+
+Calculating…
+계산 중…
+
+Host:
+호스트:
+
+Owner:
+소유자:
+
+Cut Files
+파일 잘라내기
+
+Created:
+만든 날짜:
+
+Modified:
+수정한 날짜:
+
+Permissions:
+권한:
+
+Link to:
+링크 대상:
+
+A path in this download is longer than 4,096 bytes.
+이 다운로드에 4,096바이트보다 긴 경로가 있습니다.
+
+New folders can be made only in your home on this host.
+새 폴더는 이 호스트의 홈 폴더 안에만 만들 수 있습니다.
+
+Nothing was replaced, because the host’s Trash can’t be used. {}
+호스트의 휴지통을 사용할 수 없어 아무것도 대치하지 않았습니다. {}
+
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+이 폴더가 호스트의 휴지통과 다른 디스크에 있어 아무것도 대치하지 않았습니다. 대신 둘 다 유지를 선택하세요.
+
+That’s more than {} items at once. Choose fewer.
+한 번에 {}개를 초과합니다. 더 적게 선택하세요.
+
+The Trash on this host can’t be made: {}.
+이 호스트의 휴지통을 만들 수 없음: {}.
+
+The Trash on this host can’t be opened: {}
+이 호스트의 휴지통을 열 수 없음: {}
+
+The Trash on this host can’t take a record: {}.
+이 호스트의 휴지통에 기록을 남길 수 없음: {}.
+
+The Trash on this host has no free name left for it.
+이 호스트의 휴지통에 사용할 수 있는 이름이 남아 있지 않습니다.
+
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+이 호스트의 휴지통이 홈 폴더 밖으로 연결되어 있어 여기서는 아무것도 옮기지 않습니다.
+
+The Trash’s own folders can’t be changed from here.
+휴지통 자체의 폴더는 여기서 변경할 수 없습니다.
+
+The folder couldn’t be made: {}.
+폴더를 만들 수 없음: {}.
+
+The host couldn’t finish the download. {}.
+호스트가 다운로드를 완료하지 못했습니다. {}.
+
+The host couldn’t read what was asked of it. Start the download again.
+호스트가 요청을 읽지 못했습니다. 다운로드를 다시 시작하세요.
+
+The host’s list of the items to download is damaged, so nothing was downloaded.
+호스트가 보낸 다운로드 항목 목록이 손상되어 아무것도 다운로드하지 않았습니다.
+
+The record of where “{}” came from is damaged.
+‘{}’의 원래 위치 기록이 손상되었습니다.
+
+There’s already an item named “{}” in this folder.
+이 폴더에 이름이 ‘{}’인 항목이 이미 있습니다.
+
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+원래 위치에 이름이 ‘{}’인 항목이 이미 있어 휴지통에 그대로 두었습니다.
+
+There’s no Trash on this host yet.
+이 호스트에는 아직 휴지통이 없습니다.
+
+There’s no free name left for “{}” in this folder.
+이 폴더에 ‘{}’에 사용할 수 있는 이름이 남아 있지 않습니다.
+
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+‘{}’의 원래 위치 기록이 없어 되돌려 놓을 수 없음: {}.
+
+There’s nothing at {}.
+{}에 아무것도 없습니다.
+
+This download has more than 100,000 items. Download fewer at a time.
+이 다운로드의 항목이 100,000개를 초과합니다. 한 번에 더 적게 다운로드하세요.
+
+This download has more than 128 folder levels. Download a folder farther down.
+이 다운로드의 폴더가 128단계를 초과합니다. 더 아래에 있는 폴더를 다운로드하세요.
+
+This download has more than 32 MiB of names. Download fewer at a time.
+이 다운로드의 이름이 모두 32MiB를 초과합니다. 한 번에 더 적게 다운로드하세요.
+
+This download is more than 16 TiB. Download fewer at a time.
+이 다운로드가 16TiB를 초과합니다. 한 번에 더 적게 다운로드하세요.
+
+This host’s home can’t be opened: {}.
+이 호스트의 홈 폴더를 열 수 없음: {}.
+
+Where “{}” came from is on another disk now, so it was left in the Trash.
+‘{}’의 원래 위치가 이제 다른 디스크에 있어 휴지통에 그대로 두었습니다.
+
+You don’t have permission to make a folder in ~/{}.
+~/{}에 폴더를 만들 권한이 없습니다.
+
+You don’t have permission to open {}.
+{}을(를) 열 권한이 없습니다.
+
+Your home folder itself can’t be changed from here.
+홈 폴더 자체는 여기서 변경할 수 없습니다.
+
+Your whole home can’t be downloaded at once. Choose the items in it.
+홈 폴더 전체를 한 번에 다운로드할 수 없습니다. 안에 있는 항목을 선택하세요.
+
+{} isn’t in a folder: part of the way there is a file.
+{}은(는) 폴더 안에 있지 않습니다: 경로의 일부가 파일입니다.
+
+{} leads out of your home, to {}: only your home on this host is shown here.
+{}은(는) 홈 폴더 밖의 {}(으)로 연결됩니다: 여기에는 이 호스트의 홈 폴더만 표시됩니다.
+
+{} leads through links that go round in a loop.
+{}은(는) 서로 순환하는 링크를 거칩니다.
+
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{}은(는) 더 이상 폴더가 아니므로 ‘{}’을(를) 그곳에 되돌려 놓을 수 없습니다.
+
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+~/{}은(는) 폴더가 아니므로 이 호스트의 휴지통을 사용할 수 없습니다.
+
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+‘{}’의 원래 위치는 {}이며 이 호스트의 홈 폴더 밖이므로 여기서 되돌려 놓지 않습니다.
+
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+‘{}’은(는) 이름으로 쓸 수 없습니다: 이름에는 ‘/’가 없어야 하고 ‘.’이나 ‘..’이 아니어야 하며 최대 255바이트입니다.
+
+“{}” can’t be copied into itself.
+‘{}’을(를) 그 자신 안에 복사할 수 없습니다.
+
+“{}” can’t be moved into itself.
+‘{}’을(를) 그 자신 안으로 이동할 수 없습니다.
+
+“{}” changed as it was copied.
+복사하는 동안 ‘{}’이(가) 변경되었습니다.
+
+“{}” couldn’t be copied: {}.
+‘{}’을(를) 복사할 수 없음: {}.
+
+“{}” couldn’t be moved to the Trash: {}.
+‘{}’을(를) 휴지통으로 옮길 수 없음: {}.
+
+“{}” couldn’t be moved: {}.
+‘{}’을(를) 이동할 수 없음: {}.
+
+“{}” couldn’t be put back: {}.
+‘{}’을(를) 되돌려 놓을 수 없음: {}.
+
+“{}” couldn’t be removed: {}.
+‘{}’을(를) 제거할 수 없음: {}.
+
+“{}” couldn’t be renamed: {}.
+‘{}’의 이름을 변경할 수 없음: {}.
+
+“{}” holds another disk’s folder, so it isn’t removed from here.
+‘{}’에 다른 디스크의 폴더가 들어 있어 여기서 제거하지 않습니다.
+
+“{}” holds folders nested more than 128 deep.
+‘{}’에 128단계를 초과하는 중첩 폴더가 있습니다.
+
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+‘{}’에 256단계를 초과하는 중첩 폴더가 있어 여기서 제거하지 않습니다.
+
+“{}” is in the Trash already.
+‘{}’은(는) 이미 휴지통에 있습니다.
+
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+‘{}’이(가) 홈 폴더의 휴지통과 다른 디스크에 있어 휴지통으로 옮길 수 없습니다.
+
+“{}” isn’t in the Trash any more.
+‘{}’이(가) 더 이상 휴지통에 없습니다.
+
+“{}” isn’t the item it was, so it was left as it is.
+‘{}’은(는) 이제 다른 항목이므로 그대로 두었습니다.
+
+The first {} items found. Type more to narrow the search.
+찾은 항목 중 처음 {}개입니다. 더 입력하면 검색 범위가 좁아집니다.
+
+The names of these items are too long to send together. Choose fewer.
+이 항목들의 이름이 너무 길어 한꺼번에 보낼 수 없습니다. 더 적게 선택하세요.
+
+Some items couldn’t be read on the host and weren’t copied: {}.
+일부 항목은 호스트에서 읽을 수 없어 복사하지 않았습니다: {}.
+
+Couldn’t copy from {}. Copy the items there again.
+{}에서 복사할 수 없습니다. 그곳에서 항목을 다시 복사하세요.
+
+Update Olo on this computer to find files.
+파일을 찾으려면 이 컴퓨터의 Olo를 업데이트하세요.
+
+Indexing the home folder. Results may be incomplete.
+홈 폴더를 색인하는 중입니다. 결과가 완전하지 않을 수 있습니다.
+
+Not connected to this computer.
+이 컴퓨터에 연결되지 않았습니다.
+
+Couldn’t copy “{}”
+‘{}’을(를) 복사할 수 없습니다
+
+No items
+항목 없음
+
+{} couldn’t be read: {}.
+{}을(를) 읽을 수 없음: {}.
+
+“{}” can’t be moved to the Trash: its path is too long.
+‘{}’은(는) 경로가 너무 길어 휴지통으로 옮길 수 없습니다.
+
+They couldn’t be read there.
+other: 호스트에서 읽을 수 없었습니다.
+
+They changed while they were read.
+other: 읽는 동안 변경되었습니다.

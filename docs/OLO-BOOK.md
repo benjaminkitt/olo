@@ -655,7 +655,10 @@ doing, and its content isn't drawn again to move.
   `reveal_span(top, bottom)`, `reveal_in_middle(cx, top, bottom)`,
   `set_offset_once_laid_out(..)`. What's asked of it waits for layout
   (the view's height isn't known before); it always lands on whole
-  device pixels. Kept by its view while what it scrolls isn't shown (a
+  device pixels. `reveal_in_middle` shows what is taller than the view
+  from its start, 8 points under the view's top. `reveal_across(cx,
+  left, right)` is the same from side to side, for a word far along a
+  line longer than its view. Kept by its view while what it scrolls isn't shown (a
   list on a tab that isn't chosen), it comes back where it was: each
   commit says where the looper has every scroller, and the display
   thread starts one it hasn't (or let go) from there.
@@ -691,6 +694,15 @@ doing, and its content isn't drawn again to move.
   once and keep the glyphs.
 - Text that's cut short is noted (`olo_kit::cut`): the person gets it
   whole in a tip, and agents read it whole.
+- Text with links in it: a `TextView` with `links(true)` finds and
+  works them in a document or a message. For a label among other
+  controls, find the links yourself and hand them to
+  `widgets::link_text` (a `LinkText`), which draws them in the link
+  ink (a web link underlined), opens a web address on a worker, tells you of a place
+  (`LinkTextEvent::Go { target, keyboard }`: `keyboard` says it was opened from there, so
+  put the keyboard where the link goes), and gives
+  each link a stop of Tab and a `Link` node for agents. Keep one for
+  each place and set its words each time you draw.
 - Typing goes to the view with the keyboard through `TextInput`; you
   will almost never implement it: use `text_field` (a line or a few)
   and `olo_kit::editor` (a document). A view that does implement it
@@ -918,16 +930,17 @@ lets the user accept the checked substitute.
 
 | BeOS | Olo | Notes |
 | --- | --- | --- |
-| `BButton` | `Button::new("OK").default(true).on_click(..)` | `.small()`, `.enabled(false)`, `.pushed(..)` |
+| `BButton` | `Button::new("OK").default(true).on_click(..)` | `.small()`, `.enabled(false)`, `.pushed(..)`; `.count(Some(n), fill)`: how many of what it opens are new, in a disc after its label, as a tab's count |
 | `BCheckBox`, `BRadioButton` | `CheckBox::new(label, on).on_toggle(..)`, `RadioButton::new(label, on).on_select(..)` | `.mixed(true)` |
 | `BTextControl` | `TextControl::new(cx, &field).label("Name:")` | the field is a `Child<TextField>` from `text_field(cx, ..)` |
 | `BTextView` | `text_view`, `olo_kit::editor` | the editor: documents, undo, find, spelling, source code |
 | `BMenuField` | `MenuField::new(id, items, chosen).label(..).on_change(..)` | `MenuField::many(id, items, chosen, none)` for several choices, not a row of check boxes; `.opens_below()` in a head row or a tool bar, where a menu laid over the field would cover what is above it; `.opener(&opener)` for a command that opens the field's menu where a press does; `.said_short(..)` for what a narrow field says whole; `.swatches(..)` for choices that have a colour, a chip before each in the menu and before the closed field's choice, with `.read_as(..)` where agents should read more than the field shows |
-| the Installer's "More Options" latch | `PaneSwitch::new("More Options", open).id("more").on_toggle(..)` | you keep `open` and put the pane under it; the window follows its content |
+| the Installer's "More Options" latch | `PaneSwitch::new("More Options", open).id("more").on_toggle(..)` | you keep `open` and put the pane under it; the window follows its content; `.link()` for the last row of a list that shows only its first few (“Show 3 More”); `.track_focus(&handle)` to give it the keyboard yourself |
 | `BSlider` | `Slider::new(id, value, range).on_change(..)` | `.step`, `.limits`, `.value_text` |
 | `BStatusBar` | `StatusBar::new(fraction).label(..).trailing(..)` | |
 | `BStringView` | `StringView::new(text)` | `.dim(true)`, `.wrap(true)`, `.lines(n)`, `.cut(true)`; `.name(true)` for a file's name, cut in its middle with its extension whole (`BFont::TruncateString`'s `B_TRUNCATE_MIDDLE`) |
-| `BBox` | `BBox::new("Title").child(..)` | `.action("Reset", ..)`; `.folds(id, open, on_toggle)`: its label a latch that opens and closes it, you keep `open` and give it what it holds closed; `.marked(said, ink)`: a dot after its label for what is news in it (a neutral slate, never a status's colour), read by agents as a Status named `said` |
+| `BBox` | `BBox::new("Title").child(..)` | `.action("Reset", ..)`; `.folds(id, open, on_toggle)`: its label a latch that opens and closes it, you keep `open` and give it what it holds closed; `.latch_focus(&handle)` to give that latch the keyboard yourself; `.marked(said, ink)`: a dot after its label for what is news in it (a neutral slate, never a status's colour), read by agents as a Status named `said`; `.lead()`, `.quiet()`: a box that leads or steps back; `.chip(colour, name)`: what it belongs to, never a state; `.checked(said)`: finished with; `.compact(true)`; `.line(trailing)`: folded to its label's row, a few words at its end |
+| | `group_heading(id, label, words, open, on_toggle)` | a heading over a group of what a page holds, set as the sidebar's HOST and AGENTS: a latch, the name in small capitals, what it holds after it |
 | `BScrollView`, `BScrollBar` | `ScrollView::new(&handle).child(..)` | `.horizontal(true)`, `.auto_hide(true)`, `.sticky(item, height, header)` |
 | `BListView`, `BColumnListView` | `ColumnListView::new(cx, id, &model, columns, rows, cell)` | virtual; sort, type-select, drag, context menus; a title sorts only with `.on_sort(..)`, and `Column::no_sort()` for one that sorts nothing; `ListModel::sort_rows(cx, rows, \|row, column\| SortKey)` orders the app's rows by it, as people mean it, the selection following |
 | (none: a segmented control) | `SegmentedControl::new(id, [Segment::new("Sessions").mark(Mark::Terminal), Segment::new("Activity").count(n)], chosen).on_choose(..)` | two to four choices in one sunken trough, each a plate, the chosen one pushed in, in a bar or a header; `.width(w)`; tabs own a panel, this doesn't |
@@ -964,9 +977,42 @@ host's files (one a scheme: `rex://`, `armada://`). Set in a pane of
 your own window (`FolderWin::in_pane`, as the Armada app's file manager
 is), it keeps to the folder you give it, has no menu bar of its own
 (your menu takes its `pane_menu`), and changes nothing unless you say
-it may. Its file rules (the Trash, a copy's name, progress and
-Stop) are `olo-files'`, so a job you run says and does what Tracker's
-would.
+it may (`InPane`'s `changes`, `looks`, `finds` and `incoming_files`).
+Its file rules (the Trash, a copy's name, progress and Stop) are
+`olo-files'`, so a job you run says and does what Tracker's would.
+Tracker's Get Info and Find windows are the view's too
+(`olo_folder_view::info::InfoWin`, `olo_folder_view::find::FindWin`):
+give Find a `FindSource` (where it looks, and how) and Get Info a host's
+`Details`, and they show another computer's files as Tracker shows
+yours.
+
+To show a file in the Viewer over a window of your own, as the file
+panel's Space does, use `olo_kit::look::Look::open(path, over, said)`
+with the handle your window is exported as (`Cx::export_handle`). The
+Viewer asks for the item before or after through `said` (`Said::Step`).
+Where the file is a copy you will remove, or isn't the person's to
+change from there, use `Look::open_copy`: the Viewer then shows it,
+copies from it and saves it elsewhere, and dims whatever would change
+it. Give it, and each `show` after it, what removes the copy when it is
+dropped: the look drops it once the Viewer needs the file no longer, a
+Save As from it done first. `Menu::dim` does that to a menu of your own:
+give it the commands you refuse for now, and their items are dimmed in
+it and in its submenus.
+
+To let another app take items it can't read itself (a host's files
+dragged or copied out of a pane), offer a promise beside them
+(`olo_kit_base::promise::promise`, type `application/x-olo-promise`):
+the app they are dropped or pasted in claims it with a folder of its own
+(`promise::claim`), and your closure is given the claim. (A folder that
+can't be written, or whose disk doesn't answer, is refused before that,
+and a Cut stays good.) Answer it with `take_on`, whose work begins once
+the other app has heard you, or `refuse`, and make the items there with
+progress of your own. Say what the promise is of (`promise::Of`): a
+drag's or a Cut's is claimed once, a Copy's at every paste. The work is
+given what holds that use (`promise::Held`): call `use_up` once anything
+has gone from where it was, and drop it where nothing did, so a Cut can
+be pasted again. Your own paste of the items takes the same hold with
+`promise::hold`. The folder view claims a promise before it reads paths.
 
 An Open panel can confirm files and folders together with
 `FilePanel::open(dir).multiple().with_folders("Upload")`. Double-click

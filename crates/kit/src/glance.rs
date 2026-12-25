@@ -1985,6 +1985,11 @@ mod tests {
         };
 
         use olo_protocol::glance::{self as g, Entry, Request, Requests, Timeline};
+        // (Alone in its program: one that another test starts as a file is written here has it
+        // open to write till it runs, and the last close of it is told as a change.)
+        if crate::lint::own_program("glance::tests::a_provider_wakes_for_its_own_business_only").is_some() {
+            return;
+        }
         const PROVIDER_HANG_GUARD: Duration = Duration::from_secs(75);
         let root = crate::test_dir::new("glance-serve-");
         let dir = root.path().join("glance");

@@ -1034,6 +1034,23 @@ for the later, forwarded launch. Its Rust wrapper guards each line the
 driver prints (75 s) rather than the whole run, so a slow host doesn't
 fail a run that works.
 
+### A test desktop on another keyboard layout (2026-12-22, #222)
+
+- A test desktop never reads this computer's layout. Give it a made-up
+  computer: a folder with `etc/vconsole.conf` (`XKBLAYOUT="de,fr"` and
+  `XKBVARIANT=",bepo"`), named in `OLO_KEYBOARD_ROOT` when the desktop
+  starts, and `"layout_from_computer": true` in its keyboard settings.
+  HACKING, "Keyboard layouts", has the other files it reads.
+- `tsession type` and `tsession key` send the keys of a US keyboard. On
+  Dvorak, `tsession type NAME german` types something else: translate the
+  text to the US keys that type it there first.
+- For a layout xkb can't load, copy `/usr/share/X11/xkb`, break one file
+  in its `symbols`, and start the desktop with `XKB_CONFIG_ROOT` naming
+  the copy.
+- For the login screen, start the desktop with `OLO_GREETER=1` and run
+  `olo-greeter` with `OLO_LOGIN_SOCKET` naming a socket of a stand-in
+  that speaks `olo-login`'s JSON lines.
+
 ### Restart, Shut Down and Sleep on a test desktop asked this computer (2026-12-20, #162)
 
 Until #162, Deskbar's Restart, Shut Down and Sleep asked logind on the
@@ -2118,6 +2135,16 @@ a hand-over at its bound. The wait is a channel the reader sends on (`wishes`), 
 Debug builds check lock order (tracing_mutex): the PTY's are hand-over, then screen, then
 subscribers or wishes; size, then screen; typing, then hand-over. A test that takes them in
 another order panics in a debug build only, so `jato test -p olo-armada-pty` finds it first.
+
+### An SSH channel nobody reads stops its whole session at 100 messages (2026-12-24, #246)
+
+russh keeps up to 100 messages for each open channel. When the next one comes for a channel that
+nobody reads, the session's one task waits, and every other channel of the session with it. So
+a channel held only to keep a program alive must still be read, or its reading half let go
+(`Closing::end` does that). Armada's QUIC bridge writes its log to standard error, which is such
+a channel. The app reads it since #246. An app of 2026.12.23 or before does not, so a bridge
+writes at most 32 warnings in all (`note` in `quic_server.rs`). Keep that bound when you add a log
+line to the bridge.
 
 ### A view drawn offscreen in a test is laid out, not drawn (2026-12-09, ARMADA-HOST-3)
 
@@ -8128,7 +8155,10 @@ this one is, and what differs:
   formatting whole files puts other people's lines in your diff. A `mod` or
   `use` line rustfmt moves is a deletion and an insertion, and you need
   both: taking only the deletion dropped `pub mod offscreen;` from the
-  kit's lib.rs.
+  kit's lib.rs. To check, rustfmt the file from before and the one you
+  kept, both through stdin: the two outputs must be the same. `jato cargo
+  fmt -p PKG` over ten packages changed 162 files of other people's
+  (2026-12-22), so don't run it here.
 - **`perf` counts only under sudo here**: `kernel.perf_event_paranoid`
   is 4 (Ubuntu's), so `perf stat` as the account counts nothing and says
   so; `sudo -n perf stat --no-scale -e instructions:u -p PID -- sleep 10`
@@ -8673,7 +8703,9 @@ above is of the days before). What met:
   where every other catalog is blocks (the key, then its words or its
   `one:`/`other:` lines, a blank line after). A script that treats
   `en.txt` as blocks appends the new keys at its end; put each at its
-  place in byte order instead, and check the order held.
+  place in byte order instead, and check the order held. It also held
+  one line twice, which made that entry twice in every merged catalog;
+  `words` now reads each line once.
 - **`en.txt` is out of byte order on `main`** (2026-12-21, at
   `c49b85928`): 1,095 keys sit before a key that sorts ahead of them, and
   one line is blank.
@@ -8686,10 +8718,12 @@ above is of the days before). What met:
   `State::words` in `crates/interface/src/platform/linux/text_system.rs`
   holds each plain ASCII word until the program ends, whichever call laid
   it out (`shape_line` and `layout_line_now` too), and the window's line
-  cache holds whole lines. Lay out a password with
-  `TextSystem::layout_secret_line` and paint its glyphs with
-  `paint_glyphs`. `keeps_text` (feature `test-support`) says in a test
-  whether either cache holds a text.
+  cache holds whole lines. Draw a password with the kit's
+  `style::label_secret_fit`, or edit it in a `TextField` with
+  `secret(true)`. Both lay it out through
+  `TextSystem::layout_secret_line`, which keeps nothing. `keeps_text`
+  (feature `test-support`) says in a test whether either cache holds a
+  text.
 - **`shape_line` stops a debug build at a line end in its text.** An
   imported item's label, file name or note can hold one: pass it through
   `style::one_line` first.
@@ -10439,3 +10473,39 @@ declares its own packed `HeaderData` and `OpenData`, and its own
 176 bytes) and the offsets of `redir_name` (10,348), `flags` (44) and
 `comment_buffer_w` (68) asserted at compile time. Check them against
 `dll.hpp` when the crate is updated.
+
+## A key added to `app_keys` checks most of the workspace again (2026-12-21)
+
+`crates/protocol/src/app_keys.rs` is in `olo-protocol`, which `olo-kit-base`
+and every kit app build on. A new row there makes the next
+`jato check -p olo-armada` check nearly every crate of the app again. An
+edit to `olo-armada-proto` or `olo-armada-core` costs more: the app's
+build scripts then build the carried daemon in release for x86_64 and
+arm64. A check with none of them skipped ran past 25 minutes on the Armada
+host at a load of 116. Make every `app_keys` change of a bundle in one
+edit, set the three `_SKIP` variables for a type check
+(`OLO_ARMADAD_SKIP`, `OLO_REX_LINK_SKIP`, `OLO_POOL_HOST_SKIP`), and run
+it as a job in the build slot (`oa job run olo NAME --slot build -- …`).
+A foreground shell's tool call ends before such a check does.
+
+## Test scratch on a Btrfs subvolume of its own (2026-12-22)
+
+Every builder's checkout and `$TMPDIR` on the Armada host are in the one
+Btrfs subvolume that is `/home`, and a name made or removed there waits
+for that subvolume's tree while the others build. At a load of 300,
+making and removing 1,000 empty files took 38 s in `$TMPDIR` and 0.28 s
+in a new subvolume beside it. `olo-armada-core`'s 42 `home_` tests took
+586 s in the first and 83 s in the second. Make one with `btrfs
+subvolume create $TMPDIR/sub` (no root needed) and run tests and stages
+with `TMPDIR` there. A rename between two subvolumes fails with `EXDEV`,
+so a test that uses this computer's Trash needs `XDG_DATA_HOME` in the
+same one. Emptied, it is removed with `rmdir`.
+
+## A held Btrfs folder lists what it had when it was opened (2026-12-24)
+
+On Btrfs a folder's descriptor lists the names it had as it was opened. A
+file made there afterwards is missing until `rewinddir` or a new open. On
+tmpfs the same program lists it. Code that holds a folder and lists it
+later opens `.` in it again for that (`home_files::read_names`). A test
+that makes a file from inside a hook does it before the listing's folder
+is opened, or it looks as if the code passed the file over.

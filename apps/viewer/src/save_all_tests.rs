@@ -34,7 +34,7 @@ fn own_program(test: &str) -> bool {
 fn viewer() -> mpsc::Receiver<()> {
     olo_kit::lint::program_that_ends(|app| {
         let (save_video, _) = mpsc::channel();
-        let shared = Arc::new(Shared { look: false, follow: false, copies: Arc::default(), signatures: Mutex::default(), video: Arc::default(), save_video, busy: Mutex::default() });
+        let shared = Arc::new(Shared { look: false, follow: false, view_only: false, copies: Arc::default(), signatures: Mutex::default(), video: Arc::default(), save_video, busy: Mutex::default() });
         let mut hub = Hub { docs: Vec::new(), shared, over: None, watch: None, next: 0, save_all: Default::default() };
         hub.serve(app);
         olo_kit::message_handler(app, move |message, _| hub.message(message));

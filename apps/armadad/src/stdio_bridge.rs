@@ -217,8 +217,8 @@ fn files_channel(sock_path: &std::path::Path, identity: UserIdentity) -> Result<
 /// A person's file manager over the host's home (`--mode folders`,
 /// [`olo_armada_proto::folders`]): as a file's stream, its header's person this bridge's.
 fn folders_channel(sock_path: &std::path::Path, identity: UserIdentity) -> Result<(), String> {
-    use olo_armada_proto::folders::{FOLDERS_HEADER, FolderHeader, MAX_ASK};
-    let said = header_line(MAX_ASK).map_err(|_| "no folders stream's header".to_owned())?;
+    use olo_armada_proto::folders::{FOLDERS_HEADER, FolderHeader, MAX_HEADER};
+    let said = header_line(MAX_HEADER).map_err(|_| "no folders stream's header".to_owned())?;
     let mut header: FolderHeader = serde_json::from_slice(&said).map_err(|e| format!("not a folders stream's header: {e}"))?;
     header.user = Some(identity);
     stream_to_daemon(sock_path, FOLDERS_HEADER, &header)

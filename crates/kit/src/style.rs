@@ -122,8 +122,9 @@ pub fn secondary_text(p: &Palette) -> Hsla {
     secondary_on(p, p.panel_background)
 }
 
-/// A hint in an empty field sits on the paper inside the well.
-pub(crate) fn secondary_on(p: &Palette, ground: Rgba) -> Hsla {
+/// [`secondary_text`] on `ground`: a hint in an empty field sits on the
+/// paper inside the well, a dim row of a list on the list's own ground.
+pub fn secondary_on(p: &Palette, ground: Rgba) -> Hsla {
     let dark = p.mode == olo_theme::ThemeMode::Dark;
     let quiet = olo_theme::mix(p.panel_text, p.panel_background, if dark { 0.37 } else { 0.42 });
     c(olo_theme::readable(quiet, ground, 4.5))
@@ -289,6 +290,11 @@ pub fn neutral_bar(palette: &Palette) -> Hsla {
 /// [`neutral_bar`]'s colour as its bytes: for what is drawn on it ([`ink_on`]).
 pub fn neutral_bar_rgba(palette: &Palette) -> Rgba {
     if palette.mode == olo_theme::ThemeMode::Dark { [0x8c, 0x9d, 0xb3, 0xff] } else { [0x5e, 0x6e, 0x84, 0xff] }
+}
+
+/// The ink of a link's words on `surface`: the palette's blue, readable there (4.5 to 1).
+pub fn link_ink(palette: &Palette, surface: Rgba) -> Hsla {
+    c(olo_theme::readable(palette.hue(olo_theme::Hue::Blue), surface, 4.5))
 }
 
 /// The BeOS sunken well of text fields, lists and scroll views: a dark
@@ -557,6 +563,21 @@ fn paint_label(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, text:
     let baseline = snap_coord(g, center_y + px(font_size * CAP_HEIGHT / 2.0));
     let top = baseline - line.ascent;
     let height = line.ascent + line.descent;
+    // (What Find looks for, marked under the words, as tall as a paragraph's line.)
+    let marked = crate::found::now().map(|found| (found.ranges(&text), found.current)).filter(|(ranges, _)| !ranges.is_empty());
+    let line = match marked {
+        Some((ranges, current)) => {
+            let p = crate::theme::palette();
+            let (fill, ink) = find_mark(&p, current);
+            let half = px(font_size * LINE_HEIGHT / 2.0);
+            for r in &ranges {
+                let mark = snap(g, Bounds::from_corners(point(left + line.x_for_index(r.start), center_y - half), point(left + line.x_for_index(r.end), center_y + half)));
+                fill_rect(g, mark, c(fill));
+            }
+            line.inked(&ranges, c(ink))
+        }
+        None => line,
+    };
     let _ = line.paint(point(left, top), height, g);
     let at = Bounds { origin: point(left, top), size: size(line.width, height) };
     crate::review::text(g, at, baseline, &text, font_size);
@@ -573,10 +594,29 @@ pub fn fit(g: &mut Painter, text: SharedString, font_size: f32, font: &Font, max
 /// [`fit`], where there's no painter (a drag's picture, made as a press
 /// drags): with the window's text system.
 pub fn fit_with(text_system: &olo_interface::WindowTextSystem, text: SharedString, font_size: f32, font: &Font, max_width: Pixels) -> SharedString {
-    let shape = |t: SharedString| {
+    fit_shaped(text, max_width, cut_short, |t| {
         let run = TextRun { len: t.len(), font: font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
         text_system.shape_line(t, px(font_size), &[run], None)
-    };
+    })
+}
+
+/// [`fit`] for a secret's text, `cut` at a byte as it says: none of the
+/// text is kept.
+fn fit_secret_cut(g: &Painter, text: SharedString, font_size: f32, font: &Font, max_width: Pixels, cut: impl Fn(&str, usize) -> String) -> SharedString {
+    fit_shaped(text, max_width, cut, |t| {
+        let run = TextRun { len: t.len(), font: font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
+        g.text_system().shape_secret_line(t, px(font_size), &[run])
+    })
+}
+
+/// [`fit`] for a secret's text, none of which is kept.
+pub(crate) fn fit_secret(g: &Painter, text: SharedString, font_size: f32, font: &Font, max_width: Pixels) -> SharedString {
+    fit_secret_cut(g, text, font_size, font, max_width, cut_short)
+}
+
+/// `text` cut short to fit `max_width`, measured as `shape` shapes it:
+/// `cut` gives what shows of it up to a byte, with its "…".
+fn fit_shaped(text: SharedString, max_width: Pixels, cut: impl Fn(&str, usize) -> String, shape: impl Fn(SharedString) -> olo_interface::ShapedLine) -> SharedString {
     let line = shape(text.clone());
     if line.width <= max_width {
         return text;
@@ -586,9 +626,9 @@ pub fn fit_with(text_system: &olo_interface::WindowTextSystem, text: SharedStrin
     // Shaped as a whole, a cut can still come out a little wider (a
     // kern, a ligature taken apart): one character back until it fits.
     loop {
-        let cut: SharedString = cut_short(&text, end).into();
-        if end == 0 || shape(cut.clone()).width <= max_width {
-            return cut;
+        let shown: SharedString = cut(&text, end).into();
+        if end == 0 || shape(shown.clone()).width <= max_width {
+            return shown;
         }
         end = text[..end].char_indices().next_back().map_or(0, |(i, _)| i);
     }
@@ -1460,6 +1500,27 @@ pub fn label_fit(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, tex
     // Its whole, in a tip for the pointer resting on it.
     g.note_cut(text, at);
     at
+}
+
+/// A line of a secret shown on request (a revealed password, a one-time
+/// code), drawn and cut short as [`label_runs_fit`] does a label, with
+/// nothing noted of it: no tip of what "…" cut off, no review record, and
+/// none of its text in the caches of laid-out lines, which outlive what
+/// showed it. Its caller records what agents read in its place
+/// ([`crate::agent::MASKED`]).
+#[allow(clippy::too_many_arguments)]
+pub fn label_secret_fit(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, text: impl Into<SharedString>, font_size: f32, font: Font, color: Hsla, max_width: Pixels) -> Bounds<Pixels> {
+    // (Not `cut_short`, which leaves out a dash or a stop before the "…":
+    // they are part of a secret.)
+    let cut = |t: &str, end: usize| format!("{}…", t[..olo_interface::before_number(t, end)].trim_end());
+    let shown = fit_secret_cut(g, text.into(), font_size, &font, max_width.max(px(0.0)), cut);
+    let run = TextRun { len: shown.len(), font, color, background_color: None, underline: None, strikethrough: None, size: None };
+    let line = g.text_system().shape_secret_line(shown, px(font_size), &[run]);
+    let left = label_left(g, x, line.width, align);
+    let top = snap_coord(g, center_y + px(font_size * CAP_HEIGHT / 2.0)) - line.ascent;
+    let height = line.ascent + line.descent;
+    let _ = line.paint(point(left, top), height, g);
+    Bounds { origin: point(left, top), size: size(line.width, height) }
 }
 
 /// [`label`] cut to fit `max_width` with its last word kept
@@ -2359,6 +2420,28 @@ pub fn thousands(n: usize) -> String {
 /// A reading rounded to one decimal place in the current language.
 pub fn decimal(v: f64) -> String {
     fixed(v, 1)
+}
+
+/// What Find marks a match with while its bar is open: the fill behind the words, a
+/// translucent yellow, and orange for the match Find is on (`current`); and the ink of the
+/// words on it, whatever theirs was, the same on a panel, a document and a list. The ink is
+/// the primary one. In the dark it is black on the orange, and on the yellow lightened as far
+/// as it needs to read (4.5 to 1) over the lightest of those grounds: in 18 of the 28 looks
+/// the primary ink didn't (One Dark's was 2.6 to 1).
+pub fn find_mark(palette: &Palette, current: bool) -> (Rgba, Rgba) {
+    let ink = palette.panel_text;
+    match (palette.mode == olo_theme::ThemeMode::Dark, current) {
+        (false, true) => ([255, 149, 0, 170], ink),
+        (false, false) => ([255, 210, 64, 105], ink),
+        (true, true) => ([255, 149, 0, 215], olo_theme::BLACK),
+        (true, false) => {
+            let fill = [255, 210, 64, 90];
+            let grounds = [palette.panel_background, palette.document_background, palette.list_background];
+            let marks = grounds.map(|ground| olo_theme::mix(ground, [fill[0], fill[1], fill[2], 255], f32::from(fill[3]) / 255.0));
+            let lightest = marks.into_iter().max_by(|a, b| olo_theme::luminance(*a).total_cmp(&olo_theme::luminance(*b))).unwrap_or(ink);
+            (fill, olo_theme::readable(ink, lightest, 4.5))
+        }
+    }
 }
 
 /// A rubber-band selection rectangle (Tracker, desktop, any list): a

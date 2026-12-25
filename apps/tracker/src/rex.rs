@@ -108,6 +108,7 @@ fn demo_entry(host: &str, dir: &str, name: &str, is_dir: bool, size: u64, age_se
         app_icon: None,
         downloading: None,
         leads_out: None,
+        ident: None,
         launcher: None,
         shown: Shown::default(),
     }
@@ -475,6 +476,7 @@ fn entry_from_json(host: &str, parent_dir: &str, v: &Value) -> Option<Entry> {
         app_icon: None,
         downloading: None,
         leads_out: None,
+        ident: None,
         launcher: None,
         shown: Shown::default(),
     })
@@ -504,6 +506,7 @@ fn entry_at_path_from_json(host: &str, full_path: &str, v: &Value) -> Option<Ent
         app_icon: None,
         downloading: None,
         leads_out: None,
+        ident: None,
         launcher: None,
         shown: Shown::default(),
     })
@@ -657,6 +660,7 @@ fn demo_stat(rex: &RexPath) -> Result<StatResult, String> {
         app_icon: None,
         downloading: None,
         leads_out: None,
+        ident: None,
         launcher: None,
         shown: Shown::default(),
     };
@@ -1532,6 +1536,7 @@ mod tests {
                 app_icon: None,
                 downloading: None,
                 leads_out: None,
+                ident: None,
                 launcher: None,
                 shown: Shown::default(),
             }),

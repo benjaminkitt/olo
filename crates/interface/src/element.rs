@@ -207,6 +207,10 @@ pub struct TextLink {
     pub target: SharedString,
     /// Underlined, in this colour, or not.
     pub underline: Option<crate::Hsla>,
+    /// It has the keyboard: the kit's focus underline under its words, in
+    /// this colour (a point under their descent, as thick as a one-point
+    /// line, under each line it is on), or none.
+    pub focus: Option<crate::Hsla>,
 }
 
 pub(crate) enum Kind {

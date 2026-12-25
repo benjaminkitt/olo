@@ -53,6 +53,8 @@ tempfile = "3"
 
 [dev-dependencies]
 olo-bus = { path = "../../crates/bus" }
+olo-interface = { workspace = true, features = ["test-support"] }
+olo-kit = { workspace = true, features = ["lint"] }
 smol = "2"
 zbus = { version = "5.19", default-features = false, features = ["blocking-api", "async-io"] }
 olo-ssh-sign = { workspace = true, features = ["test-keys"] }

@@ -28,7 +28,9 @@ const MARK: f32 = 9.0;
 /// did before); refused, said at its control (on again) till it is pressed again or its pin
 /// is set again.
 pub(crate) struct Local {
-    pub(super) pin: String,
+    pub(super) of: PinOf,
+    /// The pin's owner at the press: who it is sent to.
+    pub(super) owner: String,
     /// The control: its action, and its grid's row (the grid's place, its key).
     pub(super) action: String,
     pub(super) row: Option<(usize, String)>,
@@ -44,6 +46,8 @@ pub(crate) struct Local {
     pub(super) before: Vec<String>,
     /// Asked, and not answered yet.
     pub(super) asking: bool,
+    /// The pin's fields whose words went with it, by their ids, emptied once it is sent.
+    pub(super) empties: Vec<String>,
 }
 
 /// The press a control shows, as it is now: its host's, or this app's own.
@@ -100,8 +104,8 @@ fn on_control(press: &PinPress, action: &str, row: Option<(usize, &str)>) -> boo
 impl PinsPane {
     /// A press of `pin`'s own controls (no grid row's) on its way: its button's id. Every
     /// control of the pin is off meanwhile: one press at a time.
-    pub(super) fn sending_on(&self, pin: &str) -> Option<&str> {
-        self.locals.values().find(|l| l.pin == pin && l.asking && l.row.is_none()).map(|l| l.button.as_str())
+    pub(super) fn sending_on(&self, pin: &PinInfo) -> Option<&str> {
+        self.locals.values().find(|l| self.is_of(&l.of, pin) && l.asking && l.row.is_none()).map(|l| l.button.as_str())
     }
 
     /// The press the control of `action` (in grid row `row`) shows: this app's own where
@@ -111,7 +115,7 @@ impl PinsPane {
         if self.decided.is_some() {
             return None;
         }
-        let own = self.locals.values().find(|l| l.pin == pin.name && l.action == action && l.row.as_ref().map(|(g, k)| (*g, k.as_str())) == row);
+        let own = self.locals.values().find(|l| self.is_of(&l.of, pin) && l.action == action && l.row.as_ref().map(|(g, k)| (*g, k.as_str())) == row);
         if let Some(own) = own {
             return Some(At { press: own.press.clone(), local: Some(own.asking) });
         }
@@ -124,7 +128,7 @@ impl PinsPane {
         if self.decided.is_some() {
             return None;
         }
-        let own = self.locals.values().filter(|l| l.pin == pin.name && l.row.as_ref().is_some_and(|(g, k)| *g == grid && k == key)).max_by_key(|l| l.press.at);
+        let own = self.locals.values().filter(|l| self.is_of(&l.of, pin) && l.row.as_ref().is_some_and(|(g, k)| *g == grid && k == key)).max_by_key(|l| l.press.at);
         if let Some(own) = own {
             return Some(At { press: own.press.clone(), local: Some(own.asking) });
         }
@@ -252,7 +256,7 @@ impl PinsPane {
         if said.error {
             return Some(olo_kit::widgets::inline_error(said.text));
         }
-        let words = StringView::new(said.text).small(true).dim(!said.agents).wrap(true);
+        let words = self.set.note(said.text).dim(!said.agents).wrap(true);
         let line = match said.mark {
             Mark::Turning | Mark::Busy => {
                 let mark = if said.mark == Mark::Turning { olo_kit::widgets::turning_of(MARK) } else { olo_kit::widgets::busy_of(MARK) };
@@ -269,7 +273,7 @@ impl PinsPane {
                     .into_element()
             }
             Mark::Bar(done, of) => {
-                let bar = self.bar_with_figure(String::new(), olo_kit::tr!("{} of {}", done, of), done as f32 / of as f32, width, &pin.title);
+                let bar = self.bar_with_figure(String::new(), olo_kit::tr!("{} of {}", done, of), done as f32 / of as f32, width, &pin.title, None, "");
                 div().flex().flex_col().gap(px(2.0)).w_full().child(words).child(bar).into_element()
             }
             Mark::None => words.into_element(),
@@ -304,10 +308,15 @@ impl PinsPane {
     }
 
     /// This app's presses its host now shows, or whose pins were set again since (or are
-    /// gone), let go: the host's press is shown in their place.
+    /// gone), let go: the host's press is shown in their place. `pins` are the project's shown,
+    /// and say nothing of another's.
     pub(super) fn locals_settled(&mut self, pins: &[PinInfo]) {
-        self.locals.retain(|_, own| {
-            let Some(pin) = pins.iter().find(|p| p.name == own.pin) else { return false };
+        let mut locals = std::mem::take(&mut self.locals);
+        locals.retain(|_, own| {
+            if !self.is_here(&own.of) {
+                return true;
+            }
+            let Some(pin) = pins.iter().find(|p| self.is_of(&own.of, p)) else { return false };
             if own.asking {
                 return true;
             }
@@ -315,12 +324,14 @@ impl PinsPane {
             let shown = pin.presses.iter().any(|p| !own.before.contains(&p.id) && on_control(p, &own.action, row));
             !shown && (pin.updated_at, pin.data_updated_at) == own.stamps
         });
+        self.locals = locals;
     }
 
     /// A press of `pin`'s control (`action`, in grid row `row`), made now: on its way, its
-    /// serial. A refused one of that control before it goes.
-    pub(super) fn local_press(&mut self, pin: &PinInfo, action: &str, row: Option<(usize, String)>, button: String, ticked: Option<bool>) -> u64 {
-        self.locals.retain(|_, l| !(l.pin == pin.name && l.action == action && l.row == row));
+    /// serial. A refused one of that control before it goes. Sent, it `empties` those fields.
+    pub(super) fn local_press(&mut self, pin: &PinInfo, action: &str, row: Option<(usize, String)>, button: String, ticked: Option<bool>, empties: Vec<String>) -> u64 {
+        let of = self.of(pin);
+        self.locals.retain(|_, l| !(l.of == of && l.action == action && l.row == row));
         self.serial += 1;
         let press = PinPress {
             action: action.to_owned(),
@@ -332,7 +343,8 @@ impl PinsPane {
             ..Default::default()
         };
         let local = Local {
-            pin: pin.name.clone(),
+            of,
+            owner: pin.owner.clone(),
             action: action.to_owned(),
             row,
             button,
@@ -340,6 +352,7 @@ impl PinsPane {
             stamps: (pin.updated_at, pin.data_updated_at),
             before: pin.presses.iter().map(|p| p.id.clone()).collect(),
             asking: true,
+            empties,
         };
         self.locals.insert(self.serial, local);
         self.serial
@@ -352,15 +365,10 @@ impl PinsPane {
         let Some(own) = self.locals.get_mut(&serial) else { return };
         own.asking = false;
         match sent {
-            Ok(receipt) => own.press.receipt = Some(receipt.clone().unwrap_or_else(|| SendReceipt::new(pin_owner(pins, &own.pin), DeliveryStatus::Delivered, ""))),
+            Ok(receipt) => own.press.receipt = Some(receipt.clone().unwrap_or_else(|| SendReceipt::new(own.owner.clone(), DeliveryStatus::Delivered, ""))),
             Err(Some((_, why))) => own.press.failed = Some(why.clone()),
             Err(None) => own.press.failed = Some(olo_kit::words::tr("olo-armadad didn’t answer").to_owned()),
         }
         self.locals_settled(pins);
     }
-}
-
-/// The owner of pin `name`, as `pins` have it.
-fn pin_owner(pins: &[PinInfo], name: &str) -> String {
-    pins.iter().find(|p| p.name == name).map(|p| p.owner.clone()).unwrap_or_default()
 }

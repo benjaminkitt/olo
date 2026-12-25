@@ -27,10 +27,17 @@
 //!   (`via: fork`, nothing asked) where all three hold: the fork's `SessionStart` is its own
 //!   harness's; the branch's record says it is a copy of the conversation recorded; and the
 //!   same harness said `SessionEnd` of that one just before or just after, nothing else of
-//!   it heard between, within [`BRANCH_WITHIN`]. The half heard first is held for the
-//!   other ([`crate::engine`]'s `RunMarks::branch`), and what is held settles at any other
-//!   report of its harness's, at the run's end, or at [`BRANCH_WITHIN`] by a one-shot timer
-//!   armed only while a fork is held: a fork's start alone is asked of a person.
+//!   it heard between, within [`BRANCH_WITHIN`] of each other by when their hooks asked. The
+//!   half heard first is held for the other ([`crate::engine`]'s `RunMarks::branch`), and
+//!   what is held settles at any other report of its harness's, at the run's end, or at
+//!   [`BRANCH_WITHIN`] by a one-shot timer armed only while a fork is held: a fork's start
+//!   alone is asked of a person, whatever is heard once that is decided.
+//! - **In turn.** What a run's hooks say of its conversation waits in the order they asked
+//!   (`RunMarks::heard`, [`Heard`]), each given its place before who sent it is looked for
+//!   ([`Place`]), and each is dealt with against the record as the one before left it: after
+//!   its start has saved that record, one at a time, and kept where a record can't be read or
+//!   written, for the next report, a timer, the run's end or the next start. One whose sender
+//!   is never known parts those around it. A person's choice passes over all of them.
 //! - **Unsure.** Where its harness says it is in another conversation that can't be proven
 //!   its (a `fork` without both halves: an agent started before the daemon gave Claude Code
 //!   the `SessionEnd` hook, Claude Code's `/fork` (which keeps the agent where it was, and
@@ -52,14 +59,18 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use olo_armada_proto::{
-    AgentManifest, AgentState, Asker, CallerContext, CliKind, ConversationChange, ConversationInfo, ConversationUnsure, EventKind, LeftConversation, ResponseData, ServerPush, now_ms,
+    AgentManifest, AgentState, Asker, CallerContext, CliKind, ConversationChange, ConversationInfo, ConversationUnsure, EventKind, LeftConversation, Principal, ResponseData, ServerPush,
+    SessionLineage, now_ms,
 };
 use serde_json::{Value, json};
 
 use super::{ArmadaEngine, RunWork, process_below};
-use crate::conversations::{Owner, Store, claude_derived_from, claude_forked_from, head_objects};
-use crate::db::StoredAgent;
+use crate::conversations::{HeldConversation, MANAGED_UNVERIFIED, Owner, RecordFile, Store, claude_derived_from, claude_forked_from, head_objects, managed_record, path_kept};
+use crate::db::{DbError, StoredAgent};
 use crate::harness::claude_project_key;
+
+/// A refusal: its code, and why in words.
+type Refusal = (String, String);
 
 /// The programs a hook may be run by between it and its harness, by their names.
 const SHELLS: &[&str] = &["sh", "bash", "dash", "zsh", "ksh", "mksh", "ash", "busybox", "brush", "fish"];
@@ -90,22 +101,182 @@ pub(super) const BRANCH_WITHIN: Duration = Duration::from_secs(2);
 /// Why a fork that isn't proven its `/branch` is asked of a person.
 const FORK_UNSAID: &str = "its harness forked or branched the conversation, and which of the two it is in isn't said";
 
+/// What became of the reports that wait of a run ([`ArmadaEngine::heard_taken`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Taken {
+    /// None waits any more.
+    All,
+    /// Some do: its start hasn't saved its record, or the first one's sender is looked for.
+    Waiting,
+}
+
 /// Half a `/branch` heard, waiting for the other (`RunMarks::branch`; see the module).
 #[derive(Clone, Debug)]
 pub(super) enum Branch {
     /// Its harness, `claude` process `harness`, said `SessionEnd` of `left`, the conversation
     /// recorded.
-    Ended { left: String, harness: i32, at: Instant },
-    /// Its harness said `SessionStart` `source: fork` under `to`, whose record says it is a
-    /// copy of `from`, the conversation recorded.
-    Forked { from: String, to: String, harness: i32, at: Instant },
+    Ended { left: String, harness: i32, at: Instant, agent_id: String, cli: CliKind, pty_id: String, conversation_since_ms: Option<i64> },
+    /// Its harness said `SessionStart` `source: fork` under `to`, `from` the conversation
+    /// recorded. `why`: why it can't be followed, in words, whatever else is heard; None
+    /// where `to`'s record says it is a copy of `from`.
+    /// `since`: the run that said so ([`ReportRun`]), whatever run its marks are by then.
+    /// `paired`: its other half was heard too, and the record is to be moved to it.
+    /// Held until the record says what became of it: a save that failed loses nothing.
+    Forked {
+        from: Option<String>,
+        to: String,
+        harness: i32,
+        at: Instant,
+        agent_id: String,
+        cli: CliKind,
+        pty_id: String,
+        since: Instant,
+        conversation_since_ms: Option<i64>,
+        why: Option<String>,
+        paired: bool,
+    },
+}
+
+impl Branch {
+    /// Whether what becomes of it is known, and only the record doesn't say it yet: a fork to
+    /// be followed, or asked about.
+    fn decided(&self) -> bool {
+        matches!(self, Self::Forked { paired: true, .. } | Self::Forked { why: Some(_), .. })
+    }
+}
+
+/// A report of a run's conversation, waiting its turn with the others of its run
+/// (`RunMarks::heard`): each is dealt with in the order they were heard, and kept until the
+/// record says what became of it ([`ArmadaEngine::heard_taken`]).
+#[derive(Clone, Debug)]
+pub(super) struct Heard {
+    /// Which of its run's it is.
+    serial: u64,
+    said: Said,
+    /// When its hook asked, by the engine's clock, as it was given its place.
+    at: Instant,
+    pub(super) run: ReportRun,
+    agent_id: String,
+    cli: CliKind,
+    /// Whose it is. None while that is looked for: what was heard after it waits for it.
+    own: Option<Own>,
+}
+
+/// What a report says of its run's conversation.
+#[derive(Clone, Debug)]
+enum Said {
+    /// A `SessionStart`: the `first` of its run, or a later one, known as it is dealt with.
+    Began { report: Value, first: Option<bool> },
+    /// `SessionEnd` of this conversation.
+    Ended(String),
+    /// Nothing, which says that what came before it and what comes after are no two halves
+    /// of a `/branch`.
+    Between,
+}
+
+impl Heard {
+    /// Whether it settles what is `held` of a `/branch` (`own`: whose it is): its harness's
+    /// next word, or one that may be, its sender not known; a fork into another conversation
+    /// than the one held; or one into the conversation just left, which is no fork of it. Its
+    /// `SessionEnd` of the one a fork was made from is that fork's other half, which is
+    /// `paired` with it.
+    fn settles(&self, own: &Own, held: &mut Branch) -> bool {
+        match (&self.said, held) {
+            (Said::Began { report, .. }, _) if report.get("source").and_then(Value::as_str) != Some("fork") => *own != Own::Not,
+            (Said::Began { report, .. }, Branch::Forked { to, .. }) => *own != Own::Not && session_of(report) != Some(to),
+            (Said::Began { report, .. }, Branch::Ended { left, .. }) => *own != Own::Not && session_of(report) == Some(left),
+            (Said::Ended(left), Branch::Forked { from, harness, at, agent_id, cli, pty_id, paired, .. }) => {
+                *paired =
+                    from.as_deref() == Some(left) && *own == Own::Its(*harness) && apart(*at, self.at) <= BRANCH_WITHIN && *agent_id == self.agent_id && *cli == self.cli && *pty_id == self.run.pty_id;
+                true
+            }
+            (Said::Ended(_), Branch::Ended { .. }) => false,
+            (Said::Between, _) => true,
+        }
+    }
+
+    /// Nothing more is known of it: it says that what is before it and after are no two halves.
+    fn stands_between(&mut self) {
+        self.said = Said::Between;
+        self.own = Some(Own::Unknown("whose it is was never known".into()));
+    }
+}
+
+/// The report [`ArmadaEngine::heard_till_stuck`] stopped at, and why. It still waits, as do
+/// those heard after it.
+struct Stuck {
+    run: ReportRun,
+    serial: u64,
+    why: Refusal,
+}
+
+/// A hook's place among what its run's hooks said, given it as it asked, before anything was
+/// looked up ([`ArmadaEngine::place_heard`]): those after it wait till its sender is known.
+/// Let go before that, it stands between them.
+pub(super) struct Place<'a> {
+    engine: &'a ArmadaEngine,
+    key: (String, String),
+    /// The run its hook asked from.
+    pub(super) run: ReportRun,
+    /// Which report it is, till its sender is known. None of one that need not wait.
+    serial: Option<u64>,
+}
+
+impl Place<'_> {
+    /// It is no report of its agent's harness, and says nothing: those after it go on.
+    pub(super) fn passed_over(mut self) {
+        self.known(None);
+        self.engine.heard_now(&self.key);
+    }
+
+    /// Whose it is: `own`, or None of one that says nothing. From another program only a
+    /// `SessionStart` says something; any other whose sender couldn't be told stands between
+    /// those around it.
+    fn known(&mut self, own: Option<Own>) {
+        let Some(serial) = self.serial.take() else { return };
+        self.engine.with_report_run(&self.key, &self.run, |m| {
+            // (Its run may have been settled for the next start since.)
+            let Some(at) = m.heard.iter().position(|one| one.serial == serial && one.own.is_none()) else { return };
+            let began = matches!(m.heard[at].said, Said::Began { .. });
+            match own {
+                None => drop(m.heard.remove(at)),
+                Some(Own::Not) if !began => drop(m.heard.remove(at)),
+                Some(Own::Unknown(_)) if !began => m.heard[at].stands_between(),
+                own => m.heard[at].own = own,
+            }
+        });
+    }
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        let Some(serial) = self.serial.take() else { return };
+        self.engine.with_report_run(&self.key, &self.run, |m| m.heard.iter_mut().filter(|one| one.serial == serial && one.own.is_none()).for_each(Heard::stands_between));
+        self.engine.heard_now(&self.key);
+    }
+}
+
+/// What became of a report as its record was to be written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Written {
+    /// Followed, or marked unsure, at this time.
+    At(i64),
+    /// Nothing was to be written of it, or no longer.
+    Nothing,
+    /// Nothing yet: the conversation recorded was changed after the record was read.
+    Moved,
+}
+
+/// How far apart `a` and `b` are, whichever was first.
+fn apart(a: Instant, b: Instant) -> Duration {
+    a.max(b).duration_since(a.min(b))
 }
 
 /// Whose a hook's report is ([`ArmadaEngine::report_is_own`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Own {
-    /// The agent's harness's own.
-    Its,
+    /// The agent's harness's own, which is this process (0 for Codex's: not looked for).
+    Its(i32),
     /// Another program's in its run: a nested harness, a tool's.
     Not,
     /// It couldn't be told, and why.
@@ -150,8 +321,25 @@ fn harness_program(cli: CliKind) -> Option<&'static str> {
     }
 }
 
-fn key_of(stored: &StoredAgent) -> (String, String) {
+pub(super) fn key_of(stored: &StoredAgent) -> (String, String) {
     (stored.manifest.tree_id.clone(), stored.manifest.handle.clone())
+}
+
+/// Why Codex's conversation `id` can't be taken for one of folder `cwd`'s.
+pub(super) fn codex_unverified(id: &str, cwd: &str) -> (String, String) {
+    ("not_its_conversation".into(), format!("Codex has no single verified record of conversation {id} in {cwd}. Choose its full conversation ID."))
+}
+
+/// Why conversation `id` can't be taken from `other`, whose it is now.
+fn another_agents(id: &str, other: &str) -> (String, String) {
+    ("not_its_conversation".into(), format!("{id} is {other}'s conversation now: two harnesses in one conversation write over each other"))
+}
+
+/// Whether the conversation `stored` names never began: the daemon named it as it started the
+/// agent last, and its harness has no record of it in `store`. A start begins afresh instead.
+pub(super) fn never_began(stored: &StoredAgent, store: &Store) -> bool {
+    let recorded = stored.lineage.conversation_id.as_deref().filter(|_| stored.lineage.fresh_unconfirmed);
+    recorded.is_some_and(|id| !crate::harness::probe_conversation(stored.manifest.cli, store, &stored.manifest.cwd, id).found)
 }
 
 fn session_of(report: &Value) -> Option<&str> {
@@ -213,15 +401,31 @@ fn begun_from(project: &Path, from: &[String], since_ms: Option<i64>) -> Vec<(St
         .collect()
 }
 
-/// Of `written` (when each record was last written, and its conversation's id), the one
-/// written last, where none other was written at the same moment.
-fn written_last<'a>(written: impl Iterator<Item = (i64, &'a String)>) -> Option<String> {
-    let mut all: Vec<(i64, &String)> = written.collect();
-    all.sort();
-    match all.as_slice() {
-        [.., (before, _), (last, id)] if last > before => Some((*id).clone()),
-        _ => None,
-    }
+/// Of `held`, those whose files were written last: one, unless another was at the same moment.
+/// All of them where when one was isn't known.
+fn written_last<'a>(held: &[&'a HeldConversation]) -> Vec<&'a HeldConversation> {
+    let last = held.iter().map(|one| one.written).max().flatten();
+    let known = held.iter().all(|one| one.written.is_some());
+    held.iter().filter(|one| !known || one.written == last).copied().collect()
+}
+
+/// Conversation `id`'s record as a run that holds `held` open says it, Codex's: the rollout of
+/// it that the run wrote last, where that file is at its path still. None where it holds none
+/// of it, and its record is to be looked for. `Ok(None)` where the one it holds is at no path
+/// now: whatever is found under its name is another. An error where that path couldn't be
+/// looked at.
+pub(super) fn held_record(cli: CliKind, held: &[HeldConversation], id: &str) -> Option<std::io::Result<Option<RecordFile>>> {
+    let its: Vec<_> = held.iter().filter(|one| cli == CliKind::Codex && one.id == id).collect();
+    // (One of those not kept open says nothing of its path: what is named stays.)
+    let only = |[one]: [&HeldConversation; 1]| one.record.clone().ok_or_else(|| std::io::Error::other("its rollout wasn’t kept open"))?.there();
+    (!its.is_empty()).then(|| <[_; 1]>::try_from(written_last(&its)).map_or(Ok(None), only))
+}
+
+/// The conversations `held` are, each once.
+fn ids_of<'a>(held: &[&'a HeldConversation]) -> Vec<&'a str> {
+    let mut ids: Vec<&str> = held.iter().map(|one| one.id.as_str()).collect();
+    ids.dedup();
+    ids
 }
 
 /// The first words a person gave in a conversation, by its harness's record, one line, cut
@@ -258,18 +462,138 @@ fn first_words(cli: CliKind, record: &Path) -> Option<String> {
     Some(super::hooks::one_line(&text, 120))
 }
 
-impl ArmadaEngine {
-    /// The process of `me`'s run that is its harness (its `claude`), where it runs here.
-    fn harness_now(&self, me: &StoredAgent) -> Option<i32> {
-        let sess = self.ptys.get(&me.manifest.tree_id, &me.manifest.handle).filter(|s| s.is_alive())?;
-        process_below(sess.pid, harness_program(me.manifest.cli)?).and_then(|p| i32::try_from(p).ok())
+/// The run a report of an agent's conversation came from (a hook's, or the watch's at a
+/// turn's end), as it stood before anything was asked of its processes. Once another start
+/// is admitted, the report says nothing of the conversation the new run is in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ReportRun {
+    pub(super) pty_id: String,
+    pub(super) since: Instant,
+}
+
+/// A turn observed by the terminal watcher belongs to the PTY that produced it.
+#[derive(Clone, Copy)]
+struct FollowOrigin<'a> {
+    agent: &'a StoredAgent,
+    pty_id: Option<&'a str>,
+    ending: bool,
+    run_since: Option<Instant>,
+    /// The report it is, waiting still ([`Heard::serial`]).
+    heard: Option<u64>,
+}
+
+impl<'a> From<&'a StoredAgent> for FollowOrigin<'a> {
+    fn from(agent: &'a StoredAgent) -> Self {
+        Self { agent, pty_id: None, ending: false, run_since: None, heard: None }
+    }
+}
+
+impl<'a> FollowOrigin<'a> {
+    /// A report of `run`, taken after that run ends too, until another start is admitted.
+    fn reported(agent: &'a StoredAgent, run: &'a ReportRun) -> Self {
+        Self { agent, pty_id: Some(&run.pty_id), ending: true, run_since: Some(run.since), heard: None }
     }
 
-    /// Whether a hook's report came from `me`'s harness itself ([`Own`]): `sender`, the
-    /// process that sent it ([`sender_of`]), reaches the run's harness through nothing but
-    /// shells.
-    pub(super) fn report_is_own(&self, me: &StoredAgent, sender: Option<i32>) -> Own {
-        let Some(sess) = self.ptys.get(&me.manifest.tree_id, &me.manifest.handle).filter(|s| s.is_alive()) else {
+    /// The record says what became of its report: that waits no more, and nothing that comes
+    /// while it is told (a Stop) takes it up again.
+    fn dealt_with(&self, engine: &ArmadaEngine) {
+        if let (Some(serial), Some(since)) = (self.heard, self.run_since) {
+            engine.with_marks(&key_of(self.agent), |m| {
+                if m.since == since {
+                    m.heard.retain(|one| one.serial != serial);
+                }
+            });
+        }
+    }
+
+    /// [`Self::reported`], until `heard` has been dealt with.
+    fn heard(agent: &'a StoredAgent, heard: &'a Heard) -> Self {
+        Self { heard: Some(heard.serial), ..Self::reported(agent, &heard.run) }
+    }
+
+    /// What the watch saw of `run`, taken while its terminal is the agent's.
+    fn watched(agent: &'a StoredAgent, run: &'a ReportRun) -> Self {
+        Self { ending: false, ..Self::reported(agent, run) }
+    }
+}
+
+impl FollowOrigin<'_> {
+    fn matches(self, engine: &ArmadaEngine, now: &StoredAgent) -> bool {
+        now.agent_id == self.agent.agent_id
+            && now.manifest.cli == self.agent.manifest.cli
+            && self.pty_id.is_none_or(|id| match engine.ptys.get(&now.manifest.tree_id, &now.manifest.handle) {
+                Some(session) => session.pty_id == id,
+                None => self.ending,
+            })
+            // (A run that ended by itself keeps its terminal here while the next start is admitted.)
+            && self.run_since.is_none_or(|since| engine.runs.lock().unwrap_or_else(|e| e.into_inner()).get(&key_of(now)).is_some_and(|marks| marks.since == since && self.heard.is_none_or(|serial| marks.heard.iter().any(|one| one.serial == serial))))
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static AFTER_FOLLOW_PROBE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static AFTER_BRANCH_TAKEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static BEFORE_FOLLOW_COMMIT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static AFTER_UNSURE_MARKED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static BEFORE_UNSURE_TOLD: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static AFTER_REPORT_PROBE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static BEFORE_IMPORT_COPY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static AFTER_LAST_RUN_HEARD: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static BEFORE_EARLY_TAKEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static STARTS_CONTENDED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static BEFORE_MISMATCH_SAVED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static BEFORE_MISMATCH_TOLD: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static BEFORE_UNPROVEN_TOLD: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static AFTER_FORK_JUDGED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static BEFORE_CALLER_KNOWN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static BEFORE_STOP_SAVED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What a test leaves to be run at a place in this file.
+#[cfg(test)]
+type Hook = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
+
+/// Runs what a test left at `hook` on this thread, once.
+#[cfg(test)]
+pub(super) fn reached(hook: &'static std::thread::LocalKey<Hook>) {
+    if let Some(hook) = hook.with(|hook| hook.borrow_mut().take()) {
+        hook();
+    }
+}
+
+impl ArmadaEngine {
+    /// `me`'s run whose sockets are numbered `spawn`, where it is going here.
+    pub(super) fn report_run(&self, me: &StoredAgent, spawn: u64) -> Option<ReportRun> {
+        let key = key_of(me);
+        self.with_run(&key, |m| {
+            let session = self.ptys.get(&key.0, &key.1).filter(|s| olo_armada_pty::pty::same_run(s.run, spawn) && s.is_alive())?;
+            Some(ReportRun { pty_id: session.pty_id.clone(), since: m.since })
+        })
+    }
+
+    /// Whether `now` is the record of `run` still, its terminal the agent's, and of the choice
+    /// of conversation `seen` was read with. Asked with [`Self::lock_conversation_starts`]
+    /// held, which a start and a person's choice take, it stays so till that is let go.
+    pub(super) fn of_this_run(&self, seen: &StoredAgent, run: &ReportRun, now: &StoredAgent) -> bool {
+        FollowOrigin::watched(seen, run).matches(self, now) && now.lineage.conversation_since_ms == seen.lineage.conversation_since_ms
+    }
+
+    /// `f` of `run`'s marks. None once another start of its agent is admitted.
+    pub(super) fn with_report_run<T>(&self, key: &(String, String), run: &ReportRun, f: impl FnOnce(&mut super::RunMarks) -> T) -> Option<T> {
+        self.with_run(key, |m| (m.since == run.since).then(|| f(m)))
+    }
+
+    /// The terminal of `run`, where it is still going.
+    pub(super) fn reporting(&self, me: &StoredAgent, run: &ReportRun) -> Option<std::sync::Arc<olo_armada_pty::PtySession>> {
+        self.ptys.get(&me.manifest.tree_id, &me.manifest.handle).filter(|s| s.pty_id == run.pty_id && s.is_alive())
+    }
+
+    /// Whether a hook's report came from the harness of `run`, `me`'s, itself ([`Own`]):
+    /// `sender`, the process that sent it ([`sender_of`]), reaches that harness through
+    /// nothing but shells.
+    fn report_is_own(&self, me: &StoredAgent, run: &ReportRun, sender: Option<i32>) -> Own {
+        let Some(sess) = self.reporting(me, run) else {
             return Own::Unknown("its run isn't running here".into());
         };
         let Some(program) = harness_program(me.manifest.cli) else {
@@ -282,7 +606,7 @@ impl ArmadaEngine {
             return Own::Unknown("the process that reported couldn't be known".into());
         };
         if pid == harness {
-            return Own::Its;
+            return Own::Its(harness);
         }
         let mut at = pid;
         for _ in 0..=SHELLS_BETWEEN {
@@ -290,7 +614,7 @@ impl ArmadaEngine {
                 return Own::Unknown("the process that reported ended as it was read".into());
             };
             if up == harness {
-                return Own::Its;
+                return Own::Its(harness);
             }
             match program_of(up) {
                 Some(name) if SHELLS.contains(&name.as_str()) => at = up,
@@ -301,296 +625,565 @@ impl ArmadaEngine {
         Own::Not
     }
 
-    /// What a hook of `me`'s run (Claude Code's `SessionStart`, `Stop`, `UserPromptSubmit`)
-    /// says of the conversation it is in, `sender` the process that sent it: see the module.
-    /// A `SessionStart` that comes before its start has saved the record is kept, with whose
-    /// it is, and taken as the start saves ([`Self::start_saved`]).
-    pub(super) fn conversation_reported(&self, me: &StoredAgent, report: &Value, sender: Option<i32>) {
+    /// What a hook of `run`, `me`'s (Claude Code's `Stop`, `StopFailure`,
+    /// `UserPromptSubmit`), says of the conversation its turn is in, `sender` the process that
+    /// sent it: see the module.
+    pub(super) fn conversation_reported(&self, me: &StoredAgent, report: &Value, sender: Option<i32>, run: &ReportRun) {
         let Some(said) = session_of(report) else { return };
-        // (No run of it here: no harness of its to have said it.)
-        if self.ptys.get(&me.manifest.tree_id, &me.manifest.handle).is_none_or(|s| !s.is_alive()) {
-            return;
-        }
         // (A subagent's or a teammate's, inside its harness: never the agent's conversation.)
         if report.get("agent_id").is_some_and(|v| !v.is_null()) {
             return;
         }
         let key = key_of(me);
-        let began = report.get("hook_event_name").and_then(Value::as_str) == Some("SessionStart");
-        if began {
-            let own = self.report_is_own(me, sender);
-            let kept = self.with_run(&key, |m| {
-                if m.saved {
-                    return false;
-                }
-                m.early.push((report.clone(), own.clone()));
-                true
-            });
-            if !kept {
-                self.follow_report(me, report, own);
-            }
-            return;
-        }
-        // (A turn's: in the conversation recorded, nothing to follow, but the proof a resume
-        // under a new id waits for; in another, followed on its record's own word.)
+        // (In the conversation recorded, nothing to follow, but the proof a resume under a new
+        // id waits for; in another, followed on its record's own word.)
         if me.lineage.conversation_id.as_deref() == Some(said) {
-            let due = self.with_run(&key, |m| m.proof_due.take());
-            if let Some(asked) = due {
-                self.prove_resume(me, &asked, said);
+            let due = self.with_report_run(&key, run, |m| m.proof_due.take()).flatten();
+            if let Some((asked, since)) = due {
+                self.prove_resume(FollowOrigin::reported(me, run), &asked, said, since);
             }
             return;
         }
-        if !self.with_run(&key, |m| m.saved) {
+        if self.with_report_run(&key, run, |m| m.settled()) != Some(true) {
             return;
         }
-        let own = self.report_is_own(me, sender);
-        self.follow_report(me, report, own);
+        let own = self.report_is_own(me, run, sender);
+        let _ = self.follow_report(me, report, own, run, None);
     }
 
-    /// Its start has saved its record: what its hooks said before is taken now, in order, and
-    /// the watch looks at its run again. (A run that ended before its record was saved, a
-    /// harness that ends as it starts, was looked at with the record not yet of it and left,
-    /// and with nothing else running the watch slept until another terminal joined: its end
-    /// was never told, and the agent stood "Starting", 1 suite in 36 at a load of 90.)
+    /// The place of `report`, a hook's of `harness` that `caller` sends, among what its run's
+    /// hooks said of its conversation: given it before anything is looked up, by its own
+    /// socket alone, in the order the reports come. None where that run isn't going here.
+    /// Any `SessionStart` or `SessionEnd` that names its conversation takes one, and any other
+    /// report of Claude Code's where something waits: it parts what came before it from what
+    /// comes after. A subagent's says nothing of it.
+    pub(super) fn place_heard(&self, caller: &CallerContext, harness: CliKind, report: &Value) -> Option<Place<'_>> {
+        let Principal::Agent { agent_id, spawn } = &caller.principal else { return None };
+        let codex = harness == CliKind::Codex;
+        if !codex && harness != CliKind::Claude {
+            return None;
+        }
+        let run_of = self.endpoints.of_principal(agent_id, *spawn)?;
+        let key = (run_of.tree_id.clone(), run_of.handle.clone());
+        let subagent = !codex && report.get("agent_id").is_some_and(|id| !id.is_null());
+        let (run, serial) = self.with_run(&key, |m| {
+            let session = self.ptys.get(&key.0, &key.1).filter(|s| olo_armada_pty::pty::same_run(s.run, *spawn) && s.is_alive())?;
+            let run = ReportRun { pty_id: session.pty_id.clone(), since: m.since };
+            let said = match (report.get("hook_event_name").and_then(Value::as_str).unwrap_or_default(), session_of(report)) {
+                _ if subagent => None,
+                ("SessionStart", Some(_)) => Some(Said::Began { report: report.clone(), first: None }),
+                _ if codex => None,
+                ("SessionEnd", Some(left)) => Some(Said::Ended(left.to_owned())),
+                // (Of any other, a start or an end that names no conversation among them, one
+                // says it for those that follow it.)
+                _ if m.branch.is_none() && m.heard.is_empty() || matches!(m.heard.last(), Some(Heard { said: Said::Between, own: Some(_), .. })) => None,
+                _ => Some(Said::Between),
+            };
+            let serial = said.map(|said| {
+                m.heard_count += 1;
+                m.heard.push(Heard { serial: m.heard_count, said, at: self.clock_at(), run: run.clone(), agent_id: agent_id.clone(), cli: harness, own: None });
+                m.heard_count
+            });
+            Some((run, serial))
+        })?;
+        Some(Place { engine: self, key, run, serial })
+    }
+
+    /// Whose the report at `place` is, one of `me`'s from `sender`, is looked for, and what
+    /// was heard is dealt with in turn ([`Self::heard_taken`]): what couldn't be read or
+    /// written before is tried again at any report.
+    pub(super) fn conversation_heard(&self, me: &StoredAgent, sender: Option<i32>, mut place: Place<'_>) {
+        if place.serial.is_some() {
+            let own = if me.manifest.cli == CliKind::Codex { Own::Its(0) } else { self.report_is_own(me, &place.run, sender) };
+            #[cfg(test)]
+            reached(&AFTER_REPORT_PROBE);
+            place.known(Some(own));
+        }
+        self.heard_now(&place.key);
+    }
+
+    /// Its start has saved its record: what its hooks said before is dealt with now, and the
+    /// watch looks at its run again. (A run that ended before its record was saved, a harness
+    /// that ends as it starts, was looked at with the record not yet of it and left, and with
+    /// nothing else running the watch slept until another terminal joined: its end was never
+    /// told, and the agent stood "Starting", 1 suite in 36 at a load of 90.)
     pub(super) fn start_saved(&self, tree_id: &str, handle: &str) {
         self.ptys.wake_watchers();
         let key = (tree_id.to_owned(), handle.to_owned());
-        let early = self.with_run(&key, |m| {
-            m.saved = true;
-            std::mem::take(&mut m.early)
-        });
-        for (report, own) in early {
-            let Ok(me) = self.db.get_agent(tree_id, handle) else { return };
-            self.follow_report(&me, &report, own);
+        self.with_run(&key, |m| m.saved = true);
+        self.heard_now(&key);
+    }
+
+    /// [`Self::heard_taken`], again once a timer is out where the record can't be read or
+    /// written now.
+    fn heard_now(&self, key: &(String, String)) {
+        if self.heard_taken(key).is_err() && self.with_marks(key, |m| std::mem::replace(&mut m.heard_again, true)) == Some(false) {
+            self.settled_late(key, None);
         }
     }
 
-    /// A report of `me`'s harness's (`own`) taken: see the module.
-    fn follow_report(&self, me: &StoredAgent, report: &Value, own: Own) {
-        let Some(said) = session_of(report) else { return };
+    /// What run `key`'s hooks said of its conversation, dealt with one by one in the order
+    /// they were heard, each against the record as those before it left it, up to one whose
+    /// sender is still looked for ([`Taken`]). Nothing is before its start has saved that
+    /// record: judged against the run's before it, a `SessionStart` moved it wrongly. An
+    /// error is a record that couldn't be read or written: that report and those after it
+    /// wait, for the next report, a timer ([`Self::heard_now`]), the run's end or the next
+    /// start. Several may take them at once: each is dealt with once, by the first to write
+    /// what became of it ([`FollowOrigin::heard`]).
+    pub(super) fn heard_taken(&self, key: &(String, String)) -> Result<Taken, Refusal> {
+        self.heard_till_stuck(key).map_err(|stuck| stuck.why)
+    }
+
+    /// [`Self::heard_taken`], an error with the report it is of.
+    fn heard_till_stuck(&self, key: &(String, String)) -> Result<Taken, Stuck> {
+        loop {
+            let (next, own) = match self.next_heard(key) {
+                Ok(next) => next,
+                Err(taken) => return Ok(taken),
+            };
+            #[cfg(test)]
+            reached(&BEFORE_EARLY_TAKEN);
+            self.heard_dealt(key, &next, &own).map_err(|why| Stuck { run: next.run.clone(), serial: next.serial, why })?;
+        }
+    }
+
+    /// Deals with `next`, heard of run `key` from sender `own`: writes what it says of the
+    /// conversation, and lets it go unless the record was changed after it was read.
+    fn heard_dealt(&self, key: &(String, String), next: &Heard, own: &Own) -> Result<(), Refusal> {
+        // (What is held of a `/branch` first: decided, only the record doesn't say so yet,
+        // and this one is of the conversation that leaves its agent in. Else where this
+        // one settles it. Of its own run alone: the next counts what it hears from 1 again.)
+        let waits = |one: &Heard| one.serial == next.serial && one.run == next.run;
+        let settled = self.settle_branch(key, |heard, held| heard.iter().any(waits) && (held.decided() || next.settles(own, held)));
+        // (Nothing else is said by it: the fork is asked about from here on, saved or not.)
+        if !matches!(next.said, Said::Between) {
+            settled?;
+        }
+        let me = match self.db.get_agent(&key.0, &key.1) {
+            Ok(me) if me.agent_id == next.agent_id && me.manifest.cli == next.cli => Some(me),
+            Ok(_) | Err(DbError::NotFound(_)) => None,
+            Err(error) => return Err(error.refusal()),
+        };
+        let written = match (&next.said, own, me) {
+            (Said::Began { report, .. }, _, Some(me)) if next.cli == CliKind::Codex => {
+                self.codex_began(&me, report, next)?;
+                Written::Nothing
+            }
+            (Said::Began { report, .. }, _, Some(me)) => self.follow_report(&me, report, own.clone(), &next.run, Some(next))?,
+            (Said::Ended(left), Own::Its(harness), Some(me)) => {
+                self.conversation_ended(&me, left, *harness, next);
+                Written::Nothing
+            }
+            _ => Written::Nothing,
+        };
+        if written != Written::Moved {
+            self.with_report_run(key, &next.run, |m| m.heard.retain(|one| one.serial != next.serial));
+        }
+        Ok(())
+    }
+
+    /// Whether the report `stuck` names still waits, and its run is still the agent's last.
+    fn stuck_still(&self, key: &(String, String), stuck: &Stuck) -> bool {
+        self.with_marks(key, |m| m.since == stuck.run.since && m.heard.iter().any(|one| one.serial == stuck.serial)) == Some(true)
+    }
+
+    /// The first of what run `key`'s hooks said that waits, and whose it is; or what is to be
+    /// said of those that wait where none can be dealt with now. A fork settled already is
+    /// passed over where it is said again: it says nothing, of one held since either.
+    fn next_heard(&self, key: &(String, String)) -> Result<(Heard, Own), Taken> {
+        let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        let marks = runs.get_mut(key).ok_or(Taken::All)?;
+        let settled = |report: &Value| report["source"] == "fork" && session_of(report).is_some_and(|id| marks.forks_settled.contains(id));
+        marks.heard.retain(|one| !matches!(&one.said, Said::Began { report, .. } if settled(report)));
+        let next = marks.heard.first_mut().ok_or(Taken::All)?;
+        let own = next.own.clone().filter(|_| marks.saved).ok_or(Taken::Waiting)?;
+        if let Said::Began { first: first @ None, .. } = &mut next.said {
+            *first = Some(!std::mem::replace(&mut marks.began_seen, true));
+        }
+        Ok((next.clone(), own))
+    }
+
+    /// What was heard of run `key` last, settled before its next start. One whose sender is
+    /// still looked for stands between those around it, no one's any more; and nothing is of
+    /// a start that never saved its record.
+    pub(super) fn last_run_settled(&self, key: &(String, String)) -> Result<(), Refusal> {
+        self.with_marks(key, |m| {
+            if !m.saved {
+                m.heard.clear();
+            }
+            m.heard.iter_mut().filter(|one| one.own.is_none()).for_each(Heard::stands_between);
+        });
+        // (Where another has taken its place since, its start asks this again.)
+        if self.heard_taken(key)? == Taken::All {
+            self.branch_settled(key, None, None)?;
+        }
+        Ok(())
+    }
+
+    /// What run `key`'s hooks said of the conversation before is passed over: a person has
+    /// chosen another. With [`Self::lock_conversation_starts`] held, once that is saved.
+    pub(super) fn heard_over(&self, key: &(String, String)) {
+        self.with_marks(key, |m| m.heard.clear());
+    }
+
+    /// `f` of the marks of run `key`, where it has any.
+    fn with_marks<T>(&self, key: &(String, String), f: impl FnOnce(&mut super::RunMarks) -> T) -> Option<T> {
+        self.runs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(key).map(f)
+    }
+
+    /// Whether `heard`, of `me`, waits still, and `now` is its run's record.
+    pub(super) fn heard_stands(&self, me: &StoredAgent, heard: &Heard, now: &StoredAgent) -> bool {
+        FollowOrigin::heard(me, heard).matches(self, now)
+    }
+
+    /// A report of the harness of `run`, `me`'s (`own`: whose), taken: see the module.
+    /// `heard`: the `SessionStart` it is, None for a turn's.
+    fn follow_report(&self, me: &StoredAgent, report: &Value, own: Own, run: &ReportRun, heard: Option<&Heard>) -> Result<Written, Refusal> {
+        let Some(said) = session_of(report) else { return Ok(Written::Nothing) };
         let key = key_of(me);
-        let began = report.get("hook_event_name").and_then(Value::as_str) == Some("SessionStart");
+        let origin = heard.map_or_else(|| FollowOrigin::reported(me, run), |heard| FollowOrigin::heard(me, heard));
         let source = report.get("source").and_then(Value::as_str).unwrap_or_default();
-        let first = began && self.with_run(&key, |m| !std::mem::replace(&mut m.began_seen, true));
-        let asked = self.with_run(&key, |m| m.asked.clone());
+        let first = matches!(heard, Some(Heard { said: Said::Began { first: Some(true), .. }, .. }));
+        let Some(asked) = self.with_report_run(&key, run, |m| m.asked.clone()) else { return Ok(Written::Nothing) };
         let recorded = me.lineage.conversation_id.clone();
         if recorded.as_deref() == Some(said) {
             // (Its harness's word, as its run began, that it resumed the one asked for.)
-            if first && own == Own::Its && source == "resume" && asked.as_deref() == Some(said) {
-                self.resume_proven(me, said);
+            if first && matches!(own, Own::Its(_)) && source == "resume" && asked.as_deref() == Some(said) {
+                self.resume_proven(origin, said, me.lineage.conversation_since_ms)?;
             }
-            return;
+            return Ok(Written::Nothing);
         }
-        if began && source == "fork" {
-            self.forked(me, recorded.as_deref(), said, own);
-            return;
+        if let Some(heard) = heard
+            && source == "fork"
+        {
+            self.forked(me, recorded.as_deref(), said, &own, heard);
+            return Ok(Written::Nothing);
         }
         match own {
-            Own::Not => return,
-            Own::Unknown(why) => {
-                self.unsure(me, Some(said), &why);
-                return;
-            }
-            Own::Its => {}
+            Own::Not => return Ok(Written::Nothing),
+            Own::Unknown(why) => return self.unsure_from(origin, Some(said), &why),
+            Own::Its(_) => {}
         }
         if let Some(other) = self.in_it_now(me, said) {
-            self.unsure(me, Some(said), &format!("it is {other}'s conversation now"));
-            return;
+            return self.unsure_from(origin, Some(said), &format!("it is {other}'s conversation now"));
         }
         let project = self.store_of(&me.manifest).claude_projects().join(claude_project_key(&me.manifest.cwd));
         let transcript = project.join(format!("{said}.jsonl"));
-        match (began, source) {
+        match (heard.is_some(), source) {
             // (Claude Code's `/clear`: its new record is written at its first turn.)
-            (true, "clear") => self.follow_to(me, recorded.as_deref(), &[said.to_owned()], ConversationChange::Clear, Some(transcript), false),
+            (true, "clear") => self.follow_to_from(origin, recorded.as_deref(), &[said.to_owned()], ConversationChange::Clear, Some(RecordFile::named(transcript)), false),
             // (Its start's resume, gone on with under a new id: the one asked for where its
             // record says it was begun from it, proven at once or at its turn's end.)
             (true, "resume") if first && asked.is_some() && asked == recorded => {
                 let proven = transcript.is_file().then(|| chain_back(&project, recorded.as_deref(), said, None).is_some());
-                self.follow_to(me, recorded.as_deref(), &[said.to_owned()], ConversationChange::Resume, Some(transcript), proven == Some(true));
-                match proven {
-                    Some(true) => {}
-                    Some(false) => self.resume_mismatch(me, recorded.as_deref().unwrap_or_default(), said),
-                    None => self.with_run(&key, |m| m.proof_due = recorded.clone()),
+                let written = self.follow_to_from(origin, recorded.as_deref(), &[said.to_owned()], ConversationChange::Resume, Some(RecordFile::named(transcript)), proven == Some(true))?;
+                // (What is said of it later is of this change alone, not of the same
+                // conversation chosen again.)
+                if let Written::At(since) = written {
+                    match proven {
+                        Some(true) => {}
+                        Some(false) => self.resume_mismatch(FollowOrigin::reported(me, run), recorded.as_deref().unwrap_or_default(), said, Some(since)),
+                        None => {
+                            self.with_report_run(&key, run, |m| m.proof_due = recorded.clone().map(|asked| (asked, since)));
+                        }
+                    }
                 }
+                Ok(written)
             }
             // (A `/resume` within the run: of its folder's, its record there.)
-            (true, "resume") if transcript.is_file() => self.follow_to(me, recorded.as_deref(), &[said.to_owned()], ConversationChange::Resume, Some(transcript), false),
-            (true, "resume") => self.unsure(me, Some(said), "it resumed a conversation whose record isn't in its folder's project"),
-            (true, other) => self.unsure(me, Some(said), &format!("its harness began another conversation ({})", if other.is_empty() { "no reason given" } else { other })),
+            (true, "resume") if transcript.is_file() => self.follow_to_from(origin, recorded.as_deref(), &[said.to_owned()], ConversationChange::Resume, Some(RecordFile::named(transcript)), false),
+            (true, "resume") => self.unsure_from(origin, Some(said), "it resumed a conversation whose record isn't in its folder's project"),
+            (true, other) => self.unsure_from(origin, Some(said), &format!("its harness began another conversation ({})", if other.is_empty() { "no reason given" } else { other })),
             // (A turn's, its `SessionStart` not heard: its record's word alone, written by now
             // or at its turn's end.)
-            (false, _) if !transcript.is_file() => {}
+            (false, _) if !transcript.is_file() => Ok(Written::Nothing),
             (false, _) => match chain_back(&project, recorded.as_deref(), said, Some("clear")) {
-                Some(chain) => self.follow_to(me, recorded.as_deref(), &chain, ConversationChange::Clear, Some(transcript), false),
-                None => self.unsure(me, Some(said), "its record doesn't lead back to the one recorded through /clear alone"),
+                Some(chain) => self.follow_to_from(origin, recorded.as_deref(), &chain, ConversationChange::Clear, Some(RecordFile::named(transcript)), false),
+                None => self.unsure_from(origin, Some(said), "its record doesn't lead back to the one recorded through /clear alone"),
             },
         }
     }
 
-    /// Its harness's `SessionStart` `source: fork` under `to` (`own`: whose), the record
-    /// naming `from`: Claude Code's `/branch`, followed where its harness said `SessionEnd`
-    /// of `from` just before (or says it just after: held till then) and `to`'s record says
-    /// it is a copy of `from`; anything else asked of a person (see the module).
-    fn forked(&self, me: &StoredAgent, from: Option<&str>, to: &str, own: Own) {
-        let key = key_of(me);
-        match own {
-            Own::Its => {}
-            Own::Unknown(why) => return self.unsure(me, Some(to), &why),
+    /// Its harness's `SessionStart` `source: fork` under `to` (`heard`; `own`: whose), the
+    /// record naming `from`: Claude Code's `/branch`, followed where its harness said
+    /// `SessionEnd` of `from` just before (or says it just after: held till then) and `to`'s
+    /// record says it is a copy of `from`; anything else asked of a person (see the module).
+    /// It is held until the record says either ([`Self::branch_settled`]). Said again, it
+    /// says nothing, held still or settled.
+    fn forked(&self, me: &StoredAgent, from: Option<&str>, to: &str, own: &Own, heard: &Heard) {
+        let (key, run) = (key_of(me), &heard.run);
+        let again = self.with_report_run(&key, run, |m| m.forks_settled.contains(to) || matches!(&m.branch, Some(Branch::Forked { to: held, .. }) if held == to));
+        if again == Some(true) {
+            return;
+        }
+        // (Judged before it is held: its other half, heard meanwhile, waits its turn.)
+        let (harness, why) = match own {
+            Own::Its(harness) => (Some(*harness), self.fork_unproven(me, from, to)),
+            Own::Unknown(why) => (None, Some(why.clone())),
+            Own::Not => (None, Some("its harness left the conversation, and a fork of it began in another program (as Claude Code's /background makes one)".to_owned())),
+        };
+        #[cfg(test)]
+        reached(&AFTER_FORK_JUDGED);
+        let held = self.with_report_run(&key, run, |m| {
+            // (Another may have dealt with it meanwhile.)
+            let waiting = m.heard.len();
+            m.heard.retain(|one| one.serial != heard.serial);
+            if m.heard.len() == waiting {
+                return None;
+            }
+            let (left_just_now, its) = match &m.branch {
+                Some(Branch::Ended { left, harness: h, at, agent_id, cli, pty_id, conversation_since_ms }) => (
+                    Some(left.as_str()) == from && apart(*at, heard.at) <= BRANCH_WITHIN,
+                    Some(*h) == harness && *agent_id == me.agent_id && *cli == me.manifest.cli && *pty_id == run.pty_id && *conversation_since_ms == me.lineage.conversation_since_ms,
+                ),
+                _ => (false, false),
+            };
             // (Another program's: a nested `claude`'s fork is never the agent's, and nothing is
             // said of it. Just after its own harness said it left the conversation recorded,
             // though, it is that conversation's fork going on elsewhere, as Claude Code's
             // `/background` makes one in its own background service: asked, never followed.)
-            Own::Not => {
-                let ended = self.with_run(&key, |m| match m.branch.take() {
-                    Some(Branch::Ended { left, at, .. }) if Some(left.as_str()) == from && at.elapsed() <= BRANCH_WITHIN => true,
-                    other => {
-                        m.branch = other;
-                        false
-                    }
-                });
-                if ended {
-                    self.unsure(me, Some(to), "its harness left the conversation, and a fork of it began in another program (as Claude Code's /background makes one)");
-                }
-                return;
+            if *own == Own::Not && !left_just_now {
+                return None;
             }
-        }
-        // (What was held is this fork's other half or nothing now: another fork held, its
-        // other half never heard, is asked, as its timer would.)
-        let now = Instant::now();
-        let ended = match self.with_run(&key, |m| m.branch.take()) {
-            Some(Branch::Ended { left, harness, at }) => Some((left, harness, at)),
-            Some(Branch::Forked { to: before, .. }) => {
-                self.unsure(me, Some(&before), FORK_UNSAID);
-                None
-            }
-            None => None,
-        };
-        if let Some(other) = self.in_it_now(me, to) {
-            return self.unsure(me, Some(to), &format!("it is {other}'s conversation now"));
-        }
-        let (Some(from), Some(harness)) = (from, self.harness_now(me)) else { return self.unsure(me, Some(to), FORK_UNSAID) };
-        // (Its record's word: a copy of the one recorded.)
-        let project = self.store_of(&me.manifest).claude_projects().join(claude_project_key(&me.manifest.cwd));
-        let transcript = project.join(format!("{to}.jsonl"));
-        match claude_forked_from(&transcript) {
-            Some(copied) if copied == from => {}
-            Some(copied) => return self.unsure(me, Some(to), &format!("its harness branched {copied}, not the conversation recorded")),
-            None => return self.unsure(me, Some(to), FORK_UNSAID),
-        }
-        if let Some((left, h, at)) = ended
-            && left == from
-            && h == harness
-            && now.duration_since(at) <= BRANCH_WITHIN
+            let paired = left_just_now && its && why.is_none();
+            let decided = paired || why.is_some();
+            m.branch = Some(Branch::Forked {
+                from: from.map(str::to_owned),
+                to: to.to_owned(),
+                harness: harness.unwrap_or_default(),
+                at: heard.at,
+                agent_id: me.agent_id.clone(),
+                cli: me.manifest.cli,
+                pty_id: run.pty_id.clone(),
+                since: run.since,
+                conversation_since_ms: me.lineage.conversation_since_ms,
+                why,
+                paired,
+            });
+            Some(decided)
+        });
+        // (Settled now where that is known, or once its timer is out where it can't be saved.)
+        if let Some(Some(decided)) = held
+            && !(decided && self.branch_settled(&key, Some(heard.at), None).is_ok())
         {
-            return self.follow_to(me, Some(from), &[to.to_owned()], ConversationChange::Fork, Some(transcript), false);
+            self.settled_late(&key, Some(heard.at));
         }
-        self.with_run(&key, |m| m.branch = Some(Branch::Forked { from: from.to_owned(), to: to.to_owned(), harness, at: now }));
+    }
+
+    /// Why the fork `to` can't be followed from `from`, in words: another agent is in it, or
+    /// its own record doesn't say it is a copy of `from`.
+    fn fork_unproven(&self, me: &StoredAgent, from: Option<&str>, to: &str) -> Option<String> {
+        if let Some(other) = self.in_it_now(me, to) {
+            return Some(format!("it is {other}'s conversation now"));
+        }
+        match from.and_then(|_| claude_forked_from(&self.claude_record_of(me, to))) {
+            Some(copied) if Some(copied.as_str()) == from => None,
+            Some(copied) => Some(format!("its harness branched {copied}, not the conversation recorded")),
+            None => Some(FORK_UNSAID.to_owned()),
+        }
+    }
+
+    /// Where Claude Code keeps conversation `id` of `me`'s folder.
+    fn claude_record_of(&self, me: &StoredAgent, id: &str) -> PathBuf {
+        self.store_of(&me.manifest).claude_projects().join(claude_project_key(&me.manifest.cwd)).join(format!("{id}.jsonl"))
+    }
+
+    /// What run `key`'s hooks said, and the fork held as heard `at` where one is given,
+    /// settled by a one-shot timer, where nothing has till then.
+    fn settled_late(&self, key: &(String, String), at: Option<Instant>) {
         let engine = self.self_weak.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let key = key.clone();
+        let mut until = self.clock_at() + BRANCH_WITHIN;
         let _ = std::thread::Builder::new().name("armada-branch".into()).spawn(move || {
-            std::thread::sleep(BRANCH_WITHIN);
-            if let Some(eng) = engine.upgrade() {
-                eng.branch_settled(&key, Some(now));
+            // (By the clock the two halves are timed by.)
+            while let Some(eng) = Self::when_clock_at(&engine, until) {
+                if at.is_none() {
+                    eng.with_marks(&key, |m| m.heard_again = false);
+                }
+                let (Ok(taken), Some(at)) = (eng.heard_taken(&key), at) else { return };
+                // (Its other half may be among those that wait.)
+                let held = || eng.with_marks(&key, |m| matches!(m.branch, Some(Branch::Forked { at: held, .. }) if held == at));
+                if taken == Taken::All || held() != Some(true) {
+                    let _ = eng.branch_settled(&key, Some(at), None);
+                    return;
+                }
+                until = eng.clock_at() + BRANCH_WITHIN;
             }
         });
     }
 
-    /// Claude Code's `SessionEnd` of `me`'s run (`/clear`, `/resume`, `/branch`, its exit), from
-    /// `sender`: nothing by itself, and nothing at all where its run has ended (a stop ends the
-    /// run before its harness). Of the conversation recorded and its harness's own: half a
-    /// `/branch`, followed now where the fork's `SessionStart` was heard first, else held.
-    pub(super) fn conversation_ended(&self, me: &StoredAgent, report: &Value, sender: Option<i32>) {
-        let Some(left) = session_of(report) else { return };
-        if report.get("agent_id").is_some_and(|v| !v.is_null()) {
-            return;
-        }
-        let Some(harness) = self.harness_now(me) else { return };
-        let key = key_of(me);
-        let recorded = me.lineage.conversation_id.as_deref() == Some(left);
-        if !recorded && self.with_run(&key, |m| m.branch.is_none()) {
-            return;
-        }
-        if self.report_is_own(me, sender) != Own::Its {
-            return;
-        }
-        let now = Instant::now();
-        let held = self.with_run(&key, |m| m.branch.take());
-        if let Some(Branch::Forked { from, to, harness: h, at }) = &held
-            && recorded
-            && from == left
-            && *h == harness
-            && now.duration_since(*at) <= BRANCH_WITHIN
-        {
-            let transcript = self.store_of(&me.manifest).claude_projects().join(claude_project_key(&me.manifest.cwd)).join(format!("{to}.jsonl"));
-            return self.follow_to(me, Some(from.as_str()), std::slice::from_ref(to), ConversationChange::Fork, Some(transcript), false);
-        }
-        if let Some(Branch::Forked { to, .. }) = held {
-            self.unsure(me, Some(&to), FORK_UNSAID);
-        }
-        if recorded {
-            self.with_run(&key, |m| m.branch = Some(Branch::Ended { left: left.to_owned(), harness, at: now }));
-        }
+    /// Claude Code's `SessionEnd` of `left` (`/clear`, `/resume`, `/branch`, its exit), said by
+    /// `me`'s own harness, process `harness` (`heard`): nothing by itself. Of the conversation
+    /// recorded, half a `/branch`, held for the fork's `SessionStart`. (Where that was heard
+    /// first, it has settled it: [`Heard::settles`].)
+    fn conversation_ended(&self, me: &StoredAgent, left: &str, harness: i32, heard: &Heard) {
+        let ended = (me.lineage.conversation_id.as_deref() == Some(left)).then(|| Branch::Ended {
+            left: left.to_owned(),
+            harness,
+            at: heard.at,
+            agent_id: me.agent_id.clone(),
+            cli: me.manifest.cli,
+            pty_id: heard.run.pty_id.clone(),
+            conversation_since_ms: me.lineage.conversation_since_ms,
+        });
+        self.with_report_run(&key_of(me), &heard.run, |m| {
+            // (Another may have dealt with it meanwhile.)
+            let waiting = m.heard.len();
+            m.heard.retain(|one| one.serial != heard.serial);
+            if m.heard.len() < waiting {
+                m.branch = ended;
+            }
+        });
     }
 
-    /// A report of `me`'s run that is no half of a `/branch` (from `sender`): where one is
-    /// held and the report is its harness's own, what is held is settled. Nothing is read
-    /// where nothing is held.
-    pub(super) fn branch_between(&self, me: &StoredAgent, sender: Option<i32>) {
-        let key = key_of(me);
-        if self.with_run(&key, |m| m.branch.is_none()) || self.report_is_own(me, sender) != Own::Its {
-            return;
-        }
-        self.branch_settled(&key, None);
-    }
-
-    /// Half a `/branch` held for run `key`, its other half not heard: a fork (the one held
-    /// at `at`, where it is given: its timer's) asked of a person; a `SessionEnd` let go.
-    pub(super) fn branch_settled(&self, key: &(String, String), at: Option<Instant>) {
-        let held = {
-            let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(marks) = runs.get_mut(key) else { return };
+    /// What is held of a `/branch` for run `key`, settled: a fork whose two halves were heard
+    /// followed, where its record still says it is a copy of the one before; any other fork
+    /// (the one held at `at`, where it is given: its timer's) asked of a person, whatever is
+    /// heard from then on; a `SessionEnd` let go.
+    /// An error is a record that couldn't be read or saved: the fork is still held, for its
+    /// timer, the run's end or the next start to settle ([`ArmadaEngine::admit_start`]).
+    pub(super) fn branch_settled(&self, key: &(String, String), at: Option<Instant>, ending_pty: Option<&str>) -> Result<(), Refusal> {
+        self.settle_branch(key, |_, held| match (held, at) {
             // (A timer settles only the fork it was armed for.)
-            let settles = match (&marks.branch, at) {
-                (Some(Branch::Forked { at: held_at, .. }), Some(at)) => *held_at == at,
-                (Some(Branch::Ended { .. }), Some(_)) | (None, _) => false,
-                (Some(_), None) => true,
-            };
-            if settles { marks.branch.take() } else { None }
-        };
-        if let Some(Branch::Forked { to, .. }) = held
-            && let Ok(me) = self.db.get_agent(&key.0, &key.1)
-        {
-            self.unsure(&me, Some(&to), FORK_UNSAID);
+            (Branch::Forked { at: held_at, .. }, Some(at)) => *held_at == at,
+            (Branch::Ended { .. }, Some(_)) => false,
+            (Branch::Forked { pty_id, .. } | Branch::Ended { pty_id, .. }, None) => ending_pty.is_none_or(|ending| ending == pty_id),
+        })
+    }
+
+    /// [`Self::branch_settled`], of what is held where `settles` says so of it and of what of
+    /// its run's waits.
+    fn settle_branch(&self, key: &(String, String), settles: impl FnOnce(&[Heard], &mut Branch) -> bool) -> Result<(), Refusal> {
+        let held = self.with_marks(key, |marks| {
+            if !marks.branch.as_mut().is_some_and(|held| settles(&marks.heard, held)) {
+                return None;
+            }
+            // Stop must also be able to settle a fork while its timer is writing.
+            match &mut marks.branch {
+                Some(Branch::Forked { why, paired, .. }) => {
+                    if !*paired {
+                        why.get_or_insert_with(|| FORK_UNSAID.to_owned());
+                    }
+                    marks.branch.clone()
+                }
+                _ => marks.branch.take(),
+            }
+        });
+        #[cfg(test)]
+        AFTER_BRANCH_TAKEN.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
+        let Some(Branch::Forked { from, to, agent_id, cli, pty_id, since, conversation_since_ms, why, at: branch_at, .. }) = held.flatten() else { return Ok(()) };
+        let me = self.db.get_agent(&key.0, &key.1).map_err(|e| e.refusal())?;
+        let same_branch = |branch: &Branch| matches!(branch, Branch::Forked { at, pty_id: pending, .. } if *at == branch_at && *pending == pty_id);
+        // Stop may already have settled the cloned report, and a person may
+        // have chosen a conversation since. A timer cannot reopen that choice.
+        if self.with_marks(key, |m| m.branch.as_ref().is_some_and(same_branch)) != Some(true) {
+            return Ok(());
         }
+        if me.agent_id == agent_id && me.manifest.cli == cli && me.lineage.conversation_id == from && me.lineage.conversation_since_ms == conversation_since_ms {
+            // The timer may run after Stop removes the PTY but before the run
+            // has ended. Its report still belongs to this agent and harness.
+            let origin = FollowOrigin { agent: &me, pty_id: Some(&pty_id), ending: true, run_since: Some(since), heard: None };
+            // (Asked again where both its halves were heard: a save that failed may be long ago.)
+            match why.or_else(|| self.fork_unproven(&me, from.as_deref(), &to)) {
+                None => self.follow_to_from(origin, from.as_deref(), std::slice::from_ref(&to), ConversationChange::Fork, Some(RecordFile::named(self.claude_record_of(&me, &to))), false)?,
+                Some(why) => self.unsure_from(origin, Some(&to), &why)?,
+            };
+        }
+        let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(marks) = runs.get_mut(key)
+            && marks.branch.as_ref().is_some_and(same_branch)
+        {
+            marks.branch = None;
+            marks.forks_settled.insert(to);
+        }
+        Ok(())
     }
 
     /// The agent other than `me` whose conversation `id` is now, by its handle.
     fn in_it_now(&self, me: &StoredAgent, id: &str) -> Option<String> {
-        self.db
-            .list_stored_agents(None)
-            .ok()?
-            .into_iter()
-            .find(|a| a.agent_id != me.agent_id && a.manifest.cli == me.manifest.cli && a.lineage.conversation_id.as_deref() == Some(id))
-            .map(|a| format!("{}/{}", a.manifest.tree_id, a.manifest.handle))
+        self.conversation_owner(Some(me), me.manifest.cli, id, &self.lock_conversation_starts()).ok().flatten()
     }
 
-    /// `me`'s record moved from `from` through `chain` (oldest first) to its last, by
-    /// `via`, that one's record at `transcript` where it is there yet; `verified` where its
-    /// harness's own word proves it is the conversation its start asked for. Nothing where
-    /// the record moved meanwhile. Told as an event (`conversation_changed`) and to the
-    /// desktops.
-    pub(super) fn follow_to(&self, me: &StoredAgent, from: Option<&str>, chain: &[String], via: ConversationChange, transcript: Option<PathBuf>, verified: bool) {
-        let Some(to) = chain.last() else { return };
-        let at = now_ms();
-        let there = transcript.as_ref().is_some_and(|t| t.is_file());
-        let mut moved = false;
-        let Ok(now) = self.db.update_agent(&me.manifest.tree_id, &me.manifest.handle, |now| {
-            if now.manifest.cli != me.manifest.cli || now.lineage.conversation_id.as_deref() != from {
-                return;
+    /// The agent other than `me` (None: one not made yet) whose conversation `id` of `cli`'s
+    /// is: one that can write to it now, else one whose record names it, whoever was in it
+    /// before. A read-only fork's record names its parent's without owning it.
+    pub(super) fn conversation_owner(&self, me: Option<&StoredAgent>, cli: CliKind, id: &str, starts: &super::ConversationStarts) -> Result<Option<String>, (String, String)> {
+        if let Some(active) = self.conversation_owner_with_starts(me, cli, id, starts)? {
+            return Ok(Some(active));
+        }
+        let recorded = self.db.list_stored_agents(None).map_err(|e| e.refusal())?.into_iter().find(|a| {
+            let inherited = a.lineage.is_fork && a.lineage.read_only_fork && a.lineage.fork_of_session_id.as_deref() == Some(id);
+            me.is_none_or(|me| a.agent_id != me.agent_id) && a.manifest.cli == cli && a.lineage.conversation_id.as_deref() == Some(id) && !inherited
+        });
+        Ok(recorded.map(|a| format!("{}/{}", a.manifest.tree_id, a.manifest.handle)))
+    }
+
+    /// What the next start of `manifest`'s agent makes of conversation `id`, the one it is in
+    /// now, as that start judges it. Codex's, which its run holds open, may be one that start
+    /// refuses, forgets for another folder's, or has no record of ([`Self::resume_owned`]).
+    pub(super) fn next_start_says(&self, manifest: &AgentManifest, id: &str) -> String {
+        let cwd = &manifest.cwd;
+        let owner = if manifest.cli == CliKind::Codex { crate::conversations::owner(manifest.cli, &self.store_of(manifest), cwd, id) } else { Owner::Its };
+        match owner {
+            Owner::Its => "Its next start resumes it.".into(),
+            _ if self.managed_launch(manifest.cli) => format!("Its next start would be refused: {MANAGED_UNVERIFIED}"),
+            Owner::Another { folders, .. } => format!("Its next start forgets it and starts afresh: its record says it is of {}, not of {cwd}.", self.folders_named(&folders)),
+            Owner::Unknown { refused: true, .. } => format!("Its next start would be refused: {}", codex_unverified(id, cwd).1),
+            Owner::Unknown { .. } => "Its next start can’t resume it: Codex’s record of it is gone.".into(),
+        }
+    }
+
+    /// The record of `origin`'s agent moved from `from` through `chain` (oldest first) to its
+    /// last, by `via`, that one's record `transcript` where it is still there
+    /// ([`Self::record_stands`]); `verified` where its harness's own word proves it is the
+    /// conversation its start asked for. Nothing where the record moved meanwhile. Told as an
+    /// event (`conversation_changed`) and to the desktops. An error where the record couldn't be
+    /// written, or whose the conversation is couldn't be read: neither that nor that a person is
+    /// asked is recorded.
+    fn follow_to_from(&self, origin: FollowOrigin<'_>, from: Option<&str>, chain: &[String], via: ConversationChange, transcript: Option<RecordFile>, verified: bool) -> Result<Written, Refusal> {
+        let me = origin.agent;
+        let Some(to) = chain.last() else { return Ok(Written::Nothing) };
+        // (After the one before, which was chosen in this same millisecond.)
+        let at = now_ms().max(me.lineage.conversation_since_ms.unwrap_or_default().saturating_add(1));
+        let mut next = self.next_start_says(&me.manifest, to);
+        #[cfg(test)]
+        BEFORE_FOLLOW_COMMIT.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
+        // (Looked at before any lock is taken, and what was made of its next start judged again
+        // where its record has gone since.)
+        let there = transcript.as_ref().is_some_and(RecordFile::stands);
+        let path = transcript.as_ref().filter(|_| there).and_then(|record| path_kept(&record.path));
+        if transcript.is_some() && !there {
+            next = self.next_start_says(&me.manifest, to);
+        }
+        // The probe may have taken long enough for another run to reserve this ID.
+        // Check again at the commit, under the same lock used to admit starts.
+        let starts = self.lock_conversation_starts();
+        if let Some(other) = self.conversation_owner(Some(me), me.manifest.cli, to, &starts)? {
+            drop(starts);
+            let asked = self.unsure_from(origin, Some(to), &format!("it is {other}'s conversation now"))?;
+            return Ok(if asked == Written::Moved { asked } else { Written::Nothing });
+        }
+        let (mut stands, mut moved) = (true, false);
+        let written = self.db.update_agent_if(&me.manifest.tree_id, &me.manifest.handle, |now| {
+            stands = now.lineage.conversation_id.as_deref() == from && now.lineage.conversation_since_ms == me.lineage.conversation_since_ms;
+            if !origin.matches(self, now) || !stands {
+                return false;
             }
             for between in &chain[..chain.len() - 1] {
                 now.lineage.moved_to(between, None, via, at, me.manifest.cli);
             }
-            moved = now.lineage.moved_to(to, transcript.filter(|_| there).map(|t| t.to_string_lossy().into_owned()), via, at, me.manifest.cli);
+            moved = now.lineage.moved_to(to, path, via, at, me.manifest.cli);
+            if moved && now.manifest.conversation_id.as_deref().is_some_and(|id| id != to) {
+                now.manifest.conversation_id = None;
+            }
             // (Begun by its harness and not written yet: a stop before its first turn has
             // nothing to resume, and starts afresh, as `/clear` meant.)
             now.lineage.fresh_unconfirmed = !there && via == ConversationChange::Clear;
@@ -602,11 +1195,17 @@ impl ArmadaEngine {
                 now.lineage.resume_verified = true;
                 now.lineage.last_verified_at = Some(at);
             }
-        }) else {
-            return;
-        };
-        if !moved {
-            return;
+            true
+        });
+        let (now, changed) = written.map_err(|e| e.refusal())?;
+        if changed {
+            origin.dealt_with(self);
+        }
+        if !stands {
+            return Ok(Written::Moved);
+        }
+        if !changed || !moved {
+            return Ok(if changed { Written::At(at) } else { Written::Nothing });
         }
         let handle = &me.manifest.handle;
         let between = chain.len() - 1;
@@ -625,43 +1224,68 @@ impl ArmadaEngine {
             Some(&me.agent_id),
             Some(handle),
             EventKind::DaemonNotice,
-            format!("{handle}'s conversation is {to} now: {how}. Its next start resumes it.{before}"),
+            format!("{handle}'s conversation is {to} now: {how}. {next}{before}"),
             json!({ "conversation_changed": true, "from": from, "to": to, "via": via, "between": &chain[..between], "verified": verified }),
             None,
         );
         self.broadcast(ServerPush::AgentUpdated(self.view_of(&now)));
+        drop(starts);
+        self.record_stands(now, transcript.as_ref(), origin.pty_id);
+        Ok(Written::At(at))
     }
 
-    /// Its harness's word that its start resumed `id`, the conversation recorded.
-    fn resume_proven(&self, me: &StoredAgent, id: &str) {
-        let Ok(now) = self.db.update_agent(&me.manifest.tree_id, &me.manifest.handle, |now| {
-            if now.lineage.conversation_id.as_deref() == Some(id) {
-                now.lineage.resume_verified = true;
-                now.lineage.last_verified_at = Some(now_ms());
+    /// Its harness's word that its start resumed `id`, the conversation recorded at `since`:
+    /// nothing of the same one chosen again after. An error where that couldn't be saved.
+    fn resume_proven(&self, origin: FollowOrigin<'_>, id: &str, since: Option<i64>) -> Result<(), Refusal> {
+        let me = origin.agent;
+        let _starts = self.lock_conversation_starts();
+        let written = self.db.update_agent_if(&me.manifest.tree_id, &me.manifest.handle, |now| {
+            if !origin.matches(self, now) || now.lineage.conversation_id.as_deref() != Some(id) || now.lineage.conversation_since_ms != since {
+                return false;
             }
-        }) else {
-            return;
-        };
-        self.broadcast(ServerPush::AgentUpdated(self.view_of(&now)));
+            now.lineage.resume_verified = true;
+            now.lineage.last_verified_at = Some(now_ms());
+            true
+        });
+        if let (now, true) = written.map_err(|e| e.refusal())? {
+            self.broadcast(ServerPush::AgentUpdated(self.view_of(&now)));
+        }
+        Ok(())
     }
 
-    /// A resume under a new id (`said`), its record written now: proven the one asked for
-    /// where it was begun from it, else a mismatch.
-    fn prove_resume(&self, me: &StoredAgent, asked: &str, said: &str) {
+    /// A resume under a new id (`said`, followed at `since`), its record written now: proven
+    /// the one asked for where it was begun from it, else a mismatch.
+    fn prove_resume(&self, origin: FollowOrigin<'_>, asked: &str, said: &str, since: i64) {
+        let me = origin.agent;
         let project = self.store_of(&me.manifest).claude_projects().join(claude_project_key(&me.manifest.cwd));
         if chain_back(&project, Some(asked), said, None).is_some() {
-            self.resume_proven(me, said);
+            let _ = self.resume_proven(origin, said, Some(since));
         } else {
-            self.resume_mismatch(me, asked, said);
+            self.resume_mismatch(origin, asked, said, Some(since));
         }
     }
 
     /// Its start asked for `expected` and its harness went on in `actual`, not begun from
-    /// it: said as a mismatch, as the screen's was. Its record has followed `actual`; the
-    /// one asked for is in its history, for a person to choose again.
-    fn resume_mismatch(&self, me: &StoredAgent, expected: &str, actual: &str) {
+    /// it: said as a mismatch, as the screen's was. Its record has followed `actual`, at
+    /// `since`; the one asked for is in its history, for a person to choose again. Nothing is
+    /// said once a person has chosen, `actual` itself too.
+    fn resume_mismatch(&self, origin: FollowOrigin<'_>, expected: &str, actual: &str, since: Option<i64>) {
+        let me = origin.agent;
         let state = AgentState::ResumeMismatch { expected: expected.to_owned(), actual: actual.to_owned() };
-        let _ = self.db.update_agent(&me.manifest.tree_id, &me.manifest.handle, |now| now.state = state.clone());
+        #[cfg(test)]
+        reached(&BEFORE_MISMATCH_SAVED);
+        let _starts = self.lock_conversation_starts();
+        let Ok((_, true)) = self.db.update_agent_if(&me.manifest.tree_id, &me.manifest.handle, |now| {
+            if !origin.matches(self, now) || now.lineage.conversation_id.as_deref() != Some(actual) || now.lineage.conversation_since_ms != since {
+                return false;
+            }
+            now.state = state.clone();
+            true
+        }) else {
+            return;
+        };
+        #[cfg(test)]
+        reached(&BEFORE_MISMATCH_TOLD);
         let _ = self.emit(
             &me.manifest.tree_id,
             Some(&me.agent_id),
@@ -675,59 +1299,92 @@ impl ArmadaEngine {
 
     /// Its harness said it is in `reported` (where it named one), which couldn't be proven
     /// its own (`why`): the record stays, marked unsure, and its next start asks. Told once
-    /// for each conversation reported, to its events and its tree's people.
-    pub(super) fn unsure(&self, me: &StoredAgent, reported: Option<&str>, why: &str) {
-        let mut marked = false;
+    /// for each conversation reported, to its events and its tree's people. An error where the
+    /// record couldn't be marked, or its event kept: neither is then, and asked again both are.
+    fn unsure_from(&self, origin: FollowOrigin<'_>, reported: Option<&str>, why: &str) -> Result<Written, Refusal> {
+        let me = origin.agent;
         let at_ms = now_ms();
-        let Ok(now) = self.db.update_agent(&me.manifest.tree_id, &me.manifest.handle, |now| {
-            if now.lineage.unsure.as_ref().is_some_and(|u| u.reported.as_deref() == reported) || (reported.is_some() && now.lineage.conversation_id.as_deref() == reported) {
-                return;
-            }
-            now.lineage.unsure = Some(ConversationUnsure { reported: reported.map(str::to_owned), at_ms, why: why.to_owned(), passed_over: false });
-            marked = true;
-        }) else {
-            return;
-        };
-        if !marked {
-            return;
-        }
         let (tree, handle) = (&me.manifest.tree_id, &me.manifest.handle);
-        let recorded = now.lineage.conversation_id.as_deref().unwrap_or("none");
-        let named = reported.map(|r| format!(", {r},")).unwrap_or_default();
-        let summary = format!(
-            "{handle}'s harness says it is in another conversation{named} that couldn't be proven its own: {why}. Its record still names {recorded}; its next start asks which to resume (`oa session use {tree} {handle} ID`, or `--fresh`)."
-        );
-        let _ = self.emit(
+        // (Held till it is told: another report's marking, a start and a person's choice,
+        // which settles this one, wait for the notice. A Stop leaves it standing.)
+        let starts = self.lock_conversation_starts();
+        let mut stands = true;
+        let written = self.db.update_agent_telling(
             tree,
-            Some(&me.agent_id),
-            Some(handle),
-            EventKind::DaemonNotice,
-            summary.clone(),
-            // (`at_ms`, its marking's: Activity's item stands while that marking does.)
-            json!({ "conversation_to_choose": true, "conversation_id": recorded, "reported": reported, "why": why, "at_ms": at_ms }),
-            None,
+            handle,
+            |now| {
+                stands = now.lineage.conversation_since_ms == me.lineage.conversation_since_ms;
+                if !origin.matches(self, now)
+                    || !stands
+                    || now.lineage.unsure.as_ref().is_some_and(|u| u.reported.as_deref() == reported)
+                    || (reported.is_some() && now.lineage.conversation_id.as_deref() == reported)
+                {
+                    return false;
+                }
+                now.lineage.unsure = Some(ConversationUnsure { reported: reported.map(str::to_owned), at_ms, why: why.to_owned(), passed_over: false });
+                true
+            },
+            |now| {
+                let recorded = now.lineage.conversation_id.as_deref().unwrap_or("none");
+                let named = reported.map(|r| format!(", {r},")).unwrap_or_default();
+                let summary = format!(
+                    "{handle}'s harness says it is in another conversation{named} that couldn't be proven its own: {why}. Its record still names {recorded}; its next start asks which to resume (`oa session use {tree} {handle} ID`, or `--fresh`)."
+                );
+                // (`at_ms`, its marking's: Activity's item stands while that marking does.)
+                (EventKind::DaemonNotice, summary, json!({ "conversation_to_choose": true, "conversation_id": recorded, "reported": reported, "why": why, "at_ms": at_ms }))
+            },
         );
+        let (now, event) = written.map_err(|e| e.refusal())?;
+        let Some(event) = event else { return Ok(if stands { Written::Nothing } else { Written::Moved }) };
+        origin.dealt_with(self);
+        #[cfg(test)]
+        BEFORE_UNSURE_TOLD.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
+        let summary = event.summary.clone();
+        self.broadcast(ServerPush::Event(event));
         self.notify_users(tree, Some(handle), &format!("{handle}'s conversation may have changed"), &summary, false);
         self.broadcast(ServerPush::AgentUpdated(self.view_of(&now)));
+        drop(starts);
+        #[cfg(test)]
+        AFTER_UNSURE_MARKED.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
+        Ok(Written::At(at_ms))
+    }
+
+    /// Look for a missed Claude /clear without changing the agent's record.
+    pub(super) fn missed_clear(&self, stored: &StoredAgent) -> Option<String> {
+        if stored.lineage.unsure.is_some() || stored.manifest.cli != CliKind::Claude {
+            return None;
+        }
+        let recorded = stored.lineage.conversation_id.as_ref()?;
+        let project = self.store_of(&stored.manifest).claude_projects().join(claude_project_key(&stored.manifest.cwd));
+        let since = stored
+            .lineage
+            .conversation_since_ms
+            .or_else(|| crate::temp::made_at(&project.join(format!("{recorded}.jsonl"))).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64));
+        begun_from(&project, std::slice::from_ref(recorded), since).into_iter().find_map(|(id, _, how)| (how == "clear").then_some(id))
     }
 
     /// Why `stored` may not start as it is, where its conversation is unsure: marked so by
-    /// its hooks, or found so now (Claude Code's record of a conversation begun by `/clear`
-    /// from the one recorded since it was recorded, the agent's or anyone's: a record an
-    /// earlier build didn't follow). The refusal names both and the person's verb.
+    /// its hooks, or found so now (asked all the same where that couldn't be recorded, never
+    /// resumed by a guess). The refusal names both and the person's verb.
     pub(super) fn start_asks(&self, stored: &mut StoredAgent) -> Option<(String, String)> {
-        if stored.lineage.unsure.is_none()
-            && stored.manifest.cli == CliKind::Claude
-            && let Some(recorded) = stored.lineage.conversation_id.clone()
-        {
-            let project = self.store_of(&stored.manifest).claude_projects().join(claude_project_key(&stored.manifest.cwd));
-            let since = stored.lineage.conversation_since_ms.or_else(|| {
-                crate::temp::made_at(&project.join(format!("{recorded}.jsonl"))).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64)
-            });
-            if let Some((id, _, _)) = begun_from(&project, std::slice::from_ref(&recorded), since).into_iter().find(|(_, _, how)| how == "clear") {
-                self.unsure(stored, Some(&id), &format!("its harness's record says {id} was begun from it by /clear, unheard by the daemon"));
-                stored.lineage.unsure = self.db.get_agent(&stored.manifest.tree_id, &stored.manifest.handle).ok().and_then(|a| a.lineage.unsure);
-            }
+        if let Some(id) = self.missed_clear(stored) {
+            let why = format!("its harness's record says {id} was begun from it by /clear, unheard by the daemon");
+            let marked = self.unsure_from((&*stored).into(), Some(&id), &why).and_then(|_| self.db.get_agent(&stored.manifest.tree_id, &stored.manifest.handle).map_err(|e| e.refusal()));
+            stored.lineage.unsure = match marked {
+                Ok(now) => now.lineage.unsure,
+                Err((_, error)) => {
+                    tracing::warn!(agent = %stored.manifest.handle, %error, "its conversation, found unsure as it starts, could not be marked so");
+                    Some(ConversationUnsure { reported: Some(id), at_ms: now_ms(), why, passed_over: false })
+                }
+            };
         }
         let unsure = stored.lineage.unsure.as_ref()?;
         let (tree, handle) = (&stored.manifest.tree_id, &stored.manifest.handle);
@@ -770,10 +1427,15 @@ impl ArmadaEngine {
 
     /// `oa session use`: a person's word that `handle` resumes `chosen` (None: begins
     /// afresh) at its next start. See `Request::SessionUse`.
+    ///
+    /// While a handover waits, a choice is refused: the next start gives the handover first.
+    /// Where that start would itself refuse until a conversation is chosen, the choice is
+    /// taken and the handover stays queued for the start. With both refused, a stopped agent
+    /// had no way on.
     pub(super) fn session_use(&self, caller: &CallerContext, tree_id: &str, handle: &str, chosen: Option<String>, chosen_cli: Option<CliKind>) -> Result<ResponseData, (String, String)> {
         let dbe = |e: crate::db::DbError| e.refusal();
-        let mut held = self.hold_run_queued(tree_id, handle, RunWork::Choose);
-        let stored = self.db.get_agent(tree_id, handle).map_err(dbe)?;
+        let held = self.hold_run_queued(tree_id, handle, RunWork::Choose);
+        let mut stored = self.db.get_agent(tree_id, handle).map_err(dbe)?;
         let cli = stored.manifest.cli;
         if let Some(id) = chosen.as_deref() {
             let foreign = stored.lineage.left.iter().find(|left| left.id == id && left.cli.is_some_and(|owner| owner != cli)).and_then(|left| left.cli);
@@ -784,25 +1446,77 @@ impl ArmadaEngine {
         if let Some(sess) = self.ptys.get(tree_id, handle).filter(|s| s.is_alive()) {
             return Err(("running".into(), format!("`{handle}` is running (pid {}): stop it first to choose its conversation", sess.pid)));
         }
-        if self.db.handover_pending(tree_id, handle).map_err(dbe)? {
-            return Err(("handover_waiting".into(), "Start the agent and let it receive its handover before choosing a conversation.".into()));
+        let handover_first = || ("handover_waiting".to_owned(), "Start the agent and let it receive its handover before choosing a conversation.".to_owned());
+        let handover_waits = self.db.handover_pending(tree_id, handle).map_err(dbe)?;
+        let stands_in = |agent: &StoredAgent| (agent.lineage.conversation_id.clone(), agent.lineage.conversation_since_ms);
+        // Why a start would ask for a choice though the record isn't marked unsure, each with
+        // the conversation the record named then: a report of the last run can't be checked, or
+        // the harness's records show a `/clear` the daemon didn't hear.
+        let (mut unread, mut unheard) = (None, None);
+        if handover_waits {
+            let before = stands_in(&stored);
+            // (What can be settled now is, as a start settles it. A report whose sender is
+            // still looked for waits on: only a start, or a choice once saved, drops it.)
+            match self.heard_till_stuck(&held.key) {
+                Ok(Taken::All) => self.branch_settled(&held.key, None, None)?,
+                Ok(Taken::Waiting) => {}
+                Err(stuck) if stuck.why.0 == "conversation_unread" => unread = Some((stuck, before)),
+                Err(stuck) => return Err(stuck.why),
+            }
+            #[cfg(test)]
+            reached(&AFTER_LAST_RUN_HEARD);
+            stored = self.db.get_agent(tree_id, handle).map_err(dbe)?;
         }
         let store = self.store_of(&stored.manifest);
+        if handover_waits && !never_began(&stored, &store) && self.missed_clear(&stored).is_some() {
+            unheard = Some(stands_in(&stored));
+        }
+        let would_ask = |now: &StoredAgent| {
+            let stands = stands_in(now);
+            now.lineage.unsure.is_some() || unheard.as_ref() == Some(&stands) || unread.as_ref().is_some_and(|(stuck, before)| *before == stands && self.stuck_still(&held.key, stuck))
+        };
+        if handover_waits && !would_ask(&stored) {
+            return Err(handover_first());
+        }
         let transcript = match &chosen {
             None => None,
-            Some(id) => Some(self.its_conversation(&stored, &store, id)?),
+            Some(id) => {
+                let record = self.read_only_conversation(&stored, &store, id)?;
+                // (One a managed start would refuse is refused here, the record left as it is.
+                // Codex's has been checked so already.)
+                if cli != CliKind::Codex && self.managed_launch(cli) && !managed_record(cli, &store, &stored.manifest.cwd, id) {
+                    return Err(("not_its_conversation".into(), MANAGED_UNVERIFIED.into()));
+                }
+                Some(record)
+            }
         };
         // (A person's alone, as `access` says: who, and how the host knew them.)
         let by = self.acting(caller)?;
-        self.withdraw_start(&mut held);
-        let from = stored.lineage.conversation_id.clone();
-        let at = now_ms();
-        let now = self
+        let starts = self.lock_conversation_starts();
+        if let Some(id) = chosen.as_deref()
+            && let Some(other) = self.conversation_owner(Some(&stored), cli, id, &starts)?
+        {
+            return Err(another_agents(id, &other));
+        }
+        let waited = self.state_before_wait(&held);
+        let mut from = None;
+        let (now, taken) = self
             .db
-            .update_agent(tree_id, handle, |now| {
+            .update_agent_if(tree_id, handle, |now| {
+                // (A late report of its last run can have settled its conversation since.)
+                if handover_waits && !would_ask(now) {
+                    return false;
+                }
+                from = now.lineage.conversation_id.clone();
+                let at = now_ms().max(now.lineage.conversation_since_ms.unwrap_or_default().saturating_add(1));
                 match &chosen {
                     Some(id) => {
-                        now.lineage.moved_to(id, transcript.clone().map(|t| t.to_string_lossy().into_owned()), ConversationChange::Person, at, cli);
+                        // (The one recorded already, chosen again: its record may be elsewhere by
+                        // now, and what is counted of the conversation goes on.)
+                        let record = transcript.as_deref().and_then(path_kept);
+                        if !now.lineage.moved_to(id, record.clone(), ConversationChange::Person, at, cli) {
+                            now.lineage.transcript_path = record;
+                        }
                         now.manifest.conversation_id = Some(id.clone());
                     }
                     None => {
@@ -816,8 +1530,20 @@ impl ArmadaEngine {
                 now.lineage.unsure = None;
                 now.lineage.fresh_unconfirmed = false;
                 now.lineage.conversation_since_ms = Some(at);
+                // (A start waiting is of the conversation before, and ends with this save.)
+                if let Some(was) = waited
+                    && now.state == AgentState::Starting
+                {
+                    now.state = was;
+                }
+                true
             })
             .map_err(dbe)?;
+        if !taken {
+            return Err(handover_first());
+        }
+        self.wait_over(&held);
+        self.heard_over(&held.key);
         let _ = self.db.record_audit(caller.user.as_ref(), "session_use", &format!("{tree_id}/{handle}"), json!({ "from": from, "to": chosen }));
         self.clear_codex_filter_episode(tree_id, handle);
         let said = match &chosen {
@@ -842,6 +1568,7 @@ impl ArmadaEngine {
         );
         let view = self.view_of(&now);
         self.broadcast(ServerPush::AgentUpdated(view.clone()));
+        drop(starts);
         Ok(ResponseData::Agent(view))
     }
 
@@ -849,6 +1576,16 @@ impl ArmadaEngine {
     /// record where the agent's harness finds it; refused where it isn't of its folder's,
     /// or is another agent's now.
     pub(super) fn its_conversation(&self, stored: &StoredAgent, store: &Store, id: &str) -> Result<PathBuf, (String, String)> {
+        let path = self.read_only_conversation(stored, store, id)?;
+        match self.conversation_owner(Some(stored), stored.manifest.cli, id, &self.lock_conversation_starts())? {
+            Some(other) => Err(another_agents(id, &other)),
+            None => Ok(path),
+        }
+    }
+
+    /// Locate a conversation that belongs to the working folder. Reading it for a
+    /// handover does not claim it for a second harness.
+    pub(super) fn read_only_conversation(&self, stored: &StoredAgent, store: &Store, id: &str) -> Result<PathBuf, (String, String)> {
         let refused = |why: String| Err(("not_its_conversation".to_owned(), why));
         if !plain_id(id) {
             return refused(format!("`{id}` isn't a conversation's id"));
@@ -861,7 +1598,10 @@ impl ArmadaEngine {
                     return refused(format!("Claude Code has no conversation {id} of {cwd}: its record would be {}", record.display()));
                 }
             }
-            CliKind::Codex | CliKind::Antigravity | CliKind::Pi => match crate::conversations::owner(stored.manifest.cli, store, cwd, id) {
+            CliKind::Codex => {
+                return crate::conversations::exact_codex_record(store, cwd, id).ok_or_else(|| codex_unverified(id, cwd));
+            }
+            CliKind::Antigravity | CliKind::Pi => match crate::conversations::owner(stored.manifest.cli, store, cwd, id) {
                 Owner::Its => {}
                 Owner::Another { folders, .. } => {
                     return refused(format!("{id} is of {} by its record, not of {cwd}", self.folders_named(&folders)));
@@ -870,11 +1610,16 @@ impl ArmadaEngine {
             },
             CliKind::Command => return refused("a terminal has no conversation".into()),
         }
-        if let Some(other) = self.in_it_now(stored, id) {
-            return refused(format!("{id} is {other}'s conversation now: two harnesses in one conversation write over each other"));
-        }
         let probe = crate::harness::probe_conversation(stored.manifest.cli, store, cwd, id);
         probe.transcript_path.ok_or_else(|| ("not_its_conversation".to_owned(), format!("{id}'s record wasn't found")))
+    }
+
+    pub(super) fn read_only_conversations<'a>(&self, stored: &StoredAgent, store: &Store, ids: impl IntoIterator<Item = &'a str>) -> std::collections::HashMap<String, PathBuf> {
+        let ids: Vec<_> = ids.into_iter().filter(|id| plain_id(id)).collect();
+        if stored.manifest.cli == CliKind::Codex {
+            return crate::conversations::exact_codex_records(store, &stored.manifest.cwd, ids);
+        }
+        ids.into_iter().filter_map(|id| self.read_only_conversation(stored, store, id).ok().map(|path| (id.to_owned(), path))).collect()
     }
 
     /// `oa session list`: `handle`'s conversations, the one it resumes first, then the one its
@@ -885,17 +1630,25 @@ impl ArmadaEngine {
         let store = self.store_of(&stored.manifest);
         let cli = stored.manifest.cli;
         let cwd = &stored.manifest.cwd;
-        let info = |id: &str, current: bool, left: Option<&LeftConversation>| {
+        let recorded = stored.lineage.conversation_id.as_deref();
+        let reported = stored.lineage.unsure.as_ref().and_then(|u| u.reported.as_deref());
+        let exact = if cli == CliKind::Codex { self.read_only_conversations(&stored, &store, recorded.into_iter().chain(reported)) } else { Default::default() };
+        let info = |id: &str, current: bool, reported: bool, left: Option<&LeftConversation>| {
             let owner = left.and_then(|left| left.cli).unwrap_or(cli);
-            let path = left.and_then(|left| left.transcript_path.as_deref()).map(PathBuf::from).or_else(|| {
-                (owner == cli).then(|| crate::harness::probe_conversation(owner, &store, cwd, id).transcript_path).flatten()
-            });
+            let path = if cli == CliKind::Codex && (current || reported) {
+                exact.get(id).cloned()
+            } else {
+                left.and_then(|left| left.transcript_path.as_deref())
+                    .map(PathBuf::from)
+                    .or_else(|| (owner == cli).then(|| crate::harness::probe_conversation(owner, &store, cwd, id).transcript_path).flatten())
+            };
             let meta = path.as_deref().and_then(|p| std::fs::symlink_metadata(p).ok()).filter(|m| m.is_file());
             let derived = path.as_deref().filter(|_| owner == cli && cli == CliKind::Claude && meta.is_some()).and_then(claude_derived_from);
             ConversationInfo {
                 id: id.to_owned(),
                 cli: Some(owner),
-                transcript_path: path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                // (None of one that text can't say: its nearest names another file.)
+                transcript_path: path.as_deref().and_then(path_kept),
                 plain_copy: left.and_then(|l| l.plain_copy.clone()),
                 current,
                 left_by: left.map(|l| l.via),
@@ -906,21 +1659,21 @@ impl ArmadaEngine {
                 last_written_ms: meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64),
                 bytes: meta.as_ref().map_or(0, std::fs::Metadata::len),
                 there: meta.is_some(),
-                reported: false,
+                reported,
             }
         };
         let mut out = Vec::new();
         if let Some(id) = &stored.lineage.conversation_id {
-            out.push(info(id, true, None));
+            out.push(info(id, true, false, None));
         }
         if let Some(reported) = stored.lineage.unsure.as_ref().and_then(|u| u.reported.as_deref())
             && !out.iter().any(|i| i.id == reported)
         {
-            out.push(ConversationInfo { reported: true, ..info(reported, false, stored.lineage.left.iter().find(|l| l.id == reported)) });
+            out.push(info(reported, false, true, stored.lineage.left.iter().find(|l| l.id == reported && l.cli.unwrap_or(cli) == cli)));
         }
         for left in stored.lineage.left.iter().rev() {
             if !out.iter().any(|i| i.id == left.id && i.cli == Some(left.cli.unwrap_or(cli))) {
-                out.push(info(&left.id, false, Some(left)));
+                out.push(info(&left.id, false, false, Some(left)));
             }
         }
         if cli == CliKind::Claude {
@@ -928,7 +1681,7 @@ impl ArmadaEngine {
             let project = store.home.join(".claude/projects").join(claude_project_key(cwd));
             for (id, _, _) in begun_from(&project, &known, None) {
                 if !out.iter().any(|i| i.id == id && i.cli == Some(cli)) {
-                    out.push(info(&id, false, None));
+                    out.push(info(&id, false, false, None));
                 }
             }
         }
@@ -936,8 +1689,9 @@ impl ArmadaEngine {
     }
 
     /// `oa session import`: see `Request::SessionImport` and [`crate::harness::import_session`].
-    /// Refused while the agent runs; its record's conversation is the one imported, the one
-    /// before kept in its history, the rest of its record as it was.
+    /// Refused while the agent runs, and where the conversation is another agent's; its
+    /// record's conversation is the one imported, the one before kept in its history, the
+    /// rest of its record as it was.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn session_import(
         &self,
@@ -954,12 +1708,20 @@ impl ArmadaEngine {
         if !plain_id(conversation_id) {
             return Err(("import_failed".into(), format!("`{conversation_id}` isn't a conversation's id")));
         }
+        // (Named one way wherever it is: Claude Code's folder for it is by its name, and a
+        // later import from here looks for it by this one.)
         let target_cwd = target_cwd.unwrap_or_else(|| source_cwd.to_owned());
-        let _held = self.hold_run(tree_id, handle, RunWork::Choose);
+        let target_cwd = crate::harness::folder_named(&target_cwd).to_owned();
+        let held = self.hold_run_queued(tree_id, handle, RunWork::Choose);
         if let Some(sess) = self.ptys.get(tree_id, handle).filter(|s| s.is_alive()) {
             return Err(("running".into(), format!("`{handle}` is running (pid {}): stop it first to import its conversation", sess.pid)));
         }
-        let existing = self.db.get_agent(tree_id, handle).ok();
+        // (None there makes one. One that couldn't be read is there, with settings of its own.)
+        let existing = match self.db.get_agent(tree_id, handle) {
+            Ok(agent) => Some(agent),
+            Err(DbError::NotFound(_)) => None,
+            Err(error) => return Err(dbe(error)),
+        };
         if let Some(ag) = &existing
             && ag.manifest.cli != cli
         {
@@ -968,33 +1730,67 @@ impl ArmadaEngine {
         let env = existing.as_ref().map(|a| a.manifest.env.clone()).unwrap_or_default();
         let mut target = Store::of(&self.home_dir, &target_cwd, &env, &self.reads_dir());
         self.scope_store(&mut target, cli);
+        // Claimed until the record names it: no other agent takes it while it is copied.
+        let _claim = {
+            let mut starts = self.lock_conversation_starts();
+            if let Some(other) = self.conversation_owner(existing.as_ref(), cli, conversation_id, &starts)? {
+                return Err(another_agents(conversation_id, &other));
+            }
+            self.claim_conversation(&mut starts, cli, conversation_id, (tree_id.to_owned(), handle.to_owned()))
+        };
+        #[cfg(test)]
+        BEFORE_IMPORT_COPY.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
         let imported = crate::harness::import_session(cli, Path::new(source_home), &target, conversation_id, source_cwd, &target_cwd).map_err(|e| ("import_failed".into(), e))?;
-        if existing.is_none() {
-            self.db.upsert_agent(&AgentManifest::minimal(tree_id, handle, cli, &target_cwd)).map_err(dbe)?;
-        }
-        let at = now_ms();
-        let from = existing.as_ref().and_then(|a| a.lineage.conversation_id.clone());
-        let now = self
-            .db
-            .update_agent(tree_id, handle, |ag| {
-                ag.manifest.conversation_id = Some(conversation_id.to_owned());
-                ag.manifest.cwd = target_cwd.clone();
-                let transcript = Some(imported.transcript_path.to_string_lossy().into_owned());
-                if !ag.lineage.moved_to(conversation_id, transcript.clone(), ConversationChange::Import, at, cli) {
-                    ag.lineage.transcript_path = transcript;
+        let chosen = |manifest: &mut AgentManifest, lineage: &mut SessionLineage| {
+            let at = now_ms().max(lineage.conversation_since_ms.unwrap_or_default().saturating_add(1));
+            manifest.conversation_id = Some(conversation_id.to_owned());
+            manifest.cwd = target_cwd.clone();
+            let transcript = path_kept(&imported.transcript_path);
+            if !lineage.moved_to(conversation_id, transcript.clone(), ConversationChange::Import, at, cli) {
+                lineage.transcript_path = transcript;
+            }
+            // (Begun elsewhere, its rules unmarked: none of this agent's starts gave it them.)
+            lineage.begun_with_rules = None;
+            lineage.unsure = None;
+            lineage.fresh_unconfirmed = false;
+            lineage.conversation_since_ms = Some(at);
+        };
+        // (Under the lock its last run's reports and their notices take: none settles over it.)
+        let starts = self.lock_conversation_starts();
+        let waited = self.state_before_wait(&held);
+        let mut from = None;
+        let now = if existing.is_some() {
+            self.db.update_agent(tree_id, handle, |ag| {
+                from = ag.lineage.conversation_id.clone();
+                chosen(&mut ag.manifest, &mut ag.lineage);
+                // (A start waiting is of the conversation before, and ends with this save.)
+                if let Some(was) = waited
+                    && ag.state == AgentState::Starting
+                {
+                    ag.state = was;
                 }
-                // (Begun elsewhere, its rules unmarked: none of this agent's starts gave it them.)
-                ag.lineage.begun_with_rules = None;
-                ag.lineage.unsure = None;
-                ag.lineage.fresh_unconfirmed = false;
-                ag.lineage.conversation_since_ms = Some(at);
             })
-            .map_err(dbe)?;
+        } else {
+            // (Made whole, and only where none of its name was made while this was copied.)
+            let (mut manifest, mut lineage) = (AgentManifest::minimal(tree_id, handle, cli, &target_cwd), SessionLineage::default());
+            chosen(&mut manifest, &mut lineage);
+            self.db.insert_agent_as(&manifest, lineage)
+        };
+        let now = now.map_err(|e| match e {
+            DbError::Exists(_) => ("exists".to_owned(), format!("`{handle}` was made while the conversation was being copied, so nothing was imported into it")),
+            e => dbe(e),
+        })?;
+        self.wait_over(&held);
+        self.heard_over(&held.key);
         let _ = self.db.record_audit(
             caller.user.as_ref(),
             "session_import",
             &format!("{tree_id}/{handle}"),
-            json!({ "conversation_id": conversation_id, "same_file": imported.same_file, "record": imported.transcript_path }),
+            json!({ "conversation_id": conversation_id, "same_file": imported.same_file, "record": imported.transcript_path.to_string_lossy() }),
         );
         self.clear_codex_filter_episode(tree_id, handle);
         let how = if imported.same_file { "imported where it already was: its record is pointed at it, the file left as it is" } else { "imported" };
@@ -1010,6 +1806,7 @@ impl ArmadaEngine {
         );
         let view = self.view_of(&now);
         self.broadcast(ServerPush::AgentUpdated(view.clone()));
+        drop(starts);
         Ok(ResponseData::Agent(view))
     }
 
@@ -1022,19 +1819,38 @@ impl ArmadaEngine {
     /// recorded, as another change where before), where no other agent is in it. A resume
     /// (`asked`, its start's) is proven where the one asked for is the one held, and a
     /// mismatch where another is. None held changes nothing; several told apart by nothing,
-    /// unsure. What it found, for the watch's own copy.
-    pub(super) fn held_at_turn_end(&self, stored: &StoredAgent, held: &[String], asked: Option<&str>) -> Option<crate::db::StoredAgent> {
+    /// unsure. `run`: the one they were held by, taken before they were looked for. What it
+    /// found, for the watch's own copy.
+    pub(super) fn held_at_turn_end(&self, stored: &StoredAgent, held: &[HeldConversation], asked: Option<&str>, run: &ReportRun) -> Option<crate::db::StoredAgent> {
+        let codex = stored.manifest.cli == CliKind::Codex;
         let recorded = stored.lineage.conversation_id.as_deref()?;
-        let store = self.store_of(&stored.manifest);
-        let probe = |id: &str| crate::harness::probe_conversation(stored.manifest.cli, &store, &stored.manifest.cwd, id);
-        let last = (held.len() > 1 && stored.manifest.cli == CliKind::Codex).then(|| written_last(held.iter().map(|id| (probe(id).mtime_ms, id)))).flatten();
-        let held: &[String] = match &last {
-            Some(id) => std::slice::from_ref(id),
-            None => held,
+        let since = stored.lineage.conversation_since_ms;
+        let origin = FollowOrigin::watched(stored, run);
+        let current = || self.db.get_agent(&stored.manifest.tree_id, &stored.manifest.handle).ok().filter(|now| origin.matches(self, now));
+        let as_seen = || current().is_some_and(|now| now.lineage.conversation_since_ms == since);
+        if !as_seen() {
+            return None;
+        }
+        let record = |id: &str| {
+            let cli = stored.manifest.cli;
+            held_record(cli, held, id).unwrap_or_else(|| crate::harness::record_of(cli, &self.store_of(&stored.manifest), &stored.manifest.cwd, id)).ok().flatten()
         };
-        match held {
+        let held_all: Vec<&HeldConversation> = held.iter().collect();
+        let mut ids = ids_of(&if codex { written_last(&held_all) } else { held_all.clone() });
+        if ids.len() > 1 {
+            ids = ids_of(&held_all);
+        }
+        match *ids {
             [] => {
                 if let Some(asked) = asked {
+                    #[cfg(test)]
+                    reached(&BEFORE_UNPROVEN_TOLD);
+                    // (Of this run and this choice still, said before another is made. A run
+                    // that has ended holds none open, whatever it had resumed.)
+                    let _starts = self.lock_conversation_starts();
+                    if !as_seen() || self.reporting(stored, run).is_none() {
+                        return None;
+                    }
                     let _ = self.emit(
                         &stored.manifest.tree_id,
                         Some(&stored.agent_id),
@@ -1049,33 +1865,39 @@ impl ArmadaEngine {
             }
             [only] if only == recorded => {
                 if asked == Some(recorded) {
-                    self.resume_proven(stored, recorded);
+                    let _ = self.resume_proven(origin, recorded, since);
                 }
-                self.db.get_agent(&stored.manifest.tree_id, &stored.manifest.handle).ok()
+                current()
             }
             [only] => {
                 if let Some(other) = self.in_it_now(stored, only) {
-                    self.unsure(stored, Some(only), &format!("it is {other}'s conversation now"));
+                    let _ = self.unsure_from(origin, Some(only), &format!("it is {other}'s conversation now"));
                 } else {
-                    let record = probe(only).transcript_path;
-                    let born = |path: Option<&Path>| path.and_then(crate::temp::made_at);
+                    let (it, left) = (record(only), record(recorded));
+                    #[cfg(test)]
+                    AFTER_FOLLOW_PROBE.with(|hook| {
+                        if let Some(hook) = hook.borrow_mut().take() {
+                            hook();
+                        }
+                    });
+                    let born = |record: &Option<RecordFile>| record.as_ref().filter(|record| record.is_there().unwrap_or(false)).and_then(|record| crate::temp::made_at(&record.path));
                     let via = if asked.is_some() {
                         ConversationChange::Resume
-                    } else if matches!((born(record.as_deref()), born(probe(recorded).transcript_path.as_deref())), (Some(it), Some(left)) if it > left) {
+                    } else if matches!((born(&it), born(&left)), (Some(it), Some(left)) if it > left) {
                         ConversationChange::New
                     } else {
                         ConversationChange::Other
                     };
-                    self.follow_to(stored, Some(recorded), std::slice::from_ref(only), via, record, false);
-                    if let Some(asked) = asked {
-                        self.resume_mismatch(stored, asked, only);
+                    let followed = self.follow_to_from(origin, Some(recorded), &[only.to_owned()], via, it, false);
+                    if let (Some(asked), Ok(Written::At(at))) = (asked, followed) {
+                        self.resume_mismatch(origin, asked, only, Some(at));
                     }
                 }
-                self.db.get_agent(&stored.manifest.tree_id, &stored.manifest.handle).ok()
+                current()
             }
-            several => {
-                self.unsure(stored, None, &format!("its run holds {} of its folder's conversations open ({})", several.len(), several.join(", ")));
-                self.db.get_agent(&stored.manifest.tree_id, &stored.manifest.handle).ok()
+            _ => {
+                let _ = self.unsure_from(origin, None, &format!("its run holds {} of its folder's conversations open ({})", ids.len(), ids.join(", ")));
+                current()
             }
         }
     }

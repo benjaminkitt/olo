@@ -158,6 +158,7 @@ impl SearchField {
     pub fn set_facets(&mut self, facets: Rc<Vec<Facet>>, cx: &mut Cx<Self>) {
         let alike = |a: &Facet, b: &Facet| {
             a.key == b.key
+                && a.also == b.also
                 && a.label == b.label
                 && a.any == b.any
                 && a.multiple == b.multiple
@@ -563,6 +564,8 @@ pub struct FilterBar {
     max_width: Option<f32>,
     /// Every row ends at `max_width`, one row too ([`FilterBar::fill`]).
     fill: bool,
+    /// Its menus can be opened ([`FilterBar::enabled`]).
+    enabled: bool,
     on_change: Option<OnChange>,
 }
 
@@ -574,7 +577,15 @@ impl FilterBar {
     }
 
     pub fn new(id: impl Into<SharedString>, text: impl Into<String>, facets: Rc<Vec<Facet>>) -> FilterBar {
-        FilterBar { first: None, id: id.into(), text: text.into(), facets, clear: true, max_width: None, fill: false, on_change: None }
+        FilterBar { first: None, id: id.into(), text: text.into(), facets, clear: true, max_width: None, fill: false, enabled: true, on_change: None }
+    }
+
+    /// Whether its menus can be opened now: not, they are drawn faded and
+    /// passed by Tab, as its search field is when it can't be searched
+    /// with ([`SearchField::set_enabled`]), and show what they filter by.
+    pub fn enabled(mut self, on: bool) -> Self {
+        self.enabled = on;
+        self
     }
 
     /// No Clear button (the app has its own).
@@ -619,14 +630,14 @@ impl FilterBar {
         let q = Query::parse(text, &keys(facets));
         let mut w = 0.0;
         for f in facets.iter().filter(|f| f.bar) {
-            w += pill_width(&pill_text(f, &q), !q.values(&f.key).is_empty()) + m::SPACING;
+            w += pill_width(&pill_text(f, &q), !f.chosen(&q).is_empty()) + m::SPACING;
         }
         w - m::SPACING
     }
 }
 
 fn chosen_values(f: &Facet, q: &Query) -> Vec<String> {
-    q.values(&f.key).iter().map(|n| f.values.iter().find(|v| n.is(&v.value)).map_or_else(|| n.as_str().to_owned(), |v| v.value.clone())).collect()
+    f.chosen(q).iter().map(|n| f.values.iter().find(|v| n.is(&v.value)).map_or_else(|| n.as_str().to_owned(), |v| v.value.clone())).collect()
 }
 
 fn pill_text(f: &Facet, q: &Query) -> String {
@@ -884,6 +895,7 @@ impl IntoElement for FilterBar {
                 }
             })
             .look((label.clone(), filters))
+            .enabled(self.enabled)
             // (Tab reaches it, and Space opens its menu, as a menu field's: the Jobs view's
             // four were passed over, the keyboard going from the search to the list,
             // jobs-view 2026-12-10.)
@@ -919,7 +931,7 @@ impl IntoElement for FilterBar {
                     }
                     let refs: Vec<&str> = chosen.iter().map(String::as_str).collect();
                     let mut new = text.clone();
-                    set_filter(&mut new, &keys, &facet.key, &refs);
+                    facet.set(&mut new, &keys, &refs);
                     if let Some(f) = &on_change
                         && new != text
                     {
@@ -1046,6 +1058,41 @@ mod tests {
         let uneven: Vec<String> = review.findings.iter().filter(|f| f.kind == "uneven-gaps").map(|f| f.text.clone()).collect();
         window.close();
         assert!(uneven.is_empty(), "{uneven:?}");
+    }
+
+    /// A filter's other key is coloured in the field's text from when the filter has it, and
+    /// no longer once it hasn't. (Fault: the field took facets that differ in that alone for
+    /// the ones it had, and went on colouring by the first keys it was given.)
+    #[test]
+    fn a_filters_other_keys_are_coloured_as_they_change() {
+        use olo_interface::{Element, IntoElement as _, View};
+        struct Row(Child<SearchField>);
+        impl View for Row {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                self.0.element().into_element()
+            }
+        }
+        let _lint = crate::lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Filter", 320.0, 80.0), |cx| {
+            let field = search_field(cx, "Search");
+            field.update(cx, |s, cx| s.set_text("who:b-1", cx));
+            Row(field)
+        });
+        let coloured = |facet: Facet| {
+            crate::lint::drawn(&window, move |cx| {
+                cx.update_main_view(move |row: &mut Row, cx| {
+                    row.0.update(cx, |s, cx| s.set_facets(Rc::new(vec![facet]), cx));
+                    row.0.read(cx).field.read(cx).coloured()
+                })
+            })
+            .expect("the window's view")
+        };
+        let by = || Facet::new("by", "By");
+        let first = [coloured(by()), coloured(by().also("who")), coloured(by())].map(|c| c.first().cloned());
+        assert_eq!(first, [None, Some(0..4), None]);
+        window.close();
     }
 
     #[test]

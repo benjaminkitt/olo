@@ -530,8 +530,12 @@ exit 0
             assert!(!bytes.windows(marker.len()).any(|w| w == marker), "private sign-in escaped");
         }
     };
-    for push in rx.try_iter() { safe(&serde_json::to_vec(&push).unwrap()); }
-    for req in [Request::DaemonStatus, Request::ActivityList { tree_id:"site".into(), kinds:vec![], archived:false, before_seq:None, limit:0, news_after:None, sort:None, skip:0 }] {
+    for push in rx.try_iter() {
+        safe(&serde_json::to_vec(&push).unwrap());
+    }
+    for req in
+        [Request::DaemonStatus, Request::ActivityList { tree_id: "site".into(), kinds: vec![], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0, counts: false }]
+    {
         let reply = ask(&eng, &person("ana"), req);
         assert!(reply.ok);
         safe(&serde_json::to_vec(&reply).unwrap());

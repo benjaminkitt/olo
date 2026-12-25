@@ -20,6 +20,13 @@ mod own_drop;
 #[path = "drag_guide/layout.rs"]
 mod layout;
 
+#[path = "drag_guide/edges.rs"]
+mod edges;
+
+#[path = "../../../tools/dev/test_dir.rs"]
+#[allow(dead_code)] // Shared with other tests: this needs only part of it.
+mod test_dir;
+
 use std::{
     fs::{File, OpenOptions},
     io::{BufRead, BufReader, Write},
@@ -29,7 +36,6 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
 
@@ -103,20 +109,14 @@ impl TestServer {
     }
 
     fn launch(size: &str, settings: Option<&str>, layout: Option<&[u8]>, tiles: Option<&[u8]>) -> Self {
-        static NEXT_DIR: AtomicU32 = AtomicU32::new(0);
-        let base = std::env::temp_dir();
-        let mut dir = None;
-        for _ in 0..32u32 {
-            // Keep socket paths comfortably under Linux SUN_LEN (108 bytes)
-            // even when $TMPDIR lives under a long home directory path.
-            let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-            let candidate = base.join(format!("dg-{}-{n}", std::process::id()));
-            if std::fs::DirBuilder::new().mode(0o700).create(&candidate).is_ok() {
-                dir = Some(candidate);
-                break;
-            }
-        }
-        let dir = dir.expect("create private scratch dir under temp_dir");
+        // (A relative TMPDIR made whole: the server runs in the folder, so
+        // a path from this program's would be looked for inside it. One that
+        // leaves no room for `r/olo-wayland-1.sock` in a socket's 107 bytes
+        // gives way to `with_limit`'s.)
+        const LONGEST: usize = 78;
+        let base = std::path::absolute(std::env::temp_dir()).expect("the scratch root");
+        let dir = if base.as_os_str().len() + "/dg.".len() + 6 <= LONGEST { test_dir::create(&base, "dg.", 6) } else { test_dir::with_limit("dg.", LONGEST) };
+        let dir = dir.keep();
         let runtime = dir.join("r");
         let home = dir.join("h");
         std::fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
@@ -130,7 +130,11 @@ impl TestServer {
         let stderr_file = OpenOptions::new().create_new(true).write(true).open(&stderr_path).unwrap();
 
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_olo-app-server"));
-        cmd.args(["--headless", size])
+        // (In its scratch folder, so a picture asked for by a relative
+        // path lands there: the request names a path as text, which a
+        // scratch folder's own path may not be.)
+        cmd.current_dir(&dir)
+            .args(["--headless", size])
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", &home)
@@ -211,6 +215,21 @@ impl TestServer {
         Self::ipc_request(&self.ipc_socket, req).expect("IPC request")
     }
 
+    /// The replies to `requests`, sent in one write: the server handles
+    /// them all before its next tick or frame.
+    fn batch(&self, requests: &[Request]) -> Vec<Reply> {
+        let mut bytes = Vec::new();
+        for request in requests {
+            serde_json::to_writer(&mut bytes, request).unwrap();
+            bytes.push(b'\n');
+        }
+        let mut stream = UnixStream::connect(&self.ipc_socket).unwrap();
+        stream.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        stream.set_write_timeout(Some(HANG_GUARD)).unwrap();
+        stream.write_all(&bytes).unwrap();
+        BufReader::new(stream).lines().take(requests.len()).map(|line| serde_json::from_str(&line.unwrap()).unwrap()).collect()
+    }
+
     fn ping(&self) {
         match self.request(&Request::Ping) {
             Reply::Pong { .. } => {}
@@ -247,8 +266,7 @@ impl TestServer {
     }
 
     fn screenshot(&self, tag: &str) {
-        let path = self.guard.dir.join(format!("shot-{tag}.png"));
-        match self.request(&Request::Screenshot { path: path.to_string_lossy().into_owned(), format: ImageFormat::Png, output: None, window: None, border: true, pointer: false, as_shown: false }) {
+        match self.request(&Request::Screenshot { path: format!("shot-{tag}.png"), format: ImageFormat::Png, output: None, window: None, border: true, pointer: false, as_shown: false }) {
             Reply::Ok => {}
             other => panic!("screenshot {tag} failed: {other:?}"),
         }
@@ -486,6 +504,9 @@ struct DragWindow {
     title: String,
     default_size: (i32, i32),
     current_size: (i32, i32),
+    /// The size it draws whatever it is asked, as a terminal that keeps to
+    /// whole cells does.
+    keeps_to: Option<(i32, i32)>,
     seq: u32,
     surface: wl_surface::WlSurface,
     xdg_surface: xdg_surface::XdgSurface,
@@ -538,9 +559,11 @@ impl DragWindow {
 
         let before = app.configured;
         pump_until(&conn, &mut queue, &mut app, Instant::now() + HANG_GUARD, &format!("initial configure {title}"), |a| a.configured > before);
-        app.commit_size = None;
+        // (A window that opens in its tile is asked for the tile's size.)
+        let asked = app.commit_size.take().filter(|(w, h)| *w > 0 && *h > 0);
+        let drawn = asked.unwrap_or((w, h));
 
-        let (file, pool, buffer) = Self::make_buffer(&server.guard.dir, title, 0, w, h, app.shm.as_ref().unwrap(), &qh);
+        let (file, pool, buffer) = Self::make_buffer(&server.guard.dir, title, 0, drawn.0, drawn.1, app.shm.as_ref().unwrap(), &qh);
         surface.attach(Some(&buffer), 0, 0);
         surface.commit();
         sync_client(&conn, &mut queue, &mut app, &format!("initial commit {title}"));
@@ -552,7 +575,8 @@ impl DragWindow {
             dir: server.guard.dir.clone(),
             title: title.to_string(),
             default_size: (w, h),
-            current_size: (w, h),
+            current_size: drawn,
+            keeps_to: None,
             seq: 1,
             surface,
             xdg_surface,
@@ -594,6 +618,7 @@ impl DragWindow {
     }
 
     fn draw(&mut self, w: i32, h: i32) {
+        let (w, h) = self.keeps_to.unwrap_or((w, h));
         if (w, h) != self.current_size {
             let qh = self.queue.handle();
             let (file, pool, buffer) = Self::make_buffer(&self.dir, &self.title, self.seq, w, h, self.app.shm.as_ref().unwrap(), &qh);
@@ -971,26 +996,18 @@ fn tile_requests_see_the_new_arrangement_in_the_same_batch() {
     let server = TestServer::start("1280x800");
     let (_a, _b, left, right, _) = open_pair(&server);
     let output = Some("HEADLESS-1".to_owned());
-    // One write lets the server handle the whole script before its next tick.
-    let mut bytes = Vec::new();
-    for request in [
-        Request::SetWindowingMode { mode: WindowingMode::AutoTiling, workspace: None, output: output.clone() },
-        Request::SetTilingLayout { layout: TilingLayout::MainAndStack, workspace: None, output: output.clone() },
-        Request::MakeMain { id: right },
-        Request::SetWindowingMode { mode: WindowingMode::Standard, workspace: None, output: output.clone() },
-        Request::SetAutoTiling { on: Some(true), workspace: None, output },
-        Request::PinMain { id: left, on: Some(true) },
-        Request::WindowingMode { workspace: None },
-    ] {
-        serde_json::to_writer(&mut bytes, &request).unwrap();
-        bytes.push(b'\n');
-    }
-    let mut stream = UnixStream::connect(&server.ipc_socket).unwrap();
-    stream.set_read_timeout(Some(HANG_GUARD)).unwrap();
-    stream.set_write_timeout(Some(HANG_GUARD)).unwrap();
-    stream.write_all(&bytes).unwrap();
-    let mut lines = BufReader::new(stream).lines();
-    let mut reply = || serde_json::from_str::<Reply>(&lines.next().unwrap().unwrap()).unwrap();
+    let mut replies = server
+        .batch(&[
+            Request::SetWindowingMode { mode: WindowingMode::AutoTiling, workspace: None, output: output.clone() },
+            Request::SetTilingLayout { layout: TilingLayout::MainAndStack, workspace: None, output: output.clone() },
+            Request::MakeMain { id: right },
+            Request::SetWindowingMode { mode: WindowingMode::Standard, workspace: None, output: output.clone() },
+            Request::SetAutoTiling { on: Some(true), workspace: None, output },
+            Request::PinMain { id: left, on: Some(true) },
+            Request::WindowingMode { workspace: None },
+        ])
+        .into_iter();
+    let mut reply = || replies.next().unwrap();
     let mode = reply();
     assert_eq!(reply(), Reply::Ok, "SetTilingLayout");
     assert_eq!(reply(), Reply::Ok, "MakeMain");
@@ -1144,6 +1161,7 @@ fn pointer_drag_never_snaps_anywhere_and_stays_where_dropped() {
         pump_all(&mut [&mut a, &mut b]);
         let cur_snap = server.snap();
         assert!(cur_snap.pads.iter().all(|p| !p.inside), "at {label} ({x},{y}), no pad may be inside: {:?}", cur_snap.pads);
+        assert_eq!((cur_snap.zone.as_deref(), cur_snap.outline), (None, None), "at {label} ({x},{y}), with “Snap at screen edges” off");
         let fa = find_win(&server, id_a).frame.unwrap();
         let fb = find_win(&server, id_b).frame.unwrap();
         assert_eq!((fa.width, fa.height), (start_a.width, start_a.height), "at {label} ({x},{y}), Alpha resized from {start_a:?} to {fa:?}");

@@ -124,6 +124,15 @@ impl Control {
         self
     }
 
+    /// Whether agents read it as checked or open, after [`Control::agent_value`] (a
+    /// card that says what it holds and opens as it is pressed).
+    pub fn agent_checked(mut self, on: bool) -> Self {
+        if let Some((_, _, checked)) = &mut self.node {
+            *checked = Some(on);
+        }
+        self
+    }
+
     /// A tip saying `text`, once the pointer has rested on it (a tool's
     /// name and keys).
     pub fn tip(mut self, text: impl Into<SharedString>) -> Self {

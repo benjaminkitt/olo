@@ -110,7 +110,7 @@ pub fn groups(profile: &KeyboardProfile, menus: Option<&commands::Menus>, front:
                 .iter()
                 .filter_map(|id| {
                     let e = shortcuts::entry(id)?;
-                    let mut keys = e.keys(profile);
+                    let mut keys = shortcuts::working_keys(id, profile);
                     keys.retain(free);
                     (!keys.is_empty()).then(|| (tr(e.title).to_owned(), olo_protocol::Keys::labels(&keys, profile.platform)))
                 })
@@ -141,7 +141,7 @@ pub fn groups(profile: &KeyboardProfile, menus: Option<&commands::Menus>, front:
             .iter()
             .filter(|i| i.group == *g)
             .filter_map(|i| {
-                let mut keys = shortcuts::keys_for(i, profile);
+                let mut keys = shortcuts::working_keys(i.id, profile);
                 keys.retain(free);
                 (!keys.is_empty()).then(|| (tr(i.title).to_owned(), olo_protocol::Keys::labels(&keys, profile.platform)))
             })

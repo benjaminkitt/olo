@@ -18,7 +18,7 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
     let made = ask(&eng, &ana, Request::ProjectCreate { name: "Site".into(), root_cwd: home.to_string_lossy().into_owned(), make_folder: false, accent: None });
     assert!(made.ok, "{:?}", made.error);
     let activity = || {
-        let list = Request::ActivityList { tree_id: "site".into(), kinds: vec![], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 };
+        let list = Request::ActivityList { tree_id: "site".into(), kinds: vec![], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0, counts: false };
         let Some(ResponseData::Activity(page)) = ask(&eng, &ana, list).data else { panic!("no Activity") };
         page.items
     };
@@ -385,7 +385,7 @@ fn mode_changes_verify_each_project_and_reopen_the_committed_generation() {
     let pty = eng.ptys.get("site","api").unwrap();
     let id = olo_armada_proto::new_id();
     let path = if cli == CliKind::Codex {
-        home.join(".codex/sessions").join(format!("rollout-{id}.jsonl"))
+        home.join(".codex/sessions").join(format!("rollout-2026-12-23T00-00-00-{id}.jsonl"))
     } else {
         home.join(".claude/projects").join(crate::harness::claude_project_key(root.to_str().unwrap())).join(format!("{id}.jsonl"))
     };
@@ -437,7 +437,7 @@ fn mode_changes_verify_each_project_and_reopen_the_committed_generation() {
         assert!(retry(&plan.operation).ok);
         until("the reopened owner releases both projects",15,&|| transitions("site") == 3 && transitions("studio") == 3);
         assert!(!retry(&plan.operation).ok);
-        let request = Request::ActivityList { tree_id: "site".into(), kinds: vec![], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 };
+        let request = Request::ActivityList { tree_id: "site".into(), kinds: vec![], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0, counts: false };
         let Some(ResponseData::Activity(page)) = ask(&eng,&person("ana"),request).data else { panic!("no Activity") };
         let lines:Vec<_> = page.items.iter().filter(|i|i.line.contains("provider mode")).collect();
         assert_eq!(lines.len(),1);

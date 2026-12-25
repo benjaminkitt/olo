@@ -41,6 +41,9 @@ mod test_dir;
 mod test_language;
 
 mod approve;
+mod bluetooth;
+#[cfg(test)]
+mod bluetooth_test;
 mod coming;
 mod ending;
 mod glances;
@@ -310,6 +313,8 @@ enum Msg {
     /// an app_server from before `EndSession`).
     RunPower(Power),
     PowerAnswer(Power, Option<String>),
+    /// BlueZ's answer to what Bluetooth's menu asked.
+    BluetoothAnswer(bluetooth::Answer),
     /// Restart or Shut Down confirmed: every program asked first.
     EndSession(Power),
     /// How Log Out, Restart or Shut Down goes, from app_server.
@@ -385,6 +390,7 @@ impl Msg {
             Msg::SessionEnding(_) => "session ending",
             Msg::EndingNotice(_) => "ending notice",
             Msg::PowerAnswer(..) => "power answer",
+            Msg::BluetoothAnswer(_) => "bluetooth answer",
             Msg::Arrangement(..) => "arrangement",
             Msg::Settings(_) => "settings",
             Msg::Outputs(_) => "outputs",
@@ -828,6 +834,9 @@ struct Deskbar {
     running_group: bool,
     approval: approve::Status,
     approval_notes: Option<olo_kit::notify::Notifier>,
+    /// What Bluetooth's menu has asked for and BlueZ hasn't answered.
+    bluetooth_asks: bluetooth::Asks,
+    bluetooth_notes: Option<olo_kit::notify::Notifier>,
     /// What Undo and Redo Window Arrangement would do, by name (app_server's).
     arrangement: (Option<String>, Option<String>),
     /// The newest unread notification seen (None until the first word
@@ -1513,7 +1522,7 @@ impl Deskbar {
         let mut m = Menu::new("Workspaces");
         for i in 0..count {
             m = m.item(self.workspace_name(display, i), format!("workspace:{i}")).checked(i == current);
-            if let Some(keys) = shortcuts::by_id(&format!("workspace-{}", i + 1)).and_then(|info| shortcuts::keys_for(info, &self.keys).first().map(|c| c.label(self.keys.platform))) {
+            if let Some(keys) = shortcuts::working_keys(&format!("workspace-{}", i + 1), &self.keys).first().map(|c| c.label(self.keys.platform)) {
                 m = m.keys(keys);
             }
         }
@@ -2010,24 +2019,22 @@ impl Deskbar {
                 let address = self.status.airpods.as_ref().map(|a| a.address.clone()).unwrap_or_default();
                 spawn(&format!("olo-airpods --address {address} --{what}"));
             }
+            Some(("bluetooth", what)) => {
+                if let Some(b) = &self.status.bluetooth {
+                    self.bluetooth_asks.start(b, what, tell);
+                }
+            }
             // The phone: its own command line (`olo-phone --copy-code`,
             // `--reconnect`).
             // (And Phone, the app: `olo-phone` with nothing asked.)
             Some(("phone", "open")) => spawn("olo-phone"),
             Some(("phone", what)) => spawn(&format!("olo-phone --{what}")),
             // The supervisor on or off: its settings, which it follows
-            // (shown at once; written off the UI thread).
+            // (shown at once; written off the UI thread, and shown as it is
+            // then: as it was, where they can't be written).
             Some(("perf", "toggle")) => {
                 if let Some(sup) = &mut self.status.supervisor {
-                    sup.on = !sup.on;
-                    let on = sup.on;
-                    std::thread::spawn(move || {
-                        let mut s = olo_protocol::performance::PerformanceSettings::load();
-                        s.enabled = on;
-                        if let Err(e) = s.save() {
-                            tracing::warn!("supervisor settings: {e}");
-                        }
-                    });
+                    sup.turn();
                 }
             }
             Some(("approve", arg)) => self.approve_command(arg),
@@ -2381,12 +2388,28 @@ impl Deskbar {
                 self.workspace = (cur, count);
                 self.showing = showing;
             }
-            Msg::Status(s) => {
+            Msg::Status(mut s) => {
+                if let (Some(now), Some(shown)) = (&mut s.supervisor, &self.status.supervisor) {
+                    now.keep_turned(shown);
+                }
                 self.note_arrivals(&s);
                 if s.portal != self.status.portal {
                     self.tell_portal(s.portal.as_ref());
                 }
                 self.status = s;
+            }
+            Msg::BluetoothAnswer(answer) => {
+                if let Some(note) = self.bluetooth_asks.finish(answer, self.status.bluetooth.as_ref()) {
+                    use olo_kit::notify::{NoteEvent, Notifier};
+                    let notes = self.bluetooth_notes.get_or_insert_with(|| {
+                        Notifier::with_events("Bluetooth", "olo-preferences", |e| {
+                            if matches!(e, NoteEvent::Action { key, .. } if key == "default") {
+                                olo_kit::app_menu::open_settings("bluetooth");
+                            }
+                        })
+                    });
+                    notes.show(None, note);
+                }
             }
             Msg::Arrangement(undo, redo) => self.arrangement = (undo, redo),
             Msg::Power(p) => {
@@ -2742,7 +2765,7 @@ fn add_keys(menu: &mut Menu, profile: &KeyboardProfile) {
                     c => c.strip_prefix("arrange:").unwrap_or(c),
                 };
                 if let Some(info) = shortcuts::by_id(id) {
-                    a.keys = shortcuts::keys_for(info, profile).first().map(|c| c.label(profile.platform).into());
+                    a.keys = shortcuts::working_keys(info.id, profile).first().map(|c| c.label(profile.platform).into());
                 }
             }
             MenuItem::Submenu(m) => add_keys(m, profile),
@@ -3087,13 +3110,9 @@ fn phone_menu(phone: &olo_protocol::phone::PhoneState) -> Menu {
     }
     // What it's playing, and its remote control (`olo-phone --music`).
     if let Some(music) = &phone.music {
-        let mut line = music.line();
-        if line.chars().count() > PHONE_TRACK {
-            line = line.chars().take(PHONE_TRACK - 1).chain(['\u{2026}']).collect();
-        }
         m = m
             .separator()
-            .item(line, "")
+            .item(cut(&music.line(), PHONE_TRACK), "")
             .enabled(false)
             .item(if music.playing { "Pause" } else { "Play" }, "phone:music toggle")
             .item("Next", "phone:music next")
@@ -3104,6 +3123,12 @@ fn phone_menu(phone: &olo_protocol::phone::PhoneState) -> Menu {
 
 /// How much of what the phone plays its menu shows.
 const PHONE_TRACK: usize = 48;
+
+/// `text`, no longer than `most` characters: a menu and a tip are as wide
+/// as their longest line.
+fn cut(text: &str, most: usize) -> String {
+    if text.chars().count() > most { text.chars().take(most - 1).chain(['\u{2026}']).collect() } else { text.to_owned() }
+}
 
 /// AirPods' tray menu: their levels, noise control, Conversation
 /// Awareness, and the way to their settings and the sound's.
@@ -4252,6 +4277,7 @@ impl Deskbar {
                 // (Olo Doctor's bag, while it has found something.)
                 !st.doctor.issues.is_empty(),
                 st.battery.is_some(),
+                st.bluetooth.is_some(),
                 // (A network wanting its sign-in page: a captive portal.)
                 st.portal.is_some(),
                 st.wired.is_some(),
@@ -4713,6 +4739,27 @@ impl Deskbar {
                     open_menu(cx, &v, "tray:battery", r, menu, move |cmd, cx| run(&mm, cmd, cx));
                 }
                 _ => {}
+            }));
+        }
+        // Bluetooth, while there's an adapter: dim while it's off, dots
+        // beside it once a device is connected. A click opens its menu.
+        if let Some(b) = &st.bluetooth {
+            let (on, dots) = (b.on(), bluetooth::dots(b, &self.bluetooth_asks));
+            let (r, h) = tray_item(&mut d, "bluetooth", bluetooth::tip(b, &self.bluetooth_asks), Box::new(move |g, r| status::draw_bluetooth(g, r, &theme::palette(), on, dots)));
+            let (m, v) = (model.clone(), *view);
+            d.hits.push(h.on_any_button(move |e, cx| {
+                if matches!(button(e), MouseButton::Left | MouseButton::Right) {
+                    // (The AirPods' levels, read as it opens: a small file.)
+                    let pods = olo_protocol::airpods::AirPodsState::load();
+                    let menu = {
+                        let d = m.read();
+                        d.status.bluetooth.as_ref().map(|b| bluetooth::menu(b, &d.bluetooth_asks, &pods))
+                    };
+                    if let Some(menu) = menu {
+                        let mm = m.clone();
+                        open_menu(cx, &v, "tray:bluetooth", r, menu, move |cmd, cx| run(&mm, cmd, cx));
+                    }
+                }
             }));
         }
         // The links: Ethernet while a cable's connected, Wi-Fi while
@@ -6584,6 +6631,8 @@ fn main() {
             others_shown: Default::default(),
             approval: approve::Status::default(),
             approval_notes: None,
+            bluetooth_asks: Default::default(),
+            bluetooth_notes: None,
             arrangement: (None, None),
             notes_seen: None,
             shaking: HashMap::new(),
@@ -6607,7 +6656,8 @@ fn main() {
         } else {
             Vec::new()
         };
-        let mut hub = Hub { power: PowerRequest::default(), ending: ending::Notice::default(), power_act: ending::PowerAct::default(), model: model.clone(), bars, approve: None, seconds, inbox_timer: None };
+        let mut hub =
+            Hub { power: PowerRequest::default(), ending: ending::Notice::default(), power_act: ending::PowerAct::default(), model: model.clone(), bars, approve: None, seconds, inbox_timer: None };
         hub.sync_inbox_timer(app);
         // A display app_server listed before this app's connection knew it
         // (after a restart they come one by one, the external ones last):
@@ -7326,6 +7376,68 @@ mod tests {
         assert_eq!(fold_of(true, &shown, one, two, 0, 1, 3), Some((false, 3)));
         // Nothing in it: nothing to put away.
         assert_eq!(fold_of(true, &shown, one, one, 2, 0, 0), None);
+    }
+
+    /// Bluetooth's menu in every state: what each row says, does and
+    /// shows checked, dimmed (-) or beside it.
+    #[test]
+    fn bluetooth_menu_connects_what_is_not_connected() {
+        use bluetooth::Asks;
+        use olo_kit::words::tr;
+        let device = |name: &str, connected, battery| status::BluetoothDevice { path: format!("/{name}"), address: format!("{name}'s"), name: name.into(), connected, battery };
+        let mut b = status::Bluetooth {
+            adapter: "/hci0".into(),
+            powered: true,
+            not_answering: false,
+            devices: vec![device("buds", true, None), device("headphones", true, Some(80)), device("mouse", false, Some(40))],
+        };
+        let charge = |percent| Some(olo_protocol::airpods::Charge { percent, charging: false });
+        let pods = olo_protocol::airpods::AirPodsState {
+            devices: vec![olo_protocol::airpods::AirPods { address: "BUDS'S".into(), left: charge(82), right: charge(79), case: charge(5), ..Default::default() }],
+            ..Default::default()
+        };
+        let rows = |b: &status::Bluetooth, asks: &Asks| -> Vec<String> {
+            let said = |a: &olo_kit::menu::Action| {
+                let detail = a.detail.as_ref().map(|d| format!(" [{}]", d.prefix)).unwrap_or_default();
+                format!("{}{}{detail} {}", if a.enabled { "" } else { "-" }, if a.checked { "✓" } else { "" }, a.command)
+            };
+            bluetooth::menu(b, asks, &pods).items.iter().filter_map(|i| if let MenuItem::Action(a) = i { Some(said(a)) } else { None }).collect()
+        };
+        let ask = |b: &status::Bluetooth, commands: &[&str]| {
+            let mut asks = Asks::default();
+            commands.iter().for_each(|c| asks.pretend(b, c));
+            asks
+        };
+        let settings = " pref:bluetooth";
+        assert_eq!(rows(&b, &Asks::default()), ["✓ bluetooth:off", "✓ [79%] bluetooth:disconnect /buds", "✓ [80%] bluetooth:disconnect /headphones", " bluetooth:connect /mouse", settings]);
+        let (connecting, disconnecting) = (tr("Connecting…"), tr("Disconnecting…"));
+        let asks = ask(&b, &["connect /mouse", "disconnect /headphones"]);
+        assert_eq!(
+            rows(&b, &asks),
+            [
+                "✓ bluetooth:off",
+                "✓ [79%] bluetooth:disconnect /buds",
+                &format!("-✓ [{disconnecting}] bluetooth:disconnect /headphones"),
+                &format!("- [{connecting}] bluetooth:connect /mouse"),
+                settings
+            ]
+        );
+        assert_eq!((bluetooth::tip(&b, &asks), bluetooth::dots(&b, &asks)), (olo_kit::tr!("Connecting to {}…", "mouse"), Some(true)));
+        assert_eq!(rows(&b, &ask(&b, &["off"])), ["- bluetooth:on", settings]);
+        b.powered = false;
+        assert_eq!((rows(&b, &Asks::default()), bluetooth::dots(&b, &Asks::default())), (vec![" bluetooth:on".to_owned(), settings.to_owned()], None));
+        assert_eq!(rows(&b, &ask(&b, &["on"])), ["-✓ bluetooth:off", settings]);
+
+        // An adapter that doesn't answer says so, until it's asked again.
+        b.not_answering = true;
+        assert_eq!(rows(&b, &Asks::default())[1..], [" run:olo-doctor", settings]);
+        assert_eq!(rows(&b, &ask(&b, &["on"])), ["-✓ bluetooth:off", settings]);
+
+        b = status::Bluetooth { powered: true, not_answering: false, devices: vec![device(&"m".repeat(60), false, None)], ..b };
+        let asks = ask(&b, &[&format!("connect /{}", "m".repeat(60))]);
+        assert_eq!((bluetooth::tip(&b, &asks), bluetooth::dots(&b, &asks)), (olo_kit::tr!("Connecting to {}…", "m".repeat(47)), Some(false)));
+        b.devices.clear();
+        assert_eq!(bluetooth::menu(&b, &Asks::default(), &pods).items.len(), 5, "Bluetooth, No Paired Devices and the preferences, with a line between each");
     }
 
     #[test]

@@ -1,0 +1,28 @@
+{
+  "title": "Named rules",
+  "view": {
+    "type": "column",
+    "children": [
+      {
+        "type": "text",
+        "text": "Above the rule."
+      },
+      {
+        "type": "divider",
+        "label": "Earlier today"
+      },
+      {
+        "type": "text",
+        "text": "Under it."
+      },
+      {
+        "type": "divider",
+        "label": "A label long enough that it is cut at half the width of the pin"
+      },
+      {
+        "type": "text",
+        "text": "Under that."
+      }
+    ]
+  }
+}

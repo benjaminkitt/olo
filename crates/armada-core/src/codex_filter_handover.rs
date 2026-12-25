@@ -15,7 +15,7 @@ use olo_armada_proto::{AgentState, CallerContext, CliKind, EventKind, InboxItem,
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{ArmadaEngine, PersonsDialog, RunWork, persons_terminal, take_conversation};
+use super::{ArmadaEngine, PersonsDialog, RunWork, persons_terminal};
 use crate::conversations::Finding;
 use crate::db::StoredAgent;
 
@@ -494,15 +494,14 @@ impl ArmadaEngine {
         // If Codex has not yet recorded its conversation ID (e.g. first turn),
         // probe the live process's open rollout file before stopping the PTY so
         // the neutral handover prompt includes the transcript paths.
-        if stored.lineage.conversation_id.is_none() {
+        if stored.lineage.conversation_id.is_none()
+            && let Some(run) = self.report_run(&stored, sess.run).filter(|run| run.pty_id == sess.pty_id)
+        {
             let (snap, _) = sess.sample_resources(&olo_armada_pty::ProcTable::read());
-            if let Finding::Known(id) = self.look_for_conversation(&stored, sess.pid, &snap.descendant_pids) {
-                let store = self.store_of(&stored.manifest);
-                take_conversation(&mut stored, &store, id);
-                let lineage = stored.lineage.clone();
-                if let Ok(updated) = self.db.update_agent(tree, handle, |ag| ag.lineage = lineage) {
-                    stored = updated;
-                }
+            if let Finding::Known(id) = self.look_for_conversation(&stored, sess.pid, &snap.descendant_pids)
+                && let Ok(Some(now)) = self.conversation_found(&stored, &run, &id)
+            {
+                stored = now;
             }
         }
 

@@ -391,6 +391,20 @@ pub struct DaemonStatus {
     /// Activity item. (False from an older daemon, which the app never asks for it.)
     #[serde(default)]
     pub activity_detail: bool,
+    /// It answers [`Request::ActivitySearch`]: Activity's whole history searched. (False
+    /// from an older daemon: the app's search is off, and `oa` says the host is older.)
+    #[serde(default)]
+    pub activity_search: bool,
+    /// It answers [`Request::ActivityShow`]: an item whole by its `seq`, what a reference
+    /// copied from Activity names. (False from an older daemon: the app copies none.)
+    #[serde(default)]
+    pub activity_show: bool,
+    /// It keeps an Activity item unread for a person till they read it
+    /// ([`Request::ActivityMark`]'s `unread`), and counts a list's items by kind and who
+    /// ([`Request::ActivityList`]'s `counts`). (False from an older daemon: the app's Mark
+    /// as Unread is off.)
+    #[serde(default)]
+    pub activity_unread: bool,
     /// It shows a person the home of its account ([`crate::folders`]: the folders stream,
     /// and [`crate::files::FileAsk::HomeGet`]). (None from a daemon older: the app's file
     /// manager says the host is to be updated.)
@@ -401,6 +415,19 @@ pub struct DaemonStatus {
     /// Supports the File Manager's operator-only batch upload over FILES.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub home_upload: bool,
+    /// Its folders stream changes a person's home: new folders, renames, copies, moves,
+    /// the host's Trash and Put Back ([`crate::folders::FolderAsk::MakeFolder`] and the
+    /// rest), and downloads to the desktop ([`crate::files::FileAsk::HomeTake`]). (False
+    /// from a daemon older: its file manager browses and uploads only.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub home_changes: bool,
+    /// Its folders stream finds items by name or contents
+    /// ([`crate::folders::FolderAsk::Find`]), names from an index the host keeps.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub home_find: bool,
+    /// It makes a folder for the host folder picker ([`Request::FsMakeFolder`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fs_make_folder: bool,
     /// Its `Send` takes a person's files with the words (`files`, put in the agent's own
     /// folder first). An older daemon reads no such field and would give the words alone:
     /// the app attaches nothing to a message for one.
@@ -813,9 +840,27 @@ pub struct OldSshFolder {
     pub private_keys: Vec<String>,
 }
 
-/// [`DaemonStatus::pins`] of this build: [`PINS_UPDATING`]. A level says a host has what
+/// [`DaemonStatus::pins`] of this build: [`PINS_COMMENTS`]. A level says a host has what
 /// every level under it brings too; each is checked by its own name, never by this.
-pub const PINS_LEVEL: u32 = PINS_UPDATING;
+pub const PINS_LEVEL: u32 = PINS_COMMENTS;
+
+/// The host keeps one thread of comments a pin ([`Request::PinComment`],
+/// [`Request::PinComments`], [`ServerPush::PinCommentsUpdated`], [`PinInfo::thread`]) and
+/// gives each to the pin's owner, the project's lead and the agents already in the thread.
+/// An older host refuses the requests, and `oa` says so in words.
+pub const PINS_COMMENTS: u32 = 9;
+
+/// The host keeps the board's bands ([`Request::PinBands`], [`ServerPush::PinsUpdated`]'s
+/// `bands`), a pin's band, place, emphasis, hue and density ([`Request::PinSet`]'s `board`),
+/// whether it is resolved ([`Request::PinResolve`]) and each person's own folds
+/// ([`Request::PinFold`]'s `mine`), and lists pins newest first. An older host refuses the
+/// requests, and keeps one fold a pin for everyone.
+pub const PINS_BOARD: u32 = 8;
+
+/// The host keeps the fold of a `list` or `steps` block that folds itself (`show`, and an
+/// `id`) as it keeps a section's ([`crate::pin_view::section_ids`] names it). An older host
+/// refuses such an id, so the app keeps that fold in its window there.
+pub const PINS_LIST_FOLDS: u32 = 7;
 
 /// The host reports work in progress and refuses presses until the pin is ready.
 pub const PINS_UPDATING: u32 = 6;
@@ -1259,6 +1304,16 @@ pub enum Request {
         #[serde(default)]
         with_files: bool,
     },
+    /// A new folder in folder `dir` on the host (a full path, or `~/…`), for the host
+    /// folder picker: `name`, or the next free "name 2", "name 3", …; with `exact`, `name`
+    /// itself or a refusal (`taken`) when it is. Only in the account's home, and the
+    /// operator's alone: [`ResponseData::FolderMade`].
+    FsMakeFolder {
+        dir: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        exact: bool,
+    },
 
     // --- Projects (trees, as a person calls them) ---
     /// A project made, named `name` (a person's words, in any script: [`crate::project::checked_name`]),
@@ -1468,7 +1523,19 @@ pub enum Request {
         #[serde(default)]
         restart_now: bool,
     },
+    /// Confirm a transcript choice. Older daemons reject this method instead of
+    /// applying a harness change without the choice.
+    AgentHarnessChangeWithHandover {
+        tree_id: String,
+        handle: String,
+        choice: crate::harness_change::HarnessChoice,
+        confirmed: crate::harness_change::HarnessPreview,
+        #[serde(default)]
+        restart_now: bool,
+        handover: crate::harness_change::HandoverChoice,
+    },
     /// Import an existing harness session into an agent manifest and prepare verified resume.
+    /// Refused while the agent runs, and for a conversation that is another agent's now.
     SessionImport {
         tree_id: String,
         handle: String,
@@ -1928,6 +1995,11 @@ pub enum Request {
         /// shape. Not with `view`. Sent only to a daemon whose `pin_kinds` says it makes them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<String>,
+        /// Where it sits on the board, by the project's lead or a person, and how it looks,
+        /// by its owner too: set with it, and checked with the rest before anything is kept.
+        /// Sent only to a daemon of [`PINS_BOARD`]: an older one would leave it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        board: Option<Box<crate::pin_board::PinArrange>>,
     },
     /// The kinds of pin this daemon makes, each with its version, what it is for, its
     /// shape and an example ([`ResponseData::PinKinds`]).
@@ -1947,6 +2019,13 @@ pub enum Request {
         /// as a fold of the whole pin: sent only to a host of that level.)
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ids: Vec<String>,
+        /// The person's own fold, kept for them alone ([`PinInfo::person_folds`]), not the
+        /// one everyone starts with ([`PINS_BOARD`]). A person's alone.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        mine: bool,
+        /// Bands to fold for the person, by name, not pins (`""`: Resolved). With `mine`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bands: Vec<String>,
     },
     /// What a pin looks like ([`ResponseData::PinLooked`]): drawn by the person's app,
     /// waited for a few seconds at most. Its PNG's `bytes` are given too where asked (a
@@ -1972,6 +2051,37 @@ pub enum Request {
         name: String,
         #[serde(default)]
         wide: Option<bool>,
+    },
+    /// A project's bands ([`crate::pin_board::PinBandAsk`]): listed by anyone; added,
+    /// renamed and removed by its lead or a person ([`PINS_BOARD`]). Answered with the bands
+    /// ([`ResponseData::PinBands`]).
+    PinBands {
+        tree_id: String,
+        ask: crate::pin_board::PinBandAsk,
+    },
+    /// A pin resolved (folded into the board's Resolved band, with its thread) or reopened,
+    /// by its owner, the project's lead or a person ([`PINS_BOARD`]).
+    PinResolve {
+        tree_id: String,
+        name: String,
+        resolved: bool,
+    },
+    /// A comment written, edited or deleted on a pin's thread, or the thread resolved,
+    /// reopened or read ([`PINS_COMMENTS`]). Answered with the thread
+    /// ([`ResponseData::PinComments`]).
+    PinComment {
+        tree_id: String,
+        name: String,
+        ask: crate::pin_board::PinCommentAsk,
+    },
+    /// A project's threads, or one pin's (`name`), as `which` says ([`PINS_COMMENTS`]). Each
+    /// change after is pushed to every app ([`ServerPush::PinCommentsUpdated`]).
+    PinComments {
+        tree_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default)]
+        which: crate::pin_board::PinCommentsWhich,
     },
     /// Report work on the next version of a pin. Each report lasts up to five minutes.
     PinUpdating {
@@ -2065,9 +2175,25 @@ pub enum Request {
         sort: Option<crate::activity::ActivitySort>,
         #[serde(default, skip_serializing_if = "none_skipped")]
         skip: u32,
+        /// Its page says how many items the tree keeps of each kind and each who, past the
+        /// list's reach too ([`crate::activity::ActivityPage::counts`]): what a search's
+        /// filters show, and what it found is of. (An
+        /// older daemon reads past it, and says none.)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        counts: bool,
     },
     /// The asking person's marks on items (by their events' `seqs`): seen or not, archived
-    /// or not, where given. A person's alone.
+    /// or not, where given. A person's alone. `counted_to`: how far the person had been shown
+    /// each pin's changes ([`crate::activity::PinCounted`]), so that one they weren't stays new,
+    /// though `seqs` has its event, and one written since is marked with those before it. Of a
+    /// pin not in it, the events given are marked and none of what is counted since. Left out
+    /// (`oa`, an older app), all counted as the mark came are taken as seen, but for what no
+    /// list can have had yet; an older daemon reads none of it and takes all. Marked seen with `unread` not given (what an app marks as the
+    /// person looks), an item they keep unread stays so; `unread` true keeps them unread till
+    /// they say they have read it (`unread` false), open it or archive it. Archived, an item is
+    /// seen and kept unread no longer, whatever `seen` and `unread` ask with it. What people
+    /// did takes no such mark. (An older daemon reads past `unread`: the app offers it only
+    /// where [`DaemonStatus::activity_unread`] says so.)
     ActivityMark {
         tree_id: String,
         seqs: Vec<u64>,
@@ -2075,12 +2201,65 @@ pub enum Request {
         seen: Option<bool>,
         #[serde(default)]
         archived: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counted_to: Option<Vec<crate::activity::PinCounted>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unread: Option<bool>,
     },
     /// Full preview detail for one Activity item (its newest event's `seq`): whole words of
     /// an approval, question, decision, person's action or agent event, and what was answered.
     ActivityDetail {
         tree_id: String,
         seq: u64,
+    },
+    /// A search of the tree's Activity, its whole history as far as the tree keeps it, not
+    /// the newest [`crate::activity::ACTIVITY_REACH`] a list reaches: the items `find`
+    /// matches, at most [`crate::activity::FIND_MOST`], then as [`Request::ActivityList`]
+    /// (`sort` and its pages; `news_after` and the counts of what isn't seen are the whole
+    /// list's, as the tab's count and notes are). The kinds are named by `kinds` or by the
+    /// search's own `kind:`, not both (`bad_find`); the archived are asked for by either.
+    /// Its page says what it
+    /// found ([`crate::activity::ActivityPage::found`]). A request of its own, not a field
+    /// of the list's: an older daemon would read the list without it and answer that. The
+    /// app asks for it only where [`DaemonStatus::activity_search`] says so; `oa` says an
+    /// older host's refusal in words.
+    ActivitySearch {
+        tree_id: String,
+        find: crate::activity::ActivityFind,
+        #[serde(default)]
+        kinds: Vec<crate::activity::ActivityKind>,
+        #[serde(default)]
+        archived: bool,
+        #[serde(default)]
+        before_seq: Option<u64>,
+        #[serde(default)]
+        limit: u32,
+        #[serde(default)]
+        news_after: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sort: Option<crate::activity::ActivitySort>,
+        #[serde(default, skip_serializing_if = "none_skipped")]
+        skip: u32,
+        /// As [`Request::ActivityList`]'s: of everything the tree keeps, not of the search.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        counts: bool,
+        /// The items the app still draws new, for a search by `is:`. The app marks what it
+        /// lists seen as the person looks and draws it new until they leave the tab, so the
+        /// search takes these for new too, unless they are archived
+        /// ([`crate::activity::is_new`]). Each is named by its `seq`, at most
+        /// [`crate::activity::FIND_MOST`] of them. `oa` names none and goes by the person's
+        /// marks.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fresh: Vec<u64>,
+    },
+    /// Items of the tree's Activity whole, by their `seq` (at most
+    /// [`crate::activity::SHOW_MOST`]): each its row and its detail, however far back, as
+    /// the asker may see it (`oa activity TREE show SEQ`, what a reference copied from
+    /// Activity ends with). The app copies a reference only where
+    /// [`DaemonStatus::activity_show`] says so; `oa` says an older host's refusal in words.
+    ActivityShow {
+        tree_id: String,
+        seqs: Vec<u64>,
     },
     /// Something pressed on a pin by a person: said to the agent that owns it, with what
     /// the pin's fields held (`values`, by each field's id), and the files attached to its
@@ -2590,6 +2769,21 @@ impl Request {
         }
     }
 
+    /// Use the new request whenever the preview supports choosing a transcript.
+    pub fn harness_change(
+        tree_id: String,
+        handle: String,
+        choice: crate::harness_change::HarnessChoice,
+        confirmed: crate::harness_change::HarnessPreview,
+        restart_now: bool,
+        handover: Option<crate::harness_change::HandoverChoice>,
+    ) -> Self {
+        match handover.or_else(|| confirmed.handover.as_ref().map(crate::harness_change::HandoverPreview::default_choice)) {
+            Some(handover) => Self::AgentHarnessChangeWithHandover { tree_id, handle, choice, confirmed, restart_now, handover },
+            None => Self::AgentHarnessChange { tree_id, handle, choice, confirmed, restart_now },
+        }
+    }
+
     /// How long the daemon may hold its answer, at most, while what was asked happens
     /// first: a pin's source's run asked for now, which its answer says the end of
     /// ([`crate::pin_source::SOURCE_RUN_HELD_MOST_SECS`]); nothing for the rest. Every
@@ -2597,7 +2791,7 @@ impl Request {
     pub fn held_before_answer(&self) -> std::time::Duration {
         match self {
             Request::PinSource { ask: crate::pin_source::SourceAsk::Run, .. } => std::time::Duration::from_secs(crate::pin_source::SOURCE_RUN_HELD_MOST_SECS),
-            Request::AgentHarnessChange { confirmed, .. } if confirmed.changes_harness() => std::time::Duration::from_secs(180),
+            Request::AgentHarnessChange { confirmed, .. } | Request::AgentHarnessChangeWithHandover { confirmed, .. } if confirmed.changes_harness() => std::time::Duration::from_secs(180),
             _ => std::time::Duration::ZERO,
         }
     }
@@ -2767,7 +2961,8 @@ pub fn wire_of(line: &str) -> u32 {
 /// How long the daemon may take to answer the JSON RPC envelope on `line`.
 /// Matches [`Request::answered_within`] without full JSON parsing on ordinary calls.
 pub fn answered_within_line(line: &str) -> std::time::Duration {
-    if !line.contains("\"wait\"") && !line.contains("\"pin_source\"") && !line.contains("\"agent_harness_change\"") && !line.contains("\\u") {
+    if !line.contains("\"wait\"") && !line.contains("\"pin_source\"") && !line.contains("\"agent_harness_change\"") && !line.contains("\"agent_harness_change_with_handover\"") && !line.contains("\\u")
+    {
         return std::time::Duration::from_secs(130);
     }
     #[derive(Deserialize)]
@@ -2942,12 +3137,16 @@ pub enum ResponseData {
     VaultSnapshot(VaultSnapshot),
     VaultItem(VaultItemSummary),
     Pins(Vec<PinInfo>),
+    PinBands(Vec<crate::pin_board::PinBand>),
+    PinComments(crate::pin_board::PinThreads),
     PinKinds(Vec<PinKindInfo>),
     /// What a pin looks like (`PinLook`, or `look` on `PinSet` and `PinData`).
     PinLooked(PinLooked),
     Activity(crate::activity::ActivityPage),
     /// Full preview detail for one Activity item ([`Request::ActivityDetail`]).
     ActivityDetail(crate::activity::ActivityDetail),
+    /// Activity items whole ([`Request::ActivityShow`]).
+    ActivityShown(crate::activity::ActivityShowing),
     Deliveries(Vec<crate::files::Delivery>),
     /// What people pasted into an agent's own folder, newest first, and how many days the
     /// tree keeps them (0: till removed).
@@ -2962,6 +3161,10 @@ pub enum ResponseData {
     /// [`Request::VaultReadFile`]'s answer.
     VaultFile(crate::VaultFileContent),
     DirListing(DirListing),
+    /// The folder [`Request::FsMakeFolder`] made: its full path.
+    FolderMade {
+        path: String,
+    },
     /// What a wait answers ([`Request::Wait`]).
     Waited(crate::wait::Waited),
     /// An agent's latest turn's end ([`Request::Last`]).
@@ -3130,6 +3333,19 @@ pub enum ServerPush {
     PinsUpdated {
         tree_id: String,
         pins: Vec<PinInfo>,
+        /// The project's bands, in their order ([`PINS_BOARD`]). (An older app skips them.)
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bands: Vec<crate::pin_board::PinBand>,
+    },
+    /// A pin's thread as it is now (none: it has gone with its pin), to every app: one
+    /// thread, as it changes. (An app older than it skips it.)
+    PinCommentsUpdated {
+        tree_id: String,
+        name: String,
+        thread: Option<crate::pin_board::PinThreadFull>,
+        /// When it was read, as [`ResponseData::PinComments`]'s.
+        #[serde(default)]
+        said: u64,
     },
     /// What a tree's agents sent its people, as it is now ([`Request::DeliveryList`]'s
     /// for a person).
@@ -3138,8 +3354,9 @@ pub enum ServerPush {
         items: Vec<crate::files::Delivery>,
     },
     /// Pin `name`'s changes, counted and not yet written as one event, are news to
-    /// someone its Activity row was seen by: an app showing that row seen asks its list
-    /// again. Sent once as they become news, not for each change. (An app older than it
+    /// someone its Activity row was seen by, or the row says another title or another's
+    /// name by them: an app showing that row seen, or a search by what rows say, asks its
+    /// list again. Sent once as they become so, not for each change. (An app older than it
     /// skips it, and hears of them as they are written, a minute at most after.)
     PinNews {
         tree_id: String,
@@ -3154,8 +3371,10 @@ pub enum ServerPush {
     },
     /// How far the host has come reading its older history for Activity, once after an
     /// update ([`crate::activity::ActivityReading`]): sent at most once a second while it
-    /// reads, and once as it ends (`read == of`), when an app asks its list again. (An app
-    /// older than it skips it.)
+    /// reads, and once as it ends (`read == of`), when an app asks its list again. Sent so
+    /// once more as the words a search reads are all stored, and not while they are; and as
+    /// the items older than a list reaches have been counted ([`crate::activity::ActivityPage::counts`]).
+    /// (An app older than it skips it.)
     ActivityRead {
         read: u64,
         of: u64,
@@ -3394,6 +3613,7 @@ mod pty_output_wire_tests {
             account_connectors_off: false,
             account_connectors_always: false,
             removed: Default::default(),
+            handover: None,
         };
         let cases = [
             Request::DaemonStatus,
@@ -3415,6 +3635,14 @@ mod pty_output_wire_tests {
                 choice: crate::harness_change::HarnessChoice { cli: CliKind::Codex, model: None, effort: Default::default() },
                 confirmed: preview_of(CliKind::Codex, CliKind::Codex),
                 restart_now: false,
+            },
+            Request::AgentHarnessChangeWithHandover {
+                tree_id: "t".into(),
+                handle: "a".into(),
+                choice: crate::harness_change::HarnessChoice { cli: CliKind::Codex, model: None, effort: Default::default() },
+                confirmed: preview_of(CliKind::Claude, CliKind::Codex),
+                restart_now: false,
+                handover: crate::harness_change::HandoverChoice::Fresh,
             },
         ];
         for req in cases {

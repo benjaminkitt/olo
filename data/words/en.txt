@@ -225,6 +225,7 @@ A screen is a whole Olo desktop of an agent’s own on the host, with Chrome rea
 A screen is a whole Olo desktop of an agent’s own, drawn in software on the host. This installs Mesa’s software renderer and the system libraries it needs (about 150 MB); Olo itself is put under the account later, from the Agent Screens tab.
 A screen is an Olo desktop of an agent’s own on the host, with Chrome. Setting it up fetches Olo there (about 600 MB).
 A script of {} failed (code {}).
+A search takes up to 32 words and filters. Use fewer or shorter words.
 A setting comes before any [repository].
 A shell, in its folder
 A small program of Olo’s, put on each host by Olo Rex Client, sends what you type there in order and at once. A host’s page in Hosts says whether it has it.
@@ -649,6 +650,8 @@ Armada Can’t Read Its Settings
 Armada Couldn’t Save Its Settings
 Armada Started Fresh
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
+Armada couldn’t confirm which conversation {} is in.
+Armada couldn’t confirm which conversation {} is in. Choose it in Advanced… ▸ Conversation, then try again.
 Armada couldn’t put the file aside: it may not write in its folder.
 Armada couldn’t put the file aside: the system wouldn’t move it.
 Armada couldn’t verify the shortcut for Codex’s rate-limit menu. Choose an option in the terminal.
@@ -1185,6 +1188,7 @@ Claude Code and Codex are told, as they start, to test and use desktop apps and 
 Claude Code and Codex get a tool to title their tab with what they’re working on, and are asked to keep it current. They see the tool from their next start.
 Claude Code and Codex started in a tab of a group whose tabs are in more than one repository are told the group’s name and those repositories and worktrees, theirs marked. Codex asks you once to trust Terminal’s hook (/hooks).
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 Claude Code’s, Codex’s and Antigravity’s sessions, to resume them there.
 Claude Code and Codex sessions on {} show here while they run.
@@ -1227,6 +1231,7 @@ Click a workspace to switch to it. Drag a window to another workspace to move it
 Click an event to see it here; double-click it to change it.
 Click and hold
 Click pressure:
+Click to edit location
 Click with two fingers for a secondary click
 Click with your thumb
 Clicking and Dragging
@@ -1298,7 +1303,14 @@ Command key:
 Command or Comment
 Command palette
 Comment
+Comment Menu
+Comment Role Agent
+Comment Role Lead
+Comment Role Person
+Comment on Pin
 Comment:
+Comments
+Comment…
 Compact Context
 Compact sent.
 Compiles
@@ -1381,6 +1393,7 @@ Connections
 Connects over post-quantum CNSA 2.0 QUIC with automatic SSH tunnel fallback if UDP is blocked.
 Contacts
 Container images and Flatpak runtimes
+Content filtered
 Contents
 Context switches
 Continue
@@ -1396,11 +1409,13 @@ Cooler and Quieter
 Coolest
 Cooling
 Copied
+Copied a link to the pin “{}”.
 Copied a reference to {}.
 Copied a reference to “{}” of “{}”.
 Copied a reference to “{}”.
 Copied from {0}’s terminal: {1} characters
 Copied references to {n} items.
+Copied the pin “{}” as text.
 Copied the reference to “{}”’s {}.
 Copied the {}.
 Copied {}. It leaves the clipboard in {} seconds.
@@ -1410,6 +1425,7 @@ Copied!
 Copies the olo-armadad this app carries into a new folder of root’s, checks the copy against its SHA-256 checksum, installs /usr/local/bin/olo-armadad from it, and links /usr/local/bin/oa.
 Copr project
 Copy
+Copy Activity Reference
 Copy Address
 Copy Code
 Copy Command
@@ -1436,6 +1452,7 @@ Copy Username
 Copy Value
 Copy Version Info
 Copy a code no tab is waiting for
+Copy as Text
 Copy the Code That Just Came
 Copy to Clipboard
 Copy-on-write
@@ -1660,6 +1677,7 @@ Delete the vault “{}”{}{}? This can’t be undone.
 Delete these {} backups, the unfinished one too? The space only they took is freed (what the unfinished one sent, {}); files other backups hold too stay in those. It can’t be undone.
 Delete these {} backups? The space only they took is freed; files other backups hold too stay in those. It can’t be undone.
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
+Delete this comment?
 Delete to the line's start
 Delete {n} Screens
 Delete {n} Screens…
@@ -1694,6 +1712,8 @@ Deleting {}
 Deleting {} of {}
 Deleting {}: {} of {}
 Deleting…
+Delivered to {}
+Delivered to {} · {}
 Deny
 Deprovision Access
 Deprovision Host
@@ -1923,6 +1943,7 @@ Edge
 Edge to edge
 Edit
 Edit Account…
+Edit Comment
 Edit Event…
 Edit Host Connection
 Edit Host…
@@ -2197,6 +2218,7 @@ Find Selection
 Find Your Phone
 Find a free hour this week
 Find an app
+Find in Pins
 Find in document
 Find in terminal…
 Find the selection
@@ -2386,7 +2408,7 @@ GitHub didn’t take the token: it may have expired or been revoked.
 Give Now
 Give a Rex host a Token Manager of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
 Give a new key
-Give compilers and linkers only spare memory
+Background programs give up their memory first
 Give it a name.
 Give the Vault its own account to protect the files that hold its passwords and keys.
 Give the item a title.
@@ -2417,6 +2439,9 @@ Go to File or Folder
 Go to File or Folder…
 Go to Folder…
 Go to:
+Goes to the pin “{}”
+Goes to “{}” in the pin “{}”
+Goes to “{}” in this pin
 Going:
 Gone from the host
 Good. Lift, and touch again, a little differently.
@@ -2468,6 +2493,7 @@ Halves
 Halves and Quarters
 Handle
 Handle:
+Handover:
 Hang Up
 Hard
 Hardware
@@ -2511,6 +2537,7 @@ Hidden and ignored files
 Hide
 Hide All
 Hide Chat List
+Hide Comments
 Hide Deskbar
 Hide Details
 Hide List
@@ -2581,6 +2608,8 @@ Its menu needs you: slow response
 Keep less scrollback on this computer?
 Keep less scrollback on {}?
 Keep {n} Lines
+Kept for {} until it runs again
+Kept for {} until they run again
 Key Type
 Leftovers
 IP Address: {}
@@ -2671,6 +2700,7 @@ Inbox
 Inches
 Inches of Mercury
 Include passwords and sign-ins, sealed with a password
+Includes {n} files.
 Includes {}. Built {}. Your windows stay open.
 Includes {}. Choose one item alone to preview it.
 Includes {}. Installing it restarts the window server. Olo's windows stay open, but {} will close.
@@ -2836,6 +2866,7 @@ Its folder’s MCP servers (.mcp.json): held off, with the account’s
 Its folder’s developer instructions stand; Olo Agent Armada’s rules go with its first message
 Its harness says it is in this one
 Launch options to remove · {}
+Looking… ({})
 Mail closes its window once the message being sent has gone.
 Mail didn’t close: a reply wasn’t sent (its card says why).
 Mail didn’t quit: a reply wasn’t sent (its card says why).
@@ -2846,9 +2877,20 @@ Mirror Preview
 Moving the Vault
 New items are shared with this project’s agents.
 Next Camera
+Next New Comment
+Next Pin That Asks
 No Camera
+No Comments Yet
+No Conversation
 No app can use it
 No built-in camera
+No readable transcript was found for the old conversation. The new harness starts without it, and reminders are kept.
+Not delivered to {}
+Not delivered to {}: {}
+Not delivered: {} are commands and take no messages
+Not delivered: {} has left the project
+Not delivered: {} have left the project
+Not delivered: {} is a command and takes no messages
 Not shown. Agents can sign in through SSH with it once it is shared.
 Not shown. Agents sign in through SSH with it.
 Not shown. Nothing uses it while Key Use is Disabled.
@@ -2866,12 +2908,16 @@ Olo saved your choice but couldn’t start the installed Chrome.
 Olo's camera key service is out of date
 Olo's camera service runs (olo-camera.service). Only a press of the key turns the camera back on.
 Olo’s fan curve
+Open Page
+Open Page…
 Open Pictures Folder
 Open Videos Folder
+Opens in your browser
 Photo
 Private Key
 Public Key
 Reading fields…
+Recorded Conversation · {}
 Recording {}
 Remove Items
 Remove Items…
@@ -2879,8 +2925,15 @@ Remove the olo-agent-armada account, its home and the Vault
 Remove {} Vault items?
 Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
+Reopen
+Reopen Pin
 Reply withheld
 Reply withheld by the provider
+Reported Conversation · {}
+Resolve
+Resolve Pin
+Resolved
+Resolved by {} · {}
 Reveal
 Rotate automatically in tablet mode
 Saving which Chrome to start…
@@ -2888,15 +2941,27 @@ Scrollback on This Host
 Scrollback on this computer is now {n} lines.
 Scrollback on {} is now {n} lines.
 Select an item above to see its fields here.
+Send Comment
 Setting up the Vault service…
 Share For
 Share with project’s agents
+Show Comments
+Show Fewer
+Show Pins
+Show the pin
+Show {n} More
 Start Recording
 Take Photo
 That camera isn’t connected.
 The Vault service and its passwords and keys stay on this host.
+The agent is no longer there.
 The camera stopped as the video started.
 The host answered something else.
+The link couldn’t be opened.
+The new harness receives the conversation Armada recorded for {}: {}. Reminders are kept.
+The new harness receives the conversation {} says it is in: {}. Reminders are kept.
+The new harness starts a new conversation.
+The new harness starts a new conversation. Reminders are kept.
 The photo couldn’t be saved: {}
 The camera key can turn the camera off
 The camera key can't turn the camera off
@@ -2906,6 +2971,7 @@ The provider account selection will be cleared.
 Some packages couldn’t be downloaded: the mirrors couldn’t be reached, or are behind. Try again later.
 Stopped before anything was changed.
 Install {}, which is held back?
+The thread keeps a line that says you deleted one.
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 Don’t Install
 Replace {} with {}?
@@ -2915,6 +2981,7 @@ The workspace pager appears when Deskbar is in a corner.
 There isn’t enough USB bandwidth for {}.
 Timer
 Timer:
+To comment on a pin, choose Comment… from the pin’s menu.
 Update Olo on this computer to see this item’s other fields here.
 Update Olo on {} to see this item’s other fields here.
 Vault Details
@@ -2922,6 +2989,8 @@ Video
 Remove the partial files from {n} interrupted downloads.
 Clean pacman’s package cache?
 Websites
+Write a comment
+Write a comment…
 Your account can’t read {}.
 attachments
 attachments and sections
@@ -2951,7 +3020,17 @@ the sound server stopped
 there was no microphone
 Update the Service
 {n} Lines
+{n} changed
+{n} comments
 {n} interrupted downloads
+{n} matches
+{n} new
+{n} new comments
+{n} pins changed since you last looked
+{n} updating
+{} are in the middle of a step. Each reads this when its step ends.
+{} deleted a comment · {}
+{} found
 {} from {} replaces {}, which is removed.
 Don’t Replace
 Remove {}?
@@ -3191,6 +3270,32 @@ Launches with --dangerously-bypass-approvals-and-sandbox.
 Launches with --dangerously-skip-permissions.
 Launching…
 Layout:
+Keyboard layout:
+Keyboard:
+Keyboard: {}
+This Computer: {}
+Other Layouts…
+Keyboard Layouts
+Use Layout
+Rare Layouts
+No Layouts Found
+Language, country or layout
+Try a language, a country or a layout’s name.
+Olo couldn’t read this computer’s list of keyboard layouts.
+{n} layouts
+{n} layouts. Search finds rare ones too.
+{}: keyboards there use {} too.
+Couldn’t load {}. Olo is using {}.
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+This computer also lists {}. To use another layout, choose it above.
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+The login screen uses this computer’s layout, {}.
+This computer’s keyboard is {}
+Olo is set to English (US).
+Keep English (US)
+“{}” uses these keys on this layout.
+No key types {} on this layout.
 Lead Agent Configuration
 Lead Handle
 Lead Handle and Working Directory are required.
@@ -3440,6 +3545,7 @@ Mapped
 Mappings
 Mar
 Mark
+Mark Activity as Read or Unread
 Mark All as Read
 Mark This Moment
 Mark as Done
@@ -3635,6 +3741,7 @@ NVMe Scheduler
 NW
 Name
 Name looked up in
+Name or contents
 Name or text
 Name, vault, username or address
 Name:
@@ -3679,6 +3786,7 @@ New Group…
 New Incognito Window
 New Instance
 New Item
+New Items
 New Key
 New List
 New List…
@@ -3766,6 +3874,8 @@ No Item Selected
 No Job Chosen
 No Jobs Yet
 No Keypad
+No Matching Items
+No Matching Items Yet
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete it.
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Go Back and check the removal box if you want to delete it.
 No Olo Agent Armada binaries or systemd services are installed. The olo-agent-armada account and /home/olo-agent-armada were kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete them.
@@ -3783,6 +3893,7 @@ No Olo Agent Armada binaries, services, state, or dedicated account were found o
 No Olo Agent Armada binaries, services, state, or dedicated account were found on this host. Nothing needs to be removed.
 No Olo Agent Armada installation was found on this host.
 No Other Windows
+No Paired Devices
 No Project
 No Project Yet
 No Projects Yet
@@ -4528,6 +4639,8 @@ Passwords: Command line
 Passwords: Locking
 Passwords: Syncing with 1Password
 Passwords’ password is used now: try again.
+Past Month
+Past Week
 Paste
 Paste Password…
 Paste as Attachment
@@ -5173,6 +5286,7 @@ Save As
 Save As…
 Save Changes
 Save File
+Save Files
 Save Group
 Save Log
 Save Log As…
@@ -5257,10 +5371,12 @@ Scrolling
 Scrolling speed
 Search
 Search domains:
+Search is too long
 Search:
 Search: name, command, status:, by:, slot:, lock:
 Search: name, command, user:, state:, kind:
 Search: names, CVEs, kind:, severity:, repo:
+Search: words, kind:, by:
 Search: words, kind:, result:, since:
 Search: words, program:, level:, since:
 Searching…
@@ -5279,6 +5395,7 @@ Security Keys
 Security Updates
 Security:
 Security…
+Seen Items
 Sees this computer in
 Segment size
 Select
@@ -5287,6 +5404,7 @@ Select All Chats
 Select All Conversations
 Select All Screens
 Select Last Output
+Select No Activity
 Select None
 Select a line to read it whole.
 Select a program.
@@ -6089,6 +6207,7 @@ The host didn’t say what kind of computer it is.
 The host didn’t show its terminal.
 The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
+The host is still reading its older history, once after an update. This search runs again when that is done.
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 The host ran it again but didn’t say as what.
 The host reads its history once after an update, to list it here: {}% read.
@@ -6434,7 +6553,7 @@ This upload has more than 32 MiB of path names. Upload the folder in smaller gro
 This upload needs {}. The destination has {} free and keeps {} free. Free some space or wait for another upload to finish.
 This will {} and {}.
 This will {}.
-Those in the Background list use only spare memory. When memory runs short, they give it up first and slow down.
+They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Threads
 Three fingers
@@ -6753,20 +6872,29 @@ Update Now
 Update Now…
 Update Olo host helper
 Update Olo on the host to attach files to a pin.
+Update Olo on the host to copy a reference to an item.
+Update Olo on the host to mark items read.
 Update Olo on the host to place pins.
+Update Olo on the host to search Activity.
 Update Olo on this computer
 Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
+Update Olo on this computer to copy a reference to an item.
 Update Olo on this computer to manage servers for Antigravity.
 Update Olo on this computer to manage servers for Pi.
+Update Olo on this computer to mark items read.
 Update Olo on this computer to place pins.
+Update Olo on this computer to search Activity.
 Update Olo on this host to export non-adjacent actions.
 Update Olo on {}
 Update Olo on {} to attach files to a pin.
 Update Olo on {} to change these here.
+Update Olo on {} to copy a reference to an item.
 Update Olo on {} to manage servers for Antigravity.
 Update Olo on {} to manage servers for Pi.
+Update Olo on {} to mark items read.
 Update Olo on {} to place pins.
+Update Olo on {} to search Activity.
 Update Olo on “{}” to clear a screen’s history from here.
 Update Olo on “{}” to delete a screen from here.
 Update Olo on “{}” to stop a screen from here.
@@ -7748,6 +7876,7 @@ the last {n} minutes
 the last {n} seconds
 the login service didn’t answer in time
 the newest {}
+the newest {} found
 the package {}
 the phone didn't take it: {}
 the power profiles daemon, through {}
@@ -7876,6 +8005,7 @@ your own picture
 {n} agents need you: an approval, a question or a sign-in
 {n} agents’ sockets are in a login’s runtime folder, and this account doesn’t linger: they will be lost when its last login ends, and those agents cut off. On the host, as this account: {} (or start them again: a new run’s sockets are in the daemon’s own folder).
 {n} archived items aren’t
+{n} are new.
 {n} backups
 {n} backups chosen.
 {n} banked resets
@@ -7931,6 +8061,7 @@ your own picture
 {n} more lines aren’t shown: it isn’t offered to copy.
 {n} more waiting
 {n} need you
+{n} new
 {n} new items in Activity
 {n} new items on Agent Pins
 {n} new notifications
@@ -7951,7 +8082,6 @@ your own picture
 {n} pins ask you to look at them
 {n} pins wait for you
 {n} pins wait for your answer
-{n} pins you haven’t seen
 {n} playing and shown on AirPlay receivers. Click to pause or stop them.
 {n} ports forwarded here.
 {n} private keys in ~/.ssh
@@ -8140,6 +8270,7 @@ your own picture
 {} for each
 {} for the next hour
 {} for the next {} hours
+{} found so far
 {} found · {} items searched · {}
 {} frames a second
 {} frames dropped in the last minute
@@ -8209,6 +8340,7 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is disconnected from Olo. Its app stays in its Google Cloud project, to connect it again with.
 {} is gone: its job can’t run again.
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
+{} is in the middle of a step. It reads this when the step ends.
 {} is installed
 {} is installed  ·  up to date
 {} is installed  ·  {} is available
@@ -8386,6 +8518,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} starts at {}: {}.
 {} starts with its own sign-in.
 {} starts with these the next time it starts: it isn’t restarted for them.
+{} starts without the old conversation. Its reminders are kept.
 {} stayed in the Trash.
 {} steps in the last minute (a wheel's notches, a touchpad's moves)
 {} still isn’t set up
@@ -8449,6 +8582,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} words a minute · {}% right
 {} {}, {}
 {} {}, {}, {}
+{} · edited
 {} · the fan service is stopped
 {}, {} there
 {} {}. Until it can, Token Manager changes no client’s settings and puts none back, and serves every client, whatever was switched off.
@@ -9965,11 +10099,11 @@ Your own services get five times the desktop's share of the processor
 The processor is shared between groups of programs before any program's priority counts. uresourced gives your account's services (a browser started from the desktop, a build or cache service) a weight of {}, made for desktops whose shell runs among them; Olo's session, where app_server, every app and the terminal's jobs run, has {}. Under load the desktop then gets {}% of what those services get, and lowering a build's priority doesn't help. The fix gives login sessions the same weight, now and at every login.
 Give the Desktop Its Share
 The desktop and background work are kept apart
-This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
+This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
 The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
-Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
-Builds can't be kept apart from the desktop
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Background programs can't be kept apart from the desktop
 Let Olo Divide Sessions
 Olo's window server waits its turn among the programs that draw with the Intel GPU. Moved to the front, its drawing goes ahead of theirs.
 From your next login, only this account's window server gets the permission Intel's driver asks for. That permission lets the window server change the scheduling priority of any process on this computer. Olo Doctor can take it back. This session has it from an earlier login and keeps it until you log out: without this, the next one starts without it.
@@ -9992,14 +10126,14 @@ This account has the permission to set priorities for its next logins. Whether t
 The window server still holds the permission to set priorities
 From an earlier login, until you log out. Intel's driver gives its drawing the high priority meanwhile (the driver's own answer to it).
 From an earlier login, until you log out.
-Processor {} is kept for the window server
+One core is kept for the window server
 Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
-Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
 The system's services can run on the window server's core
 No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
-The system's services are kept off processor {}
+The system's services are kept off one core
 Let Them Back
-The system's services are still kept off it.
+The system’s services are still kept off one core.
 Now: {} is scheduling.
 The kernel has the card in an error state after a power change it couldn't finish, and its driver may not answer: video it would decode, screen recordings it would encode, a display on its ports. Restarting the computer is what starts it again: save your work first.
 Olo doesn't try to start it again in place: unloading its driver after that can hang in the kernel.
@@ -11040,6 +11174,7 @@ Fade unread dots after viewing
 Find an app…
 Keep only the latest matching notification
 Layout
+Let go at a side for half the screen, in a corner for a quarter, or at the top for all of it.
 Main windows:
 Move read notifications to Cleared
 New windows
@@ -11060,6 +11195,7 @@ Reset Floating
 Restore Mode Defaults
 Show the placement guide when dragging a tab
 Skip spacing for a single auto-tiled window
+Snap at screen edges
 Spacing
 Unread notifications stay in the list.
 While sharing or recording the screen
@@ -11431,9 +11567,30 @@ Activity Monitor shows which processes the supervisor flags.
 Background programs
 Edit List…
 The nice value lasts until each program exits.
+Programs they start count too. You can also add one in Activity Monitor.
+Limit background programs to some of the cores
+Performance cores
+Efficiency cores
+Background programs need at least one core.
+Other programs can use these cores too.
+Other programs can use these cores too. One more performance core is kept for the window server.
+Other programs can use these cores too. One more core is kept for the window server.
+These settings can’t be read or changed. Repair or remove {}.
+Your programs can use every core.
+CPU {}
+CPUs {} and {}
+started by {}
+background work started by {}
+background work (by its name)
+a terminal's job, busy for a minute and more
+Core limit
+As background work, it runs only on {}.
+CPUs {}
+{} ({}): {}, as {}
+Added to the Background list, but Olo isn’t lowering background work now. Turn that on?
 Condition:
 LAVD favors short waits but may slow the desktop during heavy builds.
-Reserved processors: {}
+One core is kept. Activity Monitor shows it as {}.
 Turn this off if the pointer or keyboard stops responding.
 Changes affect the whole computer and require administrator approval.
 Connection Details…
@@ -12194,3 +12351,153 @@ Remote Desktop Preferences…
 {} was connected from {} to {}
 {}, {} to {}
 {}, {} to {}, {}
+Only a file can be shown in Quick Look.
+Home on {}
+Not connected to {}.
+Find stopped: {}
+Find couldn’t start.
+The host stopped answering partway through the download.
+The host sent something a download can’t read.
+The host sent a file it didn’t list.
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+“{}” couldn’t be replaced: {}
+“{}” couldn’t be put in place: {}.
+Couldn’t start the download.
+{} Info
+Find on {}
+Folder · more than {} items
+Quick Look downloads the file to this computer first.
+Downloading from {}…
+Not enough room on this computer to download it.
+Couldn’t download “{}”
+Olo Viewer isn’t on this computer.
+Some files changed on the host while they were read and weren’t copied: {}.
+Some items weren’t copied (a device, a socket or a pipe): {}.
+The originals stay on the host.
+Some originals stay on the host: {}. The others are in its Trash.
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+“{}” has a name that can’t be sent to the host.
+Not every item was copied, so the originals stay on the host.
+Update Olo on {} to change files here.
+Update Olo on this computer to change files here.
+Files can be changed only inside the home folder on {}.
+Files can be changed only inside the home folder on this computer.
+Only items in the home folder can be changed here.
+Empty the Trash on {}?
+Empty the Trash on this computer?
+The items in it are deleted for good.
+The Trash is empty.
+Only items in the home folder can be copied.
+{} names are already taken.
+Couldn’t copy “{}” from {}
+{} of {} items
+Items of another host can’t be copied here. Copy them to this computer first.
+Uploaded, but these couldn’t be moved to the Trash here: {}
+Not every item was uploaded, so the originals stay on this computer.
+Update Olo on {} to find files.
+Update Olo on {} to make folders.
+Update Olo on this computer to make folders.
+Folders can be made only inside the home folder on {}.
+Folders can be made only inside the home folder on this computer.
+The host gave an unexpected reply.
+Indexing the home folder on {}. Results may be incomplete.
+Empty Trash…
+More than {} items
+Couldn’t copy from {}: {}
+A name can’t contain “/”.
+Couldn’t make a folder here: {}
+Folder · {n} items
+The {n} items in it are deleted for good.
+Copying
+Moving
+Duplicating
+Changing Files
+Copy Queued
+Move Queued
+Duplicate Queued
+Download Queued
+Empty Trash Queued
+Change Queued
+Copy Name Conflicts
+Move Name Conflicts
+Download Name Conflicts
+Undo in File Manager
+Redo in File Manager
+Calculating…
+Host:
+Owner:
+Cut Files
+Created:
+Modified:
+Permissions:
+Link to:
+A path in this download is longer than 4,096 bytes.
+New folders can be made only in your home on this host.
+Nothing was replaced, because the host’s Trash can’t be used. {}
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+That’s more than {} items at once. Choose fewer.
+The Trash on this host can’t be made: {}.
+The Trash on this host can’t be opened: {}
+The Trash on this host can’t take a record: {}.
+The Trash on this host has no free name left for it.
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+The Trash’s own folders can’t be changed from here.
+The folder couldn’t be made: {}.
+The host couldn’t finish the download. {}.
+The host couldn’t read what was asked of it. Start the download again.
+The host’s list of the items to download is damaged, so nothing was downloaded.
+The record of where “{}” came from is damaged.
+There’s already an item named “{}” in this folder.
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+There’s no Trash on this host yet.
+There’s no free name left for “{}” in this folder.
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+There’s nothing at {}.
+This download has more than 100,000 items. Download fewer at a time.
+This download has more than 128 folder levels. Download a folder farther down.
+This download has more than 32 MiB of names. Download fewer at a time.
+This download is more than 16 TiB. Download fewer at a time.
+This host’s home can’t be opened: {}.
+Where “{}” came from is on another disk now, so it was left in the Trash.
+You don’t have permission to make a folder in ~/{}.
+You don’t have permission to open {}.
+Your home folder itself can’t be changed from here.
+Your whole home can’t be downloaded at once. Choose the items in it.
+{} isn’t in a folder: part of the way there is a file.
+{} leads out of your home, to {}: only your home on this host is shown here.
+{} leads through links that go round in a loop.
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+“{}” can’t be copied into itself.
+“{}” can’t be moved into itself.
+“{}” changed as it was copied.
+“{}” couldn’t be copied: {}.
+“{}” couldn’t be moved to the Trash: {}.
+“{}” couldn’t be moved: {}.
+“{}” couldn’t be put back: {}.
+“{}” couldn’t be removed: {}.
+“{}” couldn’t be renamed: {}.
+“{}” holds another disk’s folder, so it isn’t removed from here.
+“{}” holds folders nested more than 128 deep.
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+“{}” is in the Trash already.
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+“{}” isn’t in the Trash any more.
+“{}” isn’t the item it was, so it was left as it is.
+The first {} items found. Type more to narrow the search.
+The names of these items are too long to send together. Choose fewer.
+Some items couldn’t be read on the host and weren’t copied: {}.
+Couldn’t copy from {}. Copy the items there again.
+Update Olo on this computer to find files.
+Indexing the home folder. Results may be incomplete.
+Not connected to this computer.
+Couldn’t copy “{}”
+No items
+{} couldn’t be read: {}.
+“{}” can’t be moved to the Trash: its path is too long.
+They couldn’t be read there.
+They changed while they were read.

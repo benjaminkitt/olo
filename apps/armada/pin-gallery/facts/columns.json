@@ -1,0 +1,35 @@
+{
+  "title": "Facts in two columns",
+  "wide": true,
+  "view": {
+    "type": "column",
+    "children": [
+      {
+        "type": "facts",
+        "columns": 2,
+        "rows": [
+          {
+            "key": "Release",
+            "value": "0.9"
+          },
+          {
+            "key": "Built",
+            "value": "10:42 on build-3"
+          },
+          {
+            "key": "Size",
+            "value": "412 MB"
+          },
+          {
+            "key": "Mirrors",
+            "value": "8, of which build-2 and build-3 are still being written to"
+          },
+          {
+            "key": "Notes",
+            "value": "[0.9 notes](https://example.org/notes/0.9)"
+          }
+        ]
+      }
+    ]
+  }
+}

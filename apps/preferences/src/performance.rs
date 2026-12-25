@@ -1,9 +1,9 @@
 //! Performance: the supervisor that keeps the desktop responsive
 //! (olo-supervisor; off by default), what it may do, and every number its
 //! judgements go by. The settings live in their own file
-//! (`performance.json`), which the supervisor and Deskbar's item follow;
-//! a watcher thread keeps the panel current when they change it (Deskbar
-//! turning it on, an alert's Ignore This Process).
+//! (`performance.json`), which the supervisor follows, and Deskbar and
+//! Activity Monitor change too (`File`: read and written by one thread,
+//! a change at a time, so that what they change stays).
 //!
 //! And the scheduler the computer runs under, where its kernel can load
 //! one (sched_ext): the kernel's own or LAVD (`scx_lavd`),
@@ -25,12 +25,14 @@
 //! like any other.
 
 use std::{
+    collections::VecDeque,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, channel},
+        mpsc::{Receiver, Sender, channel},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use olo_kit::{
@@ -40,11 +42,16 @@ use olo_kit::{
 use olo_protocol::performance::{PerformanceSettings, Thresholds};
 use olo_sync::Mutex;
 use olo_system::{
+    cores::{Cores, Kind},
     kernel_tuning::{self as tuning, Setting},
     scheduler::{self, Choice},
 };
 
-use crate::{Msg, PanelView, form::Ui, panel};
+use crate::{
+    Msg, PanelView,
+    form::{SETTING_GAP, Ui},
+    panel,
+};
 
 /// The scheduler as last read, and a change of it under way.
 #[derive(Clone, Default)]
@@ -61,6 +68,9 @@ struct Scheduler {
     /// the system's services are kept off (Olo Doctor's drop-in).
     kept: Option<Vec<usize>>,
     system_kept: Option<Vec<usize>>,
+    /// The cores programs may use, without the kept core and with it.
+    /// None until read.
+    cores: Option<Arc<[Cores; 2]>>,
     /// The system's part being changed (Olo Doctor, a password asked),
     /// and how it went.
     keeping: bool,
@@ -210,17 +220,204 @@ fn made_up_kernel() -> tuning::State {
     tuning::State::default()
 }
 
-pub struct State {
+/// One change to the settings.
+type Edit = Arc<dyn Fn(&mut PerformanceSettings) + Send + Sync>;
+
+/// What the thread that has the settings' file is asked.
+enum Job {
+    Read,
+    /// The change, by its number. (The app runs on until it is saved,
+    /// also when its last window closes.)
+    Change(u64, Edit, olo_kit::ExpectedWindow),
+}
+
+/// What it says.
+struct News {
+    /// The changes up to this one have had their turn.
+    done: u64,
+    /// The settings in the file. None: it is there and can't be read.
+    now: Option<PerformanceSettings>,
+    /// Whether the changes it made were saved; None where it made none.
+    saved: Option<bool>,
+}
+
+/// What went wrong with the file last.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trouble {
+    Unreadable,
+    Unsaved,
+}
+
+/// The settings' file, read and changed by a thread of its own, one thing
+/// after another.
+struct File {
+    /// The settings as the panel shows them: the file's, with the changes
+    /// made here that aren't in it yet. None until it has been read, and
+    /// while it can't be.
     settings: Option<PerformanceSettings>,
+    unsaved: VecDeque<(u64, Edit)>,
+    changes: u64,
+    trouble: Option<Trouble>,
+    jobs: Sender<Job>,
+    news: Receiver<News>,
+    _watch: Option<olo_kit::watch::Watch>,
+}
+
+impl File {
+    /// The file at `path`, followed as others change it; `redraw` when there
+    /// is news of it.
+    fn open(path: PathBuf, redraw: impl Fn() + Send + 'static) -> File {
+        let (jobs, todo) = channel();
+        let (tell, news) = channel();
+        // (Watched before the first read, so that no change is missed.)
+        let changed = jobs.clone();
+        let watch = olo_kit::watch::watch([path.clone()], move |_| drop(changed.send(Job::Read)));
+        std::thread::Builder::new()
+            .name("performance-settings".into())
+            .spawn(move || {
+                while let Ok(first) = todo.recv() {
+                    // (A slider dragged asks for many: all there are, at once.)
+                    let changes: Vec<_> =
+                        std::iter::once(first).chain(todo.try_iter()).filter_map(|job| if let Job::Change(n, edit, running) = job { Some((n, edit, running)) } else { None }).collect();
+                    let read = || PerformanceSettings::read_from(&path).inspect_err(|e| tracing::warn!("{}: {e}", path.display())).ok();
+                    let said = match changes.last() {
+                        None => News { done: 0, now: read(), saved: None },
+                        Some(&(done, ..)) => match PerformanceSettings::change_in(&path, |s| changes.iter().for_each(|(_, edit, _)| edit(s))) {
+                            Ok(now) => News { done, now: Some(now), saved: Some(true) },
+                            Err(e) => {
+                                tracing::warn!("{}: a change wasn't saved: {e}", path.display());
+                                News { done, now: read(), saved: Some(false) }
+                            }
+                        },
+                    };
+                    let _ = tell.send(said);
+                    redraw();
+                }
+            })
+            .expect("thread");
+        let _ = jobs.send(Job::Read);
+        File { settings: None, unsaved: VecDeque::new(), changes: 0, trouble: None, jobs, news, _watch: watch }
+    }
+
+    /// No file: `settings`, and changes that go nowhere (the layout lint).
+    fn of(settings: PerformanceSettings) -> File {
+        File { settings: Some(settings), unsaved: VecDeque::new(), changes: 0, trouble: None, jobs: channel().0, news: channel().1, _watch: None }
+    }
+
+    fn change(&mut self, edit: Edit) {
+        let Some(s) = self.settings.as_mut() else { return };
+        let before = s.clone();
+        edit(s);
+        if *s == before {
+            return;
+        }
+        self.changes += 1;
+        if self.jobs.send(Job::Change(self.changes, edit.clone(), olo_kit::expect_window())).is_ok() {
+            self.unsaved.push_back((self.changes, edit));
+        }
+    }
+
+    /// What the thread has said since.
+    fn follow(&mut self) {
+        while let Ok(News { done, now, saved }) = self.news.try_recv() {
+            self.unsaved.retain(|(n, _)| *n > done);
+            self.trouble = match (&now, saved) {
+                (None, _) => Some(Trouble::Unreadable),
+                (_, Some(false)) => Some(Trouble::Unsaved),
+                (_, None) if self.trouble == Some(Trouble::Unsaved) => Some(Trouble::Unsaved),
+                _ => None,
+            };
+            self.settings = now.map(|mut now| {
+                self.unsaved.iter().for_each(|(_, edit)| edit(&mut now));
+                now
+            });
+        }
+    }
+}
+
+/// `names` as the Background list's field shows them: a comma after each,
+/// and one that has a comma, a quote or a space at an end in quotes, the
+/// quotes in it twice (as a table's cell is written: `"build,all.py"`).
+fn list_text(names: &[String]) -> String {
+    let shown = |name: &String| if name.contains([',', '"']) || name.trim() != name { format!("\"{}\"", name.replace('"', "\"\"")) } else { name.clone() };
+    names.iter().map(shown).collect::<Vec<_>>().join(", ")
+}
+
+/// The names in such a text. (A quote with no other to close it is a
+/// letter like any other.)
+fn names_in(text: &str) -> Vec<String> {
+    /// The name in quotes `text` begins with, and what comes after it.
+    fn quoted(text: &str) -> Option<(String, &str)> {
+        let mut rest = text.strip_prefix('"')?;
+        let mut name = String::new();
+        loop {
+            let (part, after) = rest.split_once('"')?;
+            name.push_str(part);
+            if let Some(more) = after.strip_prefix('"') {
+                name.push('"');
+                rest = more;
+                continue;
+            }
+            // (Quotes round a whole name, or else letters.)
+            let after = after.trim_start();
+            return match after.strip_prefix(',') {
+                Some(after) => Some((name, after)),
+                None => after.is_empty().then_some((name, "")),
+            };
+        }
+    }
+    let (mut names, mut rest) = (Vec::new(), text);
+    while !rest.is_empty() {
+        let (name, after) = quoted(rest.trim_start()).unwrap_or_else(|| {
+            let (name, after) = rest.split_once(',').unwrap_or((rest, ""));
+            (name.trim().to_owned(), after)
+        });
+        if !name.is_empty() {
+            names.push(name);
+        }
+        rest = after;
+    }
+    names
+}
+
+/// The Background list while it is edited: as it was when its field
+/// opened, and the field's text.
+struct ListEdit {
+    before: Vec<String>,
+    text: String,
+}
+
+impl ListEdit {
+    /// The names added and the names removed, and nothing else: another
+    /// program may have changed the list meanwhile. None where the names
+    /// are the same.
+    fn edit(&self) -> Option<Edit> {
+        let now = names_in(&self.text);
+        let less = |a: &[String], b: &[String]| a.iter().filter(|n| !b.contains(n)).cloned().collect::<Vec<_>>();
+        let (added, removed) = (less(&now, &self.before), less(&self.before, &now));
+        (!added.is_empty() || !removed.is_empty()).then(|| {
+            Arc::new(move |s: &mut PerformanceSettings| {
+                s.background.retain(|n| !removed.contains(n));
+                for name in &added {
+                    if !s.background.contains(name) {
+                        s.background.push(name.clone());
+                    }
+                }
+            }) as Edit
+        })
+    }
+}
+
+pub struct State {
+    file: File,
     scheduler: Arc<Mutex<Scheduler>>,
     kernel: KernelWatch,
-    rx: Receiver<PerformanceSettings>,
-    /// Our own last change: the watcher's echoes of older files are
-    /// ignored for a moment after it.
-    edited: Option<Instant>,
-    /// The background programs (comma separated).
+    /// The background programs (comma separated), and the list being
+    /// edited there: saved once the field closes, by its button, Return,
+    /// or with the panel. (Not as it is typed: "go" on the way to
+    /// "google" is a program too.)
     background: Child<TextField>,
-    _watch: Option<olo_kit::watch::Watch>,
+    list: Option<ListEdit>,
     /// The tab shown (`TABS`).
     tab: usize,
     condition: usize,
@@ -228,12 +425,27 @@ pub struct State {
     ignored: Option<String>,
 }
 
+impl Drop for State {
+    fn drop(&mut self) {
+        self.close_list();
+    }
+}
+
 pub const WIDTH: f32 = 560.0;
 pub const CONDITIONS: [&str; 4] = ["Stuck in a loop", "Leaking memory", "Using too much memory", "Leaving zombies"];
 
 impl State {
-    pub fn hide(&self) {
+    pub fn hide(&mut self) {
         self.kernel.show(false);
+        self.close_list();
+    }
+
+    /// The list's field closed: what was changed in it is saved.
+    fn close_list(&mut self) {
+        self.editing = false;
+        if let Some(edit) = self.list.take().and_then(|list| list.edit()) {
+            self.file.change(edit);
+        }
     }
 
     pub fn tab_name(&self) -> &'static str {
@@ -250,29 +462,26 @@ impl State {
     }
 
     pub fn new(cx: &mut Cx<PanelView>) -> State {
-        let (tx, rx) = channel();
         // Tests (the layout lint): the defaults, not this account's file.
-        let (settings, watch) = if cfg!(test) {
-            drop(tx);
-            (Some(PerformanceSettings::default()), None)
+        let file = if cfg!(test) {
+            File::of(PerformanceSettings::default())
         } else {
             let proxy = olo_kit::proxy();
-            let read = Arc::new(move || {
-                let _ = tx.send(PerformanceSettings::load());
-                proxy.send(Msg::Redraw);
-            });
-            let now = read.clone();
-            std::thread::Builder::new().name("performance-read".into()).spawn(move || now()).expect("thread");
-            (None, olo_kit::watch::watch([PerformanceSettings::path()], move |_| read()))
+            File::open(PerformanceSettings::path(), move || proxy.send(Msg::Redraw))
         };
         let background = olo_kit::widgets::text_field(cx, |f| f.name("Background").hint("Program names, comma separated").may_shorten());
         cx.subscribe(&background, |v, e: &TextFieldEvent, cx| {
-            if !matches!(e, TextFieldEvent::Changed) {
-                return;
+            let panel::State::Performance(st) = &mut v.state else { return };
+            match e {
+                TextFieldEvent::Changed => {
+                    let text = st.background.read(cx).text().to_owned();
+                    if let Some(list) = &mut st.list {
+                        list.text = text;
+                    }
+                }
+                TextFieldEvent::Entered => st.close_list(),
+                TextFieldEvent::Typed(_) => {}
             }
-            let panel::State::Performance(st) = &v.state else { return };
-            let text = st.background.read(cx).text().to_owned();
-            change(v, |s| s.background = text.split(',').map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()).collect());
             cx.notify();
         });
         // The scheduler: read as the panel opens and again every few
@@ -285,22 +494,28 @@ impl State {
             // (The ThinkPad's, its services not yet kept off: the longest
             // the box gets.)
             s.kept = Some(vec![2]);
+            s.cores = Some(Arc::new([thinkpads_cores(&[]), thinkpads_cores(&[2])]));
         } else {
             let (out, proxy) = (Arc::downgrade(&scheduler), olo_kit::proxy());
             std::thread::Builder::new()
                 .name("scheduler".into())
                 .spawn(move || {
                     let places = scheduler::Places::here();
-                    let kept = olo_system::cores::kept();
+                    let mut seen = None;
                     // Ends once the panel (the only strong reference) has closed.
                     while let Some(shared) = out.upgrade() {
+                        // The cores, first of all (the Supervisor tab is
+                        // drawn with them), and again when one of them goes
+                        // offline or comes back.
+                        if look_at_cores(&shared, &mut seen, olo_system::cores::online()) {
+                            proxy.send(Msg::Redraw);
+                        }
                         let now = scheduler::look(&places);
                         let system_kept = olo_system::cores::system_kept();
                         {
                             let mut s = shared.lock().unwrap();
-                            if s.state.as_ref() != Some(&now) || s.system_kept != system_kept || s.kept != kept {
-                                s.state = Some(now);
-                                (s.system_kept, s.kept) = (system_kept, kept.clone());
+                            if s.state.as_ref() != Some(&now) || s.system_kept != system_kept {
+                                (s.state, s.system_kept) = (Some(now), system_kept);
                                 proxy.send(Msg::Redraw);
                             }
                         }
@@ -310,8 +525,37 @@ impl State {
                 })
                 .expect("thread");
         }
-        State { settings, scheduler, kernel: KernelWatch::new(), rx, edited: None, background, _watch: watch, tab: 0, condition: 0, editing: false, ignored: None }
+        State { file, scheduler, kernel: KernelWatch::new(), background, list: None, tab: 0, condition: 0, editing: false, ignored: None }
     }
+}
+
+/// The cores as they are now for `shared`, where those `online` aren't the
+/// ones last `seen` (None: never looked). Whether they were read. (None
+/// online, where the kernel doesn't say, is an answer too: the panel has
+/// no core limit to show then, and shows the rest.)
+fn look_at_cores(shared: &Mutex<Scheduler>, seen: &mut Option<Vec<usize>>, online: Vec<usize>) -> bool {
+    if seen.as_ref() == Some(&online) {
+        return false;
+    }
+    *seen = Some(online);
+    let kept = olo_system::cores::kept();
+    let cores = [Cores::now(&[]), Cores::now(kept.as_deref().unwrap_or_default())];
+    let mut s = shared.lock().unwrap();
+    (s.kept, s.cores) = (kept, Some(Arc::new(cores)));
+    true
+}
+
+/// Ben's ThinkPad's cores (the layout lint: the most the tab can hold).
+fn thinkpads_cores(kept: &[usize]) -> Cores {
+    let cores = |cpus: std::ops::Range<usize>| cpus.rev().filter(|c| !kept.contains(c)).map(|c| vec![c]).collect();
+    Cores { performance: cores(0..4), efficiency: cores(4..16), same: Vec::new() }
+}
+
+/// The panel on a computer with one kind of core (the settings' index).
+#[cfg(test)]
+pub fn one_kind_of_core(v: &mut PanelView) {
+    let same = Cores { same: (0..8).map(|c| vec![c]).collect(), ..Default::default() };
+    state_of(v).unwrap().scheduler.lock().unwrap().cores = Some(Arc::new([same.clone(), same]));
 }
 
 /// Performance's tabs.
@@ -330,6 +574,23 @@ pub fn show_tab(st: &mut State, name: &str) {
         st.tab = i;
         st.kernel.show(is_kernel_tab(i));
     }
+}
+
+/// The core limit's sliders, one for each kind of core a computer has.
+const CORE_SLIDERS: [(Kind, &str); 3] = [(Kind::Performance, "Performance cores"), (Kind::Efficiency, "Efficiency cores"), (Kind::Same, "Cores")];
+
+/// The control to point at for `name`, a setting as search lists it (in the
+/// words shown). Search has every kind of core's slider, and a computer has
+/// one or two of them: another's is this one's own, or with no core to
+/// leave out, the check box above. As it is until the cores are known.
+pub fn control_here(st: &State, name: &str) -> String {
+    let shown = |name| olo_kit::words::tr(name).to_owned();
+    let asked = CORE_SLIDERS.iter().any(|(_, slider)| shown(slider) == name);
+    let cores = st.scheduler.lock().unwrap().cores.clone().filter(|_| asked);
+    let Some(cores) = cores else { return name.to_owned() };
+    let mut here = CORE_SLIDERS.iter().filter(|(kind, _)| cores[0].len() > 1 && !cores[0].of(*kind).is_empty()).map(|(_, slider)| shown(slider)).peekable();
+    let first = here.peek().cloned().unwrap_or_else(|| shown("Lower background work"));
+    here.find(|slider| slider == name).unwrap_or(first)
 }
 
 /// Switch one of the kernel's settings: Olo Doctor does it (`olo-doctor
@@ -864,31 +1125,43 @@ fn set_system_kept(shared: Arc<Mutex<Scheduler>>, proxy: olo_kit::Proxy, on: boo
         .expect("thread");
 }
 
+/// `cpus` as Activity Monitor names them, in the person's language.
+fn activity_names(cpus: &[usize]) -> String {
+    match olo_system::cores::activity_numbers(cpus).as_slice() {
+        [] => String::new(),
+        [one] => olo_kit::tr!("CPU {}", one),
+        [rest @ .., last] => olo_kit::tr!("CPUs {} and {}", rest.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "), last),
+    }
+}
+
 /// The kept core (app_server's `keep_core`, through the form like any
 /// other): which processor, and the system's services kept off it too,
 /// which is root's (Olo Doctor).
 fn kept_core_box(ui: &mut Ui, shared: &Arc<Mutex<Scheduler>>) {
     let sch = shared.lock().unwrap().clone();
     let Some(kept) = sch.kept.clone() else { return };
-    let list = olo_system::cores::format_list(&kept);
     ui.settings_section("Kept Core", |ui| {
         let on = ui.s.keep_core;
         ui.check("Keep a core for the window server", on, |s, v| s.keep_core = v);
-        ui.note(olo_kit::tr!("Reserved processors: {}", list));
+        if on {
+            ui.note(olo_kit::tr!("One core is kept. Activity Monitor shows it as {}.", activity_names(&kept)));
+        } else {
+            ui.note("Your programs can use every core.");
+        }
         let system_off = sch.system_kept.as_ref() == Some(&kept);
         let (text, button) = match (on, sch.system_kept.is_some()) {
             (true, _) if system_off => ("The system’s services are kept off it too.", None),
             (true, _) => ("The system’s services (updates, indexing) can still run there.", Some(("Keep Them Off", true))),
-            (false, true) => ("The system's services are still kept off it.", Some(("Let Them Back", false))),
+            (false, true) => ("The system’s services are still kept off one core.", Some(("Let Them Back", false))),
             (false, false) => ("", None),
         };
         if !text.is_empty() {
-            let mut row = div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(StringView::new(text).dim(true).wrap(true)));
+            let mut row = div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(StringView::new(text).dim(true).size(style::DETAIL_SIZE).wrap(true)));
             if let Some((label, want)) = button {
                 let (shared, proxy) = (shared.clone(), olo_kit::proxy());
                 row = row.child(Button::new(label).enabled(!sch.keeping).on_click(move |_, _| set_system_kept(shared.clone(), proxy.clone(), want)));
             }
-            ui.add(row);
+            ui.indented(|ui| ui.add(row));
         }
         match (&sch.keeping, &sch.keep_said) {
             (true, _) => ui.note("Setting it: an administrator’s password is asked…"),
@@ -916,27 +1189,18 @@ fn state_of(v: &mut PanelView) -> Option<&mut State> {
 }
 
 /// A change to the settings, saved (off the UI thread).
-fn change(v: &mut PanelView, f: impl FnOnce(&mut PerformanceSettings)) {
-    let Some(st) = state_of(v) else { return };
-    let Some(s) = st.settings.as_mut() else { return };
-    let before = s.clone();
-    f(s);
-    if *s == before {
-        return;
+fn change(v: &mut PanelView, edit: impl Fn(&mut PerformanceSettings) + Send + Sync + 'static) {
+    if let Some(st) = state_of(v) {
+        st.file.change(Arc::new(edit));
     }
-    st.edited = Some(Instant::now());
-    let s = s.clone();
-    std::thread::spawn(move || {
-        if let Err(e) = s.save() {
-            tracing::warn!("performance settings: {e}");
-        }
-    });
 }
 
 /// A control's change to the settings.
-fn set<T: Clone + 'static>(ui: &Ui, f: impl Fn(&mut PerformanceSettings, T) + 'static) -> impl Fn(&T, &mut WindowCx) + 'static {
+fn set<T: Clone + Send + Sync + 'static>(ui: &Ui, f: impl Fn(&mut PerformanceSettings, T) + Send + Sync + 'static) -> impl Fn(&T, &mut WindowCx) + 'static {
+    let f = Arc::new(f);
     ui.on_view(move |v, value: &T, cx| {
-        change(v, |s| f(s, value.clone()));
+        let (f, value) = (f.clone(), value.clone());
+        change(v, move |s| f(s, value.clone()));
         cx.notify();
     })
 }
@@ -956,9 +1220,20 @@ fn divided() -> bool {
     })
 }
 
-fn check(ui: &mut Ui, label: &str, on: bool, f: impl Fn(&mut PerformanceSettings, bool) + 'static) {
-    let c = CheckBox::new(olo_kit::words::of_text(label), on).enabled(ui.enabled()).on_toggle(set(ui, f));
+fn check_box(ui: &Ui, label: &str, on: bool, f: impl Fn(&mut PerformanceSettings, bool) + Send + Sync + 'static) -> CheckBox {
+    CheckBox::new(olo_kit::words::of_text(label), on).enabled(ui.enabled()).on_toggle(set(ui, f))
+}
+
+fn check(ui: &mut Ui, label: &str, on: bool, f: impl Fn(&mut PerformanceSettings, bool) + Send + Sync + 'static) {
+    let c = check_box(ui, label, on, f);
     ui.add(c);
+}
+
+/// A check box with a setting of its own to it, further from what is
+/// above than from what is said under it.
+fn choice(ui: &mut Ui, label: &str, on: bool, f: impl Fn(&mut PerformanceSettings, bool) + Send + Sync + 'static) {
+    let c = check_box(ui, label, on, f).wrap();
+    ui.add_mark(div().mt(px(SETTING_GAP - m::STACK)).child(c));
 }
 
 /// A slider labelled with its value.
@@ -969,20 +1244,152 @@ fn slider(ui: &mut Ui, (label, value, range, step, text, apply): Knob) {
     ui.add(Slider::new(format!("perf-{label}"), value, range).label(olo_kit::words::of_text(label)).value_text(text).step(step).enabled(ui.enabled()).on_change(on));
 }
 
-pub fn ui(ui: &mut Ui, st: &mut State) {
-    while let Ok(settings) = st.rx.try_recv() {
-        if st.edited.is_none_or(|t| t.elapsed() > Duration::from_millis(1500)) {
-            let text = settings.background.join(", ");
-            st.background.update(ui.cx, |f, cx| f.set_text(text, cx));
-            st.settings = Some(settings);
+/// Which programs are background work: the list, behind its button.
+fn background_list(ui: &mut Ui, st: &State) {
+    let (editing, enabled) = (st.editing, ui.enabled());
+    let toggle = ui.on_click_view(move |v, cx| {
+        if let Some(st) = state_of(v) {
+            if editing {
+                st.close_list();
+            } else {
+                st.editing = true;
+            }
         }
+        cx.notify();
+    });
+    let field = if editing {
+        st.background.update(ui.cx, |f, cx| f.set_enabled(enabled, cx));
+        ui.collect(|ui| ui.add(TextControl::new(ui.cx, &st.background).label("Background:")))
+    } else {
+        ui.collect(|ui| ui.label("Background programs"))
+    };
+    ui.add(
+        div()
+            .flex()
+            .flex_row()
+            .gap(px(m::SPACING))
+            .items_center()
+            .child(div().flex_1().min_w_0().children(field))
+            .child(Button::new(if editing { "Done" } else { "Edit List…" }).enabled(enabled || editing).on_click(toggle)),
+    );
+    ui.note("Programs they start count too. You can also add one in Activity Monitor.");
+}
+
+/// The cores background programs may use: a slider for each kind there
+/// is (`Cores`), of those programs may use now (`kept`: one is kept for
+/// the window server). Nothing where there is one core in all.
+fn core_limit(ui: &mut Ui, s: &PerformanceSettings, cores: &Arc<[Cores; 2]>, kept: bool) {
+    let here = &cores[usize::from(kept)];
+    if here.len() < 2 {
+        return;
     }
-    let Some(s) = st.settings.clone() else {
+    choice(ui, "Limit background programs to some of the cores", s.background_limit, |s, v| s.background_limit = v);
+    ui.enabled_if(s.background_limit, |ui| {
+        ui.indented(|ui| {
+            let taken = here.taken(&s.background_cores);
+            let shown: Vec<_> = CORE_SLIDERS.into_iter().filter(|(kind, _)| !here.of(*kind).is_empty()).collect();
+            // (Alone, a slider has one core at least to begin with; beside
+            // another it goes to none, and stops at one while that one is
+            // at none.)
+            let least = if shown.len() > 1 { 0.0 } else { 1.0 };
+            for (kind, label) in shown {
+                let now = match kind {
+                    Kind::Performance => taken.performance,
+                    Kind::Efficiency => taken.efficiency,
+                    Kind::Same => taken.same,
+                };
+                let there = here.of(kind).len();
+                let cores = cores.clone();
+                let on = set(ui, move |s, v: f32| cores[usize::from(kept)].choose(&mut s.background_cores, kind, v.round() as usize));
+                ui.add(
+                    Slider::new(format!("perf-cores-{label}"), now as f32, least..=there as f32)
+                        .label(olo_kit::words::of_text(label))
+                        .value_text(olo_kit::tr!("{} of {}", now, there))
+                        .step(1.0)
+                        .enabled(ui.enabled())
+                        .on_change(on),
+                );
+            }
+            let performance = !here.performance.is_empty();
+            ui.note(match (taken.performance + taken.efficiency + taken.same, kept && cores[0] != cores[1]) {
+                (1, _) => "Background programs need at least one core.",
+                (_, false) => "Other programs can use these cores too.",
+                (_, true) if performance => "Other programs can use these cores too. One more performance core is kept for the window server.",
+                (_, true) => "Other programs can use these cores too. One more core is kept for the window server.",
+            });
+        });
+    });
+}
+
+/// Background programs in the session's background group, kept to the
+/// memory that is to be had for nothing (`olo_system::background`): by
+/// the person's own choice, and only in a session Olo's login divided
+/// (said, where it isn't).
+fn background_memory(ui: &mut Ui, s: &PerformanceSettings) {
+    let divided = divided();
+    ui.enabled_if(divided, |ui| {
+        choice(ui, "Background programs give up their memory first", s.background_memory && divided, |s, v| s.background_memory = v);
+    });
+    if divided {
+        ui.note("They slow down when memory runs short. A program already running keeps the memory it has until it starts again.");
+        return;
+    }
+    // The way out, which stays to be read and pressed whatever the group
+    // above is: a line and Olo Doctor beside it, as the tab's first row
+    // has Power.
+    ui.indented(|ui| {
+        ui.add(
+            div()
+                .mt(px(m::TIGHT - m::STACK))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(m::SPACING))
+                .child(div().flex_1().min_w_0().child(StringView::new("Unavailable in this session. Olo Doctor sets this up; then log out and back in.").dim(true).size(style::DETAIL_SIZE).wrap(true)))
+                .child(Button::new("Open Olo Doctor").on_click(|_, _| {
+                    let _ = olo_xdg::open::spawn_app(&["olo-doctor".into()], "olo.doctor");
+                })),
+        );
+    });
+}
+
+/// What is shown in place of the settings while their file can't be read:
+/// that it can't, and the way to it. (Their controls would show what isn't
+/// so, and change nothing.)
+fn unreadable(ui: &mut Ui) {
+    let path = PerformanceSettings::path();
+    let text = olo_kit::tr!("These settings can’t be read or changed. Repair or remove {}.", olo_xdg::display_path(&path));
+    let show = Button::new("Show in Tracker").on_click(move |_, _| {
+        // (Tracker may have to be started: not on the window's thread.)
+        let paths = [path.clone()];
+        std::thread::spawn(move || {
+            if let Err(e) = olo_kit::tracker::reveal(&paths) {
+                tracing::warn!("{}: Tracker can't show it: {e}", paths[0].display());
+            }
+        });
+    });
+    let said = StringView::new(text).color(style::c(theme::palette().failure)).size(style::DETAIL_SIZE).wrap(true);
+    ui.add(div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(said)).child(show));
+}
+
+pub fn ui(ui: &mut Ui, st: &mut State) {
+    st.file.follow();
+    let cores = st.scheduler.lock().unwrap().cores.clone();
+    let trouble = st.file.trouble;
+    let settings = st.file.settings.clone();
+    let Some(cores) = cores.filter(|_| settings.is_some() || trouble == Some(Trouble::Unreadable)) else {
         ui.note("Reading…");
         return;
     };
+    if st.editing
+        && st.list.is_none()
+        && let Some(s) = &settings
+    {
+        let text = list_text(&s.background);
+        st.background.update(ui.cx, |f, cx| f.set_text(text.clone(), cx));
+        st.list = Some(ListEdit { before: s.background.clone(), text });
+    }
     ui.small_notes(true);
-    let background = &st.background;
     // Tabs, so it fits a laptop's screen: what the supervisor does, the
     // watchdog's thresholds, and the computer's scheduler.
     let tab = st.tab;
@@ -1002,6 +1409,11 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             kept_core_box(ui, &scheduler);
             return pointer_box(ui);
         }
+        if settings.is_none() {
+            unreadable(ui);
+        } else if trouble == Some(Trouble::Unsaved) {
+            ui.problem_note("The change could not be saved.");
+        }
         if tab == 0 {
             // The power mode is Power's; found from here too.
             let open = ui.on_view(|v, _: &(), cx| v.show_panel(crate::panel::Panel::Power, cx));
@@ -1014,8 +1426,12 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                     .child(div().flex_1().min_w_0().child(StringView::new("Power mode").wrap(true)))
                     .child(Button::new("Open Power").on_click(move |_, cx| open(&(), cx))),
             );
+        }
+        let Some(s) = settings else { return };
+        if tab == 0 {
             ui.settings_section("Supervisor", |ui| {
-                check(ui, "Keep the desktop responsive", s.enabled, |s, v| s.enabled = v);
+                let on = check_box(ui, "Keep the desktop responsive", s.enabled, |s, v| s.enabled = v);
+                ui.add_mark(on);
                 ui.note("Activity Monitor shows which processes the supervisor flags.");
             });
         }
@@ -1025,66 +1441,15 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                     check(ui, "Lower background work", s.priorities, |s, v| s.priorities = v);
                     ui.enabled_if(s.priorities, |ui| {
                         ui.indented(|ui| {
+                            background_list(ui, st);
                             let nice = s.background_nice as f32;
                             let on = set(ui, |s, v: f32| s.background_nice = v as i32);
                             let enabled = ui.enabled();
-                            ui.add(Slider::new("perf-nice", nice, 1.0..=19.0).label("Lower to nice").value_text(format!("{nice:.0}")).step(1.0).enabled(enabled).on_change(on));
-                            let editing = st.editing;
-                            let toggle = ui.on_click_view(move |v, cx| {
-                                if let Some(st) = state_of(v) {
-                                    st.editing = !editing;
-                                }
-                                cx.notify();
-                            });
-                            let field = if editing {
-                                background.update(ui.cx, |f, cx| f.set_enabled(enabled, cx));
-                                ui.collect(|ui| ui.add(TextControl::new(ui.cx, background).label("Background:")))
-                            } else {
-                                ui.collect(|ui| ui.label("Background programs"))
-                            };
-                            ui.add(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .gap(px(m::SPACING))
-                                    .items_center()
-                                    .child(div().flex_1().min_w_0().children(field))
-                                    .child(Button::new(if editing { "Done" } else { "Edit List…" }).enabled(enabled || editing).on_click(toggle)),
-                            );
+                            let slider = Slider::new("perf-nice", nice, 1.0..=19.0).label("Lower to nice").value_text(format!("{nice:.0}")).step(1.0).enabled(enabled).on_change(on);
+                            ui.add(div().mt(px(SETTING_GAP - m::STACK)).child(slider));
                             ui.note("The nice value lasts until each program exits.");
-                            // Compilers and linkers in the session's
-                            // background group, kept to the memory that
-                            // is to be had for nothing
-                            // (`olo_system::background`): by the person's
-                            // own choice, and only in a session Olo's
-                            // login divided (said, where it isn't).
-                            let divided = divided();
-                            ui.enabled_if(divided, |ui| {
-                                let spare = CheckBox::new(olo_kit::words::of_text("Give compilers and linkers only spare memory"), s.background_memory && divided)
-                                    .enabled(ui.enabled())
-                                    .on_toggle(set(ui, |s, v| s.background_memory = v));
-                                ui.add(spare);
-                            });
-                            if divided {
-                                ui.note("Those in the Background list use only spare memory. When memory runs short, they give it up first and slow down.");
-                            } else {
-                                // The way out, which stays to be read and
-                                // pressed whatever the group above is: a
-                                // line and Olo Doctor beside it, as the
-                                // tab's first row has Power.
-                                ui.add(
-                                    div()
-                                        .mt(px(m::TIGHT - m::STACK))
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(m::SPACING))
-                                        .child(div().flex_1().min_w_0().child(StringView::new("Unavailable in this session. Olo Doctor sets this up; then log out and back in.").dim(true).wrap(true)))
-                                        .child(Button::new("Open Olo Doctor").on_click(|_, _| {
-                                            let _ = olo_xdg::open::spawn_app(&["olo-doctor".into()], "olo.doctor");
-                                        })),
-                                );
-                            }
+                            core_limit(ui, &s, &cores, ui.s.keep_core);
+                            background_memory(ui, &s);
                         });
                     });
                 });
@@ -1190,6 +1555,9 @@ fn scheduler_names_the_running_version_and_the_reserved_core_action_in_german() 
             (Choice::Lavd, None, "LAVD ist ausgewählt, aber der Scheduler des Kernels ist aktiv. LAVD wurde beendet oder vom Kernel abgeschaltet. Den Grund finden Sie in Logs unter olo-scheduler."),
         ] {
             let keep_core = loaded.is_some();
+            // (A core of two threads the second time, by Activity
+            // Monitor's numbers: the kernel's are 3 and 7.)
+            let two_threads = chosen == Choice::Kernel;
             let settings = olo_protocol::Settings { keep_core, ..Default::default() };
             crate::set_for_tests(crate::Prefs { settings: Some(settings.clone()), ..crate::lint::fresh_prefs() });
             let open = move |cx: &mut Cx<PanelView>| {
@@ -1197,6 +1565,9 @@ fn scheduler_names_the_running_version_and_the_reserved_core_action_in_german() 
                 let st = state_of(&mut view).unwrap();
                 let mut sch = st.scheduler.lock().unwrap();
                 sch.state = Some(Some(scheduler::State { chosen, installed: true, loaded: loaded.map(String::from) }));
+                if two_threads {
+                    sch.kept = Some(vec![3, 7]);
+                }
                 if !keep_core {
                     sch.system_kept = Some(vec![2]);
                 }
@@ -1209,8 +1580,14 @@ fn scheduler_names_the_running_version_and_the_reserved_core_action_in_german() 
             assert!(names.contains(&expected), "{names:?}");
             let action = if keep_core { "Vom Kern fernhalten" } else { "Kern wieder freigeben" };
             assert!(names.contains(&action), "{names:?}");
+            let kept = match (keep_core, two_threads) {
+                (true, false) => "Ein Kern ist reserviert. In der Aktivitätsanzeige heißt er CPU 3.",
+                (true, true) => "Ein Kern ist reserviert. In der Aktivitätsanzeige heißt er CPUs 4 und 8.",
+                (false, _) => "Ihre Programme können alle Kerne nutzen.",
+            };
+            assert!(names.contains(&kept), "{names:?}");
             if !keep_core {
-                assert!(names.contains(&"Systemdienste dürfen diesen Kern noch nicht verwenden."), "{names:?}");
+                assert!(names.contains(&"Systemdienste dürfen einen Kern noch nicht verwenden."), "{names:?}");
             }
         }
     });
@@ -1234,7 +1611,7 @@ fn watchdog_shows_a_decimal_only_for_half_minutes() {
                     let st = state_of(v).unwrap();
                     show_tab(st, "Watchdog");
                     st.reveal(Some(condition), None);
-                    st.settings.as_mut().unwrap().thresholds.zombie_minutes = 2.5;
+                    st.file.settings.as_mut().unwrap().thresholds.zombie_minutes = 2.5;
                     cx.notify();
                 },
             );
@@ -1242,4 +1619,223 @@ fn watchdog_shows_a_decimal_only_for_half_minutes() {
             assert_eq!(shown, Some(expected));
         }
     });
+}
+
+/// The panel's settings and the file under them: another program's change
+/// stays, the panel's own is shown while it waits to be saved, and a file
+/// that can't be read isn't written over.
+#[test]
+fn a_change_here_keeps_what_another_program_changed_meanwhile() {
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("performance.json");
+    let (redraw, redrawn) = channel();
+    let mut file = File::open(path.clone(), move || _ = redraw.send(()));
+    // (Its own writes are heard by the file's watch too.)
+    let until = |file: &mut File, why: &str, so: fn(&File) -> bool| {
+        while !so(file) {
+            redrawn.recv_timeout(HANG_GUARD).unwrap_or_else(|e| panic!("performance hang guard waiting for {why}: {e}"));
+            file.follow();
+        }
+    };
+    until(&mut file, "the first read", |file| file.settings.is_some());
+    file.change(Arc::new(|s| s.background_nice = 12));
+    until(&mut file, "the first change", |file| file.unsaved.is_empty());
+    // Activity Monitor adds a program right after, and the panel changes
+    // something else before it has heard of it.
+    PerformanceSettings::change_in(&path, |s| s.background.push("train.py".into())).unwrap();
+    file.change(Arc::new(|s| s.background_nice = 13));
+    assert_eq!(file.settings.as_ref().unwrap().background_nice, 13, "shown at once");
+    until(&mut file, "the second change", |file| file.unsaved.is_empty());
+    for s in [file.settings.clone().unwrap(), PerformanceSettings::read_from(&path).unwrap()] {
+        assert_eq!((s.background_nice, s.background.last().map(String::as_str)), (13, Some("train.py")));
+    }
+    // The list edited here from before that: only what was done to it.
+    let before = PerformanceSettings::default().background;
+    let text = [&before[1..], &["render.py".to_owned()]].concat().join(", ");
+    file.change(ListEdit { before: before.clone(), text }.edit().unwrap());
+    until(&mut file, "the list", |file| file.unsaved.is_empty());
+    let now = PerformanceSettings::read_from(&path).unwrap().background;
+    assert_eq!(now, [&before[1..], &["train.py".to_owned(), "render.py".to_owned()]].concat());
+    // Damaged by hand: said, with no settings to show, and left for the
+    // person to mend.
+    std::fs::write(&path, "{ \"enabled\": tru").unwrap();
+    file.change(Arc::new(|s| s.background_nice = 14));
+    until(&mut file, "the damaged file", |file| file.trouble == Some(Trouble::Unreadable));
+    assert!(file.settings.is_none());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ \"enabled\": tru");
+}
+
+/// Whatever a program is called, the list's field shows it so that it is
+/// read back whole: opened and closed, the field changes nothing, and what
+/// is taken out of it is the one name.
+#[test]
+fn a_name_with_a_comma_stays_one_name_through_the_field() {
+    let names: Vec<String> = ["cargo", "build,python3", " edge ", "say \"when\"", "\"", "python3"].map(str::to_owned).to_vec();
+    let text = list_text(&names);
+    assert_eq!(text, r#"cargo, "build,python3", " edge ", "say ""when""", """", python3"#);
+    assert_eq!(names_in(&text), names);
+    assert!(ListEdit { before: names.clone(), text: text.clone() }.edit().is_none(), "opened and closed");
+    let edit = ListEdit { before: names.clone(), text: text.replace("\"build,python3\", ", "") }.edit().unwrap();
+    let mut s = PerformanceSettings { background: names.clone(), ..Default::default() };
+    edit(&mut s);
+    assert_eq!(s.background, [&names[..1], &names[2..]].concat());
+    // As people type one, a quote left open and one inside a word too.
+    assert_eq!(names_in("go,  rustc ,, make,"), ["go", "rustc", "make"]);
+    assert_eq!(names_in("\"go, 5\"disk, \"a\" b"), ["\"go", "5\"disk", "\"a\" b"]);
+}
+
+/// Where the kernel doesn't say which processors are online, the panel
+/// still comes to show its settings.
+#[test]
+fn a_computer_whose_cores_arent_known_is_not_read_for_ever() {
+    let shared = Mutex::new(Scheduler::default());
+    let mut seen = None;
+    assert!(look_at_cores(&shared, &mut seen, Vec::new()));
+    assert!(shared.lock().unwrap().cores.is_some());
+    assert!(!look_at_cores(&shared, &mut seen, Vec::new()), "read once");
+}
+
+/// The last core of all stays, whichever way its slider is taken to the
+/// end: dragged past it, by Home from the keyboard, and by Home in the
+/// control as an agent finds and focuses it. The panel shows and the file
+/// has the same number each time.
+#[ignore = "live: rendering, headless windows"]
+#[test]
+fn ui_lint_the_last_core_stays_whatever_moves_its_slider() {
+    use olo_kit::{MouseButton, WindowCx, WindowHandle, WindowOptions, lint, point};
+
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+    /// What `act` sends the window has reached it, and what it changed is
+    /// saved and drawn.
+    fn done(window: &WindowHandle<PanelView>, act: impl FnOnce(&mut WindowCx) -> Vec<Receiver<()>> + Send + 'static) {
+        for reached in lint::drawn(window, act) {
+            reached.recv_timeout(HANG_GUARD).unwrap();
+        }
+        lint::until_drawn(window, "the change to be saved", |v, _| state_of(v).unwrap().file.unsaved.is_empty());
+    }
+    /// The slider `name` as agents find it: which node, what it shows, and
+    /// where it is.
+    fn slider(cx: &mut WindowCx, name: &'static str) -> (usize, String, olo_kit::Bounds<olo_kit::Pixels>) {
+        let nodes = cx.agent_nodes();
+        let at = nodes.iter().position(|n| n.role == "Slider" && n.name.as_ref().is_some_and(|n| n.as_ref() == olo_kit::words::tr(name))).expect("the slider");
+        (at, nodes[at].value.clone().unwrap_or_default().to_string(), nodes[at].bounds)
+    }
+
+    let _lint = lint::Lint::new();
+    let panel = panel::Panel::Performance;
+    crate::set_for_tests(crate::Prefs { settings: Some(Default::default()), ..crate::lint::fresh_prefs() });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("performance.json");
+    let (w, h) = panel.design();
+    let of = path.clone();
+    let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| {
+        let mut view = PanelView::new(panel, Default::default(), cx);
+        let again = cx.invalidator();
+        state_of(&mut view).unwrap().file = File::open(of.clone(), move || again.invalidate());
+        view
+    });
+    // (The ThinkPad's cores: one of its four performance ones is kept.)
+    for (name, there) in [("Efficiency cores", 12), ("Performance cores", 3)] {
+        for way in ["dragged", "Home", "an agent"] {
+            let efficiency = name == "Efficiency cores";
+            PerformanceSettings::change_in(&path, |s| {
+                (s.enabled, s.background_limit) = (true, true);
+                let (two, none) = (olo_protocol::performance::Share::Count(2), olo_protocol::performance::Share::Count(0));
+                (s.background_cores.performance, s.background_cores.efficiency) = if efficiency { (none, two) } else { (two, none) };
+            })
+            .unwrap();
+            let two = move |v: &mut PanelView, _: &mut Cx<PanelView>| {
+                let cores = state_of(v).unwrap().file.settings.as_ref().map(|s| s.background_cores).unwrap_or_default();
+                (if efficiency { cores.efficiency } else { cores.performance }) == olo_protocol::performance::Share::Count(2)
+            };
+            lint::until_drawn(&window, "the two cores set", two);
+            done(&window, move |cx| {
+                let (at, shown, b) = slider(cx, name);
+                assert_eq!(shown, olo_kit::tr!("{} of {}", 2, there).to_string());
+                let thumb = point(b.left() + b.size.width * (2.0 / there as f32), b.bottom() - px(8.0));
+                let past = point(b.left() - px(40.0), thumb.y);
+                let press = |cx: &WindowCx| vec![cx.headless_move(thumb, None, Default::default()), cx.headless_button(thumb, MouseButton::Left, true)];
+                match way {
+                    "dragged" => {
+                        [press(cx), vec![cx.headless_move(past, Some(MouseButton::Left), Default::default()), cx.headless_button(past, MouseButton::Left, false)]].into_iter().flatten().collect()
+                    }
+                    "Home" => [press(cx), vec![cx.headless_button(thumb, MouseButton::Left, false), cx.headless_key("home")]].into_iter().flatten().collect(),
+                    _ => {
+                        assert!(cx.focus_agent_node(at));
+                        vec![cx.headless_key("home")]
+                    }
+                }
+            });
+            let shown = lint::drawn(&window, move |cx| slider(cx, name).1);
+            assert_eq!(shown, olo_kit::tr!("{} of {}", 1, there).to_string(), "{name}, {way}");
+            let saved = PerformanceSettings::read_from(&path).unwrap().background_cores;
+            let (its, other) = if efficiency { (saved.efficiency, saved.performance) } else { (saved.performance, saved.efficiency) };
+            assert_eq!((its, other), (olo_protocol::performance::Share::Count(1), olo_protocol::performance::Share::Count(0)), "{name}, {way}");
+        }
+    }
+    window.close();
+}
+
+/// Search lists the core limit's sliders for every kind of core. Each leads
+/// to one this computer has.
+#[test]
+fn search_leads_to_the_core_slider_this_computer_has() {
+    use olo_kit::{WindowOptions, lint::Lint};
+
+    let mut lint = Lint::new();
+    let panel = panel::Panel::Performance;
+    crate::set_for_tests(crate::Prefs { settings: Some(Default::default()), ..crate::lint::fresh_prefs() });
+    let cores = |n: usize| (0..n).map(|c| vec![c]).collect::<Vec<_>>();
+    let (two, same, one) = (thinkpads_cores(&[]), Cores { same: cores(8), ..Default::default() }, Cores { same: cores(1), ..Default::default() });
+    for (here, leads) in [
+        (two, [("Performance cores", "Performance cores"), ("Efficiency cores", "Efficiency cores"), ("Cores", "Performance cores")]),
+        (same, [("Performance cores", "Cores"), ("Efficiency cores", "Cores"), ("Cores", "Cores")]),
+        (one, [("Performance cores", "Lower background work"), ("Efficiency cores", "Lower background work"), ("Cores", "Lower background work")]),
+    ] {
+        let (tell, told) = channel();
+        let nodes = lint.tree_after(
+            &WindowOptions::new(panel.window_title(), panel.design().0, panel.design().1).fits_content(),
+            move |cx| PanelView::new(panel, Default::default(), cx),
+            move |v, cx| {
+                let st = state_of(v).unwrap();
+                let mut sch = st.scheduler.lock().unwrap();
+                (sch.kept, sch.cores) = (None, Some(Arc::new([here.clone(), here])));
+                drop(sch);
+                tell.send(leads.map(|(name, _)| control_here(st, olo_kit::words::tr(name)))).unwrap();
+                cx.notify();
+            },
+        );
+        let expected = leads.map(|(_, leads)| olo_kit::words::tr(leads).to_owned());
+        assert_eq!(told.recv().unwrap(), expected);
+        for name in expected {
+            assert!(nodes.iter().any(|n| matches!(n.role.as_str(), "Slider" | "CheckBox") && n.name.as_deref() == Some(name.as_str())), "{name} isn't there");
+        }
+    }
+}
+
+/// A file that can't be read: the two tabs of its settings show that and the
+/// way to it, and no setting that would be made up.
+#[test]
+fn a_damaged_file_shows_the_way_to_it_and_no_settings() {
+    use olo_kit::{WindowOptions, lint::Lint};
+
+    let mut lint = Lint::new();
+    let panel = panel::Panel::Performance;
+    crate::set_for_tests(crate::Prefs { settings: Some(Default::default()), ..crate::lint::fresh_prefs() });
+    // (Close is the panel's own, under every tab.)
+    for (tab, buttons) in [("Supervisor", vec!["Show in Tracker", "Open Power", "Close"]), ("Watchdog", vec!["Show in Tracker", "Close"])] {
+        let nodes = lint.tree_after(
+            &WindowOptions::new(panel.window_title(), panel.design().0, panel.design().1).fits_content(),
+            move |cx| PanelView::new(panel, Default::default(), cx),
+            move |v, cx| {
+                let st = state_of(v).unwrap();
+                show_tab(st, tab);
+                (st.file.settings, st.file.trouble) = (None, Some(Trouble::Unreadable));
+                cx.notify();
+            },
+        );
+        let shown: Vec<_> = nodes.iter().filter(|n| matches!(n.role.as_str(), "Button" | "CheckBox" | "Slider" | "ComboBox" | "TextInput")).filter_map(|n| n.name.clone()).collect();
+        assert_eq!(shown, buttons.iter().map(|b| olo_kit::words::tr(b)).collect::<Vec<_>>(), "{tab}");
+    }
 }

@@ -1,0 +1,59 @@
+{
+  "title": "Links in a pin",
+  "view": {
+    "type": "column",
+    "children": [
+      {
+        "type": "heading",
+        "text": "Release [0.9](https://example.org/releases/0.9)"
+      },
+      {
+        "type": "text",
+        "text": "The notes are at https://example.org/notes/0.9 and the board's plan is in [the Atlas guide](https://example.org/guide)."
+      },
+      {
+        "type": "list",
+        "items": [
+          {
+            "text": "[#96](https://example.org/issues/96) Pins scroll on their own",
+            "mark": "done"
+          },
+          {
+            "text": "[#112](https://example.org/issues/112) Keep a pin's folds",
+            "mark": "doing",
+            "detail": "Waiting on the review in [#118](https://example.org/pull/118)"
+          },
+          {
+            "text": "Release notes",
+            "mark": "todo"
+          }
+        ]
+      },
+      {
+        "type": "facts",
+        "rows": [
+          {
+            "key": "Build",
+            "value": "[log](https://example.org/builds/4411)"
+          },
+          {
+            "key": "Site",
+            "value": "https://example.org"
+          }
+        ]
+      },
+      {
+        "type": "callout",
+        "level": "note",
+        "title": "Read first",
+        "text": "The steps are in [the guide](https://example.org/guide#steps)."
+      },
+      {
+        "type": "text",
+        "small": true,
+        "dim": true,
+        "text": "Asked in [#tracker](#tracker) and in [the plan](pin:gallery-plan)."
+      }
+    ]
+  }
+}

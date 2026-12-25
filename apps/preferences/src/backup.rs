@@ -795,10 +795,28 @@ trait Lookup {
 struct Disk;
 impl Lookup for Disk {}
 
+/// The folders as `Files` lists them, and whether that can't be done with
+/// `folder`: what is in it isn't found then, though it may be opened. (One that
+/// isn't there has nothing in it.)
+struct Listed<'a> {
+    files: &'a dyn Files,
+    folder: Option<&'a Path>,
+    closed: std::cell::Cell<bool>,
+}
+impl Lookup for Listed<'_> {
+    fn entries(&self, path: &Path) -> io::Result<std::fs::ReadDir> {
+        let entries = self.files.list(path);
+        if Some(path) == self.folder {
+            self.closed.set(entries.as_ref().is_err_and(|e| e.kind() != io::ErrorKind::NotFound));
+        }
+        entries
+    }
+}
+
 /// An import file name relative to its held parent directory.
-struct Destination {
+pub struct Destination {
     path: PathBuf,
-    _parent: File,
+    parent: File,
 }
 
 impl Destination {
@@ -812,8 +830,45 @@ impl Destination {
         }
         // Keep the descriptor alive across reads, draft creation and
         // publication so those paths resolve in the checked directory.
-        Ok(Self { path: stage_contents(&directory).join(name), _parent: directory })
+        Ok(Self { path: stage_contents(&directory).join(name), parent: directory })
     }
+
+    /// Whether `path` under `root` still goes into this folder. Another may
+    /// have been put in its place since.
+    fn is_at(&self, root: &Path, path: &Path) -> io::Result<bool> {
+        match Self::open(root, path, false) {
+            Ok(there) => Ok(folder_id(&there.parent)? == folder_id(&self.parent)?),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// The folder that `dest` goes into, the list of command shortcuts or the
+/// desktop's settings, locked for as long as it is open. app_server locks it
+/// too as it puts a list of its own there, or takes an earlier version's out of
+/// the settings, and looks first for a file that was restored since it read
+/// them (`desktop.rs`). Another folder may have its name once this has waited:
+/// whoever goes by this one looks for that ([`Destination::is_at`]). On a disk
+/// that can't lock a folder it is open and no more.
+///
+/// The import has the `state` folder locked. If that is the one there by now,
+/// this is an error: it would wait for its own lock, and for good.
+fn hold_config_folder(files: &dyn Files, root: &Path, dest: &Path, state: &File) -> io::Result<Destination> {
+    let into = Destination::open(root, dest, true)?;
+    if folder_id(&into.parent)? == folder_id(state)? {
+        return Err(io::Error::from_raw_os_error(libc::EDEADLK));
+    }
+    match files.lock_folder(&into.parent, dest) {
+        Err(e) if olo_protocol::shortcuts::cannot_lock(&e) => tracing::warn!("backup: the folder of {} can't be locked: {e}", dest.display()),
+        locked => locked?,
+    }
+    Ok(into)
+}
+
+/// Which folder is open, whatever has its name by now.
+fn folder_id(folder: &File) -> io::Result<Identity> {
+    folder.metadata().map(|m| (m.dev(), m.ino()))
 }
 
 fn open_root(root: &Path, create: bool) -> io::Result<File> {
@@ -855,15 +910,30 @@ fn open_directory_at(parent: &File, name: &OsStr, create: bool) -> io::Result<Fi
 /// The files an import writes, removes and reads back, and Token Manager's
 /// store lock (tests fail chosen calls; this computer's disk otherwise).
 pub trait Files: Sync {
-    fn write(&self, root: &Path, dest: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
-        let held = Destination::open(root, dest, true)?;
-        write_atomic(&held.path, dest, bytes, mode)
+    /// (Into the folder that is `held`, if there is one, and no other.
+    /// `Interrupted`: another is in its place now, and nothing was written.)
+    fn write(&self, root: &Path, dest: &Path, held: Option<&Destination>, bytes: &[u8], mode: u32) -> io::Result<()> {
+        let Some(held) = held else { return write_atomic(&Destination::open(root, dest, true)?.path, dest, bytes, mode) };
+        let draft = drafted(&held.path, bytes, mode)?;
+        if held.is_at(root, dest)? { publish(draft, &held.path, dest) } else { Err(io::ErrorKind::Interrupted.into()) }
     }
     fn remove(&self, root: Option<&Path>, path: &Path) -> io::Result<()> {
         match root {
             Some(root) => std::fs::remove_file(&Destination::open(root, path, false)?.path),
             None => std::fs::remove_file(path),
         }
+    }
+    /// What is at `path`: a link itself, not what it leads to.
+    fn look(&self, path: &Path) -> io::Result<Metadata> {
+        path.symlink_metadata()
+    }
+    /// What is in a folder, to look through it for a backup.
+    fn list(&self, folder: &Path) -> io::Result<std::fs::ReadDir> {
+        std::fs::read_dir(folder)
+    }
+    /// The regular file at `path` (`open_regular`), to `read`.
+    fn open(&self, path: &Path) -> io::Result<File> {
+        open_regular(path)
     }
     fn read(&self, _path: &Path, mut file: File) -> io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
@@ -872,12 +942,16 @@ pub trait Files: Sync {
     }
     /// Whether `dest` already holds what `write` would leave there
     /// (`same_file`), so an import can leave it alone.
-    fn same(&self, root: &Path, dest: &Path, bytes: &[u8], mode: u32) -> bool {
-        Destination::open(root, dest, false).is_ok_and(|held| same_file(&held.path, bytes, mode))
+    fn same(&self, root: &Path, dest: &Path, held: Option<&Destination>, bytes: &[u8], mode: u32) -> bool {
+        held.map_or_else(|| Destination::open(root, dest, false).is_ok_and(|there| same_file(&there.path, bytes, mode)), |held| same_file(&held.path, bytes, mode))
     }
     /// An `flock` on `path`, held while the file it returns is open.
     fn lock(&self, path: &Path) -> io::Result<std::fs::File> {
         lock_file(path)
+    }
+    /// An `flock` on the open `folder` that `dest` goes into.
+    fn lock_folder(&self, folder: &File, _dest: &Path) -> io::Result<()> {
+        folder.lock()
     }
     /// `from` renamed `to`, never over anything there (`rename_new`).
     fn rename_new(&self, from: &Path, to: &Path, _shown: &Path) -> io::Result<()> {
@@ -1234,6 +1308,7 @@ pub fn export_only(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, h
 }
 
 /// What to include in an export, or what an undo backup must save first.
+#[derive(Clone, Copy)]
 enum Include<'a> {
     Parts(&'a Choice),
     Undo(&'a [&'a Path], &'a [Change<'a>]),
@@ -1272,7 +1347,7 @@ fn write_backup(
     check_roots(roots)?;
     let keyring = here.keyring;
     let mut files = Vec::new();
-    let mut data = Vec::new();
+    let mut data: Vec<(String, Zeroizing<Vec<u8>>, u32)> = Vec::new();
     // (The pool's pair found and read under its store's lock, taken before
     // the files are looked for: never one file of it as it was before a
     // save that moves rows between them and the other after, nor a sidecar
@@ -1288,41 +1363,181 @@ fn write_backup(
         collect(roots, &Protected::new(roots, &Disk)?)?;
     }
     let pool_held = with_pool.then(|| pool_lock(roots, here.files));
+    let open = |files: &dyn Files, name: &str, path: &Path| {
+        if matches!(include, Include::Undo(..)) {
+            let (root, _) = import_target(roots, Path::new(name)).ok_or(io::ErrorKind::InvalidInput)?;
+            files.open(&Destination::open(root, path, false)?.path)
+        } else {
+            files.open(path)
+        }
+    };
+    let read = |files: &dyn Files, name: &str, path: &Path| read_with_mode(files, path, open(files, name, path)?);
+    // The command shortcuts belong with the settings beside them. Those may
+    // say which layout the commands' keys were recorded on, and an earlier
+    // version's commands are in the settings themselves until app_server puts
+    // them in their own file. So the settings are read once and `commands.json`
+    // stays open meanwhile: if it is the same file after that, unchanged, the
+    // two were there together. If not, both are looked for again. (The
+    // settings may be saved again and again meanwhile. The commands seldom are.)
+    // Where there is no such file, none came and went while the settings were
+    // those that are read: they may have none of its commands either.
+    //
+    // A `commands.json` hides commands in the settings from app_server, also
+    // one that isn't exported. The settings go without them then: an import
+    // would take them for the only ones. So a look at that name counts only
+    // while the settings that were opened are the ones there, and once they are
+    // read it must still say the same. Where a look fails nobody knows if they
+    // are hidden, and they may be the only copy. Nothing is exported then.
+    let look = |name: &str| {
+        let Some(path) = target(roots, Path::new(name)) else { return Ok(None) };
+        match here.files.look(&path) {
+            Ok(there) => Ok(Some(there)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(unreadable(&path, e).to_string()),
+        }
+    };
+    let there = |name: &str| look(name).ok().flatten();
+    // (A link hides them, and a file that can't be read. A folder doesn't: so
+    // it is for app_server.)
+    let hides = |list: &Option<Metadata>| list.as_ref().is_some_and(|m| !m.is_dir());
+    let regular = |there: Option<Metadata>| there.filter(Metadata::is_file).map(|m| version(&m));
+    let folder = target(roots, Path::new(SETTINGS));
+    let chosen = [SETTINGS, COMMANDS].map(|name| choice.has(&app_of(name)));
+    let (mut in_backup, mut there_once) = (false, false);
+    let (found, mut commands, mut settings, without) = loop {
+        let looks = Listed { files: here.files, folder: folder.as_deref().and_then(Path::parent), closed: Default::default() };
+        // (One look says both that they are there and which they are: a link
+        // may go before the next.)
+        let before = [SETTINGS, COMMANDS].map(there);
+        there_once |= before[0].is_some();
+        let before = before.map(regular);
+        let found = collect(roots, &Protected::new(roots, &looks)?)?;
+        let closed = looks.closed.get();
+        let at = |name: &str| found.iter().find(|(n, _)| n == name).map(|(_, path)| path);
+        // (They belong in it also where they went before the folder was
+        // looked through.)
+        in_backup |= at(SETTINGS).is_some() || !closed && before[0].is_some();
+        there_once |= in_backup;
+        let mut held = None;
+        let commands = at(COMMANDS).filter(|_| chosen[1]).map(|path| {
+            let file = open(here.files, COMMANDS, path)?;
+            held = Some((version(&file.metadata()?), file.try_clone()?));
+            read_with_mode(here.files, path, file)
+        });
+        // (The settings may not be among the parts chosen.)
+        let undated = matches!(include, Include::Parts(_)) && commands.as_ref().is_some_and(|read| read.as_ref().is_ok_and(|(bytes, _)| commands_without_layout(bytes)));
+        // (Whether a list hid the commands in the open settings, or why nobody
+        // knows. None: others were there before that could be looked at.)
+        let mut hidden = None;
+        // (Whether the open settings are the ones there while there is no list
+        // of commands, if that is so.)
+        let alone = |settings: &File| {
+            let opened = version(&settings.metadata()?);
+            let (list, now) = (look(COMMANDS), look(SETTINGS));
+            // (Ones that can't be looked at may be others, but never say so.)
+            let same = now.as_ref().map_or(true, |now| regular(now.clone()) == Some(opened));
+            hidden = same.then(|| now.and_then(|_| Ok(hides(list.as_ref().map_err(Clone::clone)?))));
+            Ok(!chosen[1] || commands.is_some() || same && regular(list.ok().flatten()).is_none())
+        };
+        let settings = match at(SETTINGS) {
+            Some(path) if chosen[0] || undated => open(here.files, SETTINGS, path).and_then(|file| read_whole(here.files, path, file, alone)).map(Some),
+            None if undated => settings_beside(roots, here.files),
+            _ => Ok(None),
+        };
+        let (settings_now, list) = (there(SETTINGS), look(COMMANDS));
+        // (The settings without their commands, if they have some. A list that
+        // is held was there all the time, or it has `changed`.)
+        let without = settings.as_ref().ok().and_then(Option::as_ref).filter(|_| chosen[0]).and_then(|(bytes, _)| without_commands(bytes));
+        let hidden = if held.is_some() { Some(Ok(true)) } else { hidden };
+        let mut parted = false;
+        if without.is_some() && held.is_none() {
+            let hides = hides(list.as_ref().map_err(Clone::clone)?);
+            parted = hidden.clone().transpose()? != Some(hides);
+        }
+        // (One that can't be looked at isn't gone. It may never be seen again.)
+        let seen = list.is_ok();
+        let now = [settings_now, list.ok().flatten()].map(regular);
+        let changed = chosen[1] && seen && now[1] != held.as_ref().map_or(before[1], |(version, _)| Some(*version));
+        // (They came while the folders were looked through, or were saved then:
+        // a folder's list can leave out a file that is replaced as it is read.
+        // A link isn't found the next time either.)
+        let came = chosen[0] && at(SETTINGS).is_none() && now[0].is_some() && now[0] != before[0];
+        // (They were being written, or others were there with a list of
+        // commands. Or what was wrong is no longer so: they couldn't be read
+        // and are gone, or were gone and are there again.)
+        let unsure = settings.as_ref().is_err_and(|e| match e.kind() {
+            io::ErrorKind::Interrupted => true,
+            io::ErrorKind::NotFound => at(SETTINGS).is_some() && now[0].is_some(),
+            _ => matches!(look(SETTINGS), Ok(None)),
+        });
+        // (Nor is anything found in a folder that can't be listed, whatever
+        // comes and goes there.)
+        if closed || !changed && !came && !unsure && !parted {
+            break (found, commands, settings, without.filter(|_| hidden == Some(Ok(true))));
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled.".into());
+        }
+    };
+    // (They were there and have gone since. That isn't the same as none.)
+    if there_once && matches!(settings, Ok(None)) {
+        settings = Err(io::ErrorKind::NotFound.into());
+    }
+    let gone = in_backup && settings.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+    let unread = |e| unreadable(folder.as_deref().unwrap_or(Path::new("")), e).to_string();
+    let settings = settings.map_err(unread);
+    if let Err(why) = &settings
+        && gone
+        && chosen[0]
+    {
+        return Err(why.clone());
+    }
     // (An undo backup is read under Token Manager's lock or not made. It
     // holds every part, Token Manager's pair too wherever it's here, so an
     // import of it puts that pair back even after an import that left
     // Token Manager alone; two halves read across a save are neither set.
     // And an import of Token Manager's part compares the pair with it under
     // the lock again; code review, 2026-12-18.)
-    let collected: Vec<(String, PathBuf)> = collect(roots, &Protected::new(roots, &Disk)?)?.into_iter().filter(|(name, _)| choice.has(&app_of(name))).collect();
+    let collected: Vec<(String, PathBuf)> = found.into_iter().filter(|(name, _)| choice.has(&app_of(name))).collect();
     if let Some(Err(e)) = &pool_held
         && (matches!(include, Include::Undo(..)) || collected.iter().any(|(name, _)| POOL_PAIR.contains(&name.as_str())))
     {
         return Err(pool_unlocked(e));
     }
+    // (Hidden commands stay in the settings where the file that hides them is
+    // damaged and in the backup too, as they may be the only good copy, and in
+    // an undo backup that has it.)
+    let mut without = without.filter(|_| !matches!(&commands, Some(Ok((bytes, _))) if matches!(include, Include::Undo(..)) || commands_read(bytes).is_none()));
     let mut saved = SavedVaults::default();
     for (name, path) in collected {
         // Read now, so the manifest and the archive agree.
-        let read = || {
-            let file = if matches!(include, Include::Undo(..)) {
-                let (root, _) = import_target(roots, Path::new(&name)).ok_or(io::ErrorKind::InvalidInput)?;
-                open_regular(&Destination::open(root, &path, false)?.path)?
-            } else {
-                open_regular(&path)?
-            };
-            let mode = file.metadata()?.mode() & 0o777;
-            let bytes = Disk.read(&path, file)?;
-            Ok::<_, io::Error>((bytes, mode))
+        let now = match (name.as_str(), &settings) {
+            (SETTINGS, Ok(Some((bytes, mode)))) => Ok((without.take().unwrap_or_else(|| bytes.clone()), *mode)),
+            (SETTINGS, Err(why)) => {
+                tracing::info!("backup: skipping the settings: {why}");
+                continue;
+            }
+            (COMMANDS, _) => commands.take().unwrap_or_else(|| Err(io::ErrorKind::NotFound.into())),
+            _ => read(&Disk, &name, &path),
         };
-        match read() {
-            Ok((bytes, mode)) => {
+        match now {
+            Ok((mut bytes, mode)) => {
+                if name == COMMANDS
+                    && matches!(include, Include::Parts(_))
+                    && commands_without_layout(&bytes)
+                    && let Some((settings, _)) = settings.as_ref().map_err(Clone::clone)?
+                    && let Some(on) = layout_said(settings).map_err(unread)?
+                    && let Some(said) = commands_with_layout(&bytes, &on)
+                {
+                    bytes = said;
+                }
                 files.push(FileEntry { path: name.clone(), size: bytes.len() as u64 });
                 if let Some(i) = POOL_PAIR.iter().position(|f| *f == name) {
                     saved.pool[i] = Some((digest(&bytes), mode));
                 } else if name == PASSWORDS_VAULT {
                     saved.passwords = Some((digest(&bytes), mode));
                 }
-                data.push((name, Zeroizing::new(bytes), mode));
+                data.push((name, bytes, mode));
             }
             // (One of the pool's pair there and unreadable: never a backup
             // that looks like one of the other alone, whose import would
@@ -2108,6 +2323,152 @@ pub fn import(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Option<
     import_only(roots, src, passphrase, here, &Choice::all(), progress, cancel)
 }
 
+/// The settings there are here, as app_server has them. Blocks.
+pub fn settings_here() -> Option<olo_protocol::Settings> {
+    match olo_protocol::Client::connect().ok()?.request(&olo_protocol::Request::GetSettings).ok()? {
+        olo_protocol::Reply::Settings { settings } => Some(settings),
+        _ => None,
+    }
+}
+
+/// A backup's `settings` for this computer, which has `now`: shortcuts from
+/// before they went by the keyboard's layout stay on their keys, and a
+/// keyboard that goes by its computer's layout goes by this one's. Blocks:
+/// it may compile the layout.
+pub fn for_here(settings: &mut olo_protocol::Settings, now: Option<&olo_protocol::Settings>) {
+    // (Older ones have their shortcuts elsewhere.)
+    settings.migrate();
+    let keyboard = &mut settings.keyboard;
+    keyboard.from_before_letters(crate::keyboard_layouts::letters);
+    // (Said, where nothing waits: left out, app_server goes by what waits
+    // here.)
+    keyboard.recorded_on.get_or_insert_default();
+    if let Some(now) = now.map(|n| &n.keyboard)
+        && keyboard.layout_from_computer()
+        && now.layout_from_computer()
+    {
+        (keyboard.layout, keyboard.variant) = (now.layout.clone(), now.variant.clone());
+    }
+}
+
+/// app_server's command shortcuts, and the settings beside them.
+const COMMANDS: &str = "config/commands.json";
+const SETTINGS: &str = "config/app_server.json";
+
+/// The list in `commands`, a `commands.json`. None: it is damaged.
+fn commands_read(commands: &[u8]) -> Option<Vec<olo_protocol::shortcuts::CommandShortcut>> {
+    olo_protocol::shortcuts::read_commands(serde_json::from_slice(commands).ok()?).ok()
+}
+
+/// Whether some of these `commands` don't say which keyboard layout their keys
+/// were recorded on.
+fn commands_without_layout(commands: &[u8]) -> bool {
+    commands_read(commands).is_some_and(|rows| rows.iter().any(|c| c.recorded_on.is_none()))
+}
+
+/// Which file it is, and when anything about it last changed. Another file
+/// never has the same for as long as this one is open.
+fn version(file: &Metadata) -> (Identity, (i64, i64)) {
+    ((file.dev(), file.ino()), (file.ctime(), file.ctime_nsec()))
+}
+
+/// The bytes and permissions of the open `file`. (`shown` is where it is.)
+fn read_with_mode(files: &dyn Files, shown: &Path, file: File) -> io::Result<(Zeroizing<Vec<u8>>, u32)> {
+    let mode = file.metadata()?.mode() & 0o777;
+    Ok((Zeroizing::new(files.read(shown, file)?), mode))
+}
+
+/// [`read_with_mode`], or `Interrupted` where another program wrote into the
+/// file meanwhile. (Not where it put another in its place.) So it is where
+/// `alone` says no before it is read.
+fn read_whole(files: &dyn Files, shown: &Path, file: File, alone: impl FnOnce(&File) -> io::Result<bool>) -> io::Result<(Zeroizing<Vec<u8>>, u32)> {
+    let written = |file: &File| file.metadata().map(|m| (m.len(), m.mtime(), m.mtime_nsec()));
+    let (held, before) = (file.try_clone()?, written(&file)?);
+    if !alone(&held)? {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    let read = read_with_mode(files, shown, file)?;
+    if written(&held)? == before { Ok(read) } else { Err(io::ErrorKind::Interrupted.into()) }
+}
+
+/// app_server's settings where [`collect`] has none, read for the layout they
+/// say the commands were recorded on. None: nothing has their name. Where they
+/// can't be read the layout isn't known, and on another computer the commands
+/// would come to other keys. So it is where they are gone once their name was
+/// looked at: a link is followed, as app_server does, and may lead to a disk
+/// that has gone away.
+fn settings_beside(roots: &[(&'static str, PathBuf)], files: &dyn Files) -> io::Result<Option<(Zeroizing<Vec<u8>>, u32)>> {
+    let Some(path) = target(roots, Path::new(SETTINGS)) else { return Ok(None) };
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+        Ok(_) => read_whole(files, &path, files.open(&path.canonicalize()?)?, |_| Ok(true)).map(Some),
+    }
+}
+
+/// The layout that commands which don't say theirs were recorded on, by the
+/// `settings` beside them, whether those are exported and imported too or not.
+/// None: they say none. An error: they are damaged, and may have said it.
+fn layout_said(settings: &[u8]) -> io::Result<Option<(String, String)>> {
+    let mut settings: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> = serde_json::from_slice(settings)?;
+    let Some(keyboard) = settings.remove("keyboard") else { return Ok(None) };
+    Ok(olo_protocol::shortcuts::commands_on(&serde_json::from_str(keyboard.get())?))
+}
+
+/// The `commands` of a backup, from before each said which keyboard layout
+/// its keys were recorded `on`. Whatever else a newer Olo has in the list
+/// stays there. None: the commands say it.
+fn commands_with_layout(commands: &[u8], on: &(String, String)) -> Option<Zeroizing<Vec<u8>>> {
+    use olo_protocol::shortcuts::read_commands;
+    use serde_json::{from_slice, value::RawValue};
+    // (Each field as it is written: a number there may be longer than this
+    // Olo can hold.)
+    let mut rows: Vec<std::collections::BTreeMap<String, Box<RawValue>>> = from_slice(commands).ok()?;
+    let mut said = false;
+    for (row, mut command) in rows.iter_mut().zip(read_commands(from_slice(commands).ok()?).ok()?).filter(|(_, c)| c.recorded_on.is_none()) {
+        command.recorded_on(on);
+        row.insert("recorded_on".into(), serde_json::value::to_raw_value(&command.recorded_on).ok()?);
+        said = true;
+    }
+    said.then(|| serde_json::to_vec_pretty(&rows).ok().map(Zeroizing::new)).flatten()
+}
+
+/// The fields of a JSON object, each as it is written: a number there may be
+/// longer than this Olo can hold.
+type Fields = std::collections::BTreeMap<String, Box<serde_json::value::RawValue>>;
+
+/// The commands in a backup's `settings`, as a `commands.json` of their own.
+/// app_server looks for them there only as it starts, and a running one writes
+/// the settings again without them. No release kept them there, but builds from
+/// before the first one with commands did. Those that don't say their layout
+/// get the one that the settings say. Where they name none it is the one that
+/// app_server has with such settings: a US one, in the variant they may name.
+/// None: there are no commands, or they can't be read.
+fn commands_in_settings(settings: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    use serde_json::{from_slice, from_str};
+    let keyboard = from_slice::<Fields>(settings).ok()?.remove("keyboard")?;
+    let rows = from_str::<Fields>(keyboard.get()).ok()?.remove("commands")?;
+    let rows = rows.get().as_bytes();
+    if commands_read(rows)?.is_empty() {
+        return None;
+    }
+    let on = layout_said(settings).ok()?.unwrap_or_else(|| {
+        let keyboard = from_slice::<olo_protocol::Settings>(settings).unwrap_or_default().keyboard;
+        (keyboard.layout, keyboard.variant)
+    });
+    Some(commands_with_layout(rows, &on).unwrap_or_else(|| Zeroizing::new(rows.to_vec())))
+}
+
+/// The `settings` without the commands in them. None: there are none, or they
+/// can't be read.
+fn without_commands(settings: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    let mut settings: Fields = serde_json::from_slice(settings).ok()?;
+    let mut keyboard: Fields = serde_json::from_str(settings.get("keyboard")?.get()).ok()?;
+    keyboard.remove("commands")?;
+    settings.insert("keyboard".into(), serde_json::value::to_raw_value(&keyboard).ok()?);
+    serde_json::to_vec_pretty(&settings).ok().map(Zeroizing::new)
+}
+
 /// Replace the files under `roots` with the backup's parts that
 /// `choice` has, and the keyring's secrets with theirs, saving what is
 /// there first (all of it); the other parts stay as they are here.
@@ -2140,12 +2501,17 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
     // Opened first, so a wrong password replaces nothing.
     let mut files: Vec<(PathBuf, u32, Zeroizing<Vec<u8>>)> = Vec::new();
     let mut skipped_login = manifest.omitted_login;
+    let (mut settings, mut has_commands) = (None, false);
     let Sealed { secrets: mut kept, wifi } = contents(src, &manifest, passphrase, keyring, |name, mode, bytes| {
         // (By its name as the file it's written to is found: `normal`.)
         let Some(name) = normal(name) else {
             tracing::info!("backup: ignoring {}", name.display());
             return Ok(());
         };
+        if name == SETTINGS {
+            settings = Some(bytes.clone());
+        }
+        has_commands |= name == COMMANDS;
         if login_file(Path::new(&name)) {
             skipped_login = true;
         } else if choice.has(&app_of(&name)) {
@@ -2153,6 +2519,36 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         }
         Ok(())
     })?;
+    // (Whether the commands go into a file that the backup hasn't.)
+    let mut own_file = false;
+    if let Some(settings) = settings {
+        let at = |name: &str| files.iter().position(|(n, ..)| n == Path::new(name));
+        if let Some(at) = at(COMMANDS) {
+            // (Damaged ones say none, as if the backup had no settings.)
+            if let Ok(Some(on)) = layout_said(&settings)
+                && let Some(commands) = commands_with_layout(&files[at].2, &on)
+            {
+                files[at].2 = commands;
+            }
+        // (None: the settings aren't chosen, and the commands are part of
+        // them.)
+        } else if let Some(at) = at(SETTINGS) {
+            if has_commands {
+                // The backup's commands aren't chosen, and those in its
+                // settings were no longer used. The next start would use them
+                // if there is no `commands.json` here.
+                if let Some(settings) = without_commands(&settings) {
+                    files[at].2 = settings;
+                }
+            } else if let Some(commands) = commands_in_settings(&settings) {
+                // Before the settings: app_server may write its own over those
+                // as soon as they are there, and the commands in them are the
+                // only ones until these are written.
+                files.insert(at, (COMMANDS.into(), 0o600, commands));
+                own_file = true;
+            }
+        }
+    }
     if kept.iter().any(|s| !s.valid()) {
         return Err(olo_kit::words::tr("The backup is damaged.").into());
     }
@@ -2333,7 +2729,8 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         }
     };
     // From here on it runs to the end: each file is replaced whole. One that
-    // can't be written stops the import, which then says what it wrote.
+    // can't be written stops the import, which then says what it wrote. So does
+    // the person, if its folder is another one each time.
     let total: u64 = files.iter().map(|(_, _, b)| b.len() as u64).sum();
     let (mut done, mut settings): (u64, Option<Settings>) = (0, None);
     let (mut gpus, mut vault) = (None, None);
@@ -2370,11 +2767,34 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
                 notes.extend(said);
             }
         }
+        let holds = [COMMANDS, SETTINGS].map(Path::new).contains(&name.as_path());
+        // Whether it was a new file here. None: nothing was written, as it was
+        // there already. `Interrupted`: another folder has the name of the
+        // locked one by now.
+        let once = || {
+            // (Only this file's folder: the state folder is locked already, and
+            // waiting for that would never end.)
+            let held = if holds { Some(hold_config_folder(here.files, root, &dest, &guard)?) } else { None };
+            if here.files.same(root, &dest, held.as_ref(), &bytes, mode) {
+                let there = held.as_ref().map_or(Ok(true), |held| held.is_at(root, &dest))?;
+                return if there { Ok(None) } else { Err(io::ErrorKind::Interrupted.into()) };
+            }
+            let there = held.as_ref().map_or_else(|| Destination::open(root, &dest, false)?.path.symlink_metadata(), |held| held.path.symlink_metadata());
+            let new = there.is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+            here.files.write(root, &dest, held.as_ref(), &bytes, mode).map(|()| Some(new))
+        };
+        // (Then it goes into that one, unless the person has cancelled.)
+        let put = loop {
+            match once() {
+                Err(e) if holds && e.kind() == io::ErrorKind::Interrupted && !cancel.load(Ordering::Relaxed) => {}
+                put => break put,
+            }
+        };
         // (Already as the backup has it: left alone, as nothing would
         // change, so a folder that can't be written doesn't stop the
         // import there. The undo backup of an import stopped by such a
         // folder holds the file as it still is, and puts the rest back.)
-        if here.files.same(root, &dest, &bytes, mode) {
+        if matches!(put, Ok(None)) {
             if desktop {
                 settings = serde_json::from_slice(&bytes).ok();
             }
@@ -2383,16 +2803,17 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
             progress(done, total);
             continue;
         }
-        let new = matches!(Destination::open(root, &dest, false).and_then(|held| held.path.symlink_metadata()), Err(e) if e.kind() == io::ErrorKind::NotFound);
-        if let Err(e) = here.files.write(root, &dest, &bytes, mode) {
-            let failed = olo_kit::tr!("“{}” couldn't be written: {}", dest.display(), e);
+        if let Err(e) = &put {
+            let cancelled = holds && e.kind() == io::ErrorKind::Interrupted;
+            let failed = if cancelled { "Cancelled.".into() } else { olo_kit::tr!("“{}” couldn't be written: {}", dest.display(), e) };
             refresh_pool(&mut pool, &mut pool_changed);
             // (Nothing here changed yet: Token Manager's part skipped or
             // its files the same, and no other file written.)
             if others == 0 && !pool_changed {
                 return Err(refuse(failed));
             }
-            return Err(stopped(FailureMessage::Text(failed), Retry::Write, pool, pool_changed, others, new_here, kept, desktop_written));
+            let retry = if cancelled { Retry::Now } else { Retry::Write };
+            return Err(stopped(FailureMessage::Text(failed), retry, pool, pool_changed, others, new_here, kept, desktop_written));
         }
         if desktop {
             settings = serde_json::from_slice(&bytes).ok();
@@ -2406,7 +2827,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         // doesn't hold, and that wasn't here, is new and stays; code
         // review, 2026-12-18.)
         let held = undo.as_ref().is_some_and(|u| u.captured.contains(&name));
-        new_here += usize::from(new && !held);
+        new_here += usize::from(matches!(put, Ok(Some(true))) && !held);
         kept += usize::from(held);
         done += bytes.len() as u64;
         progress(done, total);
@@ -2533,7 +2954,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
     if let Ok(dir) = open_directory_at(&guard, OsStr::new("backups"), false) {
         prune(&stage_contents(&dir), &state.join("backups"), keyring, &protected, input_salt.as_deref());
     }
-    Ok(Imported { manifest, files: written, secrets: stored, before, settings, notes })
+    Ok(Imported { manifest, files: written - usize::from(own_file), secrets: stored, before, settings, notes })
 }
 
 /// What Token Manager's part of an import did.
@@ -2614,7 +3035,7 @@ impl Spot {
             Ok(_) => {}
         }
         let undone = match &self.was {
-            Was::File(bytes, mode) => files.write(root, &self.path, bytes, *mode),
+            Was::File(bytes, mode) => files.write(root, &self.path, None, bytes, *mode),
             Was::Missing => files.remove(Some(root), &self.path),
             // (Refused before anything changed.)
             Was::Other => Ok(()),
@@ -2671,7 +3092,7 @@ impl Spot {
     /// Write `bytes` there, and note it once it's done.
     fn write(&mut self, files: &dyn Files, root: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
         self.meant = Some(Was::File(Zeroizing::new(bytes.to_vec()), mode));
-        files.write(root, &self.path, bytes, mode)?;
+        files.write(root, &self.path, None, bytes, mode)?;
         self.put = self.meant.clone();
         Ok(())
     }
@@ -2757,7 +3178,7 @@ fn put_passwords(here: &Here, root: &Path, path: PathBuf, undo: Option<&Undo>, b
         }
     }
     let mut spot = Spot { path, was, meant: None, put: None };
-    if !files.same(root, &spot.path, bytes, mode)
+    if !files.same(root, &spot.path, None, bytes, mode)
         && let Err(e) = spot.write(files, root, bytes, mode)
     {
         return Err(file_failure(&spot.path, e, spot.look(files, root)));
@@ -3189,13 +3610,18 @@ fn publish(draft: tempfile::NamedTempFile, dest: &Path, shown: &Path) -> io::Res
 }
 
 fn write_atomic(dest: &Path, shown: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dest.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    publish(drafted(dest, bytes, mode)?, dest, shown)
+}
+
+/// `bytes` on the disk beside `dest`, ready to be put there.
+fn drafted(dest: &Path, bytes: &[u8], mode: u32) -> io::Result<tempfile::NamedTempFile> {
+    use std::os::unix::fs::PermissionsExt;
     let mut draft = partial(dest, 0o600)?;
     draft.as_file_mut().write_all(bytes)?;
     draft.as_file().set_permissions(std::fs::Permissions::from_mode(mode))?;
     draft.as_file().sync_all()?;
-    publish(draft, dest, shown)
+    Ok(draft)
 }
 
 /// An import or its undo backup that couldn't take Token Manager's lock.
@@ -4127,7 +4553,12 @@ impl State {
         self.work(false, true, move |send, cancel| {
             let words = Some(words.as_str()).filter(|w| !w.is_empty());
             let r = import_only(&roots(), &src, words, &Here::this(), &choice, &|d, t| send(Report::Progress(d, t)), cancel);
-            send(Report::Imported(r.map(Box::new)));
+            send(Report::Imported(r.map(|mut i| {
+                if let Some(s) = &mut i.settings {
+                    for_here(s, settings_here().as_ref());
+                }
+                Box::new(i)
+            })));
         });
     }
 
@@ -4815,6 +5246,832 @@ mod tests {
         file.set_modified(time).unwrap();
         marker.modified = file.metadata().unwrap().modified().unwrap();
         marker.write(&file).unwrap();
+    }
+
+    /// A backup from before shortcuts went by the letter keeps them on the
+    /// German keyboard's keys they were recorded on, and one of a keyboard
+    /// that went by its computer's layout goes by this computer's, from the
+    /// window and with `--import` alike.
+    #[test]
+    fn a_backups_keyboard_is_made_this_computers() {
+        let settings = |keyboard: serde_json::Value| serde_json::from_value::<olo_protocol::Settings>(serde_json::json!({ "keyboard": keyboard })).unwrap();
+        let here = settings(serde_json::json!({ "layout": "us", "layout_from_computer": true }));
+        let mut old = settings(serde_json::json!({ "layout": "de", "profile": { "name": "Mine", "shortcuts": { "app.back": ["Cmd+BracketLeft"] } } }));
+        for_here(&mut old, Some(&here));
+        assert_eq!((old.keyboard.layout.as_str(), old.keyboard.layout_from_computer), ("de", Some(false)));
+        assert_eq!(old.keyboard.profile.shortcuts["app.back"], ["Cmd+Key4122"], "Ü, which was [");
+        assert_eq!(old.keyboard.recorded_on, Some(vec![]), "said: with no list, app_server goes by the one here");
+        // One from before keyboard profiles, too.
+        let older = serde_json::json!({ "keyboard": { "layout": "de" }, "shortcuts": { "app.back": ["Cmd+BracketLeft"] } });
+        let mut older: olo_protocol::Settings = serde_json::from_value(older).unwrap();
+        for_here(&mut older, Some(&here));
+        assert_eq!(older.keyboard.profile.shortcuts["app.back"], ["Cmd+Key4122"]);
+        let mut followed = settings(serde_json::json!({ "layout": "de", "layout_from_computer": true }));
+        for_here(&mut followed, Some(&here));
+        assert_eq!((followed.keyboard.layout.as_str(), followed.keyboard.layout_from_computer), ("us", Some(true)));
+
+        // Its commands say for themselves which layout they were recorded on.
+        // The settings with them did, and app_server writes those again from
+        // its own. (The second one's were waiting for German on a US keyboard.)
+        // The settings themselves needn't be imported, or exported. What a
+        // newer Olo has in a row stays.
+        const NEWER: &str = r#"{"name":"Newer","command":"/bin/true","keys":["Cmd+F7"],"recorded_on":[{"layout":"us","variant":"","keys":"Cmd+F7","since":3}]}"#;
+        let waiting = r#"{"layout":"us","commands_on":["de",""]}"#;
+        let alone = || Choice::selected([app_of(COMMANDS)]);
+        for (tag, keyboard, layout, exported, imported) in [
+            ("commands", r#"{"layout":"fr","variant":"bepo"}"#, ("fr", "bepo"), Choice::all(), Choice::all()),
+            ("commands-waiting", waiting, ("de", ""), Choice::all(), Choice::all()),
+            ("commands-alone", waiting, ("de", ""), Choice::all(), alone()),
+            ("commands-exported-alone", waiting, ("de", ""), alone(), Choice::all()),
+        ] {
+            let (_theirs, theirs) = dirs(tag);
+            let (_ours, ours) = dirs(tag);
+            write_atomic(&theirs[0].1.join("app_server.json"), format!(r#"{{"keyboard":{keyboard}}}"#).as_bytes(), 0o600).unwrap();
+            write_atomic(&theirs[0].1.join("commands.json"), format!(r#"[{{"name":"Read","command":"/bin/true","keys":["Cmd+Minus"],"category":"book"}},{NEWER}]"#).as_bytes(), 0o600).unwrap();
+            let (keys, cancel, backup) = (Memory::default(), AtomicBool::new(false), theirs[0].1.with_file_name("theirs.olo-backup"));
+            let me = on(&keys, &self::here("/home/local", "local"));
+            export_only(&theirs, &backup, &Seal::Open, &me, &exported, &|_, _| {}, &cancel).unwrap();
+            import_only(&ours, &backup, None, &me, &imported, &|_, _| {}, &cancel).unwrap();
+            assert_eq!(ours[0].1.join("app_server.json").exists(), matches!((exported, imported), (Choice::All, Choice::All)));
+            let commands: serde_json::Value = serde_json::from_slice(&std::fs::read(ours[0].1.join("commands.json")).unwrap()).unwrap();
+            assert_eq!(commands[0]["recorded_on"], serde_json::json!([{ "layout": layout.0, "variant": layout.1, "keys": "Cmd+Minus" }]));
+            assert_eq!((&commands[0]["category"], &commands[1]), (&"book".into(), &serde_json::from_str(NEWER).unwrap()), "{tag}");
+        }
+    }
+
+    /// A build from before the first release with command shortcuts kept them in
+    /// the settings, and a backup of it has no file of them. app_server looks
+    /// for them there only as it starts. A running one gets the backup's
+    /// settings and writes them again without the commands, which were gone. So
+    /// they get their own file as the settings are imported, with the layout
+    /// their keys were recorded on, and with this computer's home folder in
+    /// their paths. The undo backup has the list that was here. Where there was a
+    /// file of them, that one counts, whether it is exported and imported or
+    /// not, and those in the settings stay behind: the next start would find
+    /// them. An earlier Olo exported both as they were, and an undo backup still
+    /// has them so. An empty list, or one that can't be read, replaces nothing.
+    /// All else in the settings is as it was written.
+    #[test]
+    fn commands_in_a_backups_settings_get_their_own_file() {
+        use std::os::unix::fs::PermissionsExt;
+        const ROW: &str = r#"{"name":"Old one","command":"/home/alice/speak","keys":["Ctrl+Alt+Semicolon"],"since":184467440737095516161}"#;
+        const SAYS: &str = r#"{"name":"Says","command":"/bin/true","keys":["Cmd+F8"],"recorded_on":[]}"#;
+        const HERE: &str = r#"[{"name":"Here","command":"/bin/true","keys":["Cmd+F7"],"recorded_on":[]}]"#;
+        const ITS_OWN: &str = r#"[{"name":"Its own","command":"/bin/true","keys":["Cmd+F9"],"recorded_on":[]}]"#;
+        const LATER: &str = r#""later":{"b":1.10,"a":[12345678901234567890123]}"#;
+        let made = |layout: &str, variant: &str| {
+            let row = ROW.replace("alice", "bob");
+            Some(format!(r#"[{},"recorded_on":[{{"layout":"{layout}","variant":"{variant}","keys":"Ctrl+Alt+Semicolon"}}]}},{SAYS}]"#, row.strip_suffix('}').unwrap()))
+        };
+        let both = format!("[{ROW},{SAYS}]");
+        let [all, desktop, clock] = [Choice::all(), Choice::selected([app_of(SETTINGS)]), Choice::selected([app_of("config/clock.json")])];
+        let (ours_now, its_own) = (|| Some(HERE.to_owned()), || Some(ITS_OWN.to_owned()));
+        let parts = Include::Parts;
+        let (exported_alone, as_they_were) = ((parts(&desktop), &all), (Include::Undo(&[], &[]), &desktop));
+        let (all, desktop, clock) = ((parts(&all), &all), (parts(&all), &desktop), (parts(&all), &clock));
+        for (case, keyboard, rows, file, (exported, chosen), there, expected) in [
+            ("a new home", r#""layout":"de""#, both.as_str(), None, &all, None, made("de", "")),
+            ("the settings alone", r#""layout":"fr","variant":"bepo""#, &both, None, &desktop, None, made("fr", "bepo")),
+            ("recorded on another layout", r#""layout":"us","commands_on":["de",""]"#, &both, None, &all, None, made("de", "")),
+            ("no layout said", r#""num_lock":true"#, &both, None, &all, None, made("us", "")),
+            ("a variant alone", r#""variant":"dvorak""#, &both, None, &all, None, made("us", "dvorak")),
+            ("over those here", r#""layout":"de""#, &both, None, &all, ours_now(), made("de", "")),
+            ("the settings alone, over those here", r#""layout":"de""#, &both, None, &desktop, ours_now(), made("de", "")),
+            ("over an empty list here", r#""layout":"de""#, &both, None, &desktop, Some("[]".into()), made("de", "")),
+            ("the settings not chosen", r#""layout":"de""#, &both, None, &clock, ours_now(), ours_now()),
+            ("a file of its own", r#""layout":"de""#, &both, Some(ITS_OWN), &all, ours_now(), its_own()),
+            ("an empty file of its own", r#""layout":"de""#, &both, Some("[]"), &all, ours_now(), Some("[]".into())),
+            ("its own file not chosen", r#""layout":"de""#, &both, Some(ITS_OWN), &desktop, ours_now(), ours_now()),
+            ("its own file not chosen, none here", r#""layout":"de""#, &both, Some(ITS_OWN), &desktop, None, None),
+            ("its own file not chosen, both as they were", r#""layout":"de""#, &both, Some(ITS_OWN), &as_they_were, ours_now(), ours_now()),
+            ("its own file not chosen, both as they were, none here", r#""layout":"de""#, &both, Some("[]"), &as_they_were, None, None),
+            ("only the settings exported", r#""layout":"de""#, &both, Some(ITS_OWN), &exported_alone, ours_now(), ours_now()),
+            ("only the settings exported, none here", r#""layout":"de""#, &both, Some("[]"), &exported_alone, None, None),
+            ("only the settings, and no file", r#""layout":"de""#, &both, None, &exported_alone, ours_now(), made("de", "")),
+            ("an empty list", r#""layout":"de""#, "[]", None, &all, ours_now(), ours_now()),
+            ("a list that can't be read", r#""layout":"de""#, r#"[{"name":"Newer","program":"/bin/true"}]"#, None, &all, ours_now(), ours_now()),
+        ] {
+            let (_theirs, theirs) = dirs("commands-inside");
+            let (_ours, ours) = dirs("commands-inside");
+            let put = |path: PathBuf, text: &str| write_atomic(&path, text.as_bytes(), 0o644).unwrap();
+            put(theirs[0].1.join("app_server.json"), &format!(r#"{{{LATER},"keyboard":{{{keyboard},"commands":{rows},{LATER}}}}}"#));
+            put(theirs[0].1.join("clock.json"), "{}");
+            if let Some(file) = file {
+                put(theirs[0].1.join("commands.json"), file);
+            }
+            let commands = ours[0].1.join("commands.json");
+            if let Some(there) = &there {
+                put(commands.clone(), there);
+            }
+            let (keys, cancel, backup) = (Memory::default(), AtomicBool::new(false), theirs[0].1.with_file_name("theirs.olo-backup"));
+            write_backup(&theirs, (&backup, &backup), &Seal::Open, &on(&keys, &here("/home/alice", "theirs")), *exported, &|_, _| {}, &cancel).unwrap();
+            let me = on(&keys, &here("/home/bob", "ours"));
+            let done = import_only(&ours, &backup, None, &me, chosen, &|_, _| {}, &cancel).unwrap();
+            assert_eq!(done.files, done.manifest.files.iter().filter(|f| chosen.has(&app_of(&f.path))).count(), "{case}: the backup's own files");
+            let now = std::fs::read_to_string(&commands).ok();
+            let json = |text: &Option<String>| text.as_deref().map(|text| serde_json::from_str::<serde_json::Value>(text).unwrap());
+            assert_eq!(json(&now), json(&expected), "{case}");
+            if chosen.has(&app_of(SETTINGS)) {
+                let settings = std::fs::read_to_string(ours[0].1.join("app_server.json")).unwrap();
+                assert_eq!(settings.contains(r#""commands""#), file.is_none(), "{case}: {settings}");
+                assert_eq!(settings.split_whitespace().collect::<String>().matches(LATER).count(), 2, "{case}: {settings}");
+            }
+            if now == there || file.is_some() {
+                continue;
+            }
+            assert!(now.unwrap().contains("184467440737095516161"), "{case}: a number was cut short");
+            assert_eq!(std::fs::metadata(&commands).unwrap().permissions().mode() & 0o777, 0o600, "{case}: others can read their arguments");
+            if there.is_some() {
+                import(&ours, &done.before.unwrap(), None, &me, &|_, _| {}, &cancel).unwrap();
+                assert_eq!(std::fs::read_to_string(&commands).ok(), there, "{case}: the undo backup has other commands");
+            }
+        }
+    }
+
+    /// The settings leave commands behind that a `commands.json` hides from
+    /// app_server, whichever way that file is there and whether it is exported
+    /// or not. A folder of that name hides nothing. Where the file is in the
+    /// backup and is damaged, those in the settings may be the only good copy,
+    /// and stay. So they do in an undo backup that has the file too, which
+    /// brings both back as they were.
+    #[test]
+    fn commands_that_a_file_hides_are_not_exported_with_the_settings() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        const OLD: &str = r#"{"keyboard":{"layout":"de","commands":[{"name":"Old one","command":"/bin/true","keys":["Cmd+Minus"]}]}}"#;
+        const LIST: &str = r#"[{"name":"Its own","command":"/bin/true","keys":["Cmd+F9"],"recorded_on":[]}]"#;
+        let (keys, cancel) = (Memory::default(), AtomicBool::new(false));
+        let me = on(&keys, &here("/home/local", "local"));
+        let [all, desktop] = [Choice::all(), Choice::selected([app_of(SETTINGS)])];
+        // (The commands it restores, None: no file of them. And whether there
+        // are some in the settings it restores.)
+        for (there, exported, restores, inside) in [
+            ("a list", &desktop, None, false),
+            ("a link", &desktop, None, false),
+            ("closed", &desktop, None, false),
+            ("damaged", &desktop, None, false),
+            ("a folder", &desktop, Some("Old one"), true),
+            ("a list", &all, Some("Its own"), false),
+            ("a link", &all, None, false),
+            ("closed", &all, None, false),
+            ("damaged", &all, Some("{"), true),
+            ("a folder", &all, Some("Old one"), true),
+        ] {
+            let (_theirs, theirs) = dirs("commands-hidden");
+            let (_ours, ours) = dirs("commands-hidden");
+            write_atomic(&theirs[0].1.join("app_server.json"), OLD.as_bytes(), 0o600).unwrap();
+            let (list, elsewhere) = (theirs[0].1.join("commands.json"), theirs[0].1.with_file_name("elsewhere.json"));
+            match there {
+                "a folder" => std::fs::create_dir(&list).unwrap(),
+                "a link" => {
+                    std::fs::write(&elsewhere, LIST).unwrap();
+                    symlink(&elsewhere, &list).unwrap();
+                }
+                _ => std::fs::write(&list, if there == "damaged" { "{" } else { LIST }).unwrap(),
+            }
+            if there == "closed" {
+                std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o000)).unwrap();
+            }
+            let backup = theirs[0].1.with_file_name("theirs.olo-backup");
+            export_only(&theirs, &backup, &Seal::Open, &me, exported, &|_, _| {}, &cancel).unwrap();
+            import(&ours, &backup, None, &me, &|_, _| {}, &cancel).unwrap();
+            let [settings, commands] = ["app_server.json", "commands.json"].map(|name| std::fs::read_to_string(ours[0].1.join(name)).ok());
+            let case = format!("{there}, all exported: {}", exported == &all);
+            assert_eq!((commands.is_some(), settings.unwrap().contains("Old one")), (restores.is_some(), inside), "{case}: {commands:?}");
+            assert!(restores.is_none_or(|name| commands.unwrap().contains(name)), "{case}");
+
+            // (A link isn't in an undo backup: nothing there replaces it.)
+            if exported == &all && ["a list", "a link"].contains(&there) {
+                let both = || ["app_server.json", "commands.json"].map(|name| std::fs::read_to_string(theirs[0].1.join(name)).unwrap());
+                let before = import(&theirs, &backup, None, &me, &|_, _| {}, &cancel).unwrap().before.unwrap();
+                assert!(!both()[0].contains("Old one"), "{case}");
+                import(&theirs, &before, None, &me, &|_, _| {}, &cancel).unwrap();
+                let [settings, commands] = both();
+                assert_eq!((settings == OLD, settings.contains("Old one"), commands.as_str()), (there == "a list", there == "a list", LIST), "{case}: its undo backup");
+                assert_eq!(list.is_symlink(), there == "a link", "{case}: its undo backup");
+            }
+        }
+    }
+
+    /// `commands.json` can't be looked at, by a fault of the disk, or the
+    /// settings beside it can't. Nobody knows then whether the commands in the
+    /// settings are in use or hidden, and they may be the only copy: they were
+    /// left out as if they were hidden. So nothing is exported, unless the
+    /// backup has the list itself. Nor is anything imported over them, as the
+    /// undo backup hadn't got them.
+    #[test]
+    fn commands_that_may_be_in_use_are_not_left_out() {
+        const OLD: &str = r#"{"keyboard":{"layout":"de","commands":[{"name":"Old one","command":"/bin/true","keys":["Cmd+Minus"]}]}}"#;
+        const LIST: &str = r#"[{"name":"Its own","command":"/bin/true","keys":["Cmd+F9"],"recorded_on":[]}]"#;
+        let (keys, cancel) = (Memory::default(), AtomicBool::new(false));
+        let me = || on(&keys, &here("/home/local", "local"));
+        let [all, desktop] = [Choice::all(), Choice::selected([app_of(SETTINGS)])];
+        let (_theirs, theirs) = dirs("commands-unknown");
+        write_atomic(&theirs[0].1.join("app_server.json"), b"{}", 0o600).unwrap();
+        let incoming = theirs[0].1.with_file_name("theirs.olo-backup");
+        export(&theirs, &incoming, &Seal::Open, &me(), &|_, _| {}, &cancel).unwrap();
+        for list in [None, Some(LIST)] {
+            let (_ours, ours) = dirs("commands-unknown");
+            let [settings, commands] = ["app_server.json", "commands.json"].map(|name| ours[0].1.join(name));
+            write_atomic(&settings, OLD.as_bytes(), 0o600).unwrap();
+            if let Some(list) = list {
+                write_atomic(&commands, list.as_bytes(), 0o600).unwrap();
+            }
+            let there = || (std::fs::read_to_string(&settings).unwrap(), std::fs::read_to_string(&commands).ok());
+            let before = there();
+
+            for (name, exported) in [("commands.json", &desktop), ("commands.json", &all), ("app_server.json", &desktop), ("app_server.json", &all)] {
+                let backup = ours[0].1.with_file_name("ours.olo-backup");
+                let files = OutOfSight(name, AtomicUsize::new(0), &cancel);
+                let made = export_only(&ours, &backup, &Seal::Open, &Here { files: &files, ..me() }, exported, &|_, _| {}, &cancel);
+                let case = format!("{name}, a list: {}, all exported: {}", list.is_some(), exported == &all);
+                if list.is_some() && exported == &all {
+                    assert!(made.unwrap().files.iter().any(|f| f.path == COMMANDS), "{case}");
+                    std::fs::remove_file(&backup).unwrap();
+                } else {
+                    assert!(made.is_err_and(|why| why.contains(name)) && !backup.exists(), "{case}");
+                }
+            }
+
+            let files = OutOfSight("commands.json", AtomicUsize::new(0), &cancel);
+            let imported = import_only(&ours, &incoming, None, &Here { files: &files, ..me() }, &desktop, &|_, _| {}, &cancel);
+            if list.is_some() {
+                assert_eq!(there().0, "{}");
+                import(&ours, &imported.unwrap().before.unwrap(), None, &me(), &|_, _| {}, &cancel).unwrap();
+            } else {
+                let why = refused(imported, "the only commands can't be saved first");
+                assert!(why.contains("commands.json"), "{why}");
+            }
+            assert_eq!(there(), before);
+        }
+    }
+
+    /// Those commands are written before the settings they were in. Where they
+    /// can't be, or the list here can't be saved in the undo backup first, the
+    /// settings aren't written either: the running app_server would write its
+    /// own over them, and over the only copy of the commands here. Where the
+    /// settings can't be written the import stops and says what it wrote, and
+    /// its undo backup brings the earlier commands back.
+    #[test]
+    fn commands_in_a_backups_settings_are_written_before_them() {
+        const HERE: &str = r#"[{"name":"Here","command":"/bin/true","keys":["Cmd+F7"],"recorded_on":[]}]"#;
+        let (_theirs, theirs) = dirs("commands-first");
+        let (_ours, ours) = dirs("commands-first");
+        let old = r#"{"keyboard":{"layout":"de","commands":[{"name":"Old one","command":"/bin/true","keys":["Cmd+Minus"]}]}}"#;
+        for (roots, name, text) in [(&theirs, "app_server.json", old), (&ours, "app_server.json", "{}"), (&ours, "commands.json", HERE)] {
+            write_atomic(&roots[0].1.join(name), text.as_bytes(), 0o600).unwrap();
+        }
+        let there = || ["app_server.json", "commands.json"].map(|name| std::fs::read_to_string(ours[0].1.join(name)).unwrap());
+        let (keys, cancel, backup) = (Memory::default(), AtomicBool::new(false), theirs[0].1.with_file_name("theirs.olo-backup"));
+        let me = || on(&keys, &here("/home/local", "local"));
+        export(&theirs, &backup, &Seal::Open, &me(), &|_, _| {}, &cancel).unwrap();
+        // (Only the settings are chosen, as the backup lists no commands.)
+        let desktop = Choice::selected([app_of(SETTINGS)]);
+        let import_with = |name, fault| {
+            let files = Faulty::new(vec![(name, fault)]);
+            import_only(&ours, &backup, None, &Here { files: &files, ..me() }, &desktop, &|_, _| {}, &cancel)
+        };
+
+        for (fault, case) in [(Fault::Unreadable, "those here can't be saved first"), (Fault::Write, "the commands can't be written")] {
+            let why = refused(import_with("commands.json", fault), case);
+            assert!(why.contains("commands.json"), "{case}: {why}");
+            assert_eq!(there(), ["{}", HERE], "{case}");
+        }
+
+        let left = left(import_with("app_server.json", Fault::Write), "the settings can't be written");
+        assert_eq!((left.written, left.new_here, left.undo_files, left.settings_written), (1, 0, 1, false));
+        assert_eq!(there()[0], "{}");
+        assert!(there()[1].contains("Old one"));
+        import(&ours, &left.undo.unwrap(), None, &me(), &|_, _| {}, &cancel).unwrap();
+        assert_eq!(there(), ["{}", HERE]);
+    }
+
+    /// The settings can't be read, or are damaged, and only they say which layout
+    /// the keys of an older release's commands were recorded on. Nothing is
+    /// exported then: the backup said nothing of it, and the commands came to
+    /// other keys where it was restored. So it is where they go away once Backup
+    /// has looked at their name, also a link that goes right after the first
+    /// look. It is made where the commands say it themselves, where there are no
+    /// settings or they say no layout, and where a link leads to them.
+    #[test]
+    fn commands_are_not_exported_without_their_layout() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        const OLDER: &str = r#"{"name":"Read","command":"/bin/true","keys":["Cmd+Minus"]}"#;
+        const SAYS: &str = r#"{"name":"Read","command":"/bin/true","keys":["Cmd+Minus"],"recorded_on":[]}"#;
+        /// The link goes once somebody has looked at it.
+        struct GoesAtOnce(PathBuf);
+        impl Files for GoesAtOnce {
+            fn look(&self, path: &Path) -> io::Result<Metadata> {
+                let there = Disk.look(path);
+                if path == self.0 {
+                    let _ = std::fs::remove_file(path);
+                }
+                there
+            }
+        }
+        let waits = serde_json::json!([{ "layout": "de", "variant": "", "keys": "Cmd+Minus" }]);
+        let unknown = Some(serde_json::Value::Null);
+        for (settings, row, layout) in [
+            ("closed", OLDER, None),
+            ("closed", SAYS, Some(serde_json::json!([]))),
+            ("damaged", OLDER, None),
+            ("damaged", SAYS, Some(serde_json::json!([]))),
+            ("without a layout", OLDER, unknown.clone()),
+            ("gone", OLDER, unknown),
+            ("elsewhere", OLDER, Some(waits)),
+            ("goes away", OLDER, None),
+            ("goes at once", OLDER, None),
+        ] {
+            for exported in [Choice::all(), Choice::selected([app_of(COMMANDS)])] {
+                let (_theirs, theirs) = dirs("commands-layout");
+                let (_ours, ours) = dirs("commands-layout");
+                let (path, elsewhere) = (theirs[0].1.join("app_server.json"), theirs[0].1.with_file_name("elsewhere.json"));
+                write_atomic(&theirs[0].1.join("commands.json"), format!("[{row}]").as_bytes(), 0o600).unwrap();
+                let there = if ["closed", "damaged", "without a layout"].contains(&settings) { &path } else { &elsewhere };
+                let text = match settings {
+                    "damaged" => "{",
+                    "without a layout" => r#"{"keyboard":{}}"#,
+                    _ => r#"{"keyboard":{"layout":"de"}}"#,
+                };
+                write_atomic(there, text.as_bytes(), 0o600).unwrap();
+                match settings {
+                    "closed" => std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap(),
+                    "elsewhere" | "goes away" | "goes at once" => symlink(&elsewhere, &path).unwrap(),
+                    _ => {}
+                }
+                let faulty = Faulty::new((settings == "goes away").then_some(("app_server.json", Fault::Gone)).into_iter().collect());
+                let goes = GoesAtOnce(path.clone());
+                let files: &dyn Files = if settings == "goes at once" { &goes } else { &faulty };
+                let (keys, cancel, backup) = (Memory::default(), AtomicBool::new(false), theirs[0].1.with_file_name("theirs.olo-backup"));
+                let me = on(&keys, &self::here("/home/local", "local"));
+                let made = export_only(&theirs, &backup, &Seal::Open, &Here { files, ..on(&keys, &self::here("/home/local", "local")) }, &exported, &|_, _| {}, &cancel);
+                let Some(layout) = &layout else {
+                    assert!(made.is_err_and(|why| why.contains("app_server.json")) && !backup.exists(), "{settings}");
+                    if settings == "goes away" {
+                        // (Backup refuses a link that leads nowhere as it
+                        // begins. This one did lead somewhere then.)
+                        std::fs::remove_file(&elsewhere).unwrap();
+                        assert!(settings_beside(&theirs, &Disk).is_err());
+                    }
+                    continue;
+                };
+                made.unwrap();
+                import(&ours, &backup, None, &me, &|_, _| {}, &cancel).unwrap();
+                let commands: serde_json::Value = serde_json::from_slice(&std::fs::read(ours[0].1.join("commands.json")).unwrap()).unwrap();
+                assert_eq!(commands[0]["recorded_on"], *layout, "{settings}");
+            }
+        }
+    }
+
+    /// The commands and the settings are written while Backup reads them. An
+    /// earlier version's commands leave the settings for their own file: they
+    /// were in neither file of the backup. Those in their own file get the
+    /// layout they were recorded on, and the settings no longer say it, or a
+    /// backup is restored, and maybe the first again: the commands had the
+    /// layout of other settings. Settings that come as the folders are looked
+    /// through are in the backup of everything, not only the layout they say.
+    /// So are those that are saved as their folder is listed, also in a backup of
+    /// the settings alone: the list had left them out, and nothing was exported
+    /// for a file that was there.
+    /// Where the settings are taken away nothing is exported, also where they
+    /// couldn't be read before that, or had gone before their folder was looked
+    /// through. The backup had none, or had commands without their layout, and
+    /// nobody was told. Where the commands get their own file and are back in
+    /// the settings after that, they are in one of the two: they were in
+    /// neither, as the settings were read without them. What a newer Olo has
+    /// in a command is as it was, a number that is too long for this one too.
+    /// Commands in the settings that a file of their own hides are hidden also
+    /// where another folder takes the place of both, with neither: the settings
+    /// were read from the first and the file looked for in the second, and the
+    /// commands were restored as if they had been used.
+    ///
+    /// Settings that are saved again and again don't hold an export up, also
+    /// where their folder can't be listed, and a file is only read where it is
+    /// exported or has the layout of commands that don't say theirs.
+    #[test]
+    fn commands_and_settings_are_exported_as_they_were_together() {
+        /// Told of each file before it is opened, once it was, and before it is
+        /// read, and of each folder (its name ends in a slash) before it is
+        /// listed.
+        struct Between<F>(Mutex<F>);
+        impl<F: FnMut(&str) -> io::Result<()> + Send> Between<F> {
+            fn tell(&self, path: &Path, ends: &str) -> io::Result<()> {
+                (self.0.lock().unwrap())(&format!("{}{ends}", path.file_name().unwrap().to_str().unwrap()))
+            }
+        }
+        impl<F: FnMut(&str) -> io::Result<()> + Send> Files for Between<F> {
+            fn list(&self, folder: &Path) -> io::Result<std::fs::ReadDir> {
+                self.tell(folder, "/")?;
+                std::fs::read_dir(folder)
+            }
+            fn open(&self, path: &Path) -> io::Result<File> {
+                self.tell(path, "")?;
+                let file = open_regular(path)?;
+                self.tell(path, " was opened")?;
+                Ok(file)
+            }
+            fn read(&self, path: &Path, file: File) -> io::Result<Vec<u8>> {
+                self.tell(path, " is open")?;
+                Disk.read(path, file)
+            }
+        }
+        const SINCE: &str = r#""since":184467440737095516161"#;
+        const EARLIER: &str = r#"[{"name":"Read","command":"/bin/true","keys":["Cmd+Minus"],"since":184467440737095516161}]"#;
+        const FRENCH: &str = r#"{"keyboard":{"layout":"fr"}}"#;
+        const AMERICAN: &str = r#"{"keyboard":{"layout":"us"}}"#;
+        let on = |layout: &str| EARLIER.replace("}]", &format!(r#","recorded_on":[{{"layout":"{layout}","variant":"","keys":"Cmd+Minus"}}]}}]"#));
+        let (in_settings, german) = (format!(r#"{{"keyboard":{{"layout":"de","commands":{EARLIER}}}}}"#), r#"{"keyboard":{"layout":"us","commands_on":["de",""]}}"#);
+        let others = EARLIER.replace("Read", "Other");
+        let [all, alone, desktop] = [Choice::all(), Choice::selected([app_of(COMMANDS)]), Choice::selected([app_of(SETTINGS)])];
+        // (Of everything, their folder is there: Token Manager's lock is made in it.)
+        let two = Choice::selected([app_of(COMMANDS), app_of(SETTINGS)]);
+        /// What happens before a file is opened, or a folder listed.
+        enum Then<'a> {
+            Nothing,
+            /// The commands and the settings are these.
+            Now(String, &'a str),
+            /// The settings are these, and the commands have no file.
+            Back(&'a str),
+            /// The settings are gone.
+            Gone,
+            /// They can't be read, and are gone.
+            Unread,
+            /// They are gone for that moment only.
+            Missing,
+            /// Another program begins to write into them.
+            Emptied,
+        }
+        use Then::*;
+        // What there is, what happens in turn, and the file of commands that
+        // the backup restores (None: nothing is exported. Nothing: it restores
+        // no such file).
+        type Case<'a> = (&'a str, &'a Choice, Option<String>, Option<&'a str>, Vec<(&'a str, Then<'a>)>, Option<String>);
+        let (commands, settings) = ("commands.json", "app_server.json");
+        let (earlier, empty, no_file) = (|| Some(EARLIER.to_owned()), || Some("[]".to_owned()), || Some(String::new()));
+        let table: Vec<Case> = vec![
+            ("a backup is restored", &alone, earlier(), Some(german), vec![(commands, Now(EARLIER.into(), FRENCH))], Some(on("fr"))),
+            ("and the first again", &all, earlier(), Some(german), vec![(commands, Now(others.clone(), FRENCH)), (settings, Now(EARLIER.into(), german))], Some(on("de"))),
+            ("and only the settings were read", &all, earlier(), Some(german), vec![(settings, Now(others.clone(), FRENCH)), ("app_server.json is open", Now(EARLIER.into(), german))], Some(on("de"))),
+            ("they leave the settings", &all, None, Some(&in_settings), vec![(settings, Now(on("de"), AMERICAN))], Some(on("de"))),
+            ("and are back at once", &all, None, Some(&in_settings), vec![(settings, Now(on("de"), AMERICAN)), ("app_server.json was opened", Back(&in_settings))], Some(on("de"))),
+            ("and are back later", &all, None, Some(&in_settings), vec![(settings, Now(on("de"), AMERICAN)), ("app_server.json is open", Back(&in_settings))], Some(on("de"))),
+            ("they get their layout", &alone, earlier(), Some(german), vec![(commands, Nothing), (settings, Now(on("de"), AMERICAN))], Some(on("de"))),
+            ("the settings come", &all, earlier(), None, vec![("state/", Now(EARLIER.into(), FRENCH))], Some(on("fr"))),
+            ("their folder comes", &two, None, None, vec![("state/", Now(on("fr"), FRENCH))], Some(on("fr"))),
+            ("the settings are being written", &all, earlier(), Some(german), vec![("app_server.json is open", Emptied), (settings, Now(EARLIER.into(), FRENCH))], Some(on("fr"))),
+            ("the settings are gone for a moment", &all, Some(on("de")), Some(german), vec![(settings, Missing)], Some(on("de"))),
+            ("the settings go first", &alone, earlier(), Some(german), vec![(settings, Gone)], None),
+            ("the settings go later", &alone, earlier(), Some(german), vec![(commands, Gone)], None),
+            ("the settings of a whole backup go", &all, Some(on("de")), Some(german), vec![(settings, Gone)], None),
+            ("and before they are found", &all, Some(on("de")), Some(german), vec![("config/", Gone)], None),
+            ("they are saved as their folder is listed", &desktop, Some(on("de")), Some(german), vec![("config/", Gone), ("state/", Now(on("fr"), FRENCH))], no_file()),
+            ("they can't be read, and go", &all, Some(on("de")), Some(german), vec![(settings, Unread)], None),
+            ("a folder with neither takes their place", &desktop, empty(), Some(&in_settings), vec![("app_server.json was opened", Back(AMERICAN))], no_file()),
+            ("and later", &desktop, empty(), Some(&in_settings), vec![("app_server.json is open", Back(AMERICAN))], no_file()),
+            ("one with the only commands does", &desktop, empty(), Some(AMERICAN), vec![(settings, Back(&in_settings))], Some(on("de"))),
+        ];
+        let put = |path: &Path, text: &str| write_atomic(path, text.as_bytes(), 0o600).unwrap();
+        for (case, exported, commands_before, settings_before, then, expected) in table {
+            let (_theirs, theirs) = dirs("commands-between");
+            let [settings, commands] = ["app_server.json", "commands.json"].map(|name| theirs[0].1.join(name));
+            for (path, text) in [(&settings, settings_before), (&commands, commands_before.as_deref())] {
+                if let Some(text) = text {
+                    put(path, text);
+                }
+            }
+            let (mut then, mut now) = (then.into_iter().peekable(), settings_before);
+            let files = Between(Mutex::new(|what: &str| {
+                match then.next_if(|(when, _)| *when == what) {
+                    Some((_, Now(commands_now, settings_now))) => {
+                        put(&commands, &commands_now);
+                        put(&settings, settings_now);
+                        now = Some(settings_now);
+                    }
+                    Some((_, Back(settings_now))) => {
+                        put(&settings, settings_now);
+                        std::fs::remove_file(&commands).unwrap();
+                        now = Some(settings_now);
+                    }
+                    Some((_, gone @ (Gone | Unread))) => {
+                        std::fs::remove_file(&settings).unwrap();
+                        if matches!(gone, Unread) {
+                            return Err(io::ErrorKind::PermissionDenied.into());
+                        }
+                    }
+                    Some((_, Missing)) => return Err(io::ErrorKind::NotFound.into()),
+                    Some((_, Emptied)) => std::fs::write(&settings, "").unwrap(),
+                    Some((_, Nothing)) | None => {}
+                }
+                Ok(())
+            }));
+            let (keys, cancel, backup) = (Memory::default(), AtomicBool::new(false), theirs[0].1.with_file_name("theirs.olo-backup"));
+            let me = Here { files: &files, ..self::on(&keys, &self::here("/home/local", "local")) };
+            let made = export_only(&theirs, &backup, &Seal::Open, &me, exported, &|_, _| {}, &cancel);
+            assert!(then.next().is_none(), "{case}: it never came to that");
+            let Some(expected) = expected else {
+                assert!(made.is_err_and(|why| why.contains("app_server.json")) && !backup.exists(), "{case}");
+                continue;
+            };
+            made.unwrap();
+            let (_ours, ours) = dirs("commands-between");
+            import(&ours, &backup, None, &self::on(&keys, &self::here("/home/local", "local")), &|_, _| {}, &cancel).unwrap();
+            let restored = |name: &str| std::fs::read_to_string(ours[0].1.join(name));
+            let same = |a: &str, b: &str| assert_eq!(serde_json::from_str::<serde_json::Value>(a).unwrap(), serde_json::from_str::<serde_json::Value>(b).unwrap(), "{case}");
+            let commands = restored("commands.json").unwrap_or_default();
+            if expected.is_empty() {
+                assert_eq!(commands, "", "{case}");
+            } else {
+                same(&commands, &expected);
+                assert!(commands.replace(' ', "").contains(SINCE), "{case}: {commands}");
+            }
+            match restored("app_server.json") {
+                Ok(settings) => same(&settings, now.unwrap()),
+                Err(_) => assert!(!exported.has(&app_of(SETTINGS)), "{case}: the settings aren't in the backup"),
+            }
+        }
+
+        // The settings are saved again each time somebody opens them.
+        let both = vec![commands, settings];
+        for (exported, there, saved, read) in
+            [(&all, on("de"), german, both.clone()), (&alone, EARLIER.into(), german, both), (&alone, on("de"), german, vec![commands]), (&desktop, EARLIER.into(), &in_settings, vec![settings])]
+        {
+            let (_theirs, theirs) = dirs("commands-between");
+            put(&theirs[0].1.join(settings), saved);
+            put(&theirs[0].1.join(commands), &there);
+            let (mut opened, cancel) = (Vec::new(), AtomicBool::new(false));
+            let files = Between(Mutex::new(|what: &str| {
+                if what == settings {
+                    put(&theirs[0].1.join(settings), &format!("{saved}{}", " ".repeat(opened.len())));
+                }
+                if [commands, settings].contains(&what) {
+                    opened.push(what.to_owned());
+                }
+                // (It would never end.)
+                cancel.store(opened.len() > 8, Ordering::Relaxed);
+                Ok(())
+            }));
+            let keys = Memory::default();
+            let me = Here { files: &files, ..self::on(&keys, &self::here("/home/local", "local")) };
+            let made = export_only(&theirs, &theirs[0].1.with_file_name("theirs.olo-backup"), &Seal::Open, &me, exported, &|_, _| {}, &cancel);
+            assert_eq!((made.map(drop), opened), (Ok(()), read.iter().map(|name| name.to_string()).collect()), "{there}");
+        }
+
+        // Commands that can't be read are looked for once, and all else is
+        // exported.
+        let (_theirs, theirs) = dirs("commands-between");
+        put(&theirs[0].1.join(settings), german);
+        put(&theirs[0].1.join(commands), EARLIER);
+        std::fs::set_permissions(theirs[0].1.join(commands), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let (mut looked, cancel) = (0, AtomicBool::new(false));
+        let files = Between(Mutex::new(|what: &str| {
+            looked += usize::from(what == commands);
+            // (It would never end.)
+            cancel.store(looked > 8, Ordering::Relaxed);
+            Ok(())
+        }));
+        let keys = Memory::default();
+        let me = Here { files: &files, ..self::on(&keys, &self::here("/home/local", "local")) };
+        let made = export_only(&theirs, &theirs[0].1.with_file_name("theirs.olo-backup"), &Seal::Open, &me, &all, &|_, _| {}, &cancel);
+        assert_eq!((made.map(drop), looked), (Ok(()), 1));
+
+        // Their folder can't be listed, so nothing in it is found. That is no
+        // change, and doesn't have them looked for again and again, though
+        // both are saved each time.
+        for exported in [&alone, &all] {
+            let (_theirs, theirs) = dirs("commands-between");
+            let save = |n: usize| {
+                for (name, text) in [(settings, german), (commands, EARLIER)] {
+                    put(&theirs[0].1.join(name), &format!("{text}{}", " ".repeat(n)));
+                }
+            };
+            save(0);
+            let may = |mode| std::fs::set_permissions(&theirs[0].1, std::fs::Permissions::from_mode(mode)).unwrap();
+            may(0o300);
+            let (mut looked, cancel) = (0, AtomicBool::new(false));
+            let files = Between(Mutex::new(|what: &str| {
+                if what == "state/" {
+                    looked += 1;
+                    save(looked);
+                }
+                // (It would never end.)
+                cancel.store(looked > 8, Ordering::Relaxed);
+                Ok(())
+            }));
+            let keys = Memory::default();
+            let me = Here { files: &files, ..self::on(&keys, &self::here("/home/local", "local")) };
+            let made = export_only(&theirs, &theirs[0].1.with_file_name("theirs.olo-backup"), &Seal::Open, &me, exported, &|_, _| {}, &cancel);
+            may(0o700);
+            assert_eq!((made.map(drop), looked), (Ok(()), 1));
+        }
+
+        // Nor is a file that can't be looked at, by a fault of the disk, whether
+        // it can be read or not, and whether there are commands or not.
+        for (name, mode, listed) in [(commands, 0o600, true), (settings, 0o600, false), (settings, 0o000, true)] {
+            let (_theirs, theirs) = dirs("commands-between");
+            put(&theirs[0].1.join(settings), german);
+            if listed {
+                put(&theirs[0].1.join(commands), &on("de"));
+            }
+            std::fs::set_permissions(theirs[0].1.join(name), std::fs::Permissions::from_mode(mode)).unwrap();
+            let (keys, cancel) = (Memory::default(), AtomicBool::new(false));
+            let files = OutOfSight(name, AtomicUsize::new(0), &cancel);
+            let me = Here { files: &files, ..self::on(&keys, &self::here("/home/local", "local")) };
+            let made = export_only(&theirs, &theirs[0].1.with_file_name("theirs.olo-backup"), &Seal::Open, &me, &all, &|_, _| {}, &cancel).unwrap();
+            assert_eq!([commands, settings].map(|n| made.files.iter().any(|f| f.path.ends_with(n))), [listed, mode != 0], "{name}, {mode:o}");
+        }
+    }
+
+    /// The file of this name can't be looked at. An export that tries it again
+    /// and again is cancelled, or it would never end.
+    struct OutOfSight<'a>(&'static str, AtomicUsize, &'a AtomicBool);
+    impl Files for OutOfSight<'_> {
+        fn look(&self, path: &Path) -> io::Result<Metadata> {
+            if !path.ends_with(self.0) {
+                return Disk.look(path);
+            }
+            self.2.store(self.1.fetch_add(1, Ordering::SeqCst) > 20, Ordering::SeqCst);
+            Err(io::Error::other("it can’t be looked at"))
+        }
+    }
+
+    /// Told before a folder is locked (which one), after a file for it was
+    /// compared, and before that is written.
+    struct Steps<F>(Mutex<F>);
+    impl<F: FnMut(&str, Option<&File>) -> io::Result<()> + Send> Files for Steps<F> {
+        fn lock_folder(&self, folder: &File, dest: &Path) -> io::Result<()> {
+            (self.0.lock().unwrap())("the lock", Some(folder))?;
+            Disk.lock_folder(folder, dest)
+        }
+        fn same(&self, root: &Path, dest: &Path, held: Option<&Destination>, bytes: &[u8], mode: u32) -> bool {
+            let same = Disk.same(root, dest, held, bytes, mode);
+            if held.is_some() {
+                (self.0.lock().unwrap())("the comparison", None).unwrap();
+            }
+            same
+        }
+        fn write(&self, root: &Path, dest: &Path, held: Option<&Destination>, bytes: &[u8], mode: u32) -> io::Result<()> {
+            if held.is_some() {
+                (self.0.lock().unwrap())("the write", None)?;
+            }
+            Disk.write(root, dest, held, bytes, mode)
+        }
+    }
+
+    /// The folder of the settings is put aside while a restored file waits for
+    /// it, as it is compared with the one there, or as it is about to be put
+    /// there, and app_server has the new one locked. The file goes into the new
+    /// one, once app_server is done with that. It was put there while
+    /// app_server was at it, by the lock on the old folder, which keeps nothing
+    /// of it. So it does where the old folder had the same file already: the
+    /// new one didn't get it. If there is another folder each time, the import
+    /// ends when the person cancels it, and says so. If it has written another
+    /// file by then, it can be made again at once.
+    #[test]
+    fn a_file_is_restored_into_the_folder_that_is_there_once_it_is_free() {
+        for name in ["app_server.json", "commands.json"] {
+            for (before, times) in [("the lock", 1), ("the comparison", 1), ("the write", 1), ("the lock", 9), ("the comparison", 9), ("the write", 9)] {
+                let case = format!("{name}, {before}, {times}");
+                let [(_theirs, theirs), (_ours, ours)] = [(); 2].map(|()| dirs("folder-replaced"));
+                write_atomic(&theirs[0].1.join(name), b"[]", 0o600).unwrap();
+                let another = times > 1 && name == "commands.json";
+                if another {
+                    write_atomic(&theirs[0].1.join("another.json"), b"{}", 0o600).unwrap();
+                }
+                let (keys, cancel, backup) = (Memory::default(), AtomicBool::new(false), theirs[0].1.with_file_name("theirs.olo-backup"));
+                let me = on(&keys, &self::here("/home/local", "local"));
+                export(&theirs, &backup, &Seal::Open, &me, &|_, _| {}, &cancel).unwrap();
+
+                let folder = &ours[0].1;
+                let had = if before == "the write" { vec![] } else { vec![name.to_owned()] };
+                let put = || had.iter().for_each(|name| write_atomic(&folder.join(name), b"[]", 0o600).unwrap());
+                std::fs::create_dir_all(folder).unwrap();
+                put();
+                let (mut replaced, mut app_server) = (0, None);
+                let files = Steps(Mutex::new(|step: &str, locks: Option<&File>| {
+                    // (Backup would wait for it from here on: app_server is done.)
+                    app_server.take_if(|theirs| locks.is_some_and(|ours| folder_id(theirs).unwrap() == folder_id(ours).unwrap()));
+                    if step == before && replaced < times {
+                        std::fs::rename(folder, folder.with_file_name(format!("aside{replaced}"))).unwrap();
+                        std::fs::create_dir(folder).unwrap();
+                        replaced += 1;
+                        if times > 1 {
+                            put();
+                            // (It would go on until there is no other.)
+                            cancel.store(replaced == 3, Ordering::Relaxed);
+                        } else {
+                            let new = File::open(folder).unwrap();
+                            new.lock().unwrap();
+                            app_server = Some(new);
+                        }
+                    }
+                    Ok(())
+                }));
+                let made = import(&ours, &backup, None, &Here { files: &files, ..me }, &|_, _| {}, &cancel);
+                if times > 1 {
+                    match made {
+                        Err(ImportError::Refused(why)) if !another => assert_eq!(why, "Cancelled.", "{case}"),
+                        Err(ImportError::Left(left)) if another => assert_eq!((left.failed.as_str(), left.retry, left.written), ("Cancelled.", Retry::Now, 1), "{case}"),
+                        other => panic!("{case}: {:?}", other.map(drop)),
+                    }
+                    assert_eq!(replaced, 3, "{case}");
+                    continue;
+                }
+                made.unwrap();
+                assert!(replaced == 1 && app_server.is_none(), "{case}: app_server has the folder still");
+                assert_eq!(std::fs::read(folder.join(name)).unwrap(), b"[]", "{case}");
+                let mut left: Vec<_> = std::fs::read_dir(folder.with_file_name("aside0")).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+                // (The undo backup was made under Token Manager's lock.)
+                left.retain(|file| file != "pool.lock");
+                assert_eq!(left, had, "{case}");
+            }
+        }
+    }
+
+    /// The settings' folder is reached through a link, and that leads to the
+    /// state folder by the time a file is restored: before the lock, or as the
+    /// file is about to be put there. The import has the state folder locked.
+    /// It ends and says which file it was: it waited for its own lock, for
+    /// good.
+    #[test]
+    fn an_import_never_waits_for_its_own_lock() {
+        for before in ["the lock", "the write"] {
+            let [(_theirs, theirs), (ours, _)] = [(); 2].map(|()| dirs("own-lock"));
+            let (keys, cancel, backup) = (Memory::default(), AtomicBool::new(false), theirs[0].1.with_file_name("theirs.olo-backup"));
+            let me = on(&keys, &self::here("/home/local", "local"));
+            write_atomic(&theirs[0].1.join("app_server.json"), b"{}", 0o600).unwrap();
+            export(&theirs, &backup, &Seal::Open, &me, &|_, _| {}, &cancel).unwrap();
+
+            let [link, config, state] = ["link", "config", "state"].map(|name| ours.path().join(name));
+            for folder in [&config, &state] {
+                std::fs::create_dir_all(folder.join("olo")).unwrap();
+            }
+            std::os::unix::fs::symlink(&config, &link).unwrap();
+            let roots = [("config", link.join("olo")), ("state", state.join("olo"))];
+            let mut own = false;
+            let files = Steps(Mutex::new(|step: &str, locks: Option<&File>| {
+                // (It would wait here.)
+                if locks.is_some_and(|folder| folder_id(folder).unwrap() == folder_id(&File::open(state.join("olo")).unwrap()).unwrap()) {
+                    own = true;
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+                if step == before {
+                    std::fs::remove_file(&link).unwrap();
+                    std::os::unix::fs::symlink(&state, &link).unwrap();
+                }
+                Ok(())
+            }));
+            let made = import(&roots, &backup, None, &Here { files: &files, ..me }, &|_, _| {}, &cancel);
+            assert!(!own, "{before}: it waits for its own lock");
+            assert!(matches!(&made, Err(ImportError::Refused(why)) if why.contains("app_server.json")), "{before}: {:?}", made.map(drop));
+            assert!(!state.join("olo/app_server.json").exists() && !config.join("olo/app_server.json").exists(), "{before}");
+        }
+    }
+
+    /// app_server puts no list of commands in place while one is restored: it
+    /// had read the ones before, and wrote over it. Nor does it take any out of
+    /// the settings while those are. (`desktop.rs` locks the folder for that as
+    /// this does.) Something else of that name in the state
+    /// folder is restored like any other file: Backup has that folder locked,
+    /// and waited for itself. Where the lock fails, though the disk has locks,
+    /// nothing is known of app_server, and the list isn't restored.
+    #[test]
+    fn a_restored_list_of_commands_has_its_folder_to_itself() {
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        let (done, ends) = std::sync::mpsc::channel();
+        let importing = std::thread::spawn(move || {
+            let restore = |fault: Option<i32>| {
+                let (_theirs, theirs) = dirs("commands-held");
+                let (_ours, ours) = dirs("commands-held");
+                std::fs::create_dir_all(&ours[0].1).unwrap();
+                for (n, name) in [(0, "app_server.json"), (0, "clock.json"), (0, "commands.json"), (1, "commands.json"), (1, "recent-commands.json")] {
+                    write_atomic(&theirs[n].1.join(name), b"[]", 0o600).unwrap();
+                }
+                let free = |path: &Path| File::open(path.parent().unwrap()).is_ok_and(|folder| folder.try_lock().is_ok());
+                let written = Mutex::new(Vec::new());
+                let faults = fault.map(|error| ("config/commands.json", Fault::Lock(error))).into_iter().collect();
+                let files = Faulty::new(faults).meanwhile(|path, _| {
+                    let Some((path, (root, dir))) = path.and_then(|path| Some((path, ours.iter().find(|(_, dir)| path.starts_with(dir))?))) else { return };
+                    written.lock().unwrap().push((format!("{root}/{}", path.strip_prefix(dir).unwrap().display()), free(path)));
+                });
+                let (keys, cancel, backup) = (Memory::default(), AtomicBool::new(false), theirs[0].1.with_file_name("theirs.olo-backup"));
+                let me = Here { files: &files, ..on(&keys, &self::here("/home/local", "local")) };
+                export(&theirs, &backup, &Seal::Open, &me, &|_, _| {}, &cancel).unwrap();
+                let restored = import(&ours, &backup, None, &me, &|_, _| {}, &cancel).is_ok();
+                drop(files);
+                let list = ours[0].1.join("commands.json");
+                assert!(free(&list), "locked for good");
+                (restored, list.exists(), written.into_inner().unwrap())
+            };
+            let all = restore(None);
+            let locks = [libc::EIO, libc::ENOLCK, libc::EOPNOTSUPP, libc::ENOSYS].map(|error| restore(Some(error)));
+            let _ = done.send(());
+            (all, locks.map(|(restored, there, _)| (restored, there)))
+        });
+        // (Where it panicked, it has hung up, and that is said next.)
+        assert_ne!(ends.recv_timeout(HANG_GUARD), Err(std::sync::mpsc::RecvTimeoutError::Timeout), "Backup waits for a folder it has locked itself");
+        let (all, locks) = importing.join().unwrap();
+        let files = [("config/app_server.json", false), ("config/clock.json", true), ("config/commands.json", false), ("state/commands.json", false), ("state/recent-commands.json", false)];
+        assert_eq!(all, (true, true, files.map(|(file, free)| (file.to_owned(), free)).into()));
+        assert_eq!(locks, [(false, false), (false, false), (true, true), (true, true)]);
     }
 
     #[test]
@@ -7347,8 +8604,12 @@ mod tests {
         Remove,
         /// Each read fails.
         Unreadable,
+        /// The file is there no more when it is read.
+        Gone,
         /// Each rename to it, or into it (a folder), fails.
         Rename,
+        /// Locking the folder it goes into fails, with this errno.
+        Lock(i32),
     }
 
     /// Another program, as Backup works: run before each of Backup's
@@ -7380,7 +8641,7 @@ mod tests {
     }
 
     impl Files for Faulty<'_> {
-        fn write(&self, root: &Path, dest: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+        fn write(&self, root: &Path, dest: &Path, held: Option<&Destination>, bytes: &[u8], mode: u32) -> io::Result<()> {
             let n = {
                 let mut writes = self.writes.lock().unwrap();
                 let n = writes.entry(dest.into()).or_default();
@@ -7391,8 +8652,8 @@ mod tests {
             match self.fault(dest) {
                 Some(Fault::Write) => Err(io::Error::other("the disk is full")),
                 Some(Fault::WriteAfter(k)) if n >= k => Err(io::Error::other("the disk is full")),
-                Some(Fault::Landed) => Disk.write(root, dest, bytes, mode).and(Err(io::Error::other("its folder couldn’t be synced"))),
-                _ => Disk.write(root, dest, bytes, mode),
+                Some(Fault::Landed) => Disk.write(root, dest, held, bytes, mode).and(Err(io::Error::other("its folder couldn’t be synced"))),
+                _ => Disk.write(root, dest, held, bytes, mode),
             }
         }
         fn remove(&self, root: Option<&Path>, path: &Path) -> io::Result<()> {
@@ -7404,11 +8665,12 @@ mod tests {
         fn read(&self, path: &Path, file: File) -> io::Result<Vec<u8>> {
             match self.fault(path) {
                 Some(Fault::Unreadable) => Err(io::Error::other("it can’t be read")),
+                Some(Fault::Gone) => Err(io::ErrorKind::NotFound.into()),
                 _ => Disk.read(path, file),
             }
         }
-        fn same(&self, root: &Path, dest: &Path, bytes: &[u8], mode: u32) -> bool {
-            !matches!(self.fault(dest), Some(Fault::Unreadable)) && Disk.same(root, dest, bytes, mode)
+        fn same(&self, root: &Path, dest: &Path, held: Option<&Destination>, bytes: &[u8], mode: u32) -> bool {
+            !matches!(self.fault(dest), Some(Fault::Unreadable)) && Disk.same(root, dest, held, bytes, mode)
         }
         fn rename_new(&self, from: &Path, to: &Path, shown: &Path) -> io::Result<()> {
             let n = {
@@ -7421,6 +8683,12 @@ mod tests {
             match self.fault(shown).or_else(|| self.fault(shown.parent()?)) {
                 Some(Fault::Rename) => Err(io::Error::other("the disk is full")),
                 _ => rename_new(from, to),
+            }
+        }
+        fn lock_folder(&self, folder: &File, dest: &Path) -> io::Result<()> {
+            match self.fault(dest) {
+                Some(Fault::Lock(error)) => Err(io::Error::from_raw_os_error(error)),
+                _ => Disk.lock_folder(folder, dest),
             }
         }
         fn lock(&self, path: &Path) -> io::Result<std::fs::File> {

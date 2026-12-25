@@ -1086,7 +1086,7 @@ impl View for Desktop {
 
     fn dropped(&mut self, drop: Dropped, cx: &mut Cx<Self>) {
         let Some(target) = DropTarget::parse(&drop.target) else { return };
-        let paths = drop.paths();
+        let paths = items::dropped_paths(&drop);
         let desk = desktop_dir();
         let dest = match target {
             DropTarget::Trash => {
@@ -1227,6 +1227,7 @@ fn trash_item() -> Item {
         app_icon: None,
         downloading: None,
         leads_out: None,
+        ident: None,
         launcher: None,
         shown: Default::default(),
     });

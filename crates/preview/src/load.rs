@@ -667,10 +667,13 @@ mod tests {
         let empty = dir.path().join("empty.txt");
         let link = dir.path().join("linked.txt");
         let cut = dir.path().join("cut.txt");
+        let script = dir.path().join("backup.sh");
         let binary = dir.path().join("binary.unknown");
         File::create(&empty).unwrap();
         std::os::unix::fs::symlink(&empty, &link).unwrap();
         std::fs::write(&cut, b"caf\xc3").unwrap();
+        std::fs::write(&script, "echo done\n").unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         std::fs::write(&binary, b"words\0more").unwrap();
         let preview = |path: &Path| {
             let mut updates = Vec::new();
@@ -683,6 +686,7 @@ mod tests {
         }
         assert!(matches!(preview(&cut).as_slice(), [Update::Body(Body::Text(t))] if t.lines == ["caf\u{FFFD}"]), "the cut character wasn't shown as text");
         assert!(matches!(preview(&binary).as_slice(), [Update::Body(Body::Card { .. })]));
+        assert!(matches!(preview(&script).first(), Some(Update::Body(Body::Text(t))) if t.lines == ["echo done"]), "a script that can be run isn't shown as text");
     }
 
     #[test]

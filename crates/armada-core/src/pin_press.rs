@@ -105,9 +105,7 @@ impl ArmadaEngine {
         drop(held);
         if any {
             self.press_owed(tree, handle);
-            if let Ok(pins) = self.db.list_pins(tree) {
-                self.pins_pushed(tree, &pins);
-            }
+            let _ = self.pins_told(tree);
         }
     }
 
@@ -152,9 +150,7 @@ impl ArmadaEngine {
         if due.is_empty() {
             return;
         }
-        if let Ok(pins) = self.db.list_pins(tree) {
-            self.pins_pushed(tree, &pins);
-        }
+        let _ = self.pins_told(tree);
         let _ = self.keep_own_words(tree, handle, &unanswered_words(tree, &due), InboxKind::PressUnanswered);
     }
 }

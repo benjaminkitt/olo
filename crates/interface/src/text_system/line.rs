@@ -81,6 +81,29 @@ impl ShapedLine {
         Self { layout, text: self.text.clone(), decoration_runs: self.decoration_runs.clone() }
     }
 
+    /// Olo: the line with what is in `ranges` of its text (bytes, in order, apart) in `color`.
+    /// Nothing is shaped again, so no glyph moves.
+    pub fn inked(&self, ranges: &[std::ops::Range<usize>], color: Hsla) -> Self {
+        let mut decoration_runs = DecorationRuns::with_capacity(self.decoration_runs.len() + 2 * ranges.len());
+        let (mut at, mut next) = (0, 0);
+        for run in &self.decoration_runs {
+            let end = at + run.len as usize;
+            while at < end {
+                while ranges.get(next).is_some_and(|r| r.end <= at) {
+                    next += 1;
+                }
+                let (to, inside) = match ranges.get(next) {
+                    Some(r) if r.start <= at => (r.end.min(end), true),
+                    Some(r) => (r.start.min(end), false),
+                    None => (end, false),
+                };
+                decoration_runs.push(DecorationRun { len: (to - at) as u32, color: if inside { color } else { run.color }, ..run.clone() });
+                at = to;
+            }
+        }
+        Self { layout: self.layout.clone(), text: self.text.clone(), decoration_runs }
+    }
+
     /// Paint the line of text to the p.
     pub fn paint(&self, origin: Point<Pixels>, line_height: Pixels, p: &mut Painter) -> Result<()> {
         paint_line(origin, &self.layout, "", line_height, TextAlign::default(), None, &self.decoration_runs, &[], p)?;

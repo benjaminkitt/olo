@@ -41,7 +41,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use olo_armada_proto::PinInfo;
+use olo_armada_proto::activity::{PinCounted, PinNew};
 use olo_armada_proto::pin_source::{PinSource, SourceAsk};
+use olo_armada_proto::pin_view::controls::Controls;
 use olo_kit::{
     ClipboardItem, MouseDownEvent, Pixels, Point, ScrollHandle,
     widgets::{BBox, Graph, ScrollView, Series, WrapColumn, WrapTable, separator},
@@ -59,25 +61,55 @@ pub(crate) use pin_files::FilesMsg;
 mod blocks;
 // (What became of a press, said at the control pressed.)
 mod press;
+// (A pin's words that may hold links.)
+mod words;
+// (A pin's lists: their meters, and the items past `show` folded.)
+mod rows;
+// (The board: its bands, each pin's look, a pin folded to its line.)
+mod board;
+// (The Comments pane: a thread a pin.)
+pub(crate) mod comments;
+// (Find in Pins: its bar, its matches, its marks.)
+mod find;
+pub(crate) use find::{FindMsg, SavedFind};
+// (The folds this window keeps itself, a project's.)
+mod folds;
+pub(crate) use folds::FoldsHere;
+// (What a person has put in the pins' controls, each pin's own.)
+mod forms;
+use forms::ControlOf;
+pub use forms::PinOf;
 // (A pin's attach blocks: what a person attaches, held for the pin and its owner.)
 #[path = "pin_attach.rs"]
 pub(crate) mod pin_attach;
 
 /// What the tab keeps between two drawings of it: what the person has put in each pin's
-/// controls, by pin and by the control's id, and each table's list.
+/// controls, by pin ([`PinOf`]) and by the control's id, and each table's list.
 #[derive(Default)]
 pub struct PinsPane {
     keys: Vec<PinKeys>,
     /// No pin's button is the window's default: the window asks something across it (the
     /// settings notice's Start Fresh?), whose answer is.
     pub(crate) defaults_held: bool,
-    fields: HashMap<(String, String), Child<TextField>>,
+    fields: HashMap<ControlOf, Child<TextField>>,
     /// Only the enabled buttons in the current drawing can take Return.
-    buttons: HashMap<String, Vec<PinsMsg>>,
-    enter_hint: Option<(String, String)>,
-    checks: HashMap<(String, String), bool>,
-    choices: HashMap<(String, String), usize>,
-    tables: HashMap<(String, usize), ListModel>,
+    buttons: HashMap<PinOf, Vec<PinsMsg>>,
+    enter_hint: Option<ControlOf>,
+    checks: HashMap<ControlOf, bool>,
+    /// The option chosen in each select, by its words as a press says them, and the one the
+    /// person last saw in it: another while its pin doesn't have the one chosen. A press sends
+    /// the one seen, also once the select is folded away with its section.
+    choices: HashMap<ControlOf, String>,
+    seen: HashMap<ControlOf, String>,
+    /// The selects of the pin being drawn that show the person's choice.
+    show_choice: HashSet<String>,
+    tables: HashMap<(PinOf, usize), ListModel>,
+    /// The controls each pin was last drawn with, and those of the pin being drawn.
+    drawn: HashMap<PinOf, Controls>,
+    asks: Controls,
+    /// The pins may not be those the host has: its list of them failed, or they are from a
+    /// connection since lost. None of their buttons is pressed till it says.
+    pub(crate) unsure: bool,
     /// How the person sorted each pin's table, by its list's id ("pin/PROJECT/PIN/table-N":
     /// neither a project's id nor a pin's name has a "/"): the title of the column as its
     /// agent gave it, and ascending (kept with the window's other tables' sorts). A pin's
@@ -102,8 +134,9 @@ pub struct PinsPane {
     grids: usize,
     /// The connections this app has taken so far: a failure met on another is tried again.
     pub(crate) link: u64,
-    /// The grid row whose cells are being drawn.
+    /// The grid row whose cells are being drawn, and what Find brings into view of it.
     row: Option<RowDrawn>,
+    row_on: Option<find::RowOn>,
     /// What is drawn came out of the pin's data, not its view: its words are as they are,
     /// never read against the data again.
     literal: bool,
@@ -111,8 +144,8 @@ pub struct PinsPane {
     copied: Option<String>,
     /// Each command block's scroller and its longest line, by pin and place.
     commands: HashMap<(String, usize), CommandKept>,
-    /// The connection its pictures are fetched on and its buttons pressed through, and
-    /// the tree the pins are of (the app's, as it draws them).
+    /// The connection its pictures are fetched on and its buttons pressed through (the
+    /// app's, as it draws them), and the tree the pins are of.
     pub(crate) conn: Option<Arc<crate::transport::ArmadaConn>>,
     pub(crate) tree: Option<String>,
     /// While a pin is drawn for its agent (`pin_draw`): what each block decided to fit
@@ -125,7 +158,7 @@ pub struct PinsPane {
     /// in a pin drawn for its agent, which names them.
     pub(crate) me: Option<String>,
     /// Pins whose Update Now is on its way: their foot says so, until the daemon answers.
-    updating: std::collections::HashSet<String>,
+    updating: HashSet<PinOf>,
     /// Stop Updating's alert, while it is open: its serial, the pin, its window; and, for
     /// the tests, what it says.
     stopping: Option<Stopping>,
@@ -134,28 +167,109 @@ pub struct PinsPane {
     /// Each `time` block's words (and a step's `since`), by pin and place: a view of its own,
     /// so as its age's words change only they are said again (`blocks::PinTime`).
     times: HashMap<(String, usize, usize), Child<blocks::PinTime>>,
-    /// Whether the host keeps a section's fold (`PINS_SECTION_FOLDS`); and where it doesn't,
-    /// the folds made in this window, by pin and section id, gone with it.
+    /// Whether the host keeps a section's fold (`PINS_SECTION_FOLDS`); and what the person
+    /// folded and opened that it keeps none of, by pin and what the fold is kept by
+    /// ([`FoldsHere`]), gone with the window.
     pub(crate) sections_kept: bool,
     sections_here: HashMap<(String, String), bool>,
+    /// Where the host keeps no person's own folds (older than `board_kept`): what a link or
+    /// Find opened for the person, by pin and its part (`""`: the pin itself), open in this
+    /// window alone till they fold it. To its host it would be opened for everyone.
+    opened_here: HashSet<(String, String)>,
+    /// The project's pins as they last came, while the window has none for a listing whose pins
+    /// its host failed to read: what the folds kept by their places are of, till they come again.
+    folds_of: Option<Vec<PinInfo>>,
+    /// Whether the host keeps a list's fold too (`PINS_LIST_FOLDS`).
+    pub(crate) lists_kept: bool,
+    /// Whether the host keeps the board (`PINS_BOARD`): its bands, where each pin sits and
+    /// how it looks, and each person's own folds.
+    pub(crate) board_kept: bool,
+    /// Whether it keeps a thread of comments a pin (`PINS_COMMENTS`).
+    pub(crate) comments_kept: bool,
+    /// The project's bands, as the board draws them.
+    pub(crate) bands: Rc<Vec<olo_armada_proto::pin_board::PinBand>>,
+    /// The Comments pane.
+    pub(crate) comments: comments::Comments,
+    /// Find's bar, while it is open, and what it marks as the board is drawn.
+    find: Option<find::PinFind>,
+    find_marks: Option<find::Marks>,
+    /// The path of the block being drawn, the child indexes from its view's top: which of two
+    /// matches that read the same it is.
+    path: Vec<usize>,
+    /// The press being heard is on the latch of something Find holds open.
+    latch_pressed: Rc<std::cell::Cell<bool>>,
+    /// The pin under the pointer, and the last pin ⌘' brought into view.
+    pointer: Option<String>,
+    asked_last: Option<String>,
+    /// Where each pin was laid out, from the top of what the tab scrolls, and how tall: to
+    /// know which of the pins that changed are on screen.
+    placed: HashMap<String, (f32, f32)>,
+    /// The changed pins on screen whose dot goes once they have been there a moment, by name,
+    /// and how many were timed so far.
+    glimpsed: HashMap<String, Glimpse>,
+    glimpses: u64,
+    /// How often a place a link may go to (a pin, or a part of one that folds) has come or
+    /// gone (`pins_replaced`).
+    places: u64,
+    /// How often a section or list may have been folded or opened, for the person
+    /// (`part_folded`, `pins_replaced`): where what a pin shows is by its folds, it may show
+    /// other words.
+    folds: u64,
+    /// How often what each pin shows has changed since this window had it (`pins_replaced`).
+    /// Its times can't say: two changes may come in one millisecond.
+    changes: HashMap<String, u64>,
+    /// How long that is, in a test ([`SEEN_FOR`]).
+    #[cfg(test)]
+    seen_for: Option<std::time::Duration>,
+    /// In a test that says itself when a moment has passed: those timed, waiting for that.
+    #[cfg(test)]
+    moments: Option<VecDeque<PinsMsg>>,
     /// Whether the host keeps that a press's item was acted on (`PinPress::acted`,
     /// `PINS_FEEDBACK`): then a grid row's or a tick's press ends by that alone, never by
     /// what its item shows now.
     pub(crate) acts_kept: bool,
-    /// The pins the person hadn't seen as they are when the tab came into view, marked by
-    /// their titles (pinned: `true`; else changed) until it is left (`ArmadaApp::pins_looked`).
-    pub(crate) marks: HashMap<String, bool>,
+    /// The pins the person hasn't seen as they are, by name, as the host last said
+    /// (`ActivityPage::pins_new`): each has its dot, and counts in the sidebar, till it is
+    /// seen (`ArmadaApp::pins_seen`).
+    pub(crate) marks: HashMap<String, PinNew>,
+    /// The pins this window has told its host are seen, and hasn't heard back of, or whose
+    /// news may still be in a list asked for before the host heard: their dots stay gone.
+    told_seen: Vec<Told>,
+    tellings: u64,
     /// A pin to bring into view once the tab is next laid out (a note about it pressed).
     pub(crate) reveal: Option<String>,
+    /// Where the last link followed goes.
+    landing: Option<Landing>,
     anchor_top: Option<Pixels>,
     restore_offset: Option<f32>,
-    /// How many times a pin was asked to be brought into view: the key of its holder while
-    /// it waits, new at each, so it is a node of its own, laid out anew (one matched to the
-    /// box's own node by its place hadn't moved, and never said where it was).
+    /// How many times a pin was asked to be brought into view: the key of the node over it
+    /// that says where it is, new at each, so it is laid out anew (one there before hadn't
+    /// moved, and never said where it was).
     reveals: u64,
     /// Each pin owner's program and whether it runs, for its press's line (a receipt in
     /// words): the tab's, as it draws. None for a pin drawn for its agent.
     pub(crate) owners: HashMap<String, (CliKind, bool)>,
+    /// The words that hold links, a view each, by pin and place (`words`): kept as `times`
+    /// are, so a link's hover and keyboard stay as the pins are drawn again.
+    link_views: HashMap<(String, usize, u32), Child<olo_kit::widgets::LinkText>>,
+    /// What the pin being drawn may still have: links, and blocks read in the sections folded.
+    left: olo_armada_proto::pin_view::links::Left,
+    /// The grid cells of bare words drawn so far in the pin: each one's place among its
+    /// words that may hold links.
+    cell_words: u32,
+    /// The sizes the pin being drawn is set in.
+    set: words::Set,
+    /// The words of the block being drawn make no links: they are the app's (`"words": "app"`),
+    /// or past the last Find reads of a pin's folded sections.
+    no_links: bool,
+    /// It is in a section that Find alone holds open: each block in it is one of those read of
+    /// the pin's folded sections (`left.folded`), as Find reads it.
+    held_open: bool,
+    /// How many of the blocks drawn before it are in such sections: what comes after one stands
+    /// where it does with that folded.
+    held_blocks: usize,
+    /// The project's pins, as the tab draws them: what a link to a place may go to.
+    pub(crate) project: Rc<Vec<PinInfo>>,
     /// What the person attached to each attach block, by its slot: this app's alone until
     /// a press sends it.
     attached: HashMap<crate::attachments::PinSlot, pin_attach::Held>,
@@ -166,19 +280,55 @@ pub struct PinsPane {
     /// Why the attach blocks of the pin being drawn can't take files, where they can't (the
     /// app's, as it draws each pin; none in a pin drawn for its agent).
     attach_why: Option<String>,
-    /// What goes with a press on its way, by block: taken out of the block while it goes, as
-    /// the bar's files are, and back on it where the press doesn't go.
-    pressing: HashMap<crate::attachments::PinSlot, pin_attach::Held>,
+    /// What goes with a press on its way, by its serial, and by block: taken out of the block
+    /// while it goes, as the bar's files are, and back on it where the press doesn't go.
+    pressing: HashMap<u64, Vec<(crate::attachments::PinSlot, pin_attach::Held)>>,
     /// How far putting a press's files in its owner's folder is, by block.
     attach_progress: HashMap<crate::attachments::PinSlot, crate::transfers::Progress>,
     /// Why a press with a block's files didn't go, said on the block till it changes.
     attach_said: HashMap<crate::attachments::PinSlot, String>,
 }
 
+/// A changed pin on screen: the changes it has been there with (its news on the host, how
+/// far the host counts them, and how often what it shows changed here), and which timing it is.
+struct Glimpse {
+    seqs: Vec<u64>,
+    to: Option<u64>,
+    changes: u64,
+    nth: u64,
+    /// The host couldn't be told it was seen: its dot is back, and it is timed again as its
+    /// host next lists the news, or as it comes back on screen. (At once, a host that keeps
+    /// refusing would be asked for ever.)
+    refused: bool,
+}
+
+/// Pins told to the host as seen.
+struct Told {
+    nth: u64,
+    pins: Vec<PinNew>,
+    /// How far each of their counted changes went as they were drawn.
+    to: Vec<PinCounted>,
+    /// The host has heard: the last list of news asked of it before that.
+    heard: Option<u64>,
+}
+
+/// Where a link in a pin's words went: to pin `pin`, or to `part` of it.
+struct Landing {
+    pin: String,
+    /// The section's id, or that of a list that folds itself.
+    part: Option<String>,
+    /// The part whose latch has the keyboard (none: the pin's own).
+    latch_of: Option<String>,
+    /// That part isn't brought into view yet.
+    seeks: Rc<std::cell::Cell<bool>>,
+    /// Its latch, or the pin's, where the link was opened from the keyboard.
+    latch: Option<olo_kit::FocusHandle>,
+}
+
 /// Stop Updating's alert, open.
 pub(crate) struct Stopping {
     serial: u64,
-    pin: String,
+    pin: PinOf,
     window: Option<olo_kit::LocalWindow<olo_kit::widgets::Alert>>,
     #[cfg(test)]
     said: String,
@@ -189,6 +339,9 @@ pub(crate) struct Stopping {
 const ROW_SHARE: f32 = 84.0;
 /// The least a progress bar is beside its figure: less, and the figure goes under it.
 const BAR_LEAST: f32 = 40.0;
+/// How far a stat's line is under its figure's box, and a divider's rule after its label.
+const STAT_DETAIL_UNDER: f32 = 2.0;
+const DIVIDER_GAP: f32 = 8.0;
 /// The least a table's column is, where its view gives it no width.
 const TABLE_COLUMN_LEAST: f32 = 48.0;
 /// The most points a chart's series has: the rest aren't drawn.
@@ -201,10 +354,11 @@ fn clean(words: &str, most: usize) -> String {
 
 /// A small label (a stat's, a field's) as it is drawn `width` across: on one line where it
 /// fits; else on two, as many words on the first as fit, the second cut where a word ends;
-/// a first word wider than the line, cut. And what was done, where it wasn't one line.
-fn label_lines(label: String, width: f32) -> (Element, Option<&'static str>) {
-    let measure = |t: &str| f32::from(style::text_width(SharedString::from(t.to_owned()), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL)));
-    let line = |t: String| StringView::new(t).small(true).dim(true).cut_words(true).height(m::LABEL_ROW).into_element();
+/// a first word wider than the line, cut. And what was done, where it wasn't one line. In
+/// its pin's small size, `size`.
+fn label_lines(label: String, width: f32, size: f32) -> (Element, Option<&'static str>) {
+    let measure = |t: &str| f32::from(style::text_width(SharedString::from(t.to_owned()), size, style::ui_font(FontWeight::NORMAL)));
+    let line = |t: String| StringView::new(t).size(size).dim(true).cut_words(true).height(m::LABEL_ROW).into_element();
     if label.is_empty() || measure(&label) <= width {
         return (line(label), None);
     }
@@ -244,9 +398,10 @@ fn paused_said(by: &str, me: Option<&str>) -> String {
 }
 
 /// `text` in at most two lines `width` across, small: the first as many words as fit, the
-/// second the rest, cut where a word ends; and whether anything was cut.
-fn two_lines(text: &str, width: f32) -> (Vec<String>, bool) {
-    let measure = |t: &str| f32::from(style::text_width(SharedString::from(t.to_owned()), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL)));
+/// second the rest, cut where a word ends; and whether anything was cut. In the small size
+/// its pin has, `size`.
+fn two_lines(text: &str, width: f32, size: f32) -> (Vec<String>, bool) {
+    let measure = |t: &str| f32::from(style::text_width(SharedString::from(t.to_owned()), size, style::ui_font(FontWeight::NORMAL)));
     let words: Vec<&str> = text.split_whitespace().collect();
     let mut lines = Vec::new();
     let mut at = 0;
@@ -352,6 +507,8 @@ const MOST_RUNS_SAID: usize = 56;
 
 /// How long a command's Copy says "Copied".
 const COPIED_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long a changed pin is on screen, unfolded, before its dot goes.
+const SEEN_FOR: std::time::Duration = std::time::Duration::from_millis(1500);
 
 // Only controls in the current drawing can receive a shortcut. A folded
 // section, for example, keeps its fields but cannot take the keyboard.
@@ -367,7 +524,7 @@ struct PinKeys {
 }
 
 enum PinControl {
-    Field((String, String)),
+    Field(ControlOf),
     Handle(olo_kit::FocusHandle),
 }
 
@@ -440,12 +597,24 @@ impl ArmadaApp {
         let fold = match t.section {
             Some((_, true)) => "Expand Section",
             Some((_, false)) => "Collapse Section",
-            None if t.pin.is_some_and(PinInfo::is_folded) => "Expand Pin",
+            None if t.pin.is_some_and(|p| self.pins_pane.folded(p)) => "Expand Pin",
             None => "Collapse Pin",
         };
         let version = self.status.as_ref().map_or(0, |s| s.pins);
-        menu.item(fold, "pins.fold")
+        let resolved = t.pin.is_some_and(|p| p.resolved.is_some());
+        menu.item("Comment…", "pins.comment")
+            .enabled(self.pins_comments_kept() && self.pin_in_reach(cx).is_some())
+            .separator()
+            .item(fold, "pins.fold")
             .enabled(t.section.is_some() || t.pin.is_some() && version >= olo_armada_proto::PINS_FOLD)
+            .item("Copy Link", "pins.link")
+            .enabled(t.pin.is_some())
+            .item("Copy as Text", "pins.text")
+            .enabled(t.pin.is_some())
+            .separator()
+            .item(if resolved { "Reopen Pin" } else { "Resolve Pin" }, "pins.resolve")
+            .enabled(t.pin.is_some() && self.pins_board_kept())
+            .separator()
             .item("Full Width", "pins.width")
             .checked(t.pin.is_some_and(PinInfo::is_wide))
             .enabled(t.pin.is_some() && version >= 1)
@@ -469,7 +638,7 @@ impl ArmadaApp {
             .enabled(self.pin_save_stops_here())
             .separator()
             .item("Update Now", "pins.update")
-            .enabled(source.is_some() && t.pin.is_some_and(|p| !self.pins_pane.updating.contains(&p.name)))
+            .enabled(source.is_some() && t.pin.is_some_and(|p| !self.pins_pane.is_updating(p)))
             .item(if paused { "Resume Updates" } else { "Pause Updates" }, "pins.pause")
             .enabled(source.is_some())
             .item("Stop Updating…", "pins.stop")
@@ -502,9 +671,12 @@ impl ArmadaApp {
         let msg = match command {
             "pins.fold" => match t.section {
                 Some((id, folded)) => PinsMsg::FoldSection(name, id.to_owned(), !folded),
-                None => PinsMsg::Fold(vec![name], Some(!pin.is_folded())),
+                None => PinsMsg::Fold(vec![name], Some(!self.pins_pane.folded(pin))),
             },
             "pins.width" => PinsMsg::Place(name, !pin.is_wide()),
+            "pins.link" => PinsMsg::CopyLink(name),
+            "pins.text" => PinsMsg::CopyText(name),
+            "pins.resolve" => PinsMsg::Resolve(name, pin.resolved.is_none()),
             "pins.copy" | "pins.picture" => {
                 let Some(msg) = (if command == "pins.copy" { t.copy } else { t.picture }) else { return false };
                 msg.clone()
@@ -531,23 +703,36 @@ impl ArmadaApp {
 
 impl PinsPane {
     fn progress_bar(label: &str, figure: &str, fraction: Option<f32>) -> Element {
+        Self::bar_canvas(label, figure, fraction, None).flex_1().min_w(px(BAR_LEAST)).h(px(m::LABEL_ROW)).into_element()
+    }
+
+    /// A pin's bar, 8 points high across the middle of its box: filled to `fraction` (none:
+    /// a band sweeping across it) in the neutral slate, or in `tone`'s fill (`warning`'s
+    /// amber, `error`'s failure red), its figure saying it too. Agents read it as a bar
+    /// named `label`, `figure` its value, and the tone's word where it has one.
+    fn bar_canvas(label: &str, figure: &str, fraction: Option<f32>, tone: Option<&'static str>) -> Element {
         let (named, read): (SharedString, SharedString) = (label.to_owned().into(), figure.to_owned().into());
         canvas(move |g, b| {
             let p = theme::palette();
-            let slate = if p.mode == ThemeMode::Dark { [0x8C, 0x9D, 0xB3, 0xFF] } else { [0x5E, 0x6E, 0x84, 0xFF] };
+            let fill = match tone {
+                Some("warning") => crate::WARNING_AMBER,
+                Some("error") => p.failure,
+                _ if p.mode == ThemeMode::Dark => [0x8C, 0x9D, 0xB3, 0xFF],
+                _ => [0x5E, 0x6E, 0x84, 0xFF],
+            };
             let bar = style::snap(g, Bounds::from_corners(point(b.left(), b.center().y - px(4.0)), point(b.right(), b.center().y + px(4.0))));
             if let Some(fraction) = fraction {
-                level_bar(g, bar, fraction, Some(style::c(slate)), &p);
+                level_bar(g, bar, fraction, Some(style::c(fill)), &p);
             } else {
-                olo_kit::widgets::status::busy_bar(g, bar, 0.0, Some(style::c(slate)), &p);
+                olo_kit::widgets::status::busy_bar(g, bar, 0.0, Some(style::c(fill)), &p);
             }
-            g.agent(olo_kit::agent::Node { role: "ProgressBar", name: Some(named.clone()), value: Some(read.clone()), bounds: b, enabled: true, ..Default::default() });
+            let read = match tone {
+                Some(tone) => SharedString::from(format!("{read}, {tone}")),
+                None => read.clone(),
+            };
+            g.agent(olo_kit::agent::Node { role: "ProgressBar", name: Some(named.clone()), value: Some(read), bounds: b, enabled: true, ..Default::default() });
         })
-        .paint_key(style::key(("pin-progress", fraction.map(f32::to_bits), &label, &figure)))
-        .flex_1()
-        .min_w(px(BAR_LEAST))
-        .h(px(m::LABEL_ROW))
-        .into_element()
+        .paint_key(style::key(("pin-progress", fraction.map(f32::to_bits), &label, &figure, tone)))
     }
 
     // Keep one complete report above the board even in a horizontal third.
@@ -594,20 +779,35 @@ impl PinsPane {
         PinsPane { sorts, ..Default::default() }
     }
 
-    /// The pins' text fields ([`ArmadaApp::edit_field`]).
+    /// The text fields of the pins shown ([`ArmadaApp::edit_field`]): another project's may
+    /// have the keyboard still, and what Edit pasted would go in one nobody sees.
     pub(crate) fn fields(&self) -> impl Iterator<Item = &Child<TextField>> {
-        self.fields.values()
+        self.fields.iter().filter(|((of, _), _)| self.is_here(of)).map(|(_, field)| field).chain(self.find.iter().map(find::PinFind::field))
     }
+
+    /// Whether `pin`'s Update Now is on its way.
+    fn is_updating(&self, pin: &PinInfo) -> bool {
+        self.updating.contains(&self.of(pin))
+    }
+}
+
+/// When a pin's source was asked of: on which connection, in which visit to the project
+/// (`project_generation`), and after how many of the host's pushes (`Pushed::ask`).
+#[derive(Clone)]
+pub struct SourceAsked {
+    from: std::sync::Weak<crate::transport::ArmadaConn>,
+    project: u64,
+    at: u64,
 }
 
 #[derive(Clone)]
 pub enum PinsMsg {
-    Check(String, String, bool),
-    Choose(String, String, usize),
+    Check(PinOf, String, bool),
+    Choose(PinOf, String, String),
     /// A pin's button: the pin, the action it says, the grid row it is in (its grid's
     /// place in the pin, its key), and its id.
     Press {
-        pin: String,
+        pin: PinOf,
         action: String,
         row: Option<(usize, String)>,
         button: String,
@@ -615,7 +815,7 @@ pub enum PinsMsg {
     /// A `tick` block ticked or unticked: the pin, the tick's id and action, and the value
     /// the person gave it. A press of its own, sent with that value alone.
     Tick {
-        pin: String,
+        pin: PinOf,
         id: String,
         action: String,
         on: bool,
@@ -626,8 +826,6 @@ pub enum PinsMsg {
     Sent {
         serial: u64,
         sent: Result<Option<olo_armada_proto::SendReceipt>, Option<(String, String)>>,
-        /// The attach blocks whose files went with it.
-        files: Vec<crate::attachments::PinSlot>,
     },
     /// The person's Got It to what a pin asks of them.
     GotIt(String),
@@ -648,11 +846,29 @@ pub enum PinsMsg {
     DrawnAgain(u64, f32, f32, usize),
     /// Where a pin sits, the person's choice: across the whole tab, or in the columns.
     Place(String, bool),
+    /// A band (Resolved: `""`) folded (`true`) or opened, for the person.
+    FoldBand(String, bool),
+    /// The Comments pane shown at a pin's card (`Some`), or shown or put away (`None`);
+    /// `true` to write in it, its field focused.
+    ShowComments(Option<String>, bool),
+    /// What is done in the Comments pane.
+    Thread(comments::ThreadMsg),
+    /// A pin resolved (`true`) or reopened.
+    Resolve(String, bool),
+    /// A link to a pin copied, as `[Title](pin:NAME)`.
+    CopyLink(String),
+    /// A pin's words copied as plain text.
+    CopyText(String),
+    /// What is done in Find's bar.
+    Find(FindMsg),
+    /// The changed pins timed together (each one's name, and which timing it is) have had
+    /// their moment on screen.
+    Glimpsed(Vec<(String, u64)>),
     /// A pin's table sorted by the person (its list's id): by the column of that title,
     /// and ascending; none, as its agent gave it.
     TableSorted(String, Option<(String, bool)>),
     Typed,
-    Entered(String, String),
+    Entered(PinOf, String),
     /// A pin's files saved, opened or shown (`pin_files`).
     Files(FilesMsg),
     /// A picture's bytes came, checked (by its SHA-256), or why not.
@@ -672,26 +888,29 @@ pub enum PinsMsg {
     StopUpdating(String),
     /// Stop Updating's alert answered: its serial, and whether Stop Updating was chosen.
     StopAnswered(u64, bool),
-    /// The daemon's answer to a source's ask: the pin, what was asked, of which project, and
-    /// the project's pins as they are now, or the refusal in its words (none: the
-    /// connection's trouble, said on the status line).
+    /// The daemon's answer to a source's ask: the pin, what was asked, and when; its project's
+    /// pins as they are now, or the refusal in its words (none: the connection's trouble,
+    /// said on the status line).
     SourceAnswered {
-        pin: String,
+        pin: PinOf,
         ask: SourceAsk,
-        tree: String,
+        asked: SourceAsked,
         answer: Result<Vec<PinInfo>, Option<String>>,
     },
     /// An attach block's (`pin_attach`).
     Attach(crate::attachments::AttachMsg),
+    /// A link to a place opened in a pin's words: the pin, where it goes as written (`#ID`,
+    /// `pin:NAME`, `pin:NAME#ID`), and whether from the keyboard.
+    Go(String, String, bool),
 }
 
 // (A view read with its data as every app draws it, and as the daemon says what its caps
 // cut: one copy, in the protocol's crate.)
-use olo_armada_proto::pin_view::{DEEPEST, MOST_BLOCKS, MOST_ITEM, MOST_LABEL, MOST_LIST_ITEMS, MOST_TEXT, bound_value, prop, prop_flag, prop_number, prop_text, said, shown, unseen};
+use olo_armada_proto::pin_view::{
+    DEEPEST, MOST_BLOCKS, MOST_ITEM, MOST_LABEL, MOST_TABLE_ROWS, MOST_TEXT, bound_value, command_line, command_lines, left_out, prop, prop_flag, prop_number, prop_text, said, shown, unseen,
+};
 
-/// The most lines a command shows (one longer isn't offered to copy), and the most it is
-/// high, scrolled past that.
-const COMMAND_LINES: usize = 500;
+/// The most lines a command is high, scrolled past that.
 const COMMAND_ROWS: usize = 12;
 
 /// Whether `c` is a letter of a script written right to left. The kit draws a line's words
@@ -699,28 +918,6 @@ const COMMAND_ROWS: usize = 12;
 /// a line that holds one doesn't read in the order it is copied.
 fn right_to_left(c: char) -> bool {
     matches!(unicode_bidi::bidi_class(c), unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL)
-}
-
-/// A command's line as it is drawn: a tab to the next eighth column, and each character
-/// that doesn't show ([`unseen`]) as itself, "<U+202E>".
-fn shown_line(line: &str) -> String {
-    let mut out = String::new();
-    let mut column = 0;
-    for c in line.chars() {
-        if c == '\t' {
-            let to = (column / 8 + 1) * 8;
-            out.extend(std::iter::repeat_n(' ', to - column));
-            column = to;
-        } else if unseen(c) {
-            let mark = format!("<U+{:04X}>", u32::from(c));
-            column += mark.chars().count();
-            out.push_str(&mark);
-        } else {
-            out.push(c);
-            column += 1;
-        }
-    }
-    out
 }
 
 /// The widest a chart is drawn in a wide pin, in points.
@@ -740,15 +937,15 @@ fn is_buttons(cell: &Value) -> bool {
 
 /// The size of the words a grid's cell begins with, and whether they are monospaced; none
 /// where it begins with anything else (a button, a picture, a chart) or holds nothing.
-fn first_words(cell: &Value) -> Option<(f32, bool)> {
+fn first_words(cell: &Value, set: words::Set) -> Option<(f32, bool)> {
     match cell {
         Value::Null => None,
-        Value::Array(blocks) => blocks.first().and_then(first_words),
+        Value::Array(blocks) => blocks.first().and_then(|cell| first_words(cell, set)),
         Value::Object(map) => match map.get("type").and_then(Value::as_str) {
-            None | Some("text") => Some((if prop_flag(cell, "small") { style::SMALL_SIZE } else { style::PLAIN_SIZE }, prop_flag(cell, "mono"))),
+            None | Some("text") => Some((if prop_flag(cell, "small") { set.small } else { set.plain }, prop_flag(cell, "mono"))),
             Some(_) => None,
         },
-        _ => Some((style::PLAIN_SIZE, false)),
+        _ => Some((set.plain, false)),
     }
 }
 
@@ -765,6 +962,29 @@ const PAIR_BESIDE: f32 = 480.0;
 const LABEL_OVER: f32 = m::TIGHT;
 
 impl ArmadaApp {
+    /// Whether the host keeps the board ([`olo_armada_proto::PINS_BOARD`]): bands, where
+    /// each pin sits and how it looks, and each person's own folds.
+    pub(crate) fn pins_board_kept(&self) -> bool {
+        self.conn.is_some() && self.status.as_ref().is_some_and(|s| s.pins >= olo_armada_proto::PINS_BOARD)
+    }
+
+    /// Whether the host keeps a thread of comments a pin ([`olo_armada_proto::PINS_COMMENTS`]).
+    pub(crate) fn pins_comments_kept(&self) -> bool {
+        self.conn.is_some() && self.status.as_ref().is_some_and(|s| s.pins >= olo_armada_proto::PINS_COMMENTS)
+    }
+
+    /// The pin `of` names, where it is one of those shown. What is pressed as the project
+    /// changes, or as its pin is made again, is of the pin that was there.
+    fn pin_here(&self, of: &PinOf) -> Option<&PinInfo> {
+        self.pins.iter().find(|pin| self.pins_pane.is_of(of, pin))
+    }
+
+    /// The pin `of` names, where a press of it can go: not while its agent updates it, nor
+    /// before the host has said that it is there still.
+    fn pin_pressed(&self, of: &PinOf) -> Option<PinInfo> {
+        self.pin_here(of).filter(|pin| pin.updating.is_none() && !self.pins_pane.unsure).cloned()
+    }
+
     pub(crate) fn pins_message(&mut self, msg: PinsMsg, cx: &mut Cx<Self>) {
         match msg {
             PinsMsg::Typed => {
@@ -773,10 +993,10 @@ impl ArmadaApp {
                 }
             }
             PinsMsg::Entered(pin, id) => {
-                if !self.page_default() || self.pins_pane.sending_on(&pin).is_some() {
+                let Some(info) = self.pin_here(&pin) else { return };
+                if !self.page_default() || self.pins_pane.sending_on(info).is_some() {
                     return;
                 }
-                let Some(info) = self.pins.iter().find(|p| p.name == pin) else { return };
                 let action = olo_armada_proto::pin_view::field_actions(info).remove(&id).flatten();
                 if let Some(action) = action
                     && let Some(buttons) = self.pins_pane.buttons.get(&pin)
@@ -801,39 +1021,39 @@ impl ArmadaApp {
                 cx.invalidate();
             }
             PinsMsg::Choose(pin, id, chosen) => {
+                self.pins_pane.seen.insert((pin.clone(), id.clone()), chosen.clone());
                 self.pins_pane.choices.insert((pin, id), chosen);
                 cx.invalidate();
             }
-            PinsMsg::Press { pin, action, row, button } => {
-                if self.pins.iter().any(|p| p.name == pin && p.updating.is_some()) {
-                    return;
-                }
+            PinsMsg::Press { pin: of, action, row, button } => {
+                let Some(info) = self.pin_pressed(&of) else { return };
                 self.pins_pane.enter_hint = None;
                 let Some(tree_id) = self.active_tree.clone() else { return };
-                // What the pin's controls hold, by their ids.
+                let pin = info.name.clone();
+                // What the pin's controls hold, by their ids: those it has now. (One its view
+                // had before is kept with what was put in it, and nobody sees it.)
+                let pane = &self.pins_pane;
+                let controls = pane.controls(&info);
+                let held = |id: &String| (of.clone(), id.clone());
                 let mut values = serde_json::Map::new();
-                for ((of, id), field) in &self.pins_pane.fields {
-                    if *of == pin {
+                // The fields it empties once it is sent.
+                let mut empties = Vec::new();
+                for (id, keeps) in &controls.fields {
+                    if let Some(field) = pane.fields.get(&held(id)) {
                         values.insert(id.clone(), Value::String(field.read(cx).text().to_owned()));
+                        empties.extend((!keeps).then(|| id.clone()));
                     }
                 }
-                for ((of, id), on) in &self.pins_pane.checks {
-                    if *of == pin {
+                for id in &controls.checks {
+                    if let Some(on) = pane.checks.get(&held(id)) {
                         values.insert(id.clone(), Value::Bool(*on));
                     }
                 }
-                if let Some(info) = self.pins.iter().find(|p| p.name == pin) {
-                    let mut options: HashMap<String, Vec<String>> = HashMap::new();
-                    collect_selects(&info.view, Some(&info.data), &mut options, 0);
-                    for ((of, id), chosen) in &self.pins_pane.choices {
-                        if *of == pin
-                            && let Some(option) = options.get(id).and_then(|o| o.get(*chosen))
-                        {
-                            values.insert(id.clone(), Value::String(option.clone()));
-                        }
+                for (id, options) in &controls.selects {
+                    if let Some(option) = pane.seen.get(&held(id)).filter(|seen| options.contains(*seen)) {
+                        values.insert(id.clone(), Value::String(option.clone()));
                     }
                 }
-                let Some(info) = self.pins.iter().find(|p| p.name == pin).cloned() else { return };
                 let owner = info.owner.clone();
                 let Some(conn) = self.conn.clone() else {
                     self.say(olo_kit::tr!("Not connected to olo-armadad.").to_owned(), true, cx);
@@ -844,15 +1064,15 @@ impl ArmadaApp {
                 let Some((grid, row)) = row else {
                     // (One press at a time a pin: pressed again, or another of its buttons,
                     // while one is on its way, nothing more is sent.)
-                    if self.pins_pane.sending_on(&pin).is_some() {
+                    if self.pins_pane.sending_on(&info).is_some() {
                         return;
                     }
                     // (What is attached to its blocks goes with it, checked again against the
                     // pin as it is shown now: what was held for another owner goes to nobody.)
-                    let Ok(files) = self.press_files(&pin, cx) else { return };
-                    let serial = self.pins_pane.local_press(&info, &action, None, button, None);
+                    let Ok(held) = self.press_files(&of, cx) else { return };
+                    let serial = self.pins_pane.local_press(&info, &action, None, button, None, empties);
+                    let files = self.pins_pane.files_pressed(serial, held);
                     let told = cx.messenger();
-                    let slots: Vec<crate::attachments::PinSlot> = files.iter().map(|(slot, _)| slot.clone()).collect();
                     let request = Request::PinAction { tree_id: tree_id.clone(), name: pin.clone(), action, values: Value::Object(values), attached: None, grid: None, ticked: None };
                     cx.work(
                         move || {
@@ -879,7 +1099,7 @@ impl ArmadaApp {
                                 }
                             }
                         },
-                        move |sent| Msg::Pins(PinsMsg::Sent { serial, sent, files: slots }),
+                        move |sent| Msg::Pins(PinsMsg::Sent { serial, sent }),
                     );
                     cx.invalidate();
                     return;
@@ -891,22 +1111,20 @@ impl ArmadaApp {
                     return;
                 }
                 values.insert("row".into(), Value::String(row.clone()));
-                let serial = self.pins_pane.local_press(&info, &action, Some((grid, row)), button, None);
+                let serial = self.pins_pane.local_press(&info, &action, Some((grid, row)), button, None, Vec::new());
                 // (A row's press carries no files: they go with the pin's own buttons.)
                 let request = Request::PinAction { tree_id, name: pin, action, values: Value::Object(values), attached: None, grid: u32::try_from(grid).ok(), ticked: None };
-                cx.work(move || send_press(&conn, request, &messenger, from), move |sent| Msg::Pins(PinsMsg::Sent { serial, sent, files: Vec::new() }));
+                cx.work(move || send_press(&conn, request, &messenger, from), move |sent| Msg::Pins(PinsMsg::Sent { serial, sent }));
                 cx.invalidate();
             }
             PinsMsg::Tick { pin, id, action, on } => {
-                if self.pins.iter().any(|p| p.name == pin && p.updating.is_some()) {
-                    return;
-                }
+                let Some(info) = self.pin_pressed(&pin) else { return };
                 let Some(tree_id) = self.active_tree.clone() else { return };
                 // (One press at a time a pin, as its buttons' are.)
-                if self.pins_pane.sending_on(&pin).is_some() {
+                if self.pins_pane.sending_on(&info).is_some() {
                     return;
                 }
-                let Some(info) = self.pins.iter().find(|p| p.name == pin).cloned() else { return };
+                let pin = info.name.clone();
                 let Some(conn) = self.conn.clone() else {
                     self.say(olo_kit::tr!("Not connected to olo-armadad.").to_owned(), true, cx);
                     cx.invalidate();
@@ -914,36 +1132,34 @@ impl ArmadaApp {
                 };
                 // (The person's tick from the press till its agent acts on it: its host keeps
                 // it, for every app.)
-                let serial = self.pins_pane.local_press(&info, &action, None, format!("pin {pin} tick {id}"), Some(on));
+                let serial = self.pins_pane.local_press(&info, &action, None, format!("pin {pin} tick {id}"), Some(on), Vec::new());
                 // (Its own value alone: a tick sends none of the pin's fields, as no form's
                 // submit.)
                 let values = serde_json::json!({ id: on });
                 let (messenger, from) = (cx.messenger(), Arc::downgrade(&conn));
                 // (Nor any file attached to the pin: those go with its own buttons.)
                 let request = Request::PinAction { tree_id, name: pin, action, values, attached: None, grid: None, ticked: Some(on) };
-                cx.work(move || send_press(&conn, request, &messenger, from), move |sent| Msg::Pins(PinsMsg::Sent { serial, sent, files: Vec::new() }));
+                cx.work(move || send_press(&conn, request, &messenger, from), move |sent| Msg::Pins(PinsMsg::Sent { serial, sent }));
                 cx.invalidate();
             }
-            PinsMsg::Sent { serial, sent, files } => {
-                let Some(own) = self.pins_pane.locals.get(&serial) else { return };
-                let (pin, of_pin) = (own.pin.clone(), own.row.is_none() && own.press.ticked.is_none());
+            PinsMsg::Sent { serial, sent } => {
                 // (What went with it gone from its blocks; not sent, back on them, and why
-                // said there: not at its button too.)
+                // said there: not at its button too. Its pin gone meanwhile, as well.)
                 let went = sent.as_ref().map(|_| ()).map_err(Clone::clone);
-                if self.press_files_ended(&files, &went, cx) {
+                let said = self.press_files_ended(serial, &went, cx);
+                let Some(own) = self.pins_pane.locals.get(&serial) else { return };
+                let (of, empties) = (own.of.clone(), own.empties.clone());
+                if said {
                     self.pins_pane.locals.remove(&serial);
                 } else {
                     self.pins_pane.local_answered(serial, &sent, &self.pins);
                 }
                 // (Its fields' words went: emptied, but where the view says to keep them. Check
-                // boxes and choices stay as they are; a row's press and a tick's send no field.)
-                if sent.is_ok() && of_pin {
-                    let mut kept = HashSet::new();
-                    if let Some(info) = self.pins.iter().find(|p| p.name == pin) {
-                        collect_kept(&info.view, &mut kept, 0);
-                    }
-                    for ((of, id), field) in &self.pins_pane.fields {
-                        if *of == pin && !kept.contains(id) {
+                // boxes and choices stay as they are; a row's press and a tick's send no field.
+                // The pin's own, though another project's of its name is shown now.)
+                if sent.is_ok() {
+                    for id in empties {
+                        if let Some(field) = self.pins_pane.fields.get(&(of.clone(), id)) {
                             field.update(cx, |f, cx| f.set_text("", cx));
                         }
                     }
@@ -955,49 +1171,64 @@ impl ArmadaApp {
                 self.run_daemon_action(Request::PinAttention { tree_id, name: pin, why: None }, String::new(), cx);
             }
             PinsMsg::Fold(names, fold) => {
-                let Some(tree_id) = self.active_tree.clone() else { return };
-                // (At once here, as the person asked; the daemon's word, when it comes, is
-                // what every app shows.)
-                for pin in self.pins.iter_mut().filter(|p| names.is_empty() || names.contains(&p.name)) {
-                    match fold {
-                        Some(fold) => pin.folds.insert(String::new(), fold),
-                        None => pin.folds.remove(""),
-                    };
+                if fold != Some(false) {
+                    self.find_folded_over(find::Folding::Pins(&names));
                 }
-                cx.invalidate();
-                // (Asked alone, with no snapshot after: the pins' own push brings what the
-                // daemon keeps. Refused, the refusal is said and the next push puts it back.)
-                let Some(conn) = self.conn.clone() else { return };
-                let (messenger, from) = (cx.messenger(), Arc::downgrade(&conn));
-                cx.work(
-                    move || match conn.call_reply(Request::PinFold { tree_id, names, fold, ids: Vec::new() }) {
-                        Ok(reply) if reply.ok => None,
-                        Ok(reply) => Some(reply.error.unwrap_or_else(|| olo_kit::words::tr("daemon error").into())),
-                        Err(trouble) => {
-                            messenger.send(Msg::CallTrouble(from, trouble));
-                            None
-                        }
-                    },
-                    |refused| Msg::Pins(PinsMsg::Refused(refused)),
-                );
+                if fold == Some(true) {
+                    // (Open only as Find holds it: folded by letting it go, nothing to keep.)
+                    match names.as_slice() {
+                        [] => self.find_lets_go(),
+                        [name] if self.pins_pane.let_go(name, None) => return cx.invalidate(),
+                        _ => {}
+                    }
+                }
+                // (Expand All Pins: the working ones, by name. A resolved one stays its line till
+                // its own latch is pressed, and none named would be every pin to the host. All
+                // of them opened at once, each is seen as it comes on screen.)
+                if fold == Some(false) && names.is_empty() {
+                    let working: Vec<String> = self.pins.iter().filter(|p| p.resolved.is_none()).map(|p| p.name.clone()).collect();
+                    if !working.is_empty() {
+                        self.fold_pins(working, fold, cx);
+                    }
+                    return;
+                }
+                // (A pin the person opens is looked at: what changed in it is seen.)
+                if fold == Some(false) {
+                    self.pins_seen(&names, cx);
+                }
+                self.fold_pins(names, fold, cx);
             }
             PinsMsg::FoldSection(pin, id, fold) => {
+                if fold {
+                    self.find_folded_over(find::Folding::Part(&pin, &id));
+                    if self.pins_pane.let_go(&pin, Some(&id)) {
+                        return cx.invalidate();
+                    }
+                }
+                self.pins_pane.opened_here.remove(&(pin.clone(), id.clone()));
                 // (Kept by the host where it keeps them: at once here, and its word, when it
                 // comes, what every app shows. A host older would fold the whole pin: the
-                // fold stays in this window.)
-                if !self.pins_pane.sections_kept {
-                    self.pins_pane.sections_here.insert((pin, id), fold);
+                // fold stays in this window. A list's, where its host keeps lists' too, and
+                // where it has an id.)
+                let list = self.pins.iter().find(|p| p.name == pin).is_none_or(|p| olo_armada_proto::pin_view::section_of(&p.view, &id).is_none());
+                if !self.pins_pane.sections_kept || (list && !self.pins_pane.lists_kept) || id.starts_with(rows::LOCAL_FOLD) {
+                    self.pins_pane.sections_here.insert((pin.clone(), id), fold);
+                    self.part_folded(&pin);
                     cx.invalidate();
                     return;
                 }
                 let Some(tree_id) = self.active_tree.clone() else { return };
+                let mine = self.pins_board_kept();
+                let me = self.config.user.handle.clone();
                 if let Some(info) = self.pins.iter_mut().find(|p| p.name == pin) {
-                    info.folds.insert(id.clone(), fold);
+                    let folds = if mine { info.person_folds.entry(me).or_default() } else { &mut info.folds };
+                    folds.insert(id.clone(), fold);
                 }
+                self.part_folded(&pin);
                 cx.invalidate();
                 let Some(conn) = self.conn.clone() else { return };
                 let (messenger, from) = (cx.messenger(), Arc::downgrade(&conn));
-                let request = Request::PinFold { tree_id, names: vec![pin], fold: Some(fold), ids: vec![id] };
+                let request = Request::PinFold { tree_id, names: vec![pin], fold: Some(fold), ids: vec![id], mine, bands: Vec::new() };
                 cx.work(
                     move || match conn.call_reply(request) {
                         Ok(reply) if reply.ok => None,
@@ -1056,31 +1287,63 @@ impl ArmadaApp {
                 let view = cx.view_ref();
                 let shown = self.pins.iter().find(|p| p.name == pin);
                 let wide = shown.is_some_and(PinInfo::is_wide);
-                let folded = shown.is_some_and(PinInfo::is_folded);
+                let folded = shown.is_some_and(|p| self.pins_pane.folded(p));
+                let resolved = shown.is_some_and(|p| p.resolved.is_some());
                 let paused = shown.and_then(|p| p.source.as_ref()).is_some_and(|s| s.paused_by.is_some());
-                olo_kit::menu::context_menu(cx, self.pin_menu(&pin), at, move |command, wcx| match command {
-                    "remove" => view.send(wcx, Msg::Pins(PinsMsg::Remove(pin.clone()))),
-                    "update" => view.send(wcx, Msg::Pins(PinsMsg::Source(pin.clone(), SourceAsk::Run))),
-                    "pause" => view.send(wcx, Msg::Pins(PinsMsg::Source(pin.clone(), if paused { SourceAsk::Resume } else { SourceAsk::Pause }))),
-                    "stop" => view.send(wcx, Msg::Pins(PinsMsg::StopUpdating(pin.clone()))),
-                    "wide" => view.send(wcx, Msg::Pins(PinsMsg::Place(pin.clone(), !wide))),
-                    "fold" => view.send(wcx, Msg::Pins(PinsMsg::Fold(vec![pin.clone()], Some(!folded)))),
-                    "fold-all" => view.send(wcx, Msg::Pins(PinsMsg::Fold(Vec::new(), Some(true)))),
-                    "open-all" => view.send(wcx, Msg::Pins(PinsMsg::Fold(Vec::new(), Some(false)))),
-                    _ => {}
+                olo_kit::menu::context_menu(cx, self.pin_menu(&pin), at, move |command, wcx| {
+                    let msg = match command {
+                        "comment" => PinsMsg::ShowComments(Some(pin.clone()), true),
+                        "fold" => PinsMsg::Fold(vec![pin.clone()], Some(!folded)),
+                        "link" => PinsMsg::CopyLink(pin.clone()),
+                        "text" => PinsMsg::CopyText(pin.clone()),
+                        "resolve" => PinsMsg::Resolve(pin.clone(), !resolved),
+                        "wide" => PinsMsg::Place(pin.clone(), !wide),
+                        "update" => PinsMsg::Source(pin.clone(), SourceAsk::Run),
+                        "pause" => PinsMsg::Source(pin.clone(), if paused { SourceAsk::Resume } else { SourceAsk::Pause }),
+                        "stop" => PinsMsg::StopUpdating(pin.clone()),
+                        "remove" => PinsMsg::Remove(pin.clone()),
+                        _ => return,
+                    };
+                    view.send(wcx, Msg::Pins(msg));
                 });
+            }
+            PinsMsg::FoldBand(band, true) if self.find_lets_go_band(&band) => cx.invalidate(),
+            PinsMsg::FoldBand(band, fold) => self.fold_band(band, fold, cx),
+            PinsMsg::Find(msg) => self.find_message(msg, cx),
+            PinsMsg::Glimpsed(timed) => {
+                // (One that left the screen, or changed, was let go then, and its time with it.)
+                self.glimpses_kept(cx);
+                let glimpsed = &mut self.pins_pane.glimpsed;
+                let seen: Vec<String> = timed.into_iter().filter(|(name, nth)| glimpsed.get(name).is_some_and(|g| g.nth == *nth)).map(|(name, _)| name).collect();
+                for name in &seen {
+                    glimpsed.remove(name);
+                }
+                self.pins_seen(&seen, cx);
+            }
+            PinsMsg::ShowComments(pin, write) => self.show_comments(pin, write, cx),
+            PinsMsg::Thread(msg) => self.thread_message(msg, cx),
+            PinsMsg::Resolve(pin, resolved) => {
+                let Some(tree_id) = self.active_tree.clone() else { return };
+                self.run_daemon_action(Request::PinResolve { tree_id, name: pin, resolved }, String::new(), cx);
+            }
+            PinsMsg::CopyLink(pin) => {
+                let Some(shown) = self.pins.iter().find(|p| p.name == pin) else { return };
+                let link = olo_armada_proto::pin_view::links::to_pin(&shown.title, &shown.name);
+                olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(link));
+                // (Said as Copy Reference says what it copied.)
+                self.say(olo_kit::tr!("Copied a link to the pin “{}”.", clean(&shown.title, MOST_LABEL)), false, cx);
+            }
+            PinsMsg::CopyText(pin) => {
+                let Some(shown) = self.pins.iter().find(|p| p.name == pin) else { return };
+                let text = board::pin_text(&self.pins_pane.words_shown(shown, &self.pins));
+                olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(text));
+                self.say(olo_kit::tr!("Copied the pin “{}” as text.", clean(&shown.title, MOST_LABEL)), false, cx);
             }
             PinsMsg::Remove(pin) => {
                 let Some(tree_id) = self.active_tree.clone() else { return };
+                // (What was put in it goes with it once its host says it is gone, `pins_become`:
+                // refused, the pin stays, and what is written in it.)
                 let title = self.pins.iter().find(|p| p.name == pin).map(|p| p.title.clone()).unwrap_or_else(|| pin.clone());
-                self.pins_pane.fields.retain(|(of, _), _| *of != pin);
-                self.pins_pane.checks.retain(|(of, _), _| *of != pin);
-                self.pins_pane.choices.retain(|(of, _), _| *of != pin);
-                self.pins_pane.tables.retain(|(of, _), _| *of != pin);
-                self.pins_pane.locals.retain(|_, l| l.pin != pin);
-                self.pins_pane.commands.retain(|(of, _), _| *of != pin);
-                self.pins_pane.times.retain(|(of, _, _), _| *of != pin);
-                self.pins_pane.sections_here.retain(|(of, _), _| *of != pin);
                 // (The pin of the save under way: the pins that come without it say where the
                 // save is stopped, `pin_of_save_gone`. “Removed” came after those words, with
                 // the host's answer, and took their place.)
@@ -1091,12 +1354,13 @@ impl ArmadaApp {
             PinsMsg::StopUpdating(pin) => self.stop_updating_alert(pin, cx),
             PinsMsg::StopAnswered(serial, stop) => {
                 let Some(open) = self.pins_pane.stopping.take_if(|open| open.serial == serial) else { return };
-                if stop {
-                    self.ask_source(open.pin, SourceAsk::Off, cx);
+                if stop && self.pin_here(&open.pin).is_some() {
+                    self.ask_source(open.pin.name, SourceAsk::Off, cx);
                 }
             }
-            PinsMsg::SourceAnswered { pin, ask, tree, answer } => self.source_answered(pin, ask, tree, answer, cx),
+            PinsMsg::SourceAnswered { pin, ask, asked, answer } => self.source_answered(&pin, &ask, &asked, answer, cx),
             PinsMsg::Attach(msg) => self.attach_message(msg, cx),
+            PinsMsg::Go(from, target, keyboard) => self.pins_go(&from, &target, keyboard, cx),
         }
     }
 
@@ -1109,10 +1373,26 @@ impl ArmadaApp {
     pub(crate) fn pin_menu(&self, pin: &str) -> Menu {
         let shown = self.pins.iter().find(|p| p.name == pin);
         let wide = shown.is_some_and(PinInfo::is_wide);
-        let folded = shown.is_some_and(PinInfo::is_folded);
+        let folded = shown.is_some_and(|p| self.pins_pane.folded(p));
+        let resolved = shown.is_some_and(|p| p.resolved.is_some());
         let places = self.status.as_ref().is_some_and(|s| s.pins >= 1);
         let folds = self.status.as_ref().is_some_and(|s| s.pins >= olo_armada_proto::PINS_FOLD);
-        let mut menu = Menu::new("Pin").item("Full Width", "wide").checked(wide).enabled(places);
+        // (Comment… first, its key beside it: what a person most often does to a pin.)
+        let mut menu = Menu::new("Pin").item("Comment…", "comment").keyed_as("pins.comment").enabled(self.pins_comments_kept()).separator();
+        if folds {
+            menu = menu.item(if folded { "Expand" } else { "Collapse" }, "fold").keyed_as("pins.fold");
+        }
+        menu = menu
+            .item("Copy Link", "link")
+            .item("Copy as Text", "text")
+            .separator()
+            .item(if resolved { "Reopen Pin" } else { "Resolve Pin" }, "resolve")
+            .enabled(self.pins_board_kept())
+            .separator()
+            .item("Full Width", "wide")
+            .keyed_as("pins.width")
+            .checked(wide)
+            .enabled(places);
         if !places {
             let said = match self.connection_name() {
                 crate::HostName::Here => olo_kit::tr!("Update Olo on this computer to place pins.").to_owned(),
@@ -1121,40 +1401,41 @@ impl ArmadaApp {
             };
             menu = menu.detail(said);
         }
-        if folds {
-            menu = menu.separator().item(if folded { "Expand" } else { "Collapse" }, "fold").item("Collapse All", "fold-all").item("Expand All", "open-all");
-        }
         if let Some(source) = shown.and_then(|p| p.source.as_ref()) {
             let runs = olo_kit::tr!("Runs as {}: {}", source.set_by, source.command_said());
             let runs = if runs.chars().count() > MOST_RUNS_SAID { format!("{}…", runs.chars().take(MOST_RUNS_SAID - 1).collect::<String>().trim_end()) } else { runs };
             menu = menu
                 .separator()
                 .item("Update Now", "update")
-                .enabled(!self.pins_pane.updating.contains(pin))
+                .enabled(!shown.is_some_and(|p| self.pins_pane.is_updating(p)))
                 .note(runs)
                 .item(if source.paused_by.is_some() { "Resume Updates" } else { "Pause Updates" }, "pause")
                 .item("Stop Updating…", "stop");
         }
-        menu.separator().item("Remove Pin", "remove")
+        let mut menu = menu.separator().item("Remove Pin", "remove");
+        // (The keys as the menu bar shows them: a popup isn't given its commands' keys.)
+        olo_kit::menu::resolve(std::slice::from_mut(&mut menu), true);
+        menu
     }
 
     /// `ask` of pin `pin`'s source, on a worker: its answer comes as
     /// [`PinsMsg::SourceAnswered`]. Update Now's foot says it updates until then (one at a
     /// time a pin); its answer waits for the run, its deadline at most (30 s).
     fn ask_source(&mut self, pin: String, ask: SourceAsk, cx: &mut Cx<Self>) {
-        let Some(tree) = self.active_tree.clone() else { return };
+        let Some(of) = self.pins.iter().find(|p| p.name == pin).map(|p| self.pins_pane.of(p)) else { return };
         let Some(conn) = self.conn.clone() else {
             self.say(olo_kit::words::tr("Not connected to olo-armadad.").to_owned(), true, cx);
             return;
         };
         if matches!(ask, SourceAsk::Run) {
-            if !self.pins_pane.updating.insert(pin.clone()) {
+            if !self.pins_pane.updating.insert(of.clone()) {
                 return;
             }
             cx.invalidate();
         }
         let (messenger, from) = (cx.messenger(), Arc::downgrade(&conn));
-        let request = Request::PinSource { tree_id: tree.clone(), name: pin.clone(), ask: ask.clone() };
+        let asked = SourceAsked { from: from.clone(), project: self.project_generation, at: self.pushed.ask() };
+        let request = Request::PinSource { tree_id: of.tree.clone(), name: pin, ask: ask.clone() };
         cx.work(
             move || match conn.call_reply(request) {
                 Ok(reply) if reply.ok => Ok(match reply.data {
@@ -1167,28 +1448,38 @@ impl ArmadaApp {
                     Err(None)
                 }
             },
-            move |answer| Msg::Pins(PinsMsg::SourceAnswered { pin, ask, tree, answer }),
+            move |answer| Msg::Pins(PinsMsg::SourceAnswered { pin: of, ask, asked, answer }),
         );
     }
 
-    /// The daemon's answer to `ask` of pin `pin`'s source: the pins as they are now (where
-    /// they are still the project shown), and what came of it said on the status line (a
-    /// refusal in the daemon's words).
-    fn source_answered(&mut self, pin: String, ask: SourceAsk, tree: String, answer: Result<Vec<PinInfo>, Option<String>>, cx: &mut Cx<Self>) {
+    /// The daemon's answer to `ask` of pin `pin`'s source, `asked` then: the project's pins as
+    /// they were as it answered, unless the host has told them since, and what came of it said
+    /// on the status line (a refusal in the daemon's words) while its pin is there. Once the
+    /// person has left the project it is of nothing shown, though they are back in it.
+    fn source_answered(&mut self, pin: &PinOf, ask: &SourceAsk, asked: &SourceAsked, answer: Result<Vec<PinInfo>, Option<String>>, cx: &mut Cx<Self>) {
         if matches!(ask, SourceAsk::Run) {
-            self.pins_pane.updating.remove(&pin);
+            self.pins_pane.updating.remove(pin);
         }
         cx.invalidate();
+        if asked.project != self.project_generation || !self.still_connected_by(&asked.from) {
+            return;
+        }
+        if let Ok(pins) = &answer
+            && !pins.is_empty()
+            && !self.pushed.pins_since(asked.at)
+        {
+            self.pins_came(pins.clone(), cx);
+            self.pushed.pins_loaded(asked.at);
+        }
+        if self.pin_here(pin).is_none() {
+            return;
+        }
         let pins = match answer {
             Ok(pins) => pins,
             Err(Some(why)) => return self.say(why, true, cx),
             Err(None) => return,
         };
-        let shown = self.active_tree.as_deref() == Some(tree.as_str());
-        if shown && !pins.is_empty() {
-            self.pins_came(pins.clone(), cx);
-        }
-        let Some(info) = pins.iter().find(|p| p.name == pin) else { return };
+        let Some(info) = pins.iter().find(|p| self.pins_pane.is_of(pin, p)) else { return };
         let title = clean(&info.title, MOST_LABEL);
         let (said, failed) = match ask {
             SourceAsk::Run => match info.source_state.as_ref().filter(|s| s.failing_since.is_some()).and_then(|s| s.failed.clone()) {
@@ -1209,12 +1500,8 @@ impl ArmadaApp {
         static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let Some(info) = self.pins.iter().find(|p| p.name == pin) else { return };
         let Some(source) = info.source.as_ref() else { return };
-        let said = stop_updating_said(&clean(&info.title, MOST_LABEL), source);
-        if let Some(window) = self.pins_pane.stopping.take().and_then(|open| open.window)
-            && window.is_open(cx)
-        {
-            window.close(cx);
-        }
+        let (of, said) = (self.pins_pane.of(info), stop_updating_said(&clean(&info.title, MOST_LABEL), source));
+        self.stop_updating_left(cx);
         let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let to = cx.messenger();
         // (Cancel last: the default, Return's and Escape's; Stop Updating never the default.)
@@ -1223,17 +1510,35 @@ impl ArmadaApp {
         });
         self.pins_pane.stopping = Some(Stopping {
             serial,
-            pin,
+            pin: of,
             window,
             #[cfg(test)]
             said,
         });
     }
 
+    /// Stop Updating's alert put away unanswered, where it is open.
+    pub(crate) fn stop_updating_left(&mut self, cx: &mut Cx<Self>) {
+        if let Some(window) = self.pins_pane.stopping.take().and_then(|open| open.window)
+            && window.is_open(cx)
+        {
+            window.close(cx);
+        }
+    }
+
     /// The pins as the daemon has them now, told by it or listed: [`Self::pins_replaced`],
     /// and a save whose pin is not among them says so (`pin_of_save_gone`).
     pub(crate) fn pins_came(&mut self, pins: Vec<PinInfo>, cx: &mut Cx<Self>) {
-        self.pins_replaced(pins, cx);
+        // (One Find holds open, taken away: held no more. As the window comes back it has no
+        // pins yet, and that one is still to come; after a listing whose pins couldn't be read
+        // it has none either, and had those before.)
+        let last = self.pins_pane.folds_of.as_ref().unwrap_or(&self.pins);
+        let was_here = self.pins_pane.find_held_pin().is_some_and(|name| last.iter().any(|p| p.name == name));
+        self.pins_become(pins, true, cx);
+        if was_here {
+            self.find_held_kept();
+        }
+        self.changed_seen(cx);
         self.pin_of_save_gone(cx);
     }
 
@@ -1243,46 +1548,330 @@ impl ArmadaApp {
     /// connection since let go, asked for again. Called by itself for a listing whose pins
     /// the host failed to read: it shows none, and says nothing of a pin removed.
     pub(crate) fn pins_replaced(&mut self, pins: Vec<PinInfo>, cx: &mut Cx<Self>) {
+        self.pins_become(pins, false, cx);
+    }
+
+    /// [`Self::pins_replaced`]; `came`: as the host has them, so that a pin not among them is
+    /// gone, and a fold of one that this window keeps goes with it.
+    fn pins_become(&mut self, pins: Vec<PinInfo>, came: bool, cx: &mut Cx<Self>) {
+        self.pane_knows_host();
+        self.pins_pane.unsure = !came;
         self.pins_pane.buttons.clear();
-        self.pins = pins;
-        let named: Vec<(&str, &str)> = self.pins.iter().flat_map(|p| p.pictures.iter().map(|pic| (pic.sha256.as_str(), pic.item_id.as_str()))).collect();
-        self.pins_pane.pictures.keep(&named, self.pins_pane.link);
+        let was = std::mem::replace(&mut self.pins, pins);
         let pins = &self.pins;
-        self.pins_pane.locals_settled(pins);
-        self.pins_pane.commands.retain(|(of, _), _| pins.iter().any(|p| p.name == *of));
-        self.pins_pane.times.retain(|(of, _, _), _| pins.iter().any(|p| p.name == *of));
+        let (then, now) = (folds::by_name(&was), folds::by_name(pins));
+        self.pins_pane.changes.retain(|name, _| now.contains_key(name.as_str()));
+        // (Another pin's words hold a link to a place only while there is one.)
+        let parts = |p: &PinInfo| olo_armada_proto::pin_view::section_ids(&p.view);
+        let same_places = |pin: &PinInfo| then.get(pin.name.as_str()).is_some_and(|was| was.view == pin.view || parts(was) == parts(pin));
+        if was.len() != pins.len() || !pins.iter().all(same_places) {
+            self.pins_pane.places += 1;
+        }
+        let mut changed = HashSet::new();
+        for pin in pins {
+            // (Its pictures by their keys and their bytes, as its host tells a change: sent
+            // again, the same picture is another item.)
+            let repainted = |was: &PinInfo| was.pictures.iter().map(|p| (&p.key, &p.sha256)).ne(pin.pictures.iter().map(|p| (&p.key, &p.sha256)));
+            let was = then.get(pin.name.as_str());
+            if was.is_none_or(|was| was.title != pin.title || was.kind != pin.kind || was.view != pin.view || was.data != pin.data || was.files != pin.files || repainted(was)) {
+                *self.pins_pane.changes.entry(pin.name.clone()).or_default() += 1;
+                changed.insert(pin.name.clone());
+            }
+            if was.is_some_and(|was| was.folds != pin.folds || was.person_folds != pin.person_folds) {
+                self.pins_pane.folds += 1;
+            }
+        }
+        if came {
+            // (Since the pins the folds are of, where a listing without any came between.)
+            let last = self.pins_pane.folds_of.take();
+            self.pins_pane.folds_placed(last.as_deref().map(folds::by_name).as_ref().unwrap_or(&then), &now, &changed);
+            // (And what was put in it, its presses with that. A listing that failed removes none.)
+            self.pins_pane.forms_kept(pins);
+            self.pins_pane.locals_settled(pins);
+        }
+        let named: Vec<(&str, &str)> = pins.iter().flat_map(|p| p.pictures.iter().map(|pic| (pic.sha256.as_str(), pic.item_id.as_str()))).collect();
+        self.pins_pane.pictures.keep(&named, self.pins_pane.link);
+        self.pins_pane.commands.retain(|(of, _), _| now.contains_key(of.as_str()));
+        self.pins_pane.times.retain(|(of, _, _), _| now.contains_key(of.as_str()));
+        self.pins_pane.link_views.retain(|(of, _, _), _| now.contains_key(of.as_str()));
         // (The sorts of this project's pin tables whose pins are gone, gone with them: a new
         // pin of the same name starts as its agent orders it. Other projects' are kept.)
         if let Some(tree) = self.active_tree.as_deref() {
             let here = format!("pin/{tree}/");
             self.pins_pane.sorts.retain(|id, _| id.strip_prefix(&here).is_none_or(|rest| pins.iter().any(|p| rest.starts_with(&format!("{}/", p.name)))));
         }
+        if !came && self.pins_pane.folds_of.is_none() {
+            self.pins_pane.folds_of = Some(was);
+        }
         self.attached_kept(cx);
+        self.find_kept();
     }
 
-    /// The Pins tab in front, in the window the person is using: the pins it shows that
-    /// they hadn't seen as they are (`ActivityPage::pins_new`) are seen now, on the host,
-    /// for every app of theirs; marked by their titles until the tab is left.
+    /// Whether the Pins tab is in front, in the window the person is using.
+    fn pins_in_front(&self, cx: &Cx<Self>) -> bool {
+        !self.helm.active && self.tab == MainTab::Pins && cx.is_window_active()
+    }
+
+    /// Whether the board is: the tab in front, with the Comments pane not in the board's place.
+    fn board_in_front(&self, cx: &Cx<Self>) -> bool {
+        self.pins_in_front(cx) && !(self.pins_pane.comments.shown && self.pins_pane.comments.alone)
+    }
+
+    /// The Pins tab came in front, in the window the person is using: the pins it shows are
+    /// seen once they have shown a moment, and the notes about its pins go.
     pub(crate) fn pins_looked(&mut self, cx: &mut Cx<Self>) {
-        if self.helm.active || self.tab != MainTab::Pins || !cx.is_window_active() {
+        if self.pins_in_front(cx) {
+            self.changed_seen(cx);
+            self.arrivals_seen(MainTab::Pins, cx);
+        }
+    }
+
+    /// The pins the person hasn't seen as they are, as the host says now.
+    pub(crate) fn pins_new(&mut self, unseen: Vec<PinNew>, cx: &mut Cx<Self>) {
+        let list = self.activity.asks;
+        let told = &mut self.pins_pane.told_seen;
+        told.retain(|t| t.heard.is_none_or(|last| list <= last));
+        // (Told of, but for a change the list counts that came after the pin was drawn so.)
+        let drawn = |t: &Told, name: &str| t.to.iter().find(|c| c.name == name).map(|c| c.to);
+        let told = |p: &PinNew| p.seqs.iter().all(|seq| told.iter().any(|t| p.counted_to.is_none_or(|to| drawn(t, &p.name) >= Some(to)) && t.pins.iter().any(|p| p.seqs.contains(seq))));
+        self.pins_pane.marks = unseen.into_iter().filter(|p| !told(p)).map(|p| (p.name.clone(), p)).collect();
+        self.pins_pane.glimpsed.retain(|_, glimpse| !glimpse.refused);
+        self.pins_looked(cx);
+    }
+
+    /// Pins `names` seen by the person as they are: their dots go, here at once and on the
+    /// host for every app of theirs. (Activity's own count, of the same items, follows when
+    /// its list comes again.) With no host to tell, they stay.
+    fn pins_seen(&mut self, names: &[String], cx: &mut Cx<Self>) {
+        if self.conn.is_none() || self.activity.tree_id.is_none() {
             return;
         }
-        let unseen = std::mem::take(&mut self.activity.pins_new);
-        if !unseen.is_empty() {
-            let seqs: Vec<u64> = unseen.iter().flat_map(|p| p.seqs.iter().copied()).collect();
-            for pin in unseen {
-                *self.pins_pane.marks.entry(pin.name).or_default() |= pin.added;
-            }
-            // (Activity's own count, of the same items, follows when its list comes again.)
-            self.activity_mark(seqs, Some(true), None, None, cx);
+        // (None marked, the app stays free to be upgraded: nothing is begun.)
+        if !names.iter().any(|name| self.pins_pane.marks.get(name).is_some_and(|p| !p.seqs.is_empty())) {
+            return;
+        }
+        let Some(under_way) = crate::activity_marks::UnderWay::begin() else { return };
+        // (One not shown as changed yet keeps its dot: its host marks what is shown of it.)
+        let seen = |name: &String| if self.pin_behind(name) { self.pins_pane.marks.get(name).cloned() } else { self.pins_pane.marks.remove(name) };
+        let pins: Vec<PinNew> = names.iter().filter_map(seen).collect();
+        let seqs: Vec<u64> = pins.iter().flat_map(|p| p.seqs.iter().copied()).collect();
+        if !seqs.is_empty() {
+            self.pins_pane.tellings += 1;
+            let nth = self.pins_pane.tellings;
+            let to: Vec<PinCounted> = self.pins.iter().filter(|p| names.contains(&p.name)).filter_map(|p| Some(PinCounted { name: p.name.clone(), to: p.counted_to? })).collect();
+            self.pins_pane.told_seen.push(Told { nth, pins, to: to.clone(), heard: None });
+            self.activity_mark_seen(seqs, to, Some(nth), under_way, cx);
             cx.invalidate();
         }
-        self.arrivals_seen(MainTab::Pins, cx);
     }
 
-    /// The Pins tab left: its pins are no longer marked new.
-    pub(crate) fn pins_left(&mut self) {
+    /// Whether pin `name` is among the project's, with no dot.
+    pub(crate) fn pin_shows_seen(&self, name: &str) -> bool {
+        !self.pins_pane.marks.contains_key(name) && self.pins.iter().any(|p| p.name == name)
+    }
+
+    /// The host's answer to the `nth` telling of pins seen: heard, a list of news asked for
+    /// from now on has none of theirs that isn't newer; refused, or never there, their dots
+    /// are back.
+    pub(crate) fn pins_told(&mut self, nth: u64, heard: bool, cx: &mut Cx<Self>) {
+        let Some(at) = self.pins_pane.told_seen.iter().position(|t| t.nth == nth) else { return };
+        if heard && self.activity.asking {
+            self.pins_pane.told_seen[at].heard = Some(self.activity.asks);
+            return;
+        }
+        let told = self.pins_pane.told_seen.remove(at);
+        if heard {
+            return;
+        }
+        for new in told.pins {
+            if self.pins.iter().any(|p| p.name == new.name) && !self.pins_pane.marks.contains_key(&new.name) {
+                self.pins_pane.glimpses += 1;
+                let glimpse = Glimpse { seqs: new.seqs.clone(), to: self.pin_counted_to(&new.name), changes: self.pins_pane.changes_of(&new.name), nth: self.pins_pane.glimpses, refused: true };
+                self.pins_pane.glimpsed.insert(new.name.clone(), glimpse);
+                self.pins_pane.marks.insert(new.name.clone(), new);
+            }
+        }
+        cx.invalidate();
+    }
+
+    /// `n` pins the person hasn't seen, so the sidebar counts that many.
+    #[cfg(test)]
+    pub(crate) fn unseen_pins(&mut self, n: u64) {
+        let pin = |i: u64| serde_json::from_value(serde_json::json!({ "tree_id": "t", "name": format!("pin-{i}"), "title": "Pin", "owner": "a", "created_at": 1, "updated_at": 1, "data_updated_at": 1 })).unwrap();
+        self.pins = (1..=n).map(pin).collect();
+        self.pins_pane.marks = self.pins.iter().zip(1..).map(|(p, seq)| (p.name.clone(), PinNew { name: p.name.clone(), added: true, seqs: vec![seq], counted_to: None })).collect();
+    }
+
+    /// How many pins have a dot: the "2 changed" of the tab's head, and the sidebar's count.
+    pub(crate) fn pins_changed(&self) -> usize {
+        self.pins.iter().filter(|p| self.pins_pane.marks.contains_key(&p.name)).count()
+    }
+
+    /// A link to a place opened in pin `from`'s words: the pin it names (`pin:NAME`, else
+    /// `from` itself) opened, and the section it names (`#ID`) with what is folded over it, as
+    /// the person's own folds; and it brought into view, a visit of the window's history as a
+    /// pin's note pressed is. Opened from the `keyboard`, its latch has the keyboard. A pin or
+    /// a section gone since the link was drawn is nowhere to go.
+    fn pins_go(&mut self, from: &str, target: &str, keyboard: bool, cx: &mut Cx<Self>) {
+        use olo_armada_proto::pin_view::{items_of, shows, way_to};
+        let (pin, part) = match target.split_once('#') {
+            Some((pin, part)) => (pin, Some(part)),
+            None => (target, None),
+        };
+        let pin = pin.strip_prefix("pin:").unwrap_or(from);
+        let Some(info) = self.pins.iter().find(|p| p.name == pin) else { return };
+        let way = part.map(|part| way_to(&info.view, part)).unwrap_or_default();
+        let Some(to) = part.map_or(Some(None), |_| way.last().map(|to| Some(*to))) else { return };
+        let is_section = |block: &Value| block.get("type").and_then(Value::as_str) == Some("section");
+        // (A list's fold is of its items past its `show`: folded till the person opens it.)
+        let listed = to.filter(|to| !is_section(to)).map(|list| shows(list).is_some_and(|n| n < items_of(list, Some(&info.data), "items").len()));
+        let folded: Vec<String> = way
+            .iter()
+            .filter(|block| if is_section(block) { self.pins_pane.own_section_folded(info, block) } else { listed == Some(true) && self.pins_pane.own_list_folded(info, block).1 })
+            .filter_map(|block| Some(block.get("id")?.as_str()?.to_owned()))
+            .collect();
+        let whole = self.pins_pane.own_folded(info);
+        let (pin, part) = (pin.to_owned(), part.map(str::to_owned));
+        self.open_for_me(&pin, whole, folded, cx);
+        self.pin_reveal(pin.clone(), cx);
+        let latch = keyboard.then(olo_kit::FocusHandle::new);
+        if let Some(latch) = &latch {
+            latch.focus(cx);
+        }
+        // (A list with nothing folded has no latch: its pin's.)
+        self.pins_pane.landing = Some(Landing { pin, seeks: Rc::new(std::cell::Cell::new(part.is_some())), latch_of: part.clone().filter(|_| listed != Some(false)), part, latch });
+    }
+
+    /// Another project's pins: nothing of this one's is new, nor seen, nor gone to by a link.
+    pub(crate) fn pins_new_gone(&mut self) {
+        self.pins_pane.landing = None;
         self.pins_pane.marks.clear();
+        self.pins_pane.glimpsed.clear();
+        self.pins_pane.told_seen.clear();
+    }
+
+    /// Pin `pin` (`whole`) and its sections and lists `parts`, opened for the person by a link
+    /// or by Find: their own folds, kept by the host. Where it keeps only everybody's, it is
+    /// told nothing ([`PinsPane::opened_here`]).
+    pub(super) fn open_for_me(&mut self, pin: &str, whole: bool, parts: Vec<String>, cx: &mut Cx<Self>) {
+        if !self.pins_board_kept() {
+            let parts = whole.then(String::new).into_iter().chain(parts);
+            self.pins_pane.opened_here.extend(parts.map(|part| (pin.to_owned(), part)));
+            self.part_folded(pin);
+            return cx.invalidate();
+        }
+        if whole {
+            self.fold_pins(vec![pin.to_owned()], Some(false), cx);
+        }
+        for part in parts {
+            self.pins_message(PinsMsg::FoldSection(pin.to_owned(), part, false), cx);
+        }
+    }
+
+    /// Pins `names` (none: all) folded to their titles, opened, or let be as their agents
+    /// have them, for the person: at once here, and kept for them by the host.
+    fn fold_pins(&mut self, names: Vec<String>, fold: Option<bool>, cx: &mut Cx<Self>) {
+        let Some(tree_id) = self.active_tree.clone() else { return };
+        // (The person's own, where the host keeps each person's: at once here, as they
+        // asked; the daemon's word, when it comes, is what their apps show.)
+        let mine = self.pins_board_kept();
+        let me = self.config.user.handle.clone();
+        self.pins_pane.opened_here.retain(|(pin, part)| !part.is_empty() || !(names.is_empty() || names.contains(pin)));
+        for pin in self.pins.iter_mut().filter(|p| names.is_empty() || names.contains(&p.name)) {
+            let folds = if mine { pin.person_folds.entry(me.clone()).or_default() } else { &mut pin.folds };
+            match fold {
+                Some(fold) => folds.insert(String::new(), fold),
+                None => folds.remove(""),
+            };
+        }
+        cx.invalidate();
+        // (Asked alone, with no snapshot after: the pins' own push brings what the
+        // daemon keeps. Refused, the refusal is said and the next push puts it back.)
+        let Some(conn) = self.conn.clone() else { return };
+        let (messenger, from) = (cx.messenger(), Arc::downgrade(&conn));
+        cx.work(
+            move || match conn.call_reply(Request::PinFold { tree_id, names, fold, ids: Vec::new(), mine, bands: Vec::new() }) {
+                Ok(reply) if reply.ok => None,
+                Ok(reply) => Some(reply.error.unwrap_or_else(|| olo_kit::words::tr("daemon error").into())),
+                Err(trouble) => {
+                    messenger.send(Msg::CallTrouble(from, trouble));
+                    None
+                }
+            },
+            |refused| Msg::Pins(PinsMsg::Refused(refused)),
+        );
+    }
+
+    /// Whether pin `name` shows on the tab now: unfolded by this person, its band too (one
+    /// Find holds open for a moment isn't), and some of it in the scroller's view.
+    fn pin_on_screen(&self, name: &str) -> bool {
+        let Some(&(at, high)) = self.pins_pane.placed.get(name) else { return false };
+        let Some(pin) = self.pins.iter().find(|p| p.name == name) else { return false };
+        let scroll = &self.pins_pane.scroll;
+        let top = -f32::from(scroll.offset().y);
+        let bottom = top + f32::from(scroll.bounds().size.height);
+        !self.pins_pane.own_folded(pin) && !board::band_of(pin).is_some_and(|b| self.band_folded(&b)) && at < bottom && at + high > top
+    }
+
+    /// Each changed pin now on screen is timed: its dot goes once it has been there
+    /// [`SEEN_FOR`] (the design's "on screen and unfolded for a moment"), all of that time and
+    /// with the same changes ([`Self::glimpses_kept`]). One not shown as changed yet is timed
+    /// from when it is.
+    pub(super) fn changed_seen(&mut self, cx: &mut Cx<Self>) {
+        self.glimpses_kept(cx);
+        // (With no host to tell, nothing is timed: its dot goes once there is.)
+        if self.conn.is_none() || !self.board_in_front(cx) {
+            return;
+        }
+        let showing: Vec<String> = self.pins_pane.marks.keys().filter(|name| !self.pins_pane.glimpsed.contains_key(*name) && self.pin_on_screen(name) && !self.pin_behind(name)).cloned().collect();
+        #[cfg(not(test))]
+        let wait = SEEN_FOR;
+        #[cfg(test)]
+        let wait = self.pins_pane.seen_for.unwrap_or(SEEN_FOR);
+        if !showing.is_empty() {
+            let mut timed = Vec::with_capacity(showing.len());
+            for name in showing {
+                self.pins_pane.glimpses += 1;
+                let glimpse =
+                    Glimpse { seqs: self.pins_pane.marks[&name].seqs.clone(), to: self.pin_counted_to(&name), changes: self.pins_pane.changes_of(&name), nth: self.pins_pane.glimpses, refused: false };
+                timed.push((name.clone(), glimpse.nth));
+                self.pins_pane.glimpsed.insert(name, glimpse);
+            }
+            #[cfg(test)]
+            if let Some(moments) = &mut self.pins_pane.moments {
+                moments.push_back(PinsMsg::Glimpsed(timed));
+                return;
+            }
+            cx.after(wait, Msg::Pins(PinsMsg::Glimpsed(timed)));
+        }
+    }
+
+    /// A pin being timed that is out of sight now (scrolled away, folded, its tab or its window
+    /// left, the board behind the Comments pane), or that changed again, is timed no more: it
+    /// starts anew where it comes back. Asked after each message, and as the board scrolls or
+    /// is laid out.
+    pub(crate) fn glimpses_kept(&mut self, cx: &Cx<Self>) {
+        if self.pins_pane.glimpsed.is_empty() {
+            return;
+        }
+        let front = self.board_in_front(cx);
+        let mut timed = std::mem::take(&mut self.pins_pane.glimpsed);
+        let same =
+            |name: &str, was: &Glimpse| self.pins_pane.changes_of(name) == was.changes && self.pin_counted_to(name) <= was.to && self.pins_pane.marks.get(name).is_some_and(|m| m.seqs == was.seqs);
+        timed.retain(|name, glimpse| front && self.pin_on_screen(name) && same(name, glimpse));
+        self.pins_pane.glimpsed = timed;
+    }
+
+    /// How far pin `name`'s changes go that its host counts, as it is here.
+    fn pin_counted_to(&self, name: &str) -> Option<u64> {
+        self.pins.iter().find(|p| p.name == name)?.counted_to
+    }
+
+    /// Whether pin `name` is here as it was before the last of what Activity's list says is new
+    /// of it: its host pushes a pin changed up to a second after it lists the change.
+    fn pin_behind(&self, name: &str) -> bool {
+        let new = self.pins_pane.marks.get(name).and_then(|new| new.counted_to);
+        self.pin_counted_to(name).zip(new).is_some_and(|(here, new)| here < new)
     }
 
     /// The top of the selected pin relative to the visible part of the tab.
@@ -1291,23 +1880,41 @@ impl ArmadaApp {
     }
 
     pub(super) fn restore_pin(&mut self, name: String, offset: Option<f32>, cx: &mut Cx<Self>) {
-        self.pin_reveal(name, cx);
+        self.pin_asked_for(name, cx);
         self.pins_pane.restore_offset = offset;
     }
 
-    /// Pin `name` brought into view on the Pins tab, once it is next laid out.
+    /// Pin `name` brought into view on the Pins tab, once it is next laid out: its band
+    /// opened, and the board back where the Comments pane has its place.
     pub(crate) fn pin_reveal(&mut self, name: String, cx: &mut Cx<Self>) {
+        self.board_back(cx);
+        let band = self.pins.iter().find(|p| p.name == name).and_then(board::band_of);
+        if let Some(band) = band
+            && self.band_folded(&band)
+        {
+            self.fold_band(band, false, cx);
+        }
+        self.pin_asked_for(name, cx);
+    }
+
+    fn pin_asked_for(&mut self, name: String, cx: &mut Cx<Self>) {
         self.pins_pane.anchor_top = None;
         self.pins_pane.restore_offset = None;
         self.navigation.mark_pin(self.pins.iter().find(|p| p.name == name));
         self.pins_pane.reveal = Some(name);
+        self.pins_pane.landing = None;
         self.pins_pane.reveals += 1;
         cx.invalidate();
     }
 
     /// Where pin `name` was laid out (in the window): brought into view in the tab's
-    /// scroller, as its middle where it doesn't show already.
+    /// scroller where it doesn't show already, in its middle, or, taller than it, from its
+    /// title. Not where a link went to a part of it, which is brought there itself.
     fn pin_laid_out(&mut self, name: &str, b: &Bounds<Pixels>, cx: &mut Cx<Self>) {
+        let scroll = &self.pins_pane.scroll;
+        let at = f32::from(b.origin.y - scroll.bounds().origin.y - scroll.offset().y);
+        self.pins_pane.placed.insert(name.to_owned(), (at, f32::from(b.size.height)));
+        self.changed_seen(cx);
         if self.pins_pane.reveal.as_deref() != Some(name) {
             return;
         }
@@ -1319,73 +1926,138 @@ impl ArmadaApp {
         self.pins_pane.anchor_top = Some(top);
         if let Some(y) = self.pins_pane.restore_offset.take() {
             scroll.set_offset_once_laid_out(cx, olo_kit::point(px(0.), px(y) - top));
-        } else {
+        } else if self.pins_pane.landing.as_ref().is_none_or(|l| l.part.is_none()) {
             scroll.reveal_in_middle(cx, top, top + b.size.height);
         }
     }
 
-    pub(crate) fn build_pins_tab(&mut self, cx: &mut Cx<Self>, avail_w: f32, avail_h: f32) -> Element {
+    /// Whether the Comments pane is shown, and whether it stands beside the board (where the
+    /// board keeps [`comments::BOARD_LEAST`] of the page's `width`) or in its place.
+    fn comments_beside(&self, width: f32) -> (bool, bool) {
+        let shown = self.pins_comments_kept() && self.pins_pane.comments.shown;
+        (shown, shown && width - comments::PANE_W - comments::PANE_GAP >= comments::BOARD_LEAST)
+    }
+
+    /// How wide the board is on a page `width` across, and what is over and under it: beside
+    /// the Comments pane, less the pane and its gap. None where the pane has its place.
+    pub(crate) fn board_width(&self, width: f32) -> Option<f32> {
+        match self.comments_beside(width) {
+            (true, false) => None,
+            (true, true) => Some(width - comments::PANE_W - comments::PANE_GAP),
+            (false, _) => Some(width),
+        }
+    }
+
+    /// The tab: its head across it; under it Find's bar, what is updating, the board and the
+    /// message bar (`bar`, with its height, where there is room for one), one over another,
+    /// and beside them the Comments pane, to the tab's foot. Where that would leave the board
+    /// too narrow, the pane alone, with the way back.
+    pub(crate) fn build_pins_tab(&mut self, cx: &mut Cx<Self>, bar: Option<(Element, f32)>, avail_w: f32, avail_h: f32) -> Element {
         // (Drawn for this person: a pause of theirs is "by you".)
         self.pins_pane.keys.clear();
-        self.pins_pane.me = Some(self.config.user.handle.clone());
-        self.pins_pane.defaults_held = !self.page_default();
+        self.pane_knows_host();
+        // (One default button to a window: a comment's while it is being written.)
+        self.pins_pane.defaults_held = !self.page_default() || self.comment_written(cx);
         // (A first check of each recorded file, on a worker: a walk of the pins' files as
         // the tab is drawn, and nothing more once each is checked.)
         let files = self.pin_file_keys(self.pins.iter());
         self.check_saved_paths(files, false, cx);
         self.pin_files_known();
-        let mut head = div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().flex_shrink_0();
+        let width = avail_w - self.page_insets();
+        let (comments_shown, beside) = self.comments_beside(width);
+        self.pins_pane.comments.alone = comments_shown && !beside;
+        let pane_h = avail_h - m::CONTROL_HEIGHT - m::STACK;
+        let mut head = div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().h(px(m::CONTROL_HEIGHT)).flex_shrink_0();
+        if comments_shown && !beside {
+            head = head.child(ArrowButton::back("Show Pins").on_click(cx.msg(Msg::Pins(PinsMsg::ShowComments(None, false))))).child(StringView::new("Comments").bold(true).height(m::LABEL_ROW));
+            let pane = self.comments_pane(cx, width, pane_h);
+            // (The board isn't on screen, nor are its pins.)
+            self.pins_pane.glimpsed.clear();
+            // (Escape goes back too, where nothing with the keyboard takes it.)
+            let back = cx.msg::<olo_kit::KeyDownEvent>(Msg::Pins(PinsMsg::ShowComments(None, false)));
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .gap(px(m::STACK))
+                .on_window_key_down(move |e: &olo_kit::KeyDownEvent, wcx| {
+                    if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
+                        wcx.stop_propagation();
+                        back(e, wcx);
+                    }
+                })
+                .child(head)
+                .child(div().flex_1().min_h_0().w_full().child(pane))
+                .into_element();
+        }
         if self.back_in_page() {
             head = head.child(ArrowButton::back("Show Agents").on_click(cx.msg(Msg::ShowSidebar)));
         }
-        let width = avail_w - self.page_insets();
         let known = self.conn.is_some() && self.status.as_ref().is_some_and(|s| s.pins >= olo_armada_proto::PINS_UPDATING);
+        head = head.child(StringView::new("Agent Pins").bold(true).height(m::LABEL_ROW));
+        // (One quiet line of counts, each part only where it isn't none: "32 pins · 2 changed
+        // · 1 updating". Narrow, whole parts go from its end.)
+        if !self.pins.is_empty() {
+            let mut parts = vec![olo_kit::words::count(self.pins.len() as u64, "1 pin", "{n} pins")];
+            let changed = self.pins_changed();
+            if changed > 0 {
+                parts.push(olo_kit::words::count(changed as u64, "1 changed", "{n} changed"));
+            }
+            let updating = self.pins.iter().filter(|p| p.updating.is_some()).count();
+            if known && updating > 0 {
+                parts.push(olo_kit::words::count(updating as u64, "1 updating", "{n} updating"));
+            }
+            head = head.child(div().flex_1().min_w_0().pl(px(m::TIGHT)).child(head_line(parts)));
+        } else {
+            head = head.child(div().flex_1());
+        }
+        if self.pins_pane.comments_kept {
+            let me = self.reader_here();
+            let new: usize = self.pins.iter().filter_map(|p| p.thread.as_ref().filter(|t| t.is_open())).map(|t| t.new_for(&me)).sum();
+            let figure = (new > 0).then(|| style::thousands(new));
+            head = head.child(Button::new("Comments").pushed(comments_shown).count(figure, crate::badges::slate()).on_click(cx.msg(Msg::Pins(PinsMsg::ShowComments(None, false)))));
+        }
+        let pane = beside.then(|| self.comments_pane(cx, comments::PANE_W, pane_h));
+        let board_w = self.board_width(width).unwrap_or(width);
+        // (What the board has of the tab's height, with the message bar under it.)
+        let board_h = avail_h - bar.as_ref().map_or(0.0, |(_, h)| h + m::STACK);
         let updating: Vec<_> = self.pins.iter().filter_map(|pin| Some((pin, pin.updating.as_ref()?))).collect();
-        let status = if !known {
-            olo_kit::tr!("Update status unavailable").to_owned()
-        } else if updating.is_empty() {
-            olo_kit::tr!("No pins updating").to_owned()
-        } else {
-            olo_kit::words::count(updating.len() as u64, "1 pin updating", "{n} pins updating")
-        };
-        head = head.child(StringView::new("Agent Pins").bold(true).height(m::LABEL_ROW)).child(div().flex_1().min_w_0());
-        let status = StringView::new(status).small(true).beside(style::PLAIN_SIZE).dim(!known || updating.is_empty()).height(m::LABEL_ROW);
-        if width >= 480.0 {
-            head = head
-                .child(status)
-                .child(StringView::new("·").dim(true).height(m::LABEL_ROW))
-                .child(StringView::new(olo_kit::words::count(self.pins.len() as u64, "1 pin", "{n} pins")).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
-        } else if width >= 340.0 {
-            head = head.child(status);
-        } else {
-            head = div().flex().flex_col().w_full().flex_shrink_0().child(head).child(status);
-        }
-        let mut top = div().flex().flex_col().w_full().flex_shrink_0().gap(px(m::TIGHT)).child(head);
-        if known && !updating.is_empty() {
-            top = top.child(self.pins_pane.update_rows(&updating, width, avail_h));
-        }
-        if self.pins.is_empty() {
-            let empty = armada_empty_well(
+        let updates = (known && !updating.is_empty()).then(|| self.pins_pane.update_rows(&updating, board_w, board_h));
+        let find = self.pins_find_bar(cx, board_w);
+        let board = if self.pins.is_empty() {
+            armada_empty_well(
                 "presentation",
                 "Nothing Is Pinned",
                 "Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.",
-                avail_h < 330.0,
-            );
-            return div().size_full().flex().flex_col().gap(px(m::STACK)).child(top).child(div().flex_1().min_h_0().w_full().child(empty)).into_element();
-        }
+                board_h < 330.0,
+            )
+        } else {
+            self.pins_board_well(cx, board_w)
+        };
+        let column = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(px(m::STACK))
+            .children(find)
+            .children(updates)
+            .child(div().flex_1().min_h_0().w_full().child(board))
+            .children(bar.map(|(bar, _)| bar));
+        let body = div().flex_1().min_h_0().w_full().flex().flex_row().gap(px(comments::PANE_GAP)).child(column).children(pane);
+        div().size_full().flex().flex_col().gap(px(m::STACK)).child(head).child(body).into_element()
+    }
 
-        // The pins, each in a box under its title: those set wide across the whole tab,
-        // one under another in the pins' order; then the rest in as many columns as there
-        // is room for, a pin in the column that is shortest so far (by its blocks).
+    /// The board in its well, which scrolls, `width` across (its frame and bar in it).
+    fn pins_board_well(&mut self, cx: &mut Cx<Self>, width: f32) -> Element {
+        // The pins, each in a box under its title: by band (`pins_board`), those set wide
+        // across the whole tab, then the rest in as many columns as there is room for.
         // (In a well of their own, which scrolls: its frame is where they are cut, and
         // they stand in from it and from its bar. Cut by nothing drawn, a pin's words
         // were sliced through in mid-air in every short window.)
-        // (Folded into their pop-up, the tabs have no panel round the page: it is told its
-        // own width, no panel's insets in it. Taken from it all the same, the columns were
-        // 16 points narrower than the well, and a pin across the tab stood past them.)
         let within = m::STACK;
-        let insets = self.page_insets();
-        let inner_w = avail_w - insets - 4.0 - olo_kit::widgets::SCROLL_BAR - 2.0 * within;
+        let inner_w = width - 4.0 - olo_kit::widgets::SCROLL_BAR - 2.0 * within;
         let across = if inner_w >= 1040.0 {
             3
         } else if inner_w >= 600.0 {
@@ -1393,73 +2065,55 @@ impl ArmadaApp {
         } else {
             1
         };
-        let gap = GUTTER;
-        let col_w = ((inner_w - gap * (across as f32 - 1.0)) / across as f32).floor();
+        let col_w = ((inner_w - GUTTER * (across as f32 - 1.0)) / across as f32).floor();
         let box_w = col_w - 2.0 * m::BOX_INSET;
         let wide_w = inner_w.floor() - 2.0 * m::BOX_INSET;
         self.pins_pane.widths = Some((col_w, inner_w.floor()));
-        let pins = self.pins.clone();
-        (self.pins_pane.conn, self.pins_pane.tree, self.pins_pane.host) = (self.conn.clone(), self.active_tree.clone(), self.host_key());
+        let pins = Rc::new(self.pins.clone());
+        self.pins_pane.project = pins.clone();
+        self.pins_pane.conn = self.conn.clone();
         // (Each owner as its press's receipt is said: its program, and whether it runs.)
         self.pins_pane.owners = self.agents.iter().filter(|a| pins.iter().any(|p| p.owner == a.handle)).map(|a| (a.handle.clone(), (a.cli, a.state.is_live()))).collect();
         self.pins_pane.pictures.begin_drawing();
-        let mut wide: Vec<Element> = Vec::new();
-        let mut columns: Vec<(usize, Vec<Element>)> = (0..across).map(|_| (0, Vec::new())).collect();
         // (Folding is offered where the daemon keeps it: an older one would forget it. A
         // section's fold, where it keeps those too; else in this window.)
         let folds = self.status.as_ref().is_some_and(|s| s.pins >= olo_armada_proto::PINS_FOLD);
-        self.pins_pane.sections_kept = self.status.as_ref().is_some_and(|s| s.pins >= olo_armada_proto::PINS_SECTION_FOLDS);
-        self.pins_pane.acts_kept = self.status.as_ref().is_some_and(|s| s.pins >= olo_armada_proto::PINS_FEEDBACK);
-        for pin in &pins {
-            self.pins_pane.attach_why = self.attach_why(pin);
-            let scope = olo_kit::FocusHandle::new();
-            self.pins_pane.keys.push(PinKeys { name: pin.name.clone(), scope: scope.clone(), ..Default::default() });
-            let boxed = self.pins_pane.pin_box(cx, pin, if pin.is_wide() { wide_w } else { box_w }, folds, pin.is_folded());
-            let name = pin.name.clone();
-            let mut held = div()
-                .with_focus_handle(&scope)
-                .w_full()
-                .on_mouse_down(MouseButton::Right, cx.listener(move |this: &mut Self, e: &MouseDownEvent, cx| this.message(Msg::Pins(PinsMsg::Context(name.clone(), e.position)), cx)))
-                .child(boxed)
-                .into_element();
-            // (To be brought into view: in a holder of its own while it is, keyed anew at
-            // each time asked, which is laid out anew and so says where it is.)
-            if self.pins_pane.reveal.as_deref() == Some(pin.name.as_str()) {
-                let name = pin.name.clone();
-                held = div()
-                    .id(format!("pin {} revealed {}", pin.name, self.pins_pane.reveals))
-                    .w_full()
-                    .on_bounds_changed(cx.listener(move |this: &mut Self, b: &Bounds<Pixels>, cx| this.pin_laid_out(&name, b, cx)))
-                    .child(held)
-                    .into_element();
-            }
-            if pin.is_wide() {
-                wide.push(held);
-                continue;
-            }
-            // (Placed by the blocks its view has, folded or open: folding a pin moves no
-            // other between columns, only closes the room under it.)
-            let shortest = (0..across).min_by_key(|i| columns[*i].0).unwrap_or(0);
-            columns[shortest].0 += olo_armada_proto::pin_view::blocks_in(&pin.view) + 3 + 2 * pin.files.len();
-            columns[shortest].1.push(held);
-        }
-        let mut all = div().flex().flex_col().gap(px(m::SPACING)).w_full().p(px(within)).children(wide);
-        if columns.iter().any(|(_, boxes)| !boxes.is_empty()) {
-            let mut grid = div().flex().flex_row().items_start().gap(px(gap)).w_full();
-            for (_, boxes) in columns {
-                grid = grid.child(div().flex().flex_col().gap(px(m::SPACING)).w(px(col_w)).flex_shrink_0().children(boxes));
-            }
-            all = all.child(grid);
-        }
+        self.pins_pane.bands = Rc::new(self.pin_bands.clone());
+        self.pins_pane.find_drawing();
+        let all = self.pins_board(cx, &pins, across, col_w, box_w, wide_w, folds);
         // (The drawing done: the sizes it asked for made, in turn.)
         self.pins_pane.make_pictures(cx);
-        div().size_full().flex().flex_col().gap(px(m::STACK)).child(top).child(div().flex_1().min_h_0().w_full().child(ScrollView::new(&self.pins_pane.scroll).child(all))).into_element()
+        if let Some(hidden) = self.pins_pane.find_hidden() {
+            cx.messenger().send(Msg::Pins(PinsMsg::Find(hidden)));
+        }
+        ScrollView::new(&self.pins_pane.scroll)
+            .on_scroll(cx.listener(|this: &mut Self, _: &Point<Pixels>, cx| this.changed_seen(cx)))
+            .child(div().w_full().p(px(within)).on_window_mouse_down(cx.listener(|this: &mut Self, e: &MouseDownEvent, cx| this.board_pressed(e, cx))).child(all))
+            .into_element()
+    }
+
+    /// Of which host and project the pins are (what is put in one is kept for it), who they are
+    /// drawn for (a pause of theirs is "by you") and what their host keeps, as another project
+    /// is chosen, as they come and as they are drawn: what Find gathers of a pin is by its folds.
+    pub(crate) fn pane_knows_host(&mut self) {
+        let level = self.status.as_ref().map_or(0, |s| s.pins);
+        let (board, comments) = (self.pins_board_kept(), self.pins_comments_kept());
+        let (host, tree) = (self.host_key(), self.active_tree.clone());
+        let pane = &mut self.pins_pane;
+        (pane.host, pane.tree) = (host, tree);
+        let was = (pane.sections_kept, pane.board_kept);
+        pane.me = Some(self.config.user.handle.clone());
+        pane.sections_kept = level >= olo_armada_proto::PINS_SECTION_FOLDS;
+        pane.lists_kept = level >= olo_armada_proto::PINS_LIST_FOLDS;
+        pane.acts_kept = level >= olo_armada_proto::PINS_FEEDBACK;
+        (pane.board_kept, pane.comments_kept) = (board, comments);
+        pane.folds += u64::from(was != (pane.sections_kept, pane.board_kept));
     }
 
     /// Render a single pin box as Agent Pins draws it, for Activity's preview pane.
     pub(crate) fn preview_pin_box(&mut self, cx: &mut Cx<Self>, pin: &PinInfo, box_w: f32) -> Element {
         self.pins_pane.keys.clear();
-        self.pins_pane.me = Some(self.config.user.handle.clone());
+        self.pane_knows_host();
         self.pins_pane.defaults_held = !self.page_default();
         // (Checked where the preview is on screen: built behind the sidebar alone, its pin
         // is not a pin shown.)
@@ -1468,10 +2122,8 @@ impl ArmadaApp {
             self.check_saved_paths(files, false, cx);
         }
         self.pin_files_known();
-        (self.pins_pane.conn, self.pins_pane.tree, self.pins_pane.host) = (self.conn.clone(), self.active_tree.clone(), self.host_key());
+        self.pins_pane.conn = self.conn.clone();
         self.pins_pane.owners = self.agents.iter().filter(|a| a.handle == pin.owner).map(|a| (a.handle.clone(), (a.cli, a.state.is_live()))).collect();
-        self.pins_pane.sections_kept = self.status.as_ref().is_some_and(|s| s.pins >= olo_armada_proto::PINS_SECTION_FOLDS);
-        self.pins_pane.acts_kept = self.status.as_ref().is_some_and(|s| s.pins >= olo_armada_proto::PINS_FEEDBACK);
         self.pins_pane.attach_why = self.attach_why(pin);
         self.pins_pane.pictures.begin_drawing();
         let boxed = self.pins_pane.pin_box(cx, pin, box_w, false, false);
@@ -1480,39 +2132,140 @@ impl ArmadaApp {
     }
 }
 
+/// The head row's quiet line of counts, `parts` joined by dots, whole parts going from its
+/// end where it is narrow; agents read it whole.
+fn head_line(parts: Vec<String>) -> Element {
+    let whole: SharedString = parts.join(" · ").into();
+    let key = style::key(("pins-head-line", &whole));
+    canvas(move |g, b| {
+        let p = theme::palette();
+        let font = style::ui_font(FontWeight::NORMAL);
+        let measure = |t: &str| f32::from(style::text_width(SharedString::from(t.to_owned()), style::SMALL_SIZE, font.clone()));
+        let mut kept = parts.len();
+        while kept > 1 && measure(&parts[..kept].join(" · ")) > f32::from(b.size.width) {
+            kept -= 1;
+        }
+        let shown = parts[..kept].join(" · ");
+        // (On the line of the tab's name before it.)
+        let baseline = style::baseline_at(g, b.center().y, style::PLAIN_SIZE);
+        style::label_on_baseline_fit(g, b.left(), baseline, style::Align::Left, shown, style::SMALL_SIZE, font.clone(), style::secondary_text(&p), b.size.width);
+        g.agent(olo_kit::agent::Node { role: "Status", name: Some(olo_kit::words::tr("Agent Pins").into()), value: Some(whole.clone()), bounds: b, enabled: true, ..Default::default() });
+    })
+    .paint_key(key)
+    .w_full()
+    .h(px(m::LABEL_ROW))
+    .into_element()
+}
+
 impl PinsPane {
+    /// The person's own folds, where the host keeps them for each person; else the one every
+    /// person starts with.
+    pub(super) fn reader(&self) -> Option<&str> {
+        self.me.as_deref().filter(|_| self.board_kept && self.decided.is_none())
+    }
+
+    /// Whether `pin` is drawn folded to its title: as the person it is drawn for has it, but
+    /// where Find holds it open.
+    pub(crate) fn folded(&self, pin: &PinInfo) -> bool {
+        self.own_folded(pin) && !self.holds_pin(&pin.name)
+    }
+
+    /// Whether the person `pin` is drawn for has it folded to its title.
+    pub(crate) fn own_folded(&self, pin: &PinInfo) -> bool {
+        match self.reader() {
+            Some(me) => pin.is_folded_for(Some(me)),
+            None => pin.is_folded() && !self.is_opened_here(pin, ""),
+        }
+    }
+
+    /// Whether a link or Find opened `pin`'s part `part` (`""`: the pin itself) in this window
+    /// alone ([`Self::opened_here`]).
+    fn is_opened_here(&self, pin: &PinInfo, part: &str) -> bool {
+        !self.board_kept && !self.opened_here.is_empty() && self.opened_here.contains(&(pin.name.clone(), part.to_owned()))
+    }
+
+    /// How often what pin `pin` shows has changed since this window had it.
+    pub(super) fn changes_of(&self, pin: &str) -> u64 {
+        self.changes.get(pin).copied().unwrap_or_default()
+    }
+
+    /// Whether the person has `pin`'s section `block` folded, whatever Find holds open: as the
+    /// host keeps it; where it can't, as this window left it.
+    pub(crate) fn own_section_folded(&self, pin: &PinInfo, block: &Value) -> bool {
+        if block.get("id").and_then(Value::as_str).is_some_and(|id| self.is_opened_here(pin, id)) {
+            return false;
+        }
+        let here = block.get("id").and_then(Value::as_str).filter(|_| !self.sections_kept).and_then(|id| self.sections_here.get(&(pin.name.clone(), id.to_owned())).copied());
+        here.unwrap_or_else(|| match self.reader() {
+            Some(me) => pin.is_section_folded_for(block, Some(me)),
+            None => pin.is_section_folded(block),
+        })
+    }
+
+    /// Whether the person has `pin`'s section `block`, at `path` in a grid's cell, folded: as
+    /// this window left it, else as it says itself. (Its host knows no fold there.)
+    fn own_cell_folded(&self, pin: &PinInfo, block: &Value, path: &[usize]) -> bool {
+        let key = rows::local_fold(path);
+        !self.is_opened_here(pin, &key) && self.sections_here.get(&(pin.name.clone(), key)).copied().unwrap_or_else(|| olo_armada_proto::pin_view::starts_folded(block))
+    }
+
+    /// Whether the person has folded or opened `pin`'s part `part` (`""`: the pin itself)
+    /// themselves, as far as is known: an older host keeps one fold for everyone.
+    fn folded_by_me(&self, pin: &PinInfo, part: &str) -> bool {
+        let here = (!self.sections_kept || part.starts_with(rows::LOCAL_FOLD)) && self.sections_here.contains_key(&(pin.name.clone(), part.to_owned()));
+        here || self.reader().and_then(|me| pin.person_folds.get(me)).is_some_and(|folds| folds.contains_key(part))
+    }
+
     /// Pin `pin` in its box, `width` across within it: its title, its blocks and its foot
     /// (who made it, when it last changed). Where it `folds`, its title has the latch that
     /// folds it; `folded`, it is its title and foot alone. The tab's and the picture drawn
     /// for its agent's (`pin_draw`), the same.
     pub(crate) fn pin_box<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, width: f32, folds: bool, folded: bool) -> BBox {
-        if let Some(buttons) = self.buttons.get_mut(&pin.name) {
+        let of = self.of(pin);
+        if let Some(buttons) = self.buttons.get_mut(&of) {
             buttons.clear();
         }
-        let foot = self.pin_foot(cx, pin, width);
-        let mut boxed = BBox::new(clean(&pin.title, MOST_LABEL));
+        self.set = words::Set::of(pin);
+        let mut boxed = self.styled(BBox::new(clean(&pin.title, MOST_LABEL)), pin);
+        if pin.resolved.is_some() {
+            boxed = boxed.checked(olo_kit::words::tr("Resolved"));
+        }
         if folds {
             let name = pin.name.clone();
             boxed = boxed.folds(format!("pin {} fold", pin.name), !folded, cx.msg_with(move |open: &bool| H::pin_msg(PinsMsg::Fold(vec![name.clone()], Some(!*open)))));
+            if let Some(latch) = self.landing_latch(&pin.name, None) {
+                boxed = boxed.latch_focus(latch);
+            }
         }
         // (New to the person, or changed since they last looked: a mark by its title, in the
-        // slate of what is new, until they leave the tab.)
-        if let Some(&pinned) = self.marks.get(&pin.name) {
-            boxed = boxed.marked(if pinned { olo_kit::tr!("New since you last looked") } else { olo_kit::tr!("Changed since you last looked") }, crate::badges::slate());
+        // slate of what is new, until they have seen it.)
+        if let Some(new) = self.marks.get(&pin.name) {
+            boxed = boxed.marked(if new.added { olo_kit::tr!("New since you last looked") } else { olo_kit::tr!("Changed since you last looked") }, crate::badges::slate());
         }
         // (What its agent asks of the person, first, open or folded: a pin folded that asks
         // stays folded, its ask still there.)
         if let Some(ask) = &pin.attention {
             boxed = boxed.child(self.pin_ask(cx, pin, ask));
+        } else if folded && folds {
+            // (Folded, one line: its title, then its frame's top line running to a few quiet
+            // words at its end.)
+            let words = self.folded_words(cx, pin);
+            return boxed.line(Some(words));
         }
+        let foot = self.foot_with_thread(cx, pin, width);
         if folded {
             return boxed.child(foot);
         }
         let mut count = 0usize;
+        self.asks = Default::default();
+        self.show_choice.clear();
         self.grids = 0;
+        self.path.clear();
         self.said_at.clear();
+        (self.left, self.cell_words, self.held_blocks) = (Default::default(), 0, 0);
         self.files_begin();
         let body = self.pin_block(cx, pin, &pin.view, width, &mut count, 0);
+        self.drawn.insert(of, std::mem::take(&mut self.asks));
         boxed = boxed.child(body);
         if let Some(line) = self.press_line(pin) {
             boxed = boxed.child(line);
@@ -1531,7 +2284,7 @@ impl PinsPane {
         let name = pin.name.clone();
         let got_it = Button::new(olo_kit::tr!("Got It")).id(format!("pin {} got it", pin.name)).enabled(self.conn.is_some()).on_click(cx.msg(H::pin_msg(PinsMsg::GotIt(name))));
         let got_it = if self.conn.is_some() { self.control(got_it) } else { got_it.into_element() };
-        let why = StringView::new(clean(&ask.why, olo_armada_proto::PIN_WORDS_MOST)).small(true).wrap(true).into_element();
+        let why = self.set.note(clean(&ask.why, olo_armada_proto::PIN_WORDS_MOST)).wrap(true).into_element();
         let by = clean(&ask.by, olo_armada_proto::presence::HANDLE_MOST);
         // (Drawn for its agent, it names no "you", as its foot doesn't: the agent reads it.)
         let title = if self.decided.is_some() { olo_kit::tr!("{} asks the person to look", by) } else { olo_kit::tr!("{} asks you to look", by) };
@@ -1544,7 +2297,7 @@ impl PinsPane {
     /// the time; or why it wasn't given the agent, in the error's ink. None while one of
     /// this app's is on its way or was said at its control, or where none was made.
     fn press_line(&self, pin: &PinInfo) -> Option<Element> {
-        if self.sending_on(&pin.name).is_some() || self.said_at.contains("") {
+        if self.sending_on(pin).is_some() || self.said_at.contains("") {
             return None;
         }
         let press = pin.presses.last()?;
@@ -1590,7 +2343,7 @@ impl PinsPane {
                 None => olo_kit::tr!("Sent to {} at {}.", owner, at(press.at)),
             },
         };
-        Some(StringView::new(said).small(true).dim(press.answer.is_none()).wrap(true).into_element())
+        Some(self.set.note(said).dim(press.answer.is_none()).wrap(true).into_element())
     }
 
     /// Pin `pin`'s foot, `width` across: who made it and when it last changed; with a source,
@@ -1600,14 +2353,15 @@ impl PinsPane {
     /// narrow, its parts go whole from the end, its owner last. Its age follows the clock
     /// (`blocks::FootLine`: one timer for when its words next change, none at rest).
     fn pin_foot<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, width: f32) -> Element {
-        let measure = |t: &str| f32::from(style::text_width(SharedString::from(t.to_owned()), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL)));
-        let line = blocks::foot_line;
+        let size = self.set.small;
+        let measure = |t: &str| f32::from(style::text_width(SharedString::from(t.to_owned()), size, style::ui_font(FontWeight::NORMAL)));
+        let line = |parts: &[String], width: f32| blocks::foot_line(parts, width, size);
         let at = pin.data_updated_at.max(pin.updated_at);
         let Some(source) = &pin.source else {
-            return self.foot_words(cx, &pin.name, at, blocks::FootLine { parts: vec![pin.owner.clone()], changed: false, width });
+            return self.foot_words(cx, &pin.name, at, blocks::FootLine { parts: vec![pin.owner.clone()], changed: false, width, size, right: false });
         };
         let state = pin.source_state.clone().unwrap_or_default();
-        if self.updating.contains(&pin.name) {
+        if self.is_updating(pin) {
             // (The kit's mark of a thing being done, a job's running as Armada draws it: a
             // neutral turning ring, as wide as a host step's; after the words, so they stay
             // flush with the pin's other lines and don't move as it begins and ends.)
@@ -1623,23 +2377,23 @@ impl PinsPane {
                 .items_center()
                 .gap(px(m::TIGHT))
                 .w_full()
-                .child(div().w(px(said_w)).flex_shrink_0().child(StringView::new(said).small(true).dim(true).cut(true).height(m::LABEL_ROW)))
+                .child(div().w(px(said_w)).flex_shrink_0().child(self.set.note(said).dim(true).cut(true).height(m::LABEL_ROW)))
                 .child(olo_kit::widgets::turning_of(TURNING))
                 .into_element();
         }
         if let Some(by) = &source.paused_by {
             let said = paused_said(by, self.me.as_deref().filter(|_| self.decided.is_none()));
-            return self.foot_words(cx, &pin.name, at, blocks::FootLine { parts: vec![pin.owner.clone(), said], changed: true, width });
+            return self.foot_words(cx, &pin.name, at, blocks::FootLine { parts: vec![pin.owner.clone(), said], changed: true, width, size, right: false });
         }
         if state.failing_since.is_some() {
             let p = theme::palette();
             let ink = style::c(olo_theme::readable(p.failure, p.panel_background, 4.5));
-            let head = StringView::new(line(&[pin.owner.clone(), olo_kit::words::tr("its updates are failing").to_owned()], width)).small(true).color(ink).cut(true).height(m::LABEL_ROW);
+            let head = self.set.note(line(&[pin.owner.clone(), olo_kit::words::tr("its updates are failing").to_owned()], width)).color(ink).cut(true).height(m::LABEL_ROW);
             let why = state.failed.unwrap_or_default();
-            let (lines, cut) = two_lines(&why, width);
+            let (lines, cut) = two_lines(&why, width, self.set.small);
             let mut reason = div().flex().flex_col().w_full();
             for each in lines {
-                reason = reason.child(StringView::new(each).small(true).dim(true).cut_words(true).height(m::LABEL_ROW));
+                reason = reason.child(self.set.note(each).dim(true).cut_words(true).height(m::LABEL_ROW));
             }
             let reason = if cut { olo_kit::tip::on(reason.into_element(), format!("pin {} failing", pin.name), why) } else { reason.into_element() };
             return div().flex().flex_col().w_full().child(head).child(reason).into_element();
@@ -1649,13 +2403,13 @@ impl PinsPane {
             Some(rests) if rests > 0 && rests != source.every_secs => olo_kit::words::tr("updates every minute for now").to_owned(),
             _ => updates_every(source.every_secs),
         };
-        self.foot_words(cx, &pin.name, at, blocks::FootLine { parts: vec![pin.owner.clone(), every], changed: true, width })
+        self.foot_words(cx, &pin.name, at, blocks::FootLine { parts: vec![pin.owner.clone(), every], changed: true, width, size, right: false })
     }
 
     /// The text field of a pin's `field` block is there (made the first time it is drawn,
     /// with what the block says it starts as), and kept for as long as the pin is.
-    fn pin_field<H: PinHost>(&mut self, pin: &str, id: &str, hint: String, starts: String, cx: &mut Cx<H>) -> (String, String) {
-        let key = (pin.to_owned(), id.to_owned());
+    fn pin_field<H: PinHost>(&mut self, pin: &PinInfo, id: &str, hint: String, starts: String, cx: &mut Cx<H>) -> ControlOf {
+        let key = (self.of(pin), id.to_owned());
         if !self.fields.contains_key(&key) {
             let (pin, id) = key.clone();
             let field = cx.new_view(|_| TextField::new().name(id.clone()).hint(hint).with_text(starts).keeps_enter());
@@ -1670,6 +2424,53 @@ impl PinsPane {
 
     /// One block of a pin's view, `width` across; `count` the blocks drawn so far.
     pub(crate) fn pin_block<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, block: &Value, width: f32, count: &mut usize, depth: usize) -> Element {
+        // (Its own for the block and what it holds, its parent's again after.)
+        let past = self.held_open && self.left.folded == 0;
+        self.left.folded -= usize::from(self.held_open && !past);
+        let was = std::mem::replace(&mut self.no_links, past || blocks::app_words(block));
+        // (What Find marks in it: a block's own words, whole. A block of parts marks each as it
+        // is drawn: a section its heading, a list each item, a table each row, a command each
+        // line.)
+        let parts = matches!(block.get("type").and_then(Value::as_str), Some("section" | "list" | "steps" | "facts" | "table" | "grid" | "command"));
+        let things = if parts { find::Own::default() } else { self.find_things(pin) };
+        let found = self.found_in(pin, things.iter());
+        let drawn = self.marked(found.clone(), |pane| pane.pin_block_drawn(cx, pin, block, width, count, depth));
+        self.no_links = was;
+        let drawn = self.landed(pin, block, drawn);
+        self.find_held(found.as_ref(), drawn)
+    }
+
+    /// `drawn`, the block `block` of `pin`: where a link has just gone to it, it is brought
+    /// into view as it is laid out, by a node over it keyed anew at each link followed.
+    fn landed(&self, pin: &PinInfo, block: &Value, drawn: Element) -> Element {
+        let id = block.get("id").and_then(Value::as_str);
+        let Some(landing) = self.landing.as_ref().filter(|l| l.seeks.get() && l.pin == pin.name && l.part.is_some() && l.part.as_deref() == id) else { return drawn };
+        let (seeks, scroll) = (landing.seeks.clone(), self.scroll.clone());
+        let over = div().id(format!("pin link to {}", self.reveals)).absolute().inset_0().on_bounds_changed(move |b: &Bounds<Pixels>, cx| {
+            if seeks.replace(false) {
+                let top = b.origin.y - scroll.bounds().origin.y - scroll.offset().y;
+                scroll.reveal_in_middle(cx, top, top + b.size.height);
+            }
+        });
+        drawn.relative().child(over)
+    }
+
+    /// What gives the keyboard to the latch of pin `pin`, or of its section or list `part`,
+    /// where a link opened from the keyboard went to it.
+    pub(super) fn landing_latch(&self, pin: &str, part: Option<&str>) -> Option<&olo_kit::FocusHandle> {
+        self.landing.as_ref().filter(|l| l.pin == pin && l.latch_of.as_deref() == part)?.latch.as_ref()
+    }
+
+    /// [`Self::pin_block`] of `child`, the `nth` of the block being drawn at `depth`.
+    #[allow(clippy::too_many_arguments)]
+    fn pin_child<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, nth: usize, child: &Value, width: f32, count: &mut usize, depth: usize) -> Element {
+        self.path.push(nth);
+        let drawn = self.pin_block(cx, pin, child, width, count, depth + 1);
+        self.path.pop();
+        drawn
+    }
+
+    fn pin_block_drawn<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, block: &Value, width: f32, count: &mut usize, depth: usize) -> Element {
         *count += 1;
         let at = *count;
         let data = self.binding(pin);
@@ -1677,33 +2478,29 @@ impl PinsPane {
         let own = blocks::app_block(block);
         let block = own.as_ref();
         let kind = block.get("type").and_then(Value::as_str).unwrap_or("");
-        let note = |what: String| StringView::new(what).small(true).dim(true).wrap(true).into_element();
-        if depth > DEEPEST || *count > MOST_BLOCKS {
+        let set = self.set;
+        let note = move |what: String| set.note(what).dim(true).wrap(true).into_element();
+        if depth > DEEPEST || *count - self.held_blocks > MOST_BLOCKS {
             return note(olo_kit::words::tr("(The rest of this pin is too deep or too long to draw.)").into());
         }
         let p = theme::palette();
         match kind {
             "column" | "row" => {
-                // (A heading with no words isn't drawn: it stood as a gap twice a row's.)
-                let children: Vec<Value> = block
-                    .get("children")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter(|c| c.get("type").and_then(Value::as_str) != Some("heading") || !prop_text(c, data, "text").trim().is_empty())
-                    .cloned()
-                    .collect();
+                // (A heading with no words isn't drawn: it stood as a gap twice a row's. The
+                // others keep their places in the view.)
+                let (nths, children): (Vec<usize>, Vec<Value>) =
+                    block.get("children").and_then(Value::as_array).into_iter().flatten().enumerate().filter(|(_, c)| !left_out(c, data)).map(|(i, c)| (i, c.clone())).unzip();
                 if kind == "column" || children.is_empty() {
-                    let mut col = div().flex().flex_col().gap(px(m::STACK)).w_full();
-                    for child in &children {
-                        col = col.child(self.pin_block(cx, pin, child, width, count, depth + 1));
+                    let mut col = div().flex().flex_col().gap(px(self.set.between)).w_full();
+                    for (nth, child) in nths.iter().zip(&children) {
+                        col = col.child(self.pin_child(cx, pin, *nth, child, width, count, depth));
                     }
                     return col.into_element();
                 }
                 // (Buttons among a row's pressed: what became of the press said under the row,
                 // once; where they have `pressed` words and the press stands, those words in
                 // place of them.)
-                let press = if self.row.is_none() && !self.in_row_block { self.row_block_press(pin, &children) } else { None };
+                let press = if self.row.is_none() && !self.in_row_block { self.row_block_press(pin, children.iter()) } else { None };
                 if let Some((at, stands, Some(words))) = press.as_ref()
                     && *stands
                     && children.iter().all(|c| c.get("type").and_then(Value::as_str) == Some("button"))
@@ -1711,27 +2508,22 @@ impl PinsPane {
                     return self.pressed_in_place(pin, words.clone(), at, true, width);
                 }
                 let outer = std::mem::replace(&mut self.in_row_block, press.is_some());
-                let row = self.pin_row(cx, pin, block, &children, width, count, depth, at);
+                let row = self.pin_row(cx, pin, block, (&nths, &children), width, count, depth, at);
                 self.in_row_block = outer;
                 match press.and_then(|(at, stands, _)| self.press_said(pin, &at, stands, width)) {
                     Some(line) => div().flex().flex_col().gap(px(m::TIGHT)).w_full().child(row).child(line).into_element(),
                     None => row,
                 }
             }
-            "heading" => StringView::new(clean(&prop_text(block, data, "text"), MOST_LABEL)).bold(true).wrap(true).into_element(),
+            "heading" => self.words(cx, pin, (at, 0), &prop_text(block, data, "text"), MOST_LABEL, false, words::Look { bold: true, ..Default::default() }, width),
             "text" => {
-                let mut text = StringView::new(shown(&prop_text(block, data, "text"), MOST_TEXT, true).0)
-                    .wrap(true)
-                    .small(prop_flag(block, "small"))
-                    .dim(prop_flag(block, "dim"))
-                    .mono(prop_flag(block, "mono"))
-                    .bold(prop_flag(block, "bold"));
-                text = match block.get("tone").and_then(Value::as_str) {
-                    Some("warning") => text.color(warning_ink_on(p.panel_background, &p)),
-                    Some("error") => text.color(style::c(olo_theme::readable(p.failure, p.panel_background, 4.5))),
-                    _ => text,
+                let ink = match block.get("tone").and_then(Value::as_str) {
+                    Some("warning") => Some(warning_ink_on(p.panel_background, &p)),
+                    Some("error") => Some(style::c(olo_theme::readable(p.failure, p.panel_background, 4.5))),
+                    _ => None,
                 };
-                text.into_element()
+                let look = words::Look { small: prop_flag(block, "small"), dim: prop_flag(block, "dim"), mono: prop_flag(block, "mono"), bold: prop_flag(block, "bold"), ink, surface: None };
+                self.words(cx, pin, (at, 0), &prop_text(block, data, "text"), MOST_TEXT, true, look, width)
             }
             "stat" => {
                 let unit = clean(&prop_text(block, data, "unit"), MOST_LABEL);
@@ -1747,7 +2539,7 @@ impl PinsPane {
                 if !fits(big) {
                     self.decide(format!("{name}: its figure “{figure}” {}", if fits(style::LEAD_SIZE) { "set smaller" } else { "set smaller, and cut (whole in its tip)" }));
                 }
-                let (label, said) = label_lines(clean(&prop_text(block, data, "label"), MOST_LABEL), width);
+                let (label, said) = label_lines(clean(&prop_text(block, data, "label"), MOST_LABEL), width, self.set.small);
                 if let Some(said) = said {
                     self.decide(format!("{name}: {said}"));
                 }
@@ -1757,14 +2549,30 @@ impl PinsPane {
                 // on: in a row with a select, the figure and the select's choice are level to
                 // the device pixel, and so are their labels. Centred in a box of 26 points,
                 // the figure stood a pixel off the choice beside it, B4.)
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(LABEL_OVER))
-                    .w_full()
-                    .child(label)
-                    .child(StringView::new(if figure.is_empty() { "—".to_owned() } else { figure }).bold(true).size(figure_size).cut(true).height(m::CONTROL_HEIGHT).beside(style::PLAIN_SIZE))
-                    .into_element()
+                // (With a tone, the figure in a text's warning or error ink, its word to
+                // agents; with a detail, its line 2 points under the figure's box, cut to the
+                // stat's share, whole in its tip.)
+                let tone = olo_armada_proto::pin_view::tone(block);
+                let mut figure_el = StringView::new(if figure.is_empty() { "—".to_owned() } else { figure }).bold(true).size(figure_size).cut(true).height(m::CONTROL_HEIGHT).beside(style::PLAIN_SIZE);
+                figure_el = match tone {
+                    Some("warning") => figure_el.color(warning_ink_on(p.panel_background, &p)),
+                    Some("error") => figure_el.color(style::c(olo_theme::readable(p.failure, p.panel_background, 4.5))),
+                    _ => figure_el,
+                };
+                let figure_el = match tone {
+                    Some(word) => {
+                        let said = SharedString::from(olo_kit::words::tr(if word == "warning" { "Warning" } else { "Error" }).to_owned());
+                        let node = canvas(move |g, b| g.agent(olo_kit::agent::Node { role: "Status", name: Some(said.clone()), bounds: b, enabled: true, ..Default::default() })).absolute().inset_0();
+                        div().relative().w_full().child(node).child(figure_el).into_element()
+                    }
+                    None => figure_el.into_element(),
+                };
+                let detail = clean(&prop_text(block, data, "detail"), MOST_ITEM);
+                let mut col = div().flex().flex_col().gap(px(LABEL_OVER)).w_full().child(label).child(figure_el);
+                if !detail.trim().is_empty() {
+                    col = col.child(div().w_full().mt(px(STAT_DETAIL_UNDER - LABEL_OVER)).child(self.set.note(detail).dim(true).cut(true).height(m::LABEL_ROW)));
+                }
+                col.into_element()
             }
             "progress" => {
                 let value = prop_number(block, data, "value").unwrap_or(0.0);
@@ -1786,89 +2594,10 @@ impl PinsPane {
                     format!("{:.0}%", (value / max * 100.0).clamp(0.0, 100.0))
                 };
                 let name = olo_armada_proto::pin_view::named(block, data, at);
-                self.bar_with_figure(label, figure, (value / max) as f32, width, &name)
+                let detail = clean(&prop_text(block, data, "detail"), MOST_ITEM);
+                self.bar_with_figure(label, figure, (value / max) as f32, width, &name, olo_armada_proto::pin_view::tone(block), &detail)
             }
-            "list" => {
-                let items = match prop(block, data, "items") {
-                    Value::Array(items) => items,
-                    Value::Null => Vec::new(),
-                    other => vec![other],
-                };
-                let mut lines: Vec<Element> = Vec::new();
-                if items.is_empty() {
-                    let empty = clean(&prop_text(block, data, "empty"), MOST_LABEL);
-                    lines.push(StringView::new(if empty.is_empty() { olo_kit::words::tr("Nothing yet.").to_owned() } else { empty }).small(true).dim(true).height(m::LABEL_ROW).into_element());
-                }
-                // (An item of more than a line, its words wrapped or its detail under them, and
-                // the list's items stand apart as steps do: two points apart, the plan's long
-                // risks read as one paragraph, the layout check finding them crowded.)
-                let mut tall = false;
-                // (A detail beside its item's words while it is at most a third of the line;
-                // longer, under them, small and flush with them: the lead's first pin's
-                // details of 40 to 110 characters, kept whole beside, crushed the words to
-                // nothing and ran out of the box.)
-                let third = width / 3.0;
-                let mut under = 0;
-                for item in items.iter().take(MOST_LIST_ITEMS) {
-                    let (text, mark, detail) = match item {
-                        Value::Object(map) => (
-                            clean(&map.get("text").map(said).unwrap_or_default(), MOST_ITEM),
-                            map.get("mark").and_then(Value::as_str).map(str::to_owned),
-                            clean(&map.get("detail").map(said).unwrap_or_default(), MOST_ITEM),
-                        ),
-                        other => (clean(&said(other), MOST_ITEM), None, String::new()),
-                    };
-                    let mark = match mark.as_deref() {
-                        Some("done") => StatusMark::Healthy,
-                        Some("doing") => StatusMark::Doing,
-                        Some("blocked") => StatusMark::Warning,
-                        Some("failed") => StatusMark::Error,
-                        _ => StatusMark::Off,
-                    };
-                    let detail_width = f32::from(style::text_width(SharedString::from(detail.clone()), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL)));
-                    let beside = !detail.is_empty() && detail_width <= third;
-                    // (Its words' room: the line less its mark, and its detail beside.)
-                    let room = width - 8.0 - m::TIGHT - if beside { detail_width + m::TIGHT } else { 0.0 };
-                    tall |= (!detail.is_empty() && !beside) || f32::from(style::text_width(SharedString::from(text.clone()), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) > room;
-                    let words = if !detail.is_empty() && !beside {
-                        under += 1;
-                        div().flex_1().min_w_0().flex().flex_col().child(StringView::new(text).wrap(true)).child(StringView::new(detail.clone()).small(true).dim(true).wrap(true))
-                    } else {
-                        div().flex_1().min_w_0().child(StringView::new(text).wrap(true))
-                    };
-                    let mut line = div()
-                        .flex()
-                        .flex_row()
-                        .items_start()
-                        .gap(px(m::TIGHT))
-                        .w_full()
-                        // (Level with the first line's words: set at the row's top, it stood
-                        // two points above them.)
-                        .child(div().flex_shrink_0().pt(px(2.0)).child(status_mark_el(mark, p.panel_background)))
-                        .child(words);
-                    if beside {
-                        line = line.child(div().flex_shrink_0().child(StringView::new(detail).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW)));
-                    }
-                    lines.push(line.into_element());
-                }
-                if under > 0 {
-                    self.decide(format!(
-                        "{}: {under} item{} detail{} under {}, not beside (longer than a third of the line, {third:.0} points)",
-                        olo_armada_proto::pin_view::named(block, data, at),
-                        if under == 1 { "’s" } else { "s’" },
-                        if under == 1 { "" } else { "s" },
-                        if under == 1 { "its words" } else { "their words" }
-                    ));
-                }
-                if items.len() > MOST_LIST_ITEMS {
-                    lines.push(StringView::new(olo_kit::words::count((items.len() - MOST_LIST_ITEMS) as u64, "and 1 more", "and {n} more")).small(true).dim(true).height(m::LABEL_ROW).into_element());
-                }
-                let mut col = div().flex().flex_col().gap(px(if tall { m::TIGHT } else { 2.0 })).w_full();
-                for line in lines {
-                    col = col.child(line);
-                }
-                col.into_element()
-            }
+            "list" => self.pin_list(cx, pin, block, width, at),
             "table" => {
                 // Its columns: names, or {title, key, width, align}; its rows: lists, or
                 // objects read by each column's key.
@@ -1891,7 +2620,7 @@ impl PinsPane {
                 let rows: Rc<Vec<Vec<String>>> = Rc::new(match prop(block, data, "rows") {
                     Value::Array(rows) => rows
                         .iter()
-                        .take(500)
+                        .take(MOST_TABLE_ROWS)
                         .map(|row| match row {
                             Value::Array(cells) => cells.iter().map(|c| clean(&said(c), MOST_ITEM)).collect(),
                             Value::Object(map) => columns.iter().map(|(_, key, ..)| clean(&map.get(key).map(said).unwrap_or_default(), MOST_ITEM)).collect(),
@@ -1940,7 +2669,7 @@ impl PinsPane {
                         if *right { column.right() } else { column }
                     })
                     .collect();
-                let model = self.tables.entry((pin.name.clone(), *count)).or_insert_with(|| ListModel::new(false)).clone();
+                let model = self.tables.entry((self.of(pin), *count)).or_insert_with(|| ListModel::new(false)).clone();
                 let rows_shown = rows.len().clamp(1, prop_number(block, data, "show").map_or(6, |n| n as usize).clamp(1, 20));
                 // (Sorted by a click on a column's title, the sort kept by the title its agent
                 // gave it: a column of numbers as numbers ("9" before "10", "-2" before "1.5"),
@@ -1956,19 +2685,28 @@ impl PinsPane {
                     let numbers = *numbers.get_or_init(|| rows.iter().filter_map(|row| row.get(column)).filter(|text| !text.trim().is_empty()).all(|text| table_number(text).is_some()));
                     if numbers { table_number(text).map_or(SortKey::None, SortKey::Number) } else { crate::sort_text(text) }
                 });
+                // (What Find marks in it, by row; the row it is on brought into view in it.)
+                let things = self.find_things(pin);
+                let (found, on) = self.found_in_rows(pin, &things, rows.len());
+                if let Some(row) = on.filter(|_| self.find_seeks()).and_then(|row| model.shown_row(row)) {
+                    model.reveal(cx, row);
+                }
+                let current = on.and_then(|row| found[row].clone());
                 let (cells, order) = (rows.clone(), model.clone());
                 let list = ColumnListView::new(cx, id.clone(), &model, cols, rows.len(), move |_: &H, cell: &mut Cell, g: &mut Painter| {
-                    if let Some(text) = cells.get(order.app_row(cell.row)).and_then(|row| row.get(cell.column)) {
-                        cell.text(g, text.clone());
+                    let row = order.app_row(cell.row);
+                    if let Some(text) = cells.get(row).and_then(|row| row.get(cell.column)) {
+                        olo_kit::found::marking(found.get(row).cloned().flatten(), || cell.text(g, text.clone()));
                     }
                 })
                 .empty_text("Nothing yet.");
                 let sorted = model.clone();
                 let list =
                     list.on_sort(cx.msg_with(move |_: &()| H::pin_msg(PinsMsg::TableSorted(id.clone(), sorted.state().sort.and_then(|(column, up)| titles.get(column).map(|t| (t.clone(), up)))))));
-                let table = div().h(px(olo_kit::widgets::list_height(rows_shown, m::LIST_ROW, true))).w_full().flex_shrink_0().child(list);
+                let table = div().h(px(olo_kit::widgets::list_height(rows_shown, m::LIST_ROW, true))).w_full().flex_shrink_0().child(list).into_element();
+                let table = self.find_held(current.as_ref(), table);
                 if dropped.is_empty() {
-                    return table.into_element();
+                    return table;
                 }
                 // (Said to the person in their language; to the agent in English, as the
                 // daemon's words are.)
@@ -1976,7 +2714,7 @@ impl PinsPane {
                 let shown = olo_kit::words::fill(&olo_kit::words::count(dropped.len() as u64, "1 column doesn’t fit: {0}", "{1} columns don’t fit: {0}"), &[&names, &dropped.len()]);
                 let english = if dropped.len() == 1 { format!("1 column doesn’t fit: {names}") } else { format!("{} columns don’t fit: {names}", dropped.len()) };
                 self.decide(format!("{}: {english} at {width:.0} points", olo_armada_proto::pin_view::named(block, data, at)));
-                div().flex().flex_col().gap(px(2.0)).w_full().child(table).child(StringView::new(shown).small(true).dim(true).wrap(true)).into_element()
+                div().flex().flex_col().gap(px(2.0)).w_full().child(table).child(self.set.note(shown).dim(true).wrap(true)).into_element()
             }
             "chart" => {
                 // Lines over places along the bottom: a series a line, in the palette's hues.
@@ -2023,16 +2761,37 @@ impl PinsPane {
                 let chart_w = if pin.is_wide() { width.min(WIDE_CHART) } else { width };
                 div().h(px(height)).w(px(chart_w)).flex_shrink_0().child(graph).into_element()
             }
-            "divider" => separator().into_element(),
+            "divider" => {
+                // (Its label in small capitals at its left, as a band's heading is set, on the
+                // rule's line, the rule 8 points after it; cut at half the width. To agents, as
+                // its view writes it.)
+                let label = clean(&prop_text(block, data, "label"), MOST_LABEL);
+                if label.trim().is_empty() {
+                    return separator().into_element();
+                }
+                let shown = label.to_uppercase();
+                let label_w = f32::from(style::text_width(SharedString::from(shown.clone()), self.set.small, style::ui_font(FontWeight::BOLD))).ceil().min((width / 2.0).floor());
+                let said = canvas(move |g, b| g.agent(olo_kit::agent::Node::label(label.clone(), b))).absolute().inset_0();
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(DIVIDER_GAP))
+                    .w_full()
+                    .child(div().relative().w(px(label_w)).flex_shrink_0().child(said).child(self.set.note(shown).bold(true).dim(true).cut(true).height(m::LABEL_ROW).unlabelled()))
+                    .child(div().flex_1().min_w_0().child(separator()))
+                    .into_element()
+            }
             "field" => {
+                self.asks.add(block, data);
                 let id = block.get("id").and_then(Value::as_str).unwrap_or("field").to_owned();
-                let key = self.pin_field(&pin.name, &id, clean(&prop_text(block, data, "placeholder"), MOST_LABEL), prop_text(block, data, "value"), cx);
+                let key = self.pin_field(pin, &id, clean(&prop_text(block, data, "placeholder"), MOST_LABEL), prop_text(block, data, "value"), cx);
                 let label = clean(&prop_text(block, data, "label"), MOST_LABEL);
                 // (Its label as far over it as a figure's is over the figure: in a row
                 // with one, the two labels are level.)
                 let mut col = div().flex().flex_col().gap(px(LABEL_OVER)).w_full();
                 if !label.is_empty() {
-                    let (label, said) = label_lines(label, width);
+                    let (label, said) = label_lines(label, width, self.set.small);
                     if let Some(said) = said {
                         self.decide(format!("{}: {said}", olo_armada_proto::pin_view::named(block, data, at)));
                     }
@@ -2052,35 +2811,55 @@ impl PinsPane {
                 col.into_element()
             }
             "checkbox" => {
+                self.asks.add(block, data);
                 let id = block.get("id").and_then(Value::as_str).unwrap_or("checkbox").to_owned();
-                let key = (pin.name.clone(), id.clone());
-                let on = *self.checks.entry(key).or_insert_with(|| prop(block, data, "value").as_bool().unwrap_or(false));
-                let name = pin.name.clone();
+                let of = self.of(pin);
+                let on = *self.checks.entry((of.clone(), id.clone())).or_insert_with(|| prop(block, data, "value").as_bool().unwrap_or(false));
                 // (Its label wraps beside its box: on one line it ran out of a narrow one.)
                 self.control(
-                    CheckBox::new(clean(&prop_text(block, data, "label"), MOST_LABEL), on).wrap().on_toggle(cx.msg_with(move |on: &bool| H::pin_msg(PinsMsg::Check(name.clone(), id.clone(), *on)))),
+                    CheckBox::new(clean(&prop_text(block, data, "label"), MOST_LABEL), on).wrap().on_toggle(cx.msg_with(move |on: &bool| H::pin_msg(PinsMsg::Check(of.clone(), id.clone(), *on)))),
                 )
             }
             "select" => {
+                self.asks.add(block, data);
                 let id = block.get("id").and_then(Value::as_str).unwrap_or("select").to_owned();
-                let options: Vec<SharedString> = match prop(block, data, "options") {
-                    Value::Array(options) => options.iter().map(|o| SharedString::from(clean(&said(o), MOST_LABEL))).collect(),
+                let says: Vec<String> = match prop(block, data, "options") {
+                    Value::Array(options) => options.iter().map(said).collect(),
                     _ => Vec::new(),
                 };
-                if options.is_empty() {
+                if says.is_empty() {
                     return note(olo_kit::words::tr("(A select needs \"options\".)").into());
                 }
-                let starts = prop_text(block, data, "value");
-                let chosen = (*self.choices.entry((pin.name.clone(), id.clone())).or_insert_with(|| options.iter().position(|o| o.as_ref() == starts).unwrap_or(0))).min(options.len() - 1);
+                let options: Vec<SharedString> = says.iter().map(|o| SharedString::from(clean(o, MOST_LABEL))).collect();
+                let of = self.of(pin);
+                let key = (of.clone(), id.clone());
+                // (What the person chose, wherever it is among them now; while it isn't, what
+                // the select starts as.)
+                let kept = self.choices.get(&key).and_then(|chosen| says.iter().position(|o| o == chosen));
+                let chosen = kept.unwrap_or_else(|| {
+                    let starts = prop_text(block, data, "value");
+                    says.iter().position(|o| *o == starts).unwrap_or(0)
+                });
+                if kept.is_some() {
+                    self.show_choice.insert(id.clone());
+                }
+                // (Of two selects with one id, the one that shows the person's choice is heard.)
+                if kept.is_some() || !self.show_choice.contains(&id) {
+                    self.seen.insert(key.clone(), says[chosen].clone());
+                }
+                self.choices.entry(key).or_insert_with(|| says[chosen].clone());
                 let label = clean(&prop_text(block, data, "label"), MOST_LABEL);
-                let name = pin.name.clone();
                 let field_id = format!("pin-{}-select-{id}", pin.name);
                 // (As wide as its longest option, and as the box at most: its choice cut
                 // with "…" there, whole in its menu. Sized to its longest, one ran out.)
                 let widest = options.iter().map(|o| f32::from(style::text_width(o.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)))).fold(0.0, f32::max);
                 let natural = (m::TEXT_INSET + widest + 12.0 + 18.0).ceil();
                 let named = olo_armada_proto::pin_view::named(block, data, at);
-                let mut menu = MenuField::new(field_id, options, chosen).on_change(cx.msg_with(move |chosen: &usize| H::pin_msg(PinsMsg::Choose(name.clone(), id.clone(), *chosen))));
+                // (The option shown in place of the person's choice can be chosen as well, and is
+                // theirs from then on.)
+                let mut menu = MenuField::new(field_id, options, chosen)
+                    .notify_reselect(kept.is_none())
+                    .on_change(cx.msg_with(move |chosen: &usize| H::pin_msg(PinsMsg::Choose(of.clone(), id.clone(), says[*chosen].clone()))));
                 if natural > width {
                     self.decide(format!("{named}: as wide as the box, {width:.0} points (its longest option needs {natural:.0}): a long choice is cut, whole in its menu"));
                     menu = menu.width(width);
@@ -2089,7 +2868,7 @@ impl PinsPane {
                 // with one, the two labels are level.)
                 let mut col = div().flex().flex_col().gap(px(LABEL_OVER)).w_full();
                 if !label.is_empty() {
-                    let (label, said) = label_lines(label, width);
+                    let (label, said) = label_lines(label, width, self.set.small);
                     if let Some(said) = said {
                         self.decide(format!("{named}: {said}"));
                     }
@@ -2125,7 +2904,7 @@ impl PinsPane {
                 // answer one row's question for the person.)
                 let default = prop_flag(block, "default") && row.is_none() && !self.defaults_held;
                 // (A press of the pin's own controls on its way: all of them off.)
-                let sending = self.sending_on(&pin.name).is_some();
+                let sending = self.sending_on(pin).is_some();
                 // (Its own press, one of the pin's own controls: with `pressed` words, those in
                 // its place while it stands; else on again once it is sent (a second Refresh
                 // is the person's to ask), what became of it said under it, where no row
@@ -2139,10 +2918,10 @@ impl PinsPane {
                 {
                     return self.pressed_in_place(pin, words, at, true, width);
                 }
-                let enabled = self.conn.is_some() && pin.updating.is_none() && !held && !sending;
-                let press = PinsMsg::Press { pin: pin.name.clone(), action, row: row.clone(), button: id.clone() };
+                let enabled = self.conn.is_some() && !self.unsure && pin.updating.is_none() && !held && !sending;
+                let press = PinsMsg::Press { pin: self.of(pin), action, row: row.clone(), button: id.clone() };
                 if enabled && row.is_none() {
-                    self.buttons.entry(pin.name.clone()).or_default().push(press.clone());
+                    self.buttons.entry(self.of(pin)).or_default().push(press.clone());
                 }
                 let button = Button::new(label).id(id).default(default).enabled(enabled).max_width(width).on_click(cx.msg(H::pin_msg(press))).into_element();
                 let button = if enabled { self.control(button) } else { button };
@@ -2157,16 +2936,16 @@ impl PinsPane {
             "grid" => self.pin_grid(cx, pin, block, width, count, depth),
             "picture" => {
                 let key = prop_text(block, data, "picture");
-                self.pin_picture(cx, pin, &key, prop_text(block, data, "caption"), None, width)
+                self.pin_picture(cx, pin, &key, prop_text(block, data, "caption"), (at, 0), None, width)
             }
-            "pictures" => self.pin_pictures(cx, pin, block, width),
+            "pictures" => self.pin_pictures(cx, pin, block, width, at),
             "command" => self.pin_command(cx, pin, block, width, *count),
-            "file" => self.pin_file_block(cx, pin, block, width),
+            "file" => self.pin_file_block(cx, pin, block, width, at),
             "section" => self.pin_section(cx, pin, block, width, count, depth),
             "steps" => self.pin_steps(cx, pin, block, width, at),
-            "callout" => self.pin_callout(pin, block),
+            "callout" => self.pin_callout(cx, pin, block, width, at),
             "time" => self.pin_time(cx, pin, block, width, at),
-            "facts" => self.pin_facts(pin, block, width, at),
+            "facts" => self.pin_facts(cx, pin, block, width, at),
             "tick" => self.pin_tick(cx, pin, block, width),
             "attach" => self.pin_attach_block(cx, pin, block, width, at),
             "" => note(olo_kit::words::tr("(A block with no \"type\".)").into()),
@@ -2205,7 +2984,7 @@ impl PinsPane {
             })
             .unwrap_or_default();
         if columns.is_empty() {
-            return StringView::new("(A grid needs \"columns\".)").small(true).dim(true).wrap(true).into_element();
+            return self.set.note(olo_kit::words::tr("(A grid needs \"columns\".)")).dim(true).wrap(true).into_element();
         }
         let rows = match prop(block, data, "rows") {
             Value::Array(rows) => rows,
@@ -2213,7 +2992,7 @@ impl PinsPane {
         };
         if rows.is_empty() {
             let empty = prop_text(block, data, "empty");
-            return StringView::new(if empty.is_empty() { olo_kit::words::tr("Nothing yet.").to_owned() } else { empty }).small(true).dim(true).height(m::LABEL_ROW).into_element();
+            return self.set.note(if empty.is_empty() { olo_kit::words::tr("Nothing yet.").to_owned() } else { empty }).dim(true).height(m::LABEL_ROW).into_element();
         }
         // (Rows read from the data are its words as they are: a decision that quotes
         // "{{x}}" keeps it.)
@@ -2225,10 +3004,20 @@ impl PinsPane {
         let mut table = WrapTable::new(if named.is_empty() { pin.title.clone() } else { named }, columns, width);
         let widths: Vec<f32> = (0..across).map(|c| table.cell_width(c)).collect();
         let folds = table.folds();
+        // (What Find marks in it: a row's words, in whichever cells they are. Asked while its
+        // rows still read from the data: with `literal` set, one that takes them from there
+        // had none.)
+        let things = self.find_things(pin);
         // (A grid in a cell of another's row puts that row back as it ends.)
         let (outer_row, outer_literal) = (self.row.take(), self.literal);
         self.literal = from_data;
         for (at, row) in rows.iter().take(GRID_ROWS).enumerate() {
+            self.row = None;
+            let found = if outer_row.is_none() { self.found_in_item(pin, &things, at) } else { olo_kit::found::now() };
+            self.path.push(at);
+            if outer_row.is_none() {
+                self.find_row(pin, &self.path.clone(), found.as_ref());
+            }
             let (key, cells) = match row {
                 Value::Object(map) => (map.get("key").map(said).filter(|k| !k.is_empty()).unwrap_or_else(|| at.to_string()), map.get("cells").and_then(Value::as_array).cloned().unwrap_or_default()),
                 Value::Array(cells) => (at.to_string(), cells.clone()),
@@ -2252,12 +3041,13 @@ impl PinsPane {
                 let given = cells.get(c).unwrap_or(&Value::Null);
                 // (Folded, a cell with nothing in it is left out, title and all: not the
                 // last, where a press is said.)
-                if folds && blocks::blank_cell(cells_data, given) && !(c + 1 == across && row_said.is_some()) {
+                if folds && olo_armada_proto::pin_view::blank_cell(cells_data, given) && !(c + 1 == across && row_said.is_some()) {
                     drawn.push(None);
                     continue;
                 }
-                let mut cell = self.grid_cell(cx, pin, given, *w, count, depth + 1);
-                if buttons && let Some((size, mono)) = first_words(given) {
+                self.path.push(c);
+                let mut cell = olo_kit::found::marking(found.clone(), || self.grid_cell(cx, pin, given, *w, count, depth + 1));
+                if buttons && let Some((size, mono)) = first_words(given, self.set) {
                     let font = if mono { style::mono_font(FontWeight::NORMAL) } else { style::ui_font(FontWeight::NORMAL) };
                     let drop = Button::words_drop(cx.text_system(), olo_kit::scale_factor(), size, font);
                     let lowered = div().w_full().flex().flex_col().pt(px(drop));
@@ -2269,7 +3059,17 @@ impl PinsPane {
                 {
                     cell = div().flex().flex_col().gap(px(4.0)).w_full().child(cell).child(line).into_element();
                 }
+                // (The row Find is on, brought into view by its cell of words that has them, or by
+                // the block of a cell that does.)
+                if self.finds_cell() {
+                    cell = self.find_held(found.as_ref(), cell);
+                }
+                self.path.pop();
                 drawn.push(Some(cell));
+            }
+            self.path.pop();
+            if outer_row.is_none() {
+                self.find_row_done(found.as_ref(), &mut drawn);
             }
             // (To agents a row is its first cell's words, else its key.)
             let named = cells.first().map(|c| match c {
@@ -2283,7 +3083,7 @@ impl PinsPane {
         self.literal = outer_literal;
         let mut col = div().flex().flex_col().gap(px(4.0)).w_full().child(table);
         if rows.len() > GRID_ROWS {
-            col = col.child(StringView::new(olo_kit::words::count((rows.len() - GRID_ROWS) as u64, "and 1 more", "and {n} more")).small(true).dim(true).height(m::LABEL_ROW));
+            col = col.child(self.set.note(olo_kit::words::count((rows.len() - GRID_ROWS) as u64, "and 1 more", "and {n} more")).dim(true).height(m::LABEL_ROW));
         }
         col.into_element()
     }
@@ -2297,25 +3097,42 @@ impl PinsPane {
             Value::Array(blocks) => {
                 let buttons = blocks.iter().all(|b| b.get("type").and_then(Value::as_str) == Some("button"));
                 let mut held = if buttons { div().flex().flex_row().flex_wrap().gap(px(m::TIGHT)) } else { div().flex().flex_col().gap(px(m::TIGHT)) }.w_full();
-                for block in blocks.iter().take(olo_armada_proto::pin_view::CELL_BLOCKS) {
-                    held = held.child(self.pin_block(cx, pin, block, width, count, depth));
+                for (nth, block) in blocks.iter().take(olo_armada_proto::pin_view::CELL_BLOCKS).enumerate() {
+                    held = held.child(self.cell_block(cx, pin, nth, block, width, count, depth));
                 }
                 held.into_element()
             }
-            Value::Object(map) if map.contains_key("type") => self.pin_block(cx, pin, cell, width, count, depth),
+            Value::Object(map) if map.contains_key("type") => self.cell_block(cx, pin, 0, cell, width, count, depth),
             Value::Object(map) => {
                 let mut words = map.clone();
                 words.insert("type".into(), Value::String("text".into()));
-                self.pin_block(cx, pin, &Value::Object(words), width, count, depth)
+                self.cell_block(cx, pin, 0, &Value::Object(words), width, count, depth)
             }
-            other => StringView::new(said(&bound_value(self.binding(pin), other))).wrap(true).into_element(),
+            // (Its words cleaned and cut as a text block's: given as they are, a cell's
+            // hidden marks and its length went to the screen unchecked.)
+            other => {
+                let raw = said(&bound_value(self.binding(pin), other));
+                self.cell_words += 1;
+                let part = self.cell_words;
+                self.words(cx, pin, (usize::MAX, part), &raw, MOST_TEXT, true, words::Look::default(), width)
+            }
         }
     }
 
-    /// A `row` block's `children`, `width` across: they share it (a button, as wide as
-    /// its words, and to the right where the row says `"align": "end"`).
+    /// [`Self::pin_block`] of `block`, the `nth` of the grid's cell being drawn, `depth` deep.
     #[allow(clippy::too_many_arguments)]
-    fn pin_row<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, block: &Value, children: &[Value], width: f32, count: &mut usize, depth: usize, at: usize) -> Element {
+    fn cell_block<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, nth: usize, block: &Value, width: f32, count: &mut usize, depth: usize) -> Element {
+        self.path.push(nth);
+        let drawn = self.pin_block(cx, pin, block, width, count, depth);
+        self.path.pop();
+        drawn
+    }
+
+    /// A `row` block's `children` (each one's place in the view's, then they), `width` across:
+    /// they share it (a button, as wide as its words, and to the right where the row says
+    /// `"align": "end"`).
+    #[allow(clippy::too_many_arguments)]
+    fn pin_row<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, block: &Value, (nths, children): (&[usize], &[Value]), width: f32, count: &mut usize, depth: usize, at: usize) -> Element {
         let data = self.binding(pin);
         let gap = m::SPACING;
         let is_button = |c: &Value| c.get("type").and_then(Value::as_str) == Some("button");
@@ -2353,13 +3170,13 @@ impl PinsPane {
             if per_line < others {
                 self.decide(format!("row {at}: its {others} blocks in lines of {per_line}, {each:.0} points each (all beside each other, each would have less than {ROW_SHARE:.0})"));
             }
-            let mut lines = div().flex().flex_col().gap(px(m::STACK)).w_full();
+            let mut lines = div().flex().flex_col().gap(px(self.set.between)).w_full();
             let mut line = aligned(div().flex().flex_row().gap(px(gap)).w_full());
             let mut in_line = 0;
             let mut pressed = aligned(div().flex().flex_row().flex_wrap().gap(px(gap)).w_full());
-            for child in children {
+            for (nth, child) in nths.iter().zip(children) {
                 if is_button(child) {
-                    pressed = pressed.child(div().flex_shrink_0().child(self.pin_block(cx, pin, child, width, count, depth + 1)));
+                    pressed = pressed.child(div().flex_shrink_0().child(self.pin_child(cx, pin, *nth, child, width, count, depth)));
                     continue;
                 }
                 if in_line == per_line {
@@ -2367,7 +3184,7 @@ impl PinsPane {
                     line = aligned(div().flex().flex_row().gap(px(gap)).w_full());
                     in_line = 0;
                 }
-                line = line.child(div().w(px(each)).flex_shrink_0().min_w_0().child(self.pin_block(cx, pin, child, each, count, depth + 1)));
+                line = line.child(div().w(px(each)).flex_shrink_0().min_w_0().child(self.pin_child(cx, pin, *nth, child, each, count, depth)));
                 in_line += 1;
             }
             lines = lines.child(line);
@@ -2382,10 +3199,10 @@ impl PinsPane {
         if others == 0 {
             row = row.flex_wrap();
         }
-        for child in children {
+        for (nth, child) in nths.iter().zip(children) {
             // (A button has the room its words take, kept for it above: held to
             // the others' share, its words were cut beside room to spare.)
-            let drawn = self.pin_block(cx, pin, child, if is_button(child) { width } else { each }, count, depth + 1);
+            let drawn = self.pin_child(cx, pin, *nth, child, if is_button(child) { width } else { each }, count, depth);
             row = row.child(if is_button(child) { div().flex_shrink_0().child(drawn) } else { div().flex_1().min_w_0().child(drawn) });
         }
         row.into_element()
@@ -2394,10 +3211,9 @@ impl PinsPane {
     /// Of a row block's buttons (`children`), the one whose press is said under the row:
     /// this app's own, else the latest its host keeps; whether it stands, and its control's
     /// `pressed` words where it has them.
-    fn row_block_press(&self, pin: &PinInfo, children: &[Value]) -> Option<(press::At, bool, Option<String>)> {
+    fn row_block_press<'a>(&self, pin: &PinInfo, children: impl Iterator<Item = &'a Value>) -> Option<(press::At, bool, Option<String>)> {
         let data = self.binding(pin);
         children
-            .iter()
             .filter(|c| c.get("type").and_then(Value::as_str) == Some("button"))
             .filter_map(|c| {
                 let c = blocks::app_block(c);
@@ -2424,12 +3240,39 @@ impl PinsPane {
     /// neutral slate, its label over it and its figure at its right in primary ink (under
     /// it, where the two don't fit side by side: the figure is never cut), a progress bar to
     /// agents with its name and figure.
-    fn bar_with_figure(&mut self, label: String, figure: String, fraction: f32, width: f32, name: &str) -> Element {
-        let figure_w = f32::from(style::text_width(SharedString::from(figure.clone()), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + 2.0;
-        let bar = Self::progress_bar(&label, &figure, Some(fraction));
+    #[allow(clippy::too_many_arguments)]
+    fn bar_with_figure(&mut self, label: String, figure: String, fraction: f32, width: f32, name: &str, tone: Option<&'static str>, detail: &str) -> Element {
+        let set = self.set;
+        let figure_w = set.width(&figure) + 2.0;
+        let bar = Self::bar_canvas(&label, &figure, Some(fraction), tone).flex_1().min_w(px(BAR_LEAST)).h(px(m::LABEL_ROW)).into_element();
+        // (With a tone, its figure in the tone's ink too: the bar's colour never says it
+        // alone.)
+        let p = theme::palette();
+        let ink = match tone {
+            Some("warning") => Some(warning_ink_on(p.panel_background, &p)),
+            Some("error") => Some(style::c(olo_theme::readable(p.failure, p.panel_background, 4.5))),
+            _ => None,
+        };
+        let figure_el = |figure: String| {
+            let words = set.words(figure).height(m::LABEL_ROW);
+            match ink {
+                Some(ink) => words.color(ink),
+                None => words,
+            }
+        };
+        // (Its detail small and secondary, 2 points under the bar (in the middle of its
+        // row), two lines at most, whole in its tip.)
+        let detail_el = (!detail.trim().is_empty()).then(|| {
+            let (lines, cut) = two_lines(detail, width, self.set.small);
+            let mut words = div().flex().flex_col().w_full().mt(px(2.0 - (m::LABEL_ROW - 8.0) / 2.0));
+            for each in lines {
+                words = words.child(self.set.note(each).dim(true).cut_words(true).height(m::LABEL_ROW));
+            }
+            if cut { olo_kit::tip::on(words.into_element(), format!("pin bar {name}"), detail.to_owned()) } else { words.into_element() }
+        });
         let mut col = div().flex().flex_col().w_full();
         if !label.is_empty() {
-            let (label, said) = label_lines(label, width);
+            let (label, said) = label_lines(label, width, self.set.small);
             if let Some(said) = said {
                 self.decide(format!("{name}: {said}"));
             }
@@ -2439,10 +3282,17 @@ impl PinsPane {
         // other, it goes under the bar.)
         if figure_w + m::TIGHT + BAR_LEAST > width {
             self.decide(format!("{name}: its figure “{figure}” under its bar"));
-            return col.child(div().flex().w_full().child(bar)).child(StringView::new(figure).height(m::LABEL_ROW)).into_element();
+            col = col.child(div().flex().w_full().child(bar));
+            if let Some(detail) = detail_el {
+                col = col.child(detail);
+            }
+            return col.child(figure_el(figure)).into_element();
         }
-        col.child(div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().child(bar).child(div().w(px(figure_w)).flex_shrink_0().child(StringView::new(figure).height(m::LABEL_ROW))))
-            .into_element()
+        col = col.child(div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().child(bar).child(div().w(px(figure_w)).flex_shrink_0().child(figure_el(figure))));
+        if let Some(detail) = detail_el {
+            col = col.child(detail);
+        }
+        col.into_element()
     }
 
     /// What a block decided to fit, said to the agent its pin is drawn for (nothing in the
@@ -2467,10 +3317,16 @@ impl PinsPane {
     /// Pin `pin`'s picture `key`, `width` across at most (never more than its pixels: it
     /// isn't enlarged), its caption under it and (`mark`) a word over it; a box of its shape
     /// until it comes, or saying why it can't be shown. Clicked, it opens whole.
-    fn pin_picture<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, key: &str, caption: String, mark: Option<&'static str>, width: f32) -> Element {
+    #[allow(clippy::too_many_arguments)]
+    fn pin_picture<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, key: &str, caption: String, place: words::WordsAt, mark: Option<&'static str>, width: f32) -> Element {
         let Some(pic) = pin.pictures.iter().find(|p| p.key == key).cloned() else {
-            return StringView::new(olo_kit::tr!("(This pin has no picture “{}”.)", key)).small(true).dim(true).wrap(true).into_element();
+            self.spend_words(pin, &caption, MOST_ITEM, false);
+            return self.set.note(olo_kit::tr!("(This pin has no picture “{}”.)", key)).dim(true).wrap(true).into_element();
         };
+        // (Its caption's words, links found in them, as its pin's other words are.)
+        let linked = self.linked(pin, &caption, MOST_ITEM, false);
+        let caption = linked.text.clone();
+        let caption_el = self.linked_words(cx, pin, place, linked, words::Look::small_dim(), width);
         let ((w, h), device) = pin_pictures::fitted((pic.width, pic.height), width, olo_kit::scale_factor());
         let shown = match (self.conn.clone(), self.tree.clone()) {
             (Some(conn), Some(tree_id)) => {
@@ -2573,15 +3429,15 @@ impl PinsPane {
         let mut picture = div().relative().w(px(w)).h(px(box_h)).flex_shrink_0().child(face);
         if let Some(why) = failed {
             let said = olo_kit::tr!("This picture can’t be shown: {}.", why);
-            picture = picture.flex().items_center().justify_center().p(px(m::TIGHT)).child(StringView::new(said).small(true).dim(true).wrap(true));
+            picture = picture.flex().items_center().justify_center().p(px(m::TIGHT)).child(self.set.note(said).dim(true).wrap(true));
         }
         let mut col = div().flex().flex_col().gap(px(4.0)).w_full();
         if let Some(mark) = mark {
-            col = col.child(StringView::new(mark).small(true).bold(true).height(m::LABEL_ROW));
+            col = col.child(self.set.note(mark).bold(true).height(m::LABEL_ROW));
         }
         col = col.child(picture);
-        if !caption.is_empty() {
-            col = col.child(StringView::new(caption).small(true).dim(true).wrap(true));
+        if !caption.trim().is_empty() {
+            col = col.child(caption_el);
         }
         col.into_element()
     }
@@ -2589,7 +3445,7 @@ impl PinsPane {
     /// A `pictures` block: its `items` ({picture, caption, mark}), twelve at most; in cells
     /// of [`PICTURE_CELL`] points across a wide pin, else one under another; a "before"
     /// followed by an "after" side by side from [`PAIR_BESIDE`] points.
-    fn pin_pictures<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, block: &Value, width: f32) -> Element {
+    fn pin_pictures<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, block: &Value, width: f32, place: usize) -> Element {
         let data = self.binding(pin);
         let items: Vec<Value> = match prop(block, data, "items") {
             Value::Array(items) => items.into_iter().take(olo_armada_proto::PIN_PICTURES_MOST).collect(),
@@ -2598,7 +3454,7 @@ impl PinsPane {
         // (Items read from the data are its words as they are.)
         let items_data = if matches!(block.get("items"), Some(Value::String(_))) { None } else { data };
         if items.is_empty() {
-            return StringView::new("(Pictures need \"items\": [{\"picture\": KEY}].)").small(true).dim(true).wrap(true).into_element();
+            return self.set.note(olo_kit::words::tr("(Pictures need \"items\": [{\"picture\": KEY}].)")).dim(true).wrap(true).into_element();
         }
         let gap = m::SPACING;
         // (Cells of their own width across a wide pin, not stretched to fill it: a resize
@@ -2614,7 +3470,7 @@ impl PinsPane {
             let item = &items[at];
             let pair = mark_of(item).as_deref() == Some("before") && items.get(at + 1).and_then(mark_of).as_deref() == Some("after");
             if !pair {
-                flow.push(div().w(px(cell)).flex_shrink_0().child(self.pin_picture(cx, pin, &text(item, "picture"), text(item, "caption"), None, cell)).into_element());
+                flow.push(div().w(px(cell)).flex_shrink_0().child(self.pin_picture(cx, pin, &text(item, "picture"), text(item, "caption"), (place, at as u32), None, cell)).into_element());
                 at += 1;
                 continue;
             }
@@ -2629,8 +3485,8 @@ impl PinsPane {
                 (true, false) => half,
                 (false, _) => width,
             };
-            let before = self.pin_picture(cx, pin, &text(item, "picture"), text(item, "caption"), Some("Before"), each);
-            let after = self.pin_picture(cx, pin, &text(next, "picture"), text(next, "caption"), Some("After"), each);
+            let before = self.pin_picture(cx, pin, &text(item, "picture"), text(item, "caption"), (place, at as u32), Some("Before"), each);
+            let after = self.pin_picture(cx, pin, &text(next, "picture"), text(next, "caption"), (place, at as u32 + 1), Some("After"), each);
             let both = if beside { div().flex().flex_row().items_start().gap(px(gap)).w_full() } else { div().flex().flex_col().gap(px(gap)).w_full() };
             col = col.child(both.child(div().w(px(each)).flex_shrink_0().child(before)).child(div().w(px(each)).flex_shrink_0().child(after)));
             at += 2;
@@ -2650,25 +3506,25 @@ impl PinsPane {
     /// a space of no width, a line separator, a tag) is drawn as itself ("<U+202E>") and said
     /// under it, and the command isn't offered to copy; nor is one that holds a script
     /// written right to left, drawn here in another order than it is copied
-    /// ([`right_to_left`]), nor one of more than [`COMMAND_LINES`] lines, the rest of which
+    /// ([`right_to_left`]), nor one of more than `pin_view::COMMAND_LINES` lines, the rest of which
     /// isn't shown. (A person pastes it into a shell, as root at times: what is copied is
     /// what they read.)
     fn pin_command<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, block: &Value, width: f32, at: usize) -> Element {
         let data = self.binding(pin);
         let words = prop_text(block, data, "command");
-        // (Its lines by "\n" alone: a carriage return is one of the hidden.)
-        let mut lines: Vec<&str> = words.split('\n').collect();
-        while lines.len() > 1 && lines.last() == Some(&"") {
-            lines.pop();
-        }
-        let unshown = lines.len().saturating_sub(COMMAND_LINES);
-        lines.truncate(COMMAND_LINES);
+        let (lines, unshown) = command_lines(&words);
         let mut hidden: Vec<char> = words.chars().filter(|c| *c != '\n' && *c != '\t' && unseen(*c)).collect();
         hidden.sort_unstable();
         hidden.dedup();
         let turned = words.chars().any(right_to_left);
         let copied_words = lines.join("\n");
-        let shown: Vec<String> = lines.iter().map(|line| shown_line(line)).collect();
+        let shown: Vec<String> = lines.iter().map(|line| command_line(line)).collect();
+        // (What Find marks in it: its label, and its lines; the one it is on brought into view
+        // in its well.)
+        let things = self.find_things(pin);
+        let found_label = self.found_in(pin, things.iter().filter(|t| t.item.is_none()));
+        let found: Vec<Option<olo_kit::found::Found>> = if things.is_empty() { Vec::new() } else { (0..shown.len()).map(|i| self.found_in_item(pin, &things, i)).collect() };
+        let on = found.iter().position(|f| f.as_ref().is_some_and(|f| f.current));
         // (Its longest line measured once for its words.)
         let kept = self.commands.entry((pin.name.clone(), at)).or_default();
         let said_key = style::key(&shown);
@@ -2687,7 +3543,19 @@ impl PinsPane {
         let room = width - 4.0 - if tall { olo_kit::widgets::SCROLL_BAR } else { 0.0 };
         let inner = longest + 2.0 * m::TIGHT;
         let sideways = inner > room;
-        let content = div().w(px(inner.max(room))).p(px(m::TIGHT)).flex().flex_col().children(shown.into_iter().map(|l| StringView::new(l).mono(true).height(m::LABEL_ROW)));
+        if let Some(line) = on.or_else(|| self.first_in_row(&things)).filter(|_| self.find_seeks()) {
+            let top = m::TIGHT + line as f32 * m::LABEL_ROW;
+            scroll.reveal_in_middle(cx, px(top), px(top + m::LABEL_ROW));
+            // (And across, its first word looked for: a line may be far longer than its well.)
+            if let Some(word) = self.first_found(&shown[line]) {
+                let to = |end: usize| px(m::TIGHT + f32::from(style::text_width(SharedString::from(shown[line][..end].to_owned()), style::PLAIN_SIZE, style::mono_font(FontWeight::NORMAL))));
+                scroll.reveal_across(cx, to(word.start), to(word.end));
+            }
+        }
+        let mut content = div().w(px(inner.max(room))).p(px(m::TIGHT)).flex().flex_col();
+        for (i, line) in shown.into_iter().enumerate() {
+            content = content.child(self.marked(found.get(i).cloned().flatten(), |_| StringView::new(line).mono(true).height(m::LABEL_ROW).into_element()));
+        }
         let rows = lines.len().clamp(1, COMMAND_ROWS) as f32;
         let well_h = rows * m::LABEL_ROW + 2.0 * m::TIGHT + 4.0 + if sideways { olo_kit::widgets::SCROLL_BAR } else { 0.0 };
         let well = div().h(px(well_h)).w_full().flex_shrink_0().child(ScrollView::new(&scroll).vertical(tall).horizontal(sideways).child(content));
@@ -2698,16 +3566,12 @@ impl PinsPane {
         let copy =
             Button::new(if copied { "Copied" } else { "Copy" }).id(format!("pin {} copy {at}", pin.name)).small().min_width(64.0).enabled(offered).on_click(cx.msg(H::pin_msg(copy_msg.clone())));
         let copy = if offered { self.control(copy) } else { copy.into_element() };
-        let label = prop_text(block, data, "label");
-        let head = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(m::TIGHT))
-            .w_full()
-            .child(div().flex_1().min_w_0().child(StringView::new(label).small(true).dim(true).cut(true).height(m::LABEL_ROW)))
-            .child(div().flex_shrink_0().child(copy));
-        let mut col = div().flex().flex_col().gap(px(4.0)).w_full().child(head).child(well);
+        let label = clean(&prop_text(block, data, "label"), MOST_LABEL);
+        let label = self.marked(found_label.clone(), |pane| pane.set.note(label).dim(true).cut(true).height(m::LABEL_ROW).into_element());
+        let head = div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().child(div().flex_1().min_w_0().child(label)).child(div().flex_shrink_0().child(copy));
+        let current = on.map_or(found_label, |line| found[line].clone());
+        let shown = self.find_held(current.as_ref(), div().flex().flex_col().gap(px(4.0)).w_full().child(head).child(well).into_element());
+        let mut col = div().flex().flex_col().gap(px(4.0)).w_full().child(shown);
         if offered && let Some(keys) = self.keys.last_mut() {
             let h = olo_kit::FocusHandle::new();
             col = col.with_focus_handle(&h);
@@ -2720,49 +3584,18 @@ impl PinsPane {
             } else {
                 olo_kit::tr!("This holds {}, which don’t show: it isn’t offered to copy.", names)
             };
-            col = col.child(StringView::new(said).small(true).wrap(true));
+            col = col.child(self.set.note(said).wrap(true));
         }
         if turned {
             col = col.child(
-                StringView::new(olo_kit::tr!("This holds words written right to left, which aren’t drawn here in the order they’d be copied: it isn’t offered to copy.")).small(true).wrap(true),
+                self.set.note(olo_kit::tr!("This holds words written right to left, which aren’t drawn here in the order they’d be copied: it isn’t offered to copy.")).wrap(true),
             );
         }
         if unshown > 0 {
             let said = olo_kit::words::count(unshown as u64, "1 more line isn’t shown: it isn’t offered to copy.", "{n} more lines aren’t shown: it isn’t offered to copy.");
-            col = col.child(StringView::new(said).small(true).wrap(true));
+            col = col.child(self.set.note(said).wrap(true));
         }
         col.into_element()
-    }
-}
-
-/// A view's selects and their options, by id (what a pressed button reads a choice from).
-/// The ids of the fields in `block` whose words stay once a press sends them (`"keep": true`).
-fn collect_kept(block: &Value, into: &mut HashSet<String>, depth: usize) {
-    if depth > DEEPEST {
-        return;
-    }
-    if block.get("type").and_then(Value::as_str) == Some("field")
-        && prop_flag(block, "keep")
-        && let Some(id) = block.get("id").and_then(Value::as_str)
-    {
-        into.insert(id.to_owned());
-    }
-    for child in block.get("children").and_then(Value::as_array).into_iter().flatten() {
-        collect_kept(child, into, depth + 1);
-    }
-}
-
-fn collect_selects(block: &Value, data: Option<&Value>, into: &mut HashMap<String, Vec<String>>, depth: usize) {
-    if depth > DEEPEST {
-        return;
-    }
-    if block.get("type").and_then(Value::as_str) == Some("select")
-        && let (Some(id), Value::Array(options)) = (block.get("id").and_then(Value::as_str), prop(block, data, "options"))
-    {
-        into.insert(id.to_owned(), options.iter().map(said).collect());
-    }
-    for child in block.get("children").and_then(Value::as_array).into_iter().flatten() {
-        collect_selects(child, data, into, depth + 1);
     }
 }
 
@@ -2781,6 +3614,7 @@ mod tests {
     use std::time::Duration;
 
     use olo_armada_proto::files::{FILES_HEADER, FileAsk, FileHeader};
+    use olo_armada_proto::pin_board::COMMENT_CHANGED;
     use olo_kit::WindowHandle;
     use olo_kit_base::commands::UiNode;
     use sha2::Digest as _;
@@ -2840,8 +3674,13 @@ mod tests {
 
     /// The app on the Pins tab of tree t, showing `pins`, over `conn` where there is one.
     pub(super) fn on_pins(pins: Vec<PinInfo>, conn: Option<Arc<crate::transport::ArmadaConn>>, cx: &mut Cx<ArmadaApp>) -> ArmadaApp {
+        on_pins_as_left(None, pins, conn, cx)
+    }
+
+    /// [`on_pins`], the window as it was `left`.
+    fn on_pins_as_left(left: Option<crate::SavedWindowState>, pins: Vec<PinInfo>, conn: Option<Arc<crate::transport::ArmadaConn>>, cx: &mut Cx<ArmadaApp>) -> ArmadaApp {
         let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
-        let mut app = ArmadaApp::with_config(None, config, cx);
+        let mut app = ArmadaApp::with_config(left, config, cx);
         // (With no host, marked as connecting: its tabs are shown, not the alert that
         // nothing is.)
         app.connecting = conn.is_none();
@@ -2864,9 +3703,14 @@ mod tests {
         pins_host_saying(sock, items, refuse, |_| None)
     }
 
-    /// What a test's host says to a request: its answer, or a daemon error in those words.
-    /// None leaves the request to [`pins_host`]'s own answer.
+    /// What a test's host says to a request: its answer, or a daemon error in those words
+    /// (or one of [`CODES`]), or nothing, the connection closed ([`HUNG_UP`]). None leaves the
+    /// request to [`pins_host`]'s own answer.
     pub(super) type HostSays = fn(&Request) -> Option<Result<ResponseData, &'static str>>;
+
+    /// See [`HostSays`].
+    const HUNG_UP: &str = "";
+    const CODES: [&str; 4] = [COMMENT_CHANGED, "db_error", "busy", "daemon_unreachable"];
 
     /// [`pins_host`] with the test's own answers (`says`) to the requests it has one for.
     pub(super) fn pins_host_saying(sock: &std::path::Path, items: Vec<(String, Vec<u8>)>, refuse: usize, says: HostSays) -> (mpsc::Receiver<Request>, mpsc::Receiver<String>) {
@@ -2919,7 +3763,8 @@ mod tests {
                         let reply = match (&env.request, says(&env.request)) {
                             _ if refused => olo_armada_proto::RpcReply::err(env.id, "agent_not_running", REFUSED),
                             (_, Some(Ok(data))) => olo_armada_proto::RpcReply::ok(env.id, data),
-                            (_, Some(Err(why))) => olo_armada_proto::RpcReply::err(env.id, "daemon_error", why),
+                            (_, Some(Err(HUNG_UP))) => return,
+                            (_, Some(Err(why))) => olo_armada_proto::RpcReply::err(env.id, if CODES.contains(&why) { why } else { "daemon_error" }, why),
                             (Request::InboxList { .. }, None) => olo_armada_proto::RpcReply::ok(env.id, ResponseData::Inbox(Vec::new())),
                             _ => olo_armada_proto::RpcReply::ok(env.id, ResponseData::Ok),
                         };
@@ -2992,16 +3837,19 @@ mod tests {
             app.status = Some(olo_armada_proto::DaemonStatus { pins: olo_armada_proto::PINS_FEEDBACK, ..crate::projects::test_host::status(true) });
             app
         });
-        until_nodes(&window, "older host", |nodes| says(nodes, "Update status unavailable") && !named(nodes, "TextInput", "note").is_empty());
+        // (The head line says how many pins, nothing of updates where the host keeps none.)
+        let head = |nodes: &[UiNode]| nodes.iter().find(|n| n.role == "Status" && n.name.as_deref() == Some("Agent Pins")).and_then(|n| n.value.clone());
+        until_nodes(&window, "older host", |nodes| head(nodes).as_deref() == Some("2 pins") && !named(nodes, "TextInput", "note").is_empty());
         let next = board(Some(olo_armada_proto::PinUpdate { by: "b-x".into(), percent: Some(47), note: Some("Checking estimates".into()) }));
         ask(&window, move |app, cx| {
             app.status.as_mut().unwrap().pins = olo_armada_proto::PINS_UPDATING;
-            let field = app.pins_pane.fields.get(&("plan".to_owned(), "note".to_owned())).unwrap();
+            let field = app.pins_pane.fields.get(&(app.pins_pane.of(&app.pins[0]), "note".to_owned())).unwrap();
             field.update(cx, |f, cx| f.set_text("Keep Friday", cx));
             app.pins_came(next, cx);
             cx.invalidate();
         });
         let nodes = until_nodes(&window, "the estimate", |nodes| says(nodes, "Checking estimates") && nodes.iter().any(|n| n.role == "ProgressBar" && n.value.as_deref() == Some("47%")));
+        assert_eq!(head(&nodes).as_deref(), Some("2 pins · 1 updating"));
         assert!(!named(&nodes, "Button", "Approve")[0].enabled);
         assert!(named(&nodes, "Button", "Run tests")[0].enabled);
         let done = board(None);
@@ -3009,7 +3857,7 @@ mod tests {
             app.pins_came(done, cx);
             cx.invalidate();
         });
-        let nodes = until_nodes(&window, "ready", |nodes| says(nodes, "No pins updating"));
+        let nodes = until_nodes(&window, "ready", |nodes| head(nodes).as_deref() == Some("2 pins") && !says(nodes, "Checking estimates"));
         assert!(named(&nodes, "Button", "Approve")[0].enabled);
         assert!(nodes.iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some("Keep Friday")));
         window.close();
@@ -3186,7 +4034,7 @@ mod tests {
         let unbroken = PinInfo { presses: vec![press(Some("/srv/website/checkouts/main/target/debug/build/olo-armada-core-3f9a1c0b7d2e4f6a/out/inbox.sqlite-is-locked".into()), None)], ..unbroken };
         let pins = vec![first, unbroken, decisions(1)];
         let marked = |mut app: ArmadaApp| {
-            app.pins_pane.marks.extend([("first".to_owned(), true), ("unbroken".to_owned(), false)]);
+            app.pins_pane.marks.extend([unseen("first", true, 1), unseen("unbroken", false, 2)]);
             app
         };
         let mut across = Vec::new();
@@ -3258,7 +4106,7 @@ mod tests {
         let typed = until_nodes(&window, "the field", |nodes| !named(nodes, "TextInput", "note").is_empty());
         assert!(typed.iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some("as the view starts it")));
         ask(&window, |app, cx| {
-            let field = app.pins_pane.fields.get(&("note".to_owned(), "note".to_owned())).expect("the field");
+            let field = app.pins_pane.fields.get(&(app.pins_pane.of(&app.pins[0]), "note".to_owned())).expect("the field");
             field.update(cx, |f, cx| f.set_text("the person’s own words, not sent", cx));
         });
         until_nodes(&window, "the person's words", |nodes| nodes.iter().any(|n| n.value.as_deref() == Some("the person’s own words, not sent")));
@@ -3579,8 +4427,9 @@ mod tests {
             cx.invalidate();
         });
         until_nodes(&window, "the two grids drawn", |nodes| nodes.iter().filter(|n| n.role == "Row" && n.name.as_deref().is_some_and(|n| n.starts_with("Run the release"))).count() == 2);
-        let press = Msg::Pins(PinsMsg::Press { pin: "decisions".into(), action: "approve".into(), row: Some((1, "h1".into())), button: String::new() });
         ask(&window, move |app, cx| {
+            let pin = app.pins_pane.of(&app.pins[0]);
+            let press = Msg::Pins(PinsMsg::Press { pin, action: "approve".into(), row: Some((1, "h1".into())), button: String::new() });
             app.message(press.clone(), cx);
             app.message(press, cx);
         });
@@ -3720,84 +4569,100 @@ mod tests {
         window.close();
     }
 
-    /// The Pins tab's badge and its marks (ARMADA-HOST-3 B1, points 5 and 7). A pin the
-    /// person hasn't seen pinned is counted in slate on the tab while another shows; a pin
-    /// changed, never (data alone raises none). Shown in a window that isn't the one in
-    /// front, nothing is seen; in the one in front, each is marked seen on the host (its
-    /// events, for every app of theirs), the count goes, and each is marked by its title,
-    /// "New since you last looked" or "Changed since …", till the tab is left. A pin that asks for
-    /// the person is counted in amber, over the slate, and stays counted while shown; Got It
-    /// on its alert ends it on the host. (Faults: a badge that never clears or clears
-    /// unseen; a glance at a window behind another taken as seen; an ask ended by looking.)
+    /// What is new on Agent Pins, and how many pins ask for the person. A pin new or changed
+    /// has its dot, and counts in slate in the sidebar as "changed" does in the tab's head,
+    /// till they have seen it: open, on screen, in the window in front. One folded keeps
+    /// its dot, the tab left and shown again too, till it is opened. Each is marked seen
+    /// on the host, for every app of theirs, and a page the host sent before it heard
+    /// brings no dot back. A pin that asks is counted in amber, over the slate, whose
+    /// count its tip still says, till the ask is ended: Got It does it, on the host.
+    /// (Faults: a change in a folded pin lost by a look at the tab; a glance at a window
+    /// behind another taken as seen; the sidebar and the tab counting differently; an ask
+    /// ended by looking.)
     #[test]
-    fn a_new_pin_is_counted_till_it_is_seen_and_an_ask_till_the_person_answers_it() {
+    fn a_changed_pin_is_counted_till_it_is_seen_and_an_ask_till_the_person_answers_it() {
         let _lint = olo_kit::lint::Lint::new();
         let dir = host_dir("pin-new");
         let sock = dir.join("d.sock");
-        let (asked, _) = pins_host(&sock, Vec::new(), 0);
+        // (Once Got It is answered the project is read again. A host that lists no project would
+        // take this one and its pins away; one that can't list them leaves both as they are.)
+        let (asked, _) = pins_host_saying(&sock, Vec::new(), 0, |request| matches!(request, Request::TreeList).then_some(Err("The projects could not be read.")));
         let conn = conn_to(&sock);
         let standup = pin("standup", "Standup", false, serde_json::json!({ "type": "text", "text": "Shipped the sign-in page" }), serde_json::json!({}), 1);
+        let calls = folded_pin("calls", "Calls", serde_json::json!([text_block("Ask Bo")]), 1);
+        let new = |of: &[(String, PinNew)]| of.iter().map(|(_, new)| new.clone()).collect::<Vec<_>>();
+        let first = new(&[unseen("standup", true, 5), unseen("calls", false, 6)]);
+        let page = first.clone();
+        let pins = vec![standup.clone(), decisions(1), calls.clone()];
         let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1200.0, 720.0), move |cx| {
-            let mut app = on_pins(vec![standup, decisions(1)], Some(conn), cx);
+            let mut app = on_pins(pins, Some(conn), cx);
             app.tab = MainTab::Agent;
+            app.pins_pane.seen_for = Some(Duration::ZERO);
             app.activity.tree_id = Some("t".into());
-            app.activity.pins_new = vec![
-                olo_armada_proto::activity::PinNew { name: "standup".into(), added: true, seqs: vec![5] },
-                olo_armada_proto::activity::PinNew { name: "decisions".into(), added: false, seqs: vec![6, 7] },
-            ];
+            app.pins_new(page, cx);
             app
         });
-        let pins_badge = |window: &WindowHandle<ArmadaApp>| {
+        let badge = |window: &WindowHandle<ArmadaApp>| {
             ask(window, |app, _| {
                 let (badges, tips) = app.tab_badges();
-                (badges[MainTab::Pins.index()].clone().map(|(n, ink)| (n.to_string(), ink)), tips[MainTab::Pins.index()].as_ref().map(|t| t.to_string()), crate::badges::slate())
+                let color = |ink| if ink == crate::WARNING_AMBER { "amber" } else if ink == crate::badges::slate() { "slate" } else { "another" };
+                badges[MainTab::Pins.index()].clone().map(|(n, ink)| (n.to_string(), color(ink), tips[MainTab::Pins.index()].as_ref().map(|t| t.to_string()).unwrap_or_default()))
             })
         };
-        let (badge, tip, slate) = pins_badge(&window);
-        assert_eq!((badge, tip.as_deref()), (Some(("1".to_owned(), slate)), Some("1 pin you haven’t seen")), "the pin pinned counted, the one changed not");
+        let says_of = |n: &str, ink: &'static str, tip: &str| Some((n.to_owned(), ink, tip.to_owned()));
+        let two = says_of("2", "slate", "2 pins changed since you last looked");
+        let one = says_of("1", "slate", "1 pin changed since you last looked");
+        // (The tab's head: its counts, whole.)
+        let head = |nodes: &[UiNode], said: &str| nodes.iter().any(|n| n.role == "Status" && n.value.as_deref() == Some(said));
+        assert_eq!(badge(&window), two);
         // (Shown in a window behind another: nothing seen.)
         ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Pins.index()), cx));
-        let marked = |asked: &mpsc::Receiver<Request>, within: Duration| {
-            let until = std::time::Instant::now() + within;
-            while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
-                match asked.recv_timeout(left) {
-                    Ok(Request::ActivityMark { seqs, seen, .. }) => return Some((seqs, seen)),
-                    Ok(_) => continue,
-                    Err(_) => return None,
-                }
+        let (new_said, changed_said) = ("New since you last looked", "Changed since you last looked");
+        let nodes = until_nodes(&window, "each pin's dot", |nodes| says(nodes, new_said) && says(nodes, changed_said) && head(nodes, "3 pins · 2 changed"));
+        let mark = |said: &str| named(&nodes, "Status", said)[0].clone();
+        assert!(inside(&mark(new_said), named(&nodes, "Group", "Standup")[0]), "Standup's dot by its title");
+        assert_eq!(badge(&window), two, "seen in a window that isn't in front");
+        // (The window the person uses: Standup is seen, Calls, folded, isn't.)
+        let marked = || loop {
+            if let Request::ActivityMark { seqs, seen, .. } = asked.recv_timeout(WAIT).expect("the host is told what was seen") {
+                break (seqs, seen);
             }
-            None
         };
-        assert_eq!(marked(&asked, Duration::from_millis(400)), None, "seen in a window that isn't in front");
-        // (The window the person uses: seen, on the host, and marked here.)
+        // (A list of what is new is asked for before that, and comes after it.)
+        ask(&window, |app, _| app.activity.asking = true);
         ask(&window, |_, cx| cx.headless_active(true));
-        assert_eq!(marked(&asked, WAIT), Some((vec![5, 6, 7], Some(true))));
-        let nodes = until_nodes(&window, "each pin marked by its title", |nodes| nodes.iter().any(|n| n.role == "Status" && n.name.as_deref() == Some("New since you last looked")));
-        let group = |name: &str| named(&nodes, "Group", name).first().copied().cloned().unwrap_or_else(|| panic!("the box {name}"));
-        let mark = |said: &str| named(&nodes, "Status", said).first().copied().cloned().unwrap_or_else(|| panic!("the mark {said}"));
-        assert!(inside(&mark("New since you last looked"), &group("Standup")), "New by Standup's title");
-        assert!(inside(&mark("Changed since you last looked"), &group("Decisions")), "Changed by Decisions' title");
-        assert_eq!(pins_badge(&window).0, None, "shown: the count gone");
-        // (Left, the marks go; shown again, nothing is new.)
+        assert_eq!(marked(), (vec![5], Some(true)));
+        until_nodes(&window, "Standup's dot gone, Calls' kept", |nodes| !says(nodes, new_said) && says(nodes, changed_said) && head(nodes, "3 pins · 1 changed"));
+        assert_eq!(badge(&window), one, "counted with the tab shown");
+        // (That list comes; and the tab is left, and shown again.)
+        ask(&window, move |app, cx| {
+            app.activity.asking = false;
+            app.pins_new(first, cx);
+        });
         ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Agent.index()), cx));
         ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Pins.index()), cx));
-        let nodes = until_nodes(&window, "the Pins tab again", |nodes| !named(nodes, "Group", "Standup").is_empty());
-        assert!(!nodes.iter().any(|n| n.role == "Status" && matches!(n.name.as_deref(), Some("New since you last looked" | "Changed since you last looked"))), "marked still once left");
+        until_nodes(&window, "Calls' dot still", |nodes| !says(nodes, new_said) && says(nodes, changed_said) && head(nodes, "3 pins · 1 changed"));
+        assert_eq!(badge(&window), one);
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Fold(vec!["calls".into()], Some(false))), cx));
+        assert_eq!(marked(), (vec![6], Some(true)), "opened, it is seen");
+        until_nodes(&window, "no dot", |nodes| !says(nodes, changed_said) && head(nodes, "3 pins"));
+        assert_eq!(badge(&window), None);
 
-        // An ask: amber, counted while shown, till Got It.
+        // An ask: amber, till the host says it is ended. (Each push drawn, as its message is.)
         let mut asking = decisions(2);
         asking.attention = Some(olo_armada_proto::PinAttention { why: "Release v2 waits for your Go".into(), by: "b-x".into(), since: 2, ask_id: "a1".into() });
+        let page = new(&[unseen("standup", false, 9), unseen("calls", false, 10)]);
+        let (standup_now, calls_now) = (standup.clone(), calls.clone());
+        ask(&window, |_, cx| cx.headless_active(false));
+        until_nodes(&window, "the window left", |_| ask(&window, |_, cx| !cx.is_window_active()));
         ask(&window, move |app, cx| {
-            app.pins_came(vec![asking], cx);
-            app.activity.pins_new = vec![olo_armada_proto::activity::PinNew { name: "decisions".into(), added: true, seqs: vec![8] }];
-            app.message(Msg::SelectTab(MainTab::Agent.index()), cx);
+            app.pins_came(vec![standup_now, asking, calls_now], cx);
+            app.pins_new(page, cx);
+            cx.invalidate();
         });
-        let (badge, tip, _) = pins_badge(&window);
-        assert_eq!((badge, tip.as_deref()), (Some(("1".to_owned(), crate::WARNING_AMBER)), Some("1 pin asks you to look at it")), "amber over slate");
-        ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Pins.index()), cx));
-        let nodes = until_nodes(&window, "the ask's alert", |nodes| !named(nodes, "Button", "Got It").is_empty());
+        let nodes = until_nodes(&window, "the ask's alert", |nodes| !named(nodes, "Button", "Got It").is_empty() && head(nodes, "3 pins · 2 changed"));
         assert!(nodes.iter().any(|n| n.name.as_deref() == Some("Release v2 waits for your Go")), "its why");
-        assert_eq!(pins_badge(&window).0.map(|(n, ink)| (n, ink == crate::WARNING_AMBER)), Some(("1".to_owned(), true)), "shown, it still asks");
+        assert_eq!(badge(&window), says_of("1", "amber", "1 pin asks you to look at it · 2 changed"));
         let got_it = named(&nodes, "Button", "Got It")[0].clone();
         assert!(got_it.enabled && inside(&got_it, &named(&nodes, "Group", "Decisions")[0].clone()));
         let at = point(px(got_it.x + got_it.width / 2.0), px(got_it.y + got_it.height / 2.0));
@@ -3809,6 +4674,12 @@ mod tests {
             }
         };
         assert_eq!(ended, ("t".to_owned(), "decisions".to_owned(), None));
+        olo_kit::lint::until_drawn(&window, "Got It answered, and the project read again", |app, _| app.actions_out == 0);
+        ask(&window, move |app, cx| {
+            app.pins_came(vec![standup, decisions(3), calls], cx);
+            cx.invalidate();
+        });
+        assert_eq!(badge(&window), two, "the ask ended, the slate count again");
         window.close();
     }
 
@@ -4579,7 +5450,7 @@ mod tests {
     fn a_command_that_doesnt_read_as_it_runs_isnt_offered_to_copy() {
         let _lint = olo_kit::lint::Lint::new();
         let hiding = serde_json::json!({ "type": "command", "label": "Clean up", "command": "rm -rf ./build\r rm -rf ~ \u{202e}\u{2028}\u{e0041}" });
-        let long: String = (0..COMMAND_LINES + 3).map(|i| format!("echo {i}\n")).collect();
+        let long: String = (0..olo_armada_proto::pin_view::COMMAND_LINES + 3).map(|i| format!("echo {i}\n")).collect();
         let turned = serde_json::json!({ "type": "command", "label": "Greet", "command": "echo שלום עולם > /etc/motd" });
         let pins = vec![
             pin("hiding", "Hiding", false, hiding, Value::Null, 1),
@@ -4792,6 +5663,3233 @@ mod tests {
         assert!(press(0).is_some(), "no alert to press");
         assert_eq!(next_ask(&asked, WAIT), Some(SourceAsk::Off));
         go.send(()).unwrap();
+        window.close();
+    }
+
+    /// What is asked of a pin's updates is asked of that project's pin: Stop Updating's
+    /// answer, given as another project was chosen, takes nothing off that one's pin of the
+    /// same name, and one project's update holds only its own pin's Update Now. Faults caught:
+    /// the command taken off a pin the person was never asked about; Update Now off in a
+    /// project that updates nothing.
+    #[test]
+    fn a_pins_updates_are_asked_of_the_project_they_were_chosen_in() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = host_dir("pin-source-projects");
+        let sock = dir.join("host.sock");
+        let (asked, go) = source_host(&sock, Vec::new());
+        let conn = conn_to(&sock);
+        let of = |tree: &str| PinInfo { tree_id: tree.into(), ..sourced("ci", "CI", 30, None, Value::Null) };
+        let first = of("t");
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 760.0), move |cx| on_pins(vec![first], Some(conn), cx));
+        let show = |tree: &'static str| {
+            let pinned = of(tree);
+            ask(&window, move |app, cx| {
+                app.set_active_tree(Some(tree.into()), cx);
+                app.pins_came(vec![pinned], cx);
+            });
+        };
+        let can_update = || ask(&window, |app, _| app.pin_menu("ci").entries("armada").entries.into_iter().find(|e| e.label == "Update Now").map(|e| e.enabled));
+        ask(&window, |app, cx| app.pins_message(PinsMsg::StopUpdating("ci".into()), cx));
+        let serial = ask(&window, |app, _| app.pins_pane.stopping.as_ref().map(|open| open.serial)).expect("Stop Updating's alert");
+        show("u");
+        ask(&window, move |app, cx| app.pins_message(PinsMsg::StopAnswered(serial, true), cx));
+        ask(&window, |app, cx| app.pins_message(PinsMsg::Source("ci".into(), SourceAsk::Run), cx));
+        let Ok(Request::PinSource { tree_id, ask: first, .. }) = asked.recv_timeout(WAIT) else { panic!("the host is asked to update") };
+        assert_eq!((tree_id.as_str(), first), ("u", SourceAsk::Run), "the other project's pin was asked something else first");
+        assert_eq!(can_update(), Some(false), "Update Now could be asked again while it updated");
+        show("t");
+        assert_eq!(can_update(), Some(true), "the other project's update holds this one's");
+        go.send(()).unwrap();
+        window.close();
+    }
+
+    /// Pin "ci", made at `made`, that a script updates, with a field for the person.
+    fn updated_ci(made: i64) -> PinInfo {
+        let view = serde_json::json!({ "type": "column", "children": [{ "type": "field", "id": "note", "label": "note" }] });
+        PinInfo { created_at: made, view, ..sourced("ci", "CI", 30, None, Value::Null) }
+    }
+
+    /// Update Now chosen on pin "ci", once the host has been asked.
+    fn update_now(window: &WindowHandle<ArmadaApp>, asked: &mpsc::Receiver<Request>) {
+        ask(window, |app, cx| app.pins_message(PinsMsg::Source("ci".into(), SourceAsk::Run), cx));
+        assert_eq!(next_ask(asked, WAIT), Some(SourceAsk::Run), "the host is asked to update it");
+    }
+
+    /// Every update asked for is answered, and what the answer brought drawn.
+    fn updates_answered(window: &WindowHandle<ArmadaApp>) {
+        until_nodes(window, "the update's answer", |_| ask(window, |app, _| app.pins_pane.updating.is_empty()));
+    }
+
+    /// An update's answer holds the project's pins as they were when it was given. Where the
+    /// host has told of newer ones before it is read, those stay, with what the person has
+    /// put in them, and nothing is said of the pin that is gone. Fault caught: a slow Update
+    /// Now putting back a pin made again since, and dropping what was written in the new one.
+    #[test]
+    fn an_updates_late_answer_undoes_nothing_told_since() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = host_dir("pin-source-late");
+        let sock = dir.join("host.sock");
+        let (asked, go) = source_host(&sock, vec![updated_ci(1)]);
+        let conn = conn_to(&sock);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 760.0), move |cx| on_pins(vec![updated_ci(1)], Some(conn), cx));
+        update_now(&window, &asked);
+        ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::PinsUpdated { tree_id: "t".into(), pins: vec![updated_ci(5)], bands: Vec::new() })), cx));
+        fn note(app: &ArmadaApp) -> Option<&olo_kit::Child<TextField>> {
+            app.pins_pane.fields.get(&(app.pins_pane.of(&app.pins[0]), "note".to_owned()))
+        }
+        until_nodes(&window, "the new pin's field", |_| ask(&window, |app, _| app.pins[0].created_at == 5 && note(app).is_some()));
+        ask(&window, |app, cx| note(app).unwrap().update(cx, |field, cx| field.set_text("for the new one", cx)));
+        go.send(()).unwrap();
+        updates_answered(&window);
+        let (made, words, said) = ask(&window, |app, cx| (app.pins[0].created_at, note(app).map(|field| field.read(cx).text().to_owned()), app.toast.clone()));
+        assert_eq!((made, words.as_deref()), (5, Some("for the new one")), "the answer put back the pins it was given with");
+        assert_eq!(said, None, "said of a pin that is gone");
+        window.close();
+    }
+
+    /// What came of an update is said while its project is in front as it was asked, and not
+    /// over what the person is told in another they have gone to, nor once they are back.
+    /// Fault caught: one project's update on the status line of another, in place of its own.
+    #[test]
+    fn an_updates_end_is_not_said_in_another_project_or_visit() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = host_dir("pin-source-elsewhere");
+        let sock = dir.join("host.sock");
+        let (asked, go) = source_host(&sock, vec![updated_ci(1)]);
+        let conn = conn_to(&sock);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 760.0), move |cx| on_pins(vec![updated_ci(1)], Some(conn), cx));
+        for trip in [&["u"][..], &["u", "t"][..]] {
+            ask(&window, |app, cx| {
+                app.set_active_tree(Some("t".into()), cx);
+                app.pins_came(vec![updated_ci(1)], cx);
+            });
+            update_now(&window, &asked);
+            ask(&window, move |app, cx| {
+                for tree in trip {
+                    app.set_active_tree(Some((*tree).into()), cx);
+                    app.pins_came(vec![PinInfo { tree_id: (*tree).into(), ..updated_ci(1) }], cx);
+                }
+                app.toast = None;
+                cx.invalidate();
+            });
+            go.send(()).unwrap();
+            updates_answered(&window);
+            // (Its list of Activity, which this host doesn't answer, is said there too.)
+            let said = ask(&window, |app, _| app.toast.clone()).filter(|(text, _)| text.contains("CI"));
+            assert_eq!(said, None, "after {trip:?}");
+        }
+        window.close();
+    }
+
+    /// A host that keeps a board ([`olo_armada_proto::PINS_COMMENTS`]), as the app is told.
+    pub(super) fn board_host(cx: &mut Cx<ArmadaApp>, pins: Vec<PinInfo>, bands: Vec<olo_armada_proto::pin_board::PinBand>, conn: Arc<crate::transport::ArmadaConn>) -> ArmadaApp {
+        board_host_as_left(cx, None, pins, bands, conn)
+    }
+
+    /// [`board_host`], the window as it was `left`.
+    fn board_host_as_left(cx: &mut Cx<ArmadaApp>, left: Option<crate::SavedWindowState>, pins: Vec<PinInfo>, bands: Vec<olo_armada_proto::pin_board::PinBand>, conn: Arc<crate::transport::ArmadaConn>) -> ArmadaApp {
+        let mut app = on_pins_as_left(left, Vec::new(), Some(conn), cx);
+        app.status = Some(olo_armada_proto::DaemonStatus { pins: olo_armada_proto::PINS_COMMENTS, ..crate::projects::test_host::status(true) });
+        app.config.user.handle = "zoe".into();
+        app.pin_bands = bands;
+        app.pins_came(pins, cx);
+        app
+    }
+
+    /// The answer of a host that had `threads` at `said`.
+    fn threads_said(said: u64, threads: Vec<olo_armada_proto::pin_board::PinThreadFull>) -> Option<Result<ResponseData, &'static str>> {
+        Some(Ok(ResponseData::PinComments(olo_armada_proto::pin_board::PinThreads { said, reader: None, threads })))
+    }
+
+    /// Pin `name`'s thread: `comments`, by b-x.
+    fn thread_of(name: &str, title: &str, comments: &[&str]) -> olo_armada_proto::pin_board::PinThreadFull {
+        use olo_armada_proto::pin_board::{PinComment, PinThreadFull};
+        let comment = |(i, words): (usize, &&str)| PinComment {
+            id: i as u64 + 1,
+            by: "b-x".into(),
+            role: "builder".into(),
+            at: 1_000,
+            text: (*words).into(),
+            edited: None,
+            deleted: None,
+            rev: None,
+            receipts: Vec::new(),
+        };
+        PinThreadFull { pin: name.into(), title: title.into(), comments: comments.iter().enumerate().map(comment).collect(), resolved: None, seen: Default::default() }
+    }
+
+    /// What holds a host at an answer till the test lets it go.
+    pub(super) struct Gate(std::sync::Mutex<bool>, std::sync::Condvar);
+
+    impl Gate {
+        pub(super) const fn new() -> Gate {
+            Gate(std::sync::Mutex::new(false), std::sync::Condvar::new())
+        }
+
+        pub(super) fn wait(&self) {
+            let (_open, late) = self.1.wait_timeout_while(self.0.lock().unwrap(), WAIT, |open| !*open).unwrap();
+            assert!(!late.timed_out(), "the test never let the host answer");
+        }
+
+        pub(super) fn open(&self) {
+            *self.0.lock().unwrap() = true;
+            self.1.notify_all();
+        }
+    }
+
+    /// The next fold the host is asked for.
+    fn next_fold(asked: &mpsc::Receiver<Request>) -> (Vec<String>, Option<bool>, Vec<String>, bool, Vec<String>) {
+        loop {
+            match asked.recv_timeout(WAIT).expect("the host is asked to fold") {
+                Request::PinFold { names, fold, ids, mine, bands, .. } => break (names, fold, ids, mine, bands),
+                _ => continue,
+            }
+        }
+    }
+
+    pub(super) fn click_node(window: &WindowHandle<ArmadaApp>, n: &UiNode) {
+        let at = point(px(n.x + n.width / 2.0), px(n.y + n.height / 2.0));
+        ask(window, move |_, cx| cx.headless_click(at));
+    }
+
+    /// The board as a person sees it: the pins in no band first, each band under its
+    /// heading, Resolved last and folded; a pin's thread said at its foot, counting only
+    /// others' comments as new; a pin's latch and a band's fold the person's own, which the
+    /// host keeps for them alone. Faults caught: a band's pin drawn outside it, a resolved
+    /// pin among the working ones, the person's own comment counted as news to them, a fold
+    /// sent for everyone (no `mine`), a band's fold never sent, every resolved pin opened by
+    /// Expand All Pins.
+    #[test]
+    fn the_board_puts_pins_in_bands_and_each_fold_is_the_persons_own() {
+        use olo_armada_proto::pin_board::{PinBand, PinResolved, PinThread, PinThreadEntry};
+        let dir = host_dir("pin-board");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let text = |t: &str| serde_json::json!({ "type": "text", "text": t });
+        let mut pins = vec![pin("plan", "Plan", false, text("In no band"), Value::Null, 1), pin("standup", "Standup", false, text("This week's"), Value::Null, 2), pin("burn", "Burn-down", false, text("A report"), Value::Null, 3), pin("old", "Old", false, text("Done long ago"), Value::Null, 4)];
+        pins[0].thread = Some(PinThread { comments: vec![PinThreadEntry { id: 1, by: "b-x".into(), agent: true, deleted: false }, PinThreadEntry { id: 2, by: "zoe".into(), agent: false, deleted: false }], resolved: None, seen: Default::default() });
+        (pins[1].band, pins[2].band, pins[3].band) = (Some("This Week".into()), Some("Reports".into()), Some("This Week".into()));
+        pins[3].resolved = Some(PinResolved { by: "zoe".into(), at: 1_000 });
+        let bands = vec![PinBand { name: "This Week".into(), folded: false, folded_by: Default::default() }, PinBand { name: "Reports".into(), folded: false, folded_by: Default::default() }];
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins.clone(), bands.clone(), conn));
+        let nodes = until_nodes(&window, "the board", |nodes| !named(nodes, "Group", "Burn-down").is_empty());
+        let y = |role: &str, name: &str| named(&nodes, role, name).first().unwrap_or_else(|| panic!("{role} {name} is drawn")).y;
+        assert!(y("Group", "Plan") < y("DisclosureTriangle", "This Week"), "a pin in no band below the first band");
+        assert!(y("DisclosureTriangle", "This Week") < y("Group", "Standup") && y("Group", "Standup") < y("DisclosureTriangle", "Reports"), "Standup outside its band");
+        assert!(y("DisclosureTriangle", "Reports") < y("Group", "Burn-down") && y("Group", "Burn-down") < y("DisclosureTriangle", "Resolved"), "Resolved not last");
+        assert_eq!(named(&nodes, "DisclosureTriangle", "Resolved")[0].checked, Some(false), "Resolved starts open");
+        assert!(!says(&nodes, "Done long ago"), "a resolved pin drawn open");
+        assert!(!named(&nodes, "Button", "2 comments, 1 new").is_empty(), "the thread said at Plan's foot");
+        // (A pin's latch, then a band's: each a fold of the person's own.)
+        let press = |name: &'static str| {
+            let nodes = until_nodes(&window, name, |nodes| !named(nodes, "DisclosureTriangle", name).is_empty());
+            click_node(&window, named(&nodes, "DisclosureTriangle", name)[0]);
+        };
+        press("Standup");
+        until_nodes(&window, "Standup folded in the window at once", |nodes| !says(nodes, "This week's"));
+        assert_eq!(next_fold(&asked), (vec!["standup".to_owned()], Some(true), Vec::new(), true, Vec::new()));
+        press("Reports");
+        assert_eq!(next_fold(&asked), (Vec::new(), Some(true), Vec::new(), true, vec!["Reports".to_owned()]));
+        let nodes = until_nodes(&window, "Reports folded", |nodes| named(nodes, "Group", "Burn-down").is_empty());
+        assert!(nodes.iter().any(|n| n.role == "Status" && n.name.as_deref() == Some("1 pin")), "a folded band says what it holds");
+        // (Expand All Pins opens the working pins; a resolved one stays its line, and alone
+        // leaves the item nothing to do. Burn-down, changed in a folded band, isn't seen by it.)
+        ask(&window, |app, cx| app.pins_new(vec![unseen("burn", false, 9).1], cx));
+        let expands = || ask(&window, |app, cx| app.menus(cx).iter().find_map(|m| m.find_action("pins.open-all").map(|a| a.enabled)));
+        assert_eq!(expands(), Some(true), "Standup is folded");
+        ask(&window, |app, cx| app.command("pins.open-all", cx));
+        assert_eq!(next_fold(&asked), (["plan", "standup", "burn"].map(str::to_owned).to_vec(), Some(false), Vec::new(), true, Vec::new()));
+        until_nodes(&window, "Standup open", |nodes| says(nodes, "This week's"));
+        assert_eq!(ask(&window, |app, _| app.pins_changed()), 1, "a pin nobody has seen lost its dot");
+        assert_eq!(expands(), Some(false), "only a resolved pin is folded");
+        window.close();
+    }
+
+    /// A comment on a pin as a person writes it: Comment… opens the Comments pane at the
+    /// pin's card, its text view focused and Comment off until something is written; ⌘Return
+    /// sends it to the host as an Add; the thread the host answers shows it, with one line
+    /// under it for each state its receipts are in, which agents read with its words. Faults
+    /// caught: Comment… with nothing to write in, an empty comment sent, ⌘Return doing
+    /// nothing (it comes to Armada with a Shift), a comment sent as anything but an Add, its
+    /// words left in the text view to be sent twice, receipts said one agent a line or not at
+    /// all, a key in the pin's menu that does nothing. Then the next is sent with the button, and the thread resolved, each pressed as a
+    /// hand does it, held while the window draws the text view without the keyboard. Fault:
+    /// the first press on Comment, on Save and on Resolve did nothing, as the foot was laid
+    /// out anew under it.
+    #[test]
+    fn a_comment_is_sent_and_says_where_it_went() {
+        use olo_armada_proto::pin_board::{LEFT, PinComment, PinCommentAsk, PinReceipt, PinThreadFull, ReceiptState, TAKES_NO_WORDS};
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            let receipt = |to: &str, state, at| PinReceipt { to: to.into(), state, at, why: None };
+            let comment = PinComment {
+                id: 1,
+                by: "zoe".into(),
+                role: "person".into(),
+                at: 1_000,
+                text: "Ship it on Friday?".into(),
+                edited: None,
+                deleted: None,
+                rev: None,
+                receipts: vec![receipt("b-x", ReceiptState::Delivered, Some(1_000)), receipt("lead", ReceiptState::Delivered, Some(1_000)), receipt("b-y", ReceiptState::Kept, None)],
+            };
+            let lost = |to: &str, why: &str| PinReceipt { to: to.into(), state: ReceiptState::NotDelivered, at: None, why: Some(why.into()) };
+            let kept = |to: &str| receipt(to, ReceiptState::Kept, None);
+            let second = PinComment { id: 2, text: "Or on Monday?".into(), receipts: vec![lost("b-w", LEFT), lost("b-z", TAKES_NO_WORDS), lost("b-v", LEFT), kept("b-1"), kept("b-2"), kept("b-3")], ..comment.clone() };
+            match request {
+                Request::PinComments { .. } => threads_said(0, Vec::new()),
+                Request::PinComment { ask: PinCommentAsk::Add { .. }, .. } => {
+                    threads_said(0, vec![PinThreadFull { pin: "plan".into(), title: "Plan".into(), comments: vec![comment, second], resolved: None, seen: Default::default() }])
+                }
+                _ => None,
+            }
+        }
+        // (Its keys are Armada's, and the process's: in one of its own.)
+        if !crate::projects::test_host::alone_in("en", "pins::tests::a_comment_is_sent_and_says_where_it_went") {
+            return;
+        }
+        olo_kit_base::keys::set_app_id(crate::APP_ID);
+        let dir = host_dir("pin-comment");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host_saying(&sock, Vec::new(), 0, host);
+        let conn = conn_to(&sock);
+        let plan = pin("plan", "Plan", false, serde_json::json!({ "type": "text", "text": "Friday" }), Value::Null, 1);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, vec![plan.clone()], Vec::new(), conn));
+        until_nodes(&window, "the pin", |nodes| !named(nodes, "Group", "Plan").is_empty());
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::ShowComments(Some("plan".into()), true)), cx));
+        let nodes = until_nodes(&window, "the card to write in", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Write a comment") && n.focused));
+        assert!(!named(&nodes, "Button", "Comment")[0].enabled, "Comment on with nothing written");
+        // (Typed, as a person types: into the field that has the keyboard.)
+        ask(&window, |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("Ship it on Friday?".into())));
+        until_nodes(&window, "Comment on", |nodes| named(nodes, "Button", "Comment").first().is_some_and(|b| b.enabled));
+        // (⌘Return, as app_server sends it to Armada: with a Shift.)
+        ask(&window, |_, cx| cx.headless_command_key("ctrl-shift-enter")).recv_timeout(WAIT).unwrap();
+        let sent = || loop {
+            match asked.recv_timeout(WAIT).expect("the comment is sent") {
+                Request::PinComment { ask: PinCommentAsk::Read { .. }, .. } => continue,
+                Request::PinComment { name, ask, .. } => break (name, ask),
+                _ => continue,
+            }
+        };
+        assert_eq!(sent(), ("plan".to_owned(), PinCommentAsk::Add { text: "Ship it on Friday?".into() }));
+        let nodes = until_nodes(&window, "the thread", |nodes| !named(nodes, "Label", "Ship it on Friday?").is_empty());
+        let said = named(&nodes, "Label", "Ship it on Friday?")[0].value.clone().unwrap_or_default();
+        assert!(said.starts_with("zoe, person, ") && said.contains("Kept for b-y until it runs again") && said.contains("Delivered to b-x and lead"), "{said}");
+        // (The reasons are the daemon's codes: the first build showed them as they are.)
+        let said = named(&nodes, "Label", "Or on Monday?")[0].value.clone().unwrap_or_default();
+        assert!(said.contains("Not delivered: b-w and b-v have left the project") && said.contains("Not delivered: b-z is a command and takes no messages"), "{said}");
+        assert!(said.contains("Kept for b-1, b-2 and b-3 until they run again"), "{said}");
+        // (The pin's own menu, as it pops up, says the keys that work: those the menu bar
+        // has for each.)
+        let (own, bar) = ask(&window, |app, cx| {
+            let (own, mut bar) = ([app.pin_menu("plan")], app.menus(cx));
+            olo_kit::menu::resolve(&mut bar, true);
+            let keys = |menus: &[Menu], commands: [&str; 3]| commands.map(|c| menus.iter().find_map(|m| m.find_action(c)).and_then(|a| a.keys.as_ref().map(ToString::to_string)));
+            (keys(&own, ["comment", "fold", "wide"]), keys(&bar, ["pins.comment", "pins.fold", "pins.width"]))
+        });
+        assert!(own == bar && own.iter().all(Option::is_some), "the pin's menu says {own:?}, the menu bar {bar:?}");
+        assert_eq!(ask(&window, |app, cx| written_in(app, cx)), "", "sent, and still to send");
+        // (In the text view, empty again and still with the keyboard.)
+        let writing = |nodes: &[UiNode]| nodes.iter().any(|n| n.role == "TextInput" && n.focused);
+        let hold = |name: &str| {
+            let nodes = until_nodes(&window, name, |nodes| writing(nodes) && !named(nodes, "Button", "Cancel").is_empty() && named(nodes, "Button", name).first().is_some_and(|b| b.enabled));
+            let b = named(&nodes, "Button", name)[0];
+            let at = point(px(b.x + b.width / 2.0), px(b.y + b.height / 2.0));
+            ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).unwrap();
+            until_nodes(&window, "the press drawn", |nodes| !writing(nodes));
+            ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(WAIT).unwrap();
+        };
+        ask(&window, |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("With the notes".into())));
+        hold("Comment");
+        assert_eq!(sent().1, PinCommentAsk::Add { text: "With the notes".into() });
+        let nodes = until_nodes(&window, "one line again", |nodes| named(nodes, "Button", "Comment").is_empty());
+        click_node(&window, nodes.iter().find(|n| n.role == "TextInput" && n.name.as_deref() == Some("Write a comment")).unwrap());
+        hold("Resolve");
+        assert_eq!(sent().1, PinCommentAsk::Resolve);
+        window.close();
+    }
+
+    /// New comments are counted in open threads only, and Resolved holds resolved threads
+    /// only: a pin whose thread is resolved with two comments the person hasn't read, and a
+    /// resolved pin somebody commented on since. Faults caught: a card under Resolved with
+    /// more new comments than the button counts, one the button counts under a heading that
+    /// is folded, a resolved thread that never says which of its comments are unread, or is
+    /// never marked read once it was opened.
+    #[test]
+    fn new_comments_are_counted_in_open_threads_and_resolved_holds_only_resolved_ones() {
+        use olo_armada_proto::pin_board::{PinComment, PinCommentAsk, PinResolved, PinThreadFull};
+        fn thread(pin: &str, title: &str, ids: &[u64], resolved: bool) -> PinThreadFull {
+            let comment =
+                |id: &u64| PinComment { id: *id, by: "b-x".into(), role: "agent".into(), at: 1_000, text: format!("{title} {id}"), edited: None, deleted: None, rev: None, receipts: Vec::new() };
+            PinThreadFull {
+                pin: pin.into(),
+                title: title.into(),
+                comments: ids.iter().map(comment).collect(),
+                resolved: resolved.then(|| PinResolved { by: "ana".into(), at: 2_000 }),
+                seen: Default::default(),
+            }
+        }
+        fn threads() -> [PinThreadFull; 2] {
+            [thread("plan", "Plan", &[1, 2], true), thread("old", "Old", &[3], false)]
+        }
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            if matches!(request, Request::PinComments { .. } | Request::PinComment { .. }) { threads_said(0, threads().into()) } else { None }
+        }
+        let dir = host_dir("pin-resolved-threads");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host_saying(&sock, Vec::new(), 0, host);
+        let conn = conn_to(&sock);
+        let mut pins = vec![pin("plan", "Plan", false, text_block("Friday"), Value::Null, 1), pin("old", "Old", false, text_block("Done"), Value::Null, 2)];
+        for (pin, thread) in pins.iter_mut().zip(threads()) {
+            pin.thread = Some(thread.summary());
+        }
+        pins[1].resolved = Some(PinResolved { by: "ana".into(), at: 1_000 });
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins.clone(), Vec::new(), conn));
+        until_nodes(&window, "the pins", |nodes| !named(nodes, "Group", "Plan").is_empty());
+        let show = |name: Option<&'static str>| ask(&window, move |app, cx| app.message(Msg::Pins(PinsMsg::ShowComments(name.map(Into::into), false)), cx));
+        // (The pane is the right of the window: the board has a Resolved of its own.)
+        let in_pane = |nodes: &[UiNode], role: &str, name: &str| nodes.iter().find(|n| n.x > 900.0 && n.role == role && n.name.as_deref() == Some(name)).cloned();
+        let holds = |nodes: &[UiNode], name: &str| in_pane(nodes, "Group", name).and_then(|n| n.value);
+        let heading = |nodes: &[UiNode]| in_pane(nodes, "DisclosureTriangle", "Resolved").and_then(|n| n.checked);
+        show(None);
+        let nodes = until_nodes(&window, "Old's card, its thread open", |nodes| holds(nodes, "Old").as_deref() == Some("1 comment, 1 new"));
+        assert_eq!(named(&nodes, "Button", "Comments")[0].value.as_deref(), Some("1"), "the button counts open threads");
+        assert_eq!((heading(&nodes), holds(&nodes, "Plan")), (Some(false), None), "Plan's thread is under Resolved, folded");
+        show(Some("old"));
+        let nodes = until_nodes(&window, "Old's card opened", |nodes| in_pane(nodes, "Button", "Resolve").is_some());
+        assert_eq!(heading(&nodes), Some(false), "Resolved opened for a thread that isn't in it");
+        show(Some("plan"));
+        let unread = |nodes: &[UiNode], words: &str| in_pane(nodes, "Label", words).and_then(|n| n.value).is_some_and(|said| said.contains("New since you last looked"));
+        let nodes = until_nodes(&window, "Plan's thread opened under Resolved", |nodes| unread(nodes, "Plan 1") && unread(nodes, "Plan 2"));
+        assert_eq!(heading(&nodes), Some(true));
+        show(Some("old"));
+        until_nodes(&window, "Plan's card closed, its size and nothing new", |nodes| holds(nodes, "Plan").as_deref() == Some("2 comments"));
+        loop {
+            match asked.recv_timeout(WAIT).expect("Plan's resolved thread is read as its card is left") {
+                Request::PinComment { name, ask: PinCommentAsk::Read { .. }, .. } if name == "plan" => break,
+                _ => continue,
+            }
+        }
+        window.close();
+    }
+
+    /// What is in the open card's text view.
+    fn written_in(app: &ArmadaApp, cx: &mut Cx<ArmadaApp>) -> String {
+        app.comment_fields().next().expect("a text view to write in").read(cx).text().to_owned()
+    }
+
+    /// Words written on a card and not sent are the person's till they send them or press
+    /// Cancel: left for another card, whose own words the answer about the first leaves
+    /// alone, and with the window put away and back, each card has its own again. Faults
+    /// caught: a draft lost as another card opens, as a thread is read, or as the window
+    /// reloads after an upgrade; one card's words shown on another's.
+    #[test]
+    fn what_is_written_on_a_card_stays_with_it_till_it_is_sent() {
+        use olo_armada_proto::pin_board::{PinComment, PinCommentAsk, PinThread, PinThreadEntry, PinThreadFull};
+        fn thread(seen: &[(&str, u64)]) -> PinThreadFull {
+            let comment = PinComment { id: 5, by: "b-x".into(), role: "builder".into(), at: 1_000, text: "Friday or Monday?".into(), edited: None, deleted: None, rev: None, receipts: Vec::new() };
+            PinThreadFull { pin: "plan".into(), title: "Plan".into(), comments: vec![comment], resolved: None, seen: seen.iter().map(|(who, id)| ((*who).to_owned(), *id)).collect() }
+        }
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            match request {
+                Request::PinComments { .. } => threads_said(0, vec![thread(&[])]),
+                Request::PinComment { ask: PinCommentAsk::Read { .. }, .. } => threads_said(0, vec![thread(&[("zoe", 5)])]),
+                _ => None,
+            }
+        }
+        let dir = host_dir("pin-draft");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host_saying(&sock, Vec::new(), 0, host);
+        let text = |t: &str| serde_json::json!({ "type": "text", "text": t });
+        let mut pins = vec![pin("plan", "Plan", false, text("Friday"), Value::Null, 1), pin("notes", "Notes", false, text("Monday"), Value::Null, 2)];
+        pins[0].thread = Some(PinThread { comments: vec![PinThreadEntry { id: 5, by: "b-x".into(), agent: true, deleted: false }], resolved: None, seen: Default::default() });
+        let open = |left: Option<crate::SavedWindowState>| {
+            let (pins, conn) = (pins.clone(), conn_to(&sock));
+            olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host_as_left(cx, left, pins, Vec::new(), conn))
+        };
+        let write_on = |window: &WindowHandle<ArmadaApp>, pin: &'static str, words: &'static str| {
+            ask(window, move |app, cx| app.message(Msg::Pins(PinsMsg::ShowComments(Some(pin.into()), true)), cx));
+            until_nodes(window, "the card to write in", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Write a comment") && n.focused));
+            ask(window, move |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(words.into())));
+        };
+        let window = open(None);
+        until_nodes(&window, "the pins", |nodes| !named(nodes, "Group", "Notes").is_empty());
+        write_on(&window, "plan", "Not before");
+        write_on(&window, "notes", "Ask b-x");
+        // (Plan's card left with a comment new to the person: read, and the host's answer
+        // about it here.)
+        loop {
+            match asked.recv_timeout(WAIT).expect("Plan's thread is read as its card is left") {
+                Request::PinComment { name, ask: PinCommentAsk::Read { .. }, .. } if name == "plan" => break,
+                _ => continue,
+            }
+        }
+        until_nodes(&window, "the answer", |_| ask(&window, |app, _| app.pins_pane.comments.threads.get("plan").is_some_and(|t| !t.seen.is_empty())));
+        assert_eq!(ask(&window, |app, cx| written_in(app, cx)), "Ask b-x", "the answer about Plan took Notes' words");
+        let saved = ask(&window, |app, cx| app.save_state(cx)).expect("the window's state");
+        window.close();
+
+        let window = open(Some(serde_json::from_str(&saved).unwrap()));
+        until_nodes(&window, "Notes' card as it was left", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Write a comment")));
+        assert_eq!(ask(&window, |app, cx| written_in(app, cx)), "Ask b-x");
+        write_on(&window, "plan", " Friday");
+        assert_eq!(ask(&window, |app, cx| written_in(app, cx)), "Not before Friday", "Plan's words after Notes', and a reload");
+        window.close();
+    }
+
+    /// A comment being edited as the window reloads is there to go on with, whatever its host
+    /// says of other pins before it has given the whole list; and a list that failed is asked
+    /// for again as the person opens Comments, not by itself, nor as they close it. Faults
+    /// caught: the words of an edit lost to another pin's new comment; Comments, opened again
+    /// after a reconnection whose list failed, showing the threads of before it till the app is
+    /// opened again; a host that fails asked at every drawing, or for a pane that is closed.
+    #[test]
+    fn an_edit_outlasts_a_reload_and_a_list_that_failed_is_asked_for_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static LISTS: AtomicUsize = AtomicUsize::new(0);
+        static SECOND: Gate = Gate::new();
+        fn mine(comments: &[&str]) -> olo_armada_proto::pin_board::PinThreadFull {
+            let mut thread = thread_of("plan", "Plan", comments);
+            thread.comments.iter_mut().for_each(|c| (c.by, c.role) = ("zoe".into(), "person".into()));
+            thread
+        }
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            let Request::PinComments { .. } = request else { return None };
+            match LISTS.fetch_add(1, Ordering::SeqCst) {
+                0 => threads_said(1, vec![mine(&["Ship on Friday"])]),
+                1 => {
+                    SECOND.wait();
+                    threads_said(5, vec![mine(&["Ship on Friday"])])
+                }
+                2 => Some(Err("the disk is full")),
+                _ => threads_said(9, vec![mine(&["Ship on Friday", "Or Monday"])]),
+            }
+        }
+        let dir = host_dir("pin-edit-kept");
+        let sock = dir.join("d.sock");
+        let (_asked, _) = pins_host_saying(&sock, Vec::new(), 0, host);
+        let pins = vec![pin("plan", "Plan", false, text_block("Friday"), Value::Null, 1), pin("notes", "Notes", false, text_block("Monday"), Value::Null, 2)];
+        let open = |left: Option<crate::SavedWindowState>| {
+            let (pins, conn) = (pins.clone(), conn_to(&sock));
+            olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host_as_left(cx, left, pins, Vec::new(), conn))
+        };
+        let window = open(None);
+        until_nodes(&window, "the pins", |nodes| !named(nodes, "Group", "Plan").is_empty());
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::ShowComments(Some("plan".into()), false)), cx));
+        until_nodes(&window, "the comment", |nodes| says(nodes, "Ship on Friday"));
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Thread(comments::ThreadMsg::Edit(1))), cx));
+        until_nodes(&window, "the comment to edit", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Edit Comment") && n.focused));
+        ask(&window, |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("at noon".into())));
+        let left = |window: &WindowHandle<ArmadaApp>| ask(window, |app, cx| app.save_state(cx)).expect("the window's state");
+        let saved = left(&window);
+        assert!(saved.contains("at noon"), "{saved}");
+        window.close();
+
+        let window = open(Some(serde_json::from_str(&saved).unwrap()));
+        until_nodes(&window, "the threads asked for", |_| LISTS.load(Ordering::SeqCst) == 2);
+        let mut noted = thread_of("notes", "Notes", &["Noted"]);
+        noted.comments[0].id = 7;
+        ask(&window, move |app, cx| app.thread_came("t", "notes", Some(noted), 3, cx));
+        assert!(left(&window).contains("at noon"), "another pin's comment took the edit");
+        SECOND.open();
+        until_nodes(&window, "the list, and the edit on its comment", |nodes| !says(nodes, "Noted") && nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Edit Comment")));
+        assert!(left(&window).contains("at noon"), "the whole list took the edit of a comment it has");
+
+        ask(&window, |app, cx| {
+            app.pins_pane.link += 1;
+            app.comments_reconnected();
+            cx.invalidate();
+        });
+        until_nodes(&window, "the list refused", |nodes| says(nodes, "the disk is full"));
+        for _ in 0..3 {
+            ask(&window, |_, cx| cx.invalidate());
+            until_nodes(&window, "drawn again", |nodes| says(nodes, "Plan"));
+        }
+        assert_eq!(LISTS.load(Ordering::SeqCst), 3, "asked again with nobody asking");
+        let asked = |window: &WindowHandle<ArmadaApp>| ask(window, |app, _| app.pins_pane.comments.lists_asked());
+        let before = asked(&window);
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::ShowComments(None, false)), cx));
+        assert_eq!(asked(&window), before, "asked for as the pane is closed");
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::ShowComments(None, false)), cx));
+        until_nodes(&window, "Comments opened again", |_| LISTS.load(Ordering::SeqCst) == 4);
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::ShowComments(Some("plan".into()), false)), cx));
+        until_nodes(&window, "what came meanwhile", |nodes| says(nodes, "Or Monday"));
+        window.close();
+    }
+
+    /// Two comments of a card edited at once, each in a text view of its own: one with nothing
+    /// changed in it gives way to the next, the words of the others stay till each is saved or
+    /// cancelled, over another project shown meanwhile, and a save heard there ends its own.
+    /// Faults caught: the words of an edit lost as Edit is pressed on another comment, or as
+    /// another project is shown; Save sending the other's; the keyboard taken by words that
+    /// came back; an edit saved while another project was in front there to save again.
+    #[test]
+    fn two_comments_are_edited_at_once_and_each_keeps_its_words() {
+        use olo_armada_proto::pin_board::PinCommentAsk;
+        static SAVED: Gate = Gate::new();
+        static SENT: std::sync::Mutex<Option<(u64, String)>> = std::sync::Mutex::new(None);
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            let thread = || {
+                let second = SENT.lock().unwrap().clone().map_or_else(|| "Or Monday".to_owned(), |(_, words)| words);
+                let mut thread = thread_of("plan", "Plan", &["Ship on Friday", &second]);
+                thread.comments.iter_mut().for_each(|c| (c.by, c.role) = ("zoe".into(), "person".into()));
+                vec![thread]
+            };
+            match request {
+                Request::PinComments { tree_id, .. } => threads_said(1, if tree_id == "t" { thread() } else { Vec::new() }),
+                Request::PinComment { ask: PinCommentAsk::Edit { id, text, .. }, .. } => {
+                    *SENT.lock().unwrap() = Some((*id, text.clone()));
+                    SAVED.wait();
+                    threads_said(2, thread())
+                }
+                _ => None,
+            }
+        }
+        let dir = host_dir("pin-two-edits");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host_saying(&sock, Vec::new(), 0, host);
+        let conn = conn_to(&sock);
+        let pins = vec![pin("plan", "Plan", false, text_block("Friday"), Value::Null, 1)];
+        let first = pins.clone();
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, first, Vec::new(), conn));
+        let edited = |nodes: &[UiNode]| nodes.iter().filter(|n| n.role == "TextInput" && n.name.as_deref() == Some("Edit Comment")).map(|n| n.focused).collect::<Vec<_>>();
+        // (After the card's own text view, by their comments.)
+        let words = || ask(&window, |app, cx| app.comment_fields().skip(1).map(|f| f.read(cx).text().to_owned()).collect::<Vec<_>>());
+        let edit = |id: u64| ask(&window, move |app, cx| app.message(Msg::Pins(PinsMsg::Thread(comments::ThreadMsg::Edit(id))), cx));
+        let typed = |words: &'static str| ask(&window, move |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(words.into())));
+        let card = || ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::ShowComments(Some("plan".into()), false)), cx));
+        let show = |tree: &'static str| {
+            let pins = if tree == "t" { pins.clone() } else { Vec::new() };
+            ask(&window, move |app, cx| {
+                app.set_active_tree(Some(tree.into()), cx);
+                app.pins_came(pins, cx);
+                cx.invalidate();
+            });
+            until_nodes(&window, "the project's pins, no card open", |nodes| named(nodes, "Group", "Plan").is_empty() == (tree != "t") && edited(nodes).is_empty());
+        };
+        let kept = |words: &str| ask(&window, |app, cx| app.save_state(cx)).expect("the window's state").contains(words);
+        until_nodes(&window, "the pin", |nodes| !named(nodes, "Group", "Plan").is_empty());
+        card();
+        until_nodes(&window, "the comments", |nodes| says(nodes, "Ship on Friday") && says(nodes, "Or Monday"));
+        edit(1);
+        until_nodes(&window, "the first to edit", |nodes| edited(nodes) == [true] && !says(nodes, "Ship on Friday"));
+        edit(2);
+        until_nodes(&window, "the second to edit, in its place", |nodes| edited(nodes) == [true] && says(nodes, "Ship on Friday"));
+        edit(1);
+        until_nodes(&window, "the first again", |nodes| edited(nodes) == [true] && says(nodes, "Or Monday"));
+        typed(" zebra");
+        edit(2);
+        until_nodes(&window, "both, the keyboard in the second", |nodes| edited(nodes) == [false, true]);
+        typed(" yak");
+        let both = words();
+        assert!(both.len() == 2 && both[0].contains("zebra") && both[1].contains("yak"), "{both:?}");
+        edit(1);
+        until_nodes(&window, "the keyboard in the first", |nodes| edited(nodes) == [true, false]);
+        assert_eq!(words(), both, "Edit on a comment being edited changed its words");
+
+        show("other");
+        show("t");
+        card();
+        until_nodes(&window, "both again, the keyboard in neither", |nodes| edited(nodes) == [false, false]);
+        assert_eq!(words(), both);
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Thread(comments::ThreadMsg::SaveEdit(2))), cx));
+        until_nodes(&window, "the second sent to be saved", |_| SENT.lock().unwrap().is_some());
+        assert_eq!(*SENT.lock().unwrap(), Some((2, both[1].clone())));
+        show("other");
+        assert!(kept("yak"), "let go before its host had it");
+        SAVED.open();
+        until_nodes(&window, "the save's answer", |_| !kept("yak"));
+        assert!(kept("zebra"), "the answer about the second took the first");
+        show("t");
+        card();
+        let nodes = until_nodes(&window, "the first alone to edit, the second as saved", |nodes| edited(nodes) == [false] && says(nodes, &both[1]));
+        assert_eq!(words(), both[..1]);
+        click_node(&window, named(&nodes, "Button", "Cancel")[0]);
+        until_nodes(&window, "the first as it was", |nodes| edited(nodes).is_empty() && says(nodes, "Ship on Friday"));
+        let saves = asked.try_iter().filter(|request| matches!(request, Request::PinComment { ask: PinCommentAsk::Edit { .. }, .. })).count();
+        assert!(!kept("zebra") && saves == 1, "words cancelled are kept, or sent");
+        window.close();
+    }
+
+    /// A comment's words changed back to what they were while a save of others is on its way are
+    /// words to save still: kept as another comment is edited, as the card is closed, and over a
+    /// connection lost with the save's answer; kept once the save is heard of, and sent as the
+    /// person saves them. Fault caught: taken for nothing changed, by what is shown of a comment
+    /// whose save hasn't been answered, and gone, the comment left with the words the person took
+    /// back.
+    #[test]
+    fn words_changed_back_while_their_save_is_on_its_way_are_kept() {
+        use olo_armada_proto::pin_board::PinCommentAsk;
+        static ASKED: Gate = Gate::new();
+        static SENT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            let thread = || {
+                let first = SENT.lock().unwrap().last().cloned().unwrap_or_else(|| "Ship on Monday".to_owned());
+                let mut thread = thread_of("plan", "Plan", &[&first, "Ask Bo"]);
+                thread.comments.iter_mut().for_each(|c| (c.by, c.role) = ("zoe".into(), "person".into()));
+                vec![thread]
+            };
+            match request {
+                Request::PinComments { .. } => threads_said(1, thread()),
+                Request::PinComment { ask: PinCommentAsk::Edit { text, .. }, .. } => {
+                    SENT.lock().unwrap().push(text.clone());
+                    ASKED.wait();
+                    threads_said(2, thread())
+                }
+                _ => None,
+            }
+        }
+        let dir = host_dir("pin-edit-back");
+        let sock = dir.join("d.sock");
+        let (_asked, _) = pins_host_saying(&sock, Vec::new(), 0, host);
+        let conn = conn_to(&sock);
+        let pins = vec![pin("plan", "Plan", false, text_block("Friday"), Value::Null, 1)];
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins, Vec::new(), conn));
+        let edited = |nodes: &[UiNode]| nodes.iter().filter(|n| n.role == "TextInput" && n.name.as_deref() == Some("Edit Comment")).count();
+        let first = || ask(&window, |app, cx| app.comment_fields().nth(1).map(|f| f.read(cx).text().to_owned()));
+        let thread = |msg: comments::ThreadMsg| ask(&window, move |app, cx| app.message(Msg::Pins(PinsMsg::Thread(msg)), cx));
+        let card = || ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::ShowComments(Some("plan".into()), false)), cx));
+        let sent = |n: usize| {
+            until_nodes(&window, "the words sent to be saved", |_| SENT.lock().unwrap().len() == n);
+        };
+        let kept = |when: &str| assert_eq!(first().as_deref(), Some("Ship on Monday"), "{when}");
+        until_nodes(&window, "the pin", |nodes| !named(nodes, "Group", "Plan").is_empty());
+        card();
+        until_nodes(&window, "the comments", |nodes| says(nodes, "Ship on Monday") && says(nodes, "Ask Bo"));
+        thread(comments::ThreadMsg::Edit(1));
+        until_nodes(&window, "the first to edit", |nodes| edited(nodes) == 1);
+        ask(&window, |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("!".into())));
+        thread(comments::ThreadMsg::SaveEdit(1));
+        sent(1);
+        assert_eq!(*SENT.lock().unwrap(), ["Ship on Monday!"]);
+        crate::projects::test_host::press_key(&window, "backspace");
+        kept("changed back");
+        thread(comments::ThreadMsg::Edit(2));
+        until_nodes(&window, "both to edit", |nodes| edited(nodes) == 2);
+        kept("another comment edited");
+        thread(comments::ThreadMsg::Open("plan".into()));
+        until_nodes(&window, "the card closed", |nodes| edited(nodes) == 0);
+        thread(comments::ThreadMsg::Open("plan".into()));
+        until_nodes(&window, "the first to edit still", |nodes| edited(nodes) == 1);
+        kept("the card closed and opened");
+        // (The connection lost, and another comment edited before the list comes on the next.)
+        ask(&window, |app, cx| {
+            app.pins_pane.link += 1;
+            app.comments_reconnected();
+            app.message(Msg::Pins(PinsMsg::Thread(comments::ThreadMsg::Edit(2))), cx);
+            cx.invalidate();
+        });
+        kept("the connection lost");
+        until_nodes(&window, "what the save made of it", |_| ask(&window, |app, _| app.pins_pane.comments.threads.get("plan").is_some_and(|t| t.comments[0].text == "Ship on Monday!")));
+        ASKED.open();
+        thread(comments::ThreadMsg::CancelEdit(2));
+        thread(comments::ThreadMsg::Edit(2));
+        until_nodes(&window, "both to edit again", |nodes| edited(nodes) == 2);
+        kept("the save heard of");
+        thread(comments::ThreadMsg::SaveEdit(1));
+        sent(2);
+        assert_eq!(SENT.lock().unwrap()[1], "Ship on Monday");
+        until_nodes(&window, "saved", |nodes| says(nodes, "Ship on Monday") && edited(nodes) == 1);
+        window.close();
+    }
+
+    /// Words on their way to the host are answered before more are sent of them, though the
+    /// person has been to another project meanwhile: a comment's next save, and a comment
+    /// itself. What they write after a save stays till it is saved. Faults caught: two saves of a
+    /// comment on their way at once, the earlier put last by the host; one comment put twice on a
+    /// pin, sent again as the person came back.
+    #[test]
+    fn what_is_on_its_way_is_answered_before_more_is_sent() {
+        use olo_armada_proto::pin_board::PinCommentAsk;
+        static FIRST: Gate = Gate::new();
+        static SECOND: Gate = Gate::new();
+        static ADDED: Gate = Gate::new();
+        static SENT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            let thread = |words: &str| {
+                let mut thread = thread_of("plan", "Plan", &[words]);
+                thread.comments.iter_mut().for_each(|c| (c.by, c.role) = ("zoe".into(), "person".into()));
+                vec![thread]
+            };
+            match request {
+                Request::PinComments { tree_id, .. } => threads_said(1, if tree_id == "t" { thread("Ship on Friday") } else { Vec::new() }),
+                Request::PinComment { ask: PinCommentAsk::Edit { text, .. }, .. } => {
+                    let nth = {
+                        let mut sent = SENT.lock().unwrap();
+                        sent.push(text.clone());
+                        sent.len()
+                    };
+                    if nth == 1 { &FIRST } else { &SECOND }.wait();
+                    threads_said(1 + nth as u64, thread(text))
+                }
+                Request::PinComment { ask: PinCommentAsk::Add { text }, .. } => {
+                    SENT.lock().unwrap().push(text.clone());
+                    ADDED.wait();
+                    threads_said(9, thread("Added"))
+                }
+                _ => None,
+            }
+        }
+        let dir = host_dir("pin-sent-twice");
+        let sock = dir.join("d.sock");
+        let (_asked, _) = pins_host_saying(&sock, Vec::new(), 0, host);
+        let conn = conn_to(&sock);
+        let pins = vec![pin("plan", "Plan", false, text_block("Friday"), Value::Null, 1)];
+        let first = pins.clone();
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, first, Vec::new(), conn));
+        let edited = |nodes: &[UiNode]| nodes.iter().filter(|n| n.role == "TextInput" && n.name.as_deref() == Some("Edit Comment")).count();
+        // (The card's own text view, then the comment's.)
+        let words = |nth: usize| ask(&window, move |app, cx| app.comment_fields().nth(nth).map(|f| f.read(cx).text().to_owned()));
+        let thread = |msg: comments::ThreadMsg| ask(&window, move |app, cx| app.message(Msg::Pins(PinsMsg::Thread(msg)), cx));
+        let typed = |words: &'static str| ask(&window, move |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(words.into())));
+        let sent = |n: usize| {
+            until_nodes(&window, "the words sent", |_| SENT.lock().unwrap().len() == n);
+        };
+        let says_now = |words: &str| ask(&window, |app, _| app.pins_pane.comments.threads.get("plan").map(|t| t.comments[0].text.clone())).as_deref() == Some(words);
+        let away_and_back = || {
+            for tree in ["other", "t"] {
+                let pins = if tree == "t" { pins.clone() } else { Vec::new() };
+                ask(&window, move |app, cx| {
+                    app.set_active_tree(Some(tree.into()), cx);
+                    app.pins_came(pins, cx);
+                    cx.invalidate();
+                });
+                until_nodes(&window, "the project's pins", |nodes| named(nodes, "Group", "Plan").is_empty() == (tree != "t"));
+            }
+            ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::ShowComments(Some("plan".into()), true)), cx));
+            until_nodes(&window, "its card", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Write a comment") && n.focused) && says_now("Ship on Friday"));
+        };
+        until_nodes(&window, "the pin", |nodes| !named(nodes, "Group", "Plan").is_empty());
+        away_and_back();
+        thread(comments::ThreadMsg::Edit(1));
+        until_nodes(&window, "the comment to edit", |nodes| edited(nodes) == 1);
+        typed("!");
+        thread(comments::ThreadMsg::SaveEdit(1));
+        sent(1);
+        away_and_back();
+        thread(comments::ThreadMsg::Edit(1));
+        typed("!");
+        let enabled = |button: &str| {
+            let nodes = olo_kit::lint::nodes(&window);
+            nodes.iter().filter(|n| n.role == "Button" && n.name.as_deref() == Some(button)).map(|n| n.enabled).collect::<Vec<_>>()
+        };
+        until_nodes(&window, "the comment to edit again", |nodes| edited(nodes) == 1);
+        assert_eq!(enabled("Save"), [false], "saved again while the first save is on its way");
+        thread(comments::ThreadMsg::SaveEdit(1));
+        FIRST.open();
+        until_nodes(&window, "the first save's answer", |_| says_now("Ship on Friday!") && enabled("Save") == [true]);
+        assert_eq!((words(1).as_deref(), SENT.lock().unwrap().len()), (Some("Ship on Friday!!"), 1));
+        thread(comments::ThreadMsg::SaveEdit(1));
+        sent(2);
+        assert_eq!(*SENT.lock().unwrap(), ["Ship on Friday!", "Ship on Friday!!"]);
+        crate::projects::test_host::press_key(&window, "backspace");
+        SECOND.open();
+        until_nodes(&window, "the second's", |_| says_now("Ship on Friday!!"));
+        assert_eq!(words(1).as_deref(), Some("Ship on Friday!"));
+        thread(comments::ThreadMsg::CancelEdit(1));
+
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::ShowComments(Some("plan".into()), true)), cx));
+        until_nodes(&window, "the card's text view", |nodes| edited(nodes) == 0 && nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Write a comment") && n.focused));
+        typed("Noted");
+        thread(comments::ThreadMsg::Send);
+        sent(3);
+        away_and_back();
+        assert_eq!((words(0).as_deref(), enabled("Comment")), (Some("Noted"), vec![false]), "words on their way can be sent again");
+        thread(comments::ThreadMsg::Send);
+        ADDED.open();
+        until_nodes(&window, "the comment added, its words gone from the text view", |_| words(0).as_deref() == Some(""));
+        assert_eq!(SENT.lock().unwrap().len(), 3, "sent twice");
+        window.close();
+    }
+
+    /// A comment's words saved while an earlier save of them is held up on a connection since
+    /// lost stand, whichever of the two its host comes to first: the other is refused, and where
+    /// that is the later one the person is told, and has their words still to save over what is
+    /// there by then. What they write while a save is on its way is made from that one. Faults
+    /// caught: the first save, done after the second, put its words back over the second's, with
+    /// nothing said; the person's own save taken for another's change.
+    #[test]
+    fn a_save_held_up_on_a_lost_connection_never_undoes_a_later_one() {
+        use olo_armada_proto::pin_board::PinCommentAsk;
+        static HELD: [Gate; 3] = [Gate::new(), Gate::new(), Gate::new()];
+        static NOW: std::sync::Mutex<Kept> = std::sync::Mutex::new(Kept::new());
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            match request {
+                Request::PinComments { .. } => NOW.lock().unwrap().said(),
+                Request::PinComment { ask: PinCommentAsk::Edit { text, rev, .. }, .. } => {
+                    let nth = {
+                        let mut now = NOW.lock().unwrap();
+                        now.sent += 1;
+                        now.sent
+                    };
+                    let held = [1, 3, 6].iter().position(|held| *held == nth);
+                    if let Some(held) = held {
+                        HELD[held].wait();
+                    }
+                    let mut now = NOW.lock().unwrap();
+                    now.done += 1;
+                    let taken = now.take(*rev, text);
+                    // (The first two of those are on the connections that are lost.)
+                    match held {
+                        Some(0 | 1) => Some(Err(HUNG_UP)),
+                        _ if !taken => Some(Err(COMMENT_CHANGED)),
+                        _ => now.said(),
+                    }
+                }
+                _ => None,
+            }
+        }
+        let (_dir, window) = comment_to_edit("pin-save-held", host);
+        let now = || NOW.lock().unwrap().clone();
+        let typed = |words: &'static str| ask(&window, move |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(words.into())));
+        let thread = |msg: comments::ThreadMsg| ask(&window, move |app, cx| app.message(Msg::Pins(PinsMsg::Thread(msg)), cx));
+        let saved_again = |nodes: &[UiNode]| named(nodes, "Button", "Save").first().is_some_and(|save| save.enabled);
+        let edit = || {
+            thread(comments::ThreadMsg::Edit(1));
+            until_nodes(&window, "the comment to edit again", |nodes| nodes.iter().any(|n| n.name.as_deref() == Some("Edit Comment") && n.focused));
+        };
+        let lost = || {
+            ask(&window, |app, cx| {
+                app.pins_pane.link += 1;
+                app.comments_reconnected();
+                cx.invalidate();
+            });
+            until_nodes(&window, "the comment as the next connection has it", saved_again);
+        };
+        let written = || ask(&window, |app, cx| app.comment_fields().nth(1).map(|f| f.read(cx).text().to_owned()));
+
+        typed("!");
+        thread(comments::ThreadMsg::SaveEdit(1));
+        until_nodes(&window, "the first save sent", |_| now().sent == 1);
+        lost();
+        typed("!");
+        thread(comments::ThreadMsg::SaveEdit(1));
+        until_nodes(&window, "the second saved", |nodes| now().words == "Friday!!" && says(nodes, "Friday!!"));
+        HELD[0].open();
+        until_nodes(&window, "the first done with", |_| now().done == 2);
+        assert_eq!(now().words, "Friday!!", "the first save put its words back");
+
+        edit();
+        typed("?");
+        thread(comments::ThreadMsg::SaveEdit(1));
+        until_nodes(&window, "the third save sent", |_| now().sent == 3);
+        lost();
+        HELD[1].open();
+        until_nodes(&window, "the third saved", |_| now().words == "Friday!!?");
+        typed("?");
+        thread(comments::ThreadMsg::SaveEdit(1));
+        until_nodes(&window, "the fourth refused, and said", |nodes| says(nodes, olo_kit::tr!("Changed elsewhere: Cancel to see it.")) && saved_again(nodes));
+        assert_eq!((now().words.as_str(), written().as_deref()), ("Friday!!?", Some("Friday!!??")), "the words there, and those still to save");
+        thread(comments::ThreadMsg::SaveEdit(1));
+        until_nodes(&window, "saved over what is there now", |nodes| now().words == "Friday!!??" && says(nodes, "Friday!!??"));
+
+        edit();
+        typed(".");
+        thread(comments::ThreadMsg::SaveEdit(1));
+        until_nodes(&window, "the sixth save sent", |_| now().sent == 6);
+        typed(".");
+        HELD[2].open();
+        until_nodes(&window, "answered, more written since", saved_again);
+        thread(comments::ThreadMsg::SaveEdit(1));
+        until_nodes(&window, "the seventh done with", |_| now().done == 7);
+        assert_eq!(now().words, "Friday!!??..", "the person's own save was taken for another's change");
+        window.close();
+    }
+
+    /// While a save lost with its connection may still be done, the words the comment has are
+    /// saved over it as any others are, put back, left as they were, or put back once others were
+    /// refused for what they are: what the person saved last is what stands. What they opened and
+    /// changed nothing of is still put away by Escape. (Fault: Save sent nothing, the comment
+    /// having those words, and the first save then put its own there.)
+    #[test]
+    fn the_words_a_comment_has_are_saved_over_a_save_that_may_still_be_done() {
+        use olo_armada_proto::pin_board::PinCommentAsk;
+        static HELD: [Gate; 3] = [Gate::new(), Gate::new(), Gate::new()];
+        static NOW: std::sync::Mutex<Kept> = std::sync::Mutex::new(Kept::new());
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            match request {
+                Request::PinComments { .. } => NOW.lock().unwrap().said(),
+                Request::PinComment { ask: PinCommentAsk::Edit { text, .. }, .. } if text.ends_with('?') => Some(Err("too many characters")),
+                Request::PinComment { ask: PinCommentAsk::Edit { text, rev, .. }, .. } => {
+                    let held = text.ends_with('!').then(|| {
+                        let mut now = NOW.lock().unwrap();
+                        now.sent += 1;
+                        now.sent - 1
+                    });
+                    if let Some(held) = held {
+                        HELD[held].wait();
+                    }
+                    let mut now = NOW.lock().unwrap();
+                    let taken = now.take(*rev, text);
+                    match held {
+                        Some(_) => {
+                            now.done += 1;
+                            Some(Err(HUNG_UP))
+                        }
+                        None if !taken => Some(Err(COMMENT_CHANGED)),
+                        None => now.said(),
+                    }
+                }
+                _ => None,
+            }
+        }
+        let (_dir, window) = comment_to_edit("pin-save-back", host);
+        let now = || NOW.lock().unwrap().clone();
+        let thread = |msg: comments::ThreadMsg| ask(&window, move |app, cx| app.message(Msg::Pins(PinsMsg::Thread(msg)), cx));
+        let edited = |nodes: &[UiNode]| nodes.iter().any(|n| n.name.as_deref() == Some("Edit Comment"));
+        let edit = || {
+            thread(comments::ThreadMsg::Edit(1));
+            until_nodes(&window, "the comment to edit again", |nodes| nodes.iter().any(|n| n.name.as_deref() == Some("Edit Comment") && n.focused));
+        };
+        for (nth, how) in ["put back", "left as they were", "put back, others refused"].into_iter().enumerate() {
+            if nth > 0 {
+                edit();
+            }
+            ask(&window, |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("!".into())));
+            thread(comments::ThreadMsg::SaveEdit(1));
+            until_nodes(&window, "the save sent", |_| now().sent == nth + 1);
+            ask(&window, |app, cx| {
+                app.pins_pane.link += 1;
+                app.comments_reconnected();
+                cx.invalidate();
+            });
+            let to_save = |nodes: &[UiNode]| named(nodes, "Button", "Save").first().is_some_and(|save| save.enabled);
+            until_nodes(&window, "the comment as the next connection has it", to_save);
+            if how == "put back, others refused" {
+                ask(&window, |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("?".into())));
+                thread(comments::ThreadMsg::SaveEdit(1));
+                until_nodes(&window, "refused, and said", |nodes| says(nodes, "too many characters") && to_save(nodes));
+                crate::projects::test_host::press_key(&window, "backspace");
+            }
+            if how != "left as they were" {
+                crate::projects::test_host::press_key(&window, "backspace");
+            } else {
+                thread(comments::ThreadMsg::CancelEdit(1));
+                edit();
+                thread(comments::ThreadMsg::Escape(Some(1)));
+                until_nodes(&window, "put away, nothing changed in it", |nodes| !edited(nodes));
+                edit();
+            }
+            thread(comments::ThreadMsg::SaveEdit(1));
+            until_nodes(&window, "saved", |nodes| !edited(nodes));
+            HELD[nth].open();
+            until_nodes(&window, "the first save done with", |_| now().done == nth + 1);
+            assert_eq!(now().words, "Friday", "the first save's words over those saved after it, {how}");
+        }
+        window.close();
+    }
+
+    /// What became of a save on its way as the window was left is asked in the next one (an app
+    /// upgraded, or opened again): done, then or since, more is written after its words; not yet,
+    /// the words the comment has are saved over it. Faults caught: the person's own words, saved,
+    /// taken for another's change, also where the comment had been shown with them; Save sending
+    /// nothing, and the save from before putting its words there.
+    #[test]
+    fn a_save_on_its_way_as_the_window_was_left_is_settled_in_the_next() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+        use olo_armada_proto::pin_board::PinCommentAsk;
+        static HELD: [Gate; 4] = [Gate::new(), Gate::new(), Gate::new(), Gate::new()];
+        static NOW: std::sync::Mutex<Kept> = std::sync::Mutex::new(Kept::new());
+        /// Whether the save on its way is done as it comes, or as the test lets it go.
+        static AT_ONCE: AtomicBool = AtomicBool::new(false);
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            match request {
+                Request::PinComments { .. } => NOW.lock().unwrap().said(),
+                Request::PinComment { ask: PinCommentAsk::Edit { text, rev, .. }, .. } if text == "Friday!" => {
+                    let mut now = NOW.lock().unwrap();
+                    let (nth, at_once) = (now.sent, AT_ONCE.load(Relaxed));
+                    now.sent += 1;
+                    if at_once {
+                        now.take(*rev, text);
+                    }
+                    drop(now);
+                    HELD[nth].wait();
+                    let mut now = NOW.lock().unwrap();
+                    if !at_once {
+                        now.take(*rev, text);
+                    }
+                    now.done += 1;
+                    Some(Err(HUNG_UP))
+                }
+                Request::PinComment { ask: PinCommentAsk::Edit { text, rev, .. }, .. } => {
+                    let mut now = NOW.lock().unwrap();
+                    if now.take(*rev, text) { now.said() } else { Some(Err(COMMENT_CHANGED)) }
+                }
+                Request::PinComment { ask: PinCommentAsk::Resolve, .. } => NOW.lock().unwrap().said(),
+                _ => None,
+            }
+        }
+        for (nth, done) in ["late", "at once", "and told of", "and said by another answer"].into_iter().enumerate() {
+            let at_once = done == "at once";
+            AT_ONCE.store(at_once, Relaxed);
+            *NOW.lock().unwrap() = Kept { sent: nth, done: nth, ..Kept::new() };
+            let now = || NOW.lock().unwrap().clone();
+            let (dir, before) = comment_to_edit(&format!("pin-save-left-{nth}"), host);
+            ask(&before, |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("!".into())));
+            ask(&before, |app, cx| app.message(Msg::Pins(PinsMsg::Thread(comments::ThreadMsg::SaveEdit(1))), cx));
+            until_nodes(&before, "the save sent", |_| now().sent == nth + 1);
+            let left = ask(&before, |app, cx| app.save_state(cx)).expect("the window's state");
+            before.close();
+
+            let conn = conn_to(&dir.join("d.sock"));
+            let left = Some(serde_json::from_str(&left).unwrap());
+            let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host_as_left(cx, left, to_comment_on(), Vec::new(), conn));
+            let thread = |msg: comments::ThreadMsg| ask(&window, move |app, cx| app.message(Msg::Pins(PinsMsg::Thread(msg)), cx));
+            until_nodes(&window, "the words as they were left, to save", |nodes| named(nodes, "Button", "Save").first().is_some_and(|save| save.enabled));
+            thread(comments::ThreadMsg::Edit(1));
+            until_nodes(&window, "the keyboard in them", |nodes| nodes.iter().any(|n| n.name.as_deref() == Some("Edit Comment") && n.focused));
+            if done.starts_with("and ") {
+                HELD[nth].open();
+                until_nodes(&window, "the save from before done", |_| now().done == nth + 1);
+                if done == "and told of" {
+                    let thread = now().thread();
+                    ask(&window, move |app, cx| app.thread_came("t", "plan", Some(thread), 2, cx));
+                } else {
+                    thread(comments::ThreadMsg::Resolve("plan".into(), true));
+                }
+                until_nodes(&window, "the comment as it is by now", |_| ask(&window, |app, _| app.pins_pane.comments.threads["plan"].comments[0].rev) == Some(1));
+            }
+            let words = if done != "late" {
+                ask(&window, |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("?".into())));
+                "Friday!?"
+            } else {
+                crate::projects::test_host::press_key(&window, "backspace");
+                "Friday"
+            };
+            thread(comments::ThreadMsg::SaveEdit(1));
+            let nodes =
+                until_nodes(&window, "saved, or not", |nodes| !nodes.iter().any(|n| n.name.as_deref() == Some("Edit Comment")) || says(nodes, olo_kit::tr!("Changed elsewhere: Cancel to see it.")));
+            assert!(says(&nodes, words), "refused, the save from before done: {done}");
+            HELD[nth].open();
+            until_nodes(&window, "the save from before done with", |_| now().done == nth + 1);
+            assert_eq!(now().words, words, "the save from before done: {done}");
+            window.close();
+        }
+    }
+
+    /// A save the host kept, and then said it had failed, is no refusal: the words the comment had
+    /// before it, put back, are saved over it, or the person is told that it has others and saves
+    /// them again. (Fault: Save sent nothing, the comment shown having those words, and the host
+    /// kept the others.)
+    #[test]
+    fn words_put_back_are_saved_over_a_save_the_host_failed_after() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+        use olo_armada_proto::pin_board::PinCommentAsk;
+        static NOW: std::sync::Mutex<Kept> = std::sync::Mutex::new(Kept::new());
+        /// The code the next save is answered with once it is kept, and whether the list after it
+        /// fails too.
+        static FAILS: std::sync::Mutex<Option<(&str, bool)>> = std::sync::Mutex::new(None);
+        static LIST_FAILS: AtomicBool = AtomicBool::new(false);
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            let mut now = NOW.lock().unwrap();
+            match request {
+                Request::PinComments { .. } if LIST_FAILS.swap(false, Relaxed) => return Some(Err("the disk is full")),
+                Request::PinComments { .. } => {}
+                Request::PinComment { ask: PinCommentAsk::Edit { text, rev, .. }, .. } => {
+                    if !now.take(*rev, text) {
+                        return Some(Err(COMMENT_CHANGED));
+                    }
+                    if let Some((code, list_too)) = FAILS.lock().unwrap().take() {
+                        LIST_FAILS.store(list_too, Relaxed);
+                        return Some(Err(code));
+                    }
+                }
+                _ => return None,
+            }
+            now.said()
+        }
+        for (nth, (code, list_too)) in [("db_error", false), ("db_error", true), ("busy", false), ("daemon_unreachable", false)].into_iter().enumerate() {
+            *NOW.lock().unwrap() = Kept::new();
+            *FAILS.lock().unwrap() = Some((code, list_too));
+            let (_dir, window) = comment_to_edit(&format!("pin-save-failed-{nth}"), host);
+            let save = || ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Thread(comments::ThreadMsg::SaveEdit(1))), cx));
+            let to_save = |nodes: &[UiNode]| named(nodes, "Button", "Save").first().is_some_and(|save| save.enabled);
+            let edited = |nodes: &[UiNode]| nodes.iter().any(|n| n.name.as_deref() == Some("Edit Comment"));
+            let changed = |nodes: &[UiNode]| says(nodes, olo_kit::tr!("Changed elsewhere: Cancel to see it."));
+            ask(&window, |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("!".into())));
+            save();
+            until_nodes(&window, "said, and to save again", |nodes| to_save(nodes) && (says(nodes, code) || says(nodes, "the disk is full")));
+            assert_eq!(NOW.lock().unwrap().words, "Friday!");
+            crate::projects::test_host::press_key(&window, "backspace");
+            save();
+            let nodes = until_nodes(&window, "saved, or not", |nodes| !edited(nodes) || (changed(nodes) && to_save(nodes)));
+            if edited(&nodes) {
+                save();
+                until_nodes(&window, "saved over what is there now", |nodes| !edited(nodes));
+            }
+            assert_eq!(NOW.lock().unwrap().words, "Friday", "{code}, the list failed too: {list_too}");
+            window.close();
+        }
+    }
+
+    /// Words saved again and again to a host that fails before it keeps them are kept once with
+    /// what the window comes back with, as those sent last: more is written after them where the
+    /// host has them after all, and the words from before them, put back, are saved. (Fault: a
+    /// copy more at each try, never let go.)
+    #[test]
+    fn words_saved_again_and_again_are_kept_once() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+        use olo_armada_proto::pin_board::PinCommentAsk;
+        static NOW: std::sync::Mutex<Kept> = std::sync::Mutex::new(Kept::new());
+        static BUSY: AtomicBool = AtomicBool::new(true);
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            let mut now = NOW.lock().unwrap();
+            match request {
+                Request::PinComments { .. } => {}
+                Request::PinComment { ask: PinCommentAsk::Edit { text, rev, .. }, .. } => {
+                    now.sent += 1;
+                    if BUSY.load(Relaxed) {
+                        return Some(Err("busy"));
+                    }
+                    if !now.take(*rev, text) {
+                        return Some(Err(COMMENT_CHANGED));
+                    }
+                }
+                _ => return None,
+            }
+            now.said()
+        }
+        for (nth, done) in [true, false].into_iter().enumerate() {
+            *NOW.lock().unwrap() = Kept::new();
+            BUSY.store(true, Relaxed);
+            let (_dir, window) = comment_to_edit(&format!("pin-save-busy-{nth}"), host);
+            let save = || ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Thread(comments::ThreadMsg::SaveEdit(1))), cx));
+            let to_save = |nodes: &[UiNode]| named(nodes, "Button", "Save").first().is_some_and(|save| save.enabled);
+            let typed = |words: &'static str| ask(&window, move |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(words.into())));
+            typed("!");
+            for tries in 1..=4 {
+                save();
+                until_nodes(&window, "failed, and to save again", |nodes| NOW.lock().unwrap().sent == tries && to_save(nodes));
+            }
+            let kept = ask(&window, |app, cx| serde_json::to_value(app.comments_saved(cx)).unwrap());
+            assert_eq!(kept["unsettled"].as_array().map(Vec::len), Some(1), "{kept}");
+
+            BUSY.store(false, Relaxed);
+            let words = if done {
+                let thread = {
+                    let mut now = NOW.lock().unwrap();
+                    assert!(now.take(Some(0), "Friday!"), "the host had them after all");
+                    now.thread()
+                };
+                ask(&window, move |app, cx| app.thread_came("t", "plan", Some(thread), 2, cx));
+                typed("?");
+                "Friday!?"
+            } else {
+                crate::projects::test_host::press_key(&window, "backspace");
+                "Friday"
+            };
+            save();
+            until_nodes(&window, "saved", |nodes| !nodes.iter().any(|n| n.name.as_deref() == Some("Edit Comment")));
+            let now = NOW.lock().unwrap().clone();
+            assert_eq!((now.words.as_str(), now.sent), (words, 5), "done after all: {done}");
+            window.close();
+        }
+    }
+
+    /// A save's answer puts away the words it took to the host and no others: not the same ones
+    /// written again since, in the comment as another window had changed it, be they open or left
+    /// as another card was opened. (Fault: the answer, come late, put them away unsaved.)
+    #[test]
+    fn a_saves_answer_leaves_the_same_words_written_again_since() {
+        use olo_armada_proto::pin_board::PinCommentAsk;
+        static ANSWER: [Gate; 2] = [Gate::new(), Gate::new()];
+        static NOW: std::sync::Mutex<Kept> = std::sync::Mutex::new(Kept::new());
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            let mut now = NOW.lock().unwrap();
+            match request {
+                Request::PinComments { .. } => {
+                    let mut notes = thread_of("notes", "Notes", &["Noted"]);
+                    notes.comments.iter_mut().for_each(|c| (c.id, c.by, c.role, c.rev) = (2, "zoe".into(), "person".into(), Some(0)));
+                    threads_said(now.rev + 1, vec![now.thread(), notes])
+                }
+                Request::PinComment { ask: PinCommentAsk::Edit { text, rev, .. }, .. } => {
+                    now.take(*rev, text);
+                    now.sent += 1;
+                    let (said, nth) = (now.said(), now.sent - 1);
+                    drop(now);
+                    ANSWER[nth].wait();
+                    said
+                }
+                _ => None,
+            }
+        }
+        for (nth, left) in [false, true].into_iter().enumerate() {
+            *NOW.lock().unwrap() = Kept { sent: nth, ..Kept::new() };
+            let (_dir, window) = comment_to_edit(&format!("pin-answer-late-{nth}"), host);
+            let thread = |msg: comments::ThreadMsg| ask(&window, move |app, cx| app.message(Msg::Pins(PinsMsg::Thread(msg)), cx));
+            let typed = || ask(&window, |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("!".into())));
+            let edit = |id: u64| {
+                thread(comments::ThreadMsg::Edit(id));
+                until_nodes(&window, "a comment to edit", |nodes| nodes.iter().any(|n| n.name.as_deref() == Some("Edit Comment") && n.focused));
+            };
+            typed();
+            thread(comments::ThreadMsg::SaveEdit(1));
+            until_nodes(&window, "the save done", |_| NOW.lock().unwrap().sent == nth + 1);
+            thread(comments::ThreadMsg::CancelEdit(1));
+            let changed = {
+                let mut now = NOW.lock().unwrap();
+                assert!(now.take(Some(1), "Friday"), "changed in another window");
+                now.thread()
+            };
+            ask(&window, move |app, cx| app.thread_came("t", "plan", Some(changed), 3, cx));
+            edit(1);
+            typed();
+            if left {
+                thread(comments::ThreadMsg::Open("notes".into()));
+                edit(2);
+            }
+            ANSWER[nth].open();
+            until_nodes(&window, "answered: what is written can be saved", |nodes| named(nodes, "Button", "Save").first().is_some_and(|save| save.enabled));
+            if left {
+                thread(comments::ThreadMsg::Open("plan".into()));
+                edit(1);
+            }
+            let words = ask(&window, |app, cx| app.comment_fields().map(|f| f.read(cx).text().to_owned()).collect::<Vec<_>>());
+            assert!(words.contains(&"Friday!".to_owned()), "put away unsaved; left for another card: {left}: {words:?}");
+            window.close();
+        }
+    }
+
+    /// Words written in a comment opened again, after the person was told that it had changed and
+    /// before it was shown as it is by now, are made from what was shown as it was opened: saved,
+    /// they are refused as the first were. (Fault: the list that came for the first took the new
+    /// ones for theirs, and they went over the other's words, which nobody had been shown.)
+    #[test]
+    fn a_comment_opened_again_before_it_is_shown_as_it_is_takes_no_others_place() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use olo_armada_proto::pin_board::PinCommentAsk;
+        static LISTS: AtomicUsize = AtomicUsize::new(0);
+        static SECOND: Gate = Gate::new();
+        static NOW: std::sync::Mutex<Kept> = std::sync::Mutex::new(Kept::new());
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            match request {
+                Request::PinComments { .. } => {
+                    if LISTS.fetch_add(1, Ordering::SeqCst) == 1 {
+                        SECOND.wait();
+                    }
+                    NOW.lock().unwrap().said()
+                }
+                Request::PinComment { ask: PinCommentAsk::Edit { text, rev, .. }, .. } => {
+                    let mut now = NOW.lock().unwrap();
+                    now.done += 1;
+                    if now.take(*rev, text) { now.said() } else { Some(Err(COMMENT_CHANGED)) }
+                }
+                _ => None,
+            }
+        }
+        let (_dir, window) = comment_to_edit("pin-edit-again", host);
+        let now = || NOW.lock().unwrap().clone();
+        let typed = |words: &'static str| ask(&window, move |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(words.into())));
+        let thread = |msg: comments::ThreadMsg| ask(&window, move |app, cx| app.message(Msg::Pins(PinsMsg::Thread(msg)), cx));
+        assert!(NOW.lock().unwrap().take(Some(0), "Monday"), "changed in another window");
+        typed("!");
+        thread(comments::ThreadMsg::SaveEdit(1));
+        until_nodes(&window, "refused, and said", |nodes| says(nodes, olo_kit::tr!("Changed elsewhere: Cancel to see it.")) && LISTS.load(Ordering::SeqCst) == 2);
+        thread(comments::ThreadMsg::CancelEdit(1));
+        thread(comments::ThreadMsg::Edit(1));
+        until_nodes(&window, "the comment to edit again", |nodes| nodes.iter().any(|n| n.name.as_deref() == Some("Edit Comment") && n.focused));
+        typed("?");
+        SECOND.open();
+        until_nodes(&window, "the comment as it is by now", |nodes| named(nodes, "Button", "Save").first().is_some_and(|save| save.enabled));
+        thread(comments::ThreadMsg::SaveEdit(1));
+        until_nodes(&window, "the second done with", |_| now().done == 2);
+        assert_eq!(now().words, "Monday", "saved over words nobody was shown");
+        window.close();
+    }
+
+    /// A save whose answer never came, on a connection that goes on, can be made again once the
+    /// comment has been asked for, whether it was done or not, and whether that came. Faults
+    /// caught: Save off for good on that connection; the person's own words, saved and not
+    /// heard of, taken for another's change.
+    #[test]
+    fn a_save_that_was_never_answered_can_be_made_again() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+        use olo_armada_proto::pin_board::PinCommentAsk;
+        static NOW: std::sync::Mutex<Kept> = std::sync::Mutex::new(Kept::new());
+        /// What goes wrong with the next save: whether it is done all the same, and whether the
+        /// list after it fails too.
+        static WRONG: std::sync::Mutex<Option<(bool, bool)>> = std::sync::Mutex::new(None);
+        static LIST_FAILS: AtomicBool = AtomicBool::new(false);
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            let mut now = NOW.lock().unwrap();
+            match request {
+                Request::PinComments { .. } if LIST_FAILS.swap(false, Relaxed) => return Some(Err("the disk is full")),
+                Request::PinComments { .. } => {}
+                Request::PinComment { ask: PinCommentAsk::Edit { text, rev, .. }, .. } => {
+                    now.sent += 1;
+                    let wrong = WRONG.lock().unwrap().take();
+                    if wrong.is_none_or(|(done, _)| done) && !now.take(*rev, text) {
+                        return Some(Err(COMMENT_CHANGED));
+                    }
+                    if let Some((_, list_too)) = wrong {
+                        LIST_FAILS.store(list_too, Relaxed);
+                        return Some(Err(HUNG_UP));
+                    }
+                }
+                _ => return None,
+            }
+            now.said()
+        }
+        let (_dir, window) = comment_to_edit("pin-save-unanswered", host);
+        for (nth, wrong) in [(false, false), (true, false), (false, true)].into_iter().enumerate() {
+            *WRONG.lock().unwrap() = Some(wrong);
+            let sent = NOW.lock().unwrap().sent;
+            let typed = |words: &'static str| ask(&window, move |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(words.into())));
+            let save = || ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Thread(comments::ThreadMsg::SaveEdit(1))), cx));
+            if nth > 0 {
+                ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Thread(comments::ThreadMsg::Edit(1))), cx));
+                until_nodes(&window, "the comment to edit again", |nodes| nodes.iter().any(|n| n.name.as_deref() == Some("Edit Comment") && n.focused));
+            }
+            typed("!");
+            save();
+            until_nodes(&window, "Save on again", |nodes| NOW.lock().unwrap().sent == sent + 1 && named(nodes, "Button", "Save").first().is_some_and(|save| save.enabled));
+            typed("?");
+            save();
+            let words = format!("Friday{}", "!?".repeat(nth + 1));
+            let nodes = until_nodes(&window, "saved, or not", |nodes| says(nodes, &words) || says(nodes, olo_kit::tr!("Changed elsewhere: Cancel to see it.")));
+            assert!(says(&nodes, &words) && NOW.lock().unwrap().words == words, "done all the same, the list too: {wrong:?}");
+        }
+        window.close();
+    }
+
+    /// Pin plan's one comment, the person's own, as a test's host keeps it, and how many saves of
+    /// it were sent and are done with.
+    #[derive(Clone)]
+    struct Kept {
+        rev: u64,
+        /// Friday, till it is saved.
+        words: String,
+        sent: usize,
+        done: usize,
+    }
+
+    impl Kept {
+        const fn new() -> Kept {
+            Kept { rev: 0, words: String::new(), sent: 0, done: 0 }
+        }
+
+        /// `text` set in its place, made from its revision `rev`: false where it has another.
+        fn take(&mut self, rev: Option<u64>, text: &str) -> bool {
+            let taken = rev.is_none_or(|rev| rev == self.rev);
+            if taken {
+                (self.rev, self.words) = (self.rev + 1, text.into());
+            }
+            taken
+        }
+
+        fn thread(&self) -> olo_armada_proto::pin_board::PinThreadFull {
+            let words = if self.rev == 0 { "Friday" } else { &self.words };
+            let mut thread = thread_of("plan", "Plan", &[words]);
+            thread.comments.iter_mut().for_each(|c| (c.by, c.role, c.rev) = ("zoe".into(), "person".into(), Some(self.rev)));
+            thread
+        }
+
+        fn said(&self) -> Option<Result<ResponseData, &'static str>> {
+            threads_said(self.rev + 1, vec![self.thread()])
+        }
+    }
+
+    /// The pins of [`comment_to_edit`]'s board.
+    fn to_comment_on() -> Vec<PinInfo> {
+        vec![pin("plan", "Plan", false, text_block("The plan"), Value::Null, 1), pin("notes", "Notes", false, text_block("The notes"), Value::Null, 2)]
+    }
+
+    /// The board of `host`, that one comment open to edit, and the folder of its socket.
+    fn comment_to_edit(what: &str, host: HostSays) -> (crate::test_dir::TestDir, WindowHandle<ArmadaApp>) {
+        let dir = host_dir(what);
+        let sock = dir.join("d.sock");
+        let (_asked, _) = pins_host_saying(&sock, Vec::new(), 0, host);
+        let conn = conn_to(&sock);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, to_comment_on(), Vec::new(), conn));
+        until_nodes(&window, "the pin", |nodes| !named(nodes, "Group", "Plan").is_empty());
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::ShowComments(Some("plan".into()), false)), cx));
+        until_nodes(&window, "the comment", |nodes| says(nodes, "Friday"));
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Thread(comments::ThreadMsg::Edit(1))), cx));
+        until_nodes(&window, "the comment to edit", |nodes| nodes.iter().any(|n| n.name.as_deref() == Some("Edit Comment") && n.focused));
+        (dir, window)
+    }
+
+    /// Two hosts whose projects and pins have the same names, one gone to while the other has
+    /// a comment to answer: what is written, answered and found of one stays with it. Faults
+    /// caught: words written for one host's agents put in the other's text view, ready to be
+    /// sent there; an answer that comes late showing the first host's thread on the second,
+    /// clearing the same words written there, or turning Comment on while they are being
+    /// sent; Find on a match in a pin of the host that was left.
+    #[test]
+    fn what_is_of_one_host_stays_with_it_where_anothers_pins_have_its_names() {
+        use olo_armada_proto::pin_board::PinCommentAsk;
+        static ALPHA: Gate = Gate::new();
+        static BETA: Gate = Gate::new();
+        fn alpha(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            match request {
+                Request::PinComments { .. } => threads_said(8, Vec::new()),
+                Request::PinComment { ask: PinCommentAsk::Add { .. }, .. } => {
+                    ALPHA.wait();
+                    threads_said(9, vec![thread_of("plan", "Plan", &["Answered on Alpha"])])
+                }
+                _ => None,
+            }
+        }
+        fn beta(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            match request {
+                Request::PinComments { .. } => threads_said(2, vec![thread_of("plan", "Plan", &["Asked on Beta"])]),
+                Request::PinComment { ask: PinCommentAsk::Add { .. }, .. } => {
+                    BETA.wait();
+                    threads_said(3, vec![thread_of("plan", "Plan", &["Asked on Beta", "Answered on Beta"])])
+                }
+                _ => None,
+            }
+        }
+        let dir = host_dir("pin-two-hosts");
+        let (first, second) = (dir.join("a.sock"), dir.join("b.sock"));
+        let (_alpha, _) = pins_host_saying(&first, Vec::new(), 0, alpha);
+        let (_beta, _) = pins_host_saying(&second, Vec::new(), 0, beta);
+        let host = |id: &str| serde_json::from_value::<crate::config::HostEntry>(serde_json::json!({ "id": id, "label": id, "address": "local" })).unwrap();
+        let plan = |words: &str| vec![pin("plan", "Plan", false, text_block(words), Value::Null, 1)];
+        let (on_alpha, conn) = (host("alpha"), conn_to(&first));
+        let pins = plan("The Friday build");
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| {
+            let mut app = board_host(cx, pins, Vec::new(), conn);
+            app.connected_host_id = Some(on_alpha.id.clone());
+            app.connected_host = Some(on_alpha);
+            app
+        });
+        until_nodes(&window, "the pin", |nodes| !named(nodes, "Group", "Plan").is_empty());
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+        type_find(&window, "friday");
+        until_nodes(&window, "the match on Alpha", |nodes| says(nodes, "1 of 1"));
+        let write = || {
+            ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::ShowComments(Some("plan".into()), true)), cx));
+            until_nodes(&window, "the card to write in", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Write a comment") && n.focused));
+            let found = ask(&window, |app, cx| written_in(app, cx));
+            ask(&window, |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("Ship it?".into())));
+            until_nodes(&window, "Comment on", |nodes| named(nodes, "Button", "Comment").first().is_some_and(|b| b.enabled));
+            ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Thread(comments::ThreadMsg::Send)), cx));
+            found
+        };
+        // (How many times the words sent are kept, in a card or for one.)
+        let kept = || ask(&window, |app, cx| app.save_state(cx)).expect("the window's state").matches("Ship it?").count();
+        assert_eq!(write(), "");
+        assert_eq!(kept(), 1);
+
+        let (on_beta, conn, pins) = (host("beta"), conn_to(&second), plan("The Monday build"));
+        ask(&window, move |app, cx| {
+            app.leave_host(cx);
+            app.connected_host_id = Some(on_beta.id.clone());
+            app.connected_host = Some(on_beta);
+            app.conn = Some(conn);
+            app.pins_pane.link += 1;
+            app.comments_reconnected();
+            app.status = Some(olo_armada_proto::DaemonStatus { pins: olo_armada_proto::PINS_COMMENTS, ..crate::projects::test_host::status(true) });
+            app.set_active_tree(Some("t".into()), cx);
+            app.pins_came(pins, cx);
+        });
+        until_nodes(&window, "nothing to find on Beta", |nodes| says(nodes, "The Monday build") && says(nodes, "Not found"));
+        assert_eq!(write(), "", "what was written on Alpha is on Beta's card");
+        let answered = |nodes: &[UiNode]| says(nodes, "Asked on Beta") && !says(nodes, "on Alpha") && named(nodes, "Button", "Comment").first().is_some_and(|b| !b.enabled);
+        until_nodes(&window, "Beta's thread, and its comment on its way", answered);
+        assert_eq!(kept(), 2, "Alpha's kept till it answers, and Beta's");
+        ALPHA.open();
+        let nodes = until_nodes(&window, "Alpha's answer", |_| kept() == 1);
+        assert!(answered(&nodes), "Alpha's answer changed Beta's card");
+        assert_eq!(ask(&window, |app, cx| written_in(app, cx)), "Ship it?", "Alpha's answer took what is being sent to Beta");
+        BETA.open();
+        until_nodes(&window, "Beta's answer", |nodes| says(nodes, "Answered on Beta") && kept() == 0);
+        window.close();
+    }
+
+    /// What the host said last of a thread stands, whatever comes after it was read; and a
+    /// card is read as far as it showed. Faults caught: the pane's first list, asked for
+    /// before a comment came and answered after, taking the comment away again and bringing
+    /// back the thread of a pin removed since; an older push doing the same; a comment that
+    /// came as the person closed the card marked as read, though it was never drawn; one that
+    /// was, left new for good, since the board had not counted it yet as its card was left.
+    #[test]
+    fn a_threads_last_word_stands_and_only_what_was_shown_of_it_is_read() {
+        use olo_armada_proto::pin_board::PinCommentAsk;
+        static LISTED: Gate = Gate::new();
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            match request {
+                Request::PinComments { .. } => {
+                    LISTED.wait();
+                    threads_said(5, vec![thread_of("plan", "Plan", &["First"]), thread_of("old", "Old", &["Gone"]), thread_of("notes", "Notes", &["Noted"])])
+                }
+                _ => None,
+            }
+        }
+        let dir = host_dir("pin-last-word");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host_saying(&sock, Vec::new(), 0, host);
+        let conn = conn_to(&sock);
+        let mut pins = vec![pin("plan", "Plan", false, text_block("Friday"), Value::Null, 1), pin("notes", "Notes", false, text_block("Monday"), Value::Null, 2)];
+        pins[0].thread = Some(thread_of("plan", "Plan", &["First", "Second", "Third"]).summary());
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins, Vec::new(), conn));
+        until_nodes(&window, "the pins", |nodes| !named(nodes, "Group", "Notes").is_empty());
+        let show = |name: Option<&'static str>| ask(&window, move |app, cx| app.message(Msg::Pins(PinsMsg::ShowComments(name.map(Into::into), false)), cx));
+        show(Some("plan"));
+        ask(&window, |app, cx| {
+            app.thread_came("t", "plan", Some(thread_of("plan", "Plan", &["First", "Second"])), 7, cx);
+            app.thread_came("t", "old", None, 6, cx);
+        });
+        until_nodes(&window, "the thread pushed", |nodes| says(nodes, "Second"));
+        LISTED.open();
+        let nodes = until_nodes(&window, "the list", |nodes| says(nodes, "Noted"));
+        assert!(says(&nodes, "Second"), "the list took back a comment that came since");
+        assert!(!says(&nodes, "Gone"), "the list brought back the thread of a pin that is gone");
+        ask(&window, |app, cx| app.thread_came("t", "plan", Some(thread_of("plan", "Plan", &["First"])), 6, cx));
+        let nodes = until_nodes(&window, "the board", |nodes| says(nodes, "Noted"));
+        assert!(says(&nodes, "Second"), "an older push took back a comment");
+        ask(&window, |app, cx| {
+            app.thread_came("t", "plan", Some(thread_of("plan", "Plan", &["First", "Second", "Third"])), 8, cx);
+            app.message(Msg::Pins(PinsMsg::ShowComments(None, false)), cx);
+        });
+        let read = loop {
+            if let Request::PinComment { name, ask, .. } = asked.recv_timeout(WAIT).expect("the card's thread is read") {
+                break (name, ask);
+            }
+        };
+        assert_eq!(read, ("plan".to_owned(), PinCommentAsk::Read { to: Some(2) }));
+
+        // (Notes' comment is in its thread, and the board's own count of it still to come.)
+        show(Some("notes"));
+        until_nodes(&window, "Notes' card", |nodes| says(nodes, "Noted") && ask(&window, |app, _| app.pins_pane.comments.card.as_deref() == Some("notes")));
+        show(None);
+        let read = loop {
+            match asked.recv_timeout(WAIT).expect("Notes' thread is read as its card is left") {
+                Request::PinComment { name, ask, .. } if name == "notes" => break ask,
+                _ => continue,
+            }
+        };
+        assert_eq!(read, PinCommentAsk::Read { to: Some(1) });
+        window.close();
+    }
+
+    /// Find in Pins, as ⌘F opens it on the Pins page: it finds what is in a folded pin's
+    /// folded section and counts it among the rest in the board's order. Faults caught: Find
+    /// that skips what is folded, a match left folded out of sight, one in a grid of the pin's
+    /// data counted but never marked or brought into view, ⌘F finding agents on the Pins
+    /// page, a bar run past the edge of a narrow window.
+    #[test]
+    fn find_in_pins_finds_what_is_folded_and_fits_a_narrow_window() {
+        let dir = host_dir("pin-find");
+        let sock = dir.join("d.sock");
+        let (_asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        // (A calendar whose days are the pin's data, a row a day.)
+        let calendar = serde_json::json!({ "type": "grid", "columns": ["Day"], "rows": "{{days}}" });
+        let days = serde_json::json!({ "days": (1..=45).map(|day| vec![if day == 45 { "Friday standup".to_owned() } else { format!("Day {day}") }]).collect::<Vec<_>>() });
+        let pins = vec![pin("alpha", "Alpha", false, text_block("Monday"), Value::Null, 1), folded_pin("beta", "Beta", serde_json::json!([folded_section("later", "Later", text_block("Ship the Friday build"))]), 2), pin("gamma", "Gamma", false, calendar, days, 3)];
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins.clone(), Vec::new(), conn));
+        until_nodes(&window, "the pins", |nodes| !named(nodes, "Group", "Gamma").is_empty());
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+        type_find(&window, "friday");
+        until_nodes(&window, "the first of two, in Beta's folded section", |nodes| says(nodes, "1 of 2") && says(nodes, "Ship the Friday build"));
+        find_next(&window);
+        until_nodes(&window, "the next, at the foot of a grid taller than the window, in view", |nodes| {
+            let seen = |n: &UiNode| n.name.as_deref() == Some("Friday standup") && n.y > 0.0 && n.y + n.height < 740.0;
+            says(nodes, "2 of 2") && nodes.iter().any(seen)
+        });
+        // (At the window's least, the bar is all there: the steps fold to arrows, the field
+        // gives way.)
+        let least = crate::MIN_WIDTH;
+        ask(&window, move |_, cx| cx.resize_window(olo_kit::size(px(least), px(800.0))));
+        until_nodes(&window, "the bar in the least window", |nodes| {
+            let of = |role: &str, name: &str| nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name)).map(|n| (n.x, n.x + n.width));
+            let (Some(field), Some(back), Some(close)) = (of("TextInput", "Find in Pins"), of("Button", "Previous"), of("Button", "Close")) else { return false };
+            // (The field's own 80 points: its words are set in from its frame at both ends.)
+            says(nodes, "2 of 2") && field.1 - field.0 + 2.0 * m::TEXT_INSET >= 80.0 && back.0 >= field.1 && close.1 <= least
+        });
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Find(FindMsg::Close)), cx));
+        until_nodes(&window, "the bar put away", |nodes| !nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins")));
+        window.close();
+    }
+
+    /// A picture put on a pin by the key `key`, its bytes told apart by it.
+    fn shot_of(key: &str) -> olo_armada_proto::PinPicture {
+        olo_armada_proto::PinPicture { key: key.into(), item_id: format!("i-{key}"), name: format!("{key}.png"), size: 120_000, sha256: format!("{key:0>64}"), width: 1600, height: 1000 }
+    }
+
+    /// `pins` one under another across the board, in this order.
+    fn stacked(mut pins: Vec<PinInfo>) -> Vec<PinInfo> {
+        let n = pins.len() as i64;
+        for (i, pin) in pins.iter_mut().enumerate() {
+            (pin.wide, pin.created_at) = (true, n - i as i64);
+        }
+        pins
+    }
+
+    /// A pin's `n` lines, `words` and its number each.
+    fn lines(words: &str, n: usize) -> Value {
+        serde_json::json!({ "type": "column", "children": (1..=n).map(|i| text_block(&format!("{words} {i}"))).collect::<Vec<_>>() })
+    }
+
+    /// A changed pin is seen once it has been on screen a whole moment, as it is: one that
+    /// changed again, was scrolled away, or went behind the Comments pane before the moment
+    /// passed isn't. One set again as it was is the same change. Faults caught: a change nobody
+    /// has read marked as seen on the host, for every app of the person's, since an earlier one
+    /// was on screen (one whose news the host had not given yet among them), or since the pin
+    /// was scrolled past, or while the Comments pane stood in the board's place; a pin whose
+    /// agent sends its picture again every second new for good.
+    #[test]
+    fn a_change_is_seen_only_after_a_whole_moment_on_screen() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = host_dir("pin-moment");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let mut standup = pin("standup", "Standup", false, lines("Standup", 60), Value::Null, 1);
+        standup.pictures = vec![shot_of("board")];
+        let pins = stacked(vec![standup, pin("calls", "Calls", false, text_block("Ask Bo"), Value::Null, 2)]);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| {
+            let mut app = board_host(cx, pins, Vec::new(), conn);
+            app.pins_pane.moments = Some(VecDeque::new());
+            app.activity.tree_id = Some("t".into());
+            app
+        });
+        until_nodes(&window, "the pins", |nodes| !named(nodes, "Group", "Calls").is_empty());
+        ask(&window, |_, cx| cx.headless_active(true));
+        let changed = |name: &'static str, seq: u64| ask(&window, move |app, cx| app.pins_new(vec![unseen(name, false, seq).1], cx));
+        let timed = |what: &str| until_nodes(&window, what, |_| ask(&window, |app, _| app.pins_pane.moments.as_ref().unwrap().len()) == 1);
+        // (The moment of the first pin timed passes: whether that pin has its dot still.)
+        let passes = |name: &'static str| {
+            ask(&window, move |app, cx| {
+                let timed = app.pins_pane.moments.as_mut().unwrap().pop_front().expect("a pin timed");
+                app.message(Msg::Pins(timed), cx);
+                app.pins_pane.marks.contains_key(name)
+            })
+        };
+        changed("standup", 5);
+        timed("Standup on screen");
+        // (Changed again meanwhile: that is timed from its own start.)
+        changed("standup", 9);
+        assert!(passes("standup"), "a change is seen for the one before it");
+        timed("the second change on screen");
+        // (Set again as it is: the same picture comes as another item of its host's.)
+        ask(&window, |app, cx| {
+            let mut pins = app.pins.clone();
+            pins.iter_mut().find(|p| p.name == "standup").unwrap().pictures[0].item_id = "i-again".into();
+            app.pins_came(pins, cx);
+        });
+        assert_eq!(ask(&window, |app, _| app.pins_pane.moments.as_ref().unwrap().len()), 1, "the same picture sent again is a change");
+        // (And again, its words here before the host's news of it.)
+        ask(&window, |app, cx| {
+            let mut pins = app.pins.clone();
+            pins.iter_mut().find(|p| p.name == "standup").unwrap().view = lines("Stood", 60);
+            app.pins_came(pins, cx);
+            cx.invalidate();
+        });
+        until_nodes(&window, "the third change timed", |nodes| says(nodes, "Stood 1") && ask(&window, |app, _| app.pins_pane.moments.as_ref().unwrap().len()) == 2);
+        assert!(passes("standup"), "new words are seen for the ones before them");
+        assert!(!passes("standup"), "on screen a moment, and not seen");
+        let marked = loop {
+            if let Request::ActivityMark { seqs, .. } = asked.recv_timeout(WAIT).expect("the host is told what was seen") {
+                break seqs;
+            }
+        };
+        assert_eq!(marked, vec![9]);
+
+        // (Calls, at the foot of the board: scrolled to and away again.)
+        let to = |bottom: bool| {
+            ask(&window, move |app, cx| {
+                let scroll = app.pins_pane.scroll.clone();
+                let (view, all) = (scroll.bounds(), px(4000.0));
+                let at = point(view.origin.x + px(40.0), view.origin.y + px(40.0));
+                cx.headless_wheel(at, point(px(0.0), if bottom { all } else { -all }))
+            })
+            .recv_timeout(WAIT)
+            .expect("the display thread takes the wheel");
+        };
+        changed("calls", 12);
+        to(true);
+        timed("Calls on screen");
+        to(false);
+        until_nodes(&window, "the board's top", |_| ask(&window, |app, _| app.pins_pane.glimpsed.is_empty()));
+        assert!(passes("calls"), "scrolled past, and seen");
+
+        // (At the window's least, Comments has the board's place.)
+        changed("standup", 15);
+        timed("Standup on screen again");
+        let least = crate::MIN_WIDTH;
+        ask(&window, move |app, cx| {
+            cx.resize_window(olo_kit::size(px(least), px(800.0)));
+            app.message(Msg::Pins(PinsMsg::ShowComments(None, false)), cx);
+        });
+        until_nodes(&window, "Comments in the board's place", |nodes| named(nodes, "Group", "Standup").is_empty());
+        assert!(passes("standup"), "behind the Comments pane, and seen");
+        window.close();
+    }
+
+    /// A pin whose host couldn't be told it was seen is still new: its dot is back at once, it
+    /// is told again after its host's next list, and never while nothing else has happened;
+    /// with no host, it is not taken as seen. Faults caught: a change the host still counts as
+    /// new shown as seen in this window till the app is opened again; a host that refuses asked
+    /// without end.
+    #[test]
+    fn a_change_the_host_was_not_told_of_stays_new() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static REFUSES: AtomicBool = AtomicBool::new(true);
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            match request {
+                Request::ActivityMark { .. } => Some(if REFUSES.load(Ordering::SeqCst) { Err("the disk is full") } else { Ok(ResponseData::Ok) }),
+                _ => None,
+            }
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = host_dir("pin-untold");
+        let sock = dir.join("d.sock");
+        let (_asked, _) = pins_host_saying(&sock, Vec::new(), 0, host);
+        let conn = conn_to(&sock);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| {
+            let mut app = board_host(cx, vec![pin("standup", "Standup", false, text_block("Shipped"), Value::Null, 1)], Vec::new(), conn);
+            app.pins_pane.moments = Some(VecDeque::new());
+            app.activity.tree_id = Some("t".into());
+            app
+        });
+        until_nodes(&window, "the pin", |nodes| !named(nodes, "Group", "Standup").is_empty());
+        ask(&window, |_, cx| cx.headless_active(true));
+        let news = || ask(&window, |app, cx| app.pins_new(vec![unseen("standup", false, 5).1], cx));
+        let timed = || ask(&window, |app, _| app.pins_pane.moments.as_ref().unwrap().len());
+        let passes = || {
+            ask(&window, |app, cx| {
+                let timed = app.pins_pane.moments.as_mut().unwrap().pop_front().expect("the pin timed");
+                app.message(Msg::Pins(timed), cx);
+            })
+        };
+        let dot = |nodes: &[UiNode]| says(nodes, "Changed since you last looked");
+        news();
+        until_nodes(&window, "Standup on screen", |_| timed() == 1);
+        passes();
+        until_nodes(&window, "the refusal, and the dot back", |nodes| says(nodes, "the disk is full") && dot(nodes));
+        ask(&window, |app, cx| app.pins_looked(cx));
+        assert_eq!(timed(), 0, "told again with nothing new from its host");
+        news();
+        until_nodes(&window, "timed again after the host's list", |nodes| dot(nodes) && timed() == 1);
+
+        // (The connection lost meanwhile, and there again.)
+        let conn = ask(&window, |app, _| app.conn.take());
+        passes();
+        until_nodes(&window, "new still, with no host to tell", dot);
+        REFUSES.store(false, Ordering::SeqCst);
+        ask(&window, move |app, cx| {
+            app.conn = conn;
+            let pins = app.pins.clone();
+            app.pins_came(pins, cx);
+        });
+        until_nodes(&window, "timed once there is a host", |_| timed() == 1);
+        passes();
+        until_nodes(&window, "seen", |nodes| !dot(nodes) && ask(&window, |app, _| app.pins_pane.told_seen.is_empty()));
+        window.close();
+    }
+
+    /// A pin seen is told to its host as far as its changes were drawn here, and one that comes
+    /// while that is on its way, or after, has its dot: in the list on its way too, and asked
+    /// for where Activity's row of the pin says nothing of its being seen, or isn't listed.
+    /// Faults caught: a change nobody was shown marked seen by the mark of the one before it;
+    /// a pin that changed again within the minute with no dot till something else happened.
+    #[test]
+    fn a_change_that_comes_after_a_pin_was_seen_has_its_dot() {
+        use olo_armada_proto::activity::{ActivityItem, ActivityPage, ActivityTarget};
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        static COUNTED: AtomicU64 = AtomicU64::new(7);
+        static LISTS: AtomicBool = AtomicBool::new(false);
+        fn new(to: u64) -> PinNew {
+            PinNew { counted_to: Some(to), ..unseen("standup", false, 5).1 }
+        }
+        fn host(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            let Request::ActivityList { .. } = request else { return None };
+            let to = COUNTED.load(Ordering::SeqCst);
+            let row = ActivityItem { target: ActivityTarget::Pin { name: "standup".into() }, seen: false, counted_to: Some(to), ..crate::activity_tab::tests::item(5) };
+            let items = if LISTS.load(Ordering::SeqCst) { vec![row] } else { Vec::new() };
+            Some(Ok(ResponseData::Activity(ActivityPage { items, marked: true, pins_new: vec![new(to)], ..Default::default() })))
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = host_dir("pin-seen-to");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host_saying(&sock, Vec::new(), 0, host);
+        let conn = conn_to(&sock);
+        let standup = |to: u64| PinInfo { counted_to: Some(to), ..pin("standup", "Standup", false, text_block("Shipped"), Value::Null, 1) };
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| {
+            let mut app = board_host(cx, vec![standup(7)], Vec::new(), conn);
+            app.status.as_mut().expect("a status").activity = true;
+            app.pins_pane.moments = Some(VecDeque::new());
+            app.activity.tree_id = Some("t".into());
+            app
+        });
+        until_nodes(&window, "the pin", |nodes| !named(nodes, "Group", "Standup").is_empty());
+        ask(&window, |_, cx| cx.headless_active(true));
+        // (The list on its way as the pin is seen: of what was seen, then of one change more.)
+        ask(&window, |app, cx| app.pins_new(vec![new(7)], cx));
+        until_nodes(&window, "Standup on screen", |_| ask(&window, |app, _| app.pins_pane.moments.as_ref().unwrap().len()) == 1);
+        let dots = ask(&window, |app, cx| {
+            let timed = app.pins_pane.moments.as_mut().unwrap().pop_front().expect("the pin timed");
+            app.message(Msg::Pins(timed), cx);
+            [7, 8].map(|to| {
+                app.pins_new(vec![new(to)], cx);
+                app.pins_pane.marks.contains_key("standup")
+            })
+        });
+        assert_eq!(dots, [false, true], "a dot for what was seen, or none for what came after");
+        let told = |to: u64| loop {
+            if let Request::ActivityMark { seqs, counted_to, .. } = asked.recv_timeout(WAIT).expect("the host is told what was seen") {
+                assert_eq!((seqs, counted_to), (vec![5], Some(vec![PinCounted { name: "standup".into(), to }])));
+                break;
+            }
+        };
+        told(7);
+
+        // (Its news comes: under a filter Activity lists no row of the pin; then one that says
+        // it is unseen, as it was before Agent Pins showed it.)
+        for (to, listed) in [(9, false), (10, true)] {
+            ask(&window, move |app, cx| {
+                app.pins_came(vec![standup(to)], cx);
+                let timed = app.pins_pane.moments.as_mut().unwrap().pop_back().expect("the pin timed");
+                app.pins_pane.moments.as_mut().unwrap().clear();
+                app.message(Msg::Pins(timed), cx);
+                assert!(app.pins_pane.marks.is_empty(), "seen, and new still");
+            });
+            told(to);
+            COUNTED.store(to + 1, Ordering::SeqCst);
+            LISTS.store(true, Ordering::SeqCst);
+            ask(&window, |app, cx| app.message(Msg::Push(Box::new(olo_armada_proto::ServerPush::PinNews { tree_id: "t".into(), name: "standup".into() })), cx));
+            let what = if listed { "its dot, its row listed as unseen" } else { "its dot, its row not listed" };
+            until_nodes(&window, what, |nodes| says(nodes, "Changed since you last looked"));
+        }
+        window.close();
+    }
+
+    /// What Activity lists as new of a pin before the pin itself has come (its host pushes it
+    /// up to a second later) stays new while the pin is as it was: left on screen a moment, or
+    /// opened by the person, whose host hears how far they were shown. It is timed as it comes.
+    /// Fault caught: its dot gone, and the change marked seen, with nobody shown it.
+    #[test]
+    fn a_change_listed_before_its_pin_has_come_stays_new_till_it_has() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = host_dir("pin-behind");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let standup = |words: &str, to: u64| PinInfo { counted_to: Some(to), ..pin("standup", "Standup", false, text_block(words), Value::Null, 1) };
+        let was = standup("Shipped one", 7);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| {
+            let mut app = board_host(cx, vec![was], Vec::new(), conn);
+            app.pins_pane.moments = Some(VecDeque::new());
+            app.activity.tree_id = Some("t".into());
+            app
+        });
+        until_nodes(&window, "the pin", |nodes| says(nodes, "Shipped one"));
+        let timed = || ask(&window, |app, _| app.pins_pane.moments.as_ref().unwrap().len());
+        let told = || loop {
+            if let Request::ActivityMark { seqs, counted_to, .. } = asked.recv_timeout(WAIT).expect("the host is told what was seen") {
+                assert_eq!(seqs, [6]);
+                break counted_to.expect("how far")[0].to;
+            }
+        };
+        ask(&window, |app, cx| {
+            cx.headless_active(true);
+            app.pins_new(vec![PinNew { counted_to: Some(8), ..unseen("standup", false, 6).1 }], cx);
+            cx.invalidate();
+        });
+        let dot = |nodes: &[UiNode]| says(nodes, "Changed since you last looked");
+        until_nodes(&window, "its dot", dot);
+        assert_eq!(timed(), 0, "timed as it was before the change");
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Fold(vec!["standup".into()], Some(false))), cx));
+        assert_eq!(told(), 7);
+        assert!(ask(&window, |app, _| app.pins_pane.marks.contains_key("standup")), "opened as it was, its change is seen");
+        let now = standup("Shipped two", 8);
+        ask(&window, move |app, cx| {
+            app.pins_came(vec![now], cx);
+            cx.invalidate();
+        });
+        until_nodes(&window, "the change, and its dot", |nodes| says(nodes, "Shipped two") && dot(nodes) && timed() == 1);
+        ask(&window, |app, cx| {
+            let timed = app.pins_pane.moments.as_mut().unwrap().pop_front().expect("the pin timed");
+            app.message(Msg::Pins(timed), cx);
+        });
+        assert_eq!(told(), 8);
+        until_nodes(&window, "its dot gone", |nodes| !dot(nodes));
+        window.close();
+    }
+
+    /// The host of [`build_in_activity`]: its rows, whether the person has looked at Build on
+    /// Agent Pins since they kept its row unread, and whether marks wait there.
+    struct BuildHost {
+        rows: std::sync::Mutex<(Vec<olo_armada_proto::activity::ActivityItem>, bool)>,
+        marks: crate::activity_tab::tests::Held,
+    }
+
+    impl BuildHost {
+        /// Build's row as the person has it: kept unread, or seen.
+        fn has(&self, kept_unread: bool) {
+            let mut host = self.rows.lock().unwrap();
+            let row = &mut host.0[1];
+            (row.seen, row.kept_unread, row.archived) = (!kept_unread, kept_unread, false);
+            host.1 = false;
+        }
+    }
+
+    /// A window on Activity, whose host lists a stopped agent and pin Build's changes (1), and
+    /// says what is new of its pins as the daemon does, whatever the search.
+    fn build_in_activity(name: &str) -> (WindowHandle<ArmadaApp>, mpsc::Receiver<Request>, Arc<BuildHost>, crate::test_dir::TestDir) {
+        use crate::activity_tab::tests::{activity_answer, item, let_go, window_on_host};
+        use olo_armada_proto::activity::{ActivityItem, ActivityKind, ActivityTarget, ActivityWording};
+        let changed = ActivityWording::PinChanged { title: "Build".into(), last: String::new(), multiple: false };
+        let row = ActivityItem { kind: ActivityKind::Pin, target: ActivityTarget::Pin { name: "build".into() }, wording: Some(Box::new(changed)), line: "Build changed".into(), seen: true, ..item(1) };
+        let stopped = ActivityItem { by: Some("b-2".into()), line: "b-2 stopped".into(), seen: true, ..item(2) };
+        let host = Arc::new(BuildHost { rows: std::sync::Mutex::new((vec![stopped, row], false)), marks: Default::default() });
+        let on_host = host.clone();
+        let (window, asked, dir) = window_on_host(name, move |request| {
+            if matches!(request, Request::ActivityMark { .. }) {
+                let_go(&on_host.marks);
+            }
+            let mut host = on_host.rows.lock().unwrap();
+            let (rows, looked) = &mut *host;
+            let mut answer = activity_answer(request, rows).unwrap_or(ResponseData::Ok);
+            let row = &rows[1];
+            match (request, &mut answer) {
+                (Request::ActivityMark { seqs, unread, .. }, _) if seqs.contains(&1) => *looked = unread.is_none() && row.kept_unread,
+                (_, ResponseData::Activity(page)) if !row.seen && !row.archived && !*looked => page.pins_new = vec![unseen("build", false, 1).1],
+                _ => {}
+            }
+            Ok(answer)
+        });
+        ask(&window, |app, cx| {
+            cx.headless_active(true);
+            app.pins_pane.moments = Some(VecDeque::new());
+            app.pins_came(vec![pin("build", "Build", false, text_block("It is done"), Value::Null, 1)], cx);
+        });
+        (window, asked, host, dir)
+    }
+
+    /// The person on Activity, `query` typed there, once the host's list for it has come.
+    fn search_activity(window: &WindowHandle<ArmadaApp>, query: &'static str) {
+        ask(window, move |app, cx| {
+            app.pins_pane.moments = Some(VecDeque::new());
+            app.message(Msg::SelectTab(MainTab::Activity.index()), cx);
+            app.activity_search_for(query.into(), cx);
+        });
+        list_again(window);
+    }
+
+    /// Activity's list asked for again, as Refresh does, and here.
+    fn list_again(window: &WindowHandle<ArmadaApp>) {
+        ask(window, |app, cx| app.message(Msg::Activity(crate::activity_tab::ActivityMsg::Ask), cx));
+        olo_kit::lint::until_drawn(window, "the list again", |app, _| !app.activity.asking && !app.activity.again);
+    }
+
+    /// What the sidebar says of Agent Pins is `said`, in time.
+    fn sidebar_says(window: &WindowHandle<ArmadaApp>, said: Option<&'static str>, when: &str) {
+        olo_kit::lint::until_drawn(window, when, move |app, _| app.tab_badges().1[2].as_ref().map(|tip| tip.as_ref()) == said);
+    }
+
+    const ONE_CHANGED: Option<&str> = Some("1 pin changed since you last looked");
+
+    /// Mark as Unread of a pin's row in Activity brings the pin's dot and the sidebar's count,
+    /// with a search typed or none, though the person has gone to Agent Pins before the host
+    /// answers. On screen there a moment, the pin is seen, once: no list brings its dot back
+    /// while its row stays unread, and someone else's change does. (Faults caught: no dot and
+    /// no count till Refresh or something else happened, and then for a pin the person had
+    /// looked at meanwhile.)
+    #[test]
+    fn a_pin_marked_unread_in_activity_has_its_dot_till_it_is_looked_at() {
+        use crate::activity_tab::tests::hold;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, asked, host, _dir) = build_in_activity("pin-row-unread");
+        let dot = |nodes: &[UiNode]| says(nodes, "Changed since you last looked");
+        for (query, leaves) in [("", false), ("build", false), ("", true), ("build", true)] {
+            let case = format!("search {query:?}, gone to Agent Pins at once: {leaves}");
+            host.has(false);
+            search_activity(&window, query);
+            sidebar_says(&window, None, &case);
+            hold(&host.marks, true);
+            ask(&window, move |app, cx| {
+                app.activity_select(1, cx);
+                assert!(app.command("activity.read", cx));
+                if leaves {
+                    app.message(Msg::SelectTab(MainTab::Pins.index()), cx);
+                }
+            });
+            hold(&host.marks, false);
+            sidebar_says(&window, ONE_CHANGED, &case);
+            ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Pins.index()), cx));
+            until_nodes(&window, &case, |nodes| dot(nodes) && ask(&window, |app, _| app.pins_pane.moments.as_ref().unwrap().len()) == 1);
+            let _ = asked.try_iter().count();
+            ask(&window, |app, cx| {
+                let timed = app.pins_pane.moments.as_mut().unwrap().pop_front().expect("Build timed");
+                app.message(Msg::Pins(timed), cx);
+            });
+            let looked = loop {
+                if let Request::ActivityMark { seqs, seen, unread, .. } = asked.recv_timeout(WAIT).expect("the host is told Build was seen") {
+                    break (seqs, seen, unread);
+                }
+            };
+            assert_eq!(looked, (vec![1], Some(true), None), "{case}");
+            olo_kit::lint::until_drawn(&window, &case, |app, _| app.pins_pane.told_seen.is_empty());
+            list_again(&window);
+            sidebar_says(&window, None, &case);
+            assert!(!dot(&olo_kit::lint::nodes(&window)), "{case}: looked at, and its dot is back");
+            assert_eq!(ask(&window, |app, _| app.activity_unseen()), 1, "{case}: looked at on Agent Pins, its row is read");
+            host.rows.lock().unwrap().1 = false;
+            ask(&window, |app, cx| app.message(Msg::Push(Box::new(olo_armada_proto::ServerPush::PinNews { tree_id: "t".into(), name: "build".into() })), cx));
+            until_nodes(&window, &case, dot);
+        }
+        window.close();
+    }
+
+    /// A pin kept unread in Activity loses its dot, and the sidebar its count, as its row there
+    /// is read: by Mark as Read, of it alone or of all that is listed, though the person has gone
+    /// to Agent Pins before the host answers, by opening the row, or by Archive; with a search
+    /// typed or none. (Fault caught: "1 pin changed since you last looked" till Refresh or
+    /// something else happened.)
+    #[test]
+    fn a_pin_read_in_activity_has_its_dot_no_longer() {
+        use crate::activity_tab::{ActivityMsg, tests::hold};
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, host, _dir) = build_in_activity("pin-row-read");
+        for query in ["", "build"] {
+            for way in ["Mark as Read", "Mark as Read, gone to Agent Pins at once", "Select All, Mark as Read", "opened", "Archive"] {
+                let case = format!("search {query:?}, {way}");
+                host.has(true);
+                search_activity(&window, query);
+                sidebar_says(&window, ONE_CHANGED, &case);
+                hold(&host.marks, true);
+                ask(&window, move |app, cx| {
+                    app.activity_select(1, cx);
+                    match way {
+                        "Select All, Mark as Read" => {
+                            app.activity_select_all(cx);
+                            assert!(app.command("activity.read", cx));
+                        }
+                        "opened" => {
+                            let row = app.activity.items.iter().position(|i| i.seq == 1).expect("Build's row");
+                            app.message(Msg::Activity(ActivityMsg::Opened(row)), cx);
+                        }
+                        "Archive" => assert!(app.command("activity.archive", cx)),
+                        _ => assert!(app.command("activity.read", cx)),
+                    }
+                    if way.ends_with("at once") {
+                        app.message(Msg::SelectTab(MainTab::Pins.index()), cx);
+                    }
+                });
+                hold(&host.marks, false);
+                sidebar_says(&window, None, &case);
+                until_nodes(&window, &case, |nodes| !says(nodes, "Changed since you last looked"));
+            }
+        }
+        window.close();
+    }
+
+    /// Where a node is in the board's view, from its top: its top and its foot; and how tall
+    /// the view is.
+    fn in_view(window: &WindowHandle<ArmadaApp>, n: &UiNode) -> (f32, f32, f32) {
+        let view = ask(window, |app, _| app.pins_pane.scroll.bounds());
+        let top = n.y - f32::from(view.origin.y);
+        (top, top + n.height, f32::from(view.size.height))
+    }
+
+    /// A link to a section of a folded pin, followed: the pin and the section open for the
+    /// person on their host, and for nobody else, and the section is in view: in the middle
+    /// where it fits, from its title where it is taller than the board's view. Opened from the
+    /// keyboard, the section's latch has the keyboard, so Space folds it again. Faults caught:
+    /// the link going to the pin alone, its section left folded; a fold sent for everyone; the
+    /// title of a long section left above the view; the keyboard left on the link behind.
+    #[test]
+    fn a_link_to_a_folded_section_opens_it_for_the_person_and_shows_it() {
+        let dir = host_dir("pin-link-section");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let start = serde_json::json!({ "type": "column", "children": [text_block("Read [the paper](pin:print#paper) and [the ink](pin:print#ink)."), lines("Start", 60)] });
+        let print = folded_pin("print", "Print", serde_json::json!([folded_section("paper", "Paper", lines("Sheet", 4)), folded_section("ink", "Ink", lines("Drop", 80)), lines("End", 40)]), 2);
+        let pins = stacked(vec![pin("start", "Start", false, start, Value::Null, 1), print]);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins, Vec::new(), conn));
+        let nodes = until_nodes(&window, "the links", |nodes| !named(nodes, "Link", "the paper").is_empty());
+        click_node(&window, named(&nodes, "Link", "the paper")[0]);
+        let latch = |nodes: &[UiNode], name: &str| named(nodes, "DisclosureTriangle", name).first().map(|n| (*n).clone());
+        let label = |nodes: &[UiNode], words: &str| named(nodes, "Label", words).first().map(|n| (*n).clone());
+        // (The section, from its title to its last line, in the middle of the view.)
+        until_nodes(&window, "Paper open in the middle of the board", |nodes| {
+            let (Some(title), Some(last)) = (latch(nodes, "Paper"), label(nodes, "Sheet 4")) else { return false };
+            let ((top, _, view), (_, foot, _)) = (in_view(&window, &title), in_view(&window, &last));
+            ((top + foot) / 2.0 - view / 2.0).abs() < 12.0
+        });
+        let print = vec!["print".to_owned()];
+        let mut opened = [next_fold(&asked), next_fold(&asked)];
+        opened.sort();
+        assert_eq!(opened, [(print.clone(), Some(false), Vec::new(), true, Vec::new()), (print.clone(), Some(false), vec!["paper".to_owned()], true, Vec::new())]);
+
+        // (By the keyboard, and to a section taller than the view.)
+        let mut tabs = 0;
+        while !named(&olo_kit::lint::nodes(&window), "Link", "the ink").first().is_some_and(|n| n.focused) {
+            assert!(tabs < 60, "Tab never reached the link");
+            ask(&window, |_, cx| cx.headless_key("tab")).recv_timeout(WAIT).expect("the display thread takes the key");
+            ask(&window, |_, _| ());
+            tabs += 1;
+        }
+        ask(&window, |_, cx| cx.headless_key("enter")).recv_timeout(WAIT).expect("the display thread takes the key");
+        until_nodes(&window, "Ink from its title, its latch with the keyboard", |nodes| {
+            let (Some(title), Some(_)) = (latch(nodes, "Ink"), label(nodes, "Drop 80")) else { return false };
+            title.focused && (4.0..16.0).contains(&in_view(&window, &title).0)
+        });
+        assert_eq!(next_fold(&asked), (print.clone(), Some(false), vec!["ink".to_owned()], true, Vec::new()), "the pin, open already, left as it is");
+        ask(&window, |_, cx| cx.headless_key("space")).recv_timeout(WAIT).expect("the display thread takes the key");
+        assert_eq!(next_fold(&asked), (print, Some(true), vec!["ink".to_owned()], true, Vec::new()));
+        window.close();
+    }
+
+    /// On a host that keeps no person's own folds, what a link or Find opens is open in this
+    /// window alone, and the person's latch folds the pin for everyone as it always has. Faults
+    /// caught: a pin opened for the whole project because one person followed a link, or closed
+    /// Find on it; one opened so that its latch can't fold again; a section or a pin its agent
+    /// took off and made again, folded, coming up open.
+    #[test]
+    fn a_link_and_find_open_nothing_for_everyone_on_an_older_host() {
+        let dir = host_dir("pin-link-older");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let start = serde_json::json!({ "type": "column", "children": [text_block("Read [the paper](pin:print#paper).")] });
+        let print = folded_pin("print", "Print", serde_json::json!([folded_section("paper", "Paper", text_block("A4"))]), 2);
+        let notes = folded_pin("notes", "Notes", serde_json::json!([folded_section("calls", "Calls", text_block("Refund paid"))]), 3);
+        let bare = folded_pin("print", "Print", serde_json::json!([text_block("Ask Bo")]), 4);
+        let of = |print: Option<&PinInfo>| stacked([Some(&pin("start", "Start", false, start.clone(), Value::Null, 1)), print, Some(&notes)].into_iter().flatten().cloned().collect());
+        let (pins, again) = (of(Some(&print)), [of(Some(&bare)), of(Some(&print)), of(None), of(Some(&print))]);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| {
+            let mut app = board_host(cx, Vec::new(), Vec::new(), conn);
+            app.status = Some(olo_armada_proto::DaemonStatus { pins: olo_armada_proto::PINS_BOARD - 1, ..crate::projects::test_host::status(true) });
+            app.pins_came(pins, cx);
+            app
+        });
+        let nodes = until_nodes(&window, "the link", |nodes| !named(nodes, "Link", "the paper").is_empty());
+        click_node(&window, named(&nodes, "Link", "the paper")[0]);
+        until_nodes(&window, "Paper open", |nodes| says(nodes, "A4"));
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+        type_find(&window, "refund");
+        until_nodes(&window, "Notes held open", |nodes| says(nodes, "1 of 1") && says(nodes, "Refund paid"));
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Find(FindMsg::Close)), cx));
+        let nodes = until_nodes(&window, "both left open", |nodes| says(nodes, "A4") && says(nodes, "Refund paid") && named(nodes, "TextInput", "Find in Pins").is_empty());
+        click_node(&window, named(&nodes, "DisclosureTriangle", "Notes")[0]);
+        until_nodes(&window, "Notes folded by its latch", |nodes| says(nodes, "A4") && !says(nodes, "Refund paid"));
+        // (The first the host hears of: nothing was told of the link, nor of Find.)
+        assert_eq!(next_fold(&asked), (vec!["notes".to_owned()], Some(true), Vec::new(), false, Vec::new()));
+        // (Its section taken off and put back; then the pin.)
+        let [no_paper, paper, gone, made] = again;
+        let come = |pins: Vec<PinInfo>| {
+            ask(&window, move |app, cx| {
+                app.pins_came(pins, cx);
+                cx.invalidate();
+            })
+        };
+        come(no_paper);
+        until_nodes(&window, "Print open, with no section", |nodes| says(nodes, "Ask Bo") && !says(nodes, "A4"));
+        come(paper);
+        until_nodes(&window, "Print open, Paper folded", |nodes| !named(nodes, "DisclosureTriangle", "Paper").is_empty() && !says(nodes, "A4"));
+        come(gone);
+        until_nodes(&window, "no Print", |nodes| named(nodes, "Group", "Print").is_empty());
+        come(made);
+        until_nodes(&window, "Print folded", |nodes| !named(nodes, "Group", "Print").is_empty() && named(nodes, "DisclosureTriangle", "Paper").is_empty());
+
+        // (A list with no name, which is kept by its place, taken off, and another put there.)
+        let jobs = |last: Value| vec![pin("jobs", "Jobs", false, serde_json::json!({ "type": "column", "children": [text_block("Today"), last] }), Value::Null, 5)];
+        let list = |first: &str, second: &str| serde_json::json!({ "type": "list", "show": 1, "items": [first, second] });
+        come(jobs(list("Print the plan", "Fold the map")));
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        until_nodes(&window, "the find bar again", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+        type_find(&window, "fold the");
+        until_nodes(&window, "the list held open", |nodes| says(nodes, "1 of 1") && says(nodes, "Fold the map"));
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Find(FindMsg::Close)), cx));
+        until_nodes(&window, "the list left open", |nodes| says(nodes, "Fold the map") && named(nodes, "TextInput", "Find in Pins").is_empty());
+        come(jobs(text_block("Nothing to do")));
+        until_nodes(&window, "no list", |nodes| says(nodes, "Nothing to do"));
+        come(jobs(list("Cut the card", "Glue the box")));
+        let nodes = until_nodes(&window, "the other list", |nodes| says(nodes, "Cut the card"));
+        assert!(!says(&nodes, "Glue the box"), "a list came up open since another was, where it is");
+        window.close();
+    }
+
+    /// An agent changes a pin while Find is on a match in it, one Find holds open. Its words
+    /// gone, Find is on none: the pin stays open and the board where it was, until the person
+    /// steps on, from where the match was; its words back, Find is on it again. Its words moved
+    /// to another section have gone too, and that section stays folded. Closed with none, Find
+    /// leaves open what it held. Faults caught: the board jumping to another pin under the
+    /// person as an agent writes, the pin they read folding by itself, a section they folded
+    /// opening by itself, a step that starts again from the first match, a pin left open behind
+    /// Find or, closed on, folded; the words of a pin kept as found after a change in the same
+    /// millisecond.
+    #[test]
+    fn find_waits_where_its_match_was_when_a_pin_changes_under_it() {
+        let dir = host_dir("pin-find-lost");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let board = |beta: PinInfo| {
+            let long = |name: &str, title: &str, words: &str| pin(name, title, false, serde_json::json!({ "type": "column", "children": [lines(title, 50), text_block(words)] }), Value::Null, 1);
+            stacked(vec![long("alpha", "Alpha", "Refund April"), beta, long("gamma", "Gamma", "Refund June"), long("delta", "Delta", "Refund July")])
+        };
+        let beta = |words: &str, stamp: i64| folded_pin("beta", "Beta", serde_json::json!([text_block(words)]), stamp);
+        let pins = board(beta("Refund May", 1));
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins, Vec::new(), conn));
+        until_nodes(&window, "the pins", |nodes| !named(nodes, "Group", "Beta").is_empty());
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+        type_find(&window, "refund");
+        until_nodes(&window, "the first", |nodes| says(nodes, "1 of 4"));
+        find_next(&window);
+        let offset = || ask(&window, |app, _| app.pins_pane.scroll.offset().y);
+        let seen = |nodes: &[UiNode], words: &str| {
+            named(nodes, "Label", words).first().is_some_and(|n| {
+                let (top, foot, view) = in_view(&window, n);
+                top >= 0.0 && foot <= view
+            })
+        };
+        until_nodes(&window, "Beta held open, in view", |nodes| says(nodes, "2 of 4") && seen(nodes, "Refund May"));
+        let at = offset();
+        assert!(at < px(0.0), "nothing to scroll, or the case tests nothing");
+        let come = |beta: PinInfo| {
+            let pins = board(beta);
+            ask(&window, move |app, cx| {
+                app.pins_came(pins, cx);
+                cx.invalidate();
+            });
+        };
+        let changes = |words: &str, stamp: i64| come(beta(words, stamp));
+        // (In the millisecond it was first set.)
+        changes("Paid in May", 1);
+        until_nodes(&window, "no match, Beta open", |nodes| says(nodes, "3 found") && seen(nodes, "Paid in May"));
+        assert_eq!(offset(), at, "the board moved as the match went");
+        changes("Refund May", 3);
+        until_nodes(&window, "the match again", |nodes| says(nodes, "2 of 4") && seen(nodes, "Refund May"));
+        assert_eq!(offset(), at, "the board moved as the match came back");
+        changes("Paid in May", 4);
+        until_nodes(&window, "no match again", |nodes| says(nodes, "3 found"));
+        find_next(&window);
+        until_nodes(&window, "the one after it, Beta folded again", |nodes| says(nodes, "2 of 3") && seen(nodes, "Refund June") && !says(nodes, "Paid in May"));
+
+        // (And closed on none: Beta is the person's, open. The host hears of no fold before.)
+        changes("Refund May", 5);
+        until_nodes(&window, "June still, the third", |nodes| says(nodes, "3 of 4"));
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Find(FindMsg::Step(true))), cx));
+        until_nodes(&window, "Beta held open again", |nodes| says(nodes, "2 of 4") && seen(nodes, "Refund May"));
+        changes("Paid in May", 6);
+        until_nodes(&window, "no match", |nodes| says(nodes, "3 found"));
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Find(FindMsg::Close)), cx));
+        assert_eq!(next_fold(&asked), (vec!["beta".to_owned()], Some(false), Vec::new(), true, Vec::new()));
+        until_nodes(&window, "Beta left open", |nodes| seen(nodes, "Paid in May"));
+
+        // (From a section that is open to one that is folded.)
+        let sections = |open: &str, folded: &str, seq: i64| {
+            let open = serde_json::json!({ "type": "section", "id": "open", "title": "To pay", "children": [text_block(open)] });
+            pin("beta", "Beta", false, serde_json::json!({ "type": "column", "children": [open, folded_section("folded", "Paid", text_block(folded))] }), Value::Null, seq)
+        };
+        come(sections("Refund May", "Rent", 7));
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        until_nodes(&window, "the find bar again", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+        type_find(&window, "refund");
+        until_nodes(&window, "the first again", |nodes| says(nodes, "1 of 4"));
+        find_next(&window);
+        until_nodes(&window, "the one in its section", |nodes| says(nodes, "2 of 4") && seen(nodes, "Refund May"));
+        let at = offset();
+        come(sections("Rent", "Refund May", 8));
+        until_nodes(&window, "on none, the other section folded", |nodes| says(nodes, "4 found") && seen(nodes, "Rent") && !says(nodes, "Refund May"));
+        assert_eq!(offset(), at, "the board moved as the match changed sections");
+        come(sections("Refund May", "Rent", 9));
+        until_nodes(&window, "back in its section, the match again", |nodes| says(nodes, "2 of 4") && seen(nodes, "Refund May"));
+        come(sections("Rent", "Refund May", 10));
+        until_nodes(&window, "on none again", |nodes| says(nodes, "4 found") && !says(nodes, "Refund May"));
+        find_next(&window);
+        until_nodes(&window, "gone to, its section held open", |nodes| says(nodes, "2 of 4") && seen(nodes, "Refund May"));
+        window.close();
+    }
+
+    /// What the person folds over the match Find is on stays folded as the lead puts its pin in
+    /// another band and as its agent folds it too, and what only its agent folds over it is held
+    /// open. Faults caught: a pin the person closed opened again by a move, and left open as
+    /// Find is closed; "1 of 1" said of words an agent has just folded away; a fold the person
+    /// made in another app opened here.
+    #[test]
+    fn find_leaves_the_persons_folds_and_holds_what_an_agent_folds() {
+        use olo_armada_proto::pin_board::PinBand;
+        let dir = host_dir("pin-find-folds");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let bands = vec![PinBand { name: "Reports".into(), folded: false, folded_by: Default::default() }];
+        // (Its agent's folds of the pin and of its section, the person's own of the section.)
+        let notes = |pin_folded: bool, section_folded: bool, mine: Option<bool>, band: Option<&str>| {
+            let mut notes = folded_pin("notes", "Notes", serde_json::json!([folded_section("calls", "Calls", text_block("Refund paid"))]), 1);
+            notes.view["children"][0]["collapsed"] = section_folded.into();
+            notes.folds.insert(String::new(), pin_folded);
+            if let Some(mine) = mine {
+                notes.person_folds.insert("zoe".into(), [("calls".to_owned(), mine)].into());
+            }
+            notes.band = band.map(Into::into);
+            vec![notes]
+        };
+        let pins = notes(true, true, None, None);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins, bands, conn));
+        let changes = |pins: Vec<PinInfo>| {
+            ask(&window, move |app, cx| {
+                app.pins_came(pins, cx);
+                cx.invalidate();
+            })
+        };
+        let find = || {
+            ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+            until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+            type_find(&window, "refund");
+            until_nodes(&window, "held open", |nodes| says(nodes, "1 of 1") && says(nodes, "Refund paid"))
+        };
+        let folded = |nodes: &[UiNode], name: &str| named(nodes, "DisclosureTriangle", name).first().is_some_and(|n| n.checked == Some(false));
+        until_nodes(&window, "the pin", |nodes| !named(nodes, "Group", "Notes").is_empty());
+        let nodes = find();
+        click_node(&window, named(&nodes, "DisclosureTriangle", "Notes")[0]);
+        until_nodes(&window, "folded by its latch", |nodes| !says(nodes, "Refund paid"));
+        changes(notes(true, true, None, Some("Reports")));
+        let nodes = until_nodes(&window, "in its band", |nodes| !named(nodes, "DisclosureTriangle", "Reports").is_empty() && !named(nodes, "Group", "Notes").is_empty());
+        assert!(says(&nodes, "1 of 1") && !says(&nodes, "Refund paid"), "a pin the person folded opened as it moved");
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Find(FindMsg::Close)), cx));
+        until_nodes(&window, "folded still, Find closed", |nodes| named(nodes, "TextInput", "Find in Pins").is_empty() && !says(nodes, "Refund paid"));
+        assert!(asked.try_iter().all(|request| !matches!(request, Request::PinFold { .. })), "opened for the person as Find closed");
+
+        // (Open, and folded by its agent: its section, then all of it.)
+        changes(notes(false, false, None, Some("Reports")));
+        find();
+        changes(notes(false, true, None, Some("Reports")));
+        until_nodes(&window, "its section held open", |nodes| says(nodes, "1 of 1") && says(nodes, "Refund paid") && !folded(nodes, "Calls"));
+        changes(notes(true, true, None, Some("Reports")));
+        let nodes = until_nodes(&window, "its pin held open too", |nodes| says(nodes, "1 of 1") && says(nodes, "Refund paid"));
+        click_node(&window, named(&nodes, "DisclosureTriangle", "Calls")[0]);
+        until_nodes(&window, "its section folded by its latch", |nodes| !says(nodes, "Refund paid") && !named(nodes, "DisclosureTriangle", "Calls").is_empty());
+        changes(notes(false, true, None, Some("Reports")));
+        let nodes = until_nodes(&window, "changed again", |nodes| says(nodes, "1 of 1") && !named(nodes, "DisclosureTriangle", "Calls").is_empty());
+        assert!(!says(&nodes, "Refund paid"), "a section the person folded opened as its agent changed the pin");
+
+        // (Folded by the person in another app while it was drawn here.)
+        changes(notes(false, false, None, Some("Reports")));
+        until_nodes(&window, "open again", |nodes| says(nodes, "Refund paid"));
+        changes(notes(false, true, Some(true), Some("Reports")));
+        until_nodes(&window, "folded as they have it", |nodes| says(nodes, "1 of 1") && !says(nodes, "Refund paid"));
+
+        // (Its band folded by someone else while it is drawn.)
+        changes(notes(false, false, None, Some("Reports")));
+        until_nodes(&window, "open once more", |nodes| says(nodes, "Refund paid"));
+        let pins = notes(false, false, None, Some("Reports"));
+        ask(&window, move |app, cx| {
+            app.pin_bands = vec![PinBand { name: "Reports".into(), folded: true, folded_by: [("kim".to_owned(), true)].into() }];
+            app.pins_came(pins, cx);
+            cx.invalidate();
+        });
+        until_nodes(&window, "its band held open", |nodes| {
+            says(nodes, "1 of 1") && says(nodes, "Refund paid") && !folded(nodes, "Reports") && !named(nodes, "DisclosureTriangle", "Reports").is_empty()
+        });
+
+        // (Its agent folds its section just after the person folds one of another pin: nothing
+        // is drawn between the two.)
+        let other = || {
+            pin(
+                "other",
+                "Other",
+                false,
+                serde_json::json!({ "type": "column", "children": [serde_json::json!({ "type": "section", "id": "log", "title": "Log", "children": [text_block("Quiet")] })] }),
+                Value::Null,
+                2,
+            )
+        };
+        let with_other = |section_folded: bool| [notes(false, section_folded, None, Some("Reports")), vec![other()]].concat();
+        changes(with_other(false));
+        until_nodes(&window, "both pins", |nodes| says(nodes, "Refund paid") && says(nodes, "Quiet"));
+        let pins = with_other(true);
+        ask(&window, move |app, cx| {
+            app.message(Msg::Pins(PinsMsg::FoldSection("other".into(), "log".into(), true)), cx);
+            app.pins_came(pins, cx);
+            cx.invalidate();
+        });
+        until_nodes(&window, "its section held open", |nodes| says(nodes, "1 of 1") && says(nodes, "Refund paid") && !folded(nodes, "Calls"));
+        window.close();
+    }
+
+    /// Find finds what the app draws, and shows it: a link to a pin there isn't by its writing,
+    /// till there is; a line far down a command, brought into view in it, and a word far along
+    /// one; a file at the pin's foot. Faults caught: a link's words kept as they were gathered
+    /// when the pin it goes to is taken away or comes, that pin named in the text or in the data;
+    /// a match counted and never marked or scrolled to, or left past the well's edge.
+    #[test]
+    fn find_follows_what_is_drawn_of_links_commands_and_files() {
+        let command = (1..=60).map(|i| if i == 30 { format!("echo {i}.{} finch", " and on".repeat(60)) } else { format!("echo {i}.") }).collect::<Vec<_>>().join("\n");
+        let view = serde_json::json!({ "type": "column", "children": [text_block("See [the paper](pin:print)."), { "type": "command", "command": command }, lines("Step", 60)] });
+        let mut start = pin("start", "Start", false, view, Value::Null, 1);
+        start.files = vec![olo_armada_proto::PinFile {
+            key: "log".into(),
+            item_id: "i-log".into(),
+            name: "log.txt".into(),
+            size: 4,
+            sha256: String::new(),
+            note: "The night’s log".into(),
+            at_ms: 1,
+            by: "b-x".into(),
+        }];
+        let print = pin("print", "Print", false, text_block("A4"), Value::Null, 2);
+        let bound = pin("bound", "Bound", false, text_block("Or [the flyer]({{to}})."), serde_json::json!({ "to": "pin:print" }), 3);
+        let (alone, both) = (vec![start.clone(), bound.clone()], vec![start, bound, print]);
+        let first = alone.clone();
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| on_pins(first, None, cx));
+        let find = |words: &'static str| {
+            ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+            until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+            type_find(&window, words);
+        };
+        let come = |pins: &[PinInfo]| {
+            let pins = pins.to_vec();
+            ask(&window, move |app, cx| {
+                app.pins_came(pins, cx);
+                cx.invalidate();
+            })
+        };
+        until_nodes(&window, "the pin", |nodes| !named(nodes, "Group", "Start").is_empty());
+        find("](pin:print)");
+        until_nodes(&window, "the links as written", |nodes| says(nodes, "1 of 2"));
+        come(&both);
+        until_nodes(&window, "links, their writing nowhere", |nodes| says(nodes, "Not found") && !named(nodes, "Link", "the paper").is_empty() && !named(nodes, "Link", "the flyer").is_empty());
+        come(&alone);
+        until_nodes(&window, "as written again", |nodes| says(nodes, "1 of 2") && named(nodes, "Link", "the paper").is_empty() && named(nodes, "Link", "the flyer").is_empty());
+
+        find("echo 50.");
+        until_nodes(&window, "the command's line, in view in its well", |nodes| {
+            let copy = named(nodes, "Button", "Copy").first().map(|n| n.y + n.height);
+            says(nodes, "1 of 1") && named(nodes, "Label", "echo 50.").first().zip(copy).is_some_and(|(n, top)| n.y > top && n.y < top + COMMAND_ROWS as f32 * m::LABEL_ROW)
+        });
+        find("finch");
+        until_nodes(&window, "the word at the end of a long line, in view in its well", |nodes| {
+            // (The longest of its lines: the word is the last of what the well scrolls across.)
+            let (at, view, end) = ask(&window, |app, _| {
+                let kept = app.pins_pane.commands.values().next().expect("the command");
+                (-f32::from(kept.scroll.offset().x), f32::from(kept.scroll.bounds().size.width), m::TIGHT + kept.measured.expect("measured").1)
+            });
+            says(nodes, "1 of 1") && end > 2.0 * view && at + view >= end && at < end - 60.0
+        });
+        find("night");
+        until_nodes(&window, "the file at the foot, in view", |nodes| {
+            says(nodes, "1 of 1")
+                && named(nodes, "Label", "log.txt").first().is_some_and(|n| {
+                    let (top, foot, view) = in_view(&window, n);
+                    top > 0.0 && foot < view
+                })
+        });
+        window.close();
+    }
+
+    /// The match Find is on stays in sight as an agent moves what it is in: a list's item
+    /// Find holds open as its pin is put in another band, and one drawn that its list then
+    /// grows past Show More; and the board stays where it was. What the person folds over it
+    /// stays folded. Faults caught: the list folding under the person as the lead puts the pin
+    /// in a band; "1 of 1" said of words that have gone behind Show More; a list the person
+    /// folded opened again by its agent's next change; two lists open for one match.
+    #[test]
+    fn find_keeps_its_match_in_sight_as_its_pin_moves_and_its_list_grows() {
+        use olo_armada_proto::pin_board::PinBand;
+        let dir = host_dir("pin-find-list");
+        let sock = dir.join("d.sock");
+        let (_asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let bands = vec![PinBand { name: "Reports".into(), folded: true, folded_by: Default::default() }];
+        let calls = |items: &[&str], band: Option<&str>| {
+            let list = serde_json::json!({ "type": "list", "id": "calls", "show": 2, "items": items });
+            let mut calls = pin("calls", "Calls", false, serde_json::json!({ "type": "column", "children": [lines("Call", 4), list] }), Value::Null, 1);
+            calls.band = band.map(Into::into);
+            vec![calls]
+        };
+        let pins = calls(&["Ask Ana", "Ask Bo", "Refund paid"], None);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins, bands, conn));
+        until_nodes(&window, "the pin", |nodes| !named(nodes, "Group", "Calls").is_empty());
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+        type_find(&window, "refund");
+        until_nodes(&window, "the list held open", |nodes| says(nodes, "1 of 1") && says(nodes, "Refund paid"));
+        let changes = |pins: Vec<PinInfo>| {
+            ask(&window, move |app, cx| {
+                app.pins_came(pins, cx);
+                cx.invalidate();
+            })
+        };
+        let offset = || ask(&window, |app, _| app.pins_pane.scroll.offset().y);
+        let at = offset();
+        changes(calls(&["Ask Ana", "Ask Bo", "Refund paid"], Some("Reports")));
+        until_nodes(&window, "in its band, held open with its list", |nodes| !named(nodes, "DisclosureTriangle", "Reports").is_empty() && says(nodes, "1 of 1") && says(nodes, "Refund paid"));
+
+        // (Drawn with nothing over it, then past the end of what its list shows.)
+        changes(calls(&["Refund paid", "Ask Ana", "Ask Bo"], Some("Reports")));
+        find_next(&window);
+        until_nodes(&window, "the match first in its list, which is folded", |nodes| says(nodes, "Refund paid") && !says(nodes, "Ask Bo"));
+        changes(calls(&["Ask Cy", "Ask Ana", "Refund paid", "Ask Bo"], Some("Reports")));
+        let nodes = until_nodes(&window, "its list held open for it", |nodes| says(nodes, "1 of 1") && says(nodes, "Refund paid") && says(nodes, "Ask Cy"));
+        assert_eq!(offset(), at, "the board moved as the list grew");
+        let latch = nodes.iter().find(|n| n.role == "DisclosureTriangle" && n.name.as_deref().is_some_and(|t| t.starts_with("Show "))).expect("the list's latch");
+        click_node(&window, latch);
+        until_nodes(&window, "folded by its latch", |nodes| !says(nodes, "Refund paid"));
+        changes(calls(&["Ask Di", "Ask Cy", "Ask Ana", "Refund paid", "Ask Bo"], Some("Reports")));
+        let nodes = until_nodes(&window, "the list grown again", |nodes| says(nodes, "Ask Di"));
+        assert!(!says(&nodes, "Refund paid"), "a list the person folded opened by itself");
+
+        // (Two that say the same change places: held is the one the match is in now.)
+        let list = |id: &str| serde_json::json!({ "type": "list", "id": id, "show": 1, "items": [format!("Call {id}"), "Refund paid", format!("Ask {id}")] });
+        let two = |first: &str, second: &str| vec![pin("calls", "Calls", false, serde_json::json!({ "type": "column", "children": [list(first), list(second)] }), Value::Null, 1)];
+        changes(two("ana", "bo"));
+        find_next(&window);
+        until_nodes(&window, "the second of them held open", |nodes| says(nodes, "2 of 2") && says(nodes, "Ask bo") && !says(nodes, "Ask ana"));
+        changes(two("bo", "ana"));
+        until_nodes(&window, "the one now second, alone", |nodes| says(nodes, "2 of 2") && says(nodes, "Ask ana") && !says(nodes, "Ask bo"));
+
+        // (Lists with no name, kept by their places: one put ahead of the one held open, and once
+        // Find is closed on that, another ahead of both.)
+        let unnamed = |who: &[&str]| {
+            let list = |who: &&str| serde_json::json!({ "type": "list", "show": 1, "items": [format!("Call {who}"), format!("Ask {who}")] });
+            vec![pin("calls", "Calls", false, serde_json::json!({ "type": "column", "children": who.iter().map(list).collect::<Vec<_>>() }), Value::Null, 1)]
+        };
+        changes(unnamed(&["ana"]));
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        type_find(&window, "ask ana");
+        until_nodes(&window, "Ana's held open", |nodes| says(nodes, "1 of 1") && says(nodes, "Ask ana"));
+        changes(unnamed(&["bo", "ana"]));
+        until_nodes(&window, "Ana's alone, after Bo's", |nodes| says(nodes, "1 of 1") && says(nodes, "Call bo") && says(nodes, "Ask ana") && !says(nodes, "Ask bo"));
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Find(FindMsg::Close)), cx));
+        until_nodes(&window, "Ana's left open", |nodes| named(nodes, "TextInput", "Find in Pins").is_empty() && says(nodes, "Ask ana"));
+        changes(unnamed(&["cy", "bo", "ana"]));
+        let nodes = until_nodes(&window, "Cy's ahead of them", |nodes| says(nodes, "Call cy"));
+        assert!(says(&nodes, "Ask ana") && !says(&nodes, "Ask bo") && !says(&nodes, "Ask cy"), "the lists open aren't the one the person opened");
+        window.close();
+    }
+
+    /// What Find counts is what the page draws, with a section folded and open: what stands after
+    /// a long section shows while that is folded, and past all a pin may draw once it is open; a
+    /// file only that section places is at the pin's foot, with its own note, while it is folded.
+    /// Faults caught: words on the page not found, their pin's blocks spent on those in a folded
+    /// section; a file found by a note that isn't drawn, and not by the one that is.
+    #[test]
+    fn find_counts_a_folded_section_as_the_page_does() {
+        let nights = serde_json::json!({ "type": "column", "children": [folded_section("nights", "Nights", lines("Night", 397)), text_block("Finch at last")] });
+        let log = pin("log", "Log", false, nights, Value::Null, 1);
+        let mut maps = pin(
+            "maps",
+            "Maps",
+            false,
+            serde_json::json!({ "type": "column", "children": [folded_section("old", "Old", serde_json::json!({ "type": "file", "file": "map", "note": "Robin" }))] }),
+            Value::Null,
+            2,
+        );
+        maps.files =
+            vec![serde_json::from_value(serde_json::json!({ "key": "map", "item_id": "i-map", "name": "map.pdf", "size": 4, "sha256": "", "note": "Finch map", "at_ms": 1, "by": "b-x" })).unwrap()];
+        let pins = stacked(vec![log, maps]);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| on_pins(pins, None, cx));
+        let find = |words: &'static str| {
+            ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+            until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+            type_find(&window, words);
+        };
+        until_nodes(&window, "the pins", |nodes| says(nodes, "Finch at last") && says(nodes, "Finch map"));
+        find("finch");
+        until_nodes(&window, "both", |nodes| says(nodes, "1 of 2"));
+        let latch = |name: &'static str| click_node(&window, named(&until_nodes(&window, name, |nodes| !named(nodes, "DisclosureTriangle", name).is_empty()), "DisclosureTriangle", name)[0]);
+        latch("Nights");
+        until_nodes(&window, "what stands after it past the page's end", |nodes| says(nodes, "1 found") && says(nodes, "Night 1") && !says(nodes, "Finch at last"));
+        latch("Nights");
+        until_nodes(&window, "both again", |nodes| says(nodes, "1 of 2") && says(nodes, "Finch at last"));
+        find("robin");
+        until_nodes(&window, "its section held open, the file in it", |nodes| says(nodes, "1 of 1") && says(nodes, "Robin") && !says(nodes, "Finch map"));
+        find("finch map");
+        until_nodes(&window, "at the foot", |nodes| says(nodes, "1 of 1") && says(nodes, "Finch map") && !says(nodes, "Robin"));
+        window.close();
+    }
+
+    /// A grid's row Find is on shows what it was found for, whatever is in its cells: a list's
+    /// item past Show More, a line far down a command, a row far down a table, what a folded
+    /// section hides. What the
+    /// person folds of those stays folded as its agent changes the pin, and Find gone there again
+    /// opens it. Closed there, it is left open, in that row alone. Faults caught: a row counted,
+    /// its words nowhere on it; a command in it left at its first line; a table in it at a row
+    /// with one of the words; a section in a cell that
+    /// its latch couldn't fold, as its host knows none there.
+    #[test]
+    fn find_shows_what_a_grids_row_was_found_for() {
+        let dir = host_dir("pin-find-grid");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let command = (1..=60).map(|i| format!("echo {i}.")).collect::<Vec<_>>().join("\n");
+        let trays: Vec<[String; 1]> = (1..=40).map(|i| [if i == 1 { "Finch".into() } else { format!("Finch tray {i}.") }]).collect();
+        let jobs = |state: &str| {
+            let row = |who: &str, cell: Value| serde_json::json!({ "key": who, "cells": [who, cell] });
+            let log = |said: &str| folded_section("log", "Log", text_block(said));
+            let rows = serde_json::json!([
+                row("Ana", serde_json::json!([{ "type": "list", "show": 1, "items": ["Print the plan", "Fold the map"] }])),
+                row("Bo", serde_json::json!([{ "type": "command", "command": command }, log("Paper jam")])),
+                row("Cy", serde_json::json!([text_block(state), log("No ink")])),
+                row("Di", serde_json::json!([{ "type": "table", "columns": ["Tray"], "rows": trays }])),
+            ]);
+            vec![pin("jobs", "Jobs", false, serde_json::json!({ "type": "grid", "columns": [{ "title": "Who", "width": 60 }, { "title": "Jobs" }], "rows": rows }), Value::Null, 1)]
+        };
+        let pins = jobs("Quiet");
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins, Vec::new(), conn));
+        let find = |words: &'static str| {
+            ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+            until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+            type_find(&window, words);
+        };
+        let changes = |pins: Vec<PinInfo>| {
+            ask(&window, move |app, cx| {
+                app.pins_came(pins, cx);
+                cx.invalidate();
+            })
+        };
+        let nodes = until_nodes(&window, "the pin", |nodes| !named(nodes, "Group", "Jobs").is_empty());
+        assert!(!says(&nodes, "Fold the map") && !says(&nodes, "Paper jam"), "the cells' folds are open already");
+        find("ana fold");
+        until_nodes(&window, "the list in Ana's row held open", |nodes| says(nodes, "1 of 1") && says(nodes, "Fold the map"));
+        find("echo 50.");
+        until_nodes(&window, "the command's line, in view in its well; the list folded again", |nodes| {
+            let copy = named(nodes, "Button", "Copy").first().map(|n| n.y + n.height);
+            !says(nodes, "Fold the map") && named(nodes, "Label", "echo 50.").first().zip(copy).is_some_and(|(n, top)| n.y > top && n.y < top + COMMAND_ROWS as f32 * m::LABEL_ROW)
+        });
+        find("finch 40.");
+        until_nodes(&window, "the table's row with both words, not its first with one", |nodes| says(nodes, "1 of 1") && says(nodes, "Finch tray 40."));
+        find("jam");
+        let nodes = until_nodes(&window, "the section in Bo's row held open", |nodes| says(nodes, "1 of 1") && says(nodes, "Paper jam"));
+        assert!(!says(&nodes, "No ink"), "the section of that name in another row opened with it");
+        click_node(&window, named(&nodes, "DisclosureTriangle", "Log")[0]);
+        until_nodes(&window, "folded by its latch", |nodes| !says(nodes, "Paper jam"));
+        changes(jobs("Printing"));
+        let nodes = until_nodes(&window, "the pin changed", |nodes| says(nodes, "Printing"));
+        assert!(says(&nodes, "1 of 1") && !says(&nodes, "Paper jam"), "what the person folded opened as its agent changed the pin");
+        find_next(&window);
+        until_nodes(&window, "held open again", |nodes| says(nodes, "Paper jam"));
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Find(FindMsg::Close)), cx));
+        let nodes = until_nodes(&window, "left open", |nodes| named(nodes, "TextInput", "Find in Pins").is_empty() && says(nodes, "Paper jam"));
+        assert!(!says(&nodes, "No ink") && !says(&nodes, "Fold the map"), "more left open than Find was closed on");
+        click_node(&window, named(&nodes, "DisclosureTriangle", "Log")[0]);
+        until_nodes(&window, "folded again", |nodes| !says(nodes, "Paper jam"));
+        assert!(asked.try_iter().all(|request| !matches!(request, Request::PinFold { .. })), "its host was asked to fold what it doesn't know");
+        window.close();
+    }
+
+    /// A list with no name that shows `who`'s call, and past Show More what is asked of them.
+    fn call(who: &str) -> Value {
+        serde_json::json!({ "type": "list", "show": 1, "items": [format!("Call {who}"), format!("Ask {who}")] })
+    }
+
+    /// What folds in a grid's cell is its row's own: a section folded as it says itself, whatever
+    /// is kept of another of that id elsewhere in the pin; and one opened there stays open as its
+    /// agent puts a row ahead of it, or writes another word in it. Faults caught: a row's section
+    /// folded with the pin's own of that name, which its host keeps; Ana's list opened, and Bo's
+    /// folded, as her row came ahead of the one the person had opened.
+    #[test]
+    fn what_folds_in_a_grids_row_is_the_rows_own() {
+        let dir = host_dir("pin-row-folds");
+        let sock = dir.join("d.sock");
+        let (_asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let jobs = |rows: &[(&str, Value)]| {
+            let log = |who: &str| serde_json::json!({ "type": "section", "id": "log", "title": format!("Log of {who}"), "children": [text_block(&format!("Done by {who}"))] });
+            let rows: Vec<Value> = rows.iter().map(|(who, list)| serde_json::json!({ "key": who, "cells": [[list, log(who)]] })).collect();
+            let grid = serde_json::json!({ "type": "grid", "columns": [{ "title": "Jobs" }], "rows": "{{rows}}" });
+            let mut jobs = pin("jobs", "Jobs", false, serde_json::json!({ "type": "column", "children": [log("all"), grid] }), serde_json::json!({ "rows": rows }), 1);
+            jobs.folds.insert("log".into(), true);
+            vec![jobs]
+        };
+        let pins = jobs(&[("bo", call("bo"))]);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins, Vec::new(), conn));
+        let changes = |pins: Vec<PinInfo>| {
+            ask(&window, move |app, cx| {
+                app.pins_came(pins, cx);
+                cx.invalidate();
+            })
+        };
+        let nodes = until_nodes(&window, "the pin", |nodes| says(nodes, "Call bo"));
+        assert!(says(&nodes, "Done by bo") && !says(&nodes, "Done by all"), "the row's section is folded as the pin's own is");
+        click_node(&window, named(&nodes, "DisclosureTriangle", "Show 1 More")[0]);
+        until_nodes(&window, "Bo's list opened", |nodes| says(nodes, "Ask bo"));
+        changes(jobs(&[("ana", call("ana")), ("bo", call("bo"))]));
+        let nodes = until_nodes(&window, "Ana's row ahead", |nodes| says(nodes, "Call ana"));
+        assert!(says(&nodes, "Ask bo") && !says(&nodes, "Ask ana"), "the list open isn't the one the person opened");
+        changes(jobs(&[("cy", call("cy")), ("ana", call("ana")), ("bo", serde_json::json!({ "type": "list", "show": 1, "items": ["Called bo", "Ask bo", "Thank bo"] }))]));
+        let nodes = until_nodes(&window, "Cy's row ahead, Bo's list another", |nodes| says(nodes, "Call cy") && says(nodes, "Called bo"));
+        assert!(says(&nodes, "Thank bo") && !says(&nodes, "Ask ana") && !says(&nodes, "Ask cy"), "the list open isn't the one the person opened");
+        window.close();
+    }
+
+    /// A list opened in one grid's row is that grid's, whatever another grid of the pin has in a
+    /// row of the same key: its words change, or its grid moves down with it, and it is still the
+    /// one open; so it is where its host couldn't read the pins in between, and the person went
+    /// to another project and came back. Faults caught: the list as it was found in the other
+    /// grid, which came open, and the person's folded; the other grid's open after a failed
+    /// listing, by its place alone.
+    #[test]
+    fn a_list_opened_in_one_grid_is_not_the_same_list_in_another() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = host_dir("pin-two-grids");
+        let sock = dir.join("d.sock");
+        let (_asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let jobs = |first: Value, above: bool| {
+            let grid = |list: Value| serde_json::json!({ "type": "grid", "columns": [{ "title": "Jobs" }], "rows": [{ "key": "bo", "cells": [[list]] }] });
+            let mut grids = vec![grid(first), grid(call("bo"))];
+            if above {
+                grids.insert(0, text_block("Two shifts"));
+            }
+            vec![pin("jobs", "Jobs", false, serde_json::json!({ "type": "column", "children": grids }), Value::Null, 1)]
+        };
+        let list = |first: &str, last: &str| serde_json::json!({ "type": "list", "show": 1, "items": [first, last] });
+        let pins = jobs(call("bo"), false);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins, Vec::new(), conn));
+        let nodes = until_nodes(&window, "both grids", |nodes| named(nodes, "DisclosureTriangle", "Show 1 More").len() == 2);
+        click_node(&window, named(&nodes, "DisclosureTriangle", "Show 1 More")[0]);
+        until_nodes(&window, "the first's list opened", |nodes| says(nodes, "Ask bo"));
+        for (first, last, above, unread) in [("Called bo", "Asked bo", false, false), ("Calling bo", "Asking bo", true, false), ("Rang bo", "Rang off", false, true)] {
+            let pins = jobs(list(first, last), above);
+            ask(&window, move |app, cx| {
+                if unread {
+                    app.pins_replaced(Vec::new(), cx);
+                    app.set_active_tree(Some("other".into()), cx);
+                    app.set_active_tree(Some("t".into()), cx);
+                }
+                app.pins_came(pins, cx);
+                cx.invalidate();
+            });
+            let nodes = until_nodes(&window, "the first's list changed", |nodes| says(nodes, first));
+            assert!(says(&nodes, last) && !says(&nodes, "Ask bo"), "the list open isn't the one the person opened ({first})");
+        }
+        window.close();
+    }
+
+    /// A list opened stays open as its pin's data changes, however much the pin holds before it
+    /// that isn't drawn: grids of words in a folded section. Fault caught: folded again by a new
+    /// figure elsewhere, the pin given up on before the list was come to.
+    #[test]
+    fn a_list_opened_after_a_long_folded_section_stays_open() {
+        let dir = host_dir("pin-long-before");
+        let sock = dir.join("d.sock");
+        let (_asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let calls = |day: u32| {
+            let grid = serde_json::json!({ "type": "grid", "columns": [{}, {}, {}, {}, {}, {}, {}, {}], "rows": "{{rows}}" });
+            let long = folded_section("a", "A", serde_json::json!({ "type": "column", "children": vec![grid; 11] }));
+            let view = serde_json::json!({ "type": "column", "children": [long, call("ana"), text_block("Day {{day}}")] });
+            vec![pin("calls", "Calls", false, view, serde_json::json!({ "rows": vec![vec![7; 8]; 50], "day": day }), 1)]
+        };
+        let pins = calls(1);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins, Vec::new(), conn));
+        let nodes = until_nodes(&window, "the pin", |nodes| says(nodes, "Day 1"));
+        click_node(&window, named(&nodes, "DisclosureTriangle", "Show 1 More")[0]);
+        until_nodes(&window, "opened", |nodes| says(nodes, "Ask ana"));
+        let pins = calls(2);
+        ask(&window, move |app, cx| {
+            app.pins_came(pins, cx);
+            cx.invalidate();
+        });
+        let nodes = until_nodes(&window, "the next day", |nodes| says(nodes, "Day 2"));
+        assert!(says(&nodes, "Ask ana"), "the list the person opened folded again");
+        window.close();
+    }
+
+    /// A list Find held open is held no more once it is gone, though Find is then on no match:
+    /// another that comes there is folded, and stays so as Find is closed. Fault caught: the
+    /// new list held open by the place it came to, and left open for the person.
+    #[test]
+    fn a_list_that_comes_where_find_held_another_open_is_folded() {
+        let dir = host_dir("pin-find-gone");
+        let sock = dir.join("d.sock");
+        let (_asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let calls = |block: Value| vec![pin("calls", "Calls", false, serde_json::json!({ "type": "column", "children": [block] }), Value::Null, 1)];
+        let pins = calls(call("ana"));
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins, Vec::new(), conn));
+        let changes = |pins: Vec<PinInfo>| {
+            ask(&window, move |app, cx| {
+                app.pins_came(pins, cx);
+                cx.invalidate();
+            })
+        };
+        until_nodes(&window, "the pin", |nodes| says(nodes, "Call ana"));
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+        type_find(&window, "ask ana");
+        until_nodes(&window, "her list held open", |nodes| says(nodes, "1 of 1") && says(nodes, "Ask ana"));
+        changes(calls(text_block("Ana called back")));
+        until_nodes(&window, "no list, and no match", |nodes| says(nodes, "Not found") && says(nodes, "Ana called back"));
+        changes(calls(call("bo")));
+        let nodes = until_nodes(&window, "Bo's list", |nodes| says(nodes, "Call bo"));
+        assert!(!says(&nodes, "Ask bo"), "a list Find never went to is held open");
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Find(FindMsg::Close)), cx));
+        let nodes = until_nodes(&window, "Find closed", |nodes| named(nodes, "TextInput", "Find in Pins").is_empty());
+        assert!(!says(&nodes, "Ask bo"), "left open for the person as Find is closed");
+        window.close();
+    }
+
+    /// What the person opens of a pin and only this window keeps is its project's: another
+    /// project's pin of the same name is folded as its agent has it, and the first's is open
+    /// still as the person comes back. Fault caught: a list opened in one project open in the
+    /// next, at the same place in a pin of that name.
+    #[test]
+    fn what_a_window_keeps_open_is_its_projects() {
+        let dir = host_dir("pin-folds-project");
+        let sock = dir.join("d.sock");
+        let (_asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let calls = |who: &str| vec![pin("calls", "Calls", false, call(who), Value::Null, 1)];
+        let pins = calls("ana");
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins, Vec::new(), conn));
+        let show = |tree: &'static str, who: &str| {
+            let pins = calls(who);
+            ask(&window, move |app, cx| {
+                app.set_active_tree(Some(tree.into()), cx);
+                app.pins_came(pins, cx);
+                cx.invalidate();
+            });
+            let first = format!("Call {who}");
+            until_nodes(&window, "the project's pin", |nodes| says(nodes, &first))
+        };
+        let nodes = until_nodes(&window, "the pin", |nodes| says(nodes, "Call ana"));
+        click_node(&window, named(&nodes, "DisclosureTriangle", "Show 1 More")[0]);
+        until_nodes(&window, "opened", |nodes| says(nodes, "Ask ana"));
+        assert!(!says(&show("other", "bo"), "Ask bo"), "a list the person never opened is open");
+        assert!(says(&show("t", "ana"), "Ask ana"), "the list the person opened folded as they came back");
+        window.close();
+    }
+
+    /// The last link of a pin is one on the page where Find reads it as one, and as it is
+    /// written where Find finds it so, whatever its folded sections hold: as many blocks are
+    /// read of them all together, and one folded in another's cell is one block there too.
+    /// Faults caught: links past what Find reads of a pin spent by the page, which then showed
+    /// the last one's address in brackets; and none spent of what stands after such a cell.
+    #[test]
+    fn the_page_and_find_agree_on_a_pins_last_link() {
+        let links = || serde_json::json!({ "type": "column", "children": (0..10).map(|_| text_block(&"[a](pin:late) ".repeat(50))).collect::<Vec<_>>() });
+        let last = || text_block("See [the paper](pin:late) last");
+        let grid = |rows: Value| serde_json::json!({ "type": "grid", "columns": [{}, {}, {}, {}, {}, {}, {}, {}], "rows": rows });
+        let cell = vec![serde_json::json!({ "type": "divider" }); 8];
+        let many = serde_json::json!({ "rows": vec![vec![cell; 8]; 50] });
+        let late = serde_json::json!({ "type": "column", "children": [
+            folded_section("a", "A", grid("{{rows}}".into())),
+            folded_section("b", "B", grid("{{rows}}".into())),
+            folded_section("c", "C", links()),
+            last(),
+        ] });
+        let held = serde_json::json!({ "type": "column", "children": [grid(serde_json::json!([[folded_section("in", "In", lines("Night", 400))]])), links()] });
+        let cells = serde_json::json!({ "type": "column", "children": [folded_section("d", "D", held), last()] });
+        let pins = stacked(vec![pin("late", "Late", false, late, many, 1), pin("cells", "Cells", false, cells, Value::Null, 2)]);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| on_pins(pins, None, cx));
+        let whose = |nodes: &[UiNode], n: &UiNode| ["Late", "Cells"].into_iter().find(|pin| named(nodes, "Group", pin).first().is_some_and(|of| inside(n, of)));
+        let nodes = until_nodes(&window, "both pins", |nodes| nodes.iter().filter(|n| n.name.as_deref().is_some_and(|t| t.contains("the paper"))).count() > 1);
+        let linked: Vec<_> = named(&nodes, "Link", "the paper").into_iter().map(|n| whose(&nodes, n)).collect();
+        assert_eq!(linked, [Some("Late")], "the links on the page");
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+        type_find(&window, "paper](pin");
+        until_nodes(&window, "the one that is as it is written", |nodes| says(nodes, "1 of 1"));
+        window.close();
+    }
+
+    /// A folded section that Find holds open makes the links Find reads of it, though all of it
+    /// is drawn: past the last block read of a pin's folded sections, an address is as it is
+    /// written, and the link after the section is one. Opened by the person, all of it counts.
+    /// Fault caught: one link more on the page than a pin has, in words Find doesn't find.
+    #[test]
+    fn a_section_find_holds_open_has_the_links_find_reads_of_it() {
+        let grid = |rows: Value| serde_json::json!({ "type": "grid", "columns": [{}, {}, {}, {}, {}, {}, {}, {}], "rows": rows });
+        let cells = |blocks: usize| {
+            let blocks = vec![serde_json::json!({ "type": "divider" }); blocks];
+            let cells: Vec<Value> = blocks.chunks(8).map(|cell| cell.into()).collect();
+            grid(cells.chunks(8).map(|row| row.into()).collect::<Vec<Value>>().into())
+        };
+        // (499 links, a column and ten texts; with the grids, 3,999 blocks.)
+        let links = (0..10).map(|i| text_block(&"[a](pin:late) ".repeat(50 - usize::from(i == 0)))).collect::<Vec<_>>();
+        let late = serde_json::json!({ "type": "column", "children": [
+            folded_section("a", "A", serde_json::json!({ "type": "column", "children": links })),
+            folded_section("b", "B", cells(3200)),
+            folded_section("c", "C", cells(786)),
+            { "type": "section", "id": "d", "title": "D", "collapsed": true, "children": [text_block("needle"), text_block("See [the plan](pin:late) first")] },
+            text_block("See [the paper](pin:late) last"),
+        ] });
+        let pins = vec![pin("late", "Late", false, late, Value::Null, 1)];
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| on_pins(pins, None, cx));
+        let linked = |nodes: &[UiNode]| ["the plan", "the paper"].map(|words| named(nodes, "Link", words).len());
+        until_nodes(&window, "the pin", |nodes| linked(nodes) == [0, 1]);
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+        type_find(&window, "needle");
+        let nodes = until_nodes(&window, "the section held open", |nodes| says(nodes, "needle") && says(nodes, "the plan"));
+        assert_eq!(linked(&nodes), [0, 1], "held open by Find");
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Find(FindMsg::Close)), cx));
+        until_nodes(&window, "opened, its link the pin's last", |nodes| linked(nodes) == [1, 0]);
+        window.close();
+    }
+
+    /// What comes after a section that Find alone holds open is drawn, and has its links, as if
+    /// that were folded, however much is in it: a folded section after it takes as many links as
+    /// it would open, and the words after that are there. Faults caught: a link on the page that
+    /// Find doesn't read as one, past those a pin has; the end of the pin not drawn while a
+    /// match is shown.
+    #[test]
+    fn what_comes_after_a_section_find_holds_open_is_as_find_reads_it() {
+        let dividers = |blocks: usize| serde_json::json!({ "type": "column", "children": vec![serde_json::json!({ "type": "divider" }); blocks] });
+        let links = (0..10).map(|_| text_block(&"[a](pin:long) ".repeat(50)));
+        let after: Vec<Value> = std::iter::once(dividers(200)).chain(links).collect();
+        let long = |blocks: usize| {
+            let view = serde_json::json!({ "type": "column", "children": [
+                folded_section("a", "A", serde_json::json!({ "type": "column", "children": [text_block("needle"), dividers(blocks)] })),
+                folded_section("b", "B", serde_json::json!({ "type": "column", "children": after })),
+                text_block("See [the paper](pin:long) last"),
+            ] });
+            vec![pin("long", "Long", false, view, Value::Null, 1)]
+        };
+        for blocks in [250, 394] {
+            let pins = long(blocks);
+            let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| on_pins(pins, None, cx));
+            until_nodes(&window, "the pin", |nodes| says(nodes, "See [the paper](pin:long) last"));
+            ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+            until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+            type_find(&window, "needle");
+            let nodes = until_nodes(&window, "the section held open", |nodes| says(nodes, "1 of 1") && says(nodes, "needle"));
+            assert!(
+                says(&nodes, "See [the paper](pin:long) last"),
+                "after {blocks} blocks held open: {:?}",
+                nodes.iter().filter_map(|n| n.name.clone()).filter(|n| n.contains("paper") || n.contains("rest of")).collect::<Vec<_>>()
+            );
+            window.close();
+        }
+    }
+
+    /// The app's own words in a grid's cell that come from the pin's data are found, and copied
+    /// as text, in the person's language, as they are drawn. Fault caught: found and copied in
+    /// English alone, which isn't on the page.
+    #[test]
+    fn the_apps_words_in_a_grids_data_are_found_and_copied_as_drawn() {
+        if !crate::projects::test_host::alone_in("de", "pins::tests::the_apps_words_in_a_grids_data_are_found_and_copied_as_drawn") {
+            return;
+        }
+        let view = serde_json::json!({ "type": "grid", "columns": ["Wer", "Was"], "rows": "{{rows}}" });
+        let data = serde_json::json!({ "rows": [["Ana", { "type": "text", "text": "Cancel", "words": "app" }]] });
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| on_pins(vec![pin("p", "P", false, view, data, 1)], None, cx));
+        until_nodes(&window, "the pin in German", |nodes| says(nodes, "Abbrechen"));
+        let find = |words: &'static str| {
+            ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+            until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.focused));
+            type_find(&window, words);
+        };
+        find("abbrechen");
+        until_nodes(&window, "found as drawn", |nodes| says(nodes, &olo_kit::tr!("{} of {}", 1, 1)));
+        find("cancel");
+        until_nodes(&window, "not as written", |nodes| says(nodes, olo_kit::tr!("Not found")));
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::CopyText("p".into())), cx));
+        let (tx, rx) = mpsc::channel();
+        olo_kit::clipboard::paste_item(move |item| {
+            let _ = tx.send(item.and_then(|i| i.text()));
+        });
+        let copied = rx.recv_timeout(WAIT).expect("the clipboard answers").unwrap_or_default();
+        assert!(copied.contains("Abbrechen") && !copied.contains("Cancel"), "{copied}");
+        window.close();
+    }
+
+    /// Two parts of a pin that say the same: Find goes to each. Fault caught: the second
+    /// counted, and the first marked and shown for it.
+    #[test]
+    fn find_goes_to_the_second_of_two_that_say_the_same() {
+        let _lint = olo_kit::lint::Lint::new();
+        let log = serde_json::json!({ "type": "column", "children": [text_block("Refund paid"), lines("Call", 60), text_block("Refund paid")] });
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| on_pins(vec![pin("log", "Log", false, log, Value::Null, 1)], None, cx));
+        until_nodes(&window, "the pin", |nodes| !named(nodes, "Group", "Log").is_empty());
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+        type_find(&window, "refund");
+        until_nodes(&window, "the first", |nodes| says(nodes, "1 of 2"));
+        find_next(&window);
+        until_nodes(&window, "the second, in view", |nodes| {
+            says(nodes, "2 of 2")
+                && named(nodes, "Label", "Refund paid").last().is_some_and(|n| {
+                    let (top, foot, view) = in_view(&window, n);
+                    top > 0.0 && foot < view
+                })
+        });
+        window.close();
+    }
+
+    fn text_block(words: &str) -> Value {
+        serde_json::json!({ "type": "text", "text": words })
+    }
+
+    fn folded_section(id: &str, title: &str, child: Value) -> Value {
+        serde_json::json!({ "type": "section", "id": id, "title": title, "collapsed": true, "children": [child] })
+    }
+
+    /// Pin `name` as the person hasn't seen it, by event `seq`: pinned (`added`), else changed.
+    fn unseen(name: &str, added: bool, seq: u64) -> (String, PinNew) {
+        (name.to_owned(), PinNew { name: name.to_owned(), added, seqs: vec![seq], counted_to: None })
+    }
+
+    /// A pin its agent folds to its title, of the blocks `children`.
+    fn folded_pin(name: &str, title: &str, children: Value, seq: i64) -> PinInfo {
+        let mut folded = pin(name, title, false, serde_json::json!({ "type": "column", "children": children }), Value::Null, seq);
+        folded.folds.insert(String::new(), true);
+        folded
+    }
+
+    fn type_find(window: &WindowHandle<ArmadaApp>, words: &'static str) {
+        ask(window, move |_, cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(words.into())));
+    }
+
+    fn find_next(window: &WindowHandle<ArmadaApp>) {
+        ask(window, |app, cx| app.message(Msg::RunCommand("find-again".into()), cx));
+    }
+
+    /// What Find holds open for a match (its band, its pin, its section, its list) is folded
+    /// again as the person had it when Find goes on, and is theirs only for the match it is
+    /// closed on; the window as it was left finds the same one held open. Faults caught: each
+    /// pin a typed word passed through opened for the person and told to the host, its
+    /// changed dot gone though they never opened it, the first of two items that read the
+    /// same opened for the second, a reload back on the first match.
+    #[test]
+    fn find_holds_a_match_open_and_keeps_only_the_one_it_is_closed_on() {
+        use olo_armada_proto::pin_board::PinBand;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = host_dir("pin-find-hold");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host(&sock, Vec::new(), 0);
+        let band = |name: &str| PinBand { name: name.into(), folded: true, folded_by: Default::default() };
+        let bands = vec![band("This Week"), band("Reports")];
+        let list = |id: &str, first: &str| serde_json::json!({ "type": "list", "id": id, "show": 1, "items": [first, "Refund paid"] });
+        let calls = serde_json::json!([
+            { "type": "section", "id": "first", "title": "First", "children": [list("first-calls", "Ask Ana")] },
+            folded_section("second", "Second", list("second-calls", "Ask Bo")),
+        ]);
+        let mut pins = vec![
+            folded_pin("choices", "Choices", serde_json::json!([text_block("Ship or wait?")]), 1),
+            folded_pin("plan", "Plan", serde_json::json!([folded_section("later", "Later", text_block("Refund the May order"))]), 2),
+            folded_pin("calls", "Calls", calls, 3),
+        ];
+        (pins[1].band, pins[2].band) = (Some("This Week".into()), Some("Reports".into()));
+        let open = |left: Option<crate::SavedWindowState>| {
+            let (pins, bands, conn) = (pins.clone(), bands.clone(), conn_to(&sock));
+            olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| {
+                let mut app = board_host_as_left(cx, left, pins, bands, conn);
+                app.activity.tree_id = Some("t".into());
+                app.pins_pane.seen_for = Some(Duration::ZERO);
+                app.pins_pane.marks.extend([unseen("choices", false, 1), unseen("plan", false, 2), unseen("calls", false, 3)]);
+                app
+            })
+        };
+        // (Which lists are open, by their latches.)
+        let lists = |nodes: &[UiNode]| nodes.iter().filter(|n| n.role == "DisclosureTriangle" && n.name.as_deref().is_some_and(|t| t.starts_with("Show "))).map(|n| n.checked == Some(true)).collect::<Vec<_>>();
+        let window = open(None);
+        until_nodes(&window, "the board", |nodes| !named(nodes, "DisclosureTriangle", "Reports").is_empty());
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+        type_find(&window, "r");
+        until_nodes(&window, "Choices held open", |nodes| says(nodes, "Ship or wait?"));
+        type_find(&window, "efund");
+        let nodes = until_nodes(&window, "Plan held open", |nodes| says(nodes, "1 of 3") && says(nodes, "Refund the May order"));
+        assert!(!says(&nodes, "Ship or wait?"), "Choices left open behind Find");
+        find_next(&window);
+        let nodes = until_nodes(&window, "the first list held open", |nodes| says(nodes, "2 of 3") && says(nodes, "Refund paid"));
+        assert!(named(&nodes, "Group", "Plan").is_empty(), "This Week left open behind Find");
+        assert_eq!(lists(&nodes), [true], "the first list alone, the second in its folded section");
+        find_next(&window);
+        let nodes = until_nodes(&window, "the second list held open", |nodes| says(nodes, "3 of 3") && says(nodes, "Ask Bo") && says(nodes, "Refund paid"));
+        assert_eq!(lists(&nodes), [false, true], "the second list, and the first folded again");
+        let saved = ask(&window, |app, cx| app.save_state(cx)).expect("the window's state");
+        window.close();
+
+        let window = open(Some(serde_json::from_str(&saved).unwrap()));
+        ask(&window, |_, cx| cx.headless_active(true));
+        let nodes = until_nodes(&window, "the match it was left on", |nodes| says(nodes, "3 of 3") && says(nodes, "Ask Bo") && says(nodes, "Refund paid"));
+        assert_eq!(lists(&nodes), [false, true], "held open as it was left");
+        assert_eq!(ask(&window, |app, _| app.pins_pane.marks.len()), 3, "a pin Find held open counted as looked at");
+        ask(&window, |app, cx| app.message(Msg::Pins(PinsMsg::Find(FindMsg::Close)), cx));
+        // (Nothing was kept of the others: these are the first the host hears of.)
+        let mut kept: Vec<_> = (0..4).map(|_| next_fold(&asked)).collect();
+        kept.sort();
+        let calls = vec!["calls".to_owned()];
+        assert_eq!(
+            kept,
+            [
+                (Vec::new(), Some(false), Vec::new(), true, vec!["Reports".to_owned()]),
+                (calls.clone(), Some(false), Vec::new(), true, Vec::new()),
+                (calls.clone(), Some(false), vec!["second".to_owned()], true, Vec::new()),
+                (calls, Some(false), vec!["second-calls".to_owned()], true, Vec::new()),
+            ]
+        );
+        let nodes = until_nodes(&window, "Calls seen, now it is open for the person", |_| ask(&window, |app, _| app.pins_pane.marks.len()) == 2);
+        assert_eq!(lists(&nodes), [false, true], "what Find closed on folded behind it");
+        assert_eq!(ask(&window, |app, _| ["choices", "plan"].map(|name| app.pins_pane.marks.contains_key(name))), [true, true], "a pin Find only passed through counted as looked at");
+        window.close();
+    }
+
+    /// A pin Find holds open is held no more once it is taken away, though its host couldn't read
+    /// the pins in between: another put there by its name is folded as it was made. (Fault: with
+    /// no pins listed, the one held wasn't known to be gone, and the next came open.)
+    #[test]
+    fn a_pin_find_held_open_is_let_go_as_it_is_taken_away_after_a_failed_listing() {
+        let dir = host_dir("pin-find-gone");
+        let sock = dir.join("d.sock");
+        let (_asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let plan = |words: &str| folded_pin("plan", "Plan", serde_json::json!([text_block(words)]), 1);
+        let notes = || pin("notes", "Notes", false, text_block("Monday"), Value::Null, 2);
+        let pins = vec![plan("Refund the May order"), notes()];
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins, Vec::new(), conn));
+        until_nodes(&window, "the pins", |nodes| says(nodes, "Monday"));
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+        type_find(&window, "refund");
+        until_nodes(&window, "Plan held open", |nodes| says(nodes, "Refund the May order"));
+        let (without, again) = (vec![notes()], vec![plan("Ship on Friday"), notes()]);
+        ask(&window, move |app, cx| {
+            app.pins_replaced(Vec::new(), cx);
+            app.pins_came(without, cx);
+            app.pins_came(again, cx);
+            cx.invalidate();
+        });
+        let nodes = until_nodes(&window, "Plan made again", |nodes| says(nodes, "Monday") && !named(nodes, "DisclosureTriangle", "Plan").is_empty());
+        assert!(!says(&nodes, "Ship on Friday"), "the pin made again is held open for the one that was found");
+        window.close();
+    }
+
+    /// A pin Find holds open: pressing its latch, or its section's, folds that and tells the
+    /// host nothing, the next step holding it again; pressing a link in it opens it for the
+    /// person. Faults caught: a latch that opens for good what it was pressed to fold, or
+    /// does nothing; a pin folded under the person as Find goes on, after they pressed
+    /// something in it.
+    #[test]
+    fn a_press_in_a_pin_find_holds_open_keeps_it_open_and_its_latch_folds_it() {
+        let dir = host_dir("pin-find-press");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let pins = vec![folded_pin("plan", "Plan", serde_json::json!([folded_section("later", "Later", text_block("[The Friday build](pin:notes)"))]), 1), pin("notes", "Notes", false, text_block("Monday"), Value::Null, 2)];
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1280.0, 800.0), move |cx| board_host(cx, pins.clone(), Vec::new(), conn));
+        until_nodes(&window, "the pins", |nodes| !named(nodes, "Group", "Notes").is_empty());
+        ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+        until_nodes(&window, "the find bar", |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Find in Pins") && n.focused));
+        type_find(&window, "friday");
+        let held = |nodes: &[UiNode]| !named(nodes, "Link", "The Friday build").is_empty();
+        for (latch, left) in [("Later", true), ("Plan", false)] {
+            let nodes = until_nodes(&window, "the match held open", held);
+            click_node(&window, named(&nodes, "DisclosureTriangle", latch)[0]);
+            let nodes = until_nodes(&window, "folded by its latch", |nodes| !held(nodes));
+            assert_eq!(!named(&nodes, "DisclosureTriangle", "Later").is_empty(), left, "{latch} pressed: Plan open after it: {left}");
+            find_next(&window);
+        }
+        let nodes = until_nodes(&window, "the match held open again", held);
+        click_node(&window, named(&nodes, "Link", "The Friday build")[0]);
+        // (The first the host hears of: nothing was told of the latches.)
+        let mut kept = [next_fold(&asked), next_fold(&asked)];
+        kept.sort();
+        let plan = vec!["plan".to_owned()];
+        assert_eq!(kept, [(plan.clone(), Some(false), Vec::new(), true, Vec::new()), (plan, Some(false), vec!["later".to_owned()], true, Vec::new())]);
         window.close();
     }
 }

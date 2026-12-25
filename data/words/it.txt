@@ -685,6 +685,9 @@ Uno schermo è un desktop Olo tutto di un agente sull’host, con Chrome. Config
 A script of {} failed (code {}).
 Uno script di {} non è riuscito (codice {}).
 
+A search takes up to 32 words and filters. Use fewer or shorter words.
+Una ricerca accetta fino a 32 parole e filtri. Usa meno parole o parole più corte.
+
 A setting comes before any [repository].
 C’è un’impostazione prima della prima sezione [repository].
 
@@ -1962,6 +1965,12 @@ Armada ha ricominciato da zero
 
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
 Armada non riesce a salvare le sue impostazioni: questo host viene conservato finché non si chiude, o per sempre quando ricominci da zero.
+
+Armada couldn’t confirm which conversation {} is in.
+Armada non ha potuto confermare in quale conversazione si trova {}.
+
+Armada couldn’t confirm which conversation {} is in. Choose it in Advanced… ▸ Conversation, then try again.
+Armada non ha potuto confermare in quale conversazione si trova {}. Sceglila in Avanzate… ▸ Conversazione e riprova.
 
 Armada couldn’t put the file aside: it may not write in its folder.
 Armada non è riuscito a mettere da parte il file: non ha il permesso di scrivere nella sua cartella.
@@ -3581,6 +3590,9 @@ Se le schede di un gruppo usano più repository, all’avvio Claude Code e Codex
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
 Claude Code chiede tramite il proprio hook, che trattiene la risposta per il conto alla rovescia: riceve risposta solo un riquadro che mostra ciò che il suo hook ha chiesto.
 
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+Claude Code non può accedere da qui. Prova OAuth nel programma connesso.
+
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 Claude Code riserva alcuni comandi al controllo di una persona anche dopo che Approvazione automatica li ha consentiti, tra cui uno che elimina dalla cartella radice (/). Con Sì, Approvazione automatica risponde Sì a questi per {} dopo il conto alla rovescia, e vengono eseguiti senza chiedere a nessuno.
 
@@ -3709,6 +3721,9 @@ Fai clic e tieni premuto
 
 Click pressure:
 Pressione del clic:
+
+Click to edit location
+Fai clic per modificare la posizione
 
 Click with two fingers for a secondary click
 Usa due dita per il clic secondario
@@ -3923,8 +3938,29 @@ Tavolozza dei comandi
 Comment
 Commento
 
+Comment Menu
+Menu del commento
+
+Comment Role Agent
+agente
+
+Comment Role Lead
+principale
+
+Comment Role Person
+persona
+
+Comment on Pin
+Commenta il pin
+
 Comment:
 Commento:
+
+Comments
+Commenti
+
+Comment…
+Commenta…
 
 Compact Context
 Compatta contesto
@@ -4176,6 +4212,9 @@ Contatti
 Container images and Flatpak runtimes
 Immagini dei container e runtime di Flatpak
 
+Content filtered
+Contenuto filtrato
+
 Contents
 Contenuto
 
@@ -4221,6 +4260,9 @@ Raffreddamento
 Copied
 Copiato
 
+Copied a link to the pin “{}”.
+Copiato un collegamento al pin «{}».
+
 Copied a reference to {}.
 Riferimento a {} copiato.
 
@@ -4237,6 +4279,9 @@ other: Copiato dal terminale di {0}: {1} caratteri
 Copied references to {n} items.
 one: Riferimento a {n} elemento copiato.
 other: Riferimenti a {n} elementi copiati.
+
+Copied the pin “{}” as text.
+Copiato il pin «{}» come testo.
 
 Copied the reference to “{}”’s {}.
 Copiato il riferimento al campo {1} di “{0}”.
@@ -4264,6 +4309,9 @@ Progetto Copr
 
 Copy
 Copia
+
+Copy Activity Reference
+Copia riferimento dell’attività
 
 Copy Address
 Copia indirizzo
@@ -4342,6 +4390,9 @@ Copia informazioni sulla versione
 
 Copy a code no tab is waiting for
 Copia i codici che nessuna scheda attende
+
+Copy as Text
+Copia come testo
 
 Copy the Code That Just Came
 Copia il codice appena ricevuto
@@ -5015,6 +5066,9 @@ Eliminare questi {} backup? Verrà liberato lo spazio che occupano in esclusiva.
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
 Eliminare questo backup? Verrà liberato lo spazio che occupa in esclusiva. I file presenti anche in altri backup resteranno disponibili lì. L’eliminazione è definitiva.
 
+Delete this comment?
+Eliminare questo commento?
+
 Delete to the line's start
 Elimina fino all’inizio della riga
 
@@ -5120,6 +5174,12 @@ Eliminazione di {}: {} di {}
 
 Deleting…
 Eliminazione…
+
+Delivered to {}
+Consegnato a {}
+
+Delivered to {} · {}
+Consegnato a {} · {}
 
 Deny
 Nega
@@ -5813,6 +5873,9 @@ Modifica
 Edit Account…
 Modifica account…
 
+Edit Comment
+Modifica commento
+
 Edit Event…
 Modifica evento…
 
@@ -5991,7 +6054,7 @@ English (UK)
 Inglese (Regno Unito)
 
 English (US)
-Inglese (Stati Uniti)
+Inglese (USA)
 
 Enhancement
 Miglioramento
@@ -6644,6 +6707,9 @@ Trova un’ora libera questa settimana
 Find an app
 Trova un’app
 
+Find in Pins
+Trova nei pin
+
 Find in document
 Trova nel documento
 
@@ -7211,8 +7277,8 @@ Dai a un host Rex un proprio Token Manager con gli stessi account, così Claude�
 Give a new key
 Assegna un nuovo tasto
 
-Give compilers and linkers only spare memory
-Dai a compilatori e linker solo la memoria libera
+Background programs give up their memory first
+I programmi in background cedono per primi la memoria
 
 Give it a name.
 Assegna un nome.
@@ -7303,6 +7369,15 @@ Vai alla cartella…
 
 Go to:
 Vai a:
+
+Goes to the pin “{}”
+Porta al pin «{}»
+
+Goes to “{}” in the pin “{}”
+Porta a «{}» nel pin «{}»
+
+Goes to “{}” in this pin
+Porta a «{}» in questo pin
 
 Going:
 Partecipazione:
@@ -7457,6 +7532,9 @@ Identificativo
 Handle:
 Identificativo:
 
+Handover:
+Passaggio di consegne:
+
 Hang Up
 Riaggancia
 
@@ -7585,6 +7663,9 @@ Nascondi tutto
 
 Hide Chat List
 Nascondi elenco chat
+
+Hide Comments
+Nascondi commenti
 
 Hide Deskbar
 Nascondi Deskbar
@@ -7796,6 +7877,12 @@ Tenere meno cronologia del terminale su {}?
 Keep {n} Lines
 one: Tieni {n} riga
 other: Tieni {n} righe
+
+Kept for {} until it runs again
+Tenuto per {} finché non riparte
+
+Kept for {} until they run again
+Tenuto per {} finché non ripartono
 
 Key Type
 Tipo di chiave
@@ -8070,6 +8157,10 @@ Pollici di mercurio
 
 Include passwords and sign-ins, sealed with a password
 Includi password e accessi, protetti da una password
+
+Includes {n} files.
+one: Include {n} file.
+other: Include {n} file.
 
 Includes {}. Built {}. Your windows stay open.
 Include {}. Compilata {}. Le finestre resteranno aperte.
@@ -8566,6 +8657,9 @@ Il suo programma dice di essere in questa
 Launch options to remove · {}
 Opzioni di avvio da rimuovere · {}
 
+Looking… ({})
+Ricerca… ({})
+
 Mail closes its window once the message being sent has gone.
 Mail chiuderà la finestra appena il messaggio in invio sarà partito.
 
@@ -8596,14 +8690,47 @@ I nuovi elementi sono condivisi con gli agenti del progetto.
 Next Camera
 Fotocamera successiva
 
+Next New Comment
+Commento nuovo successivo
+
+Next Pin That Asks
+Pin successivo che chiede
+
 No Camera
 Nessuna fotocamera
+
+No Comments Yet
+Ancora nessun commento
+
+No Conversation
+Nessuna conversazione
 
 No app can use it
 Nessuna app può usarla
 
 No built-in camera
 Nessuna fotocamera integrata
+
+No readable transcript was found for the old conversation. The new harness starts without it, and reminders are kept.
+Non è stata trovata una trascrizione leggibile della conversazione precedente. Il nuovo programma si avvia senza di essa e i promemoria vengono conservati.
+
+Not delivered to {}
+Non consegnato a {}
+
+Not delivered to {}: {}
+Non consegnato a {}: {}
+
+Not delivered: {} are commands and take no messages
+Non consegnato: {} sono comandi e non ricevono messaggi
+
+Not delivered: {} has left the project
+Non consegnato: {} ha lasciato il progetto
+
+Not delivered: {} have left the project
+Non consegnato: {} hanno lasciato il progetto
+
+Not delivered: {} is a command and takes no messages
+Non consegnato: {} è un comando e non riceve messaggi
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 Non mostrata. Gli agenti potranno usarla per accedere tramite SSH quando sarà condivisa.
@@ -8656,11 +8783,20 @@ Il servizio fotocamera di Olo è attivo (olo-camera.service). Solo una pressione
 Olo’s fan curve
 Curva delle ventole di Olo
 
+Open Page
+Apri pagina
+
+Open Page…
+Apri pagina…
+
 Open Pictures Folder
 Apri la cartella Immagini
 
 Open Videos Folder
 Apri la cartella Video
+
+Opens in your browser
+Si apre nel browser
 
 Photo
 Foto
@@ -8673,6 +8809,9 @@ Chiave pubblica
 
 Reading fields…
 Lettura dei campi…
+
+Recorded Conversation · {}
+Conversazione registrata · {}
 
 Recording {}
 Registrazione {}
@@ -8695,11 +8834,32 @@ Gli elementi selezionati sono stati rimossi dalla cassaforte.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 Se rimuovi questo account, le password e le chiavi della cassaforte su questo host verranno eliminate definitivamente.
 
+Reopen
+Riapri
+
+Reopen Pin
+Riapri pin
+
 Reply withheld
 Risposta trattenuta
 
 Reply withheld by the provider
 Risposta trattenuta dal fornitore
+
+Reported Conversation · {}
+Conversazione segnalata · {}
+
+Resolve
+Risolvi
+
+Resolve Pin
+Risolvi pin
+
+Resolved
+Risolti
+
+Resolved by {} · {}
+Risolto da {} · {}
 
 Reveal
 Mostra
@@ -8724,6 +8884,9 @@ other: La cronologia del terminale su {} ora è di {n} righe.
 Select an item above to see its fields here.
 Seleziona un elemento sopra per vederne qui i campi.
 
+Send Comment
+Commenta
+
 Setting up the Vault service…
 Configurazione del servizio cassaforte…
 
@@ -8732,6 +8895,22 @@ Condividi per
 
 Share with project’s agents
 Condividi con gli agenti del progetto
+
+Show Comments
+Mostra commenti
+
+Show Fewer
+Mostra meno
+
+Show Pins
+Mostra pin
+
+Show the pin
+Mostra il pin
+
+Show {n} More
+one: Mostra {n} altro
+other: Mostra altri {n}
 
 Start Recording
 Avvia registrazione
@@ -8745,11 +8924,29 @@ Quella fotocamera non è collegata.
 The Vault service and its passwords and keys stay on this host.
 Il servizio della cassaforte, le password e le chiavi restano su questo host.
 
+The agent is no longer there.
+L’agente non è più presente.
+
 The camera stopped as the video started.
 La fotocamera si è fermata all’inizio del video.
 
 The host answered something else.
 L’host ha risposto qualcos’altro.
+
+The link couldn’t be opened.
+Impossibile aprire il collegamento.
+
+The new harness receives the conversation Armada recorded for {}: {}. Reminders are kept.
+Il nuovo programma riceve la conversazione che Armada ha registrato per {}: {}. I promemoria vengono conservati.
+
+The new harness receives the conversation {} says it is in: {}. Reminders are kept.
+Il nuovo programma riceve la conversazione in cui {} dice di trovarsi: {}. I promemoria vengono conservati.
+
+The new harness starts a new conversation.
+Il nuovo programma avvia una nuova conversazione.
+
+The new harness starts a new conversation. Reminders are kept.
+Il nuovo programma avvia una nuova conversazione. I promemoria vengono conservati.
 
 The photo couldn’t be saved: {}
 Impossibile salvare la foto: {}
@@ -8778,6 +8975,9 @@ Fermato prima che venisse cambiato qualcosa.
 Install {}, which is held back?
 Installare {}, che è trattenuto?
 
+The thread keeps a line that says you deleted one.
+La discussione conserva una riga che dice che ne hai eliminato uno.
+
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 L’aggiornamento ha bisogno di {}, che pacman.conf (IgnorePkg o IgnoreGroup) o questa revisione trattiene. Senza, l’aggiornamento non si può fare.
 
@@ -8805,6 +9005,9 @@ Autoscatto
 Timer:
 Autoscatto:
 
+To comment on a pin, choose Comment… from the pin’s menu.
+Per commentare un pin, scegli Commenta… dal menu del pin.
+
 Update Olo on this computer to see this item’s other fields here.
 Aggiorna Olo su questo computer per vedere qui gli altri campi di questo elemento.
 
@@ -8826,6 +9029,12 @@ Pulire la cache dei pacchetti di pacman?
 
 Websites
 Siti web
+
+Write a comment
+Scrivi un commento
+
+Write a comment…
+Scrivi un commento…
 
 Your account can’t read {}.
 Il tuo account non può leggere {}.
@@ -8915,9 +9124,46 @@ Aggiorna il servizio
 one: {n} riga
 other: {n} righe
 
+{n} changed
+one: {n} cambiato
+other: {n} cambiati
+
+{n} comments
+one: {n} commento
+other: {n} commenti
+
 {n} interrupted downloads
 one: {n} download interrotto
 other: {n} download interrotti
+
+{n} matches
+one: {n} corrispondenza
+other: {n} corrispondenze
+
+{n} new
+one: {n} nuovo
+other: {n} nuovi
+
+{n} new comments
+one: {n} commento nuovo
+other: {n} commenti nuovi
+
+{n} pins changed since you last looked
+one: {n} pin modificato dall’ultima volta che hai guardato
+other: {n} pin modificati dall’ultima volta che hai guardato
+
+{n} updating
+one: {n} in aggiornamento
+other: {n} in aggiornamento
+
+{} are in the middle of a step. Each reads this when its step ends.
+{} sono a metà di un passo. Ognuno lo leggerà quando il suo passo finisce.
+
+{} deleted a comment · {}
+{} ha eliminato un commento · {}
+
+{} found
+{} trovate
 
 {} from {} replaces {}, which is removed.
 {} da {} sostituisce {}, che viene rimosso.
@@ -9637,6 +9883,86 @@ Avvio…
 
 Layout:
 Disposizione:
+
+Keyboard layout:
+Disposizione tastiera:
+
+Keyboard:
+Tastiera:
+
+Keyboard: {}
+Tastiera: {}
+
+This Computer: {}
+Questo computer: {}
+
+Other Layouts…
+Altre disposizioni…
+
+Keyboard Layouts
+Disposizioni di tastiera
+
+Use Layout
+Usa disposizione
+
+Rare Layouts
+Disposizioni rare
+
+No Layouts Found
+Nessuna disposizione trovata
+
+Language, country or layout
+Lingua, paese o disposizione
+
+Try a language, a country or a layout’s name.
+Prova con una lingua, un paese o il nome di una disposizione.
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+Olo non è riuscito a leggere l’elenco delle disposizioni di tastiera di questo computer.
+
+{n} layouts
+one: {n} disposizione
+other: {n} disposizioni
+
+{n} layouts. Search finds rare ones too.
+one: {n} disposizione. La ricerca trova anche quelle rare.
+other: {n} disposizioni. La ricerca trova anche quelle rare.
+
+{}: keyboards there use {} too.
+{}: anche lì le tastiere usano {}.
+
+Couldn’t load {}. Olo is using {}.
+Impossibile caricare {}. Olo sta usando {}.
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+La disposizione di questo computer ora è {}. Olo la userà al prossimo avvio. Per usarla subito, sceglila qui sopra.
+
+This computer also lists {}. To use another layout, choose it above.
+Questo computer elenca anche {}. Per usare un’altra disposizione, sceglila qui sopra.
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+Questo computer elenca {}, che non scrive dalla A alla Z. Olo sta usando Inglese (USA).
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+Questo computer elenca {}, che non scrivono dalla A alla Z. Olo sta usando Inglese (USA).
+
+The login screen uses this computer’s layout, {}.
+La schermata di accesso usa la disposizione di questo computer: {}.
+
+This computer’s keyboard is {}
+Tastiera di questo computer: {}
+
+Olo is set to English (US).
+Olo è impostato su Inglese (USA).
+
+Keep English (US)
+Mantieni Inglese (USA)
+
+“{}” uses these keys on this layout.
+“{}” usa questi tasti con questa disposizione.
+
+No key types {} on this layout.
+Con questa disposizione nessun tasto scrive {}.
 
 Lead Agent Configuration
 Configurazione dell’agente principale
@@ -10385,6 +10711,9 @@ mar
 Mark
 Contrassegno
 
+Mark Activity as Read or Unread
+Segna l’attività come letta o non letta
+
 Mark All as Read
 Segna tutto come letto
 
@@ -10970,6 +11299,9 @@ Nome
 Name looked up in
 Tempo di risoluzione del nome
 
+Name or contents
+Nome o contenuto
+
 Name or text
 Nome o testo
 
@@ -11101,6 +11433,9 @@ Nuova istanza
 
 New Item
 Nuovo elemento
+
+New Items
+Elementi nuovi
 
 New Key
 Nuova chiave
@@ -11363,6 +11698,12 @@ Ancora nessun job
 No Keypad
 Senza tastierino
 
+No Matching Items
+Nessun elemento corrispondente
+
+No Matching Items Yet
+Ancora nessun elemento corrispondente
+
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete it.
 Non sono installati binari né servizi systemd di Olo Agent Armada. Lo stato esistente è stato conservato, come richiesto. Fai clic su Rimuovi host per rimuovere questa voce da questo computer, oppure fai clic su Indietro e seleziona la casella di rimozione per eliminarlo.
 
@@ -11413,6 +11754,9 @@ Su questo host non è stata trovata alcuna installazione di Olo Agent Armada.
 
 No Other Windows
 Nessun’altra finestra
+
+No Paired Devices
+Nessun dispositivo abbinato
 
 No Project
 Nessun progetto
@@ -13649,6 +13993,12 @@ Passwords: sincronizzazione con 1Password
 Passwords’ password is used now: try again.
 Ora usa la password di Passwords. Riprova.
 
+Past Month
+Ultimo mese
+
+Past Week
+Ultima settimana
+
 Paste
 Incolla
 
@@ -15589,6 +15939,9 @@ Salva modifiche
 Save File
 Salva file
 
+Save Files
+Salva i file
+
 Save Group
 Salva gruppo
 
@@ -15844,6 +16197,9 @@ Cerca
 Search domains:
 Domini di ricerca:
 
+Search is too long
+La ricerca è troppo lunga
+
 Search:
 Cerca:
 
@@ -15855,6 +16211,9 @@ Cerca: nome, comando, user:, state:, kind:
 
 Search: names, CVEs, kind:, severity:, repo:
 Cerca: nomi, CVE, kind:, severity:, repo:
+
+Search: words, kind:, by:
+Cerca: parole, kind:, by:
 
 Search: words, kind:, result:, since:
 Cerca: parole, kind:, result:, since:
@@ -15910,6 +16269,9 @@ Sicurezza:
 Security…
 Sicurezza…
 
+Seen Items
+Elementi visti
+
 Sees this computer in
 Rileva questo computer in
 
@@ -15933,6 +16295,9 @@ Seleziona tutti gli schermi
 
 Select Last Output
 Seleziona ultimo output
+
+Select No Activity
+Non selezionare alcuna attività
 
 Select None
 Deseleziona tutto
@@ -18349,6 +18714,9 @@ L’host attendeva una scelta. Avvia di nuovo il caricamento.
 The host expected the list of files to upload. Start the upload again.
 L’host attendeva l’elenco dei file. Avvia di nuovo il caricamento.
 
+The host is still reading its older history, once after an update. This search runs again when that is done.
+L’host sta ancora leggendo la cronologia meno recente, una volta dopo un aggiornamento. Al termine, questa ricerca verrà ripetuta.
+
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 La connessione si è interrotta alla fine del caricamento. Controlla i file nella cartella.
 
@@ -19397,8 +19765,8 @@ L’operazione consente di {} e {}.
 This will {}.
 L’operazione consente di {}.
 
-Those in the Background list use only spare memory. When memory runs short, they give it up first and slow down.
-Quelli dell’elenco Sfondo usano solo la memoria libera. Quando la memoria scarseggia, la cedono per primi e rallentano.
+They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
+Rallentano quando la memoria scarseggia. Un programma già aperto conserva la sua finché non viene riavviato.
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Quei terminali potranno usare le tue chiavi finché Passwords non si blocca o fino a 10 minuti dopo l’ultimo uso. Le chiavi restano su questo computer.
@@ -20354,8 +20722,17 @@ Aggiorna helper host di Olo
 Update Olo on the host to attach files to a pin.
 Aggiorna Olo sull’host per allegare file a un pin.
 
+Update Olo on the host to copy a reference to an item.
+Aggiorna Olo sull’host per copiare un riferimento a un elemento.
+
+Update Olo on the host to mark items read.
+Aggiorna Olo sull’host per segnare gli elementi come letti.
+
 Update Olo on the host to place pins.
 Aggiorna Olo sull’host per posizionare i pin.
+
+Update Olo on the host to search Activity.
+Aggiorna Olo sull’host per cercare nell’attività.
 
 Update Olo on this computer
 Aggiorna Olo su questo computer
@@ -20366,14 +20743,23 @@ Aggiorna Olo su questo computer per allegare file a una nota.
 Update Olo on this computer to change these here.
 Aggiorna Olo su questo computer per modificarle qui.
 
+Update Olo on this computer to copy a reference to an item.
+Aggiorna Olo su questo computer per copiare un riferimento a un elemento.
+
 Update Olo on this computer to manage servers for Antigravity.
 Aggiorna Olo su questo computer per gestire i server di Antigravity.
 
 Update Olo on this computer to manage servers for Pi.
 Aggiorna Olo su questo computer per gestire i server di Pi.
 
+Update Olo on this computer to mark items read.
+Aggiorna Olo su questo computer per segnare gli elementi come letti.
+
 Update Olo on this computer to place pins.
 Aggiorna Olo su questo computer per posizionare le note.
+
+Update Olo on this computer to search Activity.
+Aggiorna Olo su questo computer per cercare nell’attività.
 
 Update Olo on this host to export non-adjacent actions.
 Aggiorna Olo su questo host per esportare azioni non consecutive.
@@ -20387,14 +20773,23 @@ Aggiorna Olo su {} per allegare file a un pin.
 Update Olo on {} to change these here.
 Aggiorna Olo su {} per modificarle qui.
 
+Update Olo on {} to copy a reference to an item.
+Aggiorna Olo su {} per copiare un riferimento a un elemento.
+
 Update Olo on {} to manage servers for Antigravity.
 Aggiorna Olo su {} per gestire i server di Antigravity.
 
 Update Olo on {} to manage servers for Pi.
 Aggiorna Olo su {} per gestire i server di Pi.
 
+Update Olo on {} to mark items read.
+Aggiorna Olo su {} per segnare gli elementi come letti.
+
 Update Olo on {} to place pins.
 Aggiorna Olo su {} per posizionare i pin.
+
+Update Olo on {} to search Activity.
+Aggiorna Olo su {} per cercare nell’attività.
 
 Update Olo on “{}” to clear a screen’s history from here.
 Aggiorna Olo su «{}» per cancellare la cronologia di uno schermo da qui.
@@ -23360,6 +23755,9 @@ il servizio di accesso non ha risposto in tempo
 the newest {}
 gli ultimi {}
 
+the newest {} found
+i {} più recenti trovati
+
 the package {}
 il pacchetto {}
 
@@ -23768,6 +24166,10 @@ other: I socket di {n} agenti sono nella cartella di runtime di un accesso, e pe
 one: {n} elemento archiviato è escluso dalla copia
 other: {n} elementi archiviati sono esclusi dalla copia
 
+{n} are new.
+one: {n} è nuovo.
+other: {n} sono nuovi.
+
 {n} backups
 one: {n} backup
 other: {n} backup
@@ -23987,6 +24389,10 @@ other: ancora {n} in attesa
 one: {n} ti aspetta
 other: {n} ti aspettano
 
+{n} new
+one: {n} nuovo
+other: {n} nuovi
+
 {n} new items in Activity
 one: {n} nuovo elemento in Attività
 other: {n} nuovi elementi in Attività
@@ -24066,10 +24472,6 @@ other: {n} pin ti aspettano
 {n} pins wait for your answer
 one: {n} pin attende la tua risposta
 other: {n} pin attendono la tua risposta
-
-{n} pins you haven’t seen
-one: {n} pin che non hai visto
-other: {n} pin che non hai visto
 
 {n} playing and shown on AirPlay receivers. Click to pause or stop them.
 one: {n} trasmissione su AirPlay. Fai clic per sospendere o interrompere.
@@ -24678,6 +25080,9 @@ impegno {}
 {} for the next {} hours
 {} per le prossime {} ore
 
+{} found so far
+Trovati finora: {}
+
 {} found · {} items searched · {}
 {} trovati · {} elementi esaminati · {}
 
@@ -24884,6 +25289,9 @@ Installazione di {} ({}, {}%). Al termine Olo userà la nuova versione. Le fines
 
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
 {} ha il controllo dei dispositivi di input. Un mouse sotto il suo controllo usa il puntatore virtuale e non riceve le impostazioni scelte qui.
+
+{} is in the middle of a step. It reads this when the step ends.
+{} è a metà di un passo. Lo leggerà quando il passo finisce.
 
 {} is installed
 {} è installato
@@ -25417,6 +25825,9 @@ other: {} ha impostato la cronologia del terminale di questo host a {n} righe.
 {} starts with these the next time it starts: it isn’t restarted for them.
 {} partirà con queste impostazioni al prossimo avvio: non viene riavviato per esse.
 
+{} starts without the old conversation. Its reminders are kept.
+{} si avvia senza la conversazione precedente. I suoi promemoria vengono conservati.
+
 {} stayed in the Trash.
 Rimasto nel cestino: {}.
 
@@ -25605,6 +26016,9 @@ Rimasto nel cestino: {}.
 
 {} {}, {}, {}
 {1} {0} {2}, {3}
+
+{} · edited
+{} · modificato
 
 {} · the fan service is stopped
 {} · il servizio delle ventole è fermo
@@ -30199,8 +30613,8 @@ Pareggia le quote di CPU
 The desktop and background work are kept apart
 Il desktop è separato dal lavoro in background
 
-This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
-La sessione è divisa in due. Compilatori e linker possono usare solo i processori e la memoria lasciati liberi dal desktop ({}, «{}»).
+This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
+La sessione è divisa in due. I programmi in background possono usare solo i processori e la memoria lasciati liberi dal desktop ({}, «{}»).
 
 The session delegation setting is installed
 L’impostazione della delega di sessione è installata
@@ -30208,11 +30622,11 @@ L’impostazione della delega di sessione è installata
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 Questa sessione non è divisa perché è iniziata prima della modifica o la schermata di accesso ha saltato la divisione. Accedi di nuovo dalla schermata di Olo. Se non cambia nulla consulta il registro (journalctl -t olo-login).
 
-Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
-La schermata di accesso di Olo può separare il desktop dal lavoro in background. Compilatori e linker usano così la CPU libera e cedono memoria per primi quando scarseggia ({}, «{}»). La correzione scrive l’impostazione che serve a systemd per rispettare la divisione nelle nuove sessioni. Accedi di nuovo o riavvia.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+La schermata di accesso di Olo può separare il desktop dal lavoro in background. I programmi in background usano così la CPU libera e cedono memoria per primi quando scarseggia ({}, «{}»). La correzione scrive l’impostazione che serve a systemd per rispettare la divisione nelle nuove sessioni. Accedi di nuovo o riavvia.
 
-Builds can't be kept apart from the desktop
-Impossibile separare le compilazioni dal desktop
+Background programs can't be kept apart from the desktop
+Impossibile separare i programmi in background dal desktop
 
 Let Olo Divide Sessions
 Consenti a Olo di dividere le sessioni
@@ -30280,14 +30694,14 @@ Il permesso di un accesso precedente dura fino alla disconnessione. Il driver In
 From an earlier login, until you log out.
 Il permesso di un accesso precedente dura fino alla disconnessione.
 
-Processor {} is kept for the window server
-Il processore {} è riservato al server delle finestre
+One core is kept for the window server
+Un core è riservato al server delle finestre
 
 Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
 Ogni tasto e ogni fotogramma passano per il ciclo e il thread di input di app_server. Solo loro usano questo core. I tuoi programmi e i servizi di sistema usano gli altri.
 
-Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
-Il processore {} è riservato al ciclo e al thread di input di app_server ({}). I tuoi programmi usano gli altri, ma aggiornamenti, indicizzazione e compilazioni di sistema possono ancora usare questo core. La correzione li sposta e fa avviare i servizi da systemd sugli altri {} processori.
+One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+Un core ({} in Monitoraggio attività) è riservato al ciclo e al thread di input di app_server ({}). I tuoi programmi usano gli altri, ma aggiornamenti, indicizzazione e compilazioni di sistema possono ancora usare questo core. La correzione li sposta e fa avviare i servizi da systemd sugli altri {} processori.
 
 The system's services can run on the window server's core
 I servizi di sistema possono usare il core del server delle finestre
@@ -30295,14 +30709,14 @@ I servizi di sistema possono usare il core del server delle finestre
 No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
 Nessun core è più riservato al server delle finestre ({}), ma systemd continua ad avviare i servizi sugli altri processori. La correzione li rende tutti disponibili.
 
-The system's services are kept off processor {}
-I servizi di sistema non possono usare il processore {}
+The system's services are kept off one core
+I servizi di sistema non possono usare un core
 
 Let Them Back
 Consenti di nuovo il core
 
-The system's services are still kept off it.
-I servizi di sistema sono ancora esclusi da questo core.
+The system’s services are still kept off one core.
+I servizi di sistema sono ancora esclusi da un core.
 
 Now: {} is scheduling.
 Scheduler attivo: {}
@@ -33438,6 +33852,9 @@ Conserva solo l’ultima notifica identica
 Layout
 Disposizione
 
+Let go at a side for half the screen, in a corner for a quarter, or at the top for all of it.
+Rilascia su un lato per metà schermo, in un angolo per un quarto o in alto per tutto lo schermo.
+
 Main windows:
 Finestre principali:
 
@@ -33497,6 +33914,9 @@ Mostra la guida al posizionamento quando trascini una scheda
 
 Skip spacing for a single auto-tiled window
 Nessuno spazio per una sola finestra affiancata automaticamente
+
+Snap at screen edges
+Aggancia ai bordi dello schermo
 
 Spacing
 Spaziatura
@@ -34613,14 +35033,77 @@ Modifica elenco…
 The nice value lasts until each program exits.
 Il valore nice resta valido fino alla chiusura di ciascun programma.
 
+Programs they start count too. You can also add one in Activity Monitor.
+Contano anche i programmi che avviano. Puoi aggiungerne altri da Monitoraggio attività.
+
+Limit background programs to some of the cores
+Limita i programmi in background ad alcuni core
+
+Performance cores
+Core ad alte prestazioni
+
+Efficiency cores
+Core ad alta efficienza
+
+Background programs need at least one core.
+I programmi in background hanno bisogno di almeno un core.
+
+Other programs can use these cores too.
+Anche gli altri programmi possono usare questi core.
+
+Other programs can use these cores too. One more performance core is kept for the window server.
+Anche gli altri programmi possono usare questi core. Un altro core ad alte prestazioni è riservato al server delle finestre.
+
+Other programs can use these cores too. One more core is kept for the window server.
+Anche gli altri programmi possono usare questi core. Un altro core è riservato al server delle finestre.
+
+These settings can’t be read or changed. Repair or remove {}.
+Queste impostazioni non si possono leggere né modificare. Ripara o rimuovi {}.
+
+Your programs can use every core.
+I tuoi programmi possono usare tutti i core.
+
+CPU {}
+CPU {}
+
+CPUs {} and {}
+CPU {} e {}
+
+started by {}
+avviato da {}
+
+background work started by {}
+lavoro in background avviato da {}
+
+background work (by its name)
+lavoro in background (dal nome)
+
+a terminal's job, busy for a minute and more
+attività di un terminale, occupata da un minuto o più
+
+Core limit
+Limite di core
+
+As background work, it runs only on {}.
+Come lavoro in background, viene eseguito solo su {}.
+
+CPUs {}
+CPU {}
+
+{} ({}): {}, as {}
+{} ({}): {}, motivo: {}
+
+Added to the Background list, but Olo isn’t lowering background work now. Turn that on?
+Aggiunto all’elenco “In background”, ma ora Olo non riduce la priorità delle attività in background. Attivare la riduzione?
+
 Condition:
 Condizione:
 
 LAVD favors short waits but may slow the desktop during heavy builds.
 LAVD riduce le attese ma può rallentare il desktop durante compilazioni pesanti.
 
-Reserved processors: {}
-Processori riservati: {}
+One core is kept. Activity Monitor shows it as {}.
+Un core è riservato. Monitoraggio attività lo mostra come {}.
 
 Turn this off if the pointer or keyboard stops responding.
 Disattiva se il puntatore o la tastiera non rispondono.
@@ -36938,3 +37421,457 @@ other: {n} sessioni remote dal blocco
 
 {}, {} to {}, {}
 {}, dalle {} a {}, {}
+
+Only a file can be shown in Quick Look.
+Solo un file può essere mostrato in Visualizzazione rapida.
+
+Home on {}
+Home su {}
+
+Not connected to {}.
+Non connesso a {}.
+
+Find stopped: {}
+Ricerca interrotta: {}
+
+Find couldn’t start.
+Impossibile avviare la ricerca.
+
+The host stopped answering partway through the download.
+L’host ha smesso di rispondere durante il download.
+
+The host sent something a download can’t read.
+L’host ha inviato qualcosa che un download non può leggere.
+
+The host sent a file it didn’t list.
+L’host ha inviato un file che non era nel suo elenco.
+
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+Il SHA-256 di un file non corrispondeva a quanto inviato dall’host. Non è stato scaricato nulla.
+
+“{}” couldn’t be replaced: {}
+Impossibile sostituire “{}”: {}
+
+“{}” couldn’t be put in place: {}.
+Impossibile spostare “{}” nella destinazione: {}.
+
+Couldn’t start the download.
+Impossibile avviare il download.
+
+{} Info
+Info su {}
+
+Find on {}
+Trova su {}
+
+Folder · more than {} items
+Cartella · più di {} elementi
+
+Quick Look downloads the file to this computer first.
+Visualizzazione rapida scarica prima il file su questo computer.
+
+Downloading from {}…
+Download da {}…
+
+Not enough room on this computer to download it.
+Spazio insufficiente su questo computer per scaricarlo.
+
+Couldn’t download “{}”
+Impossibile scaricare “{}”
+
+Olo Viewer isn’t on this computer.
+Olo Viewer non è su questo computer.
+
+Some files changed on the host while they were read and weren’t copied: {}.
+Alcuni file sono cambiati sull’host durante la lettura e non sono stati copiati: {}.
+
+Some items weren’t copied (a device, a socket or a pipe): {}.
+Alcuni elementi non sono stati copiati (un dispositivo, un socket o una pipe): {}.
+
+The originals stay on the host.
+Gli originali restano sull’host.
+
+Some originals stay on the host: {}. The others are in its Trash.
+Alcuni originali restano sull’host: {}. Gli altri sono nel suo cestino.
+
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+“{}” è cambiato sull’host dopo la copia. Nel cestino dell’host c’è la versione più recente.
+
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+Alcuni elementi sono cambiati sull’host dopo la copia. Nel cestino dell’host ci sono le versioni più recenti: {}.
+
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+Copiato, ma la connessione si è interrotta mentre l’host spostava gli originali nel suo cestino. Alcuni potrebbero essere ancora nella cartella.
+
+“{}” has a name that can’t be sent to the host.
+“{}” ha un nome che non può essere inviato all’host.
+
+Not every item was copied, so the originals stay on the host.
+Non tutti gli elementi sono stati copiati, quindi gli originali restano sull’host.
+
+Update Olo on {} to change files here.
+Aggiorna Olo su {} per modificare i file qui.
+
+Update Olo on this computer to change files here.
+Aggiorna Olo su questo computer per modificare i file qui.
+
+Files can be changed only inside the home folder on {}.
+I file si possono modificare solo nella cartella home su {}.
+
+Files can be changed only inside the home folder on this computer.
+I file si possono modificare solo nella cartella home su questo computer.
+
+Only items in the home folder can be changed here.
+Qui si possono modificare solo gli elementi nella cartella home.
+
+Empty the Trash on {}?
+Svuotare il cestino su {}?
+
+Empty the Trash on this computer?
+Svuotare il cestino su questo computer?
+
+The items in it are deleted for good.
+Gli elementi al suo interno vengono eliminati definitivamente.
+
+The Trash is empty.
+Il cestino è vuoto.
+
+Only items in the home folder can be copied.
+Si possono copiare solo gli elementi nella cartella home.
+
+{} names are already taken.
+{} nomi sono già in uso.
+
+Couldn’t copy “{}” from {}
+Impossibile copiare “{}” da {}
+
+{} of {} items
+{} di {} elementi
+
+Items of another host can’t be copied here. Copy them to this computer first.
+Gli elementi di un altro host non si possono copiare qui. Copiali prima su questo computer.
+
+Uploaded, but these couldn’t be moved to the Trash here: {}
+Caricato, ma questi elementi non si sono potuti spostare nel cestino qui: {}
+
+Not every item was uploaded, so the originals stay on this computer.
+Non tutti gli elementi sono stati caricati, quindi gli originali restano su questo computer.
+
+Update Olo on {} to find files.
+Aggiorna Olo su {} per trovare i file.
+
+Update Olo on {} to make folders.
+Aggiorna Olo su {} per creare cartelle.
+
+Update Olo on this computer to make folders.
+Aggiorna Olo su questo computer per creare cartelle.
+
+Folders can be made only inside the home folder on {}.
+Le cartelle si possono creare solo nella cartella home su {}.
+
+Folders can be made only inside the home folder on this computer.
+Le cartelle si possono creare solo nella cartella home su questo computer.
+
+The host gave an unexpected reply.
+L’host ha dato una risposta inattesa.
+
+Indexing the home folder on {}. Results may be incomplete.
+Indicizzazione della cartella home su {}. I risultati potrebbero essere incompleti.
+
+Empty Trash…
+Svuota cestino…
+
+More than {} items
+Più di {} elementi
+
+Couldn’t copy from {}: {}
+Impossibile copiare da {}: {}
+
+A name can’t contain “/”.
+Un nome non può contenere “/”.
+
+Couldn’t make a folder here: {}
+Impossibile creare una cartella qui: {}
+
+Folder · {n} items
+one: Cartella · {n} elemento
+other: Cartella · {n} elementi
+
+The {n} items in it are deleted for good.
+one: L’elemento al suo interno viene eliminato definitivamente.
+other: I {n} elementi al suo interno vengono eliminati definitivamente.
+
+Copying
+Copia in corso
+
+Moving
+Spostamento
+
+Duplicating
+Duplicazione
+
+Changing Files
+Modifica dei file
+
+Copy Queued
+Copia in coda
+
+Move Queued
+Spostamento in coda
+
+Duplicate Queued
+Duplicazione in coda
+
+Download Queued
+Download in coda
+
+Empty Trash Queued
+Svuotamento del cestino in coda
+
+Change Queued
+Modifica in coda
+
+Copy Name Conflicts
+Conflitti nella copia
+
+Move Name Conflicts
+Conflitti nello spostamento
+
+Download Name Conflicts
+Conflitti nel download
+
+Undo in File Manager
+Annulla nel gestore file
+
+Redo in File Manager
+Ripristina nel gestore file
+
+Calculating…
+Calcolo in corso…
+
+Host:
+Host:
+
+Owner:
+Proprietario:
+
+Cut Files
+Taglia file
+
+Created:
+Creato:
+
+Modified:
+Modificato:
+
+Permissions:
+Permessi:
+
+Link to:
+Collegamento a:
+
+A path in this download is longer than 4,096 bytes.
+Un percorso di questo download supera i 4.096 byte.
+
+New folders can be made only in your home on this host.
+Le nuove cartelle si possono creare solo nella tua cartella home su questo host.
+
+Nothing was replaced, because the host’s Trash can’t be used. {}
+Non è stato sostituito nulla, perché il cestino dell’host non si può usare. {}
+
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+Non è stato sostituito nulla, perché questa cartella è su un disco diverso da quello del cestino dell’host. Scegli Mantieni entrambi.
+
+That’s more than {} items at once. Choose fewer.
+Sono più di {} elementi alla volta. Scegline meno.
+
+The Trash on this host can’t be made: {}.
+Il cestino di questo host non si può creare: {}.
+
+The Trash on this host can’t be opened: {}
+Il cestino di questo host non si può aprire: {}
+
+The Trash on this host can’t take a record: {}.
+Il cestino di questo host non può registrare l’elemento: {}.
+
+The Trash on this host has no free name left for it.
+Nel cestino di questo host non resta alcun nome libero per l’elemento.
+
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+Il cestino di questo host porta fuori dalla tua cartella home, quindi da qui non vi viene spostato nulla.
+
+The Trash’s own folders can’t be changed from here.
+Le cartelle proprie del cestino non si possono modificare da qui.
+
+The folder couldn’t be made: {}.
+Non è stato possibile creare la cartella: {}.
+
+The host couldn’t finish the download. {}.
+L’host non è riuscito a completare il download. {}.
+
+The host couldn’t read what was asked of it. Start the download again.
+L’host non è riuscito a leggere la richiesta. Avvia di nuovo il download.
+
+The host’s list of the items to download is damaged, so nothing was downloaded.
+L’elenco dell’host con gli elementi da scaricare è danneggiato, quindi non è stato scaricato nulla.
+
+The record of where “{}” came from is damaged.
+La registrazione della posizione originale di “{}” è danneggiata.
+
+There’s already an item named “{}” in this folder.
+In questa cartella c’è già un elemento chiamato “{}”.
+
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+Nella posizione originale c’è già un elemento chiamato “{}”, quindi è rimasto nel cestino.
+
+There’s no Trash on this host yet.
+Su questo host non c’è ancora un cestino.
+
+There’s no free name left for “{}” in this folder.
+In questa cartella non resta alcun nome libero per “{}”.
+
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+La posizione originale di “{}” non è registrata, quindi non si può rimettere a posto: {}.
+
+There’s nothing at {}.
+Non c’è nulla in {}.
+
+This download has more than 100,000 items. Download fewer at a time.
+Questo download ha più di 100.000 elementi. Scaricane meno alla volta.
+
+This download has more than 128 folder levels. Download a folder farther down.
+Questo download ha più di 128 livelli di cartelle. Scarica una cartella più interna.
+
+This download has more than 32 MiB of names. Download fewer at a time.
+Questo download ha più di 32 MiB di nomi. Scaricane meno alla volta.
+
+This download is more than 16 TiB. Download fewer at a time.
+Questo download supera i 16 TiB. Scaricane meno alla volta.
+
+This host’s home can’t be opened: {}.
+La cartella home di questo host non si può aprire: {}.
+
+Where “{}” came from is on another disk now, so it was left in the Trash.
+La posizione originale di “{}” ora è su un altro disco, quindi è rimasto nel cestino.
+
+You don’t have permission to make a folder in ~/{}.
+Non hai il permesso di creare una cartella in ~/{}.
+
+You don’t have permission to open {}.
+Non hai il permesso di aprire {}.
+
+Your home folder itself can’t be changed from here.
+La cartella home stessa non si può modificare da qui.
+
+Your whole home can’t be downloaded at once. Choose the items in it.
+Non si può scaricare l’intera cartella home in una volta. Scegli gli elementi che contiene.
+
+{} isn’t in a folder: part of the way there is a file.
+{} non è in una cartella: una parte del percorso è un file.
+
+{} leads out of your home, to {}: only your home on this host is shown here.
+{} porta fuori dalla tua cartella home, in {}: qui si mostra solo la tua cartella home su questo host.
+
+{} leads through links that go round in a loop.
+{} passa per collegamenti che girano in tondo.
+
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{} non è più una cartella, quindi “{}” non si può rimettere lì.
+
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+~/{} non è una cartella, quindi il cestino di questo host non si può usare.
+
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+“{}” proviene da {}, fuori dalla tua cartella home su questo host, quindi da qui non viene rimesso a posto.
+
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+“{}” non può essere un nome: un nome non contiene “/”, non è “.” o “..” e ha al massimo 255 byte.
+
+“{}” can’t be copied into itself.
+“{}” non si può copiare dentro sé stesso.
+
+“{}” can’t be moved into itself.
+“{}” non si può spostare dentro sé stesso.
+
+“{}” changed as it was copied.
+“{}” è cambiato durante la copia.
+
+“{}” couldn’t be copied: {}.
+Impossibile copiare “{}”: {}.
+
+“{}” couldn’t be moved to the Trash: {}.
+Impossibile spostare “{}” nel cestino: {}.
+
+“{}” couldn’t be moved: {}.
+Impossibile spostare “{}”: {}.
+
+“{}” couldn’t be put back: {}.
+Impossibile rimettere a posto “{}”: {}.
+
+“{}” couldn’t be removed: {}.
+Impossibile rimuovere “{}”: {}.
+
+“{}” couldn’t be renamed: {}.
+Impossibile rinominare “{}”: {}.
+
+“{}” holds another disk’s folder, so it isn’t removed from here.
+“{}” contiene la cartella di un altro disco, quindi da qui non viene rimosso.
+
+“{}” holds folders nested more than 128 deep.
+“{}” contiene cartelle annidate per più di 128 livelli.
+
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+“{}” contiene cartelle annidate per più di 256 livelli, quindi da qui non viene rimosso.
+
+“{}” is in the Trash already.
+“{}” è già nel cestino.
+
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+“{}” è su un disco diverso da quello del cestino della tua cartella home, quindi non si può spostare nel cestino.
+
+“{}” isn’t in the Trash any more.
+“{}” non è più nel cestino.
+
+“{}” isn’t the item it was, so it was left as it is.
+“{}” non è più lo stesso elemento, quindi è stato lasciato com’è.
+
+The first {} items found. Type more to narrow the search.
+I primi {} elementi trovati. Scrivi di più per restringere la ricerca.
+
+The names of these items are too long to send together. Choose fewer.
+I nomi di questi elementi sono troppo lunghi per inviarli insieme. Scegline meno.
+
+Some items couldn’t be read on the host and weren’t copied: {}.
+Non è stato possibile leggere alcuni elementi sull’host, che quindi non sono stati copiati: {}.
+
+Couldn’t copy from {}. Copy the items there again.
+Impossibile copiare da {}. Copia di nuovo gli elementi lì.
+
+Update Olo on this computer to find files.
+Aggiorna Olo su questo computer per trovare i file.
+
+Indexing the home folder. Results may be incomplete.
+Indicizzazione della cartella home. I risultati potrebbero essere incompleti.
+
+Not connected to this computer.
+Non connesso a questo computer.
+
+Couldn’t copy “{}”
+Impossibile copiare “{}”
+
+No items
+Nessun elemento
+
+{} couldn’t be read: {}.
+{} non si è potuto leggere: {}.
+
+“{}” can’t be moved to the Trash: its path is too long.
+“{}” non si può spostare nel cestino: il suo percorso è troppo lungo.
+
+They couldn’t be read there.
+one: Non è stato possibile leggerlo lì.
+other: Non è stato possibile leggerli lì.
+
+They changed while they were read.
+one: È cambiato durante la lettura.
+other: Sono cambiati durante la lettura.

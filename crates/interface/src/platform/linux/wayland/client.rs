@@ -52,6 +52,8 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 use xkbcommon::xkb::ffi::XKB_KEYMAP_FORMAT_TEXT_V1;
 use xkbcommon::xkb::{self, KEYMAP_COMPILE_NO_FLAGS, Keycode};
 
+use olo_protocol::letters;
+
 use super::{
     display::WaylandDisplay,
     window::{ImeInput, WaylandWindowStatePtr},
@@ -66,7 +68,9 @@ use crate::{
 use crate::{
     SharedString,
     platform::linux::{
-        LinuxClient, get_xkb_compose_state, is_within_click_distance, read_fd,
+        LinuxClient, get_xkb_compose_state, is_within_click_distance,
+        layout::{self, MIN_KEYCODE},
+        read_fd,
         wayland::{
             clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
             cursor::Cursor,
@@ -75,9 +79,6 @@ use crate::{
         },
     },
 };
-
-/// Used to convert evdev scancode to xkb scancode
-const MIN_KEYCODE: u32 = 8;
 
 const UNKNOWN_KEYBOARD_LAYOUT_NAME: SharedString = SharedString::new_static("unknown");
 
@@ -345,7 +346,10 @@ impl PendingIme {
             // Some input methods also handle ordinary letter keys. Keep
             // those available to shortcuts outside a composition.
             if text.len() == 1 && !was_composing && self.marked.is_none() {
-                window.handle_input(PlatformInput::KeyDown(KeyDownEvent { keystroke: Keystroke { modifiers: Modifiers::default(), key: text.clone(), key_char: Some(text) }, is_held: false }));
+                window.handle_input(PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke: Keystroke { modifiers: Modifiers::default(), key: text.clone(), key_char: Some(text), names: None, composing: false },
+                    is_held: false,
+                }));
             } else {
                 window.handle_ime(ImeInput::InsertText(text));
             }
@@ -1089,17 +1093,16 @@ impl WaylandClientStatePtr {
             let layout_idx = keymap_state.serialize_layout(xkbcommon::xkb::STATE_LAYOUT_EFFECTIVE);
             let keymap = keymap_state.get_keymap();
             let layout_name = keymap.layout_get_name(layout_idx);
-            let changed = layout_name != state.keyboard_layout.name();
-            if changed {
+            let letters = letters::Letters::of(layout::typed(&keymap, layout_idx));
+            if layout_name != state.keyboard_layout.name() {
                 state.keyboard_layout = LinuxKeyboardLayout::new(layout_name.to_string().into());
             }
-            changed
+            letters::set_current(letters)
         } else {
-            let changed = &UNKNOWN_KEYBOARD_LAYOUT_NAME != state.keyboard_layout.name();
-            if changed {
+            if UNKNOWN_KEYBOARD_LAYOUT_NAME != state.keyboard_layout.name() {
                 state.keyboard_layout = LinuxKeyboardLayout::new(UNKNOWN_KEYBOARD_LAYOUT_NAME);
             }
-            changed
+            false
         };
 
         if changed && let Some(mut callback) = state.common.callbacks.keyboard_layout_change.take() {
@@ -2481,11 +2484,15 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 match key_state {
                     wl_keyboard::KeyState::Pressed if !keysym.is_modifier_key() => {
                         let mut keystroke = Keystroke::from_xkb(keymap_state, state.modifiers, keycode);
-                        if let Some(mut compose) = state.compose_state.take() {
+                        // (A shortcut's key is no accent: ⌘^ is Back on a
+                        // French keyboard, and the next letter is its own.)
+                        let chord = keystroke.modifiers.control || keystroke.modifiers.alt || keystroke.modifiers.platform;
+                        if !chord && let Some(mut compose) = state.compose_state.take() {
                             compose.feed(keysym);
                             match compose.status() {
                                 xkb::Status::Composing => {
                                     keystroke.key_char = None;
+                                    keystroke.composing = true;
                                     state.pre_edit_text = compose.utf8().or(Keystroke::underlying_dead_key(keysym));
                                     let pre_edit = state.pre_edit_text.clone().unwrap_or(String::default());
                                     drop(state);
@@ -2512,6 +2519,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                                         focused_window.handle_ime(ImeInput::SetMarkedText(current_key));
                                     }
                                     compose.feed(keysym);
+                                    keystroke.composing = compose.status() == xkb::Status::Composing;
                                     state = client.borrow_mut();
                                 }
                                 _ => {}

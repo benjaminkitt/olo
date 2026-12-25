@@ -221,7 +221,8 @@ impl Daemon {
     /// lists it: each item's line and how it stands, every one leading to agent `a`'s
     /// Conversation section.
     fn asked_to_choose(&self) -> Vec<(String, ActivityState)> {
-        let asked = Request::ActivityList { tree_id: "t".into(), kinds: vec![ActivityKind::WantsYou], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 };
+        let asked =
+            Request::ActivityList { tree_id: "t".into(), kinds: vec![ActivityKind::WantsYou], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0, counts: false };
         let Some(ResponseData::Activity(page)) = self.ok(asked).data else { panic!("no Activity") };
         page.items
             .into_iter()

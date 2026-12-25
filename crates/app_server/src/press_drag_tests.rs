@@ -13,7 +13,7 @@ use crate::{
     test_panels::{HEIGHT, Rig, TestBackend, WIDTH, isolated},
     touch_screens::TouchDevice,
 };
-use olo_protocol::{DragKey, Frame, OutputConfig, Request, SyntheticEvent as Input, Tile, WindowingMode};
+use olo_protocol::{DragKey, Frame, OutputConfig, Request, SyntheticEvent as Input, Tile, TilingLayout, WindowingMode};
 use smithay::{
     backend::input::DeviceCapability,
     input::pointer::{CursorIcon, CursorImageStatus},
@@ -1134,6 +1134,405 @@ fn escape_ends_a_fingers_move_and_holds_the_finger() {
         assert_eq!(frame(&rig, &window), home, "the finger moved it again");
         rig.up(&screen, Some(0));
         assert!(matches!(app.take_touch(&mut rig)[..], [Touch::Up(_)]), "its app heard more than the finger lifting");
+    });
+}
+
+/// With “Snap at screen edges” on, a finger working the pointer takes a
+/// window by its tab to the screen's edge, where the outline shows, and
+/// the touch screen calls the finger off: the window goes back where it
+/// was, as Escape puts it, and isn't placed at the edge.
+#[test]
+fn a_finger_called_off_at_an_edge_puts_the_window_back() {
+    isolated("input_handler::press_drag_tests::a_finger_called_off_at_an_edge_puts_the_window_back", || {
+        let mut rig = Rig::start();
+        rig.state.settings.tiling.edge_snap = Some(true);
+        let screen = test_touch_device(1, "left", "DSI-1");
+        rig.add(&screen);
+        let (mut app, window) = framed_at(&mut rig, Frame { x: 200, y: 100, width: 300, height: 200 });
+        let home = frame(&rig, &window);
+        let tab = window.decoration().tab_layout(&window.window_label(), window.content_size());
+        let on_tab = (f64::from(home.loc.x + tab.x + tab.width / 2), f64::from(home.loc.y + 8));
+        finger_down(&mut rig, &screen, on_tab);
+        finger_to(&mut rig, &screen, (on_tab.0 + 10.0, on_tab.1 + 5.0));
+        rig.step();
+        finger_to(&mut rig, &screen, (on_tab.0 + 30.0, on_tab.1 + 20.0));
+        assert_eq!(rig.state.moving_in_hand().as_ref(), Some(&window), "the finger isn't moving the window by its tab");
+        finger_to(&mut rig, &screen, (10.0, f64::from(HEIGHT) / 2.0));
+        assert_eq!(rig.state.snap_info().zone.as_deref(), Some("Left"), "the finger 10 points from the left edge shows its outline");
+
+        let event = Ev { device: screen.clone(), time: 2000, data: crate::input_thread::TouchOf { slot: smithay::backend::input::TouchSlot::from(Some(0)) } };
+        rig.state.on_touch_cancel::<Threaded>(screen.touch_id(), event);
+        settle(&mut rig, &mut app, &window);
+        assert!(rig.state.snap_info().window.is_none(), "the outline outlived the finger");
+        assert_eq!(frame(&rig, &window), home, "called off at the edge, the window isn't back where it was");
+    });
+}
+
+/// A finger working the pointer has its band at the screen's edge (16
+/// points) however it takes the window: by its tab, from inside with the
+/// drag key held, or by a bundle's tab. The last two begin their move as
+/// the button goes down, before the seat has the press.
+#[test]
+fn a_finger_has_its_band_at_an_edge_however_it_takes_the_window() {
+    isolated("input_handler::press_drag_tests::a_finger_has_its_band_at_an_edge_however_it_takes_the_window", || {
+        for by in ["the drag key", "a bundle's tab"] {
+            let mut rig = Rig::start();
+            rig.state.settings.tiling.edge_snap = Some(true);
+            let screen = test_touch_device(1, "left", "DSI-1");
+            rig.add(&screen);
+            let (_apps, at): (Vec<Window>, (f64, f64)) = if by == "the drag key" {
+                let (app, window) = framed_at(&mut rig, Frame { x: 200, y: 100, width: 300, height: 200 });
+                input(&mut rig, Input::Key { key: ALT, pressed: true });
+                (vec![app], middle(&rig, &window))
+            } else {
+                let (clients, _) = super::bundle_input_tests::bundle(&mut rig);
+                let front = rig.state.focused_bundle().expect("the bundle's panel is open");
+                rig.state.restore(&front);
+                rig.state.sync_groups();
+                assert_eq!(rig.state.focused_bundle(), None, "the panel closed");
+                rig.state.space.map_element(front.clone(), (200, 100), true);
+                (clients.into(), (top(&rig, &front) + Point::from((12, 8))).to_f64().into())
+            };
+            finger_down(&mut rig, &screen, at);
+            finger_to(&mut rig, &screen, (at.0 - 20.0, at.1 + 15.0));
+            finger_to(&mut rig, &screen, (at.0 - 40.0, at.1 + 30.0));
+            assert!(rig.state.moving_in_hand().is_some(), "{by}: the finger isn't moving the window");
+            assert_eq!(rig.state.snap_info().zone, None, "{by}: away from the edges");
+            finger_to(&mut rig, &screen, (10.0, f64::from(HEIGHT) / 2.0));
+            assert_eq!(rig.state.snap_info().zone.as_deref(), Some("Left"), "{by}: the finger 10 points from the left edge");
+            rig.up(&screen, Some(0));
+        }
+    });
+}
+
+/// `count` windows on the first panel, each its own app's, then tiled by
+/// Auto-Tiling, each drawn as large as its tile.
+fn auto_tiles(rig: &mut Rig, count: i32) -> Vec<(Window, WindowElement)> {
+    let mut tiles: Vec<(Window, WindowElement)> = Vec::new();
+    // (Even numbers open on the first panel.)
+    for n in (0..count).map(|n| n * 2) {
+        let app = Window::framed(rig, n);
+        tiles.push(placed(rig, app, n, Frame { x: 20 * n, y: 20 * n, width: 200, height: 160 }));
+    }
+    let output = rig.panels[0].name();
+    rig.ask(&Request::SetWindowingMode { mode: WindowingMode::AutoTiling, workspace: None, output: Some(output) });
+    all_drawn(rig, &mut tiles);
+    for (_, w) in &tiles {
+        assert!(rig.state.auto_tiled(w), "{} isn't a tile", w.app_id());
+    }
+    tiles
+}
+
+/// Every one of `tiles` drawn as it was last asked, and in its place.
+fn all_drawn(rig: &mut Rig, tiles: &mut [(Window, WindowElement)]) {
+    for _ in 0..3 {
+        tiles.iter_mut().for_each(|(app, w)| settle(rig, app, w));
+    }
+}
+
+/// A tile held at an edge of the screen: each frame then looks whether a
+/// tile's least size has changed, and where a window is on screen (a
+/// search through them all) is asked once a window at most, however many
+/// apps the tiles are.
+#[test]
+fn a_frame_with_a_tile_held_at_an_edge_looks_for_each_window_once_at_most() {
+    isolated("input_handler::press_drag_tests::a_frame_with_a_tile_held_at_an_edge_looks_for_each_window_once_at_most", || {
+        let mut rig = Rig::start();
+        rig.state.settings.tiling.edge_snap = Some(true);
+        let tiles = auto_tiles(&mut rig, 6);
+        let from = middle(&rig, &tiles[5].1);
+        press_with_alt(&mut rig, from);
+        to(&mut rig, from.0 - 30.0, from.1 + 10.0);
+        to(&mut rig, 0.0, f64::from(HEIGHT) / 2.0);
+        assert_eq!(rig.state.snap_info().zone.as_deref(), Some("Left"));
+
+        crate::desktop::displays_looked_up();
+        rig.state.snap_tick();
+        let looked = crate::desktop::displays_looked_up();
+        assert!(looked <= tiles.len(), "{looked} windows looked for in a frame, of {}", tiles.len());
+    });
+}
+
+/// The key of the guide's letter for `place`, as the guide is now.
+fn letter_for(rig: &Rig, place: &str) -> u32 {
+    let pads = rig.state.snap_info().pads;
+    let pad = pads.iter().find(|p| p.place == place).unwrap_or_else(|| panic!("no letter for {place}: {pads:?}"));
+    let letter = pad.letter.to_ascii_lowercase().chars().next();
+    (0..128).find(|k| olo_protocol::letters::current().letter(*k) == letter).expect("its key")
+}
+
+/// The guide's letter for a window that has closed, pressed before the
+/// guide has left it out: there is nothing to trade places with, and the
+/// tile in hand is let go where the pointer is, over another tile, which
+/// it does trade places with.
+#[test]
+fn a_letter_for_a_window_that_has_closed_lets_go_where_the_pointer_is() {
+    isolated("input_handler::press_drag_tests::a_letter_for_a_window_that_has_closed_lets_go_where_the_pointer_is", || {
+        let mut rig = Rig::start();
+        let mut tiles = auto_tiles(&mut rig, 3);
+        // The main window on the left, held over one of the two beside it.
+        tiles.sort_by_key(|(_, w)| frame(&rig, w).loc.x);
+        let (held, under) = (tiles[0].1.clone(), tiles[1].1.clone());
+        let (from, over) = (middle(&rig, &held), middle(&rig, &under));
+        assert!(from.0 < over.0);
+        press_with_alt(&mut rig, from);
+        to(&mut rig, over.0, over.1);
+        input(&mut rig, Input::Key { key: ALT, pressed: false });
+        let (mut closing, window) = tiles.pop().unwrap();
+        let letter = letter_for(&rig, &format!("Window {}", window.id()));
+        closing.accept_close(&mut rig);
+
+        input(&mut rig, Input::Key { key: letter, pressed: true });
+        assert_eq!(rig.state.moving_in_hand(), None, "still in hand");
+        all_drawn(&mut rig, &mut tiles);
+        assert!(frame(&rig, &under).loc.x < frame(&rig, &held).loc.x, "they haven't traded places");
+        button(&mut rig, BTN_LEFT, false);
+    });
+}
+
+/// A letter that is on the guide no more, pressed before a frame has shown
+/// that: Auto-Tiling is off now, so there is no slot to unlock. It is
+/// typed, and the window stays in hand.
+#[test]
+fn a_letter_goes_by_the_mode_there_is_before_a_frame_shows_it() {
+    isolated("input_handler::press_drag_tests::a_letter_goes_by_the_mode_there_is_before_a_frame_shows_it", || {
+        let mut rig = Rig::start();
+        let mut tiles = auto_tiles(&mut rig, 2);
+        let held = tiles[0].1.clone();
+        rig.request_ok(Request::LockSlot { id: held.id(), tile: Some(Tile::Left) });
+        all_drawn(&mut rig, &mut tiles);
+        let from = middle(&rig, &held);
+        press_with_alt(&mut rig, from);
+        to(&mut rig, from.0 + 40.0, from.1 + 30.0);
+        input(&mut rig, Input::Key { key: ALT, pressed: false });
+        let letter = letter_for(&rig, "Unlock");
+        let output = rig.panels[0].name();
+        rig.ask(&Request::SetWindowingMode { mode: WindowingMode::Standard, workspace: None, output: Some(output) });
+
+        assert!(!rig.state.snap_key(letter, true), "the letter was taken");
+        assert_eq!(rig.state.moving_in_hand().as_ref(), Some(&held), "the letter ended the move");
+        button(&mut rig, BTN_LEFT, false);
+    });
+}
+
+/// A tile that only moves in a new arrangement waits for its neighbours
+/// to draw their new sizes, to land with them. Taken by the pointer
+/// meanwhile, it stays in hand as they draw, and isn't moved to where the
+/// arrangement had it.
+#[test]
+fn a_tile_taken_while_its_neighbours_are_still_to_draw_stays_in_hand() {
+    isolated("input_handler::press_drag_tests::a_tile_taken_while_its_neighbours_are_still_to_draw_stays_in_hand", || {
+        let mut rig = Rig::start();
+        rounds_wait(&mut rig);
+        let mut tiles = auto_tiles(&mut rig, 3);
+        let held = tiles[0].1.clone();
+        let lock = |rig: &mut Rig, tile| rig.request_ok(Request::LockSlot { id: held.id(), tile: Some(tile) });
+        lock(&mut rig, Tile::TopLeft);
+        all_drawn(&mut rig, &mut tiles);
+        lock(&mut rig, Tile::TopRight);
+        assert!(rig.state.in_round() && rig.state.round_moving(&held), "it doesn't wait for its neighbours to draw");
+
+        let from = middle(&rig, &held);
+        press_with_alt(&mut rig, from);
+        to(&mut rig, from.0 + 40.0, from.1 + 30.0);
+        assert_eq!(rig.state.moving_in_hand().as_ref(), Some(&held));
+        let in_hand = frame(&rig, &held);
+        for _ in 0..3 {
+            tiles.iter_mut().for_each(|(app, _)| app.sync(&mut rig));
+        }
+        assert!(!rig.state.in_round(), "its neighbours haven't drawn");
+        assert_eq!(frame(&rig, &held), in_hand, "pulled out of the hand that holds it");
+        let_go(&mut rig);
+    });
+}
+
+/// A tile asked for a few sizes before its app draws the first, the last
+/// one as large as it is now: it is moved as its app draws them, not at
+/// once as if nothing were on its way (it was drawn at the first size in
+/// the last one's place).
+#[test]
+fn a_tile_goes_to_a_slot_as_large_only_once_its_app_has_drawn() {
+    isolated("input_handler::press_drag_tests::a_tile_goes_to_a_slot_as_large_only_once_its_app_has_drawn", || {
+        let mut rig = Rig::start();
+        rounds_wait(&mut rig);
+        let mut tiles = auto_tiles(&mut rig, 1);
+        let (app, window) = &mut tiles[0];
+        let lock = |rig: &mut Rig, tile| rig.request_ok(Request::LockSlot { id: window.id(), tile: Some(tile) });
+        lock(&mut rig, Tile::Left);
+        settle(&mut rig, app, window);
+        let left = frame(&rig, window);
+
+        // (The last slot twice: laid out again, as when another window
+        // opens.)
+        for tile in [Tile::BottomLeft, Tile::Right, Tile::Right] {
+            lock(&mut rig, tile);
+        }
+        // The round they wait for runs out of time.
+        rig.state.round_shown();
+        assert_eq!(frame(&rig, window), left, "moved before its app has drawn");
+        for _ in 0..3 {
+            app.sync(&mut rig);
+        }
+        let right = frame(&rig, window);
+        assert!(right.loc.x > left.loc.x + left.size.w && right.size == left.size, "{right:?}, from {left:?}");
+    });
+}
+
+/// Taken out of a half in Standard mode, a window glides back to its own
+/// size. Let go meanwhile on the next display, which tiles by itself, it
+/// goes where it is let go: into the slot whose outline shows, though at
+/// its own size most of it would still be over the display it came from;
+/// or among the tiles, though most of it is still there.
+#[test]
+fn a_window_let_go_on_the_next_display_before_it_has_its_own_size_is_tiled_there() {
+    isolated("input_handler::press_drag_tests::a_window_let_go_on_the_next_display_before_it_has_its_own_size_is_tiled_there", || {
+        let mut rig = Rig::start();
+        rounds_wait(&mut rig);
+        rig.state.settings.tiling.edge_snap = Some(true);
+        // (Odd numbers open on the second panel.)
+        let own = Frame { x: WIDTH + 20, y: 60, width: 500, height: 200 };
+        let app = Window::framed(&mut rig, 1);
+        let (mut app, window) = placed(&mut rig, app, 1, own);
+        let first = rig.panels[0].clone();
+        let mode = |rig: &mut Rig, mode| rig.ask(&Request::SetWindowingMode { mode, workspace: None, output: Some(first.name()) });
+        // (Where one tile has the whole display.)
+        rig.request_ok(Request::SetTilingLayout { layout: TilingLayout::Halves, workspace: None, output: Some(first.name()) });
+        for (at, zone) in [((f64::from(WIDTH) - 20.0, 0.0), Some("TopRight")), ((300.0, 200.0), None)] {
+            mode(&mut rig, WindowingMode::Standard);
+            rig.request_ok(Request::Place { id: window.id(), frame: own });
+            settle(&mut rig, &mut app, &window);
+            rig.state.tile_window(&window, Tile::Left);
+            settle(&mut rig, &mut app, &window);
+            let half = frame(&rig, &window);
+            assert!(half.loc.x >= WIDTH && half.size.w < 400, "in the second panel's left half: {half:?}");
+            mode(&mut rig, WindowingMode::AutoTiling);
+
+            // Held near its left side.
+            let from = (f64::from(half.loc.x + 30), f64::from(half.loc.y + half.size.h / 2));
+            press_with_alt(&mut rig, from);
+            to(&mut rig, from.0 + 10.0, from.1 + 10.0);
+            to(&mut rig, at.0, at.1);
+            let snap = rig.state.snap_info();
+            assert_eq!(snap.zone.as_deref(), zone);
+            let (going, _) = rig.state.glide_goal(&window).expect("on its way to its own size");
+            let on_first = |r: Rectangle<i32, Logical>| r.loc.x + r.size.w / 2 < WIDTH;
+            assert!(going.size.w == own.width && on_first(going) == zone.is_none() && !on_first(frame(&rig, &window)), "to {going:?} from {half:?}");
+            let_go(&mut rig);
+            for _ in 0..3 {
+                settle(&mut rig, &mut app, &window);
+            }
+            let area = rig.state.tile_area(&first).unwrap();
+            let there = snap.outline.map_or(area, |o| Rectangle::new((o.x, o.y).into(), (o.width, o.height).into()));
+            assert_eq!(frame(&rig, &window), there, "let go at {at:?}");
+            assert_eq!((rig.state.auto_tiled(&window), rig.state.locked_slot_of(&window)), (true, zone.map(|_| Tile::TopRight)));
+            assert!(!app.resizing(&mut rig), "in its tile, it's still told it's being resized");
+        }
+    });
+}
+
+/// Let go on an auto-tiling panel near the seam, its tile is wider than it
+/// is: at that size, where it was let go, its middle would be over the next
+/// panel. It is a tile of the panel it was let go on from the start.
+#[test]
+fn a_window_let_go_near_the_seam_stays_in_the_tiles_of_that_panel() {
+    isolated("input_handler::press_drag_tests::a_window_let_go_near_the_seam_stays_in_the_tiles_of_that_panel", || {
+        let mut rig = Rig::start();
+        rounds_wait(&mut rig);
+        // (Odd numbers open on the second panel.)
+        let own = Frame { x: WIDTH + 20, y: 60, width: 300, height: 200 };
+        let app = Window::framed(&mut rig, 1);
+        let (mut app, window) = placed(&mut rig, app, 1, own);
+        let first = rig.panels[0].clone();
+        rig.request_ok(Request::SetTilingLayout { layout: TilingLayout::Halves, workspace: None, output: Some(first.name()) });
+        rig.ask(&Request::SetWindowingMode { mode: WindowingMode::AutoTiling, workspace: None, output: Some(first.name()) });
+        let from = (f64::from(own.x + 150), f64::from(own.y + 100));
+        press_with_alt(&mut rig, from);
+        to(&mut rig, from.0 - 10.0, from.1 + 10.0);
+        to(&mut rig, f64::from(WIDTH) - 40.0, 200.0);
+        let_go(&mut rig);
+        assert!(rig.state.auto_tiled(&window), "let go, before its app has drawn");
+        settle(&mut rig, &mut app, &window);
+        let area = rig.state.tile_area(&first).unwrap();
+        assert_eq!((rig.state.auto_tiled(&window), frame(&rig, &window)), (true, area));
+    });
+}
+
+/// Taken again while Escape glides it back to its slot, a tile let go at
+/// the other edge is in that slot, as large, and stays there: its way back
+/// is over.
+#[test]
+fn a_tile_taken_as_it_glides_back_stays_in_the_slot_it_is_let_go_at() {
+    isolated("input_handler::press_drag_tests::a_tile_taken_as_it_glides_back_stays_in_the_slot_it_is_let_go_at", || {
+        let mut rig = Rig::start();
+        rounds_wait(&mut rig);
+        rig.state.settings.tiling.edge_snap = Some(true);
+        let mut tiles = auto_tiles(&mut rig, 1);
+        let (app, window) = &mut tiles[0];
+        rig.request_ok(Request::LockSlot { id: window.id(), tile: Some(Tile::Right) });
+        for _ in 0..3 {
+            settle(&mut rig, app, window);
+        }
+        let from = middle(&rig, window);
+        press_with_alt(&mut rig, from);
+        to(&mut rig, from.0 - 60.0, from.1 + 30.0);
+        input(&mut rig, Input::Key { key: ESC, pressed: true });
+        input(&mut rig, Input::Key { key: ESC, pressed: false });
+        let_go(&mut rig);
+        assert!(rig.state.gliding(window), "it isn't on its way back");
+
+        let from = middle(&rig, window);
+        press_with_alt(&mut rig, from);
+        to(&mut rig, from.0 - 20.0, from.1);
+        to(&mut rig, 0.0, f64::from(HEIGHT) / 2.0);
+        let snap = rig.state.snap_info();
+        assert_eq!(snap.zone.as_deref(), Some("Left"));
+        let_go(&mut rig);
+        for _ in 0..3 {
+            settle(&mut rig, app, window);
+        }
+        let at = frame(&rig, window);
+        assert_eq!(Some(Frame { x: at.loc.x, y: at.loc.y, width: at.size.w, height: at.size.h }), snap.outline, "let go: where the outline was");
+        assert_eq!(rig.state.locked_slot_of(window), Some(Tile::Left));
+        assert!(!app.resizing(&mut rig), "in its slot, it's still told it's being resized");
+    });
+}
+
+/// A finger drags a window over another of the same app, which could take
+/// it as a tab, and on to 10 points from the screen's edge, still over
+/// that window: the edge's outline shows and the window is no longer
+/// drawn faint, as one about to become a tab is, since letting go puts it
+/// at the edge.
+#[test]
+fn a_finger_at_an_edge_over_the_apps_own_window_places_it_at_the_edge() {
+    isolated("input_handler::press_drag_tests::a_finger_at_an_edge_over_the_apps_own_window_places_it_at_the_edge", || {
+        let mut rig = Rig::start();
+        rig.state.settings.tiling.edge_snap = Some(true);
+        let screen = test_touch_device(1, "left", "DSI-1");
+        rig.add(&screen);
+        let (_under_app, under) = framed_at(&mut rig, Frame { x: 0, y: 60, width: 300, height: 360 });
+        let app = Window::framed(&mut rig, 2);
+        let (mut app, window) = placed(&mut rig, app, 2, Frame { x: 320, y: 100, width: 280, height: 200 });
+        // One app's two windows, as when it opens both on one connection.
+        *window.meta().owner.borrow_mut() = under.meta().owner.borrow().clone();
+        let home = frame(&rig, &window);
+        let tab = window.decoration().tab_layout(&window.window_label(), window.content_size());
+        let on_tab = (f64::from(home.loc.x + tab.x + tab.width / 2), f64::from(home.loc.y + 8));
+        finger_down(&mut rig, &screen, on_tab);
+        finger_to(&mut rig, &screen, (on_tab.0 - 10.0, on_tab.1 + 5.0));
+        rig.step();
+        finger_to(&mut rig, &screen, (100.0, 240.0));
+        assert!(window.meta().ghost.get(), "over its app's other window: it could be a tab there");
+        assert_eq!(rig.state.snap_info().zone, None);
+
+        finger_to(&mut rig, &screen, (10.0, 240.0));
+        assert_eq!(rig.state.own_window_under(&window, (10.0, 240.0).into()).map(|(w, _)| w), Some(under), "still over that window");
+        let snap = rig.state.snap_info();
+        assert_eq!(snap.zone.as_deref(), Some("Left"), "10 points from the left edge");
+        assert!(!window.meta().ghost.get(), "at the edge it is no tab of the window under it");
+        rig.up(&screen, Some(0));
+        settle(&mut rig, &mut app, &window);
+        let placed = frame(&rig, &window);
+        assert_eq!(snap.outline, Some(Frame { x: placed.loc.x, y: placed.loc.y, width: placed.size.w, height: placed.size.h }), "let go: where the outline was");
     });
 }
 
@@ -2672,6 +3071,31 @@ fn one_drag_and_drop_at_a_time() {
         button(&mut rig, BTN_LEFT, false);
         rig.up(&screen, Some(0));
         assert_eq!((app.drag_ends(&mut rig), other.drag_ends(&mut rig)), ((1, 0), (1, 0)), "a lift or a release ended a drag-and-drop again");
+    });
+}
+
+/// A drag-and-drop asked for once the button is up, as an app slow to
+/// draw asks for one after a quick drag, is over at once, and the app is
+/// told so. It heard nothing, took its drag as still going on, and could
+/// begin no other until it was started again.
+#[test]
+fn a_drag_asked_for_after_its_release_is_over() {
+    isolated("input_handler::press_drag_tests::a_drag_asked_for_after_its_release_is_over", || {
+        let mut rig = Rig::start();
+        let app = Window::framed(&mut rig, 0);
+        let (mut app, a) = placed(&mut rig, app, 0, Frame { x: 100, y: 60, width: 300, height: 200 });
+        let there = middle(&rig, &a);
+        to(&mut rig, there.0, there.1);
+        button(&mut rig, BTN_LEFT, true);
+        button(&mut rig, BTN_LEFT, false);
+        app.begin_pointer_drag(&mut rig);
+        assert!(!rig.state.dragging, "a drag-and-drop began with no button down");
+        assert_eq!(app.drag_ends(&mut rig), (1, 0), "the app wasn't told its drag-and-drop is over");
+
+        button(&mut rig, BTN_LEFT, true);
+        app.begin_pointer_drag(&mut rig);
+        assert!(rig.state.dragging, "the next drag-and-drop didn't begin");
+        button(&mut rig, BTN_LEFT, false);
     });
 }
 

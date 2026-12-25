@@ -1129,21 +1129,45 @@ fn paint_links(text: &TextNode, laid: &TextLaid, bounds: Bounds<Pixels>, p: &mut
             let Some(widest) = rects.iter().copied().max_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width))) else { continue };
             for r in &rects {
                 p.set_cursor_style(crate::CursorStyle::PointingHand, *r);
+                let baseline = r.origin.y + (laid.line_height - line.unwrapped_layout.ascent - line.unwrapped_layout.descent) / 2. + line.unwrapped_layout.ascent;
+                let (x0, x1) = (device(r.origin.x), device(r.origin.x + r.size.width));
                 if let Some(color) = link.underline {
                     // (A device pixel under its baseline, a device pixel
                     // thick, on the device's pixels.)
-                    let baseline = r.origin.y + (laid.line_height - line.unwrapped_layout.ascent - line.unwrapped_layout.descent) / 2. + line.unwrapped_layout.ascent;
                     let y = device(baseline) + px(1.0 / s);
-                    let (x0, x1) = (device(r.origin.x), device(r.origin.x + r.size.width));
                     p.paint_quad(crate::fill(Bounds::from_corners(point(x0, y), point(x1, y + px(1.0 / s))), color));
+                }
+                if let Some(color) = link.focus {
+                    // (The kit's focus underline: whole device pixels a point
+                    // under the words' descent, as thick as a one-point line
+                    // there, clear of the line under it.)
+                    let y = device(baseline + line.unwrapped_layout.descent) + px(s.round().max(1.0) / s);
+                    p.paint_quad(crate::fill(Bounds::from_corners(point(x0, y), point(x1, y + px(s.floor().max(1.0) / s))), color));
                 }
             }
             let words = text.text.get(link.range.clone()).unwrap_or("").to_owned();
-            p.agent(crate::agent::Node { role: "Link", name: Some(words.into()), value: Some(link.target.clone()), bounds: widest, enabled: true, clickable: true, ..Default::default() });
+            // (The link with the keyboard is the focused one to agents too.)
+            p.agent(crate::agent::Node { role: "Link", name: Some(words.into()), value: Some(link.target.clone()), bounds: widest, enabled: true, clickable: true, focused: link.focus.is_some(), ..Default::default() });
         }
         top += line.size(laid.line_height).height;
         start = end + 1;
     }
+}
+
+/// Where bytes `range` of a laid-out text drawn in `bounds` are: a
+/// rectangle for each line they are on, in `bounds`' coordinates.
+pub(crate) fn text_range_rects(laid: &TextLaid, bounds: Bounds<Pixels>, range: std::ops::Range<usize>) -> Vec<Bounds<Pixels>> {
+    let (mut top, mut start, mut out) = (bounds.origin.y, 0, Vec::new());
+    for line in &laid.lines {
+        let end = start + line.len();
+        let part = range.start.max(start)..range.end.min(end);
+        if part.start < part.end {
+            out.extend(line.range_rects(point(bounds.origin.x, top), laid.line_height, laid.align, Some(bounds.size.width), part.start - start..part.end - start));
+        }
+        top += line.size(laid.line_height).height;
+        start = end + 1;
+    }
+    out
 }
 
 /// The byte of the character under `position` (from the text's own

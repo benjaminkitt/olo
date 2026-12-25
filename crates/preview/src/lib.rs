@@ -53,10 +53,14 @@ impl Item {
     /// Look `path` up on disk (one stat; call off the UI thread for paths
     /// on slow file systems).
     pub fn stat(path: &Path) -> Option<Item> {
+        std::fs::metadata(path).ok().map(|meta| Item::of(path, &meta))
+    }
+
+    /// The item at `path`, as `meta` says it is.
+    pub fn of(path: &Path, meta: &std::fs::Metadata) -> Item {
         use std::os::unix::fs::PermissionsExt;
-        let meta = std::fs::metadata(path).ok()?;
         let kind = files::kind_for(path, meta.is_dir(), meta.permissions().mode());
-        Some(Item {
+        Item {
             path: path.to_owned(),
             name: path.file_name().map_or_else(|| "/".into(), |n| n.to_string_lossy().into_owned()),
             is_dir: meta.is_dir(),
@@ -64,6 +68,6 @@ impl Item {
             modified: meta.modified().ok(),
             kind,
             icon: kind.icon().into(),
-        })
+        }
     }
 }

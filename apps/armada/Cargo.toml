@@ -28,6 +28,7 @@ olo-screen-fill-wire.workspace = true
 # (A host's home browsed as Tracker browses a folder: Tracker's own view, and the file
 # rules it is built on, whose cancelling the view's asks name.)
 olo-files.workspace = true
+olo-find.workspace = true
 olo-folder-view.workspace = true
 olo-kit.workspace = true
 olo-kit-base.workspace = true
@@ -65,6 +66,8 @@ olo-net.workspace = true
 
 [dev-dependencies]
 olo-interface = { workspace = true, features = ["test-support"] }
+# (A host's own daemon behind the File Manager's tests: what they change is on a disk.)
+olo-armada-core.workspace = true
 tempfile = "3"
 
 [build-dependencies]

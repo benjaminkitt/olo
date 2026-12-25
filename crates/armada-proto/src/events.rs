@@ -801,6 +801,11 @@ pub struct PinUpdate {
 pub struct PinInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updating: Option<PinUpdate>,
+    /// How far its changes go ([`crate::activity::PinCounted::to`]), as it is here: a change made
+    /// as it was read may be in it and not be counted here, never the other way. Said as it is
+    /// read, never kept with it. None to an agent, and from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted_to: Option<u64>,
     pub tree_id: String,
     /// Its name within its tree, of its owner's choosing ("standup"): how it is set again.
     pub name: String,
@@ -878,6 +883,37 @@ pub struct PinInfo {
     /// only asks.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits: Option<PinWaits>,
+    /// The band it sits in ([`crate::pin_board::PinBand`]), as the project's lead or a
+    /// person put it (`oa pin set --band`). None, or a band the project no longer has: with
+    /// the pins above the first band. (An older app draws no bands.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band: Option<String>,
+    /// Where the lead put it in its band ([`crate::pin_board::rank`]). None: by when it was
+    /// made, newest first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<f64>,
+    /// `strong` or `quiet` ([`crate::pin_board::EMPHASES`]); none, standard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emphasis: Option<String>,
+    /// Its hue ([`crate::pin_board::HUES`]): one chip before its title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hue: Option<String>,
+    /// `compact` ([`crate::pin_board::DENSITIES`]); none, standard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub density: Option<String>,
+    /// Who resolved it and when: it sits folded in the board's last band, Resolved, until
+    /// it is reopened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<crate::pin_board::PinResolved>,
+    /// Each person's own folds of it, by person, as [`Self::folds`] keeps the shared ones
+    /// (`""`: the whole pin; else a section's id): theirs win for them. Put here by the host
+    /// as it gives the pins, never kept in the pin.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub person_folds: std::collections::BTreeMap<String, std::collections::BTreeMap<String, bool>>,
+    /// What its board says of its thread of comments, where it has one. Put here by the
+    /// host as it gives the pins, never kept in the pin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<crate::pin_board::PinThread>,
 }
 
 /// What a pin of a kind waits on the person for ([`PinInfo::waits`]).
@@ -1101,11 +1137,30 @@ impl PinInfo {
         self.folds.get("").copied().unwrap_or_else(|| self.view.get("collapsed").and_then(serde_json::Value::as_bool).unwrap_or(false))
     }
 
+    /// Whether it is folded to its title for `person`: as they chose ([`Self::person_folds`]),
+    /// else folded where it is resolved, else as [`Self::is_folded`].
+    pub fn is_folded_for(&self, person: Option<&str>) -> bool {
+        match person.and_then(|p| self.person_folds.get(p)).and_then(|f| f.get("")) {
+            Some(folded) => *folded,
+            None => self.resolved.is_some() || self.is_folded(),
+        }
+    }
+
+    /// Whether its section or self-folding list `section` is folded for `person`: as they
+    /// chose, else as [`Self::is_section_folded`].
+    pub fn is_section_folded_for(&self, section: &serde_json::Value, person: Option<&str>) -> bool {
+        let id = section.get("id").and_then(serde_json::Value::as_str).filter(|id| !id.is_empty());
+        match (id, person.and_then(|p| self.person_folds.get(p))) {
+            (Some(id), Some(folds)) if folds.contains_key(id) => folds[id],
+            _ => self.is_section_folded(section),
+        }
+    }
+
     /// Whether its `section` block `section` (its block, with an `id`) is folded to its
     /// heading: as last chosen (by its id in [`Self::folds`]), else as the block says
     /// (`"collapsed": true`), else open.
     pub fn is_section_folded(&self, section: &serde_json::Value) -> bool {
-        let said = section.get("collapsed").and_then(serde_json::Value::as_bool).unwrap_or(false);
+        let said = crate::pin_view::starts_folded(section);
         match section.get("id").and_then(serde_json::Value::as_str) {
             Some(id) if !id.is_empty() => self.folds.get(id).copied().unwrap_or(said),
             _ => said,

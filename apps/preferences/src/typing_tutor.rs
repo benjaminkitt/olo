@@ -100,10 +100,13 @@ const FINGER_HUES: [Hue; 9] = [Hue::Red, Hue::Orange, Hue::Yellow, Hue::Green, H
 
 /// A key: what it types (none: a modifier), its label, and its width in
 /// keys.
-type Key = (Option<char>, &'static str, f32);
+pub type Key = (Option<char>, &'static str, f32);
 
-/// A Mac keyboard's rows, each 14.5 keys wide.
-fn rows() -> [Vec<Key>; 5] {
+/// How wide each of a keyboard's [`rows`] is, in keys.
+pub const WIDE: f32 = 14.5;
+
+/// A Mac keyboard's rows.
+pub fn rows() -> [Vec<Key>; 5] {
     let keys = |s: &'static str| -> Vec<Key> { s.char_indices().map(|(i, c)| (Some(c), &s[i..i + c.len_utf8()], 1.0)).collect() };
     let mut r0 = keys("`1234567890-=");
     r0.push((None, "delete", 1.5));
@@ -197,8 +200,8 @@ pub fn keyboard(g: &mut Painter, b: Bounds<Pixels>, next: Option<char>, p: &Pale
     let deck = style::inset(g, r, 2.0);
     style::fill_rect(g, deck, style::shade(p, p.panel_background, 0.94));
     let (dw, dh) = (f32::from(deck.size.width), f32::from(deck.size.height));
-    let u = (dw * 0.92 / 14.5).min(dh * 0.62 / 5.0);
-    let left = deck.left() + px((dw - u * 14.5) / 2.0);
+    let u = (dw * 0.92 / WIDE).min(dh * 0.62 / 5.0);
+    let left = deck.left() + px((dw - u * WIDE) / 2.0);
     let top = deck.top() + px(dh * 0.06);
     let font = style::ui_font(FontWeight::NORMAL);
     let label_pt = (u * 0.4).clamp(8.0, 13.0);
@@ -263,7 +266,7 @@ mod tests {
     fn rows_are_as_wide_as_a_keyboard() {
         for row in rows() {
             let w: f32 = row.iter().map(|k| k.2).sum();
-            assert!((w - 14.5).abs() < 1e-4, "{w}");
+            assert!((w - WIDE).abs() < 1e-4, "{w}");
         }
     }
 

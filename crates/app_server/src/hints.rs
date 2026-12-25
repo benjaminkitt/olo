@@ -53,8 +53,22 @@ use crate::{
     text, theme,
 };
 
-/// Home row first.
-pub const LETTERS: &str = "asdfghjklqwertyuiopzxcvbnm";
+/// The letters hints have, by where the layout in use has their keys: the
+/// home row's first, then the row's above it and the row's below. A key
+/// that types no letter is passed over.
+pub fn letters() -> Vec<char> {
+    letters_of(&olo_protocol::letters::current())
+}
+
+fn letters_of(layout: &olo_protocol::letters::Letters) -> Vec<char> {
+    let mut found = Vec::with_capacity(26);
+    for letter in [30..=40, 16..=27, 44..=53].into_iter().flatten().filter_map(|key| layout.letter(key)) {
+        if !found.contains(&letter) {
+            found.push(letter);
+        }
+    }
+    found
+}
 
 /// What picking gives the keyboard to rather than clicks.
 const FOCUSED: [&str; 6] = ["Slider", "SpinButton", "ScrollBar", "TextInput", "MultilineTextInput", "SearchInput"];
@@ -368,16 +382,6 @@ pub fn first_level(content: Vec<Node>, mut others: Vec<Node>, budget: usize) -> 
     level
 }
 
-/// The letter typed, from its evdev code (as on a US keyboard).
-pub fn letter(key: u32) -> Option<char> {
-    const ROWS: [(u32, &str); 3] = [(16, "qwertyuiop"), (30, "asdfghjkl"), (44, "zxcvbnm")];
-    ROWS.iter().find_map(|&(first, row)| key.checked_sub(first).and_then(|i| row.chars().nth(i as usize)))
-}
-
-pub fn label(i: usize) -> char {
-    LETTERS.chars().nth(i).unwrap_or('?')
-}
-
 // ---------------------------------------------------------------------------
 // Asking the apps.
 
@@ -551,7 +555,7 @@ impl Hints {
     }
 
     pub fn infos(&self) -> Vec<olo_protocol::HintInfo> {
-        self.showing().iter().enumerate().map(|(i, n)| n.info(label(i))).collect()
+        self.showing().iter().zip(letters()).map(|(n, letter)| n.info(letter)).collect()
     }
 
     /// The letters showing, as elements for the output at `output`
@@ -682,8 +686,8 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 None
             }
-            k => match letter(k) {
-                Some(c) => Some(LETTERS.find(c).unwrap_or(usize::MAX)),
+            k => match olo_protocol::letters::current().letter(k) {
+                Some(c) => Some(letters().iter().position(|l| *l == c).unwrap_or(usize::MAX)),
                 // Anything else puts them away and does what it does.
                 None => {
                     self.hints.close();
@@ -721,7 +725,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     fn pick_hint(&mut self, node: Node) {
         match node {
             Node::Group { kids, .. } => {
-                let level = expand(kids, LETTERS.len());
+                let level = expand(kids, letters().len());
                 self.hints.levels.push(level);
             }
             Node::Window { id, .. } => {
@@ -914,7 +918,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 What::Layer { .. } => {}
             }
         }
-        let budget = LETTERS.len();
+        let budget = letters().len();
         let level = match purpose {
             Purpose::Start | Purpose::Ahead => {
                 let focused = places.iter().find_map(|p| match p.what {
@@ -1004,10 +1008,9 @@ impl Overlay {
         let mut badges = Vec::new();
         let mut lines = Vec::new();
         let mut line = 0;
-        for (i, node) in showing.iter().enumerate() {
+        for (node, c) in showing.iter().zip(letters()) {
             let r = node.rect();
             let on = |x: f64, y: f64| out.contains_point((x, y));
-            let c = label(i);
             let (buffer, size) = self.badges.entry(c).or_insert_with(|| badge(&palette, c, scale));
             let (bw, bh) = (size.w as f64 / scale, size.h as f64 / scale);
             // Its left edge, middle height; a group's and window's top left.
@@ -1132,7 +1135,7 @@ mod tests {
             let u = px(1.0).max(1);
             let font = FONT * s as f32;
             let h = px(BADGE_H as f64);
-            for c in LETTERS.chars() {
+            for c in 'a'..='z' {
                 let label = c.to_ascii_uppercase().to_string();
                 let tw = text::measure(&label, font, true).ceil() as i32;
                 let w = (tw + 2 * px(BADGE_PAD as f64)).max(h);
@@ -1158,7 +1161,7 @@ mod tests {
         let Some(dir) = std::env::var_os("OLO_CAPS_SHEET") else { return };
         let p = crate::theme::palette();
         for s in [1.0f64, 1.25, 1.5, 1.75, 2.0] {
-            let caps: Vec<Pixmap> = LETTERS.chars().map(|c| key_cap(&p, c, s, false)).collect();
+            let caps: Vec<Pixmap> = ('a'..='z').map(|c| key_cap(&p, c, s, false)).collect();
             let (w, h) = (caps.iter().map(|c| c.width() + 4).sum::<u32>(), caps[0].height() + 4);
             let mut sheet = Pixmap::new(w, h).unwrap();
             sheet.fill(tiny_skia::Color::from_rgba8(220, 225, 235, 255));
@@ -1303,14 +1306,18 @@ mod tests {
         assert_eq!(prune(vec![g], &|_| true).len(), 1);
     }
 
+    /// The first hints are under the fingers whatever the layout, and each
+    /// letter is there once: French has M on the home row, and Dvorak
+    /// letters where a US keyboard has punctuation.
     #[test]
-    fn letters_from_keys() {
-        assert_eq!(letter(30), Some('a'));
-        assert_eq!(letter(16), Some('q'));
-        assert_eq!(letter(50), Some('m'));
-        assert_eq!(letter(28), None);
-        assert_eq!(LETTERS.len(), 26);
-        assert!(('a'..='z').all(|c| LETTERS.contains(c)));
+    fn the_home_rows_letters_come_first_on_every_layout() {
+        for (layout, variant, expected) in
+            [("us", "", "asdfghjklqwertyuiopzxcvbnm"), ("us", "dvorak", "aoeuidhtnspyfgcrlqjkxbmwvz"), ("fr", "", "qsdfghjklmazertyuiopwxcvbn"), ("ru", "", "asdfghjklqwertyuiopzxcvbnm")]
+        {
+            let xkb = smithay::input::keyboard::XkbConfig { layout, variant, ..Default::default() };
+            let letters = olo_protocol::letters::Letters::of(crate::letters::build(&xkb).unwrap());
+            assert_eq!(letters_of(&letters).into_iter().collect::<String>(), expected, "{layout} {variant}");
+        }
     }
 
     #[test]

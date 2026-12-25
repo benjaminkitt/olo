@@ -11,7 +11,6 @@ enum Page {
     Fleet,
     Ports,
     Pins,
-    Activity,
     Vault,
     Integrations,
     Providers,
@@ -57,7 +56,7 @@ impl ArmadaApp {
                 BoardView::Ports => Page::Ports,
             },
             MainTab::Pins => Page::Pins,
-            MainTab::Activity => Page::Activity,
+            MainTab::Activity => Page::Bar("Item"),
             MainTab::Agent if self.shown_file_manager().is_some() => Page::Bar("Files"),
             MainTab::Agent => Page::Bar("Agent"),
             MainTab::Vault => Page::Vault,
@@ -86,11 +85,12 @@ impl ArmadaApp {
             Page::Fleet => view.submenu(actions().submenu(self.fleet_destinations())),
             Page::Ports => view.submenu(self.port_actions(actions())),
             Page::Pins => view.submenu(self.pin_actions(actions(), cx)),
-            Page::Activity => view.submenu(self.activity_actions(actions())),
             Page::Vault => view.submenu(self.vault_actions(actions())),
             Page::Integrations => view.submenu(self.integration_actions(actions())),
             Page::Providers => view.submenu(self.provider_actions(actions())),
         };
+        // (Activity's kinds, as its search's `kind:`.)
+        let view = if self.tab == MainTab::Activity && !self.helm.active { view.submenu(self.activity_show_menu()) } else { view };
         view.item("Sort by Column…", "page.sort").enabled(self.sortable_list(cx).is_some()).item("Review Notice…", "page.notice").enabled(!self.helm.active && self.notice_drawn.get())
     }
 
@@ -136,6 +136,7 @@ impl ArmadaApp {
                 }
                 Page::Fleet => return self.fleet_command(command, cx),
                 Page::Bar("Job") => return self.job_command(command, cx),
+                Page::Bar("Item") => return self.activity_command(command, cx),
                 Page::Ports => self.message(
                     Msg::Ports(match command {
                         "ports.forward" => ports_view::Action::New,
@@ -147,7 +148,6 @@ impl ArmadaApp {
                     cx,
                 ),
                 Page::Pins => return self.pin_action_command(command, cx),
-                Page::Activity => return self.activity_command(command, cx),
                 Page::Vault => return self.vault_command(command, cx),
                 Page::Integrations => return self.integration_command(command, cx),
                 Page::Providers => return self.provider_command(command, cx),

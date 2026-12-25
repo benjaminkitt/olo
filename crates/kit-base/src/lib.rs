@@ -42,6 +42,8 @@ pub mod notify;
 pub mod notify;
 pub mod numbers;
 pub mod places;
+#[cfg(target_os = "linux")]
+pub mod promise;
 pub mod remote_desktop;
 pub mod restore;
 pub mod review;

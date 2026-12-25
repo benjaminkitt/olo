@@ -31,11 +31,14 @@
 //! ([`read_agy_db`]), and files are opened without moving their access time where the daemon
 //! may. (A folder listed has its access time moved, by any reader.)
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use olo_armada_proto::{CliKind, new_id};
@@ -176,7 +179,7 @@ pub fn find(cli: CliKind, store: &Store, cwd: &str, spawned: SystemTime, held: &
     let mut sure: Vec<String> = candidates
         .into_iter()
         .filter(|c| c.holders.iter().any(|p| held.holds(p)))
-        .filter(|c| matches!(names(cli, store, &c.record), Names::Folders(folders) if folders.iter().any(|f| same_folder(f, Path::new(cwd)))))
+        .filter(|c| matches!(names(cli, store, &c.record, &c.id), Names::Folders(folders) if folders.iter().any(|f| same_folder(f, Path::new(cwd)))))
         .map(|c| c.id)
         .collect();
     sure.sort();
@@ -196,8 +199,11 @@ pub enum Owner {
     /// It names other folders, never the agent's (every one it names, in its order):
     /// another's, or the agent's before its folder was changed.
     Another { record: PathBuf, folders: Vec<PathBuf> },
-    /// It couldn't be checked: why, in words (its record, where there is one).
-    Unknown { record: Option<PathBuf>, why: String },
+    /// It couldn't be checked: why, in words (its record, where there is one). `refused`:
+    /// what is there under its name can't be taken for it (more than one record, a folder of
+    /// records that couldn't be listed, a link, or a record whose first line can't be read or
+    /// doesn't say it is this conversation's and of which folder).
+    Unknown { record: Option<PathBuf>, why: String, refused: bool },
 }
 
 /// Whose `conversation_id` is, for an agent of `cli` in `cwd`, by the record its harness keeps.
@@ -215,7 +221,7 @@ pub fn owner(cli: CliKind, store: &Store, cwd: &str, conversation_id: &str) -> O
                 return Owner::Its;
             }
             let Some(other) = claude_anywhere(store, conversation_id) else {
-                return Owner::Unknown { record: None, why: "its harness has no record of it here".into() };
+                return Owner::Unknown { record: None, why: "its harness has no record of it here".into(), refused: false };
             };
             // (That project's folder: as a line of its own names it, where one does, else
             // Claude Code's folder for it.)
@@ -228,18 +234,29 @@ pub fn owner(cli: CliKind, store: &Store, cwd: &str, conversation_id: &str) -> O
                 .unwrap_or(project);
             return Owner::Another { record: other, folders: vec![folder] };
         }
-        CliKind::Codex => crate::harness::find_file_containing(&store.codex_sessions(), conversation_id, "jsonl"),
+        CliKind::Codex => {
+            let mut rollouts = match codex_rollouts_of(&store.codex_sessions(), conversation_id) {
+                Ok(rollouts) => rollouts,
+                Err(error) => return Owner::Unknown { record: None, why: format!("not all of its harness’s records could be listed ({error})"), refused: true },
+            };
+            let (record, others) = (rollouts.pop(), rollouts.len());
+            if others > 0 {
+                return Owner::Unknown { record, why: format!("{} records have its name, and which one is its own can’t be told", others + 1), refused: true };
+            }
+            record
+        }
         CliKind::Antigravity => Some(store.agy_db(conversation_id)).filter(|p| p.is_file()),
         CliKind::Pi => pi_record(store, conversation_id),
         CliKind::Command => return Owner::Its,
     };
     let Some(record) = record else {
-        return Owner::Unknown { record: None, why: "its harness has no record of it here".into() };
+        return Owner::Unknown { record: None, why: "its harness has no record of it here".into(), refused: false };
     };
-    match names(cli, store, &record) {
+    match names(cli, store, &record, conversation_id) {
         Names::Folders(folders) if folders.iter().any(|f| same_folder(f, Path::new(cwd))) => Owner::Its,
         Names::Folders(folders) => Owner::Another { folders, record },
-        Names::Nothing(why) => Owner::Unknown { record: Some(record), why },
+        Names::Nothing(why) => Owner::Unknown { record: Some(record), why, refused: false },
+        Names::Refused(why) => Owner::Unknown { record: Some(record), why: why.into(), refused: true },
     }
 }
 
@@ -250,18 +267,19 @@ enum Names {
     Folders(Vec<PathBuf>),
     /// None, or it couldn't be read: why, in words.
     Nothing(String),
+    /// Its first line, which would, doesn't: why, in words ([`codex_line_says`]).
+    Refused(&'static str),
 }
 
-fn names(cli: CliKind, store: &Store, record: &Path) -> Names {
+/// What `record`, taken for conversation `id`'s, says.
+fn names(cli: CliKind, store: &Store, record: &Path, id: &str) -> Names {
     let folders = match cli {
         // (Its first line, `session_meta`: the session's id and folder.)
-        CliKind::Codex => json_lines(record, 1)
-            .first()
-            .filter(|v| v.get("type").and_then(|t| t.as_str()) == Some("session_meta"))
-            .and_then(|v| v.pointer("/payload/cwd").and_then(|c| c.as_str()))
-            .map(PathBuf::from)
-            .into_iter()
-            .collect(),
+        CliKind::Codex => match codex_says(record, id) {
+            Ok(Ok(folder)) => vec![folder],
+            Ok(Err(why)) => return Names::Refused(why),
+            Err(_) => return Names::Refused("its record couldn’t be read"),
+        },
         CliKind::Antigravity => match read_agy_db(record, &store.scratch, |c| c.query_row("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'", [], |r| r.get::<_, Vec<u8>>(0))) {
             Ok(blob) => {
                 let mut uris = Vec::new();
@@ -322,7 +340,7 @@ fn pi_header(path: &Path) -> Option<(String, PathBuf)> {
 }
 
 /// The same folder: as written, or once links are followed where both are there.
-fn same_folder(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_folder(a: &Path, b: &Path) -> bool {
     let trim = |p: &Path| PathBuf::from(p.to_string_lossy().trim_end_matches('/'));
     trim(a) == trim(b) || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
@@ -374,7 +392,14 @@ fn codex_candidates(store: &Store, spawned: SystemTime) -> Result<Vec<Candidate>
     for year in fs::read_dir(&sessions).into_iter().flatten().flatten().map(|e| e.path()) {
         for month in fs::read_dir(&year).into_iter().flatten().flatten().map(|e| e.path()) {
             for day in changed_since(&month, spawned) {
-                files.extend(fs::read_dir(&day).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().and_then(|x| x.to_str()) == Some("jsonl")));
+                files.extend(
+                    fs::read_dir(&day)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .filter(|e| e.file_type().is_ok_and(|kind| kind.is_file()) && e.file_name().to_str().is_some_and(|name| codex_rollout_id(name).is_some()))
+                        .map(|e| e.path()),
+                );
             }
         }
     }
@@ -387,15 +412,11 @@ fn codex_candidates(store: &Store, spawned: SystemTime) -> Result<Vec<Candidate>
     Ok(made
         .into_iter()
         .filter_map(|p| {
-            // (Its id is its record's own; the file's name ends in it. A thread under a session,
+            // (Its id is its name's, and its record says the same. A thread under a session,
             // where Codex makes one, names the session's id beside its own: not the run's. On
             // this host's rollouts, 2026-12-08, every one a session's own, `id` = `session_id`.)
-            let meta = json_lines(&p, 1).into_iter().next()?;
-            let id = meta.pointer("/payload/id").and_then(|i| i.as_str())?.to_owned();
-            if meta.pointer("/payload/session_id").and_then(|i| i.as_str()).is_some_and(|session| session != id) {
-                return None;
-            }
-            Some(Candidate { id, record: p.clone(), holders: vec![p] })
+            let id = codex_rollout_id(p.file_name()?.to_str()?)?.to_owned();
+            matches!(codex_says(&p, &id), Ok(Ok(_))).then(|| Candidate { id, record: p.clone(), holders: vec![p] })
         })
         .collect())
 }
@@ -431,10 +452,34 @@ pub(crate) fn open_quietly(path: &Path) -> std::io::Result<fs::File> {
     fs::OpenOptions::new().read(true).custom_flags(libc::O_NOATIME).open(path).or_else(|_| fs::File::open(path))
 }
 
-/// The first `most` lines of `path` that are JSON objects.
+/// The file at `path` opened to read, where it is one itself: None of a link, of anything
+/// else, and where nothing is there. For a record told by its name, which a link could lead
+/// anywhere. An error is one that couldn't be opened.
+pub(crate) fn open_record(path: &Path) -> std::io::Result<Option<fs::File>> {
+    let open = |flags| fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | flags).open(path);
+    match open(libc::O_NOATIME).or_else(|_| open(0)) {
+        Ok(file) => Ok(file.metadata()?.is_file().then_some(file)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ELOOP) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// `cli`'s record at `path`, opened to read: Codex's, whatever its name, only where it is a
+/// file itself ([`open_record`]).
+pub(crate) fn open_transcript(cli: CliKind, path: &Path) -> std::io::Result<fs::File> {
+    if cli == CliKind::Codex {
+        return open_record(path)?.ok_or_else(|| std::io::ErrorKind::NotFound.into());
+    }
+    open_quietly(path)
+}
+
+/// The most of one JSONL record kept in memory, which can hold an entire image. A larger one
+/// is left in the harness's own file.
+pub(crate) const RECORD_BYTES: usize = 32 << 20;
+
+/// The first `most` lines of `path` that are JSON objects, none over [`RECORD_BYTES`].
 fn json_lines(path: &Path, most: usize) -> Vec<serde_json::Value> {
-    let Ok(file) = open_quietly(path) else { return Vec::new() };
-    BufReader::new(file).lines().take(most).map_while(Result::ok).filter_map(|l| serde_json::from_str::<serde_json::Value>(&l).ok()).filter(|v| v.is_object()).collect()
+    head_objects(path, most, RECORD_BYTES)
 }
 
 fn sidecar(db: &Path, suffix: &str) -> PathBuf {
@@ -508,23 +553,20 @@ fn sweep_left_reads(scratch: &Path) {
 pub(crate) fn head_objects(path: &Path, most: usize, cap: usize) -> Vec<serde_json::Value> {
     use std::io::Read;
     let Ok(file) = open_quietly(path) else { return Vec::new() };
-    let mut reader = BufReader::new(file);
+    // (No further than its length as it is now.)
+    let Ok(length) = file.metadata().map(|m| m.len()) else { return Vec::new() };
+    let mut reader = BufReader::new(file.take(length));
     let mut out = Vec::new();
-    for _ in 0..most {
+    for left in (0..most).rev() {
         let mut line = Vec::new();
-        let read = (&mut reader).take(cap as u64).read_until(b'\n', &mut line);
+        // (A byte past `cap`: a line that fills it and ends with the file is whole.)
+        let read = (&mut reader).take(cap as u64 + 1).read_until(b'\n', &mut line);
         match read {
             Ok(0) | Err(_) => break,
-            Ok(_) if line.last() != Some(&b'\n') && line.len() >= cap => {
-                // (Too long: the rest of it passed over, in pieces, never kept.)
-                let mut rest = Vec::new();
-                loop {
-                    rest.clear();
-                    match (&mut reader).take(cap as u64).read_until(b'\n', &mut rest) {
-                        Ok(0) | Err(_) => return out,
-                        Ok(_) if rest.last() == Some(&b'\n') => break,
-                        Ok(_) => {}
-                    }
+            Ok(_) if line.len() > cap => {
+                // (The rest of it passed over, never kept, where a line after it is asked for.)
+                if left == 0 || line.last() != Some(&b'\n') && reader.skip_until(b'\n').is_err() {
+                    break;
                 }
             }
             Ok(_) => {
@@ -557,59 +599,251 @@ pub fn claude_forked_from(transcript: &Path) -> Option<String> {
     head_objects(transcript, 8, 64 << 10).into_iter().find_map(|v| v.pointer("/forkedFrom/sessionId").and_then(|s| s.as_str()).map(str::to_owned))
 }
 
-/// The conversations `pids` hold open of an agent of `cli` in `cwd`, by their ids: Codex's
-/// rollouts under its sessions folder that are a session's own (not a thread under one)
-/// and name its folder; Antigravity's by its conversation's lock. What a run is in now, as
-/// its own processes say it (Codex's `/new` opens another and keeps the one it left open
-/// too: `held_at_turn_end` tells them apart). Nothing for a
-/// harness with a word of its own (Claude Code) or none read (Pi).
-pub fn held_now(cli: CliKind, store: &Store, cwd: &str, pids: &[u32]) -> Vec<String> {
-    let mut ids = Vec::new();
-    for path in held_paths(pids) {
-        let id = match cli {
-            CliKind::Codex if path.starts_with(store.codex_sessions()) && path.extension().is_some_and(|x| x == "jsonl") => {
-                let Some(meta) = json_lines(&path, 1).into_iter().next() else { continue };
-                let Some(id) = meta.pointer("/payload/id").and_then(|i| i.as_str()).map(str::to_owned) else { continue };
-                if meta.pointer("/payload/session_id").and_then(|i| i.as_str()).is_some_and(|session| session != id) {
-                    continue;
-                }
-                if !matches!(names(cli, store, &path), Names::Folders(folders) if folders.iter().any(|f| same_folder(f, Path::new(cwd)))) {
-                    continue;
-                }
-                id
-            }
-            CliKind::Antigravity if path.parent() == Some(store.agy().join("presence").as_path()) && path.extension().is_some_and(|x| x == "lock") => {
-                let Some(id) = path.file_stem().and_then(|n| n.to_str()).map(str::to_owned) else { continue };
-                if owner(cli, store, cwd, &id) != Owner::Its {
-                    continue;
-                }
-                id
-            }
-            _ => continue,
-        };
-        if !ids.contains(&id) {
-            ids.push(id);
-        }
-    }
-    ids.sort();
-    ids
+/// A conversation's record where it was found, for what is done with it after: its path, and
+/// the file that was read there (None of one told by its path alone, as Claude Code's is).
+/// That file is kept open for as long as this is: its device and inode are no other's till
+/// then, though it is removed and another made at its path.
+#[derive(Clone, Debug)]
+pub struct RecordFile {
+    pub path: PathBuf,
+    read: Option<Arc<fs::File>>,
 }
 
-/// The files `pids` hold open, by the paths `/proc` gives them.
-fn held_paths(pids: &[u32]) -> Vec<PathBuf> {
-    let mut out = Vec::new();
+/// Whether `error` says that nothing is at a path, and not only that it couldn't be looked at.
+fn nothing_there(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
+}
+
+/// Whether a rollout may be read at `path`: a file is there itself, or that can't be told now.
+/// Not where a link was put there, nor where nothing is.
+pub(crate) fn may_be_rollout(path: &Path) -> bool {
+    fs::symlink_metadata(path).map_or_else(|error| !nothing_there(&error), |there| there.is_file())
+}
+
+impl RecordFile {
+    /// The record at `path`, whichever file is there when it is used.
+    pub(crate) fn named(path: PathBuf) -> Self {
+        Self { path, read: None }
+    }
+
+    /// `file`, just opened at `path`.
+    fn opened(path: PathBuf, file: fs::File) -> Self {
+        Self { path, read: Some(Arc::new(file)) }
+    }
+
+    /// The record an agent's record names at `path`, where one is there: Codex's the file
+    /// there now, where it is one itself ([`open_record`]). An error is one that couldn't be
+    /// looked at.
+    pub(crate) fn recorded(cli: CliKind, path: PathBuf) -> std::io::Result<Option<Self>> {
+        if cli == CliKind::Codex {
+            return Ok(open_record(&path)?.map(|file| Self::opened(path, file)));
+        }
+        Self::named(path).there()
+    }
+
+    /// Whether it is at its path still: that very file, where one was read. An error is a path
+    /// that couldn't be looked at, which says nothing of it. (Asked with no lock held that
+    /// others wait for: the disk it is on may not answer.)
+    pub(crate) fn is_there(&self) -> std::io::Result<bool> {
+        #[cfg(test)]
+        AT_RECORD_LOOKED_FOR.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().as_mut() {
+                hook();
+            }
+        });
+        let at_path = if self.read.is_some() { fs::symlink_metadata(&self.path) } else { fs::metadata(&self.path) };
+        let there = match at_path {
+            Ok(there) => there,
+            Err(error) if nothing_there(&error) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        match &self.read {
+            Some(read) => read.metadata().map(|read| (there.dev(), there.ino()) == (read.dev(), read.ino())),
+            None => Ok(there.is_file()),
+        }
+    }
+
+    /// It, where it is at its path still ([`Self::is_there`]).
+    pub(crate) fn there(self) -> std::io::Result<Option<Self>> {
+        Ok(self.is_there()?.then_some(self))
+    }
+
+    /// Whether it is taken to be at its path still: one that was read is, till it is seen not
+    /// to be, and one told by its path alone only once it is seen there.
+    pub(crate) fn stands(&self) -> bool {
+        self.is_there().unwrap_or(self.read.is_some())
+    }
+
+    /// Its path as an agent's record keeps it ([`path_kept`]), where it stands.
+    pub(crate) fn path_now(&self) -> Option<String> {
+        self.stands().then(|| path_kept(&self.path)).flatten()
+    }
+
+    /// It, opened to read: the file that was read, where one was, whatever is at its path.
+    pub(crate) fn open(&self) -> std::io::Result<fs::File> {
+        self.read.as_ref().map_or_else(|| open_quietly(&self.path), |read| read.try_clone())
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static AT_RECORD_LOOKED_FOR: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `path` as an agent's record keeps it, which is text: None of one that text can't say as it
+/// is, whose nearest is another file's.
+pub(crate) fn path_kept(path: &Path) -> Option<String> {
+    path.to_str().map(str::to_owned)
+}
+
+/// A conversation a run holds open, by the file that says so: Codex's rollout, Antigravity's
+/// lock.
+#[derive(Clone, Debug)]
+pub struct HeldConversation {
+    pub id: String,
+    /// That file, the one open, whatever is at its path by now: of Codex's rollout written
+    /// last, and of the one written last of the conversation recorded, where one alone was.
+    /// None of the others, which are only counted: a run that holds hundreds would have the
+    /// daemon hold hundreds.
+    pub record: Option<RecordFile>,
+    /// When it was last written.
+    pub written: Option<SystemTime>,
+}
+
+#[cfg(test)]
+impl HeldConversation {
+    /// `id` as a run holds it open by what is at `path`.
+    pub(crate) fn at(id: &str, path: PathBuf) -> Self {
+        let file = fs::File::open(&path).ok();
+        let written = file.as_ref().and_then(|file| file.metadata().ok()?.modified().ok());
+        Self { id: id.into(), record: Some(RecordFile { path, read: file.map(Arc::new) }), written }
+    }
+}
+
+/// The conversations `pids` hold open of an agent of `cli` in `cwd`, in their ids' order, one
+/// for each file (two of one name are two, one reached by two names is one):
+/// Codex's rollouts under its sessions folder that are a session's own (not a thread under
+/// one) and name its folder; Antigravity's by its conversation's lock. What a run is in now, as
+/// its own processes say it (Codex's `/new` opens another and keeps the one it left open
+/// too: `held_at_turn_end` tells them apart). Nothing for a
+/// harness with a word of its own (Claude Code) or none read (Pi). An error where one of them,
+/// or what the run has open, couldn't be looked at (no descriptor left to open it with, among
+/// others): it may be the one the run is in, and those found say nothing without it.
+/// `recorded`: the conversation its agent's record names.
+pub fn held_now(cli: CliKind, store: &Store, cwd: &str, pids: &[u32], recorded: Option<&str>) -> std::io::Result<Vec<HeldConversation>> {
+    let named = |file: &Path| match cli {
+        CliKind::Codex if file.starts_with(store.codex_sessions()) => file.file_name().and_then(|n| n.to_str()).and_then(codex_rollout_id).map(str::to_owned),
+        CliKind::Antigravity if file.parent() == Some(store.agy().join("presence").as_path()) && file.extension().is_some_and(|x| x == "lock") => {
+            file.file_stem().and_then(|n| n.to_str()).map(str::to_owned)
+        }
+        _ => None,
+    };
+    let (mut held, mut seen) = (Vec::new(), HashSet::new());
+    for fd in open_files(pids)? {
+        // (By its name first: nothing else a run has open is opened here.)
+        if path_of(&fd).is_none_or(|file| named(&file).is_none()) {
+            continue;
+        }
+        #[cfg(test)]
+        if let Some(hook) = BEFORE_HELD_OPENED.with(|hook| hook.borrow_mut().take()) {
+            hook();
+        }
+        let Some((file, opened)) = held_file(&fd).or_else(closed_since)? else { continue };
+        let Some(id) = named(&file) else { continue };
+        let meta = opened.metadata()?;
+        // (One that several of its processes hold is read once.)
+        let inode = (meta.dev(), meta.ino());
+        if !seen.insert((id.clone(), inode)) {
+            continue;
+        }
+        let its = match cli {
+            CliKind::Codex => begun_in(&codex_file_says(&opened, &id)?, cwd),
+            _ => match owner(cli, store, cwd, &id) {
+                // (Its folder is in another file of its conversation's, where there is one.)
+                Owner::Unknown { record: Some(record), .. } => fs::File::open(record).map(|_| false)?,
+                of => of == Owner::Its,
+            },
+        };
+        if its {
+            let record = (cli == CliKind::Codex).then(|| RecordFile::opened(file, opened));
+            held.push((inode, HeldConversation { id, record, written: meta.modified().ok() }));
+            keep_last(&mut held, recorded);
+        }
+    }
+    held.sort_by(|(a, one), (b, other)| (&one.id, a).cmp(&(&other.id, b)));
+    Ok(held.into_iter().map(|(_, one)| one).collect())
+}
+
+/// Closes the files of `held` that nothing will be asked of ([`HeldConversation::record`]): all
+/// but the one written last, and the one of `recorded`'s that was.
+fn keep_last<T>(held: &mut [(T, HeldConversation)], recorded: Option<&str>) {
+    let alone_last = |of: Option<&str>| {
+        let its = || held.iter().enumerate().filter(|(_, (_, one))| of.is_none_or(|id| one.id == id));
+        let last = its().map(|(_, (_, one))| one.written).max()?;
+        let mut there = its().filter(|(_, (_, one))| one.written == last).map(|(at, _)| at);
+        there.next().filter(|_| there.next().is_none())
+    };
+    let kept = [alone_last(None), recorded.and_then(|id| alone_last(Some(id)))];
+    for (at, (_, one)) in held.iter_mut().enumerate() {
+        if !kept.contains(&Some(at)) {
+            one.record = None;
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static BEFORE_HELD_OPENED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The descriptors of `pids`, under `/proc`. Of one that has ended, or runs as another account
+/// (whose files aren't said, and no harness is), none. An error where they couldn't be listed.
+fn open_files(pids: &[u32]) -> std::io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
     for pid in pids {
-        let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd")) else { continue };
-        for fd in fds.flatten() {
-            if let Ok(to) = fs::read_link(fd.path())
-                && to.is_absolute()
-                && !out.contains(&to)
-            {
-                out.push(to);
+        match fs::read_dir(format!("/proc/{pid}/fd")).and_then(|fds| fds.map(|fd| fd.map(|fd| fd.path())).collect::<std::io::Result<Vec<_>>>()) {
+            Ok(its) => files.extend(its),
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {}
+            Err(error) => {
+                closed_since::<()>(error)?;
             }
         }
     }
-    out
+    Ok(files)
+}
+
+/// None where `error`, of something under `/proc`, says that it is there no more: a descriptor
+/// closed, or a process ended, since it was listed.
+fn closed_since<T>(error: std::io::Error) -> std::io::Result<Option<T>> {
+    if nothing_there(&error) || error.raw_os_error() == Some(libc::ESRCH) { Ok(None) } else { Err(error) }
+}
+
+/// The path `/proc` gives the file open at `fd`, a descriptor under it: the one it had, where
+/// another was put there or it was removed since. (`/proc` puts ` (deleted)` after it then,
+/// which a file's own name may end with too: that is its name where that file is there.)
+fn path_of(fd: &Path) -> Option<PathBuf> {
+    let to = fs::read_link(fd).ok()?;
+    // (Off its bytes: a path needn't be text.)
+    let had = to.as_os_str().as_bytes().strip_suffix(b" (deleted)").map(|path| Path::new(OsStr::from_bytes(path)));
+    let there = || matches!((fs::metadata(fd), fs::symlink_metadata(&to)), (Ok(open), Ok(named)) if (open.dev(), open.ino()) == (named.dev(), named.ino()));
+    let file = had.filter(|_| !there()).unwrap_or(&to);
+    file.is_absolute().then(|| file.to_path_buf())
+}
+
+/// The regular file open at `fd`, a process's descriptor under `/proc`, and its path: another
+/// file may be at its path by now, and at that descriptor, once the process has closed it. So
+/// it is taken once, and its kind and its path are asked of what was taken. (`O_PATH`: nothing
+/// is opened until it is known to be a file. A pipe opened to read waits for a writer, or lets
+/// one go on that then finds no reader.)
+fn held_file(fd: &Path) -> std::io::Result<Option<(PathBuf, fs::File)>> {
+    use std::os::fd::AsRawFd;
+    let taken = fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH).open(fd)?;
+    if !taken.metadata()?.is_file() {
+        return Ok(None);
+    }
+    let own = PathBuf::from(format!("/proc/self/fd/{}", taken.as_raw_fd()));
+    let Some(path) = path_of(&own) else { return Ok(None) };
+    Ok(Some((path, open_quietly(&own)?)))
 }
 
 /// Every `file://` string in a protocol buffer's bytes, at any depth: where Antigravity's
@@ -718,6 +952,9 @@ impl Store {
     }
 }
 
+/// What refuses a managed start whose conversation [`managed_record`] doesn't find.
+pub(crate) const MANAGED_UNVERIFIED: &str = "Armada could not verify this conversation in the managed folder.";
+
 pub(crate) fn managed_record(cli: CliKind, store: &Store, cwd: &str, id: &str) -> bool {
     if id.is_empty() || id.len() > 128 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
         return false;
@@ -731,35 +968,204 @@ pub(crate) fn managed_record(cli: CliKind, store: &Store, cwd: &str, id: &str) -
     if cli != CliKind::Codex {
         return false;
     }
-    // Codex dates each rollout. An ID in an older filename or a second
-    // copy cannot pick the conversation for a new run.
-    let suffix = format!("-{id}.jsonl");
-    let mut dirs = vec![store.codex_sessions()];
-    let mut found = false;
-    while let Some(dir) = dirs.pop() {
-        let Ok(entries) = fs::read_dir(dir) else { return false };
-        for entry in entries {
-            let Ok(entry) = entry else { return false };
-            let Ok(kind) = entry.file_type() else { return false };
-            if kind.is_dir() {
-                dirs.push(entry.path());
-            } else if entry.file_name().as_encoded_bytes().ends_with(suffix.as_bytes()) {
-                if found || !kind.is_file() {
-                    return false;
-                }
-                let rows = json_lines(&entry.path(), 1);
-                let Some(row) = rows.first() else { return false };
-                if row["type"] != "session_meta" || row["payload"]["id"] != id
-                    || row.pointer("/payload/session_id").is_some_and(|other| other != id)
-                    || !row.pointer("/payload/cwd").and_then(|v| v.as_str()).is_some_and(|path| same_folder(Path::new(path), Path::new(cwd)))
-                {
-                    return false;
-                }
-                found = true;
+    exact_codex_record(store, cwd, id).is_some()
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CODEX_RECORD_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The single native rollout whose metadata names this ID and working folder.
+pub(crate) fn exact_codex_record(store: &Store, cwd: &str, id: &str) -> Option<PathBuf> {
+    exact_codex_records(store, cwd, [id]).remove(id)
+}
+
+/// Whether `row`, a rollout's first line, says it is conversation `id`'s: a session's own,
+/// never a thread's under one.
+fn codex_meta_is(row: &serde_json::Value, id: &str) -> bool {
+    row["type"] == "session_meta" && row["payload"]["id"] == id && row.pointer("/payload/session_id").is_none_or(|other| other == id)
+}
+
+/// What `line`, a rollout's first, says of conversation `id`: its folder, or why the rollout
+/// can't be taken for it, in words.
+pub(crate) fn codex_line_says(line: &[u8], id: &str) -> Result<PathBuf, &'static str> {
+    if line.len() > RECORD_BYTES {
+        return Err("its record’s first line is too long to read");
+    }
+    let row: serde_json::Value = serde_json::from_slice(line).unwrap_or_default();
+    if !codex_meta_is(&row, id) {
+        return Err("the record found doesn’t say it is this conversation’s");
+    }
+    // (No folder's path holds a NUL: it is a damaged record's, and says nothing of another.)
+    row.pointer("/payload/cwd").and_then(|folder| folder.as_str()).filter(|folder| !folder.contains('\0')).map(PathBuf::from).filter(|folder| folder.is_absolute()).ok_or("its record names no folder")
+}
+
+/// The first line of the rollout `file`, just opened, its end with it where that is written.
+fn codex_first_line(file: &fs::File) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    // (No further than its length as it is now, and a byte past what is kept: a line that
+    // fills that and ends with the file is whole.)
+    let length = file.metadata()?.len().min(RECORD_BYTES as u64 + 1);
+    let mut line = Vec::new();
+    BufReader::new(file.take(length)).read_until(b'\n', &mut line)?;
+    Ok(line)
+}
+
+/// [`codex_line_says`] of the rollout `file`, just opened. An error is one that couldn't be read.
+pub(crate) fn codex_file_says(file: &fs::File, id: &str) -> std::io::Result<Result<PathBuf, &'static str>> {
+    codex_first_line(file).map(|line| codex_line_says(&line, id))
+}
+
+/// Whether the rollout `file`, just opened, is conversation `id`'s, begun in `cwd`. None
+/// where the line that says so is being written still.
+pub(crate) fn codex_file_is(file: &fs::File, id: &str, cwd: &str) -> std::io::Result<Option<bool>> {
+    let line = codex_first_line(file)?;
+    let its = begun_in(&codex_line_says(&line, id), cwd);
+    Ok((its || line.ends_with(b"\n") || line.len() > RECORD_BYTES).then_some(its))
+}
+
+/// [`codex_file_says`] of the rollout at `path`.
+fn codex_says(path: &Path, id: &str) -> std::io::Result<Result<PathBuf, &'static str>> {
+    match open_record(path)? {
+        Some(file) => codex_file_says(&file, id),
+        None => Ok(Err("the record found is a link, or gone")),
+    }
+}
+
+/// Whether what is `said` of a conversation says it was begun in `cwd`.
+fn begun_in(said: &Result<PathBuf, &'static str>, cwd: &str) -> bool {
+    said.as_ref().is_ok_and(|folder| same_folder(folder, Path::new(cwd)))
+}
+
+/// Verify the rollout metadata from the descriptor that will supply the handover's stamp.
+pub(crate) fn codex_record_matches(file: &fs::File, cwd: &str, id: &str) -> bool {
+    codex_file_says(file, id).is_ok_and(|said| begun_in(&said, cwd))
+}
+
+/// Of `files`, all the rollouts of conversation `id`, the one that is its record: the only
+/// one, and it says it is that conversation's, begun in `cwd`. None where there is none so,
+/// an error where that couldn't be read.
+fn its_record(files: Vec<PathBuf>, cwd: &str, id: &str) -> std::io::Result<Option<RecordFile>> {
+    let Ok([path]) = <[PathBuf; 1]>::try_from(files) else { return Ok(None) };
+    let Some(file) = open_record(&path)? else { return Ok(None) };
+    let its = begun_in(&codex_file_says(&file, id)?, cwd);
+    Ok(its.then(|| RecordFile::opened(path, file)))
+}
+
+/// The record that conversation `id`'s agent, working in `cwd`, has named at `path`, where what
+/// is there is that. Codex's is asked of the file opened, which is the one read after: another
+/// may have been put there since, of another conversation or folder. An error is one that
+/// couldn't be looked at.
+pub(crate) fn record_named(cli: CliKind, cwd: &str, id: &str, path: &str) -> std::io::Result<Option<RecordFile>> {
+    let Some(record) = RecordFile::recorded(cli, path.into())? else { return Ok(None) };
+    let its = record.read.as_deref().map_or(Ok(true), |file| codex_file_says(file, id).map(|said| begun_in(&said, cwd)))?;
+    Ok(its.then_some(record))
+}
+
+/// Conversation `id`'s record as a look finds it where its run holds none open: the one
+/// `named` in its agent's record, where it is `id`'s of `cwd` still, else the one found by its
+/// name. None where it has none by now. An error where that can't be told: what is named
+/// couldn't be looked at, and none was found.
+pub(crate) fn record_looked_for(cli: CliKind, store: &Store, cwd: &str, id: &str, named: Option<&str>) -> std::io::Result<Option<RecordFile>> {
+    // (Antigravity's is told by its conversation's ID alone.)
+    let named = named.filter(|_| cli != CliKind::Antigravity).map(|path| record_named(cli, cwd, id, path));
+    if let Some(Ok(Some(record))) = named {
+        return Ok(Some(record));
+    }
+    let found = crate::harness::record_of(cli, store, cwd, id);
+    match named {
+        Some(Err(error)) if !matches!(found, Ok(Some(_))) => Err(error),
+        _ => Ok(found.ok().flatten()),
+    }
+}
+
+/// [`exact_codex_record`], with which file it is, or why it isn't known: a folder of records
+/// or the record itself that couldn't be read.
+pub(crate) fn codex_record_of(store: &Store, cwd: &str, id: &str) -> std::io::Result<Option<RecordFile>> {
+    its_record(codex_rollouts_of(&store.codex_sessions(), id)?, cwd, id)
+}
+
+/// The files of the requested IDs that are each its only rollout and say so, found in one
+/// walk. None of any where the walk wasn't whole ([`codex_rollouts`]).
+pub(crate) fn exact_codex_records<'a>(store: &Store, cwd: &str, ids: impl IntoIterator<Item = &'a str>) -> HashMap<String, PathBuf> {
+    let ids: Vec<&str> = ids.into_iter().collect();
+    if ids.is_empty() {
+        return HashMap::new();
+    }
+    #[cfg(test)]
+    CODEX_RECORD_WALKS.with(|count| count.set(count.get() + 1));
+    let Ok(found) = codex_rollouts(&store.codex_sessions(), &ids) else { return HashMap::new() };
+    found.into_iter().filter_map(|(id, files)| Some((id.to_owned(), its_record(files, cwd, id).ok().flatten()?.path))).collect()
+}
+
+/// The conversation Codex names a rollout for: `rollout-YYYY-MM-DDTHH-MM-SS-ID.jsonl`. None
+/// of a file of any other name, a copy kept beside them among them.
+pub(crate) fn codex_rollout_id(name: &str) -> Option<&str> {
+    let (at, id) = name.strip_prefix("rollout-")?.strip_suffix(".jsonl")?.split_at_checked(20)?;
+    let time = at.bytes().zip(*b"0000-00-00T00-00-00-").all(|(said, like)| if like == b'0' { said.is_ascii_digit() } else { said == like });
+    (time && !id.is_empty()).then_some(id)
+}
+
+/// Codex's rollouts of each of `ids` under `sessions`, by the name Codex gives them
+/// ([`codex_rollout_id`]), an ID of none left out. One file reached by several names is one,
+/// under the first of them. A link of such a name is one of its own, wherever it leads, or
+/// nowhere: alone it is given for what reads it to refuse ([`open_record`]), and beside a
+/// record it leaves two to choose between. So is whatever else stands under one, but a folder.
+/// An error where a folder there couldn't be listed whole: what else it holds isn't known, so
+/// nothing found is known to be the only one. (No `sessions` folder, or one gone since it was
+/// listed, holds none.)
+pub(crate) fn codex_rollouts<'a>(sessions: &Path, ids: &[&'a str]) -> std::io::Result<HashMap<&'a str, Vec<PathBuf>>> {
+    fn there<T>(found: std::io::Result<T>) -> std::io::Result<Option<T>> {
+        match found {
+            Ok(found) => Ok(Some(found)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+    let mut named = Vec::new();
+    let mut folders = vec![sessions.to_owned()];
+    let mut listed = HashSet::new();
+    while let Some(folder) = folders.pop() {
+        // (Once, whatever links lead to it.)
+        let Some(meta) = there(fs::metadata(&folder))? else { continue };
+        if !listed.insert((meta.dev(), meta.ino())) {
+            continue;
+        }
+        for entry in there(fs::read_dir(&folder))?.into_iter().flatten() {
+            let entry = entry?;
+            let Some(kind) = there(entry.file_type())? else { continue };
+            let name = entry.file_name();
+            let id = name.to_str().and_then(codex_rollout_id).and_then(|named| ids.iter().find(|id| **id == named));
+            if !kind.is_dir() && !kind.is_symlink() && id.is_none() {
+                continue;
+            }
+            let path = entry.path();
+            // (Its own, not what a link leads to.)
+            if let Some(id) = id.filter(|_| !kind.is_dir())
+                && let Some(meta) = there(entry.metadata())?
+            {
+                named.push((path.clone(), *id, (meta.dev(), meta.ino())));
+            }
+            if kind.is_dir() || kind.is_symlink() && there(fs::metadata(&path))?.is_some_and(|meta| meta.is_dir()) {
+                folders.push(path);
             }
         }
     }
-    found
+    named.sort();
+    let mut found: HashMap<&str, Vec<PathBuf>> = HashMap::new();
+    let mut files = HashSet::new();
+    for (path, id, file) in named {
+        if files.insert((id, file)) {
+            found.entry(id).or_default().push(path);
+        }
+    }
+    Ok(found)
+}
+
+/// [`codex_rollouts`] of one ID.
+pub(crate) fn codex_rollouts_of(sessions: &Path, id: &str) -> std::io::Result<Vec<PathBuf>> {
+    Ok(codex_rollouts(sessions, &[id])?.remove(id).unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -790,9 +1196,33 @@ pub(crate) mod tests {
         let other = rollout("0c0c0c0c-0000-4000-8000-000000000003", "0c0c0c0c-0000-4000-8000-000000000003", &base.join("elsewhere"));
         rollout("0d0d0d0d-0000-4000-8000-000000000004", "0d0d0d0d-0000-4000-8000-000000000004", &cwd);
         let open: Vec<fs::File> = [&own, &thread, &other].into_iter().map(|p| fs::File::open(p).unwrap()).collect();
-        assert_eq!(held_now(CliKind::Codex, &store, &folder, &[std::process::id()]), ["0a0a0a0a-0000-4000-8000-000000000001"]);
-        drop(open);
-        assert!(held_now(CliKind::Codex, &store, &folder, &[std::process::id()]).is_empty());
+        let held = held_now(CliKind::Codex, &store, &folder, &[std::process::id()], None).unwrap();
+        assert_eq!(held.iter().map(|one| (one.id.as_str(), &one.record.as_ref().unwrap().path)).collect::<Vec<_>>(), [("0a0a0a0a-0000-4000-8000-000000000001", &own)]);
+        // (What was found keeps its file open too.)
+        drop((open, held));
+        assert!(held_now(CliKind::Codex, &store, &folder, &[std::process::id()], None).unwrap().is_empty());
+    }
+
+    /// A rollout removed while its run holds it is that conversation's still, and one whose own
+    /// name ends as `/proc` ends a removed file's is no conversation's.
+    #[test]
+    fn a_name_that_ends_as_a_removed_files_does_is_no_rollouts() {
+        let base = crate::engine::tests::short_test_dir("hd");
+        let store = Store::of(&base.join("home"), "/work/site", &Default::default(), &base.join("reads"));
+        fs::create_dir_all(store.codex_sessions()).unwrap();
+        let mut outcomes = Vec::new();
+        for (id, ending, removed) in
+            [("0a0a0a0a-0000-4000-8000-000000000001", "", true), ("0b0b0b0b-0000-4000-8000-000000000002", " (deleted)", false), ("0c0c0c0c-0000-4000-8000-000000000003", " (deleted)", true)]
+        {
+            let path = store.codex_sessions().join(format!("rollout-2026-12-24T00-00-00-{id}.jsonl{ending}"));
+            fs::write(&path, format!("{}\n", serde_json::json!({ "type": "session_meta", "payload": { "id": id, "cwd": "/work/site" } }))).unwrap();
+            let _open = fs::File::open(&path).unwrap();
+            if removed {
+                fs::remove_file(&path).unwrap();
+            }
+            outcomes.push(held_now(CliKind::Codex, &store, "/work/site", &[std::process::id()], None).unwrap().len());
+        }
+        assert_eq!(outcomes, [1, 0, 0]);
     }
 
     /// A protocol buffer's length-delimited field, as Antigravity's metadata keeps strings

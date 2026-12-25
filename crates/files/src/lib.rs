@@ -2,8 +2,9 @@
 //! and tested here once (Tracker's, the Armada app's over a host's home
 //! through its daemon): what a Trash record says and how an item is put
 //! back ([`trash`]), a rename that never goes over anything ([`file`]),
-//! the name a copy gets where one is there ([`names`]), what counts as
-//! progress and what Stop leaves ([`progress`], [`copy`]).
+//! the name a copy gets where one is there ([`names`]), whether an item
+//! is still what was put there ([`kept`]), what counts as progress and what
+//! Stop leaves ([`progress`], [`copy`]).
 //!
 //! Nothing of a desktop's: no kit, no D-Bus, no Wayland, so the Armada
 //! daemon (a static build) has the same rules as Tracker; and nothing of
@@ -16,6 +17,7 @@ mod test_dir;
 
 pub mod copy;
 pub mod file;
+pub mod kept;
 pub mod mounts;
 pub mod names;
 pub mod progress;

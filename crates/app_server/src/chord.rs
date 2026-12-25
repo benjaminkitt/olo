@@ -39,13 +39,14 @@ use crate::{
     state::{AnvilState, Backend},
 };
 
-/// Every app's command with keys of two parts in `profile`: its keys,
+/// Every app's command with keys of two parts in `profile` that work: its
+/// keys, by their one name on the keyboard's layout (`Letters::settled`),
 /// whose it is (None: every app's) and its entry's id.
 pub fn app_chords(profile: &olo_protocol::KeyboardProfile) -> Vec<(Keys, Option<&'static str>, &'static str)> {
+    let letters = olo_protocol::letters::current();
     let mut out = Vec::new();
     for e in app_keys::APP_KEYS {
-        let Some(entry) = shortcuts::entry(e.id) else { continue };
-        out.extend(entry.keys(profile).into_iter().filter(|k| k.then.is_some()).map(|k| (k, e.app, e.id)));
+        out.extend(shortcuts::working_keys(e.id, profile).into_iter().filter(|k| k.then.is_some()).filter_map(|k| Some((letters.settled(k)?, e.app, e.id))));
     }
     out
 }
@@ -120,7 +121,9 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// another display only where there is one).
     pub fn chord_info(&self, first: Option<&str>) -> ChordInfo {
         let waiting = self.keymap.chord_waiting();
-        let Some(chord) = first.map_or(waiting, |f| f.parse().ok()) else { return ChordInfo::default() };
+        // (A profile may have it by another name of its keys.)
+        let first = first.map(|f| f.parse().ok().and_then(|chord: Chord| Some(olo_protocol::letters::current().settled(chord.into())?.first)));
+        let Some(chord) = first.unwrap_or(waiting) else { return ChordInfo::default() };
         let profile = &self.settings.keyboard.profile;
         let (name, mut own) = shortcuts::begun_by(chord, profile);
         let workspaces = self.settings.workspace_count.max(1);

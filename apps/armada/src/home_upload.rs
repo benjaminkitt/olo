@@ -24,6 +24,7 @@ use olo_kit_base::metrics as m;
 use olo_kit_base::tracker::{RemoteScheme, RexPath};
 use sha2::{Digest as _, Sha256};
 
+use crate::file_manager::Scope;
 use crate::transfers::{self, Progress, Source};
 use crate::transport::ArmadaConn;
 use crate::{ArmadaApp, MainTab, Msg};
@@ -33,7 +34,9 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone)]
 pub(crate) struct Target {
     win: u64,
-    host: String,
+    /// The connection it was asked on, and no other computer's that has the host's name
+    /// since.
+    scope: Scope,
     from: PathBuf,
     dest: PathBuf,
     rex: RexPath,
@@ -53,7 +56,9 @@ pub(crate) enum Told {
 
 #[derive(Clone)]
 pub(crate) enum End {
-    Uploaded(Vec<Vec<u8>>),
+    /// The names the host has the items by, and those of a Cut's that stay on this computer
+    /// though the host has them all.
+    Uploaded(Vec<Vec<u8>>, Vec<String>),
     Stopped,
     Failed(String),
     Unknown,
@@ -153,6 +158,9 @@ pub(crate) struct Upload {
     gate: Arc<Gate>,
     phase: Phase,
     alert: Option<LocalWindow<Alert>>,
+    /// So many items were cut on this computer: moved to its Trash once every one is on the
+    /// host.
+    cut: Option<usize>,
 }
 
 impl Drop for Upload {
@@ -166,6 +174,7 @@ struct Work {
     dir: String,
     conn: Arc<ArmadaConn>,
     sources: Vec<Source>,
+    cut: bool,
     gate: Arc<Gate>,
     to: Messenger<Msg>,
 }
@@ -410,7 +419,8 @@ impl Work {
         Ok(match transfers::read_frame(&mut incoming, stop, wire::MAX_FRAME) {
             Ok(Some(wire::Reply::Committed)) => {
                 quic_guard.disarm();
-                End::Uploaded(take.into_iter().flatten().collect())
+                let stay = if self.cut && take.iter().all(Option::is_some) { manifest.let_go() } else { Vec::new() };
+                End::Uploaded(take.into_iter().flatten().collect(), stay)
             }
             Ok(Some(wire::Reply::Refused { error, .. })) => End::Failed(olo_kit_base::words::of_said(&error)),
             _ => End::Unknown,
@@ -574,6 +584,54 @@ impl Manifest {
         Ok(manifest)
     }
 
+    /// A Cut's items, every one on the host now, moved to this computer's Trash: the names of
+    /// those that stay, each changed since it was read or refused by the Trash.
+    fn let_go(&self) -> Vec<String> {
+        let trash = olo_files::trash::trash_dir();
+        let paths = self.roots.iter().enumerate().filter_map(|(at, root)| if let Source::Path(path) = &root.source { Some((at, path)) } else { None });
+        paths.filter(|(at, path)| self.trash(*at, path, &trash).is_err()).map(|(_, path)| olo_folder_view::fs::leaf_name(path)).collect()
+    }
+
+    /// Root `at`, read from `path`, moved to `trash` if it is still what was read, with
+    /// nothing in it changed, added or gone. It is looked at before it is moved and again
+    /// once it is there: what was changed in between goes back.
+    fn trash(&self, at: usize, path: &Path, trash: &Path) -> std::io::Result<()> {
+        use olo_files::trash::Moved;
+        let changed = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+        let (parent, name) = path.parent().zip(path.file_name()).ok_or_else(changed)?;
+        let dir = File::open(parent)?;
+        let end = self.roots.get(at + 1).map_or(self.entries.len(), |next| next.offset);
+        let read = &self.entries[self.roots[at].offset..end];
+        let is_it = |found: std::io::Result<File>, moved| {
+            let mut now = Manifest::default();
+            found.is_ok_and(|found| now.scan(at, path, name.as_bytes().to_vec(), found, &AtomicBool::new(false)).is_ok()) && stamps(read, moved) == stamps(&now.entries, moved)
+        };
+        if !is_it(open_child(&dir, name.as_bytes()), false) {
+            return Err(changed());
+        }
+        #[cfg(test)]
+        tests::before_a_move();
+        // (By the folder looked in, whatever has its path by now; and what was moved is
+        // looked at again, as another may have taken the name since.)
+        let origin = std::path::absolute(path)?;
+        olo_files::trash::move_to_trash_in(
+            trash,
+            path,
+            name,
+            &origin,
+            || Ok(()),
+            |_, to| {
+                olo_files::file::rename_new_from(&dir, name, to).map_err(Moved::Nowhere)?;
+                if is_it(open_source(to), true) {
+                    return Ok(());
+                }
+                olo_files::file::rename_new(to, &held_path(&dir).join(name)).map_err(Moved::There)?;
+                Err(Moved::Nowhere(changed()))
+            },
+        )
+        .map(drop)
+    }
+
     fn add(&mut self, wire: wire::Entry, stamp: Option<Stamp>) -> Result<(), String> {
         self.bounds.add(&wire).map_err(olo_kit_base::words::of_said)?;
         self.entries.push(Entry { wire, stamp });
@@ -611,6 +669,16 @@ impl Manifest {
         }
         Ok(())
     }
+}
+
+/// `entries` by their paths, each as it was read; `moved`: but for what a move changes, its
+/// first's own time of change.
+fn stamps(entries: &[Entry], moved: bool) -> HashMap<&[u8], Option<Stamp>> {
+    let mut by_path: HashMap<&[u8], Option<Stamp>> = entries.iter().map(|e| (&*e.wire.path, e.stamp)).collect();
+    if let Some(Some(root)) = entries.first().and_then(|e| by_path.get_mut(&*e.wire.path)).filter(|_| moved) {
+        root.changed = (0, 0);
+    }
+    by_path
 }
 
 fn file_error(path: &Path, error: std::io::Error) -> String {
@@ -686,12 +754,17 @@ impl ArmadaApp {
     fn home_upload_target(&self, win: u64, from: PathBuf, dest: PathBuf) -> Option<Target> {
         let fm = self.file_managers.iter().find(|fm| fm.id == win)?;
         let rex = RexPath::from_remote_path(&dest)?;
-        (rex.scheme == RemoteScheme::Armada && rex.host == fm.host && self.files_can_upload(&fm.host)).then(|| Target { win, host: fm.host.clone(), from, dest, rex })
+        let scope = crate::file_manager::scope(&fm.host).filter(|_| self.files_can_upload(&fm.host))?;
+        (rex.scheme == RemoteScheme::Armada && rex.host == fm.host).then_some(Target { win, scope, from, dest, rex })
     }
 
     pub(crate) fn choose_home_upload(&self, cx: &mut Cx<Self>) {
         let Some(fm) = self.shown_file_manager().filter(|_| self.tab == MainTab::Agent) else { return };
-        let here = fm.view.read(cx).current_dir();
+        let view = fm.view.read(cx);
+        if !view.pane_takes_items() {
+            return;
+        }
+        let here = view.current_dir();
         let Some(target) = self.home_upload_target(fm.id, here.clone(), here) else { return };
         let to = cx.messenger();
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
@@ -714,13 +787,14 @@ impl ArmadaApp {
     }
 
     fn enqueue_home_upload(&mut self, target: Target, files: IncomingFiles, cx: &mut Cx<Self>) {
-        if !self.files_can_upload(&target.host) || !self.file_managers.iter().any(|fm| fm.id == target.win) {
+        if !target.scope.is_current() || !self.files_can_upload(&target.scope.host) || !self.file_managers.iter().any(|fm| fm.id == target.win) {
             return;
         }
         let Some(conn) = self.conn.clone() else { return };
         let Some(dir) = olo_armada_proto::folders::relative_to_home(&target.rex.path, &self.host_home()) else { return };
+        let cut = if let IncomingFiles::Cut(paths) = &files { Some(paths.len()) } else { None };
         let sources = match files {
-            IncomingFiles::Paths(paths) => paths.into_iter().map(Source::Path).collect::<Vec<_>>(),
+            IncomingFiles::Paths(paths) | IncomingFiles::Cut(paths) => paths.into_iter().map(Source::Path).collect::<Vec<_>>(),
             IncomingFiles::Named { name, data } => vec![Source::Bytes { name, bytes: data.into() }],
         };
         if sources.is_empty() {
@@ -728,8 +802,8 @@ impl ArmadaApp {
         }
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let gate = Arc::new(Gate::default());
-        enqueue(target.host.clone(), Work { id, dir, conn, sources, gate: gate.clone(), to: cx.messenger() });
-        self.home_uploads.push(Upload { id, target, gate, phase: Phase::Queued, alert: None });
+        enqueue(target.scope.host.clone(), Work { id, dir, conn, sources, cut: cut.is_some(), gate: gate.clone(), to: cx.messenger() });
+        self.home_uploads.push(Upload { id, target, gate, phase: Phase::Queued, alert: None, cut });
         cx.invalidate();
     }
 
@@ -793,7 +867,7 @@ impl ArmadaApp {
                     alert.close(cx);
                 }
                 upload.phase = Phase::Stopping;
-                if withdraw(&upload.target.host, id) {
+                if withdraw(&upload.target.scope.host, id) {
                     self.home_uploads.remove(at);
                 }
             }
@@ -803,8 +877,15 @@ impl ArmadaApp {
                     alert.close(cx);
                 }
                 match result {
-                    End::Uploaded(names) if names.is_empty() => self.say(olo_kit::tr!("Nothing was uploaded. Every name was already taken.").to_owned(), false, cx),
-                    End::Uploaded(names) => self.upload_arrived(&upload.target, names, cx),
+                    End::Uploaded(names, _) if names.is_empty() => self.say(olo_kit::tr!("Nothing was uploaded. Every name was already taken.").to_owned(), false, cx),
+                    End::Uploaded(names, stay) => {
+                        if upload.cut.is_some_and(|asked| names.len() < asked) {
+                            self.say(olo_kit::tr!("Not every item was uploaded, so the originals stay on this computer.").to_owned(), false, cx);
+                        } else if !stay.is_empty() {
+                            self.say(olo_kit::tr!("Uploaded, but these couldn’t be moved to the Trash here: {}", stay.join(", ")), true, cx);
+                        }
+                        self.upload_arrived(&upload.target, names, cx);
+                    }
                     End::Stopped => self.say(olo_kit::tr!("Upload stopped.").to_owned(), false, cx),
                     End::Failed(why) => self.say(olo_kit::tr!("Upload failed. {}", why), true, cx),
                     End::Unknown => self.say(olo_kit::tr!("The host lost the connection while finishing the upload. Check the folder for the uploaded files.").to_owned(), true, cx),
@@ -815,7 +896,12 @@ impl ArmadaApp {
         cx.invalidate();
     }
 
+    /// What was uploaded shown where it went: not in the files of another computer, its host's
+    /// address having been edited since.
     fn upload_arrived(&mut self, target: &Target, names: Vec<Vec<u8>>, cx: &mut Cx<Self>) {
+        if !target.scope.is_current() {
+            return;
+        }
         let Some(fm) = self.file_managers.iter().find(|fm| fm.id == target.win) else { return };
         let in_front = self.tab == MainTab::Agent && self.selected_files == Some(target.win);
         let paths: Vec<_> = names.iter().map(|name| target.rex.join(&String::from_utf8_lossy(name)).to_path_buf()).collect();
@@ -889,6 +975,37 @@ mod tests {
 
     const HANG_GUARD: Duration = Duration::from_secs(60);
 
+    thread_local! {
+        /// What a test does between a Cut's item being looked at and moved.
+        static BETWEEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::default();
+    }
+
+    pub(super) fn before_a_move() {
+        if let Some(between) = BETWEEN.take() {
+            between();
+        }
+    }
+
+    /// A folder cut here and uploaded, in which a file is written as it goes to the Trash,
+    /// stays where it is with what was written. (Fault: it was looked at before the move
+    /// alone, and what the host doesn't have went to the Trash.)
+    #[test]
+    fn a_folder_written_in_as_its_cut_lets_it_go_stays() {
+        let scratch = crate::test_dir::TestDir::new("upload-cut");
+        let (folder, trash) = (scratch.join("trip"), scratch.join("Trash"));
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("notes.txt"), "sent").unwrap();
+        let read = || Manifest::read(vec![Source::Path(folder.clone())], &AtomicBool::new(false)).unwrap();
+        let manifest = read();
+        let notes = folder.join("notes.txt");
+        BETWEEN.set(Some(Box::new(move || fs::write(notes, "sent, and more since").unwrap())));
+        assert!(manifest.trash(0, &folder, &trash).is_err(), "an edited folder went to the Trash");
+        assert_eq!(fs::read_to_string(folder.join("notes.txt")).unwrap(), "sent, and more since");
+        assert_eq!(fs::read_dir(trash.join("files")).unwrap().count(), 0);
+        read().trash(0, &folder, &trash).unwrap();
+        assert_eq!((folder.exists(), trash.join("files/trip/notes.txt").exists()), (false, true));
+    }
+
     #[test]
     fn an_all_skipped_upload_says_why_in_the_status_line() {
         let _lint = olo_kit::lint::Lint::new();
@@ -900,13 +1017,14 @@ mod tests {
             let path = rex.to_path_buf();
             app.home_uploads.push(Upload {
                 id: 1,
-                target: Target { win: 1, host: rex.host.clone(), from: path.clone(), dest: path, rex },
+                target: Target { win: 1, scope: Scope::for_test(&rex.host), from: path.clone(), dest: path, rex },
                 gate: Arc::default(),
                 phase: Phase::Finishing,
                 alert: None,
+                cut: None,
             });
             // The worker reports an empty list when the host commits with no admitted names.
-            app.message(Msg::HomeUpload(Told::Done(1, End::Uploaded(Vec::new()))), cx);
+            app.message(Msg::HomeUpload(Told::Done(1, End::Uploaded(Vec::new(), Vec::new()))), cx);
             cx.after_flush(move |cx| {
                 let said = cx.agent_nodes().iter().any(|node| node.name.as_ref().is_some_and(|name| name.as_ref() == "Nothing was uploaded. Every name was already taken."));
                 let _ = shown.send(said);
@@ -947,7 +1065,7 @@ mod tests {
         let window = olo_kit::open_window(olo_kit::WindowOptions::new("HomePut Refusal", 320.0, 200.0), move |cx| ArmadaApp::with_config(None, config, cx));
         let (tx, rx) = std::sync::mpsc::channel();
         window.update(move |_, cx| {
-            let work = Work { id: 1, dir: "not-a-dir".into(), conn, sources: Vec::new(), gate: Arc::default(), to: cx.messenger() };
+            let work = Work { id: 1, dir: "not-a-dir".into(), conn, sources: Vec::new(), cut: false, gate: Arc::default(), to: cx.messenger() };
             let _ = tx.send(work);
         });
         let work = rx.recv_timeout(HANG_GUARD).unwrap();
@@ -987,7 +1105,7 @@ mod tests {
             let window = olo_kit::open_window(olo_kit::WindowOptions::new("HomePut Wire", 320.0, 200.0), move |cx| ArmadaApp::with_config(None, config, cx));
             let (tx, rx) = std::sync::mpsc::channel();
             window.update(move |_, cx| {
-                let _ = tx.send(Work { id: 1, dir: ".".into(), conn, sources: Vec::new(), gate: Arc::default(), to: cx.messenger() });
+                let _ = tx.send(Work { id: 1, dir: ".".into(), conn, sources: Vec::new(), cut: false, gate: Arc::default(), to: cx.messenger() });
             });
             let work = rx.recv_timeout(HANG_GUARD).unwrap();
             let _ = work.send(manifest);
@@ -1018,7 +1136,7 @@ mod tests {
         let window = olo_kit::open_window(olo_kit::WindowOptions::new("HomePut Stop", 320.0, 200.0), move |cx| ArmadaApp::with_config(None, config, cx));
         let (tx, rx) = std::sync::mpsc::channel();
         window.update(move |_, cx| {
-            let _ = tx.send(Work { id: 1, dir: ".".into(), conn, sources: Vec::new(), gate, to: cx.messenger() });
+            let _ = tx.send(Work { id: 1, dir: ".".into(), conn, sources: Vec::new(), cut: false, gate, to: cx.messenger() });
         });
         let work = rx.recv_timeout(HANG_GUARD).unwrap();
         let res = work.send(manifest);

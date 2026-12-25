@@ -174,6 +174,20 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub backend_data: BackendData,
     /// The Num Lock setting last applied (None: not yet, at start).
     pub num_lock_applied: Option<bool>,
+    /// The keyboard has had the settings' layout, or a US one for it.
+    pub keymap_built: bool,
+    /// The layout, variant and options the keyboard has: the settings',
+    /// where xkb could load them.
+    pub layout_in_use: [String; 3],
+    /// The settings', where xkb couldn't.
+    pub layout_refused: Option<[String; 3]>,
+    /// How many times a layout has been chosen: what a thread read of the
+    /// computer's is for the choice it was asked at.
+    pub layout_choice: u64,
+    /// Virtual keyboards' keymaps, while the seat has one.
+    pub virtual_keymaps: crate::virtual_keyboard::VirtualKeymaps,
+    /// The computer's layout, offered in a notice.
+    pub computer_offer: Option<crate::computer_layout::ComputerOffer>,
     pub socket_name: Option<String>,
     pub display_handle: DisplayHandle,
     pub running: Arc<AtomicBool>,
@@ -512,7 +526,17 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// Rows whose programs the startup worker could run. Until it
     /// answers, no command from disk takes a key.
     pub runnable_commands: Vec<bool>,
+    /// How many times that was found out: only the last says which can.
+    pub(crate) command_checks: u64,
     pub saving_commands: bool,
+    /// The names that keys of commands have come to since app_server
+    /// started, by what waited (`name_recorded`): a client may send them as
+    /// they were.
+    pub(crate) named_commands: Vec<(olo_protocol::shortcuts::KeysOn, String)>,
+    /// Layouts, each with its variant, that came while commands were being
+    /// saved, in the order they came and each once: those that wait for one
+    /// are named after that.
+    pub(crate) layouts_to_name: Vec<((String, String), olo_protocol::letters::Letters)>,
     pub(crate) cursor_worker: Option<crate::cursor::ThemeWorker>,
     pub ipc: crate::ipc::IpcState,
     /// Frame times and event-loop lateness, while watched (`timings`).
@@ -1919,9 +1943,19 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         IdleInhibitManagerState::new::<Self>(&dh);
         let lock = crate::lock::Lock::new::<BackendData>(&dh);
 
+        let (mut settings, raw) = crate::desktop::read_settings();
+        let commands = crate::computer_layout::upgrade(&mut settings, &raw);
+        crate::computer_layout::follow(&mut settings.keyboard, BackendData::IS_SESSION);
+
         let mut state = AnvilState {
             backend_data,
             num_lock_applied: None,
+            keymap_built: false,
+            layout_in_use: ["us".into(), String::new(), String::new()],
+            layout_refused: None,
+            layout_choice: 0,
+            virtual_keymaps: Default::default(),
+            computer_offer: None,
             display_handle: dh,
             socket_name,
             running,
@@ -2068,11 +2102,13 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             told_active: None,
             clipboard_helpers: Vec::new(),
             twitch_buttons: Vec::new(),
-            commands: crate::desktop::load_commands(),
+            commands,
             runnable_commands: Vec::new(),
+            command_checks: 0,
             saving_commands: false,
+            named_commands: Vec::new(),
+            layouts_to_name: Vec::new(),
             settings: {
-                let settings = crate::desktop::load_settings();
                 olo_kit_base::words::start(&settings.language);
                 // `op` is there (or not) as Preferences ▸ Security says.
                 olo_xdg::link_op_here(settings.security.passwords.provides_op());
@@ -2213,9 +2249,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         if !state.commands.is_empty() {
             state.handle.insert_idle(|s| s.check_command_programs());
         }
-        state.rebind_keys();
-        state.chords_changed();
-        state.keymap.set_chrome(olo_protocol::app_keys::chrome_keys(&state.settings.keyboard.profile));
+        state.bind_shortcuts();
         if let Some(found) = state.power.displays_found.take() {
             let _ = state.handle.insert_source(found, |event, _, state| {
                 if let smithay::reexports::calloop::channel::Event::Msg(found) = event {
@@ -2227,6 +2261,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         state.relock();
         state.remote_desktop_start();
         state.start_wallpaper();
+        state.offer_computer_layout();
         if BackendData::IS_SESSION {
             state.watch_login();
             let (lid_tx, lid_rx) = smithay::reexports::calloop::channel::channel();

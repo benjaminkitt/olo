@@ -25,6 +25,7 @@ use super::{
     ResizeEdge, WindowElement,
     deco::{DOUBLE_CLICK, Part},
     tiling::Axis,
+    xdg::Taken,
 };
 use crate::{
     focus::{KeyboardFocusTarget, PointerFocusTarget},
@@ -235,7 +236,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     /// Use the press's actual client target after repointing. The grab
     /// clears pointer focus before dispatch so the app receives no click.
-    pub(crate) fn begin_press_drag(&mut self, button: u32, serial: Serial) {
+    /// `finger`: a finger working the pointer made the press.
+    pub(crate) fn begin_press_drag(&mut self, button: u32, serial: Serial, finger: bool) {
         let content = self.keymap.drag_key_held(self.settings.keyboard.drag_key());
         let bundle = button == BTN_LEFT && self.bundles.active();
         if !(bundle || content && matches!(button, BTN_LEFT | BTN_RIGHT)) || self.lock.locked() {
@@ -261,7 +263,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 let window = w.clone();
                 let start = PointerGrabStartData { focus: Some((target, origin)), button, location: pointer.current_location() };
                 self.tab_tip_pressed();
-                self.begin_pointer_move(&pointer, window, start, serial, Some(id), false);
+                self.begin_pointer_move(&pointer, window, start, serial, Taken { bundle_tab: Some(id), finger, ..Taken::default() });
             }
             return;
         }
@@ -282,7 +284,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let location = pointer.current_location();
         let start_data = PointerGrabStartData { focus: Some((PointerFocusTarget::WlSurface(surface), origin)), button, location };
         if button == BTN_LEFT {
-            self.begin_pointer_move(&pointer, window, start_data, serial, None, true);
+            self.begin_pointer_move(&pointer, window, start_data, serial, Taken { inside: true, finger, ..Taken::default() });
         } else {
             let edges = nearest_edges(geometry, location);
             self.begin_pointer_resize(&pointer, window, start_data, serial, edges);
@@ -589,8 +591,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// place, its middle can lie on the next display.
     pub fn frame_output(&self, window: &WindowElement, frame: Option<Rectangle<i32, Logical>>) -> Option<smithay::output::Output> {
         // (Kept to a display: on it, wherever most of it lies.)
-        if let Some((name, _)) = window.meta().confined.borrow().as_ref()
-            && let Some(o) = self.space.outputs().find(|o| o.name() == *name)
+        if let Some(kept) = window.meta().confined.borrow().as_ref()
+            && let Some(o) = self.space.outputs().find(|o| o.name() == kept.output)
         {
             return Some(o.clone());
         }
@@ -776,8 +778,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let Some(area) = area.or_else(|| self.zoom_area(window)) else {
             return;
         };
-        // (On its way somewhere: here instead.)
+        // (On its way somewhere: here instead. A tile's place it was to
+        // have once it drew, or once its neighbours had, would pull it out
+        // of the zoom.)
         self.glide_stop(window);
+        self.unfollow(window);
+        self.round_unmove(window);
         if let Some(location) = self.space.element_location(window)
             && !self.is_zoomed(window)
         {

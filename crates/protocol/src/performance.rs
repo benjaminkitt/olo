@@ -69,50 +69,9 @@ impl Default for Thresholds {
     }
 }
 
-/// The background work that goes in the session's background group
-/// (`PerformanceSettings::background_memory`), of the names the person
-/// has down as background work: compilers and linkers, by their own
-/// name. Never what starts them (cargo, make, ninja, a shell), a cache's
-/// server or a language server: those start programs someone is waiting
-/// for (a window, a server an editor asks) or are waited on themselves,
-/// and what a process starts is born in its group. What a compiler
-/// starts (a driver's passes, its linker) is background work too; a
-/// program that runs what it built is not here for that (rustdoc runs
-/// a crate's examples as tests: a person's own code would be born in
-/// the group).
-pub const COMPILERS: &[&str] = &[
-    "rustc",
-    "clippy-driver",
-    "cc1",
-    "cc1plus",
-    "cc1obj",
-    "lto1",
-    "lto-wrapper",
-    "collect2",
-    "cc",
-    "c++",
-    "gcc",
-    "g++",
-    "clang",
-    "clang++",
-    "ld",
-    "ld.lld",
-    "ld.bfd",
-    "ld.gold",
-    "lld",
-    "rust-lld",
-    "mold",
-    // (mold as a compiler's driver starts it, `cc -fuse-ld=mold`: the
-    // name it runs under is the link's it was found by.)
-    "ld.mold",
-    "wasm-ld",
-    "as",
-];
-
-/// Work that's background by its name: builds and compilers (every one
-/// of `COMPILERS`: a name left out here is never put in the group by
-/// its name, as Rust's own linker and gcc's link driver weren't until
-/// 2026-11-21), indexers, package managers.
+/// Work that's background by its name ([`crate::program::Program`]):
+/// builds and compilers, indexers, package managers. What they start is
+/// background work too.
 pub const BACKGROUND: &[&str] = &[
     "rustc",
     "cargo",
@@ -171,6 +130,73 @@ pub const BACKGROUND: &[&str] = &[
     "bun",
 ];
 
+/// How many cores of one kind background programs may run on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Share {
+    Count(u32),
+    /// Every one there is: `"all"` in the file, so that a core that
+    /// comes back (Kept Core turned off) counts too.
+    All,
+}
+
+impl Share {
+    /// Of `there` cores.
+    pub fn of(self, there: usize) -> usize {
+        match self {
+            Share::Count(n) => there.min(n as usize),
+            Share::All => there,
+        }
+    }
+}
+
+impl Serialize for Share {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Share::Count(n) => to.serialize_u32(*n),
+            Share::All => to.serialize_str("all"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Share {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Share, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Written {
+            Count(u32),
+            Word(String),
+        }
+        match Written::deserialize(from)? {
+            Written::Count(n) => Ok(Share::Count(n)),
+            Written::Word(word) if word == "all" => Ok(Share::All),
+            Written::Word(word) => Err(serde::de::Error::custom(format!("“{word}” is neither a number of cores nor “all”"))),
+        }
+    }
+}
+
+/// The cores background programs may run on (`background_limit`), by
+/// kind. Each kind of computer has its own, so settings restored on
+/// another one lose neither's. Which cores those are is
+/// `olo_system::cores::Cores::chosen`'s to say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackgroundCores {
+    /// Of the performance cores, on a computer with two kinds.
+    pub performance: Share,
+    /// Of the efficiency cores, on the same.
+    pub efficiency: Share,
+    /// Where every core is of one kind. None, as it comes: three
+    /// quarters of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub same: Option<Share>,
+}
+
+impl Default for BackgroundCores {
+    fn default() -> BackgroundCores {
+        BackgroundCores { performance: Share::Count(0), efficiency: Share::All, same: None }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PerformanceSettings {
@@ -182,16 +208,22 @@ pub struct PerformanceSettings {
     /// How far background work is lowered (nice, 1–19).
     pub background_nice: i32,
     /// Names that are background work (`BACKGROUND`, as the person
-    /// changed it).
+    /// changed it), and with them what those programs start, until one
+    /// of them has had the active window.
     pub background: Vec<String>,
-    /// Compilers and linkers get only the memory that is to be had for
-    /// nothing: the supervisor puts them (`COMPILERS`, of `background`)
-    /// in the session's background group, whose allowance follows what
-    /// is free and what cache nobody is using, so that what a build
-    /// needs comes out of its own cache and memory first
-    /// (`olo_system::background`). With `priorities`, and only in a
-    /// session Olo's login divided (`olo_system::session_groups`). Off
-    /// as it comes.
+    /// Background programs run only on some of the cores
+    /// (`background_cores`), so that the others never run them. With
+    /// `priorities`. Off as it comes.
+    pub background_limit: bool,
+    /// Which cores, once `background_limit` is on.
+    pub background_cores: BackgroundCores,
+    /// Background programs get only the memory that is to be had for
+    /// nothing: the supervisor puts them in the session's background
+    /// group, whose allowance follows what is free and what cache nobody
+    /// is using, so that what a build needs comes out of its own cache
+    /// and memory first (`olo_system::background`). With `priorities`,
+    /// and only in a session Olo's login divided
+    /// (`olo_system::session_groups`). Off as it comes.
     pub background_memory: bool,
     /// The share of the computer's memory, in percent, that the
     /// background group leaves for everyone else (free, or cache nobody
@@ -330,6 +362,8 @@ impl Default for PerformanceSettings {
             priorities: true,
             background_nice: 10,
             background: BACKGROUND.iter().map(|s| (*s).to_owned()).collect(),
+            background_limit: false,
+            background_cores: BackgroundCores::default(),
             background_memory: false,
             background_reserve: 12.0,
             watchdog: true,
@@ -355,14 +389,7 @@ impl PerformanceSettings {
     }
 
     fn write_stamp(path: &std::path::Path, level: u8) {
-        let stamp = Self::migration_stamp_for(path);
-        if let Some(dir) = stamp.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let tmp = stamp.with_extension("migrations.new");
-        if std::fs::write(&tmp, format!("{level}\n")).is_ok() {
-            let _ = std::fs::rename(tmp, stamp);
-        }
+        let _ = olo_xdg::replace_file(&Self::migration_stamp_for(path), format!("{level}\n").as_bytes());
     }
 
     pub fn from_json(text: &str) -> Result<PerformanceSettings, serde_json::Error> {
@@ -395,34 +422,235 @@ impl PerformanceSettings {
         }
     }
 
+    /// What the file at `path` says: as it comes where nothing is there,
+    /// an error where something is that can't be read. A file with
+    /// nothing in it is damaged (a write cut short, a full disk), and so
+    /// is a link to a file that is gone: neither says "as it comes".
+    pub fn read_from(path: &std::path::Path) -> std::io::Result<PerformanceSettings> {
+        Self::read_file(&Self::file_of(path)?, path)
+    }
+
+    /// The file the settings at `path` are in: that one, or where a link
+    /// there leads (a person's settings kept in a folder of their own).
+    fn file_of(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+        use std::io::ErrorKind;
+        match std::fs::symlink_metadata(path) {
+            Ok(there) if there.is_symlink() => std::fs::canonicalize(path).map_err(|e| if e.kind() == ErrorKind::NotFound { Self::link_to_nothing() } else { e }),
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+            _ => Ok(path.to_owned()),
+        }
+    }
+
+    fn link_to_nothing() -> std::io::Error {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, "a link to a file that isn't there")
+    }
+
+    /// What `file` says, the one the settings at `path` are in.
+    fn read_file(file: &std::path::Path, path: &std::path::Path) -> std::io::Result<PerformanceSettings> {
+        match std::fs::read_to_string(file) {
+            Ok(text) => Self::read_text(&text, path),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if file == path {
+                    Ok(Self::default())
+                } else {
+                    Err(Self::link_to_nothing())
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// What `text` says, which the settings at `path` are.
+    fn read_text(text: &str, path: &std::path::Path) -> std::io::Result<PerformanceSettings> {
+        use std::io::{Error, ErrorKind};
+        if text.trim().is_empty() {
+            return Err(Error::new(ErrorKind::InvalidData, "the file is empty"));
+        }
+        Self::from_json_with_stamp(text, Self::read_stamp(path)).map_err(|e| Error::new(ErrorKind::InvalidData, e))
+    }
+
     pub fn load_from(path: &std::path::Path) -> PerformanceSettings {
-        let stamp = Self::read_stamp(path);
-        std::fs::read_to_string(path).ok().and_then(|t| Self::from_json_with_stamp(&t, stamp).ok()).unwrap_or_default()
+        Self::read_from(path).unwrap_or_default()
     }
 
     pub fn load() -> PerformanceSettings {
         Self::load_from(&Self::path())
     }
 
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("json.new");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self).unwrap_or_default())?;
-        std::fs::rename(tmp, path)?;
-        Self::write_stamp(path, self.background_migrated.max(BACKGROUND_MIGRATION));
-        Ok(())
+    /// One change to the settings. Preferences, Activity Monitor, Deskbar
+    /// and the supervisor all change them, so each reads the file, makes
+    /// its change and writes the file again under one lock: what another
+    /// changed meanwhile stays. The settings as they are after it. A file
+    /// that is there and can't be read is left as it is, and the change
+    /// comes back as the error. So does one that something else overtook: an
+    /// editor has saved the file since it was read, or it is gone. (It reads
+    /// and writes the disk and waits for whoever has the lock: not for a
+    /// window's thread.)
+    pub fn change(edit: impl FnOnce(&mut PerformanceSettings)) -> std::io::Result<PerformanceSettings> {
+        Self::change_in(&Self::path(), edit)
     }
 
-    /// Write them (atomically: readers never see half a file).
-    pub fn save(&self) -> std::io::Result<()> {
-        self.save_to(&Self::path())
+    /// [`PerformanceSettings::change`], of the file at `path`.
+    pub fn change_in(path: &std::path::Path, edit: impl FnOnce(&mut PerformanceSettings)) -> std::io::Result<PerformanceSettings> {
+        use std::io::{Error, ErrorKind};
+        std::fs::create_dir_all(path.parent().ok_or(ErrorKind::InvalidInput)?)?;
+        // (Its folder is held, so the lock, the reading and the writing are
+        // all in the same one, whatever is given its name meanwhile.)
+        let held = InFolder::of(path)?;
+        // (A file of its own: the settings' is a new one at each write.)
+        let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(held.path().with_extension("lock"))?;
+        Self::wait_for(&lock)?;
+        // (One file, found once: what is read is what is written. Where
+        // `path` is a link, the file it leads to is replaced and the link
+        // stays. That file can be reached by other paths too, and a change
+        // made by one of those has another lock file. So the file itself is
+        // locked as well, for as long as it is held here.)
+        let (linked, read) = loop {
+            let linked = held.led_to()?;
+            let file = linked.as_ref().unwrap_or(&held);
+            let read = match std::fs::File::open(file.path()) {
+                Ok(read) => Some(read),
+                Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+                Err(_) if linked.is_some() => return Err(Self::link_to_nothing()),
+                Err(_) => None,
+            };
+            // (Where a file system locks no file that is open for reading
+            // alone, as NFS, it goes on without. What was written meanwhile
+            // is seen below.)
+            let _ = read.as_ref().map(Self::wait_for);
+            // (Each change makes a new file, so the one that was waited for
+            // may have been replaced.)
+            let was = read.as_ref().map(std::fs::File::metadata).transpose()?;
+            if file.is_still(was.as_ref()) {
+                break (linked, read.zip(was));
+            }
+        };
+        let file = linked.as_ref().unwrap_or(&held);
+        let before = match &read {
+            Some((read, _)) => Self::read_text(&std::io::read_to_string(read)?, &held.path())?,
+            None => Self::default(),
+        };
+        let mut settings = before.clone();
+        edit(&mut settings);
+        let write = settings != before || read.is_none();
+        // (Asked where nothing is to be written too: the settings that are
+        // used from now on may not say what was asked for.)
+        let was = read.as_ref().map(|(_, was)| was);
+        if !held.is_folder_of(path) || !file.is_at(path, was) {
+            return Err(Error::new(ErrorKind::InvalidData, "it was changed, or leads to another file, since it was read"));
+        }
+        if write {
+            let text = serde_json::to_string_pretty(&settings)?;
+            // (Whole: readers never see half a file.)
+            olo_xdg::replace_file(&file.path(), text.as_bytes())?;
+            Self::write_stamp(&held.path(), settings.background_migrated.max(BACKGROUND_MIGRATION));
+        }
+        Ok(settings)
+    }
+
+    /// Locks `file`, once whoever has the lock is done with it.
+    fn wait_for(file: &std::fs::File) -> std::io::Result<()> {
+        while let Err(e) = file.lock() {
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 
     /// Whether `name` (or `command`) is on the ignore list.
     pub fn ignores(&self, name: &str, command: &str) -> bool {
         self.ignored.iter().any(|i| !i.is_empty() && (i == name || command.contains(i.as_str())))
+    }
+}
+
+/// A name in a folder that is held open. Everything done at
+/// [`InFolder::path`] is done in that folder, also once it has been moved or
+/// its own name is another's.
+struct InFolder {
+    folder: std::fs::File,
+    name: std::ffi::OsString,
+}
+
+impl InFolder {
+    /// `path`'s name in the folder it is in now.
+    fn of(path: &std::path::Path) -> std::io::Result<InFolder> {
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else { return Err(std::io::ErrorKind::InvalidInput.into()) };
+        Ok(InFolder { folder: Self::open(folder, libc::O_DIRECTORY)?, name: name.to_owned() })
+    }
+
+    /// Opens what is at `path` as a place alone (`O_PATH`), so that a folder
+    /// that can't be listed will do too.
+    fn open(path: &std::path::Path, flags: i32) -> std::io::Result<std::fs::File> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        std::fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | flags).open(path)
+    }
+
+    fn path(&self) -> std::path::PathBuf {
+        Self::by_handle(&self.folder).join(&self.name)
+    }
+
+    fn by_handle(open: &std::fs::File) -> std::path::PathBuf {
+        use std::os::fd::AsRawFd as _;
+        std::path::Path::new("/proc/self/fd").join(open.as_raw_fd().to_string())
+    }
+
+    /// The file a link at this name leads to, in its own folder. None where
+    /// there is no link.
+    fn led_to(&self) -> std::io::Result<Option<InFolder>> {
+        use std::{
+            io::{Error, ErrorKind},
+            os::unix::fs::MetadataExt as _,
+        };
+        loop {
+            match std::fs::symlink_metadata(self.path()) {
+                Ok(there) if there.is_symlink() => {}
+                Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+                _ => return Ok(None),
+            }
+            let file = Self::open(&self.path(), 0).map_err(|e| if e.kind() == ErrorKind::NotFound { PerformanceSettings::link_to_nothing() } else { e })?;
+            let its = Self::of(&std::fs::read_link(Self::by_handle(&file))?)?;
+            let held = file.metadata()?;
+            if std::fs::symlink_metadata(its.path()).is_ok_and(|there| Self::same(&there, &held)) {
+                return Ok(Some(its));
+            }
+            // (A change made by another path has just replaced it.)
+            if held.nlink() > 0 {
+                return Err(Error::new(ErrorKind::InvalidData, "it led to another file while it was read"));
+            }
+        }
+    }
+
+    /// Whether `path` is in this folder now.
+    fn is_folder_of(&self, path: &std::path::Path) -> bool {
+        let now = path.parent().and_then(|folder| std::fs::metadata(folder).ok());
+        now.is_some_and(|now| self.folder.metadata().is_ok_and(|held| Self::same(&now, &held)))
+    }
+
+    /// Whether the file of this name is still the one that was (`was`; None:
+    /// there was none), as it was then.
+    fn is_still(&self, was: Option<&std::fs::Metadata>) -> bool {
+        Self::finds(std::fs::symlink_metadata(self.path()), was)
+    }
+
+    /// Whether `path` leads to that file too ([`InFolder::is_still`]).
+    fn is_at(&self, path: &std::path::Path, was: Option<&std::fs::Metadata>) -> bool {
+        self.is_still(was) && Self::finds(std::fs::metadata(path), was)
+    }
+
+    fn finds(now: std::io::Result<std::fs::Metadata>, was: Option<&std::fs::Metadata>) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        let written = |file: &std::fs::Metadata| (file.len(), file.mtime(), file.mtime_nsec());
+        match (now, was) {
+            (Ok(now), Some(was)) => Self::same(&now, was) && written(&now) == written(was),
+            (Err(e), None) => e.kind() == std::io::ErrorKind::NotFound,
+            _ => false,
+        }
+    }
+
+    fn same(one: &std::fs::Metadata, other: &std::fs::Metadata) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        (one.dev(), one.ino()) == (other.dev(), other.ino())
     }
 }
 
@@ -550,22 +778,217 @@ pub struct Raised {
     pub nice: i32,
 }
 
+/// Where a background program was limited to some of the cores
+/// (`PerformanceSettings::background_limit`), and what it had before.
+/// Processors are the kernel's numbers, in its own way of writing a list
+/// (`4-15`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Limited {
+    /// The processors its threads were put on: what holds, which can be
+    /// less than what was asked for ([`SupervisorState::limited_to`]).
+    pub to: String,
+    /// Limits before that one that a thread of it may still have: it
+    /// couldn't be moved since.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<String>,
+    /// Processors of those limits that a thread may have lost since: ones
+    /// kept for the window server, and ones that were offline as it was moved
+    /// off that core.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub less: String,
+    /// Its threads that had chosen processors for themselves, and which:
+    /// they get those back, less a core kept for the window server since.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub own: std::collections::BTreeMap<i32, String>,
+    /// What was chosen besides, by threads that have ended and by the program
+    /// that started this one. A thread that isn't in `own` may have been born
+    /// with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub born: Vec<String>,
+    /// Some thread had chosen nothing. It gets all that the person's programs
+    /// run on, and so does one that can't be told from it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub none: bool,
+    /// The threads that have theirs back, once the program is being let go.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub back: std::collections::BTreeSet<i32>,
+    /// When every thread had: the giving back began and was over (in clock
+    /// ticks after boot). The rest still says what was done until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<(u64, u64)>,
+    /// The limits that its threads were at before. What it started until then
+    /// may still be there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub past: Vec<PastLimit>,
+}
+
+/// A limit that no thread of a program is at any more.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PastLimit {
+    pub to: String,
+    /// As [`Limited::less`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub less: String,
+    /// When the last of them left it (in clock ticks after boot).
+    pub until: u64,
+}
+
+/// A thread's scheduling class and I/O priority, as the kernel numbers
+/// them (`SCHED_*`; `ioprio_get`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Scheduling {
+    pub policy: i32,
+    pub io: i32,
+}
+
+/// A yes or no for each of the two of a [`Scheduling`], since the kernel can
+/// refuse one and not the other.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Parts {
+    pub class: bool,
+    pub io: bool,
+}
+
+impl Parts {
+    pub const BOTH: Parts = Parts { class: true, io: true };
+
+    /// Yes where both `self` and `other` say so.
+    pub fn and(self, other: Parts) -> Parts {
+        Parts { class: self.class && other.class, io: self.io && other.io }
+    }
+}
+
+impl std::ops::Not for Parts {
+    type Output = Parts;
+
+    fn not(self) -> Parts {
+        Parts { class: !self.class, io: !self.io }
+    }
+}
+
+/// What the threads of a lowered process had before, and which of them have
+/// it back.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WasScheduled {
+    /// Its first thread, and any that isn't in `but`.
+    pub usual: Scheduling,
+    /// The threads that had something else.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub but: std::collections::BTreeMap<i32, Scheduling>,
+    /// What any thread of it was lowered in. What it started meanwhile may
+    /// have been born so.
+    pub lowered: Parts,
+    /// What every thread has as its own, because it was never lowered or has
+    /// been given back. A thread that isn't in `own` has no more than this,
+    /// and nor has one started since, which was born with what its starter
+    /// had.
+    pub all: Parts,
+    /// The threads that have more than that as their own.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub own: std::collections::BTreeMap<i32, Parts>,
+    /// When every thread had both back: the giving back began and was over
+    /// (in clock ticks after boot).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back: Option<(u64, u64)>,
+}
+
+impl WasScheduled {
+    /// What thread `tid` had.
+    pub fn had(&self, tid: i32) -> Scheduling {
+        self.but.get(&tid).copied().unwrap_or(self.usual)
+    }
+
+    /// What thread `tid` has as its own.
+    pub fn owns(&self, tid: i32) -> Parts {
+        self.own.get(&tid).copied().unwrap_or(self.all)
+    }
+
+    /// Whether any thread may have something still that isn't its own.
+    pub fn left(&self) -> bool {
+        self.all != Parts::BOTH
+    }
+}
+
+/// What is still to be undone of a process that is background work no
+/// more: the kernel refused, or couldn't say what is there, or a thread of
+/// it is realtime for now ([`SupervisorState::owed`]). A process that has
+/// everything back stays here for one more look, which may find something it
+/// started before then.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Owed {
+    pub pid: i32,
+    pub start: u64,
+    /// The limit some thread still has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cores: Option<Limited>,
+    /// The class and I/O priority some thread is still to get back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<WasScheduled>,
+    /// When anything was done to it first ([`Lowered::since`]).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub since: u64,
+}
+
 /// A process the supervisor lowered, and how.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Lowered {
     pub pid: i32,
+    /// When it started (clock ticks after boot), which with `pid` says
+    /// which process it is. (0 from a supervisor before this field.)
+    #[serde(default)]
+    pub start: u64,
     pub name: String,
+    /// The background program that started it, where its own name isn't
+    /// on the Background list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<String>,
+    /// The name on the Background list it is here by: its own, or that of
+    /// what started it. None for a terminal's busy job (and from a
+    /// supervisor before this field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listed: Option<String>,
+    /// It was on the list by its own name, whatever program it has become
+    /// since (`gradle` becomes `java`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct: bool,
     pub why: String,
     pub nice_before: i32,
     pub nice: i32,
-    /// "batch" or "normal".
+    /// Its scheduling class as it is now: "batch", or "idle" for a program
+    /// that was in that class already, which has less than batch. "normal"
+    /// where it isn't lowered.
     pub policy: String,
-    /// "idle" or "normal".
+    /// "idle", or "normal" where it isn't lowered.
     pub io: String,
-    /// The person's own manager's unit it runs in, lowered whole
-    /// (`CPUWeight=idle`) with it: a build run as a service.
+    /// The person's own manager's unit it runs in, where that is lowered
+    /// whole (`CPUWeight=idle`) with it: a build run as a service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
+    /// The cores it is limited to, while they are limited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cores: Option<Limited>,
+    /// What a limit did to it before, while it isn't limited. Its threads run
+    /// where they chose to, even where that looks like a limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limited_before: Option<Limited>,
+    /// What its threads had before they were lowered, and which of them have
+    /// that back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<WasScheduled>,
+    /// When anything was first done to it, or to the program it was born of,
+    /// in clock ticks after boot. What it started before then has what it has
+    /// by its own choice. (0: not known.)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub since: u64,
+}
+
+impl Lowered {
+    /// Whether it is lowered now, and not only held to its cores or
+    /// waiting for another window to be the active one.
+    pub fn is_lowered(&self) -> bool {
+        self.policy != "normal" || self.io != "normal"
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -575,18 +998,61 @@ pub struct LogEntry {
     pub text: String,
 }
 
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 /// What the supervisor is doing, for everyone to read.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SupervisorState {
     pub running: bool,
-    /// The supervisor's process: one that has gone (it crashed) left a
-    /// file that is no longer true, read as off.
+    /// The supervisor's process, and when that started: one that has gone
+    /// (it crashed) left a file that is no longer true, read as off,
+    /// whoever has its number now. (0 from a supervisor before `start`.)
     pub pid: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub start: u64,
     /// The process favoured (the active window's app), if any.
     pub favoured: Option<(i32, String)>,
     pub findings: Vec<Finding>,
     pub lowered: Vec<Lowered>,
+    /// Background programs neither lowered nor limited now: the active
+    /// window's app started them, and no core limit is on.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<Lowered>,
+    /// Processes that are background work no more, with something still to
+    /// be undone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub owed: Vec<Owed>,
+    /// Processes that have everything back (each one's pid and start). What
+    /// they have now is their own choice, even where it looks like what was
+    /// done to them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub let_go: Vec<(i32, u64)>,
+    /// The units it lowered whole. (None from a supervisor before this
+    /// field: those are the lowered processes' whose weight is idle.)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub units: Option<Vec<String>>,
+    /// The processors background programs are to be limited to now, if they
+    /// are: the supervisor after this one finds by it what they left
+    /// running. (Which of them each one was put on: `Limited::to`.)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limited_to: Option<String>,
+    /// Every process that has had the active window (its pid and start):
+    /// the person's own since, whatever started it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub had_window: Vec<(i32, u64)>,
+    /// Those that have had a window, the active one or not: never given a
+    /// nice, which can't be taken back.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub windowed: Vec<(i32, u64)>,
+    /// Windows whose process couldn't be told yet from another with its
+    /// number: the pid, when it was last seen to have a window, and when to
+    /// have the active one, if it was (in clock ticks after boot; a process
+    /// that started later isn't that window's).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unsure_windows: Vec<(i32, u64, Option<u64>)>,
     /// Olo's own programs it found above their tier and raised
     /// ([`tier`]); each asks for itself as it starts, so usually none.
     pub raised: Vec<Raised>,
@@ -655,21 +1121,28 @@ impl SupervisorState {
 
     /// What it published, if its process is still there (else off).
     pub fn load() -> SupervisorState {
-        let s = Self::read();
-        if s.pid == 0 || std::path::Path::new("/proc").join(s.pid.to_string()).exists() { s } else { SupervisorState { log: s.log, ..Default::default() } }
+        Self::load_from(&Self::path())
+    }
+
+    pub fn load_from(path: &std::path::Path) -> SupervisorState {
+        let s = Self::read_from(path);
+        let there = match (s.pid, s.start) {
+            (0, _) => true,
+            (pid, 0) => std::path::Path::new("/proc").join(pid.to_string()).exists(),
+            // (Where that can't be told now, it is as the file says.)
+            (pid, start) => crate::program::started(pid as i32).map_or(true, |now| now == Some(start)),
+        };
+        if there { s } else { SupervisorState { log: s.log, ..Default::default() } }
     }
 
     /// The file as it is, whoever wrote it (the supervisor itself,
     /// taking over from the one before it).
-    pub fn read() -> SupervisorState {
-        std::fs::read_to_string(Self::path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    pub fn read_from(path: &std::path::Path) -> SupervisorState {
+        std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
-    pub fn save(&self) -> std::io::Result<()> {
-        let path = Self::path();
-        let tmp = path.with_extension("json.new");
-        std::fs::write(&tmp, serde_json::to_string(self).unwrap_or_default())?;
-        std::fs::rename(tmp, path)
+    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
+        olo_xdg::replace_file(path, &serde_json::to_vec(self)?)
     }
 
     pub fn urgent(&self) -> usize {
@@ -693,17 +1166,6 @@ mod tests {
         let mut s = PerformanceSettings::default();
         s.ignored.push("my-sim".into());
         assert!(s.ignores("my-sim", "") && s.ignores("python3", "python3 my-sim --fast") && !s.ignores("other", "other"));
-    }
-
-    /// A compiler or linker goes in the background group by its name
-    /// only where that name is background work too.
-    #[test]
-    fn every_compiler_is_background_work_as_it_comes() {
-        let missing: Vec<_> = COMPILERS.iter().filter(|c| !BACKGROUND.contains(c)).collect();
-        assert!(missing.is_empty(), "{missing:?}");
-        let s = PerformanceSettings::default();
-        // (mold run by a compiler's driver, and Rust's own linker.)
-        assert!(["ld.mold", "rust-lld", "collect2"].iter().all(|n| COMPILERS.contains(n) && s.background.iter().any(|b| b == n)));
     }
 
     #[test]
@@ -730,11 +1192,277 @@ mod tests {
         let path = dir.path().join("performance.json");
         let mut opted_out = migrated_v1;
         opted_out.background.retain(|b| b != "jato");
-        opted_out.save_to(&path).unwrap();
+        PerformanceSettings::change_in(&path, |s| s.clone_from(&opted_out)).unwrap();
         // Simulate an older Deskbar loading and resaving without `background_migrated`.
         let old_rewritten = serde_json::json!({ "enabled": false, "background": opted_out.background }).to_string();
         std::fs::write(&path, old_rewritten).unwrap();
         let reloaded = PerformanceSettings::load_from(&path);
         assert!(!reloaded.background.iter().any(|b| b == "jato"), "explicit opt-out must survive an old-schema rewrite");
+    }
+
+    /// A file from an earlier Olo keeps the person's list and their
+    /// choice for memory, and limits nothing until they ask.
+    #[test]
+    fn an_upgrade_keeps_the_list_and_the_memory_choice() {
+        let dir = crate::test_dir::new("performance-");
+        let path = dir.path().join("performance.json");
+        for list in [serde_json::json!(["rustc", "my-render"]), serde_json::json!(BACKGROUND)] {
+            let before =
+                serde_json::json!({ "enabled": true, "priorities": true, "background_nice": 7, "background": list, "background_memory": true, "background_reserve": 20.0, "background_migrated": 1 });
+            std::fs::write(&path, before.to_string()).unwrap();
+            let s = PerformanceSettings::change_in(&path, |s| s.alerts = false).unwrap();
+            assert_eq!(serde_json::json!(s.background), list);
+            assert!(s.enabled && s.background_memory && !s.background_limit);
+            assert_eq!((s.background_nice, s.background_reserve), (7, 20.0));
+            assert_eq!(s.background_cores, BackgroundCores { performance: Share::Count(0), efficiency: Share::All, same: None });
+            assert_eq!(PerformanceSettings::read_from(&path).unwrap(), s);
+        }
+    }
+
+    /// The core limit as a person or an agent writes it in the file.
+    #[test]
+    fn the_core_limit_reads_as_it_is_written() {
+        let s = PerformanceSettings::from_json(r#"{"background_limit": true, "background_cores": {"performance": 2, "efficiency": "all"}}"#).unwrap();
+        assert!(s.background_limit);
+        assert_eq!(s.background_cores, BackgroundCores { performance: Share::Count(2), efficiency: Share::All, same: None });
+        let written = serde_json::to_value(s.background_cores).unwrap();
+        assert_eq!(written, serde_json::json!({ "performance": 2, "efficiency": "all" }));
+        assert!(PerformanceSettings::from_json(r#"{"background_cores": {"efficiency": "some"}}"#).is_err());
+    }
+
+    /// Preferences and Activity Monitor changing the settings at once: what
+    /// each did stays.
+    #[test]
+    fn two_programs_changing_the_settings_lose_nothing() {
+        let dir = crate::test_dir::new("performance-");
+        let path = dir.path().join("performance.json");
+        std::thread::scope(|threads| {
+            for who in ["preferences", "activity"] {
+                let path = &path;
+                threads.spawn(move || {
+                    for n in 0..40 {
+                        PerformanceSettings::change_in(path, |s| s.background.push(format!("{who}-{n}"))).unwrap();
+                    }
+                });
+            }
+        });
+        let s = PerformanceSettings::read_from(&path).unwrap();
+        assert_eq!(s.background.len(), BACKGROUND.len() + 80);
+    }
+
+    /// A settings file someone damaged (a comma short, edited by hand)
+    /// isn't replaced by the defaults at the next change.
+    #[test]
+    fn a_damaged_file_is_left_as_it_is() {
+        let dir = crate::test_dir::new("performance-");
+        let path = dir.path().join("performance.json");
+        let damaged = r#"{ "enabled": true "background": ["my-render"] }"#;
+        std::fs::write(&path, damaged).unwrap();
+        let refused = PerformanceSettings::change_in(&path, |s| s.enabled = false).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged);
+    }
+
+    /// A file cut short by a full disk or a crash is damaged too: it isn't
+    /// taken for one that was never there, and written over with defaults.
+    #[test]
+    fn an_empty_file_isnt_taken_for_none() {
+        let dir = crate::test_dir::new("performance-");
+        let path = dir.path().join("performance.json");
+        for left in ["", " \n\n", "\0\0\0\0", "{"] {
+            std::fs::write(&path, left).unwrap();
+            assert!(PerformanceSettings::read_from(&path).is_err(), "{left:?}");
+            assert!(PerformanceSettings::change_in(&path, |s| s.enabled = true).is_err(), "{left:?}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), left);
+        }
+        // None at all is the settings as they come.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(PerformanceSettings::read_from(&path).unwrap(), PerformanceSettings::default());
+    }
+
+    /// Settings kept in a folder of the person's own, with a link to them:
+    /// a change goes into that file and the link stays. One whose file isn't
+    /// there now (a disk not mounted yet) is left alone.
+    #[test]
+    fn linked_settings_stay_linked() {
+        let dir = crate::test_dir::new("performance-");
+        let (path, kept) = (dir.path().join("performance.json"), dir.path().join("dotfiles/performance.json"));
+        std::os::unix::fs::symlink("dotfiles/performance.json", &path).unwrap();
+        assert!(PerformanceSettings::read_from(&path).is_err());
+        assert!(PerformanceSettings::change_in(&path, |s| s.enabled = true).is_err());
+        assert!(!kept.exists());
+        std::fs::create_dir(kept.parent().unwrap()).unwrap();
+        std::fs::write(&kept, r#"{"background_nice": 7}"#).unwrap();
+        PerformanceSettings::change_in(&path, |s| s.enabled = true).unwrap();
+        assert!(std::fs::symlink_metadata(&path).unwrap().is_symlink());
+        let s = PerformanceSettings::read_from(&kept).unwrap();
+        assert!(s.enabled && s.background_nice == 7);
+        // Led to another file while a change is made: what was read of the
+        // first isn't written into that one, nor into the first.
+        let (other, link) = (dir.path().join("other.json"), dir.path().join("new-link"));
+        std::fs::write(&other, r#"{"background_nice": 9}"#).unwrap();
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        let turned = PerformanceSettings::change_in(&path, |s| {
+            s.enabled = false;
+            std::fs::rename(&link, &path).unwrap();
+        });
+        assert!(turned.is_err());
+        assert!(PerformanceSettings::read_from(&kept).unwrap().enabled);
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), r#"{"background_nice": 9}"#);
+        // Nor where the folder is a link that leads to another one by then.
+        let (folder, link) = (dir.path().join("olo"), dir.path().join("another-link"));
+        for (name, nice) in [("one", 7), ("two", 9)] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+            std::fs::write(dir.path().join(name).join("performance.json"), format!(r#"{{"background_nice": {nice}}}"#)).unwrap();
+        }
+        std::os::unix::fs::symlink("one", &folder).unwrap();
+        std::os::unix::fs::symlink("two", &link).unwrap();
+        let path = folder.join("performance.json");
+        PerformanceSettings::change_in(&path, |s| s.enabled = true).unwrap();
+        let turned = PerformanceSettings::change_in(&path, |s| {
+            s.enabled = false;
+            std::fs::rename(&link, &folder).unwrap();
+        });
+        assert!(turned.is_err());
+        let now = |names: [&str; 2]| names.map(|name| PerformanceSettings::read_from(&dir.path().join(name).join("performance.json")).unwrap()).map(|s| (s.enabled, s.background_nice));
+        assert_eq!(now(["one", "two"]), [(true, 7), (false, 9)]);
+        // Nor is a change that asks for what the first says already taken for
+        // done, though nothing is to be written: the other says otherwise.
+        let lead_to = |name: &str| {
+            std::os::unix::fs::symlink(name, &link).unwrap();
+            std::fs::rename(&link, &folder).unwrap();
+        };
+        lead_to("one");
+        let turned = PerformanceSettings::change_in(&path, |s| {
+            s.enabled = true;
+            lead_to("two");
+        });
+        assert!(turned.is_err());
+        // The first folder is moved and the link follows it, while another
+        // folder takes its old name: the change goes where it was read.
+        lead_to("one");
+        PerformanceSettings::change_in(&path, |s| {
+            s.background_nice = 8;
+            std::fs::rename(dir.path().join("one"), dir.path().join("saved")).unwrap();
+            std::fs::rename(dir.path().join("two"), dir.path().join("one")).unwrap();
+            lead_to("saved");
+        })
+        .unwrap();
+        assert_eq!(now(["saved", "one"]), [(true, 8), (false, 9)]);
+        // Another folder's file leads to this same one, but changes made
+        // there wait for that folder's lock: one that began here isn't made.
+        std::fs::remove_file(dir.path().join("one/performance.json")).unwrap();
+        std::os::unix::fs::symlink("../saved/performance.json", dir.path().join("one/performance.json")).unwrap();
+        let turned = PerformanceSettings::change_in(&path, |s| {
+            s.background_nice = 9;
+            lead_to("one");
+        });
+        assert!(turned.is_err());
+        assert_eq!(now(["saved", "one"]), [(true, 8); 2]);
+    }
+
+    /// The settings' file is saved by an editor, or goes, while a change is
+    /// made to what it said before. The change is refused, also one that
+    /// asks for nothing new, and what the editor saved stays.
+    #[test]
+    fn a_change_that_another_save_overtook_isnt_made() {
+        for linked in [false, true] {
+            for (nice, asked) in [(8, "something"), (7, "nothing")] {
+                for saved in ["a new file", "the same file", "none"] {
+                    let dir = crate::test_dir::new("performance-");
+                    let (path, kept) = (dir.path().join("performance.json"), dir.path().join("kept.json"));
+                    let file = if linked { &kept } else { &path };
+                    std::fs::write(file, r#"{"background_nice": 7}"#).unwrap();
+                    if linked {
+                        std::os::unix::fs::symlink(&kept, &path).unwrap();
+                    }
+                    let theirs = r#"{"background_nice": 7, "enabled": true}"#;
+                    let overtaken = PerformanceSettings::change_in(&path, |s| {
+                        s.background_nice = nice;
+                        match saved {
+                            "a new file" => {
+                                std::fs::write(dir.path().join("new"), theirs).unwrap();
+                                std::fs::rename(dir.path().join("new"), file).unwrap();
+                            }
+                            "the same file" => std::fs::write(file, theirs).unwrap(),
+                            _ => std::fs::remove_file(file).unwrap(),
+                        }
+                    });
+                    let now = std::fs::read_to_string(file).ok();
+                    assert_eq!((overtaken.is_err(), now.as_deref()), (true, (saved != "none").then_some(theirs)), "{linked} {asked} {saved}");
+                }
+            }
+        }
+    }
+
+    /// Two programs change the same settings at once, one by a link and one
+    /// by the folder that the link leads to. The second waits for the first,
+    /// and both changes are there.
+    #[test]
+    fn changes_made_by_two_paths_are_both_kept() {
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = crate::test_dir::new("performance-");
+        let (path, kept) = (dir.path().join("performance.json"), dir.path().join("dotfiles/performance.json"));
+        std::fs::create_dir(kept.parent().unwrap()).unwrap();
+        std::fs::write(&kept, r#"{"background_nice": 7}"#).unwrap();
+        std::os::unix::fs::symlink(&kept, &path).unwrap();
+        for (first, second) in [(&path, &kept), (&kept, &path)] {
+            PerformanceSettings::change_in(&kept, |s| (s.enabled, s.background_nice) = (false, 7)).unwrap();
+            let mut other = None;
+            PerformanceSettings::change_in(first, |s| {
+                s.background_nice = 8;
+                let file = format!(":{} ", std::fs::metadata(&kept).unwrap().ino());
+                let second = second.clone();
+                let other = other.insert(std::thread::spawn(move || PerformanceSettings::change_in(&second, |s| s.enabled = true)));
+                // (Until it waits, or is done, not having waited.)
+                let waits = || std::fs::read_to_string("/proc/locks").unwrap().lines().any(|l| l.contains("-> FLOCK") && l.contains(&file));
+                while !other.is_finished() && !waits() {
+                    std::thread::yield_now();
+                }
+            })
+            .unwrap();
+            other.unwrap().join().unwrap().unwrap();
+            let s = PerformanceSettings::read_from(&path).unwrap();
+            assert_eq!((s.enabled, s.background_nice), (true, 8));
+        }
+    }
+
+    /// Links planted under the names the files were once written by before
+    /// they took their place: what they lead to is neither followed nor
+    /// emptied, and they stay.
+    #[test]
+    fn a_save_follows_no_link_beside_it() {
+        let dir = crate::test_dir::new("performance-");
+        let (settings, state) = (dir.path().join("performance.json"), dir.path().join("olo-supervisor.json"));
+        let theirs = dir.path().join("theirs");
+        std::fs::write(&theirs, "theirs").unwrap();
+        let planted = [format!("performance.json.{}.new", std::process::id()), "performance.migrations.new".into(), "olo-supervisor.json.new".into()].map(|name| dir.path().join(name));
+        for link in &planted {
+            std::os::unix::fs::symlink(&theirs, link).unwrap();
+        }
+        PerformanceSettings::change_in(&settings, |s| s.enabled = true).unwrap();
+        SupervisorState { running: true, ..Default::default() }.save_to(&state).unwrap();
+        assert!(PerformanceSettings::read_from(&settings).unwrap().enabled && SupervisorState::read_from(&state).running);
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "theirs");
+        assert!(planted.iter().all(|link| std::fs::read_link(link).unwrap() == theirs));
+    }
+
+    /// The supervisor crashed and its pid is another program's now: it isn't
+    /// taken to be running. A file from before the start was written tells
+    /// by the pid alone.
+    #[test]
+    fn a_crashed_supervisors_pid_used_again_is_not_the_supervisor() {
+        let dir = crate::test_dir::new("performance-");
+        let path = dir.path().join("olo-supervisor.json");
+        let me = std::process::id();
+        let start = crate::program::started(me as i32).unwrap().unwrap();
+        let written = |start: u64| {
+            SupervisorState { running: true, pid: me, start, ..Default::default() }.save_to(&path).unwrap();
+            SupervisorState::load_from(&path).running
+        };
+        assert!(written(start));
+        assert!(!written(start - 1), "started before it was");
+        std::fs::write(&path, format!(r#"{{"running": true, "pid": {me}}}"#)).unwrap();
+        assert!(SupervisorState::load_from(&path).running, "an earlier Olo's file");
     }
 }

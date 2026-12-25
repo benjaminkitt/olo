@@ -564,6 +564,7 @@ impl ArmadaApp {
                     return;
                 }
                 let Some(bytes) = self.activity.preview.pictures.get(&key).and_then(|p| p.bytes.clone()) else { return };
+                self.activity_opened(|i| matches!(&i.target, ActivityTarget::File { item_id } if *item_id == file.item_id), cx);
                 self.open_activity_picture(file, move || decode_picture(&bytes), cx);
             }
             PreviewMsg::JobFetched(weak, id, got) => {
@@ -609,14 +610,34 @@ impl ArmadaApp {
                 self.activity.preview.last_scroll_seq = None;
                 let n = many.len() as u64;
                 let files = many.iter().filter(|i| i.file.is_some()).count() as u64;
-                let base_title = olo_kit::words::count(n, "1 Item Selected", "{n} Items Selected");
-                let title = if pane_h < 200.0 && files > 0 { olo_kit::tr!("{} · {}", base_title, olo_kit::words::count(files, "1 file", "{n} files")) } else { base_title };
-                let detail = if files > 0 {
-                    olo_kit::tr!("Includes {}. Choose one item alone to preview it.", olo_kit::words::count(files, "1 file", "{n} files"))
-                } else {
-                    olo_kit::words::tr("Choose one item alone to preview it.").to_owned()
-                };
-                armada_empty_well_for("notifications", title, detail, pane_h)
+                let new = many.iter().filter(|i| self.activity_drawn_new(i)).count() as u64;
+                let title = olo_kit::words::count(n, "1 Item Selected", "{n} Items Selected");
+                // (A short pane has one line: how many, then how many files and new, each part
+                // whole or left out, from the end, where the line has no room for it.)
+                if pane_h < 200.0 {
+                    let mut parts = vec![title];
+                    if files > 0 {
+                        parts.push(olo_kit::words::count(files, "1 file", "{n} files"));
+                    }
+                    if new > 0 {
+                        parts.push(olo_kit::words::count(new, "1 new", "{n} new"));
+                    }
+                    let room = inner_w - 2.0 * m::SPACING;
+                    let width = |said: &str| f32::from(style::text_width(said.to_owned(), style::PLAIN_SIZE, style::ui_font(olo_kit::FontWeight::NORMAL)));
+                    while parts.len() > 1 && width(&parts.join(" · ")) > room {
+                        parts.pop();
+                    }
+                    return armada_empty_well_for("notifications", parts.join(" · "), "", pane_h);
+                }
+                let mut detail = Vec::new();
+                if files > 0 {
+                    detail.push(olo_kit::words::count(files, "Includes 1 file.", "Includes {n} files."));
+                }
+                if new > 0 {
+                    detail.push(olo_kit::words::count(new, "1 is new.", "{n} are new."));
+                }
+                detail.push(olo_kit::words::tr("Choose one item alone to preview it.").to_owned());
+                armada_empty_well_for("notifications", title, detail.join(" "), pane_h)
             }
         }
     }

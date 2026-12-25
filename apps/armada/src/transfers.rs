@@ -885,7 +885,7 @@ fn typed(paths: &[String]) -> String {
 }
 
 /// How many ended terminals are kept ([`ArmadaApp::ended_ptys`]).
-const ENDED_KEPT: usize = 64;
+pub(crate) const ENDED_KEPT: usize = 64;
 
 impl ArmadaApp {
     /// The host connected to said that its terminal `pty_id` ended: by a push
@@ -915,12 +915,29 @@ impl ArmadaApp {
         self.pty_over(pty) || self.agents.iter().any(|a| a.pty_id.as_deref() == Some(pty) && !a.state.is_live())
     }
 
-    /// Tells the terminal view whether the run attached has ended. When it has just ended,
-    /// the view lets go of the text asked of the clipboard for it, the keys queued behind
-    /// that text and what it drew of typing ahead of the echo.
+    /// Whether the run whose screen the agent's pane shows has ended: by the host's word of
+    /// its terminal or its agent's news, whichever came first. (Listed or told as stopped, an
+    /// agent names no run: the one shown is the one that stopped.)
+    pub(crate) fn shown_over(&self) -> bool {
+        let Some(pty) = self.term_sync.screen_pty() else { return false };
+        self.term_sync.over() || self.run_over(pty) || self.current_agent_ref().is_some_and(|a| a.pty_id.is_none() && !a.state.is_live())
+    }
+
+    /// Tells the terminal view whether the run shown has ended. When it has just ended, the
+    /// view lets go of the text asked of the clipboard for it, the keys queued behind that
+    /// text and what it drew of typing ahead of the echo. It has no cursor from then on,
+    /// whatever its program still had to say comes after: a cursor there said that it could
+    /// be typed in.
     pub(crate) fn mark_run(&mut self, cx: &mut Cx<Self>) {
-        let over = self.term_sync.attached_pty().is_some_and(|pty| self.run_over(pty));
-        self.terminal.update(cx, |t, cx| t.set_nothing_reads(over, cx));
+        if self.term_sync.screen_pty().is_some_and(|pty| self.pty_over(pty)) {
+            self.term_sync.end();
+        }
+        let over = self.shown_over();
+        let cursor = !over && self.current_agent_ref().is_none_or(|a| a.state.is_live());
+        self.terminal.update(cx, |t, cx| {
+            t.set_nothing_reads(over, cx);
+            t.set_cursor_shown(cursor, cx);
+        });
     }
 
     /// Whether the host connected to said that its terminal `pty` ended. Nothing says

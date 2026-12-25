@@ -1743,6 +1743,7 @@ mod tests {
         assert!(!ok("olo-screenshot", &["--saved", "copy", "--record", "1-2-3"]), "an option slipped in");
         assert!(!ok("olo-terminal", &["-e", "rm -rf ~"]) && !ok("olo-terminal", &["--show-shell", ""]));
         assert!(!ok("org.gnome.Calendar", &["--show", "a", "b"]) && !crate::relaunch_allowed(None, &v(&["--show-shell", "1"])));
+        assert!(ok("olo-preferences", &["keyboard"]) && !ok("olo-preferences", &["keyboard", "network"]) && !ok("olo-preferences", &["backup"]));
         assert!(!ok("olo-terminal", &[]));
         assert!(!crate::show_what(Some("olo-terminal"), &v(&["-e", "sh"])), "refused before anything's started");
         // Screenshot's, each action its own verb, on the note's own file as it came; never a default Delete.

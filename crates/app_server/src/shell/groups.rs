@@ -43,6 +43,7 @@
 //! windows are never grouped.
 
 use std::{
+    collections::HashMap,
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
@@ -50,12 +51,13 @@ use std::{
 use serde::{Deserialize, Serialize};
 use smithay::{
     desktop::{Space, WindowSurface},
+    output::Output,
     utils::{IsAlive, Logical, Point, Rectangle, Size},
 };
 
 use super::{
     PointerResizeSurfaceGrab, TouchResizeSurfaceGrab, WindowElement,
-    tiling::{CASCADE, resizable},
+    tiling::{CASCADE, least_content, least_content_of, least_framed, resizable},
 };
 use crate::state::{AnvilState, Backend};
 
@@ -73,7 +75,7 @@ pub enum Grouping {
 }
 
 /// What a group's windows have in common.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupKey {
     /// An app's own group, with any guests put in it.
@@ -561,6 +563,12 @@ fn may_group(w: &WindowElement) -> bool {
     !w.meta().pip.get() && !is_dialog(t) && resizable(w)
 }
 
+/// Whether a group takes `w` as the workspace it is on shows: one that may
+/// be in a group, and isn't minimized (`mates_to_be`).
+fn comes_back(w: &WindowElement) -> bool {
+    !w.meta().minimized.get() && may_group(w)
+}
+
 pub(crate) fn least_frame(w: &WindowElement) -> Size<i32, Logical> {
     use smithay::wayland::{compositor::with_states, shell::xdg::SurfaceCachedState};
     let content = w.wl_surface().map(|s| with_states(&s, |st| st.cached_state.get::<SurfaceCachedState>().current().min_size)).unwrap_or_default();
@@ -651,10 +659,52 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         let Some(key) = self.group_key(w) else { return Vec::new() };
         let display = self.display_of(w);
-        self.all_windows()
-            .into_iter()
-            .filter(|o| o != w && may_group(o) && self.shows(o) && !o.meta().minimized.get() && self.display_of(o) == display && self.group_key(o).as_ref() == Some(&key))
+        // (Where a window is, a search through them all, only of those
+        // with its key.)
+        self.space
+            .elements()
+            .chain(self.parked.0.borrow().iter())
+            .filter(|o| *o != w && comes_back(o) && self.group_key(o).as_ref() == Some(&key) && self.shown_on(o).is_some_and(|on| Some(on) == display))
+            .cloned()
             .collect()
+    }
+
+    /// `least_frame` of each of `of`, their groups as they are about to be
+    /// (`mates_to_be`) worked out once for them all. Every tile's is asked
+    /// at each frame while an edge's outline shows (`snap_laid_still`),
+    /// and one by one, each would look through all the windows for its
+    /// mates.
+    pub(super) fn least_frames<'a>(&self, of: impl Iterator<Item = &'a WindowElement>) -> Vec<Size<i32, Logical>> {
+        let mut grouped: HashMap<u64, Size<i32, Logical>> = HashMap::new();
+        for (_, g) in &self.groups.list {
+            let least = least_content_of(g.iter());
+            grouped.extend(g.iter().map(|w| (w.id(), least)));
+        }
+        let parked = self.parked.0.borrow();
+        let mut by_key: HashMap<GroupKey, Vec<&WindowElement>> = HashMap::new();
+        for o in self.space.elements().chain(parked.iter()).filter(|o| comes_back(o)) {
+            if let Some(key) = self.group_key(o) {
+                by_key.entry(key).or_default().push(o);
+            }
+        }
+        let mut shown: HashMap<u64, Option<Output>> = HashMap::new();
+        of.map(|w| {
+            if let Some(least) = grouped.get(&w.id()) {
+                return least_framed(w, *least);
+            }
+            let key = if may_group(w) { self.group_key(w) } else { None };
+            let alike = key.and_then(|key| by_key.get(&key)).map_or(&[][..], Vec::as_slice);
+            if alike.iter().all(|o| *o == w) {
+                return least_framed(w, least_content(w));
+            }
+            let display = self.display_of(w);
+            let mates = alike.iter().copied().filter(|o| {
+                let on = shown.entry(o.id()).or_insert_with(|| self.shown_on(o));
+                *o != w && on.is_some() && *on == display
+            });
+            least_framed(w, least_content_of(mates.chain([w])))
+        })
+        .collect()
     }
 
     /// The size (of its content) a window coming back from a restart with

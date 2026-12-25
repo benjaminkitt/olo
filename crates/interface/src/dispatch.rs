@@ -1154,7 +1154,7 @@ mod typed_tests {
 
     #[test]
     fn a_key_types_its_character_unless_a_modifier_is_held() {
-        let key = |key: &str, typed: Option<&str>, modifiers: Modifiers| Keystroke { modifiers, key: key.into(), key_char: typed.map(str::to_owned) };
+        let key = |key: &str, typed: Option<&str>, modifiers: Modifiers| Keystroke { modifiers, key: key.into(), key_char: typed.map(str::to_owned), names: None, composing: false };
         assert_eq!(typed_by(&key("f", Some("f"), Modifiers::none())).as_deref(), Some("f"));
         assert_eq!(typed_by(&key("f", Some("F"), Modifiers::shift())).as_deref(), Some("F"));
         assert_eq!(typed_by(&key("space", Some(" "), Modifiers::none())).as_deref(), Some(" "));

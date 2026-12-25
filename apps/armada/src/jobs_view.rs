@@ -372,7 +372,7 @@ impl JobsPane {
             view.on_key(on_key);
             view.set_look(look, cx);
             view.set_lock(terminal_view::Lock::Fork, cx);
-            view.set_cursor_shown(false);
+            view.set_cursor_shown(false, cx);
             view.finds_paths();
             view
         });
@@ -1437,7 +1437,7 @@ impl ArmadaApp {
             self.jobs_pane.output.update(cx, |t, cx| {
                 t.set_lock(terminal_view::Lock::Ended { why, was_live: true }, cx);
                 t.set_nothing_reads(true, cx);
-                t.set_cursor_shown(false);
+                t.set_cursor_shown(false, cx);
                 t.set_waiting(None, cx);
             });
         }
@@ -1471,7 +1471,7 @@ impl ArmadaApp {
             self.jobs_pane.output.update(cx, |t, cx| {
                 t.set_lock(terminal_view::Lock::Locked(say), cx);
                 t.set_nothing_reads(true, cx);
-                t.set_cursor_shown(true);
+                t.set_cursor_shown(true, cx);
                 t.set_waiting(None, cx);
                 t.empty(cx);
             });
@@ -1485,7 +1485,7 @@ impl ArmadaApp {
         let why = self.untypable(&job);
         self.jobs_pane.output.update(cx, |t, cx| {
             t.set_lock(terminal_view::Lock::Ended { why, was_live: false }, cx);
-            t.set_cursor_shown(false);
+            t.set_cursor_shown(false, cx);
             t.set_waiting(None, cx);
         });
         let Some(conn) = self.conn.clone() else { return };
@@ -1872,8 +1872,9 @@ impl ArmadaApp {
             JobsMsg::Attached(job_id, n, attach) => {
                 let asked = self.jobs_pane.sync.asking(n) && matches!(&self.jobs_pane.shown, Output::Live { job_id: shown, .. } if *shown == job_id);
                 // (The end is noted before the answer is taken, as an agent's is: the listing
-                // may say for a while yet that it runs, and a snapshot with a change missing
-                // is asked for again, not loaded.)
+                // may say for a while yet that it runs. A snapshot with a change missing after
+                // it is shown and asked for again, and nothing typed is taken till a whole one
+                // is in: [`JobsPane::apply`].)
                 if asked && let Attach::Snapshot { pty_id, ended: true, .. } = &attach {
                     self.pty_ended(pty_id.clone(), cx);
                 }

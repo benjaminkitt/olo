@@ -19,6 +19,7 @@ use olo_kit::{
     ClipboardData, ClipboardEntry, ClipboardItem, DragAction, Dropped, Menu, WindowCx, menu, places,
     widgets::{open_alert, open_app_alert},
 };
+use olo_kit_base::promise::Unkept;
 use olo_sync::Mutex;
 
 use crate::{
@@ -41,8 +42,32 @@ pub struct Leftovers {
 
 /// What Paste takes from the clipboard, best first: files (as file
 /// managers copy them), a picture, text.
-pub const PASTEABLE: &[&str] =
-    &[olo_kit_base::clipboard::FILES[0], olo_kit_base::clipboard::FILES[1], "image/png", "image/jpeg", "image/webp", "image/gif", "image/", "text/plain;charset=utf-8", "text/plain", "UTF8_STRING"];
+pub const PASTEABLE: &[&str] = &[
+    olo_kit_base::promise::MIME,
+    olo_kit_base::clipboard::FILES[0],
+    olo_kit_base::clipboard::FILES[1],
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "image/",
+    "text/plain;charset=utf-8",
+    "text/plain",
+    "UTF8_STRING",
+];
+
+/// A host's items promised (`data`, a drag's or the clipboard's [`olo_kit_base::promise`]
+/// offer) claimed for folder `dir`: the app that reaches the host makes them there, with
+/// its own progress. On a worker; why not, said by the app.
+pub fn claim_promise(data: &[u8], dir: &Path) {
+    let Some(offer) = olo_kit_base::promise::Offer::read(data) else { return };
+    let dir = dir.to_owned();
+    std::thread::spawn(move || match olo_kit_base::promise::claim(&offer, &dir) {
+        Ok(()) => {}
+        Err(Unkept::Said(why)) => ask(FolderAsk::Said(olo_kit::tr!("Couldn’t copy from {}: {}", offer.from, why))),
+        Err(Unkept::Gone) => ask(FolderAsk::Said(olo_kit::tr!("Couldn’t copy from {}. Copy the items there again.", offer.from))),
+    });
+}
 
 /// Whether Paste would find something to take.
 pub fn can_paste() -> bool {
@@ -178,11 +203,16 @@ pub fn places_changed() {
     ask(FolderAsk::Refresh);
 }
 
-/// Copies `clip` (each form's type and data) to the clipboard. Its first
+/// Copies `clip` to the clipboard ([`clip_item`]).
+pub fn copy_clip(clip: olo_kit_base::clipboard::Clip) {
+    olo_kit::clipboard::write(clip_item(clip));
+}
+
+/// `clip` (each form's type and data) as the clipboard holds it. Its first
 /// text form, with the others that share its data, goes as one text,
 /// offered as those types again, so a field of Tracker's own pastes it as
 /// another program's does.
-pub fn copy_clip(clip: olo_kit_base::clipboard::Clip) {
+pub fn clip_item(clip: olo_kit_base::clipboard::Clip) -> ClipboardItem {
     let mut text: Option<(std::sync::Arc<[u8]>, Option<String>)> = None;
     let mut entries = Vec::new();
     for (mime, bytes) in clip {
@@ -195,7 +225,7 @@ pub fn copy_clip(clip: olo_kit_base::clipboard::Clip) {
         entries.push(ClipboardEntry::Data(ClipboardData { mime, bytes }));
     }
     entries.extend(text.and_then(|(_, t)| t).map(|t| ClipboardEntry::String(olo_kit::ClipboardString::new(t))));
-    olo_kit::clipboard::write(ClipboardItem::from_entries(entries));
+    ClipboardItem::from_entries(entries)
 }
 
 /// Open With ▸ an app (`open-with:ID`; Always: and make it the kind's,
@@ -423,6 +453,10 @@ fn prepare_remote_drop(mime: &str, data: Vec<u8>) -> Option<PendingRemoteSave> {
 /// Owned version of [`dropped_into`] so folder drops move `drop.data` into a
 /// background remote save job with zero UI-thread payload copy.
 pub fn dropped_into_owned(mut drop: Dropped, paths: Vec<PathBuf>, dest: PathBuf, origin: Option<u64>, cx: &mut WindowCx) -> Result<Vec<String>, String> {
+    if drop.mime == olo_kit_base::promise::MIME {
+        claim_promise(&drop.data, &dest);
+        return Ok(Vec::new());
+    }
     let wants_link = drop.types.iter().any(|t| t == olo_kit::dnd::LINK_TYPE);
     let is_deskbar_app_link = wants_link && drop.mime == "text/uri-list" && drop.action != DragAction::Ask;
     if !is_deskbar_app_link && (drop.mime != "text/uri-list" || paths.is_empty()) && fs::is_remote(&dest) {
@@ -441,6 +475,10 @@ pub fn dropped_into_owned(mut drop: Dropped, paths: Vec<PathBuf>, dest: PathBuf,
 /// link to it; a picture, a link or text, a file of it. The links made
 /// (their names), or why it couldn't be done.
 pub fn dropped_into(drop: &Dropped, paths: Vec<PathBuf>, dest: PathBuf, origin: Option<u64>, cx: &mut WindowCx) -> Result<Vec<String>, String> {
+    if drop.mime == olo_kit_base::promise::MIME {
+        claim_promise(&drop.data, &dest);
+        return Ok(Vec::new());
+    }
     let job = move |kind: JobKind, sources: Vec<PathBuf>, dest: PathBuf| ask(FolderAsk::Job { kind, sources, dest: Some(dest), origin });
     let wants_link = drop.types.iter().any(|t| t == olo_kit::dnd::LINK_TYPE);
     // An application dragged out of Deskbar: a link to it, named as

@@ -866,7 +866,8 @@ fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
             }
             all_windows(|cx| cx.displays_changed());
         }
-        DisplayEvent::KeyboardLayoutChanged => {}
+        // (Shortcuts are on other keys: every window says them again.)
+        DisplayEvent::KeyboardLayoutChanged => crate::refresh_all_windows(),
         DisplayEvent::SessionLock(event) => {
             let handler = _looper.state::<LockHandler>().map(|h| h.0.clone());
             if let Some(handler) = handler {

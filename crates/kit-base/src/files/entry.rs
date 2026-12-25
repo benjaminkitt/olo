@@ -66,6 +66,9 @@ pub enum How {
 /// act ([`Calls::before`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
+    /// Before a file copied into its draft is looked at again, to tell
+    /// whether it was written meanwhile.
+    Copied,
     /// Before the road's last look at the draft and its move under the
     /// name.
     Put,

@@ -7,13 +7,16 @@
 use std::rc::Rc;
 
 use olo_kit::{
-    Bounds, ClickEvent, Cx, Element, FontWeight, IntoElement as _, Menu, Painter, ParentElement as _, PathBuilder, Pixels, Point, SharedString, Styled as _, div,
+    Bounds, ClickEvent, Cx, Element, FontWeight, IntoElement as _, Menu, Painter, ParentElement as _, PathBuilder, Pixels, Point, SharedString, Styled as _, WindowCx, div,
     files::format_size,
     menu, metrics as m, point, px,
     search::{Facet, FilterBar, Query},
     style,
-    widgets::{Button, CheckBox, Column, ColumnListView, StringView, button_width},
+    widgets::{Button, CheckBox, Column, ColumnListView, StringView, button_width, open_alert},
 };
+
+use olo_protocol::performance::{PerformanceSettings, SupervisorState};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     Access, Activity,
@@ -228,6 +231,166 @@ pub fn priority_menu(pids: &[i32], nices: &[i32]) -> Menu {
     menu
 }
 
+/// **Background** in a process's menus: whether what the menu is for is
+/// background work, by the name each program has on the Background list
+/// of Preferences ▸ Performance.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Background {
+    /// Every one of them that can be is on the list.
+    pub on: bool,
+    /// Said at the right: the name the list has or would have, where the
+    /// row shows another (a script's), or what started it.
+    pub detail: Option<String>,
+    /// What choosing it does. For none of them where none can be on the
+    /// list: only one's own can, and neither the system's nor a shell alone.
+    pub change: BackgroundChange,
+}
+
+impl Background {
+    /// For `procs`, this person's being `uid`'s.
+    pub fn of(procs: &[&Proc], uid: u32, list: &[String], st: &SupervisorState) -> Background {
+        let able: Vec<&Proc> = procs.iter().copied().filter(|p| can_be_background(p, uid)).collect();
+        let on = !able.is_empty() && able.iter().all(|p| p.program.on(list));
+        let detail = match procs {
+            [p] if on => (p.program.interpreter.is_some() || p.program.name != p.name).then(|| p.program.name.clone()),
+            [p] => match st.lowered.iter().find(|l| (l.pid, l.start) == (p.pid, p.start)).and_then(|l| l.started_by.as_ref()) {
+                Some(by) => Some(olo_kit::tr!("started by {}", by)),
+                None => (!able.is_empty() && (p.program.interpreter.is_some() || p.program.name != p.name)).then(|| p.program.name.clone()),
+            },
+            _ => None,
+        };
+        Background { on, detail, change: BackgroundChange::new(&able, list, !on) }
+    }
+
+    /// The item.
+    pub fn item(self, menu: Menu) -> Menu {
+        let menu = menu.item("Background", self.change.command()).checked(self.on).enabled(!self.change.names.is_empty());
+        match self.detail {
+            Some(detail) => menu.detail(detail),
+            None => menu,
+        }
+    }
+}
+
+fn can_be_background(p: &Proc, uid: u32) -> bool {
+    p.uid == uid && !kernel(p) && p.program.can_be_listed()
+}
+
+/// Names to be put on the Background list, or taken off it. A menu's item
+/// carries them as its menu showed them, so what is done is what it said:
+/// a process that has ended since makes no difference, nor another that has
+/// its number.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundChange {
+    pub on: bool,
+    pub names: Vec<String>,
+}
+
+impl BackgroundChange {
+    /// For those of `procs` it changes something for: each one's program by
+    /// the name the menu shows it by, or by every name `list` has it by.
+    fn new(procs: &[&Proc], list: &[String], on: bool) -> BackgroundChange {
+        // (Each name once, in the order of the processes.)
+        let (mut names, mut known) = (Vec::new(), std::collections::HashSet::new());
+        let mut add = |name| {
+            if known.insert(name) {
+                names.push(String::clone(name));
+            }
+        };
+        for p in procs.iter().filter(|p| p.program.on(list) != on) {
+            if on {
+                add(&p.program.name);
+            } else {
+                p.program.found_in(list).for_each(&mut add);
+            }
+        }
+        BackgroundChange { on, names }
+    }
+
+    fn command(&self) -> String {
+        format!("background:{}", serde_json::to_string(self).unwrap_or_default())
+    }
+
+    /// The change `command` asks for: a menu item's own, or
+    /// "background:PIDS:on" and ":off", an agent's, for the processes as
+    /// they are listed now (`proc`), this person's being `uid`'s.
+    pub fn of_command<'a>(command: &str, uid: u32, proc: impl Fn(i32) -> Option<&'a Proc>, list: &[String]) -> Option<BackgroundChange> {
+        let what = command.strip_prefix("background:")?;
+        if what.starts_with('{') {
+            return serde_json::from_str(what).ok();
+        }
+        let (pids, on) = what.split_once(':')?;
+        let on = match on {
+            "on" => true,
+            "off" => false,
+            _ => return None,
+        };
+        let procs: Vec<&Proc> = crate::pid_list(pids)?.into_iter().filter_map(proc).filter(|p| can_be_background(p, uid)).collect();
+        Some(BackgroundChange::new(&procs, list, on))
+    }
+
+    /// `list` with it made.
+    pub fn make(&self, list: &mut Vec<String>) {
+        for name in &self.names {
+            if !self.on {
+                list.retain(|n| n != name);
+            } else if !list.contains(name) {
+                list.push(name.clone());
+            }
+        }
+    }
+
+    /// Make it in the settings, on a worker; the supervisor follows them.
+    /// `say` gets what is to be said of it, if anything is.
+    pub fn save(self, say: impl FnOnce(Said) + Send + 'static) {
+        std::thread::spawn(move || {
+            if let Some(said) = self.save_in(&PerformanceSettings::path()) {
+                say(said);
+            }
+        });
+    }
+
+    /// [`BackgroundChange::save`], in the settings at `path`.
+    pub fn save_in(self, path: &std::path::Path) -> Option<Said> {
+        if self.names.is_empty() {
+            return None;
+        }
+        match PerformanceSettings::change_in(path, |s| self.make(&mut s.background)) {
+            Ok(now) => (self.on && !(now.enabled && now.priorities)).then_some(Said::NotLowering),
+            Err(e) => {
+                tracing::warn!("activity: {}: {e}", path.display());
+                Some(Said::Unsaved)
+            }
+        }
+    }
+}
+
+/// What is to be said, over the window it was chosen in, of a change to the
+/// Background list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Said {
+    Unsaved,
+    /// Added, but background work isn't lowered now.
+    NotLowering,
+}
+
+impl Said {
+    pub fn show(self, cx: &mut WindowCx) {
+        let tr = olo_kit::words::tr;
+        match self {
+            Said::Unsaved => crate::alert(tr("The change could not be saved."), cx),
+            Said::NotLowering => {
+                let message = tr("Added to the Background list, but Olo isn’t lowering background work now. Turn that on?");
+                open_alert(cx, "Activity Monitor", "info", message, &["Not Now", "Turn On"], |choice, _| {
+                    if *choice == Some(1) {
+                        crate::sections::supervise(crate::sections::Supervise::Lower);
+                    }
+                });
+            }
+        }
+    }
+}
+
 /// The menu of a row: for the processes chosen (`pids`, the row's among
 /// them), every item acting on them all; Inspect on the first.
 fn row_menu(app: &Activity, pids: &[i32]) -> Menu {
@@ -242,7 +405,9 @@ fn row_menu(app: &Activity, pids: &[i32]) -> Menu {
         .item(if several { olo_kit::tr!("Force Quit {} Processes…", pids.len()) } else { olo_kit::words::tr("Force Quit…").into() }, format!("force-quit:{list}"))
         .separator()
         .submenu(signal_menu(pids))
-        .submenu(priority_menu(pids, &app.nices(pids)))
+        .submenu(priority_menu(pids, &app.nices(pids)));
+    menu = app.background(pids).item(menu);
+    menu = menu
         .separator()
         .item(programs, format!("show-program:{list}"))
         .item(if several { "Copy Process IDs" } else { "Copy Process ID" }, format!("copy-pid:{list}"))

@@ -10,7 +10,7 @@ use olo_kit::{
 };
 
 use crate::host_dialog::group_title;
-use crate::remote_folder_dialog::RemoteFolderDialog;
+use crate::remote_folder_dialog::{RemoteFolderDialog, path_in};
 use crate::transport::ArmadaConn;
 use olo_kit::widgets::WARNING_AMBER;
 
@@ -67,6 +67,8 @@ pub struct LaunchLeadDialog {
     project: String,
     handle: Child<TextField>,
     cwd: Child<TextField>,
+    /// The working directory as last given: the project's folder, or the one chosen.
+    cwd_given: String,
     home: String,
     wire: u32,
     model: Child<TextField>,
@@ -131,7 +133,8 @@ impl LaunchLeadDialog {
     fn new(conn: Arc<ArmadaConn>, host_label: crate::HostName, project: TreeSummary, home: String, wire: u32, cli: Option<CliKind>, on_launched: OnLeadLaunched, cx: &mut Cx<Self>) -> Self {
         let handle = cx.new_view(|_| TextField::new().name("Lead Handle").hint("lead").with_text("lead"));
         let folder = if project.root_cwd.is_empty() { &home } else { &project.root_cwd };
-        let cwd = cx.new_view(|_| TextField::new().name("Working Directory").hint("A folder on the host").with_text(crate::projects::shown_path(folder, &home).into_owned()).may_shorten());
+        let cwd_given = crate::projects::shown_path(folder, &home).into_owned();
+        let cwd = cx.new_view(|_| TextField::new().name("Working Directory").hint("A folder on the host").with_text(cwd_given.clone()).may_shorten());
         let model = cx.new_view(|_| TextField::new().name("Custom Model").hint("As its harness names it"));
 
         for f in [&handle, &cwd, &model] {
@@ -149,6 +152,7 @@ impl LaunchLeadDialog {
             tree_id: project.tree_id,
             handle,
             cwd,
+            cwd_given,
             home,
             wire,
             model,
@@ -226,7 +230,7 @@ impl LaunchLeadDialog {
         }
         let tree_id = self.tree_id.clone();
         let handle = self.handle.read(cx).text().trim().to_owned();
-        let cwd = self.cwd.read(cx).text().trim().to_owned();
+        let cwd = path_in(self.cwd.read(cx).text(), Some(&self.cwd_given)).to_owned();
         let model = self.resolved_model(cx);
         if handle.is_empty() || cwd.is_empty() {
             self.error = Some(olo_kit::words::tr("Lead Handle and Working Directory are required.").to_owned());
@@ -336,7 +340,7 @@ impl View for LaunchLeadDialog {
                 cx.invalidate();
             }
             LaunchLeadMsg::ChooseCwd => {
-                let start = self.cwd.read(cx).text().trim().to_owned();
+                let start = path_in(self.cwd.read(cx).text(), Some(&self.cwd_given)).to_owned();
                 let messenger = cx.messenger();
                 RemoteFolderDialog::open(
                     self.conn.clone(),
@@ -349,6 +353,7 @@ impl View for LaunchLeadDialog {
             }
             LaunchLeadMsg::CwdChosen(folder) => {
                 let folder = crate::projects::shown_path(&folder, &self.home).into_owned();
+                self.cwd_given.clone_from(&folder);
                 self.cwd.update(cx, |f, cx| f.set_text(folder, cx));
                 self.error = None;
                 cx.invalidate();
@@ -553,6 +558,8 @@ mod tests {
             ("/home/zoe/src/website", "~/src/website"),
             ("/home/zoe", "~"),
             ("/home/zoe2/src/website", "/home/zoe2/src/website"),
+            // (Shown with nothing after it in the tree of the window.)
+            ("/home/zoe/src/trip ", "~/src/trip "),
         ] {
             let project = TreeSummary { root_cwd: path.into(), ..project("website", "Website", 0) };
             let window = LaunchLeadDialog::open(vec![], conn.clone(), crate::HostName::Named("build-box".into()), project, status(true).home, olo_armada_proto::WIRE_LEVEL, None, Arc::new(|_| {}));
@@ -562,7 +569,7 @@ mod tests {
                 let folder = nodes.iter().find(|n| n.role == "TextInput" && n.name.as_deref() == Some("Working Directory"));
                 let launch = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Launch Lead Agent")) && n.enabled);
                 if let (Some(folder), Some(launch)) = (folder, launch) {
-                    assert_eq!(folder.value.as_deref(), Some(shown));
+                    assert_eq!(folder.value.as_deref(), Some(shown.trim_end()));
                     break olo_kit::point(px(launch.x + launch.width / 2.0), px(launch.y + launch.height / 2.0));
                 }
                 assert!(Instant::now() < until, "Launch Lead did not draw its working directory and launch button");

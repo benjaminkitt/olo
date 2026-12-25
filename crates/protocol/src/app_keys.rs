@@ -518,6 +518,9 @@ pub const APP_KEYS: &[AppKey] = &[
     k("armada.activity-open", Some("olo.armada"), "activity.open", "Open Activity File", &["Alt+Cmd+W O"], &["Ctrl+Alt+W O"], &["Alt+Cmd+W O"]),
     k("armada.activity-show", Some("olo.armada"), "activity.show", "Show Activity File in Folder", &["Alt+Cmd+W H"], &["Ctrl+Alt+W H"], &["Alt+Cmd+W H"]),
     k("armada.activity-archive", Some("olo.armada"), "activity.archive", "Archive or Unarchive Activity", &["Alt+Cmd+W U"], &["Ctrl+Alt+W U"], &["Alt+Cmd+W U"]),
+    k("armada.activity-read", Some("olo.armada"), "activity.read", "Mark Activity as Read or Unread", &["Alt+Cmd+W R"], &["Ctrl+Alt+W R"], &["Alt+Cmd+W R"]),
+    k("armada.activity-copy-reference", Some("olo.armada"), "activity.copy_reference", "Copy Activity Reference", &["Alt+Cmd+W C"], &["Ctrl+Alt+W C"], &["Alt+Cmd+W C"]),
+    k("armada.activity-select-none", Some("olo.armada"), "activity.select_none", "Select No Activity", &["Alt+Cmd+W N"], &["Ctrl+Alt+W N"], &["Alt+Cmd+W N"]),
     k("armada.vault-share", Some("olo.armada"), "vault.share", "Share", &["Alt+Cmd+U S"], &["Ctrl+Alt+U S"], &["Alt+Cmd+U S"]),
     k("armada.integrations-scope", Some("olo.armada"), "integrations.scope", "Scope", &["Alt+Cmd+I S"], &["Ctrl+Alt+I S"], &["Alt+Cmd+I S"]),
     k("armada.integrations-details", Some("olo.armada"), "integrations.details", "Details", &["Alt+Cmd+I D"], &["Ctrl+Alt+I D"], &["Alt+Cmd+I D"]),
@@ -598,6 +601,12 @@ pub const APP_KEYS: &[AppKey] = &[
     k("armada.integrations-skills", Some("olo.armada"), "integrations.skills", "Skills", &["Alt+Cmd+I 2"], &["Ctrl+Alt+I 2"], &["Alt+Cmd+I 2"]),
     k("armada.pins-fold-all", Some("olo.armada"), "pins.fold-all", "Collapse All Pins", &["Alt+Cmd+Y C"], &["Ctrl+Alt+Y C"], &["Alt+Cmd+Y C"]),
     k("armada.pins-open-all", Some("olo.armada"), "pins.open-all", "Expand All Pins", &["Alt+Cmd+Y E"], &["Ctrl+Alt+Y E"], &["Alt+Cmd+Y E"]),
+    // (Agent Pins' comments: the pane, a pin's thread, the next new comment, and the next pin
+    // that asks the person something.)
+    k("armada.pins-comments", Some("olo.armada"), "pins.comments", "Show Comments", &["Alt+Cmd+M"], &["Ctrl+Alt+M"], &["Alt+Cmd+M"]),
+    k("armada.pins-comment", Some("olo.armada"), "pins.comment", "Comment on Pin", &["Alt+Cmd+Y M"], &["Ctrl+Alt+Y M"], &["Alt+Cmd+Y M"]),
+    k("armada.pins-next-comment", Some("olo.armada"), "pins.next-comment", "Next New Comment", &["Alt+Cmd+Y N"], &["Ctrl+Alt+Y N"], &["Alt+Cmd+Y N"]),
+    k("armada.pins-next-ask", Some("olo.armada"), "pins.next-ask", "Next Pin That Asks", &["Cmd+Apostrophe"], &["Ctrl+Shift+Apostrophe"], &["Alt+Apostrophe"]),
     k("armada.helm-fold", Some("olo.armada"), "helm.fold", "Expand or Collapse Needs You", &["Alt+Cmd+B N"], &["Ctrl+Alt+B N"], &["Alt+Cmd+B N"]),
     k("armada.helm-leads", Some("olo.armada"), "helm.leads", "Choose Leads", &["Alt+Cmd+B L"], &["Ctrl+Alt+B L"], &["Alt+Cmd+B L"]),
     k("armada.helm-previous", Some("olo.armada"), "helm.previous", "Previous Lead", &["Alt+Cmd+B P"], &["Ctrl+Alt+B P"], &["Alt+Cmd+B P"]),
@@ -650,6 +659,15 @@ pub const APP_KEYS: &[AppKey] = &[
     k("armada.files-reload", Some("olo.armada"), "files:reload", "Refresh Folder", &["Alt+Cmd+G R"], &["Ctrl+Alt+G R"], &["Alt+Cmd+G R"]),
     k("armada.files-upload", Some("olo.armada"), "files.upload", "Upload", &["Alt+Cmd+G U"], &["Ctrl+Alt+G U"], &["Alt+Cmd+G U"]),
     k("armada.files-close", Some("olo.armada"), "files.close", "Close File Manager", &["Alt+Cmd+G W"], &["Ctrl+Alt+G W"], &["Alt+Cmd+G W"]),
+    // A host's File Manager changes its files (U3: the ⌥⌘G group, Undo on ⌘Z, Cut on ⌘X).
+    k("armada.files-new-folder", Some("olo.armada"), "files:new-folder", "New Folder", &["Alt+Cmd+G N"], &["Ctrl+Alt+G N"], &["Alt+Cmd+G N"]),
+    k("armada.files-quick-look", Some("olo.armada"), "files:quick-look", "Quick Look", &["Alt+Cmd+G Y"], &["Ctrl+Alt+G Y"], &["Alt+Cmd+G Y"]),
+    k("armada.files-info", Some("olo.armada"), "files:info", "Get Info", &["Alt+Cmd+G I"], &["Ctrl+Alt+G I"], &["Alt+Cmd+G I"]),
+    k("armada.files-rename", Some("olo.armada"), "files:rename", "Edit Name", &["Alt+Cmd+G E"], &["Ctrl+Alt+G E"], &["Alt+Cmd+G E"]),
+    k("armada.files-duplicate", Some("olo.armada"), "files:duplicate", "Duplicate", &["Alt+Cmd+G D"], &["Ctrl+Alt+G D"], &["Alt+Cmd+G D"]),
+    k("armada.files-undo", Some("olo.armada"), "files.undo", "Undo in File Manager", &["Cmd+Z"], &["Ctrl+Shift+Z"], &["Alt+Z"]),
+    k("armada.files-redo", Some("olo.armada"), "files.redo", "Redo in File Manager", &["Alt+Cmd+G Z"], &["Ctrl+Alt+G Z"], &["Alt+Cmd+G Z"]),
+    k("armada.files-cut", Some("olo.armada"), "files.cut", "Cut Files", &["Cmd+X"], &["Ctrl+Shift+X"], &["Alt+X"]),
     k("armada.job-list", Some("olo.armada"), "job.list", "Jobs List", &["Alt+Cmd+J L"], &["Ctrl+Alt+J L"], &["Alt+Cmd+J L"]),
     k("armada.job-output", Some("olo.armada"), "job.output", "Show Output", &["Alt+Cmd+J O"], &["Ctrl+Alt+J O"], &["Alt+Cmd+J O"]),
     k("armada.job-holds", Some("olo.armada"), "job.holds", "Slots & Locks", &["Alt+Cmd+J H"], &["Ctrl+Alt+J H"], &["Alt+Cmd+J H"]),
@@ -751,15 +769,15 @@ pub const APP_KEYS: &[AppKey] = &[
     k("chrome.full-screen", CHROME, "full-screen", "Enter Full Screen", &["Ctrl+Cmd+F"], &["F11"], &["Alt+Shift+F"]),
 ];
 
-/// For a profile: each of Chrome's keys it has (its own, changed or not)
+/// For a profile: each of Chrome's keys it has that works here (its own,
+/// changed or not), by its one name ([`crate::letters::Letters::settled`]),
 /// and what Chrome takes for that command on Linux ([`CHROME_NATIVE`]).
 pub fn chrome_keys(profile: &crate::shortcuts::KeyboardProfile) -> Vec<(crate::Keys, crate::Chord)> {
+    let letters = crate::letters::current();
     let mut out = Vec::new();
     for (id, native) in CHROME_NATIVE {
-        let (Some(e), Ok(to)) = (crate::shortcuts::entry(id), native.parse::<crate::Chord>()) else { continue };
-        for from in e.keys(profile) {
-            out.push((from, to));
-        }
+        let Ok(to) = native.parse::<crate::Chord>() else { continue };
+        out.extend(crate::shortcuts::working_keys(id, profile).into_iter().filter_map(|from| Some((letters.settled(from)?, to))));
     }
     out
 }

@@ -3,6 +3,7 @@
 pub(crate) mod test_dir;
 
 use std::{
+    ffi::OsStr,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::Path,
     process::Command,
@@ -21,7 +22,10 @@ use smithay::{
 
 use crate::{desktop::OutputGlobal, state::{AnvilState, Backend}};
 
-pub(crate) const HANG_GUARD: Duration = Duration::from_secs(75);
+/// For a wait within a test: it ends, and says what for, before the test's
+/// process is ended ([`isolated_with_env`]).
+pub(crate) const HANG_GUARD: Duration = Duration::from_secs(60);
+const PROCESS_GUARD: Duration = Duration::from_secs(75);
 const CASE_ENV: &str = "OLO_TEST_PANEL_CASE";
 pub(crate) const WIDTH: i32 = 640;
 pub(crate) const HEIGHT: i32 = 480;
@@ -119,8 +123,26 @@ pub(crate) struct Rig {
     pub(crate) panels: [Output; 2],
 }
 
+/// Wait until no thread has anything left to do to the settings file. (None
+/// needs the loop for it.)
+pub(crate) fn settled() {
+    let since = std::time::Instant::now();
+    while !crate::desktop::settings_are_tidy() {
+        assert!(since.elapsed() < HANG_GUARD, "a thread is still at the settings file");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 impl Rig {
+    /// Olo, once it has brought an earlier version's settings up to date.
     pub(crate) fn start() -> Self {
+        settled();
+        let rig = Self::start_at_once();
+        settled();
+        rig
+    }
+
+    pub(crate) fn start_at_once() -> Self {
         let events = EventLoop::try_new().unwrap();
         let running = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         let mut state = AnvilState::init(Display::new().unwrap(), events.handle(), TestBackend::default(), false, running).expect("test keyboard");
@@ -175,22 +197,32 @@ impl Rig {
         client
     }
 
+    /// As a client from before `was` does.
     pub(crate) fn replace_commands(&mut self, commands: Vec<olo_protocol::shortcuts::CommandShortcut>) -> olo_protocol::Reply {
+        self.change_commands(None, commands)
+    }
+
+    pub(crate) fn change_commands(&mut self, was: Option<Vec<olo_protocol::shortcuts::CommandShortcut>>, commands: Vec<olo_protocol::shortcuts::CommandShortcut>) -> olo_protocol::Reply {
         use std::{io::BufRead, os::fd::AsRawFd};
         let (conn, peer) = crate::ipc::Conn::test_pair();
-        if let Some(reply) = self.state.handle_ipc(olo_protocol::Request::SetCommands { commands }, &conn) {
+        if let Some(reply) = self.state.handle_ipc(olo_protocol::Request::SetCommands { commands, was, recorded: Vec::new() }, &conn) {
             return reply;
         }
-        while !ready(peer.as_raw_fd(), 0) {
-            self.step();
-        }
+        self.until("no answer to the commands", |_| ready(peer.as_raw_fd(), 0));
         let mut line = String::new();
         std::io::BufReader::new(peer).read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
     }
 
     pub(crate) fn wait_for_commands(&mut self) {
-        while self.state.runnable_commands.len() != self.state.commands.len() {
+        self.until("nobody knows which commands can be run", |rig| rig.state.runnable_commands.len() == rig.state.commands.len());
+    }
+
+    /// Go on until `done`. `never` is what is said where that doesn't come.
+    pub(crate) fn until(&mut self, never: &str, mut done: impl FnMut(&mut Rig) -> bool) {
+        let since = std::time::Instant::now();
+        while !done(self) {
+            assert!(since.elapsed() < HANG_GUARD, "{never}");
             self.step();
         }
     }
@@ -208,21 +240,61 @@ pub(crate) fn ready(fd: i32, ms: i32) -> bool {
 }
 
 pub(crate) fn isolated(case: &str, test: impl FnOnce()) {
-    isolated_with_env(case, &[], test);
+    isolated_with_env::<&str>(case, &[], test);
 }
 
-pub(crate) fn isolated_with_env(case: &str, env: &[(&str, &str)], test: impl FnOnce()) {
-    if std::env::var(CASE_ENV).as_deref() == Ok(case) {
+/// Whether this process is the one [`isolated_with_env`] started for `case`,
+/// not one that a shell or another test gave the same variable.
+fn started_for(case: &str) -> bool {
+    let marker = format!("{case}@{}", std::os::unix::process::parent_id());
+    std::env::var(CASE_ENV).is_ok_and(|told| told == marker) && std::env::args().skip(1).take(2).eq(["--exact", case])
+}
+
+/// Whoever runs the tests may have the marker of one in their environment
+/// (from a shell inside a test, a runner that keeps it). The test runs in a
+/// process of its own all the same: run in the caller's, it wrote over
+/// their settings and their command shortcuts.
+#[test]
+fn an_inherited_marker_leaves_the_callers_settings_alone() {
+    let case = "input_handler::keyboard_layout_tests::shortcuts_recorded_before_stay_on_their_keys";
+    let home = test_dir::new("caller.");
+    let olo = home.path().join("olo");
+    std::fs::create_dir(&olo).unwrap();
+    let files = ["app_server.json", "commands.json"].map(|name| olo.join(name));
+    for marker in [case.to_owned(), format!("{case}@1")] {
+        for file in &files {
+            std::fs::write(file, "the caller's").unwrap();
+        }
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", case]).env(CASE_ENV, &marker).env("HOME", home.path()).env("XDG_CONFIG_HOME", home.path()).env_remove("OLO_APP_SERVER_SETTINGS");
+        assert!(cmd.status().unwrap().success(), "{marker}");
+        for file in &files {
+            assert_eq!(std::fs::read_to_string(file).unwrap(), "the caller's", "{marker}: {}", file.display());
+        }
+    }
+}
+
+/// `test` in a process of its own, with a home and `env` of its own. The
+/// settings file `env` may name is in that process's folder.
+pub(crate) fn isolated_with_env<V: AsRef<OsStr>>(case: &str, env: &[(&str, V)], test: impl FnOnce()) {
+    if started_for(case) {
+        let own = std::env::temp_dir();
+        for path in [crate::desktop::config_path(), crate::desktop::commands_path()] {
+            assert!(path.starts_with(&own), "{} is not this test's", path.display());
+        }
         test();
         return;
     }
     let dirs = test_dir::new("panels.");
     let executable = std::env::current_exe().unwrap();
     let mut cmd = Command::new(executable);
-    cmd.args(["--exact", case, "--nocapture"]).env_clear().env(CASE_ENV, case).env("TMPDIR", dirs.path());
-    cmd.envs(env.iter().copied());
+    cmd.args(["--exact", case, "--nocapture"]).env_clear().env(CASE_ENV, format!("{case}@{}", std::process::id())).env("TMPDIR", dirs.path());
     for bus in ["DBUS_SYSTEM_BUS_ADDRESS", "DBUS_SESSION_BUS_ADDRESS"] {
         cmd.env(bus, format!("unix:path={}/no-bus", dirs.path().display()));
+    }
+    cmd.envs(env.iter().map(|(name, value)| (name, value.as_ref())));
+    if let Some((name, settings)) = env.iter().find(|(name, _)| *name == "OLO_APP_SERVER_SETTINGS") {
+        cmd.env(name, dirs.path().join(settings.as_ref()));
     }
     cmd.env("RUST_LIB_BACKTRACE", "1");
     cmd.env("OLO_DATA", Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"));
@@ -236,7 +308,7 @@ pub(crate) fn isolated_with_env(case: &str, env: &[(&str, &str)], test: impl FnO
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id(), 0) };
     assert!(fd >= 0, "open the fixture's pidfd: {}", std::io::Error::last_os_error());
     let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-    if !ready(fd.as_raw_fd(), HANG_GUARD.as_millis() as i32) {
+    if !ready(fd.as_raw_fd(), PROCESS_GUARD.as_millis() as i32) {
         let _ = child.kill();
         let _ = child.wait();
         panic!("hit the fixture hang guard in {case}");

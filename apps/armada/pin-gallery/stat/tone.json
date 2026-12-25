@@ -1,0 +1,29 @@
+{
+  "title": "Figures with a line and a tone",
+  "view": {
+    "type": "row",
+    "children": [
+      {
+        "type": "stat",
+        "label": "Open",
+        "value": "14",
+        "detail": "3 since this morning"
+      },
+      {
+        "type": "stat",
+        "label": "Failing",
+        "value": "2",
+        "tone": "error",
+        "detail": "build-2, build-5"
+      },
+      {
+        "type": "stat",
+        "label": "Quota",
+        "value": "8",
+        "unit": "%",
+        "tone": "warning",
+        "detail": "Resets on Monday"
+      }
+    ]
+  }
+}

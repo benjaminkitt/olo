@@ -4,7 +4,9 @@
 
 use std::rc::Rc;
 
-use olo_interface::{Bounds, ClickEvent, Element, FontWeight, IntoElement, Painter, ParentElement as _, Pixels, SharedString, Styled as _, WindowCx, div, fill, point, px, size};
+use olo_interface::{
+    Bounds, ClickEvent, Element, FontWeight, InteractiveElement as _, IntoElement, Painter, ParentElement as _, Pixels, SharedString, Styled as _, WindowCx, div, fill, point, px, size,
+};
 use olo_kit_base::metrics as m;
 
 use super::control::{ControlState, control};
@@ -84,8 +86,13 @@ pub struct Button {
     max_width: Option<f32>,
     /// Cut, its last word kept (`Button::cut_before_last_word`).
     keep_last_word: bool,
+    /// A count after its label, and its disc's colour (`Button::count`).
+    count: Option<(SharedString, olo_theme::Rgba)>,
     on_click: Option<Handler>,
 }
+
+/// From a button's label to its count's disc ([`Button::count`]): as a tab's.
+const COUNT_GAP: f32 = m::MARK_GAP;
 
 /// How much wider a button is that opens a menu: its triangle and the
 /// room before it.
@@ -135,6 +142,7 @@ impl Button {
             tip: None,
             agent_value: None,
             beside: None,
+            count: None,
             max_width: None,
             keep_last_word: false,
             on_click: None,
@@ -257,10 +265,19 @@ impl Button {
         self
     }
 
+    /// A count in a disc of `fill` after its label, its middle on the label's capitals, as a
+    /// tab's: how many of what it opens are new (Agent Armada's Comments, in the slate of
+    /// what is new). None, or nothing to count, draws none. Agents read the count as the
+    /// button's value.
+    pub fn count(mut self, figures: Option<impl Into<SharedString>>, fill: olo_theme::Rgba) -> Self {
+        self.count = figures.map(Into::into).filter(|f| !f.is_empty()).map(|f| (f, fill));
+        self
+    }
+
     /// Width of the button with its whole label, including a menu mark.
     /// This excludes the default ring and ignores any cap from `max_width`.
     pub fn natural_width(&self) -> f32 {
-        let mark = self.mark.as_ref().map_or(0., |_| crate::window_emoji::ADVANCE);
+        let mark = self.mark.as_ref().map_or(0., |_| crate::window_emoji::ADVANCE) + self.count.as_ref().map_or(0., |(f, _)| COUNT_GAP + style::count_width(f));
         measured_width(self.label.clone(), self.small, self.min_width - mark, self.menu) + mark
     }
 
@@ -336,6 +353,7 @@ impl IntoElement for Button {
         let h = self.height.unwrap_or(if self.small { SMALL_BUTTON_HEIGHT } else { m::CONTROL_HEIGHT });
         let (label, default, pushed, working, menu, beside, keep_last_word) = (self.label.clone(), self.default, self.pushed.unwrap_or(false), self.working, self.menu, self.beside, self.keep_last_word);
         let mark = self.mark.clone();
+        let count = self.count.clone();
         let mut c = control(self.id.clone(), w, h, move |g, r, s| {
             // (The box moved by the difference between two baselines on the pixels: whole
             // device pixels, so it is still on them, its label lifted as much there.)
@@ -356,13 +374,13 @@ impl IntoElement for Button {
                     let held = menu && g.node_state::<MenuHeld>().0.get();
                     // (Cut, its label is fitted to the room inside its insets.)
                     let room = cut.then(|| Room { width: r.size.width - px(2.0 * pad), keep_last_word });
-                    paint_button(g, r, ControlState { pressed: s.pressed || held, ..s }, &label, default, pushed, font_size, menu, room, mark.as_ref());
+                    paint_button(g, r, ControlState { pressed: s.pressed || held, ..s }, &label, default, pushed, font_size, menu, room, mark.as_ref(), count.as_ref());
                 }
             }
         })
         // (How far, to a thousandth: drawn again as it moves, not for
         // each tick of a job's count.)
-        .look((&self.label, default, pushed, self.small, menu, working.map(|d| d.map(|f| (f.clamp(0.0, 1.0) * 1000.0).round() as u32)), beside.map(f32::to_bits), cut, &self.mark))
+        .look((&self.label, default, pushed, self.small, menu, working.map(|d| d.map(|f| (f.clamp(0.0, 1.0) * 1000.0).round() as u32)), beside.map(f32::to_bits), cut, &self.mark, &self.count))
         .enabled(self.enabled)
         .focusable();
         // (Its meter says it can't be pressed now: not faded too. Dimmed in
@@ -379,7 +397,7 @@ impl IntoElement for Button {
                     Some(mark) => c.agent_value("Button", self.label.clone(), mark.name()),
                     None => c.agent("Button", self.label.clone(), None),
                 },
-                _ => match self.agent_value {
+                _ => match self.agent_value.or_else(|| self.count.as_ref().map(|(f, _)| f.clone())) {
                     Some(value) => c.agent_value("Button", self.label.clone(), value),
                     None => c.agent("Button", self.label.clone(), self.pushed),
                 },
@@ -450,7 +468,7 @@ impl IntoElement for ArrowButton {
     fn into_element(self) -> Element {
         let back = self.back;
         let mut c = control(self.id.clone(), m::CONTROL_HEIGHT, m::CONTROL_HEIGHT, move |g, r, s| {
-            paint_button(g, r, s, "", false, false, style::PLAIN_SIZE, false, None, None);
+            paint_button(g, r, s, "", false, false, style::PLAIN_SIZE, false, None, None, None);
             let p = theme::palette();
             let off = if s.pressed { style::hairline(g) } else { px(0.0) };
             let at = Bounds { origin: point(r.left() + off, r.top() + off), size: r.size };
@@ -473,7 +491,7 @@ impl IntoElement for ArrowButton {
 /// value.
 pub fn lock_button(id: impl Into<olo_interface::ElementId>, locked: bool) -> super::Control {
     control(id, m::CONTROL_HEIGHT, m::CONTROL_HEIGHT, move |g, r, state| {
-        paint_button(g, r, state, "", false, false, style::PLAIN_SIZE, false, None, None);
+        paint_button(g, r, state, "", false, false, style::PLAIN_SIZE, false, None, None, None);
         paint_lock(g, r, state, locked);
     })
     .look(locked)
@@ -636,7 +654,7 @@ impl IntoElement for GlyphButton {
             let p = theme::palette();
             let over = s.enabled && (s.hovered || s.pressed);
             if over {
-                paint_button(g, r, s, "", false, false, style::DETAIL_SIZE, false, None, None);
+                paint_button(g, r, s, "", false, false, style::DETAIL_SIZE, false, None, None, None);
             }
             let ink = match (s.enabled, over) {
                 (false, _) => style::disabled_text(&p),
@@ -676,7 +694,7 @@ impl IntoElement for GlyphButton {
         if self.enabled
             && let Some(handle) = self.focus
         {
-            use olo_interface::{InteractiveElement as _, KeyboardClickEvent};
+            use olo_interface::KeyboardClickEvent;
             element = element.track_focus(&handle).tab_stop().on_key_down(move |e, cx| {
                 if e.keystroke.modifiers.modified() {
                     return;
@@ -868,7 +886,7 @@ impl IntoElement for TextButton {
                     style::bevel(g, r, style::shade(&p, p.panel_background, 1.3), style::c(p.shine));
                 }
             } else if s.enabled && s.hovered {
-                paint_button(g, r, s, "", false, false, style::PLAIN_SIZE, false, None, None);
+                paint_button(g, r, s, "", false, false, style::PLAIN_SIZE, false, None, None, None);
             }
             // (Held, a deeper tint: darker by day; by night brighter, the
             // blue a darker shade was hard to read in the dark well.)
@@ -1053,7 +1071,7 @@ pub(super) fn dims_itself() -> bool {
 /// button while the pointer is on it, as a [`GlyphButton`] is (Rex's
 /// put-away floating pane). Never a flat tint of its own for that.
 pub fn button_face(g: &mut Painter, r: Bounds<Pixels>, s: ControlState) {
-    paint_button(g, r, s, "", false, false, style::DETAIL_SIZE, false, None, None);
+    paint_button(g, r, s, "", false, false, style::DETAIL_SIZE, false, None, None, None);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1094,7 +1112,7 @@ struct Room {
 /// A button's face and its label (`room`: cut with "…" to that width, where it is held to
 /// less than its label needs, `Button::max_width`).
 #[allow(clippy::too_many_arguments)]
-fn paint_button(g: &mut Painter, r: Bounds<Pixels>, s: ControlState, label: &str, default: bool, pushed: bool, font_size: f32, menu: bool, room: Option<Room>, mark: Option<&ButtonMark>) {
+fn paint_button(g: &mut Painter, r: Bounds<Pixels>, s: ControlState, label: &str, default: bool, pushed: bool, font_size: f32, menu: bool, room: Option<Room>, mark: Option<&ButtonMark>, count: Option<&(SharedString, olo_theme::Rgba)>) {
     let p = theme::palette();
     let bg = p.panel_background;
     // (Dimmed in a dark look: its face, groove and bevel as faded as a
@@ -1140,9 +1158,15 @@ fn paint_button(g: &mut Painter, r: Bounds<Pixels>, s: ControlState, label: &str
     const GAP: f32 = 7.0;
     const MARK: f32 = 8.0;
     let weight = if pushed { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
-    let tw = if menu || mark.is_some() { style::text_width_app(label, font_size, &style::ui_font(weight)) } else { 0.0 };
+    let tw = if menu || mark.is_some() || count.is_some() { style::text_width_app(label, font_size, &style::ui_font(weight)) } else { 0.0 };
     let unit_left = c.x - px((tw + GAP + MARK) / 2.0);
     let mut label_x = if menu { unit_left + px(tw / 2.0) } else { c.x };
+    // (A count after its label: the two centred together, as a tab's name and its count.)
+    let counted = count.filter(|_| room.is_none() && !menu).map(|(figures, fill)| {
+        let extra = COUNT_GAP + style::count_width(figures);
+        label_x -= px(extra / 2.0);
+        (figures, *fill)
+    });
     if let Some(mark) = mark.filter(|_| room.is_none() && !menu) {
         use crate::window_emoji::{ADVANCE, Drawn, SIDE, paint};
         let centre = point(c.x + off - px((tw + ADVANCE - SIDE) / 2.), c.y + off);
@@ -1169,6 +1193,11 @@ fn paint_button(g: &mut Painter, r: Bounds<Pixels>, s: ControlState, label: &str
         Some(Room { width, .. }) if !menu => style::label_fit(g, label_x + off, c.y - lift + off, style::Align::Center, label.to_string(), font_size, style::ui_font(weight), color, width),
         _ => style::label(g, label_x + off, c.y - lift + off, style::Align::Center, label.to_string(), font_size, style::ui_font(weight), color),
     };
+    if let Some((figures, fill)) = counted {
+        let caps = style::baseline_at(g, c.y - lift + off, font_size) - px(font_size * style::CAP_HEIGHT / 2.0);
+        let fill = if s.enabled { fill } else { olo_theme::mix(p.panel_background, fill, 0.45) };
+        style::count(g, label_x + off + px(tw / 2.0 + COUNT_GAP), caps, figures, style::c(fill), style::ink_on(fill), (r.top(), r.bottom()));
+    }
     if menu {
         let ax = style::snap_coord(g, unit_left + px(tw + GAP + MARK / 2.0)) + off;
         let ay = px(f32::from(c.y - lift).round()) + off;
@@ -1552,6 +1581,11 @@ pub struct PaneSwitch {
     bold: bool,
     most: Option<f32>,
     on_toggle: Option<Rc<dyn Fn(&bool, &mut WindowCx)>>,
+    /// Its label's size.
+    size: f32,
+    /// Set as a link ([`PaneSwitch::link`]).
+    link: bool,
+    focus: Option<olo_interface::FocusHandle>,
 }
 
 /// The room a pane switch's latch takes, before its label.
@@ -1560,7 +1594,26 @@ const LATCH: f32 = 12.0;
 impl PaneSwitch {
     pub fn new(label: impl Into<SharedString>, open: bool) -> PaneSwitch {
         let label = crate::words::of(label);
-        PaneSwitch { id: label.clone(), label, open, enabled: true, bold: false, most: None, on_toggle: None }
+        PaneSwitch { id: label.clone(), label, open, enabled: true, bold: false, most: None, on_toggle: None, size: style::PLAIN_SIZE, link: false, focus: None }
+    }
+
+    /// How far in from its left edge its label begins: where what goes under it lines up
+    /// with it (a section's detail).
+    pub const LABEL_INSET: f32 = LATCH + m::MARK_GAP;
+
+    /// Set as a link, latch and all in a link's ink and a point smaller: the last row of a
+    /// list that shows only its first few ("Show 3 More", "Show Fewer"), quieter than a
+    /// heading that folds what is under it.
+    pub fn link(mut self) -> Self {
+        self.link = true;
+        self.size = style::DETAIL_SIZE;
+        self
+    }
+
+    /// Its label at `points`: over words that are smaller than the window's.
+    pub fn size(mut self, points: f32) -> Self {
+        self.size = points;
+        self
     }
 
     /// Its label in bold: a heading that folds what is under it (a section of Agent
@@ -1594,34 +1647,49 @@ impl PaneSwitch {
         self.on_toggle = Some(Rc::new(f));
         self
     }
+
+    /// The handle that gives it the keyboard (a link followed to the section it folds).
+    pub fn track_focus(mut self, handle: &olo_interface::FocusHandle) -> Self {
+        self.focus = Some(handle.clone());
+        self
+    }
 }
 
 impl IntoElement for PaneSwitch {
     fn into_element(self) -> Element {
         let weight = if self.bold { FontWeight::BOLD } else { FontWeight::NORMAL };
-        let tw = f32::from(style::text_width(self.label.clone(), style::PLAIN_SIZE, style::ui_font(weight))).ceil();
-        let whole = LATCH + m::MARK_GAP + tw;
+        let text_size = self.size;
+        let tw = f32::from(style::text_width(self.label.clone(), text_size, style::ui_font(weight))).ceil();
+        let whole = Self::LABEL_INSET + tw;
         let w = self.most.map_or(whole, |most| whole.min(most.floor()));
         let cut = w < whole;
-        let (label, open) = (self.label.clone(), self.open);
+        let (label, open, link) = (self.label.clone(), self.open, self.link);
+        let found = crate::found::now();
+        let look = style::key((&self.label, open, self.bold, link, text_size.to_bits(), w.to_bits(), &found));
         let mut c = control(self.id.clone(), w, m::MARK_ROW, move |g, r, s| {
             let p = theme::palette();
-            let color = if s.enabled { style::c(p.panel_text) } else { style::disabled_text(&p) };
+            let color = match (s.enabled, link) {
+                (false, _) => style::disabled_text(&p),
+                (true, true) => style::link_ink(&p, p.panel_background),
+                (true, false) => style::c(p.panel_text),
+            };
             // (Held down, the latch is the keyboard's colour: BeOS drew
             // its own darker while pressed.)
             let ink = if s.pressed && s.enabled { style::c(p.keyboard_navigation) } else { color };
             style::latch(g, Bounds::centered_at(point(r.left() + px(LATCH / 2.0), r.center().y), size(px(LATCH), px(LATCH))), open, ink);
-            let x = r.left() + px(LATCH + m::MARK_GAP);
-            let text = if cut {
-                style::label_fit(g, x, r.center().y, style::Align::Left, label.clone(), style::PLAIN_SIZE, style::ui_font(weight), color, r.right() - x)
-            } else {
-                style::label(g, x, r.center().y, style::Align::Left, label.clone(), style::PLAIN_SIZE, style::ui_font(weight), color)
-            };
+            let x = r.left() + px(Self::LABEL_INSET);
+            let text = crate::found::marking(found.clone(), || {
+                if cut {
+                    style::label_fit(g, x, r.center().y, style::Align::Left, label.clone(), text_size, style::ui_font(weight), color, r.right() - x)
+                } else {
+                    style::label(g, x, r.center().y, style::Align::Left, label.clone(), text_size, style::ui_font(weight), color)
+                }
+            });
             if s.focused {
                 focus_underline(g, text, &p);
             }
         })
-        .look((&self.label, open, self.bold, w.to_bits()))
+        .look(look)
         .enabled(self.enabled)
         .focusable()
         .agent("DisclosureTriangle", self.label.clone(), Some(open));
@@ -1632,7 +1700,10 @@ impl IntoElement for PaneSwitch {
             let next = !open;
             c = c.on_click(move |_, cx| f(&next, cx));
         }
-        c.into_element()
+        match &self.focus {
+            Some(handle) => c.into_element().track_focus(handle),
+            None => c.into_element(),
+        }
     }
 }
 

@@ -497,6 +497,9 @@ pub struct Alert {
     /// The [`AlertChain`] it opened in, and its own window: it leaves the
     /// chain's alerts as it goes, however it goes.
     chain: Option<(AlertChain, WindowId)>,
+    /// The button that answers and leaves the alert open
+    /// ([`open_alert_keeping`]: Copy Link beside OK).
+    keeps: Option<usize>,
 }
 
 impl Drop for Alert {
@@ -572,6 +575,7 @@ impl View for Alert {
 
     fn message(&mut self, message: AlertMessage, cx: &mut Cx<Self>) {
         match message {
+            AlertMessage::Choose(i) if self.keeps == Some(i) && !self.done => self.answer(Some(i), cx),
             AlertMessage::Choose(i) => self.choose(Some(i), cx),
             AlertMessage::Tick => {
                 self.ticking = false;
@@ -666,6 +670,7 @@ fn alert(title: &str, icon: &str, message: &str, buttons: &[&str], timeout: Opti
         ticking: false,
         chain: None,
         escape,
+        keeps: None,
     };
     (crate::WindowOptions::alert(title.to_owned(), width, height), alert)
 }
@@ -677,6 +682,36 @@ fn alert(title: &str, icon: &str, message: &str, buttons: &[&str], timeout: Opti
 /// chosen, or None if it was closed from its tab.
 pub fn open_alert(cx: &mut WindowCx, title: &str, icon: &str, message: &str, buttons: &[&str], on_choose: impl Fn(&Option<usize>, &mut WindowCx) + 'static) -> Option<LocalWindow<Alert>> {
     open(cx, title, icon, message, buttons, None, Rc::new(on_choose))
+}
+
+/// Opens a BAlert as [`open_alert`] does whose button `keeps` answers and leaves it open
+/// (Copy Link, beside the OK that closes it: copied, the alert still says what it was
+/// about). `on_choose` hears that button each time it is pressed.
+pub fn open_alert_keeping(cx: &mut WindowCx, title: &str, icon: &str, message: &str, buttons: &[&str], keeps: usize, on_choose: impl Fn(&Option<usize>, &mut WindowCx) + 'static) -> Option<LocalWindow<Alert>> {
+    let (options, mut alert) = alert(title, icon, message, buttons, None, Chosen::Owner(cx.window_id(), Rc::new(on_choose)));
+    alert.keeps = Some(keeps);
+    // (Escape takes the default, the button that closes it: the first, as it is elsewhere,
+    // would answer and keep it open.)
+    alert.escape = buttons.len().saturating_sub(1);
+    crate::open_window_here(cx, options, move |cx| {
+        cx.activate_window();
+        alert.focus.focus(cx);
+        alert
+    })
+}
+
+/// How wide the message of an alert with `buttons` is: what a caller fits words to before
+/// it opens one (an address cut to three lines).
+pub fn message_width(buttons: &[&str]) -> f32 {
+    let said: Vec<SharedString> = buttons.iter().map(|b| crate::words::of_text(b)).collect();
+    let labels: Vec<&str> = said.iter().map(|b| b.as_ref()).collect();
+    let each = alert_button_width(&labels);
+    row_width(labels.iter().map(|_| each)) - ALERT_TEXT_X - m::WINDOW_INSET
+}
+
+/// How many lines `text` takes wrapped to `width` in an alert's plain font.
+pub fn paragraph_lines(text: &str, width: f32) -> usize {
+    lines_of(text, width)
 }
 
 /// Opens a BAlert as [`open_alert`] does that answers itself with

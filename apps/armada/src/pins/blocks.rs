@@ -3,25 +3,32 @@
 //! drawn with the kit's own controls and read by agents as any window is.
 //!
 //! - `section`: a heading that folds what is under it (`children`), its `title` in bold
-//!   with the kit's latch, a `count` at its right in primary ink. Folded by its `id` (the
+//!   with the kit's latch, its `mark` (done, doing, waiting, to do) after it, a `count` at
+//!   its right, a line of `detail` under it. Folded by its `id` (the
 //!   host keeps it where it can: `PinInfo::folds`, `PINS_SECTION_FOLDS`); `collapsed` is
 //!   how it starts where nobody chose. A section with no id has no latch: always open.
 //! - `steps`: items each `{text, state, who, since, detail}`, `state` one of todo, doing,
 //!   done, blocked, skipped and failed, each with the app's status mark and, to agents,
 //!   its word; over them a bar of how many are done (skipped ones count, and are said).
 //! - `callout`: the kit's banner among the blocks (`Banner::inline`), its `level` a note,
-//!   a warning, a failure or done; its text wrapped whole.
+//!   a warning, a failure or done; its text wrapped whole. `quiet`, a rule at its left in
+//!   place of the box.
 //! - `time`: when something was (`at`: ms or seconds since 1970, or ISO 8601), said as
 //!   people say it ("3 min ago", "yesterday at 14:02"), the exact time in its tip and to
 //!   agents. Said again only as its words change, by itself ([`PinTime`]).
 //! - `facts`: keys and values (`rows`: a list of `{key, value}`, or an object), the keys
-//!   right-set in a column of their own, a key over its value where the pin is narrow.
+//!   right-set in a column of their own, a key over its value where the pin is narrow; in
+//!   two columns where its view says and there is room.
 
 use std::time::Duration;
 
+use olo_armada_proto::pin_view::links::{Linked, Stands};
+use olo_armada_proto::pin_view::outline;
 use olo_armada_proto::pin_view::{MOST_FACTS, MOST_ITEM, MOST_LABEL, MOST_LIST_ITEMS, MOST_TEXT, facts_of, is_id, items_of, prop, prop_text, said, shown};
 use olo_kit::widgets::{Banner, PaneSwitch, Tone};
 
+use super::rows::WORDS_IN;
+use super::words::Set;
 use super::*;
 
 /// A step's state, as its agent says it.
@@ -86,7 +93,7 @@ fn step_mark(step: Step, bg: Rgba) -> Element {
         crate::paint_status_mark(g, b.center(), 8.0, step.mark(), bg);
         g.agent(olo_kit::agent::Node { role: "Status", name: Some(word.clone()), bounds: b, enabled: true, ..Default::default() });
     })
-    .paint_key(style::key(("pin-step-mark", step.mark(), bg)))
+    .paint_key(style::key(("pin-step-mark", step.word(), bg)))
     .w(px(STEP_MARK))
     .h(px(STEP_MARK))
     .flex_shrink_0()
@@ -95,9 +102,27 @@ fn step_mark(step: Step, bg: Rgba) -> Element {
 
 /// A step's mark, across.
 const STEP_MARK: f32 = 8.0;
-/// A step's words' line, as their paragraph sets it: who and when beside them are as tall,
-/// so a detail under the step is as near them as it is to the words.
-const STEP_LINE: f32 = style::PLAIN_SIZE * style::LINE_HEIGHT;
+
+/// What a section says it is, after its title, and its word to agents: done, a quiet check;
+/// doing, the still three quarters; waiting, the warning's triangle; to do, a small dot.
+fn section_mark(step: Step, bg: Rgba) -> Element {
+    let word: SharedString = olo_kit::words::tr(if step == Step::Blocked { "Waiting" } else { step.word() }).into();
+    canvas(move |g, b| {
+        let quiet = style::secondary_text(&theme::palette());
+        match step {
+            Step::Done => style::check_mark(g, Bounds::centered_at(b.center(), size(px(8.0), px(6.5))), quiet),
+            Step::Doing => olo_kit::widgets::paint_busy(g, b.center(), 9.0),
+            Step::Blocked => crate::paint_status_mark(g, b.center(), 10.0, StatusMark::Warning, bg),
+            _ => style::dot(g, b.center(), 4.0, quiet.opacity(0.55)),
+        }
+        g.agent(olo_kit::agent::Node { role: "Status", name: Some(word.clone()), bounds: b, enabled: true, ..Default::default() });
+    })
+    .paint_key(style::key(("pin-section-mark", step.word(), bg)))
+    .w(px(SECTION_MARK))
+    .h(px(m::MARK_ROW))
+    .flex_shrink_0()
+    .into_element()
+}
 
 /// `drawn` (a part of who and when beside a step's words) named to agents across its line,
 /// `line`: the box the step's words' line is.
@@ -106,32 +131,32 @@ fn on_its_line(drawn: Bounds<Pixels>, line: Bounds<Pixels>) -> Bounds<Pixels> {
 }
 
 /// A step's word ("Blocked") and who beside its words where it has no time: as a time's
-/// are beside them ([`TimeAs::Beside`]), set right in a box their line tall, on the
-/// baseline a label's row at its top has, each part named where it is drawn, on its line.
-fn beside_words(word: Option<(String, Step)>, who: String) -> Element {
+/// are beside them ([`TimeAs::Beside`]), set right in a box their line tall, on its
+/// baseline, each part named where it is drawn, on its line.
+fn beside_words(word: Option<(String, Step)>, who: String, set: Set) -> Element {
     let font = style::ui_font(FontWeight::NORMAL);
-    let measure = |t: &str| f32::from(style::text_width(SharedString::from(t.to_owned()), style::SMALL_SIZE, font.clone())).ceil();
+    let measure = |t: &str| f32::from(style::text_width(SharedString::from(t.to_owned()), set.small, font.clone())).ceil();
     let word = word.map(|(w, step)| (SharedString::from(if who.is_empty() { w } else { format!("{w} ·") }), step));
     let who = SharedString::from(who);
     let width = word.as_ref().map_or(0.0, |(w, _)| measure(w)) + if who.is_empty() { 0.0 } else { measure(&who) } + if word.is_some() && !who.is_empty() { META_GAP } else { 0.0 };
-    let key = style::key(("pin-step-beside", word.as_ref().map(|(w, s)| (w.clone(), s.mark())), &who));
+    let key = style::key(("pin-step-beside", word.as_ref().map(|(w, s)| (w.clone(), s.mark())), &who, set.compact()));
     canvas(move |g, b| {
         let p = theme::palette();
-        let baseline = style::baseline_at(g, b.top() + px(m::LABEL_ROW / 2.0), style::PLAIN_SIZE);
+        let baseline = style::paragraph_baseline(g, b.top(), set.line(), set.plain, font.clone());
         let mut right = b.right();
         if !who.is_empty() {
-            let drawn = style::label_on_baseline(g, right, baseline, style::Align::Right, who.clone(), style::SMALL_SIZE, font.clone(), style::secondary_text(&p));
+            let drawn = style::label_on_baseline(g, right, baseline, style::Align::Right, who.clone(), set.small, font.clone(), style::secondary_text(&p));
             g.agent(olo_kit::agent::Node { role: "Label", name: Some(who.clone()), bounds: on_its_line(drawn, b), enabled: true, ..Default::default() });
             right = drawn.left() - px(META_GAP);
         }
         if let Some((word, step)) = &word {
-            let drawn = style::label_on_baseline(g, right, baseline, style::Align::Right, word.clone(), style::SMALL_SIZE, font.clone(), step_word_ink(*step, &p));
+            let drawn = style::label_on_baseline(g, right, baseline, style::Align::Right, word.clone(), set.small, font.clone(), step_word_ink(*step, &p));
             g.agent(olo_kit::agent::Node { role: "Label", name: Some(word.clone()), bounds: on_its_line(drawn, b), enabled: true, ..Default::default() });
         }
     })
     .paint_key(key)
     .w(px(width))
-    .h(px(STEP_LINE))
+    .h(px(set.line()))
     .flex_shrink_0()
     .into_element()
 }
@@ -215,19 +240,6 @@ pub(crate) fn app_block(block: &Value) -> std::borrow::Cow<'_, Value> {
     Cow::Owned(own)
 }
 
-/// Whether a grid's cell has nothing in it, bound to `data`: null, words that come to
-/// nothing, a cell of words (`{"text": …}`, no `type`) without them, or a list of such.
-/// Folded, the grid leaves it out with its column's title ([`olo_kit::widgets::WrapTable::row_of`]).
-pub(crate) fn blank_cell(data: Option<&Value>, cell: &Value) -> bool {
-    match cell {
-        Value::Null => true,
-        Value::String(_) => said(&olo_armada_proto::pin_view::bound_value(data, cell)).trim().is_empty(),
-        Value::Array(cells) => cells.iter().all(|c| blank_cell(data, c)),
-        Value::Object(map) if !map.contains_key("type") => map.get("text").is_none_or(|text| blank_cell(data, text)),
-        _ => false,
-    }
-}
-
 /// A step's word's ink where it is said beside it: a failure's and a block's in their own
 /// readable inks, the rest secondary.
 fn step_word_ink(step: Step, p: &olo_theme::Palette) -> Hsla {
@@ -273,6 +285,8 @@ pub(crate) struct PinTime {
     /// Who it is said of ("b-api", set before it: "b-api · 5 min ago"), and how.
     who: String,
     said: TimeAs,
+    /// The sizes its pin is set in.
+    set: Set,
     tip: String,
     /// A pin's foot in place of a time's own words: its age is the last of its parts.
     foot: Option<FootLine>,
@@ -291,18 +305,21 @@ enum TimeAs {
 }
 
 /// A pin's foot as [`PinTime`] says it: the parts before its age (its owner, how its source
-/// updates), whether its age is said as "changed …", and the line's width.
+/// updates), whether its age is said as "changed …", the line's width, its size, and whether
+/// it is set right in it (a folded pin's age, at its line's end).
 #[derive(Clone, PartialEq)]
 pub(crate) struct FootLine {
     pub(crate) parts: Vec<String>,
     pub(crate) changed: bool,
     pub(crate) width: f32,
+    pub(crate) size: f32,
+    pub(crate) right: bool,
 }
 
-/// A pin's foot's parts as one line `width` across, small: where they don't fit, they go
+/// A pin's foot's parts as one line `width` across, at `size`: where they don't fit, they go
 /// whole from the end, its owner last.
-pub(crate) fn foot_line(parts: &[String], width: f32) -> String {
-    let measure = |t: &str| f32::from(style::text_width(SharedString::from(t.to_owned()), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL)));
+pub(crate) fn foot_line(parts: &[String], width: f32, size: f32) -> String {
+    let measure = |t: &str| f32::from(style::text_width(SharedString::from(t.to_owned()), size, style::ui_font(FontWeight::NORMAL)));
     let mut kept = parts.len();
     while kept > 1 && measure(&parts[..kept].join(" · ")) > width {
         kept -= 1;
@@ -322,13 +339,14 @@ impl View for PinTime {
             let age = olo_kit::ago::ago_ms(at.max(0) as u64, crate::board::said_of_age);
             let mut parts = foot.parts.clone();
             parts.push(if foot.changed { olo_kit::tr!("changed {}", age) } else { age });
-            return StringView::new(foot_line(&parts, foot.width)).small(true).dim(true).cut(true).height(m::LABEL_ROW).into_element();
+            return StringView::new(foot_line(&parts, foot.width, foot.size)).size(foot.size).dim(true).cut(true).right(foot.right).height(m::LABEL_ROW).into_element();
         }
         let words = olo_kit::ago::ago_ms(at.max(0) as u64, move |age| age_words(at, age, h24));
         let now = olo_kit::when::now();
         let exact = olo_kit::when::day_at(at.div_euclid(1000), now, h24);
         let small = self.said != TimeAs::Own;
-        let size = if small { style::SMALL_SIZE } else { style::PLAIN_SIZE };
+        let set = self.set;
+        let size = if small { set.small } else { set.plain };
         let font = style::ui_font(FontWeight::NORMAL);
         let measure = |t: &str| f32::from(style::text_width(SharedString::from(t.to_owned()), size, font.clone())).ceil();
         // (Its words' room the widest they come to within a day: a minute's or an hour's
@@ -358,8 +376,8 @@ impl View for PinTime {
                 format!("{}{sep}{words}", style::fit(g, who.clone().into(), size, &font, room)).into()
             };
             // (On the line of plain words beside it, as a list's detail is: beside a step's
-            // words, in a box their line's height, where a label's row at its top has it.)
-            let baseline = if right { style::baseline_at(g, b.top() + px(m::LABEL_ROW / 2.0), style::PLAIN_SIZE) } else { style::baseline_at(g, b.center().y, style::PLAIN_SIZE) };
+            // words, in a box their line's height, where their paragraph has it.)
+            let baseline = if right { style::paragraph_baseline(g, b.top(), set.line(), set.plain, font.clone()) } else { style::baseline_at(g, b.center().y, set.plain) };
             if !right {
                 style::label_on_baseline(g, b.left(), baseline, style::Align::Left, text, size, font.clone(), ink);
                 g.agent(olo_kit::agent::Node { role: "Label", name: Some(shown.clone()), value: Some(value.clone()), bounds: b, enabled: true, ..Default::default() });
@@ -374,11 +392,11 @@ impl View for PinTime {
                 g.agent(olo_kit::agent::Node { role: "Label", name: Some(word.clone()), bounds: on_its_line(said, b), enabled: true, ..Default::default() });
             }
         })
-        .paint_key(style::key(("pin-time", &whole, &exact, small, right, word_key)))
+        .paint_key(style::key(("pin-time", &whole, &exact, size.to_bits(), right, word_key)))
         .w(px(word_w + who_w + words_w))
         .min_w(px(word_w + words_w))
         .flex_shrink()
-        .h(px(if matches!(self.said, TimeAs::Beside(_)) { STEP_LINE } else { m::LABEL_ROW }))
+        .h(px(if right { set.line() } else { m::LABEL_ROW }))
         .into_element();
         let tip = if self.who.is_empty() { exact } else { format!("{} · {exact}", self.who) };
         olo_kit::tip::on(el, self.tip.clone(), tip)
@@ -390,16 +408,17 @@ impl PinsPane {
     /// its own view, made the first time it is drawn and told when what it says changes.
     fn time_words<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &str, place: (usize, usize), at_ms: i64, who: String, said: TimeAs) -> Element {
         let key = (pin.to_owned(), place.0, place.1);
+        let set = self.set;
         match self.times.get(&key) {
             Some(time) => time.update(cx, move |t, cx| {
-                if (t.at_ms, &t.who, &t.said) != (at_ms, &who, &said) {
-                    (t.at_ms, t.who, t.said) = (at_ms, who, said);
+                if (t.at_ms, &t.who, &t.said, t.set) != (at_ms, &who, &said, set) {
+                    (t.at_ms, t.who, t.said, t.set) = (at_ms, who, said, set);
                     cx.invalidate();
                 }
             }),
             None => {
                 let tip = format!("pin {pin} time {} {}", place.0, place.1);
-                let time = cx.new_view(move |_| PinTime { at_ms, who, said, tip, foot: None });
+                let time = cx.new_view(move |_| PinTime { at_ms, who, said, set, tip, foot: None });
                 self.times.insert(key.clone(), time);
             }
         }
@@ -410,7 +429,12 @@ impl PinsPane {
     /// view, made the first time the pin is drawn.
     pub(crate) fn foot_words<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &str, at_ms: i64, foot: FootLine) -> Element {
         // (Place (0, 0): no block's, whose places count from 1.)
-        let key = (pin.to_owned(), 0, 0);
+        self.foot_words_at(cx, (pin.to_owned(), 0, 0), at_ms, foot)
+    }
+
+    /// [`Self::foot_words`] kept by `key`: (0, 1) for a folded pin's age at its line's end.
+    pub(crate) fn foot_words_at<H: PinHost>(&mut self, cx: &mut Cx<H>, key: (String, usize, usize), at_ms: i64, foot: FootLine) -> Element {
+        let pin = key.0.clone();
         match self.times.get(&key) {
             Some(time) => time.update(cx, move |t, cx| {
                 if t.at_ms != at_ms || t.foot.as_ref() != Some(&foot) {
@@ -419,8 +443,8 @@ impl PinsPane {
                 }
             }),
             None => {
-                let tip = format!("pin {pin} foot");
-                let time = cx.new_view(move |_| PinTime { at_ms, who: String::new(), said: TimeAs::Under, tip, foot: Some(foot) });
+                let tip = if key.2 == 0 { format!("pin {pin} foot") } else { format!("pin {pin} age") };
+                let time = cx.new_view(move |_| PinTime { at_ms, who: String::new(), said: TimeAs::Under, set: Set::default(), tip, foot: Some(foot) });
                 self.times.insert(key.clone(), time);
             }
         }
@@ -438,15 +462,26 @@ impl PinsPane {
             title = id.clone().unwrap_or_default();
         }
         let tally = clean(&prop_text(block, data, "count"), MOST_LABEL);
-        // (Folded as the host keeps it; where it can't, as this window left it.)
-        let folded = match &id {
-            Some(id) if !self.sections_kept => self.sections_here.get(&(pin.name.clone(), id.clone())).copied().unwrap_or_else(|| pin.is_section_folded(block)),
-            Some(_) => pin.is_section_folded(block),
-            None => false,
-        };
-        let tally_w = if tally.is_empty() { 0.0 } else { f32::from(style::text_width(SharedString::from(tally.clone()), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + 1.0 };
-        let indent = LATCH_ROOM;
-        let title_w = f32::from(style::text_width(SharedString::from(title.clone()), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))).ceil() + indent;
+        // (What it says of itself: its mark after its title, its word to agents; its line
+        // under its title, at one line, folded and open. Its count is quiet beside those.)
+        let mark = outline::section_mark(block).map(|word| Step::of(&word));
+        let detail = clean(&prop_text(block, data, "detail"), MOST_ITEM);
+        let detail = if detail.trim().is_empty() { String::new() } else { detail };
+        let set = self.set;
+        let quiet = mark.is_some() || !detail.is_empty();
+        let key = id.as_ref().map(|id| self.fold_key(Some(id.clone())));
+        // (As the person has it, but where Find holds it open.)
+        let own = key.is_some() && self.has_folded(pin, block, self.row.is_some().then_some(&self.path));
+        let folded = own && key.as_ref().is_some_and(|key| !self.holds_part(&pin.name, key) && !self.find_opens_section(pin, key));
+        let held_blocks = self.held_blocks;
+        let left = own.then(|| self.left_after(pin, block, at - 1 - held_blocks, depth));
+        let tally_size = if quiet { set.small } else { set.plain };
+        let tally_w = if tally.is_empty() { 0.0 } else { f32::from(style::text_width(SharedString::from(tally.clone()), tally_size, style::ui_font(FontWeight::NORMAL))).ceil() + 1.0 };
+        // (What is in it, flush with its title's words, past the latch; with no latch, with
+        // the heading.)
+        let inset = if id.is_some() { PaneSwitch::LABEL_INSET } else { 0.0 };
+        let mark_room = if mark.is_some() { m::MARK_GAP + SECTION_MARK } else { 0.0 };
+        let title_w = f32::from(style::text_width(SharedString::from(title.clone()), set.plain, style::ui_font(FontWeight::BOLD))).ceil() + inset + mark_room;
         // (Its count beside its title while the title keeps half the line, cut or whole;
         // else on a line of its own under it, flush with what is in it: beside, a long
         // count left a long title "Th…".)
@@ -459,55 +494,93 @@ impl PinsPane {
         if title_w > most {
             self.decide(format!("{name}: its title cut (whole in its tip)"));
         }
-        // (What is in it, flush with its title's words, past the latch; with no latch, with
-        // the heading.)
-        let inset = if id.is_some() { indent } else { 0.0 };
-        let heading = match &id {
-            Some(id) => {
-                let (name, id) = (pin.name.clone(), id.clone());
-                PaneSwitch::new(title.clone(), !folded)
+        // (What Find marks in it: its title, and its line.)
+        let things = self.find_things(pin);
+        let found = self.found_in(pin, things.iter().filter(|t| t.kind == outline::Kind::Section));
+        let found_under = self.found_in(pin, things.iter().filter(|t| t.kind != outline::Kind::Section));
+        let heading = self.marked(found.clone(), |pane| match id.as_ref().zip(key.as_ref()) {
+            Some((id, key)) => {
+                let (name, part) = (pin.name.clone(), key.clone());
+                let latch = PaneSwitch::new(title.clone(), !folded)
                     .id(format!("pin {} section {id}", pin.name))
                     .bold(true)
-                    .max_width(most)
-                    .on_toggle(cx.msg_with(move |open: &bool| H::pin_msg(PinsMsg::FoldSection(name.clone(), id.clone(), !*open))))
-                    .into_element()
+                    .size(set.plain)
+                    .max_width(most - mark_room)
+                    .on_toggle(cx.msg_with(move |open: &bool| H::pin_msg(PinsMsg::FoldSection(name.clone(), part.clone(), !*open))));
+                let latch = match pane.landing_latch(&pin.name, Some(key)) {
+                    Some(handle) => latch.track_focus(handle),
+                    None => latch,
+                };
+                pane.part_latch(&pin.name, key, latch.into_element())
             }
-            None => StringView::new(title).bold(true).cut(true).height(m::MARK_ROW).into_element(),
-        };
-        let mut row = div().flex().flex_row().items_center().gap(px(m::SPACING)).w_full().child(div().flex_1().min_w_0().child(heading));
-        let mut head = div().flex().flex_col().gap(px(m::TIGHT)).w_full();
-        if tally_w > 0.0 && beside {
-            row = row.child(div().flex_shrink_0().child(StringView::new(tally).height(m::MARK_ROW)));
-            head = head.child(row);
-        } else if tally_w > 0.0 {
-            head = head.child(row).child(div().w_full().pl(px(inset)).child(StringView::new(tally).wrap(true)));
-        } else {
-            head = head.child(row);
+            None => div().w(px((title_w - mark_room).min(most - mark_room))).child(set.words(title.clone()).bold(true).cut(true).height(m::MARK_ROW)).into_element(),
+        });
+        let mut row = div().flex().flex_row().items_center().w_full().child(div().flex_shrink_0().child(heading));
+        if let Some(step) = mark {
+            row = row.child(div().flex_shrink_0().pl(px(m::MARK_GAP)).child(section_mark(step, theme::palette().panel_background)));
         }
-        let mut col = div().flex().flex_col().gap(px(m::STACK)).w_full().child(head);
-        if let Some(id) = id
+        // (Its line's left edge its title's: past the latch.)
+        let detail_el = (!detail.is_empty()).then(|| {
+            let line = self.marked(found_under.clone(), |_| set.note(detail.clone()).dim(true).cut(true).height(m::LABEL_ROW).into_element());
+            div().w_full().pl(px(inset)).mt(px(SECTION_DETAIL_UNDER - m::TIGHT)).child(line)
+        });
+        let mut head = div().flex().flex_col().gap(px(m::TIGHT)).w_full();
+        let tally_under = match tally_w > 0.0 {
+            true if beside => {
+                let tally = StringView::new(tally).size(tally_size).dim(quiet).beside(set.plain).height(m::MARK_ROW);
+                row = row.child(div().flex_1().min_w_0()).child(div().flex_shrink_0().pl(px(m::SPACING)).child(tally));
+                None
+            }
+            true => Some(tally),
+            false => None,
+        };
+        head = head.child(row);
+        if let Some(detail_el) = detail_el {
+            head = head.child(detail_el);
+        }
+        if let Some(tally) = tally_under {
+            head = head.child(div().w_full().pl(px(inset)).child(StringView::new(tally).size(tally_size).dim(quiet).wrap(true)));
+        }
+        let on = if found_under.as_ref().is_some_and(|f| f.current) { found_under } else { found };
+        let head = self.find_held(on.as_ref(), head.into_element());
+        let mut col = div().flex().flex_col().gap(px(set.between)).w_full().child(head);
+        if let Some(key) = &key
             && let Some(keys) = self.keys.last_mut()
         {
             let h = olo_kit::FocusHandle::new();
             col = col.with_focus_handle(&h);
-            keys.sections.push((h, id, folded));
+            keys.sections.push((h, key.clone(), folded));
         }
         if folded {
             // (Its grids counted though not drawn: a grid's place is the same folded or open,
-            // as its host counts it.)
+            // as its host counts it. So are its links.)
             self.grids += olo_armada_proto::pin_view::grids_in(block, data, depth);
+            // (So are its controls: what the person put in them goes with a press.)
+            let mut asks = std::mem::take(&mut self.asks);
+            let stands = Stands { before: at - 1 - held_blocks, depth, path: &self.path, cell: self.row.is_some() };
+            let pressed = |row: &[&Value]| self.row_block_press(pin, row.iter().copied()).filter(|_| !self.in_row_block).map(|(_, stands, words)| stands && words.is_some());
+            asks.add_folded(block, data, stands, &|section, cell| self.has_folded(pin, section, cell), &pressed);
+            self.asks = asks;
+            self.left = left.unwrap_or(self.left);
             return col.into_element();
         }
         let inner = width - inset;
-        let mut under = div().flex().flex_col().gap(px(m::STACK)).w_full().pl(px(inset));
+        let mut under = div().flex().flex_col().gap(px(set.between)).w_full().pl(px(inset));
         let children = block.get("children").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         // (Open with nothing in it, its heading alone: no empty column, whose gap stood a
         // hole between it and the next.)
         if children.is_empty() {
             return col.into_element();
         }
-        for child in children {
-            under = under.child(self.pin_block(cx, pin, child, inner, count, depth + 1));
+        // (Held open by Find alone, what is in it and after it is as Find has it: as if folded.)
+        let held_open = self.held_open;
+        self.held_open |= left.is_some();
+        for (i, child) in children.iter().enumerate() {
+            under = under.child(self.pin_child(cx, pin, i, child, inner, count, depth));
+        }
+        self.held_open = held_open;
+        if let Some(left) = left {
+            (self.left, self.held_blocks) = (left, held_blocks + *count - at);
         }
         col.child(under).into_element()
     }
@@ -518,12 +591,14 @@ impl PinsPane {
         let data = self.binding(pin);
         let p = theme::palette();
         let items = items_of(block, data, "items");
+        let set = self.set;
         // (A step's words may wrap: steps a line's gap apart, never closer.)
-        let mut col = div().flex().flex_col().gap(px(m::TIGHT)).w_full();
+        let mut col = div().flex().flex_col().gap(px(rows::line_gap(set, false, true))).w_full();
         if items.is_empty() {
             let empty = clean(&prop_text(block, data, "empty"), MOST_LABEL);
-            return col.child(StringView::new(if empty.is_empty() { olo_kit::words::tr("Nothing yet.").to_owned() } else { empty }).small(true).dim(true).height(m::LABEL_ROW)).into_element();
+            return col.child(set.note(if empty.is_empty() { olo_kit::words::tr("Nothing yet.").to_owned() } else { empty }).dim(true).height(m::LABEL_ROW)).into_element();
         }
+        let things = self.find_things(pin);
         let field = |item: &Value, key: &str| match item {
             Value::Object(map) => map.get(key).map(said).unwrap_or_default(),
             other if key == "text" => said(other),
@@ -535,7 +610,9 @@ impl PinsPane {
         if !matches!(block.get("bar"), Some(Value::Bool(false))) {
             let figure = if skipped > 0 { olo_kit::tr!("{} of {} done, {} skipped", done, items.len(), skipped) } else { olo_kit::tr!("{} of {} done", done, items.len()) };
             let label = clean(&prop_text(block, data, "label"), MOST_LABEL);
-            col = col.child(self.bar_with_figure(label, figure, done as f32 / items.len() as f32, width, &name));
+            let found = self.found_in(pin, things.iter().filter(|t| t.item.is_none()));
+            let bar = self.marked(found.clone(), |pane| pane.bar_with_figure(label, figure, done as f32 / items.len() as f32, width, &name, None, ""));
+            col = col.child(self.find_held(found.as_ref(), bar));
         }
         let h24 = olo_kit::when::twenty_four_hour();
         let now_ms = olo_kit::when::now() * 1000;
@@ -543,11 +620,35 @@ impl PinsPane {
         let measure = |t: &str, size: f32| f32::from(style::text_width(SharedString::from(t.to_owned()), size, font.clone())).ceil();
         // (A step's line: its mark and a gap, then its words; who and when beside them after
         // another gap.)
-        let line_w = width - STEP_MARK - m::TIGHT;
+        let line_w = width - WORDS_IN;
         let mut under = 0;
+        // (Its steps' meters, each under its words with its figure after it; with one, every
+        // step stands apart, each read as one thing.)
+        let listed = items.len().min(MOST_LIST_ITEMS);
+        let meters: Vec<Option<rows::Meter>> = items.iter().take(listed).map(rows::meter_of).collect();
+        let metered = meters.iter().any(Option::is_some);
+        let column = rows::figure_column(meters.iter().flatten().map(|m| m.figure.as_str()), set);
+        if metered {
+            col = div().flex().flex_col().gap(px(rows::line_gap(set, true, true))).w_full().child(col);
+        }
+        let show = olo_armada_proto::pin_view::shows(block).filter(|n| *n < listed);
         for (place, (item, step)) in items.iter().zip(&steps).take(MOST_LIST_ITEMS).enumerate() {
-            let text = clean(&field(item, "text"), MOST_ITEM);
-            let detail = clean(&field(item, "detail"), MOST_ITEM);
+            if let Some(n) = show
+                && place == n
+            {
+                let (key, mut folded) = self.list_folded(pin, block);
+                let found = self.found_past(pin, &things, n, &key, &mut folded);
+                col = col.child(self.more_row(cx, pin, key, listed - n, found, folded, width, at));
+                if folded {
+                    for rest in &items[n..listed] {
+                        self.spend_words(pin, &field(rest, "text"), MOST_ITEM, false);
+                        self.spend_words(pin, &field(rest, "detail"), MOST_ITEM, false);
+                    }
+                    break;
+                }
+            }
+            let text = self.linked(pin, &field(item, "text"), MOST_ITEM, false);
+            let detail = self.linked(pin, &field(item, "detail"), MOST_ITEM, false);
             let who = clean(&field(item, "who"), MOST_LABEL);
             let since = match item {
                 Value::Object(map) => map.get("since").and_then(time_of),
@@ -561,18 +662,18 @@ impl PinsPane {
             let word = step.said().then(|| olo_kit::words::tr(step.word()).to_owned());
             let mut parts: Vec<f32> = Vec::with_capacity(2);
             if let Some(word) = &word {
-                parts.push(measure(&if who.is_empty() && since.is_none() { word.clone() } else { format!("{word} ·") }, style::SMALL_SIZE));
+                parts.push(measure(&if who.is_empty() && since.is_none() { word.clone() } else { format!("{word} ·") }, set.small));
             }
             match since {
                 Some(ms) => {
-                    let who_w = if who.is_empty() { 0.0 } else { measure(&format!("{who} · "), style::SMALL_SIZE) };
-                    parts.push(who_w + widest_words_w(ms, Duration::from_millis((now_ms - ms).max(0) as u64), h24, |t| measure(t, style::SMALL_SIZE)) + 1.0);
+                    let who_w = if who.is_empty() { 0.0 } else { measure(&format!("{who} · "), set.small) };
+                    parts.push(who_w + widest_words_w(ms, Duration::from_millis((now_ms - ms).max(0) as u64), h24, |t| measure(t, set.small)) + 1.0);
                 }
-                None if !who.is_empty() => parts.push(measure(&who, style::SMALL_SIZE)),
+                None if !who.is_empty() => parts.push(measure(&who, set.small)),
                 None => {}
             }
             let meta_w = parts.iter().sum::<f32>() + META_GAP * parts.len().saturating_sub(1) as f32;
-            let beside = measure(&text, style::PLAIN_SIZE) + m::TIGHT + meta_w <= line_w;
+            let beside = measure(&text.text, set.plain) + m::TIGHT + meta_w <= line_w;
             // (Under the words, in their column's width: who is cut short there, not the line.)
             let mut meta = div().flex().flex_row().items_center().gap(px(META_GAP));
             meta = if beside { meta.flex_shrink_0() } else { meta.w_full().min_w_0() };
@@ -581,15 +682,15 @@ impl PinsPane {
                 // (Beside, who and when are set right, ending where the line does, as a word
                 // alone does: the word with them, in their box.)
                 (Some(ms), word) if beside => meta = meta.child(self.time_words(cx, &pin.name, (at, place + 1), ms, who, TimeAs::Beside(word.map(|w| (w, *step))))),
-                (None, word) if beside => meta = meta.child(beside_words(word.map(|w| (w, *step)), who)),
+                (None, word) if beside => meta = meta.child(beside_words(word.map(|w| (w, *step)), who, set)),
                 (since, word) => {
                     if let Some(word) = word {
                         let tail = if who.is_empty() && since.is_none() { word } else { format!("{word} ·") };
-                        meta = meta.child(StringView::new(tail).small(true).beside(style::PLAIN_SIZE).color(step_word_ink(*step, &p)).height(m::LABEL_ROW));
+                        meta = meta.child(set.note(tail).beside(set.plain).color(step_word_ink(*step, &p)).height(m::LABEL_ROW));
                     }
                     match since {
                         Some(ms) => meta = meta.child(self.time_words(cx, &pin.name, (at, place + 1), ms, who, TimeAs::Under)),
-                        None if !who.is_empty() => meta = meta.child(StringView::new(who).small(true).beside(style::PLAIN_SIZE).dim(true).cut(!beside).height(m::LABEL_ROW)),
+                        None if !who.is_empty() => meta = meta.child(set.note(who).beside(set.plain).dim(true).cut(!beside).height(m::LABEL_ROW)),
                         None => {}
                     }
                 }
@@ -597,31 +698,36 @@ impl PinsPane {
             // (Its words and who and when on one row; its detail under both, the step's whole
             // line wide: beside a short step's words, who and when left its detail the
             // width of those words, wrapped four lines deep under a line mostly empty.)
-            let mut top = div().flex().flex_row().items_start().gap(px(m::TIGHT)).w_full().child(div().flex_1().min_w_0().child(StringView::new(text).wrap(true).dim(*step == Step::Skipped)));
-            let mut meta = has_meta.then_some(meta);
-            if beside && let Some(meta) = meta.take() {
-                top = top.child(meta);
-            }
-            let mut body = div().flex_1().min_w_0().flex().flex_col().child(top);
-            if !detail.is_empty() {
-                body = body.child(StringView::new(detail).small(true).dim(true).wrap(true));
-            }
-            if let Some(meta) = meta {
-                under += 1;
-                // (A line's gap under the words over it, as at the right it is beside them:
-                // set at its row's height, it stood 4.5 points under a detail at 1.5×.)
-                body = body.child(div().pt(px(2.0)).child(meta));
-            }
-            let line = div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap(px(m::TIGHT))
-                .w_full()
-                // (Level with the first line's words, as a list's mark is.)
-                .child(div().flex_shrink_0().pt(px(5.0)).child(step_mark(*step, p.panel_background)))
-                .child(body);
-            col = col.child(line);
+            let label = text.text.clone();
+            let words_w = if beside { line_w - meta_w - m::TIGHT } else { line_w };
+            under += usize::from(has_meta && !beside);
+            let found = self.found_in_item(pin, &things, place);
+            let line = self.marked(found.clone(), |pane| {
+                let words = pane.linked_words(cx, pin, (at, 2 * place as u32 + 1), text, words::Look { dim: *step == Step::Skipped, ..Default::default() }, words_w);
+                let mut top = div().flex().flex_row().items_start().gap(px(m::TIGHT)).w_full().child(div().flex_1().min_w_0().child(words));
+                let mut meta = has_meta.then_some(meta);
+                if beside && let Some(meta) = meta.take() {
+                    top = top.child(meta);
+                }
+                let mut body = div().flex_1().min_w_0().flex().flex_col().child(top);
+                // (Its meter under its words at every width, who and when keeping the right of
+                // its line.)
+                if let Some(Some(meter)) = meters.get(place) {
+                    let bar = div().flex_1().min_w_0().child(Self::meter_bar(&label, &meter.figure, meter.fraction));
+                    body = body.child(div().pt(px(rows::UNDER)).flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().child(bar).child(rows::figure_el(&meter.figure, column, set)));
+                }
+                if !detail.text.is_empty() {
+                    let detail = pane.linked_words(cx, pin, (at, 2 * place as u32 + 2), detail, words::Look::small_dim(), line_w);
+                    body = body.child(if metered { div().pt(px(rows::UNDER)).w_full().child(detail).into_element() } else { detail });
+                }
+                if let Some(meta) = meta {
+                    // (A line's gap under the words over it, as at the right it is beside them:
+                    // set at its row's height, it stood 4.5 points under a detail at 1.5×.)
+                    body = body.child(div().pt(px(2.0)).child(meta));
+                }
+                div().flex().flex_row().items_start().w_full().child(rows::mark_column(step_mark(*step, p.panel_background), set)).child(body).into_element()
+            });
+            col = col.child(self.find_held(found.as_ref(), line));
         }
         if under > 0 {
             self.decide(format!(
@@ -631,13 +737,14 @@ impl PinsPane {
             ));
         }
         if items.len() > MOST_LIST_ITEMS {
-            col = col.child(StringView::new(olo_kit::words::count((items.len() - MOST_LIST_ITEMS) as u64, "and 1 more", "and {n} more")).small(true).dim(true).height(m::LABEL_ROW));
+            col = col.child(set.note(olo_kit::words::count((items.len() - MOST_LIST_ITEMS) as u64, "and 1 more", "and {n} more")).dim(true).height(m::LABEL_ROW));
         }
         col.into_element()
     }
 
-    /// A `callout` block: the kit's banner among the blocks, of its level's tone.
-    pub(super) fn pin_callout(&mut self, pin: &PinInfo, block: &Value) -> Element {
+    /// A `callout` block: the kit's banner among the blocks, of its level's tone; `quiet`, a
+    /// note with the level's rule at its left and no fill. Links work in its title and text.
+    pub(super) fn pin_callout<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, block: &Value, width: f32, at: usize) -> Element {
         let data = self.binding(pin);
         let tone = match prop_text(block, data, "level").trim() {
             "warning" => Tone::Warning,
@@ -645,9 +752,22 @@ impl PinsPane {
             "done" | "success" => Tone::Success,
             _ => Tone::Note,
         };
-        let title = clean(&prop_text(block, data, "title"), MOST_LABEL);
-        let text = shown(&prop_text(block, data, "text"), MOST_TEXT, true).0;
-        Banner::inline(tone, title, text).into_element()
+        let quiet = prop_flag(block, "quiet");
+        let p = theme::palette();
+        let (title_look, text_look) = if quiet {
+            (words::Look { bold: true, ..Default::default() }, words::Look::default())
+        } else {
+            let fill = Some(tone.fill(&p));
+            (words::Look { bold: true, ink: Some(style::c(tone.title_ink(&p))), surface: fill, ..Default::default() }, words::Look { ink: Some(style::c(tone.words_ink(&p))), surface: fill, ..Default::default() })
+        };
+        let title = self.linked(pin, &prop_text(block, data, "title"), MOST_LABEL, false);
+        let text = self.linked(pin, &prop_text(block, data, "text"), MOST_TEXT, true);
+        let (title_said, text_said) = (title.text.clone(), text.text.clone());
+        // (Its words' room: the box less its mark and insets, or past a quiet one's rule.)
+        let room = (width - if quiet { Banner::QUIET_INSET } else { CALLOUT_INSETS }).max(40.0);
+        let title_el = (!title_said.is_empty()).then(|| self.linked_words(cx, pin, (at, 0), title, title_look, room));
+        let text_el = (!text_said.is_empty()).then(|| self.linked_words(cx, pin, (at, 1), text, text_look, room));
+        Banner::inline(tone, title_said, text_said).quiet(quiet).drawn(title_el, text_el).into_element()
     }
 
     /// A `time` block: its label over when it was, in words that follow the clock.
@@ -656,7 +776,7 @@ impl PinsPane {
         let label = clean(&prop_text(block, data, "label"), MOST_LABEL);
         let mut col = div().flex().flex_col().gap(px(LABEL_OVER)).w_full();
         if !label.is_empty() {
-            let (label, said) = label_lines(label, width);
+            let (label, said) = label_lines(label, width, self.set.small);
             if let Some(said) = said {
                 self.decide(format!("{}: {said}", olo_armada_proto::pin_view::named(block, data, at)));
             }
@@ -666,14 +786,11 @@ impl PinsPane {
         let Some(ms) = time_of(&value) else {
             let given = shown(&said(&value), 40, false).0;
             self.decide(format!("{}: its time “{given}” isn’t one (ms since 1970, or ISO 8601)", olo_armada_proto::pin_view::named(block, data, at)));
-            return col.child(StringView::new(if given.is_empty() { "—".to_owned() } else { given }).dim(true).cut(true).height(m::LABEL_ROW)).into_element();
+            return col.child(self.set.words(if given.is_empty() { "—".to_owned() } else { given }).dim(true).cut(true).height(m::LABEL_ROW)).into_element();
         };
         col.child(self.time_words(cx, &pin.name, (at, 0), ms, String::new(), TimeAs::Own)).into_element()
     }
 
-    /// A `facts` block: each key right-set in a column of the longest's width (a third of
-    /// the line at most), its value beside it; where the line is too narrow for both, each
-    /// key over its value. Each pair a row to agents.
     /// A `tick` block: an item the person ticks, a press of its own (its `action`, with its
     /// own value alone: `{ID: true|false}`), its detail flush under its words, what became
     /// of its press under that. From its press it shows the person's tick and is off, in
@@ -694,13 +811,13 @@ impl PinsPane {
         let given = at.as_ref().and_then(|at| at.press.ticked);
         let stands = at.as_ref().is_some_and(|at| self.stands(pin, at, given == Some(as_data)));
         let on = if stands { given.unwrap_or(!as_data) } else { as_data };
-        let enabled = self.conn.is_some() && pin.updating.is_none() && !stands && self.sending_on(&pin.name).is_none();
-        let (name, control) = (pin.name.clone(), format!("pin {} tick {id}", pin.name));
+        let enabled = self.conn.is_some() && !self.unsure && pin.updating.is_none() && !stands && self.sending_on(pin).is_none();
+        let (of, control) = (self.of(pin), format!("pin {} tick {id}", pin.name));
         let tick = CheckBox::new(label, on)
             .wrap()
             .id(control)
             .enabled(enabled)
-            .on_toggle(cx.msg_with(move |on: &bool| H::pin_msg(PinsMsg::Tick { pin: name.clone(), id: id.clone(), action: action.clone(), on: *on })));
+            .on_toggle(cx.msg_with(move |on: &bool| H::pin_msg(PinsMsg::Tick { pin: of.clone(), id: id.clone(), action: action.clone(), on: *on })));
         let tick = if detail.is_empty() { tick.into_element() } else { tick.description(detail) };
         match at.and_then(|at| self.press_said(pin, &at, stands, width)) {
             Some(line) => div().flex().flex_col().gap(px(m::TIGHT)).w_full().child(tick).child(line).into_element(),
@@ -708,7 +825,13 @@ impl PinsPane {
         }
     }
 
-    pub(super) fn pin_facts(&mut self, pin: &PinInfo, block: &Value, width: f32, at: usize) -> Element {
+    /// A `facts` block: each key right-set in a column of the longest's width (a third of
+    /// the line at most), its value beside it; where the line is too narrow for both, each
+    /// key over its value. Each pair a row to agents. With `"columns": 2`, from 260 points
+    /// across, the rows run down two columns 20 points apart (the first taking the odd one),
+    /// each laid out as a facts block of its own, never a key over its value. Links work in
+    /// its values.
+    pub(super) fn pin_facts<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, block: &Value, width: f32, at: usize) -> Element {
         let data = self.binding(pin);
         let rows = facts_of(block, data);
         // (A kind's keys, written as the app's words: in the person's language. Rows
@@ -717,37 +840,72 @@ impl PinsPane {
             Some(Value::Array(raw)) if app_words(block) => rows.into_iter().zip(raw).map(|((key, value), row)| (in_app_words(block, row.get("key").or_else(|| row.get(0))).unwrap_or(key), value)).collect(),
             _ => rows,
         };
-        // (A value may wrap: rows a line's gap apart, never closer.)
-        let mut col = div().flex().flex_col().gap(px(m::TIGHT)).w_full();
         if rows.is_empty() {
             let empty = clean(&prop_text(block, data, "empty"), MOST_LABEL);
-            return col.child(StringView::new(if empty.is_empty() { olo_kit::words::tr("Nothing yet.").to_owned() } else { empty }).small(true).dim(true).height(m::LABEL_ROW)).into_element();
+            return self.set.note(if empty.is_empty() { olo_kit::words::tr("Nothing yet.").to_owned() } else { empty }).dim(true).height(m::LABEL_ROW).into_element();
         }
-        let shown_rows: Vec<(String, String)> = rows.iter().take(MOST_FACTS).map(|(k, v)| (clean(k, MOST_LABEL), clean(v, MOST_ITEM))).collect();
+        let things = self.find_things(pin);
+        // (Its values' links found in reading order: down the first column, then the second.)
+        let shown_rows: Vec<(String, Linked)> = rows.iter().take(MOST_FACTS).map(|(k, v)| (clean(k, MOST_LABEL), self.linked(pin, v, MOST_ITEM, false))).collect();
+        // (In a folded grid's cell, as its cells are: each under its title.)
+        let in_folded = self.row.as_ref().is_some_and(|row| row.folded);
+        let name = olo_armada_proto::pin_view::named(block, data, at);
+        let two = block.get("columns").and_then(Value::as_u64) == Some(2) && width >= FACTS_TWO && shown_rows.len() > 1 && !in_folded;
+        let mut out = if two {
+            let half = ((width - FACTS_GUTTER) / 2.0).floor();
+            let first = shown_rows.len().div_ceil(2);
+            let mut shown_rows = shown_rows;
+            let second = shown_rows.split_off(first);
+            let left = self.facts_column(cx, pin, shown_rows, (at, 0), half, (&name, false, FACT_VALUE_TWO), &things);
+            let right = self.facts_column(cx, pin, second, (at, first), half, (&name, false, FACT_VALUE_TWO), &things);
+            div().flex().flex_row().items_start().gap(px(FACTS_GUTTER)).w_full().child(div().w(px(half)).flex_shrink_0().child(left)).child(div().w(px(half)).flex_shrink_0().child(right))
+        } else {
+            div().w_full().child(self.facts_column(cx, pin, shown_rows, (at, 0), width, (&name, in_folded, FACT_VALUE_LEAST), &things))
+        };
+        if rows.len() > MOST_FACTS {
+            out = div().flex().flex_col().gap(px(m::TIGHT)).w_full().child(out).child(self.set.note(olo_kit::words::count((rows.len() - MOST_FACTS) as u64, "and 1 more", "and {n} more")).dim(true).height(m::LABEL_ROW));
+        }
+        out.into_element()
+    }
+
+    /// A column of a `facts` block's rows, `width` across, the first of them its `from`th:
+    /// keys right-set in a column of their own, or each over its value where the block is in
+    /// a folded grid (`in_folded`) or a value would have less than `least`. `things`: what
+    /// Find may match in the block.
+    #[allow(clippy::too_many_arguments)]
+    fn facts_column<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, rows: Vec<(String, Linked)>, (at, from): (usize, usize), width: f32, (name, in_folded, least): (&str, bool, f32), things: &[outline::Thing]) -> Element {
+        let set = self.set;
+        // (A value may wrap: rows a line's gap apart, never closer.)
+        let mut col = div().flex().flex_col().gap(px(rows::line_gap(set, false, true))).w_full();
         // (The keys' column as wide as the widest, rounded up to the device's pixels: set right
         // in it, that one starts where the pin's other blocks start, on the pixel a right-set
         // label begins on. A point more, or a whole point's rounding, set it a pixel or two in
         // from them.)
         let s = olo_kit::scale_factor();
-        let widest = shown_rows.iter().map(|(k, _)| (f32::from(style::text_width(SharedString::from(k.clone()), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) * s).ceil() / s).fold(0.0, f32::max);
-        let key_w = widest.min((width / 3.0).floor());
-        // (In a folded grid's cell, as its cells are: each under its title.)
-        let in_folded = self.row.as_ref().is_some_and(|row| row.folded);
-        let stacked = in_folded || width - key_w - m::SPACING < FACT_VALUE_LEAST;
-        let name = olo_armada_proto::pin_view::named(block, data, at);
+        let widest = rows.iter().map(|(k, _)| (f32::from(style::text_width(SharedString::from(k.clone()), set.plain, style::ui_font(FontWeight::NORMAL))) * s).ceil() / s).fold(0.0, f32::max);
+        // (At most a third of the line. In one of two columns a third is less than most words
+        // are wide: there, what a value can spare.)
+        let most = (width / 3.0).floor();
+        let key_w = widest.min(if least == FACT_VALUE_TWO { most.max((width - m::SPACING - least).floor()) } else { most });
+        let stacked = in_folded || width - key_w - m::SPACING < least;
         if in_folded {
             self.decide(format!("{name}: each key over its value, as the cells of the grid it is in"));
         } else if stacked {
-            self.decide(format!("{name}: each key over its value (beside it, a value would have less than {FACT_VALUE_LEAST:.0} points)"));
+            self.decide(format!("{name}: each key over its value (beside it, a value would have less than {least:.0} points)"));
         } else if widest > key_w {
-            self.decide(format!("{name}: keys wider than a third of the line ({key_w:.0} points) cut (whole in their tips)"));
+            self.decide(format!("{name}: keys wider than {key_w:.0} points cut (whole in their tips)"));
         }
-        for (key, value) in shown_rows {
-            let pair: SharedString = format!("{key}: {value}").into();
+        for (i, (key, value)) in rows.into_iter().enumerate() {
+            let pair: SharedString = format!("{key}: {}", value.text).into();
             let row_node = canvas(move |g, b| g.agent(olo_kit::agent::Node { role: "Row", name: Some(pair.clone()), bounds: b, enabled: true, ..Default::default() })).absolute().inset_0();
-            let row = if stacked {
-                div().relative().flex().flex_col().w_full().child(row_node).child(StringView::new(key).small(true).dim(true).cut(true).height(m::LABEL_ROW)).child(StringView::new(value).wrap(true))
-            } else {
+            let value_w = if stacked { width } else { width - key_w - m::SPACING };
+            let found = self.found_in_item(pin, things, from + i);
+            let row = self.marked(found.clone(), |pane| {
+                let value = pane.linked_words(cx, pin, (at, (from + i) as u32), value, words::Look::default(), value_w);
+                if stacked {
+                    return div().relative().flex().flex_col().w_full().child(row_node).child(set.note(key).dim(true).cut(true).height(m::LABEL_ROW)).child(value).into_element();
+                }
+                // (Its key on its value's first line, at every scale.)
                 div()
                     .relative()
                     .flex()
@@ -756,22 +914,33 @@ impl PinsPane {
                     .gap(px(m::SPACING))
                     .w_full()
                     .child(row_node)
-                    .child(div().w(px(key_w)).flex_shrink_0().child(StringView::new(key).dim(true).cut(true).right(true).height(style::line_row(style::PLAIN_SIZE))))
-                    .child(div().flex_1().min_w_0().child(StringView::new(value).wrap(true)))
-            };
+                    .child(div().w(px(key_w)).flex_shrink_0().child(set.words(key).dim(true).cut(true).right(true).line(set.line())))
+                    .child(div().flex_1().min_w_0().child(value))
+                    .into_element()
+            });
+            let row = self.find_held(found.as_ref(), row);
             col = col.child(row);
-        }
-        if rows.len() > MOST_FACTS {
-            col = col.child(StringView::new(olo_kit::words::count((rows.len() - MOST_FACTS) as u64, "and 1 more", "and {n} more")).small(true).dim(true).height(m::LABEL_ROW));
         }
         col.into_element()
     }
 }
 
-/// The room a section's latch takes before its title: the kit's latch and its gap.
-const LATCH_ROOM: f32 = 12.0 + m::MARK_GAP;
+/// The least a `facts` block is across for its two columns, and the gutter between them.
+const FACTS_TWO: f32 = 260.0;
+const FACTS_GUTTER: f32 = 20.0;
+/// What a callout's inline banner takes of its box beside its words: its insets and mark.
+const CALLOUT_INSETS: f32 = 44.0;
+
+/// The room a section's mark is centred in, after its title, and how far its line is under
+/// its title.
+const SECTION_MARK: f32 = 12.0;
+const SECTION_DETAIL_UNDER: f32 = 2.0;
+
 /// The least a fact's value has beside its key: less, and each key goes over its value.
 const FACT_VALUE_LEAST: f32 = 120.0;
+/// The same in one of two columns, which are narrow by their view's choice: a third of the
+/// least column's its key, its value has this at least.
+const FACT_VALUE_TWO: f32 = 60.0;
 
 #[cfg(test)]
 mod tests {

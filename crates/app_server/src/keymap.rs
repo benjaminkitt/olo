@@ -38,7 +38,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use olo_protocol::{Chord, Keys, Shortcut, shortcuts::CommandKey};
+use olo_protocol::{Chord, Keys, Shortcut, letters::Letters, shortcuts::CommandKey};
 
 /// evdev key codes used here.
 pub mod code {
@@ -46,6 +46,7 @@ pub mod code {
     pub const KEY3: u32 = 4;
     pub const KEY4: u32 = 5;
     pub const KEY5: u32 = 6;
+    pub const MINUS: u32 = 12;
     pub const BACKSPACE: u32 = 14;
     pub const TAB: u32 = 15;
     pub const Q: u32 = 16;
@@ -283,7 +284,9 @@ pub struct Keymap {
     super_since: Option<Instant>,
     /// Twitcher is up, while its modifiers are held.
     switching: Option<Switching>,
-    /// The shortcuts (from the settings).
+    /// The shortcuts (from the settings). These, the apps' and Chrome's
+    /// are each by the one name of its keys on the keyboard's layout
+    /// (`Letters::settled`), as a press is (`chord`).
     bindings: Vec<(Keys, Shortcut)>,
     /// The focused app's commands with keys of two parts in the profile
     /// (every app's and its own), by their entries' ids.
@@ -296,8 +299,12 @@ pub struct Keymap {
     /// when that went down.
     pending: Option<(Chord, Instant)>,
     /// Chrome's keys as the profile has them, and what Chrome takes for
-    /// each (modifier pairs and the key), for [`Focus::Chrome`].
-    chrome: Vec<(Chord, Vec<[u32; 2]>, u32)>,
+    /// each, for [`Focus::Chrome`].
+    chrome: Vec<(Chord, Chord)>,
+    /// The keys of each of the keyboard's layouts as shortcuts name them,
+    /// and the layout in use.
+    letters: Vec<Letters>,
+    layout: usize,
     /// Chords other programs took (their global shortcuts).
     grabs: Vec<Chord>,
     /// The next key is a shortcut being recorded.
@@ -400,9 +407,10 @@ impl Keymap {
             out.push(Out::Action(Action::ChordEnded));
         }
         let (bindings, grabs, recording, chrome) = (std::mem::take(&mut self.bindings), std::mem::take(&mut self.grabs), self.recording, std::mem::take(&mut self.chrome));
+        let (letters, layout) = (std::mem::take(&mut self.letters), self.layout);
         let app_chords = std::mem::take(&mut self.app_chords);
         let local_prefixes = std::mem::take(&mut self.local_prefixes);
-        *self = Keymap { bindings, grabs, recording, chrome, app_chords, local_prefixes, ..Keymap::default() };
+        *self = Keymap { bindings, grabs, recording, chrome, letters, layout, app_chords, local_prefixes, ..Keymap::default() };
         out
     }
 
@@ -413,11 +421,55 @@ impl Keymap {
             .into_iter()
             // (One of two parts is a group's: `app_chords`.)
             .filter_map(|(from, to)| Some((from.single()?, to)))
-            .map(|(from, to)| {
-                let mods = [(to.ctrl, CTRL), (to.alt, ALT), (to.shift, SHIFT)].into_iter().filter(|(on, _)| *on).map(|(_, pair)| pair).collect();
-                (from, mods, to.key)
-            })
             .collect();
+    }
+
+    /// The keyboard's layouts changed: the letters of the one in use,
+    /// `layout` of them.
+    pub fn set_letters(&mut self, letters: Vec<Letters>, layout: usize) -> Option<&Letters> {
+        (self.letters, self.layout) = (letters, layout);
+        self.letters.get(layout)
+    }
+
+    /// The layout in use, of those the keyboard has: its letters where it
+    /// is another one now.
+    pub fn set_layout(&mut self, layout: usize) -> Option<&Letters> {
+        let changed = std::mem::replace(&mut self.layout, layout) != layout;
+        self.letters.get(layout).filter(|_| changed)
+    }
+
+    /// The keys to press for `named`, a chord as shortcuts name it: as it
+    /// is where no key here types it.
+    fn press_for(&self, named: Chord) -> Chord {
+        self.letters.get(self.layout).and_then(|l| l.press(named)).unwrap_or(named)
+    }
+
+    /// The keys to press for a shortcut's, named as on a US keyboard. None
+    /// where no key here types one of them.
+    pub fn keys_typing(&self, named: &[u32]) -> Option<Vec<u32>> {
+        let shift = named.iter().any(|k| SHIFT.contains(k));
+        let mut keys = Vec::with_capacity(named.len() + 1);
+        for &key in named {
+            let chord = Chord { shift, ..Chord::new(key) };
+            let to = self.letters.get(self.layout).map_or(Some(chord), |l| l.press(chord))?;
+            if to.shift && !shift && !keys.contains(&LEFTSHIFT) {
+                keys.push(LEFTSHIFT);
+            }
+            keys.push(to.key);
+        }
+        Some(keys)
+    }
+
+    /// The modifiers and the key a program takes for `named`, one of its
+    /// own shortcuts, by what the key types.
+    fn native(&self, named: Chord) -> (Vec<[u32; 2]>, u32) {
+        const KEYPAD_MINUS: u32 = 74;
+        // (French types - on the 6, and Chrome reads that key as 6. The
+        // keypad's - zooms out on every layout.)
+        let keypad = named.key == MINUS && self.letters.get(self.layout).is_some_and(|l| !l.types_it(MINUS));
+        let to = if keypad { Chord { key: KEYPAD_MINUS, ..named } } else { self.press_for(named) };
+        let with = [(to.ctrl, CTRL), (to.alt, ALT), (to.shift, SHIFT)].into_iter().filter(|(on, _)| *on).map(|(_, pair)| pair).collect();
+        (with, to.key)
     }
 
     /// The active command keys, after the current profile has taken
@@ -499,7 +551,8 @@ impl Keymap {
     /// Whether `chord` is one of app_server's own shortcuts (or begins
     /// some).
     pub fn is_bound(&self, chord: Chord) -> bool {
-        self.bindings.iter().any(|(c, _)| c.first == chord)
+        let chord = self.letters.get(self.layout).map_or(Some(chord), |l| l.settled(chord.into()).map(|k| k.first));
+        self.bindings.iter().any(|(c, _)| Some(c.first) == chord)
     }
 
     /// Take the next key as a shortcut being recorded (or stop).
@@ -530,6 +583,11 @@ impl Keymap {
         self.recording
     }
 
+    /// The letter `key` types, of A to Z.
+    pub fn letter(&self, key: u32) -> Option<char> {
+        self.letters.get(self.layout).map_or_else(|| Letters::default().letter(key), |l| l.letter(key))
+    }
+
     /// The shortcut `key` makes with the modifiers held now, if any.
     pub fn shortcut_for(&self, key: u32) -> Option<Shortcut> {
         let chord = self.chord(key);
@@ -542,14 +600,31 @@ impl Keymap {
         self.chord(key)
     }
 
+    /// `key` with the modifiers held now, by its first name on the layout
+    /// in use: the one its shortcuts are kept by.
+    fn chord(&self, key: u32) -> Chord {
+        let pressed = self.pressed(key);
+        self.letters.get(self.layout).map_or(pressed, |letters| letters.read(pressed).first)
+    }
+
+    /// The chord another program took that `key` makes now, as it named it.
+    fn grabbed(&self, key: u32) -> Option<Chord> {
+        let pressed = self.pressed(key);
+        let taken = |name: &Chord| self.grabs.contains(name);
+        match self.letters.get(self.layout) {
+            Some(letters) => letters.read(pressed).all().find(taken),
+            None => Some(pressed).filter(taken),
+        }
+    }
+
     /// The key with the modifiers held now (physically: Cmd is Super, Alt
     /// is Alt, whichever is the command key).
-    fn chord(&self, key: u32) -> Chord {
+    fn pressed(&self, key: u32) -> Chord {
         Chord { ctrl: self.ctrl(), alt: self.alt(), shift: self.shift(), cmd: self.is_held(&[LEFTMETA, RIGHTMETA]), key }
     }
 
     fn mods(&self) -> Mods {
-        let c = self.chord(0);
+        let c = self.pressed(0);
         Mods { ctrl: c.ctrl, alt: c.alt, cmd: c.cmd }
     }
 
@@ -797,8 +872,9 @@ impl Keymap {
         if self.recording && !olo_protocol::shortcuts::MODIFIER_KEYS.contains(&key) {
             // Swallowed, press and release.
             self.recording = false;
-            let chord = self.chord(key);
-            let plain = Chord::new(key) == chord;
+            let pressed = self.pressed(key);
+            let plain = Chord::new(key) == pressed;
+            let chord = self.letters.get(self.layout).map_or(pressed, |l| l.read(pressed).first);
             out.push(Out::Recorded(match key {
                 ESC if plain => None,
                 BACKSPACE | DELETE if plain => Some(None),
@@ -849,8 +925,8 @@ impl Keymap {
                     // is chosen from its menus (`chord::app_command`).
                     match olo_protocol::app_keys::CHROME_NATIVE.iter().find(|(i, _)| *i == id).and_then(|(_, native)| native.parse::<Chord>().ok()) {
                         Some(to) if focus == Focus::Chrome => {
-                            let with: Vec<[u32; 2]> = [(to.ctrl, CTRL), (to.alt, ALT), (to.shift, SHIFT)].into_iter().filter(|(on, _)| *on).map(|(_, pair)| pair).collect();
-                            self.stand_for(&mut h, &with, to.key, out);
+                            let (with, to) = self.native(to);
+                            self.stand_for(&mut h, &with, to, out);
                         }
                         _ => out.push(Out::Action(Action::AppCommand(id))),
                     }
@@ -873,7 +949,7 @@ impl Keymap {
                     self.switching = None;
                     Some(Action::SwitchCancel)
                 }
-                _ if alone && opts.hints && !chord.shift => crate::hints::letter(key).map(Action::SwitchPick),
+                _ if alone && opts.hints && !chord.shift => self.letter(key).map(Action::SwitchPick),
                 _ => None,
             };
             if let Some(action) = action {
@@ -918,16 +994,19 @@ impl Keymap {
         }
         // Another program's global shortcut (`GrabKeys`): its press and
         // release go to that program, not to the focused window.
-        if !second && shortcut.is_none() && self.grabs.contains(&chord) {
-            out.push(Out::Grabbed(chord, true));
-            h.grab = Some(chord);
+        if !second
+            && shortcut.is_none()
+            && let Some(taken) = self.grabbed(key)
+        {
+            out.push(Out::Grabbed(taken, true));
+            h.grab = Some(taken);
             self.held.insert(key, h);
             return;
         }
         let tab = !opts.frame_tabs && matches!(shortcut, Some(Shortcut::NextTab | Shortcut::PreviousTab));
         // Chrome's own keys first, as Chrome takes them.
-        let chrome = if shortcut.is_none() && focus == Focus::Chrome { self.chrome.iter().find(|(c, ..)| *c == chord).map(|(_, with, to)| (with.clone(), *to)) } else { None };
-        let translated = if shortcut.is_none() && chrome.is_none() { self.translate(key, focus, opts) } else { None };
+        let chrome = if shortcut.is_none() && focus == Focus::Chrome { self.chrome.iter().find(|(from, _)| *from == chord).map(|(_, to)| self.native(*to)) } else { None };
+        let translated = if shortcut.is_none() && chrome.is_none() { self.translate(chord.key, focus, opts) } else { None };
         // (⌥ stays up through a run of ⌥← words, as through Next Tabs.)
         if !tab && translated.is_none() && chrome.is_none() && !olo_protocol::shortcuts::MODIFIER_KEYS.contains(&key) {
             self.restore_lifted(out);
@@ -996,8 +1075,9 @@ impl Keymap {
                     if terminal {
                         // Ctrl+U: the shell's "delete to start of line".
                         self.restore_command_ctrl(out);
-                        self.emit_press(U, out);
-                        h.release.push(U);
+                        let u = self.press_for(Chord::new(U)).key;
+                        self.emit_press(u, out);
+                        h.release.push(u);
                     } else {
                         // Select to the start of the line, then delete it.
                         self.lift_ctrl(&mut h, out);
@@ -2115,7 +2195,7 @@ mod tests {
         use olo_protocol::shortcuts::CommandShortcut;
         const Z: u32 = 44;
         let p = KeyboardProfile::builtin(Platform::Windows);
-        let command = |keys: &str| CommandShortcut { name: "Speak".into(), command: "/bin/true".into(), keys: vec![keys.into()] };
+        let command = |keys: &str| CommandShortcut { name: "Speak".into(), command: "/bin/true".into(), keys: vec![keys.into()], ..Default::default() };
         // The person's own before the platform's: Win+Left is Snap Left until they take it.
         let commands = [command("Cmd+Q"), command("Cmd+Left"), CommandShortcut { command: " ".into(), ..command("Cmd+Z") }];
         let mut r = Rig::with(&p);
@@ -2173,7 +2253,7 @@ mod tests {
         use olo_protocol::shortcuts::{CommandShortcut, bindings_with};
         let mut p = KeyboardProfile::builtin(Platform::Windows);
         p.shortcuts.insert("lock".into(), vec!["Cmd+K L".into()]);
-        let command = |keys: &str| CommandShortcut { name: "Read".into(), command: "/bin/true".into(), keys: vec![keys.into()] };
+        let command = |keys: &str| CommandShortcut { name: "Read".into(), command: "/bin/true".into(), keys: vec![keys.into()], ..Default::default() };
         let mut r = Rig::with(&p);
         r.k.set_bindings(bindings_with(&p, &[command("Ctrl+Y U"), command("Alt+Q")]));
         r.down(LEFTCTRL);
@@ -2193,7 +2273,7 @@ mod tests {
     fn a_command_on_alt_q_leaves_altgr_q_for_typing() {
         let p = KeyboardProfile::builtin(Platform::Windows);
         let mut r = Rig::with(&p);
-        let row = olo_protocol::shortcuts::CommandShortcut { name: "Read".into(), command: "/bin/true".into(), keys: vec!["Alt+Q".into()] };
+        let row = olo_protocol::shortcuts::CommandShortcut { name: "Read".into(), command: "/bin/true".into(), keys: vec!["Alt+Q".into()], ..Default::default() };
         r.k.set_bindings(olo_protocol::shortcuts::bindings_with(&p, &[row]));
         r.down(RIGHTALT);
         assert_eq!(r.down(Q), [Key(Q, true)]);

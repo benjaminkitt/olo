@@ -1,0 +1,51 @@
+{
+  "title": "Sections with a mark and a line",
+  "view": {
+    "type": "column",
+    "children": [
+      {
+        "type": "section",
+        "id": "build",
+        "title": "Build",
+        "mark": "done",
+        "detail": "Finished at 10:42 on build-3",
+        "children": [
+          {
+            "type": "text",
+            "text": "Every package built."
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "id": "upload",
+        "title": "Upload",
+        "mark": "blocked",
+        "count": "2 of 8",
+        "detail": "The mirror at build-2 refuses the upload and the reason it gives is long enough to be cut",
+        "children": [
+          {
+            "type": "text",
+            "text": "Waiting on the mirror."
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "id": "later",
+        "title": "Later",
+        "mark": "todo",
+        "children": [
+          {
+            "type": "text",
+            "text": "Nothing yet."
+          }
+        ]
+      }
+    ]
+  },
+  "folds": {
+    "build": true,
+    "upload": false
+  }
+}

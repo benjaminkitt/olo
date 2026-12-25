@@ -654,6 +654,100 @@ pub enum PanelMsg {
     Ok,
     /// Go to File or Folder went to this path.
     GoTo(PathBuf),
+    /// New Folder (Save and Folder): one made in the folder shown, named in place.
+    NewFolder,
+    /// The folder made on a worker in the folder shown on this visit to it, or why not.
+    FolderMade(u64, Result<MadeFolder, String>),
+    /// A new folder's name typed and taken (Return).
+    NameDone,
+    /// The new folder given the name typed for it on a worker, or why not.
+    FolderNamed(Named),
+    /// Whether this folder takes new folders, as it was listed.
+    Writable(PathBuf, bool),
+}
+
+/// `from` renamed `to`, never over what has that name (`RENAME_NOREPLACE`).
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let (from, to) = (std::ffi::CString::new(from.as_os_str().as_bytes())?, std::ffi::CString::new(to.as_os_str().as_bytes())?);
+    // SAFETY: two paths alive for the call.
+    if unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// A folder New Folder made: its name, and which folder it is (device and inode), whatever
+/// has that name by the time it is given another.
+#[derive(Clone, Debug)]
+pub struct MadeFolder {
+    raw: OsString,
+    id: (u64, u64),
+}
+
+impl MadeFolder {
+    /// The folder `raw` in `dir`, as it is now.
+    fn at(dir: &Path, raw: OsString) -> std::io::Result<MadeFolder> {
+        use std::os::unix::fs::MetadataExt as _;
+        let there = std::fs::symlink_metadata(dir.join(&raw))?;
+        if !there.is_dir() {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        Ok(MadeFolder { raw, id: (there.dev(), there.ino()) })
+    }
+
+    /// Whether it is what has the name `name` in `dir`: none where nothing has. (Looked at once:
+    /// between two looks another could come, or it could go.)
+    fn look(&self, dir: &Path, name: &OsStr) -> Option<bool> {
+        use std::os::unix::fs::MetadataExt as _;
+        #[cfg(test)]
+        tests::meanwhile(dir, "looked for");
+        let there = dir.join(name).symlink_metadata().ok()?;
+        #[cfg(test)]
+        tests::meanwhile(dir, "seen");
+        Some(there.is_dir() && (there.dev(), there.ino()) == self.id)
+    }
+
+    /// Given the name `to` in `dir`, never over what has it, and only while it is the
+    /// folder that was made.
+    fn rename(&self, dir: &Path, to: &OsStr) -> std::io::Result<()> {
+        let is_at = |name| if self.look(dir, name) == Some(true) { Ok(()) } else { Err(std::io::ErrorKind::NotFound.into()) };
+        is_at(&self.raw)?;
+        rename_new(&dir.join(&self.raw), &dir.join(to))?;
+        #[cfg(test)]
+        tests::meanwhile(dir, "renamed");
+        // (Whatever else has the name now keeps it: whose that is can't be told.)
+        is_at(to)
+    }
+}
+
+/// A new folder being given its name: the visit on which it was typed, and where the folder is
+/// till then.
+struct Renaming {
+    visit: u64,
+    from: PathBuf,
+}
+
+/// How a new folder came by the name typed for it.
+#[derive(Clone)]
+pub struct Named {
+    dir: PathBuf,
+    /// The visit to it on which the name was taken.
+    visit: u64,
+    folder: MadeFolder,
+    typed: String,
+    /// Whether it is then chosen ([`PanelView::name_done`]).
+    choose: bool,
+    /// Why not, and whether another name can be typed (the folder is still there).
+    refused: Option<(String, bool)>,
+    /// Another has the name it was made with since.
+    taken: bool,
+}
+
+/// A folder New Folder made, its name being edited in its row.
+struct Naming {
+    folder: MadeFolder,
+    field: Child<TextField>,
 }
 
 /// What the check of a name Save was pressed on found, on a worker: the
@@ -731,6 +825,20 @@ pub struct PanelView {
     list: ListModel,
     /// Save's name.
     name: Option<Child<TextField>>,
+    /// New Folder's folder, named in its row.
+    naming: Option<Naming>,
+    /// New Folder's folder is being made on a worker, on this visit.
+    making: bool,
+    /// The folders being given their names on workers, those of visits that are over too.
+    renaming: Vec<Renaming>,
+    /// Select or Save was pressed while the folder it chooses is still being made or given its
+    /// name: done once it isn't.
+    pressed: bool,
+    /// A folder New Folder made, to select once the folder is listed again, and whether
+    /// its name is to be edited then (it was just made) or not (just named).
+    new_folder: Option<(MadeFolder, bool)>,
+    /// Whether the folder shown takes new folders (written to).
+    writable: bool,
     /// The selected basename, kept until the field is edited.
     row_name: Option<OsString>,
     /// Asking whether to replace this existing file (which one it is,
@@ -751,10 +859,7 @@ pub struct PanelView {
     watch: Option<olo_kit_base::watch::Watch>,
     /// The Viewer showing a file for Space, while it is up, and what to
     /// tell it to show next (its stdin).
-    look: Option<std::process::Child>,
-    look_in: Option<std::process::ChildStdin>,
-    /// What the look shows now.
-    looking_at: Option<PathBuf>,
+    look: Option<crate::look::Look>,
     /// The handle the panel's window is exported as, for the look to
     /// open over it (`WindowCx::export_handle`).
     over: Option<String>,
@@ -872,6 +977,12 @@ impl PanelView {
             relist: false,
             list,
             name,
+            naming: None,
+            making: false,
+            renaming: Vec::new(),
+            pressed: false,
+            new_folder: None,
+            writable: false,
             row_name: None,
             confirm: None,
             card: None,
@@ -879,8 +990,6 @@ impl PanelView {
             reopening: None,
             watch: None,
             look: None,
-            look_in: None,
-            looking_at: None,
             over: None,
             menu_for: None,
             go_to: None,
@@ -1134,6 +1243,11 @@ impl PanelView {
             std::thread::spawn(move || places::visited(&d));
         }
         let moved = self.panel.dir != dir;
+        if moved {
+            self.name_done(true, false, cx);
+            // (Select pressed in the folder left isn't of this one.)
+            self.pressed = false;
+        }
         // (Listing from here: nothing waiting for the panel to rest is
         // told before the new folder is listed.)
         self.loading = true;
@@ -1148,11 +1262,14 @@ impl PanelView {
             self.confirm = None;
             self.refused = None;
             self.reopening = None;
+            self.new_folder = None;
             self.stale();
         } else {
             self.clear_row_selection();
         }
         self.visit += 1;
+        // (One still being made is of the visit that is over: it is there, and no more.)
+        self.making = false;
         self.listing = false;
         self.relist = false;
         self.panel.dir = dir.clone();
@@ -1232,13 +1349,262 @@ impl PanelView {
         let visit = self.visit;
         let dir = self.panel.dir.clone();
         let filters = self.panel.filters.clone();
+        let writable = cx.messenger();
         cx.work(
             move || {
                 let listed = read(&dir, &filters);
+                // (Whether New Folder can make one here, asked with the listing.)
+                let can = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(dir.as_os_str()))
+                    // SAFETY: a path held through the call.
+                    .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK | libc::X_OK) } == 0);
+                writable.send(PanelMsg::Writable(dir.clone(), can));
                 (dir, listed)
             },
             move |(dir, listed)| PanelMsg::Listed(visit, dir, listed),
         );
+    }
+
+    /// Whether New Folder is offered here (Save and Folder panels), and on.
+    fn new_folder_shown(&self) -> bool {
+        matches!(self.panel.mode, Mode::Save | Mode::Folder)
+    }
+
+    /// `text` to edit, all of it selected, as the name of `folder` in its row.
+    fn edit_folder_name(&mut self, folder: MadeFolder, text: String, cx: &mut Cx<Self>) {
+        let field = text_field(cx, |f| f.keeps_enter().name("Name"));
+        field.update(cx, |f, cx| {
+            let all = text.len();
+            f.set_text(text, cx);
+            f.set_selection(0..all, cx);
+        });
+        cx.subscribe(&field, |_: &mut PanelView, e: &TextFieldEvent, cx| {
+            if matches!(e, TextFieldEvent::Entered) {
+                cx.send(PanelMsg::NameDone);
+            }
+        });
+        field.focus(cx);
+        self.naming = Some(Naming { folder, field });
+        cx.invalidate();
+    }
+
+    /// New Folder: "New Folder" ("New Folder 2", …) made in the folder shown, on a worker.
+    fn new_folder(&mut self, cx: &mut Cx<Self>) {
+        if !self.new_folder_shown() || !self.writable || self.being_named() || self.confirm.is_some() || self.card.is_some() {
+            return;
+        }
+        let (dir, visit) = (self.panel.dir.clone(), self.visit);
+        let base = crate::words::tr("New Folder").to_owned();
+        self.making = true;
+        cx.invalidate();
+        cx.work(
+            move || {
+                (1..=1000u32)
+                    .map(|n| if n == 1 { base.clone() } else { format!("{base} {n}") })
+                    .find_map(|name| match std::fs::create_dir(dir.join(&name)) {
+                        Ok(()) => Some(MadeFolder::at(&dir, name.into()).map_err(|e| e.to_string())),
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+                        Err(e) => Some(Err(e.to_string())),
+                    })
+                    .unwrap_or_else(|| Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).to_string()))
+            },
+            move |made| PanelMsg::FolderMade(visit, made),
+        );
+    }
+
+    /// Whether New Folder's folder is still to be made, or to have its name: one of this visit,
+    /// or the one gone into, where another can't be made till it is known by which name.
+    fn being_named(&self) -> bool {
+        let to_name = self.new_folder.as_ref().is_some_and(|(_, edit)| *edit);
+        self.making || to_name || self.naming.is_some() || self.waits_for_name(&self.panel.dir)
+    }
+
+    /// Whether `path` is to be known only once a folder has its name, or one made here has.
+    fn waits_for_name(&self, path: &Path) -> bool {
+        self.renaming.iter().any(|r| r.visit == self.visit || path.starts_with(&r.from))
+    }
+
+    /// The one row selected.
+    fn selected_row(&self) -> Option<&Item> {
+        self.list.state().single().and_then(|i| self.items.get(i))
+    }
+
+    /// The folder New Folder made, once listed: selected, and its name edited (all of it
+    /// selected, to type over) if it was just made. One just named that the list leaves out
+    /// (its name starts with a dot) is gone into instead, so that Select takes it. A row
+    /// chosen since it was named stays chosen.
+    fn select_new_folder(&mut self, cx: &mut Cx<Self>) {
+        let Some((folder, edit)) = self.new_folder.take() else { return };
+        if !edit && self.selected_row().is_some_and(|it| it.raw_name != folder.raw) {
+            return;
+        }
+        let Some(row) = self.items.iter().position(|it| it.is_dir && it.raw_name == folder.raw) else {
+            // (A listing begun before it was made, or named, can come after: the next has it.)
+            if self.relist {
+                self.new_folder = Some((folder, edit));
+            } else if !edit {
+                self.go(self.panel.dir.join(folder.raw), true, cx);
+            }
+            return;
+        };
+        self.list.state_mut().select(row);
+        self.list.reveal(cx, row);
+        if !edit {
+            self.list.focus(cx);
+            return cx.invalidate();
+        }
+        let name = files::display_basename(&folder.raw);
+        self.edit_folder_name(folder, name, cx);
+    }
+
+    /// A new folder's name edited: taken (`commit`, renamed on a worker, never over what
+    /// has the name) or kept. Then, to `choose` it: in Save, the panel goes into it; in
+    /// Folder, it stays selected for Select. (Not when the edit ended because the person
+    /// chose another row or went to another folder: what they chose stays chosen.)
+    fn name_done(&mut self, commit: bool, choose: bool, cx: &mut Cx<Self>) {
+        let Some(naming) = self.naming.take() else { return };
+        self.refused = None;
+        // (The edit's field goes, and with it the keyboard it had: back to where the panel
+        // opened with it.)
+        if naming.field.is_focused(cx) {
+            match &self.name {
+                Some(f) => f.focus(cx),
+                None => self.list.focus(cx),
+            }
+        }
+        let typed = naming.field.read(cx).text().to_owned();
+        let (dir, visit) = (self.panel.dir.clone(), self.visit);
+        let folder = naming.folder;
+        let kept = !commit || typed.is_empty() || typed == files::display_basename(&folder.raw);
+        if kept && !choose {
+            return self.folder_named(folder, false, cx);
+        }
+        // (The name it has: chosen only while that is still the folder that was made.)
+        let typed = if kept { files::display_basename(&folder.raw) } else { typed };
+        self.renaming.push(Renaming { visit, from: dir.join(&folder.raw) });
+        cx.work(
+            move || {
+                let gone = || Some((crate::words::tr("It isn’t there any more.").to_owned(), false));
+                let refused = if kept {
+                    None
+                } else if typed.contains(['/', '\0']) || typed == "." || typed == ".." {
+                    Some((crate::words::tr("A name can’t contain “/”.").to_owned(), true))
+                } else {
+                    folder.rename(&dir, OsStr::new(&typed)).err().map(|e| match e.kind() {
+                        std::io::ErrorKind::AlreadyExists => (olo_kit_base::tr!("There’s already an item named “{}” in this folder.", typed), true),
+                        std::io::ErrorKind::NotFound => (crate::words::tr("It isn’t there any more.").to_owned(), false),
+                        _ => (e.to_string(), true),
+                    })
+                };
+                #[cfg(test)]
+                tests::meanwhile(&dir, "answered");
+                // (The name it has now, by which it is chosen where Select was pressed: only while
+                // it is still the folder there. The first name is looked at once for all.)
+                let first = folder.look(&dir, &folder.raw);
+                let now = if kept || refused.is_some() { first } else { folder.look(&dir, OsStr::new(&typed)) };
+                let refused = if now == Some(true) { refused } else { gone() };
+                let taken = first == Some(false);
+                Named { dir, visit, folder, typed, choose, refused, taken }
+            },
+            PanelMsg::FolderNamed,
+        );
+        cx.invalidate();
+    }
+
+    /// The new folder has the name typed for it, or not. A name refused is there to edit
+    /// again, unless the person has gone on to another row; in another folder, or this one
+    /// gone back to, nothing is said of it and it isn't chosen. Select or Save, pressed meanwhile,
+    /// is done now: for the folder itself, or one in it, only where that one is known to be, never
+    /// for what has its old name since.
+    fn folder_renamed(&mut self, named: Named, cx: &mut Cx<Self>) {
+        let Named { dir, visit, mut folder, typed, choose, refused, taken } = named;
+        let from = dir.join(&folder.raw);
+        self.renaming.retain(|r| r.visit != visit || r.from != from);
+        let here = visit == self.visit;
+        let pressed = std::mem::take(&mut self.pressed);
+        // (What it was pressed for, from the folder on, but for the folder just named here.)
+        let within = self.chosen().strip_prefix(&from).ok().filter(|_| pressed && !(here && choose)).map(Path::to_owned);
+        if let Some((why, again)) = refused {
+            // (Another has its name by now: it can't be named again, nor chosen by that.)
+            let (why, again) = if again && taken { (crate::words::tr("It isn’t there any more.").to_owned(), false) } else { (why, again) };
+            if !here {
+                if pressed && (again || within.is_none()) {
+                    self.ok(cx);
+                } else if pressed {
+                    self.refused = Some(why.into());
+                    self.clear_row_selection();
+                    self.list_again(cx);
+                }
+                return cx.invalidate();
+            }
+            self.refused = Some(why.into());
+            let still = self.selected_row().is_some_and(|it| it.is_dir && it.raw_name == folder.raw);
+            if again && choose && still && self.naming.is_none() {
+                self.edit_folder_name(folder, typed, cx);
+            } else {
+                // (Another has the name by now: Select isn't to take that one for it.)
+                if !again && still {
+                    self.clear_row_selection();
+                }
+                self.list.focus(cx);
+                self.list_again(cx);
+            }
+            return cx.invalidate();
+        }
+        let was = std::mem::replace(&mut folder.raw, typed.into());
+        // (Its row by the name it has now, till the folder is listed again. In a folder gone back
+        // to, another can have the old name by now, and a row of its own.)
+        if here || (dir == self.panel.dir && !taken) {
+            for it in self.all.iter_mut().chain(Rc::make_mut(&mut self.items)).filter(|it| it.is_dir && it.raw_name == was) {
+                it.name = files::display_basename(&folder.raw);
+                it.raw_name.clone_from(&folder.raw);
+            }
+        }
+        if taken && within.is_some() {
+            // (Another has the old name: which of them it was pressed for can't be told.)
+            self.refused = Some(crate::words::tr("It isn’t there any more.").into());
+            self.clear_row_selection();
+            self.list_again(cx);
+            return cx.invalidate();
+        }
+        if here {
+            self.folder_named(folder, choose, cx);
+            if pressed {
+                self.ok(cx);
+            }
+            return;
+        }
+        let now = |within: &Path| -> PathBuf { dir.join(&folder.raw).components().chain(within.components()).collect() };
+        if dir == self.panel.dir {
+            self.list_again(cx);
+        } else if !taken
+            && was != folder.raw
+            && let Ok(within) = self.panel.dir.strip_prefix(&from)
+        {
+            // (Gone into while it was given its name.)
+            self.go(now(within), true, cx);
+        }
+        match within.map(|within| now(&within)).filter(|chosen| *chosen != self.chosen()) {
+            // (A row of the folder gone into, which is listed again.)
+            Some(chosen) if self.panel.mode == Mode::Folder => {
+                if !self.waits_for_name(&chosen) {
+                    self.finish(PanelResult::Chosen(chosen), cx);
+                }
+            }
+            _ if pressed => self.ok(cx),
+            _ => {}
+        }
+    }
+
+    /// The new folder, in the folder shown, has its name: to `choose` it, Save goes into it
+    /// and Folder selects it, where no other row has been chosen since.
+    fn folder_named(&mut self, folder: MadeFolder, choose: bool, cx: &mut Cx<Self>) {
+        let choose = choose && self.selected_row().is_none_or(|it| it.raw_name == folder.raw);
+        if choose && self.panel.mode == Mode::Save {
+            return self.go(self.panel.dir.join(folder.raw), true, cx);
+        }
+        self.new_folder = choose.then_some((folder, false));
+        self.list_again(cx);
+        cx.invalidate();
     }
 
     /// Space: the selected file shown in the Viewer, or (shown already)
@@ -1247,34 +1613,18 @@ impl PanelView {
         if self.put_look_away() {
             return;
         }
-        // Viewer's command line accepts UTF-8 paths.
-        let Some(path) = path.filter(|p| p.to_str().is_some()) else { return };
-        let Some(viewer) = olo_xdg::find_program("olo-viewer") else {
+        let Some(path) = path else { return };
+        // Over the panel (else it opens wherever a new window would); its arrows' asks
+        // are each a step through the panel's list.
+        let steps = cx.messenger();
+        self.look = crate::look::Look::open(&path, self.over.as_deref(), move |said| {
+            if let crate::look::Said::Step(by) = said {
+                steps.send(PanelMsg::LookStep(by));
+            }
+        });
+        if self.look.is_none() {
             tracing::warn!("file panel: no olo-viewer to look with");
-            return;
-        };
-        // Over the panel (else it opens wherever a new window would).
-        let over = self.over.as_ref().map(|h| format!("--over={h}"));
-        use std::process::Stdio;
-        let Ok(mut child) = std::process::Command::new(viewer).arg("--look").arg("--follow").args(over).arg(&path).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() else { return };
-        self.look_in = child.stdin.take();
-        self.looking_at = Some(path);
-        // Its arrows' asks, read on a thread (the panel is told: it never
-        // polls), each a step through the panel's list.
-        if let Some(out) = child.stdout.take() {
-            let steps = cx.messenger();
-            let _ = std::thread::Builder::new().name("file panel look".into()).spawn(move || {
-                use std::io::BufRead as _;
-                for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
-                    if let Some(by) = line.strip_prefix("step ").and_then(|n| n.trim().parse().ok())
-                        && !steps.send(PanelMsg::LookStep(by))
-                    {
-                        return;
-                    }
-                }
-            });
         }
-        self.look = Some(child);
     }
 
     /// The file selected (one, not a folder), where it is.
@@ -1305,29 +1655,14 @@ impl PanelView {
     /// The look, if it's up, shown what's selected now.
     fn look_follows(&mut self) {
         let Some(path) = self.selected_file() else { return };
-        if self.looking_at.as_ref() == Some(&path) {
-            return;
-        }
-        // Viewer reads a UTF-8 line and trims its end before opening it.
-        let Some(line) = path.to_str().filter(|s| !s.contains(['\r', '\n']) && s.trim_end() == *s) else { return };
-        let Some(stdin) = self.look_in.as_mut() else { return };
-        use std::io::Write as _;
-        if writeln!(stdin, "{line}").and_then(|_| stdin.flush()).is_ok() {
-            self.looking_at = Some(path);
+        if let Some(look) = &self.look {
+            look.show(&path, ());
         }
     }
 
     /// The Viewer put away, if it was up (and still is).
     fn put_look_away(&mut self) -> bool {
-        self.look_in = None;
-        self.looking_at = None;
-        let Some(mut child) = self.look.take() else { return false };
-        let up = matches!(child.try_wait(), Ok(None));
-        if up {
-            let _ = child.kill();
-        }
-        let _ = child.wait();
-        up
+        self.look.take().is_some_and(crate::look::Look::close)
     }
 
     /// An item's menu (the selection's, the item right-clicked in it):
@@ -1661,14 +1996,41 @@ impl PanelView {
         }
     }
 
+    /// The folder Select answers with: the row selected, the new folder just named though the
+    /// list hasn't it yet, or the folder shown.
+    fn picked(&self) -> PathBuf {
+        let named = self.new_folder.as_ref().map(|(folder, _)| &folder.raw);
+        let name = self.selected_row().map(|it| &it.raw_name).or(named);
+        name.map_or_else(|| self.panel.dir.clone(), |name| self.panel.dir.join(name))
+    }
+
+    /// The folder Select takes, or the one Save saves in.
+    fn chosen(&self) -> PathBuf {
+        if self.panel.mode == Mode::Folder { self.picked() } else { self.panel.dir.clone() }
+    }
+
     fn ok(&mut self, cx: &mut Cx<Self>) {
+        // (A new folder's name being edited is taken first: the folder is then chosen as
+        // named. One being given its name is chosen by that, once it has it; one made and not
+        // in the list yet has the name it was made with.)
+        if let Some((folder, _)) = self.new_folder.take_if(|(_, edit)| *edit) {
+            self.clear_row_selection();
+            let name = files::display_basename(&folder.raw);
+            self.edit_folder_name(folder, name, cx);
+        }
+        if self.naming.is_some() {
+            return self.name_done(true, true, cx);
+        }
+        // (One not made yet too: never the folder shown, or the row chosen before it. What has
+        // nothing to do with a folder still being named elsewhere doesn't wait for it.)
+        let chosen = self.chosen();
+        if self.making || self.waits_for_name(&chosen) {
+            self.pressed = true;
+            return;
+        }
         match self.panel.mode {
             Mode::Save => self.save(cx),
-            Mode::Folder => {
-                let picked = self.list.state().single().and_then(|i| self.items.get(i)).map(|it| self.panel.dir.join(&it.raw_name));
-                let dir = self.panel.dir.clone();
-                self.finish(PanelResult::Chosen(picked.unwrap_or(dir)), cx);
-            }
+            Mode::Folder => self.finish(PanelResult::Chosen(chosen), cx),
             Mode::Open => {
                 let files = self.selected_files();
                 let single = self.list.state().single().and_then(|i| self.items.get(i)).cloned();
@@ -1761,11 +2123,13 @@ impl View for PanelView {
                         self.error = None;
                         self.refilter(cx);
                         self.select_gone_to(cx);
+                        self.select_new_folder(cx);
                     }
                     Err(e) => {
                         self.clear_rows();
                         self.error = Some(e);
                         self.panel.initial_files.clear();
+                        self.new_folder = None;
                     }
                 }
                 if std::mem::take(&mut self.relist) {
@@ -1775,6 +2139,35 @@ impl View for PanelView {
                 self.rested();
             }
             PanelMsg::GoTo(path) => self.went_to(path, cx),
+            PanelMsg::NewFolder => self.new_folder(cx),
+            // (Gone to another folder since, and back or not: it is there, and no more.)
+            PanelMsg::FolderMade(visit, _) if visit != self.visit => {}
+            PanelMsg::FolderMade(_, made) => {
+                self.making = false;
+                let pressed = std::mem::take(&mut self.pressed);
+                match made {
+                    Ok(folder) => {
+                        self.refused = None;
+                        self.new_folder = Some((folder, true));
+                        self.list_again(cx);
+                        if pressed {
+                            self.ok(cx);
+                        }
+                    }
+                    Err(why) => {
+                        self.refused = Some(olo_kit_base::tr!("Couldn’t make a folder here: {}", why).into());
+                        cx.invalidate();
+                    }
+                }
+            }
+            PanelMsg::NameDone => self.name_done(true, true, cx),
+            PanelMsg::FolderNamed(named) => self.folder_renamed(named, cx),
+            PanelMsg::Writable(dir, can) => {
+                if dir == self.panel.dir && self.writable != can {
+                    self.writable = can;
+                    cx.invalidate();
+                }
+            }
             PanelMsg::LookStep(by) => self.look_step(by, cx),
             PanelMsg::Exported(handle) => self.over = handle,
             PanelMsg::Sorted => {
@@ -1788,6 +2181,10 @@ impl View for PanelView {
                 self.refilter(cx)
             }
             PanelMsg::Selected => {
+                // (A name being edited is taken when another row is chosen, as Tracker's.)
+                if self.naming.as_ref().is_some_and(|n| self.selected_row().is_none_or(|it| it.raw_name != n.folder.raw)) {
+                    self.name_done(true, false, cx);
+                }
                 // A look up follows the selection.
                 self.look_follows();
                 // Save: a file chosen gives its name.
@@ -1962,14 +2359,39 @@ impl View for PanelView {
         let message = match (&self.error, self.loading) {
             (Some(e), _) => e.clone(),
             (None, true) => String::new(),
-            (None, false) => "No items".into(),
+            (None, false) => crate::words::tr("No items").to_owned(),
         };
+        // (A new folder's name being edited: the field over its name, inside the cell.)
+        let naming = self.naming.as_ref().and_then(|n| {
+            let row = self.items.iter().position(|it| it.is_dir && it.raw_name == n.folder.raw)?;
+            let cell = self.list.cell_bounds(&columns, row, 0);
+            let left = px(m::CELL_INSET + 16.0 + m::CELL_INSET - 4.0);
+            let frame = canvas(|g, b| {
+                let p = theme::palette();
+                style::fill_rect(g, b, style::c(p.document_background));
+                style::frame_rect(g, b, style::c(p.keyboard_navigation));
+            })
+            .absolute()
+            .inset_0();
+            let field = div()
+                .absolute()
+                .left(left)
+                .top(px(1.0))
+                .w(cell.size.width - left - px(1.0))
+                .h(cell.size.height - px(2.0))
+                .child(frame)
+                .child(div().absolute().left(px(4.0)).right(px(1.0)).top_0().bottom_0().child(&n.field));
+            Some((row, field))
+        });
         let list = ColumnListView::new(cx, "file-panel", &self.list, columns, self.items.len(), |v: &PanelView, cell, g| {
             let Some(it) = v.items.get(cell.row) else { return };
             match cell.column {
                 0 => {
                     let ir = style::snap_centred(g, point(cell.bounds.left() + px(m::CELL_INSET + 8.0), cell.bounds.center().y), 16.0, 16.0);
                     icons::paint(g, ir, if it.is_dir { "folder" } else { it.kind.icon() });
+                    if v.naming.as_ref().is_some_and(|n| it.is_dir && n.folder.raw == it.raw_name) {
+                        return;
+                    }
                     // (Read by agents too, whole, as the row's name.)
                     cell.bounds = Bounds::from_corners(point(ir.right(), cell.bounds.top()), cell.bounds.bottom_right());
                     let inset = px(m::CELL_INSET);
@@ -1994,13 +2416,21 @@ impl View for PanelView {
                 _ => cell.text(g, files::format_time(it.modified)),
             }
         })
-        .row_key(|v: &PanelView, row| v.items.get(row).map_or(0, |it| style::key((&it.raw_name, it.difference.key(), it.is_dir, it.size, it.modified, files::time_format()))))
+        .row_key(|v: &PanelView, row| {
+            v.items
+                .get(row)
+                .map_or(0, |it| style::key((&it.raw_name, it.difference.key(), it.is_dir, it.size, it.modified, files::time_format(), v.naming.as_ref().is_some_and(|n| n.folder.raw == it.raw_name))))
+        })
         .type_select(|v: &PanelView, row| v.items.get(row).map(|it| SharedString::from(it.name.clone())).unwrap_or_default())
         .empty_text(message)
         .on_open(self.row_action(cx, |row: &usize| PanelMsg::Open(*row)))
         .on_context(self.row_action(cx, |(_, at): &(usize, Point<Pixels>)| PanelMsg::Context(*at)))
         .on_select(self.row_action(cx, |_: &()| PanelMsg::Selected))
         .on_sort(self.row_action(cx, |_: &()| PanelMsg::Sorted));
+        let list = match naming {
+            Some((row, field)) => list.over_cell(row, 0, field),
+            None => list,
+        };
 
         let mut panel = div().size_full().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).child(top).child(div().flex_1().min_h_0().child(list));
 
@@ -2097,7 +2527,14 @@ impl View for PanelView {
                 .child(Button::new("Cancel").on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(false))))
                 .child(Button::new("Replace").default(true).enabled(!self.checking()).on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(true))));
         } else {
-            let mut left = div().flex_1();
+            let mut left = div().flex_1().flex().items_center().gap(px(m::SPACING + 2.0));
+            // New Folder, at the row's left end (Save and Folder): dimmed where the folder
+            // shown can't take one.
+            if self.new_folder_shown() {
+                let button = Button::new("New Folder").enabled(self.writable && !self.being_named()).on_click(cx.msg::<ClickEvent>(PanelMsg::NewFolder));
+                let button = if self.writable { button } else { button.tip("The folder can’t be written to.") };
+                left = left.child(button);
+            }
             if show {
                 let names: Vec<SharedString> = self.panel.filters.iter().map(|f| f.name.clone().into()).collect();
                 let field_w = (width - 2.0 * m::BUTTON_MIN_WIDTH - 4.0 * m::SPACING).min(260.0);
@@ -2162,6 +2599,15 @@ impl PanelView {
                 }
             }))
             .on_key_down(cx.listener(|v: &mut Self, e: &KeyDownEvent, cx| match e.keystroke.key.as_str() {
+                // (Escape keeps the new folder's name as it is.)
+                "escape" if !e.keystroke.modifiers.modified() && v.naming.is_some() => {
+                    v.name_done(false, true, cx);
+                    cx.stop_propagation();
+                }
+                "n" if e.keystroke.modifiers.shift && (e.keystroke.modifiers.platform || e.keystroke.modifiers.control) && !e.keystroke.modifiers.alt && v.new_folder_shown() => {
+                    v.new_folder(cx);
+                    cx.stop_propagation();
+                }
                 "escape" if !e.keystroke.modifiers.modified() => {
                     if v.card.take().is_some() || v.confirm.take().is_some() {
                         cx.invalidate();
@@ -2171,8 +2617,8 @@ impl PanelView {
                     cx.stop_propagation();
                 }
                 "space" if !e.keystroke.modifiers.modified() => {
-                    // (Not while typing a name, in the list or in Save's field.)
-                    let in_field = v.name.as_ref().is_some_and(|f| f.is_focused(cx));
+                    // (Not while typing a name, in the list, in Save's field or a new folder's.)
+                    let in_field = v.name.as_ref().is_some_and(|f| f.is_focused(cx)) || v.naming.is_some();
                     if !in_field && !v.list.typing() {
                         v.toggle_look(v.selected_file(), cx);
                         cx.stop_propagation();
@@ -2414,6 +2860,607 @@ mod tests {
             stale_key("escape", Vec::new());
             assert_eq!(results.recv_timeout(wait).unwrap(), Some(PanelResult::Cancelled));
         });
+    }
+
+    /// New Folder by its keys: made and named in place, Save then shows it and Folder
+    /// selects it, and the panel still hears the keyboard. Another row chosen, or Home,
+    /// while the name is edited takes the name and leaves the person where they went.
+    /// (Faults: Save's panel heard no key once the name was given; choosing another row
+    /// went into the new folder; the edit outlived the folder it was in.)
+    #[test]
+    fn a_new_folder_is_named_in_place_and_the_panel_keeps_the_keyboard() {
+        let home = crate::test_dir::new("panel-new-folder-home-");
+        in_home(home.path(), || {
+            let _lint = crate::lint::Lint::new();
+            let dir = crate::test_dir::new("panel-new-folder-");
+            std::fs::write(dir.path().join("old.txt"), "old").unwrap();
+            let opened = |panel: FilePanel| {
+                let (answered, answer) = std::sync::mpsc::channel();
+                let window = crate::open_window(window_options("Save As"), move |cx| {
+                    let answered = answered.clone();
+                    PanelView::new(panel.clone(), Box::new(move |a| drop(answered.send(a.result))), cx)
+                });
+                crate::lint::until_drawn(&window, "the folder", |v, _| !v.loading && v.writable);
+                (window, answer)
+            };
+            let key = |window: &WindowHandle<PanelView>, key: &'static str| drawn_panel(window, move |_, cx| cx.headless_key(key)).recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
+            let edited = |window: &WindowHandle<PanelView>| {
+                key(window, "ctrl-shift-n");
+                crate::lint::until_drawn(window, "a new folder’s name to edit", |v, cx| v.naming.as_ref().is_some_and(|n| n.field.is_focused(cx)));
+            };
+
+            let (window, answer) = opened(FilePanel::save(dir.path(), "fresh.txt"));
+            edited(&window);
+            key(&window, "m->m");
+            key(&window, "enter");
+            let made = dir.path().join("m");
+            let shown = made.clone();
+            crate::lint::until_drawn(&window, "Save to show the new folder", move |v, _| v.panel.dir == shown && !v.loading);
+            // (Return in “Save as:” is Save's: a name still open is taken first, nothing saved.)
+            edited(&window);
+            key(&window, "n->n");
+            window.update(|v, cx| v.name.as_ref().unwrap().focus(cx));
+            key(&window, "enter");
+            let within = made.join("n");
+            crate::lint::until_drawn(&window, "Return in “Save as:” to show the new folder", move |v, _| v.panel.dir == within && !v.loading);
+            assert!(answer.try_recv().is_err(), "it saved before the folder was named");
+            edited(&window);
+            key(&window, "x->x");
+            window.update(|v, cx| v.message(PanelMsg::Home, cx));
+            crate::lint::until_drawn(&window, "Home", |v, _| v.panel.dir == super::home() && !v.loading && v.naming.is_none());
+            key(&window, "escape");
+            assert_eq!(answer.recv_timeout(crate::lint::DRAWN_GUARD).unwrap(), PanelResult::Cancelled);
+
+            let (window, _answer) = opened(FilePanel::save(dir.path(), "fresh.txt"));
+            edited(&window);
+            key(&window, "y->y");
+            window.update(|v, cx| {
+                let old = v.items.iter().position(|it| it.name == "old.txt").unwrap();
+                v.list.state_mut().select(old);
+                v.message(PanelMsg::Selected, cx);
+            });
+            let stays = dir.path().to_owned();
+            crate::lint::until_drawn(&window, "the name given and the other row still chosen", move |v, cx| {
+                let chosen = v.list.state().single().and_then(|i| v.items.get(i)).is_some_and(|it| it.name == "old.txt");
+                v.items.iter().any(|it| it.name == "y") && chosen && v.panel.dir == stays && v.name.as_ref().unwrap().read(cx).text() == "old.txt"
+            });
+            window.close();
+
+            let (window, answer) = opened(FilePanel::folder(dir.path()));
+            // (The folder's watch had a listing under way as this one was made: it comes
+            // without the folder, whose name was then never edited, nor the folder chosen.)
+            crate::lint::until_drawn(&window, "no listing but the test's own", |v, cx| {
+                if v.listing {
+                    return false;
+                }
+                let before = v.all.clone();
+                v.listing = true;
+                let late = v.panel.dir.join("late");
+                std::fs::create_dir(&late).unwrap();
+                v.message(PanelMsg::FolderMade(v.visit, Ok(MadeFolder::at(&v.panel.dir, "late".into()).unwrap())), cx);
+                v.message(PanelMsg::Listed(v.visit, v.panel.dir.clone(), Ok(before)), cx);
+                true
+            });
+            crate::lint::until_drawn(&window, "the name of a folder made during a listing", |v, cx| v.naming.as_ref().is_some_and(|n| n.folder.raw == "late" && n.field.is_focused(cx)));
+            key(&window, "escape");
+            crate::lint::until_drawn(&window, "it selected", |v, _| !v.being_named() && v.list.state().single().and_then(|i| v.items.get(i)).is_some_and(|it| it.name == "late"));
+
+            edited(&window);
+            key(&window, "z->z");
+            key(&window, "enter");
+            crate::lint::until_drawn(&window, "the new folder selected", |v, _| v.list.state().single().and_then(|i| v.items.get(i)).is_some_and(|it| it.name == "z"));
+            window.update(|v, cx| v.message(PanelMsg::Ok, cx));
+            assert_eq!(answer.recv_timeout(crate::lint::DRAWN_GUARD).unwrap(), PanelResult::Chosen(dir.path().join("z")));
+        });
+    }
+
+    /// A new folder given a name that is taken: the panel says so, and the name is there to
+    /// edit again, all of it selected, so the next key types over it. Another row chosen
+    /// instead keeps that row, with only the reason said. (Fault: what was typed was gone,
+    /// and New Folder had to be found and renamed.)
+    #[test]
+    fn a_new_folders_name_that_is_taken_is_there_to_edit_again() {
+        let home = crate::test_dir::new("panel-taken-home-");
+        in_home(home.path(), || {
+            let _lint = crate::lint::Lint::new();
+            let dir = crate::test_dir::new("panel-taken-");
+            std::fs::create_dir(dir.path().join("t")).unwrap();
+            std::fs::write(dir.path().join("old.txt"), "old").unwrap();
+            let panel = FilePanel::save(dir.path(), "fresh.txt");
+            let window = crate::open_window(window_options("Save As"), move |cx| PanelView::new(panel.clone(), Box::new(|_| {}), cx));
+            crate::lint::until_drawn(&window, "the folder", |v, _| !v.loading && v.writable);
+            let key = |key: &'static str| drawn_panel(&window, move |_, cx| cx.headless_key(key)).recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
+            // (A name to edit, with why the last one was refused where it was.)
+            let edited = |text: &'static str, refused: bool| {
+                crate::lint::until_drawn(&window, "the name to edit", move |v, cx| {
+                    v.refused.is_some() == refused && v.naming.as_ref().is_some_and(|n| n.field.is_focused(cx) && n.field.read(cx).text() == text)
+                })
+            };
+            const TAKEN: &str = "There’s already an item named “t” in this folder.";
+            key("ctrl-shift-n");
+            edited("New Folder", false);
+            key("t->t");
+            key("enter");
+            edited("t", true);
+            assert!(drawn_panel(&window, |v, _| v.refused.as_ref().is_some_and(|why| why.as_ref() == TAKEN)), "why wasn't said");
+            window.update(|v, cx| {
+                let old = v.items.iter().position(|it| it.name == "old.txt").unwrap();
+                v.list.state_mut().select(old);
+                v.message(PanelMsg::Selected, cx);
+            });
+            crate::lint::until_drawn(&window, "why, with the row chosen kept", |v, _| {
+                v.refused.as_ref().is_some_and(|why| why.as_ref() == TAKEN) && v.naming.is_none() && v.list.state().single().and_then(|i| v.items.get(i)).is_some_and(|it| it.name == "old.txt")
+            });
+            key("ctrl-shift-n");
+            edited("New Folder 2", false);
+            key("t->t");
+            key("enter");
+            edited("t", true);
+            key("u->u");
+            key("enter");
+            let made = dir.path().join("u");
+            crate::lint::until_drawn(&window, "the folder by the name typed over it", move |v, _| v.panel.dir == made && v.refused.is_none());
+            window.close();
+        });
+    }
+
+    /// A folder gone to while a new one elsewhere is still being given its name is chosen, and
+    /// takes a new folder, at once. The new one itself, gone into, is chosen by the name it
+    /// comes to have, also where the disk refuses the one typed. (Faults: Select waited for the
+    /// answer about the other, and was forgotten where that was a refusal; New Folder did
+    /// nothing till it came.)
+    #[test]
+    fn a_new_folders_name_holds_up_no_other_folder() {
+        let home = crate::test_dir::new("panel-elsewhere-home-");
+        in_home(home.path(), || {
+            let _lint = crate::lint::Lint::new();
+            // (Each done before the answer about the name can be heard: the window's own thread
+            // is in this till all are.)
+            let named_and_gone = |typed: &'static str, to: &'static str, then: fn(&mut PanelView, &mut Cx<PanelView>)| {
+                let dir = crate::test_dir::new("panel-elsewhere-");
+                std::fs::create_dir(dir.path().join("elsewhere")).unwrap();
+                let (panel, (answered, answer)) = (FilePanel::folder(dir.path()), std::sync::mpsc::channel());
+                let window = crate::open_window(window_options("Choose a Folder"), move |cx| {
+                    let answered = answered.clone();
+                    PanelView::new(panel.clone(), Box::new(move |a| drop(answered.send(a.result))), cx)
+                });
+                crate::lint::until_drawn(&window, "the folder", |v, _| !v.loading && v.writable);
+                window.update(|v, cx| v.message(PanelMsg::NewFolder, cx));
+                crate::lint::until_drawn(&window, "a new folder’s name to edit", |v, _| v.naming.is_some());
+                let to = dir.path().join(to);
+                window.update(move |v, cx| {
+                    v.naming.as_ref().unwrap().field.update(cx, |f, cx| f.set_text(typed.to_owned(), cx));
+                    v.message(PanelMsg::NameDone, cx);
+                    v.go(to, false, cx);
+                    then(v, cx);
+                });
+                (dir, window, answer)
+            };
+            let select = |v: &mut PanelView, cx: &mut Cx<PanelView>| v.message(PanelMsg::Ok, cx);
+            for (typed, to, chosen) in [("a/b", "elsewhere", "elsewhere"), ("a/b", "New Folder", "New Folder"), ("trip", "New Folder", "trip")] {
+                let (dir, _window, answer) = named_and_gone(typed, to, select);
+                assert_eq!(answer.recv_timeout(crate::lint::DRAWN_GUARD), Ok(PanelResult::Chosen(dir.path().join(chosen))), "{typed:?} typed, then Select in {to:?}");
+            }
+            let (dir, window, _answer) = named_and_gone("a/b", "elsewhere", |v, cx| v.message(PanelMsg::NewFolder, cx));
+            crate::lint::until_drawn(&window, "the name of one made in the other folder", |v, _| v.naming.is_some());
+            window.close();
+            assert!(dir.path().join("elsewhere/New Folder").is_dir());
+        });
+    }
+
+    /// The folder New Folder made is the one chosen, by the name it was given: with Select
+    /// pressed as it is being named, and where the list leaves its name out (it starts with a
+    /// dot). Another folder that has had its first name since is neither renamed nor chosen,
+    /// and a folder gone away from and back to while it was made or named is left as the
+    /// person finds it. New Folder and Select pressed again before it is there make no second
+    /// one, and take no other. (Faults: Select answered with the name it no longer had; it took
+    /// the folder shown, for a moment too where the list hadn't the new one yet, or it wasn't
+    /// made yet; whatever had the name was renamed, or chosen where the name was kept; Save
+    /// went into the new folder after the person had gone elsewhere and back; the row of
+    /// another by its first name was given the new one's, and Select answered with that; New
+    /// Folder pressed again before the list had the first made a second.)
+    #[test]
+    fn a_new_folder_is_chosen_by_the_name_it_was_given() {
+        let home = crate::test_dir::new("panel-chosen-home-");
+        in_home(home.path(), || {
+            let _lint = crate::lint::Lint::new();
+            let dir = crate::test_dir::new("panel-chosen-");
+            let opened = || {
+                let panel = FilePanel::folder(dir.path());
+                let (answered, answer) = std::sync::mpsc::channel();
+                let window = crate::open_window(window_options("Choose a Folder"), move |cx| {
+                    let answered = answered.clone();
+                    PanelView::new(panel.clone(), Box::new(move |a| drop(answered.send(a.result))), cx)
+                });
+                crate::lint::until_drawn(&window, "the folder", |v, _| !v.loading && v.writable);
+                window.update(|v, cx| v.message(PanelMsg::NewFolder, cx));
+                crate::lint::until_drawn(&window, "a new folder’s name to edit", |v, _| v.naming.is_some());
+                (window, answer)
+            };
+            // (Return, then Select before the disk has answered, unless `waits`.)
+            let named = |window: &WindowHandle<PanelView>, name: &'static str, waits: bool| {
+                window.update(move |v, cx| {
+                    v.naming.as_ref().unwrap().field.update(cx, |f, cx| f.set_text(name.to_owned(), cx));
+                    v.message(PanelMsg::NameDone, cx);
+                    if !waits {
+                        v.message(PanelMsg::Ok, cx);
+                    }
+                });
+            };
+            let chosen = |answer: std::sync::mpsc::Receiver<PanelResult>| answer.recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
+
+            let (window, answer) = opened();
+            named(&window, "trip", false);
+            assert_eq!(chosen(answer), PanelResult::Chosen(dir.path().join("trip")));
+
+            let (window, answer) = opened();
+            named(&window, ".private", true);
+            let hidden = dir.path().join(".private");
+            crate::lint::until_drawn(&window, "the hidden folder", move |v, _| v.panel.dir == hidden && !v.loading);
+            window.update(|v, cx| v.message(PanelMsg::Ok, cx));
+            assert_eq!(chosen(answer), PanelResult::Chosen(dir.path().join(".private")));
+
+            // (Named, or the name it was made with kept.)
+            for (name, moved) in [("mine", "elsewhere"), ("New Folder", "elsewhere 2")] {
+                let (window, _answer) = opened();
+                std::fs::rename(dir.path().join("New Folder"), dir.path().join(moved)).unwrap();
+                std::fs::create_dir(dir.path().join("New Folder")).unwrap();
+                named(&window, name, true);
+                crate::lint::until_drawn(&window, "why it isn’t the one", |v, _| {
+                    let another = v.selected_row().is_some_and(|it| it.name == "New Folder");
+                    v.refused.as_ref().is_some_and(|why| why.as_ref() == "It isn’t there any more.") && v.naming.is_none() && !another
+                });
+                window.close();
+                assert!(dir.path().join("New Folder").is_dir() && !dir.path().join("mine").exists(), "another folder was renamed");
+                std::fs::remove_dir(dir.path().join("New Folder")).unwrap();
+            }
+
+            // (Select pressed with the folder not in the list: a listing begun before it had its
+            // name, or before it was made, comes after.)
+            let (window, answer) = opened();
+            let shown = dir.path().to_owned();
+            crate::lint::until_drawn(&window, "no listing but the test's own", move |v, cx| {
+                if v.listing {
+                    return false;
+                }
+                let (before, visit, folder) = (v.all.clone(), v.visit, v.naming.take().unwrap().folder);
+                std::fs::rename(shown.join("New Folder"), shown.join("named")).unwrap();
+                v.listing = true;
+                v.message(PanelMsg::FolderNamed(Named { dir: shown.clone(), visit, folder, typed: "named".into(), choose: true, refused: None, taken: false }), cx);
+                v.message(PanelMsg::Listed(visit, shown.clone(), Ok(before)), cx);
+                v.message(PanelMsg::Ok, cx);
+                true
+            });
+            assert_eq!(chosen(answer), PanelResult::Chosen(dir.path().join("named")));
+
+            let (panel, (answered, answer)) = (FilePanel::folder(dir.path()), std::sync::mpsc::channel());
+            let window = crate::open_window(window_options("Choose a Folder"), move |cx| {
+                let answered = answered.clone();
+                PanelView::new(panel.clone(), Box::new(move |a| drop(answered.send(a.result))), cx)
+            });
+            let shown = dir.path().to_owned();
+            crate::lint::until_drawn(&window, "the folder, and no listing but the test's own", move |v, cx| {
+                if v.loading || v.listing {
+                    return false;
+                }
+                let before = v.all.clone();
+                std::fs::create_dir(shown.join("made")).unwrap();
+                v.listing = true;
+                v.message(PanelMsg::FolderMade(v.visit, MadeFolder::at(&shown, "made".into()).map_err(|e| e.to_string())), cx);
+                v.message(PanelMsg::Listed(v.visit, shown.clone(), Ok(before)), cx);
+                v.message(PanelMsg::Ok, cx);
+                true
+            });
+            crate::lint::until_drawn(&window, "the name it was made with to be taken", |v, _| !v.being_named());
+            window.update(|v, cx| v.message(PanelMsg::Ok, cx));
+            assert_eq!(chosen(answer), PanelResult::Chosen(dir.path().join("made")));
+
+            // (All pressed before the disk has answered the first.)
+            let folder = |at: &Path| {
+                let (panel, (answered, answer)) = (FilePanel::folder(at), std::sync::mpsc::channel());
+                let window = crate::open_window(window_options("Choose a Folder"), move |cx| {
+                    let answered = answered.clone();
+                    PanelView::new(panel.clone(), Box::new(move |a| drop(answered.send(a.result))), cx)
+                });
+                crate::lint::until_drawn(&window, "the folder", |v, _| !v.loading && v.writable);
+                (window, answer)
+            };
+            let empty = crate::test_dir::new("panel-chosen-empty-");
+            let (window, answer) = folder(empty.path());
+            window.update(|v, cx| {
+                for pressed in [PanelMsg::NewFolder, PanelMsg::NewFolder, PanelMsg::Ok] {
+                    v.message(pressed, cx);
+                }
+            });
+            crate::lint::until_drawn(&window, "the new folder", |v, _| !v.being_named());
+            window.update(|v, cx| v.message(PanelMsg::Ok, cx));
+            assert_eq!(chosen(answer), PanelResult::Chosen(empty.path().join("New Folder")));
+            let made: Vec<_> = std::fs::read_dir(empty.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+            assert_eq!(made, ["New Folder"], "a second folder was made");
+
+            // (Pressed again once it is made, with a listing begun before that still to come.)
+            let once = crate::test_dir::new("panel-chosen-once-");
+            let (window, answer) = folder(once.path());
+            let shown = once.path().to_owned();
+            crate::lint::until_drawn(&window, "no listing but the test's own", move |v, cx| {
+                if v.listing {
+                    return false;
+                }
+                std::fs::create_dir(shown.join("first")).unwrap();
+                v.listing = true;
+                v.message(PanelMsg::FolderMade(v.visit, MadeFolder::at(&shown, "first".into()).map_err(|e| e.to_string())), cx);
+                v.message(PanelMsg::NewFolder, cx);
+                v.message(PanelMsg::Ok, cx);
+                v.message(PanelMsg::Listed(v.visit, shown.clone(), Ok(Vec::new())), cx);
+                true
+            });
+            crate::lint::until_drawn(&window, "the name it was made with to be taken", |v, _| !v.being_named());
+            window.update(|v, cx| v.message(PanelMsg::Ok, cx));
+            assert_eq!(chosen(answer), PanelResult::Chosen(once.path().join("first")));
+            let made: Vec<_> = std::fs::read_dir(once.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+            assert_eq!(made, ["first"], "a second folder was made");
+
+            // (What the workers answer of a visit that is over, told after the return: another
+            // has the first name now, and is the one selected.)
+            let (window, answer) = folder(empty.path());
+            let (shown, away) = (empty.path().to_owned(), dir.path().to_owned());
+            let old = MadeFolder::at(&shown, "New Folder".into()).unwrap();
+            window.update(move |v, cx| {
+                v.go(away, false, cx);
+                v.go(shown, false, cx);
+            });
+            crate::lint::until_drawn(&window, "the folder gone back to", |v, _| !v.loading && !v.listing && v.items.len() == 1);
+            let shown = empty.path().to_owned();
+            window.update(move |v, cx| {
+                v.list.state_mut().select(0);
+                let named = Named { dir: shown, visit: v.visit - 2, folder: old, typed: "trip".into(), choose: true, refused: None, taken: true };
+                v.message(PanelMsg::FolderNamed(named), cx);
+                v.message(PanelMsg::Ok, cx);
+            });
+            assert_eq!(chosen(answer), PanelResult::Chosen(empty.path().join("New Folder")), "another folder’s row was given the new name");
+            let panel = FilePanel::save(dir.path(), "fresh.txt");
+            let window = crate::open_window(window_options("Save As"), move |cx| PanelView::new(panel.clone(), Box::new(|_| {}), cx));
+            crate::lint::until_drawn(&window, "the folder", |v, _| !v.loading && v.writable);
+            let shown = dir.path().to_owned();
+            window.update(move |v, cx| {
+                let (visit, away) = (v.visit, shown.join("trip"));
+                let made = MadeFolder::at(&shown, "trip".into()).unwrap();
+                let named = Named { dir: shown.clone(), visit, folder: made.clone(), typed: "trip".into(), choose: true, refused: None, taken: false };
+                v.go(away, false, cx);
+                v.go(shown, false, cx);
+                v.message(PanelMsg::FolderMade(visit, Ok(made)), cx);
+                assert!(v.new_folder.is_none(), "its name is to be edited");
+                v.message(PanelMsg::FolderNamed(named), cx);
+            });
+            let stays = dir.path().to_owned();
+            crate::lint::until_drawn(&window, "the folder gone back to", move |v, _| {
+                assert!(v.panel.dir == stays && v.naming.is_none(), "it went to the new folder");
+                !v.loading && v.selected_row().is_none()
+            });
+            window.close();
+        });
+    }
+
+    /// Select pressed in a new folder that is still being given its name takes that folder, or
+    /// the row chosen in it, where it is once that is done; and nothing where another folder is
+    /// at its old path by then, which is said. (Faults: the other was taken for it, also where the
+    /// new one had gone, or was refused its name; the folder was taken instead of the row in it;
+    /// the press did nothing, and nothing said why.)
+    #[test]
+    fn select_in_a_folder_being_named_never_takes_another() {
+        let home = crate::test_dir::new("panel-named-home-");
+        in_home(home.path(), || {
+            let _lint = crate::lint::Lint::new();
+            let gone = Some(("It isn’t there any more.", false));
+            // (`refused`: why it hasn't the name typed. `taken`: another has its first name since.)
+            for (refused, taken, row) in [(gone, true, false), (Some(("Another name.", true)), true, false), (None, true, false), (None, false, false), (None, false, true)] {
+                let dir = crate::test_dir::new("panel-named-");
+                let first = dir.path().join("first");
+                std::fs::create_dir_all(first.join("in")).unwrap();
+                let made = MadeFolder::at(dir.path(), "first".into()).unwrap();
+                let (panel, (answered, answer)) = (FilePanel::folder(dir.path()), std::sync::mpsc::channel());
+                let window = crate::open_window(window_options("Choose a Folder"), move |cx| {
+                    let answered = answered.clone();
+                    PanelView::new(panel.clone(), Box::new(move |a| drop(answered.send(a.result))), cx)
+                });
+                crate::lint::until_drawn(&window, "the folder", |v, _| !v.loading && !v.listing);
+                let into = first.clone();
+                window.update(move |v, cx| {
+                    v.renaming.push(Renaming { visit: v.visit, from: into.clone() });
+                    v.go(into, false, cx);
+                });
+                crate::lint::until_drawn(&window, "the folder gone into", |v, _| !v.loading && !v.listing && v.items.len() == 1);
+                std::fs::rename(&first, dir.path().join("trip")).unwrap();
+                if taken {
+                    std::fs::create_dir(&first).unwrap();
+                }
+                let (shown, (heard, hears)) = (dir.path().to_owned(), std::sync::mpsc::channel());
+                window.update(move |v, cx| {
+                    if row {
+                        v.list.state_mut().select(0);
+                    }
+                    v.message(PanelMsg::Ok, cx);
+                    let refused = refused.map(|(why, again): (&str, _)| (why.to_owned(), again));
+                    let named = Named { dir: shown, visit: v.visit - 1, folder: made, typed: "trip".into(), choose: false, refused, taken };
+                    v.message(PanelMsg::FolderNamed(named), cx);
+                    let _ = heard.send(());
+                });
+                hears.recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
+                if taken {
+                    assert_eq!(answer.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty), "{refused:?}");
+                    crate::lint::until_drawn(&window, "the folder there now", |v, _| !v.loading && !v.listing && v.items.is_empty());
+                    assert_eq!(answer.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty), "{refused:?}");
+                    assert!(window_says(&window, "It isn’t there any more."), "{refused:?}");
+                    window.close();
+                } else {
+                    let trip = dir.path().join("trip");
+                    assert_eq!(answer.recv_timeout(crate::lint::DRAWN_GUARD), Ok(PanelResult::Chosen(if row { trip.join("in") } else { trip })));
+                }
+            }
+        });
+    }
+
+    /// What happens in a folder, once, as a new one in it is given its name: right before that is
+    /// `looked for`, or once it was `renamed`, or the name taken or refused (`answered`).
+    type Meanwhile = Option<(PathBuf, &'static str, Box<dyn FnOnce() + Send>)>;
+    static MEANWHILE: std::sync::Mutex<Meanwhile> = std::sync::Mutex::new(None);
+
+    fn at(dir: &Path, point: &'static str, act: impl FnOnce() + Send + 'static) {
+        *MEANWHILE.lock().unwrap() = Some((dir.to_owned(), point, Box::new(act)));
+    }
+
+    pub(super) fn meanwhile(dir: &Path, point: &str) {
+        let act = MEANWHILE.lock().unwrap().take_if(|(of, at, _)| of == dir && *at == point);
+        if let Some((.., act)) = act {
+            act();
+        }
+    }
+
+    /// A folder panel at `dir`, in which a new folder is `typed` a name, gone into at once where
+    /// `within`, and Select pressed before the disk has answered of that: what the panel answers,
+    /// too.
+    fn select_in_one_being_named(dir: &Path, typed: &'static str, within: bool) -> (WindowHandle<PanelView>, std::sync::mpsc::Receiver<PanelResult>) {
+        let (panel, (answered, answer)) = (FilePanel::folder(dir), std::sync::mpsc::channel());
+        let window = crate::open_window(window_options("Choose a Folder"), move |cx| {
+            let answered = answered.clone();
+            PanelView::new(panel.clone(), Box::new(move |a| drop(answered.send(a.result))), cx)
+        });
+        crate::lint::until_drawn(&window, "the folder", |v, _| !v.loading && v.writable);
+        window.update(|v, cx| v.message(PanelMsg::NewFolder, cx));
+        crate::lint::until_drawn(&window, "a new folder’s name to edit", |v, _| v.naming.is_some());
+        let into = dir.join("New Folder");
+        window.update(move |v, cx| {
+            v.naming.as_ref().unwrap().field.update(cx, |f, cx| f.set_text(typed.to_owned(), cx));
+            v.message(PanelMsg::NameDone, cx);
+            if within {
+                v.go(into, false, cx);
+            }
+            v.message(PanelMsg::Ok, cx);
+        });
+        (window, answer)
+    }
+
+    /// Select pressed in a new folder that keeps the name it was made with, or was refused
+    /// another, takes that folder. (Fault: a name that was kept was taken for another folder's
+    /// that has it by now, and the press did nothing.)
+    #[test]
+    fn select_in_a_folder_that_keeps_its_name_takes_it() {
+        let home = crate::test_dir::new("panel-kept-home-");
+        in_home(home.path(), || {
+            let _lint = crate::lint::Lint::new();
+            for typed in ["New Folder", "taken"] {
+                let dir = crate::test_dir::new("panel-kept-");
+                std::fs::create_dir(dir.path().join("taken")).unwrap();
+                let (_window, answer) = select_in_one_being_named(dir.path(), typed, true);
+                assert_eq!(answer.recv_timeout(crate::lint::DRAWN_GUARD), Ok(PanelResult::Chosen(dir.path().join("New Folder"))), "named {typed}");
+            }
+        });
+    }
+
+    /// And never takes another put in its place once it was refused the name, nor one put in the
+    /// place of the new folder itself, selected in its row, or a path with nothing there any more:
+    /// which is said. (Faults: the other was chosen, and so was what isn't there, where the name
+    /// was kept or the one typed was given.)
+    #[test]
+    fn select_never_takes_another_for_a_new_folder() {
+        let home = crate::test_dir::new("panel-refused-home-");
+        in_home(home.path(), || {
+            let _lint = crate::lint::Lint::new();
+            let mut ends = Vec::new();
+            // (`within`: gone into meanwhile. `now`: the name it has by the time it goes.)
+            for (within, typed, now, replaced) in
+                [(true, "taken", "New Folder", true), (false, "New Folder", "New Folder", true), (false, "New Folder", "New Folder", false), (false, "trip", "trip", true)]
+            {
+                let dir = crate::test_dir::new("panel-refused-");
+                std::fs::create_dir(dir.path().join("taken")).unwrap();
+                let (from, aside) = (dir.path().join(now), dir.path().join("aside"));
+                let goes = move || {
+                    std::fs::rename(&from, aside).unwrap();
+                    if replaced {
+                        std::fs::create_dir(&from).unwrap();
+                    }
+                };
+                at(dir.path(), "answered", goes);
+                let (window, answer) = select_in_one_being_named(dir.path(), typed, within);
+                let says = |v: &mut PanelView, _: &mut Cx<PanelView>| v.refused.as_ref().is_some_and(|why| why.as_ref() == "It isn’t there any more.");
+                // (The window goes with an answer.)
+                let said = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::lint::until_drawn(&window, "why it isn’t the one", says))).is_ok();
+                ends.push((said, answer.try_recv().ok()));
+                window.close();
+            }
+            assert!(ends.iter().all(|end| *end == (true, None)), "{ends:?}");
+        });
+    }
+
+    /// Where another takes the place of a new folder that keeps its name, however late, Select takes
+    /// the new folder or nothing; and it takes one moved away right as it was found there. (Faults:
+    /// looked for twice, it was there and then it wasn't, and the other was chosen; and the folder
+    /// moved away was refused as another of that name.)
+    #[test]
+    fn select_takes_a_new_folder_as_it_was_looked_for_once() {
+        let home = crate::test_dir::new("panel-once-home-");
+        in_home(home.path(), || {
+            let _lint = crate::lint::Lint::new();
+            let dir = crate::test_dir::new("panel-once-");
+            let (at_path, made) = (dir.path().to_owned(), dir.path().join("New Folder"));
+            let replaced = {
+                let (made, aside) = (made.clone(), dir.path().join("aside"));
+                move || {
+                    std::fs::rename(&made, aside).unwrap();
+                    std::fs::create_dir(&made).unwrap();
+                    std::fs::write(made.join("theirs"), "").unwrap();
+                }
+            };
+            // (At the second look from there on.)
+            at(dir.path(), "answered", move || {
+                let again = at_path.clone();
+                at(&at_path, "looked for", move || at(&again, "looked for", replaced));
+            });
+            let (_window, answer) = select_in_one_being_named(dir.path(), "New Folder", false);
+            assert_eq!(answer.recv_timeout(crate::lint::DRAWN_GUARD), Ok(PanelResult::Chosen(made.clone())));
+            MEANWHILE.lock().unwrap().take_if(|(of, ..)| of == dir.path());
+            assert!(!made.join("theirs").exists(), "another was chosen");
+            let dir = crate::test_dir::new("panel-once-");
+            let (at_path, made) = (dir.path().to_owned(), dir.path().join("New Folder"));
+            let moved = made.clone();
+            at(dir.path(), "answered", move || at(&at_path, "seen", move || std::fs::rename(&moved, moved.with_file_name("aside")).unwrap()));
+            let (_window, answer) = select_in_one_being_named(dir.path(), "New Folder", false);
+            assert_eq!(answer.recv_timeout(crate::lint::DRAWN_GUARD), Ok(PanelResult::Chosen(made)));
+        });
+    }
+
+    /// What somebody puts at the name just given to a new folder stays there. (Fault: it was moved
+    /// to the name the new folder had.)
+    #[test]
+    fn a_new_folder_moved_away_as_it_is_named_leaves_what_took_its_name() {
+        let home = crate::test_dir::new("panel-theirs-home-");
+        in_home(home.path(), || {
+            let _lint = crate::lint::Lint::new();
+            let dir = crate::test_dir::new("panel-theirs-");
+            let (trip, aside) = (dir.path().join("trip"), dir.path().join("aside"));
+            at(dir.path(), "renamed", {
+                let trip = trip.clone();
+                move || {
+                    std::fs::rename(&trip, aside).unwrap();
+                    std::fs::write(trip, "theirs").unwrap();
+                }
+            });
+            let (window, answer) = select_in_one_being_named(dir.path(), "trip", false);
+            crate::lint::until_drawn(&window, "why it isn’t the one", |v, _| v.refused.is_some());
+            window.close();
+            assert_eq!(answer.try_recv().ok(), None);
+            assert_eq!(std::fs::read_to_string(trip).ok().as_deref(), Some("theirs"));
+            assert!(!dir.path().join("New Folder").exists());
+        });
+    }
+
+    /// Whether the panel says `why` something was refused.
+    fn window_says(window: &WindowHandle<PanelView>, why: &'static str) -> bool {
+        let (tell, told) = std::sync::mpsc::channel();
+        window.update(move |v, _| {
+            let _ = tell.send(v.refused.as_ref().is_some_and(|said| said.as_ref() == why));
+        });
+        told.recv_timeout(crate::lint::DRAWN_GUARD).unwrap()
     }
 
     #[test]

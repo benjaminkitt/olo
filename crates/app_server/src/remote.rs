@@ -211,11 +211,7 @@ impl<B: Backend> AnvilState<B> {
                 let devices = self.remote.live[i].devices;
                 let seat = connection.add_seat("Olo");
                 if devices & remote::KEYBOARD != 0 {
-                    let k = &self.settings.keyboard;
-                    let xkb = XkbConfig { layout: &k.layout, variant: &k.variant, options: if k.options.is_empty() { None } else { Some(k.options.clone()) }, ..Default::default() };
-                    if seat.add_keyboard("Olo keyboard", xkb).is_err() {
-                        let _ = seat.add_keyboard("Olo keyboard", XkbConfig::default());
-                    }
+                    self.remote_keyboard(&seat);
                     seat.add_text("Olo text");
                 }
                 let regions = regions(self);
@@ -305,6 +301,26 @@ impl<B: Backend> AnvilState<B> {
         for l in &self.remote.live {
             if let Some(seat) = &l.seat {
                 seat.update_regions(&regions);
+            }
+        }
+    }
+
+    /// `seat`'s keyboard, on the person's layout: in place of the one it
+    /// had, if it had one.
+    fn remote_keyboard(&self, seat: &EiInputSeat) {
+        let [layout, variant, options] = self.layout_in_use.clone();
+        let keyboard = olo_protocol::KeyboardSettings { layout, variant, options, ..Default::default() };
+        if seat.add_keyboard("Olo keyboard", crate::desktop::xkb_config(&keyboard)).is_err() {
+            let _ = seat.add_keyboard("Olo keyboard", XkbConfig::default());
+        }
+    }
+
+    /// The keyboard's layout changed: programs controlling the computer
+    /// send keys by the one they were given, so they are given the new one.
+    pub fn remote_layout_changed(&self) {
+        for l in self.remote.live.iter().filter(|l| l.devices & remote::KEYBOARD != 0) {
+            if let Some(seat) = &l.seat {
+                self.remote_keyboard(seat);
             }
         }
     }

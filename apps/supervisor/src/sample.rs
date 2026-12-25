@@ -1,26 +1,42 @@
 //! Looking at the person's own processes and the system's memory, from
 //! `/proc` (nothing it reads needs privileges): each process's state,
 //! parent, CPU time, voluntary context switches, I/O and anonymous
-//! memory; the memory available, its stalls (PSI) and swapping. A
-//! command line (costly to read: it is in the process's memory) is read
-//! once a process, by the caller (`command`).
+//! memory; the memory available, its stalls (PSI) and swapping. Which
+//! program it is and its command line (costly to read, and another
+//! process's memory: the read can wait) are read once a program
+//! ([`Runs`]).
 
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
+    sync::Arc,
 };
 
+use olo_protocol::program::Program;
+
 use crate::detect::{Sample, System};
+
+/// What a process runs: the same one from look to look until the process
+/// becomes another program, or names itself.
+#[derive(Debug, Default)]
+pub struct Runs {
+    pub program: Program,
+    /// Its command line, arguments spaced.
+    pub command: String,
+}
 
 #[derive(Debug, Clone)]
 pub struct Proc {
     pub pid: i32,
+    /// Its parent; 0 where that has ended since and another process has its
+    /// number.
     pub ppid: i32,
     pub name: String,
     pub state: char,
     /// When it started (clock ticks after boot): with the pid, which
     /// process this is (pids are used again).
     pub start: u64,
+    pub runs: Arc<Runs>,
     pub sample: Sample,
 }
 
@@ -37,8 +53,18 @@ fn kb(text: &str, key: &str) -> u64 {
     field(text, key).and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0) * 1024
 }
 
+/// What tells one program of a process from the next: when the process
+/// started, the kernel's name for it, and where its arguments are.
+#[derive(PartialEq, Eq)]
+struct Image {
+    start: u64,
+    name: String,
+    arguments: [u64; 2],
+}
+
 /// Whose each process is that its folder alone doesn't say: kept by pid
-/// with the folder's change time (a pid used again is a new folder).
+/// with the folder's change time (a pid used again is a new folder). And
+/// what each of the person's runs, as last read.
 ///
 /// A process's folder in /proc is its effective user's (the kernel keeps
 /// it so for this, even for one that can't be looked into), so most are
@@ -50,12 +76,13 @@ fn kb(text: &str, key: &str) -> u64 {
 #[derive(Default)]
 pub struct Owners {
     by_pid: HashMap<i32, ((i64, i64), bool)>,
+    runs: HashMap<i32, (Image, Arc<Runs>)>,
 }
 
 /// How long one process's records may take to read before a look goes
 /// on without it. (They are a few kernel texts, microseconds each; but a
-/// read of `status` or `io` waits for the process's memory lock, which a
-/// process busy mapping memory can hold for minutes.)
+/// read of `status`, `io` or `cmdline` waits for the process's memory
+/// lock, which a process busy mapping memory can hold for minutes.)
 const SLOW: std::time::Duration = std::time::Duration::from_millis(200);
 /// The most processes one look passes over before it ends with what it has.
 const PASSED_MOST: usize = 4;
@@ -89,6 +116,9 @@ pub struct Look {
     /// Processes passed over: not read within [`SLOW`], in this look or
     /// one before whose reader still waits.
     pub passed: Vec<i32>,
+    /// Processes of the person's that are there and couldn't be read,
+    /// though nothing held the read up.
+    pub unread: Vec<i32>,
     /// It ended before every process was looked at (too many slow ones,
     /// or [`LOOK_MOST`] gone by): what it has is not all there is.
     pub cut_short: bool,
@@ -113,6 +143,7 @@ struct Reading {
     /// Which is being read, since when, by which reader.
     now: Option<(usize, std::time::Instant, u32)>,
     out: Vec<Proc>,
+    unread: Vec<i32>,
     finished: bool,
     /// Readers the look went on without.
     left: HashSet<u32>,
@@ -198,10 +229,22 @@ fn processes_in(root: &Path, uid: u32, t: f64, looker: &mut Looker) -> Look {
     }
     // (A reader between two processes ends at its next step.)
     state.finished = true;
-    let procs = std::mem::take(&mut state.out);
+    let (mut procs, unread) = (std::mem::take(&mut state.out), std::mem::take(&mut state.unread));
     drop(state);
-    looker.owners.lock().unwrap().by_pid.retain(|pid, _| all.contains(pid));
-    Look { procs, passed, cut_short }
+    // (A parent starts before its child. One that didn't has the number of a
+    // parent that ended while the processes were read.)
+    let starts: HashMap<i32, u64> = procs.iter().map(|p| (p.pid, p.start)).collect();
+    for p in &mut procs {
+        if starts.get(&p.ppid).is_some_and(|parent| *parent > p.start) {
+            p.ppid = 0;
+        }
+    }
+    {
+        let mut owners = looker.owners.lock().unwrap();
+        owners.by_pid.retain(|pid, _| all.contains(pid));
+        owners.runs.retain(|pid, _| all.contains(pid));
+    }
+    Look { procs, passed, unread, cut_short }
 }
 
 /// One of a look's readers: each process in turn, until all are read, the
@@ -236,7 +279,9 @@ fn reader(id: u32, root: &Path, uid: u32, t: f64, hz: f64, shared: &Shared, owne
             at
         };
         let pid = shared.pids[at];
-        let read = read_one(root, pid, uid, t, hz, owners, &mut buffers);
+        let mut ours = false;
+        let read = read_one(root, pid, uid, t, hz, owners, &mut buffers, &mut ours);
+        let unread = read.is_none() && ours && std::fs::metadata(root.join(pid.to_string()).join("stat")).is_ok();
         let mut state = shared.state.lock().unwrap();
         if state.left.contains(&id) {
             held.lock().unwrap().remove(&pid);
@@ -247,15 +292,16 @@ fn reader(id: u32, root: &Path, uid: u32, t: f64, hz: f64, shared: &Shared, owne
             return;
         }
         state.now = None;
-        if let Some(p) = read {
-            state.out.push(p);
-        }
+        state.out.extend(read);
+        state.unread.extend(unread.then_some(pid));
     }
 }
 
 /// One process of `uid`'s, read from its folder under `root`; None if it
-/// isn't the person's, or has gone.
-fn read_one(root: &Path, pid: i32, uid: u32, t: f64, hz: f64, owners: &std::sync::Mutex<Owners>, (status_buf, stat_buf, io_buf): &mut (Vec<u8>, Vec<u8>, Vec<u8>)) -> Option<Proc> {
+/// isn't the person's, has gone or can't be read. (`ours`: whether it is the
+/// person's, as far as that could be told.)
+#[allow(clippy::too_many_arguments)]
+fn read_one(root: &Path, pid: i32, uid: u32, t: f64, hz: f64, owners: &std::sync::Mutex<Owners>, (status_buf, stat_buf, io_buf): &mut (Vec<u8>, Vec<u8>, Vec<u8>), ours: &mut bool) -> Option<Proc> {
     use std::os::unix::fs::MetadataExt as _;
     let base = root.join(pid.to_string());
     let meta = std::fs::metadata(&base).ok()?;
@@ -281,10 +327,12 @@ fn read_one(root: &Path, pid: i32, uid: u32, t: f64, hz: f64, owners: &std::sync
             }
         }
     }
+    *ours = true;
     let n = read_status(status_buf)?;
     let status = std::str::from_utf8(&status_buf[..n]).ok()?;
     // (Its folder its user's, but its real user may not be.)
     if owner(status) != Some(uid) {
+        *ours = false;
         return None;
     }
     let n = olo_system::procs::read_record(&base.join("stat"), stat_buf)?;
@@ -295,15 +343,27 @@ fn read_one(root: &Path, pid: i32, uid: u32, t: f64, hz: f64, owners: &std::sync
     // After the name: state is field 3, so f[0]; ppid f[1]; utime
     // f[11], stime f[12]; starttime f[19].
     let state = f.first()?.chars().next()?;
+    let start = f.get(19)?.parse().ok()?;
     let cpu = (f.get(11)?.parse::<f64>().ok()? + f.get(12)?.parse::<f64>().ok()?) / hz;
     let io_text = olo_system::procs::read_record(&base.join("io"), io_buf).and_then(|n| std::str::from_utf8(&io_buf[..n]).ok()).unwrap_or_default();
     let io = io_text.lines().filter_map(|l| l.strip_prefix("rchar: ").or_else(|| l.strip_prefix("wchar: "))).filter_map(|v| v.trim().parse::<u64>().ok()).sum();
+    let image = Image { start, name: name.clone(), arguments: olo_protocol::program::arguments_at(&f) };
+    // (One that has ended has no memory left to say more in.)
+    let known = owners.lock().unwrap().runs.get(&pid).filter(|(was, _)| *was == image || state == 'Z' && was.start == start).map(|(_, runs)| runs.clone());
+    let runs = known.unwrap_or_else(|| {
+        let args = std::fs::read(base.join("cmdline")).map(|b| olo_protocol::program::arguments(&b)).unwrap_or_default();
+        let program = Program::new(&name, std::fs::read_link(base.join("exe")).ok().as_deref(), &args);
+        let runs = Arc::new(Runs { program, command: args.join(" ") });
+        owners.lock().unwrap().runs.insert(pid, (image, runs.clone()));
+        runs
+    });
     Some(Proc {
         pid,
         ppid: f.get(1)?.parse().ok()?,
         name,
         state,
-        start: f.get(19)?.parse().ok()?,
+        start,
+        runs,
         sample: Sample { t, cpu, switches: field(status, "voluntary_ctxt_switches").and_then(|v| v.parse().ok()).unwrap_or(0), io, memory: kb(status, "RssAnon") + kb(status, "VmSwap") },
     })
 }
@@ -311,11 +371,6 @@ fn read_one(root: &Path, pid: i32, uid: u32, t: f64, hz: f64, owners: &std::sync
 /// A process's real user, from its status.
 fn owner(status: &str) -> Option<u32> {
     field(status, "Uid")?.split_whitespace().next()?.parse().ok()
-}
-
-/// `pid`'s command line, its arguments a space apart.
-pub fn command(pid: i32) -> String {
-    std::fs::read(format!("/proc/{pid}/cmdline")).map(|b| String::from_utf8_lossy(&b).replace('\0', " ").trim().to_owned()).unwrap_or_default()
 }
 
 /// Voluntary context switches of all of `pid`'s threads (the process's
@@ -377,7 +432,7 @@ mod tests {
         let dir = fixtures::scratch("olo-proc-");
         let mine = dir.path().join(pid.to_string());
         std::fs::create_dir(&mine).unwrap();
-        for name in ["status", "stat", "io"] {
+        for name in ["status", "stat", "io", "cmdline"] {
             let text = std::fs::read_to_string(format!("/proc/{pid}/{name}")).unwrap_or_default();
             let text = match (name, status_says) {
                 ("status", Some((key, value))) => {
@@ -406,8 +461,8 @@ mod tests {
         let p = all.iter().find(|p| p.pid == me).expect("not found");
         assert!(p.sample.cpu >= 0.0 && p.sample.memory > 0 && p.state != 'Z', "{p:?}");
         assert!(p.name.contains("olo_supervisor"), "{p:?}");
+        assert!(p.runs.command.contains("olo_supervisor"), "{p:?}");
         assert!(all_switches(me).is_some());
-        assert!(!command(me).is_empty());
         let s = system(0.0);
         assert!(s.total > 0 && s.available > 0 && s.available <= s.total);
     }
@@ -452,6 +507,68 @@ mod tests {
         std::fs::copy(proc.path().join(me.to_string()).join("status"), folder.join("status")).unwrap();
         let look = processes_in(proc.path(), uid, 3.0, &mut looker);
         assert!(look.passed.is_empty() && look.procs.len() == 2, "read again: {} read, {:?} passed", look.procs.len(), look.passed);
+    }
+
+    /// A process's parent ended, and one that started later has its number by
+    /// the time that is read: it isn't the parent. Of a process that is there
+    /// and can't be read, a look says so.
+    #[test]
+    fn a_look_says_what_it_missed_and_whose_child_each_is() {
+        // SAFETY: plain getuid.
+        let uid = unsafe { libc::getuid() };
+        let me = std::process::id() as i32;
+        let proc = a_proc_of(me, None);
+        let folder = |pid: i32| proc.path().join(pid.to_string());
+        let stat = |pid: i32, parent: i32, start: u64| format!("{pid} (it) S {parent} {}{start} 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n", "0 ".repeat(17));
+        for (pid, parent, start) in [(10, 1, 100), (11, 10, 100), (12, 11, 50)] {
+            std::fs::create_dir(folder(pid)).unwrap();
+            for name in ["status", "io", "cmdline"] {
+                std::fs::copy(folder(me).join(name), folder(pid).join(name)).unwrap();
+            }
+            std::fs::write(folder(pid).join("stat"), stat(pid, parent, start)).unwrap();
+        }
+        let look = processes_in(proc.path(), uid, 1.0, &mut fixture(None).0);
+        let parents: HashMap<i32, i32> = look.procs.iter().map(|p| (p.pid, p.ppid)).collect();
+        assert_eq!([10, 11, 12].map(|pid| parents[&pid]), [1, 10, 0]);
+        assert!(look.unread.is_empty());
+        std::fs::write(folder(11).join("stat"), "cut short").unwrap();
+        let look = processes_in(proc.path(), uid, 1.0, &mut fixture(None).0);
+        assert_eq!((look.unread, look.passed, look.cut_short), (vec![11], vec![], false));
+    }
+
+    /// A script that starts another in its place, through the same
+    /// interpreter, is that one from the next look: which of them is on
+    /// the Background list isn't the same. (Its number, its start and the
+    /// kernel's name for it are.)
+    #[test]
+    fn a_script_that_becomes_another_is_seen_as_that_one() {
+        use std::{
+            io::BufRead as _,
+            process::{Command, Stdio},
+        };
+        let dir = fixtures::scratch("olo-scripts-");
+        let train = dir.path().join("train.sh");
+        std::fs::write(&train, "echo there\nread -r _\n").unwrap();
+        std::fs::write(dir.path().join("serve.sh"), "echo here\nread -r _\nexec /bin/sh \"$1\"\n").unwrap();
+        let mut script = Command::new("/bin/sh").arg(dir.path().join("serve.sh")).arg(&train).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut said = std::io::BufReader::new(script.stdout.take().unwrap()).lines().map(Result::unwrap);
+        // SAFETY: plain getuid.
+        let uid = unsafe { libc::getuid() };
+        let pid = script.id() as i32;
+        let (mut looker, _reads) = fixture(None);
+        // (A look at that one alone: its own `/proc` entry, by a link.)
+        let proc = fixtures::scratch("olo-proc-");
+        std::os::unix::fs::symlink(format!("/proc/{pid}"), proc.path().join(pid.to_string())).unwrap();
+        let mut runs = || processes_in(proc.path(), uid, 1.0, &mut looker).procs.pop().expect("not found").runs;
+        assert_eq!(said.next().as_deref(), Some("here"));
+        let first = runs();
+        assert_eq!(first.program.name, "serve.sh");
+        assert!(Arc::ptr_eq(&first, &runs()), "read once while it is the same");
+        script.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+        assert_eq!(said.next().as_deref(), Some("there"));
+        assert_eq!(runs().program.name, "train.sh");
+        drop(script.stdin.take());
+        let _ = script.wait();
     }
 
     /// A process whose real user is root's, though its `/proc` folder is

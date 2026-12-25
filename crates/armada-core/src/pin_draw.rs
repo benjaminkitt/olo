@@ -140,7 +140,8 @@ impl ArmadaEngine {
             tree_id: pin.tree_id.clone(),
             name: pin.name.clone(),
             caps: olo_armada_proto::pin_view::cut_by_caps(&pin.view, &pin.data),
-            warnings: olo_armada_proto::pin_view::field_warnings(pin),
+            // (The project's pins read only where a link goes to another of them.)
+            warnings: olo_armada_proto::pin_view::warnings(pin, &if olo_armada_proto::pin_view::links::to_other_pins(pin) { self.db.list_pins(&pin.tree_id).unwrap_or_default() } else { Vec::new() }),
             ..PinLooked::default()
         };
         let key = (pin.tree_id.clone(), pin.name.clone());

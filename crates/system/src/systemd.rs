@@ -280,8 +280,14 @@ fn now_ms() -> u64 {
 /// `build.service`); None for one outside it (the login session's scope,
 /// where Olo runs, or the system's).
 pub fn user_unit_of(pid: i32) -> Option<String> {
-    let text = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
-    user_unit_in(text.lines().find_map(|l| l.strip_prefix("0::"))?)
+    read_user_unit(pid).ok().flatten()
+}
+
+/// `user_unit_of`, or an error where that can't be told now, which isn't
+/// the same as being outside.
+pub fn read_user_unit(pid: i32) -> std::io::Result<Option<String>> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/cgroup"))?;
+    Ok(text.lines().find_map(|l| l.strip_prefix("0::")).and_then(user_unit_in))
 }
 
 /// `user_unit_of`, from a cgroup's path.

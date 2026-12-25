@@ -37,6 +37,7 @@ use olo_kit::{ClickEvent, WindowCx};
 
 use super::*;
 use crate::message_row::MessageFrom;
+use crate::pins::PinOf;
 use crate::transfers::{Clipboard, Source};
 
 /// Whose files: the bar of a tab, or a pin's `attach` block.
@@ -46,13 +47,11 @@ pub enum AttachFor {
     Pin(PinSlot),
 }
 
-/// A pin's `attach` block: the host and project its pin is of (the app's keys for them),
-/// the pin, and the block's id.
+/// A pin's `attach` block: its pin (one made again by its name is another), and the block's
+/// id.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PinSlot {
-    pub host: String,
-    pub tree: String,
-    pub pin: String,
+    pub of: PinOf,
     pub block: String,
 }
 

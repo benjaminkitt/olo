@@ -32,7 +32,7 @@ pub use olo_app::realtime::{HARD_LIMIT_US, STUCK_LIMIT_US, demote, forget, guard
 /// set (Fedora gives its `pipewire` group the same).
 pub const MOST_PRIORITY: u32 = 70;
 
-/// Whether thread `tid` runs realtime (SCHED_FIFO or SCHED_RR;
+/// Whether thread `tid` runs realtime (SCHED_FIFO, SCHED_RR or SCHED_DEADLINE;
 /// SCHED_RESET_ON_FORK comes back OR'd in).
 pub fn is_realtime(tid: u32) -> bool {
     olo_app::realtime::is_realtime(tid as i32)

@@ -34,6 +34,7 @@ use wayland_protocols::xdg::decoration::zv1::client::{
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols::xdg::toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1, xdg_toplevel_icon_v1::XdgToplevelIconV1};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1::ZxdgOutputManagerV1, zxdg_output_v1};
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1, zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
 use super::*;
@@ -140,6 +141,7 @@ struct Client {
     shell: Option<xdg_wm_base::XdgWmBase>,
     layers: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
     inhibits: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
+    virtual_keyboards: Option<ZwpVirtualKeyboardManagerV1>,
     seat: Option<wl_seat::WlSeat>,
     wants_touch: bool,
     frame: bool,
@@ -221,6 +223,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "xdg_wm_base" => c.shell = Some(registry.bind(name, 1, qh, ())),
                 "zwlr_layer_shell_v1" => c.layers = Some(registry.bind(name, version.min(4), qh, ())),
                 "zwp_keyboard_shortcuts_inhibit_manager_v1" => c.inhibits = Some(registry.bind(name, 1, qh, ())),
+                "zwp_virtual_keyboard_manager_v1" => c.virtual_keyboards = Some(registry.bind(name, 1, qh, ())),
                 "zxdg_decoration_manager_v1" if c.frame => c.manager = Some(registry.bind(name, 1, qh, ())),
                 "wl_seat" => c.seat = Some(registry.bind(name, version.min(5), qh, ())),
                 "zwp_pointer_constraints_v1" => c.constraints = Some(registry.bind(name, 1, qh, ())),
@@ -245,6 +248,8 @@ impl Dispatch<wl_output::WlOutput, u32> for Client {
 }
 
 delegate_noop!(Client: ignore ZxdgOutputManagerV1);
+delegate_noop!(Client: ignore ZwpVirtualKeyboardManagerV1);
+delegate_noop!(Client: ignore ZwpVirtualKeyboardV1);
 
 impl Dispatch<zxdg_output_v1::ZxdgOutputV1, u32> for Client {
     fn event(c: &mut Self, _: &zxdg_output_v1::ZxdgOutputV1, event: zxdg_output_v1::Event, global: &u32, _: &Connection, _: &QueueHandle<Self>) {
@@ -859,6 +864,31 @@ impl Window {
         let inhibitor = self.client.inhibits.as_ref().expect("the server's shortcuts inhibitor").inhibit_shortcuts(&self._surface, self.client.seat.as_ref().unwrap(), &qh, ());
         self.sync(rig);
         inhibitor
+    }
+
+    /// A keyboard of its own, as one drawn on the screen has, whose keys
+    /// mean what `keymap` says.
+    pub(super) fn virtual_keyboard(&mut self, rig: &mut Rig, keymap: &str) -> ZwpVirtualKeyboardV1 {
+        let (manager, seat) = (self.client.virtual_keyboards.as_ref().unwrap(), self.client.seat.as_ref().unwrap());
+        let keyboard = manager.create_virtual_keyboard(seat, &self.queue.handle(), ());
+        self.bring_keymap(rig, &keyboard, Some(keymap));
+        keyboard
+    }
+
+    /// `keyboard`'s keys mean something else from now on, or what the
+    /// person's do.
+    pub(super) fn bring_keymap(&mut self, rig: &mut Rig, keyboard: &ZwpVirtualKeyboardV1, keymap: Option<&str>) {
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(keymap.unwrap_or_default().as_bytes()).unwrap();
+        file.write_all(&[0]).unwrap();
+        let format = if keymap.is_some() { wl_keyboard::KeymapFormat::XkbV1 } else { wl_keyboard::KeymapFormat::NoKeymap };
+        keyboard.keymap(format.into(), file.as_fd(), keymap.map_or(0, str::len) as u32 + 1);
+        self.sync(rig);
+    }
+
+    /// What it asked is on its way, and nothing has been done of it yet.
+    pub(super) fn flush(&self) {
+        self.queue.flush().unwrap();
     }
 
     pub(super) fn take_keys(&mut self, rig: &mut Rig) -> Vec<u32> {

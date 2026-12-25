@@ -261,12 +261,12 @@ impl Shown {
             return None;
         }
         let n = self.rows[..row].iter().map(|r| r.entries.len()).sum::<usize>() + index;
-        (n < crate::hints::LETTERS.len()).then(|| crate::hints::label(n))
+        crate::hints::letters().get(n).copied()
     }
 
     /// The cell lettered `c`.
     pub fn find(&self, c: char) -> Option<(usize, usize)> {
-        let n = crate::hints::LETTERS.find(c)?;
+        let n = crate::hints::letters().iter().position(|l| *l == c)?;
         let mut first = 0;
         for (r, row) in self.rows.iter().enumerate() {
             if n < first + row.entries.len() {

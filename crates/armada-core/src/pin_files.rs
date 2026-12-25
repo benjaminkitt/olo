@@ -131,6 +131,10 @@ pub(super) fn put(engine: &ArmadaEngine, caller: &CallerContext, agent: &StoredA
             return FileAnswer::refused(code, format!("{why} (it changed as the file came: nothing was kept)"));
         }
     };
+    if let Err((code, why)) = engine.pin_writable(&tree_id, pin) {
+        unlink(&folder, &item_id);
+        return FileAnswer::refused(code, why);
+    }
     let key = key_on(&there, &bare);
     let at_ms = now_ms();
     let item = Delivery {
@@ -174,13 +178,12 @@ pub(super) fn put(engine: &ArmadaEngine, caller: &CallerContext, agent: &StoredA
     FileAnswer { ok: true, size, sha256: Some(digest), item: Some(item), ..FileAnswer::default() }
 }
 
-/// Every app told the project's pins as they are now, and pin `pin`'s change counted for
-/// Activity as a set's is (a pin that gains or loses a file is a pin that changed).
+/// Pin `pin`'s change counted for Activity as a set's is (a pin that gains or loses a file is a
+/// pin that changed), then every app told the project's pins as they are now, each with how
+/// far its changes are counted.
 fn told(engine: &ArmadaEngine, tree_id: &str, pin: &PinInfo, caller: &CallerContext, agent: Option<&StoredAgent>) {
-    if let Ok(pins) = engine.db.list_pins(tree_id) {
-        engine.pins_pushed(tree_id, &pins);
-    }
     engine.pin_changed(tree_id, &pin.name, &pin.title, engine.actor_of(caller, agent));
+    let _ = engine.pins_told(tree_id);
 }
 
 /// Request `PinFileRemove`: pin `name`'s files `keys` taken off, every one or none, by its
@@ -204,12 +207,13 @@ pub(crate) fn remove(engine: &ArmadaEngine, caller: &CallerContext, tree_id: &st
     if let Some(key) = keys.iter().find(|k| !pin.files.iter().any(|f| &f.key == *k)) {
         return Err(("no_such_file".into(), format!("pin `{name}` has no file `{key}` (oa pin file {tree_id} {name} lists them): nothing was taken off")));
     }
+    engine.pin_writable(tree_id, name)?;
     let (going, staying): (Vec<PinFile>, Vec<PinFile>) = std::mem::take(&mut pin.files).into_iter().partition(|f| keys.contains(&f.key));
     pin.files = staying;
     engine.db.save_pin(&pin).map_err(dbe)?;
     forget(engine, &going);
     told(engine, tree_id, &pin, caller, asking.as_ref());
-    Ok(ResponseData::Pins(engine.db.list_pins(tree_id).map_err(dbe)?))
+    Ok(ResponseData::Pins(engine.counted_pins(tree_id).map_err(|e| e.refusal_once_kept())?))
 }
 
 /// The items of `files` gone from the host, rows and bytes.
@@ -281,10 +285,8 @@ pub(crate) fn owner_pruned(engine: &ArmadaEngine, tree_id: &str, handle: &str) -
             forget(engine, &files);
         }
     }
-    if gone > 0
-        && let Ok(pins) = engine.db.list_pins(tree_id)
-    {
-        engine.pins_pushed(tree_id, &pins);
+    if gone > 0 {
+        let _ = engine.pins_told(tree_id);
     }
     gone
 }
@@ -335,7 +337,23 @@ mod tests {
 
     /// A pin `name` of agent `by`'s (a person's set where none, given to `owner`).
     fn set(eng: &Arc<ArmadaEngine>, by: Option<&str>, name: &str, owner: Option<&str>) -> Result<Vec<PinInfo>, String> {
-        pin_request(eng, by, Request::PinSet { tree_id: "t".into(), name: name.into(), title: Some(name.into()), view: view(name), data: None, owner: owner.map(str::to_owned), wide: None, pictures: None, look: false, kind: None })
+        pin_request(
+            eng,
+            by,
+            Request::PinSet {
+                tree_id: "t".into(),
+                name: name.into(),
+                title: Some(name.into()),
+                view: view(name),
+                data: None,
+                owner: owner.map(str::to_owned),
+                wide: None,
+                pictures: None,
+                look: false,
+                kind: None,
+                board: None,
+            },
+        )
     }
 
     #[test]
@@ -425,7 +443,26 @@ mod tests {
         assert!(eng.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest: m, start_now: false } }).ok);
         let y_id = eng.db.get_agent("u", "y").unwrap().agent_id;
         let y = eng.endpoints.open(&eng, "u", "y", &y_id, false).unwrap().principal();
-        assert!(eng.handle(RpcEnvelope { id: 2, caller: CallerContext { principal: y.clone(), ..CallerContext::default() }, request: Request::PinSet { tree_id: "u".into(), name: "u-pin".into(), title: None, view: view("u"), data: None, owner: None, wide: None, pictures: None, look: false, kind: None } }).ok);
+        assert!(
+            eng.handle(RpcEnvelope {
+                id: 2,
+                caller: CallerContext { principal: y.clone(), ..CallerContext::default() },
+                request: Request::PinSet {
+                    tree_id: "u".into(),
+                    name: "u-pin".into(),
+                    title: None,
+                    view: view("u"),
+                    data: None,
+                    owner: None,
+                    wide: None,
+                    pictures: None,
+                    look: false,
+                    kind: None,
+                    board: None
+                }
+            })
+            .ok
+        );
         let other_project = pin_file(&eng, y.clone(), "u-pin", "u.txt", b"theirs", "").item.unwrap().item_id;
 
         // (What an agent is refused, before a byte: an item sent to the people, its own
@@ -478,7 +515,24 @@ mod tests {
         let mut stray = aged.clone();
         (stray.item_id, stray.owner) = ("never-named".into(), olo_armada_proto::files::DeliveryOwner::Pin { name: "docs".into(), file: Some("stray".into()) });
         eng.db.save_delivery(&stray).unwrap();
-        let pins = pin_request(&eng, Some("w"), Request::PinSet { tree_id: "t".into(), name: "docs".into(), title: None, view: Some(serde_json::json!({ "type": "picture", "picture": "s" })), data: None, owner: None, wide: None, pictures: Some(vec![olo_armada_proto::PinPictureSet { key: "s".into(), item_id: picture_of_its_own.clone() }]), look: false, kind: None }).unwrap();
+        let pins = pin_request(
+            &eng,
+            Some("w"),
+            Request::PinSet {
+                tree_id: "t".into(),
+                name: "docs".into(),
+                title: None,
+                view: Some(serde_json::json!({ "type": "picture", "picture": "s" })),
+                data: None,
+                owner: None,
+                wide: None,
+                pictures: Some(vec![olo_armada_proto::PinPictureSet { key: "s".into(), item_id: picture_of_its_own.clone() }]),
+                look: false,
+                kind: None,
+                board: None,
+            },
+        )
+        .unwrap();
         let docs = pins.iter().find(|p| p.name == "docs").unwrap();
         assert_eq!(docs.files.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), ["env-x", "from-lead.txt"], "a set took a file");
         assert!(eng.db.get_delivery("t", &item.item_id).unwrap().is_some() && eng.db.get_delivery("t", "never-named").unwrap().is_none(), "the sweep took a named file, or left one never named");

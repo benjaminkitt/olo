@@ -150,6 +150,8 @@ pub(super) struct Editor {
     task: Task,
     name: Child<TextField>,
     command: Child<TextField>,
+    /// The folder last chosen with Browse….
+    chosen: Option<String>,
     args: Child<TextField>,
     url: Child<TextField>,
     header: Child<TextField>,
@@ -202,6 +204,7 @@ impl Editor {
             task,
             target,
             command: edit(cx, "Command", ""),
+            chosen: None,
             args: edit(cx, "Arguments", "[]"),
             url: edit(cx, "URL", ""),
             header: edit(cx, "Header", "Authorization"),
@@ -277,7 +280,12 @@ impl Editor {
     fn skill(&self, preview: bool, cx: &Cx<Self>) -> Skill {
         let name = self.name.read(cx).text().trim().to_owned();
         match self.task {
-            Task::Add => Skill::Import { name, source: self.command.read(cx).text().trim().to_owned(), harnesses: programs(self.clients, &self.target.unmanaged), preview },
+            Task::Add => Skill::Import {
+                name,
+                source: crate::remote_folder_dialog::path_in(self.command.read(cx).text(), self.chosen.as_deref()).to_owned(),
+                harnesses: programs(self.clients, &self.target.unmanaged),
+                preview,
+            },
             Task::Edit => Skill::Assign { name, harnesses: programs(self.clients, &self.target.unmanaged) },
             Task::Update => Skill::Update { name, preview },
             Task::Remove => Skill::Remove { name },
@@ -640,6 +648,7 @@ impl View for Editor {
                     let last = path.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
                     self.name.update(cx, |field, cx| field.set_text(last, cx));
                 }
+                self.chosen = Some(path.clone());
                 self.command.update(cx, |field, cx| field.set_text(path, cx));
             }
             Event::Preview => {

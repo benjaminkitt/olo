@@ -20,6 +20,13 @@ pub fn conf_path(fs: &Path) -> PathBuf {
     fs.join(cores::SYSTEM_CONF.trim_start_matches('/'))
 }
 
+/// Whether the window server keeps a core to itself, by the person's
+/// settings in `config` (`Settings::keep_core`, on until they turn it off).
+pub fn chosen(config: &Path) -> bool {
+    let settings: Option<olo_protocol::Settings> = std::fs::read_to_string(config.join("app_server.json")).ok().and_then(|text| serde_json::from_str(&text).ok());
+    settings.unwrap_or_default().keep_core
+}
+
 /// The steps that keep the system's services off `kept` (`on`), or let
 /// them back, from `fs`; only what isn't so already.
 pub fn steps(on: bool, kept: &[usize], online: &[usize], fs: &Path) -> Vec<Step> {
@@ -54,12 +61,17 @@ pub fn from_the_command_line(args: &[String]) -> i32 {
         println!("This computer has fewer than {} processors online: none is kept.", cores::FEWEST);
         return 0;
     };
-    let list = cores::format_list(&kept);
+    // (Activity Monitor's numbers and the kernel's differ by one: both.)
+    let named = |cpus: &[usize]| format!("{} in Activity Monitor ({} to the kernel)", cores::activity_names(cpus), cores::format_list(cpus));
     let on = match args.first().map(String::as_str) {
         None => {
-            println!("kept: processor {list}");
+            if chosen(&olo_xdg::config_dir()) {
+                println!("kept: one core, {}", named(&kept));
+            } else {
+                println!("kept: no core (turned off in Preferences, Performance, Scheduler)");
+            }
             match cores::system_kept() {
-                Some(k) => println!("the system's services: kept off processor {}", cores::format_list(&k)),
+                Some(k) => println!("the system's services: kept off {}", named(&k)),
                 None => println!("the system's services: may run anywhere"),
             }
             return 0;
@@ -87,9 +99,9 @@ pub fn from_the_command_line(args: &[String]) -> i32 {
         }
     }
     if on {
-        println!("The system's services are kept off processor {list}, now and at every start.");
+        println!("The system's services are kept off one core, {}, now and at every start.", named(&kept));
     } else {
-        println!("The system's services may run on processor {list} again.");
+        println!("The system's services may run on every core again.");
     }
     0
 }

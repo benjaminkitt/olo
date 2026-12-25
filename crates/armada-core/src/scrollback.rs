@@ -140,8 +140,11 @@ mod tests {
         assert_eq!(status(&set(32_000, false)), Some(32_000), "the same again was refused");
 
         for tree in ["t", "docs"] {
-            let reply =
-                ask(&eng, &dana, Request::ActivityList { tree_id: tree.into(), kinds: vec![ActivityKind::People], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 });
+            let reply = ask(
+                &eng,
+                &dana,
+                Request::ActivityList { tree_id: tree.into(), kinds: vec![ActivityKind::People], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0, counts: false },
+            );
             let Some(ResponseData::Activity(page)) = reply.data else { panic!("no page for {tree}") };
             let said: Vec<_> = page.items.iter().map(|i| (i.line.as_str(), i.wording.as_deref())).collect();
             assert_eq!(

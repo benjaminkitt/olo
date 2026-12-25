@@ -899,7 +899,7 @@ impl View for ManageHostsDialog {
             if !matches!(this.mode, DialogMode::List) || this.identity_tab || this.pending_remove.is_some() {
                 return;
             }
-            if olo_kit::keys::pressed(&olo_kit_base::keys::Shortcut::command(olo_kit::keys::evdev("f")), &e.keystroke) {
+            if olo_kit::keys::pressed(&olo_kit_base::keys::command_here(olo_kit::keys::evdev("f")), &e.keystroke) {
                 this.search.update(cx, |s, cx| s.focus(cx));
             } else if e.keystroke.key == "escape" && !this.search.read(cx).text(cx).is_empty() {
                 this.search.update(cx, |field, cx| field.set_text("", cx));
@@ -944,6 +944,11 @@ mod tests {
 
     #[test]
     fn a_filtered_host_action_uses_the_visible_host_and_the_saved_identity() {
+        // (Its keys are Armada's, and the process's: in one of its own.)
+        if !crate::projects::test_host::alone_in("en", "host_dialog::tests::a_filtered_host_action_uses_the_visible_host_and_the_saved_identity") {
+            return;
+        }
+        olo_kit_base::keys::set_app_id(crate::APP_ID);
         let _lint = olo_kit::lint::Lint::new();
         let (tx, rx) = std::sync::mpsc::channel();
         let window = ManageHostsDialog::open(
@@ -984,6 +989,9 @@ mod tests {
         });
         press_key(&window, "escape");
         assert!(olo_kit::lint::nodes(&window).iter().any(|n| n.name.as_deref().is_some_and(|name| name.contains("build-box"))));
+        // (⌘F, as app_server sends it to Armada: with a Shift. The dialog matched it without.)
+        ask(&window, |_, cx| cx.headless_command_key("ctrl-shift-f")).recv_timeout(crate::projects::test_host::WAIT).unwrap();
+        assert!(ask(&window, |d, cx| d.search.read(cx).is_focused(cx)), "⌘F leaves the keyboard in the list");
         window.update(|d, cx| d.message(ManageHostsMsg::ConnectSelected, cx));
         assert_eq!(rx.recv_timeout(crate::projects::test_host::WAIT).unwrap(), (Some("b".into()), "alex".into()));
     }

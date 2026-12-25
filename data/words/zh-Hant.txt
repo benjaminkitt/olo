@@ -682,6 +682,9 @@ A screen is an Olo desktop of an agent’s own on the host, with Chrome. Setting
 A script of {} failed (code {}).
 {} 的指令稿執行失敗（代碼 {}）。
 
+A search takes up to 32 words and filters. Use fewer or shorter words.
+一次搜尋最多可包含 32 個字詞和篩選條件。請減少字詞或使用較短的字詞。
+
 A setting comes before any [repository].
 有一項設定出現在第一個 [repository] 區段之前。
 
@@ -1953,6 +1956,12 @@ Armada 已重新開始
 
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
 Armada 無法儲存其設定：此主機會保留到 Armada 結束；重新開始後會一直保留。
+
+Armada couldn’t confirm which conversation {} is in.
+Armada 無法確認 {} 目前所在的對話。
+
+Armada couldn’t confirm which conversation {} is in. Choose it in Advanced… ▸ Conversation, then try again.
+Armada 無法確認 {} 目前所在的對話。請在進階… ▸ 對話中選擇，然後重試。
 
 Armada couldn’t put the file aside: it may not write in its folder.
 Armada 無法將檔案移到一旁：它無權寫入其資料夾。
@@ -3562,6 +3571,9 @@ Claude Code and Codex started in a tab of a group whose tabs are in more than on
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
 Claude Code 透過自己的掛鉤詢問，掛鉤會在倒數計時期間保留它的回答：只有顯示其掛鉤所問內容的方塊才會被回答。
 
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+無法在此登入 Claude Code。請在已登入的程式中測試 OAuth。
+
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 即使自動核准已允許，Claude Code 仍會把一些命令留給人檢查，其中包括從根資料夾（/）刪除的命令。選擇「是」後，自動核准會在倒數計時結束後替 {} 回答「是」，這些命令會在不詢問任何人的情況下執行。
 
@@ -3687,6 +3699,9 @@ Click and hold
 
 Click pressure:
 點按壓力：
+
+Click to edit location
+按一下以編輯位置
 
 Click with two fingers for a secondary click
 雙指按下以輔助點按
@@ -3901,8 +3916,29 @@ Command palette
 Comment
 註解
 
+Comment Menu
+留言選單
+
+Comment Role Agent
+代理
+
+Comment Role Lead
+主導
+
+Comment Role Person
+人員
+
+Comment on Pin
+在釘選上留言
+
 Comment:
 註解：
+
+Comments
+留言
+
+Comment…
+留言…
 
 Compact Context
 壓縮上下文
@@ -4150,6 +4186,9 @@ Contacts
 Container images and Flatpak runtimes
 容器映像檔和 Flatpak 執行時
 
+Content filtered
+內容已篩選
+
 Contents
 內容
 
@@ -4195,6 +4234,9 @@ Cooling
 Copied
 已複製
 
+Copied a link to the pin “{}”.
+已拷貝釘選「{}」的連結。
+
 Copied a reference to {}.
 已複製對 {} 的參照。
 
@@ -4209,6 +4251,9 @@ other: 已從 {0} 的終端機複製：{1} 個字元
 
 Copied references to {n} items.
 other: 已複製 {n} 個項目的參照。
+
+Copied the pin “{}” as text.
+已將釘選「{}」拷貝為文字。
 
 Copied the reference to “{}”’s {}.
 已複製「{}」中「{}」欄位的參照。
@@ -4236,6 +4281,9 @@ Copr 專案
 
 Copy
 複製
+
+Copy Activity Reference
+複製活動參照
 
 Copy Address
 複製位址
@@ -4314,6 +4362,9 @@ Copy Version Info
 
 Copy a code no tab is waiting for
 複製沒有分頁在等待的驗證碼
+
+Copy as Text
+拷貝為文字
 
 Copy the Code That Just Came
 複製剛收到的驗證碼
@@ -4987,6 +5038,9 @@ Delete these {} backups? The space only they took is freed; files other backups 
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
 刪除此備份嗎？將釋放僅由此備份佔用的空間，其他備份共用的檔案會保留。此操作無法復原。
 
+Delete this comment?
+要刪除這則留言嗎？
+
 Delete to the line's start
 刪除至行首
 
@@ -5088,6 +5142,12 @@ Deleting {}: {} of {}
 
 Deleting…
 正在刪除…
+
+Delivered to {}
+已送達 {}
+
+Delivered to {} · {}
+已送達 {} · {}
 
 Deny
 拒絕
@@ -5776,6 +5836,9 @@ Edit
 Edit Account…
 編輯帳號…
 
+Edit Comment
+編輯留言
+
 Edit Event…
 編輯行程…
 
@@ -5954,7 +6017,7 @@ English (UK)
 英語（英國）
 
 English (US)
-英語（美國）
+英語 (美式)
 
 Enhancement
 增強功能
@@ -6598,6 +6661,9 @@ Find a free hour this week
 Find an app
 尋找應用程式
 
+Find in Pins
+在釘選中尋找
+
 Find in document
 在文稿中尋找
 
@@ -7165,8 +7231,8 @@ Give a Rex host a Token Manager of its own, with the same accounts, so Claude C
 Give a new key
 提供新金鑰
 
-Give compilers and linkers only spare memory
-編譯器和連結器只使用閒置記憶體
+Background programs give up their memory first
+背景程式最先讓出記憶體
 
 Give it a name.
 請為其命名。
@@ -7257,6 +7323,15 @@ Go to Folder…
 
 Go to:
 前往：
+
+Goes to the pin “{}”
+前往釘選「{}」
+
+Goes to “{}” in the pin “{}”
+前往釘選「{1}」中的「{0}」
+
+Goes to “{}” in this pin
+前往此釘選中的「{}」
 
 Going:
 將執行：
@@ -7411,6 +7486,9 @@ Handle
 Handle:
 使用者名稱：
 
+Handover:
+交接：
+
 Hang Up
 掛斷
 
@@ -7539,6 +7617,9 @@ Hide All
 
 Hide Chat List
 隱藏聊天清單
+
+Hide Comments
+隱藏留言
 
 Hide Deskbar
 隱藏 Deskbar
@@ -7749,6 +7830,12 @@ Keep less scrollback on {}?
 
 Keep {n} Lines
 other: 保留 {n} 行
+
+Kept for {} until it runs again
+為 {} 保留，直到它再次執行
+
+Kept for {} until they run again
+為 {} 保留，直到它們再次執行
 
 Key Type
 金鑰類型
@@ -8019,6 +8106,9 @@ Inches of Mercury
 
 Include passwords and sign-ins, sealed with a password
 包含密碼和登入資料，使用密碼加密
+
+Includes {n} files.
+other: 包含 {n} 個檔案。
 
 Includes {}. Built {}. Your windows stay open.
 包含 {}。建置於 {}。開啟的視窗會保留。
@@ -8515,6 +8605,9 @@ Its harness says it is in this one
 Launch options to remove · {}
 要移除的啟動選項 · {}
 
+Looking… ({})
+正在尋找… ({})
+
 Mail closes its window once the message being sent has gone.
 正在傳送的郵件送出後，Mail 會關閉其視窗。
 
@@ -8545,14 +8638,47 @@ New items are shared with this project’s agents.
 Next Camera
 下一台相機
 
+Next New Comment
+下一則新留言
+
+Next Pin That Asks
+下一個提問的釘選
+
 No Camera
 沒有相機
+
+No Comments Yet
+還沒有留言
+
+No Conversation
+無對話
 
 No app can use it
 任何 App 都無法使用
 
 No built-in camera
 沒有內建相機
+
+No readable transcript was found for the old conversation. The new harness starts without it, and reminders are kept.
+未找到舊對話的可讀記錄。新程式將不帶舊對話啟動，並保留提醒。
+
+Not delivered to {}
+未送達 {}
+
+Not delivered to {}: {}
+未送達 {}：{}
+
+Not delivered: {} are commands and take no messages
+未送達：{} 是命令，不接收訊息
+
+Not delivered: {} has left the project
+未送達：{} 已離開專案
+
+Not delivered: {} have left the project
+未送達：{} 已離開專案
+
+Not delivered: {} is a command and takes no messages
+未送達：{} 是命令，不接收訊息
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 不顯示。共享後，代理可用它透過 SSH 登入。
@@ -8605,11 +8731,20 @@ Olo 的相機服務正在執行（olo-camera.service）。只有按下該鍵才�
 Olo’s fan curve
 Olo 的風扇曲線
 
+Open Page
+開啟網頁
+
+Open Page…
+開啟網頁…
+
 Open Pictures Folder
 打開圖片檔案夾
 
 Open Videos Folder
 打開影片檔案夾
+
+Opens in your browser
+在瀏覽器中開啟
 
 Photo
 照片
@@ -8622,6 +8757,9 @@ Public Key
 
 Reading fields…
 正在讀取欄位…
+
+Recorded Conversation · {}
+已記錄的對話 · {}
 
 Recording {}
 正在錄製 {}
@@ -8644,11 +8782,32 @@ Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 移除此帳號會永久刪除此主機保險庫中的密碼和金鑰。
 
+Reopen
+重新打開
+
+Reopen Pin
+重新打開釘選
+
 Reply withheld
 回覆被扣留
 
 Reply withheld by the provider
 提供者扣留了回覆
+
+Reported Conversation · {}
+已回報的對話 · {}
+
+Resolve
+解決
+
+Resolve Pin
+解決釘選
+
+Resolved
+已解決
+
+Resolved by {} · {}
+由 {} 解決 · {}
 
 Reveal
 顯示
@@ -8671,6 +8830,9 @@ other: {} 的回溯緩衝區現在為 {n} 行。
 Select an item above to see its fields here.
 在上方選擇一項，以在此查看其欄位。
 
+Send Comment
+留言
+
 Setting up the Vault service…
 正在設定保險庫服務…
 
@@ -8679,6 +8841,21 @@ Share For
 
 Share with project’s agents
 與專案代理共享
+
+Show Comments
+顯示留言
+
+Show Fewer
+收合
+
+Show Pins
+顯示釘選
+
+Show the pin
+顯示釘選
+
+Show {n} More
+other: 顯示另外 {n} 項
 
 Start Recording
 開始錄製
@@ -8692,11 +8869,29 @@ That camera isn’t connected.
 The Vault service and its passwords and keys stay on this host.
 保險庫服務和其中的密碼及金鑰會保留在此主機上。
 
+The agent is no longer there.
+代理人已不存在。
+
 The camera stopped as the video started.
 影片開始時相機停止了。
 
 The host answered something else.
 主機回答了別的內容。
+
+The link couldn’t be opened.
+無法開啟連結。
+
+The new harness receives the conversation Armada recorded for {}: {}. Reminders are kept.
+新程式會收到 Armada 為 {} 記錄的對話：{}。提醒會保留。
+
+The new harness receives the conversation {} says it is in: {}. Reminders are kept.
+新程式會收到 {} 回報的目前對話：{}。提醒會保留。
+
+The new harness starts a new conversation.
+新程式會開始一段新對話。
+
+The new harness starts a new conversation. Reminders are kept.
+新程式會開始一段新對話。提醒會保留。
 
 The photo couldn’t be saved: {}
 無法儲存照片：{}
@@ -8725,6 +8920,9 @@ Stopped before anything was changed.
 Install {}, which is held back?
 要安裝被保留的 {} 嗎？
 
+The thread keeps a line that says you deleted one.
+討論中會保留一行，說明你刪除了一則留言。
+
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 更新需要 {}，但 pacman.conf（IgnorePkg 或 IgnoreGroup）或此審查保留了它。沒有它，更新無法完成。
 
@@ -8752,6 +8950,9 @@ Timer
 Timer:
 計時器：
 
+To comment on a pin, choose Comment… from the pin’s menu.
+若要在釘選上留言，請從釘選的選單中選擇「留言…」。
+
 Update Olo on this computer to see this item’s other fields here.
 在這台電腦上更新 Olo，即可在此查看此項目的其他欄位。
 
@@ -8772,6 +8973,12 @@ Clean pacman’s package cache?
 
 Websites
 網站
+
+Write a comment
+寫留言
+
+Write a comment…
+寫留言…
 
 Your account can’t read {}.
 你的帳號無法讀取 {}。
@@ -8860,8 +9067,38 @@ Update the Service
 {n} Lines
 other: {n} 行
 
+{n} changed
+other: {n} 個已更改
+
+{n} comments
+other: {n} 則留言
+
 {n} interrupted downloads
 other: {n} 個中斷的下載
+
+{n} matches
+other: {n} 個符合
+
+{n} new
+other: {n} 則新的
+
+{n} new comments
+other: {n} 則新留言
+
+{n} pins changed since you last looked
+other: 自您上次查看後有 {n} 個釘選項目變更
+
+{n} updating
+other: {n} 個正在更新
+
+{} are in the middle of a step. Each reads this when its step ends.
+{} 正在進行一個步驟。各自的步驟結束時會讀到這則。
+
+{} deleted a comment · {}
+{} 刪除了一則留言 · {}
+
+{} found
+找到 {} 個
 
 {} from {} replaces {}, which is removed.
 來自 {1} 的 {0} 取代 {2}，被取代的套件將被移除。
@@ -9579,6 +9816,84 @@ Launching…
 
 Layout:
 配置：
+
+Keyboard layout:
+鍵盤配置：
+
+Keyboard:
+鍵盤：
+
+Keyboard: {}
+鍵盤：{}
+
+This Computer: {}
+這台電腦：{}
+
+Other Layouts…
+其他配置…
+
+Keyboard Layouts
+鍵盤配置
+
+Use Layout
+使用配置
+
+Rare Layouts
+罕見配置
+
+No Layouts Found
+找不到配置
+
+Language, country or layout
+語言、國家或配置
+
+Try a language, a country or a layout’s name.
+請嘗試語言、國家或配置的名稱。
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+Olo 無法讀取這台電腦的鍵盤配置清單。
+
+{n} layouts
+other: {n} 種配置
+
+{n} layouts. Search finds rare ones too.
+other: {n} 種配置。搜尋也能找到罕見配置。
+
+{}: keyboards there use {} too.
+{}的鍵盤也使用{}。
+
+Couldn’t load {}. Olo is using {}.
+無法載入{}。Olo 正在使用{}。
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+這台電腦的配置現在是{}。Olo 下次啟動時會使用它。若要立即使用，請在上方選擇。
+
+This computer also lists {}. To use another layout, choose it above.
+這台電腦還列出了{}。若要使用其他配置，請在上方選擇。
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+這台電腦列出了{}，它無法輸入 A 到 Z。Olo 正在使用英語 (美式)。
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+這台電腦列出了{}，它們無法輸入 A 到 Z。Olo 正在使用英語 (美式)。
+
+The login screen uses this computer’s layout, {}.
+登入畫面使用這台電腦的配置：{}。
+
+This computer’s keyboard is {}
+這台電腦的鍵盤是{}
+
+Olo is set to English (US).
+Olo 目前設定為英語 (美式)。
+
+Keep English (US)
+保留英語 (美式)
+
+“{}” uses these keys on this layout.
+在此配置中，「{}」使用這些按鍵。
+
+No key types {} on this layout.
+此配置中沒有可輸入 {} 的按鍵。
 
 Lead Agent Configuration
 主導代理設定
@@ -10327,6 +10642,9 @@ Mar
 Mark
 標記
 
+Mark Activity as Read or Unread
+將活動標為已讀或未讀
+
 Mark All as Read
 全部標為已讀
 
@@ -10912,6 +11230,9 @@ Name
 Name looked up in
 網域名稱查詢用時
 
+Name or contents
+名稱或內容
+
 Name or text
 名稱或文字
 
@@ -11043,6 +11364,9 @@ New Instance
 
 New Item
 新增項目
+
+New Items
+新項目
 
 New Key
 新金鑰
@@ -11305,6 +11629,12 @@ No Jobs Yet
 No Keypad
 隱藏鍵盤區
 
+No Matching Items
+沒有符合的項目
+
+No Matching Items Yet
+尚無符合的項目
+
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete it.
 未安裝任何 Olo Agent Armada 二進位檔或 systemd 服務。已依要求保留現有的狀態資料。按一下「移除主機」可從這台電腦移除此項目，或按一下「後退」並勾選移除方塊來刪除它。
 
@@ -11355,6 +11685,9 @@ No Olo Agent Armada installation was found on this host.
 
 No Other Windows
 沒有其他視窗
+
+No Paired Devices
+沒有已配對的裝置
 
 No Project
 無專案
@@ -13591,6 +13924,12 @@ Passwords：與 1Password 同步
 Passwords’ password is used now: try again.
 現在使用 Passwords 的密碼，請再試一次。
 
+Past Month
+過去一個月
+
+Past Week
+過去一週
+
 Paste
 貼上
 
@@ -15526,6 +15865,9 @@ Save Changes
 Save File
 儲存檔案
 
+Save Files
+儲存檔案
+
 Save Group
 儲存群組
 
@@ -15778,6 +16120,9 @@ Search
 Search domains:
 搜尋網域：
 
+Search is too long
+搜尋內容過長
+
 Search:
 搜尋：
 
@@ -15789,6 +16134,9 @@ Search: name, command, user:, state:, kind:
 
 Search: names, CVEs, kind:, severity:, repo:
 搜尋：名稱、CVE、kind:、severity:、repo:
+
+Search: words, kind:, by:
+搜尋：字詞、kind:、by:
 
 Search: words, kind:, result:, since:
 搜尋：詞語、kind:、result:、since:
@@ -15844,6 +16192,9 @@ Security:
 Security…
 安全性…
 
+Seen Items
+已檢視的項目
+
 Sees this computer in
 發現本機所需時間
 
@@ -15867,6 +16218,9 @@ Select All Screens
 
 Select Last Output
 選取上次輸出
+
+Select No Activity
+取消選取活動
 
 Select None
 取消全選
@@ -18274,6 +18628,9 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 主機需要待上傳檔案清單。請重新上傳。
 
+The host is still reading its older history, once after an update. This search runs again when that is done.
+主機仍在讀取較早的歷史記錄（更新後會讀取一次）。讀取完成後，將重新執行此搜尋。
+
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 完成上傳時連線中斷。請在資料夾中檢查已上傳的檔案。
 
@@ -19309,8 +19666,8 @@ This will {} and {}.
 This will {}.
 這將{}。
 
-Those in the Background list use only spare memory. When memory runs short, they give it up first and slow down.
-「背景」列表中的這些程式只使用閒置記憶體。記憶體不足時，它們會最先讓出記憶體，並且變慢。
+They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
+記憶體不足時，它們會變慢。已在執行的程式會保留現有記憶體，直到重新啟動。
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 之後，這些終端機可以使用您的金鑰，直到 Passwords 鎖定或最後一次使用後 10 分鐘。金鑰本身留在這台電腦上。
@@ -20266,8 +20623,17 @@ Update Olo host helper
 Update Olo on the host to attach files to a pin.
 在主機上更新 Olo 即可向固定項附加檔案。
 
+Update Olo on the host to copy a reference to an item.
+在主機上更新 Olo 即可複製對項目的參照。
+
+Update Olo on the host to mark items read.
+在主機上更新 Olo 即可將項目標為已讀。
+
 Update Olo on the host to place pins.
 在主機上更新 Olo 即可放置固定項。
+
+Update Olo on the host to search Activity.
+在主機上更新 Olo 即可搜尋活動。
 
 Update Olo on this computer
 在這台電腦上更新 Olo
@@ -20278,14 +20644,23 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 在這台電腦上更新 Olo 即可在此變更這些設定。
 
+Update Olo on this computer to copy a reference to an item.
+在這部電腦上更新 Olo 即可複製對項目的參照。
+
 Update Olo on this computer to manage servers for Antigravity.
 在這台電腦上更新 Olo 即可管理 Antigravity 的伺服器。
 
 Update Olo on this computer to manage servers for Pi.
 在這台電腦上更新 Olo 即可管理 Pi 的伺服器。
 
+Update Olo on this computer to mark items read.
+在這部電腦上更新 Olo 即可將項目標為已讀。
+
 Update Olo on this computer to place pins.
 請更新這部電腦上的 Olo 以放置釘選項目。
+
+Update Olo on this computer to search Activity.
+在這部電腦上更新 Olo 即可搜尋活動。
 
 Update Olo on this host to export non-adjacent actions.
 若要匯出不連續的操作，請更新此主機上的 Olo。
@@ -20299,14 +20674,23 @@ Update Olo on {} to attach files to a pin.
 Update Olo on {} to change these here.
 在 {} 上更新 Olo 即可在此變更這些設定。
 
+Update Olo on {} to copy a reference to an item.
+在 {} 上更新 Olo 即可複製對項目的參照。
+
 Update Olo on {} to manage servers for Antigravity.
 在 {} 上更新 Olo 即可管理 Antigravity 的伺服器。
 
 Update Olo on {} to manage servers for Pi.
 在 {} 上更新 Olo 即可管理 Pi 的伺服器。
 
+Update Olo on {} to mark items read.
+在 {} 上更新 Olo 即可將項目標為已讀。
+
 Update Olo on {} to place pins.
 在 {} 上更新 Olo 即可放置固定項。
+
+Update Olo on {} to search Activity.
+在 {} 上更新 Olo 即可搜尋活動。
 
 Update Olo on “{}” to clear a screen’s history from here.
 請更新「{}」上的 Olo，才能從這裡清除螢幕的歷史記錄。
@@ -23251,6 +23635,9 @@ the login service didn’t answer in time
 the newest {}
 最新的 {}
 
+the newest {} found
+找到的最新 {} 項
+
 the package {}
 套件 {}
 
@@ -23635,6 +24022,9 @@ other: {n} 個代理的通訊端位於某個登入的執行階段資料夾中，
 {n} archived items aren’t
 other: {n} 個封存項目
 
+{n} are new.
+other: {n} 項是新的。
+
 {n} backups
 other: {n} 份備份
 
@@ -23800,6 +24190,9 @@ other: 另有 {n} 項正在等待
 {n} need you
 other: {n} 個待處理
 
+{n} new
+other: {n} 項新內容
+
 {n} new items in Activity
 other: 「活動」中有 {n} 個新項目
 
@@ -23859,9 +24252,6 @@ other: {n} 個釘選項目在等您
 
 {n} pins wait for your answer
 other: {n} 個釘選項目等待您的回答
-
-{n} pins you haven’t seen
-other: {n} 個您尚未查看的釘選項目
 
 {n} playing and shown on AirPlay receivers. Click to pause or stop them.
 other: AirPlay 接收器上有 {n} 項正在播放或顯示。點按暫停或停止。
@@ -24427,6 +24817,9 @@ other: {n} 個工作中
 {} for the next {} hours
 未來 {1} 小時{0}
 
+{} found so far
+目前找到 {} 項
+
 {} found · {} items searched · {}
 已找到 {} 項 · 已搜尋 {} 項 · {}
 
@@ -24633,6 +25026,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
 {} 正在獨占輸入裝置。它接管的滑鼠透過虛擬指標移動，這裡的設定對其無效。
+
+{} is in the middle of a step. It reads this when the step ends.
+{} 正在進行一個步驟。步驟結束時會讀到這則。
 
 {} is installed
 已安裝 {}
@@ -25165,6 +25561,9 @@ other: {} 將此主機的回溯緩衝區設為 {n} 行。
 {} starts with these the next time it starts: it isn’t restarted for them.
 {} 下次啟動時會使用這些設定：不會為此重新啟動。
 
+{} starts without the old conversation. Its reminders are kept.
+{} 將不帶舊對話啟動。其提醒會保留。
+
 {} stayed in the Trash.
 仍留在垃圾桶中：{}。
 
@@ -25353,6 +25752,9 @@ other: {} 將此主機的回溯緩衝區設為 {n} 行。
 
 {} {}, {}, {}
 {2}年{0}{1}日 {3}
+
+{} · edited
+{} · 已編輯
 
 {} · the fan service is stopped
 {} · 風扇服務已停止
@@ -29902,8 +30304,8 @@ Give the Desktop Its Share
 The desktop and background work are kept apart
 桌面和背景工作已分開
 
-This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
-這個工作階段已分為兩組。您可以限制編譯器和連結器只使用桌面空出的處理器和記憶體（{}中的「{}」）。
+This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
+這個工作階段已分為兩組。您可以限制背景程式只使用桌面空出的處理器和記憶體（{}中的「{}」）。
 
 The session delegation setting is installed
 已安裝工作階段委派設定
@@ -29911,11 +30313,11 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 這個工作階段開始時還沒有這項設定，或登入畫面略過了分組。請從 Olo 登入畫面重新登入。若仍未分組，請查看日誌中的原因（journalctl -t olo-login）。
 
-Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
-Olo 登入畫面可將工作階段分為桌面和背景工作兩組。編譯器和連結器只在處理器閒置時執行，記憶體不足時會先釋出記憶體（{}中的「{}」）。修正後會寫入登入工作階段的設定，讓 systemd 保留分組。新工作階段才會生效，請重新登入或重新開機。
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo 登入畫面可將工作階段分為桌面和背景工作兩組。背景程式只在處理器閒置時執行，記憶體不足時會先釋出記憶體（{}中的「{}」）。修正後會寫入登入工作階段的設定，讓 systemd 保留分組。新工作階段才會生效，請重新登入或重新開機。
 
-Builds can't be kept apart from the desktop
-無法將建置與桌面分開
+Background programs can't be kept apart from the desktop
+無法將背景程式與桌面分開
 
 Let Olo Divide Sessions
 允許 Olo 將工作階段分組
@@ -29983,14 +30385,14 @@ From an earlier login, until you log out. Intel's driver gives its drawing the h
 From an earlier login, until you log out.
 先前登入時取得的權限持續到登出。
 
-Processor {} is kept for the window server
-處理器 {} 已保留給視窗伺服器
+One core is kept for the window server
+已為視窗伺服器保留一個核心
 
 Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
 每次按鍵和每個畫面都由 app_server 的主迴圈和輸入執行緒處理。它們獨佔這個核心。您的程式和系統服務在其他核心上執行。
 
-Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
-處理器 {} 保留給 app_server 的主迴圈和輸入執行緒（{}）。您的程式在其他處理器上執行，但更新、索引和建置等系統服務仍可在這裡執行。修正後會移走現有服務，讓 systemd 以後在其餘 {} 個處理器上啟動服務。
+One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+一個核心（活動監視器中的 {}）保留給 app_server 的主迴圈和輸入執行緒（{}）。您的程式在其他處理器上執行，但更新、索引和建置等系統服務仍可在這裡執行。修正後會移走現有服務，讓 systemd 以後在其餘 {} 個處理器上啟動服務。
 
 The system's services can run on the window server's core
 系統服務可以在視窗伺服器的核心上執行
@@ -29998,14 +30400,14 @@ The system's services can run on the window server's core
 No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
 視窗伺服器已不再保留核心（{}），但 systemd 仍只在其他處理器上啟動系統服務。修正後會允許服務使用全部處理器。
 
-The system's services are kept off processor {}
-系統服務不能使用處理器 {}
+The system's services are kept off one core
+系統服務不能使用其中一個核心
 
 Let Them Back
 允許使用此核心
 
-The system's services are still kept off it.
-系統服務仍無法使用這個核心。
+The system’s services are still kept off one core.
+系統服務仍無法使用其中一個核心。
 
 Now: {} is scheduling.
 目前的排程器為 {}。
@@ -33127,6 +33529,9 @@ Keep only the latest matching notification
 Layout
 佈局
 
+Let go at a side for half the screen, in a corner for a quarter, or at the top for all of it.
+在側邊放開佔半個螢幕，在角落放開佔四分之一，在頂端放開佔滿整個螢幕。
+
 Main windows:
 主視窗數量：
 
@@ -33186,6 +33591,9 @@ Show the placement guide when dragging a tab
 
 Skip spacing for a single auto-tiled window
 自動並排時若只有一個視窗則不留間距
+
+Snap at screen edges
+在螢幕邊緣貼齊
 
 Spacing
 間距
@@ -34300,14 +34708,77 @@ Edit List…
 The nice value lasts until each program exits.
 nice 值會持續生效，直到各程式結束。
 
+Programs they start count too. You can also add one in Activity Monitor.
+它們啟動的程式也算在內。您也可以在活動監視器中加入程式。
+
+Limit background programs to some of the cores
+限制背景程式只使用部分核心
+
+Performance cores
+效能核心
+
+Efficiency cores
+節能核心
+
+Background programs need at least one core.
+背景程式至少需要一個核心。
+
+Other programs can use these cores too.
+其他程式也可以使用這些核心。
+
+Other programs can use these cores too. One more performance core is kept for the window server.
+其他程式也可以使用這些核心。另有一個效能核心保留給視窗伺服器。
+
+Other programs can use these cores too. One more core is kept for the window server.
+其他程式也可以使用這些核心。另有一個核心保留給視窗伺服器。
+
+These settings can’t be read or changed. Repair or remove {}.
+無法讀取或變更這些設定。請修復或移除 {}。
+
+Your programs can use every core.
+您的程式可以使用所有核心。
+
+CPU {}
+CPU {}
+
+CPUs {} and {}
+CPU {} 和 {}
+
+started by {}
+由 {} 啟動
+
+background work started by {}
+由 {} 啟動的背景工作
+
+background work (by its name)
+背景工作（依名稱）
+
+a terminal's job, busy for a minute and more
+持續忙碌一分鐘以上的終端機工作
+
+Core limit
+核心限制
+
+As background work, it runs only on {}.
+作為背景工作，它只在 {} 上執行。
+
+CPUs {}
+CPU {}
+
+{} ({}): {}, as {}
+{}（{}）：{}，原因：{}
+
+Added to the Background list, but Olo isn’t lowering background work now. Turn that on?
+已加入「背景」列表，但 Olo 目前沒有降低背景工作的優先順序。要開啟此功能嗎？
+
 Condition:
 條件：
 
 LAVD favors short waits but may slow the desktop during heavy builds.
 LAVD 可縮短等待時間，但在大型建置期間可能使桌面變慢。
 
-Reserved processors: {}
-保留的處理器：{}
+One core is kept. Activity Monitor shows it as {}.
+已預留一個核心。活動監視器將其顯示為 {}。
 
 Turn this off if the pointer or keyboard stops responding.
 如果指標或鍵盤沒有回應，請關閉此項。
@@ -36585,3 +37056,453 @@ other: 鎖定後有 {n} 次遠端工作階段
 
 {}, {} to {}, {}
 {}，{} 至 {}，{}
+
+Only a file can be shown in Quick Look.
+快速查看只能顯示檔案。
+
+Home on {}
+{} 上的個人資料夾
+
+Not connected to {}.
+未連線到 {}。
+
+Find stopped: {}
+尋找已停止：{}
+
+Find couldn’t start.
+無法開始尋找。
+
+The host stopped answering partway through the download.
+下載途中主機停止回應。
+
+The host sent something a download can’t read.
+主機傳送了下載無法讀取的內容。
+
+The host sent a file it didn’t list.
+主機傳送了一個未列出的檔案。
+
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+檔案的 SHA-256 與主機傳送的不符。未下載任何內容。
+
+“{}” couldn’t be replaced: {}
+無法替換「{}」：{}
+
+“{}” couldn’t be put in place: {}.
+無法將「{}」放到位置：{}。
+
+Couldn’t start the download.
+無法開始下載。
+
+{} Info
+{} 資訊
+
+Find on {}
+在 {} 上尋找
+
+Folder · more than {} items
+資料夾 · 超過 {} 項
+
+Quick Look downloads the file to this computer first.
+快速查看會先將檔案下載到這台電腦。
+
+Downloading from {}…
+正在從 {} 下載…
+
+Not enough room on this computer to download it.
+這台電腦沒有足夠的空間下載它。
+
+Couldn’t download “{}”
+無法下載「{}」
+
+Olo Viewer isn’t on this computer.
+這台電腦上沒有 Olo Viewer。
+
+Some files changed on the host while they were read and weren’t copied: {}.
+部分檔案在讀取期間於主機上有所變更，未複製：{}。
+
+Some items weren’t copied (a device, a socket or a pipe): {}.
+部分項目未複製（裝置、通訊端或管道）：{}。
+
+The originals stay on the host.
+原始項目仍留在主機上。
+
+Some originals stay on the host: {}. The others are in its Trash.
+部分原始項目仍留在主機上：{}。其他項目在主機的垃圾桶裡。
+
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+「{}」在複製後於主機上有所變更。較新的版本在主機的垃圾桶裡。
+
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+部分項目在複製後於主機上有所變更。較新的版本在主機的垃圾桶裡：{}。
+
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+已複製，但主機將原始項目移到垃圾桶時連線中斷。部分項目可能仍在檔案夾中。
+
+“{}” has a name that can’t be sent to the host.
+「{}」的名稱無法傳送到主機。
+
+Not every item was copied, so the originals stay on the host.
+並非所有項目都已複製，因此原始項目仍留在主機上。
+
+Update Olo on {} to change files here.
+在 {} 上更新 Olo 即可在此變更檔案。
+
+Update Olo on this computer to change files here.
+在這台電腦上更新 Olo 即可在此變更檔案。
+
+Files can be changed only inside the home folder on {}.
+只能變更 {} 上個人資料夾內的檔案。
+
+Files can be changed only inside the home folder on this computer.
+只能變更這台電腦上個人資料夾內的檔案。
+
+Only items in the home folder can be changed here.
+此處只能變更個人資料夾中的項目。
+
+Empty the Trash on {}?
+要清空 {} 上的垃圾桶嗎？
+
+Empty the Trash on this computer?
+要清空這台電腦上的垃圾桶嗎？
+
+The items in it are deleted for good.
+其中的項目將被永久刪除。
+
+The Trash is empty.
+垃圾桶是空的。
+
+Only items in the home folder can be copied.
+只能複製個人資料夾中的項目。
+
+{} names are already taken.
+有 {} 個名稱已被使用。
+
+Couldn’t copy “{}” from {}
+無法複製「{}」（來自 {}）
+
+{} of {} items
+{} / {} 項
+
+Items of another host can’t be copied here. Copy them to this computer first.
+其他主機的項目無法複製到這裡。請先將它們複製到這台電腦。
+
+Uploaded, but these couldn’t be moved to the Trash here: {}
+已上傳，但以下項目無法在此移到垃圾桶：{}
+
+Not every item was uploaded, so the originals stay on this computer.
+並非所有項目都已上傳，因此原始項目仍留在這台電腦上。
+
+Update Olo on {} to find files.
+在 {} 上更新 Olo 即可尋找檔案。
+
+Update Olo on {} to make folders.
+在 {} 上更新 Olo 即可新增資料夾。
+
+Update Olo on this computer to make folders.
+在這台電腦上更新 Olo 即可新增資料夾。
+
+Folders can be made only inside the home folder on {}.
+只能在 {} 上的個人資料夾內新增資料夾。
+
+Folders can be made only inside the home folder on this computer.
+只能在這台電腦上的個人資料夾內新增資料夾。
+
+The host gave an unexpected reply.
+主機的回覆出乎意料。
+
+Indexing the home folder on {}. Results may be incomplete.
+正在為 {} 上的個人資料夾建立索引。結果可能不完整。
+
+Empty Trash…
+清空垃圾桶…
+
+More than {} items
+超過 {} 項
+
+Couldn’t copy from {}: {}
+無法從 {} 複製：{}
+
+A name can’t contain “/”.
+名稱不能包含「/」。
+
+Couldn’t make a folder here: {}
+無法在此新增資料夾：{}
+
+Folder · {n} items
+other: 資料夾 · {n} 項
+
+The {n} items in it are deleted for good.
+other: 其中的 {n} 個項目將被永久刪除。
+
+Copying
+正在複製
+
+Moving
+正在移動
+
+Duplicating
+正在製作副本
+
+Changing Files
+正在變更檔案
+
+Copy Queued
+複製已排入佇列
+
+Move Queued
+移動已排入佇列
+
+Duplicate Queued
+製作副本已排入佇列
+
+Download Queued
+下載已排入佇列
+
+Empty Trash Queued
+清空垃圾桶已排入佇列
+
+Change Queued
+變更已排入佇列
+
+Copy Name Conflicts
+複製名稱衝突
+
+Move Name Conflicts
+移動名稱衝突
+
+Download Name Conflicts
+下載名稱衝突
+
+Undo in File Manager
+在檔案管理器中復原
+
+Redo in File Manager
+在檔案管理器中重做
+
+Calculating…
+正在計算…
+
+Host:
+主機：
+
+Owner:
+擁有者：
+
+Cut Files
+剪下檔案
+
+Created:
+建立時間：
+
+Modified:
+修改時間：
+
+Permissions:
+權限：
+
+Link to:
+連結目標：
+
+A path in this download is longer than 4,096 bytes.
+此次下載中有路徑超過 4,096 位元組。
+
+New folders can be made only in your home on this host.
+只能在此主機上您的個人資料夾內新增資料夾。
+
+Nothing was replaced, because the host’s Trash can’t be used. {}
+主機的垃圾桶無法使用，因此未取代任何內容。{}
+
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+此資料夾與主機的垃圾桶不在同一磁碟上，因此未取代任何內容。請改選「保留兩者」。
+
+That’s more than {} items at once. Choose fewer.
+一次超過了 {} 個項目。請少選一些。
+
+The Trash on this host can’t be made: {}.
+無法建立此主機上的垃圾桶：{}。
+
+The Trash on this host can’t be opened: {}
+無法打開此主機上的垃圾桶：{}
+
+The Trash on this host can’t take a record: {}.
+此主機上的垃圾桶無法寫入記錄：{}。
+
+The Trash on this host has no free name left for it.
+此主機上的垃圾桶中已沒有可用的名稱。
+
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+此主機上的垃圾桶指向您的個人資料夾之外，因此不會從這裡移入任何內容。
+
+The Trash’s own folders can’t be changed from here.
+垃圾桶本身的資料夾無法從這裡變更。
+
+The folder couldn’t be made: {}.
+無法建立資料夾：{}。
+
+The host couldn’t finish the download. {}.
+主機未能完成下載。{}。
+
+The host couldn’t read what was asked of it. Start the download again.
+主機無法讀取要求。請重新開始下載。
+
+The host’s list of the items to download is damaged, so nothing was downloaded.
+主機傳來的下載項目清單已損壞，因此未下載任何內容。
+
+The record of where “{}” came from is damaged.
+「{}」原位置的記錄已損壞。
+
+There’s already an item named “{}” in this folder.
+此資料夾中已有名為「{}」的項目。
+
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+原位置已有名為「{}」的項目，因此已將其留在垃圾桶中。
+
+There’s no Trash on this host yet.
+此主機上還沒有垃圾桶。
+
+There’s no free name left for “{}” in this folder.
+此資料夾中已沒有可供「{}」使用的名稱。
+
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+沒有「{}」原位置的記錄，因此無法放回：{}。
+
+There’s nothing at {}.
+{} 處沒有任何內容。
+
+This download has more than 100,000 items. Download fewer at a time.
+此次下載超過 100,000 個項目。請分批下載。
+
+This download has more than 128 folder levels. Download a folder farther down.
+此次下載的資料夾超過 128 層。請下載更深一層的資料夾。
+
+This download has more than 32 MiB of names. Download fewer at a time.
+此次下載的名稱總計超過 32 MiB。請分批下載。
+
+This download is more than 16 TiB. Download fewer at a time.
+此次下載超過 16 TiB。請分批下載。
+
+This host’s home can’t be opened: {}.
+無法打開此主機上的個人資料夾：{}。
+
+Where “{}” came from is on another disk now, so it was left in the Trash.
+「{}」的原位置現在在另一個磁碟上，因此已將其留在垃圾桶中。
+
+You don’t have permission to make a folder in ~/{}.
+您沒有在 ~/{} 中建立資料夾的權限。
+
+You don’t have permission to open {}.
+您沒有打開 {} 的權限。
+
+Your home folder itself can’t be changed from here.
+個人資料夾本身無法從這裡變更。
+
+Your whole home can’t be downloaded at once. Choose the items in it.
+無法一次下載整個個人資料夾。請選擇其中的項目。
+
+{} isn’t in a folder: part of the way there is a file.
+{} 不在資料夾中：路徑中有一部分是檔案。
+
+{} leads out of your home, to {}: only your home on this host is shown here.
+{} 指向您的個人資料夾之外的 {}：此處只顯示此主機上您的個人資料夾。
+
+{} leads through links that go round in a loop.
+{} 經過的連結形成了迴圈。
+
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{} 已不再是資料夾，因此無法將「{}」放回那裡。
+
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+~/{} 不是資料夾，因此無法使用此主機上的垃圾桶。
+
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+「{}」來自 {}，在此主機上您的個人資料夾之外，因此不會從這裡放回。
+
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+「{}」不能用作名稱：名稱不能包含「/」，不能是「.」或「..」，且最長 255 位元組。
+
+“{}” can’t be copied into itself.
+無法將「{}」複製到其自身之中。
+
+“{}” can’t be moved into itself.
+無法將「{}」移動到其自身之中。
+
+“{}” changed as it was copied.
+「{}」在複製時發生了變更。
+
+“{}” couldn’t be copied: {}.
+無法複製「{}」：{}。
+
+“{}” couldn’t be moved to the Trash: {}.
+無法將「{}」移到垃圾桶：{}。
+
+“{}” couldn’t be moved: {}.
+無法移動「{}」：{}。
+
+“{}” couldn’t be put back: {}.
+無法放回「{}」：{}。
+
+“{}” couldn’t be removed: {}.
+無法移除「{}」：{}。
+
+“{}” couldn’t be renamed: {}.
+無法重新命名「{}」：{}。
+
+“{}” holds another disk’s folder, so it isn’t removed from here.
+「{}」包含另一個磁碟的資料夾，因此不會從這裡移除。
+
+“{}” holds folders nested more than 128 deep.
+「{}」包含巢狀超過 128 層的資料夾。
+
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+「{}」包含巢狀超過 256 層的資料夾，因此不會從這裡移除。
+
+“{}” is in the Trash already.
+「{}」已在垃圾桶中。
+
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+「{}」與您個人資料夾的垃圾桶不在同一磁碟上，因此無法移到垃圾桶。
+
+“{}” isn’t in the Trash any more.
+「{}」已不在垃圾桶中。
+
+“{}” isn’t the item it was, so it was left as it is.
+「{}」已不是原來的項目，因此保持原樣。
+
+The first {} items found. Type more to narrow the search.
+找到的前 {} 個項目。繼續輸入可縮小搜尋範圍。
+
+The names of these items are too long to send together. Choose fewer.
+這些項目的名稱過長，無法一起傳送。請少選一些。
+
+Some items couldn’t be read on the host and weren’t copied: {}.
+部分項目在主機上無法讀取，未複製：{}。
+
+Couldn’t copy from {}. Copy the items there again.
+無法從 {} 複製。請在那裡重新複製這些項目。
+
+Update Olo on this computer to find files.
+在這台電腦上更新 Olo 即可尋找檔案。
+
+Indexing the home folder. Results may be incomplete.
+正在為個人資料夾建立索引。結果可能不完整。
+
+Not connected to this computer.
+未連線到這台電腦。
+
+Couldn’t copy “{}”
+無法複製「{}」
+
+No items
+沒有項目
+
+{} couldn’t be read: {}.
+無法讀取 {}：{}。
+
+“{}” can’t be moved to the Trash: its path is too long.
+無法將「{}」移到垃圾桶：路徑過長。
+
+They couldn’t be read there.
+other: 在主機上無法讀取。
+
+They changed while they were read.
+other: 讀取時發生了變更。

@@ -1,0 +1,54 @@
+{
+  "title": "Long and look-alike addresses",
+  "view": {
+    "type": "column",
+    "children": [
+      {
+        "type": "text",
+        "text": "A long address wraps where it must: https://example.org/a/very/long/path/that/goes/on/and/on/past/the/width/of/a/narrow/pin?with=a&query=string&and=more#and-a-fragment"
+      },
+      {
+        "type": "text",
+        "text": "Words that look like an address show the site they open: [example.org](https://example.net/login), [docs.example.org/help](https://example.org/help)."
+      },
+      {
+        "type": "text",
+        "text": "A host that isn't plain ASCII: [the café's menu](https://café.example/menu)."
+      },
+      {
+        "type": "text",
+        "tone": "warning",
+        "text": "The mirror at https://mirror.example.org is behind by a day."
+      },
+      {
+        "type": "grid",
+        "columns": [
+          {
+            "title": "Issue",
+            "share": 1
+          },
+          {
+            "title": "State",
+            "share": 2
+          }
+        ],
+        "rows": [
+          {
+            "key": "i96",
+            "cells": [
+              "[#96](https://example.org/issues/96)",
+              "Shipped"
+            ]
+          },
+          {
+            "key": "i112",
+            "cells": [
+              "[#112](https://example.org/issues/112)",
+              "In review"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

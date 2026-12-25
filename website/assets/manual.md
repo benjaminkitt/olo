@@ -71,6 +71,8 @@ You do not need to memorise anything before you begin. Most chapters include a s
 
 Olo ships with the Mac keyboard profile. In it, ⌘ is the Super key (carrying the Windows logo on most PC keyboards), and Caps Lock acts as a second Control key. Every shortcut in this guide uses that default profile. Prefer Windows or BeOS bindings? Open **Preferences ▸ Keyboard** to switch profiles, enable opening the command palette with a single tap of ⌘, or click Save As… to keep a customised profile under its own name; edit any binding under Shortcuts.
 
+Olo starts on the keyboard layout your computer is set to. To use another, open **Preferences ▸ Keyboard ▸ Typing** and choose it from Keyboard layout; Other Layouts… there searches every layout by language, country or name. Shortcuts go by the letter, so on Dvorak ⌘C is the key that types C.
+
 - **Bold** and **▸**: Names you see on screen and menu paths, such as **File ▸ New Folder**.
 - ⌘Space and `code`: Key combinations to press (modifiers in ⌃ ⌥ ⇧ ⌘ order) and text you type.
 - **Figure 2-1** and **(page 11)**: Numbered screenshots (one with the mark at the end of its caption opens whole) and page cross-references.
@@ -143,7 +145,7 @@ In **Deskbar**’s tray, each workspace chooses Standard, **Focus** (⌃⌥⌘O,
 
 > **Tip:** Reach any button without a mouse
 >
-> Tick Press Control twice for keyboard hints in **Preferences ▸ Keyboard ▸ Shortcuts**, then press ⌃ twice. Yellow key caps appear over every control; type a letter to pick it, or press Esc to clear them.
+> Tick Press Control twice for keyboard hints in **Preferences ▸ Keyboard ▸ Typing**, then press ⌃ twice. Yellow key caps appear over every control; type a letter to pick it, or press Esc to clear them.
 
 ## Chapter 2. Files, Folders and Finding Things
 

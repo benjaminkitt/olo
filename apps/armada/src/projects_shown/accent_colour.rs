@@ -17,6 +17,9 @@ fn painted_answer(trees: &Mutex<Vec<TreeSummary>>, keeps: bool, request: &Reques
         Request::DaemonStatus => ResponseData::DaemonStatus(status),
         Request::ProfileGet { .. } => ResponseData::Profile(profile),
         Request::TreeList => ResponseData::Trees(trees.lock().unwrap().clone()),
+        // (Asked for Activity by the window, of a host that has none. An Ok is no answer to it:
+        // the window says so, over whatever a test waits to see.)
+        Request::DeliveryList { .. } => ResponseData::Deliveries(Vec::new()),
         Request::ProjectEdit { tree_id, accent: Some(colour), .. } => {
             let mut trees = trees.lock().unwrap();
             for tree in trees.iter_mut().filter(|t| t.tree_id == *tree_id) {

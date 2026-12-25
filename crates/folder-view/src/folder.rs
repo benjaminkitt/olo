@@ -352,7 +352,11 @@ pub enum FolderMsg {
         win: u64,
         from: PathBuf,
         dest: PathBuf,
+        /// Its host's, as it was asked ([`crate::Holder::connection_of`]).
+        connection: Option<u64>,
         paths: Vec<PathBuf>,
+        /// Cut, to be moved.
+        cut: bool,
     },
     /// A drag out of it is over.
     DragOver,
@@ -372,19 +376,26 @@ pub struct InPane {
     /// `within`'s full path on its host (`/home/sam`): a full path typed inside it is taken
     /// as from it.
     pub within_full: String,
-    /// Whether its app changes files there yet (a new folder, a name, a drop, the Trash):
+    /// Whether its app changes files there (a new folder, a name, a drop, the Trash):
     /// where not, nothing in the view asks it to.
     pub changes: bool,
     /// Take incoming file copies while all of the other edit commands are off.
     pub incoming_files: bool,
+    /// Whether its app shows what is selected there (Quick Look, Get Info).
+    pub looks: bool,
+    /// Whether its app finds files there (Edit ▸ Find…).
+    pub finds: bool,
     /// Its host's name as the person knows it, in the navigator's chip (its address has
     /// the host's id).
     pub host: String,
 }
 
 /// What a view held in a pane ([`InPane`]) never asks of its app while it changes nothing.
-const PANE_CHANGES: &[&str] =
-    &["new-folder", "rename", "duplicate", "link", "undo", "redo", "trash", "remote-delete", "restore", "empty-trash", "cut", "copy", "paste", "paste-into", "older-versions"];
+const PANE_CHANGES: &[&str] = &["new-folder", "rename", "duplicate", "undo", "redo", "trash", "restore", "empty-trash", "cut", "copy", "paste", "paste-into", "go-trash", "upload"];
+
+/// Where a pane's Trash is, in the folder it is kept within (the freedesktop Trash of its
+/// host's account).
+const PANE_TRASH: &str = ".local/share/Trash/files";
 
 /// What only a window of its own on this computer does (its own windows, this computer's
 /// places, Tracker's and Rex's own windows): never asked in a pane.
@@ -399,13 +410,12 @@ const PANE_NEVER: &[&str] = &[
     "rex-selected",
     "go-desktop",
     "go-root",
-    "go-trash",
     "favorite-on",
     "favorite-off",
-    "find",
-    "quick-look",
-    "info",
     "navigator",
+    "link",
+    "older-versions",
+    "remote-delete",
 ];
 
 pub struct FolderWin {
@@ -655,16 +665,50 @@ impl FolderWin {
     /// What a pane offers in its window's menu of it (Olo Agent Armada's Files menu): each
     /// item's command `prefix` and the view's own, for the window to hand back to
     /// [`Self::run`]; what it can't do there now dimmed, the view and Show Hidden Files
-    /// checked as they are.
-    pub fn pane_menu(&self, title: &str, prefix: &str) -> Menu {
+    /// checked as they are. `upload` puts the window's own items (Upload…) after the
+    /// Trash's, and `note` says under the first item that changes files why they're off.
+    pub fn pane_menu(&self, title: &str, prefix: &str, upload: impl FnOnce(Menu) -> Menu, note: Option<String>) -> Menu {
         let c = |command: &str| format!("{prefix}{command}");
         let has_sel = !self.current().1.selected.is_empty();
-        Menu::new(title.to_owned())
+        let one = self.current().1.selected.len() == 1;
+        let (changes, looks) = self.pane.as_ref().map_or((false, false), |p| (p.changes, p.looks));
+        let dir = self.current_dir();
+        let (in_trash, trash_top) = match self.pane_trash() {
+            Some(trash) => (fs::starts_with_dir(&dir, &trash), dir == trash),
+            None => (false, false),
+        };
+        let mut menu = Menu::new(title.to_owned()).item("New Folder", c("new-folder")).shift_key("n").enabled(changes && !in_trash);
+        if let Some(note) = note {
+            menu = menu.note(note);
+        }
+        menu = menu
+            .separator()
             .item("Open", c("open"))
             .key("o")
             .enabled(has_sel)
             .item("Open Parent", c("parent"))
             .key("up")
+            .separator()
+            .item("Quick Look", c("quick-look"))
+            .key("y")
+            .enabled(looks && one)
+            .item("Get Info", c("info"))
+            .key("i")
+            .enabled(looks)
+            .separator()
+            .item("Edit Name", c("rename"))
+            .key("e")
+            .enabled(changes && one && !in_trash)
+            .item("Duplicate", c("duplicate"))
+            .key("d")
+            .enabled(changes && has_sel && !in_trash)
+            .separator();
+        menu = if in_trash {
+            menu.item("Restore", c("restore")).enabled(changes && has_sel && trash_top).item("Empty Trash…", c("empty-trash")).enabled(changes)
+        } else {
+            menu.item("Move to Trash", c("trash")).enabled(changes && has_sel)
+        };
+        upload(menu.separator())
             .separator()
             .item("Back", c("back"))
             .key("[")
@@ -675,6 +719,8 @@ impl FolderWin {
             .item("Edit Location", c("edit-location"))
             .shift_key("g")
             .item("Home", c("go-home"))
+            .item("Trash", c("go-trash"))
+            .enabled(changes)
             .separator()
             .item("Icon View", c("view-icons"))
             .key("1")
@@ -692,6 +738,27 @@ impl FolderWin {
             .item("Show Hidden Files", c("hidden"))
             .checked(self.hidden)
             .item("Refresh", c("reload"))
+    }
+
+    /// Where a pane's Trash is (none where it is no pane, or one that changes nothing).
+    pub fn pane_trash(&self) -> Option<PathBuf> {
+        let pane = self.pane.as_ref().filter(|p| p.changes)?;
+        Some(PANE_TRASH.split('/').fold(pane.within.clone(), |dir, name| fs::join_name(&dir, name)))
+    }
+
+    /// Whether Cut, Copy and Paste have something to act on in a pane that changes files, for
+    /// its window's Edit menu (whether anything is there to paste is the window's to say).
+    /// Nothing is cut from its Trash or pasted there, as its items' own menu has it.
+    pub fn pane_clipboard(&self) -> (bool, bool, bool) {
+        let takes = self.pane_takes_items();
+        let copy = self.pane.as_ref().is_some_and(|p| p.changes) && !self.current().1.selected.is_empty();
+        (copy && takes, copy, takes)
+    }
+
+    /// Whether the folder a pane shows is one to put items in: any but its Trash's, where an
+    /// item goes only by Move to Trash, with the record Restore reads.
+    pub fn pane_takes_items(&self) -> bool {
+        !self.pane_trash().is_some_and(|trash| fs::starts_with_dir(&self.current_dir(), &trash))
     }
 
     /// Whether its location is being edited (its Navigator's field takes Edit's commands).
@@ -740,7 +807,28 @@ impl FolderWin {
 
     /// A file copy on the surrounding window, into the active folder.
     pub fn window_file_drop(&self, offer: &DropOffer) -> Option<DropAccept> {
-        self.takes_file_copies().then(|| items::incoming_copy(offer, &self.current_dir())).flatten()
+        let dir = self.current_dir();
+        (self.takes_file_copies() && !self.in_pane_trash(&dir)).then(|| items::incoming_copy(offer, &dir)).flatten()
+    }
+
+    /// Whether `path` is in a pane's Trash folder, or is it.
+    fn in_pane_trash(&self, path: &Path) -> bool {
+        self.pane_trash().and_then(|files| fs::parent_of(&files)).is_some_and(|trash| fs::starts_with_dir(path, &trash))
+    }
+
+    /// How what's dragged over item `over` of folder `dir` (or over the folder itself)
+    /// would be taken, and the item it would go on. A pane takes its own host's items as
+    /// Tracker takes files (moved, or copied with ⌥), and copies of this computer's. Only
+    /// Move to Trash puts anything in its Trash, with a record of where it came from.
+    pub(crate) fn drop_into(&self, o: &DropOffer, over: Option<(usize, &Entry, bool)>, dir: &Path) -> (Option<DropAccept>, Option<usize>) {
+        if self.pane.is_none() {
+            return items::item_drop(self.id, o, over, Some(dir));
+        }
+        let own = self.may_change() && items::of_its_host(o, dir);
+        if !own && !self.takes_file_copies() || self.in_pane_trash(dir) || over.is_some_and(|(_, e, _)| e.is_dir && self.in_pane_trash(&e.path)) {
+            return (None, None);
+        }
+        items::item_drop_with(self.id, o, over, Some(dir), !own)
     }
 
     /// Whether its items are dragged out: not from a pane that changes nothing, whose paths
@@ -1194,6 +1282,10 @@ impl FolderWin {
     }
 
     fn error(&self, message: String, cx: &mut Cx<Self>) {
+        // (In a pane, its app's status line says it: the window isn't Tracker's.)
+        if self.pane.is_some() {
+            return ask(FolderAsk::Said(message));
+        }
         let _ = open_alert(cx, "Tracker", "warning", &message, &["OK"], |_, _| {});
     }
 
@@ -1504,36 +1596,113 @@ impl FolderWin {
         vec![file, edit, window, go]
     }
 
+    /// What a pane that changes files offers on a right click (Tracker's own, less what
+    /// only this computer has): on an item, what is done to it; on its background, a new
+    /// folder, Paste, how it is shown and its window's Upload…. Each has the keys its
+    /// window's own menu gives it ([`Self::pane_menu`]'s, and the window's Edit menu's).
+    fn pane_change_menu(&self, on_item: bool, can_paste: bool) -> Menu {
+        let looks = self.pane.as_ref().is_some_and(|p| p.looks);
+        let selected = &self.current().1.selected;
+        let (has_sel, one) = (!selected.is_empty(), selected.len() == 1);
+        let dir = self.current_dir();
+        let (in_trash, trash_top) = match self.pane_trash() {
+            Some(trash) => (fs::starts_with_dir(&dir, &trash), dir == trash),
+            None => (false, false),
+        };
+        if on_item {
+            let menu = Menu::new("")
+                .item("Open", "open")
+                .keyed_as("files:open")
+                .enabled(has_sel)
+                .separator()
+                .item("Quick Look", "quick-look")
+                .keyed_as("files:quick-look")
+                .enabled(looks && one)
+                .item("Get Info", "info")
+                .keyed_as("files:info")
+                .enabled(looks)
+                .separator()
+                .item("Edit Name", "rename")
+                .keyed_as("files:rename")
+                .enabled(one && !in_trash)
+                .item("Duplicate", "duplicate")
+                .keyed_as("files:duplicate")
+                .enabled(!in_trash)
+                .separator()
+                .item("Cut", "cut")
+                .keyed_as("files.cut")
+                .enabled(!in_trash)
+                .item("Copy", "copy")
+                .keyed_as("terminal.copy")
+                .item("Paste", "paste")
+                .keyed_as("terminal.paste")
+                .enabled(can_paste && !in_trash)
+                .separator();
+            return if in_trash { menu.item("Restore", "restore").enabled(trash_top) } else { menu.item("Move to Trash", "trash") };
+        }
+        let menu = Menu::new("")
+            .item("New Folder", "new-folder")
+            .keyed_as("files:new-folder")
+            .enabled(!in_trash)
+            .item("Paste", "paste")
+            .keyed_as("terminal.paste")
+            .enabled(can_paste && !in_trash)
+            .separator()
+            .item("Icon View", "view-icons")
+            .keyed_as("files:view-icons")
+            .checked(self.view == ViewMode::Icons)
+            .item("Mini Icon View", "view-mini")
+            .keyed_as("files:view-mini")
+            .checked(self.view == ViewMode::MiniIcons)
+            .item("List View", "view-list")
+            .keyed_as("files:view-list")
+            .checked(self.view == ViewMode::List)
+            .item("Column View", "view-columns")
+            .keyed_as("files:view-columns")
+            .checked(self.view == ViewMode::Columns)
+            .separator();
+        if in_trash { menu.item("Empty Trash…", "empty-trash") } else { menu.item("Upload…", "upload").keyed_as("files.upload") }
+    }
+
     /// What a pane that changes nothing offers on a right click: opening what is selected,
     /// on an item; how its folder is shown, on its background.
     fn pane_context_menu(&self, on_item: bool) -> Menu {
         if on_item {
-            return Menu::new("").item("Open", "open").enabled(!self.current().1.selected.is_empty());
+            return Menu::new("").item("Open", "open").keyed_as("files:open").enabled(!self.current().1.selected.is_empty());
         }
         let menu = Menu::new("")
             .item("Icon View", "view-icons")
+            .keyed_as("files:view-icons")
             .checked(self.view == ViewMode::Icons)
             .item("Mini Icon View", "view-mini")
+            .keyed_as("files:view-mini")
             .checked(self.view == ViewMode::MiniIcons)
             .item("List View", "view-list")
+            .keyed_as("files:view-list")
             .checked(self.view == ViewMode::List)
             .item("Column View", "view-columns")
+            .keyed_as("files:view-columns")
             .checked(self.view == ViewMode::Columns)
             .separator()
             .item("Show Hidden Files", "hidden")
+            .keyed_as("files:hidden")
             .checked(self.hidden);
-        menu.separator().item("Refresh", "reload")
+        menu.separator().item("Refresh", "reload").keyed_as("files:reload")
     }
 
     /// Shows a context menu at `at`: the items' if `on_item`, else the
     /// folder's.
     pub fn context_menu(&self, on_item: bool, at: Point<Pixels>, cx: &mut Cx<Self>) {
         let can_paste = crate::can_paste();
-        let menu = match (&self.pane, on_item) {
+        let mut menu = match (&self.pane, on_item) {
             (Some(pane), _) if !pane.changes => self.pane_context_menu(on_item),
+            (Some(_), _) => self.pane_change_menu(on_item, can_paste),
             (_, true) => self.item_menu(can_paste),
             (_, false) => self.background_menu(can_paste),
         };
+        if self.pane.is_some() {
+            menu::resolve(std::slice::from_mut(&mut menu), olo_kit_base::keys::terminal_app());
+        }
         let me = cx.view_ref();
         menu::context_menu(cx, menu, at, move |cmd, cx| {
             let cmd = cmd.to_owned();
@@ -1590,7 +1759,9 @@ impl FolderWin {
         }
         match k.key.as_str() {
             "delete" if plain_extra("trash", "delete") => {
-                if fs::is_remote(&self.current_dir()) {
+                if self.pane.is_some() {
+                    self.run("trash", cx);
+                } else if fs::is_remote(&self.current_dir()) {
                     self.run("remote-delete", cx);
                 } else {
                     self.run("trash", cx);
@@ -2158,6 +2329,13 @@ impl FolderWin {
         .on_context(cx.listener(|f: &mut FolderWin, (_, at): &(usize, Point<Pixels>), cx| {
             f.end_path_edit(cx);
             f.context_menu(true, *at, cx);
+        }))
+        // (Past its rows, the folder's own menu, as on an icon view's background.)
+        .on_context_past_rows(cx.listener(|f: &mut FolderWin, at: &Point<Pixels>, cx| {
+            f.end_path_edit(cx);
+            f.list.selected.clear();
+            f.context_menu(false, *at, cx);
+            cx.invalidate();
         }));
         let list = if self.drags_out() {
             list.on_drag(cx.listener(|f: &mut FolderWin, row: &usize, cx| {
@@ -2451,13 +2629,13 @@ impl FolderWin {
             let path_tip: SharedString = match &remote {
                 Some(rex) => {
                     let status = if is_connecting {
-                        "Connecting…"
+                        olo_kit::words::tr("Connecting…")
                     } else if is_disconnected {
-                        "Not connected"
+                        olo_kit::words::tr("Not connected")
                     } else {
-                        "Connected"
+                        olo_kit::words::tr("Connected")
                     };
-                    format!("{} — {} · Click to edit location", self.host_shown(rex), status).into()
+                    format!("{} · {} · {}", self.host_shown(rex), status, olo_kit::words::tr("Click to edit location")).into()
                 }
                 None => "Click to edit location".into(),
             };
@@ -2677,7 +2855,7 @@ impl FolderWin {
         } else if self.error.is_some() {
             let status = if is_connecting {
                 olo_kit::tr!("Connecting…").to_owned()
-            } else if fs::is_remote(&self.path) {
+            } else if fs::is_remote(&self.path) && self.remote_state != Some(crate::remote::HostState::Connected) {
                 olo_kit::tr!("Not connected").to_owned()
             } else {
                 String::new()
@@ -2867,7 +3045,7 @@ impl FolderWin {
             return None;
         }
         let over = self.icon_hit(at).map(|i| (i, &self.entries[i], self.list.selected.contains(&i)));
-        let (accept, on) = items::item_drop_with(self.id, o, over, Some(&self.current_dir()), self.takes_file_copies());
+        let (accept, on) = self.drop_into(o, over, &self.current_dir());
         let spring_to = on.filter(|_| accept.is_some()).map(|i| self.entries[i].path.clone());
         self.dropping = accept.is_some().then_some((0, on));
         self.rest_on(spring_to.as_deref(), cx);
@@ -2885,7 +3063,7 @@ impl FolderWin {
             return None;
         };
         let over = row.and_then(|i| self.entries.get(i).map(|e| (i, e, self.list.selected.contains(&i))));
-        let (accept, on) = items::item_drop_with(self.id, o, over, Some(&self.current_dir()), self.takes_file_copies());
+        let (accept, on) = self.drop_into(o, over, &self.current_dir());
         let spring_to = on.filter(|_| accept.is_some()).map(|i| self.entries[i].path.clone());
         self.dropping = accept.is_some().then_some((0, on));
         self.rest_on(spring_to.as_deref(), cx);
@@ -2895,18 +3073,24 @@ impl FolderWin {
     /// Files or text dropped on the folder, or on a folder in it.
     fn take_dropped(&mut self, drop: Dropped, cx: &mut Cx<Self>) {
         let Some(target) = DropTarget::parse(&drop.target) else { return };
-        if self.takes_file_copies() {
+        // (A pane's own host's items, dragged within it: moved or copied there, as the drag
+        // said, by its app.)
+        let host_items = self.may_change() && self.pane.is_some() && drop.from_us && drop.mime == "text/uri-list" && {
+            let paths = items::dropped_paths(&drop);
+            !paths.is_empty() && paths.iter().all(|p| fs::is_remote(p))
+        };
+        if self.takes_file_copies() && !host_items {
             let DropTarget::Folder(dest) = target else { return };
-            let (win, from) = (self.id, self.current_dir());
+            let (win, from, connection) = (self.id, self.current_dir(), crate::holder().connection_of(&dest));
             if let Some(name) = olo_kit::dropped::named_file(&drop.mime) {
                 let files = crate::IncomingFiles::Named { name, data: drop.data };
-                ask(FolderAsk::Incoming { win, from, dest, files });
+                ask(FolderAsk::Incoming { win, from, dest, connection, files });
             } else {
-                cx.work(move || drop.paths(), move |paths| FolderMsg::FilesPasted { win, from, dest, paths });
+                cx.work(move || drop.paths(), move |paths| FolderMsg::FilesPasted { win, from, dest, connection, paths, cut: false });
             }
             return;
         }
-        let paths = drop.paths();
+        let paths = items::dropped_paths(&drop);
         let dest = match target {
             DropTarget::Trash => {
                 let trash = fs::trash_files();
@@ -2989,13 +3173,35 @@ impl FolderWin {
                 || cmd.starts_with("compress")
                 || cmd.starts_with("extract")
                 || (!pane.changes && !incoming_paste && PANE_CHANGES.contains(&cmd))
+                || (!pane.looks && matches!(cmd, "quick-look" | "info"))
+                || (!pane.finds && cmd == "find")
             {
                 return;
             }
-            if cmd == "go-home" {
-                let home = pane.within.clone();
-                self.go_to(home, None, cx);
-                return;
+            match cmd {
+                "go-home" => {
+                    let home = pane.within.clone();
+                    self.go_to(home, None, cx);
+                    return;
+                }
+                "go-trash" => {
+                    if let Some(trash) = self.pane_trash() {
+                        self.go_to(trash, None, cx);
+                    }
+                    return;
+                }
+                // (Its app's own: Upload….)
+                "upload" => {
+                    crate::holder().pane_command(self.id, cmd);
+                    return;
+                }
+                // (Asked of its app, which says what it would remove: Tracker's asks of
+                // this computer's Trash.)
+                "empty-trash" => {
+                    ask(FolderAsk::Job { kind: JobKind::EmptyTrash, sources: Vec::new(), dest: self.pane_trash(), origin: Some(self.id) });
+                    return;
+                }
+                _ => {}
             }
         }
         let (selected, entries, dir) = (self.selected_paths(), self.selected_entries(), self.current_dir());
@@ -3130,7 +3336,12 @@ impl FolderWin {
             "undo" => ask(FolderAsk::UndoRedo(false, Some(self.id))),
             "redo" => ask(FolderAsk::UndoRedo(true, Some(self.id))),
             "trash" => {
-                if !selected.is_empty() && !fs::is_remote(&dir) {
+                let host_trash = self.pane_trash();
+                let takes = match &host_trash {
+                    Some(trash) => !fs::starts_with_dir(&dir, trash),
+                    None => !fs::is_remote(&dir),
+                };
+                if !selected.is_empty() && takes {
                     job(JobKind::Trash, selected, self.id);
                 }
             }
@@ -3152,7 +3363,7 @@ impl FolderWin {
                 }
             }
             "restore" => {
-                let top = fs::trash_files();
+                let top = self.pane_trash().unwrap_or_else(fs::trash_files);
                 let items: Vec<PathBuf> = selected.into_iter().filter(|p| p.parent() == Some(top.as_path())).collect();
                 if !items.is_empty() {
                     job(JobKind::Restore, items, self.id);
@@ -3162,8 +3373,11 @@ impl FolderWin {
             "cut" | "copy" => {
                 // As file managers copy files, so they paste into Chrome,
                 // Slack, GTK's and Qt's apps and other file managers too.
+                // (A host's, as its app offers them: other apps take them as a promise.)
                 if !selected.is_empty() {
-                    crate::copy_clip(olo_kit_base::clipboard::files(&selected, cmd == "cut"));
+                    let cut = cmd == "cut";
+                    let clip = crate::holder().clip_of(&selected, cut.then_some(&entries[..])).unwrap_or_else(|| olo_kit_base::clipboard::files(&selected, cut));
+                    crate::copy_clip(clip);
                 }
             }
             // (Into the folder showing; or, from a folder's own menu, into
@@ -3171,13 +3385,13 @@ impl FolderWin {
             "paste" | "paste-into" => {
                 let dest = if cmd == "paste-into" { paste_place(&entries, &dir).0 } else { dir.clone() };
                 if self.takes_file_copies() {
-                    let (win, from) = (self.id, dir);
+                    let (win, from, connection) = (self.id, dir, crate::holder().connection_of(&dest));
                     let to = cx.messenger();
                     olo_kit::clipboard::paste_as(olo_kit_base::clipboard::FILES.map(str::to_owned).to_vec(), move |found| {
                         if let Some((mime, data)) = found
-                            && let Some((paths, _)) = olo_kit_base::clipboard::copied_files(&mime, &data)
+                            && let Some((paths, cut)) = olo_kit_base::clipboard::copied_files(&mime, &data)
                         {
-                            to.send(FolderMsg::FilesPasted { win, from, dest, paths });
+                            to.send(FolderMsg::FilesPasted { win, from, dest, connection, paths, cut });
                         }
                     });
                     return;
@@ -3277,6 +3491,10 @@ impl FolderWin {
     /// them), a picture (a file of it), or text (a clipping, as a drop of
     /// text makes).
     fn pasted(&mut self, dir: &Path, mime: &str, data: Vec<u8>, cx: &mut Cx<Self>) {
+        // A host's items, promised by the app that reaches it: it makes them here.
+        if mime == olo_kit_base::promise::MIME {
+            return crate::claim_promise(&data, dir);
+        }
         // Check MIME BEFORE calling `copied_files` so large binary/image pastes
         // are never read as a list on Tracker's UI thread.
         if matches!(mime, "x-special/gnome-copied-files" | "text/uri-list") {
@@ -3473,6 +3691,10 @@ impl View for FolderWin {
             }
             FolderMsg::Created { dir, result } => match result {
                 Ok((p, entry)) => {
+                    // (In a pane, a step its app's Undo takes back.)
+                    if self.pane.is_some() {
+                        ask(FolderAsk::Made(olo_kit::words::tr("New Folder").into(), vec![p.clone()]));
+                    }
                     if self.current_dir() == dir {
                         if let Some(e) = entry {
                             self.insert_entry(e);
@@ -3558,9 +3780,10 @@ impl View for FolderWin {
                     ask(FolderAsk::Look(self.id, e));
                 }
             }
-            FolderMsg::FilesPasted { win, from, dest, paths } => {
+            FolderMsg::FilesPasted { win, from, dest, connection, paths, cut } => {
                 if self.takes_file_copies() && !paths.is_empty() {
-                    ask(FolderAsk::Incoming { win, from, dest, files: crate::IncomingFiles::Paths(paths) });
+                    let files = if cut { crate::IncomingFiles::Cut(paths) } else { crate::IncomingFiles::Paths(paths) };
+                    ask(FolderAsk::Incoming { win, from, dest, connection, files });
                 }
             }
             FolderMsg::Pasted(dir, found) => {
@@ -4212,6 +4435,7 @@ mod tests {
             app_icon: None,
             downloading: Some(Some(total)),
             leads_out: None,
+            ident: None,
             launcher: None,
             shown: Default::default(),
         };

@@ -67,6 +67,82 @@ pub fn wifi_bars(strength: u32, was: Option<u8>) -> u8 {
 }
 const WIFI_HOLD: u32 = 4;
 
+/// The Bluetooth adapter and the devices paired with it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bluetooth {
+    pub adapter: String,
+    pub powered: bool,
+    /// Its hardware doesn't do what BlueZ says
+    /// (`olo_system::bluetooth::Adapter::not_answering`).
+    pub not_answering: bool,
+    /// Those connected first, then by name.
+    pub devices: Vec<BluetoothDevice>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BluetoothDevice {
+    pub path: String,
+    pub address: String,
+    pub name: String,
+    pub connected: bool,
+    pub battery: Option<u8>,
+}
+
+impl Bluetooth {
+    fn of(s: olo_system::bluetooth::Status) -> Option<Bluetooth> {
+        let adapter = s.adapter?;
+        let devices = s.devices.into_iter().filter(|d| d.paired).map(|d| BluetoothDevice { path: d.path, address: d.address, name: d.name, connected: d.connected, battery: d.battery }).collect();
+        Some(Bluetooth { not_answering: adapter.not_answering(), adapter: adapter.path, powered: adapter.powered, devices })
+    }
+
+    pub fn connected(&self) -> impl Iterator<Item = &BluetoothDevice> {
+        self.devices.iter().filter(|d| self.on() && d.connected)
+    }
+
+    pub fn on(&self) -> bool {
+        self.powered && !self.not_answering
+    }
+
+    /// Made up, in the state `demo` names (`bluetooth_demo`).
+    fn made_up(demo: &str) -> Bluetooth {
+        let device =
+            |n: u8, name: &str, connected: bool, battery| BluetoothDevice { path: format!("/demo/{n}"), address: String::new(), name: name.into(), connected: connected && demo != "apart", battery };
+        // (The address of the pair `OLO_FAKE_AIRPODS` makes up, for its levels.)
+        let pods = BluetoothDevice { address: "AA:BB:CC:DD:EE:FF".into(), ..device(1, "AirPods Pro", true, None) };
+        let mouse = if demo == "long-name" { "Travel Mouse of the Upstairs Reading Room by the North Window" } else { "Travel Mouse" };
+        let devices = vec![pods, device(2, "Studio Headphones", true, Some(80)), device(3, mouse, false, None)];
+        Bluetooth { adapter: "/demo".into(), powered: demo != "off", not_answering: demo == "not-answering", devices: if demo == "unpaired" { Vec::new() } else { devices } }
+    }
+}
+
+/// A made-up adapter and devices in place of this computer's, as in
+/// Preferences ▸ Bluetooth, for a look headless: a test session shares
+/// the real one. `OLO_BLUETOOTH_DEMO` is 1, or the state to show: `apart`
+/// (nothing connected), `off`, `unpaired`, `not-answering`, `long-name`.
+/// What its menu asks stays under way, or with `refusing` fails at once.
+pub fn bluetooth_demo() -> Option<String> {
+    std::env::var("OLO_BLUETOOTH_DEMO").ok()
+}
+
+pub fn watch_bluetooth(changed: impl Fn(Option<Bluetooth>) + Send + 'static) {
+    if let Some(demo) = bluetooth_demo() {
+        return changed(Some(Bluetooth::made_up(&demo)));
+    }
+    // Every session here shares the computer's one adapter: an agent that
+    // turned Bluetooth off on its own screen would take the person's
+    // keyboard with it. Only their own Deskbar has it.
+    if !olo_system::env::at_the_computer() {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("deskbar-bluetooth".into()).spawn(move || {
+        // (BlueZ stopped is as no adapter, and stays stopped.)
+        let read = move || changed(olo_system::bluetooth::status_if_running().ok().flatten().and_then(Bluetooth::of));
+        if let Err(e) = olo_system::bluetooth::watch(read) {
+            tracing::debug!("bluetooth: {e}");
+        }
+    });
+}
+
 /// A wired link connected.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wired {
@@ -85,6 +161,9 @@ pub struct Status {
     pub battery: Option<Battery>,
     pub wifi: Option<Wifi>,
     pub wired: Option<Wired>,
+    /// The Bluetooth adapter (None without one, without BlueZ, and
+    /// anywhere but in the person's own session).
+    pub bluetooth: Option<Bluetooth>,
     /// What carries the default route, of the links.
     pub primary: Option<olo_system::network::Kind>,
     /// A network that wants its sign-in page first (a captive portal).
@@ -256,11 +335,83 @@ pub struct Supervisor {
     /// How many things it has found, and how many of them are urgent.
     pub findings: usize,
     pub urgent: usize,
+    /// How many of the clicks that turn it on or off this has in it: one
+    /// that was read before the last click doesn't undo it.
+    pub turns: u64,
 }
 
+/// What the thread that reads the supervisor's files is asked: one thing
+/// after another, so that what is shown is what was there last.
+enum Ask {
+    /// Its settings or its state have changed.
+    Read,
+    /// Turn it on or off, the click being the `turns`-th.
+    Turn { on: bool, turns: u64 },
+}
+
+static ASKS: OnceLock<Sender<Ask>> = OnceLock::new();
+
 impl Supervisor {
+    /// By its settings and its state, as they are read now. Settings that
+    /// can't be read don't mean the defaults: the supervisor goes on by
+    /// those it had, so it is on while it runs.
+    pub fn read(settings: std::io::Result<olo_protocol::performance::PerformanceSettings>, state: &olo_protocol::performance::SupervisorState) -> Supervisor {
+        Supervisor::shown(settings.map_or(state.running, |s| s.enabled), state)
+    }
+
     pub fn shown(on: bool, state: &olo_protocol::performance::SupervisorState) -> Supervisor {
-        Supervisor { on, findings: state.findings.len(), urgent: state.urgent() }
+        Supervisor { on, findings: state.findings.len(), urgent: state.urgent(), turns: 0 }
+    }
+
+    /// Clicked: on if it is off, shown at once and written on the thread
+    /// that reads it, which says what came of it.
+    pub fn turn(&mut self) {
+        self.turn_by(ASKS.get());
+    }
+
+    /// [`Supervisor::turn`], by the thread that reads `asks`. If that thread
+    /// is gone nothing would be written, so what is shown stays as it is.
+    fn turn_by(&mut self, asks: Option<&Sender<Ask>>) {
+        let (on, turns) = (!self.on, self.turns.saturating_add(1));
+        if asks.is_some_and(|asks| asks.send(Ask::Turn { on, turns }).is_ok()) {
+            (self.on, self.turns) = (on, turns);
+        } else {
+            tracing::warn!("the supervisor can't be turned on or off here: nothing follows it");
+        }
+    }
+
+    /// The settings or the state have changed, so the thread that reads them
+    /// is asked to. If that thread is gone, this returns what the files say
+    /// now. No click will be carried out any more then, so it counts as read
+    /// after all of them.
+    fn changed(asks: &Sender<Ask>, settings: &std::path::Path, state: &std::path::Path) -> Option<Supervisor> {
+        use olo_protocol::performance::{PerformanceSettings, SupervisorState};
+        asks.send(Ask::Read).is_err().then(|| Supervisor { turns: u64::MAX, ..Supervisor::read(PerformanceSettings::read_from(settings), &SupervisorState::load_from(state)) })
+    }
+
+    /// This was read before the last click on the one `shown` was carried
+    /// out: it is on or off as that click left it.
+    pub fn keep_turned(&mut self, shown: &Supervisor) {
+        if self.turns < shown.turns {
+            (self.on, self.turns) = (shown.on, shown.turns);
+        }
+    }
+
+    /// Do what is asked, in turn, with the settings at `settings` and the
+    /// state at `state`, and publish the supervisor as it is after each.
+    fn follow<F: Fn(Status)>(asked: impl IntoIterator<Item = Ask>, settings: &std::path::Path, state: &std::path::Path, shared: &Shared<F>) {
+        use olo_protocol::performance::{PerformanceSettings, SupervisorState};
+        let mut turned = 0;
+        for ask in asked {
+            if let Ask::Turn { on, turns } = ask {
+                turned = turns;
+                if let Err(e) = PerformanceSettings::change_in(settings, |s| s.enabled = on) {
+                    tracing::warn!("supervisor settings: {e}");
+                }
+            }
+            let now = Supervisor { turns: turned, ..Supervisor::read(PerformanceSettings::read_from(settings), &SupervisorState::load_from(state)) };
+            publish(shared, |s| s.supervisor = Some(now));
+        }
     }
 }
 
@@ -463,6 +614,7 @@ impl Status {
             battery,
             wifi,
             wired,
+            bluetooth,
             primary,
             portal,
             volume,
@@ -513,6 +665,8 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
         let battery = b.map(|b| Battery { percent: b.percent, plugged: b.plugged_in(), charging: b.state == olo_system::battery::State::Charging });
         publish(&on_battery, |s| s.battery = battery);
     });
+    let on_bluetooth = shared.clone();
+    watch_bluetooth(move |b| publish(&on_bluetooth, |s| s.bluetooth = b));
     let on_links = shared.clone();
     if let Err(e) = olo_system::network::watch_links(move |l| {
         let wifi = l.wifi.as_ref().map(|w| (w.ssid.clone(), w.strength));
@@ -551,6 +705,16 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
     let airplay = olo_protocol::airplay::dir();
     let paired = olo_protocol::airplay::pairings_path();
     let installed = olo_xdg::find_program("olo-supervisor").is_some();
+    let (asks, asked) = channel();
+    if installed {
+        // (The first time with the rest, below.)
+        shared.lock().unwrap().0.supervisor = Some(Supervisor::read(PerformanceSettings::read_from(&perf), &SupervisorState::load()));
+        let _ = ASKS.set(asks.clone());
+        let (settings, state, shared) = (perf.clone(), supervising.clone(), shared.clone());
+        if let Err(e) = std::thread::Builder::new().name("deskbar-supervisor".into()).spawn(move || Supervisor::follow(asked, &settings, &state, &shared)) {
+            tracing::warn!("the supervisor isn't followed: {e}");
+        }
+    }
     let read = {
         let (notes, screens, upgrades, sharing, shared) = (notes.clone(), screens.clone(), upgrades.clone(), sharing.clone(), shared.clone());
         let (perf, supervising, pods, voice, doctor) = (perf.clone(), supervising.clone(), pods.clone(), voice.clone(), doctor.clone());
@@ -574,9 +738,11 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
             let plays = (all || changed.iter().any(|p| p.starts_with(&airplay))).then(olo_protocol::airplay::all);
             let receivers = (all || changed.contains(&paired)).then(olo_protocol::airplay::paired);
             let backed_up = (all || changed.contains(&backup_state) || changed.contains(&backup_settings)).then(backup);
-            let supervisor =
-                (installed && (all || changed.contains(&perf) || changed.contains(&supervising))).then(|| Supervisor::shown(PerformanceSettings::load().enabled, &SupervisorState::load()));
+            let supervisor = (installed && (all || changed.contains(&perf) || changed.contains(&supervising))).then(|| Supervisor::changed(&asks, &perf, &supervising)).flatten();
             publish(&shared, |s| {
+                if supervisor.is_some() {
+                    s.supervisor = supervisor;
+                }
                 if let Some(r) = recorded {
                     s.recording = r;
                 }
@@ -600,9 +766,6 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
                 }
                 if let Some(f) = found {
                     s.doctor = f;
-                }
-                if supervisor.is_some() {
-                    s.supervisor = supervisor;
                 }
                 if let Some(shares) = shares {
                     s.sharing = shares;
@@ -924,6 +1087,37 @@ pub fn draw_wifi(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, bars: Option<u
     for i in 1..=3 {
         let color = if i <= bars { ink(p) } else { dim(p) };
         arc(g, origin, 3.5 * i as f32, 1.5, 1.75 * pi, 0.5 * pi, color);
+    }
+}
+
+/// Bluetooth's rune: dim while it's off, with a dot at each side (`dots`)
+/// while a device is connected, or a dim one while the first connects.
+/// Its stem is on device pixels, and all the rest is placed from it.
+pub fn draw_bluetooth(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, on: bool, dots: Option<bool>) {
+    let color = if on { ink(p) } else { dim(p) };
+    let (s, mid) = (g.scale_factor(), r.center());
+    let line = 1.4;
+    let stem = style::snap_centred(g, point(mid.x, mid.y - px(0.25)), line, 14.6);
+    let (cx, cy) = (f32::from(stem.center().x), f32::from(stem.center().y));
+    let (w, h) = (f32::from(stem.size.width), f32::from(stem.size.height));
+    // A line at 45° reaches this far over its middle. The arms bend where
+    // their edge meets the stem's end at its far side.
+    let over = line / std::f32::consts::SQRT_2;
+    let bend = ((h / 2.0 + w / 2.0 - over) * s).round() / (2.0 * s);
+    let tip = bend + over / 2.0;
+    style::fill_rect(g, stem, color);
+    // (Cut level with the stem's ends: a line's own point runs on past them.)
+    let band = Bounds { origin: point(r.left(), stem.top()), size: size(r.size.width, stem.size.height) };
+    g.with_content_mask(Some(olo_kit::ContentMask { bounds: band }), |g| {
+        for k in [1.0, -1.0] {
+            polyline(g, &[(cx - tip, cy + k * tip), (cx + bend, cy - k * bend), (cx, cy - 2.0 * k * bend)], line, false, color);
+        }
+    });
+    if let Some(connected) = dots {
+        let at = (6.0 * s).round() / s;
+        for x in [cx - at, cx + at] {
+            disc(g, (x, cy), 1.25, if connected { ink(p) } else { dim(p) });
+        }
     }
 }
 
@@ -1502,7 +1696,7 @@ mod tests {
         // Another look: surer of its finding, another program in front,
         // the memory's figures moved, a build's process lowered.
         let mut next = SupervisorState { findings: vec![finding(0.7, "97%")], favoured: Some((9, "olo-terminal".into())), memory_available: 40.2, memory_stall: 1.5, ..one.clone() };
-        next.lowered.push(Lowered { pid: 77, name: "rustc".into(), why: "a build".into(), nice_before: 0, nice: 10, policy: "batch".into(), io: "idle".into(), unit: None });
+        next.lowered.push(Lowered { pid: 77, name: "rustc".into(), why: "a build".into(), nice_before: 0, nice: 10, policy: "batch".into(), io: "idle".into(), ..Default::default() });
         assert_ne!(one, next);
         assert_eq!(Supervisor::shown(true, &one), Supervisor::shown(true, &next));
         // What the bar shows: on or off, a finding more, one urgent.
@@ -1513,6 +1707,100 @@ mod tests {
         let mut more = one.clone();
         more.findings.push(finding(0.5, "92%"));
         assert_ne!(Supervisor::shown(true, &more), Supervisor::shown(true, &one));
+    }
+
+    /// A damaged settings file is no choice of the person's: the tray and
+    /// its menu show the supervisor as it runs, on or off.
+    #[test]
+    fn settings_that_cant_be_read_leave_the_supervisor_as_it_runs() {
+        use olo_protocol::performance::{PerformanceSettings, SupervisorState};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("performance.json");
+        let runs = |running| SupervisorState { running, ..Default::default() };
+        PerformanceSettings::change_in(&path, |s| s.enabled = false).unwrap();
+        assert!(!Supervisor::read(PerformanceSettings::read_from(&path), &runs(true)).on, "turned off: at once");
+        std::fs::write(&path, "{").unwrap();
+        for running in [false, true] {
+            assert_eq!(Supervisor::read(PerformanceSettings::read_from(&path), &runs(running)).on, running);
+            // What Keep the Desktop Responsive goes back to: it can't be
+            // saved there.
+            assert_eq!(Supervisor::read(PerformanceSettings::change_in(&path, |s| s.enabled = !running), &runs(running)).on, running);
+        }
+    }
+
+    /// Clicked on and off again, and changed in Preferences meanwhile: what
+    /// is shown is the last of them all, whatever was read before it and
+    /// comes later. A click that can't be written is taken back.
+    #[test]
+    fn the_last_click_or_edit_is_what_is_shown() {
+        use olo_protocol::performance::PerformanceSettings;
+        let dir = tempfile::tempdir().unwrap();
+        let (path, state) = (dir.path().join("performance.json"), dir.path().join("state.json"));
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let shared = {
+            let sent = sent.clone();
+            Arc::new(Mutex::new((Status::default(), None::<Status>, move |s: Status| sent.lock().unwrap().extend(s.supervisor))))
+        };
+        let mut shown = Supervisor { on: false, findings: 0, urgent: 0, turns: 0 };
+        let (asks, asked) = channel();
+        // Two clicks, before either has been written.
+        for _ in 0..2 {
+            shown.turn_by(Some(&asks));
+        }
+        Supervisor::follow(asked.try_iter(), &path, &state, &shared);
+        let mut seen = Vec::new();
+        for mut now in std::mem::take(&mut *sent.lock().unwrap()) {
+            now.keep_turned(&shown);
+            seen.push(now.on);
+        }
+        assert_eq!((seen, PerformanceSettings::read_from(&path).unwrap().enabled), (vec![false, false], false));
+        // A click, then Preferences: the edit is seen in the click's own
+        // reading or in the next.
+        shown.turn_by(Some(&asks));
+        let edited = std::iter::once_with(|| {
+            PerformanceSettings::change_in(&path, |s| s.enabled = false).unwrap();
+            Ask::Read
+        });
+        Supervisor::follow(asked.try_iter().chain(edited), &path, &state, &shared);
+        for mut now in std::mem::take(&mut *sent.lock().unwrap()) {
+            now.keep_turned(&shown);
+            shown = now;
+        }
+        assert!(!shown.on);
+        // One that can't be written.
+        std::fs::write(&path, "{").unwrap();
+        shown.turn_by(Some(&asks));
+        assert!(shown.on);
+        Supervisor::follow(asked.try_iter(), &path, &state, &shared);
+        let mut now = sent.lock().unwrap().pop().expect("what came of the click");
+        now.keep_turned(&shown);
+        assert!(!now.on);
+    }
+
+    /// The thread that writes a click is gone, with one click still to be
+    /// written. Another click changes nothing, and from then on Deskbar shows
+    /// what the settings say.
+    #[test]
+    fn a_click_nothing_will_carry_out_is_not_shown() {
+        use olo_protocol::performance::PerformanceSettings;
+        let dir = tempfile::tempdir().unwrap();
+        let (path, state) = (dir.path().join("performance.json"), dir.path().join("state.json"));
+        let mut shown = Supervisor { on: false, findings: 0, urgent: 0, turns: 0 };
+        let (asks, asked) = channel();
+        assert_eq!(Supervisor::changed(&asks, &path, &state), None);
+        shown.turn_by(Some(&asks));
+        drop(asked);
+        let after = shown.clone();
+        shown.turn_by(Some(&asks));
+        assert_eq!(shown, after);
+        for on in [false, true, false] {
+            PerformanceSettings::change_in(&path, |s| s.enabled = on).unwrap();
+            let mut now = Supervisor::changed(&asks, &path, &state).expect("what the settings say");
+            now.keep_turned(&shown);
+            shown = now;
+            shown.turn_by(Some(&asks));
+            assert_eq!(shown.on, on);
+        }
     }
 
     /// The Wi-Fi glyph's arcs: a third of the signal each, and one

@@ -57,18 +57,20 @@ ARRANGEMENTS = (("third", (0.0, 0.0, 1.0 / 3.0, 1.0)), ("whole", (0.0, 0.0, 1.0,
 ANY = {"type", "id", "collapsed", "words"}
 KEYS = {
     "column": {"children", "align"}, "row": {"children", "align"}, "heading": {"text"},
-    "text": {"text", "small", "dim", "bold", "mono", "tone"}, "stat": {"label", "value", "unit"},
-    "progress": {"value", "max", "label", "done", "skipped"}, "list": {"items", "empty"}, "table": {"columns", "rows", "show"},
-    "chart": {"series", "labels", "height", "max"}, "divider": set(), "field": {"label", "placeholder", "value"},
+    "text": {"text", "small", "dim", "bold", "mono", "tone"}, "stat": {"label", "value", "unit", "tone", "detail"},
+    "progress": {"value", "max", "label", "done", "skipped", "tone", "detail"}, "list": {"items", "empty", "show"}, "table": {"columns", "rows", "show"},
+    "chart": {"series", "labels", "height", "max"}, "divider": {"label"}, "field": {"label", "placeholder", "value"},
     "checkbox": {"label", "value"}, "select": {"label", "options", "value"}, "button": {"label", "action", "default"},
     "grid": {"columns", "rows", "words"}, "picture": {"picture", "caption"}, "pictures": {"items"}, "command": {"command", "label"},
-    "section": {"title", "count", "children", "words"}, "steps": {"items", "label", "bar", "empty"},
-    "callout": {"level", "title", "text"}, "time": {"at", "label"}, "facts": {"rows", "empty", "words"},
+    "section": {"title", "count", "children", "words", "mark", "detail"}, "steps": {"items", "label", "bar", "empty", "show"},
+    "callout": {"level", "title", "text", "quiet"}, "time": {"at", "label"}, "facts": {"rows", "empty", "words", "columns"},
     "tick": {"label", "value", "action", "detail"},
     "attach": {"label", "most", "kind"},
 }
 STATES = {"todo", "doing", "done", "blocked", "skipped", "failed"}
 LEVELS = {"note", "warning", "failure", "done"}
+MARKS = {"todo", "doing", "done", "blocked", "failed"}
+TONES = {"warning", "error"}
 ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 AGO = re.compile(r"@ago (\d+)([smhd])")
 
@@ -160,12 +162,13 @@ def shape_faults(where, fixture):
         for key in set(block) - KEYS[kind] - ANY:
             faults.append(f"{where}: {at} ({kind}): “{key}” isn’t one of a {kind} block’s keys")
         bound = lambda v: isinstance(v, str) and v.startswith("{{")
-        if kind == "section":
+        # (A list or steps block that folds itself keeps its fold by its id, as a section does.)
+        if kind == "section" or (kind in ("list", "steps") and "show" in block):
             if "id" in block:
                 if isinstance(block["id"], str) and ID.fullmatch(block["id"]):
                     sections.add(block["id"])
                 else:
-                    faults.append(f"{where}: {at} (section): “id” {block['id']!r} isn’t an id (letters, digits, - _ ., 64 at most)")
+                    faults.append(f"{where}: {at} ({kind}): “id” {block['id']!r} isn’t an id (letters, digits, - _ ., 64 at most)")
         if kind == "steps" and not bound(block.get("items")):
             for i, item in enumerate(block.get("items", [])):
                 if not isinstance(item, dict) or not isinstance(item.get("text"), str):
@@ -179,6 +182,15 @@ def shape_faults(where, fixture):
                 faults.append(f"{where}: {at} (attach): “most” {block['most']!r} isn’t a count from 1 to 20")
             if block.get("kind", "pictures") != "pictures":
                 faults.append(f"{where}: {at} (attach): “kind” {block['kind']!r} isn’t “pictures”")
+        # (A value no app draws is the daemon's warning to an agent; a fixture shows what is drawn.)
+        if "show" in block and not (isinstance(block["show"], int) and 1 <= block["show"] <= 59):
+            faults.append(f"{where}: {at} ({kind}): “show” {block['show']!r} isn’t a count from 1 to 59")
+        if kind == "section" and "mark" in block and block["mark"] not in MARKS:
+            faults.append(f"{where}: {at} (section): “mark” {block['mark']!r} isn’t one of {sorted(MARKS)}")
+        if "tone" in block and block["tone"] not in TONES:
+            faults.append(f"{where}: {at} ({kind}): “tone” {block['tone']!r} isn’t one of {sorted(TONES)}")
+        if kind == "facts" and block.get("columns", 1) not in (1, 2):
+            faults.append(f"{where}: {at} (facts): “columns” {block['columns']!r} isn’t 1 or 2")
         if kind == "callout" and block.get("level", "note") not in LEVELS:
             faults.append(f"{where}: {at} (callout): “level” {block['level']!r} isn’t one of {sorted(LEVELS)}")
         if kind == "time" and "at" in block and not isinstance(block["at"], (int, float, str)):
