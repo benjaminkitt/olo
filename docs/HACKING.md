@@ -14086,10 +14086,12 @@ If its name is in the way of another that waits, that one stays too
 (`shortcuts::rename`). The rule holds among the command shortcuts, and among
 the shortcuts recorded in one profile.
 
-The person's command shortcuts are in `commands.json`. Older releases had
-them in the settings file (`keyboard.commands`). Until `commands.json` can
-be read and written, app_server leaves them there as they were, with the
-layout they were recorded on in `keyboard.commands_on`. Once it has read a
+The person's command shortcuts are in `commands.json`, as in every release
+that has had them. The settings file can have some too
+(`keyboard.commands`), from the first builds of pull request #70, before any
+release, or written there by hand. Until `commands.json` can be read and
+written, app_server leaves them there as they were, with the layout they
+were recorded on in `keyboard.commands_on`. Once it has read a
 `commands.json`, it doesn't go back to those in the settings, even if that
 file is removed while app_server is still converting it or saving another
 list. It also takes them out of the settings file then, as described below.
@@ -14103,9 +14105,40 @@ restores them, also when the backup's settings aren't restored. It writes it
 into the commands it exports when the person chose which parts to export,
 because the settings may not be among them.
 
+A backup can have commands only in its settings. app_server looks for them
+there only as it starts. One that is running gets the backup's settings from
+Preferences and writes them to the file again without the commands. So when
+Preferences imports the settings of a backup that has no `commands.json`, it
+writes one with those commands, each with its layout
+(`commands_in_settings`). Like any file from a backup it replaces the one
+here, and the undo backup has the earlier one, also when the person chose to
+import the settings alone. It is written before the settings, and if that
+fails the import ends without them. An empty list there, or one that can't be
+read, replaces nothing.
+
+If the backup has a `commands.json`, the commands in its settings are never
+used. When only the settings are imported, Preferences takes those commands
+out of them (`without_commands`). Otherwise app_server would use them at its
+next start if there were no `commands.json` here. An export takes them out too
+if there is a `commands.json`, also if the person didn't choose the commands or
+the file can't be read, because nothing else in the backup would say that they
+were no longer used. The commands stay in the settings if the `commands.json`
+in the backup is damaged, as they may be the only good copy. They also stay in
+an undo backup that has the file, which brings both back as they were.
+
+Another folder may take the place of this one while an export reads it. So
+Preferences looks for `commands.json` while the settings it has opened are
+still the ones there. If the settings have commands and it finds something
+else once it has read them, it reads them again. If a look at either file
+fails for another reason than that there is no such file, nobody knows whether
+those commands are in use, and they may be the only copy. Then nothing is
+exported, and Preferences says which file it was. It doesn't import anything
+either, because the undo backup can't be made. If the backup has the
+`commands.json` itself, such a look doesn't matter.
+
 An export has `commands.json` and `app_server.json` as they were at one
-moment. app_server may be moving an earlier version's commands from one to
-the other, and a backup could have them in neither, or with the layout of
+moment. app_server may be moving commands from the settings to their own
+file, and a backup could have them in neither, or with the layout of
 settings that were written later. So Preferences keeps `commands.json` open
 while it reads the settings once. It lists the files and reads both again if
 there is another `commands.json` after that, the same one has changed, or
@@ -14116,8 +14149,14 @@ that the open settings are the ones there, unchanged. If not, it starts
 again. It also does that if another program was writing into the settings as
 it read them, and, if the settings are exported, if they came while it
 listed the files, or were saved then and the list left them out. They
-wouldn't be in the backup otherwise. Settings that are saved again and again
-hold no export up. Nor does a folder that can't be listed: nothing in it is
+wouldn't be in the backup otherwise.
+
+Settings that are saved again and again hold no export up, with one
+exception. If the backup gets no `commands.json`, and the settings have
+commands or the person chose to export them, the settings that Preferences has
+opened must still be the ones there when it looks. If others take their place
+before that each time, it tries again until that stops or the person cancels.
+A folder that can't be listed holds no export up either: nothing in it is
 found, and Preferences looks no further. Preferences reads the settings only
 if they are exported or a command that is exported doesn't say its layout,
 and the commands only if they are exported. It takes no lock for that,

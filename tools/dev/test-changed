@@ -75,6 +75,7 @@ live_helpers = {
     "apps/passwords/tests/resident.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
     "apps/phone/tests/service.rs": [("olo-system", "phone-standin")],
     "apps/portal/src/session_tests.rs": [("olo-bus", "olo-bus")],
+    "apps/preferences/tests/backup_running.rs": [("app_server", "olo-app-server")],
     "apps/screenshot/src/bubble.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
     "apps/tracker/tests/reveal_several.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
     "apps/tracker/tests/trash_from_others.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
