@@ -642,6 +642,21 @@ const REPO_ATTRS: &[&str] = &[
     "cache_updated",
 ];
 
+/// Installed packages that provide any of `names` (RPM's `Provides`),
+/// each with the name asked for: Fedora's mesa-vulkan-drivers-freeworld
+/// provides mesa-vulkan-drivers after the documented `dnf swap`, and
+/// PackageKit's DNF5 backend matches names exactly, so only this sees
+/// the provider.
+pub fn installed_providing(names: &[&str]) -> Result<Vec<(String, Package)>> {
+    let session = Session::open(&Open { available: false, cache_only: true, changelogs: false, ..Default::default() })?;
+    let mut out = Vec::new();
+    for name in names {
+        let found: Vec<Package> = session.packages(Opts::new().str("scope", "installed").strs("whatprovides", &[*name]), PACKAGE_ATTRS)?.iter().map(read).collect();
+        out.extend(found.into_iter().map(|p| ((*name).to_owned(), p)));
+    }
+    Ok(out)
+}
+
 impl Session {
     /// Open a session (the daemon starts if it isn't running).
     pub fn open(how: &Open) -> Result<Session> {
