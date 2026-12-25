@@ -733,6 +733,7 @@ cat > "$WORK/machine-kept.sh" <<'EOF'
 set -eu
 mode=$1 own=$2
 dev=/dev/disk/by-id/virtio-kept-release
+gone() { if [ -d "$1" ]; then btrfs subvolume delete -R --commit-after "$1" > /dev/null; fi; }
 case $mode in
 start)
     user=$3 from_nothing=$4
@@ -749,7 +750,6 @@ start)
         made="made new (it wouldn't mount): built from nothing"
     fi
     chown "$user:" "$own"
-    gone() { if [ -d "$1" ]; then btrfs subvolume delete --commit-after "$1" > /dev/null; fi; }
     if [ "$from_nothing" = 1 ]; then gone "$own/jato"; gone "$own/suite-jato"; fi
     gone "$own/targets/suite"
     gone "$own/targets/release"
@@ -780,9 +780,8 @@ bind)
 end)
     src=$3
     if [ -n "$src" ] && mountpoint -q "$src/target"; then umount "$src/target"; fi
-    for d in targets/suite targets/release; do
-        if [ -d "$own/$d" ]; then btrfs subvolume delete --commit-after "$own/$d" > /dev/null; fi
-    done
+    gone "$own/targets/suite"
+    gone "$own/targets/release"
     btrfs subvolume sync "$own" > /dev/null
     fstrim "$own" || true
     sync
