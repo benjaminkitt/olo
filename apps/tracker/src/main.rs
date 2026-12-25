@@ -51,19 +51,24 @@ use olo_kit::{
 use olo_sync::Mutex;
 
 // A folder's view is `olo-folder-view`'s (Tracker's windows, the Armada
-// app's file manager), Find's engine `olo-find`'s; Tracker holds them
-// (`holder.rs`).
-use olo_find as find;
+// app's file manager), and its Get Info and Find windows too; Tracker
+// holds them (`holder.rs`).
 pub use olo_folder_view::{
     Entry, FolderAsk, JobKind, PendingRemoteSave, SavedFolder, ViewMode, WinInfo, confirm_empty_trash, copy_clip, dropped_into, hidden, info_of, now_on_disk, open_with, publish, say_leftovers,
     say_leftovers_alone, shared,
 };
-use olo_folder_view::{columns, folder, fs, goto, items, launchers, watch};
+use olo_folder_view::{
+    columns,
+    find::{FindMsg, FindWin},
+    folder, fs, goto,
+    info::{InfoMsg, InfoWin},
+    items, launchers, watch,
+};
 
 use crate::{
     desktop::{Desktop, DesktopMsg},
     folder::{FolderMsg, FolderWin},
-    panels::{FindMsg, FindWin, InfoMsg, InfoWin, StatusWin},
+    panels::StatusWin,
     quicklook::{QuickLook, QuickMsg},
 };
 
@@ -188,7 +193,6 @@ const STATUS_DELAY: Duration = Duration::from_millis(400);
 /// Jobs that ran this long notify when they finish.
 const NOTIFY_AFTER: Duration = Duration::from_secs(10);
 /// A Find window's results are followed in at most this many folders.
-pub const FIND_FOLLOWS: usize = 256;
 
 /// [`NOTIFY_AFTER`]; debug builds take `OLO_TRACKER_NOTIFY_AFTER_MS`
 /// (tests have no ten-second copies).
@@ -869,7 +873,9 @@ impl Hub {
 
     fn open_find(&mut self) {
         let id = self.take_id();
-        let window = olo_kit::open_window(WindowOptions::new("Find", 680.0, 420.0).min_size(440.0, 260.0), move |cx| FindWin::new(id, cx));
+        let window = olo_kit::open_window(WindowOptions::new("Find", 680.0, 420.0).min_size(440.0, 260.0), move |cx| {
+            FindWin::new(id, Arc::new(olo_folder_view::find::Local), serde_json::to_string(&SavedWindow::Find).ok(), cx)
+        });
         self.windows.push(Shown { id, win: Win::Find(window), path: None });
     }
 
@@ -1477,7 +1483,7 @@ impl Hub {
                     f.messenger().send(FolderMsg::CameFrom(from));
                 }
             }
-            ToHub::Asked(FolderAsk::GoIn { win, path }) => match self.folder(win) {
+            ToHub::Asked(FolderAsk::GoIn { win, path, .. }) => match self.folder(win) {
                 Some(f) => {
                     f.messenger().send(FolderMsg::GoTo(path));
                 }

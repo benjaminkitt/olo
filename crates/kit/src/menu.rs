@@ -672,6 +672,21 @@ impl Menu {
             })
     }
 
+    /// Dims every item whose command `refused` names, in submenus too, and
+    /// a submenu left with nothing to choose.
+    pub fn dim(&mut self, refused: &dyn Fn(&str) -> bool) {
+        for item in &mut self.items {
+            match item {
+                MenuItem::Action(a) if refused(a.command.as_str()) => a.enabled = false,
+                MenuItem::Submenu(m) => {
+                    m.dim(refused);
+                    m.disabled = !m.any_enabled();
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Whether any item for `command` is enabled, or None if none names it.
     fn command_enabled(&self, command: &str, parent_enabled: bool) -> Option<bool> {
         let enabled = parent_enabled && !self.disabled;

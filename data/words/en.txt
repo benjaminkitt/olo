@@ -1231,6 +1231,7 @@ Click a workspace to switch to it. Drag a window to another workspace to move it
 Click an event to see it here; double-click it to change it.
 Click and hold
 Click pressure:
+Click to edit location
 Click with two fingers for a secondary click
 Click with your thumb
 Clicking and Dragging
@@ -3740,6 +3741,7 @@ NVMe Scheduler
 NW
 Name
 Name looked up in
+Name or contents
 Name or text
 Name, vault, username or address
 Name:
@@ -12350,3 +12352,153 @@ Remote Desktop Preferences…
 {} was connected from {} to {}
 {}, {} to {}
 {}, {} to {}, {}
+Only a file can be shown in Quick Look.
+Home on {}
+Not connected to {}.
+Find stopped: {}
+Find couldn’t start.
+The host stopped answering partway through the download.
+The host sent something a download can’t read.
+The host sent a file it didn’t list.
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+“{}” couldn’t be replaced: {}
+“{}” couldn’t be put in place: {}.
+Couldn’t start the download.
+{} Info
+Find on {}
+Folder · more than {} items
+Quick Look downloads the file to this computer first.
+Downloading from {}…
+Not enough room on this computer to download it.
+Couldn’t download “{}”
+Olo Viewer isn’t on this computer.
+Some files changed on the host while they were read and weren’t copied: {}.
+Some items weren’t copied (a device, a socket or a pipe): {}.
+The originals stay on the host.
+Some originals stay on the host: {}. The others are in its Trash.
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+“{}” has a name that can’t be sent to the host.
+Not every item was copied, so the originals stay on the host.
+Update Olo on {} to change files here.
+Update Olo on this computer to change files here.
+Files can be changed only inside the home folder on {}.
+Files can be changed only inside the home folder on this computer.
+Only items in the home folder can be changed here.
+Empty the Trash on {}?
+Empty the Trash on this computer?
+The items in it are deleted for good.
+The Trash is empty.
+Only items in the home folder can be copied.
+{} names are already taken.
+Couldn’t copy “{}” from {}
+{} of {} items
+Items of another host can’t be copied here. Copy them to this computer first.
+Uploaded, but these couldn’t be moved to the Trash here: {}
+Not every item was uploaded, so the originals stay on this computer.
+Update Olo on {} to find files.
+Update Olo on {} to make folders.
+Update Olo on this computer to make folders.
+Folders can be made only inside the home folder on {}.
+Folders can be made only inside the home folder on this computer.
+The host gave an unexpected reply.
+Indexing the home folder on {}. Results may be incomplete.
+Empty Trash…
+More than {} items
+Couldn’t copy from {}: {}
+A name can’t contain “/”.
+Couldn’t make a folder here: {}
+Folder · {n} items
+The {n} items in it are deleted for good.
+Copying
+Moving
+Duplicating
+Changing Files
+Copy Queued
+Move Queued
+Duplicate Queued
+Download Queued
+Empty Trash Queued
+Change Queued
+Copy Name Conflicts
+Move Name Conflicts
+Download Name Conflicts
+Undo in File Manager
+Redo in File Manager
+Calculating…
+Host:
+Owner:
+Cut Files
+Created:
+Modified:
+Permissions:
+Link to:
+A path in this download is longer than 4,096 bytes.
+New folders can be made only in your home on this host.
+Nothing was replaced, because the host’s Trash can’t be used. {}
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+That’s more than {} items at once. Choose fewer.
+The Trash on this host can’t be made: {}.
+The Trash on this host can’t be opened: {}
+The Trash on this host can’t take a record: {}.
+The Trash on this host has no free name left for it.
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+The Trash’s own folders can’t be changed from here.
+The folder couldn’t be made: {}.
+The host couldn’t finish the download. {}.
+The host couldn’t read what was asked of it. Start the download again.
+The host’s list of the items to download is damaged, so nothing was downloaded.
+The record of where “{}” came from is damaged.
+There’s already an item named “{}” in this folder.
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+There’s no Trash on this host yet.
+There’s no free name left for “{}” in this folder.
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+There’s nothing at {}.
+This download has more than 100,000 items. Download fewer at a time.
+This download has more than 128 folder levels. Download a folder farther down.
+This download has more than 32 MiB of names. Download fewer at a time.
+This download is more than 16 TiB. Download fewer at a time.
+This host’s home can’t be opened: {}.
+Where “{}” came from is on another disk now, so it was left in the Trash.
+You don’t have permission to make a folder in ~/{}.
+You don’t have permission to open {}.
+Your home folder itself can’t be changed from here.
+Your whole home can’t be downloaded at once. Choose the items in it.
+{} isn’t in a folder: part of the way there is a file.
+{} leads out of your home, to {}: only your home on this host is shown here.
+{} leads through links that go round in a loop.
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+“{}” can’t be copied into itself.
+“{}” can’t be moved into itself.
+“{}” changed as it was copied.
+“{}” couldn’t be copied: {}.
+“{}” couldn’t be moved to the Trash: {}.
+“{}” couldn’t be moved: {}.
+“{}” couldn’t be put back: {}.
+“{}” couldn’t be removed: {}.
+“{}” couldn’t be renamed: {}.
+“{}” holds another disk’s folder, so it isn’t removed from here.
+“{}” holds folders nested more than 128 deep.
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+“{}” is in the Trash already.
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+“{}” isn’t in the Trash any more.
+“{}” isn’t the item it was, so it was left as it is.
+The first {} items found. Type more to narrow the search.
+The names of these items are too long to send together. Choose fewer.
+Some items couldn’t be read on the host and weren’t copied: {}.
+Couldn’t copy from {}. Copy the items there again.
+Update Olo on this computer to find files.
+Indexing the home folder. Results may be incomplete.
+Not connected to this computer.
+Couldn’t copy “{}”
+No items
+{} couldn’t be read: {}.
+“{}” can’t be moved to the Trash: its path is too long.
+They couldn’t be read there.
+They changed while they were read.

@@ -708,9 +708,10 @@ mod tests {
 
         let elsewhere = dir.join("another.sock");
         let _ours = UnixListener::bind(&sock).unwrap();
-        let fd = handed(UnixListener::bind(&elsewhere).unwrap().into_raw_fd(), file_id(&sock));
-        refused(fd, "it is bound at");
-        assert!(UnixStream::connect(&elsewhere).is_err(), "a socket refused was kept open");
+        let listener = UnixListener::bind(&elsewhere).unwrap();
+        let waiting = UnixStream::connect(&elsewhere).unwrap();
+        refused(handed(listener.into_raw_fd(), file_id(&sock)), "it is bound at");
+        ends(&waiting);
 
         let (theirs, other_end) = UnixStream::pair().unwrap();
         refused(handed(theirs.into_raw_fd(), file_id(&sock)), "it isn't listening");

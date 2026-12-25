@@ -143,6 +143,11 @@ where
                     }
                 }
                 debug!(serial = ?serial, client = ?client, "denying drag from client without implicit grab");
+                // (Olo: the client is told its drag is over. A client slow to draw asks
+                // for one after its button is up, and waited for its end for good.)
+                if let Some(source) = source {
+                    source.cancelled();
+                }
             }
             wl_data_device::Request::SetSelection { source, .. } => {
                 // (Olo: or a client the compositor says still has it:

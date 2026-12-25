@@ -17,7 +17,7 @@
 //! at its name with some or all of the source (after it).
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     ffi::{OsStr, OsString},
     fs::{self as sfs, File},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -32,7 +32,7 @@ use std::{
 };
 
 use crate::fs;
-use olo_files::trash::Receipt;
+use olo_files::trash::{Folders, GivesModes, MODES, OpenedUp, Receipt, Restored, Unshut, hold_folders};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -407,9 +407,8 @@ impl Worker<'_> {
                     self.check()?;
                     self.p.set_current(fs::leaf_name(origin));
                     // (A copy across volumes is staged in the Trash's own folder,
-                    // out of `files` and `info`, so an Empty Trash can't retire
-                    // the copy; its record is in `info`, which one running
-                    // alongside can still retire — BUG-22.)
+                    // out of `files` and `info`. An Empty Trash waits for both, as
+                    // for any move there: BUG-22.)
                     let mut mover = Moving::new(self, s, &trash);
                     let receipt = olo_files::trash::move_to_trash_recorded(&trash, s, origin, || self.check(), |_, to| mover.publish_to_trash(to)).map_err(|e| context(e, origin))?;
                     let target = moved_or(Ok(receipt.at.clone()), &mut mover, origin, &mut out.stayed)?;
@@ -602,9 +601,9 @@ impl Worker<'_> {
                 },
                 &mut || self.check(),
                 gone,
-                &mut |folder, mode| {
+                &mut |folder, own| {
                     if let Some((journal, root)) = &journal {
-                        note_mode(journal, root, folder, mode);
+                        note_mode(journal, root, folder, own);
                     }
                 },
             )
@@ -649,9 +648,16 @@ impl Worker<'_> {
         real_folders(&files, &info)?;
         sfs::create_dir_all(&files)?;
         sfs::create_dir_all(&info)?;
+        // (What it was asked for, before anything is waited for: what comes to
+        // the Trash meanwhile isn't of that.)
+        let began = self.there_now(&files)?;
         // (One emptying of a Trash at a time: a second waits its turn, and a
         // stage nobody holds the turn over is one cut short, `recover_trash`.)
-        let _turn = trash_turn(trash, &mut || self.check())?;
+        let turn = trash_turn(trash, &mut || self.check())?;
+        // (And no program is putting an item in these two folders, or taking
+        // one out, as they go: a host's daemon does that from the folders it
+        // opened. Waited for before the stage is made: a Stop leaves none.)
+        let held = hold_folders(&turn, Folders::Change, &mut || self.check())?;
         let mut stages = trash_stages(trash)?;
         let mut unrecovered = Unrecovered::default();
         let protected = protected_records(&stages, &files, &info, &mut unrecovered);
@@ -660,20 +666,27 @@ impl Worker<'_> {
             return Err(io::Error::from_raw_os_error(libc::EIO));
         }
         let sources = SwapSources { files: EntryIdentity::at(&files)?, info: EntryIdentity::at(&info)? };
+        let mut stayed_in_trash = Vec::new();
+        let mut stayed = Vec::new();
+        let (goes, all_go) = self.as_they_were(&files, &began, &mut stayed_in_trash)?;
         let stage = fs::unique(trash, EMPTYING);
         // An empty stage retired above may have freed this name.
         stages.retain(|previous| previous != &stage);
         let (old_files, old_info) = (stage.join("files"), stage.join("info"));
         sfs::create_dir_all(&old_files)?;
         sfs::create_dir_all(&old_info)?;
-        let mut stayed_in_trash = Vec::new();
-        let mut stayed = Vec::new();
-        let began = std::time::SystemTime::now();
+        let since = std::time::SystemTime::now();
         let mut journal = init_stage_journal(&stage, std::iter::once(StageEntry::SwapSources(sources)).chain(protected.iter().map(|(name, identity)| StageEntry::Protected(name.clone(), *identity))))?;
         // Both swapped, or neither: with one of them alone the items and
-        // their records would be of different emptyings.
-        let swapped = match swap(&files, &old_files) {
-            Ok(()) => match swap(&info, &old_info) {
+        // their records would be of different emptyings. Only where all that
+        // is there goes: what came or changed since, and its record, aren't
+        // moved at all, for being moved out and back is a change to each, and
+        // Undo of a Move to Trash finds the item by when it last changed.
+        // (The folders that come in are held first: a program that opens them
+        // waits as it does for the others.)
+        let held_next = if all_go { File::open(&stage).and_then(|stage| hold_folders(&stage, Folders::Change, &mut || self.check())).ok() } else { None };
+        let swapped = match held_next.is_some().then(|| swap(&files, &old_files)) {
+            Some(Ok(())) => match swap(&info, &old_info) {
                 Ok(()) => true,
                 // (Swapped back; where even that fails nothing is emptied:
                 // the stage is left as an emptying cut short, and what is
@@ -683,41 +696,59 @@ impl Worker<'_> {
                     false
                 }
             },
-            Err(_) => false,
+            _ => false,
         };
         let mut contents = StageContents { protected, ..Default::default() };
         let mut restored = BTreeSet::new();
-        let staging = if swapped {
+        let mut back = Vec::new();
+        let mut blocked = BTreeSet::new();
+        let mut claims = MissingClaims::default();
+        let mut current_observed = Unrecovered::default();
+        let (goes, staging) = if swapped {
             // The synced directory identities establish the completed
             // swap during recovery without another journal write.
             contents.swapped = true;
             // (What was put in the Trash between the two swaps has its item
-            // in the Trash and its record in the stage: given back now.)
-            return_records(&old_files, &old_info, &files, &info, began, &contents, &restored);
-            Ok(())
+            // in the Trash and its record in the stage: given back now. What a
+            // program that doesn't wait put there since the look is in it.)
+            return_records(&old_files, &old_info, &files, &info, since, &contents, &restored);
+            let goes = self.as_they_were(&old_files, &began, &mut stayed).map(|(goes, _)| goes);
+            // (Every other item in the stage goes back with its record, before one
+            // is removed, and while no daemon can take its name; all of them on a
+            // Stop. One that can't stays in the stage.)
+            let (early_back, early_kept) =
+                put_back_but(goes.as_ref().unwrap_or(&BTreeSet::new()), &stage, &files, &info, &mut contents, &blocked, &mut claims, RestorePass::All, &Ok(Vec::new()));
+            restored.extend(early_back.iter().map(|(_, name)| name.clone()));
+            back.extend(early_back);
+            for (folder, error) in early_kept.unreadable {
+                current_observed.unreadable.entry(folder).or_insert(error);
+            }
+            match goes {
+                Ok(goes) => (goes, Ok(())),
+                Err(err) => (BTreeSet::new(), Err(err)),
+            }
         } else {
-            // A file system that can't swap two folders: each item moved
-            // into the stage with its record, one by one, and emptied there
-            // as any other. (Emptied where they stood, an item restored
-            // meanwhile went on being emptied at home: the walk holds its
-            // folder, wherever it is moved to.)
+            // Something stays, or a file system that can't swap two folders:
+            // each item it was asked for moved into the stage with its record,
+            // one by one, and emptied there as any other. (Emptied where they
+            // stood, an item restored meanwhile went on being emptied at home:
+            // the walk holds its folder, wherever it is moved to.)
             if let Err(error) = journal_entry(&mut journal, &StageEntry::NoSwap) {
+                drop((held, held_next));
                 retire_empty_stage(&stage);
                 return Err(error);
             }
-            let (entries, result) = move_each(trash, &stage, &mut stayed_in_trash, &mut stayed, &mut journal, &contents.protected, &mut || self.check());
+            let (entries, moved, result) = move_each(trash, &stage, &goes, &began, &mut stayed_in_trash, &mut stayed, &mut journal, &contents.protected, &mut || self.check());
             contents.staged = Some(entries);
-            result
+            (moved, result)
         };
+        drop((held, held_next));
         // (What an emptying cut short left — a Stop, a crash, an item that
         // couldn't go back — is only ever put back into the Trash, never
         // emptied: this emptying deletes what it swapped out itself, what
         // the person saw when they confirmed, and nothing else. What still
         // can't be put back stays in its stage, untouched.)
         // (What couldn't be put back, by name, and the folder it is in.)
-        let mut blocked = BTreeSet::new();
-        let mut claims = MissingClaims::default();
-        let mut current_observed = Unrecovered::default();
         collect_missing_claims(&stage, &contents, &mut claims, &mut current_observed);
         if staging.is_ok() {
             unrecovered.extend(recover_stages(&stages, &files, &info, &mut blocked, &mut restored, &mut claims, Some((&stage, &contents))).1);
@@ -734,16 +765,19 @@ impl Worker<'_> {
         }
         claims.note_unreadable_folders(&unrecovered);
         // (This emptying's own stage: emptied, and what stayed goes back
-        // with its record.)
-        let emptied = staging.and_then(|()| self.empty_in(&old_files, &old_info, remove, &mut stayed, &contents));
-        let (back, mut kept) = put_back(&stage, &files, &info, &mut contents, &blocked, &mut claims, RestorePass::All);
-        restored.extend(back.iter().map(|(_, name)| name.clone()));
+        // with its record, its folders' own modes looked to once more.)
+        let emptied = staging.and_then(|()| self.empty_in(&goes, &old_files, &old_info, remove, &mut stayed, &contents));
+        let mut restored_modes = Restored::default();
+        let unshut = restore_modes(&stage, &files, &contents, &mut restored_modes);
+        let (left, mut kept) = put_back(&stage, &files, &info, &mut contents, &blocked, &mut claims, RestorePass::All, &unshut);
+        restored.extend(left.iter().map(|(_, name)| name.clone()));
+        back.extend(left);
         if kept.unreadable.is_empty() {
             if swapped {
-                return_records(&old_files, &old_info, &files, &info, began, &contents, &restored);
+                return_records(&old_files, &old_info, &files, &info, since, &contents, &restored);
             }
-            sweep_orphan_records(&old_files, &old_info, &contents, &mut kept);
-            close_stage(&stage);
+            sweep_orphan_records(&stage, &files, &info, &contents, &restored, &mut kept);
+            close_stage(&stage, &files, &contents, unshut, restored_modes);
         }
         current_observed.extend(kept);
         current_observed.drop_missing_folders();
@@ -763,17 +797,56 @@ impl Worker<'_> {
         emptied
     }
 
-    /// Delete the staged entries in a Trash's `files`, and the `info` records of what
-    /// went; what can't be removed is left, with why, and said (`remove` is
-    /// the removal: the Worker's, which makes the person's own folders
+    /// What is in the Trash's `files` now, for [`Self::as_they_were`]. A Stop ends it.
+    fn there_now(&self, files: &Path) -> io::Result<Began> {
+        let mut there = Began::new();
+        for e in sfs::read_dir(files)? {
+            self.check()?;
+            let e = e?;
+            let is = as_it_is(&e.path());
+            if !is.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+                there.insert(e.file_name(), is);
+            }
+        }
+        Ok(there)
+    }
+
+    /// The items in `files` (the Trash's, or a stage's that has all that was in
+    /// it) that are as they were when the emptying `began`: those it removes, and
+    /// whether they are all there is. Any other came to the Trash since, or was
+    /// changed in it. One that can't be looked at, now or then, can be either: it
+    /// has `stayed`, and why is said. A Stop ends it.
+    fn as_they_were(&self, files: &Path, began: &Began, stayed: &mut Vec<Stayed>) -> io::Result<(BTreeSet<OsString>, bool)> {
+        let (mut goes, mut all_go) = (BTreeSet::new(), true);
+        for e in sfs::read_dir(files)? {
+            self.check()?;
+            let name = e?.file_name();
+            match (began.get(&name), as_it_is(&files.join(&name))) {
+                (_, Err(e)) if e.kind() == io::ErrorKind::NotFound => continue,
+                (Some(Ok(was)), Ok(is)) if *was == is => {
+                    goes.insert(name);
+                    continue;
+                }
+                (Some(Err(e)), _) => stayed.push(Stayed { name, why: Why::of(e), partial: false }),
+                (Some(_), Err(e)) => stayed.push(Stayed { name, why: Why::of(&e), partial: false }),
+                _ => {}
+            }
+            all_go = false;
+        }
+        Ok((goes, all_go))
+    }
+
+    /// Delete the items `goes` of a stage's `files`, and the `info` records of
+    /// what went; what can't be removed is left, with why, and said (`remove`
+    /// is the removal: the Worker's, which makes the person's own folders
     /// writable, or a test's; what it removed says whether some of an item
     /// went before it stopped).
-    fn empty_in(&self, files: &Path, info: &Path, remove: &mut dyn FnMut(&Path, &mut u64) -> io::Result<()>, stayed: &mut Vec<Stayed>, contents: &StageContents) -> io::Result<()> {
+    fn empty_in(&self, goes: &BTreeSet<OsString>, files: &Path, info: &Path, remove: &mut dyn FnMut(&Path, &mut u64) -> io::Result<()>, stayed: &mut Vec<Stayed>, contents: &StageContents) -> io::Result<()> {
         let mut items = Vec::new();
-        for e in sfs::read_dir(files)? {
-            let e = e?;
-            if contents.can_remove(&e.path(), info) {
-                items.push(e.path());
+        for name in goes {
+            let path = files.join(name);
+            if contents.can_remove(&path, info) {
+                items.push(path);
             }
         }
         for i in &items {
@@ -1423,8 +1496,14 @@ fn remove_tree(dir: &Path, at: &mut dyn FnMut(&Path) -> io::Result<()>, check: &
 }
 
 /// [`remove_tree`], `changing` told each folder whose mode the walk is
-/// about to change, and the mode it has (Empty Trash keeps them).
-fn remove_tree_noting(dir: &Path, at: &mut dyn FnMut(&Path) -> io::Result<()>, check: &mut dyn FnMut() -> io::Result<()>, gone: &mut u64, changing: &mut dyn FnMut(&Path, u32)) -> io::Result<()> {
+/// about to change, with the folder as it is (Empty Trash keeps its mode).
+fn remove_tree_noting(
+    dir: &Path,
+    at: &mut dyn FnMut(&Path) -> io::Result<()>,
+    check: &mut dyn FnMut() -> io::Result<()>,
+    gone: &mut u64,
+    changing: &mut dyn FnMut(&Path, &fs::OwnFolder),
+) -> io::Result<()> {
     let own = match fs::OwnFolder::open(dir) {
         Ok(own) => own,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -1459,10 +1538,10 @@ fn emptied(
     at: &mut dyn FnMut(&Path) -> io::Result<()>,
     check: &mut dyn FnMut() -> io::Result<()>,
     gone: &mut u64,
-    changing: &mut dyn FnMut(&Path, u32),
+    changing: &mut dyn FnMut(&Path, &fs::OwnFolder),
 ) -> io::Result<fs::OwnFolder> {
     if own.mode() & 0o700 != 0o700 {
-        changing(base, own.mode());
+        changing(base, &own);
     }
     let walked = own.allow(0o700).and_then(|()| own.list()).and_then(|list| walk(list, base, at, check, gone, changing));
     match walked {
@@ -1476,7 +1555,14 @@ fn emptied(
 
 /// What is in `fd`, a folder made writable where it is the person's own: its
 /// entries unlinked (a link as a link), its folders walked by descriptor.
-fn walk(fd: OwnedFd, base: &Path, at: &mut dyn FnMut(&Path) -> io::Result<()>, check: &mut dyn FnMut() -> io::Result<()>, gone: &mut u64, changing: &mut dyn FnMut(&Path, u32)) -> io::Result<()> {
+fn walk(
+    fd: OwnedFd,
+    base: &Path,
+    at: &mut dyn FnMut(&Path) -> io::Result<()>,
+    check: &mut dyn FnMut() -> io::Result<()>,
+    gone: &mut u64,
+    changing: &mut dyn FnMut(&Path, &fs::OwnFolder),
+) -> io::Result<()> {
     use std::os::fd::IntoRawFd as _;
     let raw = fd.into_raw_fd();
     let dirp = unsafe { libc::fdopendir(raw) };
@@ -1577,8 +1663,11 @@ struct EntryIdentity {
 impl EntryIdentity {
     fn at(path: &Path) -> io::Result<Self> {
         #[cfg(test)]
-        if tests::IDENTITY_LOOKUP_ERROR.with_borrow(|failure| failure.as_deref() == Some(path)) {
-            return Err(io::Error::from_raw_os_error(libc::EACCES));
+        {
+            tests::before_look(path)?;
+            if tests::IDENTITY_LOOKUP_ERROR.with_borrow(|failure| failure.as_deref() == Some(path)) {
+                return Err(io::Error::from_raw_os_error(libc::EACCES));
+            }
         }
         let metadata = sfs::symlink_metadata(path)?;
         Ok(Self { dev: metadata.dev(), ino: metadata.ino() })
@@ -2049,6 +2138,33 @@ fn real_folders(files: &Path, info: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Which item one is, and when it last changed, which a move into the Trash or
+/// out of it does too.
+type AsItIs = (u64, u64, i64, i64);
+
+/// The items in the Trash as an emptying was asked for, by name: how each was,
+/// or why that can't be told.
+type Began = HashMap<OsString, io::Result<AsItIs>>;
+
+fn as_it_is(item: &Path) -> io::Result<AsItIs> {
+    #[cfg(test)]
+    if tests::IDENTITY_LOOKUP_ERROR.with_borrow(|failure| failure.as_deref() == Some(item)) {
+        return Err(io::Error::from_raw_os_error(libc::EACCES));
+    }
+    sfs::symlink_metadata(item).map(|there| as_it_was(&there))
+}
+
+fn as_it_was(item: &sfs::Metadata) -> AsItIs {
+    (item.dev(), item.ino(), item.ctime(), item.ctime_nsec())
+}
+
+/// Which item one is, and when a file was last written and how long it is: what
+/// a move leaves as it is, and an edit doesn't. (A folder is only which it is:
+/// some disks write in one that has another parent.)
+fn as_written(item: &sfs::Metadata) -> (u64, u64, Option<(i64, i64, u64)>) {
+    (item.dev(), item.ino(), (!item.is_dir()).then(|| (item.mtime(), item.mtime_nsec(), item.len())))
+}
+
 fn trash_rename(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(test)]
     if let Some(error) = tests::rename_refusal(from) {
@@ -2065,88 +2181,137 @@ fn stage_entries(dir: &Path) -> io::Result<sfs::ReadDir> {
     sfs::read_dir(dir)
 }
 
-/// Each item in `files`, and its record in `info`, moved into a stage's
+/// Each item in `goes`, and its record in `info`, moved into a stage's
 /// (`old_files`, `old_info`): what an emptying does where the two folders
-/// can't be swapped. An item whose record can't go with it goes back: it
-/// stays in the Trash with its record. If that move back also fails, the
-/// staged item is kept for recovery. Report refusals in both locations.
+/// can't be swapped. Only items still as they were when it `began` go. An
+/// item whose record can't go with it goes back: it stays in the Trash with
+/// its record. If that move back also fails, the staged item is kept for
+/// recovery. Report refusals in both locations.
+#[allow(clippy::too_many_arguments)]
 fn move_each(
     trash: &Path,
     stage: &Path,
+    goes: &BTreeSet<OsString>,
+    began: &Began,
     unstaged: &mut Vec<Stayed>,
     staged: &mut Vec<Stayed>,
     journal: &mut File,
     protected: &ProtectedRecords,
     check: &mut dyn FnMut() -> io::Result<()>,
-) -> (StagedItems, io::Result<()>) {
+) -> (StagedItems, BTreeSet<OsString>, io::Result<()>) {
     let (files, info) = (trash.join("files"), trash.join("info"));
     let mut entries = StagedItems::new();
-    let names = sfs::read_dir(&files).and_then(|names| {
-        names
-            .map(|entry| {
-                check()?;
-                entry.map(|entry| entry.file_name())
-            })
-            .collect::<io::Result<Vec<_>>>()
-    });
-    let names = match names {
-        Ok(names) => names,
-        Err(error) => return (entries, Err(error)),
-    };
+    let mut moved = BTreeSet::new();
+    // (Each file as its own move here left it, by which it is: that is a
+    // change to its other names too, and they go all the same. An edit
+    // since is another.)
+    let mut ours: HashMap<(u64, u64), AsItIs> = HashMap::new();
     let (old_files, old_info) = (stage.join("files"), stage.join("info"));
-    for name in names {
+    for name in goes {
         if let Err(error) = check() {
-            return (entries, Err(error));
+            return (entries, moved, Err(error));
         }
-        let (from, to) = (files.join(&name), old_files.join(&name));
-        let (record, old_record) = (info.join(record_name(&name)), old_info.join(record_name(&name)));
-        let observed = EntryIdentity::at(&from).and_then(|item| {
-            let record = if protected.contains_key(&name) { None } else { record_identity(&record)? };
-            Ok(StagedItem { item, remove: false, record })
-        });
-        let mut observed = match observed {
-            Ok(observed) => observed,
+        let Some(Ok(was)) = began.get(name) else { continue };
+        let (from, to) = (files.join(name), old_files.join(name));
+        let (record_path, old_record) = (info.join(record_name(name)), old_info.join(record_name(name)));
+        // (Its record first: one that is there only once the item has
+        // moved is of what has its name by then.)
+        let record = if protected.contains_key(name) {
+            Ok(None)
+        } else {
+            Record::at(record_path.clone())
+        };
+        let record = match record {
+            Ok(record) => record,
             Err(error) => {
-                if EntryIdentity::at(&from).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+                if sfs::symlink_metadata(&from).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
                     continue;
                 }
-                unstaged.push(Stayed { name, why: Why::of(&error), partial: false });
+                unstaged.push(Stayed { name: name.clone(), why: Why::of(&error), partial: false });
                 continue;
             }
+        };
+        let looked_at = match EntryIdentity::at(&from).and_then(|_| sfs::symlink_metadata(&from)) {
+            Ok(meta) => meta,
+            Err(error) => {
+                if error.kind() == io::ErrorKind::NotFound {
+                    continue;
+                }
+                unstaged.push(Stayed { name: name.clone(), why: Why::of(&error), partial: false });
+                continue;
+            }
+        };
+        let is = as_it_was(&looked_at);
+        if is != *was && ours.get(&(was.0, was.1)) != Some(&is) {
+            continue;
+        }
+        let mut observed = StagedItem {
+            item: EntryIdentity { dev: looked_at.dev(), ino: looked_at.ino() },
+            remove: false,
+            record: record.as_ref().map(|r| EntryIdentity { dev: r.id.0, ino: r.id.1 }),
         };
         // Record intent before renaming. Recovery checks the identities at
         // the destination, even when the process did not finish staging.
         if let Err(error) = journal_entry(journal, &StageEntry::Item(name.clone(), observed)) {
-            unstaged.push(Stayed { name, why: Why::of(&error), partial: false });
-            return (entries, Err(error));
+            unstaged.push(Stayed { name: name.clone(), why: Why::of(&error), partial: false });
+            return (entries, moved, Err(error));
         }
-        if !observed.item.matches(&from) {
-            unstaged.push(Stayed { name, why: Why::of(&io::Error::from_raw_os_error(libc::ESTALE)), partial: false });
-            continue;
+        #[cfg(test)]
+        tests::meanwhile(tests::Then::Journaled, &from);
+        if let Err(error) = check() {
+            return (entries, moved, Err(error));
         }
+        // Recheck after journal sync: a directory can gain a child while the
+        // journal flushes, changing its ctime without changing `(dev, ino)`.
+        match EntryIdentity::at(&from).and_then(|_| sfs::symlink_metadata(&from)) {
+            Ok(meta) if as_it_was(&meta) == is => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                unstaged.push(Stayed { name: name.clone(), why: Why::of(&error), partial: false });
+                continue;
+            }
+        }
+        #[cfg(test)]
+        tests::meanwhile(tests::Then::Goes, &from);
         if let Err(error) = trash_rename(&from, &to) {
             if error.kind() == io::ErrorKind::NotFound && sfs::symlink_metadata(&from).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
                 continue;
             }
-            unstaged.push(Stayed { name, why: Why::of(&error), partial: false });
+            unstaged.push(Stayed { name: name.clone(), why: Why::of(&error), partial: false });
             continue;
         }
-        let moved_record = if !observed.item.matches(&to) {
-            Err(io::Error::from_raw_os_error(libc::ESTALE))
-        } else {
-            match observed.record {
-                Some(identity) if identity.matches(&record) => trash_rename(&record, &old_record),
-                Some(_) => Err(io::Error::from_raw_os_error(libc::ESTALE)),
-                None => Ok(()),
+        #[cfg(test)]
+        tests::meanwhile(tests::Then::Went, &from);
+        // (What went is what was looked at, or it goes back.)
+        let outcome = sfs::symlink_metadata(&to).and_then(|there| {
+            #[cfg(test)]
+            tests::meanwhile(tests::Then::RecordGoes, &from);
+            if as_written(&there) != as_written(&looked_at) {
+                return Ok(None);
             }
-        };
-        match moved_record {
-            Ok(()) => {
+            let record_moved = match &record {
+                Some(rec) => rec.move_to(&old_record)?,
+                None => true,
+            };
+            Ok(record_moved.then(|| as_it_was(&there)))
+        });
+        match outcome {
+            Ok(Some(is)) => {
+                ours.insert((is.0, is.1), is);
                 observed.remove = true;
-                entries.insert(name, observed);
+                entries.insert(name.clone(), observed);
+                moved.insert(name.clone());
+            }
+            Ok(None) => {
+                // Item was replaced/edited meanwhile, or record changed: put back quietly.
+                if trash_rename(&to, &from).is_err() {
+                    entries.insert(name.clone(), observed);
+                    staged.push(Stayed { name: name.clone(), why: Why::of(&io::Error::from_raw_os_error(libc::ESTALE)), partial: false });
+                }
             }
             Err(error) => {
-                let failure = Stayed { name, why: Why::of(&error), partial: false };
+                let failure = Stayed { name: name.clone(), why: Why::of(&error), partial: false };
                 if observed.item.matches(&to) && trash_rename(&to, &from).is_ok() {
                     unstaged.push(failure);
                 } else {
@@ -2156,7 +2321,7 @@ fn move_each(
             }
         }
     }
-    (entries, check())
+    (entries, moved, check())
 }
 
 /// Records in a stage's `old_info` given back to the Trash's `info`, where
@@ -2383,7 +2548,10 @@ fn exchange(a: &Path, b: &Path) -> io::Result<()> {
 }
 
 /// An emptying cut short: what is left in `old_files` (and its records in
-/// `old_info`) back in the Trash, under names free there.
+/// `old_info`) back in the Trash, under names free there. An item with a
+/// folder that hasn't its own mode again (`unshut`: `restore_modes`) stays,
+/// for the next emptying to try.
+#[allow(clippy::too_many_arguments)]
 fn put_back(
     stage: &Path,
     files: &Path,
@@ -2392,6 +2560,23 @@ fn put_back(
     blocked: &BTreeSet<OsString>,
     claims: &mut MissingClaims,
     pass: RestorePass,
+    unshut: &io::Result<Vec<Unshut>>,
+) -> (Vec<(OsString, OsString)>, Unrecovered) {
+    put_back_but(&BTreeSet::new(), stage, files, info, contents, blocked, claims, pass, unshut)
+}
+
+/// [`put_back`] of all but the items `goes`.
+#[allow(clippy::too_many_arguments)]
+fn put_back_but(
+    goes: &BTreeSet<OsString>,
+    stage: &Path,
+    files: &Path,
+    info: &Path,
+    contents: &mut StageContents,
+    blocked: &BTreeSet<OsString>,
+    claims: &mut MissingClaims,
+    pass: RestorePass,
+    unshut: &io::Result<Vec<Unshut>>,
 ) -> (Vec<(OsString, OsString)>, Unrecovered) {
     let (old_files, old_info) = (stage.join("files"), stage.join("info"));
     let (old_files, old_info) = (old_files.as_path(), old_info.as_path());
@@ -2414,12 +2599,16 @@ fn put_back(
         }
     }
     names.sort();
-    for name in names {
+    for name in names.into_iter().filter(|name| !goes.contains(name)) {
         let from = old_files.join(&name);
         let from_record = old_info.join(record_name(&name));
         let staged_item = contents.staged.as_ref().and_then(|entries| entries.get(&name)).copied();
         let exact = staged_item.and_then(|item| item.record).is_some() || contents.restoring.contains_key(&name);
         if pass != RestorePass::All && (pass == RestorePass::Exact) != exact {
+            continue;
+        }
+        if unshut.as_ref().map_or(true, |unshut| unshut.iter().any(|u| u.item == name)) {
+            kept.item(name, old_files);
             continue;
         }
         if contents.staged.is_some() && !staged_item.is_some_and(|item| item.item.matches(&from)) {
@@ -2440,28 +2629,61 @@ fn put_back(
         }
         let protected = contents.protected.contains_key(&name);
         let known_recordless = staged_item.is_some_and(|item| item.record.is_none());
-        let record = if protected || known_recordless {
-            None
+        let slots_of = |record: &Record| {
+            let names = || sfs::read_dir(info)?.map(|e| Ok(e?.file_name())).collect::<io::Result<Vec<_>>>();
+            if record.links > 1 { olo_files::trash::slots_of(names()?, |other| Ok(Record::at(info.join(other))?.is_some_and(|other| other.id == record.id))) } else { Ok(Vec::new()) }
+        };
+        let is_free = |slot: &OsStr| sfs::symlink_metadata(files.join(slot)).is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+        let (own_record, mut slots) = if protected || known_recordless {
+            (None, Vec::new())
         } else {
-            match record_identity(&from_record) {
-                Ok(Some(record)) if staged_item.is_none_or(|item| item.record == Some(record)) && restoring.is_none_or(|expected| expected.record == record) => Some(record),
-                Ok(None) => None,
+            match Record::at(from_record.clone()) {
+                Ok(Some(rec))
+                    if staged_item.is_none_or(|item| item.record == Some(EntryIdentity { dev: rec.id.0, ino: rec.id.1 }))
+                        && restoring.is_none_or(|expected| expected.record == EntryIdentity { dev: rec.id.0, ino: rec.id.1 }) =>
+                {
+                    let Ok(slots) = slots_of(&rec) else {
+                        kept.item(name, old_files);
+                        continue;
+                    };
+                    (Some(rec), slots)
+                }
+                Ok(None) => (None, Vec::new()),
                 _ => {
                     kept.item(name, old_files);
                     continue;
                 }
             }
         };
+        let record = own_record.as_ref().map(|r| EntryIdentity { dev: r.id.0, ino: r.id.1 });
         let claim = if record.is_none() { contents.claim_kind(&name) } else { None };
 
-        // A record that is still in the Trash belongs to its original name.
-        // Restore to that name if it is free, otherwise keep the staged item.
+        // A record that is still in the Trash belongs to its original name
+        // (or to a slot a daemon already hard-linked for it).
         if let Some(kind) = claim {
             if matches!(kind, ClaimKind::NameOnly) && (blocked.contains(&name) || claims.unreadable_files || claims.unreadable_info) {
                 kept.item(name, old_files);
                 continue;
             }
-            let may_claim = if staged_item.is_some() || restoring.is_some() {
+            let live_record = info.join(record_name(&name));
+            let live_rec = match Record::at(live_record.clone()) {
+                Ok(rec) => rec,
+                Err(_) => {
+                    kept.item(name, old_files);
+                    continue;
+                }
+            };
+            let live_slots = match live_rec.as_ref() {
+                Some(rec) => match slots_of(rec) {
+                    Ok(slots) => slots,
+                    Err(_) => {
+                        kept.item(name, old_files);
+                        continue;
+                    }
+                },
+                None => Vec::new(),
+            };
+            let may_claim = if staged_item.is_some() || restoring.is_some() || live_slots.iter().any(|slot| is_free(slot)) {
                 true
             } else {
                 // A live file with this name has its own record.
@@ -2479,18 +2701,40 @@ fn put_back(
                     kept.item(name, old_files);
                     continue;
                 }
-                let live_record = info.join(record_name(&name));
-                match record_identity(&live_record) {
-                    Ok(Some(actual)) if staged_item.and_then(|item| item.record).is_none_or(|expected| expected == actual) && restoring.is_none_or(|expected| expected.record == actual) => {
-                        if identity.matches(&from) && actual.matches(&live_record) && trash_rename(&from, &files.join(&name)).is_ok() {
-                            claims.release(&name, kind);
-                            back.push((name.clone(), name));
-                        } else {
+                match live_rec {
+                    Some(rec)
+                        if staged_item.and_then(|item| item.record).is_none_or(|expected| expected == EntryIdentity { dev: rec.id.0, ino: rec.id.1 })
+                            && restoring.is_none_or(|expected| expected.record == EntryIdentity { dev: rec.id.0, ino: rec.id.1 }) =>
+                    {
+                        let actual = EntryIdentity { dev: rec.id.0, ino: rec.id.1 };
+                        let mut restored_here = false;
+                        for target in live_slots.iter().cloned().chain(std::iter::once(name.clone())) {
+                            if !is_free(&target) || (target != name && blocked.contains(&target)) {
+                                continue;
+                            }
+                            let target_rec = info.join(record_name(&target));
+                            if identity.matches(&from) && actual.matches(&target_rec) && trash_rename(&from, &files.join(&target)).is_ok() {
+                                let gone = |path: &Path| {
+                                    if matches!(Record::at(path.to_owned()), Ok(Some(r)) if r.id == rec.id) {
+                                        let _ = sfs::remove_file(path);
+                                    }
+                                };
+                                live_slots.iter().filter(|slot| **slot != target && is_free(slot)).for_each(|slot| gone(&info.join(record_name(slot))));
+                                if target != name && is_free(&name) {
+                                    gone(&live_record);
+                                }
+                                claims.release(&name, kind);
+                                back.push((name.clone(), target));
+                                restored_here = true;
+                                break;
+                            }
+                        }
+                        if !restored_here {
                             kept.item(name, old_files);
                         }
                         continue;
                     }
-                    Ok(None) if staged_item.is_none_or(|item| item.record.is_none()) && restoring.is_none() => {}
+                    None if staged_item.is_none_or(|item| item.record.is_none()) && restoring.is_none() => {}
                     _ => {
                         kept.item(name, old_files);
                         continue;
@@ -2499,11 +2743,11 @@ fn put_back(
             }
         }
 
-        // Its own name first, then numbered names. Move the item and its
-        // staged record together without replacing either destination.
+        // Pre-linked daemon slots first, then its own name, then numbered names.
+        // Move the item and its staged record together without replacing either destination.
+        slots.retain(|slot| !blocked.contains(slot));
         let mut done = false;
-        for attempt in 0..1000u32 {
-            let target = fs::trash_name(&name, attempt + 1);
+        for target in slots.iter().cloned().chain((0..1000u32).map(|attempt| fs::trash_name(&name, attempt + 1))) {
             if claims.unreadable_info && (record.is_none() || target != name) {
                 break;
             }
@@ -2519,10 +2763,13 @@ fn put_back(
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(_) => break,
             }
-            match record_identity(&to_record) {
-                Ok(Some(_)) => continue,
-                Ok(None) => {}
+            let already = match Record::at(to_record.clone()) {
+                Ok(Some(rec)) => Some(EntryIdentity { dev: rec.id.0, ino: rec.id.1 }),
+                Ok(None) => None,
                 Err(_) => break,
+            };
+            if already.is_some() && already != record {
+                continue;
             }
             if !identity.matches(&from) || record.is_some_and(|record| !record.matches(&from_record)) {
                 break;
@@ -2536,36 +2783,95 @@ fn put_back(
             if !identity.matches(&from) || record.is_some_and(|record| !record.matches(&from_record)) {
                 break;
             }
-            match trash_rename(&from, &to) {
-                Ok(()) => {
-                    if !identity.matches(&to) {
+            // Reserve the record in live `info` BEFORE publishing the item so no crash between
+            // the two can leave an item in live Trash without its record: hard-link where the
+            // filesystem supports it, or rename for the item's own name on a one-name filesystem.
+            let mut reserved: Option<bool> = None;
+            if let Some(own) = own_record.as_ref().filter(|_| already.is_none()) {
+                let linked = match hard_link(&own.path, &to_record) {
+                    Err(e) if target == name && olo_files::trash::links_nothing(&e) => trash_rename(&own.path, &to_record).map(|()| false),
+                    linked => linked.map(|()| true),
+                };
+                match linked {
+                    Ok(by_link) => reserved = Some(by_link),
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(_) => break,
+                }
+            }
+            let moved = trash_rename(&from, &to);
+            match moved {
+                Ok(()) => match EntryIdentity::at(&to) {
+                    Ok(actual) if actual == identity => {
+                        if let Some(own) = &own_record {
+                            let gone = |path: &Path| {
+                                if matches!(Record::at(path.to_owned()), Ok(Some(r)) if r.id == own.id) {
+                                    let _ = sfs::remove_file(path);
+                                }
+                            };
+                            slots.iter().filter(|slot| **slot != target && is_free(slot)).for_each(|slot| gone(&info.join(record_name(slot))));
+                            if reserved != Some(false) && own.path != to_record {
+                                gone(&own.path);
+                            }
+                        }
+                        if let Some(kind) = claim {
+                            claims.release(&name, kind);
+                        }
+                        back.push((name.clone(), target));
+                        done = true;
+                        break;
+                    }
+                    Err(_) => {
+                        // Rename succeeded, so the item is at `to`: preserve the reserved live
+                        // record (do not unlink or roll it back) and leave the stage link for the
+                        // next recovery to reconcile once the filesystem lookup recovers.
                         done = !identity.matches(&from);
                         break;
                     }
-                    if record.is_some_and(|record| !record.matches(&from_record) || trash_rename(&from_record, &to_record).is_err()) {
-                        // Try to put the item back beside its record. The
-                        // journal keeps the record if that move is refused.
-                        if identity.matches(&to) {
-                            let _ = trash_rename(&to, &from);
-                        }
-                        if !identity.matches(&from) {
-                            if identity.matches(&to) {
-                                back.push((name.clone(), target));
+                    Ok(_) => {
+                        // Proven different inode at `to`: roll back our reservation if `from` did
+                        // not land there, and stop trying further slots for this item.
+                        if let Some(own) = &own_record {
+                            let gone = |path: &Path| {
+                                if matches!(Record::at(path.to_owned()), Ok(Some(r)) if r.id == own.id) {
+                                    let _ = sfs::remove_file(path);
+                                }
+                            };
+                            match reserved {
+                                Some(true) => gone(&to_record),
+                                Some(false) => {
+                                    if matches!(Record::at(to_record.clone()), Ok(Some(r)) if r.id == own.id) {
+                                        let _ = trash_rename(&to_record, &own.path);
+                                    }
+                                }
+                                None => {}
                             }
-                            // Only the record remains to be reported here.
-                            done = true;
                         }
+                        done = !identity.matches(&from);
                         break;
                     }
-                    if let Some(kind) = claim {
-                        claims.release(&name, kind);
+                },
+                Err(e) => {
+                    if let Some(own) = &own_record {
+                        let gone = |path: &Path| {
+                            if matches!(Record::at(path.to_owned()), Ok(Some(r)) if r.id == own.id) {
+                                let _ = sfs::remove_file(path);
+                            }
+                        };
+                        match reserved {
+                            Some(true) => gone(&to_record),
+                            Some(false) => {
+                                if matches!(Record::at(to_record.clone()), Ok(Some(r)) if r.id == own.id) {
+                                    let _ = trash_rename(&to_record, &own.path);
+                                }
+                            }
+                            None => {}
+                        }
                     }
-                    back.push((name.clone(), target));
-                    done = true;
+                    if e.kind() == io::ErrorKind::AlreadyExists {
+                        continue;
+                    }
                     break;
                 }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(_) => break,
             }
         }
         if !done {
@@ -2575,6 +2881,55 @@ fn put_back(
     (back, kept)
 }
 
+/// A record there is at `path`: which file it is, and how many names it has.
+struct Record {
+    path: PathBuf,
+    id: (u64, u64),
+    links: u64,
+}
+
+impl Record {
+    /// None where there is none, or can't be: an item's name can be so long
+    /// that its record's would be too long.
+    fn at(path: PathBuf) -> io::Result<Option<Record>> {
+        use std::os::unix::fs::MetadataExt as _;
+        #[cfg(test)]
+        {
+            tests::before_look(&path)?;
+            if tests::IDENTITY_LOOKUP_ERROR.with_borrow(|failure| failure.as_deref() == Some(path.as_path())) {
+                return Err(io::Error::from_raw_os_error(libc::EACCES));
+            }
+        }
+        match sfs::symlink_metadata(&path) {
+            Ok(there) => Ok(Some(Record { path, id: (there.dev(), there.ino()), links: there.nlink() })),
+            Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ENAMETOOLONG) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// It given the name `to`: whether it was still the one there, and is the
+    /// one that went. Another goes back.
+    fn move_to(&self, to: &Path) -> io::Result<bool> {
+        let is_at = |path: &Path| Ok::<_, io::Error>(Record::at(path.to_owned())?.is_some_and(|there| there.id == self.id));
+        if !is_at(&self.path)? {
+            return Ok(false);
+        }
+        trash_rename(&self.path, to)?;
+        let went = is_at(to);
+        if !matches!(went, Ok(true)) {
+            let _ = trash_rename(to, &self.path);
+        }
+        went
+    }
+}
+
+/// `path` given the name `to` too.
+fn hard_link(path: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    tests::before_link()?;
+    sfs::hard_link(path, to)
+}
+
 /// An item's record's name: its own and ".trashinfo".
 fn record_name(name: &std::ffi::OsStr) -> std::ffi::OsString {
     let mut record = name.to_os_string();
@@ -2582,11 +2937,13 @@ fn record_name(name: &std::ffi::OsStr) -> std::ffi::OsString {
     record
 }
 
-/// A stage's folders removed — `files`, `info`, then the stage — each only
-/// when empty: what couldn't be put back stays there, for the next emptying.
 /// Records in a stage's `info` whose item isn't in its `files`: the item
 /// went, its record couldn't, so the record goes now (and the stage can
-/// close). A record that names something still there is left alone.
+/// close). A record that names something still there is left alone, and so is
+/// one whose item can't be looked for. One that can be another program's,
+/// taken out of the Trash by its name just as that was put there by a host's
+/// daemon, goes back to the Trash's `info`: what it is of can be in the
+/// Trash's `files`, as an item of that name there may be, or on its way there.
 fn sweep_stage_entries(dir: &Path) -> io::Result<sfs::ReadDir> {
     #[cfg(test)]
     if tests::SWEEP_READ_ERROR.with_borrow_mut(|failure| {
@@ -2602,47 +2959,103 @@ fn sweep_stage_entries(dir: &Path) -> io::Result<sfs::ReadDir> {
     sfs::read_dir(dir)
 }
 
-fn sweep_orphan_records(files: &Path, info: &Path, contents: &StageContents, kept: &mut Unrecovered) {
+fn sweep_orphan_records(stage: &Path, live_files: &Path, live_info: &Path, contents: &StageContents, restored: &BTreeSet<OsString>, kept: &mut Unrecovered) {
+    use std::os::unix::ffi::OsStrExt as _;
+    let (old_files, old_info) = (stage.join("files"), stage.join("info"));
     // A failed listing leaves records untouched. Cleanup can remove the
     // stage only after verifying that both of its folders are empty.
-    let entries = match sweep_stage_entries(info) {
+    let entries = match sweep_stage_entries(&old_info) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return,
         Err(error) => {
-            kept.unreadable(info, error);
+            kept.unreadable(&old_info, error);
             return;
         }
     };
+    let held = File::open(stage).ok();
     for e in entries {
         let e = match e {
             Ok(e) => e,
             Err(error) => {
-                kept.unreadable(info, error);
+                kept.unreadable(&old_info, error);
                 continue;
             }
         };
         let name = e.file_name();
-        let Some(stem) = Path::new(&name).file_stem().filter(|_| Path::new(&name).extension().is_some_and(|x| x == "trashinfo")) else {
-            kept.item(name, info);
+        let Some(stem) = name.as_bytes().strip_suffix(b".trashinfo").map(OsStr::from_bytes) else {
+            kept.item(name, &old_info);
             continue;
         };
-        if !contents.owns_record(stem, &e.path()) {
-            kept.item(name, info);
+        let duplicate_live_record = contents.restoring.get(stem).is_some_and(|restoring| {
+            restoring.record.matches(&e.path())
+                && sfs::symlink_metadata(e.path()).is_ok_and(|meta| meta.nlink() > 1)
+                && (restoring.record.matches(&live_info.join(&name))
+                    || sfs::read_dir(live_info).is_ok_and(|entries| {
+                        entries
+                            .flatten()
+                            .any(|live| live.file_name().as_bytes().ends_with(b".trashinfo") && restoring.record.matches(&live.path()))
+                    }))
+        });
+        if !duplicate_live_record && !contents.owns_record(stem, &e.path()) {
+            kept.item(name, &old_info);
             continue;
         }
-        match sfs::symlink_metadata(files.join(stem)) {
+        match sfs::symlink_metadata(old_files.join(stem)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if !contents.owns_record(stem, &e.path()) || sfs::remove_file(e.path()).is_err() {
-                    kept.item(name, info);
+                if duplicate_live_record {
+                    if sfs::remove_file(e.path()).is_err() {
+                        kept.item(name, &old_info);
+                    }
+                    continue;
+                }
+                if !contents.owns_record(stem, &e.path()) {
+                    kept.item(name, &old_info);
+                    continue;
+                }
+                // For an unjournaled/swapped stage, a recent record or one whose name exists in
+                // live `files` (not just restored by this pass) may belong to a concurrent daemon
+                // move: return it to `live_info`.
+                let live_absent = sfs::symlink_metadata(live_files.join(stem)).is_err_and(|err| err.kind() == io::ErrorKind::NotFound);
+                let has_gone = contents.staged.is_some()
+                    || restored.contains(stem)
+                    || (live_absent
+                        && held
+                            .as_ref()
+                            .is_some_and(|held| e.metadata().is_ok_and(|record| olo_files::trash::has_gone_with_its_item((record.mtime(), record.mtime_nsec()), held))));
+                if !has_gone {
+                    match trash_rename(&e.path(), &live_info.join(&name)) {
+                        Ok(()) => continue,
+                        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+                        Err(_) => {
+                            kept.item(name, &old_info);
+                            continue;
+                        }
+                    }
+                }
+                if sfs::remove_file(e.path()).is_err() {
+                    kept.item(name, &old_info);
                 }
             }
-            Err(error) => kept.unreadable(files, error),
+            Err(error) => kept.unreadable(&old_files, error),
             Ok(_) => {}
         }
     }
 }
 
-fn close_stage(stage: &Path) {
+/// A stage's folders removed (`files`, `info`, then the stage), each only
+/// when empty: what couldn't be put back stays there, for the next emptying.
+/// So does the stage where the modes it keeps are wanted still: they couldn't
+/// be read, or one is of a folder that hasn't its own again (`unshut`), or
+/// that may not have it on the disk (`restored`, tried once more here: from the
+/// next emptying on its owner can have given it another).
+fn close_stage(stage: &Path, trash_files: &Path, contents: &StageContents, unshut: io::Result<Vec<Unshut>>, mut restored: Restored) {
+    let mut all_shut = unshut.is_ok_and(|unshut| unshut.is_empty());
+    if restored.left().is_some() {
+        all_shut &= restore_modes(stage, trash_files, contents, &mut restored).is_ok_and(|unshut| unshut.is_empty());
+    }
+    if !all_shut || restored.are_wanted() {
+        return;
+    }
     let (files, info) = (stage.join("files"), stage.join("info"));
     let empty = |dir: &Path| match sfs::read_dir(dir) {
         Ok(mut entries) => entries.next().is_none(),
@@ -2666,7 +3079,11 @@ fn retire_empty_stage(stage: &Path) -> bool {
     if !sfs::symlink_metadata(stage).is_ok_and(|metadata| metadata.is_dir()) {
         return false;
     }
-    close_stage(stage);
+    let trash_files = stage.parent().map_or_else(|| stage.join("files"), |t| t.join("files"));
+    let mut restored = Restored::default();
+    let contents = StageContents::default();
+    let unshut = restore_modes(stage, &trash_files, &contents, &mut restored);
+    close_stage(stage, &trash_files, &contents, unshut, restored);
     ["files", "info", STAGE_JOURNAL].iter().all(|name| sfs::symlink_metadata(stage.join(name)).is_err_and(|error| error.kind() == io::ErrorKind::NotFound))
 }
 /// One emptying of a Trash at a time, in whatever process: the turn is an
@@ -2719,8 +3136,9 @@ pub fn recovery_leftovers(unrecovered: &Unrecovered) -> Option<Leftovers> {
 /// A stage nobody is emptying, put back into the Trash: its folders' own
 /// modes first (`restore_modes`), then each item and its record together,
 /// without replacing anything; a record whose item went before it could
-/// goes too, and the stage closes where it is empty. How many came back,
-/// and what couldn't, by name, with the folder it is in.
+/// goes too, and the stage closes where it is empty and nothing it keeps is
+/// wanted still (`close_stage`). How many came back, and what couldn't, by
+/// name, with the folder it is in.
 fn recover_stages(
     stages: &[PathBuf],
     files: &Path,
@@ -2737,46 +3155,51 @@ fn recover_stages(
             Ok(contents) => {
                 let mut observed = Unrecovered::default();
                 collect_missing_claims(stage, &contents, claims, &mut observed);
-                verified.push((stage, contents, observed, Unrecovered::default()));
+                verified.push((stage, contents, observed, Unrecovered::default(), Restored::default(), Ok(Vec::new())));
             }
             Err(error) => keep_unverified_stage(stage, error, &mut unrecovered, blocked, claims),
         }
     }
     claims.note_unreadable_folders(&unrecovered);
     for exact_only in [true, false] {
-        for (stage, contents) in current.into_iter().chain(verified.iter().map(|(stage, contents, _, _)| (stage.as_path(), contents))) {
+        for (stage, contents) in current.into_iter().chain(verified.iter().map(|(stage, contents, ..)| (stage.as_path(), contents))) {
             restore_protected_records(stage, files, info, contents, blocked, claims, exact_only);
         }
     }
-    for (stage, contents) in current.into_iter().chain(verified.iter().map(|(stage, contents, _, _)| (stage.as_path(), contents))) {
+    for (stage, contents) in current.into_iter().chain(verified.iter().map(|(stage, contents, ..)| (stage.as_path(), contents))) {
         blocked.extend(blocked_protected_records(stage, contents));
     }
-    for (stage, contents, _, _) in &verified {
-        restore_modes(stage, contents);
+    for (stage, contents, _, _, restored_modes, unshut) in &mut verified {
+        *unshut = restore_modes(stage, files, contents, restored_modes);
     }
     let mut recovered = 0;
     for pass in [RestorePass::Exact, RestorePass::Remaining] {
-        for (stage, contents, _, kept) in &mut verified {
+        for (stage, contents, _, kept, _, unshut) in &mut verified {
             if pass == RestorePass::Exact && contents.restoring.is_empty() && contents.staged.as_ref().is_none_or(|items| items.values().all(|item| item.record.is_none())) {
                 continue;
             }
-            let (back, report) = put_back(stage, files, info, contents, blocked, claims, pass);
+            let (back, report) = put_back(stage, files, info, contents, blocked, claims, pass, unshut);
             recovered += back.len();
             restored.extend(back.into_iter().map(|(_, name)| name));
             claims.note_unreadable_folders(&report);
             kept.extend(report);
         }
     }
-    for (stage, contents, mut observed, mut kept) in verified {
+    for (stage, contents, mut observed, mut kept, restored_modes, unshut) in verified {
         if kept.unreadable.is_empty() {
-            sweep_orphan_records(&stage.join("files"), &stage.join("info"), &contents, &mut kept);
-            close_stage(stage);
+            sweep_orphan_records(stage, files, info, &contents, restored, &mut kept);
+            close_stage(stage, files, &contents, unshut, restored_modes);
         }
         observed.extend(kept);
         observed.drop_missing_folders();
         unrecovered.extend(observed);
     }
     (recovered, unrecovered)
+}
+
+#[cfg(test)]
+fn put_back_stage(stage: &Path, files: &Path, info: &Path) -> (usize, Unrecovered) {
+    recover_stages(&[stage.to_path_buf()], files, info, &mut BTreeSet::new(), &mut BTreeSet::new(), &mut MissingClaims::default(), None)
 }
 
 fn keep_unverified_stage(stage: &Path, error: io::Error, kept: &mut Unrecovered, blocked: &mut BTreeSet<OsString>, claims: &mut MissingClaims) {
@@ -2821,9 +3244,6 @@ fn unverified_stage_entries(dir: &Path) -> io::Result<sfs::ReadDir> {
     sfs::read_dir(dir)
 }
 
-/// The file in a stage that keeps its folders' own modes.
-const MODES: &str = "modes";
-
 /// Where the modes of what is under `item` are kept, and the folder its
 /// paths are told from: its stage's, where it is in one (`STAGE/files/…`).
 fn mode_journal(item: &Path) -> Option<(PathBuf, PathBuf)> {
@@ -2832,68 +3252,65 @@ fn mode_journal(item: &Path) -> Option<(PathBuf, PathBuf)> {
     (root.file_name()? == "files" && is_stage(stage.file_name()?)).then(|| (stage.join(MODES), root.to_path_buf()))
 }
 
-/// `folder`'s own `mode` kept in `journal` before the walk changes it: a
-/// line, its mode in octal, a tab, and its path under `root` (a `%`, a
-/// line feed or a carriage return in it as `%25`, `%0A`, `%0D`), written
-/// through before anything is changed. Best effort: a journal that can't be
-/// written costs a mode after a crash, never the emptying.
-fn note_mode(journal: &Path, root: &Path, folder: &Path, mode: u32) {
-    use std::os::unix::{ffi::OsStrExt as _, fs::OpenOptionsExt as _};
+/// `folder`'s own mode (it is `own`) kept in `journal` before the walk
+/// changes it, by its path under `root` (`olo_files::trash::mode_lines`),
+/// written through before anything is changed. Best effort: a journal that
+/// can't be written costs a mode after a crash, never the emptying.
+fn note_mode(journal: &Path, root: &Path, folder: &Path, own: &fs::OwnFolder) {
+    use std::os::unix::fs::OpenOptionsExt as _;
     let Ok(rel) = folder.strip_prefix(root) else { return };
-    let mut line = format!("{mode:o}\t").into_bytes();
-    for &b in rel.as_os_str().as_bytes() {
-        match b {
-            b'%' | b'\n' | b'\r' => line.extend(format!("%{b:02X}").bytes()),
-            _ => line.push(b),
-        }
-    }
-    line.push(b'\n');
+    let Ok(line) = olo_files::trash::mode_lines(rel.as_os_str(), None, own, 0o700) else { return };
     if let Ok(mut f) = sfs::OpenOptions::new().append(true).create(true).mode(0o600).open(journal) {
         let _ = f.write_all(&line).and_then(|()| f.sync_data());
     }
 }
 
-/// The modes a stage keeps (`note_mode`) given back to its folders, the
-/// deepest first — each is reached through the ones above it, which still
-/// have the bits the walk gave them. One that is gone, or isn't the
-/// person's own folder any more, is passed over.
-fn restore_modes(stage: &Path, contents: &StageContents) {
-    use std::os::unix::ffi::OsStringExt as _;
-    let Ok(text) = sfs::read(stage.join(MODES)) else { return };
-    let root = stage.join("files");
-    for line in text.split(|&b| b == b'\n').rev() {
-        let Some(tab) = line.iter().position(|&b| b == b'\t') else { continue };
-        let Some(mode) = std::str::from_utf8(&line[..tab]).ok().and_then(|m| u32::from_str_radix(m, 8).ok()) else { continue };
-        let (mut rel, mut rest) = (Vec::with_capacity(line.len()), &line[tab + 1..]);
-        while let Some((&b, after)) = rest.split_first() {
-            match (b, after.get(..2).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok())) {
-                (b'%', Some(byte)) => {
-                    rel.push(byte);
-                    rest = &after[2..];
-                }
-                _ => {
-                    rel.push(b);
-                    rest = after;
-                }
-            }
+/// The modes a stage keeps (`note_mode`) given back to its folders, and to
+/// those a host's daemon was moving from the Trash's own `files` (`trash`) or
+/// to there, wherever an emptying has taken them by now: in the Trash, or in
+/// another stage beside this one. The items with one that couldn't have its
+/// own, or why that isn't known of any. One that is gone, isn't the person's
+/// own folder any more, or was given another mode since, is passed over; those
+/// that have theirs, but are said to be without it still, are `restored`.
+fn restore_modes(stage: &Path, trash: &Path, contents: &StageContents, restored: &mut Restored) -> io::Result<Vec<Unshut>> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let there = |opened: io::Result<File>| match opened {
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(None),
+        opened => opened.map(Some),
+    };
+    let modes = there(sfs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(stage.join(MODES)))?;
+    let (Some(modes), Some(files)) = (modes, there(File::open(stage.join("files")))?) else { return Ok(Vec::new()) };
+    let mut elsewhere = vec![trash.to_owned()];
+    for e in stage.parent().map(sfs::read_dir).transpose()?.into_iter().flatten() {
+        let e = e?;
+        if is_stage(&e.file_name()) && e.path() != stage {
+            elsewhere.push(e.path().join("files"));
         }
-        let rel = PathBuf::from(OsString::from_vec(rel));
-        // (Only what is under the stage's own files: never a path that
-        // climbs out of it.)
-        if rel.as_os_str().is_empty() || rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
-            continue;
-        }
-        if let Some(std::path::Component::Normal(name)) = rel.components().next() {
-            let item = root.join(name);
-            if contents.staged.as_ref().is_some_and(|entries| !entries.get(name).is_some_and(|entry| entry.item.matches(&item)))
-                || contents.restoring.get(name).is_some_and(|restoring| !restoring.item.matches(&item))
+    }
+    let open = |dir: PathBuf| sfs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(dir);
+    let elsewhere = elsewhere.into_iter().filter_map(|dir| Some(there(open(dir)).transpose()?.map(std::os::fd::OwnedFd::from))).collect::<io::Result<Vec<_>>>()?;
+    olo_files::trash::give_modes_back(&modes, None, (&files.into(), &elsewhere), &mut Giving { root: stage.join("files"), contents }, restored)
+}
+
+/// How a stage's folders are given their own modes again (`restore_modes`).
+struct Giving<'a> {
+    root: PathBuf,
+    contents: &'a StageContents,
+}
+
+impl GivesModes for Giving<'_> {
+    fn shut(&mut self, folder: &OpenedUp, own: &fs::OwnFolder, _: (&std::os::fd::OwnedFd, &std::ffi::CStr)) -> io::Result<()> {
+        if let Some(std::path::Component::Normal(name)) = folder.path.components().next() {
+            let item = self.root.join(name);
+            if self.contents.staged.as_ref().is_some_and(|entries| !entries.get(name).is_some_and(|entry| entry.item.matches(&item)))
+                || self.contents.restoring.get(name).is_some_and(|restoring| !restoring.item.matches(&item))
             {
-                continue;
+                return Ok(());
             }
         }
-        if let Ok(own) = fs::OwnFolder::open(&root.join(rel)) {
-            let _ = own.set_mode(mode);
-        }
+        #[cfg(test)]
+        tests::before_shut(&folder.path)?;
+        folder.shut(own)
     }
 }
 
@@ -3548,13 +3965,17 @@ mod tests {
         JOURNAL_WRITE_REFUSAL.set(Some(JournalWriteRefusal::Item));
         let mut unstaged = Vec::new();
         let mut staged = Vec::new();
-        let (items, result) = move_each(trash, &stage, &mut unstaged, &mut staged, &mut journal, &ProtectedRecords::new(), &mut || Ok(()));
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let began = w.there_now(&trash.join("files")).unwrap();
+        let goes: BTreeSet<OsString> = began.keys().cloned().collect();
+        let (items, _, result) = move_each(trash, &stage, &goes, &began, &mut unstaged, &mut staged, &mut journal, &ProtectedRecords::new(), &mut || Ok(()));
         assert!(result.is_err(), "stop staging after a failed journal write");
         assert!(items.is_empty());
         assert_eq!(sfs::read(stage.join(STAGE_JOURNAL)).unwrap(), prior);
         assert!(read_stage_contents(&stage).is_ok());
         assert_eq!(entries(&trash.join("files")).len(), 3);
-        let (items, result) = move_each(trash, &stage, &mut unstaged, &mut staged, &mut journal, &ProtectedRecords::new(), &mut || Ok(()));
+        let (items, _, result) = move_each(trash, &stage, &goes, &began, &mut unstaged, &mut staged, &mut journal, &ProtectedRecords::new(), &mut || Ok(()));
         assert!(result.is_ok());
         assert_eq!(items.len(), 3);
         drop(journal);
@@ -4074,13 +4495,25 @@ mod tests {
         let scratch = crate::test_dir::new("no-replace-rollback-journal-");
         let trash = scratch.path();
         let stage = trash.join(EMPTYING);
+        put_trash_fixture(trash, &[]);
         put_trash_fixture(&stage, &["notes"]);
+        let item_id = EntryIdentity::at(&stage.join("files/notes")).unwrap();
+        let record_id = EntryIdentity::at(&stage.join("info/notes.trashinfo")).unwrap();
         let record = sfs::read_to_string(stage.join("info/notes.trashinfo")).unwrap();
-        let (back, kept) = refusing_rename(RenameRefusal::RestoreRecordWithContender, || recover_trash(trash));
-        assert_eq!(back, 1);
-        assert_eq!(kept.items, [("notes.trashinfo".into(), stage.join("info"))]);
-        assert_eq!(recovery_leftovers(&kept).unwrap().show, Some(stage.join("info")));
-        assert!(kept.items.contains(&("notes.trashinfo".into(), stage.join("info"))));
+        // Record-first ordering prevents a one-name record refusal from splitting the pair.
+        ONE_NAME.set(true);
+        let (back, kept) = refusing_rename(RenameRefusal::RestoreRecordAndRollbackRefused, || recover_trash(trash));
+        ONE_NAME.set(false);
+        assert_eq!(back, 0);
+        assert_eq!(kept.items, [("notes".into(), stage.join("files"))]);
+        assert!(stage.join("files/notes").exists() && stage.join("info/notes.trashinfo").exists());
+        // If a pre-existing split Restoring journal has a contender in stage/files, recovery
+        // still preserves stage/info/notes.trashinfo and reports stage/info.
+        sfs::rename(stage.join("files/notes"), trash.join("files/notes")).unwrap();
+        sfs::write(stage.join("files/notes"), "contender").unwrap();
+        let mut journal = sfs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(stage.join(STAGE_JOURNAL)).unwrap();
+        journal_entry(&mut journal, &StageEntry::Restoring("notes".into(), RestoringItem { item: item_id, record: record_id })).unwrap();
+        drop(journal);
         for _ in 0..2 {
             assert_eq!(sfs::read_to_string(stage.join("files/notes")).unwrap(), "contender");
             assert_eq!(sfs::read_to_string(stage.join("info/notes.trashinfo")).unwrap(), record);
@@ -4091,20 +4524,62 @@ mod tests {
         }
     }
 
+    /// A transient destination stat failure after a successful restore rename
+    /// preserves the reserved live record instead of rolling it back, and the
+    /// next recovery cleans up the remaining stage link cleanly.
+    #[test]
+    fn a_failed_destination_stat_after_restore_preserves_the_live_record() {
+        for one_name in [false, true] {
+            let scratch = crate::test_dir::new("restore-stat-err-");
+            let trash = scratch.path();
+            let [files, info, stage] = with_a_stage(trash);
+            sfs::write(stage.join("files/note"), "left").unwrap();
+            sfs::write(stage.join("info/note.trashinfo"), "[Trash Info]").unwrap();
+            ONE_NAME.set(one_name);
+            UNSEEN.set(Some(files.join("note")));
+            let _ = recover_trash(trash);
+            UNSEEN.set(None);
+            ONE_NAME.set(false);
+            assert_eq!(sfs::read_to_string(files.join("note")).unwrap(), "left", "one_name={one_name}: item is in live Trash");
+            assert_eq!(sfs::read_to_string(info.join("note.trashinfo")).unwrap(), "[Trash Info]", "one_name={one_name}: live record preserved");
+            let (back, kept) = recover_trash(trash);
+            assert_eq!(back, 0, "one_name={one_name}");
+            assert!(kept.is_empty(), "one_name={one_name}: {kept:?}");
+            assert!(!stage.exists(), "one_name={one_name}: stage closed cleanly");
+            assert_eq!(sfs::read_to_string(info.join("note.trashinfo")).unwrap(), "[Trash Info]", "one_name={one_name}: live record remains");
+        }
+    }
+
     #[test]
     fn no_replace_fix4_failed_restore_rollback_without_contender_reports_the_record() {
         let scratch = crate::test_dir::new("no-replace-rollback-location-");
         let trash = scratch.path();
         let stage = trash.join(EMPTYING);
+        put_trash_fixture(trash, &[]);
         put_trash_fixture(&stage, &["notes"]);
+        let item_id = EntryIdentity::at(&stage.join("files/notes")).unwrap();
+        let record_id = EntryIdentity::at(&stage.join("info/notes.trashinfo")).unwrap();
         let record = sfs::read_to_string(stage.join("info/notes.trashinfo")).unwrap();
-        let (back, kept) = refusing_rename(RenameRefusal::RestoreRecordAndRollbackRefused, || recover_trash(trash));
+        // A pre-existing split Restoring journal without a contender preserves and reports stage/info.
+        sfs::rename(stage.join("files/notes"), trash.join("files/notes")).unwrap();
+        let mut journal = sfs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(stage.join(STAGE_JOURNAL)).unwrap();
+        journal_entry(&mut journal, &StageEntry::Restoring("notes".into(), RestoringItem { item: item_id, record: record_id })).unwrap();
+        drop(journal);
+        let (back, kept) = recover_trash(trash);
         assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "notes");
         assert_eq!(sfs::read_to_string(stage.join("info/notes.trashinfo")).unwrap(), record);
         assert!(!stage.join("files/notes").exists());
-        assert_eq!(back, 1);
+        assert_eq!(back, 0);
         assert_eq!(kept.items, [("notes.trashinfo".into(), stage.join("info"))]);
         assert_eq!(recovery_leftovers(&kept).unwrap().show, Some(stage.join("info")));
+        // Once live info also holds the same hard-linked record (post-move crash before unlink),
+        // recovery sweeps the duplicate link cleanly and closes the stage.
+        sfs::hard_link(stage.join("info/notes.trashinfo"), trash.join("info/notes.trashinfo")).unwrap();
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 0);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert!(!stage.exists());
+        assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), record);
     }
 
     #[test]
@@ -4544,7 +5019,7 @@ mod tests {
         // Cancelled: it goes back, beside one trashed meanwhile.
         sfs::write(old_info.join("a.txt.trashinfo"), "[Trash Info]").unwrap();
         sfs::write(files.join("a.txt"), "new").unwrap();
-        put_back(old_files.parent().unwrap(), &files, &info, &mut StageContents::default(), &BTreeSet::new(), &mut MissingClaims::default(), RestorePass::All);
+        put_back(old_files.parent().unwrap(), &files, &info, &mut StageContents::default(), &BTreeSet::new(), &mut MissingClaims::default(), RestorePass::All, &Ok(Vec::new()));
         assert_eq!(sfs::read_to_string(files.join("a 2.txt")).unwrap(), "a");
         assert!(info.join("a 2.txt.trashinfo").exists() && sfs::read_dir(&old_files).unwrap().next().is_none());
     }
@@ -4753,17 +5228,18 @@ mod tests {
     /// What an emptying that never finished left — Tracker killed as it
     /// ran — comes back into the Trash when Tracker next starts: the items
     /// with their records, and a folder the walk had made writable with
-    /// its own mode again; while an emptying has its turn, nothing is
-    /// touched. (It all stayed hidden, the Trash saying "0 items" with
-    /// Empty Trash greyed out, until something else was emptied; and the
-    /// folder kept the mode the walk gave it. QA 032.)
+    /// its own mode again, unless its owner has given it another since;
+    /// while an emptying has its turn, nothing is touched. (It all stayed
+    /// hidden, the Trash saying "0 items" with Empty Trash greyed out,
+    /// until something else was emptied; and the folder kept the mode the
+    /// walk gave it. QA 032. And one its owner had opened was shut.)
     #[test]
     fn what_a_dead_emptying_left_comes_back_when_tracker_starts() {
         let scratch = crate::test_dir::new("dead-");
         let trash = scratch.path();
         let (files, info) = (trash.join("files"), trash.join("info"));
         let stage = trash.join(EMPTYING);
-        for d in [&files, &info, &stage.join("files/Big/in%side"), &stage.join("info")] {
+        for d in [&files, &info, &stage.join("files/Big/in%side"), &stage.join("files/Big/given"), &stage.join("info")] {
             sfs::create_dir_all(d).unwrap();
         }
         sfs::write(stage.join("files/Big/in%side/a.txt"), "a").unwrap();
@@ -4771,11 +5247,16 @@ mod tests {
         for name in ["Big", "plain.txt"] {
             sfs::write(stage.join("info").join(format!("{name}.trashinfo")), "[Trash Info]\nPath=/var/tmp/x\n").unwrap();
         }
-        // (As the walk left them when it died: both folders `0555` of their
+        // (As the walk left them when it died: each folder `0555` of its
         // own, kept in the stage, and made writable to be emptied.)
         let (journal, root) = mode_journal(&stage.join("files/Big")).expect("an item in a stage has a journal");
-        note_mode(&journal, &root, &stage.join("files/Big"), 0o555);
-        note_mode(&journal, &root, &stage.join("files/Big/in%side"), 0o555);
+        for folder in ["Big", "Big/in%side", "Big/given"].map(|name| root.join(name)) {
+            sfs::set_permissions(&folder, sfs::Permissions::from_mode(0o555)).unwrap();
+            let own = fs::OwnFolder::open(&folder).unwrap();
+            note_mode(&journal, &root, &folder, &own);
+            own.allow(0o700).unwrap();
+        }
+        sfs::set_permissions(root.join("Big/given"), sfs::Permissions::from_mode(0o711)).unwrap();
         // (An emptying still running: its stage is its own.)
         let turn = trash_turn(trash, &mut || Ok(())).unwrap();
         assert_eq!(recover_trash(trash), (0, Unrecovered::default()), "nothing while an emptying has its turn");
@@ -4783,13 +5264,238 @@ mod tests {
         drop(turn);
         assert_eq!(recover_trash(trash), (2, Unrecovered::default()), "both items came back");
         let mode = |p: &Path| sfs::metadata(p).unwrap().permissions().mode() & 0o7777;
-        let (big, inside, record) = (mode(&files.join("Big")), mode(&files.join("Big/in%side")), info.join("Big.trashinfo").exists() && info.join("plain.txt.trashinfo").exists());
+        let (modes, record) = (["Big", "Big/in%side", "Big/given"].map(|name| mode(&files.join(name))), info.join("Big.trashinfo").exists() && info.join("plain.txt.trashinfo").exists());
         let (whole, left) = (sfs::read_to_string(files.join("Big/in%side/a.txt")).ok(), entries(trash));
         let _ = std::process::Command::new("chmod").args(["-R", "u+rwx"]).arg(trash).status();
-        assert_eq!((big, inside), (0o555, 0o555), "each folder has its own mode again");
+        assert_eq!(modes, [0o555, 0o555, 0o711], "each folder has its own mode again, or the one it was given");
         assert!(record, "with their records");
         assert_eq!(whole.as_deref(), Some("a"), "and what was in them");
         assert_eq!(left, ["files", "info"], "no stage is left");
+    }
+
+    thread_local! {
+        /// The folder, by its path in a stage, whose disk refuses it its own mode for now.
+        static REFUSED: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+        /// A record the disk fails to look at for now.
+        static UNSEEN: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+        /// Whether the disk gives a file one name only.
+        static ONE_NAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// What another program does as an emptying moves an item (by its path) on its own.
+        static MEANWHILE: std::cell::RefCell<Option<Meanwhile>> = const { std::cell::RefCell::new(None) };
+    }
+
+    type Meanwhile = Box<dyn FnMut(Then, &Path)>;
+
+    /// What comes next as [`Worker::move_each`] moves an item, or has just come.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub(super) enum Then {
+        Journaled,
+        Goes,
+        Went,
+        /// What went was looked at.
+        RecordGoes,
+    }
+
+    pub(super) fn meanwhile(then: Then, item: &Path) {
+        MEANWHILE.with_borrow_mut(|meanwhile| meanwhile.iter_mut().for_each(|meanwhile| meanwhile(then, item)));
+    }
+
+    pub(super) fn before_look(record: &Path) -> io::Result<()> {
+        if UNSEEN.with_borrow(|unseen| unseen.as_deref() == Some(record)) { Err(io::Error::from_raw_os_error(libc::EIO)) } else { Ok(()) }
+    }
+
+    pub(super) fn before_link() -> io::Result<()> {
+        if ONE_NAME.get() { Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP)) } else { Ok(()) }
+    }
+
+    pub(super) fn before_shut(folder: &Path) -> io::Result<()> {
+        if REFUSED.with_borrow(|refused| refused.as_deref() == Some(folder)) { Err(io::Error::from_raw_os_error(libc::EIO)) } else { Ok(()) }
+    }
+
+    /// An item with a folder that can't be given its own mode again stays in the stage, with its
+    /// record and what says that mode, and comes back with it once that can be: the others do at
+    /// once. A folder beside it that had its own again by then keeps what its owner gave it since.
+    /// (Faults: it came back at once and nothing said its mode any more; and the other's mode was
+    /// put back over its owner's.)
+    #[test]
+    fn what_a_dead_emptying_left_with_another_mode_waits_for_its_own() {
+        let scratch = crate::test_dir::new("unshut-");
+        let trash = scratch.path();
+        let (files, info, stage) = (trash.join("files"), trash.join("info"), trash.join(EMPTYING));
+        for d in [&files, &info, &stage.join("files/Big/stuck"), &stage.join("files/Big/shut"), &stage.join("info")] {
+            sfs::create_dir_all(d).unwrap();
+        }
+        sfs::write(stage.join("files/plain.txt"), "p").unwrap();
+        for name in ["Big", "plain.txt"] {
+            sfs::write(stage.join("info").join(format!("{name}.trashinfo")), "[Trash Info]\nPath=/var/tmp/x\n").unwrap();
+        }
+        let (journal, root) = mode_journal(&stage.join("files/Big")).unwrap();
+        for folder in ["Big/stuck", "Big/shut"].map(|name| root.join(name)) {
+            sfs::set_permissions(&folder, sfs::Permissions::from_mode(0o555)).unwrap();
+            let own = fs::OwnFolder::open(&folder).unwrap();
+            note_mode(&journal, &root, &folder, &own);
+            own.allow(0o700).unwrap();
+        }
+        let mode = |p: PathBuf| sfs::metadata(p).map(|m| m.permissions().mode() & 0o7777).ok();
+        // Include an Exact-pass journal entry for plain.txt so Exact runs before Remaining
+        // and cannot consume Big's unshut marker before the Remaining pass checks it.
+        let plain_item = EntryIdentity::at(&stage.join("files/plain.txt")).unwrap();
+        let plain_rec = EntryIdentity::at(&stage.join("info/plain.txt.trashinfo")).unwrap();
+        let mut journal = sfs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(stage.join(STAGE_JOURNAL)).unwrap();
+        journal_entry(&mut journal, &StageEntry::Restoring("plain.txt".into(), RestoringItem { item: plain_item, record: plain_rec })).unwrap();
+        drop(journal);
+        REFUSED.set(Some("Big/stuck".into()));
+        let first = (recover_trash(trash).0, entries(&files), stage.join("info/Big.trashinfo").exists(), mode(stage.join("files/Big/shut")));
+        let _ = sfs::set_permissions(stage.join("files/Big/shut"), sfs::Permissions::from_mode(0o755));
+        REFUSED.set(None);
+        // (Its turn isn't asked for again: a program another test starts just then has a copy of
+        // the first one's lock till it runs.)
+        let then = (put_back_stage(&stage, &files, &info).0, mode(files.join("Big/stuck")), mode(files.join("Big/shut")), info.join("Big.trashinfo").exists(), entries(trash));
+        let _ = std::process::Command::new("chmod").args(["-R", "u+rwx"]).arg(trash).status();
+        assert_eq!(first, (1, vec!["plain.txt".into()], true, Some(0o555)));
+        assert_eq!(then, (1, Some(0o555), Some(0o755), true, vec!["files".into(), "info".into()]));
+    }
+
+    /// An item a host's daemon was putting back in the Trash as it ended comes back under the name
+    /// its record has there already, where another has its own by then: also where that record is
+    /// with it no more. (Fault: that name was taken for one in use, so the item had the next with its
+    /// record, or with none, and the first stayed for nothing.)
+    #[test]
+    fn what_a_daemon_was_putting_back_comes_back_to_the_name_kept_for_it() {
+        for beside in [true, false] {
+            let scratch = crate::test_dir::new("kept-");
+            let trash = scratch.path();
+            let (files, info, stage) = (trash.join("files"), trash.join("info"), trash.join(EMPTYING));
+            for d in [&files, &info, &stage.join("files"), &stage.join("info")] {
+                sfs::create_dir_all(d).unwrap();
+            }
+            sfs::write(stage.join("files/left"), "mine").unwrap();
+            sfs::write(files.join("left"), "another").unwrap();
+            let record = if beside { stage.join("info/left.trashinfo") } else { info.join("left.trashinfo") };
+            sfs::write(&record, "mine").unwrap();
+            sfs::hard_link(&record, info.join("left 2.trashinfo")).unwrap();
+            assert_eq!(recover_trash(trash).0, 1);
+            assert_eq!(sfs::read_to_string(files.join("left 2")).ok().as_deref(), Some("mine"));
+            let records: &[&str] = if beside { &["left 2.trashinfo"] } else { &["left 2.trashinfo", "left.trashinfo"] };
+            assert_eq!((entries(&info), entries(trash)), (records.iter().map(Into::into).collect(), vec!["files".into(), "info".into()]), "with its record: {beside}");
+        }
+    }
+
+    /// A Trash at `trash` with a stage beside it: its `files` and `info`, and the stage.
+    fn with_a_stage(trash: &Path) -> [PathBuf; 3] {
+        let stage = trash.join(EMPTYING);
+        for d in ["files", "info"].map(|name| [trash.join(name), stage.join(name)]).iter().flatten() {
+            sfs::create_dir_all(d).unwrap();
+        }
+        [trash.join("files"), trash.join("info"), stage]
+    }
+
+    /// An item an emptying left comes back with its record at the next, where the disk fails to look
+    /// at that, or at one that has its name in the Trash, for now: it waits in its stage with all it
+    /// has. (Fault: a record that couldn't be looked at was taken for none, so the item came back alone
+    /// and its record was thrown away; or it came to stand beside another's.)
+    #[test]
+    fn what_a_dead_emptying_left_waits_for_its_record() {
+        for beside in [true, false] {
+            let scratch = crate::test_dir::new("record-");
+            let trash = scratch.path();
+            let [files, info, stage] = with_a_stage(trash);
+            sfs::write(stage.join("files/note"), "left").unwrap();
+            let record = if beside { stage.join("info/note.trashinfo") } else { info.join("note.trashinfo") };
+            sfs::write(&record, "[Trash Info]").unwrap();
+            UNSEEN.set(Some(record.clone()));
+            let first = (recover_trash(trash).0, entries(&files), stage.join("files/note").exists(), record.exists());
+            UNSEEN.set(None);
+            // (Its turn isn't asked for again, as above.)
+            let then = (put_back_stage(&stage, &files, &info).0, entries(&files), entries(&info), entries(trash));
+            assert_eq!(first, (0, Vec::new(), true, true), "beside it: {beside}");
+            assert_eq!(then, (1, vec!["note".into()], vec!["note.trashinfo".into()], vec!["files".into(), "info".into()]));
+        }
+    }
+
+    /// On a disk where a file has one name only an item whose name another has by now waits in its
+    /// stage with its record till the name is free. (Fault: the record was given the next free name
+    /// first, and a crash before the item had that too left nothing to say which item it was of.)
+    #[test]
+    fn what_a_dead_emptying_left_waits_for_its_name_where_a_record_can_have_no_other() {
+        let scratch = crate::test_dir::new("onename-");
+        let trash = scratch.path();
+        let [files, info, stage] = with_a_stage(trash);
+        for (item, text) in [(stage.join("files/note"), "left"), (stage.join("info/note.trashinfo"), "[Trash Info]"), (files.join("note"), "another")] {
+            sfs::write(item, text).unwrap();
+        }
+        ONE_NAME.set(true);
+        let first = (recover_trash(trash).0, entries(&files), entries(&info), ["files/note", "info/note.trashinfo"].map(|left| stage.join(left).exists()));
+        sfs::remove_file(files.join("note")).unwrap();
+        // (Its turn isn't asked for again, as above.)
+        let back = put_back_stage(&stage, &files, &info).0;
+        ONE_NAME.set(false);
+        assert_eq!(first, (0, vec!["note".into()], Vec::new(), [true; 2]));
+        assert_eq!((back, sfs::read_to_string(files.join("note")).ok().as_deref()), (1, Some("left")));
+        assert_eq!((entries(&info), entries(trash)), (vec!["note.trashinfo".into()], vec!["files".into(), "info".into()]));
+    }
+
+    /// A record in a stage with no item there goes only where its item has gone: one written since the
+    /// stage was made is another program's, taken with the item's name, and so can one be that says it
+    /// is older, where the Trash has an item of its name: those go back. (Fault: all of them were thrown
+    /// away, and the items they were of couldn't be put back where they came from.)
+    #[test]
+    fn a_record_an_emptying_took_with_a_name_goes_back() {
+        let scratch = crate::test_dir::new("orphan-");
+        let trash = scratch.path();
+        let [files, info, stage] = with_a_stage(trash);
+        sfs::write(files.join("old"), "another").unwrap();
+        for (name, is_old) in [("gone", true), ("new", false), ("old", true)] {
+            let mut record = File::create(stage.join("info").join(format!("{name}.trashinfo"))).unwrap();
+            record.write_all(b"[Trash Info]").unwrap();
+            if is_old {
+                record.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+            }
+        }
+        recover_trash(trash);
+        assert_eq!((entries(&info), entries(trash)), (vec!["new.trashinfo".into(), "old.trashinfo".into()], vec!["files".into(), "info".into()]));
+    }
+
+    /// A folder in the Trash that a host's daemon opened up to take it out, and ended, has its own mode
+    /// again though the Trash is emptied before that was seen to, where it can't go. (Fault: the
+    /// emptying took it out of the Trash first, where it was then looked for, and nothing said its mode
+    /// from then on.)
+    #[test]
+    fn a_folder_a_daemon_opened_up_has_its_mode_though_the_trash_is_emptied() {
+        let scratch = crate::test_dir::new("swapped-");
+        let trash = scratch.path();
+        let [files, _, stage] = with_a_stage(trash);
+        let locked = files.join("locked");
+        sfs::create_dir(&locked).unwrap();
+        sfs::set_permissions(&locked, sfs::Permissions::from_mode(0o500)).unwrap();
+        let own = fs::OwnFolder::open(&locked).unwrap();
+        sfs::write(stage.join(MODES), olo_files::trash::mode_lines("locked".as_ref(), Some("locked".as_ref()), &own, 0o200).unwrap()).unwrap();
+        own.allow(0o200).unwrap();
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        trash_warning(|warning| w.empty_trash_at_with(trash, &mut |_, _| Err(io::Error::from_raw_os_error(libc::EIO)), warning)).unwrap();
+        let mode = sfs::metadata(&locked).unwrap().permissions().mode() & 0o7777;
+        assert_eq!((mode, entries(trash)), (0o500, vec!["files".into(), "info".into()]));
+    }
+
+    /// What an emptying left waits while the file that says its folders' modes isn't one to read,
+    /// and that stays too. (Fault: it was taken for one that says nothing, and went.)
+    #[test]
+    fn what_a_dead_emptying_left_waits_for_what_says_its_modes() {
+        let scratch = crate::test_dir::new("pipe-");
+        let trash = scratch.path();
+        let (files, info, stage) = (trash.join("files"), trash.join("info"), trash.join(EMPTYING));
+        for d in [&files, &info, &stage.join("files"), &stage.join("info")] {
+            sfs::create_dir_all(d).unwrap();
+        }
+        sfs::write(stage.join("files/note"), "note").unwrap();
+        let pipe = std::ffi::CString::new(stage.join(MODES).as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        assert_eq!((recover_trash(trash).0, entries(&files), stage.join(MODES).exists()), (0, Vec::new(), true));
+        sfs::remove_file(stage.join(MODES)).unwrap();
+        // (Its turn isn't asked for again, as above.)
+        assert_eq!((put_back_stage(&stage, &files, &info).0, entries(&files), entries(trash)), (1, vec!["note".into()], vec!["files".into(), "info".into()]));
     }
 
     /// What an emptying must never touch, and what it must not lose
@@ -4925,6 +5631,362 @@ mod tests {
         assert_eq!(left, None);
         assert_eq!((names(&trash.join("files")), names(&trash.join("info"))), (vec!["new.txt".to_owned()], vec!["new.txt.trashinfo".to_owned()]), "what was just deleted is there with its record");
         assert_eq!(names(&trash), ["files", "info"]);
+    }
+
+    /// Empty Trash waits for a program that is moving an item into the Trash
+    /// or out of it, as a host's daemon does from the folders it opened, and
+    /// a Stop ends that wait with the Trash as it was. (Fault: it took the
+    /// two folders all the same, so what came to them next was deleted with
+    /// the rest.)
+    #[test]
+    fn an_emptying_waits_for_what_is_being_moved_to_the_trash() {
+        let scratch = crate::test_dir::new("empty-waits-");
+        let trash = scratch.path();
+        for at in ["files", "info"] {
+            sfs::create_dir_all(trash.join(at)).unwrap();
+        }
+        sfs::write(trash.join("files/a.txt"), "a").unwrap();
+        // (Stop is asked for already: what has to wait ends at once.)
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(true), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let swaps = std::cell::Cell::new(0);
+        let empty = || {
+            trash_warning(|warning| {
+                w.empty_trash_swapping(
+                    trash,
+                    &mut |p, gone| w.remove(p, gone),
+                    &mut |a, b| {
+                        swaps.set(swaps.get() + 1);
+                        exchange(a, b)
+                    },
+                    warning,
+                )
+            })
+        };
+        let moving = hold_folders(&File::open(trash).unwrap(), Folders::Stay, &mut || panic!("nobody has them")).unwrap();
+        assert!(empty().is_err());
+        assert_eq!((swaps.get(), entries(trash), entries(&trash.join("files"))), (0, vec!["files".into(), "info".into()], vec!["a.txt".into()]));
+        drop(moving);
+        cancel.store(false, Ordering::Relaxed);
+        assert_eq!(empty().unwrap(), None);
+        assert_eq!((swaps.get(), entries(trash), entries(&trash.join("files"))), (2, vec!["files".into(), "info".into()], vec![]));
+    }
+
+    /// Empty Trash that can't tell whether a daemon is moving an item, for
+    /// `info` can't be opened to be locked, empties nothing and says so. (Fault:
+    /// it went on as if nobody were, and deleted what came next.)
+    #[test]
+    fn an_emptying_that_cannot_lock_the_trash_leaves_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        // SAFETY: no arguments, no failure.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let scratch = crate::test_dir::new("empty-locked-");
+        let trash = scratch.path();
+        for at in ["files", "info"] {
+            sfs::create_dir_all(trash.join(at)).unwrap();
+        }
+        sfs::write(trash.join("files/a.txt"), "a").unwrap();
+        let _moving = hold_folders(&File::open(trash).unwrap(), Folders::Stay, &mut || panic!("nobody has them")).unwrap();
+        // (It can be written to still, so an item's record goes there.)
+        let mode = |mode| sfs::set_permissions(trash.join("info"), sfs::Permissions::from_mode(mode)).unwrap();
+        mode(0o300);
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let said = trash_warning(|warning| Worker { p: &p, cancel: &cancel, cancel_wake: &wake }.empty_trash_at(trash, warning)).map_err(|e| e.kind());
+        mode(0o700);
+        assert_eq!((said, entries(trash), entries(&trash.join("files"))), (Err(io::ErrorKind::PermissionDenied), vec!["files".into(), "info".into()], vec!["a.txt".into()]));
+    }
+
+    /// What comes to the Trash once Empty Trash was asked for, or is changed in
+    /// it, is there after with its record, though the emptying had to wait for a
+    /// long move out of it first; so it is on a disk that can't swap two
+    /// folders. What was there goes, each name of a file too. And Undo of the
+    /// move that brought it there can still put it back. (Faults: all that was
+    /// there once the wait ended went for good; then it was moved out with the
+    /// rest and back, and Undo took it for another item.)
+    #[test]
+    fn what_comes_as_an_emptying_waits_stays() {
+        for swaps in [true, false] {
+            let scratch = crate::test_dir::new("empty-came-");
+            let trash = scratch.path();
+            for at in ["files", "info"] {
+                sfs::create_dir_all(trash.join(at)).unwrap();
+            }
+            let put = |name: &str, text: &str| {
+                sfs::write(trash.join("info").join(format!("{name}.trashinfo")), text).unwrap();
+                sfs::write(trash.join("files").join(name), text).unwrap();
+            };
+            put("asked", "asked");
+            sfs::hard_link(trash.join("files/asked"), trash.join("files/asked too")).unwrap();
+            put("edited", "old");
+            let moving = hold_folders(&File::open(trash).unwrap(), Folders::Stay, &mut || panic!("nobody has them")).unwrap();
+            let home = crate::test_dir::new("empty-came-from-");
+            sfs::write(home.path().join("note"), "note").unwrap();
+            let (said, receipt) = std::thread::scope(|threads| {
+                let emptying = threads.spawn(|| {
+                    let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+                    let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+                    trash_warning(|warning| {
+                        w.empty_trash_swapping(trash, &mut |p, gone| w.remove(p, gone), &mut |a, b| if swaps { exchange(a, b) } else { Err(io::ErrorKind::Unsupported.into()) }, warning)
+                    })
+                });
+                // (Once it has its turn it waits for the move alone.)
+                let began = Instant::now();
+                while trash_turn(trash, &mut || Err(io::ErrorKind::WouldBlock.into())).is_ok() {
+                    assert!(began.elapsed().as_secs() < 75, "the emptying never had its turn");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                let note = home.path().join("note");
+                let receipt = olo_files::trash::move_to_trash_recorded(
+                    trash,
+                    &note,
+                    &note,
+                    || Ok(()),
+                    |from, to| {
+                        let item = File::open(from)?;
+                        fs::rename_new(from, to)?;
+                        Ok(item)
+                    },
+                );
+                sfs::write(trash.join("files/edited"), "NEW").unwrap();
+                drop(moving);
+                (emptying.join().unwrap().unwrap(), receipt.unwrap())
+            });
+            let texts = ["edited", "note"].map(|name| sfs::read_to_string(trash.join("files").join(name)).unwrap_or_default());
+            assert_eq!((said, entries(trash), entries(&trash.join("files"))), (None, vec!["files".into(), "info".into()], vec!["edited".into(), "note".into()]), "swaps {swaps}");
+            assert_eq!((texts, entries(&trash.join("info"))), (["NEW", "note"].map(str::to_owned), vec!["edited.trashinfo".into(), "note.trashinfo".into()]), "swaps {swaps}");
+            assert!(receipt.claim().unwrap().is_some(), "swaps {swaps}: Undo finds it");
+        }
+    }
+
+    /// Till what came since Empty Trash looked is back in the Trash, no daemon
+    /// has the folders that were swapped in, as it had to wait for those that
+    /// went out. (Fault: they were anyone's at once, so a daemon could take the
+    /// name of an item on its way back.)
+    #[test]
+    fn an_emptying_holds_the_folders_it_swaps_in() {
+        let scratch = crate::test_dir::new("empty-holds-");
+        let trash = scratch.path();
+        for at in ["files", "info"] {
+            sfs::create_dir_all(trash.join(at)).unwrap();
+        }
+        let put = |name: &str| {
+            sfs::write(trash.join("info").join(format!("{name}.trashinfo")), name).unwrap();
+            sfs::write(trash.join("files").join(name), name).unwrap();
+        };
+        put("asked");
+        let stay = || hold_folders(&File::open(trash).unwrap(), Folders::Stay, &mut || Err(io::ErrorKind::WouldBlock.into())).map(drop).map_err(|e| e.kind());
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let mut held = Vec::new();
+        let left = trash_warning(|warning| {
+            w.empty_trash_swapping(
+                trash,
+                &mut |p, gone| w.remove(p, gone),
+                &mut |a, b| {
+                    // (From a program that doesn't wait.)
+                    if held.is_empty() {
+                        put("late");
+                    }
+                    exchange(a, b)?;
+                    held.push(stay());
+                    Ok(())
+                },
+                warning,
+            )
+        });
+        assert_eq!((left.unwrap(), held), (None, vec![Err(io::ErrorKind::WouldBlock); 2]));
+        assert_eq!((entries(trash), entries(&trash.join("files")), entries(&trash.join("info"))), (vec!["files".into(), "info".into()], vec!["late".into()], vec!["late.trashinfo".into()]));
+        assert_eq!(stay(), Ok(()));
+    }
+
+    /// An item edited in place, or that another took the place of, while an
+    /// emptying that can't swap the folders moves those before it, stays in the
+    /// Trash with its record; so does one that comes, or is edited, as the item
+    /// itself is moved. (Faults: they were all looked at first and then moved by
+    /// name, so what had the name by then went for good; and an edit right
+    /// before the move wasn't looked for after it.)
+    #[test]
+    fn an_item_changed_as_others_are_moved_stays_in_the_trash() {
+        let mut ends = Vec::new();
+        for (moved, replaces) in [("a", false), ("a", true), ("z", true), ("z", false)] {
+            let scratch = crate::test_dir::new("empty-each-");
+            let trash = scratch.path();
+            for at in ["files", "info"] {
+                sfs::create_dir_all(trash.join(at)).unwrap();
+            }
+            for name in ["a", "z"] {
+                sfs::write(trash.join("info").join(format!("{name}.trashinfo")), name).unwrap();
+                sfs::write(trash.join("files").join(name), "old").unwrap();
+            }
+            let (item, saved) = (trash.join("files/z"), trash.join("saved"));
+            MEANWHILE.set(Some(Box::new(move |then, moving| {
+                if then != Then::Goes || !moving.ends_with(moved) {
+                } else if replaces {
+                    sfs::write(&saved, "NEW").unwrap();
+                    sfs::rename(&saved, &item).unwrap();
+                } else {
+                    sfs::write(&item, "NEW").unwrap();
+                }
+            })));
+            let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+            let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+            let left = trash_warning(|warning| w.empty_trash_swapping(trash, &mut |p, gone| w.remove(p, gone), &mut |_, _| Err(io::ErrorKind::Unsupported.into()), warning));
+            MEANWHILE.set(None);
+            let text = sfs::read_to_string(trash.join("files/z")).unwrap_or_default();
+            ends.push((left.unwrap(), text, ["", "files", "info"].map(|at| entries(&trash.join(at)))));
+        }
+        let left = [vec!["files", "info"], vec!["z"], vec!["z.trashinfo"]].map(|names| names.into_iter().map(OsString::from).collect::<Vec<_>>());
+        assert_eq!(ends, [(); 4].map(|()| (None, "NEW".to_owned(), left.clone())));
+    }
+
+    /// A trashed directory that gains a new child while `move_each` flushes its
+    /// stage journal is rechecked after sync and stays in the Trash untouched.
+    #[test]
+    fn an_item_changed_during_stage_journal_sync_stays_in_the_trash() {
+        let scratch = crate::test_dir::new("empty-journal-dir-");
+        let trash = scratch.path();
+        for at in ["files/dir", "info"] {
+            sfs::create_dir_all(trash.join(at)).unwrap();
+        }
+        sfs::write(trash.join("files/dir/old"), "old").unwrap();
+        sfs::write(trash.join("info/dir.trashinfo"), "dir").unwrap();
+        let added = trash.join("files/dir/added");
+        MEANWHILE.set(Some(Box::new(move |then, moving| {
+            if then == Then::Journaled && moving.ends_with("dir") {
+                sfs::write(&added, "NEW").unwrap();
+            }
+        })));
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let left = trash_warning(|warning| w.empty_trash_swapping(trash, &mut |p, gone| w.remove(p, gone), &mut |_, _| Err(io::ErrorKind::Unsupported.into()), warning));
+        MEANWHILE.set(None);
+        assert_eq!(left.unwrap(), None);
+        assert_eq!(sfs::read_to_string(trash.join("files/dir/added")).unwrap(), "NEW");
+        assert_eq!(entries(&trash.join("info")), vec![OsString::from("dir.trashinfo")]);
+    }
+
+    /// What another program does right after an emptying moved an item on its
+    /// own, before its record goes too, stays: an edit of a file in the Trash
+    /// that the item was another name of (the item is that file, so it stays too
+    /// where it was edited before it was looked at again), and a new item that
+    /// has the item's name there, with its record. (Faults: the edit was taken
+    /// for the change that the emptying's own move is; and the new record was
+    /// deleted with an item that had none, so nothing said where the new one
+    /// came from.)
+    #[test]
+    fn what_comes_as_an_item_has_moved_out_of_the_trash_stays() {
+        let mut ends = Vec::new();
+        for (is_edit, when) in [(true, Then::Went), (true, Then::RecordGoes), (false, Then::Went)] {
+            let scratch = crate::test_dir::new("empty-moved-");
+            let trash = scratch.path();
+            for at in ["files", "info"] {
+                sfs::create_dir_all(trash.join(at)).unwrap();
+            }
+            let (files, info) = (trash.join("files"), trash.join("info"));
+            sfs::write(files.join("a"), "old").unwrap();
+            if is_edit {
+                sfs::hard_link(files.join("a"), files.join("z")).unwrap();
+                ["a", "z"].iter().for_each(|name| sfs::write(info.join(format!("{name}.trashinfo")), name).unwrap());
+            }
+            MEANWHILE.set(Some(Box::new(move |then, moving| {
+                if then != when || !moving.ends_with("a") {
+                } else if is_edit {
+                    sfs::write(files.join("z"), "NEW").unwrap();
+                } else {
+                    sfs::write(info.join("a.trashinfo"), "a").unwrap();
+                    sfs::write(files.join("a"), "NEW").unwrap();
+                }
+            })));
+            let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+            let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+            let left = trash_warning(|warning| w.empty_trash_swapping(trash, &mut |p, gone| w.remove(p, gone), &mut |_, _| Err(io::ErrorKind::Unsupported.into()), warning));
+            MEANWHILE.set(None);
+            let name = if is_edit { "z" } else { "a" };
+            ends.push((left.unwrap(), sfs::read_to_string(trash.join("files").join(name)).unwrap_or_default(), ["files", "info"].map(|at| entries(&trash.join(at)))));
+        }
+        let left = |stay: &[&str]| (None, "NEW".to_owned(), ["", ".trashinfo"].map(|end| stay.iter().map(|name| OsString::from(format!("{name}{end}"))).collect::<Vec<_>>()));
+        assert_eq!(ends, [left(&["a", "z"]), left(&["z"]), left(&["a"])]);
+    }
+
+    /// An item whose record can't be looked up stays in the Trash with it, and
+    /// that is said. (Fault: the record was taken for one that isn't there, so
+    /// the item was deleted and its record left for nothing.)
+    #[test]
+    fn an_item_whose_record_cannot_be_looked_up_stays_in_the_trash() {
+        // SAFETY: no arguments, no failure.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let scratch = crate::test_dir::new("empty-unseen-");
+        let trash = scratch.path();
+        for at in ["files", "info"] {
+            sfs::create_dir_all(trash.join(at)).unwrap();
+        }
+        sfs::write(trash.join("files/a"), "a").unwrap();
+        sfs::write(trash.join("info/a.trashinfo"), "a").unwrap();
+        // (It can be listed and locked, but not moved to another folder.)
+        let mode = |mode| sfs::set_permissions(trash.join("info"), sfs::Permissions::from_mode(mode)).unwrap();
+        mode(0o400);
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let left = trash_warning(|warning| Worker { p: &p, cancel: &cancel, cancel_wake: &wake }.empty_trash_at(trash, warning));
+        mode(0o700);
+        let said = left.unwrap().is_some_and(|left| left.message.starts_with("“a” stayed in the Trash."));
+        let stays = [vec!["files", "info"], vec!["a"], vec!["a.trashinfo"]].map(|names| names.into_iter().map(OsString::from).collect::<Vec<_>>());
+        assert_eq!((said, ["", "files", "info"].map(|at| entries(&trash.join(at)))), (true, stays));
+    }
+
+    /// A Move to Trash as the Trash is about to be emptied waits till the
+    /// emptying has what it takes, so Undo can still put the item back.
+    /// (Fault: it came between the emptying's look and its swap, was moved out
+    /// with the rest and back, and Undo took it for another item.)
+    #[test]
+    fn a_move_to_the_trash_as_it_is_emptied_can_be_undone() {
+        let (scratch, home) = (crate::test_dir::new("empty-move-"), crate::test_dir::new("empty-move-from-"));
+        let (trash, note) = (scratch.path(), home.path().join("note"));
+        for at in ["files", "info"] {
+            sfs::create_dir_all(trash.join(at)).unwrap();
+        }
+        sfs::write(trash.join("files/asked"), "asked").unwrap();
+        sfs::write(&note, "note").unwrap();
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let (says, hears) = mpsc::channel();
+        let (left, receipt) = std::thread::scope(|threads| {
+            let mut moving = None;
+            let left = trash_warning(|warning| {
+                w.empty_trash_swapping(
+                    trash,
+                    &mut |p, gone| w.remove(p, gone),
+                    &mut |a, b| {
+                        if moving.is_none() {
+                            let (says, note) = (says.clone(), &note);
+                            moving = Some(threads.spawn(move || {
+                                let check = || {
+                                    let _ = says.send(false);
+                                    Ok(())
+                                };
+                                let receipt = olo_files::trash::move_to_trash_recorded(trash, note, note, check, |from, to| {
+                                    let item = File::open(from)?;
+                                    fs::rename_new(from, to)?;
+                                    Ok(item)
+                                });
+                                let _ = says.send(true);
+                                receipt
+                            }));
+                            // (It asks twice before it moves anything: once more, and it waits. Or it is done.)
+                            let _ = (0..3).any(|_| hears.recv_timeout(std::time::Duration::from_secs(75)).unwrap());
+                        }
+                        exchange(a, b)
+                    },
+                    warning,
+                )
+            });
+            (left, moving.unwrap().join().unwrap())
+        });
+        assert_eq!((left.unwrap(), entries(&trash.join("files")), entries(&trash.join("info"))), (None, vec!["note".into()], vec!["note.trashinfo".into()]));
+        assert!(receipt.unwrap().claim().unwrap().is_some(), "Undo finds it");
     }
 
     /// A read-only folder of the person's own that an emptying didn't

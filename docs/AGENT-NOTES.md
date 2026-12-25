@@ -8155,7 +8155,10 @@ this one is, and what differs:
   formatting whole files puts other people's lines in your diff. A `mod` or
   `use` line rustfmt moves is a deletion and an insertion, and you need
   both: taking only the deletion dropped `pub mod offscreen;` from the
-  kit's lib.rs.
+  kit's lib.rs. To check, rustfmt the file from before and the one you
+  kept, both through stdin: the two outputs must be the same. `jato cargo
+  fmt -p PKG` over ten packages changed 162 files of other people's
+  (2026-12-22), so don't run it here.
 - **`perf` counts only under sudo here**: `kernel.perf_event_paranoid`
   is 4 (Ubuntu's), so `perf stat` as the account counts nothing and says
   so; `sudo -n perf stat --no-scale -e instructions:u -p PID -- sleep 10`
@@ -10468,3 +10471,39 @@ declares its own packed `HeaderData` and `OpenData`, and its own
 176 bytes) and the offsets of `redir_name` (10,348), `flags` (44) and
 `comment_buffer_w` (68) asserted at compile time. Check them against
 `dll.hpp` when the crate is updated.
+
+## A key added to `app_keys` checks most of the workspace again (2026-12-21)
+
+`crates/protocol/src/app_keys.rs` is in `olo-protocol`, which `olo-kit-base`
+and every kit app build on. A new row there makes the next
+`jato check -p olo-armada` check nearly every crate of the app again. An
+edit to `olo-armada-proto` or `olo-armada-core` costs more: the app's
+build scripts then build the carried daemon in release for x86_64 and
+arm64. A check with none of them skipped ran past 25 minutes on the Armada
+host at a load of 116. Make every `app_keys` change of a bundle in one
+edit, set the three `_SKIP` variables for a type check
+(`OLO_ARMADAD_SKIP`, `OLO_REX_LINK_SKIP`, `OLO_POOL_HOST_SKIP`), and run
+it as a job in the build slot (`oa job run olo NAME --slot build -- …`).
+A foreground shell's tool call ends before such a check does.
+
+## Test scratch on a Btrfs subvolume of its own (2026-12-22)
+
+Every builder's checkout and `$TMPDIR` on the Armada host are in the one
+Btrfs subvolume that is `/home`, and a name made or removed there waits
+for that subvolume's tree while the others build. At a load of 300,
+making and removing 1,000 empty files took 38 s in `$TMPDIR` and 0.28 s
+in a new subvolume beside it. `olo-armada-core`'s 42 `home_` tests took
+586 s in the first and 83 s in the second. Make one with `btrfs
+subvolume create $TMPDIR/sub` (no root needed) and run tests and stages
+with `TMPDIR` there. A rename between two subvolumes fails with `EXDEV`,
+so a test that uses this computer's Trash needs `XDG_DATA_HOME` in the
+same one. Emptied, it is removed with `rmdir`.
+
+## A held Btrfs folder lists what it had when it was opened (2026-12-24)
+
+On Btrfs a folder's descriptor lists the names it had as it was opened. A
+file made there afterwards is missing until `rewinddir` or a new open. On
+tmpfs the same program lists it. Code that holds a folder and lists it
+later opens `.` in it again for that (`home_files::read_names`). A test
+that makes a file from inside a hook does it before the listing's folder
+is opened, or it looks as if the code passed the file over.

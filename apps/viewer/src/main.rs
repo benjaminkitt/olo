@@ -111,6 +111,8 @@ enum ToHub {
     OnDisk(Vec<PathBuf>),
     /// A look following a file panel (`--follow`): the file to show now.
     LookAt(PathBuf),
+    /// The panel put its look away, or has gone itself.
+    LookOver,
     /// The signatures kept changed: every window's menus say them again.
     Signatures,
     /// Quit: Save All's act over every window.
@@ -127,15 +129,25 @@ pub(crate) enum DocMsg {
     /// What the PDF worker of a load (`Doc::load_id`) sent, and the name
     /// of the file it was loaded from.
     Pdf(u64, Arc<str>, Event),
-    Stat(PathBuf, Option<Item>),
+    /// The file of a load (`Doc::load_id`), as it was found (None: it isn't there).
+    Stat(u64, Option<(std::fs::Metadata, Item)>),
     Siblings(PathBuf, Vec<PathBuf>),
     Edit(u64, EditEvent),
     CopyFinished(u64, Option<edit::CopyError>),
     CopyChanged,
     OnDisk(Vec<PathBuf>),
+    /// What the disk says of the file since it told of a change, for the
+    /// load it was asked in: the file and what was known of it when it was
+    /// asked, and what it is now (None: it isn't there).
+    Now(u64, (PathBuf, Option<Stamp>), Option<Stamp>),
+    /// The copy a look that only shows wrote of its file (Save As), for the
+    /// load it was asked in: where to, and the file written, or why not.
+    Written(u64, PathBuf, Result<files::Identity, String>),
     /// Another file in this window (a look's panel chose it), asking
     /// about unsaved changes first.
     LookAt(PathBuf),
+    /// A look put away: closed, once a save under way is done.
+    LookOver,
     /// A video trimmed (`Doc::trim_command`): where the trimmed copy
     /// went, or why not.
     Trimmed(u64, Result<PathBuf, String>),
@@ -207,6 +219,9 @@ struct Shared {
     /// stdout), and it says what to show (a path a line on stdin), so the
     /// look steps through the panel's list as the panel's selection does.
     follow: bool,
+    /// The look only shows (`--view-only`): the file is a copy its app
+    /// deletes, so an edit saved in it would be lost (`refused_in_a_look`).
+    view_only: bool,
     copies: Arc<edit::Copies>,
     signatures: Mutex<Vec<Signature>>,
     video: Arc<Mutex<olo_protocol::VideoSettings>>,
@@ -237,6 +252,36 @@ impl Shared {
         }
         sign
     }
+}
+
+/// The commands a look that only shows refuses: what would change the file
+/// it shows, open another, or hand on where it is.
+fn refused_in_a_look(command: &str) -> bool {
+    use olo_protocol::airplay::{MENU_COMMAND, SETTINGS_COMMAND};
+    matches!(
+        command,
+        "open"
+            | "save"
+            | "revert"
+            | "undo"
+            | "redo"
+            | "delete"
+            | "rotate-left"
+            | "rotate-right"
+            | "flip-h"
+            | "flip-v"
+            | "crop"
+            | "crop-cancel"
+            | "resize"
+            | "trim"
+            | "trim-save"
+            | "trim-cancel"
+            | "tool-text"
+            | "tool-draw"
+            | "new-signature"
+            | olo_kit::tracker::COMMAND
+            | SETTINGS_COMMAND
+    ) || ["edit-", "ink:", "sign:", "unsign:", MENU_COMMAND].iter().any(|kind| command.starts_with(kind))
 }
 
 /// The app's looper: the windows open and the files they show, followed
@@ -282,6 +327,20 @@ struct Doc {
     next_save_question: u64,
     /// The Save As panel the act's question opened, while it may be up.
     act_panel: Option<olo_kit::WindowHandle<file_panel::PanelView>>,
+    /// The panels a look asked with (Save As, Export), one of each kind: closed
+    /// when the look goes on to another file, whose they aren't, or is put
+    /// away.
+    look_panels: Vec<(Purpose, olo_kit::WindowHandle<file_panel::PanelView>)>,
+    /// The file as it was when it was last loaded, where what shows it
+    /// doesn't say which it read ([`Doc::shown_file`]).
+    loaded_as: Option<files::Identity>,
+    /// The file is being looked at on a thread, for a load ([`Doc::found`])
+    /// or as the disk told of a change to it ([`Doc::is_now`]), and whether
+    /// it has told of another since.
+    looking: Option<bool>,
+    /// Another program changed the file while it was busy here ([`Doc::busy`]): asked about
+    /// again once it isn't ([`Doc::settled`]).
+    missed: bool,
     /// Save All's act counted it exporting with this editor, and waits to
     /// hear that export has ended (`act_export_done`) or the editor gone.
     act_waits: Option<u64>,
@@ -310,7 +369,7 @@ struct Doc {
     edit: Option<ImageEdit>,
     /// The file as last opened or saved here (when it was written, how
     /// long), to tell another program's change from our own save.
-    on_disk: Option<(std::time::SystemTime, u64)>,
+    on_disk: Option<Stamp>,
     focus: FocusHandle,
     /// A press on the picture while cropping, and whether it has dragged.
     crop_press: Option<bool>,
@@ -355,6 +414,9 @@ enum SaveTarget {
     InPlace,
     SaveAs(PathBuf),
     Flatten(PathBuf),
+    /// Save As in a look that only shows: a file beside what it shows,
+    /// which it goes on showing.
+    Copy(PathBuf),
     /// A Save All row's: in place, or to the new file the window then
     /// shows.
     Row,
@@ -363,7 +425,13 @@ enum SaveTarget {
 enum SaveEdits {
     Picture(Vec<Op>),
     Pdf(pdfdoc::Model),
+    /// The file's own bytes (`Doc::as_it_is`).
+    AsItIs,
 }
+
+/// The id of a file copied as it is (`SaveEdits::AsItIs`): no worker's, which
+/// count from 0.
+const AS_IT_IS: u64 = u64::MAX;
 
 struct SaveQuestion {
     id: u64,
@@ -448,8 +516,34 @@ fn at_least(size: (f32, f32), least: (f32, f32)) -> (f32, f32) {
 }
 
 /// When a file was last written and how long it is.
-fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
-    std::fs::metadata(path).ok().map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len()))
+type Stamp = (std::time::SystemTime, u64);
+
+/// Of the file at `path`, asked on a thread as [`look_at`] is.
+fn stamp(path: &Path) -> Option<Stamp> {
+    #[cfg(test)]
+    key_tests::answers(path);
+    std::fs::metadata(path).ok().map(|meta| stamp_of(&meta))
+}
+
+fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
+    (meta.modified().unwrap_or(std::time::UNIX_EPOCH), meta.len())
+}
+
+/// Of a file as a save here wrote it.
+fn stamp_of_saved(file: files::Identity) -> Stamp {
+    let (secs, nanos) = file.written;
+    let since = std::time::Duration::new(secs.try_into().unwrap_or(0), nanos.try_into().unwrap_or(0));
+    (std::time::UNIX_EPOCH + since, file.size)
+}
+
+/// The file at `path` for a load, on its thread: a disk may be long in
+/// saying, or never say.
+fn look_at(path: &Path) -> Option<(std::fs::Metadata, Item)> {
+    #[cfg(test)]
+    key_tests::answers(path);
+    let meta = std::fs::metadata(path).ok()?;
+    let item = Item::of(path, &meta);
+    Some((meta, item))
 }
 
 fn file_name(path: &Path) -> String {
@@ -685,6 +779,11 @@ impl Hub {
                     d.window.messenger().send(DocMsg::LookAt(path));
                 }
             }
+            // (Closed as the person would: a save under way is done first.)
+            ToHub::LookOver => match self.docs.first() {
+                Some(d) => drop(d.window.messenger().send(DocMsg::LookOver)),
+                None => olo_kit::close_all_and_quit(),
+            },
             ToHub::Signatures => self.tell_all(|| DocMsg::Signatures),
             ToHub::Quit => self.start_act(None),
             ToHub::Act(word) => self.act_word(word),
@@ -719,6 +818,10 @@ impl Doc {
             save_question: None,
             next_save_question: 0,
             act_panel: None,
+            look_panels: Vec::new(),
+            loaded_as: None,
+            looking: None,
+            missed: false,
             act_waits: None,
             act_watch: None,
             saved_revision: 0,
@@ -755,7 +858,10 @@ impl Doc {
         if let Content::Other(p) = &self.content {
             self.speed = p.read(cx).chosen_rate();
         }
-        self.on_disk = stamp(&path);
+        if self.shared.follow {
+            tell_panel(&format!("showing {}", path.display()));
+        }
+        (self.on_disk, self.loaded_as, self.looking, self.missed) = (None, None, Some(false), false);
         self.read_as = None;
         self.act_document_changed(cx);
         if path != self.path {
@@ -770,6 +876,9 @@ impl Doc {
         self.write_queue.clear();
         self.leave_after_writes = None;
         self.save_question = None;
+        for (_, panel) in self.look_panels.drain(..) {
+            panel.close();
+        }
         self.title = file_name(&path);
         cx.set_window_title(self.title.clone());
         agent::set_path(cx, Some(path.clone()));
@@ -784,17 +893,15 @@ impl Doc {
             let tx = pdfwork::start(path.clone(), pdf_messages(to.clone(), self.load_id, &path));
             // (The page it was on before an upgrade in place, once.)
             let page = std::mem::take(&mut self.start_page);
-            let pdf = cx.new_view(|_| PdfView::new(tx).starting_at(page));
+            let view_only = self.shared.view_only;
+            let pdf = cx.new_view(|_| PdfView::new(tx).starting_at(page).view_only(view_only));
             // (The tool bar says its page and zoom.)
             cx.subscribe(&pdf, |_: &mut Doc, _: &pdfview::Changed, cx| cx.invalidate());
             self.content = Content::Pdf(pdf);
         } else {
             self.content = Content::Loading;
-            let (p, sending) = (path.clone(), to.clone());
-            std::thread::spawn(move || {
-                let item = Item::stat(&p);
-                sending.send(DocMsg::Stat(p, item));
-            });
+            let (p, sending, load) = (path.clone(), to.clone(), self.load_id);
+            std::thread::spawn(move || sending.send(DocMsg::Stat(load, look_at(&p))));
         }
         std::thread::spawn(move || {
             let s = list_siblings(&path);
@@ -836,21 +943,31 @@ impl Doc {
         }
     }
 
-    fn stat(&mut self, path: PathBuf, item: Option<Item>, cx: &mut Cx<Self>) {
-        if self.path != path {
-            return;
+    /// The file being loaded, as the thread that looked at it says it is
+    /// (None: it isn't there), before anything of it is read. What the
+    /// disk told of it meanwhile is heard again now.
+    fn found(&mut self, meta: Option<&std::fs::Metadata>, cx: &mut Cx<Self>) {
+        self.on_disk = meta.map(stamp_of);
+        self.loaded_as = meta.filter(|meta| meta.is_file()).map(files::Identity::of);
+        if self.looking.take() == Some(true) {
+            cx.send(DocMsg::OnDisk(vec![self.path.clone()]));
         }
+    }
+
+    fn stat(&mut self, item: Option<Item>, cx: &mut Cx<Self>) {
         match item {
             Some(item) => {
                 let (speed, generation) = (self.speed, next_generation());
                 // (A presentation: the slide it was at before an upgrade
                 // in place, once.)
                 let page = std::mem::take(&mut self.start_page);
-                let focus = self.focus.clone();
+                let (focus, view_only) = (self.focus.clone(), self.shared.view_only);
                 let preview = cx.new_view(|cx| {
                     let mut p = PreviewView::new(item, generation, true, cx);
                     p.start_at_page(page);
-                    p.offer_reveal();
+                    if !view_only {
+                        p.offer_reveal();
+                    }
                     p.set_playback_rate(speed, cx);
                     // (A field in it gives the keyboard back to the document.)
                     p.keyboard_home(focus, cx);
@@ -858,11 +975,14 @@ impl Doc {
                 });
                 cx.subscribe(&preview, |d: &mut Doc, e: &PreviewEvent, cx| d.preview_event(e, cx));
                 // Dragging the picture out where it doesn't pan: the file.
-                let (doc, image) = (cx.view_ref(), preview.read(cx).image_view().downgrade());
-                image.update(cx, move |v, _| v.on_drag_out(move |cx| doc.update(cx, |d, cx| d.drag_out(cx))));
+                // (Not a copy that goes away: what took it would lose it.)
+                if !view_only {
+                    let (doc, image) = (cx.view_ref(), preview.read(cx).image_view().downgrade());
+                    image.update(cx, move |v, _| v.on_drag_out(move |cx| doc.update(cx, |d, cx| d.drag_out(cx))));
+                }
                 self.content = Content::Other(preview);
             }
-            None => self.content = Content::Failed(olo_kit::tr!("“{}” can't be found.", file_name(&path))),
+            None => self.content = Content::Failed(olo_kit::tr!("“{}” can't be found.", file_name(&self.path))),
         }
         cx.invalidate();
     }
@@ -927,7 +1047,14 @@ impl Doc {
         let mut saved = None;
         let mut failed = None;
         match &mut ev {
-            Event::Failed(e) => error = Some(e.clone()),
+            Event::Found(meta) => return self.found(Some(meta), cx),
+            Event::Failed(e) => {
+                error = Some(e.clone());
+                // (Not found by the load either.)
+                if self.looking.is_some() && self.on_disk.is_none() {
+                    self.found(None, cx);
+                }
+            }
             Event::Opened { source, .. } => self.read_as = *source,
             // (A Save All row's failure is said in the question's report.)
             Event::SaveFailed { id, reason, why } if self.row_write(*id) => {
@@ -1042,10 +1169,44 @@ impl Doc {
         if !paths.contains(&self.path) {
             return;
         }
-        let now = stamp(&self.path);
-        if now.is_some() && now != self.on_disk && !self.busy(cx) {
+        // (Asked already what it is: heard again once that is known.)
+        if let Some(changed) = &mut self.looking {
+            *changed = true;
+            return;
+        }
+        self.looking = Some(false);
+        let (to, load, known) = (cx.messenger(), self.load_id, (self.path.clone(), self.on_disk));
+        std::thread::spawn(move || {
+            let now = stamp(&known.0);
+            to.send(DocMsg::Now(load, known, now));
+        });
+    }
+
+    /// The file as the thread that asked the disk says it is now, `known`
+    /// what was known of it then: shown again where another program changed
+    /// it. What was saved here since, or the disk told of, is asked about
+    /// again.
+    fn is_now(&mut self, known: (PathBuf, Option<Stamp>), now: Option<Stamp>, cx: &mut Cx<Self>) {
+        let changed = self.looking.take() == Some(true);
+        let saved = known.0 != self.path || known.1 != self.on_disk;
+        let theirs = !saved && now.is_some() && now != self.on_disk;
+        if theirs && !self.busy(cx) {
             self.load(self.path.clone(), cx);
             self.sized = true;
+            return;
+        }
+        self.missed |= theirs;
+        if saved || changed {
+            cx.send(DocMsg::OnDisk(vec![self.path.clone()]));
+        }
+    }
+
+    /// Nothing here is unsaved or being written any more: what the disk told of the file
+    /// meanwhile, passed over for that, is heard again.
+    pub(crate) fn settled(&mut self, cx: &mut Cx<Self>) {
+        if self.missed && !self.busy(cx) {
+            self.missed = false;
+            cx.send(DocMsg::OnDisk(vec![self.path.clone()]));
         }
     }
 
@@ -1088,8 +1249,39 @@ impl Doc {
         }
     }
 
+    /// Whether a look's Save As to `to` is its file as it is: a PDF, or a
+    /// picture in the format it has already (made again it would lose
+    /// quality, or an animation all but its first picture).
+    fn as_it_is(&self, to: &Path) -> bool {
+        is_pdf(&self.path) || (edit::save_format(to).is_some() && edit::save_format(to) == edit::save_format(&self.path))
+    }
+
+    /// The file shown, as it was read.
+    fn shown_file(&self, cx: &Cx<Self>) -> Option<files::Identity> {
+        let drawn = || if let Content::Other(p) = &self.content { p.read(cx).shown_file() } else { None };
+        self.read_as.or_else(drawn).or(self.loaded_as)
+    }
+
+    /// The file shown written to `to` as it is, on a thread: never another
+    /// put at its name since, which nobody has seen here.
+    fn copy_as_it_is(&self, to: PathBuf, cx: &Cx<Self>) {
+        let (from, shown, load, done) = (self.path.clone(), self.shown_file(cx), self.load_id, cx.messenger());
+        std::thread::spawn(move || {
+            let copy = || {
+                let mut file = std::fs::File::open(&from).map_err(|e| edit::SaveWhy::Io(from.clone(), e))?;
+                edit::publish_file(&mut file, shown, &to, &edit::Put::Over).map(|(_, file)| file)
+            };
+            let written = copy().map_err(|why| why.to_string());
+            done.send(DocMsg::Written(load, to, written));
+        });
+    }
+
     fn write(&mut self, target: SaveTarget, after: After, cx: &mut Cx<Self>) {
-        let Some(edits) = self.edits_to_save(cx) else { return };
+        let edits = match &target {
+            SaveTarget::Copy(to) if self.as_it_is(to) => Some(SaveEdits::AsItIs),
+            _ => self.edits_to_save(cx),
+        };
+        let Some(edits) = edits else { return };
         let checked = matches!(after, After::Act(_)) && matches!(target, SaveTarget::InPlace);
         if after != After::Nothing {
             self.leave_after_writes.get_or_insert(PendingDeparture { after, discard: None });
@@ -1112,10 +1304,14 @@ impl Doc {
             let checked = checked.then(|| self.read_as.map_or(edit::Put::OverRead, edit::Put::OverOnly));
             let to = match &target {
                 SaveTarget::InPlace | SaveTarget::Row => self.path.clone(),
-                SaveTarget::SaveAs(path) | SaveTarget::Flatten(path) => path.clone(),
+                SaveTarget::SaveAs(path) | SaveTarget::Flatten(path) | SaveTarget::Copy(path) => path.clone(),
             };
             let name = file_name(&to);
             let id = match (edits, &mut self.edit, &self.content) {
+                (SaveEdits::AsItIs, ..) => {
+                    self.copy_as_it_is(to, cx);
+                    Ok(AS_IT_IS)
+                }
                 (SaveEdits::Picture(ops), Some(e), _) => match checked {
                     Some(put) => e.editor.save_put(self.path.clone(), to, ops, put, None),
                     None => e.editor.save_snapshot(self.path.clone(), to, ops),
@@ -1141,6 +1337,7 @@ impl Doc {
                 }
             }
         }
+        self.settled(cx);
         if !self.writes_pending()
             && let Some(PendingDeparture { after, discard }) = self.leave_after_writes.take()
             && !matches!(&after, After::Open(path) if self.path == *path)
@@ -1163,7 +1360,7 @@ impl Doc {
     }
 
     fn baseline_write_pending(&self) -> bool {
-        self.save_targets().any(|target| !matches!(target, SaveTarget::Flatten(_)))
+        self.save_targets().any(|target| !matches!(target, SaveTarget::Flatten(_) | SaveTarget::Copy(_)))
     }
 
     fn is_current_write(&self, id: u64) -> bool {
@@ -1194,8 +1391,9 @@ impl Doc {
 
     fn save_finished(&mut self, id: u64, to: PathBuf, adopted: bool, identity: Option<files::Identity>, cx: &mut Cx<Self>) {
         let Some(save) = self.writing.take_if(|save| save.id == id) else { return };
+        let adopted = adopted && !matches!(save.target, SaveTarget::Copy(_));
         if adopted || self.path == to {
-            self.on_disk = stamp(&to);
+            self.on_disk = identity.map(stamp_of_saved);
             self.read_as = identity;
         }
         if adopted {
@@ -1245,18 +1443,33 @@ impl Doc {
     }
 
     fn ask_panel_after(&mut self, purpose: Purpose, after: After, cx: &mut Cx<Self>) {
+        // (Asked for again in a look, the one that is up comes forward.)
+        self.look_panels.retain(|(_, panel)| panel.is_open());
+        if let Some((_, panel)) = self.look_panels.iter().find(|(of, _)| *of == purpose && after == After::Nothing) {
+            panel.with(|cx| cx.activate_window());
+            return;
+        }
         let path = &self.path;
-        let dir = path.parent().map_or_else(|| std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from), Path::to_path_buf);
+        let home = || std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+        // (A look's file is in a folder that goes away: its copy is offered
+        // at home, by the name it has.)
+        let view_only = self.shared.view_only;
+        let dir = path.parent().filter(|_| !view_only).map_or_else(home, Path::to_path_buf);
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let named = |suffix: &str, ext: &str| match path.extension() {
+            Some(e) if view_only && e.eq_ignore_ascii_case(ext) => file_name(path),
+            _ if view_only => format!("{stem}.{ext}"),
+            _ => format!("{stem}{suffix}.{ext}"),
+        };
         let (title, panel) = match purpose {
             Purpose::Open => ("Open", FilePanel::open(dir)),
             Purpose::SaveAs if !is_pdf(path) => {
                 // A picture: its own format if we write it, else PNG.
                 let ext = Some(path.as_path()).filter(|p| edit::save_format(p).is_some()).and_then(Path::extension).map_or("png".into(), |e| e.to_string_lossy().to_lowercase());
-                ("Save As", FilePanel::save(dir, format!("{stem} copy.{ext}")).types(&["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif"]))
+                ("Save As", FilePanel::save(dir, named(" copy", &ext)).types(&["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif"]))
             }
-            Purpose::SaveAs => ("Save As", FilePanel::save(dir, format!("{stem} copy.pdf")).types(&["pdf"])),
-            Purpose::Export => ("Export Flattened PDF", FilePanel::save(dir, format!("{stem} (flattened).pdf")).types(&["pdf"])),
+            Purpose::SaveAs => ("Save As", FilePanel::save(dir, named(" copy", "pdf")).types(&["pdf"])),
+            Purpose::Export => ("Export Flattened PDF", FilePanel::save(dir, named(" (flattened)", "pdf")).types(&["pdf"])),
         };
         let (to, load, for_act) = (cx.messenger(), self.load_id, matches!(after, After::Act(_)));
         let panel = file_panel::show(title, panel, move |answer| match answer.result {
@@ -1272,6 +1485,8 @@ impl Doc {
         // (Kept for the act: a second Quit brings it forward.)
         if for_act {
             self.act_panel = Some(panel);
+        } else if self.shared.look {
+            self.look_panels.push((purpose, panel));
         }
     }
 
@@ -1290,12 +1505,21 @@ impl Doc {
                     }
                     return;
                 }
+                if self.shared.view_only && self.as_it_is(&path) {
+                    return self.write(SaveTarget::Copy(path), after, cx);
+                }
                 self.ensure_editor(cx);
-                self.write(SaveTarget::SaveAs(path), after, cx);
+                self.write(self.save_as(path), after, cx);
             }
-            Purpose::SaveAs => self.write(SaveTarget::SaveAs(path), after, cx),
+            Purpose::SaveAs => self.write(self.save_as(path), after, cx),
             Purpose::Export => self.write(SaveTarget::Flatten(path), after, cx),
         }
+    }
+
+    /// What Save As to `path` writes: the file the window shows from then on,
+    /// but in a look that only shows.
+    fn save_as(&self, path: PathBuf) -> SaveTarget {
+        if self.shared.view_only { SaveTarget::Copy(path) } else { SaveTarget::SaveAs(path) }
     }
 
     fn revision_is_current(&self, revision: &QuestionRevision, cx: &WindowCx) -> bool {
@@ -1402,6 +1626,10 @@ impl Doc {
 
     /// Previous (-1) or next (+1) file in the folder.
     fn step(&mut self, d: isize, cx: &mut Cx<Self>) {
+        // (A look at a copy: the file before or after is its app's to show.)
+        if self.shared.view_only {
+            return ask_for_step(d);
+        }
         let Some(i) = self.siblings.iter().position(|p| *p == self.path) else { return };
         let j = i as isize + d;
         if j < 0 || j as usize >= self.siblings.len() {
@@ -1439,6 +1667,15 @@ impl Doc {
     }
 
     fn menus(&self, cx: &WindowCx) -> Vec<Menu> {
+        let mut menus = self.all_menus(cx);
+        if self.shared.view_only {
+            menus.iter_mut().for_each(|menu| menu.dim(&refused_in_a_look));
+        }
+        menus
+    }
+
+    fn all_menus(&self, cx: &WindowCx) -> Vec<Menu> {
+        let view_only = self.shared.view_only;
         let pdf = match &self.content {
             Content::Pdf(v) => Some(v.read(cx)),
             _ => None,
@@ -1457,7 +1694,7 @@ impl Doc {
                 .enabled(editable && v.dirty() && !v.saving)
                 .item("Save As…", "save-as")
                 .shift_key("s")
-                .enabled(editable)
+                .enabled(editable || (view_only && v.loaded()))
                 .item("Export Flattened PDF…", "export")
                 .enabled(editable)
                 .separator();
@@ -1719,10 +1956,10 @@ impl Doc {
         let mut go = Menu::new("Go")
             .item("Previous File", "prev-file")
             .key("[")
-            .enabled(pos.is_some_and(|i| i > 0))
+            .enabled(view_only || pos.is_some_and(|i| i > 0))
             .item("Next File", "next-file")
             .key("]")
-            .enabled(pos.is_some_and(|i| i + 1 < self.siblings.len()));
+            .enabled(view_only || pos.is_some_and(|i| i + 1 < self.siblings.len()));
         // A video's chapters (an Olo recording's marks).
         if let Content::Other(prev) = &self.content {
             let prev = prev.read(cx);
@@ -1788,6 +2025,9 @@ impl Doc {
     }
 
     fn run(&mut self, command: &str, cx: &mut Cx<Self>) {
+        if self.shared.view_only && refused_in_a_look(command) {
+            return;
+        }
         if olo_kit::airplay::play_from_menu(command, &self.path.to_string_lossy()) {
             return;
         }
@@ -2139,10 +2379,7 @@ impl Doc {
         if field {
             return;
         }
-        use std::io::Write as _;
-        let by = if matches!(key, "up" | "left") { -1 } else { 1 };
-        let mut out = std::io::stdout().lock();
-        let _ = writeln!(out, "step {by}").and_then(|_| out.flush());
+        ask_for_step(if matches!(key, "up" | "left") { -1 } else { 1 });
         cx.stop_propagation();
     }
 
@@ -2334,7 +2571,7 @@ impl Doc {
     /// The PDF toolbar: tools, Sign, zoom and where you are.
     fn toolbar(&self, v: &Child<PdfView>, cx: &Cx<Self>) -> Element {
         let pv = v.read(cx);
-        let editable = pv.editable && pv.loaded();
+        let editable = pv.edits() && pv.loaded();
         let cmd = |c: &'static str| cx.listener(move |d: &mut Doc, _: &ClickEvent, cx| d.run(c, cx));
         let page = pv.loaded().then(|| olo_kit::tr!("Page {} of {}", pv.current_page + 1, pv.geoms.len()));
         let width = |text: olo_kit::SharedString| f32::from(style::text_width(text, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
@@ -2570,7 +2807,11 @@ impl View for Doc {
             // of what its worker sends is for a view that's gone.
             DocMsg::Pdf(_, name, Event::SaveFailed { reason, .. }) => self.error(olo_kit::tr!("“{}” couldn't be saved. {}", name, reason), cx),
             DocMsg::Pdf(..) => {}
-            DocMsg::Stat(path, item) => self.stat(path, item, cx),
+            DocMsg::Stat(load, _) if load != self.load_id => {}
+            DocMsg::Stat(_, found) => {
+                self.found(found.as_ref().map(|(meta, _)| meta), cx);
+                self.stat(found.map(|(_, item)| item), cx);
+            }
             DocMsg::Siblings(path, list) => {
                 if self.path == path {
                     self.siblings = list;
@@ -2615,7 +2856,18 @@ impl View for Doc {
                 }
             }
             DocMsg::OnDisk(paths) => self.on_disk_changed(&paths, cx),
+            DocMsg::Now(load, known, now) if load == self.load_id => self.is_now(known, now, cx),
+            DocMsg::Now(..) => {}
             DocMsg::LookAt(path) => self.leave(After::Open(path), cx),
+            DocMsg::LookOver => self.leave(After::Close, cx),
+            DocMsg::Written(load, to, result) => {
+                let written = result.map_err(|why| self.error(olo_kit::tr!("“{}” couldn't be saved. {}", file_name(&to), why), cx));
+                match written {
+                    _ if load != self.load_id => {}
+                    Ok(file) => self.save_finished(AS_IT_IS, to, false, Some(file), cx),
+                    Err(()) => self.save_failed(AS_IT_IS, cx),
+                }
+            }
             DocMsg::Trimmed(load, result) if load == self.load_id => {
                 self.trimming = false;
                 match result {
@@ -2677,6 +2929,11 @@ impl View for Doc {
         if let Some(question) = self.save_question.take() {
             question.window.close(cx);
         }
+        // (Left open by itself, it kept the Viewer running, and the copy a
+        // host's file is shown from.)
+        for (_, panel) in self.look_panels.drain(..) {
+            panel.close();
+        }
         self.busy_said.store(false, Ordering::Relaxed);
         to_hub(ToHub::Closed(self.id));
     }
@@ -2719,6 +2976,8 @@ impl View for Doc {
             v.update(cx, |v, cx| v.set_show(show, cx));
         }
         self.busy_said.store(self.busy(cx), Ordering::Relaxed);
+        // (An edit undone leaves nothing unsaved either.)
+        self.settled(cx);
         // A playing video keeps the screen awake.
         let playing = matches!(&self.content, Content::Other(p) if p.read(cx).playing_video());
         if playing != self.awake {
@@ -2794,7 +3053,7 @@ impl View for Doc {
                 div().size_full().flex().flex_col().children(toolbar).child(div().flex_1().min_h_0().child(pages)).into_any_element()
             }
         };
-        div()
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
@@ -2802,12 +3061,17 @@ impl View for Doc {
             .on_key_down(cx.listener(|d: &mut Doc, e: &KeyDownEvent, cx| d.keys(e, cx)))
             // A look following its panel: its arrows are the panel's, before
             // what it shows (a text, a PDF) takes them to scroll.
-            .capture_key_down(cx.listener(|d: &mut Doc, e: &KeyDownEvent, cx| d.follow_keys(e, cx)))
-            .on_drop(|paths: &ExternalPaths, _| {
+            .capture_key_down(cx.listener(|d: &mut Doc, e: &KeyDownEvent, cx| d.follow_keys(e, cx)));
+        let root = if self.shared.view_only {
+            root
+        } else {
+            root.on_drop(|paths: &ExternalPaths, _| {
                 for p in paths.paths() {
                     to_hub(ToHub::Open(p.to_path_buf()));
                 }
             })
+        };
+        root
             // (Full screen and in Presentation, the bar's still there for
             // its keys, but none of it shows.)
             .child(if show { div().h(px(0.0)).overflow_hidden().child(bar) } else { div().child(bar) })
@@ -2952,6 +3216,19 @@ fn speed_menu(rate: f64) -> Menu {
     olo_preview::kit::speed_items(menu, rate)
 }
 
+/// Asks the panel a look follows for the file before (-1) or after (1): a
+/// line on stdout, which it reads.
+fn ask_for_step(by: isize) {
+    tell_panel(&format!("step {by}"));
+}
+
+/// A line to the panel a look follows.
+fn tell_panel(line: &str) {
+    use std::io::Write as _;
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{line}").and_then(|_| out.flush());
+}
+
 fn main() {
     olo_crash::install();
     // A session or install from before the rename (Tabula) carries on.
@@ -2963,6 +3240,7 @@ fn main() {
     // put away.)
     let look = args.iter().any(|a| a == "--look");
     let follow = look && args.iter().any(|a| a == "--follow");
+    let view_only = look && args.iter().any(|a| a == "--view-only");
     let over = args.iter().find_map(|a| a.strip_prefix("--over=")).map(str::to_owned);
     if !look && instance::forward(APP_ID, &args) {
         return;
@@ -2988,7 +3266,7 @@ fn main() {
                 }
             }
         });
-        let shared = Arc::new(Shared { look, follow, video, save_video, copies: Arc::default(), signatures: Mutex::new(signature::load()), busy: Mutex::default() });
+        let shared = Arc::new(Shared { look, follow, view_only, video, save_video, copies: Arc::default(), signatures: Mutex::new(signature::load()), busy: Mutex::default() });
         let mut hub = Hub { docs: Vec::new(), shared: shared.clone(), over, watch: None, next: 0, save_all: Default::default() };
         hub.serve(app);
         // What the panel says to show, a line at a time, on a thread.
@@ -3001,6 +3279,7 @@ fn main() {
                         to_hub(ToHub::LookAt(path));
                     }
                 }
+                to_hub(ToHub::LookOver);
             });
             if let Err(e) = read {
                 tracing::warn!("a look can't follow its panel: {e}");
@@ -4053,7 +4332,322 @@ mod key_tests {
         assert_eq!(cropped, [Some(false), Some(false)], "Escape cancels either crop and keeps the look open");
     }
 
-    fn look_is_open(window: &olo_kit::WindowHandle<Doc>) -> bool {
+    /// A file on a disk that doesn't answer: which, what is told as it is asked, and what lets it
+    /// answer.
+    struct Stalled {
+        path: PathBuf,
+        told: std::sync::mpsc::Sender<()>,
+        waits: std::sync::mpsc::Receiver<()>,
+    }
+    static STALLED: Mutex<Option<Stalled>> = Mutex::new(None);
+    /// Whether it is asked now.
+    static ASKED: AtomicBool = AtomicBool::new(false);
+
+    pub(super) fn answers(path: &Path) {
+        let stalled = STALLED.lock().unwrap().take_if(|stalled| stalled.path == path);
+        if let Some(Stalled { told, waits, .. }) = stalled {
+            ASKED.store(true, Ordering::Release);
+            let _ = told.send(());
+            let _ = waits.recv_timeout(HANG_GUARD);
+            ASKED.store(false, Ordering::Release);
+        }
+    }
+
+    /// The disk `path` is on doesn't answer from here on: a wait until it is asked, and what lets
+    /// it answer once dropped. (The window draws nothing as its worker asks, so
+    /// [`olo_kit::lint::until_drawn`] alone could wait for that for good.)
+    fn stall(path: &Path) -> (impl Fn(), std::sync::mpsc::Sender<()>) {
+        let (told, asked) = std::sync::mpsc::channel();
+        let (answer, waits) = std::sync::mpsc::channel();
+        *STALLED.lock().unwrap() = Some(Stalled { path: path.to_owned(), told, waits });
+        (move || asked.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the disk to be asked"), answer)
+    }
+
+    /// A window is there and draws while the disk its file is on doesn't answer, and shows the
+    /// file once it does: as it opens, as another program changes the file, and as a save here
+    /// ends. (Fault: the window's own thread asked what the file was at each, so Viewer stood
+    /// still for as long as a disk did.)
+    #[test]
+    fn viewer_a_disk_that_does_not_answer_holds_up_no_window() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("far-away.png");
+        picture_fixture(&path);
+        let (asked, answer) = stall(&path);
+        let window = open(path.clone(), false);
+        asked();
+        olo_kit::lint::until_drawn(&window, "the window while the disk is asked", |d, _| ASKED.load(Ordering::Acquire) && matches!(d.content, Content::Loading));
+        drop(answer);
+        loaded(&window, "far-away.png");
+
+        let told = |path: &Path| {
+            let path = path.to_owned();
+            window.update(move |_, cx| cx.send(DocMsg::OnDisk(vec![path])));
+        };
+        let (asked, answer) = stall(&path);
+        image::RgbaImage::from_pixel(20, 20, image::Rgba([20, 50, 110, 255])).save(&path).unwrap();
+        told(&path);
+        asked();
+        olo_kit::lint::until_drawn(&window, "the window while the disk is asked again", |d, _| ASKED.load(Ordering::Acquire) && matches!(d.content, Content::Other(_)));
+        // (Written once more meanwhile: what is there at the end is what shows.)
+        picture_fixture(&path);
+        told(&path);
+        drop(answer);
+        let last = files::Identity::at(&path).unwrap();
+        olo_kit::lint::until_drawn(&window, "the file as it was last written", move |d, cx| d.looking.is_none() && d.shown_file(cx) == last);
+        loaded(&window, "far-away.png");
+
+        // (Saved as another file, whose disk doesn't answer from then on. Told of it, the window
+        // knows its own save and shows nothing again.)
+        let saved = dir.path().join("saved.png");
+        picture_fixture(&saved);
+        let (_, reply) = hold_picture_replies(&window);
+        let (to, target) = (saved.clone(), saved.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, _| {
+            d.writing = Some(PendingSave { id: 0, target: SaveTarget::SaveAs(target) });
+            let _ = tx.send(d.load_id);
+        });
+        let load = rx.recv_timeout(HANG_GUARD).unwrap();
+        let (asked, answer) = stall(&saved);
+        reply(EditEvent::Saved { id: 0, to, ops: Vec::new(), identity: files::Identity::at(&saved).unwrap() });
+        olo_kit::lint::until_drawn(&window, "the save to end", |d, _| !d.writes_pending() && file_name(&d.path) == "saved.png");
+        told(&saved);
+        asked();
+        olo_kit::lint::until_drawn(&window, "the window while the disk is asked of its save", |_, _| ASKED.load(Ordering::Acquire));
+        drop(answer);
+        olo_kit::lint::until_drawn(&window, "the answer", |d, _| d.looking.is_none());
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, _| {
+            let _ = tx.send(d.load_id);
+        });
+        assert_eq!(rx.recv_timeout(HANG_GUARD), Ok(load), "its own save was taken for another program’s");
+        window.close();
+    }
+
+    /// What another program writes to the file while a save here is ending is
+    /// what shows once that has ended. (Fault: told of it while it was still
+    /// saving, the window took it for its own save's and went on showing that.)
+    #[test]
+    fn viewer_shows_what_another_program_wrote_as_it_saved() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shared.png");
+        picture_fixture(&path);
+        let window = open(path.clone(), false);
+        loaded(&window, "shared.png");
+        let (_, reply) = hold_picture_replies(&window);
+        window.update(|d, _| d.writing = Some(PendingSave { id: 0, target: SaveTarget::InPlace }));
+        // (Its own save's file, then the other program's in its place before the save is told.)
+        image::RgbaImage::from_pixel(30, 30, image::Rgba([90, 50, 10, 255])).save(&path).unwrap();
+        let identity = files::Identity::at(&path).unwrap();
+        image::RgbaImage::from_pixel(20, 20, image::Rgba([20, 50, 110, 255])).save(&path).unwrap();
+        let last = files::Identity::at(&path).unwrap();
+        let (asked, answer) = stall(&path);
+        let told = path.clone();
+        window.update(move |_, cx| cx.send(DocMsg::OnDisk(vec![told])));
+        asked();
+        drop(answer);
+        olo_kit::lint::until_drawn(&window, "the answer", |d, _| d.looking.is_none());
+        reply(EditEvent::Saved { id: 0, to: path.clone(), ops: Vec::new(), identity });
+        olo_kit::lint::until_drawn(&window, "the other program’s file", move |d, cx| d.looking.is_none() && d.shown_file(cx) == last);
+        loaded(&window, "shared.png");
+        window.close();
+    }
+
+    /// And where the picture was edited again as it was saved, once that edit is undone: nothing
+    /// here is unsaved any more. (Fault: the window went on showing its own save's.)
+    #[test]
+    fn viewer_shows_what_another_program_wrote_once_an_edit_is_undone() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("undone.png");
+        picture_fixture(&path);
+        let window = open(path.clone(), false);
+        loaded(&window, "undone.png");
+        let (events, deliver) = hold_picture_replies(&window);
+        window.update(|d, cx| {
+            for command in ["rotate-right", "save", "flip-h"] {
+                d.run(command, cx);
+            }
+        });
+        let saved = picture_save_reply(&events);
+        image::RgbaImage::from_pixel(20, 20, image::Rgba([20, 50, 110, 255])).save(&path).unwrap();
+        let last = files::Identity::at(&path).unwrap();
+        let told = path.clone();
+        window.update(move |_, cx| cx.send(DocMsg::OnDisk(vec![told])));
+        olo_kit::lint::until_drawn(&window, "the other program’s file to be passed over", |d, _| d.missed);
+        deliver(saved);
+        olo_kit::lint::until_drawn(&window, "the save to end", |d, _| !d.writes_pending() && d.looking.is_none());
+        assert_eq!(shown_document(&window), ("undone.png".into(), true));
+        window.update(|d, cx| d.run("undo", cx));
+        olo_kit::lint::until_drawn(&window, "the other program’s file", move |d, cx| d.looking.is_none() && d.shown_file(cx) == last);
+        loaded(&window, "undone.png");
+        window.close();
+    }
+
+    /// A look that only shows changes nothing: the Image menu, Trim, Edit
+    /// Video, Save, a PDF's fields and its tools leave the file and the look
+    /// as they were. Save As writes the file elsewhere as it is, and the look
+    /// goes on showing the one it was opened on. (Fault: Armada's Quick Look
+    /// opened the whole Viewer on a copy it deletes, so Save and Trim wrote
+    /// into a folder about to go, and the next file closed it with the edits
+    /// not saved.)
+    #[test]
+    fn viewer_a_look_that_only_shows_changes_nothing() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let (copies, kept) = (dir.path().join("copies"), dir.path().join("kept"));
+        for folder in [&copies, &kept] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        // (What each did that a look mustn't: all of it said at once.)
+        let mut wrong: Vec<String> = Vec::new();
+        let save_as = |window: &olo_kit::WindowHandle<Doc>, from: &Path, to: PathBuf, before: &[u8]| {
+            let (chosen, name) = (to.clone(), file_name(from));
+            window.update(move |d, cx| d.chosen(Purpose::SaveAs, chosen, After::Nothing, cx));
+            olo_kit::lint::until_drawn(window, "Save As to end", |d, _| !d.writes_pending());
+            let mut wrong = Vec::new();
+            if std::fs::read(&to).unwrap() != before {
+                wrong.push(format!("Save As of {name} wrote other bytes than it has"));
+            }
+            if shown_document(window).0 != name {
+                wrong.push(format!("Save As of {name} left the look on {}", shown_document(window).0));
+            }
+            wrong
+        };
+
+        let photo = copies.join("harbour.png");
+        picture_fixture(&photo);
+        // (Bytes a picture written again wouldn't have.)
+        let mut before = std::fs::read(&photo).unwrap();
+        before.extend_from_slice(b"what a camera wrote after the picture");
+        std::fs::write(&photo, &before).unwrap();
+        let window = look_only(photo.clone());
+        loaded(&window, "harbour.png");
+        wrong.extend(save_as(&window, &photo, kept.join("pier.png"), &before));
+        // (Another file at its name since isn't the one the look shows.)
+        let (another, seen, to) = (copies.join("another.png"), photo.clone(), kept.join("quay.png"));
+        picture_fixture(&another);
+        let chosen = to.clone();
+        window.update(move |d, cx| {
+            std::fs::rename(&another, &seen).unwrap();
+            d.chosen(Purpose::SaveAs, chosen, After::Nothing, cx);
+        });
+        olo_kit::lint::until_drawn(&window, "Save As to end", |d, _| !d.writes_pending());
+        if to.exists() {
+            wrong.push("Save As wrote a file the look never showed".into());
+        }
+        std::fs::write(&photo, &before).unwrap();
+        window.close();
+        let window = look_only(photo.clone());
+        loaded(&window, "harbour.png");
+        window.update(|d, cx| {
+            for command in ["rotate-right", "flip-h", "save", "crop"] {
+                d.run(command, cx);
+            }
+        });
+        olo_kit::lint::until_drawn(&window, "no write under way", |d, _| !d.writes_pending());
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, cx| {
+            let _ = tx.send(d.dirty(cx) || d.edit.as_ref().is_some_and(|e| e.crop.is_some()));
+        });
+        if rx.recv_timeout(HANG_GUARD).unwrap() || std::fs::read(&photo).unwrap() != before {
+            wrong.push("the Image menu and Save changed a picture".into());
+        }
+        window.close();
+
+        let film = copies.join("ferry.mp4");
+        video_fixture(&film);
+        let window = look_only(film);
+        loaded(&window, "ferry.mp4");
+        olo_kit::lint::until_drawn(&window, "video duration", |d, cx| matches!(&d.content, Content::Other(p) if p.read(cx).duration().is_some_and(|n| n > 1.0)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, cx| {
+            d.run("trim", cx);
+            d.run("edit-video", cx);
+            let trimming = matches!(&d.content, Content::Other(p) if p.read(cx).trimming().is_some());
+            let _ = tx.send((trimming, d.opening_video || d.video_edit.is_some()));
+        });
+        let (trimming, editing) = rx.recv_timeout(HANG_GUARD).unwrap();
+        for (began, what) in [(trimming, "Trim…"), (editing, "Edit Video…")] {
+            if began {
+                wrong.push(format!("{what} began on a film"));
+            }
+        }
+        window.close();
+
+        let form = copies.join("mooring.pdf");
+        let before = pdfdoc::tests::sample_form();
+        std::fs::write(&form, &before).unwrap();
+        let window = look_only(form.clone());
+        olo_kit::lint::until_drawn(&window, "the form", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+        olo_kit::lint::settle(&window);
+        wrong.extend(save_as(&window, &form, kept.join("berth.pdf"), &before));
+        window.close();
+        let window = look_only(form.clone());
+        olo_kit::lint::until_drawn(&window, "the form", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+        olo_kit::lint::settle(&window);
+        click_on(&window, "TextInput", "name");
+        press(&window, "x->x");
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, cx| {
+            let typed = d.dirty(cx);
+            d.run("tool-draw", cx);
+            d.run("save", cx);
+            let Content::Pdf(v) = &d.content else { return };
+            let _ = tx.send((typed, v.read(cx).tool == Tool::Draw));
+        });
+        let (typed, drawing) = rx.recv_timeout(HANG_GUARD).unwrap();
+        olo_kit::lint::until_drawn(&window, "no write under way", |d, _| !d.writes_pending());
+        for (did, what) in [(typed, "a PDF’s field took what was typed"), (drawing, "a PDF’s Draw tool was taken"), (std::fs::read(&form).unwrap() != before, "Save wrote over a PDF")] {
+            if did {
+                wrong.push(what.into());
+            }
+        }
+        window.close();
+        assert_eq!(wrong, Vec::<String>::new());
+    }
+
+    /// A look put away with its Save As panel open takes the panel with it,
+    /// over a host's file and over one of this computer's. (Fault: the panel
+    /// stayed by itself, what was chosen in it went nowhere, and the Viewer
+    /// ran on with the copy it had been shown; Save As chosen twice left the
+    /// first of two there.)
+    #[test]
+    fn viewer_a_look_put_away_takes_its_panel_with_it() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let photo = dir.path().join("harbour.png");
+        picture_fixture(&photo);
+        for view_only in [true, false] {
+            let window = open_as(photo.clone(), true, view_only);
+            loaded(&window, "harbour.png");
+            let (tx, rx) = std::sync::mpsc::channel();
+            window.update(move |d, cx| {
+                d.run("save-as", cx);
+                let _ = tx.send(d.look_panels.iter().map(|(_, panel)| panel.clone()).collect::<Vec<_>>());
+            });
+            let [panel] = &rx.recv_timeout(HANG_GUARD).unwrap()[..] else { panic!("no Save As panel of the look’s") };
+            olo_kit::lint::drawn(panel, |_| ());
+            // (Asked for again: the same one.)
+            let (tx, rx) = std::sync::mpsc::channel();
+            window.update(move |d, cx| {
+                d.run("save-as", cx);
+                let _ = tx.send(d.look_panels.iter().map(|(_, panel)| panel.id()).collect::<Vec<_>>());
+            });
+            assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), [panel.id()], "two Save As panels");
+            // (As the app it follows puts it away.)
+            window.messenger().send(DocMsg::LookOver);
+            let until = std::time::Instant::now() + HANG_GUARD;
+            while look_is_open(&window) || look_is_open(panel) {
+                assert!(std::time::Instant::now() < until, "still open: the look {}, its panel {}", look_is_open(&window), look_is_open(panel));
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
+
+    fn look_is_open<V: olo_kit::View>(window: &olo_kit::WindowHandle<V>) -> bool {
         let id = window.id();
         olo_kit::ask_windows_with(HANG_GUARD, move |cx, reply| {
             let _ = reply.send(cx.window_id() == id);
@@ -4139,6 +4733,7 @@ mod key_tests {
         let tx = pdfwork::start(path, move |event| {
             let _ = events.send(event);
         });
+        assert!(matches!(rx.recv_timeout(HANG_GUARD).unwrap(), Event::Found(_)));
         let opened = rx.recv_timeout(HANG_GUARD).unwrap();
         assert!(matches!(opened, Event::Opened { editable: true, .. }));
         let (sender, op) = std::sync::mpsc::channel::<PdfReply>();
@@ -4215,7 +4810,7 @@ mod key_tests {
         // follows a panel tells the panel goes to its standard output.)
         if let Some(stdout) = olo_kit::lint::own_program(&format!("key_tests::{TEST}")) {
             let told: Vec<&str> = stdout.lines().filter(|l| l.starts_with("step ")).collect();
-            assert_eq!(told, ["step 1"], "what the look told its panel: ↓, and not ← or ↓ typed in Find");
+            assert_eq!(told, ["step 1", "step 1"], "what the looks told their panels: ↓, not ← or ↓ typed in Find, and Go ▸ Next File where the look only shows");
             return;
         }
         let _lint = olo_kit::lint::Lint::new();
@@ -4259,6 +4854,14 @@ mod key_tests {
         assert!(under_find.is_some_and(|y| y > top), "line 5 under Find's bar");
         assert_eq!(press(&look, "left"), ("a.txt".to_owned(), under_find, None), "← in Find's field");
         assert_eq!(press(&look, "down"), ("a.txt".to_owned(), under_find, None), "↓ in Find's field");
+        look.close();
+
+        // (On a copy alone in its folder, or among others that aren't its
+        // panel's: the next file is the panel's to show.)
+        let look = look_only(dir.path().join("c.txt"));
+        loaded(&look, "c.txt");
+        look.update(|d, cx| d.run("next-file", cx));
+        assert_eq!(press(&look, "home").0, "c.txt", "Go ▸ Next File in a look that only shows");
         look.close();
     }
 
@@ -4410,9 +5013,19 @@ mod key_tests {
     /// A Viewer window on `path` (`follow`: a look that follows a file
     /// panel).
     fn open(path: PathBuf, follow: bool) -> olo_kit::WindowHandle<Doc> {
+        open_as(path, follow, false)
+    }
+
+    fn open_as(path: PathBuf, follow: bool, view_only: bool) -> olo_kit::WindowHandle<Doc> {
         let (save_video, _) = std::sync::mpsc::channel();
-        let shared = Arc::new(Shared { look: follow, follow, copies: Arc::default(), signatures: Mutex::default(), video: Arc::default(), save_video, busy: Mutex::default() });
+        let shared = Arc::new(Shared { look: follow, follow, view_only, copies: Arc::default(), signatures: Mutex::default(), video: Arc::default(), save_video, busy: Mutex::default() });
         olo_kit::open_window(olo_kit::WindowOptions::new("Viewer", 480.0, 320.0), move |cx| Doc::new(1, shared, path, false, 1.0, Shown::default(), cx))
+    }
+
+    /// A look that only shows, on a copy its app deletes (Olo Agent
+    /// Armada's Quick Look: `--look --follow --view-only`).
+    fn look_only(path: PathBuf) -> olo_kit::WindowHandle<Doc> {
+        open_as(path, true, true)
     }
 
     /// A key or a button handed to the window, which answers once it has
@@ -4443,7 +5056,11 @@ mod key_tests {
     /// The left button pressed and let go in the middle of the row whose
     /// name starts `name`.
     fn click(window: &olo_kit::WindowHandle<Doc>, name: &'static str) {
-        let named = move |n: &olo_kit::commands::UiNode| n.role == "Row" && n.name.as_deref().is_some_and(|t| t.starts_with(name));
+        click_on(window, "Row", name);
+    }
+
+    fn click_on(window: &olo_kit::WindowHandle<Doc>, role: &'static str, name: &'static str) {
+        let named = move |n: &olo_kit::commands::UiNode| n.role == role && n.name.as_deref().is_some_and(|t| t.starts_with(name));
         olo_kit::lint::until_drawn(window, name, move |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(named));
         let node = olo_kit::lint::nodes(window).into_iter().find(|n| named(n)).unwrap_or_else(|| panic!("nothing drawn named {name}"));
         let middle = olo_kit::point(olo_kit::px(node.x + node.width / 2.0), olo_kit::px(node.y + node.height / 2.0));

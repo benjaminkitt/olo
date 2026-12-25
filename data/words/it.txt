@@ -3722,6 +3722,9 @@ Fai clic e tieni premuto
 Click pressure:
 Pressione del clic:
 
+Click to edit location
+Fai clic per modificare la posizione
+
 Click with two fingers for a secondary click
 Usa due dita per il clic secondario
 
@@ -11295,6 +11298,9 @@ Nome
 
 Name looked up in
 Tempo di risoluzione del nome
+
+Name or contents
+Nome o contenuto
 
 Name or text
 Nome o testo
@@ -37419,3 +37425,457 @@ other: {n} sessioni remote dal blocco
 
 {}, {} to {}, {}
 {}, dalle {} a {}, {}
+
+Only a file can be shown in Quick Look.
+Solo un file può essere mostrato in Visualizzazione rapida.
+
+Home on {}
+Home su {}
+
+Not connected to {}.
+Non connesso a {}.
+
+Find stopped: {}
+Ricerca interrotta: {}
+
+Find couldn’t start.
+Impossibile avviare la ricerca.
+
+The host stopped answering partway through the download.
+L’host ha smesso di rispondere durante il download.
+
+The host sent something a download can’t read.
+L’host ha inviato qualcosa che un download non può leggere.
+
+The host sent a file it didn’t list.
+L’host ha inviato un file che non era nel suo elenco.
+
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+Il SHA-256 di un file non corrispondeva a quanto inviato dall’host. Non è stato scaricato nulla.
+
+“{}” couldn’t be replaced: {}
+Impossibile sostituire “{}”: {}
+
+“{}” couldn’t be put in place: {}.
+Impossibile spostare “{}” nella destinazione: {}.
+
+Couldn’t start the download.
+Impossibile avviare il download.
+
+{} Info
+Info su {}
+
+Find on {}
+Trova su {}
+
+Folder · more than {} items
+Cartella · più di {} elementi
+
+Quick Look downloads the file to this computer first.
+Visualizzazione rapida scarica prima il file su questo computer.
+
+Downloading from {}…
+Download da {}…
+
+Not enough room on this computer to download it.
+Spazio insufficiente su questo computer per scaricarlo.
+
+Couldn’t download “{}”
+Impossibile scaricare “{}”
+
+Olo Viewer isn’t on this computer.
+Olo Viewer non è su questo computer.
+
+Some files changed on the host while they were read and weren’t copied: {}.
+Alcuni file sono cambiati sull’host durante la lettura e non sono stati copiati: {}.
+
+Some items weren’t copied (a device, a socket or a pipe): {}.
+Alcuni elementi non sono stati copiati (un dispositivo, un socket o una pipe): {}.
+
+The originals stay on the host.
+Gli originali restano sull’host.
+
+Some originals stay on the host: {}. The others are in its Trash.
+Alcuni originali restano sull’host: {}. Gli altri sono nel suo cestino.
+
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+“{}” è cambiato sull’host dopo la copia. Nel cestino dell’host c’è la versione più recente.
+
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+Alcuni elementi sono cambiati sull’host dopo la copia. Nel cestino dell’host ci sono le versioni più recenti: {}.
+
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+Copiato, ma la connessione si è interrotta mentre l’host spostava gli originali nel suo cestino. Alcuni potrebbero essere ancora nella cartella.
+
+“{}” has a name that can’t be sent to the host.
+“{}” ha un nome che non può essere inviato all’host.
+
+Not every item was copied, so the originals stay on the host.
+Non tutti gli elementi sono stati copiati, quindi gli originali restano sull’host.
+
+Update Olo on {} to change files here.
+Aggiorna Olo su {} per modificare i file qui.
+
+Update Olo on this computer to change files here.
+Aggiorna Olo su questo computer per modificare i file qui.
+
+Files can be changed only inside the home folder on {}.
+I file si possono modificare solo nella cartella home su {}.
+
+Files can be changed only inside the home folder on this computer.
+I file si possono modificare solo nella cartella home su questo computer.
+
+Only items in the home folder can be changed here.
+Qui si possono modificare solo gli elementi nella cartella home.
+
+Empty the Trash on {}?
+Svuotare il cestino su {}?
+
+Empty the Trash on this computer?
+Svuotare il cestino su questo computer?
+
+The items in it are deleted for good.
+Gli elementi al suo interno vengono eliminati definitivamente.
+
+The Trash is empty.
+Il cestino è vuoto.
+
+Only items in the home folder can be copied.
+Si possono copiare solo gli elementi nella cartella home.
+
+{} names are already taken.
+{} nomi sono già in uso.
+
+Couldn’t copy “{}” from {}
+Impossibile copiare “{}” da {}
+
+{} of {} items
+{} di {} elementi
+
+Items of another host can’t be copied here. Copy them to this computer first.
+Gli elementi di un altro host non si possono copiare qui. Copiali prima su questo computer.
+
+Uploaded, but these couldn’t be moved to the Trash here: {}
+Caricato, ma questi elementi non si sono potuti spostare nel cestino qui: {}
+
+Not every item was uploaded, so the originals stay on this computer.
+Non tutti gli elementi sono stati caricati, quindi gli originali restano su questo computer.
+
+Update Olo on {} to find files.
+Aggiorna Olo su {} per trovare i file.
+
+Update Olo on {} to make folders.
+Aggiorna Olo su {} per creare cartelle.
+
+Update Olo on this computer to make folders.
+Aggiorna Olo su questo computer per creare cartelle.
+
+Folders can be made only inside the home folder on {}.
+Le cartelle si possono creare solo nella cartella home su {}.
+
+Folders can be made only inside the home folder on this computer.
+Le cartelle si possono creare solo nella cartella home su questo computer.
+
+The host gave an unexpected reply.
+L’host ha dato una risposta inattesa.
+
+Indexing the home folder on {}. Results may be incomplete.
+Indicizzazione della cartella home su {}. I risultati potrebbero essere incompleti.
+
+Empty Trash…
+Svuota cestino…
+
+More than {} items
+Più di {} elementi
+
+Couldn’t copy from {}: {}
+Impossibile copiare da {}: {}
+
+A name can’t contain “/”.
+Un nome non può contenere “/”.
+
+Couldn’t make a folder here: {}
+Impossibile creare una cartella qui: {}
+
+Folder · {n} items
+one: Cartella · {n} elemento
+other: Cartella · {n} elementi
+
+The {n} items in it are deleted for good.
+one: L’elemento al suo interno viene eliminato definitivamente.
+other: I {n} elementi al suo interno vengono eliminati definitivamente.
+
+Copying
+Copia in corso
+
+Moving
+Spostamento
+
+Duplicating
+Duplicazione
+
+Changing Files
+Modifica dei file
+
+Copy Queued
+Copia in coda
+
+Move Queued
+Spostamento in coda
+
+Duplicate Queued
+Duplicazione in coda
+
+Download Queued
+Download in coda
+
+Empty Trash Queued
+Svuotamento del cestino in coda
+
+Change Queued
+Modifica in coda
+
+Copy Name Conflicts
+Conflitti nella copia
+
+Move Name Conflicts
+Conflitti nello spostamento
+
+Download Name Conflicts
+Conflitti nel download
+
+Undo in File Manager
+Annulla nel gestore file
+
+Redo in File Manager
+Ripristina nel gestore file
+
+Calculating…
+Calcolo in corso…
+
+Host:
+Host:
+
+Owner:
+Proprietario:
+
+Cut Files
+Taglia file
+
+Created:
+Creato:
+
+Modified:
+Modificato:
+
+Permissions:
+Permessi:
+
+Link to:
+Collegamento a:
+
+A path in this download is longer than 4,096 bytes.
+Un percorso di questo download supera i 4.096 byte.
+
+New folders can be made only in your home on this host.
+Le nuove cartelle si possono creare solo nella tua cartella home su questo host.
+
+Nothing was replaced, because the host’s Trash can’t be used. {}
+Non è stato sostituito nulla, perché il cestino dell’host non si può usare. {}
+
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+Non è stato sostituito nulla, perché questa cartella è su un disco diverso da quello del cestino dell’host. Scegli Mantieni entrambi.
+
+That’s more than {} items at once. Choose fewer.
+Sono più di {} elementi alla volta. Scegline meno.
+
+The Trash on this host can’t be made: {}.
+Il cestino di questo host non si può creare: {}.
+
+The Trash on this host can’t be opened: {}
+Il cestino di questo host non si può aprire: {}
+
+The Trash on this host can’t take a record: {}.
+Il cestino di questo host non può registrare l’elemento: {}.
+
+The Trash on this host has no free name left for it.
+Nel cestino di questo host non resta alcun nome libero per l’elemento.
+
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+Il cestino di questo host porta fuori dalla tua cartella home, quindi da qui non vi viene spostato nulla.
+
+The Trash’s own folders can’t be changed from here.
+Le cartelle proprie del cestino non si possono modificare da qui.
+
+The folder couldn’t be made: {}.
+Non è stato possibile creare la cartella: {}.
+
+The host couldn’t finish the download. {}.
+L’host non è riuscito a completare il download. {}.
+
+The host couldn’t read what was asked of it. Start the download again.
+L’host non è riuscito a leggere la richiesta. Avvia di nuovo il download.
+
+The host’s list of the items to download is damaged, so nothing was downloaded.
+L’elenco dell’host con gli elementi da scaricare è danneggiato, quindi non è stato scaricato nulla.
+
+The record of where “{}” came from is damaged.
+La registrazione della posizione originale di “{}” è danneggiata.
+
+There’s already an item named “{}” in this folder.
+In questa cartella c’è già un elemento chiamato “{}”.
+
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+Nella posizione originale c’è già un elemento chiamato “{}”, quindi è rimasto nel cestino.
+
+There’s no Trash on this host yet.
+Su questo host non c’è ancora un cestino.
+
+There’s no free name left for “{}” in this folder.
+In questa cartella non resta alcun nome libero per “{}”.
+
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+La posizione originale di “{}” non è registrata, quindi non si può rimettere a posto: {}.
+
+There’s nothing at {}.
+Non c’è nulla in {}.
+
+This download has more than 100,000 items. Download fewer at a time.
+Questo download ha più di 100.000 elementi. Scaricane meno alla volta.
+
+This download has more than 128 folder levels. Download a folder farther down.
+Questo download ha più di 128 livelli di cartelle. Scarica una cartella più interna.
+
+This download has more than 32 MiB of names. Download fewer at a time.
+Questo download ha più di 32 MiB di nomi. Scaricane meno alla volta.
+
+This download is more than 16 TiB. Download fewer at a time.
+Questo download supera i 16 TiB. Scaricane meno alla volta.
+
+This host’s home can’t be opened: {}.
+La cartella home di questo host non si può aprire: {}.
+
+Where “{}” came from is on another disk now, so it was left in the Trash.
+La posizione originale di “{}” ora è su un altro disco, quindi è rimasto nel cestino.
+
+You don’t have permission to make a folder in ~/{}.
+Non hai il permesso di creare una cartella in ~/{}.
+
+You don’t have permission to open {}.
+Non hai il permesso di aprire {}.
+
+Your home folder itself can’t be changed from here.
+La cartella home stessa non si può modificare da qui.
+
+Your whole home can’t be downloaded at once. Choose the items in it.
+Non si può scaricare l’intera cartella home in una volta. Scegli gli elementi che contiene.
+
+{} isn’t in a folder: part of the way there is a file.
+{} non è in una cartella: una parte del percorso è un file.
+
+{} leads out of your home, to {}: only your home on this host is shown here.
+{} porta fuori dalla tua cartella home, in {}: qui si mostra solo la tua cartella home su questo host.
+
+{} leads through links that go round in a loop.
+{} passa per collegamenti che girano in tondo.
+
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{} non è più una cartella, quindi “{}” non si può rimettere lì.
+
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+~/{} non è una cartella, quindi il cestino di questo host non si può usare.
+
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+“{}” proviene da {}, fuori dalla tua cartella home su questo host, quindi da qui non viene rimesso a posto.
+
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+“{}” non può essere un nome: un nome non contiene “/”, non è “.” o “..” e ha al massimo 255 byte.
+
+“{}” can’t be copied into itself.
+“{}” non si può copiare dentro sé stesso.
+
+“{}” can’t be moved into itself.
+“{}” non si può spostare dentro sé stesso.
+
+“{}” changed as it was copied.
+“{}” è cambiato durante la copia.
+
+“{}” couldn’t be copied: {}.
+Impossibile copiare “{}”: {}.
+
+“{}” couldn’t be moved to the Trash: {}.
+Impossibile spostare “{}” nel cestino: {}.
+
+“{}” couldn’t be moved: {}.
+Impossibile spostare “{}”: {}.
+
+“{}” couldn’t be put back: {}.
+Impossibile rimettere a posto “{}”: {}.
+
+“{}” couldn’t be removed: {}.
+Impossibile rimuovere “{}”: {}.
+
+“{}” couldn’t be renamed: {}.
+Impossibile rinominare “{}”: {}.
+
+“{}” holds another disk’s folder, so it isn’t removed from here.
+“{}” contiene la cartella di un altro disco, quindi da qui non viene rimosso.
+
+“{}” holds folders nested more than 128 deep.
+“{}” contiene cartelle annidate per più di 128 livelli.
+
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+“{}” contiene cartelle annidate per più di 256 livelli, quindi da qui non viene rimosso.
+
+“{}” is in the Trash already.
+“{}” è già nel cestino.
+
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+“{}” è su un disco diverso da quello del cestino della tua cartella home, quindi non si può spostare nel cestino.
+
+“{}” isn’t in the Trash any more.
+“{}” non è più nel cestino.
+
+“{}” isn’t the item it was, so it was left as it is.
+“{}” non è più lo stesso elemento, quindi è stato lasciato com’è.
+
+The first {} items found. Type more to narrow the search.
+I primi {} elementi trovati. Scrivi di più per restringere la ricerca.
+
+The names of these items are too long to send together. Choose fewer.
+I nomi di questi elementi sono troppo lunghi per inviarli insieme. Scegline meno.
+
+Some items couldn’t be read on the host and weren’t copied: {}.
+Non è stato possibile leggere alcuni elementi sull’host, che quindi non sono stati copiati: {}.
+
+Couldn’t copy from {}. Copy the items there again.
+Impossibile copiare da {}. Copia di nuovo gli elementi lì.
+
+Update Olo on this computer to find files.
+Aggiorna Olo su questo computer per trovare i file.
+
+Indexing the home folder. Results may be incomplete.
+Indicizzazione della cartella home. I risultati potrebbero essere incompleti.
+
+Not connected to this computer.
+Non connesso a questo computer.
+
+Couldn’t copy “{}”
+Impossibile copiare “{}”
+
+No items
+Nessun elemento
+
+{} couldn’t be read: {}.
+{} non si è potuto leggere: {}.
+
+“{}” can’t be moved to the Trash: its path is too long.
+“{}” non si può spostare nel cestino: il suo percorso è troppo lungo.
+
+They couldn’t be read there.
+one: Non è stato possibile leggerlo lì.
+other: Non è stato possibile leggerli lì.
+
+They changed while they were read.
+one: È cambiato durante la lettura.
+other: Sono cambiati durante la lettura.

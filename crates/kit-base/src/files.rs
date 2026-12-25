@@ -526,10 +526,13 @@ mod tests {
 /// URIs can't hold percent-encoded.
 pub fn file_uri(path: &std::path::Path) -> String {
     use std::os::unix::ffi::OsStrExt;
-    if let Some(rex) = crate::tracker::RexPath::from_path(path) {
-        let mut out = format!("{}//", crate::tracker::REX_SCHEME.trim_end_matches('/'));
+    // (A host's item, of either scheme: its own URI, which a pane of the same host takes
+    // back as the item.)
+    if let Some(rex) = crate::tracker::RexPath::from_remote_path(path) {
+        let scheme = rex.scheme.prefix();
+        let mut out = format!("{}//", scheme.trim_end_matches('/'));
         let uri = rex.to_uri();
-        let rest = uri.strip_prefix(crate::tracker::REX_SCHEME).unwrap_or("");
+        let rest = uri.strip_prefix(scheme).unwrap_or("");
         for &b in rest.as_bytes() {
             if b.is_ascii_alphanumeric() || b"/-._~!$&'()*+,;=:@%".contains(&b) {
                 out.push(b as char);
@@ -576,8 +579,8 @@ pub fn uri_list_paths(list: &str) -> Vec<std::path::PathBuf> {
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .filter_map(|l| {
-            if l.starts_with(crate::tracker::REX_SCHEME) {
-                return crate::tracker::RexPath::parse(l).map(|r| r.to_path_buf());
+            if l.starts_with(crate::tracker::REX_SCHEME) || l.starts_with(crate::tracker::ARMADA_SCHEME) {
+                return crate::tracker::RexPath::parse_remote(l).map(|r| r.to_path_buf());
             }
             let rest = l.strip_prefix("file://")?;
             // file://host/path: only this computer's (no host, `localhost`

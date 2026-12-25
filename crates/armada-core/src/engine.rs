@@ -6004,6 +6004,13 @@ impl ArmadaEngine {
                 }
                 Ok(ResponseData::DirListing(list_dir(&self.home_dir, path.as_deref(), show_hidden, with_files).map_err(|e| ("fs_error".to_owned(), e))?))
             }
+            Request::FsMakeFolder { dir, name, exact } => {
+                if let Some(agent) = self.resolve_caller_agent(caller)? {
+                    return Err(("forbidden".into(), format!("agent `{}` may not make folders on the host for a person", agent.manifest.handle)));
+                }
+                let path = home_files::make_folder_at(&self.home_dir, &dir, &name, exact)?;
+                Ok(ResponseData::FolderMade { path })
+            }
 
             Request::TreeList => Ok(ResponseData::Trees(self.db.list_trees().map_err(dbe)?)),
 
@@ -10300,6 +10307,9 @@ impl ArmadaEngine {
             home_files: true,
             ports: olo_armada_proto::ports::VERSION,
             home_upload: true,
+            home_changes: true,
+            home_find: true,
+            fs_make_folder: true,
             containers: Some(self.containers()),
             pin_files: 1,
             pin_kinds: 1,
@@ -11360,9 +11370,10 @@ pub(crate) fn own_build_sha256() -> Option<String> {
 }
 
 /// What folder `path` holds (`home` when none; `~` and `~/…` are under `home`), for
-/// [`Request::FsList`]: folders first, each by name without regard to case.
+/// [`Request::FsList`]: folders first, each by name without regard to case. A name can end in
+/// a space, so only what is before the path isn't of it.
 fn list_dir(home: &std::path::Path, path: Option<&str>, show_hidden: bool, with_files: bool) -> Result<olo_armada_proto::DirListing, String> {
-    let asked = match path.map(str::trim).filter(|p| !p.is_empty()) {
+    let asked = match path.map(str::trim_start).filter(|p| !p.is_empty()) {
         None | Some("~") => home.to_path_buf(),
         Some(p) => match p.strip_prefix("~/") {
             Some(rest) => home.join(rest),
@@ -19262,7 +19273,7 @@ esac
     fn the_hosts_folders_are_listed_for_the_operator_and_not_for_an_agent() {
         let (eng, dir) = test_engine();
         let home = dir.join("home");
-        for folder in ["src/website", "src/Api", ".cache", "notes"] {
+        for folder in ["src/website", "src/Api", ".cache", "notes", ".trip/this", ".trip /that"] {
             std::fs::create_dir_all(home.join(folder)).unwrap();
         }
         std::fs::write(home.join("readme.txt"), "x").unwrap();
@@ -19278,7 +19289,16 @@ esac
 
         let at_home = list(None, false).unwrap();
         assert_eq!(names(&at_home), ["notes", "src"]);
-        assert_eq!(names(&list(Some("~"), true).unwrap()), [".cache", "notes", "src"]);
+        assert_eq!(names(&list(Some("~"), true).unwrap()), [".cache", ".trip", ".trip ", "notes", "src"]);
+        // (A name that ends in a space is another than the one that doesn't.)
+        assert_eq!(names(&list(Some("~/.trip "), false).unwrap()), ["that"]);
+        let made = eng.handle(RpcEnvelope {
+            id: 1,
+            caller: CallerContext::operator(),
+            request: Request::ProjectCreate { name: "Trip".into(), root_cwd: "~/.trip ".into(), make_folder: false, accent: None },
+        });
+        let Some(ResponseData::Project { trees, .. }) = made.data else { panic!("no project: {:?}", made.error) };
+        assert!(trees.iter().any(|t| t.name == "Trip" && t.root_cwd.ends_with("/.trip ")), "the project works in another folder: {trees:?}");
         let inside = list(Some("~/src"), false).unwrap();
         assert_eq!(names(&inside), ["Api", "website"]);
         assert_eq!(inside.parent.as_deref(), Some(at_home.path.as_str()));

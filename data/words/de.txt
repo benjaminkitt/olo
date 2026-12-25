@@ -3722,6 +3722,9 @@ Klicken und halten
 Click pressure:
 Klickdruck:
 
+Click to edit location
+Zum Bearbeiten des Orts klicken
+
 Click with two fingers for a secondary click
 Mit zwei Fingern klicken für einen Sekundärklick
 
@@ -5161,13 +5164,13 @@ Deleting this data permanently deletes the Vault’s passwords and keys on this 
 Wenn Sie diese Daten löschen, werden die Passwörter und Schlüssel im Tresor auf diesem Host dauerhaft gelöscht.
 
 Deleting {}
-{} wird gelöscht
+{} löschen
 
 Deleting {} of {}
 {} von {} gelöscht
 
 Deleting {}: {} of {}
-{} wird gelöscht: {} von {}
+{} löschen: {} von {}
 
 Deleting…
 Wird gelöscht …
@@ -11237,10 +11240,10 @@ Moving Rex over
 Rex zieht mit um
 
 Moving {} to the Trash
-{} wird in den Papierkorb gelegt
+{} in den Papierkorb legen
 
 Moving {} to the Trash…
-{} wird in den Papierkorb gelegt …
+{} in den Papierkorb legen …
 
 Moving {} to {}…
 {} wird nach {} verschoben …
@@ -11295,6 +11298,9 @@ Name
 
 Name looked up in
 Name aufgelöst in
+
+Name or contents
+Name oder Inhalt
 
 Name or text
 Name oder Text
@@ -14584,10 +14590,10 @@ Putting it under the account
 Es wird unter dem Konto abgelegt
 
 Putting {} back
-{} wird zurückgelegt
+{} zurücklegen
 
 Putting {} back…
-{} wird zurückgelegt …
+{} zurücklegen …
 
 Putting {} in the agent’s folder…
 {} wird in den Ordner des Agenten gelegt …
@@ -37414,3 +37420,457 @@ other: {n} Remotedesktop-Sitzungen seit dem Sperren
 
 {}, {} to {}, {}
 {}, {} bis {}, {}
+
+Only a file can be shown in Quick Look.
+Nur eine Datei kann in der Übersicht gezeigt werden.
+
+Home on {}
+Benutzerordner auf {}
+
+Not connected to {}.
+Nicht mit {} verbunden.
+
+Find stopped: {}
+Suche gestoppt: {}
+
+Find couldn’t start.
+Die Suche konnte nicht starten.
+
+The host stopped answering partway through the download.
+Der Host hat mitten im Download nicht mehr geantwortet.
+
+The host sent something a download can’t read.
+Der Host hat etwas gesendet, das ein Download nicht lesen kann.
+
+The host sent a file it didn’t list.
+Der Host hat eine Datei gesendet, die nicht in seiner Liste stand.
+
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+Die SHA-256-Prüfsumme einer Datei passte nicht zu dem, was der Host gesendet hat. Es wurde nichts heruntergeladen.
+
+“{}” couldn’t be replaced: {}
+„{}“ konnte nicht ersetzt werden: {}
+
+“{}” couldn’t be put in place: {}.
+„{}“ konnte nicht an den Zielort verschoben werden: {}.
+
+Couldn’t start the download.
+Der Download konnte nicht gestartet werden.
+
+{} Info
+Info zu {}
+
+Find on {}
+Suchen auf {}
+
+Folder · more than {} items
+Ordner · mehr als {} Objekte
+
+Quick Look downloads the file to this computer first.
+Die Übersicht lädt die Datei zuerst auf diesen Computer.
+
+Downloading from {}…
+Wird von {} geladen …
+
+Not enough room on this computer to download it.
+Auf diesem Computer ist nicht genug Platz, um die Datei herunterzuladen.
+
+Couldn’t download “{}”
+„{}“ konnte nicht heruntergeladen werden
+
+Olo Viewer isn’t on this computer.
+Olo Viewer ist nicht auf diesem Computer.
+
+Some files changed on the host while they were read and weren’t copied: {}.
+Einige Dateien haben sich beim Lesen auf dem Host geändert und wurden nicht kopiert: {}.
+
+Some items weren’t copied (a device, a socket or a pipe): {}.
+Einige Objekte wurden nicht kopiert (ein Gerät, ein Socket oder eine Pipe): {}.
+
+The originals stay on the host.
+Die Originale bleiben auf dem Host.
+
+Some originals stay on the host: {}. The others are in its Trash.
+Einige Originale bleiben auf dem Host: {}. Die anderen sind in dessen Papierkorb.
+
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+„{}“ wurde nach dem Kopieren auf dem Host geändert. Im Papierkorb des Hosts liegt die neuere Version.
+
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+Einige Objekte wurden nach dem Kopieren auf dem Host geändert. Im Papierkorb des Hosts liegen die neueren Versionen: {}.
+
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+Kopiert, aber die Verbindung wurde getrennt, während der Host die Originale in seinen Papierkorb legte. Einige sind möglicherweise noch im Ordner.
+
+“{}” has a name that can’t be sent to the host.
+„{}“ hat einen Namen, der nicht an den Host gesendet werden kann.
+
+Not every item was copied, so the originals stay on the host.
+Nicht alle Objekte wurden kopiert, daher bleiben die Originale auf dem Host.
+
+Update Olo on {} to change files here.
+Aktualisieren Sie Olo auf {}, um hier Dateien zu ändern.
+
+Update Olo on this computer to change files here.
+Aktualisieren Sie Olo auf diesem Computer, um hier Dateien zu ändern.
+
+Files can be changed only inside the home folder on {}.
+Dateien können nur im Benutzerordner auf {} geändert werden.
+
+Files can be changed only inside the home folder on this computer.
+Dateien können nur im Benutzerordner auf diesem Computer geändert werden.
+
+Only items in the home folder can be changed here.
+Hier können nur Objekte im Benutzerordner geändert werden.
+
+Empty the Trash on {}?
+Papierkorb auf {} leeren?
+
+Empty the Trash on this computer?
+Papierkorb auf diesem Computer leeren?
+
+The items in it are deleted for good.
+Die Objekte darin werden endgültig gelöscht.
+
+The Trash is empty.
+Der Papierkorb ist leer.
+
+Only items in the home folder can be copied.
+Nur Objekte im Benutzerordner können kopiert werden.
+
+{} names are already taken.
+{} Namen sind bereits vergeben.
+
+Couldn’t copy “{}” from {}
+„{}“ konnte nicht von {} kopiert werden
+
+{} of {} items
+{} von {} Objekten
+
+Items of another host can’t be copied here. Copy them to this computer first.
+Objekte eines anderen Hosts können hier nicht kopiert werden. Kopieren Sie sie zuerst auf diesen Computer.
+
+Uploaded, but these couldn’t be moved to the Trash here: {}
+Hochgeladen, aber diese Objekte konnten hier nicht in den Papierkorb gelegt werden: {}
+
+Not every item was uploaded, so the originals stay on this computer.
+Nicht alle Objekte wurden hochgeladen, daher bleiben die Originale auf diesem Computer.
+
+Update Olo on {} to find files.
+Aktualisieren Sie Olo auf {}, um Dateien zu suchen.
+
+Update Olo on {} to make folders.
+Aktualisieren Sie Olo auf {}, um Ordner zu erstellen.
+
+Update Olo on this computer to make folders.
+Aktualisieren Sie Olo auf diesem Computer, um Ordner zu erstellen.
+
+Folders can be made only inside the home folder on {}.
+Ordner können nur im Benutzerordner auf {} erstellt werden.
+
+Folders can be made only inside the home folder on this computer.
+Ordner können nur im Benutzerordner auf diesem Computer erstellt werden.
+
+The host gave an unexpected reply.
+Der Host hat unerwartet geantwortet.
+
+Indexing the home folder on {}. Results may be incomplete.
+Der Benutzerordner auf {} wird indiziert. Die Ergebnisse können unvollständig sein.
+
+Empty Trash…
+Papierkorb leeren …
+
+More than {} items
+Mehr als {} Objekte
+
+Couldn’t copy from {}: {}
+Von {} konnte nicht kopiert werden: {}
+
+A name can’t contain “/”.
+Ein Name darf kein „/“ enthalten.
+
+Couldn’t make a folder here: {}
+Hier konnte kein Ordner erstellt werden: {}
+
+Folder · {n} items
+one: Ordner · {n} Objekt
+other: Ordner · {n} Objekte
+
+The {n} items in it are deleted for good.
+one: Das Objekt darin wird endgültig gelöscht.
+other: Die {n} Objekte darin werden endgültig gelöscht.
+
+Copying
+Wird kopiert
+
+Moving
+Wird verschoben
+
+Duplicating
+Wird dupliziert
+
+Changing Files
+Dateien werden geändert
+
+Copy Queued
+Kopieren wartet
+
+Move Queued
+Verschieben wartet
+
+Duplicate Queued
+Duplizieren wartet
+
+Download Queued
+Download wartet
+
+Empty Trash Queued
+Leeren des Papierkorbs wartet
+
+Change Queued
+Änderung wartet
+
+Copy Name Conflicts
+Konflikte beim Kopieren
+
+Move Name Conflicts
+Konflikte beim Verschieben
+
+Download Name Conflicts
+Konflikte beim Herunterladen
+
+Undo in File Manager
+Im Dateimanager widerrufen
+
+Redo in File Manager
+Im Dateimanager wiederholen
+
+Calculating…
+Wird berechnet …
+
+Host:
+Host:
+
+Owner:
+Besitzer:
+
+Cut Files
+Dateien ausschneiden
+
+Created:
+Erstellt:
+
+Modified:
+Geändert:
+
+Permissions:
+Berechtigungen:
+
+Link to:
+Link zu:
+
+A path in this download is longer than 4,096 bytes.
+Ein Pfad in diesem Download ist länger als 4.096 Byte.
+
+New folders can be made only in your home on this host.
+Neue Ordner können nur in Ihrem Benutzerordner auf diesem Host angelegt werden.
+
+Nothing was replaced, because the host’s Trash can’t be used. {}
+Es wurde nichts ersetzt, weil der Papierkorb des Hosts nicht verwendet werden kann. {}
+
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+Es wurde nichts ersetzt, weil dieser Ordner auf einem anderen Datenträger liegt als der Papierkorb des Hosts. Wählen Sie stattdessen „Beide behalten“.
+
+That’s more than {} items at once. Choose fewer.
+Das sind mehr als {} Objekte auf einmal. Wählen Sie weniger aus.
+
+The Trash on this host can’t be made: {}.
+Der Papierkorb auf diesem Host kann nicht angelegt werden: {}.
+
+The Trash on this host can’t be opened: {}
+Der Papierkorb auf diesem Host kann nicht geöffnet werden: {}
+
+The Trash on this host can’t take a record: {}.
+Der Papierkorb auf diesem Host kann keinen Eintrag aufnehmen: {}.
+
+The Trash on this host has no free name left for it.
+Im Papierkorb auf diesem Host ist kein Name mehr dafür frei.
+
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+Der Papierkorb auf diesem Host führt aus Ihrem Benutzerordner hinaus, deshalb wird von hier nichts hineingelegt.
+
+The Trash’s own folders can’t be changed from here.
+Die eigenen Ordner des Papierkorbs können von hier nicht geändert werden.
+
+The folder couldn’t be made: {}.
+Der Ordner konnte nicht angelegt werden: {}.
+
+The host couldn’t finish the download. {}.
+Der Host konnte den Download nicht abschließen. {}.
+
+The host couldn’t read what was asked of it. Start the download again.
+Der Host konnte die Anfrage nicht lesen. Starten Sie den Download erneut.
+
+The host’s list of the items to download is damaged, so nothing was downloaded.
+Die Liste des Hosts mit den Objekten zum Herunterladen ist beschädigt, deshalb wurde nichts heruntergeladen.
+
+The record of where “{}” came from is damaged.
+Der Eintrag dazu, woher „{}“ kam, ist beschädigt.
+
+There’s already an item named “{}” in this folder.
+In diesem Ordner gibt es bereits ein Objekt namens „{}“.
+
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+Am ursprünglichen Ort gibt es bereits ein Objekt namens „{}“, deshalb bleibt es im Papierkorb.
+
+There’s no Trash on this host yet.
+Auf diesem Host gibt es noch keinen Papierkorb.
+
+There’s no free name left for “{}” in this folder.
+In diesem Ordner ist kein Name mehr für „{}“ frei.
+
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+Es gibt keinen Eintrag dazu, woher „{}“ kam, deshalb kann es nicht zurückgelegt werden: {}.
+
+There’s nothing at {}.
+Unter {} ist nichts.
+
+This download has more than 100,000 items. Download fewer at a time.
+Dieser Download hat mehr als 100.000 Objekte. Laden Sie weniger auf einmal herunter.
+
+This download has more than 128 folder levels. Download a folder farther down.
+Dieser Download hat mehr als 128 Ordnerebenen. Laden Sie einen tiefer liegenden Ordner herunter.
+
+This download has more than 32 MiB of names. Download fewer at a time.
+Dieser Download enthält mehr als 32 MiB an Namen. Laden Sie weniger auf einmal herunter.
+
+This download is more than 16 TiB. Download fewer at a time.
+Dieser Download ist größer als 16 TiB. Laden Sie weniger auf einmal herunter.
+
+This host’s home can’t be opened: {}.
+Der Benutzerordner auf diesem Host kann nicht geöffnet werden: {}.
+
+Where “{}” came from is on another disk now, so it was left in the Trash.
+Der ursprüngliche Ort von „{}“ liegt jetzt auf einem anderen Datenträger, deshalb bleibt es im Papierkorb.
+
+You don’t have permission to make a folder in ~/{}.
+Sie haben keine Berechtigung, in ~/{} einen Ordner anzulegen.
+
+You don’t have permission to open {}.
+Sie haben keine Berechtigung, {} zu öffnen.
+
+Your home folder itself can’t be changed from here.
+Ihr Benutzerordner selbst kann von hier nicht geändert werden.
+
+Your whole home can’t be downloaded at once. Choose the items in it.
+Ihr ganzer Benutzerordner kann nicht auf einmal heruntergeladen werden. Wählen Sie die Objekte darin aus.
+
+{} isn’t in a folder: part of the way there is a file.
+{} liegt in keinem Ordner: Ein Teil des Pfads ist eine Datei.
+
+{} leads out of your home, to {}: only your home on this host is shown here.
+{} führt aus Ihrem Benutzerordner hinaus, zu {}: Hier wird nur Ihr Benutzerordner auf diesem Host angezeigt.
+
+{} leads through links that go round in a loop.
+{} führt über Links, die im Kreis verweisen.
+
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{} ist kein Ordner mehr, deshalb kann „{}“ nicht dorthin zurückgelegt werden.
+
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+~/{} ist kein Ordner, deshalb kann der Papierkorb auf diesem Host nicht verwendet werden.
+
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+„{}“ kam aus {}, außerhalb Ihres Benutzerordners auf diesem Host, deshalb wird es von hier nicht zurückgelegt.
+
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+„{}“ kann kein Name sein: Ein Name enthält kein „/“, ist nicht „.“ oder „..“ und ist höchstens 255 Byte lang.
+
+“{}” can’t be copied into itself.
+„{}“ kann nicht in sich selbst kopiert werden.
+
+“{}” can’t be moved into itself.
+„{}“ kann nicht in sich selbst bewegt werden.
+
+“{}” changed as it was copied.
+„{}“ hat sich beim Kopieren geändert.
+
+“{}” couldn’t be copied: {}.
+„{}“ konnte nicht kopiert werden: {}.
+
+“{}” couldn’t be moved to the Trash: {}.
+„{}“ konnte nicht in den Papierkorb gelegt werden: {}.
+
+“{}” couldn’t be moved: {}.
+„{}“ konnte nicht bewegt werden: {}.
+
+“{}” couldn’t be put back: {}.
+„{}“ konnte nicht zurückgelegt werden: {}.
+
+“{}” couldn’t be removed: {}.
+„{}“ konnte nicht entfernt werden: {}.
+
+“{}” couldn’t be renamed: {}.
+„{}“ konnte nicht umbenannt werden: {}.
+
+“{}” holds another disk’s folder, so it isn’t removed from here.
+„{}“ enthält den Ordner eines anderen Datenträgers, deshalb wird es von hier nicht entfernt.
+
+“{}” holds folders nested more than 128 deep.
+„{}“ enthält Ordner, die mehr als 128 Ebenen tief verschachtelt sind.
+
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+„{}“ enthält Ordner, die mehr als 256 Ebenen tief verschachtelt sind, deshalb wird es von hier nicht entfernt.
+
+“{}” is in the Trash already.
+„{}“ ist bereits im Papierkorb.
+
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+„{}“ liegt auf einem anderen Datenträger als der Papierkorb Ihres Benutzerordners und kann deshalb nicht in den Papierkorb gelegt werden.
+
+“{}” isn’t in the Trash any more.
+„{}“ ist nicht mehr im Papierkorb.
+
+“{}” isn’t the item it was, so it was left as it is.
+„{}“ ist nicht mehr dasselbe Objekt und wurde deshalb nicht verändert.
+
+The first {} items found. Type more to narrow the search.
+Die ersten {} gefundenen Objekte. Geben Sie mehr ein, um die Suche einzugrenzen.
+
+The names of these items are too long to send together. Choose fewer.
+Die Namen dieser Objekte sind zusammen zu lang zum Senden. Wählen Sie weniger aus.
+
+Some items couldn’t be read on the host and weren’t copied: {}.
+Einige Objekte konnten auf dem Host nicht gelesen werden und wurden nicht kopiert: {}.
+
+Couldn’t copy from {}. Copy the items there again.
+Von {} konnte nicht kopiert werden. Kopieren Sie die Objekte dort erneut.
+
+Update Olo on this computer to find files.
+Aktualisieren Sie Olo auf diesem Computer, um Dateien zu suchen.
+
+Indexing the home folder. Results may be incomplete.
+Der Benutzerordner wird indiziert. Die Ergebnisse können unvollständig sein.
+
+Not connected to this computer.
+Nicht mit diesem Computer verbunden.
+
+Couldn’t copy “{}”
+„{}“ konnte nicht kopiert werden
+
+No items
+Keine Objekte
+
+{} couldn’t be read: {}.
+{} ließ sich nicht lesen: {}.
+
+“{}” can’t be moved to the Trash: its path is too long.
+„{}“ kann nicht in den Papierkorb gelegt werden: Der Pfad ist zu lang.
+
+They couldn’t be read there.
+one: Es konnte dort nicht gelesen werden.
+other: Sie konnten dort nicht gelesen werden.
+
+They changed while they were read.
+one: Es hat sich beim Lesen geändert.
+other: Sie haben sich beim Lesen geändert.

@@ -6,8 +6,12 @@
 //! program never; and what the views ask of the app handed to its window ([`Told`]).
 //!
 //! Nothing here runs on the window's thread but [`connected`], [`disconnected`],
-//! [`let_go`] and [`follow`], none of which waits on a host: a stream is opened, asked and
-//! read on the views' workers and threads of its own.
+//! [`let_go`], [`follow`] and what names an item to the host (`calls::sources`), none of
+//! which waits on a host: a stream is opened, asked and read on the views' workers and
+//! threads of its own.
+//!
+//! What is asked or offered of a host's files is of one [`Scope`]: its connection, however
+//! often that is made again by itself, and never the one a host's edited address has.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -37,12 +41,18 @@ use olo_folder_view::{
     remote::{HostInfo, HostState, ListResult, Remote, StatResult},
     watch::Change,
 };
-use olo_kit_base::tracker::{RemoteScheme, RexPath};
+use olo_kit_base::{
+    promise::Of,
+    tracker::{RemoteScheme, RexPath},
+};
 use olo_sync::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
 
 use crate::transport::ArmadaConn;
+
+#[path = "file_manager_calls.rs"]
+pub(crate) mod calls;
 
 /// How long a host may say nothing to an ask before it is given up.
 const HOST_SILENT: Duration = crate::transfers::HOST_SILENT;
@@ -94,12 +104,22 @@ fn place_of(path: &Path) -> String {
 }
 
 impl FileManager {
+    /// The folder it shows, as its row names it: its host's home and Trash by what they are.
+    pub(crate) fn name(&self) -> String {
+        match self.place.strip_prefix("~/") {
+            None if self.place == "~" => olo_kit::words::tr("Home").to_owned(),
+            Some(olo_armada_proto::folders::TRASH_FILES) => olo_kit::words::tr("Trash").to_owned(),
+            _ => self.place.rsplit('/').next().unwrap_or(&self.place).to_owned(),
+        }
+    }
+
     /// A file manager of `host`'s (named `label`, its account's home `home`), at `path`
     /// (in its home), shown as `kept` says where it was kept; its view's asks to `to`.
     #[allow(clippy::too_many_arguments)]
     pub fn new<V: olo_kit::View>(to: &olo_kit::Messenger<Told>, host: &str, tree_id: Option<String>, label: &str, home: &str, path: PathBuf, view: ViewMode, hidden: bool, kept: Option<SavedFolder>, cx: &mut olo_kit::Cx<V>) -> FileManager {
         let id = new_view_id(to);
-        let pane = InPane { within: home_of(host), within_full: home.to_owned(), changes: false, incoming_files: false, host: label.to_owned() };
+        // (What it may do there comes with its host's status: `ArmadaApp::build_file_manager_pane`.)
+        let pane = InPane { within: home_of(host), within_full: home.to_owned(), changes: false, incoming_files: false, looks: false, finds: false, host: label.to_owned() };
         let (sort, location, selected) = kept.as_ref().map_or((None, None, Vec::new()), |f| (f.own_sort.then_some(f.sort), f.location_path(), f.selected_paths()));
         let place = place_of(location.as_deref().unwrap_or(&path));
         let kept = kept.or_else(|| {
@@ -133,12 +153,15 @@ impl FileManager {
     }
 }
 
-/// The folders `watched` (its file managers' paths) as [`follow`] takes them: `~/…`.
+/// The folders `watched` (its file managers' paths) as [`follow`] takes them: `~/…`, each
+/// once, in the order given.
 pub fn followed(watched: impl IntoIterator<Item = PathBuf>) -> Vec<String> {
-    let mut dirs: Vec<String> = watched.into_iter().filter_map(|p| RexPath::from_remote_path(&p)).filter(|r| r.scheme == RemoteScheme::Armada).map(|r| r.path).collect();
-    dirs.sort();
-    dirs.dedup();
-    dirs
+    once_each(watched.into_iter().filter_map(|p| RexPath::from_remote_path(&p)).filter(|r| r.scheme == RemoteScheme::Armada).map(|r| r.path))
+}
+
+fn once_each(dirs: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    dirs.into_iter().filter(|dir| seen.insert(dir.clone())).collect()
 }
 
 /// What the views and the hosts' streams tell the app's window.
@@ -146,8 +169,12 @@ pub fn followed(watched: impl IntoIterator<Item = PathBuf>) -> Vec<String> {
 pub enum Told {
     /// A view asked something of the app.
     Asked(Option<u64>, Handed),
-    /// Folders followed changed.
-    Changed(Arc<Vec<Change>>),
+    /// Folders followed on a host's connection changed.
+    Changed(Scope, Arc<Vec<Change>>),
+    /// A pane's own command, chosen in its menus (`upload`).
+    Command(u64, String),
+    /// Another app claimed a promise of a host's items: they're downloaded there.
+    Claimed(Claimed),
 }
 
 /// A view's ask, taken once by the window (its messages are copied as they go; an ask
@@ -179,6 +206,7 @@ fn windows() -> &'static Mutex<Windows> {
 fn view_of(ask: &FolderAsk) -> Option<u64> {
     match ask {
         FolderAsk::Told(id) | FolderAsk::Closed(id) | FolderAsk::QuickLook(id) | FolderAsk::Look(id, _) | FolderAsk::GoIn { win: id, .. } | FolderAsk::Incoming { win: id, .. } => Some(*id),
+        FolderAsk::Rename { win: Some(id), .. } | FolderAsk::Job { origin: Some(id), .. } | FolderAsk::UndoRedo(_, Some(id)) => Some(*id),
         _ => None,
     }
 }
@@ -186,7 +214,17 @@ fn view_of(ask: &FolderAsk) -> Option<u64> {
 fn tell(told: Told) {
     let windows = windows().lock().unwrap_or_else(|e| e.into_inner());
     match &told {
-        Told::Changed(_) => {
+        Told::Command(win, _) => {
+            if let Some(to) = windows.by_view.get(win) {
+                to.send(told.clone());
+            }
+        }
+        Told::Claimed(_) => {
+            if let Some(to) = windows.last.as_ref() {
+                to.send(told.clone());
+            }
+        }
+        Told::Changed(..) => {
             for to in &windows.all {
                 to.send(told.clone());
             }
@@ -251,22 +289,349 @@ impl olo_folder_view::Holder for Held {
     fn saved(&self, _: SavedFolder) -> Option<String> {
         None
     }
+
+    /// A host's items copied or cut: their addresses (pasted in a File Manager of the same
+    /// host, a copy or a move there), and a promise to make them where another app pastes
+    /// them ([`promised`]).
+    fn clip_of(&self, paths: &[PathBuf], cut: Option<&[Entry]>) -> Option<olo_kit_base::clipboard::Clip> {
+        let (host, _) = host_items(paths)?;
+        let promise = promised(&host, paths, if cut.is_some() { Of::Cut } else { Of::Copy }, cut.unwrap_or_default(), None);
+        with_promise(paths, cut.is_some(), promise.unwrap_or_default())
+    }
+
+    /// A drag of a host's items offers their promise too, made where they are dropped.
+    fn drag_extra(&self, paths: &[PathBuf]) -> Vec<(String, Arc<[u8]>)> {
+        let Some((host, _)) = host_items(paths) else { return Vec::new() };
+        let Some(bytes) = promised(&host, paths, Of::Drag, &[], None).unwrap_or_default().and_then(|p| serde_json::to_vec(&p.offer).ok()) else { return Vec::new() };
+        vec![(olo_kit_base::promise::MIME.to_owned(), bytes.into())]
+    }
+
+    fn connection_of(&self, dir: &Path) -> Option<u64> {
+        connection_of(dir)
+    }
+
+    fn pane_command(&self, win: u64, command: &str) {
+        tell(Told::Command(win, command.to_owned()));
+    }
+}
+
+/// `paths` for the clipboard, `cut` or copied, with the `promise` other apps have of them.
+fn with_promise(paths: &[PathBuf], cut: bool, promise: Option<olo_kit_base::promise::Promise>) -> Option<olo_kit_base::clipboard::Clip> {
+    let mut clip = olo_kit_base::clipboard::files(paths, cut);
+    if let Some(promise) = promise {
+        clip.insert(0, (olo_kit_base::promise::MIME.to_owned(), serde_json::to_vec(&promise.offer).ok()?.into()));
+    }
+    Some(clip)
+}
+
+/// `paths` as copied, for the clipboard in place of clip `id`: None once something else was
+/// copied or cut in a File Manager, whose promise stays good.
+pub(crate) fn clip_in_place_of(id: u64, paths: &[PathBuf]) -> Option<olo_kit_base::clipboard::Clip> {
+    let (host, _) = host_items(paths)?;
+    with_promise(paths, false, promised(&host, paths, Of::Copy, &[], Some(id)).ok()?)
+}
+
+/// `paths`, where all are items of one host's home: its id, and each path from home.
+fn host_items(paths: &[PathBuf]) -> Option<(String, Vec<String>)> {
+    let mut host = None;
+    let mut items = Vec::new();
+    for path in paths {
+        let rex = RexPath::from_remote_path(path).filter(|r| r.scheme == RemoteScheme::Armada)?;
+        if host.get_or_insert_with(|| rex.host.clone()) != &rex.host {
+            return None;
+        }
+        items.push(rex.path);
+    }
+    Some((host?, items))
+}
+
+/// A promise of `paths` (items of `host`'s home): an app they're pasted or dropped in
+/// claims it with the folder they go to, and this app downloads them there
+/// ([`Told::Claimed`]); cut (`shown`: as the view shows them), then puts them in the host's
+/// Trash. Copied or cut, they are [`Clip`]'s from now, also where no app can be promised them:
+/// in place of clip `instead_of` alone, where one is given ([`Newer`], and nothing changes,
+/// once another is the last).
+fn promised(host: &str, paths: &[PathBuf], of: Of, shown: &[Entry], instead_of: Option<u64>) -> Result<Option<olo_kit_base::promise::Promise>, Newer> {
+    let items = paths
+        .iter()
+        .map(|p| {
+            let selected = olo_folder_view::shared().infos.lock().unwrap_or_else(|e| e.into_inner()).values().find_map(|i| i.selected.clone().filter(|e| e.path == *p));
+            olo_kit_base::promise::Offered { name: olo_folder_view::fs::leaf_name(p), folder: selected.as_ref().is_some_and(|e| e.is_dir), size: selected.filter(|e| !e.is_dir).map(|e| e.size) }
+        })
+        .collect();
+    let label = label_of(host);
+    let (scope, paths) = (scope(host), paths.to_vec());
+    // (Each as the person saw it when it was cut: what is there by the time it is pasted may
+    // be another's.)
+    let cut = (of == Of::Cut).then(|| calls::cut_sources(host, &paths, shown));
+    #[cfg(test)]
+    promising();
+    // (The promise a new one takes the place of ends as it is made: both change under the
+    // clip's lock, so two copies at once leave one of them whole.)
+    let mut last = (of != Of::Drag).then(clip);
+    if instead_of.is_some_and(|id| last.as_ref().and_then(|last| last.as_ref()).is_none_or(|last| last.id != id)) {
+        return Err(Newer);
+    }
+    let promise = scope.clone().and_then(|scope| {
+        let (paths, cut) = (paths.clone(), cut.clone());
+        olo_kit_base::promise::promise(of, &label, items, move |claim| {
+            tell(Told::Claimed(Claimed(Arc::new(Mutex::new(Some((scope.clone(), paths.clone(), cut.clone(), claim)))))));
+        })
+    });
+    if let Some(last) = &mut last {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let token = promise.as_ref().map(|p| p.offer.token.clone());
+        **last = scope.map(|scope| Clip { id: NEXT.fetch_add(1, Ordering::Relaxed), scope, paths, token, cut, state: CutState::Free });
+    }
+    Ok(promise)
+}
+
+/// Something else was copied or cut since.
+struct Newer;
+
+/// What a test does right before a promise takes the place of the last.
+#[cfg(test)]
+pub(crate) static PROMISING: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+
+#[cfg(test)]
+fn promising() {
+    let act = PROMISING.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(act) = act {
+        act();
+    }
+}
+
+/// What another app's sentence, or one about the clipboard, calls `host`: the person's name
+/// for it. (This computer has none that a sentence takes: its own, as its stream said it.)
+pub(crate) fn label_of(host: &str) -> String {
+    let given = names().lock().unwrap_or_else(|e| e.into_inner()).get(host).cloned();
+    let own = || link(host).ok().and_then(|l| l.session.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| s.name.clone()));
+    given.or_else(own).unwrap_or_else(|| host.to_owned())
+}
+
+/// The items of a host's last copied or cut in one of its File Managers, and of which
+/// connection they are. The clipboard has them by their addresses alone, which another
+/// computer has too once the host's address is edited: a paste moves or copies them only
+/// where it is of these ([`paste_of`]).
+struct Clip {
+    id: u64,
+    scope: Scope,
+    paths: Vec<PathBuf>,
+    /// The promise other apps have of them.
+    token: Option<String>,
+    /// Cut: each as it was then, or why one can't be named to the host.
+    cut: Option<Result<Vec<fo::Source>, String>>,
+    state: CutState,
+}
+
+/// What has come of a Cut in File Managers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CutState {
+    Free,
+    /// A paste is moving it.
+    Held,
+    /// Some of it has moved, or nobody knows.
+    Spent,
+}
+
+fn clip() -> olo_sync::MutexGuard<'static, Option<Clip>> {
+    static CLIP: Mutex<Option<Clip>> = Mutex::new(None);
+    CLIP.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What a paste of a host's items in one of its own File Managers does.
+pub(crate) enum Paste {
+    /// They were copied.
+    Copy,
+    /// They were cut: these are moved, and no other paste has them meanwhile.
+    Cut(CutHeld, Vec<fo::Source>),
+    /// A paste is moving them already.
+    Moving,
+    /// They aren't what was last copied or cut of this connection, or have moved since.
+    Gone,
+    /// One of those cut can't be named to the host, and why.
+    Refused(String),
+}
+
+/// What pasting `paths` in a File Manager of `scope` does, `cut` as the clipboard says.
+pub(crate) fn paste_of(scope: &Scope, paths: &[PathBuf], cut: bool) -> Paste {
+    let mut last = clip();
+    let Some(clip) = last.as_mut().filter(|clip| clip.scope == *scope && clip.paths == paths && clip.cut.is_some() == cut) else { return Paste::Gone };
+    let sources = match &clip.cut {
+        None => return Paste::Copy,
+        Some(Err(why)) => return Paste::Refused(why.clone()),
+        Some(Ok(sources)) => sources.clone(),
+    };
+    match clip.state {
+        CutState::Free => {}
+        CutState::Held => return Paste::Moving,
+        CutState::Spent => return Paste::Gone,
+    }
+    let held = match &clip.token {
+        Some(token) => match olo_kit_base::promise::hold(token) {
+            Some(held) => Some(held),
+            None => return Paste::Gone,
+        },
+        None => None,
+    };
+    clip.state = CutState::Held;
+    Paste::Cut(CutHeld { id: clip.id, token: clip.token.clone(), held }, sources)
+}
+
+/// A Cut while one paste moves it: no other paste and no other app has it, and it is there
+/// to paste again once this is let go with nothing moved.
+pub(crate) struct CutHeld {
+    pub(crate) id: u64,
+    pub(crate) token: Option<String>,
+    held: Option<olo_kit_base::promise::Held>,
+}
+
+impl CutHeld {
+    /// Some of it has moved, or may have: it can't be pasted again.
+    pub(crate) fn spent(mut self) {
+        self.now(CutState::Spent);
+        if let Some(held) = self.held.take() {
+            held.use_up();
+        }
+    }
+
+    fn now(&self, state: CutState) {
+        if let Some(clip) = clip().as_mut().filter(|clip| clip.id == self.id && clip.state == CutState::Held) {
+            clip.state = state;
+        }
+    }
+}
+
+impl Drop for CutHeld {
+    fn drop(&mut self) {
+        self.now(CutState::Free);
+    }
+}
+
+/// What a promise is of (one connection of its host's), its items, what each was where they
+/// were cut (or why one can't be named to the host), and the claim.
+type ClaimOf = (Scope, Vec<PathBuf>, Option<Result<Vec<fo::Source>, String>>, olo_kit_base::promise::Claim);
+
+/// A promise claimed, taken once by the window.
+#[derive(Clone)]
+pub struct Claimed(Arc<Mutex<Option<ClaimOf>>>);
+
+impl Claimed {
+    pub fn take(&self) -> Option<ClaimOf> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+}
+
+/// A host's files as one connection reaches them: the same while the app connects again by
+/// itself, another once the person disconnected the host or edited its address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Scope {
+    pub(crate) host: String,
+    number: u64,
+}
+
+/// The number of the connection remote folder `dir` is on now.
+pub(crate) fn connection_of(dir: &Path) -> Option<u64> {
+    let rex = RexPath::from_remote_path(dir).filter(|r| r.scheme == RemoteScheme::Armada)?;
+    scope(&rex.host).map(|scope| scope.number)
+}
+
+/// `host`'s now: none where it isn't connected.
+pub(crate) fn scope(host: &str) -> Option<Scope> {
+    link(host).ok().map(|l| l.scope.clone())
+}
+
+impl Scope {
+    /// A connection of `host`'s that isn't there.
+    #[cfg(test)]
+    pub(crate) fn for_test(host: &str) -> Scope {
+        Scope { host: host.to_owned(), number: 0 }
+    }
+
+    /// Whether it is still its host's.
+    pub(crate) fn is_current(&self) -> bool {
+        scope(&self.host).as_ref() == Some(self)
+    }
+
+    fn link(&self) -> Result<Arc<Link>, String> {
+        link(&self.host).and_then(|l| if l.scope == *self { Ok(l) } else { Err(not_connected()) })
+    }
+
+    /// Its folders stream, opened if it isn't.
+    fn session(&self) -> Result<Arc<Session>, String> {
+        session_of(&*self.link()?)
+    }
+}
+
+fn not_connected() -> String {
+    olo_kit::tr!("This host isn’t connected.").to_owned()
+}
+
+/// An item of a folder a view shows, as the host last said it.
+struct Listed {
+    ident: Option<fo::Ident>,
+    /// Its name is as shown. (One that isn't UTF-8 is shown with its odd bytes replaced, and
+    /// what is shown may be another's name.)
+    text: bool,
+}
+
+/// The items of the folders shown, by folder (`~/…`) and name.
+type Shown = Arc<Mutex<HashMap<String, HashMap<String, Listed>>>>;
+
+/// `items` of `dir` as they are now, those it had `kept` or not.
+fn show(shown: &Shown, dir: &str, items: &[FolderItem], kept: bool) {
+    let mut shown = shown.lock().unwrap_or_else(|e| e.into_inner());
+    if !kept {
+        shown.insert(dir.to_owned(), HashMap::with_capacity(items.len()));
+    }
+    let Some(names) = shown.get_mut(dir) else { return };
+    for item in items {
+        let text = item.raw.is_none() && names.get(&item.name).is_none_or(|other| other.text);
+        names.insert(item.name.clone(), Listed { ident: item.ident, text });
+    }
 }
 
 /// A host this app is connected to, as its file managers reach it.
 struct Link {
+    scope: Scope,
     conn: Arc<ArmadaConn>,
+    /// The full path of its account's home, as its status said.
+    home: String,
+    shown: Shown,
+    /// Folders made there that Undo isn't told of yet.
+    made: Mutex<HashMap<PathBuf, fo::Ident>>,
     /// Its folders stream, while one is open.
     session: Mutex<Option<Arc<Session>>>,
     /// Held while its stream is opened: one opening at a time, the other asks waiting for it.
     opening: Mutex<()>,
-    /// The folders its file managers show (`~/…`), followed on each stream opened.
+    /// The folders its file managers and other windows show (`~/…`), those that matter most
+    /// first, followed on each stream opened.
     followed: Mutex<Vec<String>>,
     /// The folders being listed now (`~/…`, one a listing): followed till each is, whatever
     /// the views say meanwhile ([`Listing`]).
     listing: Mutex<Vec<String>>,
+    /// Folders shown that one being listed took the place of, the host following no more
+    /// at once: what changed in them since isn't known.
+    displaced: Mutex<Vec<String>>,
     /// Its connection ended and the app is connecting again: said so, not asked.
     reconnecting: AtomicBool,
+}
+
+/// The names the person gave the hosts whose files are shown, by their ids: what another app
+/// says a host's items promised to it are from.
+fn names() -> &'static Mutex<HashMap<String, String>> {
+    static NAMES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    NAMES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The person calls `host` `name` (none for this computer).
+pub(crate) fn named(host: &str, name: Option<String>) {
+    let mut names = names().lock().unwrap_or_else(|e| e.into_inner());
+    match name {
+        Some(name) if names.get(host) != Some(&name) => drop(names.insert(host.to_owned(), name)),
+        Some(_) => {}
+        None => drop(names.remove(host)),
+    }
 }
 
 fn hosts() -> &'static Mutex<HashMap<String, Arc<Link>>> {
@@ -275,15 +640,32 @@ fn hosts() -> &'static Mutex<HashMap<String, Arc<Link>>> {
 }
 
 fn link(host: &str) -> Result<Arc<Link>, String> {
-    hosts().lock().unwrap_or_else(|e| e.into_inner()).get(host).cloned().ok_or_else(|| olo_kit::tr!("This host isn’t connected.").to_owned())
+    hosts().lock().unwrap_or_else(|e| e.into_inner()).get(host).cloned().ok_or_else(not_connected)
 }
 
-/// `host` (its id) is connected through `conn`: what its file managers ask goes there, a
-/// stream of the last connection's let go.
-pub fn connected(host: &str, conn: Arc<ArmadaConn>) {
-    let followed = hosts().lock().unwrap_or_else(|e| e.into_inner()).get(host).map(|l| l.followed.lock().unwrap_or_else(|e| e.into_inner()).clone()).unwrap_or_default();
-    let link = Arc::new(Link { conn, session: Mutex::new(None), opening: Mutex::new(()), followed: Mutex::new(followed), listing: Mutex::default(), reconnecting: AtomicBool::new(false) });
-    hosts().lock().unwrap_or_else(|e| e.into_inner()).insert(host.to_owned(), link);
+/// `host` (its id) is connected through `conn`, its account's home at `home`: what its file
+/// managers ask goes there, a stream of the last connection's let go.
+pub fn connected(host: &str, conn: Arc<ArmadaConn>, home: &str) {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let mut hosts = hosts().lock().unwrap_or_else(|e| e.into_inner());
+    let (scope, followed) = match hosts.get(host) {
+        Some(last) => (last.scope.clone(), last.followed.lock().unwrap_or_else(|e| e.into_inner()).clone()),
+        None => (Scope { host: host.to_owned(), number: NEXT.fetch_add(1, Ordering::Relaxed) }, Vec::new()),
+    };
+    let link = Link {
+        scope,
+        conn,
+        home: home.to_owned(),
+        shown: Shown::default(),
+        made: Mutex::default(),
+        session: Mutex::new(None),
+        opening: Mutex::new(()),
+        followed: Mutex::new(followed),
+        listing: Mutex::default(),
+        displaced: Mutex::default(),
+        reconnecting: AtomicBool::new(false),
+    };
+    hosts.insert(host.to_owned(), Arc::new(link));
 }
 
 /// `host`'s connection ended and the app is connecting again: its stream let go, and its
@@ -306,17 +688,24 @@ pub fn let_go(host: &str) {
     if let Ok(link) = link(host) {
         link.session.lock().unwrap_or_else(|e| e.into_inner()).take();
         link.followed.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        link.shown.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
 
-/// The folders `host`'s file managers show now (`~/…`, as their paths have them),
-/// followed there: what changes in them is told ([`Told::Changed`]).
+/// The folders `host`'s file managers show now (`~/…`, as their paths have them, those that
+/// matter most first), followed there: what changes in them is told ([`Told::Changed`]).
+/// The host follows [`fo::MAX_FOLLOWED`] at most, so the last of more aren't.
 pub fn follow(host: &str, dirs: Vec<String>) {
     let Ok(link) = link(host) else { return };
     {
         let mut followed = link.followed.lock().unwrap_or_else(|e| e.into_inner());
-        if *followed == dirs {
+        if *followed == dirs && link.displaced.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
             return;
+        }
+        let gone: Vec<String> = followed.iter().filter(|dir| !dirs.contains(dir)).cloned().collect();
+        let mut shown = link.shown.lock().unwrap_or_else(|e| e.into_inner());
+        for dir in gone {
+            shown.remove(&dir);
         }
         followed.clone_from(&dirs);
     }
@@ -329,18 +718,49 @@ impl Link {
     /// Says on `session` what it follows: the folders its file managers show, and those
     /// being listed. Under the listing's lock, said as it is made: one made before a
     /// listing began and said after it left that folder unfollowed while it was listed.
+    /// Those that one listed had displaced are followed again where there is room, and
+    /// listed again by the views that show them.
     fn say_followed(&self, session: &Session) {
-        let listing = self.listing.lock().unwrap_or_else(|e| e.into_inner());
-        session.follow(&self.wanted(&listing));
+        let back: Vec<Change> = {
+            let listing = self.listing.lock().unwrap_or_else(|e| e.into_inner());
+            let wanted = self.wanted(&listing);
+            session.follow(&wanted);
+            let followed = self.followed.lock().unwrap_or_else(|e| e.into_inner());
+            let mut displaced = self.displaced.lock().unwrap_or_else(|e| e.into_inner());
+            displaced.retain(|dir| followed.contains(dir));
+            let back = displaced.extract_if(.., |dir| wanted.contains(dir));
+            back.map(|dir| Change::Rescan(at(&self.scope.host, &dir).to_path_buf())).collect()
+        };
+        if !back.is_empty() {
+            tell(Told::Changed(self.scope.clone(), Arc::new(back)));
+        }
     }
 
-    /// The folders shown and those in `listing`, once each.
+    /// Those in `listing` and the folders shown, once each, as many as the host follows.
     fn wanted(&self, listing: &[String]) -> Vec<String> {
-        let mut dirs = self.followed.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        dirs.extend(listing.iter().cloned());
-        dirs.sort();
-        dirs.dedup();
+        let followed = self.followed.lock().unwrap_or_else(|e| e.into_inner());
+        let mut dirs = once_each(listing.iter().chain(followed.iter()).cloned());
+        dirs.truncate(fo::MAX_FOLLOWED);
         dirs
+    }
+
+    /// The view's path `rex` as the host's stream names it, from home.
+    fn relative(&self, rex: &RexPath) -> Result<String, String> {
+        fo::relative_to_home(&rex.path, &self.home).ok_or_else(|| olo_kit::tr!("Only your home on this host can be shown here.").to_owned())
+    }
+
+    /// The item a view shows at `rex`: its path from home, and its identity where the folder
+    /// it is in is shown. An item whose own name can't be said as text is refused: asked
+    /// for by the name it is shown as, the host would take another for it.
+    fn item(&self, rex: &RexPath) -> Result<fo::Source, String> {
+        let path = self.relative(rex)?;
+        let (dir, name) = rex.path.rsplit_once('/').unwrap_or(("", &rex.path));
+        let shown = self.shown.lock().unwrap_or_else(|e| e.into_inner());
+        let listed = shown.get(dir).and_then(|names| names.get(name));
+        if !listed.map_or_else(|| !name.contains(char::REPLACEMENT_CHARACTER), |item| item.text) {
+            return Err(olo_kit::tr!("“{}” has a name that can’t be sent to the host.", name));
+        }
+        Ok(fo::Source { path, ident: listed.and_then(|item| item.ident) })
     }
 }
 
@@ -351,38 +771,54 @@ impl Link {
 /// is listed has its view list it again (`olo_folder_view`'s `dirty`).
 struct Listing {
     link: Arc<Link>,
+    session: Arc<Session>,
     dir: String,
+    /// Its listing is back, for a view to show.
+    listed: bool,
 }
 
 impl Listing {
-    fn begin(host: &str, session: &Session, dir: &str) -> Option<Listing> {
-        let link = link(host).ok()?;
-        {
-            let mut listing = link.listing.lock().unwrap_or_else(|e| e.into_inner());
-            let followed = link.wanted(&listing).binary_search_by(|d| d.as_str().cmp(dir)).is_ok();
-            listing.push(dir.to_owned());
-            if !followed {
-                session.follow(&link.wanted(&listing));
-            }
+    fn begin(link: &Arc<Link>, session: &Arc<Session>, dir: &str) -> Listing {
+        let mut listing = link.listing.lock().unwrap_or_else(|e| e.into_inner());
+        let before = link.wanted(&listing);
+        listing.push(dir.to_owned());
+        if !before.iter().any(|d| d == dir) {
+            let now = link.wanted(&listing);
+            session.follow(&now);
+            let followed = link.followed.lock().unwrap_or_else(|e| e.into_inner());
+            let out = before.into_iter().filter(|d| !now.contains(d) && followed.contains(d));
+            link.displaced.lock().unwrap_or_else(|e| e.into_inner()).extend(out);
         }
-        Some(Listing { link, dir: dir.to_owned() })
+        drop(listing);
+        Listing { link: link.clone(), session: session.clone(), dir: dir.to_owned(), listed: false }
     }
 }
 
 impl Drop for Listing {
-    /// (Followed on till the views next say what they show: a folder a view shows stays
-    /// followed with no gap, and one it doesn't is let go then.)
+    /// (Listed, it is followed on till the views next say what they show: a folder a view
+    /// shows stays followed with no gap, and one it doesn't is let go then. Given up, what
+    /// has no room for it is followed again now, whichever listing of the folder took its
+    /// place: no view has anything new to say.)
     fn drop(&mut self) {
-        let mut listing = self.link.listing.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(at) = listing.iter().position(|d| *d == self.dir) {
-            listing.remove(at);
+        {
+            let mut listing = self.link.listing.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(at) = listing.iter().position(|d| *d == self.dir) {
+                listing.remove(at);
+            }
+        }
+        let displaced = || !self.link.displaced.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+        if !self.listed && displaced() {
+            self.link.say_followed(&self.session);
         }
     }
 }
 
 /// `host`'s folders stream, opened if it isn't (on the asking worker: never the window's).
 fn session(host: &str) -> Result<Arc<Session>, String> {
-    let link = link(host)?;
+    session_of(&*link(host)?)
+}
+
+fn session_of(link: &Link) -> Result<Arc<Session>, String> {
     // (Not over the connection that ended: refused at once, the view saying it connects.)
     if link.reconnecting.load(Ordering::Acquire) {
         return Err(olo_kit::words::tr("Connecting again…").to_owned());
@@ -391,7 +827,7 @@ fn session(host: &str) -> Result<Arc<Session>, String> {
     if let Some(session) = link.session.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|s| !s.shared.ended.load(Ordering::Acquire)) {
         return Ok(session);
     }
-    let session = Arc::new(Session::open(host, &link.conn)?);
+    let session = Arc::new(Session::open(link)?);
     link.say_followed(&session);
     *link.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session.clone());
     Ok(session)
@@ -406,7 +842,8 @@ struct Session {
     name: String,
     next: AtomicU64,
     shared: Arc<Shared>,
-    asks: mpsc::Sender<Ask>,
+    /// Each a whole line.
+    asks: mpsc::Sender<Vec<u8>>,
     /// The stream, shut when the session is let go: its threads end with it.
     stream: UnixStream,
 }
@@ -435,8 +872,8 @@ impl Shared {
 }
 
 impl Session {
-    fn open(host: &str, conn: &ArmadaConn) -> Result<Session, String> {
-        let stream = conn.open_folders()?;
+    fn open(link: &Link) -> Result<Session, String> {
+        let stream = link.conn.open_folders()?;
         let _ = stream.set_read_timeout(Some(HOST_SILENT));
         let mut from = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
         let older = || olo_kit::tr!("This host’s Olo Agent Armada is older: update it to see its files.").to_owned();
@@ -448,27 +885,25 @@ impl Session {
         // (Said when there's something to say: a folder followed changes whenever it does.)
         let _ = stream.set_read_timeout(None);
         let shared = Arc::new(Shared::default());
-        let (asks, to_write) = mpsc::channel::<Ask>();
+        let (asks, to_write) = mpsc::channel::<Vec<u8>>();
         let mut out = stream.try_clone().map_err(|e| e.to_string())?;
         std::thread::Builder::new()
             .name("armada-folders-out".into())
             .spawn(move || {
-                for ask in to_write {
-                    let Ok(mut line) = serde_json::to_vec(&ask) else { continue };
-                    line.push(b'\n');
+                for line in to_write {
                     if out.write_all(&line).is_err() {
                         break;
                     }
                 }
             })
             .map_err(|e| e.to_string())?;
-        let (read_shared, host) = (shared.clone(), host.to_owned());
+        let (read_shared, shown, scope) = (shared.clone(), link.shown.clone(), link.scope.clone());
         std::thread::Builder::new()
             .name("armada-folders-in".into())
             .spawn(move || {
                 loop {
                     match read_said(&mut from) {
-                        Ok(Some(said)) => heard(&host, &read_shared, said),
+                        Ok(Some(said)) => heard(&scope, &read_shared, &shown, said),
                         Ok(None) => {}
                         Err(()) => break,
                     }
@@ -488,13 +923,26 @@ impl Session {
         if self.shared.ended.load(Ordering::Acquire) {
             waiter.end();
         }
-        let _ = self.asks.send(make(id));
-        Ok(Asked { session: self, id, waiter })
+        let asked = Asked { session: self, id, waiter };
+        self.say(&make(id))?;
+        Ok(asked)
+    }
+
+    /// `ask` sent, where the host would read it: one longer than its bound is refused here,
+    /// in words, rather than there with nothing said to the ask it was.
+    fn say(&self, ask: &Ask) -> Result<(), String> {
+        let mut line = serde_json::to_vec(ask).map_err(|e| e.to_string())?;
+        if line.len() > fo::MAX_ASK {
+            return Err(olo_kit::tr!("The names of these items are too long to send together. Choose fewer.").to_owned());
+        }
+        line.push(b'\n');
+        let _ = self.asks.send(line);
+        Ok(())
     }
 
     fn follow(&self, dirs: &[String]) {
         let dirs = dirs.iter().filter_map(|d| fo::relative_to_home(d, &self.home)).collect();
-        let _ = self.asks.send(Ask::Follow { dirs });
+        let _ = self.say(&Ask::Follow { dirs });
     }
 
     /// `path` (a `~/…` path of a view's) as the stream names it.
@@ -523,7 +971,7 @@ impl Asked<'_> {
         match self.waiter.next(cancel, wake) {
             Ok(said) => Ok(said),
             Err(Gone::Cancelled) => {
-                let _ = self.session.asks.send(Ask::Cancel { id: self.id });
+                let _ = self.session.say(&Ask::Cancel { id: self.id });
                 Err("cancelled".into())
             }
             Err(Gone::Ended) => Err(olo_kit::tr!("The connection to this host ended.").to_owned()),
@@ -623,11 +1071,40 @@ fn read_said(from: &mut BufReader<UnixStream>) -> Result<Option<Said>, ()> {
     Ok(serde_json::from_slice(&line).ok())
 }
 
-/// What the stream said, given to what it is for.
-fn heard(host: &str, shared: &Shared, said: Said) {
+/// `said`, as `host`'s stream would have it now.
+#[cfg(test)]
+pub(crate) fn host_says(host: &str, said: Said) {
+    let link = link(host).expect("a host connected");
+    heard(&link.scope, &Shared::default(), &link.shown, said);
+}
+
+/// What the stream said, given to what it is for (`shown`: what the views show, as it is
+/// now).
+fn heard(scope: &Scope, shared: &Shared, shown: &Shown, said: Said) {
+    let host = &scope.host;
     match said {
-        Said::Items { id, .. } | Said::Listed { id, .. } | Said::Info { id, .. } | Said::Refused { id: Some(id), .. } => shared.to(id, said),
-        Said::Changed { dir, items, gone, relist } => tell(Told::Changed(Arc::new(changes(host, &dir, items, gone, relist)))),
+        Said::Items { id, .. }
+        | Said::Listed { id, .. }
+        | Said::Info { id, .. }
+        | Said::Refused { id: Some(id), .. }
+        | Said::Made { id, .. }
+        | Said::Renamed { id, .. }
+        | Said::Working { id, .. }
+        | Said::Part { id, .. }
+        | Said::Conflicts { id, .. }
+        | Said::Done { id, .. }
+        | Said::Trashed { id, .. }
+        | Said::Found { id, .. }
+        | Said::FindProgress { id, .. }
+        | Said::FindDone { id, .. } => shared.to(id, said),
+        Said::Changed { dir, items, gone, relist } => {
+            let place = from_home(&dir);
+            if let Some(names) = shown.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&place) {
+                names.retain(|name, _| !gone.contains(name));
+            }
+            show(shown, &place, &items, true);
+            tell(Told::Changed(scope.clone(), Arc::new(changes(host, &dir, items, gone, relist))));
+        }
         Said::Refused { id: None, code, .. } => tracing::warn!("{host}'s folders stream refused: {code}"),
         Said::Hello { .. } => {}
     }
@@ -677,6 +1154,7 @@ fn entry(host: &str, place: &str, item: FolderItem) -> Entry {
         app_icon: None,
         downloading: None,
         leads_out: if item.kind == ItemKind::Out { item.link.clone() } else { None },
+        ident: item.ident.map(|ident| (ident.dev, ident.ino)),
         launcher: None,
         shown: Default::default(),
     }
@@ -685,7 +1163,7 @@ fn entry(host: &str, place: &str, item: FolderItem) -> Entry {
 /// What is at `path` (from home) on `host`'s stream: where it really is (from home), and
 /// its item, if anything is there.
 fn info(session: &Session, path: String, cancel: Option<&AtomicBool>, wake: Option<&CancelWake>) -> Result<(String, Option<FolderItem>), String> {
-    let asked = session.ask(|id| Ask::Stat { id, path })?;
+    let asked = session.ask(|id| Ask::Stat { id, path, details: false })?;
     loop {
         match asked.next(cancel, wake)? {
             Said::Info { path, item, .. } => return Ok((path, item)),
@@ -719,10 +1197,20 @@ pub fn view_path(host: &str, path: &str) -> PathBuf {
 struct Armada;
 
 impl Armada {
+    /// What is in folder `rex`, for a view to show: followed from before it is read.
     fn listed(rex: &RexPath, hidden: bool, cancel: Option<&AtomicBool>, wake: Option<&CancelWake>) -> Result<ListResult, String> {
-        let session = session(&rex.host)?;
+        let link = link(&rex.host)?;
+        let session = session_of(&link)?;
+        let mut followed = Listing::begin(&link, &session, &rex.path);
+        let listed = Self::items(&link.scope, &session, rex, hidden, cancel, wake)?;
+        followed.listed = true;
+        Ok(listed)
+    }
+
+    /// What is in folder `rex` of `scope`, on `session`: nothing is said of what was that
+    /// connection's once its host is another computer.
+    fn items(scope: &Scope, session: &Session, rex: &RexPath, hidden: bool, cancel: Option<&AtomicBool>, wake: Option<&CancelWake>) -> Result<ListResult, String> {
         let dir = session.relative(&rex.path)?;
-        let _followed = Listing::begin(&rex.host, &session, &rex.path);
         let asked = session.ask(|id| Ask::List { id, dir, hidden })?;
         let mut items = Vec::new();
         loop {
@@ -730,6 +1218,7 @@ impl Armada {
                 Said::Items { items: page, .. } => items.extend(page),
                 Said::Listed { dir, free_bytes, .. } => {
                     let resolved = from_home(&dir);
+                    show(&scope.link()?.shown, &resolved, &items, false);
                     let entries = items.into_iter().map(|item| entry(&rex.host, &resolved, item)).collect();
                     return Ok(ListResult { host: rex.host.clone(), resolved, free_bytes, entries });
                 }
@@ -740,8 +1229,10 @@ impl Armada {
     }
 
     fn looked_at(rex: &RexPath, cancel: Option<&AtomicBool>, wake: Option<&CancelWake>) -> Result<StatResult, String> {
-        let session = session(&rex.host)?;
+        let link = link(&rex.host)?;
+        let session = session_of(&link)?;
         let (path, item) = info(&session, session.relative(&rex.path)?, cancel, wake)?;
+        link.scope.link()?;
         let resolved = from_home(&path);
         let entry = item.map(|item| {
             let (parent, name) = resolved.rsplit_once('/').unwrap_or(("~", "~"));
@@ -771,8 +1262,9 @@ impl Armada {
     }
 }
 
-/// Said where a file manager is asked to change a host's files: it browses them only, for
-/// now (ARMADA-HOST-10 stage 3 changes them).
+/// Said where a file manager asks a host for a change its stream doesn't make: a new
+/// file written whole (a template, a clipping), or a rename into another folder (a move
+/// goes as a job).
 fn not_yet() -> String {
     olo_kit::tr!("Files on a host aren’t changed from here yet.").to_owned()
 }
@@ -807,12 +1299,47 @@ impl Remote for Armada {
         Self::looked_at(rex, Some(cancel), wake)
     }
 
-    fn mkdir(&self, _: &RexPath, _: bool) -> Result<(RexPath, Option<Entry>), String> {
-        Err(not_yet())
+    fn mkdir(&self, rex: &RexPath, unique: bool) -> Result<(RexPath, Option<Entry>), String> {
+        let link = link(&rex.host)?;
+        let session = session_of(&link)?;
+        let (dir, name) = rex.path.rsplit_once('/').ok_or_else(not_yet)?;
+        let dir = session.relative(dir)?;
+        let asked = session.ask(|id| Ask::MakeFolder { id, dir, name: name.to_owned(), unique })?;
+        loop {
+            match asked.next(None, None)? {
+                Said::Made { path, item, .. } => {
+                    let place = from_home(&path);
+                    let parent = place.rsplit_once('/').map_or("~", |(parent, _)| parent).to_owned();
+                    let made = at(&rex.host, &place);
+                    if let Some(ident) = item.as_ref().and_then(|item| item.ident) {
+                        link.made.lock().unwrap_or_else(|e| e.into_inner()).insert(made.to_path_buf(), ident);
+                    }
+                    return Ok((made, item.map(|item| entry(&rex.host, &parent, item))));
+                }
+                Said::Refused { words, .. } => return Err(olo_kit_base::words::of_said(&words)),
+                _ => {}
+            }
+        }
     }
 
-    fn rename(&self, _: &RexPath, _: &RexPath, _: bool) -> Result<RexPath, String> {
-        Err(not_yet())
+    /// (A name in its own folder: a move to another goes as a job, `home_ops`.)
+    fn rename(&self, from: &RexPath, to: &RexPath, _: bool) -> Result<RexPath, String> {
+        let link = link(&from.host)?;
+        let session = session_of(&link)?;
+        let (dir, _) = from.path.rsplit_once('/').ok_or_else(not_yet)?;
+        let (to_dir, name) = to.path.rsplit_once('/').ok_or_else(not_yet)?;
+        if dir != to_dir {
+            return Err(not_yet());
+        }
+        let item = link.item(from)?;
+        let asked = session.ask(|id| Ask::Rename { id, path: item.path, name: name.to_owned(), ident: item.ident })?;
+        loop {
+            match asked.next(None, None)? {
+                Said::Renamed { path, .. } => return Ok(at(&from.host, &from_home(&path))),
+                Said::Refused { words, .. } => return Err(olo_kit_base::words::of_said(&words)),
+                _ => {}
+            }
+        }
     }
 
     fn write_file(&self, _: &RexPath, _: bool, _: &[u8]) -> Result<RexPath, String> {
@@ -840,15 +1367,16 @@ fn a_program() -> String {
 /// only, never runnable; a program never.
 fn fetch(rex: &RexPath, opened: &Path) -> Result<PathBuf, String> {
     let link = link(&rex.host)?;
-    let session = session(&rex.host)?;
+    let session = session_of(&link)?;
     // (What it is, from the host, before a byte comes: and where it really is, the copy
     // named from that, never from what was asked, `..` and all.)
-    let (path, item) = info(&session, session.relative(&rex.path)?, None, None)?;
+    let (path, item) = info(&session, link.item(rex)?.path, None, None)?;
     let item = item.ok_or_else(|| olo_kit::tr!("It isn’t there any more.").to_owned())?;
     if item.kind == ItemKind::Out {
         return Err(olo_kit::tr!("Only your home on this host can be shown here.").to_owned());
     }
-    if item.mode & 0o111 != 0 || matches!(olo_kit_base::files::kind_for_name(&item.name, false, item.mode), olo_kit_base::files::Kind::Executable | olo_kit_base::files::Kind::Application) {
+    // (By its kind: a photo from a disk that marks every file runnable is a photo.)
+    if matches!(olo_kit_base::files::kind_for_name(&item.name, false, item.mode), olo_kit_base::files::Kind::Executable | olo_kit_base::files::Kind::Application) {
         return Err(a_program());
     }
     let mut dest = opened.join(sanitized(&rex.host));
@@ -999,19 +1527,21 @@ mod tests {
                     if first.starts_with("FOLDERS ") {
                         say(&mut out, serde_json::to_string(&Said::Hello { home: "/home/sam".into(), host: "build-box".into() }).unwrap());
                         for line in from.lines().map_while(Result::ok) {
-                            let Ok(Ask::Stat { id, path }) = serde_json::from_str::<Ask>(&line) else { continue };
+                            let Ok(Ask::Stat { id, path, .. }) = serde_json::from_str::<Ask>(&line) else { continue };
                             let said = match served.iter().find(|s| s.0 == path) {
                                 Some(&(_, at, 0, bytes, _)) => Said::Info {
                                     id,
                                     path: at.into(),
                                     item: Some(FolderItem { name: path.clone(), kind: ItemKind::Out, mode: 0o120777, link: Some("/etc/passwd".into()), size: bytes.len() as u64, ..FolderItem::default() }),
+                                    details: None,
                                 },
                                 Some(&(_, at, mode, bytes, _)) => Said::Info {
                                     id,
                                     path: at.into(),
                                     item: Some(FolderItem { name: at.rsplit('/').next().unwrap().into(), kind: ItemKind::File, mode, size: said_size(at, bytes), ..FolderItem::default() }),
+                                    details: None,
                                 },
-                                None => Said::Info { id, path, item: None },
+                                None => Said::Info { id, path, item: None, details: None },
                             };
                             say(&mut out, serde_json::to_string(&said).unwrap());
                         }
@@ -1026,6 +1556,58 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// With as many folders followed as a host follows, one that can't be listed gives its
+    /// place back to the one that made way for it, listed once or twice at the same time.
+    /// (Fault: that one was followed no more, so its window no longer showed what changed in
+    /// it.)
+    #[test]
+    fn a_folder_that_cannot_be_listed_leaves_the_others_followed() {
+        use crate::home_ops::tests::{HANG_GUARD, Host, file_manager};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = TestDir::new("files-followed");
+        let last = Arc::new(Mutex::new(String::new()));
+        // (By whole lines: two can come in one read, and one in two.)
+        let (saying, read) = (last.clone(), Mutex::new(Vec::new()));
+        let host = Host::start(
+            &dir,
+            Arc::new(move |from_app, bytes| {
+                let mut read = read.lock().unwrap();
+                read.extend_from_slice(if from_app { bytes } else { &[] });
+                let whole = read.iter().rposition(|&b| b == b'\n').map_or(0, |end| end + 1);
+                let lines = String::from_utf8_lossy(&read.drain(..whole).collect::<Vec<_>>()).into_owned();
+                if let Some(line) = lines.lines().rfind(|line| line.contains("\"follow\"")) {
+                    *saying.lock().unwrap() = line.to_owned();
+                }
+                true
+            }),
+        );
+        std::fs::create_dir(host.home.join("shown")).unwrap();
+        let id = "files-followed";
+        let (window, _) = file_manager(id, &host, "shown");
+        olo_kit::lint::settle(&window);
+        follow(id, (0..fo::MAX_FOLLOWED).map(|n| format!("~/d{n}")).collect());
+        let all = format!("\"d{}\"", fo::MAX_FOLLOWED - 1);
+        let until = |what: &str, wanted: &dyn Fn(&str) -> bool| {
+            let until = Instant::now() + HANG_GUARD;
+            while !wanted(&last.lock().unwrap()) {
+                assert!(Instant::now() < until, "{what}: {}", last.lock().unwrap());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        until("not all of them were followed", &|said| said.contains(&all));
+        let gone = RexPath::new(id, "~/gone").with_scheme(RemoteScheme::Armada);
+        assert!(Armada::listed(&gone, false, None, None).is_err());
+        until("the last of them is followed no more", &|said| said.contains(&all) && !said.contains("\"gone\""));
+        let of = link(id).unwrap();
+        let session = session_of(&of).unwrap();
+        let [first, second] = [(); 2].map(|()| Listing::begin(&of, &session, "~/new"));
+        until("the one listed twice isn’t followed", &|said| said.contains("\"new\"") && !said.contains(&all));
+        drop(first);
+        drop(second);
+        until("the last of them is followed no more after two", &|said| said.contains(&all) && !said.contains("\"new\""));
+        window.close();
     }
 
     /// A file opened from a host is a copy in the app's cache, named by where the host found
@@ -1043,6 +1625,7 @@ mod tests {
                 ("notes-link", "docs/notes.txt", 0o100644, b"hello", None),
                 ("run", "bin/run", 0o100755, b"\x7fELF", None),
                 ("build.sh", "build.sh", 0o100644, b"#!/bin/sh\necho hi\n", None),
+                ("harbour.jpg", "harbour.jpg", 0o100755, b"a photo", None),
                 ("away", "away", 0, b"", None),
                 ("bent.txt", "bent.txt", 0o100644, b"what came", Some("0000000000000000000000000000000000000000000000000000000000000000")),
                 ("huge.iso", HUGE, 0o100644, b"", None),
@@ -1050,7 +1633,7 @@ mod tests {
         );
         let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
         let host_id = "open-test";
-        connected(host_id, Arc::new(ArmadaConn::LocalUnix { sock_path: sock.clone(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+        connected(host_id, Arc::new(ArmadaConn::LocalUnix { sock_path: sock.clone(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }), "/home/sam");
         let open = |path: &str| fetch(&at(host_id, &format!("~/{path}")), &opened);
 
         let copy = open("notes-link").expect("a file opened");
@@ -1059,6 +1642,7 @@ mod tests {
         assert_eq!(std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::metadata(copy.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
 
+        assert!(open("harbour.jpg").is_ok(), "a photo from a disk that marks every file runnable was taken for a program");
         for (path, why) in [("run", "a program on a host isn’t run from here"), ("build.sh", "a program on a host isn’t run from here"), ("away", "Only your home on this host can be shown here.")] {
             assert_eq!(open(path), Err(why.to_owned()), "{path}");
         }
@@ -1069,7 +1653,7 @@ mod tests {
         for entry in walk(&opened.join(host_id)) {
             left.push(entry.strip_prefix(opened.join(host_id)).unwrap().to_string_lossy().into_owned());
         }
-        assert_eq!(left, ["docs/notes.txt"], "something refused was left in the cache");
+        assert_eq!(left, ["docs/notes.txt", "harbour.jpg"], "something refused was left in the cache");
         disconnected(host_id);
     }
 

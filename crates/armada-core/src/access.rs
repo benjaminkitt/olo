@@ -768,6 +768,7 @@ impl ArmadaEngine {
             | Request::PastedList { .. }
             | Request::PastedRemove { .. }
             | Request::FsList { .. }
+            | Request::FsMakeFolder { .. }
             | Request::PathLimitsRemove
             | Request::HostSyncRetry
             | Request::HostScreensUpdate { .. }

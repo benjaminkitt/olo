@@ -141,6 +141,7 @@ impl ArmadaApp {
         }
         self.reveal_side_selection |= self.selected_files != Some(id);
         self.selected_files = Some(id);
+        self.export_for_look(cx);
         self.hide_agent_terminal(cx);
         if self.tab != MainTab::Agent {
             self.handle(Msg::SelectTab(MainTab::Agent.index()), cx);
@@ -156,6 +157,8 @@ impl ArmadaApp {
     pub(crate) fn close_file_manager(&mut self, id: u64, cx: &mut Cx<Self>) {
         let Some(at) = self.file_managers.iter().position(|f| f.id == id) else { return };
         self.stop_uploads_in(id, cx);
+        self.stop_ops_in(id, cx);
+        self.close_host_windows_of(id, cx);
         let gone = self.file_managers.remove(at);
         crate::file_manager::forget_view(id);
         if self.selected_files == Some(id) {
@@ -177,9 +180,13 @@ impl ArmadaApp {
         cx.invalidate();
     }
 
-    /// What `host`'s file managers show, followed on its stream.
-    fn follow_host(&self, host: &str) {
-        let watched = self.file_managers.iter().filter(|f| f.host == host).flat_map(|f| olo_folder_view::info_of(f.id).map(|i| i.watched).unwrap_or_default());
+    /// What `host`'s file managers (and its Get Info and Find windows) show, followed on
+    /// its stream: the one shown first, as a host follows only so many folders.
+    pub(crate) fn follow_host(&self, host: &str) {
+        let shown = self.shown_file_manager().map(|f| f.id);
+        let (front, others): (Vec<_>, Vec<_>) = self.file_managers.iter().filter(|f| f.host == host).partition(|f| Some(f.id) == shown);
+        let watched = front.into_iter().chain(others).flat_map(|f| olo_folder_view::info_of(f.id).map(|i| i.watched).unwrap_or_default());
+        let watched: Vec<_> = watched.chain(self.host_windows_watched(host)).collect();
         crate::file_manager::follow(host, crate::file_manager::followed(watched));
     }
 
@@ -209,9 +216,16 @@ impl ArmadaApp {
         }
     }
 
-    /// The host connected to is no longer: its file managers say so.
+    /// The host connected to is no longer: its file managers say so, and nothing asked of it
+    /// waits for the next that has its name.
     pub(crate) fn file_managers_disconnected(&mut self, host: &str, cx: &mut Cx<Self>) {
         crate::file_manager::disconnected(host);
+        self.end_changes_of(host, cx);
+        self.close_host_windows_on(host);
+        let panes: Vec<u64> = self.file_managers.iter().filter(|f| f.host == host).map(|f| f.id).collect();
+        for pane in panes {
+            self.stop_uploads_in(pane, cx);
+        }
         for fm in self.file_managers.iter().filter(|f| f.host == host) {
             fm.view.send(cx, FolderMsg::Reload(self.hidden_files));
         }
@@ -221,14 +235,47 @@ impl ArmadaApp {
     pub(crate) fn file_manager_asked(&mut self, source: Option<u64>, ask: FolderAsk, cx: &mut Cx<Self>) {
         match ask {
             FolderAsk::Told(id) => {
+                if self.host_window_told(id, cx) {
+                    return;
+                }
                 let Some(fm) = self.file_managers.iter_mut().find(|f| f.id == id) else { return };
                 fm.told();
                 let host = fm.host.clone();
                 self.follow_host(&host);
+                self.host_look_follows(id, cx);
                 cx.invalidate();
             }
-            FolderAsk::Closed(id) => self.close_file_manager(id, cx),
-            FolderAsk::Incoming { win, from, dest, files } => self.upload_incoming(win, from, dest, files, cx),
+            FolderAsk::Closed(id) => {
+                if !self.host_window_closed(id) {
+                    self.close_file_manager(id, cx);
+                }
+            }
+            // (Its host another computer since the paste or the drop: theirs no more.)
+            FolderAsk::Incoming { dest, connection, .. } if connection != crate::file_manager::connection_of(&dest) => {}
+            FolderAsk::Incoming { win, from, dest, files, .. } => {
+                // (A host's own items, copied or moved within it; this computer's, uploaded.)
+                let host_items = match &files {
+                    olo_folder_view::IncomingFiles::Paths(paths) => Some((paths.clone(), false)),
+                    olo_folder_view::IncomingFiles::Cut(paths) => Some((paths.clone(), true)),
+                    _ => None,
+                };
+                if let Some((paths, cut)) = host_items
+                    && self.incoming_host_items(win, &dest, &paths, cut, cx)
+                {
+                    return;
+                }
+                self.upload_incoming(win, from, dest, files, cx);
+            }
+            FolderAsk::Job { kind, sources, dest, origin: Some(win) } => {
+                self.file_manager_job(win, kind, sources, dest, cx);
+            }
+            FolderAsk::Rename { win: Some(win), path, name } => self.file_manager_rename(win, path, name, cx),
+            FolderAsk::Made(name, paths) => self.file_manager_made(name, paths),
+            FolderAsk::UndoRedo(redo, _) => self.host_undo_redo(redo, cx),
+            FolderAsk::QuickLook(source) => self.host_quick_look(source, cx),
+            FolderAsk::Look(source, entry) => self.host_look_at(source, entry, cx),
+            FolderAsk::GetInfo(entries) => self.open_host_info(entries, cx),
+            FolderAsk::Find => self.open_host_find(cx),
             // (Several folders opened at once: a file manager each, the last shown.)
             FolderAsk::Open { path, .. } | FolderAsk::NewWindow(path, _) => {
                 if let Some(host) = olo_kit_base::tracker::RexPath::from_remote_path(&path).filter(|r| r.scheme == olo_kit_base::tracker::RemoteScheme::Armada).map(|r| r.host) {
@@ -243,7 +290,10 @@ impl ArmadaApp {
                     self.show_file_manager(id, cx);
                 }
             }
-            FolderAsk::GoIn { win, path } => {
+            FolderAsk::GoIn { win, path, select } => {
+                if self.host_window_goes(win, path.clone(), select, cx) {
+                    return;
+                }
                 if let Some(fm) = self.file_managers.iter().find(|f| f.id == win) {
                     fm.view.send(cx, FolderMsg::GoTo(path));
                 }
@@ -265,8 +315,8 @@ impl ArmadaApp {
                     fm.view.update(cx, |v, cx| v.run("edit-location", cx));
                 }
             }
+            FolderAsk::Reread(paths) => olo_kit::app_kit::pool::run(move || crate::file_manager::calls::reread(paths)).detach(),
             FolderAsk::Said(text) => self.say(text, true, cx),
-            // Other file changes, Quick Look and Get Info have no action here.
             _ => {}
         }
     }
@@ -292,15 +342,19 @@ impl ArmadaApp {
                 .on_click(cx.msg(Msg::UpdateHost));
             return armada_empty_well_with("folder", "This host’s Olo Agent Armada is older", "Update it to see its files.", compact, 340.0, vec![update.into_element()]);
         }
-        let enabled = self.files_can_upload(&fm.host);
-        if fm.view.read(cx).pane.as_ref().is_some_and(|pane| pane.incoming_files != enabled) {
+        crate::file_manager::named(&fm.host, self.host_in_sentence(&fm.host));
+        // (What it may do there, as its host's daemon says.)
+        let status = self.status.as_ref();
+        let flags = (self.files_can_upload(&fm.host), self.files_can_change(&fm.host), status.is_some_and(|s| s.home_files), status.is_some_and(|s| s.home_find));
+        if fm.view.read(cx).pane.as_ref().is_some_and(|p| (p.incoming_files, p.changes, p.looks, p.finds) != flags) {
             fm.view.update(cx, |view, _| {
                 if let Some(pane) = &mut view.pane {
-                    pane.incoming_files = enabled;
+                    (pane.incoming_files, pane.changes, pane.looks, pane.finds) = flags;
                 }
             });
         }
-        let Some(progress) = self.upload_progress(id, compact, cx) else {
+        // (A change's row before an upload's: one row at a time.)
+        let Some(progress) = self.op_progress(id, compact, cx).or_else(|| self.upload_progress(id, compact, cx)) else {
             return div().size_full().child(&fm.view).into_element();
         };
         div()
@@ -327,7 +381,7 @@ impl ArmadaApp {
 
         let text_x = x0 + px(TREE_TEXT);
         let right = b.right() - px(m::WINDOW_INSET);
-        let name = if fm.place == "~" { olo_kit::words::tr("Home").to_owned() } else { fm.place.rsplit('/').next().unwrap_or(&fm.place).to_owned() };
+        let name = fm.name();
         // (A name cut in its middle, its end kept: "billing-api-…-v2" told from "-v1".)
         style::label_fit_name(g, text_x, y1, style::Align::Left, name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), cell.text_color, (right - text_x).max(px(20.0)));
 

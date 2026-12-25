@@ -9,6 +9,7 @@
 use std::{
     ffi::OsString,
     io,
+    os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
 };
@@ -588,6 +589,42 @@ pub fn publish_bytes(data: &[u8], to: &Path, put: &Put, stop: Option<&(dyn Fn() 
 /// [`publish_bytes`] through `calls`: the system's, or a test's that lets
 /// another program act before a step.
 pub fn publish_with(data: &[u8], to: &Path, put: &Put, stop: Option<&(dyn Fn() -> bool + Send)>, calls: &dyn Calls) -> Result<(PathBuf, Identity), SaveWhy> {
+    publish_draft(&mut |draft| draft.write(data).map(|()| true), to, put, stop, calls)
+}
+
+/// [`publish_bytes`] of the file `from`, newly opened, as it is and however large: none of it
+/// is kept in memory. Only the file `shown`, where that is known, and only whole: one that is
+/// another, or is written while it is copied, is [`SaveWhy::Changed`].
+pub fn publish_file(from: &mut std::fs::File, shown: Option<Identity>, to: &Path, put: &Put) -> Result<(PathBuf, Identity), SaveWhy> {
+    publish_file_with(from, shown, to, put, &entry::System)
+}
+
+/// [`publish_file`] through `calls`, as [`publish_with`].
+fn publish_file_with(from: &mut std::fs::File, shown: Option<Identity>, to: &Path, put: &Put, calls: &dyn Calls) -> Result<(PathBuf, Identity), SaveWhy> {
+    // (With when anything of it last changed, which no program can put back as it was: one
+    // that rewrites part of it can leave its length and its time of writing alone.)
+    let look = |from: &std::fs::File| from.metadata().map(|meta| (Identity::of(&meta), (meta.ctime(), meta.ctime_nsec())));
+    let (was, changed) = look(from).map_err(|e| SaveWhy::Io(to.to_path_buf(), e))?;
+    if shown.is_some_and(|shown| shown != was) {
+        return Err(SaveWhy::Changed);
+    }
+    let mut fill = |draft: &mut entry::Draft<'_>| {
+        let copied = io::copy(from, &mut draft.file())?;
+        calls.before(entry::Step::Copied);
+        Ok(copied == was.size && look(from)? == (was, changed))
+    };
+    publish_draft(&mut fill, to, put, None, calls)
+}
+
+/// [`publish_with`], the draft written by `fill`, which says whether it is whole: not where
+/// what it is of changed meanwhile.
+fn publish_draft(
+    fill: &mut dyn FnMut(&mut entry::Draft<'_>) -> io::Result<bool>,
+    to: &Path,
+    put: &Put,
+    stop: Option<&(dyn Fn() -> bool + Send)>,
+    calls: &dyn Calls,
+) -> Result<(PathBuf, Identity), SaveWhy> {
     let folder = to.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let in_folder = |e: io::Error| SaveWhy::Io(folder.to_path_buf(), e);
     let Some(name) = to.file_name() else { return Err(in_folder(io::ErrorKind::InvalidInput.into())) };
@@ -610,7 +647,9 @@ pub fn publish_with(data: &[u8], to: &Path, put: &Put, stop: Option<&(dyn Fn() -
     // (Never more open than the file it replaces, until it is given that
     // file's mode as it is sealed.)
     let mut draft = entry.draft(if mode.is_some() { 0o600 } else { 0o666 }).map_err(in_folder)?;
-    draft.write(data).map_err(in_folder)?;
+    if !fill(&mut draft).map_err(in_folder)? {
+        return Err(SaveWhy::Changed);
+    }
     let identity = draft.seal_with(mode, calls).map_err(in_folder)?;
     // (Dropped, the draft removes itself.)
     if stop.is_some_and(|stop| stop()) {
@@ -795,6 +834,48 @@ mod tests {
         assert!(matches!(rx.recv_timeout(left()).expect("missing failure"), Err(CopyError::WorkerGone)));
         let png = rx.recv_timeout(left()).expect("second copy hung").unwrap();
         assert_eq!(image::load_from_memory(&png).unwrap().to_rgba8(), picture(8, 6).to_rgba8());
+    }
+
+    /// A file written by its own program as a copy of it is made is no
+    /// copy: the save fails as changed, what is at the name stays, and no
+    /// draft is left beside it: also where it is as long as it was, and its
+    /// time of writing was put back. (Faults: the file was looked at only
+    /// before, so part of one version and part of the next was put at the
+    /// name; and it was compared by what its program had put back.)
+    #[test]
+    fn a_file_written_while_it_is_copied_is_not_saved() {
+        struct Writes<'a>(&'a Path, &'a [u8]);
+        impl Calls for Writes<'_> {
+            fn rename(&self, dir: std::os::fd::BorrowedFd, from: &std::ffi::OsStr, to: &std::ffi::OsStr, how: entry::How) -> io::Result<()> {
+                entry::System.rename(dir, from, to, how)
+            }
+            fn link(&self, dir: std::os::fd::BorrowedFd, from: &std::ffi::OsStr, to: &std::ffi::OsStr) -> io::Result<()> {
+                entry::System.link(dir, from, to)
+            }
+            fn unlink(&self, dir: std::os::fd::BorrowedFd, name: &std::ffi::OsStr) -> io::Result<()> {
+                entry::System.unlink(dir, name)
+            }
+            fn before(&self, step: entry::Step) {
+                if step == entry::Step::Copied {
+                    let written = std::fs::metadata(self.0).unwrap().modified().unwrap();
+                    std::fs::write(self.0, self.1).unwrap();
+                    std::fs::File::options().write(true).open(self.0).unwrap().set_modified(written).unwrap();
+                }
+            }
+        }
+        for by_then in [&b"written again, and longer"[..], b"AS SHOWN"] {
+            let scratch = tempfile::tempdir().unwrap();
+            let (from, to) = (scratch.path().join("Harbour.pdf"), scratch.path().join("Pier.pdf"));
+            std::fs::write(&from, b"as shown").unwrap();
+            std::fs::write(&to, b"there before").unwrap();
+            let shown = Identity::at(&from).unwrap();
+            let saved = publish_file_with(&mut std::fs::File::open(&from).unwrap(), shown, &to, &Put::Over, &Writes(&from, by_then));
+            assert!(matches!(saved, Err(SaveWhy::Changed)), "{saved:?}");
+            assert_eq!(std::fs::read(&to).unwrap(), b"there before");
+            let mut names: Vec<_> = std::fs::read_dir(scratch.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+            names.sort();
+            assert_eq!(names, ["Harbour.pdf", "Pier.pdf"], "a draft was left behind");
+        }
     }
 
     /// Another program's file put at the name at the moment the save

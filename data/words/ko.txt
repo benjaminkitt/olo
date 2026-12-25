@@ -3700,6 +3700,9 @@ Click and hold
 Click pressure:
 클릭 압력:
 
+Click to edit location
+클릭하여 위치 편집
+
 Click with two fingers for a secondary click
 두 손가락으로 보조 클릭
 
@@ -11226,6 +11229,9 @@ Name
 
 Name looked up in
 이름 조회 시간
+
+Name or contents
+이름 또는 내용
 
 Name or text
 이름 또는 내용
@@ -37053,3 +37059,453 @@ other: 잠근 후 원격 세션 {n}개
 
 {}, {} to {}, {}
 {}, {}~{}, {}
+
+Only a file can be shown in Quick Look.
+훑어보기에서는 파일만 표시할 수 있습니다.
+
+Home on {}
+{}의 홈
+
+Not connected to {}.
+{}에 연결되지 않았습니다.
+
+Find stopped: {}
+찾기 중지됨: {}
+
+Find couldn’t start.
+찾기를 시작할 수 없습니다.
+
+The host stopped answering partway through the download.
+다운로드 도중 호스트가 응답을 멈췄습니다.
+
+The host sent something a download can’t read.
+호스트가 다운로드에서 읽을 수 없는 데이터를 보냈습니다.
+
+The host sent a file it didn’t list.
+호스트가 목록에 없던 파일을 보냈습니다.
+
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+파일의 SHA-256이 호스트가 보낸 값과 일치하지 않습니다. 아무것도 다운로드하지 않았습니다.
+
+“{}” couldn’t be replaced: {}
+‘{}’을(를) 바꿀 수 없습니다: {}
+
+“{}” couldn’t be put in place: {}.
+‘{}’을(를) 제자리에 둘 수 없습니다: {}.
+
+Couldn’t start the download.
+다운로드를 시작할 수 없습니다.
+
+{} Info
+{} 정보
+
+Find on {}
+{}에서 찾기
+
+Folder · more than {} items
+폴더 · 항목 {}개 이상
+
+Quick Look downloads the file to this computer first.
+훑어보기는 먼저 파일을 이 컴퓨터로 다운로드합니다.
+
+Downloading from {}…
+{}에서 다운로드 중…
+
+Not enough room on this computer to download it.
+이 컴퓨터에 다운로드할 공간이 부족합니다.
+
+Couldn’t download “{}”
+‘{}’을(를) 다운로드할 수 없습니다
+
+Olo Viewer isn’t on this computer.
+이 컴퓨터에 Olo Viewer가 없습니다.
+
+Some files changed on the host while they were read and weren’t copied: {}.
+일부 파일은 읽는 동안 호스트에서 변경되어 복사하지 않았습니다: {}.
+
+Some items weren’t copied (a device, a socket or a pipe): {}.
+일부 항목은 복사하지 않았습니다(장치, 소켓 또는 파이프): {}.
+
+The originals stay on the host.
+원본은 호스트에 남아 있습니다.
+
+Some originals stay on the host: {}. The others are in its Trash.
+일부 원본은 호스트에 남아 있습니다: {}. 나머지는 호스트의 휴지통에 있습니다.
+
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+‘{}’이(가) 복사된 뒤 호스트에서 변경되었습니다. 호스트의 휴지통에 더 새로운 버전이 있습니다.
+
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+일부 항목이 복사된 뒤 호스트에서 변경되었습니다. 호스트의 휴지통에 더 새로운 버전이 있습니다: {}.
+
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+복사했지만 호스트가 원본을 휴지통으로 옮기는 동안 연결이 끊어졌습니다. 일부는 아직 폴더에 있을 수 있습니다.
+
+“{}” has a name that can’t be sent to the host.
+‘{}’의 이름은 호스트로 보낼 수 없습니다.
+
+Not every item was copied, so the originals stay on the host.
+일부 항목을 복사하지 못해 원본은 호스트에 남아 있습니다.
+
+Update Olo on {} to change files here.
+여기서 파일을 변경하려면 {}의 Olo를 업데이트하세요.
+
+Update Olo on this computer to change files here.
+여기서 파일을 변경하려면 이 컴퓨터의 Olo를 업데이트하세요.
+
+Files can be changed only inside the home folder on {}.
+{}의 홈 폴더 안에서만 파일을 변경할 수 있습니다.
+
+Files can be changed only inside the home folder on this computer.
+이 컴퓨터의 홈 폴더 안에서만 파일을 변경할 수 있습니다.
+
+Only items in the home folder can be changed here.
+여기서는 홈 폴더에 있는 항목만 변경할 수 있습니다.
+
+Empty the Trash on {}?
+{}의 휴지통을 비울까요?
+
+Empty the Trash on this computer?
+이 컴퓨터의 휴지통을 비울까요?
+
+The items in it are deleted for good.
+안에 있는 항목은 영구히 삭제됩니다.
+
+The Trash is empty.
+휴지통이 비어 있습니다.
+
+Only items in the home folder can be copied.
+홈 폴더에 있는 항목만 복사할 수 있습니다.
+
+{} names are already taken.
+이름 {}개가 이미 사용 중입니다.
+
+Couldn’t copy “{}” from {}
+‘{}’을(를) {}에서 복사할 수 없습니다
+
+{} of {} items
+항목 {}/{}개
+
+Items of another host can’t be copied here. Copy them to this computer first.
+다른 호스트의 항목은 여기에 복사할 수 없습니다. 먼저 이 컴퓨터로 복사하세요.
+
+Uploaded, but these couldn’t be moved to the Trash here: {}
+업로드했지만 다음 항목을 여기서 휴지통으로 옮기지 못했습니다: {}
+
+Not every item was uploaded, so the originals stay on this computer.
+일부 항목을 업로드하지 못해 원본은 이 컴퓨터에 남아 있습니다.
+
+Update Olo on {} to find files.
+파일을 찾으려면 {}의 Olo를 업데이트하세요.
+
+Update Olo on {} to make folders.
+폴더를 만들려면 {}의 Olo를 업데이트하세요.
+
+Update Olo on this computer to make folders.
+폴더를 만들려면 이 컴퓨터의 Olo를 업데이트하세요.
+
+Folders can be made only inside the home folder on {}.
+{}의 홈 폴더 안에서만 폴더를 만들 수 있습니다.
+
+Folders can be made only inside the home folder on this computer.
+이 컴퓨터의 홈 폴더 안에서만 폴더를 만들 수 있습니다.
+
+The host gave an unexpected reply.
+호스트가 예기치 않은 응답을 보냈습니다.
+
+Indexing the home folder on {}. Results may be incomplete.
+{}의 홈 폴더를 색인하는 중입니다. 결과가 완전하지 않을 수 있습니다.
+
+Empty Trash…
+휴지통 비우기…
+
+More than {} items
+항목 {}개 이상
+
+Couldn’t copy from {}: {}
+{}에서 복사할 수 없습니다: {}
+
+A name can’t contain “/”.
+이름에 ‘/’를 사용할 수 없습니다.
+
+Couldn’t make a folder here: {}
+여기에 폴더를 만들 수 없습니다: {}
+
+Folder · {n} items
+other: 폴더 · 항목 {n}개
+
+The {n} items in it are deleted for good.
+other: 안에 있는 항목 {n}개가 영구히 삭제됩니다.
+
+Copying
+복사 중
+
+Moving
+이동 중
+
+Duplicating
+복제 중
+
+Changing Files
+파일 변경 중
+
+Copy Queued
+복사 대기 중
+
+Move Queued
+이동 대기 중
+
+Duplicate Queued
+복제 대기 중
+
+Download Queued
+다운로드 대기 중
+
+Empty Trash Queued
+휴지통 비우기 대기 중
+
+Change Queued
+변경 대기 중
+
+Copy Name Conflicts
+복사 이름 충돌
+
+Move Name Conflicts
+이동 이름 충돌
+
+Download Name Conflicts
+다운로드 이름 충돌
+
+Undo in File Manager
+파일 관리자에서 실행 취소
+
+Redo in File Manager
+파일 관리자에서 다시 실행
+
+Calculating…
+계산 중…
+
+Host:
+호스트:
+
+Owner:
+소유자:
+
+Cut Files
+파일 잘라내기
+
+Created:
+만든 날짜:
+
+Modified:
+수정한 날짜:
+
+Permissions:
+권한:
+
+Link to:
+링크 대상:
+
+A path in this download is longer than 4,096 bytes.
+이 다운로드에 4,096바이트보다 긴 경로가 있습니다.
+
+New folders can be made only in your home on this host.
+새 폴더는 이 호스트의 홈 폴더 안에만 만들 수 있습니다.
+
+Nothing was replaced, because the host’s Trash can’t be used. {}
+호스트의 휴지통을 사용할 수 없어 아무것도 대치하지 않았습니다. {}
+
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+이 폴더가 호스트의 휴지통과 다른 디스크에 있어 아무것도 대치하지 않았습니다. 대신 둘 다 유지를 선택하세요.
+
+That’s more than {} items at once. Choose fewer.
+한 번에 {}개를 초과합니다. 더 적게 선택하세요.
+
+The Trash on this host can’t be made: {}.
+이 호스트의 휴지통을 만들 수 없음: {}.
+
+The Trash on this host can’t be opened: {}
+이 호스트의 휴지통을 열 수 없음: {}
+
+The Trash on this host can’t take a record: {}.
+이 호스트의 휴지통에 기록을 남길 수 없음: {}.
+
+The Trash on this host has no free name left for it.
+이 호스트의 휴지통에 사용할 수 있는 이름이 남아 있지 않습니다.
+
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+이 호스트의 휴지통이 홈 폴더 밖으로 연결되어 있어 여기서는 아무것도 옮기지 않습니다.
+
+The Trash’s own folders can’t be changed from here.
+휴지통 자체의 폴더는 여기서 변경할 수 없습니다.
+
+The folder couldn’t be made: {}.
+폴더를 만들 수 없음: {}.
+
+The host couldn’t finish the download. {}.
+호스트가 다운로드를 완료하지 못했습니다. {}.
+
+The host couldn’t read what was asked of it. Start the download again.
+호스트가 요청을 읽지 못했습니다. 다운로드를 다시 시작하세요.
+
+The host’s list of the items to download is damaged, so nothing was downloaded.
+호스트가 보낸 다운로드 항목 목록이 손상되어 아무것도 다운로드하지 않았습니다.
+
+The record of where “{}” came from is damaged.
+‘{}’의 원래 위치 기록이 손상되었습니다.
+
+There’s already an item named “{}” in this folder.
+이 폴더에 이름이 ‘{}’인 항목이 이미 있습니다.
+
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+원래 위치에 이름이 ‘{}’인 항목이 이미 있어 휴지통에 그대로 두었습니다.
+
+There’s no Trash on this host yet.
+이 호스트에는 아직 휴지통이 없습니다.
+
+There’s no free name left for “{}” in this folder.
+이 폴더에 ‘{}’에 사용할 수 있는 이름이 남아 있지 않습니다.
+
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+‘{}’의 원래 위치 기록이 없어 되돌려 놓을 수 없음: {}.
+
+There’s nothing at {}.
+{}에 아무것도 없습니다.
+
+This download has more than 100,000 items. Download fewer at a time.
+이 다운로드의 항목이 100,000개를 초과합니다. 한 번에 더 적게 다운로드하세요.
+
+This download has more than 128 folder levels. Download a folder farther down.
+이 다운로드의 폴더가 128단계를 초과합니다. 더 아래에 있는 폴더를 다운로드하세요.
+
+This download has more than 32 MiB of names. Download fewer at a time.
+이 다운로드의 이름이 모두 32MiB를 초과합니다. 한 번에 더 적게 다운로드하세요.
+
+This download is more than 16 TiB. Download fewer at a time.
+이 다운로드가 16TiB를 초과합니다. 한 번에 더 적게 다운로드하세요.
+
+This host’s home can’t be opened: {}.
+이 호스트의 홈 폴더를 열 수 없음: {}.
+
+Where “{}” came from is on another disk now, so it was left in the Trash.
+‘{}’의 원래 위치가 이제 다른 디스크에 있어 휴지통에 그대로 두었습니다.
+
+You don’t have permission to make a folder in ~/{}.
+~/{}에 폴더를 만들 권한이 없습니다.
+
+You don’t have permission to open {}.
+{}을(를) 열 권한이 없습니다.
+
+Your home folder itself can’t be changed from here.
+홈 폴더 자체는 여기서 변경할 수 없습니다.
+
+Your whole home can’t be downloaded at once. Choose the items in it.
+홈 폴더 전체를 한 번에 다운로드할 수 없습니다. 안에 있는 항목을 선택하세요.
+
+{} isn’t in a folder: part of the way there is a file.
+{}은(는) 폴더 안에 있지 않습니다: 경로의 일부가 파일입니다.
+
+{} leads out of your home, to {}: only your home on this host is shown here.
+{}은(는) 홈 폴더 밖의 {}(으)로 연결됩니다: 여기에는 이 호스트의 홈 폴더만 표시됩니다.
+
+{} leads through links that go round in a loop.
+{}은(는) 서로 순환하는 링크를 거칩니다.
+
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{}은(는) 더 이상 폴더가 아니므로 ‘{}’을(를) 그곳에 되돌려 놓을 수 없습니다.
+
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+~/{}은(는) 폴더가 아니므로 이 호스트의 휴지통을 사용할 수 없습니다.
+
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+‘{}’의 원래 위치는 {}이며 이 호스트의 홈 폴더 밖이므로 여기서 되돌려 놓지 않습니다.
+
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+‘{}’은(는) 이름으로 쓸 수 없습니다: 이름에는 ‘/’가 없어야 하고 ‘.’이나 ‘..’이 아니어야 하며 최대 255바이트입니다.
+
+“{}” can’t be copied into itself.
+‘{}’을(를) 그 자신 안에 복사할 수 없습니다.
+
+“{}” can’t be moved into itself.
+‘{}’을(를) 그 자신 안으로 이동할 수 없습니다.
+
+“{}” changed as it was copied.
+복사하는 동안 ‘{}’이(가) 변경되었습니다.
+
+“{}” couldn’t be copied: {}.
+‘{}’을(를) 복사할 수 없음: {}.
+
+“{}” couldn’t be moved to the Trash: {}.
+‘{}’을(를) 휴지통으로 옮길 수 없음: {}.
+
+“{}” couldn’t be moved: {}.
+‘{}’을(를) 이동할 수 없음: {}.
+
+“{}” couldn’t be put back: {}.
+‘{}’을(를) 되돌려 놓을 수 없음: {}.
+
+“{}” couldn’t be removed: {}.
+‘{}’을(를) 제거할 수 없음: {}.
+
+“{}” couldn’t be renamed: {}.
+‘{}’의 이름을 변경할 수 없음: {}.
+
+“{}” holds another disk’s folder, so it isn’t removed from here.
+‘{}’에 다른 디스크의 폴더가 들어 있어 여기서 제거하지 않습니다.
+
+“{}” holds folders nested more than 128 deep.
+‘{}’에 128단계를 초과하는 중첩 폴더가 있습니다.
+
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+‘{}’에 256단계를 초과하는 중첩 폴더가 있어 여기서 제거하지 않습니다.
+
+“{}” is in the Trash already.
+‘{}’은(는) 이미 휴지통에 있습니다.
+
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+‘{}’이(가) 홈 폴더의 휴지통과 다른 디스크에 있어 휴지통으로 옮길 수 없습니다.
+
+“{}” isn’t in the Trash any more.
+‘{}’이(가) 더 이상 휴지통에 없습니다.
+
+“{}” isn’t the item it was, so it was left as it is.
+‘{}’은(는) 이제 다른 항목이므로 그대로 두었습니다.
+
+The first {} items found. Type more to narrow the search.
+찾은 항목 중 처음 {}개입니다. 더 입력하면 검색 범위가 좁아집니다.
+
+The names of these items are too long to send together. Choose fewer.
+이 항목들의 이름이 너무 길어 한꺼번에 보낼 수 없습니다. 더 적게 선택하세요.
+
+Some items couldn’t be read on the host and weren’t copied: {}.
+일부 항목은 호스트에서 읽을 수 없어 복사하지 않았습니다: {}.
+
+Couldn’t copy from {}. Copy the items there again.
+{}에서 복사할 수 없습니다. 그곳에서 항목을 다시 복사하세요.
+
+Update Olo on this computer to find files.
+파일을 찾으려면 이 컴퓨터의 Olo를 업데이트하세요.
+
+Indexing the home folder. Results may be incomplete.
+홈 폴더를 색인하는 중입니다. 결과가 완전하지 않을 수 있습니다.
+
+Not connected to this computer.
+이 컴퓨터에 연결되지 않았습니다.
+
+Couldn’t copy “{}”
+‘{}’을(를) 복사할 수 없습니다
+
+No items
+항목 없음
+
+{} couldn’t be read: {}.
+{}을(를) 읽을 수 없음: {}.
+
+“{}” can’t be moved to the Trash: its path is too long.
+‘{}’은(는) 경로가 너무 길어 휴지통으로 옮길 수 없습니다.
+
+They couldn’t be read there.
+other: 호스트에서 읽을 수 없었습니다.
+
+They changed while they were read.
+other: 읽는 동안 변경되었습니다.

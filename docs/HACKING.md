@@ -113,8 +113,9 @@ like pixel alignment is.
    it isn't covered); a path is
    watched as given, so a caller makes a relative one absolute first
    (`std::path::absolute`); the items that changed in a folder come
-   with it, so a caller passes over what isn't its business; what a
-   change costs follows the change, not how much is followed: a folder
+   with it, so a caller passes over what isn't its business, and a
+   folder that comes alone (made again, or the kernel lost count) is
+   looked at whole; what a change costs follows the change, not how much is followed: a folder
    that comes or goes has only the paths at and under it looked at
    again, each folder watched is counted by the paths that want it, and
    a watch grows and shrinks by what changed, `Watch::add` and
@@ -29875,7 +29876,37 @@ confirmed.
 saying "0 items" with Empty Trash greyed out, until something else was
 emptied). One emptying of a Trash runs at a time, in whatever process: its
 turn is an exclusive `flock` on the Trash's own folder (`ops::trash_turn`),
-which the kernel lets go of when its process ends, however it ends. So a
+which the kernel lets go of when its process ends, however it ends. Before
+it swaps the two folders it waits until no program is moving an item into
+them or out of them (`olo_files::trash::hold_folders`): a host's daemon
+does that from the folders it opened, so what it put there after the swap
+would be deleted, and so would what is in a folder it had just put back.
+Tracker's own Move to Trash holds them too, from an item's record to its
+receipt (`move_to_trash_recorded`): an emptying that had taken the item
+with the others would give it back with another change time, and Undo
+wouldn't know it. So an emptying waits for a copy on its way to the Trash
+from another disk, till a Stop.
+That lock is another than the turn, on the folder named `info`, and an
+emptying has it only until what it deletes is out of the Trash. Where it
+can't be had
+(`info` can't be opened, or the disk has no locks) the Trash isn't
+emptied, and the alert says why. The wait can be long, so an
+emptying first notes each item in `files`: which it is and its change
+time. (An edit to a file inside a folder isn't seen: the folder itself
+doesn't change.) With the lock it looks again (`Worker::as_they_were`),
+and swaps only where all that is there is as it was noted. What came or
+changed since, or couldn't be looked at then or now, isn't moved, and
+neither is its record: moved out and back, both would have another change
+time, by which Undo of a Move to Trash knows them (`Receipt::claim`).
+There, and on a disk that can't swap two folders, the others are moved out
+one by one, each looked at again right before and after it moves
+(`Worker::move_each`, which knows the change its own move is to another
+name of the same file, but not an edit since). Its record is looked for
+before it moves, and is the only one that goes with it: where that can't
+be looked at, the item stays and the alert says why. Before a swap the folders that come in are locked
+as the others are. They are let go of with those, once whatever got there
+between the look and the swap, from a program that doesn't wait, is back
+with its record. So a
 `.emptying…` stage found while nobody holds the turn is one cut short:
 `ops::recover_trash` — as Tracker starts, off the window thread, and each
 emptying for the stages before its own (`put_back_stage`) — puts its items
@@ -29884,9 +29915,32 @@ turn, recovery touches nothing, and a second emptying waits (a Stop ends
 the wait). The walk changes a restricted folder's mode to empty it, and a
 crash would leave that: before it changes one, Empty Trash's walk writes
 the folder's own mode to its stage's `modes` file (`note_mode`: octal
-mode, a tab, the path under `files`, written through), and putting a stage
+mode, a tab, the path under `files`, written through, after a line that
+says which folder it is and the mode it is opened up to: `is`, the
+inode and that mode, with tabs; a daemon that opens one up to move it
+adds the name it has or gets in the Trash's own `files`, so it is looked
+for there too, and in every other stage, since an emptying swaps all of
+`files` into its own before it puts an older one back), and putting a stage
 back gives each folder its own mode again first, deepest first
-(`restore_modes`; never a path that climbs out of the stage).
+(`restore_modes`; never a path that climbs out of the stage, nor another
+folder, nor one somebody has given another mode since). An item with a
+folder that can't have its own stays in the stage with the file, for the
+next start. The first digit of a mode that was given back is then written
+over with an `x`, which no release reads as a mode, so a mode its owner
+gives that folder later stays. That is done once the disk has the modes.
+Where it fails, the folders are kept in memory (`Restored`) and it is
+tried again before the stage closes, which it doesn't while the disk
+can't say that it has them. Tracker and the daemon share this
+(`olo_files::trash::give_modes_back`). While that file can't be read, or
+is no regular file, everything in the stage waits. So does an item whose
+record can't be looked at (`Record::at`): only `NotFound`, or a name too
+long to have a record, means there is none. A record in a stage with no
+item there goes only where its item has gone: it is older than the stage
+(`has_gone_with_its_item`) and the Trash has no item of its name. Any
+other can be a daemon's, taken by its name as the item came, and goes back
+to `info`. A Tracker from
+before the `is` lines passes over them, and what one wrote without them
+is still read.
 
 **Moves count what was chosen, and Undo keeps what it couldn't do.** A
 move's totals are known before it starts (`Worker::measure_moves`): the
@@ -29943,7 +29997,8 @@ is never changed); the owner's bits added on that inode (`fchmodat2` with
 read, write and search (`0700`), so a `0555` folder of the person's
 becomes `0755` while it is emptied and one with no permissions at all
 (`0000`, `0300`) is emptied like any other; and a folder that survives a
-failure or a Stop has its own mode again (`OwnFolder::restore`). It
+failure or a Stop has its own mode again (`OwnFolder::restore`), but for
+one somebody has given another mode meanwhile, which keeps that. It
 unlinks the entries (a symlink goes as a link: nothing it names is
 opened, made writable or removed), and only where `unlinkat` says
 `EISDIR`/`EPERM` enters the child the same way and recurses — all by
@@ -29960,9 +30015,16 @@ in the Trash, restored, moved into a folder beside it, or put back by an
 emptying. Every such move is `olo_xdg::file::rename_new` (or
 `rename_new_from`), which on that refusal takes the folder as an
 `OwnFolder`, adds the owner's write bit for the rename alone and puts its
-own mode back after, moved or not (`moving_own_folder`); any other
+own mode back after, moved or not, unless its owner has given it another
+meanwhile (`moving_own_folder`); any other
 refusal — a parent that isn't writable, another user's folder — comes
-back as it was. Across disks the source's folders are made writable the
+back as it was. Where the disk fails to put the mode back, the folder
+goes back where it was and the move is refused with that error
+(`NotShut::undone`), so an error means that nothing moved. It goes back
+only while the name it was moved to is still its own, by its inode:
+another program may have put something else there, and that stays. A
+folder that can't go back has moved, which a caller with a journal of
+modes is told (`StillMoved`). Across disks the source's folders are made writable the
 same way before its leaves are let go of (`LocalSourceManifest::
 remove_verified`), and have their own mode again where they stay
 (BUG-39).
@@ -50788,7 +50850,9 @@ the light and the name a step further in.
   under the pop-up.
 - *A tight window* (under `TIGHT_WINDOW_H`, 270 points: a horizontal
   third) has no status line and no foot row, where New and the filter
-  would stand 4 points over the window's edge. The filter is a row
+  would stand 4 points over the window's edge. While something is said
+  of a File Manager's files (a copy that failed, an older host), the
+  status line is there to say it. The filter is a row
   under the pop-up, New is left to the menu bar and the list's own
   menu, and the stopped strip folds into the filter's menu, which has
   Show Stopped. With the host's warnings over it an idle filter folds
@@ -54575,7 +54639,8 @@ key a command on each key set, and none the desktop's
 (`app_keys`'s `one_key_presses_one_command_on_each_key_set`).
 Stage 2 browses: list, go in and out, Back and Forward, the four views,
 hidden files, Edit Location (⇧⌘G), and open a file (a copy, below).
-Request 145 adds uploads from the desktop. Find is stage 4's.
+Request 145 adds uploads from the desktop; #169, #183 and #189 add
+changes, Quick Look, Get Info and Find ("Changing a host's files", below).
 
 **The stream** (`olo_armada_proto::folders`): `FOLDERS {header}` on the
 daemon's socket, `AUTH TOKEN FOLDERS` and the header over QUIC,
@@ -54694,12 +54759,14 @@ appear. A drop into a closed child can open that folder if the
 original view is still in place.
 
 **The view in a pane** (`FolderWin::in_pane`, `InPane { within,
-within_full, changes, incoming_files, host }`): no menu bar, title or agent path of its
-own (the app's Files menu is `pane_menu("Files", "files:")`, its
+within_full, changes, incoming_files, looks, finds, host }`): no menu bar, title or agent path of its
+own (the app's Files menu is `pane_menu("Files", "files:", …)`, its
 commands sent on as `files:CMD`); Home goes to `within`; an address
 outside it is refused in words; what would leave the pane (a window,
-Terminal, Get Info, Find, the Desktop, the places) is never offered,
-and upload input is enabled by `incoming_files`. Nothing is dragged
+Terminal, the Desktop, the places) is never offered. Its app sets
+what it may do from the host's status: `changes` (new folders, names,
+the Trash, Undo), `looks` (Quick Look, Get Info), `finds` (Edit ▸
+Find…) and `incoming_files` (uploads). Nothing is dragged
 out of one that changes nothing (`drags_out`: a press on a row
 that moves draws a band, as past the rows), its paths being
 `armada://…`, which nothing it would be dropped on knows; closing it
@@ -54737,6 +54804,536 @@ writing (its mtime), and its PASS and FAIL lines name each change said
 a name that isn't UTF-8 is listed with its odd bytes replaced and may
 not open; the daemon's words are English, as the rest of its words
 are.
+
+### Changing a host's files, Quick Look and Find (#169, #183, #189)
+
+A host's File Manager changes the files it shows as Tracker does: New
+Folder, Edit Name, Duplicate, Copy, Cut and Paste, a drag between
+folders, Move to Trash, Restore and Empty Trash in the host's Trash, and
+Undo and Redo of each. It shows a file in Quick Look, an item in Get
+Info, and finds files with the host's own Find. Items go both ways
+between the host and this computer: an upload (above), or a drag or a
+paste out of the File Manager into a folder here. Only a person asks
+for any of it. Every ask goes on the folders stream, which the daemon
+opens only for a person's app (`access::may_use_home_files`); an agent's
+socket is refused.
+
+**On the host** (`crates/armada-core/src/home_changes.rs`,
+`home_trash.rs`, `home_take.rs`, `home_find.rs`). Each path is found
+from home's descriptor at the moment of the act (`Home::find`), and each
+act is one call on a folder held and one name: `mkdirat`, `renameat2`
+with `RENAME_NOREPLACE`, `openat` with `O_NOFOLLOW`, `symlinkat` and
+`unlinkat`. A link is moved, renamed, copied and trashed as the link and
+never followed out of home. A copy is made under the upload's temporary
+name and renamed into place once it is whole. A pipe, a socket or a
+device isn't copied: the answer lists it (`skipped`) and the rest goes
+on. A move to another disk of the host is a copy, written through to
+that disk (`fsync` on each item and its folder for a move of at most 64,
+since `syncfs` also waits for what every other program wrote; `syncfs`
+for more, on a descriptor opened before the first byte, since it says
+only what failed after that: `olo_files::kept::Written` and
+`few_written`, which an upload uses too; a few files are synced by the
+descriptors they were written with, since one opened later may hear
+nothing of a write that failed), and then removes only what it copied,
+and of that only what the copy still has: an item it passed over, one
+changed, renamed or added meanwhile, or one somebody has since taken out
+of the copy, stays with the folders it is in, and the answer names the
+item (`left`). Each original is first taken out of its folder into a
+hidden one of the daemon's (`Holder`, `remove_known`). There it is
+looked at once more, and so is its copy, which is found again from the
+destination folder down, through the same folders, and held until the
+original has gone. The original is looked at last, since the copy's disk
+can take its time to answer. Only then does it go. On a disk that can't
+keep other programs from writing to a
+file meanwhile (no leases) the two are read and compared. A program the
+daemon starts is a copy of it until it runs, with all the daemon had
+open, so a file just written here can look open to write in another: it
+is asked for again until every program being started runs
+(`kept::watch_starts`) and for a second more, and a record's lock is
+released and not only closed (`kept::Locked`). Stop is heard as they are
+read: that original goes back and the rest stay. What the daemon's end
+leaves in the hidden folder is given back at its next start, a file from
+deep in a folder to that folder, and a folder that was opened up to be
+emptied has its own mode again. Both go by which folder it was: another
+that has its name by then gets neither, and one somebody has given
+another mode since keeps that. What can't be done yet keeps the record
+for the next start. The hidden folder stays with it, empty, while a
+folder hasn't its own mode again. A disk that is mounted again has
+another number, and the daemon knows it by finding there what the record
+names; where it finds none of that, it changes nothing. A record, its
+name and the folder it is in are synced before anything is done that only
+the record says how to undo (`Recovery::through`). It goes once all that
+was done with it is written to the disk, at the end of a stopped move
+too, and once nothing has the upload's hidden name any more, which is
+looked for after that write. A Replace that is taken back keeps it while
+the file it replaced has that hidden name. Where a record stays, a
+`closed` line says which folders have their own modes again, and the next
+start leaves those alone. A line the disk had
+no room for, or that turned out not to be so, is cut off again before the
+next one is written. Where it can't be cut off its first byte is written
+over with an `x`, since the next to read it may be the daemon started
+again (`Recovery::take_back`), and such a line is passed over. One byte
+changes, so a crash leaves the line whole or crossed out. A folder that
+has to be opened up to come
+out of the hidden one has its mode written down first, with both places
+it can be in, and that line is cut off once the folder has its mode again
+(`Recovery::rename`), also where it hasn't come out. These records are `home-uploads/ID.v2` in the
+daemon's state. Earlier releases wrote `ID.json`, which is still read;
+an older daemon reads only those, and would remove the hidden folder
+with what was taken out into it. Where the disk can't confirm the copy,
+the copy is taken back and the original stays; a copy somebody has
+changed or added to by then stays too (`olo_files::kept` compares a tree
+with what was put there: which items, their sizes, and when each was
+written and changed, so an edit that keeps a file's size and date is
+still one; what a file is once it has its name counts as what was put
+there only if nothing could write to it as it was named). A name taken
+is never written over: the person answers the conflict (Stop, Skip,
+Replace, Keep Both). Replace applies to files, as an upload's does, and
+what it replaces goes to the host's Trash, its receipt in the answer.
+Writing that through to the disk can take long, so the item to be moved or
+copied is looked at again after it: where another has its name by then,
+what was replaced is put back and the other stays. A copy looks once more
+as it opens the item (`Copying::of`), since making the folder it is copied
+into is written through too. The folder an item goes to is looked for again
+as well, by its path, right before anything in it is moved or given a name
+(`Item::goes_there`, and an upload's `check_dest`), and the item once more
+after that. Where the folder isn't the one
+chosen any more, or is in the Trash by then, nothing is put there. Only
+Undo puts an item in the Trash that way: one that was moved out of its
+`files`, or of a folder in it. The ask has to name that folder by its path
+in the Trash, and it has to be there still. Where a folder has
+become a link to `files` or `info` since, Undo and Restore refuse to put
+anything back in it (`not_in_trash`): it would have no record there.
+The Trash is the account's freedesktop Trash (`~/.local/share/Trash`),
+its records written as Tracker writes them, so the host's own tools see
+the same items. It is made when it is first shown or used. `Trash`,
+`files` and `info` have to be real folders on one disk, opened with
+`O_NOFOLLOW` and used by descriptor; a link there is refused, and
+`~/.local` and `~/.local/share` may be links inside home. The Trash is
+said by its usual path then too (`Home::said_path`), whichever path it was
+asked for by: the pane knows its Trash by that one, for Restore and Empty
+Trash. `Home::in_trash` says what of the Trash an item found is, from one
+look for the folder the Trash is in. Where that can't be looked for it is
+an error, and nothing is changed. Its own
+folders can't be changed, nor an item in it or a record renamed. New
+Folder, Move, Copy, Duplicate and an upload are refused where their folder
+is the Trash or in it, through a link in home too
+(`changes::not_in_trash`): what they put there would have no record, or
+the one of another item. An `info`
+that has gone is made again where `files` is there.
+What moves an item into the Trash or out of it is an act of `Kept`
+(`Trash::kept`): `files` and `info` as they are at that moment, which
+Tracker's Empty Trash can't swap till it is dropped. Where the folders
+can't be opened and locked, nothing is moved. (On a disk that has no locks
+no emptying can have its turn, so there it goes on without.) It is held for
+the 64
+items that go together, for one Replace, for one item put back, restored
+or moved out, or by an upload from its records to its end. A removal goes
+by its turn, and finds the two folders again once it has that
+(`Trash::turn`). Tracker has the turn while it waits for whoever has a
+`Kept`, so nobody who has one waits for the turn. The records of
+items trashed together are written first and synced to disk in batches
+of 64, up to 16 at a time, before their items move, so a Trash of
+thousands doesn't wait for the disk once an item. The folder they are in
+is synced with them (`write_through`), or a power cut could leave an item
+in the Trash with no record. An item changed as it
+goes to the Trash comes back. Where it can't (another has its name, or
+its folder can't be written to) it stays in the Trash with its record,
+and the answer says so (`home_take::LEFT_IN_TRASH`). So it does where
+another program has put something else in its place in the Trash by then:
+that isn't moved out. A place kept for a Replace that wasn't used goes
+with the Trash's turn held (`Trash::drop_records`), and only where its
+item is neither in the Trash nor in a stage; once the upload stands only
+those whose place was taken go. A start does that also in a Trash that
+has `info` but has lost `files` (`Trash::left`). Put Back and
+Restore check the item and its record by their identities, and say which
+of those asked for aren't in the Trash any more (`Done { gone }`). Once
+an item is out, its record goes, and where that fails the item goes back
+to the Trash, but only while it still has the name it was given: whatever
+another program has put there stays, and so does the record. Only
+one looked for in a Trash that could be read, with no removal at work,
+counts as gone: a removal has its items out of `files` and may give them
+back, so Undo of one of those can be asked again. A record that names a
+place outside home is refused. Items are removed for good only from the
+Trash (`Delete` and `EmptyTrash`). An item first leaves `files` for a
+folder beside it, named and locked as Tracker names and locks its own
+(`.emptying`), so a Restore can't take it half removed. Then it is
+removed a folder at a time from held descriptors. What a stop or a crash
+leaves in `.emptying` goes back to the Trash, a folder that couldn't be
+written with the permissions it had. Those are written down in
+`.emptying/modes`, as Tracker writes them, before the folder is opened
+up, to be emptied or only to be moved, and where they can't be, it isn't
+and the item stays in the Trash or goes back. Before the first of them
+`.emptying` and the Trash are synced too, so the file can be found after a
+power cut. Writing them down takes a while, so what has the folder's name
+is looked at again before it moves (`file::moving_own_folder`). A line
+that isn't so, or
+isn't any more once a folder has moved and has its mode again, is cut off
+before anything else is written there or read from there, and the cut is
+synced or made again. Where it can't be cut off its mode is crossed out,
+by its first digit alone, and the line that says which folder it is of
+stays (`olo_files::trash::cross_out`): what stays
+there would be believed after a restart. While the
+disk doesn't let a folder have them again, its item stays in `.emptying`
+for the next removal or start to try. A folder that was opened up only to
+be moved can be in the Trash by then: Empty Trash and Delete refuse that
+one, with the reason. An item's record leaves the Trash
+after it, and where it can't, the item goes back to it. On the way back
+the record comes first, as a second name (`linkat`) of the one it had, so
+whatever ends that between the two, the next to put the item back finds
+which record is its own, Tracker too (`olo_files::trash::slots_of`). On
+a disk without hard links the record moves first, to the name it had. An
+item whose name another has by then waits in `.emptying`, with its
+record, until that name is free. A record in the Trash whose name
+an item has there is that item's, unless it is also kept for a free name.
+Where the removal knows which record its item had, or that it had none, it
+goes by that, whatever record lies beside the item.
+Empty Trash puts back what an
+earlier removal left and then takes it with the rest, also what another
+took after the items were counted. One that can't be put back is refused
+with the reason (`busy`), so the app keeps its Undo. An item that can't
+be removed, or looked at, stays and the others go. The
+first refusal is said once they have, by the daemon for an ask and by
+the app for all its asks. Stop ends it at once, also partway through
+listing a folder. While it puts back what an earlier removal left, the
+item on its way back is the last, and the others wait for the next
+removal or start. An item that is still being found a free name, and a
+folder that hasn't had its mode back, wait too. Emptying
+removes the records of the items it removed. A record with no item
+stays: it may be of one on its way there. Empty Trash asks first, with
+the host's own count of what goes: the pane leaves hidden items out. Its
+ask, `EmptyTrash { only }` (as many asks as they need, one after
+another), names each item the host listed then by its name in the Trash,
+its identity and the record it was put there with (`Trashed`, which has
+the name's own bytes for an item with no record whose name isn't UTF-8),
+and those
+of a Move to Trash still waiting. So what comes to the Trash after the
+question stays, a second name of a file listed then and an item put back
+and trashed again too. Where the host couldn't look at an item's record
+the ask names it without one (`Trashed::visit`): it stays, and the answer
+says why. An item with no record is told from another by
+when it last changed, and only what was seen in it as its removal began
+goes: each thing is matched with that right before it is unlinked, so
+one edited, added or put in another's place meanwhile stays, and the
+item goes back to the Trash. Where the ask names no items (`only: None`)
+one with no record goes only as it was at the very first look. An item that
+couldn't be looked at then stays, whatever record it has by the next, and so
+does what has been put in the Trash since. Each is known by its name there,
+its record and when that was written (`Began`): another name of the same
+file is another item, and a file put back, edited and trashed again has a
+new record. A record written for
+its name once it has
+left is another program's, so it goes back under the next free name. One
+an earlier removal had left out goes only as it was when Empty Trash
+first saw it there, its change time included, whatever record has its
+name in the Trash since and whatever name it comes back under. That first
+look counts even where the item's record couldn't be looked at then, with
+or without a record by the next look. An item that couldn't be looked at
+itself, or whose folder couldn't be listed, stays, also where another
+program has put it back by the next look: any item that wasn't in the
+Trash all along, by its change time, can be that one. A
+folder has its direct items compared before and after it is moved back,
+and it stays where one of them changed or can't be looked at. One that
+another program puts back meanwhile stays, since nothing tells whether it
+was edited. The item is refused where nothing could
+tell: a file that can't be read, or a folder in it that has something in
+it and can't be looked into. Removing one name
+of a file counts as a change of its other names, so each ask's `Done`
+says when that was (`relinked`) and the app's next one names them so.
+While another act on that host, or the download of a Cut, isn't done it
+gives no number. Each answer says what it placed, with identities
+(`Placed`, `TrashReceipt`), so Undo moves back only what this change
+made. A change stopped partway (`Cancel`) still answers with what it
+did.
+
+The asks (`olo_armada_proto::folders`): `MakeFolder`, `Rename`,
+`Transfer { op: copy | move | duplicate }` with `Conflicts` and
+`Choose`, `Return` (Undo of a move or a rename), `Trash`, `PutBack`
+(Undo of a Trash), `Restore`, `Delete`, `EmptyTrash` and `Find`. `Stat {
+details: true }` adds what Get Info shows (`Details`: created, owner and
+group, a folder's items counted up to 100,000, where a trashed item came
+from and when). A change names at most 10,000 items, in a line of up to
+16 MiB; the app refuses to send a longer one, in words. What the daemon
+says stays within a line the app reads (`MAX_SAID`): the names, places
+or receipts of a change of many items come in `Part`s before the
+`Conflicts`, `Done` or `Trashed` they are of (`Out::say_change`). A transfer
+looks for Stop at each item from the start: as they are found, given
+names and counted (`plan`). It says `Working` then too, but not while it
+waits for `Choose`. Every
+change that lasts says `Working` as it moves, at most four times a
+second, and every 20 seconds while it doesn't, since the app gives up on
+a host silent for 90 seconds. Changes run two at a time on a stream and
+Find one, each on its stream's worker pool. `DaemonStatus.home_changes`,
+`home_find` and `fs_make_folder` say what a daemon has: an older one's
+File Manager browses as before, with its changes dimmed and the reason
+said under the Files menu ("Update Olo on {host} to change files
+here.").
+
+A change of many items holds no descriptor for each of them. It is
+planned whole first (what each item is, the name it gets, the
+conflicts), and each item is found again from home at its own turn: one
+that is no longer the item planned is refused and left as it is. A copy
+goes 128 folders deep and a removal 256, since each level holds a
+descriptor. A refusal's words are the daemon's English, marked
+`/* words */` so `tools/dev/words` gathers them, and the app shows them
+with `words::of_said`. Each is a sentence that ends in one period: a
+system error in it is given one, another refusal in it brings its own
+(`every_refusal_ends_in_one_period`).
+
+**Find** looks names up in an index of home's file names
+(`olo_file_index`, the palette's): made at a host's first Find, kept up
+to date while any File Manager is open there, and let go ten minutes
+after the last one closes. It goes 64 folders deep
+(`olo_file_index::keep_to`; the palette's stops sooner), and it is asked
+only where it holds all that is in the folder searched and follows its
+changes (`Kept::answering`: walked whole, every folder of it read to its
+end and watched by the kernel; the question and the search are one look
+at the index), for two letters or more. The index leaves out what the
+account's global Git excludes name, as a walk does. They are read at
+each whole walk of the index and aren't watched. Everything else is
+found by walking: hidden and ignored files, one letter, a folder too
+deep or a home too large for the index, and any search before its first
+walk ends, which `FindProgress { indexing }` says: the window shows
+"Indexing the home folder on {host}. Results may be incomplete."
+Contents are read by `olo_find` on two threads, each folder and file
+opened from home's descriptor. A search whose threads can't start, that
+fails partway or that can't read a folder (one it may not read, below
+the one searched, is passed over) ends in `Step::Failed`, and the window
+says so: it is never told as one that found nothing. At most 5,000 hits
+come back, and a search cut off there says "The first 5,000 items found.
+Type more to narrow the search." The window is the folder view's
+(`olo_folder_view::find::FindWin`, moved out of Tracker with Get Info's
+`InfoWin`) over a `FindSource`: Tracker's `Local`, and Armada's
+`HostFind` (`file_manager_calls.rs`), whose In: pop-up offers the host's
+home and the folder the File Manager shows.
+
+**Downloads to this computer** (`FileAsk::HomeTake`, `home_take` and
+`apps/armada/src/home_download.rs`). A drag or a copy of a host's items
+offers a promise (`olo_kit_base::promise`, the type
+`application/x-olo-promise`) beside their `armada://` addresses. The
+promise's socket is in a `0700` folder of the runtime folder, and a
+claim names a full path with nothing to resolve in it. A drag's token is
+used once and runs out after ten minutes, a Cut's is used once within a
+day, and a Copy's works at each paste for a day or till the next Cut or
+Copy. A paste that comes later says to copy the items again. The app the
+items are dropped or pasted in claims it with the folder they go to (its
+raw bytes, so a name that isn't UTF-8 works). A folder that isn't there,
+that this account can't write in, or whose disk doesn't answer within 8
+seconds is refused, and the token is good again. Each claim has a thread
+of its own, so no other waits for that. At most 16 are asked about at
+once, and a folder that doesn't answer is one of them until it does.
+Armada says yes, and downloads them on the host's worker once the
+claimant says go, with progress and Stop in the File Manager. A claimant
+that gives up before that gets nothing, and a Cut it had asked for can
+be pasted again. The host lists the items as a manifest first, then
+sends each file with its SHA-256. The app refuses a manifest with any
+entry outside its item or inside one listed as a link or a file, one
+that lists an item it didn't ask for (a host asked for `report.pdf`
+could otherwise add a `.bash_profile` beside it), and one that needs
+more room than the destination's disk has free. One file arrives in
+sight, as a browser's download does: it is written as `NAME.crdownload`,
+made new (`O_EXCL | O_NOFOLLOW`), with `user.olo.expected_size` on it,
+so Tracker shows how far along it is. Where something has that name
+already (Chrome fetching a file of the same name) the file and its
+partial take the next free name. The mark is taken off before the file
+gets its own name. A folder, or several items, are made in a hidden
+staging folder in the destination (`.olo-download-…`), each item under
+its number in the manifest (two items of one name both arrive), a folder
+at a time from descriptors opened with `O_NOFOLLOW | O_DIRECTORY`, the
+links last. Each item is moved into place whole with `RENAME_NOREPLACE`.
+On a disk without it (NFS, some FUSE ones) a file gets a second name and
+loses its first, and a folder takes the place of an empty one made to
+keep its name, in one rename. Nothing is placed until every file listed
+has come, or the host has said that it changed as it was read. Stop, a
+broken stream, a `Done` before the last file or a SHA-256 that differs
+removes the partial file or the staging. Stop is heard between items as
+they are placed too, and what was placed by then is kept and said.
+Replace sends the file there to this computer's Trash, if it is still
+the file the person was asked about; another one there by then stays,
+and the download takes the next free name. Where the download can't be
+put in place after that, the file comes back from the Trash. An item
+pasted onto itself (the host is this computer) stays as it is.
+
+*A Cut's originals.* Once every item came whole and this computer's disk
+has it (`few_written`, or `syncfs`), the app asks `LetGo` on the
+download's own stream, 64 items at a time, for those whose copies are
+still here as they were put in place, with all the host listed in them
+and nothing else, each a folder, a file or a link as it was sent, each
+link with its words and each file with the bytes of the SHA-256 it came
+with: they are read again, and looked at once more right before the host
+is asked. After a Stop no more are read or asked for. The host kept note
+of what it sent (each entry's device, inode, size and times). It reads
+each item again and moves it to its Trash only if all of that is
+unchanged and nothing was added, and says `Went` with a receipt, which
+Undo puts back, or `Stayed` with why. The status line names what stayed.
+An original that changed as it went and couldn't go back
+(`LEFT_IN_TRASH`) counts as one that went: the Cut is used up, Undo
+leaves it, and the status line and a notification say that the newer
+version is in the host's Trash. If the connection ends meanwhile it says
+that some may still be there, since the last 64 aren't known.
+
+What didn't come is said in the status line and in a desktop
+notification, "Couldn’t copy “{name}” from {host}": one reason for all
+of it by itself ("It couldn’t be read there."), two or more each with
+the items it is of.
+
+*A crash partway.* While a download runs, a record in Armada's state
+folder (`armada-downloads/ID.json`) names what it makes, and holds a
+lock that ends with the process. Armada reads the records as it starts
+and before each download (`home_download::recover`): one whose lock is
+free is of a download that never ended, and what it names is removed.
+The partial file or the staging folder carries a random tag in an
+attribute (`user.olo.download`), which is in the record too and is taken
+off with the size as the item gets its name. On a disk without
+attributes it is known by its inode and birth time. Where neither can be
+told, it stays and only the record goes. So one the person renamed
+stays, and so does another item under its name. Nothing is looked for by
+a pattern, and a file among the records that isn't one stays. A record
+of a disk that isn't here is kept until it is: the folder at its path is
+then missing, or another disk's (an empty mount point). An upgrade in place waits
+for downloads to end (`upgrade_waits_while`).
+
+A paste of this computer's files that were cut uploads them, then moves
+them to this computer's Trash: each one that is still as it was when it
+was listed for the upload. It is compared again once it is in the Trash,
+and one written in meanwhile comes back. What changed since stays and is
+named.
+
+*What an upload replaces* goes to the host's Trash, never away. The host
+writes the Trash record and a line in the upload's own record, both
+synced, then exchanges the two files and moves the old one to the Trash.
+Where another item has the name kept for it there by then, the next name
+is kept and a second line says so before the file moves. A failure
+exchanges them back, and `recover` does the same after a crash
+between the two, unless the new file has been edited by then: both stay.
+The Trash records kept for nothing are removed, and the Trash's `info`
+synced, before the upload's own record goes.
+A record whose folder can't be opened now, or the Trash, is kept for the
+next start.
+The host syncs the disk before the files get their names and again
+before it says `Committed`. Where the second fails, what it placed is
+taken away again, except an item somebody has changed or added to. It
+sends a space now and then while it does, so the app doesn't give it up
+as silent.
+
+**In the app** (`home_ops.rs`, `home_look.rs`, `file_manager_calls.rs`).
+Each host has one worker for its changes, so they run in order and none
+waits silent past the stream's 90 s. What is asked of a host is asked of
+one connection to it (`file_manager::Scope`: the host's id and a number,
+kept over an automatic reconnect). Disconnect, or an edited address,
+ends the scope, and with it the changes and uploads waiting, the
+promises, the items on the clipboard, the Empty Trash question, Undo,
+Quick Look and the host's Get Info and Find windows. A listing or a
+change that an old connection says late is dropped, and so are files
+pasted or dropped under it whose names the clipboard gives only now
+(`FolderAsk::Incoming { connection }`, `Holder::connection_of`). A
+change's row is the upload's, under the view: what it does, a neutral
+bar and figures, and Stop (Escape too). It shows once a change has gone
+on for 250 ms, one that ends sooner shows nothing, and a queued change
+shows as queued. A download still being listed has an empty bar and the
+number of items so far. Conflicts ask with the upload's alert, titled
+for the change. Undo keeps an `olo_kit::undo::History` a host, named for
+each change (Edit ▸ Undo Move to Trash), and forgets it with the host's
+stream. A step leaves the history once it has changed something: one
+stopped in the queue, or refused, can be asked again. One stopped after
+an item of it was refused says why that item stayed. A step that only
+put items in the Trash leaves it too once Empty Trash has removed them,
+and one that did more passes over what is gone for good and takes back
+the rest. An item it puts back over another moves that one to the Trash
+as its own turn comes, and puts it back where it was if the item doesn't
+come. What an item had replaced comes back as soon as that item has gone
+from its place, though a later one can't go. A Cut names its items by
+the identities their rows showed as they were cut, and one paste has it
+at a time (`file_manager::paste_of`, `CutHeld`): a second paste while
+the first moves them does nothing, one that moved nothing leaves the Cut
+there to paste, and after one that did the clipboard has the items where
+they are, to copy, unless something was copied since
+(`clipboard::replace_own`). A paste takes only what this Armada last
+copied or cut over the connection the host has now. The Edit menu has
+Undo and Redo, then Cut before Copy and Paste, while a File Manager is
+shown; Edit ▸ Find… opens Find on the host. The keys of the Files menu's
+new items are the ⌥⌘G group (New Folder N, Quick Look Y and Space, Get
+Info I, Edit Name E, Duplicate D, Redo Z), Undo ⌘Z, Cut ⌘X, and Delete
+moves the selection to the Trash while the list has the keyboard. Delete
+isn't in `app_keys`, so a field keeps it.
+
+Quick Look shows a host's file in the Viewer (`olo_kit::look`,
+`olo-viewer --look --view-only --follow --over=HANDLE`) once a copy of
+it is here. The Viewer only shows it (`Look::open_copy`), a file of this
+computer's own daemon too: an edit would go into a copy about to be
+removed. Save, Revert to Saved, the Image menu, Trim, Edit Video, a
+PDF's fields and its Sign, Text and Draw, Open, Open in Tracker and Play
+On are dimmed. Copy, Find, the zoom, playback, Save As and Export
+Flattened PDF work, the last two from the person's home folder and under
+the file's own name. Either asked for while its panel is open brings
+that panel forward. Save As in the file's own format copies the file,
+and refuses if it is no longer the one the look opened, or is written
+while it is copied. A file of up to 16 MiB is downloaded as soon as it
+is selected, a larger one when the person presses Download, at any size
+the cache's disk has room for. Until then, and for a folder, a link out
+of home, a broken link or a program (never downloaded, never run), a
+card of the app's own says what it is (the list's own kind, its size and
+when it was changed), how far the download has come, or why it failed.
+What an item is goes by the list's kind, not by its execute bits: a
+script or a photo from a disk that marks every file runnable is shown.
+It follows the selection and gives up a download no longer wanted. Each
+copy is in a `0700` folder of its own in the cache
+(`armada-look/ID/NAME`, the file `0600`), removed once the Viewer needs
+it no longer: it says `showing PATH` as it goes on to the next, which it
+does with no save under way. Put away, the Viewer hears the end of its
+stdin, closes the Save As panel if it is still open, ends a save it has
+begun and then goes; it is never killed. The app waits for none of it. Each Viewer holds a lock on the folder of
+the copies (`home_look::Copies`), as a run that keeps any does, and what
+a run that has ended left is cleared by a later one when nothing holds
+the lock. A file of this computer's own daemon is here already, so the
+Viewer opens the file itself, at any size. Get Info is the folder view's
+window with the host's `Details`; Host is left out for this computer's
+own items.
+
+A drop inside a File Manager (`FolderWin::drop_into`) is taken as Tracker
+takes one: the host's own items are moved, or copied with ⌥, and this
+computer's files are uploaded. Another host's items, and anything over
+the host's Trash, are refused while they are dragged. A host's items
+arrive as `armada://` addresses, which `Dropped::paths` doesn't read:
+read a drop of them with `items::dropped_paths`.
+
+**The host folder picker** (`remote_folder_dialog.rs`) has New Folder at
+the left of its foot. The name is typed in a row of its own, and the
+folder is made when Return takes it (`Request::FsMakeFolder`, only
+inside the host's home) and selected in the list that comes back. Where
+the list leaves it out (its name starts with a dot) the picker goes into
+it, so Choose takes it. A name typed is made as it is (`exact`) or
+refused when another item has it; Escape keeps the name given, "New
+Folder", which takes the next free one ("New Folder 2"), as the file
+panels' New Folder does. Choosing another row takes the name typed;
+going to another folder gives it up. A dialog that takes the folder
+chosen keeps its path to the letter, a space at the end of its name too,
+and trims only what a person typed (`path_in`). The button is dimmed
+with the reason outside home and with an older daemon. The kit's Save
+and Folder panels have New Folder too (⇧⌘N): the folder is made at once
+and its name edited in its row; Save goes into it, and Folder leaves it
+selected, or goes into it where the list leaves it out. Select or Save
+pressed while the folder is being made or given its name waits for that,
+and Select chooses the folder even when a listing still under way is
+without it. Choosing another row, or going to another folder, also takes
+the name, and the panel stays with what the person chose.
+
+A name refused, in the picker, the panels or a File Manager's Edit Name,
+is said and is there to edit again with all of it selected, while the
+person is still at that item. Where they chose another row since, or in
+a File Manager went to another folder, it is only said. A panel that
+shows another folder by then says nothing: the reason is about "this
+folder".
+
+Tests: `jato test -p olo-armada-core --lib -- home_files` (each act's
+scope, a link never followed, a swap for a link during an act,
+conflicts, Undo's identities, the Trash's records, downloads and Find);
+in the app, `jato test -p olo-armada --bin olo-armada home_download` (a
+hostile manifest writes nothing outside the destination, a file arriving
+in sight, what a crash left) and `home_ops` (a File Manager's changes
+against a daemon that is really there, with what passes between them
+held, changed or cut off at a chosen point); and the promise's own
+(`jato test -p olo-kit-base promise`).
 
 ### A mark that turns (ARMADA-HOST-13, 2026-12-08)
 

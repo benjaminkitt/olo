@@ -29,6 +29,9 @@ mod fleet;
 mod file_manager;
 mod file_manager_pane;
 mod glibc_compat;
+mod home_download;
+mod home_look;
+mod home_ops;
 mod home_upload;
 mod host_dialog;
 mod host_setup;
@@ -543,6 +546,17 @@ enum Msg {
     /// A file manager's view asked something, or folders followed changed.
     FileManager(crate::file_manager::Told),
     HomeUpload(home_upload::Told),
+    /// A change of a host's files (`home_ops`) said how it goes.
+    HomeOp(home_ops::Told),
+    /// Empty Trash asked in File Manager `.0`: what its host's Trash holds, or why it
+    /// couldn't say.
+    HomeTrashListed(u64, file_manager::Scope, Result<home_ops::InTrash, String>),
+    /// Empty Trash on a host, confirmed in File Manager `.0`, of what was asked about.
+    HomeEmptyTrash(u64, file_manager::Scope, home_ops::InTrash),
+    /// Quick Look on a host's file (`home_look`).
+    HomeLook(home_look::Told),
+    /// The handle the app's window is exported as (for Quick Look's Viewer over it).
+    Exported(Option<String>),
     /// A while after a host's last file manager closed: its stream let go, if none has
     /// been opened since.
     FileManagersGone(String),
@@ -1132,6 +1146,17 @@ struct ArmadaApp {
     /// The file managers open, in the order opened: a host's home each, in a folder view.
     file_managers: Vec<crate::file_manager::FileManager>,
     home_uploads: Vec<home_upload::Upload>,
+    /// The changes of hosts' files running or waiting.
+    home_ops: Vec<home_ops::Op>,
+    /// Undo and Redo of each host's files, while it is connected.
+    host_undo: std::collections::HashMap<String, olo_kit::undo::History<home_ops::Change>>,
+    /// Quick Look on a host's file, while it shows.
+    home_look: Option<home_look::Looking>,
+    /// The Get Info and Find windows of hosts' files, by their views' ids.
+    host_windows: Vec<home_look::HostWindow>,
+    /// The handle the window is exported as, once asked and said.
+    exported: Option<String>,
+    export_asked: bool,
     /// The one shown where an agent's terminal shows, when one is chosen in the side list.
     selected_files: Option<u64>,
     /// Whether the file managers show hidden files (View ▸ Show Hidden Files of each).
@@ -1546,6 +1571,12 @@ impl ArmadaApp {
             sidebar_folds,
             file_managers: Vec::new(),
             home_uploads: Vec::new(),
+            home_ops: Vec::new(),
+            host_undo: Default::default(),
+            home_look: None,
+            host_windows: Vec::new(),
+            exported: None,
+            export_asked: false,
             selected_files: None,
             hidden_files: saved.as_ref().is_some_and(|s| s.hidden_files),
             program_list: ListModel::new(false),
@@ -3118,7 +3149,7 @@ impl ArmadaApp {
             });
         }
         for (idx, fm) in self.project_file_managers().enumerate() {
-            let name = if fm.place == "~" { olo_kit::words::tr("Home").to_owned() } else { fm.place.rsplit('/').next().unwrap_or(&fm.place).to_owned() };
+            let name = fm.name();
             out.push(TreeRowInput {
                 key: RowKey::Files(fm.id),
                 parent: None,
@@ -4095,17 +4126,25 @@ impl ArmadaApp {
         let files_shown = self.tab == MainTab::Agent && self.shown_file_manager().is_some();
         let edit_field = self.edit_field(cx);
         let editing_field = edit_field.is_some();
+        // (Of the file manager shown: whether Cut acts on its items.)
+        let mut cut_files = false;
         let (copy, paste, select_all) = match edit_field {
             Some(target) => target.edit_state(cx),
             None if let Some(reader) = self.focused_reader(cx).map(|r| r.read(cx)) => (!reader.selected_text().is_empty(), false, !reader.text().is_empty()),
             None if self.focused_reference_agent(cx).is_some() => (true, false, false),
             None if self.vault_details_copyable(cx).is_some() => (true, false, false),
             // (A file manager shown: its location's field takes Copy and Paste while it is
-            // edited; Select All selects its items.)
-            None if files_shown => {
-                let editing = self.shown_file_manager().is_some_and(|f| f.view.read(cx).editing_location());
-                let file_paste = self.shown_file_manager().is_some_and(|f| self.files_can_upload(&f.host)) && home_upload::offer_has_files();
-                (editing, if editing { olo_kit::clipboard::has_text() } else { file_paste }, true)
+            // edited, its items else; Select All selects its items.)
+            None if let Some(fm) = self.shown_file_manager().filter(|_| files_shown) => {
+                let view = fm.view.read(cx);
+                if view.editing_location() {
+                    (true, olo_kit::clipboard::has_text(), true)
+                } else {
+                    let (cut, copy, paste) = view.pane_clipboard();
+                    let changes = self.files_can_change(&fm.host);
+                    cut_files = cut && changes;
+                    (copy && changes, paste && self.files_can_upload(&fm.host) && home_upload::offer_has_files(), true)
+                }
             }
             // (The keyboard in a pin's attach block: Paste attaches files or a picture there.)
             None if self.tab == MainTab::Pins && self.pins_pane.attach_keyboard.is_some() => (false, crate::transfers::offers_files(), false),
@@ -4123,7 +4162,16 @@ impl ArmadaApp {
         let active_bar = self.active_message_bar(cx);
         let earlier_msg = active_bar.is_some_and(|from| self.can_step_history(from, -1));
         let later_msg = active_bar.is_some_and(|from| self.can_step_history(from, 1));
-        let edit_menu = Menu::new("Edit").item("Copy", "terminal.copy").key("c").enabled(copy).item("Paste", "terminal.paste").key("v").enabled(paste);
+        let edit_menu = Menu::new("Edit");
+        // (A File Manager shown: Undo and Redo of its host's changes, named for them, and
+        // Cut before Copy, as Tracker's Edit menu has them.)
+        let edit_menu = if files_shown && !editing_field {
+            let (undo, redo) = self.host_undo_names();
+            olo_kit::undo::edit_items_as(edit_menu, undo.as_deref(), redo.as_deref(), ("files.undo", "files.redo")).separator().item("Cut", "files.cut").key("x").enabled(cut_files)
+        } else {
+            edit_menu
+        };
+        let edit_menu = edit_menu.item("Copy", "terminal.copy").key("c").enabled(copy).item("Paste", "terminal.paste").key("v").enabled(paste);
         let edit_menu = if files_shown && !paste { self.upload_menu_note(edit_menu) } else { edit_menu };
         // (Select None, over Activity's list: Escape never lets its selection go.)
         let activity_shown = self.tab == MainTab::Activity && !editing_field;
@@ -4137,7 +4185,11 @@ impl ArmadaApp {
             .separator()
             .item("Find…", "edit.find")
             .key("f")
-            .enabled(!self.is_disconnected() && !self.connecting);
+            .enabled(if files_shown {
+                self.shown_file_manager().is_some_and(|f| crate::file_manager::scope(&f.host).is_some_and(|scope| crate::file_manager::calls::reached(&scope)))
+            } else {
+                !self.is_disconnected() && !self.connecting
+            });
         // (Find in Pins again, on the Pins tab: Find Previous has no key, since a terminal's
         // window can't tell ⇧⌘G from ⌘G; ⇧Return in the bar and its back button step back.)
         let edit_menu = if self.tab == MainTab::Pins {
@@ -4289,10 +4341,11 @@ impl ArmadaApp {
 
         // (While a file manager is shown, its own menu: what it does, as Tracker's window has
         // it, and closing it.)
+        let note = self.files_change_note(cx);
         let files_menu = self.shown_file_manager().filter(|_| self.tab == MainTab::Agent).map(|fm| {
-            self.upload_menu_note(fm.view.read(cx).pane_menu(olo_kit::words::tr("Files"), "files:").separator().item("Upload…", "files.upload").enabled(self.files_can_upload(&fm.host)))
-                .separator()
-                .item("Close File Manager", "files.close")
+            let can_upload = self.files_can_upload(&fm.host) && fm.view.read(cx).pane_takes_items();
+            let upload = |menu: Menu| self.upload_menu_note(menu.item("Upload…", "files.upload").enabled(can_upload));
+            fm.view.read(cx).pane_menu(olo_kit::words::tr("Files"), "files:", upload, note.clone()).separator().item("Close File Manager", "files.close")
         });
         let mut all = vec![armada_menu, edit_menu];
         if jobs_shown {
@@ -5819,6 +5872,13 @@ impl View for ArmadaApp {
             "terminal.new" => self.message(Msg::NewTerminal(None), cx),
             "files.new" => self.message(Msg::NewFileManager, cx),
             "files.upload" => self.choose_home_upload(cx),
+            "files.undo" => self.host_undo_redo(false, cx),
+            "files.redo" => self.host_undo_redo(true, cx),
+            "files.cut" => {
+                if let Some(fm) = self.shown_file_manager() {
+                    fm.view.update(cx, |v, cx| v.run("cut", cx));
+                }
+            }
             "files.close" => {
                 if let Some(id) = self.selected_files {
                     self.close_file_manager(id, cx);
@@ -5891,6 +5951,18 @@ impl View for ArmadaApp {
             }
             "pins.next-comment" if self.tab == MainTab::Pins => self.next_new_comment(cx),
             "pins.next-ask" if self.tab == MainTab::Pins => self.next_pin_that_asks(cx),
+            // (A File Manager shown: Find on its host.)
+            "edit.find" if self.tab == MainTab::Agent && self.shown_file_manager().is_some() => {
+                if self.status.as_ref().is_some_and(|s| s.home_find) {
+                    self.open_host_find(cx);
+                } else if let Some(host) = self.shown_file_manager().map(|f| f.host.clone()) {
+                    let why = match self.host_in_sentence(&host) {
+                        Some(name) => olo_kit::tr!("Update Olo on {} to find files.", name),
+                        None => olo_kit::tr!("Update Olo on this computer to find files.").to_owned(),
+                    };
+                    self.say(why, true, cx);
+                }
+            }
             "edit.find" => {
                 if self.is_disconnected() || self.connecting {
                     return true;
@@ -6109,7 +6181,10 @@ impl View for ArmadaApp {
         let tool_menus = menus.clone();
         let menu_bar = MenuBar::said(cx, menus, Self::menus, olo_kit::menu::on_command, true);
 
-        let show_status_bar = win_h >= 270.0;
+        // (In a horizontal third a File Manager has the line while something is said: what
+        // stopped a copy, or an older daemon with no Find, was said nowhere there.)
+        let said_of_files = self.toast.is_some() && self.tab == MainTab::Agent && self.shown_file_manager().is_some();
+        let show_status_bar = win_h >= 270.0 || said_of_files;
         let tight_v = win_h < TIGHT_WINDOW_H;
 
         // (Folded, no panel is round the page; in one, the panel's foot puts the page's
@@ -6243,6 +6318,7 @@ impl View for ArmadaApp {
 
         // Full-width compact BeOS status strip (22pt); omitted on ultra-short horizontal thirds (<270pt)
         // so 1280×800 horizontal-third tiles keep full readable terminal rows even with alerts open.
+        // (All but a File Manager's while something is said of its files: `said_of_files`.)
         // (Its words on the page's own edge where nothing is beside the page: the page's text,
         // an upload's above it, and the status line's start at one place.)
         let status_inset = if matches!(panes, Panes::Rest) { m::SPACING } else { m::WINDOW_INSET };
@@ -8362,19 +8438,38 @@ impl ArmadaApp {
             }
             Msg::CopyAgentReference { text, handle } => self.copy_agent_reference(text, &handle, cx),
             Msg::HomeUpload(told) => self.home_upload_told(told, cx),
+            Msg::HomeOp(told) => self.home_op_told(told, cx),
+            Msg::HomeTrashListed(win, scope, listed) => self.confirm_empty_host_trash(win, scope, listed, cx),
+            Msg::HomeEmptyTrash(win, scope, listed) => self.empty_host_trash(win, scope, listed, cx),
+            Msg::HomeLook(told) => self.home_look_told(told, cx),
+            Msg::Exported(handle) => self.exported = handle,
+            Msg::FileManager(crate::file_manager::Told::Command(win, command)) => {
+                if command == "upload" && self.selected_files == Some(win) {
+                    self.choose_home_upload(cx);
+                }
+            }
+            Msg::FileManager(crate::file_manager::Told::Claimed(claimed)) => {
+                if let Some((scope, paths, cut, claim)) = claimed.take() {
+                    self.promise_claimed(scope, paths, cut, claim, cx);
+                }
+            }
             Msg::FileManager(crate::file_manager::Told::Asked(source, handed)) => {
                 if let Some(ask) = handed.take() {
                     self.file_manager_asked(source, ask, cx);
                 }
             }
-            Msg::FileManager(crate::file_manager::Told::Changed(changes)) => {
-                for fm in &self.file_managers {
+            // (Not where the host is another computer by now.)
+            Msg::FileManager(crate::file_manager::Told::Changed(scope, changes)) if scope.is_current() => {
+                for fm in self.file_managers.iter().filter(|fm| fm.host == scope.host) {
                     fm.view.send(cx, olo_folder_view::folder::FolderMsg::Changed(changes.clone()));
                 }
+                self.host_windows_changed(&scope, &changes);
             }
+            Msg::FileManager(crate::file_manager::Told::Changed(..)) => {}
             Msg::FileManagersGone(host) => {
                 if !self.file_managers.iter().any(|f| f.host == host) {
                     crate::file_manager::let_go(&host);
+                    self.forget_host_undo(&host);
                 }
             }
             Msg::NewFileManager => {
@@ -11080,6 +11175,15 @@ fn main() {
     let restored: Option<SavedWindowState> = olo_kit::restored_state().and_then(|s| serde_json::from_str(&s).ok());
 
     olo_kit::run(APP_ID, move |_app| {
+        // (A new version waits for a download to end: it would begin without it.)
+        olo_kit::upgrade_waits_while(home_ops::downloading);
+        // What a download left that a crash cut short, and a run that ended as its Viewer
+        // did, removed off the looper.
+        let config::AppFiles { downloads, looks, .. } = config::AppFiles::the_accounts();
+        std::thread::spawn(move || {
+            home_download::recover(&downloads);
+            looks.clear();
+        });
         // Apply standalone theme AFTER `olo_kit::run` invokes `theme::init()` so it is never overwritten!
         if let Some(mode) = standalone_mode {
             theme::set_standalone_mode(mode);
@@ -15375,18 +15479,69 @@ mod tree_rows {
     /// after its first listing is read: in every listing after, and told to a stream that
     /// follows the folder as it is made, as a host's watch tells it.
     fn folders_host_making(sock: &std::path::Path, made_in: Option<&'static str>) {
-        use olo_armada_proto::folders::{FolderAsk as Ask, FolderItem, FolderSaid as Said, ItemKind};
+        folders_host_serving(sock, made_in, None);
+    }
+
+    /// [`folders_host_making`], which with `gets` serves its files too (every file "twelve
+    /// bytes"), each path asked told there. (Its folder `kinds`, which no listing names, holds
+    /// one of each: a photo and a script kept 755, a program, a link out and a broken one.)
+    /// It renames nothing (every name is taken); and of what is downloaded, it can't read an
+    /// item called `unread…`, and one called `changed…` changes as it is read.
+    fn folders_host_serving(sock: &std::path::Path, made_in: Option<&'static str>, gets: Option<mpsc::Sender<String>>) {
+        use olo_armada_proto::files::{FILES_HEADER, FileAnswer, FileAsk, FileHeader};
+        use olo_armada_proto::folders::{FolderAsk as Ask, FolderItem, FolderSaid as Said, Ident, ItemKind, Visit};
+        use sha2::Digest as _;
         use std::io::{BufRead, Write};
         let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
         let made = Arc::new(std::sync::atomic::AtomicBool::new(false));
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let made = made.clone();
+                let (made, gets) = (made.clone(), gets.clone());
                 std::thread::spawn(move || {
                     let mut out = stream.try_clone().unwrap();
                     let mut lines = std::io::BufReader::new(stream).lines();
+                    let first = lines.next().and_then(Result::ok).unwrap_or_default();
+                    let files = first.strip_prefix(FILES_HEADER).map(|header| serde_json::from_str::<FileHeader>(header.trim()).unwrap().ask);
+                    if let Some(FileAsk::HomeTake {}) = &files {
+                        use olo_armada_proto::files::home_take::{Ask as Take, Entry, Kind, Reply, Skip};
+                        let _ = out.write_all(format!("{}\n", serde_json::to_string(&FileAnswer::go_on()).unwrap()).as_bytes());
+                        let mut say = |reply: Reply| drop(out.write_all(format!("{}\n", serde_json::to_string(&reply).unwrap()).as_bytes()));
+                        let mut asks = lines.map_while(Result::ok).map(|line| serde_json::from_str::<Take>(&line).unwrap());
+                        let names: Vec<Vec<u8>> = asks.by_ref().map_while(|ask| if let Take::Item { path, .. } = ask { Some(path.rsplit('/').next().unwrap().into()) } else { None }).collect();
+                        let mut sent = Vec::new();
+                        for (root, path) in names.into_iter().enumerate() {
+                            if path.starts_with(b"unread") {
+                                say(Reply::Skipped { root, path, why: Skip::Unreadable });
+                            } else {
+                                sent.push(path.clone());
+                                say(Reply::Entry(Entry { root, path, kind: Kind::File { size: 0, executable: 0 }, ident: None }));
+                            }
+                        }
+                        say(Reply::EndManifest);
+                        if asks.any(|ask| matches!(ask, Take::Start)) {
+                            for (entry, name) in sent.iter().enumerate() {
+                                if name.starts_with(b"changed") {
+                                    say(Reply::Changed { entry });
+                                } else {
+                                    say(Reply::File { entry, size: 0 });
+                                    say(Reply::Digest { sha256: sha2::Sha256::digest(b"").iter().map(|b| format!("{b:02x}")).collect() });
+                                }
+                            }
+                            say(Reply::Done);
+                        }
+                        asks.for_each(drop);
+                        return;
+                    }
+                    if let (Some(gets), Some(FileAsk::HomeGet { path })) = (gets, files) {
+                        let _ = gets.send(path);
+                        let bytes = b"twelve bytes";
+                        let sha256 = sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+                        let answer = |sha256| format!("{}\n", serde_json::to_string(&FileAnswer { ok: true, size: bytes.len() as u64, sha256, ..FileAnswer::default() }).unwrap());
+                        let _ = out.write_all(&[answer(None).as_bytes(), bytes, answer(Some(sha256)).as_bytes()].concat());
+                        return;
+                    }
                     // (A folders stream's header, or nothing: this host serves no other.)
-                    if !lines.next().and_then(Result::ok).is_some_and(|l| l.starts_with("FOLDERS ")) {
+                    if !first.starts_with("FOLDERS ") {
                         return;
                     }
                     let mut say = |said: Said| out.write_all(format!("{}\n", serde_json::to_string(&said).unwrap()).as_bytes()).is_ok();
@@ -15401,11 +15556,17 @@ mod tree_rows {
                         mode: if kind == ItemKind::Folder { 0o40755 } else { 0o100644 },
                         ..FolderItem::default()
                     };
+                    let kinds = || {
+                        let link = |name: &str, kind, to: &str| FolderItem { mode: 0o120777, link: Some(to.into()), ..item(name, kind) };
+                        let mut items = ["harbour.jpg", "deploy.sh", "tide-sync"].map(|name| FolderItem { mode: 0o100755, ..item(name, ItemKind::File) }).to_vec();
+                        items.extend([link("Drawings", ItemKind::Out, "/srv/drawings"), link("Old plan", ItemKind::Broken, "plans/2019.pdf")]);
+                        items
+                    };
                     let mut followed: Vec<String> = Vec::new();
                     for line in lines.map_while(Result::ok) {
                         let Ok(ask) = serde_json::from_str::<Ask>(&line) else { return };
                         let said = match ask {
-                            Ask::List { id, dir, .. } => {
+                            Ask::List { id, dir, hidden } => {
                                 let mut items = match dir.as_str() {
                                     "" => vec![
                                         item("src", ItemKind::Folder),
@@ -15414,6 +15575,12 @@ mod tree_rows {
                                     ],
                                     "src" => vec![item("olo", ItemKind::Folder), item("notes.txt", ItemKind::File)],
                                     "src/olo" => Vec::new(),
+                                    "kinds" => kinds(),
+                                    olo_armada_proto::folders::TRASH_FILES => {
+                                        let visit = Some(Visit { record: Some(Ident { dev: 1, ino: 3 }), at_ns: 1 });
+                                        let trashed = |ino, name: &str| FolderItem { ident: Some(Ident { dev: 1, ino }), visit, ..item(name, ItemKind::File) };
+                                        [(1, "old.txt"), (2, ".draft")].into_iter().filter(|(_, name)| hidden || !name.starts_with('.')).map(|(ino, name)| trashed(ino, name)).collect()
+                                    }
                                     _ => {
                                         say(Said::Refused { id: Some(id), code: "missing".into(), words: format!("There’s nothing at ~/{dir}") });
                                         continue;
@@ -15436,10 +15603,17 @@ mod tree_rows {
                                 followed = dirs;
                                 Vec::new()
                             }
-                            Ask::Stat { id, path } => {
+                            Ask::Rename { id, name, .. } => vec![Said::Refused { id: Some(id), code: "taken".into(), words: format!("There’s already an item named “{name}” in this folder.") }],
+                            // (Refused, in words that say what was asked.)
+                            Ask::Transfer { id, op, sources, dest } => {
+                                let from: Vec<_> = sources.into_iter().map(|s| s.path).collect();
+                                vec![Said::Refused { id: Some(id), code: "test".into(), words: format!("{op:?} {} to {dest}", from.join(", ")) }]
+                            }
+                            Ask::Stat { id, path, .. } => {
                                 let name = path.rsplit('/').next().unwrap_or_default().to_owned();
                                 let kind = if name.contains('.') { ItemKind::File } else { ItemKind::Folder };
-                                vec![Said::Info { id, item: Some(item(&name, kind)), path }]
+                                let there = kinds().into_iter().find(|i| path == format!("kinds/{}", i.name)).unwrap_or_else(|| item(&name, kind));
+                                vec![Said::Info { id, item: Some(there), path, details: None }]
                             }
                             _ => Vec::new(),
                         };
@@ -15455,14 +15629,14 @@ mod tree_rows {
     }
 
     /// A window, no host connected (none is in its settings: it connects to nothing).
-    fn files_window() -> WindowHandle<ArmadaApp> {
+    pub(crate) fn files_window() -> WindowHandle<ArmadaApp> {
         let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
         olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx))
     }
 
     /// `window` connected to host `host` ("build-box"), its daemon at `sock`, as a connection
     /// made leaves it; a daemon with file managers' streams, or one from before them.
-    fn connect_files(window: &WindowHandle<ArmadaApp>, host: &'static str, sock: std::path::PathBuf, home_files: bool) {
+    pub(crate) fn connect_files(window: &WindowHandle<ArmadaApp>, host: &'static str, sock: std::path::PathBuf, home_files: bool) {
         let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
         let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock.clone(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
         let status: DaemonStatus = serde_json::from_value(serde_json::json!({
@@ -15489,7 +15663,7 @@ mod tree_rows {
             app.config.active_host_id = Some(host.into());
             app.status = Some(status);
             app.connected_host_id = Some(host.into());
-            crate::file_manager::connected(host, conn.clone());
+            crate::file_manager::connected(host, conn.clone(), &app.host_home());
             app.conn = Some(conn);
             app.file_managers_reached(host, &app.host_home(), cx);
             cx.invalidate();
@@ -15498,13 +15672,13 @@ mod tree_rows {
 
     /// Whether something `window` shows comes to be named `name`, in time (where it doesn't,
     /// what it shows is printed, for the failure to say).
-    fn comes_named(window: &WindowHandle<ArmadaApp>, name: &str) -> bool {
+    pub(crate) fn comes_named(window: &WindowHandle<ArmadaApp>, name: &str) -> bool {
         comes(window, name, |said| said == name)
     }
 
     /// Whether item `name` comes to be listed in the file manager shown (its row says its
     /// name, then its other columns), in time.
-    fn comes_listed(window: &WindowHandle<ArmadaApp>, name: &str) -> bool {
+    pub(crate) fn comes_listed(window: &WindowHandle<ArmadaApp>, name: &str) -> bool {
         let row = format!("{name}  ");
         comes(window, name, |said| said == name || said.starts_with(&row))
     }
@@ -15523,7 +15697,7 @@ mod tree_rows {
         false
     }
 
-    fn armada_path(host: &str, path: &str) -> std::path::PathBuf {
+    pub(crate) fn armada_path(host: &str, path: &str) -> std::path::PathBuf {
         olo_kit_base::tracker::RexPath::new(host, path).with_scheme(olo_kit_base::tracker::RemoteScheme::Armada).to_path_buf()
     }
 
@@ -15918,10 +16092,10 @@ mod tree_rows {
                                 let count = items.len() as u64;
                                 vec![Said::Items { id, items }, Said::Listed { id, dir, free_bytes: Some(1 << 30), count }]
                             }
-                            Ask::Stat { id, path } => {
+                            Ask::Stat { id, path, .. } => {
                                 let _ = looked.send(path.clone());
                                 let item = items.contains(&path.as_str()).then(|| item(&path));
-                                vec![Said::Info { id, item, path }]
+                                vec![Said::Info { id, item, path, details: None }]
                             }
                             _ => Vec::new(),
                         };
@@ -16149,11 +16323,11 @@ mod tree_rows {
         window.close();
     }
 
-    /// Nothing is dragged out of a file manager (its paths are `armada://…`, which a
-    /// terminal, the message bar, Tracker or the desktop doesn't know): a press on a row that
-    /// moves draws a band, as it does past the rows, and selects what it crosses.
+    /// Nothing is dragged out of a File Manager whose host's daemon is from before its files
+    /// could be downloaded (its paths are `armada://…`, which no other app knows): a press on
+    /// a row that moves draws a band, as it does past the rows, and selects what it crosses.
     #[test]
-    fn nothing_is_dragged_out_of_a_file_manager() {
+    fn nothing_is_dragged_out_of_an_older_hosts_file_manager() {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("files-drag-test");
         let sock = dir.join("d.sock");
@@ -16176,6 +16350,446 @@ mod tree_rows {
         let selected = ask(&window, |app, cx| app.shown_file_manager().expect("shown").view.read(cx).selected_paths().len());
         assert!(!dragging, "a drag began out of a file manager");
         assert_eq!(selected, 2, "a press that moved drew no band");
+        window.close();
+    }
+
+    /// What a File Manager says of its files is on the status line in a window too short for
+    /// one too, a horizontal third. (Fault: ⌘F on a host whose daemon has no Find, or a
+    /// failed copy, said nothing there.)
+    #[test]
+    fn a_file_manager_in_a_short_window_still_says_why() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-short-test");
+        let window = agent_then_files("files-short-test", dir.join("d.sock"), |_, _| ());
+        let until = std::time::Instant::now() + WAIT;
+        while !ask(&window, |_, cx| {
+            cx.resize_window(olo_kit::size(px(1060.0), px(250.0)));
+            f32::from(cx.viewport_size().height) == 250.0
+        }) {
+            assert!(std::time::Instant::now() < until, "the window never came to 250 points high");
+        }
+        let status_line = || {
+            ask(&window, |_, _| ());
+            let nodes = olo_kit::lint::nodes(&window);
+            assert!(nodes.iter().any(|n| n.name.as_deref().is_some_and(|n| n.starts_with("README.md  "))), "no files shown");
+            nodes.into_iter().find(|n| n.name.as_deref() == Some("Update Olo on build-box to find files."))
+        };
+        assert!(status_line().is_none());
+        ask(&window, |app, cx| app.command("edit.find", cx));
+        let said = status_line().expect("⌘F on an older daemon said nothing");
+        assert!(said.y + said.height <= 250.0, "said past the window’s foot");
+        window.close();
+    }
+
+    /// Edit's Cut and Copy, and their keys with them, act on the host's items selected: off
+    /// with none, and on a host whose daemon is from before its files could be changed. Files
+    /// ▸ Trash shows the host's, where nothing is cut or uploaded. (Faults: Copy was the location field's
+    /// alone, so ⌘C on a host's file did nothing; and Files ▸ Trash did nothing.)
+    #[test]
+    fn edits_cut_and_copy_act_on_a_hosts_items() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-copy-test");
+        let window = agent_then_files("files-copy-test", dir.join("d.sock"), |_, _| ());
+        let cut_and_copy = |changes: bool, select: bool| {
+            ask(&window, move |app, cx| {
+                let status = app.status.as_mut().unwrap();
+                (status.home_changes, status.home_upload) = (changes, true);
+                let id = app.shown_file_manager().unwrap().id;
+                let _pane = app.build_file_manager_pane(id, cx, 640.0, 480.0);
+                app.shown_file_manager().unwrap().view.update(cx, |view, cx| view.run(if select { "select-all" } else { "" }, cx));
+                let menus = app.menus(cx);
+                let on = |title: &str, command: &str| menus.iter().find(|m| m.title == title).unwrap().find_action(command).unwrap().enabled;
+                (on("Edit", "files.cut"), on("Edit", "terminal.copy"), on("Files", "files.upload"))
+            })
+        };
+        assert_eq!(cut_and_copy(true, false), (false, false, true), "nothing selected");
+        assert_eq!(cut_and_copy(true, true), (true, true, true), "items selected");
+        assert_eq!(cut_and_copy(false, true), (false, false, true), "an older daemon");
+        assert_eq!(cut_and_copy(true, true), (true, true, true));
+        ask(&window, |app, cx| app.command("files:go-trash", cx));
+        assert!(comes_listed(&window, "old.txt"), "Files ▸ Trash didn’t show the host’s Trash");
+        assert_eq!(cut_and_copy(true, true), (false, true, false), "in the Trash");
+        window.close();
+    }
+
+    /// Empty Trash asks with the host's own count of what goes: a hidden item, which the
+    /// pane doesn't list, is one of them. With a Move to Trash not done yet, which goes too,
+    /// it gives no number. (Fault: it counted the rows, so it said one too few, and "The 0
+    /// items in it" till they came.)
+    #[test]
+    fn empty_trash_says_how_many_items_the_host_deletes() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-empty-trash-test");
+        let window = agent_then_files("files-empty-trash-test", dir.join("d.sock"), |app, _| app.status.as_mut().unwrap().home_changes = true);
+        let empty_trash_asks = |asked: usize| {
+            ask(&window, |app, cx| app.command("files:go-trash", cx));
+            assert!(comes_listed(&window, "old.txt"), "Files ▸ Trash didn’t show the host’s Trash");
+            ask(&window, |app, cx| app.command("files:empty-trash", cx));
+            let until = std::time::Instant::now() + WAIT;
+            loop {
+                let alerts = olo_kit::ask_windows(WAIT, |cx| (cx.window_title() == "Empty the Trash on build-box?").then(|| olo_kit::agent::tree(cx).nodes));
+                // (An alert says nothing until it has been drawn once.)
+                let said: std::collections::BTreeSet<String> = alerts.into_iter().flatten().filter_map(|n| n.name).filter(|n| n.contains("deleted for good")).collect();
+                if said.len() == asked {
+                    break said;
+                }
+                assert!(std::time::Instant::now() < until, "Empty Trash never asked");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let two = "The 2 items in it are deleted for good.".to_owned();
+        assert_eq!(empty_trash_asks(1), [two.clone()].into());
+        // (A host that never says it is done.)
+        ask(&window, |app, cx| app.command("files:go-home", cx));
+        assert!(comes_listed(&window, "README.md"), "Home was never shown");
+        ask(&window, |app, cx| {
+            app.shown_file_manager().unwrap().view.update(cx, |view, cx| view.run("select-all", cx));
+            app.command("files:trash", cx)
+        });
+        assert_eq!(empty_trash_asks(2), [two, "The items in it are deleted for good.".to_owned()].into());
+        window.close();
+    }
+
+    /// A right click past the rows of List view, the view a File Manager opens in, offers
+    /// the folder's own menu, as the other views' backgrounds do. (Fault: nothing came up,
+    /// so its New Folder, Paste and Upload… were in no menu under the pointer.)
+    #[test]
+    fn a_right_click_past_a_lists_rows_offers_the_folders_menu() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-context-test");
+        let window = agent_then_files("files-context-test", dir.join("d.sock"), |app, _| app.status.as_mut().unwrap().home_changes = true);
+        let nodes = olo_kit::lint::nodes(&window);
+        let row = nodes.iter().find(|n| n.name.as_deref().is_some_and(|n| n.starts_with("README.md  "))).expect("the row");
+        let at = point(px(row.x + 40.0), px(row.y + 8.0 * row.height));
+        ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
+        for pressed in [true, false] {
+            ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Right, pressed)).recv_timeout(WAIT).expect("the display thread takes the button");
+        }
+        let offered = ask(&window, |_, cx| olo_kit::menu::shown(cx).map(|menu| ["new-folder", "paste", "upload"].map(|command| menu.find_action(command).is_some())));
+        assert_eq!(offered, Some([true; 3]));
+        window.close();
+    }
+
+    /// A File Manager's context menus give each command the keys the menu bar gives it.
+    /// (Fault: they gave none.)
+    #[test]
+    fn a_file_managers_context_menus_give_the_bars_keys() {
+        if !crate::projects::test_host::alone_in("en", "tree_rows::a_file_managers_context_menus_give_the_bars_keys") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        olo_kit_base::keys::set_app_id(APP_ID);
+        let dir = crate::test_dir::TestDir::new("files-keys-shown-test");
+        let window = agent_then_files("files-keys-shown-test", dir.join("d.sock"), |app, _| app.status.as_mut().unwrap().home_changes = true);
+        fn keys_of(menu: &Menu, to: &mut std::collections::BTreeMap<String, Option<String>>) {
+            for item in &menu.items {
+                match item {
+                    olo_kit::menu::MenuItem::Action(a) => drop(to.insert(a.english.to_string(), a.keys.as_ref().map(ToString::to_string))),
+                    olo_kit::menu::MenuItem::Submenu(m) => keys_of(m, to),
+                    olo_kit::menu::MenuItem::Separator => {}
+                }
+            }
+        }
+        let nodes = olo_kit::lint::nodes(&window);
+        let row = nodes.iter().find(|n| n.name.as_deref().is_some_and(|n| n.starts_with("README.md  "))).expect("the row");
+        let (on_item, past) = (point(px(row.x + 40.0), px(row.y + row.height / 2.0)), point(px(row.x + 40.0), px(row.y + 8.0 * row.height)));
+        let offered = |at| {
+            ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
+            for pressed in [true, false] {
+                ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Right, pressed)).recv_timeout(WAIT).expect("the display thread takes the button");
+            }
+            let shown = ask(&window, |app, cx| {
+                let mut menus = app.menus(cx);
+                olo_kit::menu::resolve(&mut menus, true);
+                let (mut bar, mut context) = Default::default();
+                menus.iter().filter(|m| m.title == "Files" || m.title == "Edit").for_each(|m| keys_of(m, &mut bar));
+                keys_of(&olo_kit::menu::shown(cx).expect("a context menu"), &mut context);
+                (context, bar)
+            });
+            ask(&window, |_, cx| cx.headless_key("escape")).recv_timeout(WAIT).expect("the display thread takes the key");
+            shown
+        };
+        for (at, keyed) in [(on_item, 8), (past, 7)] {
+            let (context, bar) = offered(at);
+            for (item, keys) in &context {
+                assert_eq!(Some(keys), bar.get(item), "{item}");
+            }
+            assert_eq!(context.values().flatten().count(), keyed, "{context:?}");
+        }
+        window.close();
+    }
+
+    /// A name the host refuses: the status line says so, and the name is there to edit again,
+    /// all of it selected, while the person is still at its item. Gone to another folder
+    /// before the host answered, they stay there, told the same. (Fault: what was typed was
+    /// gone, and only the host's words were said, which named no item.)
+    #[test]
+    fn a_name_a_host_refuses_is_there_to_edit_again() {
+        use olo_folder_view::folder::FolderWin;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-rename-test");
+        let window = agent_then_files("files-rename-test", dir.join("d.sock"), |app, _| app.status.as_mut().unwrap().home_changes = true);
+        // `typed` given to README.md, and `then` done before the host can have answered.
+        let rename = |typed: &'static str, then: fn(&mut FolderWin, &mut Cx<FolderWin>)| {
+            ask(&window, move |app, cx| {
+                app.shown_file_manager().unwrap().view.update(cx, |view, cx| {
+                    let readme = view.location().join("README.md");
+                    view.edit_name(&readme, cx);
+                    view.editing.as_ref().expect("a name to edit").field.update(cx, |f, cx| f.set_text(typed, cx));
+                    view.end_rename(true, cx);
+                    then(view, cx);
+                });
+            });
+            let why = format!("Couldn’t rename “README.md”: There’s already an item named “{typed}” in this folder.");
+            assert!(comes_named(&window, &why), "why wasn’t said");
+        };
+        rename("src", |_, _| ());
+        let edited = |text: &'static str| {
+            olo_kit::lint::until_drawn(&window, "the name to edit again", move |app, cx| {
+                app.shown_file_manager()
+                    .unwrap()
+                    .view
+                    .update(cx, |view, cx| view.editing.as_ref().is_some_and(|r| r.path.ends_with("README.md") && r.field.is_focused(cx) && r.field.read(cx).text() == text))
+            });
+        };
+        edited("src");
+        ask(&window, |_, cx| cx.headless_key("x->x")).recv_timeout(WAIT).expect("the display thread takes the key");
+        edited("x");
+        ask(&window, |app, cx| app.shown_file_manager().unwrap().view.update(cx, |view, cx| view.end_rename(false, cx)));
+        rename("notes.txt", |view, cx| {
+            let src = view.location().join("src");
+            view.go_to(src, None, cx);
+        });
+        assert!(comes_listed(&window, "olo"), "the other folder isn’t shown");
+        assert!(ask(&window, |app, cx| app.shown_file_manager().unwrap().view.read(cx).editing.is_none()), "taken back to the name");
+        window.close();
+    }
+
+    /// Why some of what was copied out of a host's File Manager didn't come is said once, on
+    /// the desktop and the status line: one reason for all of it by itself, as the title
+    /// names the items; two, each with the items it is of, on the desktop a line each. (Fault:
+    /// a file named twice, under "Some items".)
+    #[test]
+    fn a_download_that_misses_items_says_why_once() {
+        // (A runtime folder of its own, for the socket of the promise the copy is asked by.)
+        let runtime = crate::test_dir::TestDir::make("olo-armada-t.", "run.", 107 - "/olo-promise/4194304-0123456789abcdef.sock".len(), None);
+        let alone = crate::projects::test_host::alone_with("en", "tree_rows::a_download_that_misses_items_says_why_once", |child| {
+            std::fs::set_permissions(&*runtime, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+            child.env("XDG_RUNTIME_DIR", &*runtime);
+        });
+        if !alone {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-missed-test");
+        let host = "files-missed-test";
+        let window = agent_then_files(host, dir.join("d.sock"), |app, _| app.status.as_mut().unwrap().home_changes = true);
+        let copy = |names: &[&str], title: &str, why: &str, status: &str| {
+            let paths: Vec<_> = names.iter().map(|name| armada_path(host, &format!("~/{name}"))).collect();
+            let offered = olo_folder_view::holder().drag_extra(&paths);
+            let (_, promise) = offered.iter().find(|(mime, _)| mime == olo_kit_base::promise::MIME).expect("a promise of the items");
+            let offer = olo_kit_base::promise::Offer::read(promise).unwrap();
+            assert!(olo_kit_base::promise::claim(&offer, &dir).is_ok(), "the app didn’t take the copy on");
+            assert!(comes_named(&window, status), "the status line didn’t say {status}");
+            assert_eq!(ask(&window, |app, _| app.arrivals.said.pop()), Some((title.to_owned(), why.to_owned())));
+        };
+        let title = |names: &str| format!("Couldn’t copy “{names}” from build-box");
+        for (names, on_desktop, in_status, why) in [
+            (&["unread.txt"][..], "unread.txt", "unread.txt", "It couldn’t be read there."),
+            (&["unread.txt", "unread too.txt"], "unread.txt and 1 more", "unread.txt, unread too.txt", "They couldn’t be read there."),
+            (&["changed.txt", "kept.txt"], "changed.txt", "changed.txt", "It changed while it was read."),
+        ] {
+            copy(names, &title(on_desktop), why, &format!("{}: {why}", title(in_status)));
+        }
+        copy(
+            &["changed.txt", "unread.txt", "unread too.txt"],
+            &title("unread.txt and 2 more"),
+            "unread.txt and 1 more: They couldn’t be read there.\nchanged.txt: It changed while it was read.",
+            "Some files changed on the host while they were read and weren’t copied: changed.txt. Some items couldn’t be read on the host and weren’t copied: unread.txt, unread too.txt.",
+        );
+        assert!(dir.join("kept.txt").exists(), "what could be read wasn’t kept");
+        window.close();
+    }
+
+    /// An item dragged within a File Manager onto a folder there is moved into it on the host,
+    /// as Tracker moves a file, while this computer's files are copied there. One let go in
+    /// the folder it came from, an item of another host, and anything over the host's Trash
+    /// are refused as they are dragged. (Fault: a drop's `armada://` addresses were read as no
+    /// files, so nothing happened.)
+    #[test]
+    fn an_item_dropped_on_a_folder_of_its_host_moves_there() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-drop-test");
+        let host = "files-drop-test";
+        let window = agent_then_files(host, dir.join("d.sock"), |app, _| {
+            let status = app.status.as_mut().unwrap();
+            (status.home_changes, status.home_upload) = (true, true);
+        });
+        let nodes = olo_kit::lint::nodes(&window);
+        let row = nodes.iter().find(|n| n.name.as_deref().is_some_and(|n| n.starts_with("src  "))).expect("the folder’s row");
+        let on_folder = point(px(row.x + 40.0), px(row.y + row.height / 2.0));
+        let past_rows = point(px(row.x + 40.0), px(row.y + 8.0 * row.height));
+        let over = |path: std::path::PathBuf, at| {
+            let from_us = olo_folder_view::fs::is_remote(&path);
+            let drag = olo_folder_view::items::offered(&[path], false);
+            let mut types: Vec<String> = drag.types.into_iter().map(|(t, _)| t).collect();
+            if from_us {
+                types.push(olo_kit_base::promise::MIME.into());
+            }
+            let offer = olo_kit::DropOffer { types, copy: true, move_: true, ask: true, from_us, paths: Vec::new() };
+            ask(&window, move |app, cx| app.drop_over(Some(&offer), at, cx).map(|a| (a.action, a.target)))
+        };
+        let readme = armada_path(host, "~/README.md");
+        let into_src = format!("folder:{}", armada_path(host, "~/src").display());
+        assert_eq!(over(readme.clone(), on_folder), Some((olo_kit::DragAction::Move, into_src.clone())));
+        assert_eq!(over(dir.join("notes.txt"), on_folder), Some((olo_kit::DragAction::Copy, into_src.clone())), "a file of this computer’s");
+        assert_eq!(over(readme.clone(), past_rows), None, "where it came from");
+        assert_eq!(over(armada_path("another-host", "~/README.md"), on_folder), None, "another host’s");
+
+        let data = olo_kit_base::files::file_uri(&readme).into_bytes();
+        ask(&window, move |app, cx| {
+            let drop = olo_kit::Dropped { target: into_src, mime: "text/uri-list".into(), data, action: olo_kit::DragAction::Move, position: on_folder, types: Vec::new(), from_us: true };
+            app.dropped(drop, cx);
+        });
+        assert!(comes_named(&window, "Move README.md to src"), "the host wasn’t asked to move it");
+        ask(&window, |app, cx| app.command("files:go-trash", cx));
+        assert!(comes_listed(&window, "old.txt"), "the host’s Trash didn’t show");
+        assert_eq!((over(readme, past_rows), over(dir.join("notes.txt"), past_rows)), (None, None), "over the Trash");
+        window.close();
+    }
+
+    /// Quick Look's card on a host's folder has the keyboard: Space closes it. (Fault: no key
+    /// reached it, so neither the arrows nor Space did anything once it was up.)
+    #[test]
+    fn space_closes_quick_looks_card() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("files-look-test");
+        let window = agent_then_files("files-look-test", dir.join("d.sock"), |_, _| ());
+        ask(&window, |app, cx| {
+            app.shown_file_manager().unwrap().view.update(cx, |view, cx| {
+                let src = view.location().join("src");
+                view.select_paths(&[src]);
+                cx.invalidate();
+            });
+        });
+        olo_kit::lint::drawn(&window, |_| ());
+        let card = ask(&window, |app, cx| {
+            let id = app.shown_file_manager().unwrap().id;
+            app.host_quick_look(id, cx);
+            app.look_card()
+        })
+        .expect("a card for the folder");
+        olo_kit::lint::drawn(&card, |cx| cx.headless_key("space")).recv_timeout(WAIT).expect("the display thread takes the key");
+        olo_kit::lint::until_drawn(&window, "Quick Look to close", |app, cx| {
+            cx.invalidate();
+            app.look_card().is_none()
+        });
+        window.close();
+    }
+
+    /// Quick Look goes by what an item is, as the list says it, not by its mode: a photo and
+    /// a script kept 755 are fetched and shown, and only shown (`--view-only`); a program,
+    /// a link out of home and a broken link are said on a card, with the list's own word for
+    /// them, and nothing of them is asked of the host. (Faults: every file with an x bit was
+    /// “Program”, a link by its own mode too, so a photo from a camera's card or a script
+    /// was never shown; and the Viewer offered to edit the copy.)
+    #[test]
+    fn quick_look_shows_or_describes_an_item_by_its_kind() {
+        use std::io::BufRead as _;
+        use std::os::unix::{ffi::OsStrExt as _, fs::PermissionsExt as _};
+        const SAYS: &str = "OLO_TEST_VIEWER_SAYS";
+        let bin = crate::test_dir::TestDir::new("look-kinds-bin");
+        // (A stand-in for the Viewer, which writes the arguments it is started with, and each
+        // file it is told to show next, to the pipe the test reads.)
+        let alone = crate::projects::test_host::alone_with("en", "tree_rows::quick_look_shows_or_describes_an_item_by_its_kind", |child| {
+            let viewer = bin.join("olo-viewer");
+            std::fs::write(&viewer, format!("#!/bin/sh\necho \"$*\" > \"${SAYS}\"\nwhile read -r next; do echo \"$next\" > \"${SAYS}\"; done\n")).unwrap();
+            std::fs::set_permissions(&viewer, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let says = bin.join("says");
+            let name = std::ffi::CString::new(says.as_os_str().as_bytes()).unwrap();
+            // SAFETY: a path ending in NUL, in this test's own folder.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            child.env(SAYS, says).env("PATH", std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&path))).unwrap());
+        });
+        if !alone {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let (told, viewer) = mpsc::channel();
+        // (Open to write too, so the pipe doesn't end as each writer does.)
+        let says = std::fs::OpenOptions::new().read(true).write(true).open(std::env::var_os(SAYS).unwrap()).unwrap();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(says).lines().map_while(Result::ok) {
+                if told.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        let dir = crate::test_dir::TestDir::new("look-kinds");
+        let (asked, gets) = mpsc::channel();
+        let sock = dir.join("d.sock");
+        folders_host_serving(&sock, None, Some(asked));
+        let window = files_window();
+        connect_files(&window, "look-kinds", sock, true);
+        // (Another computer: this one's own files are here already, with nothing to fetch.)
+        ask(&window, |app, _| app.config.hosts[0].address = "sam@build-box".into());
+        ask(&window, |app, cx| {
+            app.message(Msg::NewFileManager, cx);
+        });
+        assert!(comes_listed(&window, "README.md"), "no file manager shown");
+        ask(&window, |app, cx| {
+            app.shown_file_manager().unwrap().view.update(cx, |view, cx| {
+                let kinds = view.location().join("kinds");
+                view.go_to(kinds, None, cx);
+            });
+        });
+        assert!(comes_listed(&window, "harbour.jpg"), "the folder isn’t shown");
+        let name_of = |line: &str| line.rsplit('/').next().unwrap_or_default().to_owned();
+        // What Quick Look does on `name`: the Viewer's file, or the card's words.
+        let mut looked = |name: &'static str| -> Vec<String> {
+            ask(&window, move |app, cx| {
+                let id = app.shown_file_manager().unwrap().id;
+                app.close_host_look();
+                app.shown_file_manager().unwrap().view.update(cx, |view, cx| {
+                    view.select_paths(&[armada_path("look-kinds", &format!("~/kinds/{name}"))]);
+                    cx.invalidate();
+                });
+                cx.after_flush(move |cx| {
+                    cx.update_main_view(|app: &mut ArmadaApp, cx| app.host_quick_look(id, cx));
+                });
+            });
+            // (A card for what is being fetched may come first, on a slow computer.)
+            let until = std::time::Instant::now() + WAIT;
+            loop {
+                if let Ok(line) = viewer.recv_timeout(Duration::from_millis(20)) {
+                    return vec![format!("shown by the Viewer{}", if line.contains("--view-only ") { ", to look at only" } else { "" }), name_of(&line)];
+                }
+                if let Some(card) = ask(&window, |app, _| app.look_card()) {
+                    let said: Vec<String> = olo_kit::lint::nodes(&card).into_iter().filter_map(|n| n.name.map(|n| n.to_string())).collect();
+                    if said.iter().any(|s| s == name) && !said.iter().any(|s| s.starts_with("Downloading")) {
+                        // (Its name twice: the window's, and the card's own.)
+                        let mut said: Vec<String> = said.into_iter().filter(|s| !s.starts_with("Modified")).collect();
+                        said.dedup();
+                        return said;
+                    }
+                }
+                assert!(std::time::Instant::now() < until, "Quick Look on {name} showed nothing");
+            }
+        };
+        let shown = ["harbour.jpg", "deploy.sh", "tide-sync", "Drawings", "Old plan"].map(&mut looked);
+        let shown: Vec<Vec<&str>> = shown.iter().map(|s| s.iter().map(String::as_str).collect()).collect();
+        assert_eq!(
+            shown,
+            [
+                vec!["shown by the Viewer, to look at only", "harbour.jpg"],
+                vec!["shown by the Viewer, to look at only", "deploy.sh"],
+                vec!["tide-sync", "Executable · 12 bytes"],
+                vec!["Drawings", "Link to /srv/drawings"],
+                vec!["Old plan", "Broken Link"],
+            ]
+        );
+        assert_eq!(gets.try_iter().collect::<Vec<_>>(), ["kinds/harbour.jpg", "kinds/deploy.sh"], "what was asked of the host");
         window.close();
     }
 

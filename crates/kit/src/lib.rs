@@ -43,6 +43,7 @@ pub mod links;
 #[cfg(feature = "lint")]
 pub mod lint;
 mod lock;
+pub mod look;
 pub mod menu;
 pub mod offscreen;
 pub mod open_with;

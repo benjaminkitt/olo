@@ -554,24 +554,9 @@ pub fn menus(front: &WindowInfo) -> Vec<Item> {
 
 /// The best files for `words`, by file name.
 pub fn find_files<'a>(paths: impl IntoIterator<Item = &'a PathBuf>, words: &[String], home: &Path) -> Vec<Item> {
-    if words.iter().map(|w| w.chars().count()).sum::<usize>() < 2 {
-        return Vec::new();
-    }
-    let mut hits: Vec<(i32, &PathBuf)> = paths
+    olo_file_index::best(paths, words, 30)
         .into_iter()
-        .filter_map(|p| {
-            let name = p.file_name()?.to_str()?;
-            let lower = name.to_lowercase();
-            if !words.iter().all(|w| lower.contains(w.as_str())) {
-                return None;
-            }
-            crate::rank::score(words, name, "").map(|s| (s - p.components().count() as i32, p))
-        })
-        .collect();
-    hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
-    hits.truncate(30);
-    hits.into_iter()
-        .map(|(_, p)| {
+        .map(|p| {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let parent = p.parent().map(|d| match d.strip_prefix(home) {
                 Ok(rel) if rel.as_os_str().is_empty() => "~".to_owned(),

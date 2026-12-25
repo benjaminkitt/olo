@@ -140,7 +140,11 @@ pub struct PdfView {
     saved: Model,
     next_mark: u64,
     next_save: u64,
+    /// Whether it can be written (Save, Save As, Export).
     pub editable: bool,
+    /// Shown alone (a look that only shows): its fields, marks and tools
+    /// are left as they are ([`PdfView::edits`]).
+    view_only: bool,
     pages: HashMap<usize, PageImg>,
     /// Scale last asked of the worker, per page.
     asked: HashMap<usize, f32>,
@@ -275,6 +279,7 @@ impl PdfView {
             next_mark: 0,
             next_save: 0,
             editable: false,
+            view_only: false,
             pages: HashMap::new(),
             asked: HashMap::new(),
             start: None,
@@ -316,6 +321,16 @@ impl PdfView {
             copy_pending: false,
             find: None,
         }
+    }
+
+    pub fn view_only(mut self, on: bool) -> Self {
+        self.view_only = on;
+        self
+    }
+
+    /// Whether it can be changed here: its fields filled in, marks made.
+    pub fn edits(&self) -> bool {
+        self.editable && !self.view_only
     }
 
     // ---- text --------------------------------------------------------------
@@ -611,7 +626,7 @@ impl PdfView {
                 self.saving = id + 1 != self.next_save;
                 false
             }
-            Event::Failed(_) => false,
+            Event::Found(_) | Event::Failed(_) => false,
         };
         cx.invalidate();
         opened
@@ -834,7 +849,7 @@ impl PdfView {
     fn start_field(&mut self, f: usize, w: usize, cx: &mut Cx<Self>) {
         self.end_editing(cx);
         let field = &self.model.fields[f];
-        if field.read_only || !self.editable {
+        if field.read_only || !self.edits() {
             return;
         }
         match (&field.kind, &field.value) {
@@ -895,7 +910,7 @@ impl PdfView {
     /// Add a signature (normalised strokes and aspect) to the middle of
     /// the visible part of the current page.
     pub fn place_signature(&mut self, strokes: Vec<Vec<[f32; 2]>>, aspect: f32, cx: &mut Cx<Self>) {
-        if !self.editable || self.geoms.is_empty() {
+        if !self.edits() || self.geoms.is_empty() {
             return;
         }
         self.end_editing(cx);
@@ -1053,7 +1068,7 @@ impl PdfView {
             for (wi, w) in field.widgets.iter().enumerate() {
                 let Some(pr) = layout.get(w.page) else { continue };
                 let r = to_screen(&self.geoms[w.page], self.zoom, (pr.x0, pr.y0), w.rect);
-                if r.contains(at) && !field.read_only && self.editable {
+                if r.contains(at) && !field.read_only && self.edits() {
                     return Some((fi, wi, r));
                 }
             }
@@ -1093,7 +1108,7 @@ impl PdfView {
                 return;
             }
         }
-        if !self.editable {
+        if !self.edits() {
             if self.tool == Tool::Select {
                 self.start_text(page, pr, at, e);
                 cx.invalidate();
@@ -1518,7 +1533,7 @@ impl PdfView {
     /// The pointer's shape over what's on the pages in view (what comes
     /// later is over what came before, and wins).
     fn cursors(&self, layout: &[Rect], visible: Rect, o: Point<Pixels>, g: &mut Painter) {
-        let page_cursor = match (self.editable, self.tool) {
+        let page_cursor = match (self.edits(), self.tool) {
             (true, Tool::Text) => Some(CursorStyle::IBeam),
             (true, Tool::Draw) => Some(CursorStyle::Crosshair),
             _ => None,
@@ -1546,7 +1561,7 @@ impl PdfView {
             }
             for field in &self.model.fields {
                 for w in field.widgets.iter().filter(|w| w.page == i) {
-                    if field.read_only || !self.editable {
+                    if field.read_only || !self.edits() {
                         continue;
                     }
                     let r = to_screen(&self.geoms[i], self.zoom, (pr.x0, pr.y0), w.rect);
@@ -1554,7 +1569,7 @@ impl PdfView {
                     g.set_cursor_style(c, r.on(o));
                 }
             }
-            if self.editable {
+            if self.edits() {
                 for (k, mk) in self.model.marks.iter().enumerate().filter(|(_, mk)| mk.page == i) {
                     let r = to_screen(&self.geoms[i], self.zoom, (pr.x0, pr.y0), mk.rect).expand(2.0);
                     g.set_cursor_style(CursorStyle::OpenHand, r.on(o));
@@ -1687,7 +1702,7 @@ impl PdfView {
                     continue;
                 }
                 let editing = self.editing == Some(Editing::Field(fi, wi));
-                draw_field(g, &p, field, w, r.on(o), zoom, &self.font, editing, self.editable);
+                draw_field(g, &p, field, w, r.on(o), zoom, &self.font, editing, self.edits());
             }
         }
         for (i, mark) in self.model.marks.iter().enumerate() {
@@ -2220,6 +2235,7 @@ mod tests {
             let _ = events.send(event);
         });
         let guard = std::time::Duration::from_secs(30);
+        assert!(matches!(replies.recv_timeout(guard).unwrap(), Event::Found(_)));
         let opened = replies.recv_timeout(guard).unwrap();
         assert!(matches!(&opened, Event::Opened { editable: true, .. }));
         let view = olo_kit::open_window(olo_kit::WindowOptions::new("PDF typing", 560.0, 630.0), move |cx| {

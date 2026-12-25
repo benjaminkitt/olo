@@ -124,6 +124,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Agent Pins: a board with bands and comments](2026-12-22/100424-agent-pins-a-board-with-bands-and-comments.png)
 
+### Armada: a host's files, changed and copied from its File Manager
+
+*09:43* — A File Manager on a host now makes, renames, copies, moves and trashes files, with Undo. Space shows a file in Quick Look, and ⌘F searches the host's home by name or contents. Here a film dragged from the host to a folder on this computer is downloading, with its progress and Stop under the list (issues #169 and #183).
+
+![Armada: a host's files, changed and copied from its File Manager](2026-12-22/094313-armada-a-host-s-files-changed-and-copied-from-it.png)
+
+### New Folder in the Save and Folder panels
+
+*09:43* — New Folder is at the left of the foot, with ⇧⌘N, and its name is typed in place. Save goes into the new folder, and a Folder panel keeps it selected. Armada's folder picker on a host has the same button (issue #189).
+
+![New Folder in the Save and Folder panels](2026-12-22/094311-new-folder-in-the-save-and-folder-panels.png)
+
 ### Armada: a Vault item’s details under the list
 
 *06:31* — Selecting an item in the Vault tab shows its username, websites, fields by section and attachments under the list, with its tags, who added it and where it came from beside them. A secret stays as dots until the person presses Reveal or Copy. Each row’s menu has Copy Reference, a line for an agent that names the field and the command that reads it, without the value. Import from Passwords now brings empty fields, every website, sections and attachments.

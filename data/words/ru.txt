@@ -3766,6 +3766,9 @@ Click and hold
 Click pressure:
 Усилие нажатия:
 
+Click to edit location
+Нажмите, чтобы изменить адрес
+
 Click with two fingers for a secondary click
 Щелчок двумя пальцами вместо правой кнопки
 
@@ -11433,6 +11436,9 @@ Name
 
 Name looked up in
 Время поиска имени
+
+Name or contents
+Имя или содержимое
 
 Name or text
 Имя или текст
@@ -38139,3 +38145,465 @@ other: {n} удалённого сеанса с момента блокиров�
 
 {}, {} to {}, {}
 {}, с {} до {}, {}
+
+Only a file can be shown in Quick Look.
+В быстром просмотре можно показать только файл.
+
+Home on {}
+Домашняя папка на {}
+
+Not connected to {}.
+Нет подключения к {}.
+
+Find stopped: {}
+Поиск остановлен: {}
+
+Find couldn’t start.
+Не удалось начать поиск.
+
+The host stopped answering partway through the download.
+Хост перестал отвечать во время скачивания.
+
+The host sent something a download can’t read.
+Хост прислал данные, которые не удаётся прочитать при скачивании.
+
+The host sent a file it didn’t list.
+Хост прислал файл, которого не было в списке.
+
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+SHA-256 файла не совпал с тем, что прислал хост. Ничего не скачано.
+
+“{}” couldn’t be replaced: {}
+Не удалось заменить «{}»: {}
+
+“{}” couldn’t be put in place: {}.
+Не удалось поместить «{}» на место: {}.
+
+Couldn’t start the download.
+Не удалось начать скачивание.
+
+{} Info
+Свойства: {}
+
+Find on {}
+Поиск на {}
+
+Folder · more than {} items
+Папка · более {} элементов
+
+Quick Look downloads the file to this computer first.
+Быстрый просмотр сначала скачивает файл на этот компьютер.
+
+Downloading from {}…
+Скачивание с {}…
+
+Not enough room on this computer to download it.
+На этом компьютере недостаточно места, чтобы скачать его.
+
+Couldn’t download “{}”
+Не удалось скачать «{}»
+
+Olo Viewer isn’t on this computer.
+На этом компьютере нет Olo Viewer.
+
+Some files changed on the host while they were read and weren’t copied: {}.
+Некоторые файлы изменились на хосте во время чтения и не скопированы: {}.
+
+Some items weren’t copied (a device, a socket or a pipe): {}.
+Некоторые элементы не скопированы (устройство, сокет или канал): {}.
+
+The originals stay on the host.
+Оригиналы остаются на хосте.
+
+Some originals stay on the host: {}. The others are in its Trash.
+Некоторые оригиналы остаются на хосте: {}. Остальные в его корзине.
+
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+«{}» изменился на хосте после копирования. В корзине хоста лежит более новая версия.
+
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+Некоторые элементы изменились на хосте после копирования. В корзине хоста лежат более новые версии: {}.
+
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+Скопировано, но соединение прервалось, пока хост перемещал оригиналы в свою корзину. Некоторые могут ещё быть в папке.
+
+“{}” has a name that can’t be sent to the host.
+Имя «{}» нельзя отправить на хост.
+
+Not every item was copied, so the originals stay on the host.
+Скопированы не все элементы, поэтому оригиналы остаются на хосте.
+
+Update Olo on {} to change files here.
+Обновите Olo на {}, чтобы менять здесь файлы.
+
+Update Olo on this computer to change files here.
+Обновите Olo на этом компьютере, чтобы менять здесь файлы.
+
+Files can be changed only inside the home folder on {}.
+Файлы можно менять только в домашней папке на {}.
+
+Files can be changed only inside the home folder on this computer.
+Файлы можно менять только в домашней папке на этом компьютере.
+
+Only items in the home folder can be changed here.
+Здесь можно менять только элементы из домашней папки.
+
+Empty the Trash on {}?
+Очистить корзину на {}?
+
+Empty the Trash on this computer?
+Очистить корзину на этом компьютере?
+
+The items in it are deleted for good.
+Элементы в ней будут удалены навсегда.
+
+The Trash is empty.
+Корзина пуста.
+
+Only items in the home folder can be copied.
+Копировать можно только элементы из домашней папки.
+
+{} names are already taken.
+Уже занято имён: {}.
+
+Couldn’t copy “{}” from {}
+Не удалось скопировать «{}» с {}
+
+{} of {} items
+Элементы: {} из {}
+
+Items of another host can’t be copied here. Copy them to this computer first.
+Элементы другого хоста нельзя скопировать сюда. Сначала скопируйте их на этот компьютер.
+
+Uploaded, but these couldn’t be moved to the Trash here: {}
+Отправлено, но эти элементы не удалось переместить в корзину здесь: {}
+
+Not every item was uploaded, so the originals stay on this computer.
+Отправлены не все элементы, поэтому оригиналы остаются на этом компьютере.
+
+Update Olo on {} to find files.
+Обновите Olo на {}, чтобы искать файлы.
+
+Update Olo on {} to make folders.
+Обновите Olo на {}, чтобы создавать папки.
+
+Update Olo on this computer to make folders.
+Обновите Olo на этом компьютере, чтобы создавать папки.
+
+Folders can be made only inside the home folder on {}.
+Папки можно создавать только в домашней папке на {}.
+
+Folders can be made only inside the home folder on this computer.
+Папки можно создавать только в домашней папке на этом компьютере.
+
+The host gave an unexpected reply.
+Хост дал неожиданный ответ.
+
+Indexing the home folder on {}. Results may be incomplete.
+Индексируется домашняя папка на {}. Результаты могут быть неполными.
+
+Empty Trash…
+Очистить корзину…
+
+More than {} items
+Более {} элементов
+
+Couldn’t copy from {}: {}
+Не удалось скопировать с {}: {}
+
+A name can’t contain “/”.
+Имя не может содержать «/».
+
+Couldn’t make a folder here: {}
+Не удалось создать папку здесь: {}
+
+Folder · {n} items
+one: Папка · {n} элемент
+few: Папка · {n} элемента
+many: Папка · {n} элементов
+other: Папка · {n} элемента
+
+The {n} items in it are deleted for good.
+one: {n} элемент в ней будет удалён навсегда.
+few: {n} элемента в ней будут удалены навсегда.
+many: {n} элементов в ней будут удалены навсегда.
+other: {n} элемента в ней будут удалены навсегда.
+
+Copying
+Копирование
+
+Moving
+Перемещение
+
+Duplicating
+Дублирование
+
+Changing Files
+Изменение файлов
+
+Copy Queued
+Копирование в очереди
+
+Move Queued
+Перемещение в очереди
+
+Duplicate Queued
+Дублирование в очереди
+
+Download Queued
+Скачивание в очереди
+
+Empty Trash Queued
+Очистка корзины в очереди
+
+Change Queued
+Изменение в очереди
+
+Copy Name Conflicts
+Конфликты при копировании
+
+Move Name Conflicts
+Конфликты при перемещении
+
+Download Name Conflicts
+Конфликты при скачивании
+
+Undo in File Manager
+Отменить в файловом менеджере
+
+Redo in File Manager
+Повторить в файловом менеджере
+
+Calculating…
+Подсчёт…
+
+Host:
+Хост:
+
+Owner:
+Владелец:
+
+Cut Files
+Вырезать файлы
+
+Created:
+Создано:
+
+Modified:
+Изменено:
+
+Permissions:
+Права доступа:
+
+Link to:
+Ссылается на:
+
+A path in this download is longer than 4,096 bytes.
+Один из путей в этой загрузке длиннее 4096 байт.
+
+New folders can be made only in your home on this host.
+Создавать папки можно только в вашей домашней папке на этом хосте.
+
+Nothing was replaced, because the host’s Trash can’t be used. {}
+Ничего не заменено, потому что корзину хоста нельзя использовать. {}
+
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+Ничего не заменено, потому что эта папка находится не на том диске, что корзина хоста. Выберите «Сохранить оба».
+
+That’s more than {} items at once. Choose fewer.
+Это больше {} элементов сразу. Выберите меньше.
+
+The Trash on this host can’t be made: {}.
+Не удаётся создать корзину на этом хосте: {}.
+
+The Trash on this host can’t be opened: {}
+Не удаётся открыть корзину на этом хосте: {}
+
+The Trash on this host can’t take a record: {}.
+Корзина на этом хосте не может сохранить запись: {}.
+
+The Trash on this host has no free name left for it.
+В корзине на этом хосте не осталось свободного имени для этого элемента.
+
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+Корзина на этом хосте ведёт за пределы вашей домашней папки, поэтому отсюда в неё ничего не перемещается.
+
+The Trash’s own folders can’t be changed from here.
+Собственные папки корзины нельзя изменить отсюда.
+
+The folder couldn’t be made: {}.
+Не удалось создать папку: {}.
+
+The host couldn’t finish the download. {}.
+Хост не смог завершить скачивание. {}.
+
+The host couldn’t read what was asked of it. Start the download again.
+Хост не смог прочитать запрос. Начните скачивание снова.
+
+The host’s list of the items to download is damaged, so nothing was downloaded.
+Список элементов для скачивания, полученный от хоста, повреждён, поэтому ничего не скачано.
+
+The record of where “{}” came from is damaged.
+Запись о том, где находился элемент «{}», повреждена.
+
+There’s already an item named “{}” in this folder.
+В этой папке уже есть элемент с именем «{}».
+
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+На прежнем месте уже есть элемент с именем «{}», поэтому он оставлен в корзине.
+
+There’s no Trash on this host yet.
+На этом хосте ещё нет корзины.
+
+There’s no free name left for “{}” in this folder.
+В этой папке не осталось свободного имени для «{}».
+
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+Нет записи о том, где находился элемент «{}», поэтому его нельзя вернуть: {}.
+
+There’s nothing at {}.
+По адресу {} ничего нет.
+
+This download has more than 100,000 items. Download fewer at a time.
+В этой загрузке больше 100 000 элементов. Скачивайте меньше за раз.
+
+This download has more than 128 folder levels. Download a folder farther down.
+В этой загрузке больше 128 уровней папок. Скачайте папку, которая лежит глубже.
+
+This download has more than 32 MiB of names. Download fewer at a time.
+В этой загрузке больше 32 МиБ имён. Скачивайте меньше за раз.
+
+This download is more than 16 TiB. Download fewer at a time.
+Эта загрузка больше 16 ТиБ. Скачивайте меньше за раз.
+
+This host’s home can’t be opened: {}.
+Не удаётся открыть домашнюю папку на этом хосте: {}.
+
+Where “{}” came from is on another disk now, so it was left in the Trash.
+Прежнее место элемента «{}» теперь на другом диске, поэтому он оставлен в корзине.
+
+You don’t have permission to make a folder in ~/{}.
+У вас нет прав на создание папки в ~/{}.
+
+You don’t have permission to open {}.
+У вас нет прав, чтобы открыть {}.
+
+Your home folder itself can’t be changed from here.
+Саму домашнюю папку нельзя изменить отсюда.
+
+Your whole home can’t be downloaded at once. Choose the items in it.
+Нельзя скачать всю домашнюю папку сразу. Выберите элементы в ней.
+
+{} isn’t in a folder: part of the way there is a file.
+{} не находится в папке: часть пути является файлом.
+
+{} leads out of your home, to {}: only your home on this host is shown here.
+{} ведёт за пределы вашей домашней папки, в {}: здесь показана только ваша домашняя папка на этом хосте.
+
+{} leads through links that go round in a loop.
+{} проходит через ссылки, замкнутые в кольцо.
+
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{} больше не папка, поэтому «{}» нельзя вернуть туда.
+
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+~/{} не папка, поэтому корзину на этом хосте нельзя использовать.
+
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+«{}» находился в {}, вне вашей домашней папки на этом хосте, поэтому отсюда его вернуть нельзя.
+
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+«{}» не может быть именем: в имени нет «/», оно не «.» и не «..» и занимает не больше 255 байт.
+
+“{}” can’t be copied into itself.
+«{}» нельзя скопировать внутрь самого себя.
+
+“{}” can’t be moved into itself.
+«{}» нельзя переместить внутрь самого себя.
+
+“{}” changed as it was copied.
+«{}» изменился во время копирования.
+
+“{}” couldn’t be copied: {}.
+Не удалось скопировать «{}»: {}.
+
+“{}” couldn’t be moved to the Trash: {}.
+Не удалось отправить «{}» в корзину: {}.
+
+“{}” couldn’t be moved: {}.
+Не удалось переместить «{}»: {}.
+
+“{}” couldn’t be put back: {}.
+Не удалось вернуть «{}» на место: {}.
+
+“{}” couldn’t be removed: {}.
+Не удалось удалить «{}»: {}.
+
+“{}” couldn’t be renamed: {}.
+Не удалось переименовать «{}»: {}.
+
+“{}” holds another disk’s folder, so it isn’t removed from here.
+В «{}» есть папка с другого диска, поэтому отсюда он не удаляется.
+
+“{}” holds folders nested more than 128 deep.
+В «{}» больше 128 уровней вложенных папок.
+
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+В «{}» больше 256 уровней вложенных папок, поэтому отсюда он не удаляется.
+
+“{}” is in the Trash already.
+«{}» уже в корзине.
+
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+«{}» находится не на том диске, что корзина вашей домашней папки, поэтому его нельзя отправить в корзину.
+
+“{}” isn’t in the Trash any more.
+Элемента «{}» больше нет в корзине.
+
+“{}” isn’t the item it was, so it was left as it is.
+«{}» теперь другой элемент, поэтому он оставлен как есть.
+
+The first {} items found. Type more to narrow the search.
+Первые {} найденных элементов. Введите больше, чтобы сузить поиск.
+
+The names of these items are too long to send together. Choose fewer.
+Имена этих элементов слишком длинные, чтобы отправить их вместе. Выберите меньше.
+
+Some items couldn’t be read on the host and weren’t copied: {}.
+Некоторые элементы не удалось прочитать на хосте, они не скопированы: {}.
+
+Couldn’t copy from {}. Copy the items there again.
+Не удалось скопировать с {}. Скопируйте там элементы ещё раз.
+
+Update Olo on this computer to find files.
+Обновите Olo на этом компьютере, чтобы искать файлы.
+
+Indexing the home folder. Results may be incomplete.
+Индексируется домашняя папка. Результаты могут быть неполными.
+
+Not connected to this computer.
+Нет подключения к этому компьютеру.
+
+Couldn’t copy “{}”
+Не удалось скопировать «{}»
+
+No items
+Нет элементов
+
+{} couldn’t be read: {}.
+{}: не удалось прочитать: {}.
+
+“{}” can’t be moved to the Trash: its path is too long.
+«{}» нельзя отправить в корзину: слишком длинный путь.
+
+They couldn’t be read there.
+one: Не удалось прочитать на хосте.
+few: Не удалось прочитать на хосте.
+many: Не удалось прочитать на хосте.
+other: Не удалось прочитать на хосте.
+
+They changed while they were read.
+one: Содержимое изменилось во время чтения.
+few: Содержимое изменилось во время чтения.
+many: Содержимое изменилось во время чтения.
+other: Содержимое изменилось во время чтения.

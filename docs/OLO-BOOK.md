@@ -977,9 +977,42 @@ host's files (one a scheme: `rex://`, `armada://`). Set in a pane of
 your own window (`FolderWin::in_pane`, as the Armada app's file manager
 is), it keeps to the folder you give it, has no menu bar of its own
 (your menu takes its `pane_menu`), and changes nothing unless you say
-it may. Its file rules (the Trash, a copy's name, progress and
-Stop) are `olo-files'`, so a job you run says and does what Tracker's
-would.
+it may (`InPane`'s `changes`, `looks`, `finds` and `incoming_files`).
+Its file rules (the Trash, a copy's name, progress and Stop) are
+`olo-files'`, so a job you run says and does what Tracker's would.
+Tracker's Get Info and Find windows are the view's too
+(`olo_folder_view::info::InfoWin`, `olo_folder_view::find::FindWin`):
+give Find a `FindSource` (where it looks, and how) and Get Info a host's
+`Details`, and they show another computer's files as Tracker shows
+yours.
+
+To show a file in the Viewer over a window of your own, as the file
+panel's Space does, use `olo_kit::look::Look::open(path, over, said)`
+with the handle your window is exported as (`Cx::export_handle`). The
+Viewer asks for the item before or after through `said` (`Said::Step`).
+Where the file is a copy you will remove, or isn't the person's to
+change from there, use `Look::open_copy`: the Viewer then shows it,
+copies from it and saves it elsewhere, and dims whatever would change
+it. Give it, and each `show` after it, what removes the copy when it is
+dropped: the look drops it once the Viewer needs the file no longer, a
+Save As from it done first. `Menu::dim` does that to a menu of your own:
+give it the commands you refuse for now, and their items are dimmed in
+it and in its submenus.
+
+To let another app take items it can't read itself (a host's files
+dragged or copied out of a pane), offer a promise beside them
+(`olo_kit_base::promise::promise`, type `application/x-olo-promise`):
+the app they are dropped or pasted in claims it with a folder of its own
+(`promise::claim`), and your closure is given the claim. (A folder that
+can't be written, or whose disk doesn't answer, is refused before that,
+and a Cut stays good.) Answer it with `take_on`, whose work begins once
+the other app has heard you, or `refuse`, and make the items there with
+progress of your own. Say what the promise is of (`promise::Of`): a
+drag's or a Cut's is claimed once, a Copy's at every paste. The work is
+given what holds that use (`promise::Held`): call `use_up` once anything
+has gone from where it was, and drop it where nothing did, so a Cut can
+be pasted again. Your own paste of the items takes the same hold with
+`promise::hold`. The folder view claims a promise before it reads paths.
 
 An Open panel can confirm files and folders together with
 `FilePanel::open(dir).multiple().with_folders("Upload")`. Double-click

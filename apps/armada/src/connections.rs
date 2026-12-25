@@ -806,7 +806,7 @@ impl ArmadaApp {
                         }
                     }).detach();
                 }
-                crate::file_manager::connected(&id, live.payload.conn.clone());
+                crate::file_manager::connected(&id, live.payload.conn.clone(), &live.payload.status.home);
                 let home = live.payload.status.home.clone();
                 let probe = slot.moved;
                 slot.attempts = 0;

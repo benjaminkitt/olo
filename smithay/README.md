@@ -149,3 +149,8 @@ What Olo changed, so far (see "Every frame on time" in
   so a second object, made after the first was destroyed, never heard
   it while the mode stayed the same. `get_toplevel_decoration` clears
   the toplevel's flag (`initial_decoration_configure_sent`).
+- A drag-and-drop refused because its press is over is cancelled
+  (`wl_data_source.cancelled`). Upstream says nothing. An Olo app busy
+  drawing during a quick drag asks for it after the button is up, and
+  took its drag as still going on: nothing could be dragged out of that
+  app until it was started again.

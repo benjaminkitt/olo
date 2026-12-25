@@ -3722,6 +3722,9 @@ Klikken en vasthouden
 Click pressure:
 Klikdruk:
 
+Click to edit location
+Klik om de locatie te bewerken
+
 Click with two fingers for a secondary click
 Met twee vingers klikken voor een secundaire klik
 
@@ -11295,6 +11298,9 @@ Naam
 
 Name looked up in
 Naam opgezocht in
+
+Name or contents
+Naam of inhoud
 
 Name or text
 Naam of tekst
@@ -37414,3 +37420,457 @@ other: {n} externe sessies sinds het vergrendelen
 
 {}, {} to {}, {}
 {}, {} tot {}, {}
+
+Only a file can be shown in Quick Look.
+Alleen een bestand kan in Snelle weergave worden getoond.
+
+Home on {}
+Persoonlijke map op {}
+
+Not connected to {}.
+Niet verbonden met {}.
+
+Find stopped: {}
+Zoeken gestopt: {}
+
+Find couldn’t start.
+Het zoeken kon niet worden gestart.
+
+The host stopped answering partway through the download.
+De host antwoordde halverwege de download niet meer.
+
+The host sent something a download can’t read.
+De host stuurde iets wat een download niet kan lezen.
+
+The host sent a file it didn’t list.
+De host stuurde een bestand dat niet in zijn lijst stond.
+
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+De SHA-256 van een bestand kwam niet overeen met wat de host stuurde. Er is niets gedownload.
+
+“{}” couldn’t be replaced: {}
+‘{}’ kon niet worden vervangen: {}
+
+“{}” couldn’t be put in place: {}.
+‘{}’ kon niet op de bestemming worden geplaatst: {}.
+
+Couldn’t start the download.
+De download kon niet worden gestart.
+
+{} Info
+Info over {}
+
+Find on {}
+Zoeken op {}
+
+Folder · more than {} items
+Map · meer dan {} onderdelen
+
+Quick Look downloads the file to this computer first.
+Snelle weergave downloadt het bestand eerst naar deze computer.
+
+Downloading from {}…
+Downloaden van {}…
+
+Not enough room on this computer to download it.
+Niet genoeg ruimte op deze computer om het te downloaden.
+
+Couldn’t download “{}”
+‘{}’ kon niet worden gedownload
+
+Olo Viewer isn’t on this computer.
+Olo Viewer staat niet op deze computer.
+
+Some files changed on the host while they were read and weren’t copied: {}.
+Sommige bestanden zijn op de host gewijzigd terwijl ze werden gelezen en zijn niet gekopieerd: {}.
+
+Some items weren’t copied (a device, a socket or a pipe): {}.
+Sommige onderdelen zijn niet gekopieerd (een apparaat, een socket of een pipe): {}.
+
+The originals stay on the host.
+De originelen blijven op de host.
+
+Some originals stay on the host: {}. The others are in its Trash.
+Sommige originelen blijven op de host: {}. De andere staan in de prullenbak van de host.
+
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+‘{}’ is na het kopiëren op de host gewijzigd. In de prullenbak van de host staat de nieuwere versie.
+
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+Sommige onderdelen zijn na het kopiëren op de host gewijzigd. In de prullenbak van de host staan de nieuwere versies: {}.
+
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+Gekopieerd, maar de verbinding werd verbroken terwijl de host de originelen naar zijn prullenbak verplaatste. Sommige staan mogelijk nog in de map.
+
+“{}” has a name that can’t be sent to the host.
+‘{}’ heeft een naam die niet naar de host kan worden verzonden.
+
+Not every item was copied, so the originals stay on the host.
+Niet alle onderdelen zijn gekopieerd, dus de originelen blijven op de host.
+
+Update Olo on {} to change files here.
+Werk Olo bij op {} om hier bestanden te wijzigen.
+
+Update Olo on this computer to change files here.
+Werk Olo bij op deze computer om hier bestanden te wijzigen.
+
+Files can be changed only inside the home folder on {}.
+Bestanden kunnen alleen in de persoonlijke map op {} worden gewijzigd.
+
+Files can be changed only inside the home folder on this computer.
+Bestanden kunnen alleen in de persoonlijke map op deze computer worden gewijzigd.
+
+Only items in the home folder can be changed here.
+Hier kunnen alleen onderdelen in de persoonlijke map worden gewijzigd.
+
+Empty the Trash on {}?
+Prullenbak op {} legen?
+
+Empty the Trash on this computer?
+Prullenbak op deze computer legen?
+
+The items in it are deleted for good.
+De onderdelen erin worden definitief verwijderd.
+
+The Trash is empty.
+De prullenbak is leeg.
+
+Only items in the home folder can be copied.
+Alleen onderdelen in de persoonlijke map kunnen worden gekopieerd.
+
+{} names are already taken.
+{} namen zijn al in gebruik.
+
+Couldn’t copy “{}” from {}
+‘{}’ kon niet van {} worden gekopieerd
+
+{} of {} items
+{} van {} onderdelen
+
+Items of another host can’t be copied here. Copy them to this computer first.
+Onderdelen van een andere host kunnen hier niet worden gekopieerd. Kopieer ze eerst naar deze computer.
+
+Uploaded, but these couldn’t be moved to the Trash here: {}
+Geüpload, maar deze onderdelen konden hier niet naar de prullenbak worden verplaatst: {}
+
+Not every item was uploaded, so the originals stay on this computer.
+Niet alle onderdelen zijn geüpload, dus de originelen blijven op deze computer.
+
+Update Olo on {} to find files.
+Werk Olo bij op {} om bestanden te zoeken.
+
+Update Olo on {} to make folders.
+Werk Olo bij op {} om mappen te maken.
+
+Update Olo on this computer to make folders.
+Werk Olo bij op deze computer om mappen te maken.
+
+Folders can be made only inside the home folder on {}.
+Mappen kunnen alleen in de persoonlijke map op {} worden gemaakt.
+
+Folders can be made only inside the home folder on this computer.
+Mappen kunnen alleen in de persoonlijke map op deze computer worden gemaakt.
+
+The host gave an unexpected reply.
+De host gaf een onverwacht antwoord.
+
+Indexing the home folder on {}. Results may be incomplete.
+De persoonlijke map op {} wordt geïndexeerd. De resultaten zijn mogelijk onvolledig.
+
+Empty Trash…
+Prullenbak legen…
+
+More than {} items
+Meer dan {} onderdelen
+
+Couldn’t copy from {}: {}
+Kopiëren van {} is mislukt: {}
+
+A name can’t contain “/”.
+Een naam mag geen ‘/’ bevatten.
+
+Couldn’t make a folder here: {}
+Hier kon geen map worden gemaakt: {}
+
+Folder · {n} items
+one: Map · {n} onderdeel
+other: Map · {n} onderdelen
+
+The {n} items in it are deleted for good.
+one: Het onderdeel erin wordt definitief verwijderd.
+other: De {n} onderdelen erin worden definitief verwijderd.
+
+Copying
+Kopiëren
+
+Moving
+Verplaatsen
+
+Duplicating
+Dupliceren
+
+Changing Files
+Bestanden wijzigen
+
+Copy Queued
+Kopiëren in wachtrij
+
+Move Queued
+Verplaatsen in wachtrij
+
+Duplicate Queued
+Dupliceren in wachtrij
+
+Download Queued
+Download in wachtrij
+
+Empty Trash Queued
+Prullenbak legen in wachtrij
+
+Change Queued
+Wijziging in wachtrij
+
+Copy Name Conflicts
+Naamconflicten bij kopiëren
+
+Move Name Conflicts
+Naamconflicten bij verplaatsen
+
+Download Name Conflicts
+Naamconflicten bij downloaden
+
+Undo in File Manager
+Ongedaan maken in bestandsbeheer
+
+Redo in File Manager
+Opnieuw uitvoeren in bestandsbeheer
+
+Calculating…
+Berekenen…
+
+Host:
+Host:
+
+Owner:
+Eigenaar:
+
+Cut Files
+Bestanden knippen
+
+Created:
+Aangemaakt:
+
+Modified:
+Gewijzigd:
+
+Permissions:
+Rechten:
+
+Link to:
+Koppeling naar:
+
+A path in this download is longer than 4,096 bytes.
+Een pad in deze download is langer dan 4.096 bytes.
+
+New folders can be made only in your home on this host.
+Nieuwe mappen kunnen alleen in uw persoonlijke map op deze host worden gemaakt.
+
+Nothing was replaced, because the host’s Trash can’t be used. {}
+Er is niets vervangen, omdat de prullenbak van de host niet kan worden gebruikt. {}
+
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+Er is niets vervangen, omdat deze map op een andere schijf staat dan de prullenbak van de host. Kies in plaats daarvan Beide behouden.
+
+That’s more than {} items at once. Choose fewer.
+Dat zijn meer dan {} onderdelen tegelijk. Kies er minder.
+
+The Trash on this host can’t be made: {}.
+De prullenbak op deze host kan niet worden gemaakt: {}.
+
+The Trash on this host can’t be opened: {}
+De prullenbak op deze host kan niet worden geopend: {}
+
+The Trash on this host can’t take a record: {}.
+De prullenbak op deze host kan het onderdeel niet registreren: {}.
+
+The Trash on this host has no free name left for it.
+De prullenbak op deze host heeft er geen vrije naam meer voor.
+
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+De prullenbak op deze host leidt buiten uw persoonlijke map, dus er wordt vanaf hier niets naartoe verplaatst.
+
+The Trash’s own folders can’t be changed from here.
+De eigen mappen van de prullenbak kunnen vanaf hier niet worden gewijzigd.
+
+The folder couldn’t be made: {}.
+De map kon niet worden gemaakt: {}.
+
+The host couldn’t finish the download. {}.
+De host kon de download niet voltooien. {}.
+
+The host couldn’t read what was asked of it. Start the download again.
+De host kon het verzoek niet lezen. Start de download opnieuw.
+
+The host’s list of the items to download is damaged, so nothing was downloaded.
+De lijst van de host met de te downloaden onderdelen is beschadigd, dus er is niets gedownload.
+
+The record of where “{}” came from is damaged.
+De registratie van waar ‘{}’ vandaan kwam is beschadigd.
+
+There’s already an item named “{}” in this folder.
+Er is al een onderdeel met de naam ‘{}’ in deze map.
+
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+Er is al een onderdeel met de naam ‘{}’ op de oorspronkelijke plek, dus het is in de prullenbak gebleven.
+
+There’s no Trash on this host yet.
+Er is nog geen prullenbak op deze host.
+
+There’s no free name left for “{}” in this folder.
+Er is geen vrije naam meer voor ‘{}’ in deze map.
+
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+Er is niet geregistreerd waar ‘{}’ vandaan kwam, dus het kan niet worden teruggezet: {}.
+
+There’s nothing at {}.
+Er is niets op {}.
+
+This download has more than 100,000 items. Download fewer at a time.
+Deze download heeft meer dan 100.000 onderdelen. Download er minder tegelijk.
+
+This download has more than 128 folder levels. Download a folder farther down.
+Deze download heeft meer dan 128 mapniveaus. Download een map die dieper ligt.
+
+This download has more than 32 MiB of names. Download fewer at a time.
+Deze download heeft meer dan 32 MiB aan namen. Download er minder tegelijk.
+
+This download is more than 16 TiB. Download fewer at a time.
+Deze download is groter dan 16 TiB. Download er minder tegelijk.
+
+This host’s home can’t be opened: {}.
+De persoonlijke map op deze host kan niet worden geopend: {}.
+
+Where “{}” came from is on another disk now, so it was left in the Trash.
+De plek waar ‘{}’ vandaan kwam staat nu op een andere schijf, dus het is in de prullenbak gebleven.
+
+You don’t have permission to make a folder in ~/{}.
+U hebt geen toestemming om een map te maken in ~/{}.
+
+You don’t have permission to open {}.
+U hebt geen toestemming om {} te openen.
+
+Your home folder itself can’t be changed from here.
+Uw persoonlijke map zelf kan vanaf hier niet worden gewijzigd.
+
+Your whole home can’t be downloaded at once. Choose the items in it.
+Uw hele persoonlijke map kan niet in één keer worden gedownload. Kies de onderdelen erin.
+
+{} isn’t in a folder: part of the way there is a file.
+{} staat niet in een map: een deel van het pad is een bestand.
+
+{} leads out of your home, to {}: only your home on this host is shown here.
+{} leidt buiten uw persoonlijke map, naar {}: hier wordt alleen uw persoonlijke map op deze host getoond.
+
+{} leads through links that go round in a loop.
+{} loopt via koppelingen die in een kring verwijzen.
+
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{} is geen map meer, dus ‘{}’ kan daar niet worden teruggezet.
+
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+~/{} is geen map, dus de prullenbak op deze host kan niet worden gebruikt.
+
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+‘{}’ kwam uit {}, buiten uw persoonlijke map op deze host, dus het wordt vanaf hier niet teruggezet.
+
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+‘{}’ kan geen naam zijn: een naam bevat geen ‘/’, is niet ‘.’ of ‘..’ en is hoogstens 255 bytes lang.
+
+“{}” can’t be copied into itself.
+‘{}’ kan niet in zichzelf worden gekopieerd.
+
+“{}” can’t be moved into itself.
+‘{}’ kan niet in zichzelf worden verplaatst.
+
+“{}” changed as it was copied.
+‘{}’ is tijdens het kopiëren gewijzigd.
+
+“{}” couldn’t be copied: {}.
+‘{}’ kon niet worden gekopieerd: {}.
+
+“{}” couldn’t be moved to the Trash: {}.
+‘{}’ kon niet naar de prullenbak worden verplaatst: {}.
+
+“{}” couldn’t be moved: {}.
+‘{}’ kon niet worden verplaatst: {}.
+
+“{}” couldn’t be put back: {}.
+‘{}’ kon niet worden teruggezet: {}.
+
+“{}” couldn’t be removed: {}.
+‘{}’ kon niet worden verwijderd: {}.
+
+“{}” couldn’t be renamed: {}.
+De naam van ‘{}’ kon niet worden gewijzigd: {}.
+
+“{}” holds another disk’s folder, so it isn’t removed from here.
+‘{}’ bevat de map van een andere schijf, dus het wordt vanaf hier niet verwijderd.
+
+“{}” holds folders nested more than 128 deep.
+‘{}’ bevat mappen die meer dan 128 niveaus diep zijn genest.
+
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+‘{}’ bevat mappen die meer dan 256 niveaus diep zijn genest, dus het wordt vanaf hier niet verwijderd.
+
+“{}” is in the Trash already.
+‘{}’ staat al in de prullenbak.
+
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+‘{}’ staat op een andere schijf dan de prullenbak van uw persoonlijke map, dus het kan niet naar de prullenbak worden verplaatst.
+
+“{}” isn’t in the Trash any more.
+‘{}’ staat niet meer in de prullenbak.
+
+“{}” isn’t the item it was, so it was left as it is.
+‘{}’ is niet meer hetzelfde onderdeel en is daarom gelaten zoals het is.
+
+The first {} items found. Type more to narrow the search.
+De eerste {} gevonden onderdelen. Typ meer om de zoekopdracht te verfijnen.
+
+The names of these items are too long to send together. Choose fewer.
+De namen van deze onderdelen zijn te lang om samen te verzenden. Kies er minder.
+
+Some items couldn’t be read on the host and weren’t copied: {}.
+Sommige onderdelen konden niet worden gelezen op de host en zijn niet gekopieerd: {}.
+
+Couldn’t copy from {}. Copy the items there again.
+Kopiëren van {} is mislukt. Kopieer de onderdelen daar opnieuw.
+
+Update Olo on this computer to find files.
+Werk Olo bij op deze computer om bestanden te zoeken.
+
+Indexing the home folder. Results may be incomplete.
+De persoonlijke map wordt geïndexeerd. De resultaten zijn mogelijk onvolledig.
+
+Not connected to this computer.
+Niet verbonden met deze computer.
+
+Couldn’t copy “{}”
+‘{}’ kon niet worden gekopieerd
+
+No items
+Geen items
+
+{} couldn’t be read: {}.
+{} kon niet worden gelezen: {}.
+
+“{}” can’t be moved to the Trash: its path is too long.
+‘{}’ kan niet naar de prullenbak worden verplaatst: het pad is te lang.
+
+They couldn’t be read there.
+one: Het kon daar niet worden gelezen.
+other: Ze konden daar niet worden gelezen.
+
+They changed while they were read.
+one: Het is tijdens het lezen gewijzigd.
+other: Ze zijn tijdens het lezen gewijzigd.

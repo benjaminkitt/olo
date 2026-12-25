@@ -22,7 +22,7 @@ use olo_kit::{
 };
 use olo_theme::Hue;
 
-use crate::remote_folder_dialog::RemoteFolderDialog;
+use crate::remote_folder_dialog::{RemoteFolderDialog, path_in};
 use crate::transport::ArmadaConn;
 use olo_kit::widgets::WARNING_AMBER;
 
@@ -66,6 +66,8 @@ pub struct ProjectDialog {
     trees: Vec<TreeSummary>,
     name: Child<TextField>,
     folder: Child<TextField>,
+    /// The folder last chosen with Choose….
+    chosen: Option<String>,
     busy: bool,
     name_error: Option<String>,
     folder_error: Option<String>,
@@ -128,7 +130,7 @@ impl ProjectDialog {
             TextFieldEvent::Entered => this.message(ProjectMsg::Submit, cx),
         });
         name.focus(cx);
-        Self { conn, host_label, home, ask, projects, accents, accent: 0, trees, name, folder, busy: false, name_error: None, folder_error: None, error: None, make_asked: None, on_done }
+        Self { conn, host_label, home, ask, projects, accents, accent: 0, trees, name, folder, chosen: None, busy: false, name_error: None, folder_error: None, error: None, make_asked: None, on_done }
     }
 
     /// Whether it asks for an accent colour: a new project, on a host that keeps one.
@@ -161,6 +163,10 @@ impl ProjectDialog {
         project_id(name, |id| self.trees.iter().any(|t| t.tree_id == id))
     }
 
+    fn folder_typed(&self, cx: &Cx<Self>) -> String {
+        path_in(self.folder.read(cx).text(), self.chosen.as_deref()).to_owned()
+    }
+
     fn submit(&mut self, make_folder: bool, cx: &mut Cx<Self>) {
         if self.busy || (self.make_asked.is_some() && !make_folder) {
             return;
@@ -178,7 +184,7 @@ impl ProjectDialog {
             cx.invalidate();
             return;
         }
-        let folder = self.folder.read(cx).text().trim().to_owned();
+        let folder = self.folder_typed(cx);
         let request = match &self.ask {
             ProjectAsk::Rename { tree_id, .. } => Ok(Request::ProjectEdit { tree_id: tree_id.clone(), name: Some(name), root_cwd: None, make_folder: false, accent: None }),
             ProjectAsk::New if folder.is_empty() => {
@@ -266,7 +272,7 @@ impl View for ProjectDialog {
                 }
             }
             ProjectMsg::ChooseFolder => {
-                let start = self.folder.read(cx).text().trim().to_owned();
+                let start = self.folder_typed(cx);
                 let messenger = cx.messenger();
                 RemoteFolderDialog::open(
                     self.conn.clone(),
@@ -278,6 +284,7 @@ impl View for ProjectDialog {
                 );
             }
             ProjectMsg::FolderChosen(folder) => {
+                self.chosen = Some(folder.clone());
                 self.folder.update(cx, |f, cx| f.set_text(folder, cx));
                 self.folder_error = None;
                 self.make_asked = None;
@@ -305,7 +312,7 @@ impl View for ProjectDialog {
                 // the folder; a folder not there asked about, there.)
                 match refused.code.as_deref() {
                     Some("invalid_name" | "name_taken") => self.name_error = Some(refused.words),
-                    Some("folder_missing") => self.make_asked = Some(self.folder.read(cx).text().trim().to_owned()),
+                    Some("folder_missing") => self.make_asked = Some(self.folder_typed(cx)),
                     Some("invalid_folder" | "not_a_folder" | "folder_unreadable" | "folder_unmade") => self.folder_error = Some(refused.words),
                     _ => self.error = Some(refused.words),
                 }

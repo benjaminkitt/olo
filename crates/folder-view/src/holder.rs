@@ -32,6 +32,8 @@ pub enum JobKind {
 /// Files offered to a pane whose holder copies them to another host.
 pub enum IncomingFiles {
     Paths(Vec<PathBuf>),
+    /// Cut, to be moved: copied there, checked, then put in this computer's Trash.
+    Cut(Vec<PathBuf>),
     Named { name: String, data: Vec<u8> },
 }
 
@@ -45,8 +47,13 @@ pub enum FolderAsk {
     Open { path: PathBuf, from: Option<PathBuf> },
     /// A folder, in folder window `win` (it was opened there: a link found
     /// a folder as it was opened, `fs::open_files`); in a window of its
-    /// own if that one's gone.
-    GoIn { win: u64, path: PathBuf },
+    /// own if that one's gone. `select`: the item in it to select (Show in Folder, from a
+    /// Find window's result on a host).
+    GoIn {
+        win: u64,
+        path: PathBuf,
+        select: Option<PathBuf>,
+    },
     /// Another window, always: on a folder, shown this way (None: as
     /// Preferences has it).
     NewWindow(PathBuf, Option<ViewMode>),
@@ -64,12 +71,23 @@ pub enum FolderAsk {
     Rename { win: Option<u64>, path: PathBuf, name: String },
     /// A file operation, run in the background.
     Job { kind: JobKind, sources: Vec<PathBuf>, dest: Option<PathBuf>, origin: Option<u64> },
-    /// A copy from this desktop, with the displayed location and exact drop
-    /// destination captured at the time of the paste or drop.
-    Incoming { win: u64, from: PathBuf, dest: PathBuf, files: IncomingFiles },
+    /// A copy from this desktop, with the displayed location, exact drop
+    /// destination and its host's connection ([`Holder::connection_of`])
+    /// captured at the time of the paste or drop.
+    Incoming {
+        win: u64,
+        from: PathBuf,
+        dest: PathBuf,
+        connection: Option<u64>,
+        files: IncomingFiles,
+    },
     /// A clipboard paste or content drop into a remote `rex://` folder, run as
     /// a tracked background job with live progress and Stop support (zero UI copy).
-    RemoteSave { dir: PathBuf, save: PendingRemoteSave, origin: Option<u64> },
+    RemoteSave {
+        dir: PathBuf,
+        save: PendingRemoteSave,
+        origin: Option<u64>,
+    },
     /// Made there and then (a new folder, a paste, links), under this name
     /// for Undo.
     Made(String, Vec<PathBuf>),
@@ -136,6 +154,25 @@ pub trait Holder: Send + Sync + 'static {
     fn app_icon(&self, _entry: &Entry) -> Option<&'static str> {
         None
     }
+    /// What Copy of `paths` puts on the clipboard, or Cut (`cut`: the items as the view shows
+    /// them, each to be told from another that has its name by the time it is pasted), where
+    /// the app offers them its own way (a host's items, as a promise other apps claim): none,
+    /// as files.
+    fn clip_of(&self, _paths: &[PathBuf], _cut: Option<&[Entry]>) -> Option<olo_kit_base::clipboard::Clip> {
+        None
+    }
+    /// Which connection of its host remote folder `dir` is on now: another once its host's
+    /// address leads to another computer. What is asked of a folder and answered later is
+    /// that connection's alone.
+    fn connection_of(&self, _dir: &Path) -> Option<u64> {
+        None
+    }
+    /// Types a drag of `paths` offers besides the files (a host's items' promise).
+    fn drag_extra(&self, _paths: &[PathBuf]) -> Vec<(String, std::sync::Arc<[u8]>)> {
+        Vec::new()
+    }
+    /// A command of a pane's own app (`upload`), chosen in pane `win`.
+    fn pane_command(&self, _win: u64, _command: &str) {}
 }
 
 /// Before an app gives its own (and in tests): asks go nowhere.

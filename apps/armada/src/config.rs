@@ -516,11 +516,14 @@ pub(crate) fn account_file(path: PathBuf) -> PathBuf {
     path
 }
 
-/// The account's files a window of the app keeps as it goes: its settings, and where
-/// Activity saved each item. A test's window keeps them in a folder of its own.
+/// The account's files a window of the app keeps as it goes: its settings, where Activity
+/// saved each item, the folder of Quick Look's copies of a host's files, and that of the
+/// records of downloads under way. A test's window keeps them in a folder of its own.
 pub(crate) struct AppFiles {
     pub(crate) hosts: PathBuf,
     pub(crate) activity_saved: PathBuf,
+    pub(crate) looks: std::sync::Arc<crate::home_look::Copies>,
+    pub(crate) downloads: PathBuf,
     /// (A test's window's folder, removed with the window.)
     #[cfg(test)]
     _dir: Option<crate::test_dir::WindowDir>,
@@ -532,6 +535,8 @@ impl AppFiles {
         AppFiles {
             hosts: config_path(),
             activity_saved: account_file(crate::activity_tab::Saved::file_in(&olo_kit::state_dir())),
+            looks: crate::home_look::Copies::within(account_file(olo_xdg::cache_dir().join("armada-look"))),
+            downloads: account_file(olo_kit::state_dir().join("armada-downloads")),
             #[cfg(test)]
             _dir: None,
         }
@@ -542,11 +547,12 @@ impl AppFiles {
     #[cfg(test)]
     pub(crate) fn of_a_test() -> AppFiles {
         let (hosts, activity_saved) = (config_dir().join("hosts.json"), crate::activity_tab::Saved::file_in(&olo_kit::state_dir()));
-        if crate::test_dir::is_a_tests(&hosts) && crate::test_dir::is_a_tests(&activity_saved) {
-            return AppFiles { hosts, activity_saved, _dir: None };
-        }
         let dir = crate::test_dir::WindowDir::new();
-        AppFiles { hosts: dir.0.join("hosts.json"), activity_saved: dir.0.join("saved.json"), _dir: Some(dir) }
+        let (looks, downloads) = (crate::home_look::Copies::within(dir.0.join("looks")), dir.0.join("downloads"));
+        if crate::test_dir::is_a_tests(&hosts) && crate::test_dir::is_a_tests(&activity_saved) {
+            return AppFiles { hosts, activity_saved, looks, downloads, _dir: Some(dir) };
+        }
+        AppFiles { hosts: dir.0.join("hosts.json"), activity_saved: dir.0.join("saved.json"), looks, downloads, _dir: Some(dir) }
     }
 }
 

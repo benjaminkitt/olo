@@ -306,6 +306,11 @@ pub(crate) mod test_host {
     /// where it isn't, it is run so, and this asserts it passed there. (The language is the
     /// whole process's, and the other tests read English.)
     pub(crate) fn alone_in(language: &str, test: &str) -> bool {
+        alone_with(language, test, |_| ())
+    }
+
+    /// [`alone_in`], its process set up by `with` first (an environment of its own).
+    pub(crate) fn alone_with(language: &str, test: &str, with: impl FnOnce(&mut tokio::process::Command)) -> bool {
         const CASE: &str = "OLO_ARMADA_TEST_ALONE";
         if std::env::var(CASE).as_deref() == Ok(test) {
             return true;
@@ -315,6 +320,7 @@ pub(crate) mod test_host {
         const HANG_GUARD: Duration = Duration::from_secs(75);
         let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
         child.args(["--exact", test, "--nocapture", "--test-threads", "1"]).env(CASE, test).env("OLO_LANGUAGE", language).kill_on_drop(true);
+        with(&mut child);
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let out = runtime
             .block_on(async { tokio::time::timeout(HANG_GUARD, child.output()).await })

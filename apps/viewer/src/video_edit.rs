@@ -796,6 +796,7 @@ impl Doc {
                     Err(err) if err == "cancelled" => olo_kit::words::tr("Export cancelled.").into(),
                     Err(err) => olo_kit::tr!("The export failed: {}", err),
                 });
+                self.settled(cx);
             }
             _ => return,
         }
@@ -995,6 +996,7 @@ impl Doc {
         if matches!(self.act, Some(ActHere::Exporting(export)) if export == id) {
             self.act = None;
         }
+        self.settled(cx);
         cx.invalidate();
     }
 

@@ -3722,6 +3722,9 @@ Click and hold
 Click pressure:
 क्लिक का दबाव:
 
+Click to edit location
+स्थान संपादित करने के लिए क्लिक करें
+
 Click with two fingers for a secondary click
 दूसरे बटन के क्लिक के लिए दो उँगलियों से दबाएँ
 
@@ -11237,10 +11240,10 @@ Moving Rex over
 Rex को साथ ले जाया जा रहा है
 
 Moving {} to the Trash
-{} रद्दी में जा रहा है
+{} को रद्दी में डाला जा रहा है
 
 Moving {} to the Trash…
-{} रद्दी में जा रहा है…
+{} को रद्दी में डाला जा रहा है…
 
 Moving {} to {}…
 {} को {} पर ले जाया जा रहा है…
@@ -11295,6 +11298,9 @@ Name
 
 Name looked up in
 नाम खोजने का समय
+
+Name or contents
+नाम या सामग्री
 
 Name or text
 नाम या टेक्स्ट
@@ -37415,3 +37421,457 @@ other: लॉक करने के बाद से {n} रिमोट सत
 
 {}, {} to {}, {}
 {}, {} से {}, {} तक
+
+Only a file can be shown in Quick Look.
+झटपट देखें में सिर्फ़ फ़ाइल दिखाई जा सकती है।
+
+Home on {}
+{} पर होम
+
+Not connected to {}.
+{} से कनेक्ट नहीं है।
+
+Find stopped: {}
+खोज रुक गई: {}
+
+Find couldn’t start.
+खोज शुरू नहीं हो सकी।
+
+The host stopped answering partway through the download.
+डाउनलोड के बीच में होस्ट ने जवाब देना बंद कर दिया।
+
+The host sent something a download can’t read.
+होस्ट ने कुछ ऐसा भेजा जिसे डाउनलोड पढ़ नहीं सकता।
+
+The host sent a file it didn’t list.
+होस्ट ने ऐसी फ़ाइल भेजी जो उसकी सूची में नहीं थी।
+
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+एक फ़ाइल का SHA-256 होस्ट के भेजे मान से मेल नहीं खाया। कुछ भी डाउनलोड नहीं हुआ।
+
+“{}” couldn’t be replaced: {}
+“{}” को बदला नहीं जा सका: {}
+
+“{}” couldn’t be put in place: {}.
+“{}” को उसकी जगह नहीं रखा जा सका: {}।
+
+Couldn’t start the download.
+डाउनलोड शुरू नहीं हो सका।
+
+{} Info
+{} की जानकारी
+
+Find on {}
+{} पर खोजें
+
+Folder · more than {} items
+फ़ोल्डर · {} से ज़्यादा आइटम
+
+Quick Look downloads the file to this computer first.
+झटपट देखें पहले फ़ाइल को इस कंप्यूटर पर डाउनलोड करता है।
+
+Downloading from {}…
+{} से डाउनलोड हो रहा है…
+
+Not enough room on this computer to download it.
+इसे डाउनलोड करने के लिए इस कंप्यूटर पर पर्याप्त जगह नहीं है।
+
+Couldn’t download “{}”
+“{}” डाउनलोड नहीं हो सका
+
+Olo Viewer isn’t on this computer.
+इस कंप्यूटर पर Olo Viewer नहीं है।
+
+Some files changed on the host while they were read and weren’t copied: {}.
+कुछ फ़ाइलें पढ़ते समय होस्ट पर बदल गईं और कॉपी नहीं हुईं: {}।
+
+Some items weren’t copied (a device, a socket or a pipe): {}.
+कुछ आइटम कॉपी नहीं हुए (डिवाइस, सॉकेट या पाइप): {}।
+
+The originals stay on the host.
+मूल आइटम होस्ट पर ही रहते हैं।
+
+Some originals stay on the host: {}. The others are in its Trash.
+कुछ मूल आइटम होस्ट पर ही रहते हैं: {}। बाकी उसकी रद्दी में हैं।
+
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+“{}” कॉपी होने के बाद होस्ट पर बदल गया। नया संस्करण होस्ट की रद्दी में है।
+
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+कुछ आइटम कॉपी होने के बाद होस्ट पर बदल गए। नए संस्करण होस्ट की रद्दी में हैं: {}।
+
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+कॉपी हो गया, लेकिन जब होस्ट मूल आइटम अपनी रद्दी में डाल रहा था तब कनेक्शन टूट गया। कुछ अब भी फ़ोल्डर में हो सकते हैं।
+
+“{}” has a name that can’t be sent to the host.
+“{}” का नाम होस्ट को नहीं भेजा जा सकता।
+
+Not every item was copied, so the originals stay on the host.
+सभी आइटम कॉपी नहीं हुए, इसलिए मूल आइटम होस्ट पर ही रहते हैं।
+
+Update Olo on {} to change files here.
+यहाँ फ़ाइलें बदलने के लिए {} पर Olo अपडेट करें।
+
+Update Olo on this computer to change files here.
+यहाँ फ़ाइलें बदलने के लिए इस कंप्यूटर पर Olo अपडेट करें।
+
+Files can be changed only inside the home folder on {}.
+फ़ाइलें सिर्फ़ {} के होम फ़ोल्डर के अंदर बदली जा सकती हैं।
+
+Files can be changed only inside the home folder on this computer.
+फ़ाइलें सिर्फ़ इस कंप्यूटर के होम फ़ोल्डर के अंदर बदली जा सकती हैं।
+
+Only items in the home folder can be changed here.
+यहाँ सिर्फ़ होम फ़ोल्डर के आइटम बदले जा सकते हैं।
+
+Empty the Trash on {}?
+{} की रद्दी खाली करें?
+
+Empty the Trash on this computer?
+इस कंप्यूटर की रद्दी खाली करें?
+
+The items in it are deleted for good.
+इसमें रखे आइटम हमेशा के लिए मिटा दिए जाएँगे।
+
+The Trash is empty.
+रद्दी खाली है।
+
+Only items in the home folder can be copied.
+सिर्फ़ होम फ़ोल्डर के आइटम कॉपी किए जा सकते हैं।
+
+{} names are already taken.
+{} नाम पहले से उपयोग में हैं।
+
+Couldn’t copy “{}” from {}
+“{}” को {} से कॉपी नहीं किया जा सका
+
+{} of {} items
+{} / {} आइटम
+
+Items of another host can’t be copied here. Copy them to this computer first.
+दूसरे होस्ट के आइटम यहाँ कॉपी नहीं किए जा सकते। पहले उन्हें इस कंप्यूटर पर कॉपी करें।
+
+Uploaded, but these couldn’t be moved to the Trash here: {}
+अपलोड हो गए, पर ये यहाँ रद्दी में नहीं डाले जा सके: {}
+
+Not every item was uploaded, so the originals stay on this computer.
+सभी आइटम अपलोड नहीं हुए, इसलिए मूल आइटम इस कंप्यूटर पर ही रहते हैं।
+
+Update Olo on {} to find files.
+फ़ाइलें खोजने के लिए {} पर Olo अपडेट करें।
+
+Update Olo on {} to make folders.
+फ़ोल्डर बनाने के लिए {} पर Olo अपडेट करें।
+
+Update Olo on this computer to make folders.
+फ़ोल्डर बनाने के लिए इस कंप्यूटर पर Olo अपडेट करें।
+
+Folders can be made only inside the home folder on {}.
+फ़ोल्डर सिर्फ़ {} के होम फ़ोल्डर के अंदर बनाए जा सकते हैं।
+
+Folders can be made only inside the home folder on this computer.
+फ़ोल्डर सिर्फ़ इस कंप्यूटर के होम फ़ोल्डर के अंदर बनाए जा सकते हैं।
+
+The host gave an unexpected reply.
+होस्ट ने अप्रत्याशित जवाब दिया।
+
+Indexing the home folder on {}. Results may be incomplete.
+{} के होम फ़ोल्डर का इंडेक्स बन रहा है। नतीजे अधूरे हो सकते हैं।
+
+Empty Trash…
+रद्दी खाली करें…
+
+More than {} items
+{} से ज़्यादा आइटम
+
+Couldn’t copy from {}: {}
+{} से कॉपी नहीं हो सका: {}
+
+A name can’t contain “/”.
+नाम में “/” नहीं हो सकता।
+
+Couldn’t make a folder here: {}
+यहाँ फ़ोल्डर नहीं बनाया जा सका: {}
+
+Folder · {n} items
+one: फ़ोल्डर · {n} आइटम
+other: फ़ोल्डर · {n} आइटम
+
+The {n} items in it are deleted for good.
+one: इसमें रखा आइटम हमेशा के लिए मिटा दिया जाएगा।
+other: इसमें रखे {n} आइटम हमेशा के लिए मिटा दिए जाएँगे।
+
+Copying
+कॉपी हो रहा है
+
+Moving
+ले जाया जा रहा है
+
+Duplicating
+प्रतिलिपि बन रही है
+
+Changing Files
+फ़ाइलें बदली जा रही हैं
+
+Copy Queued
+कॉपी कतार में है
+
+Move Queued
+ले जाना कतार में है
+
+Duplicate Queued
+प्रतिलिपि बनाना कतार में है
+
+Download Queued
+डाउनलोड कतार में है
+
+Empty Trash Queued
+रद्दी खाली करना कतार में है
+
+Change Queued
+बदलाव कतार में है
+
+Copy Name Conflicts
+कॉपी में नाम का टकराव
+
+Move Name Conflicts
+ले जाने में नाम का टकराव
+
+Download Name Conflicts
+डाउनलोड में नाम का टकराव
+
+Undo in File Manager
+फ़ाइल मैनेजर में पूर्ववत करें
+
+Redo in File Manager
+फ़ाइल मैनेजर में फिर करें
+
+Calculating…
+गणना हो रही है…
+
+Host:
+होस्ट:
+
+Owner:
+मालिक:
+
+Cut Files
+फ़ाइलें काटें
+
+Created:
+बनाया गया:
+
+Modified:
+संशोधित:
+
+Permissions:
+अनुमतियाँ:
+
+Link to:
+लिंक का लक्ष्य:
+
+A path in this download is longer than 4,096 bytes.
+इस डाउनलोड का एक पथ 4,096 बाइट से लंबा है।
+
+New folders can be made only in your home on this host.
+नए फ़ोल्डर सिर्फ़ इस होस्ट पर आपके होम फ़ोल्डर में बनाए जा सकते हैं।
+
+Nothing was replaced, because the host’s Trash can’t be used. {}
+कुछ भी बदला नहीं गया, क्योंकि होस्ट की रद्दी का उपयोग नहीं किया जा सकता। {}
+
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+कुछ भी बदला नहीं गया, क्योंकि यह फ़ोल्डर होस्ट की रद्दी से अलग डिस्क पर है। इसके बजाय दोनों रखें चुनें।
+
+That’s more than {} items at once. Choose fewer.
+ये एक साथ {} से ज़्यादा आइटम हैं। कम चुनें।
+
+The Trash on this host can’t be made: {}.
+इस होस्ट पर रद्दी नहीं बनाई जा सकती: {}।
+
+The Trash on this host can’t be opened: {}
+इस होस्ट की रद्दी नहीं खोली जा सकती: {}
+
+The Trash on this host can’t take a record: {}.
+इस होस्ट की रद्दी रिकॉर्ड नहीं रख सकती: {}।
+
+The Trash on this host has no free name left for it.
+इस होस्ट की रद्दी में इसके लिए कोई खाली नाम नहीं बचा।
+
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+इस होस्ट की रद्दी आपके होम फ़ोल्डर से बाहर ले जाती है, इसलिए यहाँ से उसमें कुछ नहीं डाला जाता।
+
+The Trash’s own folders can’t be changed from here.
+रद्दी के अपने फ़ोल्डर यहाँ से नहीं बदले जा सकते।
+
+The folder couldn’t be made: {}.
+फ़ोल्डर नहीं बनाया जा सका: {}।
+
+The host couldn’t finish the download. {}.
+होस्ट डाउनलोड पूरा नहीं कर सका। {}।
+
+The host couldn’t read what was asked of it. Start the download again.
+होस्ट अनुरोध नहीं पढ़ सका। डाउनलोड फिर से शुरू करें।
+
+The host’s list of the items to download is damaged, so nothing was downloaded.
+डाउनलोड किए जाने वाले आइटम की होस्ट की सूची ख़राब है, इसलिए कुछ भी डाउनलोड नहीं हुआ।
+
+The record of where “{}” came from is damaged.
+“{}” कहाँ से आया था, इसका रिकॉर्ड ख़राब है।
+
+There’s already an item named “{}” in this folder.
+इस फ़ोल्डर में “{}” नाम का आइटम पहले से है।
+
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+जहाँ से यह आया था, वहाँ “{}” नाम का आइटम पहले से है, इसलिए इसे रद्दी में ही छोड़ दिया गया।
+
+There’s no Trash on this host yet.
+इस होस्ट पर अभी रद्दी नहीं है।
+
+There’s no free name left for “{}” in this folder.
+इस फ़ोल्डर में “{}” के लिए कोई खाली नाम नहीं बचा।
+
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+“{}” कहाँ से आया था, इसका रिकॉर्ड नहीं है, इसलिए इसे वापस नहीं रखा जा सकता: {}।
+
+There’s nothing at {}.
+{} पर कुछ नहीं है।
+
+This download has more than 100,000 items. Download fewer at a time.
+इस डाउनलोड में 100,000 से ज़्यादा आइटम हैं। एक बार में कम डाउनलोड करें।
+
+This download has more than 128 folder levels. Download a folder farther down.
+इस डाउनलोड में फ़ोल्डर के 128 से ज़्यादा स्तर हैं। और अंदर का कोई फ़ोल्डर डाउनलोड करें।
+
+This download has more than 32 MiB of names. Download fewer at a time.
+इस डाउनलोड में नाम 32 MiB से ज़्यादा के हैं। एक बार में कम डाउनलोड करें।
+
+This download is more than 16 TiB. Download fewer at a time.
+यह डाउनलोड 16 TiB से बड़ा है। एक बार में कम डाउनलोड करें।
+
+This host’s home can’t be opened: {}.
+इस होस्ट का होम फ़ोल्डर नहीं खोला जा सकता: {}।
+
+Where “{}” came from is on another disk now, so it was left in the Trash.
+“{}” जहाँ से आया था, वह जगह अब दूसरी डिस्क पर है, इसलिए इसे रद्दी में ही छोड़ दिया गया।
+
+You don’t have permission to make a folder in ~/{}.
+आपको ~/{} में फ़ोल्डर बनाने की अनुमति नहीं है।
+
+You don’t have permission to open {}.
+आपको {} खोलने की अनुमति नहीं है।
+
+Your home folder itself can’t be changed from here.
+आपका होम फ़ोल्डर ख़ुद यहाँ से नहीं बदला जा सकता।
+
+Your whole home can’t be downloaded at once. Choose the items in it.
+आपका पूरा होम फ़ोल्डर एक साथ डाउनलोड नहीं किया जा सकता। उसके आइटम चुनें।
+
+{} isn’t in a folder: part of the way there is a file.
+{} किसी फ़ोल्डर में नहीं है: पथ का एक हिस्सा फ़ाइल है।
+
+{} leads out of your home, to {}: only your home on this host is shown here.
+{} आपके होम फ़ोल्डर से बाहर, {} तक ले जाता है: यहाँ सिर्फ़ इस होस्ट पर आपका होम फ़ोल्डर दिखता है।
+
+{} leads through links that go round in a loop.
+{} ऐसे लिंक से होकर जाता है जो घूमकर वहीं लौटते हैं।
+
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{} अब फ़ोल्डर नहीं है, इसलिए “{}” को वहाँ वापस नहीं रखा जा सकता।
+
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+~/{} फ़ोल्डर नहीं है, इसलिए इस होस्ट की रद्दी का उपयोग नहीं किया जा सकता।
+
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+“{}” {} से आया था, जो इस होस्ट पर आपके होम फ़ोल्डर के बाहर है, इसलिए इसे यहाँ से वापस नहीं रखा जाता।
+
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+“{}” नाम नहीं हो सकता: नाम में “/” नहीं होता, वह “.” या “..” नहीं होता, और ज़्यादा से ज़्यादा 255 बाइट का होता है।
+
+“{}” can’t be copied into itself.
+“{}” को उसी के अंदर कॉपी नहीं किया जा सकता।
+
+“{}” can’t be moved into itself.
+“{}” को उसी के अंदर नहीं ले जाया जा सकता।
+
+“{}” changed as it was copied.
+कॉपी करते समय “{}” बदल गया।
+
+“{}” couldn’t be copied: {}.
+“{}” को कॉपी नहीं किया जा सका: {}।
+
+“{}” couldn’t be moved to the Trash: {}.
+“{}” को रद्दी में नहीं डाला जा सका: {}।
+
+“{}” couldn’t be moved: {}.
+“{}” को नहीं ले जाया जा सका: {}।
+
+“{}” couldn’t be put back: {}.
+“{}” को वापस नहीं रखा जा सका: {}।
+
+“{}” couldn’t be removed: {}.
+“{}” को हटाया नहीं जा सका: {}।
+
+“{}” couldn’t be renamed: {}.
+“{}” का नाम नहीं बदला जा सका: {}।
+
+“{}” holds another disk’s folder, so it isn’t removed from here.
+“{}” में दूसरी डिस्क का फ़ोल्डर है, इसलिए इसे यहाँ से नहीं हटाया जाता।
+
+“{}” holds folders nested more than 128 deep.
+“{}” में 128 से ज़्यादा स्तर गहरे फ़ोल्डर हैं।
+
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+“{}” में 256 से ज़्यादा स्तर गहरे फ़ोल्डर हैं, इसलिए इसे यहाँ से नहीं हटाया जाता।
+
+“{}” is in the Trash already.
+“{}” पहले से रद्दी में है।
+
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+“{}” आपके होम फ़ोल्डर की रद्दी से अलग डिस्क पर है, इसलिए इसे रद्दी में नहीं डाला जा सकता।
+
+“{}” isn’t in the Trash any more.
+“{}” अब रद्दी में नहीं है।
+
+“{}” isn’t the item it was, so it was left as it is.
+“{}” अब वही आइटम नहीं है, इसलिए इसे जैसा था वैसा ही छोड़ दिया गया।
+
+The first {} items found. Type more to narrow the search.
+मिले हुए पहले {} आइटम। खोज को सीमित करने के लिए और लिखें।
+
+The names of these items are too long to send together. Choose fewer.
+इन आइटम के नाम एक साथ भेजने के लिए बहुत लंबे हैं। कम चुनें।
+
+Some items couldn’t be read on the host and weren’t copied: {}.
+कुछ आइटम होस्ट पर पढ़े नहीं जा सके और कॉपी नहीं हुए: {}।
+
+Couldn’t copy from {}. Copy the items there again.
+{} से कॉपी नहीं हो सका। वहाँ से आइटम फिर से कॉपी करें।
+
+Update Olo on this computer to find files.
+फ़ाइलें खोजने के लिए इस कंप्यूटर पर Olo अपडेट करें।
+
+Indexing the home folder. Results may be incomplete.
+होम फ़ोल्डर का इंडेक्स बन रहा है। नतीजे अधूरे हो सकते हैं।
+
+Not connected to this computer.
+इस कंप्यूटर से कनेक्ट नहीं है।
+
+Couldn’t copy “{}”
+“{}” को कॉपी नहीं किया जा सका
+
+No items
+कोई आइटम नहीं
+
+{} couldn’t be read: {}.
+{} पढ़ी नहीं जा सकी: {}।
+
+“{}” can’t be moved to the Trash: its path is too long.
+“{}” को रद्दी में नहीं डाला जा सकता: इसका पाथ बहुत लंबा है।
+
+They couldn’t be read there.
+one: वहाँ इसे पढ़ा नहीं जा सका।
+other: वहाँ इन्हें पढ़ा नहीं जा सका।
+
+They changed while they were read.
+one: पढ़े जाते समय यह बदल गया।
+other: पढ़े जाते समय ये बदल गए।

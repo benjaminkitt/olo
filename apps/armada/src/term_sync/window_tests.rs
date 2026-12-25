@@ -938,6 +938,8 @@ fn a_refresh_reconnecting_in_a_redraw_keeps_only_this_runs_screen() {
     host.snapshot(0, "p1", "ready", 4);
     assert_eq!(host.resizes(1, WAIT).len(), 1);
     host.answer(false, 0, Ok(ResponseData::Ok));
+    // (Drawn before the connection goes: only what was on screen is kept.)
+    assert_eq!(painted(&window), "ready");
     ask(&window, |app, cx| {
         app.term_sync.connected_again();
         app.sync_terminal_for_selected(cx);

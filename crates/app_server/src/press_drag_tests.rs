@@ -3074,6 +3074,31 @@ fn one_drag_and_drop_at_a_time() {
     });
 }
 
+/// A drag-and-drop asked for once the button is up, as an app slow to
+/// draw asks for one after a quick drag, is over at once, and the app is
+/// told so. It heard nothing, took its drag as still going on, and could
+/// begin no other until it was started again.
+#[test]
+fn a_drag_asked_for_after_its_release_is_over() {
+    isolated("input_handler::press_drag_tests::a_drag_asked_for_after_its_release_is_over", || {
+        let mut rig = Rig::start();
+        let app = Window::framed(&mut rig, 0);
+        let (mut app, a) = placed(&mut rig, app, 0, Frame { x: 100, y: 60, width: 300, height: 200 });
+        let there = middle(&rig, &a);
+        to(&mut rig, there.0, there.1);
+        button(&mut rig, BTN_LEFT, true);
+        button(&mut rig, BTN_LEFT, false);
+        app.begin_pointer_drag(&mut rig);
+        assert!(!rig.state.dragging, "a drag-and-drop began with no button down");
+        assert_eq!(app.drag_ends(&mut rig), (1, 0), "the app wasn't told its drag-and-drop is over");
+
+        button(&mut rig, BTN_LEFT, true);
+        app.begin_pointer_drag(&mut rig);
+        assert!(rig.state.dragging, "the next drag-and-drop didn't begin");
+        button(&mut rig, BTN_LEFT, false);
+    });
+}
+
 /// A press on a Twitcher cell whose release never comes. The mouse's
 /// next click reaches the window under the pointer whole, and leaves
 /// the pointer free.

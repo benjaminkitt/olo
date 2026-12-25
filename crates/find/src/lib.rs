@@ -11,6 +11,8 @@
 
 use olo_sync::Mutex;
 use std::{
+    ffi::OsStr,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -68,6 +70,34 @@ pub struct Query {
     pub mode: Mode,
     /// Also look in hidden files and ones .gitignore (etc.) excludes.
     pub everything: bool,
+    /// How many threads look at once (0: as many as the computer has, 12 at most).
+    pub threads: usize,
+    /// How folders are listed and files opened: by their paths where none
+    /// (Tracker), or the caller's own way (the Armada daemon, from its
+    /// home's descriptor, never through a link).
+    pub reader: Option<Arc<dyn Reader>>,
+}
+
+/// What an item found in a folder is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Folder,
+    File,
+    /// A link (never followed), a device, a socket, a pipe.
+    Other,
+}
+
+/// A caller's own way to list a folder and open a file for [`Query`].
+pub trait Reader: Send + Sync {
+    /// The items in folder `dir`: each one's path and what it is, a link
+    /// as [`Kind::Other`]. An error ends the search as [`Step::Failed`],
+    /// once the rest is looked at, except below the folder searched where
+    /// it is one that went (`NotFound`, `NotADirectory`) or is another
+    /// account's (`PermissionDenied`).
+    fn list(&self, dir: &Path) -> std::io::Result<Vec<(PathBuf, Kind)>>;
+    /// File `path`, opened to read; none where it can't be, or isn't a
+    /// file.
+    fn open(&self, path: &Path) -> Option<std::fs::File>;
 }
 
 /// Files larger than this are found by name but their contents aren't read.
@@ -79,17 +109,38 @@ fn matcher(text: &str) -> Option<RegexMatcher> {
     RegexMatcherBuilder::new().fixed_strings(true).case_smart(true).build(text).ok()
 }
 
+/// Whether a name is one [`Mode::Names`] finds for `text` (none: nothing can be): for a
+/// caller that looks through names it keeps, as the Armada daemon does through its index,
+/// to find what a walk would.
+pub fn names(text: &str) -> Option<impl Fn(&OsStr) -> bool> {
+    let m = matcher(text.trim())?;
+    Some(move |name: &OsStr| m.is_match(name.to_string_lossy().as_bytes()).unwrap_or(false))
+}
+
+/// What a batch of hits says of the search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// There may be more.
+    Going,
+    /// That was all of it.
+    Done,
+    /// It ended before it had looked everywhere: a thread for it couldn't
+    /// be started, one of them failed, or a folder couldn't be read.
+    Failed,
+}
+
 /// Run `q` on worker threads until done or `cancel` is set. `make` makes
 /// the caller's item of each path found (None: it went meanwhile, and isn't
 /// a hit); `send` gets batches of hits (at most every 150 ms) and is called
-/// a last time with `done = true`.
+/// a last time with how it ended, unless it was cancelled. An error where
+/// it couldn't be started at all: `send` is never called then.
 pub fn spawn<T: Send + 'static>(
     q: Query,
     cancel: Arc<AtomicBool>,
     progress: Arc<Progress>,
     make: impl Fn(&Path) -> Option<T> + Send + Sync + 'static,
-    send: impl Fn(Vec<Hit<T>>, bool) + Send + 'static,
-) {
+    send: impl Fn(Vec<Hit<T>>, Step) + Send + 'static,
+) -> std::io::Result<()> {
     spawn_with_table(q, cancel, progress, make, send, MOUNTINFO.into())
 }
 
@@ -98,22 +149,31 @@ fn spawn_with_table<T: Send + 'static>(
     cancel: Arc<AtomicBool>,
     progress: Arc<Progress>,
     make: impl Fn(&Path) -> Option<T> + Send + Sync + 'static,
-    send: impl Fn(Vec<Hit<T>>, bool) + Send + 'static,
+    send: impl Fn(Vec<Hit<T>>, Step) + Send + 'static,
     table: PathBuf,
-) {
-    std::thread::spawn(move || {
+) -> std::io::Result<()> {
+    std::thread::Builder::new().name("find".into()).spawn(move || {
         let Some(m) = matcher(q.text.trim()) else {
-            send(Vec::new(), true);
+            send(Vec::new(), Step::Done);
+            return;
+        };
+        // Keep the same upper bound as ignore's parallel walker. Each worker
+        // reuses its search buffer, and folders can be listed in parallel.
+        let most = std::thread::available_parallelism().map_or(1, |n| n.get()).min(12);
+        let threads = if q.threads == 0 { most } else { q.threads.min(most) };
+        // (A worker that fails ends the search, not the program.)
+        let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(threads).panic_handler(|_| {}).build() else {
+            send(Vec::new(), Step::Failed);
             return;
         };
         let (tx, rx) = mpsc::channel::<Hit<T>>();
-        let walker = {
-            let cancel = cancel.clone();
-            let root = q.root.clone();
-            let mode = q.mode;
-            let everything = q.everything;
-            std::thread::spawn(move || walk(&root, mode, everything, &m, &cancel, &progress, &make, tx, &table))
-        };
+        let whole = Arc::new(AtomicBool::new(false));
+        let (stop, looked) = (cancel.clone(), whole.clone());
+        pool.spawn(move || {
+            looked.store(walk(&q.root, q.mode, q.everything, q.reader.as_deref(), &m, &stop, &progress, &make, &tx, &table), Ordering::Release);
+            // (Its end is heard once what it says is known.)
+            drop(tx);
+        });
         // Batch results so the window redraws a few times a second, not
         // once per hit.
         let mut batch = Vec::new();
@@ -128,94 +188,136 @@ fn spawn_with_table<T: Send + 'static>(
                 break;
             }
             if !batch.is_empty() && last.elapsed() > Duration::from_millis(150) {
-                send(std::mem::take(&mut batch), false);
+                send(std::mem::take(&mut batch), Step::Going);
                 last = Instant::now();
             }
         }
-        let _ = walker.join();
         if !cancel.load(Ordering::Relaxed) {
-            send(batch, true);
+            send(batch, if whole.load(Ordering::Acquire) { Step::Done } else { Step::Failed });
         }
-    });
+    })?;
+    Ok(())
 }
 
+/// Every item under `root` looked at, on the threads of the pool this runs
+/// in: false where the mounts to leave out can't be read, and nothing was, or
+/// where a folder that is there couldn't be.
 #[allow(clippy::too_many_arguments)]
 fn walk<T: Send>(
     root: &Path,
     mode: Mode,
     everything: bool,
+    reader: Option<&dyn Reader>,
     m: &RegexMatcher,
     cancel: &AtomicBool,
     progress: &Progress,
     make: &(impl Fn(&Path) -> Option<T> + Sync),
-    tx: mpsc::Sender<Hit<T>>,
+    tx: &mpsc::Sender<Hit<T>>,
     table: &Path,
-) {
-    let Ok(mounts) = Mounts::read_with(table, virtual_fs) else { return };
+) -> bool {
+    let Ok(mounts) = Mounts::read_with(table, virtual_fs) else { return false };
     let out = mounts.below(root);
     let boundary = if cfg!(test) { table.parent() } else { None };
     let parents = (!everything).then(|| SearchRules::parents(root, &mounts, boundary));
     let root = Entry { path: root.to_owned(), kind: None, rules: parents.map(Arc::new) };
+    let whole = AtomicBool::new(true);
     let children = |dir: &Entry| {
-        if cancel.load(Ordering::Relaxed) || dir.kind.is_some_and(|kind| !kind.is_dir()) {
+        if cancel.load(Ordering::Relaxed) || dir.kind.is_some_and(|kind| kind != Kind::Folder) {
             return Vec::new();
         }
-        let Ok(entries) = std::fs::read_dir(&dir.path) else { return Vec::new() };
+        let entries = match list(reader, &dir.path, &out) {
+            Ok(entries) => entries,
+            Err(e) => {
+                // (One that went meanwhile, or is another account's, has nothing to find in
+                // it. The folder searched has to be read.)
+                if dir.kind.is_none() || !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied) {
+                    whole.store(false, Ordering::Relaxed);
+                }
+                return Vec::new();
+            }
+        };
         let rules = dir.rules.as_ref().map(|r| Arc::new(r.child(&dir.path, &out)));
         let mut children = Vec::new();
-        for entry in entries.flatten() {
+        for (path, kind) in entries {
             if cancel.load(Ordering::Relaxed) {
                 break;
             }
-            let path = entry.path();
-            // Even file_type can stat a mount if readdir returned DT_UNKNOWN.
-            if out.contains(&path) {
+            if rules.as_ref().is_some_and(|r| !r.visible(&path, kind == Kind::Folder)) {
                 continue;
             }
-            let Ok(kind) = entry.file_type() else { continue };
-            if rules.as_ref().is_some_and(|r| !r.visible(&path, kind.is_dir())) {
-                continue;
-            }
-            children.push(Entry { path, kind: Some(kind), rules: if kind.is_dir() { rules.clone() } else { None } });
+            children.push(Entry { path, kind: Some(kind), rules: if kind == Kind::Folder { rules.clone() } else { None } });
         }
         children
     };
-    // Keep the same upper bound as ignore's parallel walker. Each worker
-    // reuses its search buffer, and folders can be listed in parallel.
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(12);
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("Find worker threads");
-    pool.install(|| {
-        rayon::iter::walk_tree_prefix(root, children).for_each_init(
-            || SearcherBuilder::new().binary_detection(BinaryDetection::quit(0)).line_number(true).build(),
-            |searcher, entry| {
-                let Some(kind) = entry.kind else { return };
-                if cancel.load(Ordering::Relaxed) {
-                    return;
-                }
-                let path = &entry.path;
-                progress.scanned.fetch_add(1, Ordering::Relaxed);
-                if kind.is_dir()
-                    && let Ok(mut f) = progress.folder.try_lock()
-                {
-                    *f = path.to_owned();
-                }
-                let name = path.file_name().unwrap().to_string_lossy();
-                let by_name = mode != Mode::Contents && m.is_match(name.as_bytes()).unwrap_or(false);
-                let line = if !by_name && mode != Mode::Names && kind.is_file() { first_match(searcher, m, path) } else { None };
-                if (by_name || line.is_some())
-                    && let Some(entry) = make(path)
-                {
-                    let _ = tx.send(Hit { entry, line });
-                }
-            },
-        );
-    });
+    rayon::iter::walk_tree_prefix(root, children).for_each_init(
+        || SearcherBuilder::new().binary_detection(BinaryDetection::quit(0)).line_number(true).build(),
+        |searcher, entry| {
+            let Some(kind) = entry.kind else { return };
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            let path = &entry.path;
+            progress.scanned.fetch_add(1, Ordering::Relaxed);
+            if kind == Kind::Folder
+                && let Ok(mut f) = progress.folder.try_lock()
+            {
+                *f = path.to_owned();
+            }
+            let name = path.file_name().unwrap().to_string_lossy();
+            let by_name = mode != Mode::Contents && m.is_match(name.as_bytes()).unwrap_or(false);
+            let line = if !by_name && mode != Mode::Names && kind == Kind::File { first_match(searcher, m, path, reader) } else { None };
+            if (by_name || line.is_some())
+                && let Some(entry) = make(path)
+            {
+                let _ = tx.send(Hit { entry, line });
+            }
+        },
+    );
+    whole.into_inner()
 }
 
 struct Entry {
     path: PathBuf,
-    kind: Option<std::fs::FileType>,
+    kind: Option<Kind>,
     rules: Option<Arc<SearchRules>>,
+}
+
+/// The items of folder `dir`, by the caller's reader or by its path, the
+/// mounts left out (`out`) never looked at. An error where one couldn't be
+/// told from a folder, whose items would be missed: not of one that went
+/// meanwhile, or is another account's.
+fn list(reader: Option<&dyn Reader>, dir: &Path, out: &std::collections::HashSet<PathBuf>) -> std::io::Result<Vec<(PathBuf, Kind)>> {
+    if let Some(reader) = reader {
+        return Ok(reader.list(dir)?.into_iter().filter(|(path, _)| !out.contains(path)).collect());
+    }
+    let mut items = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        // Even file_type can stat a mount if readdir returned DT_UNKNOWN.
+        if out.contains(&path) {
+            continue;
+        }
+        let kind = entry.file_type();
+        #[cfg(test)]
+        let kind = tests::told(&path, kind);
+        let kind = match kind {
+            Ok(kind) => kind,
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => continue,
+            Err(e) => return Err(e),
+        };
+        items.push((
+            path,
+            if kind.is_dir() {
+                Kind::Folder
+            } else if kind.is_file() {
+                Kind::File
+            } else {
+                Kind::Other
+            },
+        ));
+    }
+    Ok(items)
 }
 
 /// In addition to the mounts the index skips, leave out kernel files
@@ -245,12 +347,23 @@ fn virtual_fs(dir: &Path, kind: &[u8]) -> bool {
 }
 
 /// The first line of `path` that matches, with its number.
-fn first_match(searcher: &mut Searcher, m: &RegexMatcher, path: &Path) -> Option<(u64, String)> {
-    if std::fs::metadata(path).map(|md| md.len() > MAX_CONTENT_SIZE).unwrap_or(true) {
-        return None;
-    }
+fn first_match(searcher: &mut Searcher, m: &RegexMatcher, path: &Path, reader: Option<&dyn Reader>) -> Option<(u64, String)> {
     let mut found = None;
-    let _ = searcher.search_path(m, path, First(&mut found));
+    match reader {
+        Some(reader) => {
+            let file = reader.open(path)?;
+            if file.metadata().map(|md| md.len() > MAX_CONTENT_SIZE).unwrap_or(true) {
+                return None;
+            }
+            let _ = searcher.search_file(m, &file, First(&mut found));
+        }
+        None => {
+            if std::fs::metadata(path).map(|md| md.len() > MAX_CONTENT_SIZE).unwrap_or(true) {
+                return None;
+            }
+            let _ = searcher.search_path(m, path, First(&mut found));
+        }
+    }
     found
 }
 
@@ -280,32 +393,109 @@ mod test_mounts;
 mod tests {
     use super::*;
 
+    /// An item on a disk whose folders don't say what is in them (some FUSE ones, an old NFS):
+    /// it has to be asked, and can't say, for this reason.
+    static UNTOLD: std::sync::Mutex<Option<(PathBuf, i32)>> = std::sync::Mutex::new(None);
+
+    pub(super) fn told(path: &Path, kind: std::io::Result<std::fs::FileType>) -> std::io::Result<std::fs::FileType> {
+        match UNTOLD.lock().unwrap().as_ref().filter(|(untold, _)| untold == path) {
+            Some((_, error)) => Err(std::io::Error::from_raw_os_error(*error)),
+            None => kind,
+        }
+    }
+
     /// Each hit made as its path (the name and the path are what's asked).
     fn search(root: &Path, text: &str, mode: Mode, everything: bool, table: &Path) -> Vec<Hit<PathBuf>> {
+        let (all, ended) = search_with(root, text, mode, everything, table, |p| Some(p.to_owned()));
+        assert_eq!(ended, Step::Done);
+        all
+    }
+
+    fn search_with(root: &Path, text: &str, mode: Mode, everything: bool, table: &Path, make: impl Fn(&Path) -> Option<PathBuf> + Send + Sync + 'static) -> (Vec<Hit<PathBuf>>, Step) {
+        run(Query { root: root.into(), text: text.into(), mode, everything, threads: 0, reader: None }, table, make)
+    }
+
+    fn run(query: Query, table: &Path, make: impl Fn(&Path) -> Option<PathBuf> + Send + Sync + 'static) -> (Vec<Hit<PathBuf>>, Step) {
         let (tx, rx) = mpsc::channel();
-        let make = |p: &Path| Some(p.to_owned());
         spawn_with_table(
-            Query { root: root.into(), text: text.into(), mode, everything },
+            query,
             Arc::new(AtomicBool::new(false)),
             Arc::default(),
             make,
-            move |hits, done| {
-                let _ = tx.send((hits, done));
+            move |hits, step| {
+                let _ = tx.send((hits, step));
             },
             table.to_owned(),
-        );
+        )
+        .unwrap();
         let mut all = Vec::new();
         const HANG_GUARD: Duration = Duration::from_secs(75);
         let deadline = Instant::now() + HANG_GUARD;
-        loop {
-            let (hits, done) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).expect("Find did not finish");
+        let ended = loop {
+            let (hits, step) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).expect("Find did not finish");
             all.extend(hits);
-            if done {
-                break;
+            if step != Step::Going {
+                break step;
+            }
+        };
+        all.sort_by(|a, b| a.entry.cmp(&b.entry));
+        (all, ended)
+    }
+
+    /// A search one of whose threads fails says it didn't look everywhere. (Fault: it said
+    /// it was done, with nothing found.)
+    #[test]
+    fn a_search_that_fails_half_way_never_says_it_is_done() {
+        let scratch = test_dir::new("failed");
+        std::fs::write(scratch.path().join("needle"), "").unwrap();
+        let table = scratch.path().join("mountinfo");
+        std::fs::write(&table, "").unwrap();
+        let (hits, ended) = search_with(scratch.path(), "needle", Mode::Names, true, &table, |_| panic!("a worker of the test's fails"));
+        assert_eq!((hits.len(), ended), (0, Step::Failed));
+    }
+
+    /// A folder whose disk fails leaves the search unfinished, whatever else it found, and so
+    /// does one searched that can't be read. One below it that went, or is another
+    /// account's, has nothing to find. An item the disk can't say is a folder is as much of one.
+    /// (Faults: each was an empty folder, and the search said that was all; so was that item.)
+    #[test]
+    fn a_folder_that_cannot_be_read_is_no_empty_one() {
+        struct Failing(PathBuf, i32);
+        impl Reader for Failing {
+            fn list(&self, dir: &Path) -> std::io::Result<Vec<(PathBuf, Kind)>> {
+                if dir == self.0 {
+                    return Err(std::io::Error::from_raw_os_error(self.1));
+                }
+                Ok(vec![(dir.join("needle"), Kind::File), (dir.join("sub"), Kind::Folder)])
+            }
+
+            fn open(&self, _: &Path) -> Option<std::fs::File> {
+                None
             }
         }
-        all.sort_by(|a, b| a.entry.cmp(&b.entry));
-        all
+        let scratch = test_dir::new("unread");
+        let table = scratch.path().join("mountinfo");
+        std::fs::write(&table, "").unwrap();
+        let root = scratch.path().join("root");
+        for (failing, error, expected) in [
+            (root.join("sub"), libc::EIO, (1, Step::Failed)),
+            (root.join("sub"), libc::ENOENT, (1, Step::Done)),
+            (root.join("sub"), libc::EACCES, (1, Step::Done)),
+            (root.clone(), libc::EACCES, (0, Step::Failed)),
+            (root.clone(), libc::EIO, (0, Step::Failed)),
+        ] {
+            let reader: Option<Arc<dyn Reader>> = Some(Arc::new(Failing(failing, error)));
+            let (hits, ended) = run(Query { root: root.clone(), text: "needle".into(), mode: Mode::Names, everything: true, threads: 0, reader }, &table, |p| Some(p.to_owned()));
+            assert_eq!((hits.len(), ended), expected, "error {error}");
+        }
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub/needle"), "").unwrap();
+        for (error, expected) in [(libc::EIO, (0, Step::Failed)), (libc::ENOENT, (0, Step::Done))] {
+            *UNTOLD.lock().unwrap() = Some((root.join("sub"), error));
+            let (hits, ended) = search_with(&root, "needle", Mode::Names, true, &table, |p| Some(p.to_owned()));
+            assert_eq!((hits.len(), ended), expected, "error {error} of what it is");
+        }
+        *UNTOLD.lock().unwrap() = None;
     }
 
     #[test]

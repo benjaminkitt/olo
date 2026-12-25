@@ -730,14 +730,14 @@ impl FolderWin {
                 let r = (f32::from(at.y - g.top) / m::LIST_ROW).floor();
                 let (dir, entries, list) = self.column(k);
                 let over = (r >= 0.0).then_some(r as usize).and_then(|r| entries.get(r).map(|e| (r, e, list.selected.contains(&r))));
-                let (accept, on) = items::item_drop_with(self.id, o, over, Some(dir), self.takes_file_copies());
+                let (accept, on) = self.drop_into(o, over, dir);
                 (accept, on, k)
             }
             // Past the last column (the preview, or nothing): into its
             // folder.
             None => {
                 let last = self.column(n - 1).0.to_owned();
-                (items::item_drop_with(self.id, o, None, Some(&last), self.takes_file_copies()).0, None, n)
+                (self.drop_into(o, None, &last).0, None, n)
             }
         };
         let spring_to = on.filter(|_| accept.is_some() && k < n).and_then(|i| self.column(k).1.get(i)).map(|e| e.path.clone());

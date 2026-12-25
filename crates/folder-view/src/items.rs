@@ -14,8 +14,8 @@ use std::{
 };
 
 use olo_kit::{
-    Bounds, Child, Cx, DragAction, DropAccept, DropOffer, Element, Font, FontStyle, FontWeight, Hsla, LineFragment, Painter, Pixels, Point, SharedString, View, WindowCx, agent, icons, metrics as m,
-    point, px, size,
+    Bounds, Child, Cx, DragAction, DropAccept, DropOffer, Dropped, Element, Font, FontStyle, FontWeight, Hsla, LineFragment, Painter, Pixels, Point, SharedString, View, WindowCx, agent, icons,
+    metrics as m, point, px, size,
     style::{self, Align},
     widgets::{TextField, text_field},
 };
@@ -605,38 +605,69 @@ fn dragged_from() -> Option<PathBuf> {
     DRAGGING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|(_, f)| f.clone())
 }
 
+const REMOTE_HOST: &str = "application/x-olo-rex-host-";
+
 fn remote_host_type(host: &str) -> String {
     let mut h = DefaultHasher::new();
     host.to_ascii_lowercase().hash(&mut h);
-    format!("application/x-olo-rex-host-{:016x}", h.finish())
+    format!("{REMOTE_HOST}{:016x}", h.finish())
 }
 
-/// Starts dragging `d` out of window `view` (while the button is still
-/// down): the files, plus Olo's own types saying which folder and file
-/// system they are from and whether the drop should ask. The view is
-/// sent `done` when it's over.
-pub fn start<V: View>(cx: &mut Cx<V>, view: u64, d: Drag, done: impl FnOnce() -> V::Message + 'static)
-where
-    V::Message: Send,
-{
+/// Whether `o` is a drag of a host's items (Rex's or Olo Agent Armada's).
+fn of_a_host(o: &DropOffer) -> bool {
+    o.has(olo_kit_base::promise::MIME) || o.types.iter().any(|t| t.starts_with(REMOTE_HOST))
+}
+
+/// Whether `o` is a drag of ours of items of the host folder `dir` is on.
+pub(crate) fn of_its_host(o: &DropOffer, dir: &Path) -> bool {
+    o.from_us && fs::rex_path(dir).is_some_and(|rp| o.has(&remote_host_type(&rp.host)))
+}
+
+/// The items `drop` names: files here, else a host's by their addresses
+/// (`Dropped::paths` reads files here alone).
+pub fn dropped_paths(drop: &Dropped) -> Vec<PathBuf> {
+    let here = drop.paths();
+    if !here.is_empty() || drop.mime != "text/uri-list" {
+        return here;
+    }
+    olo_kit_base::files::uri_list_paths(&String::from_utf8_lossy(&drop.data)).into_iter().filter(|p| fs::is_remote(p)).collect()
+}
+
+/// What a drag of `paths` offers: the files, plus Olo's own types saying
+/// which folder and file system they are from and whether the drop
+/// should `ask`.
+pub fn offered(paths: &[PathBuf], ask: bool) -> olo_kit::OutgoingDrag {
     use std::os::unix::fs::MetadataExt;
-    let from = d.paths.first().and_then(|p| fs::parent_of(p));
-    let mut drag = olo_kit::dnd::files(&d.paths, true, true);
+    let mut drag = olo_kit::dnd::files(paths, true, true);
     drag.ask = true;
     let mut extra: Vec<String> = Vec::new();
-    if let Some(dir) = &from {
-        extra.push(folder_type(dir));
+    if let Some(dir) = paths.first().and_then(|p| fs::parent_of(p)) {
+        extra.push(folder_type(&dir));
     }
-    if let Some(rp) = d.paths.first().and_then(|p| fs::rex_path(p)) {
+    if let Some(rp) = paths.first().and_then(|p| fs::rex_path(p)) {
         extra.push(remote_host_type(&rp.host));
-    } else if let Some(dev) = d.paths.first().and_then(|p| std::fs::symlink_metadata(p).ok()).map(|m| m.dev()) {
+    } else if let Some(dev) = paths.first().and_then(|p| std::fs::symlink_metadata(p).ok()).map(|m| m.dev()) {
         extra.push(device_type(dev));
     }
-    if d.ask {
+    if ask {
         extra.push(ASK_TYPE.into());
     }
     for t in extra {
         drag.types.insert(0, (t, std::sync::Arc::from(Vec::new())));
+    }
+    drag
+}
+
+/// Starts dragging `d` out of window `view` (while the button is still
+/// down), as [`offered`]. The view is sent `done` when it's over.
+pub fn start<V: View>(cx: &mut Cx<V>, view: u64, d: Drag, done: impl FnOnce() -> V::Message + 'static)
+where
+    V::Message: Send,
+{
+    let from = d.paths.first().and_then(|p| fs::parent_of(p));
+    let mut drag = offered(&d.paths, d.ask);
+    for (t, data) in crate::holder().drag_extra(&d.paths) {
+        drag.types.insert(0, (t, data));
     }
     let n = d.paths.len();
     let name = if n > 1 { format!("{n} items") } else { olo_kit_base::files::display_basename(OsStr::new(&d.name)) };
@@ -694,11 +725,16 @@ pub fn take_drop(o: &DropOffer, dir: &Path) -> Option<DropAccept> {
     let trash = dir == fs::trash_files();
     let target = if trash { DropTarget::Trash } else { DropTarget::Folder(dir.to_owned()) };
     let accept = |mime: &str, action: DragAction| Some(DropAccept { target: target.name(), mime: mime.to_owned(), action, allow_copy: !trash && o.copy && action == DragAction::Move });
+    // A host's items, promised by the app that reaches the host (Olo Agent Armada's File
+    // Manager): copied here by it, never moved by a drag.
+    if o.has(olo_kit_base::promise::MIME) && !fs::is_remote(dir) {
+        return (!trash && o.copy).then(|| DropAccept { target: target.name(), mime: olo_kit_base::promise::MIME.to_owned(), action: DragAction::Copy, allow_copy: false });
+    }
     if o.has("text/uri-list") {
         let action = if o.has(ASK_TYPE) && o.ask && !trash {
             DragAction::Ask
         } else if trash {
-            if !o.move_ {
+            if !o.move_ || of_a_host(o) {
                 return None;
             }
             DragAction::Move
@@ -758,8 +794,10 @@ pub(crate) fn item_drop_with(view: u64, o: &DropOffer, over: Option<(usize, &Ent
     }
 }
 
+/// `offer`'s files copied into a host's folder `dir`, as uploads: none for items of a
+/// host, which aren't on this computer to send.
 pub(crate) fn incoming_copy(offer: &DropOffer, dir: &Path) -> Option<DropAccept> {
-    if !offer.copy {
+    if !offer.copy || of_a_host(offer) {
         return None;
     }
     let mime = offer.types.iter().find(|t| t.as_str() == "text/uri-list").or_else(|| offer.types.iter().find(|t| olo_kit::dropped::named_file(t).is_some()))?;

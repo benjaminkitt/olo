@@ -3700,6 +3700,9 @@ Click and hold
 Click pressure:
 點按壓力：
 
+Click to edit location
+按一下以編輯位置
+
 Click with two fingers for a secondary click
 雙指按下以輔助點按
 
@@ -11226,6 +11229,9 @@ Name
 
 Name looked up in
 網域名稱查詢用時
+
+Name or contents
+名稱或內容
 
 Name or text
 名稱或文字
@@ -37053,3 +37059,453 @@ other: 鎖定後有 {n} 次遠端工作階段
 
 {}, {} to {}, {}
 {}，{} 至 {}，{}
+
+Only a file can be shown in Quick Look.
+快速查看只能顯示檔案。
+
+Home on {}
+{} 上的個人資料夾
+
+Not connected to {}.
+未連線到 {}。
+
+Find stopped: {}
+尋找已停止：{}
+
+Find couldn’t start.
+無法開始尋找。
+
+The host stopped answering partway through the download.
+下載途中主機停止回應。
+
+The host sent something a download can’t read.
+主機傳送了下載無法讀取的內容。
+
+The host sent a file it didn’t list.
+主機傳送了一個未列出的檔案。
+
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+檔案的 SHA-256 與主機傳送的不符。未下載任何內容。
+
+“{}” couldn’t be replaced: {}
+無法替換「{}」：{}
+
+“{}” couldn’t be put in place: {}.
+無法將「{}」放到位置：{}。
+
+Couldn’t start the download.
+無法開始下載。
+
+{} Info
+{} 資訊
+
+Find on {}
+在 {} 上尋找
+
+Folder · more than {} items
+資料夾 · 超過 {} 項
+
+Quick Look downloads the file to this computer first.
+快速查看會先將檔案下載到這台電腦。
+
+Downloading from {}…
+正在從 {} 下載…
+
+Not enough room on this computer to download it.
+這台電腦沒有足夠的空間下載它。
+
+Couldn’t download “{}”
+無法下載「{}」
+
+Olo Viewer isn’t on this computer.
+這台電腦上沒有 Olo Viewer。
+
+Some files changed on the host while they were read and weren’t copied: {}.
+部分檔案在讀取期間於主機上有所變更，未複製：{}。
+
+Some items weren’t copied (a device, a socket or a pipe): {}.
+部分項目未複製（裝置、通訊端或管道）：{}。
+
+The originals stay on the host.
+原始項目仍留在主機上。
+
+Some originals stay on the host: {}. The others are in its Trash.
+部分原始項目仍留在主機上：{}。其他項目在主機的垃圾桶裡。
+
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+「{}」在複製後於主機上有所變更。較新的版本在主機的垃圾桶裡。
+
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+部分項目在複製後於主機上有所變更。較新的版本在主機的垃圾桶裡：{}。
+
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+已複製，但主機將原始項目移到垃圾桶時連線中斷。部分項目可能仍在檔案夾中。
+
+“{}” has a name that can’t be sent to the host.
+「{}」的名稱無法傳送到主機。
+
+Not every item was copied, so the originals stay on the host.
+並非所有項目都已複製，因此原始項目仍留在主機上。
+
+Update Olo on {} to change files here.
+在 {} 上更新 Olo 即可在此變更檔案。
+
+Update Olo on this computer to change files here.
+在這台電腦上更新 Olo 即可在此變更檔案。
+
+Files can be changed only inside the home folder on {}.
+只能變更 {} 上個人資料夾內的檔案。
+
+Files can be changed only inside the home folder on this computer.
+只能變更這台電腦上個人資料夾內的檔案。
+
+Only items in the home folder can be changed here.
+此處只能變更個人資料夾中的項目。
+
+Empty the Trash on {}?
+要清空 {} 上的垃圾桶嗎？
+
+Empty the Trash on this computer?
+要清空這台電腦上的垃圾桶嗎？
+
+The items in it are deleted for good.
+其中的項目將被永久刪除。
+
+The Trash is empty.
+垃圾桶是空的。
+
+Only items in the home folder can be copied.
+只能複製個人資料夾中的項目。
+
+{} names are already taken.
+有 {} 個名稱已被使用。
+
+Couldn’t copy “{}” from {}
+無法複製「{}」（來自 {}）
+
+{} of {} items
+{} / {} 項
+
+Items of another host can’t be copied here. Copy them to this computer first.
+其他主機的項目無法複製到這裡。請先將它們複製到這台電腦。
+
+Uploaded, but these couldn’t be moved to the Trash here: {}
+已上傳，但以下項目無法在此移到垃圾桶：{}
+
+Not every item was uploaded, so the originals stay on this computer.
+並非所有項目都已上傳，因此原始項目仍留在這台電腦上。
+
+Update Olo on {} to find files.
+在 {} 上更新 Olo 即可尋找檔案。
+
+Update Olo on {} to make folders.
+在 {} 上更新 Olo 即可新增資料夾。
+
+Update Olo on this computer to make folders.
+在這台電腦上更新 Olo 即可新增資料夾。
+
+Folders can be made only inside the home folder on {}.
+只能在 {} 上的個人資料夾內新增資料夾。
+
+Folders can be made only inside the home folder on this computer.
+只能在這台電腦上的個人資料夾內新增資料夾。
+
+The host gave an unexpected reply.
+主機的回覆出乎意料。
+
+Indexing the home folder on {}. Results may be incomplete.
+正在為 {} 上的個人資料夾建立索引。結果可能不完整。
+
+Empty Trash…
+清空垃圾桶…
+
+More than {} items
+超過 {} 項
+
+Couldn’t copy from {}: {}
+無法從 {} 複製：{}
+
+A name can’t contain “/”.
+名稱不能包含「/」。
+
+Couldn’t make a folder here: {}
+無法在此新增資料夾：{}
+
+Folder · {n} items
+other: 資料夾 · {n} 項
+
+The {n} items in it are deleted for good.
+other: 其中的 {n} 個項目將被永久刪除。
+
+Copying
+正在複製
+
+Moving
+正在移動
+
+Duplicating
+正在製作副本
+
+Changing Files
+正在變更檔案
+
+Copy Queued
+複製已排入佇列
+
+Move Queued
+移動已排入佇列
+
+Duplicate Queued
+製作副本已排入佇列
+
+Download Queued
+下載已排入佇列
+
+Empty Trash Queued
+清空垃圾桶已排入佇列
+
+Change Queued
+變更已排入佇列
+
+Copy Name Conflicts
+複製名稱衝突
+
+Move Name Conflicts
+移動名稱衝突
+
+Download Name Conflicts
+下載名稱衝突
+
+Undo in File Manager
+在檔案管理器中復原
+
+Redo in File Manager
+在檔案管理器中重做
+
+Calculating…
+正在計算…
+
+Host:
+主機：
+
+Owner:
+擁有者：
+
+Cut Files
+剪下檔案
+
+Created:
+建立時間：
+
+Modified:
+修改時間：
+
+Permissions:
+權限：
+
+Link to:
+連結目標：
+
+A path in this download is longer than 4,096 bytes.
+此次下載中有路徑超過 4,096 位元組。
+
+New folders can be made only in your home on this host.
+只能在此主機上您的個人資料夾內新增資料夾。
+
+Nothing was replaced, because the host’s Trash can’t be used. {}
+主機的垃圾桶無法使用，因此未取代任何內容。{}
+
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+此資料夾與主機的垃圾桶不在同一磁碟上，因此未取代任何內容。請改選「保留兩者」。
+
+That’s more than {} items at once. Choose fewer.
+一次超過了 {} 個項目。請少選一些。
+
+The Trash on this host can’t be made: {}.
+無法建立此主機上的垃圾桶：{}。
+
+The Trash on this host can’t be opened: {}
+無法打開此主機上的垃圾桶：{}
+
+The Trash on this host can’t take a record: {}.
+此主機上的垃圾桶無法寫入記錄：{}。
+
+The Trash on this host has no free name left for it.
+此主機上的垃圾桶中已沒有可用的名稱。
+
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+此主機上的垃圾桶指向您的個人資料夾之外，因此不會從這裡移入任何內容。
+
+The Trash’s own folders can’t be changed from here.
+垃圾桶本身的資料夾無法從這裡變更。
+
+The folder couldn’t be made: {}.
+無法建立資料夾：{}。
+
+The host couldn’t finish the download. {}.
+主機未能完成下載。{}。
+
+The host couldn’t read what was asked of it. Start the download again.
+主機無法讀取要求。請重新開始下載。
+
+The host’s list of the items to download is damaged, so nothing was downloaded.
+主機傳來的下載項目清單已損壞，因此未下載任何內容。
+
+The record of where “{}” came from is damaged.
+「{}」原位置的記錄已損壞。
+
+There’s already an item named “{}” in this folder.
+此資料夾中已有名為「{}」的項目。
+
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+原位置已有名為「{}」的項目，因此已將其留在垃圾桶中。
+
+There’s no Trash on this host yet.
+此主機上還沒有垃圾桶。
+
+There’s no free name left for “{}” in this folder.
+此資料夾中已沒有可供「{}」使用的名稱。
+
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+沒有「{}」原位置的記錄，因此無法放回：{}。
+
+There’s nothing at {}.
+{} 處沒有任何內容。
+
+This download has more than 100,000 items. Download fewer at a time.
+此次下載超過 100,000 個項目。請分批下載。
+
+This download has more than 128 folder levels. Download a folder farther down.
+此次下載的資料夾超過 128 層。請下載更深一層的資料夾。
+
+This download has more than 32 MiB of names. Download fewer at a time.
+此次下載的名稱總計超過 32 MiB。請分批下載。
+
+This download is more than 16 TiB. Download fewer at a time.
+此次下載超過 16 TiB。請分批下載。
+
+This host’s home can’t be opened: {}.
+無法打開此主機上的個人資料夾：{}。
+
+Where “{}” came from is on another disk now, so it was left in the Trash.
+「{}」的原位置現在在另一個磁碟上，因此已將其留在垃圾桶中。
+
+You don’t have permission to make a folder in ~/{}.
+您沒有在 ~/{} 中建立資料夾的權限。
+
+You don’t have permission to open {}.
+您沒有打開 {} 的權限。
+
+Your home folder itself can’t be changed from here.
+個人資料夾本身無法從這裡變更。
+
+Your whole home can’t be downloaded at once. Choose the items in it.
+無法一次下載整個個人資料夾。請選擇其中的項目。
+
+{} isn’t in a folder: part of the way there is a file.
+{} 不在資料夾中：路徑中有一部分是檔案。
+
+{} leads out of your home, to {}: only your home on this host is shown here.
+{} 指向您的個人資料夾之外的 {}：此處只顯示此主機上您的個人資料夾。
+
+{} leads through links that go round in a loop.
+{} 經過的連結形成了迴圈。
+
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{} 已不再是資料夾，因此無法將「{}」放回那裡。
+
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+~/{} 不是資料夾，因此無法使用此主機上的垃圾桶。
+
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+「{}」來自 {}，在此主機上您的個人資料夾之外，因此不會從這裡放回。
+
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+「{}」不能用作名稱：名稱不能包含「/」，不能是「.」或「..」，且最長 255 位元組。
+
+“{}” can’t be copied into itself.
+無法將「{}」複製到其自身之中。
+
+“{}” can’t be moved into itself.
+無法將「{}」移動到其自身之中。
+
+“{}” changed as it was copied.
+「{}」在複製時發生了變更。
+
+“{}” couldn’t be copied: {}.
+無法複製「{}」：{}。
+
+“{}” couldn’t be moved to the Trash: {}.
+無法將「{}」移到垃圾桶：{}。
+
+“{}” couldn’t be moved: {}.
+無法移動「{}」：{}。
+
+“{}” couldn’t be put back: {}.
+無法放回「{}」：{}。
+
+“{}” couldn’t be removed: {}.
+無法移除「{}」：{}。
+
+“{}” couldn’t be renamed: {}.
+無法重新命名「{}」：{}。
+
+“{}” holds another disk’s folder, so it isn’t removed from here.
+「{}」包含另一個磁碟的資料夾，因此不會從這裡移除。
+
+“{}” holds folders nested more than 128 deep.
+「{}」包含巢狀超過 128 層的資料夾。
+
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+「{}」包含巢狀超過 256 層的資料夾，因此不會從這裡移除。
+
+“{}” is in the Trash already.
+「{}」已在垃圾桶中。
+
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+「{}」與您個人資料夾的垃圾桶不在同一磁碟上，因此無法移到垃圾桶。
+
+“{}” isn’t in the Trash any more.
+「{}」已不在垃圾桶中。
+
+“{}” isn’t the item it was, so it was left as it is.
+「{}」已不是原來的項目，因此保持原樣。
+
+The first {} items found. Type more to narrow the search.
+找到的前 {} 個項目。繼續輸入可縮小搜尋範圍。
+
+The names of these items are too long to send together. Choose fewer.
+這些項目的名稱過長，無法一起傳送。請少選一些。
+
+Some items couldn’t be read on the host and weren’t copied: {}.
+部分項目在主機上無法讀取，未複製：{}。
+
+Couldn’t copy from {}. Copy the items there again.
+無法從 {} 複製。請在那裡重新複製這些項目。
+
+Update Olo on this computer to find files.
+在這台電腦上更新 Olo 即可尋找檔案。
+
+Indexing the home folder. Results may be incomplete.
+正在為個人資料夾建立索引。結果可能不完整。
+
+Not connected to this computer.
+未連線到這台電腦。
+
+Couldn’t copy “{}”
+無法複製「{}」
+
+No items
+沒有項目
+
+{} couldn’t be read: {}.
+無法讀取 {}：{}。
+
+“{}” can’t be moved to the Trash: its path is too long.
+無法將「{}」移到垃圾桶：路徑過長。
+
+They couldn’t be read there.
+other: 在主機上無法讀取。
+
+They changed while they were read.
+other: 讀取時發生了變更。

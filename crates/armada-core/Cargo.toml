@@ -15,6 +15,12 @@ olo-ssh-sign.workspace = true
 olo-sync.workspace = true
 # (A person's file manager follows the host's home: olo-watch, as Tracker does.)
 olo-watch.workspace = true
+# (A person's file manager changes the host's home with Tracker's own pieces: the Trash's
+# records, a copy's bytes, a duplicate's name; and finds in it with the desktop's index
+# and Find.)
+olo-files.workspace = true
+olo-file-index.workspace = true
+olo-find.workspace = true
 aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "ring-io"] }
 base64 = "0.22"
 chacha20poly1305 = "0.11"

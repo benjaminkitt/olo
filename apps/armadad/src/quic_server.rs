@@ -162,7 +162,13 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                     use olo_armada_proto::{account_login, files, folders, helm, ports};
                     let helm_stream = mode == helm::HEADER || mode == olo_armada_proto::helm_preview::HELM_PREVIEW_HEADER;
                     if mode == files::FILES_HEADER || mode == folders::FOLDERS_HEADER || mode == ports::HEADER || mode == account_login::HEADER || helm_stream {
-                        let most = if mode == account_login::HEADER { account_login::MAX_HEADER } else if mode == files::FILES_HEADER { files::MAX_FILES_HEADER } else { folders::MAX_ASK };
+                        let most = if mode == account_login::HEADER {
+                            account_login::MAX_HEADER
+                        } else if mode == files::FILES_HEADER {
+                            files::MAX_FILES_HEADER
+                        } else {
+                            folders::MAX_HEADER
+                        };
                         let mut said = String::new();
                         if !matches!(tokio::time::timeout(AUTH_WAIT, bounded_line(&mut reader, most as u64, &mut said)).await, Ok(Ok(()))) {
                             let _ = send.finish();

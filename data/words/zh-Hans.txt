@@ -3700,6 +3700,9 @@ Click and hold
 Click pressure:
 点击压力：
 
+Click to edit location
+点按以编辑位置
+
 Click with two fingers for a secondary click
 双指按下以辅助点击
 
@@ -11226,6 +11229,9 @@ Name
 
 Name looked up in
 域名查询用时
+
+Name or contents
+名称或内容
 
 Name or text
 名称或文本
@@ -37053,3 +37059,453 @@ other: 锁定后有 {n} 次远程会话
 
 {}, {} to {}, {}
 {}，{} 至 {}，{}
+
+Only a file can be shown in Quick Look.
+快速查看只能显示文件。
+
+Home on {}
+{} 上的主文件夹
+
+Not connected to {}.
+未连接到 {}。
+
+Find stopped: {}
+查找已停止：{}
+
+Find couldn’t start.
+无法开始查找。
+
+The host stopped answering partway through the download.
+下载途中主机停止了响应。
+
+The host sent something a download can’t read.
+主机发送了下载无法读取的内容。
+
+The host sent a file it didn’t list.
+主机发送了一个未列出的文件。
+
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+文件的 SHA-256 与主机发送的不匹配。未下载任何内容。
+
+“{}” couldn’t be replaced: {}
+无法替换“{}”：{}
+
+“{}” couldn’t be put in place: {}.
+无法将“{}”放到位置：{}。
+
+Couldn’t start the download.
+无法开始下载。
+
+{} Info
+{} 简介
+
+Find on {}
+在 {} 上查找
+
+Folder · more than {} items
+文件夹 · 超过 {} 项
+
+Quick Look downloads the file to this computer first.
+快速查看会先将文件下载到这台电脑。
+
+Downloading from {}…
+正在从 {} 下载…
+
+Not enough room on this computer to download it.
+这台电脑上没有足够的空间下载它。
+
+Couldn’t download “{}”
+无法下载“{}”
+
+Olo Viewer isn’t on this computer.
+这台电脑上没有 Olo Viewer。
+
+Some files changed on the host while they were read and weren’t copied: {}.
+部分文件在读取期间于主机上发生了更改，未复制：{}。
+
+Some items weren’t copied (a device, a socket or a pipe): {}.
+部分项目未复制（设备、套接字或管道）：{}。
+
+The originals stay on the host.
+原项目仍保留在主机上。
+
+Some originals stay on the host: {}. The others are in its Trash.
+部分原项目仍保留在主机上：{}。其他项目在主机的废纸篓里。
+
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+“{}”在复制后于主机上发生了更改。较新的版本在主机的废纸篓里。
+
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+部分项目在复制后于主机上发生了更改。较新的版本在主机的废纸篓里：{}。
+
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+已复制，但在主机将原项目移到废纸篓时连接中断。部分项目可能仍在文件夹中。
+
+“{}” has a name that can’t be sent to the host.
+“{}”的名称无法发送到主机。
+
+Not every item was copied, so the originals stay on the host.
+并非所有项目都已复制，因此原项目仍保留在主机上。
+
+Update Olo on {} to change files here.
+在 {} 上更新 Olo 即可在此更改文件。
+
+Update Olo on this computer to change files here.
+在这台电脑上更新 Olo 即可在此更改文件。
+
+Files can be changed only inside the home folder on {}.
+只能更改 {} 上主文件夹内的文件。
+
+Files can be changed only inside the home folder on this computer.
+只能更改这台电脑上主文件夹内的文件。
+
+Only items in the home folder can be changed here.
+此处只能更改主文件夹中的项目。
+
+Empty the Trash on {}?
+要清倒 {} 上的废纸篓吗？
+
+Empty the Trash on this computer?
+要清倒这台电脑上的废纸篓吗？
+
+The items in it are deleted for good.
+其中的项目将被永久删除。
+
+The Trash is empty.
+废纸篓是空的。
+
+Only items in the home folder can be copied.
+只能复制主文件夹中的项目。
+
+{} names are already taken.
+有 {} 个名称已被占用。
+
+Couldn’t copy “{}” from {}
+无法复制“{}”（来自 {}）
+
+{} of {} items
+{} / {} 项
+
+Items of another host can’t be copied here. Copy them to this computer first.
+其他主机的项目无法复制到这里。请先将它们复制到这台电脑。
+
+Uploaded, but these couldn’t be moved to the Trash here: {}
+已上传，但以下项目无法在此移到废纸篓：{}
+
+Not every item was uploaded, so the originals stay on this computer.
+并非所有项目都已上传，因此原项目仍保留在这台电脑上。
+
+Update Olo on {} to find files.
+在 {} 上更新 Olo 即可查找文件。
+
+Update Olo on {} to make folders.
+在 {} 上更新 Olo 即可新建文件夹。
+
+Update Olo on this computer to make folders.
+在这台电脑上更新 Olo 即可新建文件夹。
+
+Folders can be made only inside the home folder on {}.
+只能在 {} 上的主文件夹内新建文件夹。
+
+Folders can be made only inside the home folder on this computer.
+只能在这台电脑上的主文件夹内新建文件夹。
+
+The host gave an unexpected reply.
+主机的答复出乎意料。
+
+Indexing the home folder on {}. Results may be incomplete.
+正在为 {} 上的主文件夹建立索引。结果可能不完整。
+
+Empty Trash…
+清倒废纸篓…
+
+More than {} items
+超过 {} 项
+
+Couldn’t copy from {}: {}
+无法从 {} 复制：{}
+
+A name can’t contain “/”.
+名称不能包含“/”。
+
+Couldn’t make a folder here: {}
+无法在此处新建文件夹：{}
+
+Folder · {n} items
+other: 文件夹 · {n} 项
+
+The {n} items in it are deleted for good.
+other: 其中的 {n} 个项目将被永久删除。
+
+Copying
+正在复制
+
+Moving
+正在移动
+
+Duplicating
+正在创建副本
+
+Changing Files
+正在更改文件
+
+Copy Queued
+复制已排队
+
+Move Queued
+移动已排队
+
+Duplicate Queued
+创建副本已排队
+
+Download Queued
+下载已排队
+
+Empty Trash Queued
+清倒废纸篓已排队
+
+Change Queued
+更改已排队
+
+Copy Name Conflicts
+复制名称冲突
+
+Move Name Conflicts
+移动名称冲突
+
+Download Name Conflicts
+下载名称冲突
+
+Undo in File Manager
+在文件管理器中撤销
+
+Redo in File Manager
+在文件管理器中重做
+
+Calculating…
+正在计算…
+
+Host:
+主机：
+
+Owner:
+所有者：
+
+Cut Files
+剪切文件
+
+Created:
+创建时间：
+
+Modified:
+修改时间：
+
+Permissions:
+权限：
+
+Link to:
+链接目标：
+
+A path in this download is longer than 4,096 bytes.
+此次下载中有路径超过 4,096 字节。
+
+New folders can be made only in your home on this host.
+只能在此主机上您的主文件夹内新建文件夹。
+
+Nothing was replaced, because the host’s Trash can’t be used. {}
+主机的废纸篓无法使用，因此未替换任何内容。{}
+
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+此文件夹与主机的废纸篓不在同一磁盘上，因此未替换任何内容。请改选“保留两者”。
+
+That’s more than {} items at once. Choose fewer.
+一次超过了 {} 个项目。请少选一些。
+
+The Trash on this host can’t be made: {}.
+无法创建此主机上的废纸篓：{}。
+
+The Trash on this host can’t be opened: {}
+无法打开此主机上的废纸篓：{}
+
+The Trash on this host can’t take a record: {}.
+此主机上的废纸篓无法写入记录：{}。
+
+The Trash on this host has no free name left for it.
+此主机上的废纸篓中已没有可用的名称。
+
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+此主机上的废纸篓指向您的主文件夹之外，因此不会从这里移入任何内容。
+
+The Trash’s own folders can’t be changed from here.
+废纸篓自身的文件夹无法从这里更改。
+
+The folder couldn’t be made: {}.
+无法创建文件夹：{}。
+
+The host couldn’t finish the download. {}.
+主机未能完成下载。{}。
+
+The host couldn’t read what was asked of it. Start the download again.
+主机无法读取请求。请重新开始下载。
+
+The host’s list of the items to download is damaged, so nothing was downloaded.
+主机发来的下载项目列表已损坏，因此未下载任何内容。
+
+The record of where “{}” came from is damaged.
+“{}”原位置的记录已损坏。
+
+There’s already an item named “{}” in this folder.
+此文件夹中已有名为“{}”的项目。
+
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+原位置已有名为“{}”的项目，因此已将其留在废纸篓中。
+
+There’s no Trash on this host yet.
+此主机上还没有废纸篓。
+
+There’s no free name left for “{}” in this folder.
+此文件夹中已没有可供“{}”使用的名称。
+
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+没有“{}”原位置的记录，因此无法放回：{}。
+
+There’s nothing at {}.
+{} 处没有任何内容。
+
+This download has more than 100,000 items. Download fewer at a time.
+此次下载超过 100,000 个项目。请分批下载。
+
+This download has more than 128 folder levels. Download a folder farther down.
+此次下载的文件夹超过 128 层。请下载更深一层的文件夹。
+
+This download has more than 32 MiB of names. Download fewer at a time.
+此次下载的名称总计超过 32 MiB。请分批下载。
+
+This download is more than 16 TiB. Download fewer at a time.
+此次下载超过 16 TiB。请分批下载。
+
+This host’s home can’t be opened: {}.
+无法打开此主机上的主文件夹：{}。
+
+Where “{}” came from is on another disk now, so it was left in the Trash.
+“{}”的原位置现在在另一个磁盘上，因此已将其留在废纸篓中。
+
+You don’t have permission to make a folder in ~/{}.
+您没有在 ~/{} 中创建文件夹的权限。
+
+You don’t have permission to open {}.
+您没有打开 {} 的权限。
+
+Your home folder itself can’t be changed from here.
+主文件夹本身无法从这里更改。
+
+Your whole home can’t be downloaded at once. Choose the items in it.
+无法一次下载整个主文件夹。请选择其中的项目。
+
+{} isn’t in a folder: part of the way there is a file.
+{} 不在文件夹中：路径中有一部分是文件。
+
+{} leads out of your home, to {}: only your home on this host is shown here.
+{} 指向您的主文件夹之外的 {}：此处只显示此主机上您的主文件夹。
+
+{} leads through links that go round in a loop.
+{} 经过的链接形成了循环。
+
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{} 已不再是文件夹，因此无法将“{}”放回那里。
+
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+~/{} 不是文件夹，因此无法使用此主机上的废纸篓。
+
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+“{}”来自 {}，在此主机上您的主文件夹之外，因此不会从这里放回。
+
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+“{}”不能用作名称：名称不能包含“/”，不能是“.”或“..”，且最长 255 字节。
+
+“{}” can’t be copied into itself.
+无法将“{}”复制到其自身之中。
+
+“{}” can’t be moved into itself.
+无法将“{}”移动到其自身之中。
+
+“{}” changed as it was copied.
+“{}”在复制时发生了更改。
+
+“{}” couldn’t be copied: {}.
+无法复制“{}”：{}。
+
+“{}” couldn’t be moved to the Trash: {}.
+无法将“{}”移到废纸篓：{}。
+
+“{}” couldn’t be moved: {}.
+无法移动“{}”：{}。
+
+“{}” couldn’t be put back: {}.
+无法放回“{}”：{}。
+
+“{}” couldn’t be removed: {}.
+无法移除“{}”：{}。
+
+“{}” couldn’t be renamed: {}.
+无法重命名“{}”：{}。
+
+“{}” holds another disk’s folder, so it isn’t removed from here.
+“{}”包含另一个磁盘的文件夹，因此不会从这里移除。
+
+“{}” holds folders nested more than 128 deep.
+“{}”包含嵌套超过 128 层的文件夹。
+
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+“{}”包含嵌套超过 256 层的文件夹，因此不会从这里移除。
+
+“{}” is in the Trash already.
+“{}”已在废纸篓中。
+
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+“{}”与您主文件夹的废纸篓不在同一磁盘上，因此无法移到废纸篓。
+
+“{}” isn’t in the Trash any more.
+“{}”已不在废纸篓中。
+
+“{}” isn’t the item it was, so it was left as it is.
+“{}”已不是原来的项目，因此保持原样。
+
+The first {} items found. Type more to narrow the search.
+找到的前 {} 个项目。继续输入可缩小搜索范围。
+
+The names of these items are too long to send together. Choose fewer.
+这些项目的名称过长，无法一起发送。请少选一些。
+
+Some items couldn’t be read on the host and weren’t copied: {}.
+部分项目在主机上无法读取，未复制：{}。
+
+Couldn’t copy from {}. Copy the items there again.
+无法从 {} 复制。请在那里重新复制这些项目。
+
+Update Olo on this computer to find files.
+在这台电脑上更新 Olo 即可查找文件。
+
+Indexing the home folder. Results may be incomplete.
+正在为主文件夹建立索引。结果可能不完整。
+
+Not connected to this computer.
+未连接到这台电脑。
+
+Couldn’t copy “{}”
+无法复制“{}”
+
+No items
+没有项目
+
+{} couldn’t be read: {}.
+无法读取 {}：{}。
+
+“{}” can’t be moved to the Trash: its path is too long.
+无法将“{}”移到废纸篓：路径过长。
+
+They couldn’t be read there.
+other: 在主机上无法读取。
+
+They changed while they were read.
+other: 读取时发生了更改。

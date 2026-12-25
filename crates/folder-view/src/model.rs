@@ -657,6 +657,7 @@ mod tests {
             app_icon: None,
             downloading: None,
             leads_out: None,
+            ident: None,
             launcher: None,
             shown: Default::default(),
         }

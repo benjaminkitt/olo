@@ -415,6 +415,19 @@ pub struct DaemonStatus {
     /// Supports the File Manager's operator-only batch upload over FILES.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub home_upload: bool,
+    /// Its folders stream changes a person's home: new folders, renames, copies, moves,
+    /// the host's Trash and Put Back ([`crate::folders::FolderAsk::MakeFolder`] and the
+    /// rest), and downloads to the desktop ([`crate::files::FileAsk::HomeTake`]). (False
+    /// from a daemon older: its file manager browses and uploads only.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub home_changes: bool,
+    /// Its folders stream finds items by name or contents
+    /// ([`crate::folders::FolderAsk::Find`]), names from an index the host keeps.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub home_find: bool,
+    /// It makes a folder for the host folder picker ([`Request::FsMakeFolder`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fs_make_folder: bool,
     /// Its `Send` takes a person's files with the words (`files`, put in the agent's own
     /// folder first). An older daemon reads no such field and would give the words alone:
     /// the app attaches nothing to a message for one.
@@ -1290,6 +1303,16 @@ pub enum Request {
         show_hidden: bool,
         #[serde(default)]
         with_files: bool,
+    },
+    /// A new folder in folder `dir` on the host (a full path, or `~/…`), for the host
+    /// folder picker: `name`, or the next free "name 2", "name 3", …; with `exact`, `name`
+    /// itself or a refusal (`taken`) when it is. Only in the account's home, and the
+    /// operator's alone: [`ResponseData::FolderMade`].
+    FsMakeFolder {
+        dir: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        exact: bool,
     },
 
     // --- Projects (trees, as a person calls them) ---
@@ -3138,6 +3161,10 @@ pub enum ResponseData {
     /// [`Request::VaultReadFile`]'s answer.
     VaultFile(crate::VaultFileContent),
     DirListing(DirListing),
+    /// The folder [`Request::FsMakeFolder`] made: its full path.
+    FolderMade {
+        path: String,
+    },
     /// What a wait answers ([`Request::Wait`]).
     Waited(crate::wait::Waited),
     /// An agent's latest turn's end ([`Request::Last`]).

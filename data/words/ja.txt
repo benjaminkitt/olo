@@ -3700,6 +3700,9 @@ Click and hold
 Click pressure:
 クリック圧:
 
+Click to edit location
+クリックして場所を編集
+
 Click with two fingers for a secondary click
 2本指で副ボタンのクリック
 
@@ -11226,6 +11229,9 @@ Name
 
 Name looked up in
 名前解決の所要時間
+
+Name or contents
+名前または内容
 
 Name or text
 名前またはテキスト
@@ -37053,3 +37059,453 @@ other: ロックしてからのリモートセッション {n} 件
 
 {}, {} to {}, {}
 {}、{}〜{}、{}
+
+Only a file can be shown in Quick Look.
+クイックルックで表示できるのはファイルだけです。
+
+Home on {}
+{}のホーム
+
+Not connected to {}.
+{}に接続されていません。
+
+Find stopped: {}
+検索が停止しました：{}
+
+Find couldn’t start.
+検索を開始できませんでした。
+
+The host stopped answering partway through the download.
+ダウンロードの途中でホストが応答しなくなりました。
+
+The host sent something a download can’t read.
+ホストから、ダウンロードで読み取れないデータが届きました。
+
+The host sent a file it didn’t list.
+ホストから、一覧になかったファイルが届きました。
+
+A file’s SHA-256 didn’t match what the host sent. Nothing was downloaded.
+ファイルの SHA-256 がホストから届いた値と一致しませんでした。何もダウンロードしていません。
+
+“{}” couldn’t be replaced: {}
+「{}」を置き換えられませんでした：{}
+
+“{}” couldn’t be put in place: {}.
+「{}」を所定の位置に置けませんでした：{}。
+
+Couldn’t start the download.
+ダウンロードを開始できませんでした。
+
+{} Info
+{}の情報
+
+Find on {}
+{}で検索
+
+Folder · more than {} items
+フォルダー · {}件以上
+
+Quick Look downloads the file to this computer first.
+クイックルックは、まずファイルをこのコンピューターにダウンロードします。
+
+Downloading from {}…
+{}からダウンロード中…
+
+Not enough room on this computer to download it.
+このコンピューターに、ダウンロードするための空き容量がありません。
+
+Couldn’t download “{}”
+「{}」をダウンロードできませんでした
+
+Olo Viewer isn’t on this computer.
+このコンピューターに Olo Viewer がありません。
+
+Some files changed on the host while they were read and weren’t copied: {}.
+一部のファイルは読み取り中にホスト上で変更されたため、コピーしませんでした：{}。
+
+Some items weren’t copied (a device, a socket or a pipe): {}.
+一部の項目はコピーしませんでした（デバイス、ソケット、パイプ）：{}。
+
+The originals stay on the host.
+元の項目はホストに残ります。
+
+Some originals stay on the host: {}. The others are in its Trash.
+一部の元の項目はホストに残ります：{}。ほかはホストのゴミ箱にあります。
+
+“{}” changed on the host after it was copied. The newer version is in the host’s Trash.
+「{}」はコピー後にホスト上で変更されました。ホストのゴミ箱に新しい方のバージョンがあります。
+
+Some items changed on the host after they were copied. The newer versions are in the host’s Trash: {}.
+一部の項目はコピー後にホスト上で変更されました。ホストのゴミ箱に新しい方のバージョンがあります：{}。
+
+Copied, but the connection ended while the host moved the originals to its Trash. Some may still be in the folder.
+コピーしましたが、ホストが元の項目をゴミ箱に移動している間に接続が切れました。一部はまだフォルダに残っている可能性があります。
+
+“{}” has a name that can’t be sent to the host.
+「{}」の名前はホストに送信できません。
+
+Not every item was copied, so the originals stay on the host.
+コピーできなかった項目があるため、元の項目はホストに残ります。
+
+Update Olo on {} to change files here.
+ここでファイルを変更するには、{}の Olo を更新してください。
+
+Update Olo on this computer to change files here.
+ここでファイルを変更するには、このコンピューターの Olo を更新してください。
+
+Files can be changed only inside the home folder on {}.
+ファイルを変更できるのは、{}のホームフォルダー内だけです。
+
+Files can be changed only inside the home folder on this computer.
+ファイルを変更できるのは、このコンピューターのホームフォルダー内だけです。
+
+Only items in the home folder can be changed here.
+ここで変更できるのは、ホームフォルダー内の項目だけです。
+
+Empty the Trash on {}?
+{}のゴミ箱を空にしますか？
+
+Empty the Trash on this computer?
+このコンピューターのゴミ箱を空にしますか？
+
+The items in it are deleted for good.
+中の項目は完全に削除されます。
+
+The Trash is empty.
+ゴミ箱は空です。
+
+Only items in the home folder can be copied.
+コピーできるのは、ホームフォルダー内の項目だけです。
+
+{} names are already taken.
+{}件の名前がすでに使われています。
+
+Couldn’t copy “{}” from {}
+「{}」を{}からコピーできませんでした
+
+{} of {} items
+{}/{}件
+
+Items of another host can’t be copied here. Copy them to this computer first.
+別のホストの項目はここにコピーできません。まずこのコンピューターにコピーしてください。
+
+Uploaded, but these couldn’t be moved to the Trash here: {}
+アップロードしましたが、次の項目をここでゴミ箱に入れられませんでした：{}
+
+Not every item was uploaded, so the originals stay on this computer.
+アップロードできなかった項目があるため、元の項目はこのコンピューターに残ります。
+
+Update Olo on {} to find files.
+ファイルを検索するには、{}の Olo を更新してください。
+
+Update Olo on {} to make folders.
+フォルダーを作成するには、{}の Olo を更新してください。
+
+Update Olo on this computer to make folders.
+フォルダーを作成するには、このコンピューターの Olo を更新してください。
+
+Folders can be made only inside the home folder on {}.
+フォルダーを作成できるのは、{}のホームフォルダー内だけです。
+
+Folders can be made only inside the home folder on this computer.
+フォルダーを作成できるのは、このコンピューターのホームフォルダー内だけです。
+
+The host gave an unexpected reply.
+ホストから予期しない応答がありました。
+
+Indexing the home folder on {}. Results may be incomplete.
+{}のホームフォルダーのインデックスを作成中です。結果が不完全な場合があります。
+
+Empty Trash…
+ゴミ箱を空にする…
+
+More than {} items
+{}件以上
+
+Couldn’t copy from {}: {}
+{}からコピーできませんでした：{}
+
+A name can’t contain “/”.
+名前に「/」は使えません。
+
+Couldn’t make a folder here: {}
+ここにフォルダーを作成できませんでした：{}
+
+Folder · {n} items
+other: フォルダー · {n}件
+
+The {n} items in it are deleted for good.
+other: 中の{n}件は完全に削除されます。
+
+Copying
+コピー中
+
+Moving
+移動中
+
+Duplicating
+複製中
+
+Changing Files
+ファイルを変更中
+
+Copy Queued
+コピー待ち
+
+Move Queued
+移動待ち
+
+Duplicate Queued
+複製待ち
+
+Download Queued
+ダウンロード待ち
+
+Empty Trash Queued
+ゴミ箱を空にする（待機中）
+
+Change Queued
+変更待ち
+
+Copy Name Conflicts
+コピー先の名前の重複
+
+Move Name Conflicts
+移動先の名前の重複
+
+Download Name Conflicts
+ダウンロード先の名前の重複
+
+Undo in File Manager
+ファイルマネージャで元に戻す
+
+Redo in File Manager
+ファイルマネージャでやり直す
+
+Calculating…
+計算中…
+
+Host:
+ホスト:
+
+Owner:
+所有者:
+
+Cut Files
+ファイルを切り取り
+
+Created:
+作成日時:
+
+Modified:
+更新日時:
+
+Permissions:
+アクセス権:
+
+Link to:
+リンク先:
+
+A path in this download is longer than 4,096 bytes.
+このダウンロードに、4,096 バイトを超えるパスがあります。
+
+New folders can be made only in your home on this host.
+新しいフォルダーを作れるのは、このホストのホームフォルダー内だけです。
+
+Nothing was replaced, because the host’s Trash can’t be used. {}
+ホストのゴミ箱を使えないため、何も置き換えませんでした。{}
+
+Nothing was replaced, because this folder is on another disk than the host’s Trash. Choose Keep Both instead.
+このフォルダーはホストのゴミ箱とは別のディスクにあるため、何も置き換えませんでした。代わりに「両方を残す」を選んでください。
+
+That’s more than {} items at once. Choose fewer.
+一度に {} 件を超えています。選ぶ数を減らしてください。
+
+The Trash on this host can’t be made: {}.
+このホストのゴミ箱を作れません：{}。
+
+The Trash on this host can’t be opened: {}
+このホストのゴミ箱を開けません：{}
+
+The Trash on this host can’t take a record: {}.
+このホストのゴミ箱に記録を書き込めません：{}。
+
+The Trash on this host has no free name left for it.
+このホストのゴミ箱に、使える名前が残っていません。
+
+The Trash on this host leads out of your home, so nothing is moved to it from here.
+このホストのゴミ箱はホームフォルダーの外を指しているため、ここからは何も入れません。
+
+The Trash’s own folders can’t be changed from here.
+ゴミ箱自体のフォルダーは、ここからは変更できません。
+
+The folder couldn’t be made: {}.
+フォルダーを作れませんでした：{}。
+
+The host couldn’t finish the download. {}.
+ホストがダウンロードを完了できませんでした。{}。
+
+The host couldn’t read what was asked of it. Start the download again.
+ホストが要求を読み取れませんでした。ダウンロードをやり直してください。
+
+The host’s list of the items to download is damaged, so nothing was downloaded.
+ホストから届いたダウンロード項目の一覧が壊れているため、何もダウンロードしませんでした。
+
+The record of where “{}” came from is damaged.
+「{}」の元の場所の記録が壊れています。
+
+There’s already an item named “{}” in this folder.
+このフォルダーには「{}」という名前の項目がすでにあります。
+
+There’s already an item named “{}” where it came from, so it was left in the Trash.
+元の場所に「{}」という名前の項目がすでにあるため、ゴミ箱に残しました。
+
+There’s no Trash on this host yet.
+このホストにはまだゴミ箱がありません。
+
+There’s no free name left for “{}” in this folder.
+このフォルダーには「{}」に使える名前が残っていません。
+
+There’s no record of where “{}” came from, so it can’t be put back: {}.
+「{}」の元の場所の記録がないため、戻せません：{}。
+
+There’s nothing at {}.
+{} には何もありません。
+
+This download has more than 100,000 items. Download fewer at a time.
+このダウンロードの項目は 100,000 件を超えています。数を減らしてダウンロードしてください。
+
+This download has more than 128 folder levels. Download a folder farther down.
+このダウンロードのフォルダーは 128 階層を超えています。もっと下のフォルダーをダウンロードしてください。
+
+This download has more than 32 MiB of names. Download fewer at a time.
+このダウンロードの名前は合計 32 MiB を超えています。数を減らしてダウンロードしてください。
+
+This download is more than 16 TiB. Download fewer at a time.
+このダウンロードは 16 TiB を超えています。数を減らしてダウンロードしてください。
+
+This host’s home can’t be opened: {}.
+このホストのホームフォルダーを開けません：{}。
+
+Where “{}” came from is on another disk now, so it was left in the Trash.
+「{}」の元の場所は、いまは別のディスクにあるため、ゴミ箱に残しました。
+
+You don’t have permission to make a folder in ~/{}.
+~/{} にフォルダーを作る権限がありません。
+
+You don’t have permission to open {}.
+{} を開く権限がありません。
+
+Your home folder itself can’t be changed from here.
+ホームフォルダー自体は、ここからは変更できません。
+
+Your whole home can’t be downloaded at once. Choose the items in it.
+ホームフォルダー全体を一度にダウンロードすることはできません。中の項目を選んでください。
+
+{} isn’t in a folder: part of the way there is a file.
+{} はフォルダーの中にありません：パスの途中がファイルです。
+
+{} leads out of your home, to {}: only your home on this host is shown here.
+{} はホームフォルダーの外の {} を指しています：ここに表示するのは、このホストのホームフォルダーだけです。
+
+{} leads through links that go round in a loop.
+{} のリンクは循環しています。
+
+~/{} isn’t a folder any more, so “{}” can’t be put back there.
+~/{} はもうフォルダーではないため、「{}」をそこに戻せません。
+
+~/{} isn’t a folder, so the Trash on this host can’t be used.
+~/{} はフォルダーではないため、このホストのゴミ箱を使えません。
+
+“{}” came from {}, outside your home on this host, so it isn’t put back from here.
+「{}」の元の場所は {} で、このホストのホームフォルダーの外にあるため、ここからは戻しません。
+
+“{}” can’t be a name: a name has no “/”, isn’t “.” or “..”, and is 255 bytes at most.
+「{}」は名前にできません：名前に「/」は使えず、「.」や「..」にはできません。長さは 255 バイトまでです。
+
+“{}” can’t be copied into itself.
+「{}」をそれ自体の中にコピーすることはできません。
+
+“{}” can’t be moved into itself.
+「{}」をそれ自体の中に移動することはできません。
+
+“{}” changed as it was copied.
+「{}」はコピー中に変更されました。
+
+“{}” couldn’t be copied: {}.
+「{}」をコピーできませんでした：{}。
+
+“{}” couldn’t be moved to the Trash: {}.
+「{}」をゴミ箱に入れられませんでした：{}。
+
+“{}” couldn’t be moved: {}.
+「{}」を移動できませんでした：{}。
+
+“{}” couldn’t be put back: {}.
+「{}」を元に戻せませんでした：{}。
+
+“{}” couldn’t be removed: {}.
+「{}」を削除できませんでした：{}。
+
+“{}” couldn’t be renamed: {}.
+「{}」の名前を変更できませんでした：{}。
+
+“{}” holds another disk’s folder, so it isn’t removed from here.
+「{}」には別のディスクのフォルダーが含まれているため、ここからは削除しません。
+
+“{}” holds folders nested more than 128 deep.
+「{}」には 128 階層を超えるフォルダーが含まれています。
+
+“{}” holds folders nested more than 256 deep, so it isn’t removed from here.
+「{}」には 256 階層を超えるフォルダーが含まれているため、ここからは削除しません。
+
+“{}” is in the Trash already.
+「{}」はすでにゴミ箱にあります。
+
+“{}” is on another disk than your home’s Trash, so it can’t be moved to the Trash.
+「{}」はホームフォルダーのゴミ箱とは別のディスクにあるため、ゴミ箱に入れられません。
+
+“{}” isn’t in the Trash any more.
+「{}」はもうゴミ箱にありません。
+
+“{}” isn’t the item it was, so it was left as it is.
+「{}」は元の項目ではなくなっているため、そのままにしました。
+
+The first {} items found. Type more to narrow the search.
+見つかった最初の {} 項目です。さらに入力すると絞り込めます。
+
+The names of these items are too long to send together. Choose fewer.
+これらの項目の名前は長すぎて一度に送れません。選ぶ数を減らしてください。
+
+Some items couldn’t be read on the host and weren’t copied: {}.
+一部の項目はホスト上で読み取れなかったため、コピーしませんでした：{}。
+
+Couldn’t copy from {}. Copy the items there again.
+{}からコピーできませんでした。そこで項目をもう一度コピーしてください。
+
+Update Olo on this computer to find files.
+ファイルを検索するには、このコンピューターの Olo を更新してください。
+
+Indexing the home folder. Results may be incomplete.
+ホームフォルダーのインデックスを作成中です。結果が不完全な場合があります。
+
+Not connected to this computer.
+このコンピューターに接続されていません。
+
+Couldn’t copy “{}”
+「{}」をコピーできませんでした
+
+No items
+項目がありません
+
+{} couldn’t be read: {}.
+{}を読めませんでした：{}。
+
+“{}” can’t be moved to the Trash: its path is too long.
+「{}」はパスが長すぎるため、ゴミ箱に入れられません。
+
+They couldn’t be read there.
+other: ホスト上で読み取れませんでした。
+
+They changed while they were read.
+other: 読み取り中に変更されました。

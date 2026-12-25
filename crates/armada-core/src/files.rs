@@ -219,6 +219,10 @@ pub fn serve(engine: &ArmadaEngine, said: &str, mut reader: BufReader<UnixStream
                 Ok(()) => super::home_files::upload::serve(engine, &dir, &mut reader, &mut out),
                 Err((code, why)) => Some(FileAnswer::refused(code, why)),
             },
+            (FileAsk::HomeTake {}, _) => match super::access::may_use_home_files(engine, principal, people) {
+                Ok(()) => super::home_files::take::serve(engine, &mut reader, &mut out),
+                Err((code, why)) => Some(FileAnswer::refused(code, why)),
+            },
             (FileAsk::Send { name, size, note, pin, file }, Principal::Agent { .. }) => Some(send(engine, principal, &name, size, &note, pin.as_deref(), file, &mut reader, &mut out)),
             // (A picture comes from an agent's own run, its shots; a send names no tree, and a
             // person at the host has none of their own to send for.)

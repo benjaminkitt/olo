@@ -182,7 +182,8 @@ impl ArmadaEngine {
     /// there; else one that isn't there is refused (`folder_missing`), saying where, so the
     /// app can ask the person whether to make it. Whether it was made.
     pub(crate) fn project_folder(&self, asked: &str, make: bool) -> Result<(String, bool), Refusal> {
-        let asked = asked.trim();
+        // (A name can end in a space: only what is before the path isn’t of it.)
+        let asked = asked.trim_start();
         let path = match asked {
             "" => return Err(("invalid_folder".into(), "A project needs a folder on the host.".into())),
             "~" => self.home_dir.clone(),
