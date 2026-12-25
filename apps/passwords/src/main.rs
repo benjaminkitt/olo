@@ -31,6 +31,8 @@ mod questions;
 mod receiver;
 mod recovery;
 mod reload;
+#[cfg(test)]
+mod secret_test;
 mod sshkey;
 mod store;
 mod sync;

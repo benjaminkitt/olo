@@ -594,10 +594,29 @@ pub fn fit(g: &mut Painter, text: SharedString, font_size: f32, font: &Font, max
 /// [`fit`], where there's no painter (a drag's picture, made as a press
 /// drags): with the window's text system.
 pub fn fit_with(text_system: &olo_interface::WindowTextSystem, text: SharedString, font_size: f32, font: &Font, max_width: Pixels) -> SharedString {
-    let shape = |t: SharedString| {
+    fit_shaped(text, max_width, cut_short, |t| {
         let run = TextRun { len: t.len(), font: font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
         text_system.shape_line(t, px(font_size), &[run], None)
-    };
+    })
+}
+
+/// [`fit`] for a secret's text, `cut` at a byte as it says: none of the
+/// text is kept.
+fn fit_secret_cut(g: &Painter, text: SharedString, font_size: f32, font: &Font, max_width: Pixels, cut: impl Fn(&str, usize) -> String) -> SharedString {
+    fit_shaped(text, max_width, cut, |t| {
+        let run = TextRun { len: t.len(), font: font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
+        g.text_system().shape_secret_line(t, px(font_size), &[run])
+    })
+}
+
+/// [`fit`] for a secret's text, none of which is kept.
+pub(crate) fn fit_secret(g: &Painter, text: SharedString, font_size: f32, font: &Font, max_width: Pixels) -> SharedString {
+    fit_secret_cut(g, text, font_size, font, max_width, cut_short)
+}
+
+/// `text` cut short to fit `max_width`, measured as `shape` shapes it:
+/// `cut` gives what shows of it up to a byte, with its "…".
+fn fit_shaped(text: SharedString, max_width: Pixels, cut: impl Fn(&str, usize) -> String, shape: impl Fn(SharedString) -> olo_interface::ShapedLine) -> SharedString {
     let line = shape(text.clone());
     if line.width <= max_width {
         return text;
@@ -607,9 +626,9 @@ pub fn fit_with(text_system: &olo_interface::WindowTextSystem, text: SharedStrin
     // Shaped as a whole, a cut can still come out a little wider (a
     // kern, a ligature taken apart): one character back until it fits.
     loop {
-        let cut: SharedString = cut_short(&text, end).into();
-        if end == 0 || shape(cut.clone()).width <= max_width {
-            return cut;
+        let shown: SharedString = cut(&text, end).into();
+        if end == 0 || shape(shown.clone()).width <= max_width {
+            return shown;
         }
         end = text[..end].char_indices().next_back().map_or(0, |(i, _)| i);
     }
@@ -1481,6 +1500,27 @@ pub fn label_fit(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, tex
     // Its whole, in a tip for the pointer resting on it.
     g.note_cut(text, at);
     at
+}
+
+/// A line of a secret shown on request (a revealed password, a one-time
+/// code), drawn and cut short as [`label_runs_fit`] does a label, with
+/// nothing noted of it: no tip of what "…" cut off, no review record, and
+/// none of its text in the caches of laid-out lines, which outlive what
+/// showed it. Its caller records what agents read in its place
+/// ([`crate::agent::MASKED`]).
+#[allow(clippy::too_many_arguments)]
+pub fn label_secret_fit(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, text: impl Into<SharedString>, font_size: f32, font: Font, color: Hsla, max_width: Pixels) -> Bounds<Pixels> {
+    // (Not `cut_short`, which leaves out a dash or a stop before the "…":
+    // they are part of a secret.)
+    let cut = |t: &str, end: usize| format!("{}…", t[..olo_interface::before_number(t, end)].trim_end());
+    let shown = fit_secret_cut(g, text.into(), font_size, &font, max_width.max(px(0.0)), cut);
+    let run = TextRun { len: shown.len(), font, color, background_color: None, underline: None, strikethrough: None, size: None };
+    let line = g.text_system().shape_secret_line(shown, px(font_size), &[run]);
+    let left = label_left(g, x, line.width, align);
+    let top = snap_coord(g, center_y + px(font_size * CAP_HEIGHT / 2.0)) - line.ascent;
+    let height = line.ascent + line.descent;
+    let _ = line.paint(point(left, top), height, g);
+    Bounds { origin: point(left, top), size: size(line.width, height) }
 }
 
 /// [`label`] cut to fit `max_width` with its last word kept

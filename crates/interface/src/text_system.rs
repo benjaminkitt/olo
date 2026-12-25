@@ -119,8 +119,9 @@ impl TextSystem {
     /// Olo: lays out a line of a secret (a password shown on request) as
     /// [`layout_line_now`](Self::layout_line_now) does, with nothing of
     /// its text kept: the caches outlive what showed it. Paint it with
-    /// [`Painter::paint_glyphs`](crate::Painter::paint_glyphs), never as
-    /// a `ShapedLine`, which holds its text.
+    /// [`Painter::paint_glyphs`](crate::Painter::paint_glyphs), or lay it
+    /// out with [`WindowTextSystem::shape_secret_line`] and let go of that
+    /// line, which holds its text, with what showed it.
     pub fn layout_secret_line(&self, text: &str, font_size: Pixels, runs: &[TextRun]) -> LineLayout {
         self.platform_text_system.layout_secret_line(text, font_size, &self.font_runs(runs))
     }
@@ -610,6 +611,25 @@ impl WindowTextSystem {
     pub fn shape_line(&self, text: SharedString, font_size: Pixels, runs: &[TextRun], force_width: Option<Pixels>) -> ShapedLine {
         debug_assert!(text.find('\n').is_none(), "text argument should not contain newlines");
 
+        let layout = self.layout_line_as(&text, font_size, runs, force_width);
+
+        ShapedLine { layout, text, decoration_runs: Self::decorations(runs) }
+    }
+
+    /// Olo: [`shape_line`](Self::shape_line) for a line of a secret (a
+    /// password shown on request): laid out by
+    /// [`TextSystem::layout_secret_line`], so no cache keeps its text. The
+    /// line itself holds it: let go of it with what showed the secret.
+    pub fn shape_secret_line(&self, text: SharedString, font_size: Pixels, runs: &[TextRun]) -> ShapedLine {
+        debug_assert!(text.find('\n').is_none(), "text argument should not contain newlines");
+
+        let layout = Arc::new(self.layout_secret_line(&text, font_size, runs));
+
+        ShapedLine { layout, text, decoration_runs: Self::decorations(runs) }
+    }
+
+    /// What `runs` say of a line besides its glyphs, neighbours alike as one.
+    fn decorations(runs: &[TextRun]) -> line::DecorationRuns {
         // (Room for them all at once: a coloured line's list isn't grown
         // run by run.)
         let mut decoration_runs = line::DecorationRuns::with_capacity(runs.len());
@@ -625,10 +645,7 @@ impl WindowTextSystem {
             }
             decoration_runs.push(DecorationRun { len: run.len as u32, color: run.color, background_color: run.background_color, underline: run.underline, strikethrough: run.strikethrough });
         }
-
-        let layout = self.layout_line_as(&text, font_size, runs, force_width);
-
-        ShapedLine { layout, text, decoration_runs }
+        decoration_runs
     }
 
     /// Shape a multi line string of text, at the given font_size, for painting to the screen.

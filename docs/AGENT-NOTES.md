@@ -8718,10 +8718,12 @@ above is of the days before). What met:
   `State::words` in `crates/interface/src/platform/linux/text_system.rs`
   holds each plain ASCII word until the program ends, whichever call laid
   it out (`shape_line` and `layout_line_now` too), and the window's line
-  cache holds whole lines. Lay out a password with
-  `TextSystem::layout_secret_line` and paint its glyphs with
-  `paint_glyphs`. `keeps_text` (feature `test-support`) says in a test
-  whether either cache holds a text.
+  cache holds whole lines. Draw a password with the kit's
+  `style::label_secret_fit`, or edit it in a `TextField` with
+  `secret(true)`. Both lay it out through
+  `TextSystem::layout_secret_line`, which keeps nothing. `keeps_text`
+  (feature `test-support`) says in a test whether either cache holds a
+  text.
 - **`shape_line` stops a debug build at a line end in its text.** An
   imported item's label, file name or note can hold one: pass it through
   `style::one_line` first.

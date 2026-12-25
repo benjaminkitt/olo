@@ -113,6 +113,8 @@ pub struct TextField {
     blink: Option<(TimerId, Duration)>,
     /// Shown as bullets, never copied (a password).
     password: bool,
+    /// A secret, shown or not ([`TextField::secret`]).
+    secret: bool,
     /// Shown dim while it's empty ("Password").
     hint: SharedString,
     /// Can't be typed in now (a password while PAM checks the last).
@@ -197,6 +199,7 @@ impl TextField {
             caret_on: true,
             blink: None,
             password: false,
+            secret: false,
             enabled: true,
             hint: SharedString::default(),
             colors: None,
@@ -308,6 +311,17 @@ impl TextField {
         self
     }
 
+    /// Its text is a secret also while the person has it shown
+    /// ([`password`](Self::password) off: a password's Show). Shown or
+    /// not, agents read [`MASKED`](crate::agent::MASKED) in its place, or
+    /// nothing while it's empty; shown, it is drawn as any text is, but no
+    /// tip has it, no review record, and no cache of laid-out text. (For a
+    /// field of one line.)
+    pub fn secret(mut self, on: bool) -> Self {
+        self.secret = on;
+        self
+    }
+
     /// Bullets or the text (PAM asks a password, or a name to echo).
     pub fn set_password(&mut self, on: bool, cx: &mut Cx<Self>) {
         if self.password != on {
@@ -356,6 +370,14 @@ impl TextField {
     /// What it shows: its text, or a bullet for each character.
     fn shown(&self) -> String {
         if self.password { std::iter::repeat_n(BULLET, self.text.chars().count()).collect() } else { self.text.clone() }
+    }
+
+    /// What agents read of its text.
+    fn said(&self) -> String {
+        match (self.secret, self.text.is_empty()) {
+            (true, false) => crate::agent::MASKED.to_owned(),
+            _ => self.shown(),
+        }
     }
 
     /// Where byte `i` of the text is in what's shown.
@@ -1322,7 +1344,7 @@ impl View for TextField {
             // the pointer.)
             .on_drag_move(cx.listener(Self::on_mouse_move))
             .agent("TextInput", self.name.clone())
-            .agent_value(self.shown())
+            .agent_value(self.said())
             .agent_clickable(true)
             .child(cx.canvas(Self::paint).size_full());
         if let Some(handle) = self.scroller.clone().filter(|_| self.multiline) {
@@ -1383,7 +1405,14 @@ impl TextField {
         let palette = theme::palette();
         let field = self;
         let color = if field.enabled { field.color.unwrap_or(style::c(palette.document_text)) } else { style::disabled_text(&palette) };
-        let text: SharedString = field.shown().into();
+        // (One line: a line end in it, an SSH key's, is a space as drawn.
+        // It is a byte either way, so what the caret and the pointer count
+        // is where it was.)
+        let text: SharedString = match field.shown() {
+            text if text.contains(['\n', '\r']) => text.replace(['\n', '\r'], " "),
+            text => text,
+        }
+        .into();
         let run = TextRun { len: text.len(), font: field.face(), color, background_color: None, underline: None, strikethrough: None, size: None };
         let plain = run.clone();
         // Coloured parts (not while composing, or a password's).
@@ -1421,7 +1450,12 @@ impl TextField {
             None => vec![run],
         };
         let size_px = field.font_size;
-        let line = g.text_system().shape_line(text.clone(), px(size_px), &runs, None);
+        // (A secret's own text, not its bullets: laid out with none of it
+        // kept, and noted nowhere.)
+        let bare = field.secret && !field.password;
+        let shape =
+            |g: &Painter, t: SharedString, runs: &[TextRun]| if bare { g.text_system().shape_secret_line(t, px(size_px), runs) } else { g.text_system().shape_line(t, px(size_px), runs, None) };
+        let line = shape(g, text.clone(), &runs);
         let focused = field.focused.get();
         // Wider than the field, it scrolls sideways while it's edited, so
         // the caret stays in view (as BeOS's text views do); else its
@@ -1465,8 +1499,9 @@ impl TextField {
         // as the list's end: both reviewers, four times, 2026-11-20). (In
         // the one colour: a field's coloured parts are for editing.)
         let cut = (tip && field.marked.is_none()).then(|| {
-            let shown = whole_words(&text, style::fit(g, text.clone(), size_px, &field.face(), bounds.size.width));
-            g.text_system().shape_line(shown.clone(), px(size_px), &[TextRun { len: shown.len(), ..plain.clone() }], None)
+            let fit = if bare { style::fit_secret(g, text.clone(), size_px, &field.face(), bounds.size.width) } else { style::fit(g, text.clone(), size_px, &field.face(), bounds.size.width) };
+            let shown = whole_words(&text, fit);
+            shape(g, shown.clone(), &[TextRun { len: shown.len(), ..plain.clone() }])
         });
         if cut.is_some() && line.width > bounds.size.width && !field.may_shorten {
             crate::review::field_cut(g, bounds, &field.name, line.width);
@@ -1483,7 +1518,7 @@ impl TextField {
                 style::fill_rect(g, sel, style::selection_behind(&palette, focused));
             }
             let _ = cut.as_ref().unwrap_or(&line).paint(point(left, top), height, g);
-            if cut.is_none() {
+            if cut.is_none() && !bare {
                 crate::review::text(g, drawn, baseline, &text, size_px);
             }
             if text.is_empty() && !hint.is_empty() && marked.is_none() {
@@ -1497,8 +1532,8 @@ impl TextField {
                 let w = style::hairline(g);
                 style::fill_rect(g, Bounds { origin: point(x, top), size: size(w, height) }, style::c(palette.navigation_base));
             }
-            // Cut off the field's end (never a password's): whole in a tip.
-            if tip {
+            // Cut off the field's end (never a secret's): whole in a tip.
+            if tip && !bare {
                 g.note_cut(text.clone(), bounds);
             }
         });

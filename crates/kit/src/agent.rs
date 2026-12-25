@@ -17,6 +17,11 @@ use olo_kit_base::commands::{self, FieldLabel, FrameMark, FrameTimes, Invocation
 
 pub use olo_interface::agent::Node;
 
+/// What agents read in place of a secret's text, whether a person has it
+/// shown or not: the same bullets for every secret, so not its length
+/// either.
+pub const MASKED: &str = "••••••••••";
+
 /// How long a window's looper has to answer (one that's busy is left
 /// out: an agent isn't kept waiting on it).
 #[cfg(not(all(test, feature = "lint")))]

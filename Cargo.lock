@@ -9568,6 +9568,7 @@ dependencies = [
  "olo-bus",
  "olo-crash",
  "olo-fido",
+ "olo-interface",
  "olo-keychain",
  "olo-kit",
  "olo-kit-base",

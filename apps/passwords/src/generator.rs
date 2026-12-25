@@ -162,7 +162,8 @@ impl View for GeneratorView {
         let (word, fraction) = verdict(bits);
         let strength = StatusBar::new(fraction).label(format!("{word} ({bits:.0} bits)")).color(meter_color(&p, bits)).bar_height(6.0);
 
-        // The password, large, in a well; a long one over lines.
+        // The password, large, in a well; a long one over lines. (A secret:
+        // agents read bullets, and nothing drawn of it is kept or noted.)
         let password: SharedString = self.generator.password.clone().into();
         let well = canvas(move |g, b| {
             let p = theme::palette();
@@ -178,9 +179,9 @@ impl View for GeneratorView {
             let line_h = size * 1.3;
             let top = b.center().y - px(line_h * lines.len() as f32 / 2.0);
             for (i, line) in lines.into_iter().enumerate() {
-                style::label(g, b.center().x, top + px(line_h * (i as f32 + 0.5)), style::Align::Center, line, size, font.clone(), style::c(p.document_text));
+                style::label_secret_fit(g, b.center().x, top + px(line_h * (i as f32 + 0.5)), style::Align::Center, line, size, font.clone(), style::c(p.document_text), b.size.width);
             }
-            agent::record(g, agent::Node { role: "Label", name: Some("Password".into()), value: Some(password.clone()), bounds: b, enabled: true, ..Default::default() });
+            agent::record(g, agent::Node { role: "Label", name: Some("Password".into()), value: Some(agent::MASKED.into()), bounds: b, enabled: true, ..Default::default() });
         })
         .w_full()
         .h(px(64.0))

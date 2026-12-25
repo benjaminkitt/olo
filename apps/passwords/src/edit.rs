@@ -156,6 +156,13 @@ pub fn concealed(kind: ItemFieldType) -> bool {
     matches!(kind, ItemFieldType::Concealed | ItemFieldType::Totp | ItemFieldType::SshKey)
 }
 
+/// Whether a field's value is kept from agents reading the window, shown
+/// or not: the hidden ones, and a card's number, which its item hides
+/// until shown and the editor doesn't.
+fn secret(kind: ItemFieldType) -> bool {
+    concealed(kind) || kind == ItemFieldType::CreditCardNumber
+}
+
 impl Drop for Editor {
     fn drop(&mut self) {
         use zeroize::Zeroize;
@@ -524,10 +531,11 @@ impl EditForm {
     }
 
     pub fn new(e: &Editor, cx: &mut Cx<Detail>) -> EditForm {
-        let field = |cx: &mut Cx<Detail>, name: &str, hint: &str, text: &str, secret: bool, slot: Slot| {
+        // (`secret`: agents read bullets of it; `hidden`: the person too.)
+        let made = |cx: &mut Cx<Detail>, name: &str, hint: &str, text: &str, secret: bool, hidden: bool, slot: Slot| {
             let f = text_field(cx, |f| {
-                let f = f.name(name.to_owned()).hint(hint.to_owned()).password(secret);
-                if secret { f.font(style::mono_font(FontWeight::NORMAL)) } else { f }
+                let f = f.name(name.to_owned()).hint(hint.to_owned()).secret(secret).password(hidden);
+                if hidden { f.font(style::mono_font(FontWeight::NORMAL)) } else { f }
             });
             f.update(cx, |f, cx| f.set_text(text.to_owned(), cx));
             cx.subscribe(&f, move |d: &mut Detail, ev: &TextFieldEvent, cx| {
@@ -537,10 +545,11 @@ impl EditForm {
             });
             f
         };
-        let title = field(cx, "Title", e.category.label(), &e.title, false, Slot::Title);
+        let field = |cx: &mut Cx<Detail>, name: &str, hint: &str, text: &str, slot: Slot| made(cx, name, hint, text, false, false, slot);
+        let title = field(cx, "Title", e.category.label(), &e.title, Slot::Title);
         let (mut labels, mut values, mut parts) = (Vec::new(), Vec::new(), Vec::new());
         for (i, f) in e.fields.iter().enumerate() {
-            labels.push(field(cx, "Label", kind_label(f.kind), &f.label, false, Slot::Label(i)));
+            labels.push(field(cx, "Label", kind_label(f.kind), &f.label, Slot::Label(i)));
             let hint = match f.kind {
                 ItemFieldType::Totp => "otpauth:// URI or secret",
                 ItemFieldType::MonthYear => "MM/YYYY",
@@ -549,19 +558,19 @@ impl EditForm {
                 ItemFieldType::Url => "https://",
                 _ => "",
             };
-            let (value, secret) = if f.kind == ItemFieldType::Address { (&f.address.street, false) } else { (&f.value, concealed(f.kind) && !f.reveal) };
-            values.push(field(cx, kind_label(f.kind), hint, value, secret, Slot::Value(i)));
+            let value = if f.kind == ItemFieldType::Address { &f.address.street } else { &f.value };
+            values.push(made(cx, kind_label(f.kind), hint, value, secret(f.kind), concealed(f.kind) && !f.reveal, Slot::Value(i)));
             let mut rest = Vec::new();
             if f.kind == ItemFieldType::Address {
                 let a = &f.address;
                 for (k, (text, hint)) in [(&a.city, "city"), (&a.state, "state"), (&a.zip, "ZIP code"), (&a.country, "country")].into_iter().enumerate() {
-                    rest.push(field(cx, hint, hint, text, false, Slot::Part(i, k)));
+                    rest.push(field(cx, hint, hint, text, Slot::Part(i, k)));
                 }
             }
             parts.push(rest);
         }
-        let websites = e.websites.iter().enumerate().map(|(i, (url, ..))| field(cx, "Website", "example.com", url, false, Slot::Website(i))).collect();
-        let tags = field(cx, "Tags", "work, family", &e.tags, false, Slot::Tags);
+        let websites = e.websites.iter().enumerate().map(|(i, (url, ..))| field(cx, "Website", "example.com", url, Slot::Website(i))).collect();
+        let tags = field(cx, "Tags", "work, family", &e.tags, Slot::Tags);
         let notes = text_field(cx, |f| f.name("Notes").multiline(false));
         notes.update(cx, |f, cx| f.set_text(e.notes.clone(), cx));
         cx.subscribe(&notes, |d: &mut Detail, ev: &TextFieldEvent, cx| {

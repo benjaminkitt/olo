@@ -4837,6 +4837,10 @@ it.
   row shows: a list following what's added keeps following only then),
   `Control::agent_value` (a role, name and value: a filter's menu) and
   `Control::pointing` (the pointing hand: a link).
+- `style::label_secret_fit` draws a secret that a person asked to see,
+  such as a revealed password. It looks like `label_runs_fit`, but the
+  text gets no tip and no review record, and the caches of laid-out text
+  don't keep it. Record `agent::MASKED` as the value agents read.
 - The BeOS controls (see them all in the kit's `gallery`, `controls`
   and `widgets` examples, `crates/kit/examples`, run in a test
   session): `Button` (`default`, `pushed`, `small`, `on_click`;
@@ -5238,7 +5242,11 @@ it.
   emits `TextFieldEvent::Entered` for Return first.
   `TextField::password(true)` shows bullets and keeps no copies (no
   undo, no copy); `clear_secret` zeroes it; `set_enabled(false)` dims
-  it and takes no typing.
+  it and takes no typing. A field with a Show button also needs
+  `TextField::secret(true)`. Without it, agents read the text as soon as
+  `set_password(false)` shows it. With it they read `agent::MASKED`,
+  shown or not, and the text gets no tip and stays out of the caches of
+  laid-out text.
   The review reports the name and widths of a single-line field whose
   value shortens while idle. Use `TextField::may_shorten()` where a
   long title or path can show an ellipsis.
@@ -40086,6 +40094,14 @@ supervised copy gets screen locks on its private connection. A
 standalone copy uses `settings::watch_power` to lock. View ▸ Lock After
 writes the same setting with `settings::update`. Passwords keeps account
 and generator settings in `passwords.json`.
+
+The tree that agents read of a Passwords window never holds a secret,
+even while a person has it shown. (A picture of the window does.) This
+covers passwords and other concealed fields, SSH private keys, card
+numbers, one-time codes and the generator's password. In an item, a card
+reads as `•••• 1234` and any other secret as ten bullets. The editor and
+the generator give ten bullets for every secret, a card's number too: its
+last four digits would give the whole number away as it is typed.
 
 It is on olo-kit. Passwords runs with no window (started at login as
 the SSH agent and the keychain, locked) and its window comes and goes,
