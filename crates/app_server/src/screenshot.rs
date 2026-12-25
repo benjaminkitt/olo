@@ -107,26 +107,28 @@ fn publish(part: &Path, path: &Path, withdrawn: &Withdrawn, write: impl FnOnce(&
     })
 }
 
-/// The picture as `format` stores it, in memory.
-fn encoded(img: image::RgbaImage, format: ImageFormat) -> Result<Vec<u8>, String> {
-    match format {
-        ImageFormat::Png => {
-            let mut bytes = Vec::new();
-            image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).map_err(|e| e.to_string())?;
-            Ok(bytes)
-        }
-        ImageFormat::Rgba => Ok(rgba_file(&img)),
-    }
+/// Finish encoding before creating a picture the saver can withdraw.
+fn encoded_png(img: image::RgbaImage) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok(bytes)
 }
 
-/// An `ImageFormat::Rgba` file: the width and height (little-endian
-/// `u32`s), then the pixels.
-fn rgba_file(img: &image::RgbaImage) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(8 + img.as_raw().len());
-    bytes.extend_from_slice(&img.width().to_le_bytes());
-    bytes.extend_from_slice(&img.height().to_le_bytes());
-    bytes.extend_from_slice(img.as_raw());
-    bytes
+/// An `ImageFormat::Rgba` file needs only a header ahead of the pixels
+/// we already have. A second copy of a 5120 × 2880 screen cost 56 MiB.
+fn write_rgba(mut file: impl Write, img: &image::RgbaImage) -> std::io::Result<()> {
+    file.write_all(&img.width().to_le_bytes())?;
+    file.write_all(&img.height().to_le_bytes())?;
+    file.write_all(img.as_raw())
+}
+
+#[test]
+fn an_rgba_file_has_little_endian_dimensions_then_the_pixels() {
+    let img = image::RgbaImage::from_raw(2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+    let mut file = Vec::new();
+    write_rgba(&mut file, &img).unwrap();
+    assert_eq!(file, [2, 0, 0, 0, 1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    assert!(write_rgba(&mut file[..15], &img).is_err());
 }
 
 impl Shot {
@@ -349,10 +351,13 @@ fn save(ipc: &mut IpcState, shot: Shot, captured: Result<Captured, String>, scan
             part.push(".part");
             let part = PathBuf::from(part);
             let res = match &withdrawn {
-                Some(withdrawn) => encoded(img, format).and_then(|bytes| publish(&part, &path, withdrawn, |file| file.write_all(&bytes))),
+                Some(withdrawn) => match format {
+                    ImageFormat::Png => encoded_png(img).and_then(|bytes| publish(&part, &path, withdrawn, |file| file.write_all(&bytes))),
+                    ImageFormat::Rgba => publish(&part, &path, withdrawn, |file| write_rgba(file, &img)),
+                },
                 None => match format {
                     ImageFormat::Png => image::DynamicImage::ImageRgba8(img).save_with_format(&part, image::ImageFormat::Png).map_err(|e| e.to_string()),
-                    ImageFormat::Rgba => std::fs::write(&part, rgba_file(&img)).map_err(|e| e.to_string()),
+                    ImageFormat::Rgba => std::fs::File::create(&part).and_then(|file| write_rgba(file, &img)).map_err(|e| e.to_string()),
                 }
                 .and_then(|()| std::fs::rename(&part, &path).map_err(|e| e.to_string())),
             };
