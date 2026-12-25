@@ -3493,3 +3493,7 @@ mod program_key_tests;
 #[cfg(all(test, feature = "udev"))]
 #[path = "keyboard_layout_tests.rs"]
 mod keyboard_layout_tests;
+
+#[cfg(all(test, feature = "udev"))]
+#[path = "playback_key_tests.rs"]
+mod playback_key_tests;

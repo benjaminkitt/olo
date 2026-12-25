@@ -85,6 +85,17 @@ pub mod keys {
     /// (apps/camera-key); app_server takes the key and shows what came of
     /// it. An ASUS laptop's sends KEY_CAMERA instead (asus_keys.rs).
     pub const CAMERA_ACCESS_TOGGLE: u32 = 589;
+    /// The playback keys, on an Apple keyboard's F7 to F9, a Logitech MX
+    /// Keys' F8 to F10 and most other keyboards. Each goes to a player on
+    /// the session bus (`olo_system::media::Remote`).
+    pub const NEXT_SONG: u32 = 163;
+    pub const PLAY_PAUSE: u32 = 164;
+    pub const PREVIOUS_SONG: u32 = 165;
+    /// A Bluetooth headset's stop, play and pause, as BlueZ passes them
+    /// on (AVRCP), and the same keys on some keyboards.
+    pub const STOP_CD: u32 = 166;
+    pub const PLAY_CD: u32 = 200;
+    pub const PAUSE_CD: u32 = 201;
 
     /// The keys for the computer's own hardware: the built-in display's
     /// backlight, the keyboard's light, the radios, the cameras and
@@ -96,7 +107,8 @@ pub mod keys {
     /// only, so the device's press showed an outcome for a press it never
     /// saw. The volume and microphone keys still work for the device:
     /// they change the session's sound settings, which Deskbar's sound
-    /// menu changes for the device as well.
+    /// menu changes for the device as well. So do the playback keys,
+    /// which play and pause the session's players.
     pub const THE_COMPUTERS: [u32; 8] = [BRIGHTNESS_DOWN, BRIGHTNESS_UP, KBD_TOGGLE, KBD_DOWN, KBD_UP, RFKILL, SLEEP, CAMERA_ACCESS_TOGGLE];
 }
 
@@ -288,6 +300,9 @@ pub struct Power {
     /// Whether the camera service's outcomes are followed
     /// (`watch_camera`).
     camera_watched: bool,
+    /// Where the playback keys' commands go: the session bus's players
+    /// (session only; a test gives it a bus of its own).
+    pub(crate) media: Option<olo_system::media::Remote>,
     /// The presence sensor: the channel its watcher tells the loop on
     /// (the session's), the watcher's stop while it watches (only while
     /// a setting wants it), what it said last, and since when the person
@@ -384,6 +399,7 @@ impl Power {
             airplane: false,
             camera_off: false,
             camera_watched: false,
+            media: is_session.then(olo_system::media::Remote::session),
             presence_tx,
             presence_rx,
             presence_stop: None,
@@ -1686,9 +1702,11 @@ impl<B: Backend> AnvilState<B> {
         self.power_changed();
     }
 
-    /// Brightness and volume keys. True if `key` was one (then it is not
-    /// passed to clients; both press and release are taken).
+    /// Brightness, volume and playback keys, and the keys that open a
+    /// program. True if `key` was one (then it is not passed to clients;
+    /// both press and release are taken).
     pub fn media_key(&mut self, key: u32, pressed: bool) -> bool {
+        use olo_system::media::Command;
         // (While a remote device has the session, the computer's own
         // keyboard reaches nothing: these keys are the device's, or a
         // program's synthetic ones.)
@@ -1704,6 +1722,12 @@ impl<B: Backend> AnvilState<B> {
             keys::MIC_MUTE => |s| s.volume_key(Job::ToggleMicMute),
             keys::RFKILL => |s| s.volume_key(Job::ToggleAirplane),
             keys::CAMERA_ACCESS_TOGGLE => |s| s.camera_key(),
+            keys::PLAY_PAUSE => |s| s.media_command(Command::PlayPause),
+            keys::PLAY_CD => |s| s.media_command(Command::Play),
+            keys::PAUSE_CD => |s| s.media_command(Command::Pause),
+            keys::STOP_CD => |s| s.media_command(Command::Stop),
+            keys::NEXT_SONG => |s| s.media_command(Command::Next),
+            keys::PREVIOUS_SONG => |s| s.media_command(Command::Previous),
             keys::SWITCH_VIDEO_MODE => |s| s.spawn_program("olo-preferences", &["display"]),
             keys::EMOJI_PICKER => |s| s.spawn_program("olo-emoji-picker", &["--toggle"]),
             keys::NOTIFICATION_CENTER => |s| s.spawn_program("olo-notifications", &["--history"]),
@@ -1735,7 +1759,7 @@ impl<B: Backend> AnvilState<B> {
         };
         // The keys that open a program (or the overview) open nothing where
         // programs mustn't open (`program_key_live`). The others,
-        // brightness and volume, are as useful there.
+        // brightness, volume and the playback keys, are as useful there.
         let opens_a_program = matches!(key, keys::SWITCH_VIDEO_MODE | keys::EMOJI_PICKER | keys::NOTIFICATION_CENTER | keys::SCALE | keys::SEARCH | keys::CONFIG | keys::FILE);
         if pressed && opens_a_program {
             // (A group of shortcuts waiting for its second key waits no
@@ -1782,6 +1806,17 @@ impl<B: Backend> AnvilState<B> {
             return;
         }
         self.power.send(Job::CameraUnserved);
+    }
+
+    /// Sends a playback key's command to the player it is for. Outside the
+    /// person's session no player is touched, because a headless screen
+    /// without a bus of its own shares the person's bus, and a key there
+    /// would stop their music.
+    fn media_command(&mut self, command: olo_system::media::Command) {
+        match &self.power.media {
+            Some(remote) => remote.send(command),
+            None => info!(?command, "playback key (simulated: not the session)"),
+        }
     }
 
     /// At start: the camera service's outcomes followed, where it's

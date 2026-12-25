@@ -112,3 +112,5 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging", "uns
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # tests/accents: an input method of the person's own (IBus's protocol).
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
+# playback_key_tests: a stand-in media player on a bus of the test's own.
+async-io = "2"
