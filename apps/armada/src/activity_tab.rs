@@ -2593,8 +2593,9 @@ impl ArmadaApp {
         let Some(under_way) = activity_marks::UnderWay::begin() else { return };
         let of: HashSet<u64> = chosen.iter().copied().collect();
         let to = counted_in(self.activity.items.iter().filter(|i| of.contains(&i.seq)));
-        let mut seqs = Vec::new();
+        let (mut seqs, mut of_pins) = (Vec::new(), false);
         for item in self.activity.items.iter_mut().filter(|i| of.contains(&i.seq)) {
+            of_pins |= item.kind == ActivityKind::Pin;
             let was = counted(item);
             (item.seen, item.kept_unread) = (read, !read);
             item.uncounted &= read;
@@ -2613,6 +2614,9 @@ impl ArmadaApp {
             }
         }
         self.activity_mark(seqs, to, Some(read), None, Some(!read), under_way, String::new(), cx);
+        // (A pin's row: once the host has the mark, the list says which pins are new now, for
+        // their dots and the sidebar's count.)
+        self.activity.again |= of_pins;
         cx.invalidate();
     }
 
@@ -3571,7 +3575,7 @@ pub(crate) mod tests {
 
     /// A window on Activity whose host, with everything this build asks of one, answers as
     /// `answer` does. What the window asked of it comes on the receiver, once answered.
-    fn window_on_host(
+    pub(crate) fn window_on_host(
         name: &str,
         answer: impl Fn(&Request) -> crate::projects::test_host::Answer + Send + Sync + 'static,
     ) -> (olo_kit::WindowHandle<ArmadaApp>, std::sync::mpsc::Receiver<Request>, crate::test_dir::TestDir) {

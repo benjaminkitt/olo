@@ -7454,6 +7454,174 @@ mod tests {
         window.close();
     }
 
+    /// The host of [`build_in_activity`]: its rows, whether the person has looked at Build on
+    /// Agent Pins since they kept its row unread, and whether marks wait there.
+    struct BuildHost {
+        rows: std::sync::Mutex<(Vec<olo_armada_proto::activity::ActivityItem>, bool)>,
+        marks: crate::activity_tab::tests::Held,
+    }
+
+    impl BuildHost {
+        /// Build's row as the person has it: kept unread, or seen.
+        fn has(&self, kept_unread: bool) {
+            let mut host = self.rows.lock().unwrap();
+            let row = &mut host.0[1];
+            (row.seen, row.kept_unread, row.archived) = (!kept_unread, kept_unread, false);
+            host.1 = false;
+        }
+    }
+
+    /// A window on Activity, whose host lists a stopped agent and pin Build's changes (1), and
+    /// says what is new of its pins as the daemon does, whatever the search.
+    fn build_in_activity(name: &str) -> (WindowHandle<ArmadaApp>, mpsc::Receiver<Request>, Arc<BuildHost>, crate::test_dir::TestDir) {
+        use crate::activity_tab::tests::{activity_answer, item, let_go, window_on_host};
+        use olo_armada_proto::activity::{ActivityItem, ActivityKind, ActivityTarget, ActivityWording};
+        let changed = ActivityWording::PinChanged { title: "Build".into(), last: String::new(), multiple: false };
+        let row = ActivityItem { kind: ActivityKind::Pin, target: ActivityTarget::Pin { name: "build".into() }, wording: Some(Box::new(changed)), line: "Build changed".into(), seen: true, ..item(1) };
+        let stopped = ActivityItem { by: Some("b-2".into()), line: "b-2 stopped".into(), seen: true, ..item(2) };
+        let host = Arc::new(BuildHost { rows: std::sync::Mutex::new((vec![stopped, row], false)), marks: Default::default() });
+        let on_host = host.clone();
+        let (window, asked, dir) = window_on_host(name, move |request| {
+            if matches!(request, Request::ActivityMark { .. }) {
+                let_go(&on_host.marks);
+            }
+            let mut host = on_host.rows.lock().unwrap();
+            let (rows, looked) = &mut *host;
+            let mut answer = activity_answer(request, rows).unwrap_or(ResponseData::Ok);
+            let row = &rows[1];
+            match (request, &mut answer) {
+                (Request::ActivityMark { seqs, unread, .. }, _) if seqs.contains(&1) => *looked = unread.is_none() && row.kept_unread,
+                (_, ResponseData::Activity(page)) if !row.seen && !row.archived && !*looked => page.pins_new = vec![unseen("build", false, 1).1],
+                _ => {}
+            }
+            Ok(answer)
+        });
+        ask(&window, |app, cx| {
+            cx.headless_active(true);
+            app.pins_pane.moments = Some(VecDeque::new());
+            app.pins_came(vec![pin("build", "Build", false, text_block("It is done"), Value::Null, 1)], cx);
+        });
+        (window, asked, host, dir)
+    }
+
+    /// The person on Activity, `query` typed there, once the host's list for it has come.
+    fn search_activity(window: &WindowHandle<ArmadaApp>, query: &'static str) {
+        ask(window, move |app, cx| {
+            app.pins_pane.moments = Some(VecDeque::new());
+            app.message(Msg::SelectTab(MainTab::Activity.index()), cx);
+            app.activity_search_for(query.into(), cx);
+        });
+        list_again(window);
+    }
+
+    /// Activity's list asked for again, as Refresh does, and here.
+    fn list_again(window: &WindowHandle<ArmadaApp>) {
+        ask(window, |app, cx| app.message(Msg::Activity(crate::activity_tab::ActivityMsg::Ask), cx));
+        olo_kit::lint::until_drawn(window, "the list again", |app, _| !app.activity.asking && !app.activity.again);
+    }
+
+    /// What the sidebar says of Agent Pins is `said`, in time.
+    fn sidebar_says(window: &WindowHandle<ArmadaApp>, said: Option<&'static str>, when: &str) {
+        olo_kit::lint::until_drawn(window, when, move |app, _| app.tab_badges().1[2].as_ref().map(|tip| tip.as_ref()) == said);
+    }
+
+    const ONE_CHANGED: Option<&str> = Some("1 pin changed since you last looked");
+
+    /// Mark as Unread of a pin's row in Activity brings the pin's dot and the sidebar's count,
+    /// with a search typed or none, though the person has gone to Agent Pins before the host
+    /// answers. On screen there a moment, the pin is seen, once: no list brings its dot back
+    /// while its row stays unread, and someone else's change does. (Faults caught: no dot and
+    /// no count till Refresh or something else happened, and then for a pin the person had
+    /// looked at meanwhile.)
+    #[test]
+    fn a_pin_marked_unread_in_activity_has_its_dot_till_it_is_looked_at() {
+        use crate::activity_tab::tests::hold;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, asked, host, _dir) = build_in_activity("pin-row-unread");
+        let dot = |nodes: &[UiNode]| says(nodes, "Changed since you last looked");
+        for (query, leaves) in [("", false), ("build", false), ("", true), ("build", true)] {
+            let case = format!("search {query:?}, gone to Agent Pins at once: {leaves}");
+            host.has(false);
+            search_activity(&window, query);
+            sidebar_says(&window, None, &case);
+            hold(&host.marks, true);
+            ask(&window, move |app, cx| {
+                app.activity_select(1, cx);
+                assert!(app.command("activity.read", cx));
+                if leaves {
+                    app.message(Msg::SelectTab(MainTab::Pins.index()), cx);
+                }
+            });
+            hold(&host.marks, false);
+            sidebar_says(&window, ONE_CHANGED, &case);
+            ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Pins.index()), cx));
+            until_nodes(&window, &case, |nodes| dot(nodes) && ask(&window, |app, _| app.pins_pane.moments.as_ref().unwrap().len()) == 1);
+            let _ = asked.try_iter().count();
+            ask(&window, |app, cx| {
+                let timed = app.pins_pane.moments.as_mut().unwrap().pop_front().expect("Build timed");
+                app.message(Msg::Pins(timed), cx);
+            });
+            let looked = loop {
+                if let Request::ActivityMark { seqs, seen, unread, .. } = asked.recv_timeout(WAIT).expect("the host is told Build was seen") {
+                    break (seqs, seen, unread);
+                }
+            };
+            assert_eq!(looked, (vec![1], Some(true), None), "{case}");
+            olo_kit::lint::until_drawn(&window, &case, |app, _| app.pins_pane.told_seen.is_empty());
+            list_again(&window);
+            sidebar_says(&window, None, &case);
+            assert!(!dot(&olo_kit::lint::nodes(&window)), "{case}: looked at, and its dot is back");
+            assert_eq!(ask(&window, |app, _| app.activity_unseen()), 1, "{case}: looked at on Agent Pins, its row is read");
+            host.rows.lock().unwrap().1 = false;
+            ask(&window, |app, cx| app.message(Msg::Push(Box::new(olo_armada_proto::ServerPush::PinNews { tree_id: "t".into(), name: "build".into() })), cx));
+            until_nodes(&window, &case, dot);
+        }
+        window.close();
+    }
+
+    /// A pin kept unread in Activity loses its dot, and the sidebar its count, as its row there
+    /// is read: by Mark as Read, of it alone or of all that is listed, though the person has gone
+    /// to Agent Pins before the host answers, by opening the row, or by Archive; with a search
+    /// typed or none. (Fault caught: "1 pin changed since you last looked" till Refresh or
+    /// something else happened.)
+    #[test]
+    fn a_pin_read_in_activity_has_its_dot_no_longer() {
+        use crate::activity_tab::{ActivityMsg, tests::hold};
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, host, _dir) = build_in_activity("pin-row-read");
+        for query in ["", "build"] {
+            for way in ["Mark as Read", "Mark as Read, gone to Agent Pins at once", "Select All, Mark as Read", "opened", "Archive"] {
+                let case = format!("search {query:?}, {way}");
+                host.has(true);
+                search_activity(&window, query);
+                sidebar_says(&window, ONE_CHANGED, &case);
+                hold(&host.marks, true);
+                ask(&window, move |app, cx| {
+                    app.activity_select(1, cx);
+                    match way {
+                        "Select All, Mark as Read" => {
+                            app.activity_select_all(cx);
+                            assert!(app.command("activity.read", cx));
+                        }
+                        "opened" => {
+                            let row = app.activity.items.iter().position(|i| i.seq == 1).expect("Build's row");
+                            app.message(Msg::Activity(ActivityMsg::Opened(row)), cx);
+                        }
+                        "Archive" => assert!(app.command("activity.archive", cx)),
+                        _ => assert!(app.command("activity.read", cx)),
+                    }
+                    if way.ends_with("at once") {
+                        app.message(Msg::SelectTab(MainTab::Pins.index()), cx);
+                    }
+                });
+                hold(&host.marks, false);
+                sidebar_says(&window, None, &case);
+                until_nodes(&window, &case, |nodes| !says(nodes, "Changed since you last looked"));
+            }
+        }
+        window.close();
+    }
+
     /// Where a node is in the board's view, from its top: its top and its foot; and how tall
     /// the view is.
     fn in_view(window: &WindowHandle<ArmadaApp>, n: &UiNode) -> (f32, f32, f32) {

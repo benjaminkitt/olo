@@ -53128,7 +53128,11 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   title or another changer, and for the first by anyone else after a
   person saw it). With a search by words, who or when open, the app asks
   again though the row is new already, since the search may not find it
-  any more. Nothing is asked at rest. In front, what it lists is marked
+  any more. When the person marks a pin's row read or unread, or archives
+  or unarchives any item, the app asks once the host has the mark,
+  whichever tab is in front: `pins_new` comes with the list, or with a
+  search's, and the pin's dot on Agent Pins follows it. Nothing is asked
+  at rest. In front, what it lists is marked
   seen on the host: the tab's slate count goes, and the rows keep their
   dot until the tab is left. What comes while it isn't in front is said
   in a desktop note (`arrivals.rs`), one for what comes within 1.2 s,
