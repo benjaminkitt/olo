@@ -28,10 +28,16 @@ if "--version" in sys.argv:
     sys.exit(0)
 
 work = Path.cwd()
+
+def write_atomic(path, text):
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
 run_file = work / "run-count"
 run_num = int(run_file.read_text()) + 1 if run_file.exists() else 1
-run_file.write_text(str(run_num))
-(work / f"argv-{run_num}.json").write_text(json.dumps({
+write_atomic(run_file, str(run_num))
+write_atomic(work / f"argv-{run_num}.json", json.dumps({
     "argv": sys.argv[1:],
     "custom_var": os.environ.get("CUSTOM_BUILD_VAR"),
     "codex_home": os.environ.get("CODEX_HOME"),
@@ -44,7 +50,7 @@ if "resume" not in sys.argv and os.environ.get("CODEX_HOME"):
     cid = f"019b0000-0000-7000-8000-000000000{run_num:03d}"
     rpath = sdir / f"rollout-2026-12-14T18-00-00-{cid}.jsonl"
     if not rpath.exists():
-        rpath.write_text(json.dumps({"type": "session_meta", "payload": {"id": cid, "cwd": str(work)}}) + "\n")
+        write_atomic(rpath, json.dumps({"type": "session_meta", "payload": {"id": cid, "cwd": str(work)}}) + "\n")
     rollout_fd = open(rpath, "a", buffering=1)
 
 tty.setraw(0)
@@ -139,7 +145,7 @@ while True:
     if not cleaned:
         continue
     sub_count += 1
-    (work / f"submitted-{run_num}-{sub_count}.txt").write_text(cleaned)
+    write_atomic(work / f"submitted-{run_num}-{sub_count}.txt", cleaned)
     reply_mode_path = work / f"on-submit-{run_num}-{sub_count}"
     next_mode = reply_mode_path.read_text().strip() if reply_mode_path.exists() else "working"
     mode = next_mode
