@@ -153,6 +153,13 @@ in
         environment.pathsToLink = [ "/share/hwdata" ];
 
         environment.sessionVariables.OLO_UPGRADE_RELEASES = "0";
+        # Upstream's keyboard-layout registry (crates/system/src/
+        # xkb_registry.rs) reads xkb's rules from XKB_CONFIG_ROOT and the
+        # names from /usr/share: neither is where NixOS keeps them, so
+        # Preferences > Keyboards listed no layouts (hit 2026-12-25). Point
+        # it at the system's xkeyboard_config; the names stay English until
+        # upstream takes a prefix for its /usr/share half.
+        environment.sessionVariables.XKB_CONFIG_ROOT = "${pkgs.xkeyboard_config}/share/X11/xkb";
 
         # Olo's agent answers polkit's questions, through the helper polkit
         # starts on its socket (no setuid program needed). GDM needs polkit
