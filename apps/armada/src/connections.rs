@@ -209,7 +209,7 @@ impl Connections {
         live.loading.remove(tree);
         live.projects.insert(tree.to_owned(), FullSnapshot {
             agents: left.agents.clone(), board: left.board.clone(), pins: left.pins.clone(), pin_bands: left.pin_bands.clone(),
-            jobs: left.jobs.clone(), vault: left.vault.clone(), ..Default::default()
+            pins_failed: left.pins_by.is_none(), jobs: left.jobs.clone(), vault: left.vault.clone(), ..Default::default()
         });
     }
 
@@ -361,6 +361,7 @@ impl Live {
             ServerPush::PinsUpdated { pins, bands, .. } => {
                 snap.pins.clone_from(pins);
                 snap.pin_bands.clone_from(bands);
+                snap.pins_failed = false;
             }
             ServerPush::VaultUpdated(v) => snap.vault.clone_from(v),
             _ => {}
@@ -397,7 +398,7 @@ impl Live {
                 self.dirty_trees = true;
             }
             ServerPush::BoardUpdated { tree_id, entries } if ours(&tree_id) => snap.board = entries,
-            ServerPush::PinsUpdated { tree_id, pins, bands } if ours(&tree_id) => (snap.pins, snap.pin_bands) = (pins, bands),
+            ServerPush::PinsUpdated { tree_id, pins, bands } if ours(&tree_id) => (snap.pins, snap.pin_bands, snap.pins_failed) = (pins, bands, false),
             ServerPush::VaultUpdated(vault) if ours(&vault.tree_id) => snap.vault = vault,
             ServerPush::PoolUpdated(pool) => snap.pool = pool,
             ServerPush::ProvidersUpdated(providers) => snap.providers = providers,
@@ -943,7 +944,7 @@ impl ArmadaApp {
             if front {
                 FullSnapshot {
                     agents: self.agents.clone(), board: self.board.clone(), pins: self.pins.clone(), pin_bands: self.pin_bands.clone(),
-                    jobs: self.jobs.clone(), vault: self.vault.clone(), ..Default::default()
+                    pins_failed: self.pins_pane.unsure, jobs: self.jobs.clone(), vault: self.vault.clone(), ..Default::default()
                 }
             } else {
                 listing.clone()
@@ -983,6 +984,15 @@ impl ArmadaApp {
         self.signing.observe(id, &live.payload.conn, &push, cx);
         live.remember(&push);
         live.update_project(&push);
+        if let ServerPush::PinsUpdated { tree_id, pins, bands } = &*push {
+            self.navigation.pins_told(id, tree_id, pins, bands);
+            // (The host shown's come to the window, as its other news does, below.)
+            if self.connected_host_id.as_deref() != Some(id)
+                && let Some(left) = self.left_projects.get_mut(&(format!("{id}\n{}", slot.entry.address), tree_id.clone()))
+            {
+                left.told_pins(&live.payload.conn, pins.clone(), bands.clone());
+            }
+        }
         let vault = matches!(*push, ServerPush::VaultUpdated(_));
         let watch = match &*push {
             ServerPush::AgentUpdated(a) if live.terminals.get(&a.tree_id).is_some_and(|t| !t.matches(a)) => {
@@ -1027,6 +1037,7 @@ impl ArmadaApp {
             cx.invalidate();
             return;
         };
+        let returned = first.is_none();
         let heard =
             first.unwrap_or_else(|| live.present.map(|conn| ServerPush::Present { conn }).into_iter().chain(live.ready.clone().map(ServerPush::Quick)).chain(live.ports.as_deref().cloned()).collect());
         let dirty_trees = std::mem::take(&mut live.dirty_trees);
@@ -1059,6 +1070,10 @@ impl ArmadaApp {
             self.probe_pool(crate::providers::Asked::WithListing, cx);
         }
         self.sync_screens_visibility(cx);
+        // (Left before its host could say its pins: asked again.)
+        if returned && self.pins_pane.unsure {
+            self.refresh_project(cx);
+        }
         if dirty_trees {
             self.ask_status(cx);
         }
@@ -1122,6 +1137,7 @@ impl ArmadaApp {
                         screens_helper_revision: Some(self.screens_helper_revision),
                         pins: self.pins.clone(),
                         pin_bands: self.pin_bands.clone(),
+                        pins_failed: self.pins_pane.unsure,
                         presence: std::mem::take(&mut self.presence),
                         status: self.status.take(),
                         ..Default::default()

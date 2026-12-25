@@ -8,6 +8,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+pub mod controls;
 pub mod links;
 pub mod moved;
 pub mod outline;
@@ -304,6 +305,19 @@ pub fn unseen(c: char) -> bool {
 /// it: a heading with no words.
 pub fn left_out(child: &Value, data: Option<&Value>) -> bool {
     kind_of(child) == "heading" && prop_text(child, data, "text").trim().is_empty()
+}
+
+/// Whether a grid's cell has nothing in it, bound to `data`: null, words that come to
+/// nothing, a cell of words (`{"text": …}`, no `type`) without them, or a list of such. A
+/// grid too narrow for its columns leaves it out, with its column's title.
+pub fn blank_cell(data: Option<&Value>, cell: &Value) -> bool {
+    match cell {
+        Value::Null => true,
+        Value::String(_) => said(&bound_value(data, cell)).trim().is_empty(),
+        Value::Array(cells) => cells.iter().all(|c| blank_cell(data, c)),
+        Value::Object(map) if !map.contains_key("type") => map.get("text").is_none_or(|text| blank_cell(data, text)),
+        _ => false,
+    }
 }
 
 /// A command's lines that are drawn, less the empty ones at its end, and how many more it has

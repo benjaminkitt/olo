@@ -22,7 +22,7 @@
 
 use std::time::Duration;
 
-use olo_armada_proto::pin_view::links::Linked;
+use olo_armada_proto::pin_view::links::{Linked, Stands};
 use olo_armada_proto::pin_view::outline;
 use olo_armada_proto::pin_view::{MOST_FACTS, MOST_ITEM, MOST_LABEL, MOST_LIST_ITEMS, MOST_TEXT, facts_of, is_id, items_of, prop, prop_text, said, shown};
 use olo_kit::widgets::{Banner, PaneSwitch, Tone};
@@ -238,19 +238,6 @@ pub(crate) fn app_block(block: &Value) -> std::borrow::Cow<'_, Value> {
         }
     }
     Cow::Owned(own)
-}
-
-/// Whether a grid's cell has nothing in it, bound to `data`: null, words that come to
-/// nothing, a cell of words (`{"text": …}`, no `type`) without them, or a list of such.
-/// Folded, the grid leaves it out with its column's title ([`olo_kit::widgets::WrapTable::row_of`]).
-pub(crate) fn blank_cell(data: Option<&Value>, cell: &Value) -> bool {
-    match cell {
-        Value::Null => true,
-        Value::String(_) => said(&olo_armada_proto::pin_view::bound_value(data, cell)).trim().is_empty(),
-        Value::Array(cells) => cells.iter().all(|c| blank_cell(data, c)),
-        Value::Object(map) if !map.contains_key("type") => map.get("text").is_none_or(|text| blank_cell(data, text)),
-        _ => false,
-    }
 }
 
 /// A step's word's ink where it is said beside it: a failure's and a block's in their own
@@ -568,6 +555,12 @@ impl PinsPane {
             // (Its grids counted though not drawn: a grid's place is the same folded or open,
             // as its host counts it. So are its links.)
             self.grids += olo_armada_proto::pin_view::grids_in(block, data, depth);
+            // (So are its controls: what the person put in them goes with a press.)
+            let mut asks = std::mem::take(&mut self.asks);
+            let stands = Stands { before: at - 1 - held_blocks, depth, path: &self.path, cell: self.row.is_some() };
+            let pressed = |row: &[&Value]| self.row_block_press(pin, row.iter().copied()).filter(|_| !self.in_row_block).map(|(_, stands, words)| stands && words.is_some());
+            asks.add_folded(block, data, stands, &|section, cell| self.has_folded(pin, section, cell), &pressed);
+            self.asks = asks;
             self.left = left.unwrap_or(self.left);
             return col.into_element();
         }
@@ -818,13 +811,13 @@ impl PinsPane {
         let given = at.as_ref().and_then(|at| at.press.ticked);
         let stands = at.as_ref().is_some_and(|at| self.stands(pin, at, given == Some(as_data)));
         let on = if stands { given.unwrap_or(!as_data) } else { as_data };
-        let enabled = self.conn.is_some() && pin.updating.is_none() && !stands && self.sending_on(&pin.name).is_none();
-        let (name, control) = (pin.name.clone(), format!("pin {} tick {id}", pin.name));
+        let enabled = self.conn.is_some() && !self.unsure && pin.updating.is_none() && !stands && self.sending_on(pin).is_none();
+        let (of, control) = (self.of(pin), format!("pin {} tick {id}", pin.name));
         let tick = CheckBox::new(label, on)
             .wrap()
             .id(control)
             .enabled(enabled)
-            .on_toggle(cx.msg_with(move |on: &bool| H::pin_msg(PinsMsg::Tick { pin: name.clone(), id: id.clone(), action: action.clone(), on: *on })));
+            .on_toggle(cx.msg_with(move |on: &bool| H::pin_msg(PinsMsg::Tick { pin: of.clone(), id: id.clone(), action: action.clone(), on: *on })));
         let tick = if detail.is_empty() { tick.into_element() } else { tick.description(detail) };
         match at.and_then(|at| self.press_said(pin, &at, stands, width)) {
             Some(line) => div().flex().flex_col().gap(px(m::TIGHT)).w_full().child(tick).child(line).into_element(),

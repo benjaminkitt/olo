@@ -858,8 +858,8 @@ struct FullSnapshot {
     pins: Vec<olo_armada_proto::PinInfo>,
     /// The project's bands, in their order (none from a host older than `PINS_BOARD`).
     pin_bands: Vec<olo_armada_proto::pin_board::PinBand>,
-    /// The host failed to list the project's pins: `pins` is empty, and says nothing of
-    /// which pins there are.
+    /// The host failed to list the project's pins, or hasn't said them since it was connected
+    /// again: `pins` (empty, or as the window last had them) say nothing of which there are.
     pins_failed: bool,
     active_tree: Option<String>,
     /// The daemon's status as of this snapshot (how many agents are live on the host,
@@ -889,12 +889,23 @@ struct ProjectLeft {
     selected_vault_items: Vec<String>,
     pins: Vec<olo_armada_proto::PinInfo>,
     pin_bands: Vec<olo_armada_proto::pin_board::PinBand>,
+    /// The connection whose word its pins are: none where its host couldn't list them. On
+    /// another since, they may have changed unheard.
+    pins_by: Option<std::sync::Weak<transport::Calls>>,
+    /// Its pins and bands as the host told them after it was left.
+    pins_told: Option<(Vec<olo_armada_proto::PinInfo>, Vec<olo_armada_proto::pin_board::PinBand>)>,
     /// The folds of its pins that the window keeps itself.
     pin_folds: pins::FoldsHere,
     /// The screens selected on Agent Screens.
     screens: crate::screens_tab::ScreensKept,
 }
 
+impl ProjectLeft {
+    /// Its host says on `conn` that its pins are `pins`: they are shown as it is chosen again.
+    fn told_pins(&mut self, conn: &ArmadaConn, pins: Vec<olo_armada_proto::PinInfo>, bands: Vec<olo_armada_proto::pin_board::PinBand>) {
+        (self.pins_by, self.pins_told) = (Some(Arc::downgrade(conn.calls())), Some((pins, bands)));
+    }
+}
 
 struct ArmadaApp {
     standalone: bool,
@@ -2393,6 +2404,7 @@ impl ArmadaApp {
         if let Some((_, alert)) = self.starting_project.take() {
             alert.close(cx);
         }
+        self.stop_updating_left(cx);
         // (A job looked up was this project's: chosen still, it stood under the next.)
         self.jobs_pane.let_go_of_held();
         // (What the window shows of a project is that project's alone, from the frame it is
@@ -2412,6 +2424,8 @@ impl ArmadaApp {
             selected_vault_items: std::mem::take(&mut self.selected_vault_items),
             pins: std::mem::take(&mut self.pins),
             pin_bands: std::mem::take(&mut self.pin_bands),
+            pins_by: self.conn.as_ref().filter(|_| !self.pins_pane.unsure).map(|conn| Arc::downgrade(conn.calls())),
+            pins_told: None,
             pin_folds: self.pins_pane.folds_left(),
             screens: self.screens_pane.keep(),
         };
@@ -2465,6 +2479,7 @@ impl ArmadaApp {
         // (As they were, not through `pins_came`: with the chosen project's pins not read
         // yet, it would take what is attached to them off as if each pin were removed.)
         (self.pins, self.pin_bands) = (back.pins, back.pin_bands);
+        self.pane_knows_host();
         self.pins_pane.folds_back(back.pin_folds);
         self.find_left();
         self.find_kept();
@@ -2485,6 +2500,14 @@ impl ArmadaApp {
             (list.anchor, list.cursor) = (None, None);
         }
         self.activity_tree(cx);
+        // (Told while another was shown: they come as they would have then, what was put in a
+        // pin gone since let go with it.)
+        if let Some((pins, bands)) = back.pins_told {
+            self.pin_bands = bands;
+            self.pins_came(pins, cx);
+        }
+        let by = |conn: &Arc<ArmadaConn>| back.pins_by.as_ref().is_some_and(|by| by.ptr_eq(&Arc::downgrade(conn.calls())));
+        self.pins_pane.unsure = self.active_tree.is_some() && !self.conn.as_ref().is_some_and(by);
         self.sync_terminal_for_selected(cx);
         cx.invalidate();
     }
@@ -2856,7 +2879,9 @@ impl ArmadaApp {
         self.set_host_projects(trees, cx);
         // (What was kept of a project gone is let go: one made again of its id is another.)
         let (host, trees) = (self.host_key(), &self.trees);
-        self.left_projects.retain(|(on, tree), _| *on != host || trees.iter().any(|t| t.tree_id == *tree));
+        let there = |tree: &str| trees.iter().any(|t| t.tree_id == tree);
+        self.left_projects.retain(|(on, tree), _| *on != host || there(tree));
+        self.pins_pane.forms_of_projects(&host, there);
         // (Who is in which, read again with them.)
         self.people_changed();
         let kept = self.active_tree.as_deref().is_some_and(|id| self.shown_projects().any(|t| t.tree_id == id));
@@ -3069,6 +3094,9 @@ impl ArmadaApp {
         } else {
             self.pin_bands = snap.pin_bands;
             self.pins_came(snap.pins, cx);
+            if let Some(asked) = snap.asked {
+                self.pushed.pins_loaded(asked);
+            }
         }
 
         // (The agent shown stays, while it is there; its row is lit where the tree is next
@@ -7840,6 +7868,7 @@ impl ArmadaApp {
                         if project_gen == self.project_generation && self.active_tree.as_deref() == Some(tree_id.as_str()) && !self.pushed.pins_since(asked) {
                             let old_pins_badge = self.pin_badge_summary();
                             self.pins_came(pins, cx);
+                            self.pushed.pins_loaded(asked);
                             if !self.helm.active && (self.tab == MainTab::Pins || self.pin_badge_summary() != old_pins_badge) {
                                 cx.invalidate();
                             }
@@ -8164,6 +8193,11 @@ impl ArmadaApp {
                         self.pins_came(pins, cx);
                         if !self.helm.active && (self.tab == MainTab::Pins || self.pin_badge_summary() != old_pins_badge) {
                             cx.invalidate();
+                        }
+                    } else {
+                        let of = (self.host_key(), tree_id);
+                        if let (Some(conn), Some(left)) = (&self.conn, self.left_projects.get_mut(&of)) {
+                            left.told_pins(conn, pins, bands);
                         }
                     }
                 }

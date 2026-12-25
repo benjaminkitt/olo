@@ -31,8 +31,12 @@ pub(crate) struct Pushed {
     scrollback: u64,
     slots: u64,
     locks: u64,
-    /// Of the project shown, since it was chosen: its board, pins and vault, its jobs loaded
-    /// from `JobsLoaded`, and each of its agents, by id.
+    /// When the project shown was chosen: what was asked before that is of an earlier visit,
+    /// to it or to another.
+    chosen: u64,
+    /// Of the project shown, since it was chosen: its board, pins (pushed, or listed as
+    /// `pins_loaded` says) and vault, its jobs loaded from `JobsLoaded`, and each of its
+    /// agents, by id.
     board: u64,
     pins: u64,
     vault: u64,
@@ -99,7 +103,8 @@ impl Pushed {
         self.scrollback > asked
     }
 
-    /// Whether the active project's pins were pushed since a request asked at `asked`.
+    /// Whether the active project's pins were pushed since a request asked at `asked`, or
+    /// listed by one asked after it.
     pub(crate) fn pins_since(&self, asked: u64) -> bool {
         self.pins > asked
     }
@@ -130,6 +135,11 @@ impl Pushed {
         self.locks > asked
     }
 
+    /// The active project's pins are as the host answered a request asked at `asked`.
+    pub(crate) fn pins_loaded(&mut self, asked: u64) {
+        self.pins = self.pins.max(asked);
+    }
+
     /// Record that a `JobList` issued at `asked` succeeded and applied to the active project.
     pub(crate) fn jobs_loaded(&mut self, asked: u64) {
         self.jobs = self.jobs.max(asked);
@@ -145,8 +155,10 @@ impl Pushed {
         self.locks = self.locks.max(asked);
     }
 
-    /// Another project chosen: what the window has is of none pushed of this one before.
+    /// Another project chosen: what the window has is of none pushed of this one before, and
+    /// what was asked before is of an earlier visit, to this one too.
     pub(crate) fn project_left(&mut self) {
+        self.chosen = self.ask();
         (self.board, self.pins, self.vault, self.jobs) = (0, 0, 0, 0);
         self.agents.clear();
     }
@@ -240,9 +252,15 @@ impl ArmadaApp {
     /// or gone (a terminal ended, an agent pruned); where the daemon's views are ordered, one listed newer
     /// than the window's is kept (`newest_views`, as the listing is applied). False where
     /// the listing's project was taken away since: told, the window chose another and asked
-    /// a listing of that.
+    /// a listing of that. False too where another project was shown after it was asked, even
+    /// if its own is shown again: the pushes of that earlier visit are no longer counted, and
+    /// coming back asks for a listing of its own. (Applied, such a listing took away a pin
+    /// pushed after it was asked, and what was written in that pin.)
     pub(crate) fn as_pushed_since(&self, listed: &mut FullSnapshot, asked: u64) -> bool {
         let pushed = &self.pushed;
+        if asked < pushed.chosen {
+            return false;
+        }
         let since = |n: u64| n > asked;
         if since(pushed.trees) {
             if listed.active_tree.as_ref().is_some_and(|tree| !self.trees.iter().any(|t| t.tree_id == *tree)) {
@@ -287,6 +305,8 @@ impl ArmadaApp {
         }
         if since(pushed.pins) {
             listed.pins.clone_from(&self.pins);
+            listed.pin_bands.clone_from(&self.pin_bands);
+            listed.pins_failed = self.pins_pane.unsure;
         }
         if since(pushed.vault) {
             listed.vault = self.vault.clone();

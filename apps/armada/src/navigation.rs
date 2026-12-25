@@ -99,11 +99,26 @@ struct Pending {
     /// The place's row wasn't listed, with marks of the person's on their way to its host:
     /// looked for again once these are answered.
     after: Option<crate::activity_marks::Of>,
+    /// The pins and bands its host told of its project while that was read for it: newer than
+    /// those read, or as new.
+    pins: Option<(Vec<olo_armada_proto::PinInfo>, Vec<olo_armada_proto::pin_board::PinBand>)>,
 }
 
 impl Pending {
     fn new(visits: History<Place>, by: isize) -> Self {
-        Pending { visits, by, after: None }
+        Pending { visits, by, after: None, pins: None }
+    }
+}
+
+impl Navigation {
+    /// Host `host` says that project `tree`'s pins are `pins`.
+    pub(super) fn pins_told(&mut self, host: &str, tree: &str, pins: &[olo_armada_proto::PinInfo], bands: &[olo_armada_proto::pin_board::PinBand]) {
+        if let Some(pending) = &mut self.pending
+            && pending.visits.here().to.host == host
+            && pending.visits.here().to.tree.as_deref() == Some(tree)
+        {
+            pending.pins = Some((pins.to_vec(), bands.to_vec()));
+        }
     }
 }
 
@@ -466,7 +481,8 @@ impl ArmadaApp {
         self.prepare(Pending::new(visits, by), cx);
     }
 
-    fn prepare(&mut self, pending: Pending, cx: &mut Cx<Self>) {
+    fn prepare(&mut self, mut pending: Pending, cx: &mut Cx<Self>) {
+        pending.pins = None;
         let p = pending.visits.here();
         let d = &p.to;
         self.navigation.reconnecting = false;
@@ -648,7 +664,12 @@ impl ArmadaApp {
         if self.connected_host_id.as_deref() == Some(host) { &self.jobs } else { self.connections.listing(host).map_or(&[], |s| &s.jobs) }
     }
 
-    fn arrive(&mut self, pending: Pending, loaded: Loaded, cx: &mut Cx<Self>) {
+    fn arrive(&mut self, mut pending: Pending, mut loaded: Loaded, cx: &mut Cx<Self>) {
+        // (Told as the project was read: applied as they were read, a pin removed was back,
+        // and what was written for it with it.)
+        if let (Some(snap), Some((pins, bands))) = (&mut loaded.project, pending.pins.take()) {
+            (snap.pins, snap.pin_bands, snap.pins_failed) = (pins, bands, false);
+        }
         let p = pending.visits.here();
         let d = &p.to;
         if !self.available(p) || loaded.project.as_ref().is_some_and(|s| s.active_tree != d.tree || !d.exists(&s.agents, &s.pins)) {
