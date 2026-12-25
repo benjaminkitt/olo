@@ -1202,44 +1202,12 @@ fn headless_panel() -> ((i32, i32), Subpixel) {
 
 /// A screen's buffer as it holds it (8 bits a channel, top row first).
 fn read_target(renderer: &mut GlesRenderer, target: &mut GlesTexture) -> Result<image::RgbaImage, String> {
-    use smithay::backend::renderer::{ExportMem, Texture, TextureMapping};
+    use smithay::backend::renderer::{ExportMem, Texture};
     let size = target.size();
     let fb = renderer.bind(target).map_err(|e| e.to_string())?;
     let mapping = renderer.copy_framebuffer(&fb, smithay::utils::Rectangle::from_size(size), Fourcc::Abgr8888).map_err(|e| e.to_string())?;
     drop(fb);
-    let flipped = mapping.flipped();
-    let pixels = renderer.map_texture(&mapping).map_err(|e| e.to_string())?;
-    screen_image(size, pixels, flipped)
-}
-
-/// GL gives us the bottom row first unless the mapping is flipped.
-/// Put each row in its final place as we copy it out of the mapping.
-fn screen_image(size: Size<i32, Buffer>, pixels: &[u8], flipped: bool) -> Result<image::RgbaImage, String> {
-    let stride = (size.w as usize).checked_mul(4).ok_or("the screen's size")?;
-    if size.w <= 0 || size.h <= 0 || stride.checked_mul(size.h as usize) != Some(pixels.len()) {
-        return Err("the screen's size".into());
-    }
-    let bytes = if flipped {
-        pixels.to_vec()
-    } else {
-        let mut bytes = Vec::with_capacity(pixels.len());
-        for row in pixels.chunks_exact(stride).rev() {
-            bytes.extend_from_slice(row);
-        }
-        bytes
-    };
-    image::RgbaImage::from_raw(size.w as u32, size.h as u32, bytes).ok_or_else(|| "the screen's size".into())
-}
-
-#[test]
-fn the_screen_image_starts_at_the_top_left_for_either_mapping() {
-    let size = (2, 3).into();
-    let rows = [[1u8, 2, 3, 4, 5, 6, 7, 8], [9; 8], [10, 11, 12, 13, 14, 15, 16, 17]];
-    let expected = rows.concat();
-    assert_eq!(screen_image(size, &expected, true).unwrap().into_raw(), expected);
-    assert_eq!(screen_image(size, &[rows[2], rows[1], rows[0]].concat(), false).unwrap().into_raw(), expected);
-    assert!(screen_image(size, &expected[1..], false).is_err());
-    assert!(screen_image((0, 3).into(), &[], false).is_err());
+    crate::render::offscreen_finish(renderer, crate::render::Readback { mapping, size: (size.w, size.h).into() })
 }
 
 #[cfg(test)]

@@ -1275,8 +1275,8 @@ where
 /// ([`offscreen_start`]): its pixels copied into a buffer of the
 /// renderer's, which [`offscreen_finish`] maps.
 pub struct Readback<M> {
-    mapping: M,
-    size: Size<i32, Physical>,
+    pub(crate) mapping: M,
+    pub(crate) size: Size<i32, Physical>,
 }
 
 /// Draw `elements` offscreen and ask for the pixels back, without waiting

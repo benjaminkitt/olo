@@ -20860,10 +20860,9 @@ with that output's next frame (`screenshot::take`): the screen via
 shape, or only the client's area). A thread then draws the pointer in
 (the cursor it is showing, from `cursor.rs`), unpremultiplies, encodes and
 writes `NAME.part` and renames it, so readers never see half a file.
-For a headless shot as shown, the copy out of the mapped screen puts
-the top row first. Raw RGBA writes the two little-endian dimensions
-then the pixels straight from that image. Each step saves a full-screen
-allocation (56 MiB at 5120 × 2880).
+A raw RGBA file is its two dimensions, then the picture as app_server
+already has it. Putting both in one buffer first took a second copy of
+the screen (56 MiB at 5120 × 2880).
 The saver can withdraw a desktop picture even after capture. The worker
 encodes the PNG in memory, creates a private `NAME.part` exclusively and
 writes through the open file. It holds the picture's mutex during
