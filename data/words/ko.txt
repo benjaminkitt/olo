@@ -24253,9 +24253,6 @@ other: 핀 {n}개가 기다리고 있습니다
 {n} pins wait for your answer
 other: 핀 {n}개가 답변을 기다립니다
 
-{n} pins you haven’t seen
-other: 아직 보지 않은 핀 {n}개
-
 {n} playing and shown on AirPlay receivers. Click to pause or stop them.
 other: AirPlay 수신기에서 재생·표시 중인 항목 {n}개. 클릭해 일시 정지하거나 중지하세요.
 

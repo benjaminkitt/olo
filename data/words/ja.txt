@@ -24253,9 +24253,6 @@ other: {n} 件のピンがあなたを待っています
 {n} pins wait for your answer
 other: {n} 件のピンが回答を待っています
 
-{n} pins you haven’t seen
-other: 未確認のピンが {n} 件あります
-
 {n} playing and shown on AirPlay receivers. Click to pause or stop them.
 other: AirPlayで{n}件再生・表示中です。クリックで一時停止または停止。
 

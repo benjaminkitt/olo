@@ -24473,10 +24473,6 @@ other: {n} pines te esperan
 one: {n} pin espera tu respuesta
 other: {n} pines esperan tu respuesta
 
-{n} pins you haven’t seen
-one: {n} pin que no has visto
-other: {n} pines que no has visto
-
 {n} playing and shown on AirPlay receivers. Click to pause or stop them.
 one: {n} reproduciéndose o mostrándose en un receptor AirPlay. Haz clic para pausarlo o detenerlo.
 other: {n} reproduciéndose y mostrándose en receptores AirPlay. Haz clic para pausarlos o detenerlos.

@@ -24253,9 +24253,6 @@ other: {n} 个置顶项在等您
 {n} pins wait for your answer
 other: {n} 个置顶项等待您的回答
 
-{n} pins you haven’t seen
-other: {n} 个您尚未查看的置顶项
-
 {n} playing and shown on AirPlay receivers. Click to pause or stop them.
 other: AirPlay 接收器上有 {n} 项正在播放或显示。点击暂停或停止。
 

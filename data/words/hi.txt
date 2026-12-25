@@ -24471,10 +24471,6 @@ other: {n} पिन आपकी प्रतीक्षा कर रहे �
 one: {n} पिन आपके उत्तर की प्रतीक्षा कर रहा है
 other: {n} पिन आपके उत्तर की प्रतीक्षा कर रहे हैं
 
-{n} pins you haven’t seen
-one: {n} पिन जो आपने नहीं देखा
-other: {n} पिन जो आपने नहीं देखे
-
 {n} playing and shown on AirPlay receivers. Click to pause or stop them.
 one: AirPlay रिसीवर पर {n} आइटम चल या दिख रहा है। थामने या बंद करने के लिए क्लिक करें।
 other: AirPlay रिसीवर पर {n} आइटम चल या दिख रहे हैं। थामने या बंद करने के लिए क्लिक करें।

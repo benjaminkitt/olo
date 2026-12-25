@@ -8082,7 +8082,6 @@ your own picture
 {n} pins ask you to look at them
 {n} pins wait for you
 {n} pins wait for your answer
-{n} pins you haven’t seen
 {n} playing and shown on AirPlay receivers. Click to pause or stop them.
 {n} ports forwarded here.
 {n} private keys in ~/.ssh
