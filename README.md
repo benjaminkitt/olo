@@ -33,6 +33,35 @@ Olo is a Wayland window server and more than two dozen native Rust apps built on
 The last five releases, newest first. See [GitHub Releases](https://github.com/benmyles/olo/releases) for full notes and older builds.
 
 <!-- visual-changelog:start -->
+<!-- release:start {"tag": "v2026.12.25", "date": "2026-12-25", "title": "Armada File Manager, Pins v2, Activity search, Remote Desktop and xkb layouts"} -->
+### `v2026.12.25` (2026-12-25)
+
+Olo Agent Armada gains full host file operations, Quick Look, Find, whole-history Activity search, Copy Reference, multi-item Activity actions, Agent Pins v2 with bands and comments, and fixes the busy remote terminal disconnect loop. The desktop adds built-in Remote Desktop over RDP, full xkb keyboard layouts with shortcuts by letter, opt-in background work CPU core limits, edge-snap window placement, a Deskbar Bluetooth tray icon, local HTML browsing and hybrid GPU fixes.
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.25/deskbar-bluetooth-in-the-tray.webp" alt="Deskbar: Bluetooth in the tray"><br>
+<sub><b>Deskbar: Bluetooth in the tray</b>: Bluetooth has an icon in Deskbar's tray, dim while it's off, with a dot at each side while a device is connected. Its menu turns Bluetooth on or off and connects or disconnects the paired devices, and shows the charge of each connected one, AirPods included. A device says “Connecting…” there until it has connected. If it can't, a notification names it. The icon shows only on the person's own desktop, because an agent's screen has the same Bluetooth adapter.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.25/browser-html-files-from-this-computer.webp" alt="Browser: HTML files from this computer"><br>
+<sub><b>Browser: HTML files from this computer</b>: Type the path of an HTML file in the address bar and Return opens it. The panel shows the path from the home folder. For any other local file it says which files Browser opens, and offers no search, so the path is never sent to the search provider. Open Page… in the File menu is now Open File…, and it is in the ⋮ menu too.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.25/preferences-performance-background-programs-limi.webp" alt="Preferences ▸ Performance: background programs limited to some cores"><br>
+<sub><b>Preferences ▸ Performance: background programs limited to some cores</b>: The Supervisor tab can limit background programs to some of the cores, with a slider for each kind of core the computer has. “Background programs give up their memory first” now covers the whole Background list, where it covered only compilers and linkers. The Scheduler tab names the kept core as Activity Monitor does (CPU 3).</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.25/activity-monitor-background-in-a-process-s-menu.webp" alt="Activity Monitor: Background in a process’s menu"><br>
+<sub><b>Activity Monitor: Background in a process’s menu</b>: A program’s menu, and the Process menu, have Background under Priority. It is checked when the program is on the Background list of Preferences ▸ Performance, and choosing it adds the program there or takes it off. While background work isn’t being lowered, adding one offers to turn that on. For a script it names the script, and for a program that a listed one started it says which. A shell and Olo’s own programs can’t be added.</sub>
+</td>
+</tr>
+</table>
+<!-- release:end v2026.12.25 -->
+
 <!-- release:start {"tag": "v2026.12.23", "date": "2026-12-23", "title": "Save All expands to Viewer, Mail and Screenshot, and session end asks first"} -->
 ### `v2026.12.23` (2026-12-23)
 
@@ -63,7 +92,10 @@ Save All expands to Viewer, Mail and Screenshot, and session end asks first. Log
 <!-- release:end v2026.12.23 -->
 
 <!-- release:start {"tag": "v2026.12.20", "date": "2026-12-20", "title": "Armada sidebar, project colours and StyledEdit Save All"} -->
-### `v2026.12.20` (2026-12-20)
+<details>
+<summary><strong><code>v2026.12.20</code></strong> (2026-12-20): Armada sidebar, project colours and StyledEdit Save All</summary>
+
+<br>
 
 In this release, Olo Agent Armada rebuilds its sidebar under a location field with per-project accent colours, faster switching and full keyboard shortcuts, and StyledEdit makes Markdown its default format while keeping styles of any length and asking once about every unsaved document on Quit or Close All. Olo Browser follows dark mode and gives pages more memory to load. Counts, sizes and file kinds now follow your language across Tracker, the file panels and system tools.
 
@@ -89,6 +121,8 @@ In this release, Olo Agent Armada rebuilds its sidebar under a location field wi
 </td>
 </tr>
 </table>
+
+</details>
 <!-- release:end v2026.12.20 -->
 
 <!-- release:start {"tag": "v2026.12.17", "date": "2026-12-17", "title": "Olo Browser, built on the Ladybird engine"} -->
@@ -158,40 +192,6 @@ Approve Without Asking works again with Put the Desktop First. You can keep GPU 
 
 </details>
 <!-- release:end v2026.12.16.2 -->
-
-<!-- release:start {"tag": "v2026.12.16", "date": "2026-12-16", "title": "Armada’s Helm shows requests and live terminals across all your hosts"} -->
-<details>
-<summary><strong><code>v2026.12.16</code></strong> (2026-12-16): Armada’s Helm shows requests and live terminals across all your hosts</summary>
-
-<br>
-
-Armada’s Helm shows requests and live terminals across all your hosts. This release also adds Camera, IMAP and SMTP accounts in Mail, and new ways to switch between windows and workspaces. It fixes disappearing Deskbars, terminal flashes and several sources of audio distortion.
-
-<table>
-<tr>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.16/live-terminal-previews-in-armada-s-helm.webp" alt="Live terminal previews in Armada’s Helm"><br>
-<sub><b>Live terminal previews in Armada’s Helm</b>: Choose Tiles to see each project’s lead terminal. Open a tile to work with the lead, then use Back to return to the same tile.</sub>
-</td>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.16/when-deskbar-keeps-stopping.webp" alt="When Deskbar keeps stopping"><br>
-<sub><b>When Deskbar keeps stopping</b>: Olo restarts Deskbar up to five times in a minute. If Deskbar still fails, Olo Doctor offers to open Services, where you can read the log or start Deskbar again.</sub>
-</td>
-</tr>
-<tr>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.16/deskbar-returns-to-its-display.webp" alt="Deskbar returns to its display"><br>
-<sub><b>Deskbar returns to its display</b>: Each row shows the top right corners of D−1 on the left and D0 on the right. At the top, both bars opened on D0 when D−1 reconnected. At the bottom, each display has its own bar after reconnecting. StyledEdit stays on D0.</sub>
-</td>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.16/account-pool-in-olo-agent-armada.webp" alt="Account Pool in Olo Agent Armada"><br>
-<sub><b>Account Pool in Olo Agent Armada</b>: In Providers, choose Account Pool for Codex, Claude Code or Antigravity. At 5% quota remaining, Armada asks each agent using that program to write a handoff and pause. After two minutes, you can choose “Stop Now…” or keep waiting. At 1%, Armada stops the remaining runs.</sub>
-</td>
-</tr>
-</table>
-
-</details>
-<!-- release:end v2026.12.16 -->
 <!-- visual-changelog:end -->
 
 ## Desktop and Windowing
