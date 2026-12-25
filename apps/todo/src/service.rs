@@ -9,6 +9,10 @@
 //! set), and is woken when a list or a to-do changes, reading again only
 //! what changed. With no to-do to remind of it waits for one, doing
 //! nothing.
+//!
+//! Upgraded (olo-session's SIGURG), it becomes the new version in place
+//! before it sleeps again: the reminders it showed are sent and kept, and
+//! a button pressed on one is done first (`olo_kit::restore::Upgrade`).
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -20,6 +24,7 @@ use jiff::{Zoned, tz::TimeZone};
 use olo_kit::{
     clock::Alarm,
     notify::{Note, NoteEvent, NoteId, NoteKind, Notifier},
+    restore::Upgrade,
 };
 use olo_todo::{Book, item::remind_at, store};
 use serde::{Deserialize, Serialize};
@@ -91,6 +96,10 @@ pub fn run() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
+    let upgrade = Upgrade::listen(Vec::new(), {
+        let waker = alarm.waker();
+        move || waker.wake()
+    });
     let root = store::root();
     let _ = std::fs::create_dir_all(&root);
     // What changed since the last waking (the watch's), read then.
@@ -109,8 +118,7 @@ pub fn run() -> std::process::ExitCode {
                     waker.wake();
                     return;
                 }
-                let Ok(exe) = std::env::current_exe() else { return };
-                let exe = PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)"));
+                let Ok(exe) = olo_kit::restore::program() else { return };
                 let mut cmd = std::process::Command::new(exe);
                 cmd.args(["--show", &uid]).stdin(std::process::Stdio::null());
                 if let Some(token) = token {
@@ -213,6 +221,17 @@ pub fn run() -> std::process::ExitCode {
         }
         let next = list.iter().filter(|r| r.at > unix).map(|r| r.at).min();
         drop(list);
+        if upgrade.asked() {
+            // (A button pressed meanwhile is in `asked`, and is done before
+            // the new version, which wouldn't know of it. Looked for last:
+            // the disk can be slow.)
+            upgrade.deliver(&notes);
+            olo_kit::store::flush();
+            if !asked.lock().unwrap().is_empty() {
+                continue;
+            }
+            upgrade.become_new_version();
+        }
         alarm.wait(next);
     }
 }

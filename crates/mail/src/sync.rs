@@ -976,11 +976,52 @@ struct Stop {
     /// Asked to look at everything again now.
     kicked: AtomicBool,
     nap: (Mutex<()>, Condvar),
+    rounds: Mutex<Rounds>,
+}
+
+/// A [`Live`]'s rounds: each a sync, and what it found told.
+#[derive(Default)]
+struct Rounds {
+    under_way: bool,
+    /// No other begins ([`Live::finish`]).
+    over: bool,
+    /// What to do once the one under way ends.
+    then: Option<Box<dyn FnOnce() + Send>>,
+}
+
+/// A round under way, until it's dropped.
+struct Round<'a>(&'a Stop);
+
+impl Drop for Round<'_> {
+    fn drop(&mut self) {
+        let then = {
+            let mut rounds = self.0.rounds();
+            rounds.under_way = false;
+            rounds.then.take()
+        };
+        if let Some(then) = then {
+            then();
+        }
+    }
 }
 
 impl Stop {
     fn new() -> Arc<Stop> {
-        Arc::new(Stop { stopped: AtomicBool::new(false), socket: Mutex::new(None), kicked: AtomicBool::new(false), nap: (Mutex::new(()), Condvar::new()) })
+        Arc::new(Stop { stopped: AtomicBool::new(false), socket: Mutex::new(None), kicked: AtomicBool::new(false), nap: (Mutex::new(()), Condvar::new()), rounds: Mutex::default() })
+    }
+
+    fn rounds(&self) -> std::sync::MutexGuard<'_, Rounds> {
+        self.rounds.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A round begun; None once they are over.
+    fn round(&self) -> Option<Round<'_>> {
+        let mut rounds = self.rounds();
+        if rounds.over {
+            return None;
+        }
+        rounds.under_way = true;
+        Some(Round(self))
     }
 
     fn stopped(&self) -> bool {
@@ -1052,10 +1093,27 @@ impl Live {
         self.stop.shut();
         self.stop.wake();
     }
+
+    /// The last of it, for a program about to become its new version: a
+    /// sync under way ends as it would, what it found is told, and no other
+    /// begins. `then` runs after that, or now if none is under way. Dropped
+    /// first, this doesn't run it, unless the sync ends at that very moment.
+    /// Called once.
+    pub fn finish(&self, then: impl FnOnce() + Send + 'static) {
+        let mut rounds = self.stop.rounds();
+        rounds.over = true;
+        if rounds.under_way {
+            rounds.then = Some(Box::new(then));
+        } else {
+            drop(rounds);
+            then();
+        }
+    }
 }
 
 impl Drop for Live {
     fn drop(&mut self) {
+        self.stop.rounds().then = None;
         self.stop();
     }
 }
@@ -1076,8 +1134,15 @@ fn live(account: &Account, store: &Store, reach: Option<&str>, stop: &Stop, told
             if stop.stopped() {
                 return Ok(());
             }
-            let mut progress = |p: Progress| told(Told::Progress(p));
-            told(Told::Synced(sync_in(&mut s, account, store, None, &never, &mut progress)?));
+            // (A round, unless they are over.)
+            let look = |s: &mut Session, only: Option<&[Role]>| -> Result<bool, String> {
+                let Some(_round) = stop.round() else { return Ok(false) };
+                told(Told::Synced(sync_in(s, account, store, only, &never, &mut |p| told(Told::Progress(p)))?));
+                Ok(true)
+            };
+            if !look(&mut s, None)? {
+                return Ok(());
+            }
             wait = Duration::from_secs(20);
             let mut full = Instant::now();
             loop {
@@ -1090,14 +1155,16 @@ fn live(account: &Account, store: &Store, reach: Option<&str>, stop: &Stop, told
                     return Ok(());
                 }
                 if Instant::now() >= until {
-                    told(Told::Synced(sync_in(&mut s, account, store, None, &never, &mut progress)?));
+                    if !look(&mut s, None)? {
+                        return Ok(());
+                    }
                     full = Instant::now();
-                } else if changed {
-                    told(Told::Synced(sync_in(&mut s, account, store, Some(&[Role::Inbox]), &never, &mut progress)?));
+                } else if changed && !look(&mut s, Some(&[Role::Inbox]))? {
+                    return Ok(());
                 }
             }
         })();
-        if stop.stopped() {
+        if stop.stopped() || stop.rounds().over {
             break;
         }
         if stop.kicked.load(Ordering::SeqCst) {

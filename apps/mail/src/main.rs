@@ -3850,23 +3850,23 @@ fn print(args: &[String]) -> std::process::ExitCode {
 
 fn main() -> std::process::ExitCode {
     olo_crash::install();
+    // The session's service (no window). Not in the demo: it would keep
+    // the person's own accounts and store in step, take the real
+    // service's place and tell of their mail (the demo's window keeps
+    // its own in step).
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--service") {
+        if demo() {
+            return std::process::ExitCode::SUCCESS;
+        }
+        let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+        let _ = tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).try_init();
+        return service::run();
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--print") => return print(&args),
         // Deskbar's widget (no window).
         Some("--glance") => return glance::serve(),
-        // The session's service (no window). Not in the demo: it would keep
-        // the person's own accounts and store in step, take the real
-        // service's place and tell of their mail (the demo's window keeps
-        // its own in step).
-        Some("--service") => {
-            if demo() {
-                return std::process::ExitCode::SUCCESS;
-            }
-            let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-            let _ = tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).try_init();
-            return service::run();
-        }
         _ => {}
     }
     if instance::forward(APP_ID, &args) {

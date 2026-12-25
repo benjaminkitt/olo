@@ -8420,7 +8420,9 @@ name = "olo-calendar-app"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "libc",
  "olo-ai",
+ "olo-bus",
  "olo-calendar",
  "olo-crash",
  "olo-kit",
@@ -8429,8 +8431,10 @@ dependencies = [
  "olo-xdg",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
+ "zbus",
 ]
 
 [[package]]
@@ -9368,6 +9372,7 @@ dependencies = [
  "jiff",
  "libc",
  "olo-ai",
+ "olo-bus",
  "olo-crash",
  "olo-kit",
  "olo-mail",
@@ -9380,6 +9385,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "zbus",
 ]
 
 [[package]]
@@ -10639,6 +10645,8 @@ name = "olo-todo-app"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "libc",
+ "olo-bus",
  "olo-calendar",
  "olo-crash",
  "olo-kit",
@@ -10648,8 +10656,10 @@ dependencies = [
  "olo-xdg",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
+ "zbus",
 ]
 
 [[package]]

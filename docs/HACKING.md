@@ -8095,8 +8095,9 @@ Them for a script an agent was running through olo-sudo, 2026-11-18):
 **whoever asks "is this program stale?" asks it the same way**. A
 program of ours that starts detached from what ran it and goes on
 (its parent init: nobody's command any more) must either become the
-new version when told (`olo_kit::restore::upgrade_signal` or
-`exec_on_upgrade`: SIGURG) or be restarted by whoever keeps it; one
+new version when told (`olo_kit::restore::upgrade_signal`,
+`exec_on_upgrade` or `Upgrade`: SIGURG) or be restarted by whoever keeps
+it; one
 that does neither is stopped here 90 s after an upgrade and stays
 gone (Agent Screens' frame recorder was, at every upgrade, until
 2026-11-18).
@@ -8760,7 +8761,30 @@ back where they were. A program with no kit loop takes it with
 `exec_new_version()` when it's between things, and the Chrome extension's host
 (`olo-chrome chrome-extension://…`) exits once no request is being
 answered, for the extension to start the new one. Whatever is still
-old 90 s after is stopped (`check_stale`). A new olo-session re-executes itself without a
+old 90 s after is stopped (`check_stale`).
+
+A session service with a loop of its own and work that an exec would cut
+uses `restore::Upgrade`, as the `--service` programs of To-Do, Calendar
+and Mail do (issue #240). `Upgrade::listen(hand, wake)` hears SIGURG on a
+thread, writes `olo-upgrade-waits/PID` and wakes the loop. The marker
+means that an upgrade waits for this process, so it is written when the
+signal comes and not at every sync. Once `asked()` is true the loop
+starts nothing new, finishes what is under way, waits for its
+notifications to be sent (`deliver`) and calls `become_new_version`. That
+call writes everything given to `store::save`, removes the marker and
+re-executes with the same arguments. If the new version can't be started,
+the call returns and the service goes on. SIGTERM and SIGINT still end a
+waiting service at once, and remove its marker. `check_stale` leaves a
+marked service alone, so `Upgrade` re-executes after 5 minutes even if the
+loop is stuck or the notification centre doesn't answer. Notifications
+not sent by then are lost. `hand` names the descriptors that stay open for
+the new version, at the limit too. The new version takes each with
+`restore::handed(NAME)` before it does anything else.
+`tools/dev/test_upgrade.rs` upgrades a real service in a test,
+with a session bus and a notification centre of its own
+(`apps/{todo,calendar,mail}/tests/upgrade.rs`).
+
+A new olo-session re-executes itself without a
 reload. When app_server is new too, it restarts first and the nudge
 comes `NUDGE_AFTER_RELOAD` (6 s) after, to what is still old: kit apps
 re-execute as their compositor goes anyway, into their new versions.
@@ -39202,7 +39226,12 @@ cancelled event neither), soonest first; one that fell due while the
 computer was off or asleep is still shown while its event isn't over
 (not one begun more than twelve hours ago). Which were shown is kept
 (`~/.local/state/olo/calendar/reminded.json`, by event, occurrence and
-how long before), so a restart or an upgrade shows none twice. It
+how long before), so a restart or an upgrade shows none twice. When an
+upgrade comes during a sync, the service finishes the account it is
+asking about, keeps what it learned and becomes the new version
+(`restore::Upgrade`). The new version asks every server and then shows
+what is due. The old one shows no more reminders, because an account it
+didn't get to may keep an event that its server has cancelled. The service
 sleeps on the kit's `clock::Alarm` until the next is due or the
 servers are, woken when the accounts, the choices (`calendar.json`) or
 what's kept change (`olo_kit::watch`); the calendars are read from
@@ -39418,7 +39447,9 @@ inset from its edge where nothing follows them (`words_end_gap`).
   a reminder isn't shown twice across a restart, and one whose time
   passed while the computer slept shows on waking (unless long past:
   `STALE`); a to-do done or gone meanwhile takes its notification with
-  it. At rest: 0 wakeups.
+  it. When an upgrade comes, the service first sends the reminders it is
+  showing and does what was pressed on them, then becomes the new version
+  (`restore::Upgrade`). At rest: 0 wakeups.
 - **Deskbar widgets** (`glance.rs`, `olo-todo --glance`; the `todo`
   provider in `olo_protocol::glance::PROVIDERS`; it follows the folder
   of lists and each list's, as the window and the reminders do): Due
@@ -40032,6 +40063,12 @@ every layout, light and dark.
   The session service (`olo-mail --service`) holds `service.lock`, keeps
   accounts in sync and wakes snoozed conversations. When the service
   is absent, the Mail window announces new mail while in the background.
+  When an upgrade comes, the service lets each account's sync end
+  (`Live::finish`) and announces what it brought, then becomes the new
+  version (`restore::Upgrade`). An account turned off meanwhile is dropped
+  at once and announces nothing. The service hands `service.lock` over still
+  locked. If the lock were free for a moment, an open Mail window would
+  start syncing beside the new service.
   Before announcing new mail or a snooze, Mail checks the saved IMAP
   account again. Show and the Deskbar widget pass one argument to
   `olo-mail --show`. Gmail and Fastmail use the message key. IMAP uses
