@@ -29,13 +29,14 @@ use std::{
         Arc, Mutex,
         mpsc::{Sender, channel},
     },
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
 use zbus::blocking::Connection;
 use zvariant::{OwnedObjectPath, OwnedValue, Value};
 
-use crate::Result;
+use crate::{Result, bus};
 
 pub const DEST: &str = "org.rpm.dnf.v0";
 pub const ROOT: &str = "/org/rpm/dnf/v0";
@@ -71,11 +72,19 @@ pub fn why_not() -> &'static str {
     "Packages are changed only from the session at the computer, not a test session or an agent's screen."
 }
 
-/// A new connection to the daemon's bus: a session is the connection's.
-fn connect() -> Result<Connection> {
-    match test_bus() {
-        Some(address) => zbus::blocking::connection::Builder::address(address.as_str())?.build(),
-        None => Connection::system(),
+/// A new connection to the bus at `address` (none: the system's): a
+/// session is the connection's. With `answer`, no call on it waits longer
+/// than that. [`Session::open`] sets no limit: the call that runs a
+/// transaction lasts as long as the transaction.
+fn connect(address: Option<&str>, answer: Option<Duration>) -> Result<Connection> {
+    use zbus::blocking::connection::Builder;
+    let builder = match address {
+        Some(address) => Builder::address(address)?,
+        None => Builder::system()?,
+    };
+    match answer {
+        Some(limit) => builder.method_timeout(limit).build(),
+        None => builder.build(),
     }
 }
 
@@ -560,6 +569,8 @@ pub struct Session {
     /// Asks the thread that hears its signals to pass on what has come,
     /// then that the call being heard ended (`listen`).
     ended: async_channel::Sender<()>,
+    /// The daemon was told to close it, or doesn't answer.
+    closed: bool,
 }
 
 /// What a listener hears: an event, or that the call it waits on ended.
@@ -642,25 +653,80 @@ const REPO_ATTRS: &[&str] = &[
     "cache_updated",
 ];
 
-/// Installed packages that provide any of `names` (RPM's `Provides`),
-/// each with the name asked for: Fedora's mesa-vulkan-drivers-freeworld
-/// provides mesa-vulkan-drivers after the documented `dnf swap`, and
-/// PackageKit's DNF5 backend matches names exactly, so only this sees
-/// the provider.
+/// Whether a call waited as long as its connection lets one.
+fn timed_out(e: &zbus::Error) -> bool {
+    matches!(e, zbus::Error::InputOutput(e) if e.kind() == std::io::ErrorKind::TimedOut)
+}
+
+/// When dnf's daemon last left a question about providers unanswered.
+/// One fix, or one scan, asks several times, and each would wait again:
+/// it isn't asked while this lasts.
+struct Silence {
+    lasts: Duration,
+    since: Mutex<Option<Instant>>,
+}
+
+impl Silence {
+    const fn new(lasts: Duration) -> Silence {
+        Silence { lasts, since: Mutex::new(None) }
+    }
+
+    fn now(&self) -> bool {
+        self.since.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < self.lasts)
+    }
+
+    /// `answer`, a timeout noted.
+    fn heard<T>(&self, answer: Result<T>) -> Result<T> {
+        if answer.as_ref().is_err_and(timed_out) {
+            *self.since.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        }
+        answer
+    }
+}
+
+/// The installed packages that provide each of `names` (RPM's
+/// `Provides`), with the name asked for. Every package provides its own
+/// name, in each architecture it's installed for. A daemon that doesn't
+/// answer within [`bus::ANSWER`] is given up on, and not asked again for
+/// a minute. What was found before that, or beside a name it has an
+/// error for, is kept.
 pub fn installed_providing(names: &[&str]) -> Result<Vec<(String, Package)>> {
-    let session = Session::open(&Open { available: false, cache_only: true, changelogs: false, ..Default::default() })?;
+    static SILENCE: Silence = Silence::new(Duration::from_secs(60));
+    installed_providing_on(test_bus().as_deref(), bus::ANSWER, &SILENCE, names)
+}
+
+fn installed_providing_on(address: Option<&str>, answer: Duration, silence: &Silence, names: &[&str]) -> Result<Vec<(String, Package)>> {
+    if silence.now() {
+        return Err(zbus::Error::Failure("dnf's daemon didn't answer a moment ago".into()));
+    }
+    let how = Open { available: false, cache_only: true, changelogs: false, ..Default::default() };
+    let mut session = silence.heard(connect(address, Some(answer)).and_then(|conn| Session::open_on(conn, &how)))?;
     let mut out = Vec::new();
     for name in names {
-        let found: Vec<Package> = session.packages(Opts::new().str("scope", "installed").strs("whatprovides", &[*name]), PACKAGE_ATTRS)?.iter().map(read).collect();
-        out.extend(found.into_iter().map(|p| ((*name).to_owned(), p)));
+        match silence.heard(session.packages(Opts::new().str("scope", "installed").strs("whatprovides", &[*name]), PACKAGE_ATTRS)) {
+            Ok(found) => out.extend(found.iter().map(|p| ((*name).to_owned(), read(p)))),
+            Err(e) => {
+                tracing::warn!(error = %e, name, "dnf's daemon couldn't say which package provides this");
+                if timed_out(&e) {
+                    // (Nor would it answer the close. Its session goes
+                    // with the connection.)
+                    session.closed = true;
+                    return Ok(out);
+                }
+            }
+        }
     }
+    let _ = silence.heard(session.close());
     Ok(out)
 }
 
 impl Session {
     /// Open a session (the daemon starts if it isn't running).
     pub fn open(how: &Open) -> Result<Session> {
-        let conn = connect()?;
+        Session::open_on(connect(test_bus().as_deref(), None)?, how)
+    }
+
+    fn open_on(conn: Connection, how: &Open) -> Result<Session> {
         let mut config: Vec<(&str, &str)> = Vec::new();
         if how.cache_only {
             config.push(("cacheonly", "all"));
@@ -675,7 +741,12 @@ impl Session {
         let path: OwnedObjectPath = conn.call_method(Some(DEST), ROOT, Some(SESSIONS), "open_session", &(opts.0,))?.body().deserialize()?;
         let sink: Sink = Arc::new(Mutex::new(None));
         let ended = listen(&conn, &path, sink.clone())?;
-        Ok(Session { conn, path, sink, ended })
+        Ok(Session { conn, path, sink, ended, closed: false })
+    }
+
+    fn close(&mut self) -> Result<()> {
+        self.closed = true;
+        self.conn.call_method(Some(DEST), ROOT, Some(SESSIONS), "close_session", &(self.path.clone(),)).map(|_| ())
     }
 
     fn call<B, R>(&self, iface: &str, method: &str, body: &B) -> Result<R>
@@ -1051,7 +1122,9 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.conn.call_method(Some(DEST), ROOT, Some(SESSIONS), "close_session", &(self.path.clone(),));
+        if !self.closed {
+            let _ = self.close();
+        }
     }
 }
 
@@ -1242,6 +1315,134 @@ mod tests {
         };
         assert_eq!(r.sizes(), (150, 400));
         assert_eq!(size_words(1_234_567), "1.2 MB");
+    }
+}
+
+/// [`installed_providing`] against a daemon that goes wrong, on a bus of
+/// the test's own.
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+    const SESSION: &str = "/org/rpm/dnf/v0/s1";
+
+    /// It never answers the call `stops_at` names, nor any after it, and
+    /// keeps its name on the bus.
+    #[derive(Clone, Default)]
+    struct Daemon {
+        stops_at: &'static str,
+        asked: Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    impl Daemon {
+        async fn reach(&self, call: &'static str) {
+            let stopped = {
+                let mut asked = self.asked.lock().unwrap();
+                asked.push(call);
+                asked.contains(&self.stops_at)
+            };
+            if stopped {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
+    struct Sessions(Daemon);
+    struct Rpm(Daemon);
+
+    #[zbus::interface(name = "org.rpm.dnf.v0.SessionManager")]
+    impl Sessions {
+        #[zbus(name = "open_session")]
+        async fn open_session(&self, _options: Attrs) -> OwnedObjectPath {
+            self.0.reach("open_session").await;
+            SESSION.try_into().unwrap()
+        }
+        #[zbus(name = "close_session")]
+        async fn close_session(&self, _session: OwnedObjectPath) -> bool {
+            self.0.reach("close_session").await;
+            true
+        }
+    }
+
+    #[zbus::interface(name = "org.rpm.dnf.v0.rpm.Rpm")]
+    impl Rpm {
+        /// Each name's provider is `NAME-freeworld`; `broken` is an error.
+        #[zbus(name = "list")]
+        async fn list(&self, options: Attrs) -> zbus::fdo::Result<Vec<Attrs>> {
+            self.0.reach("list").await;
+            let asked = json(&options["whatprovides"])[0].as_str().unwrap().to_owned();
+            if asked == "broken" {
+                return Err(zbus::fdo::Error::Failed("no answer for this one".into()));
+            }
+            Ok(vec![Attrs::from([("name".to_owned(), OwnedValue::try_from(Value::from(format!("{asked}-freeworld"))).unwrap())])])
+        }
+    }
+
+    /// Which packages provide `names`, asked `times` times over with each
+    /// call limited to `answer`; and the calls the daemon had.
+    fn ask(stops_at: &'static str, answer: Duration, names: &'static [&'static str], times: usize) -> (Vec<Option<Vec<String>>>, Vec<&'static str>) {
+        let (tx, rx) = channel();
+        let test = std::thread::spawn(move || {
+            let dir = crate::test_dir::with_limit("dnf-", 103);
+            let address = format!("unix:path={}", dir.path().join("bus").display());
+            let mut bus = zbus::block_on(olo_bus::bus::Bus::for_address(Some(&address))).unwrap();
+            let (stop, stopped) = async_channel::bounded::<()>(1);
+            std::thread::scope(|scope| {
+                scope.spawn(move || {
+                    zbus::block_on(futures_lite::future::or(bus.run(), async {
+                        let _ = stopped.recv().await;
+                        Ok(())
+                    }))
+                    .unwrap();
+                });
+                let daemon = Daemon { stops_at, ..Default::default() };
+                let _daemon = zbus::blocking::connection::Builder::address(address.as_str())
+                    .and_then(|b| b.name(DEST))
+                    .and_then(|b| b.serve_at(ROOT, Sessions(daemon.clone())))
+                    .and_then(|b| b.serve_at(SESSION, Rpm(daemon.clone())))
+                    .and_then(|b| b.build())
+                    .unwrap();
+                let silence = Silence::new(Duration::MAX);
+                let found = (0..times).map(|_| installed_providing_on(Some(&address), answer, &silence, names).ok().map(|f| f.into_iter().map(|(_, p)| p.name).collect())).collect();
+                let _ = tx.send((found, daemon.asked.lock().unwrap().clone()));
+                drop(stop);
+            });
+        });
+        let answered = rx.recv_timeout(HANG_GUARD).expect("the lookup never came back");
+        test.join().unwrap();
+        answered
+    }
+
+    /// Doctor's scan and Olo Setup's packages went on waiting for a dnf
+    /// daemon that had its name on the bus and answered nothing. It is
+    /// given up on, whichever call it stops at, and the lookups after
+    /// that don't wait for it again: Setup asks for 26 packages.
+    #[test]
+    fn a_daemon_that_stops_answering_is_waited_for_once() {
+        let (open, list, close) = ("open_session", "list", "close_session");
+        let both = ["mesa-vulkan-drivers-freeworld", "gcc-freeworld"].map(str::to_owned).to_vec();
+        for (stops_at, calls, first) in [(open, &[open][..], None), (list, &[open, list], Some(Vec::new())), (close, &[open, list, list, close], Some(both))] {
+            // (On a busy computer a call before the one it stops at can be
+            // late too: then again, with longer to answer.)
+            let mut answer = Duration::from_millis(100);
+            let (found, asked) = loop {
+                let (found, asked) = ask(stops_at, answer, &["mesa-vulkan-drivers", "gcc"], 3);
+                if asked.contains(&stops_at) {
+                    break (found, asked);
+                }
+                answer *= 2;
+                assert!(answer < HANG_GUARD, "{stops_at} was never called: {asked:?}");
+            };
+            assert_eq!((found, &asked[..]), (vec![first, None, None], calls));
+        }
+    }
+
+    /// An error about one name leaves the others' providers.
+    #[test]
+    fn an_error_for_one_name_keeps_the_others() {
+        let (found, _) = ask("", HANG_GUARD, &["mesa-vulkan-drivers", "broken", "gcc"], 1);
+        assert_eq!(found, [Some(vec!["mesa-vulkan-drivers-freeworld".to_owned(), "gcc-freeworld".to_owned()])]);
     }
 }
 

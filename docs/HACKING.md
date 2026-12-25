@@ -26342,6 +26342,19 @@ akmod-nvidia: Downloading 42%") and on the command line. `Roots`'
 `packages` and `updates` answer for the system's packages (tests: made
 up).
 
+PackageKit finds a Fedora package only by its own name. RPM Fusion's
+`mesa-vulkan-drivers-freeworld` provides `mesa-vulkan-drivers` and
+conflicts with it, so Doctor used to ask for a package that couldn't be
+installed (issue #258). For the names PackageKit doesn't find installed,
+`packages::resolve` asks dnf's daemon which installed package provides
+them (`dnf::installed_providing`). Only one for this computer's
+architecture counts: Steam's 32-bit driver leaves the 64-bit one missing.
+The daemon has 10 seconds for each answer. One that stops answering
+leaves `resolve` with what PackageKit knows, and isn't asked again for a
+minute. `packages::install` and `remove` return the names they changed,
+which is what Undo puts back.
+Arch's `provides` are read the same way.
+
 Root is reached as Activity Monitor's is: the program run again through
 pkexec (`olo-doctor --helper`, JSON lines of `ToHelper::Run { id, steps }`
 and `FromHelper::Done`), asked for only in the person's own session;

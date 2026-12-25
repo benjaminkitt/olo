@@ -406,17 +406,27 @@ impl Step {
         }
     }
 
-    /// An Arch transaction tells us which targets changed while it holds
-    /// the lock. A separate check before the lock could undo a package
-    /// another program installed in between.
+    /// Run the step, and what undoes it. Installing and removing packages
+    /// says which of them changed. (Asking first looked each one up on its
+    /// own, and on Arch, where the change holds the lock, could undo a
+    /// package another program installed in between.)
     pub(crate) fn run_recorded(&self, progress: &mut dyn FnMut(String), stopped: &dyn Fn() -> bool) -> Result<Inverse, String> {
         use olo_system::packages::arch::{self, Operation};
-        if let Step::InstallPackages { names } | Step::RemovePackages { names } = self
-            && arch::here()
-        {
+        if let Step::InstallPackages { names } | Step::RemovePackages { names } = self {
             let op = if matches!(self, Step::InstallPackages { .. }) { Operation::Install } else { Operation::Remove };
             let names: Vec<_> = names.iter().map(String::as_str).collect();
-            let names = arch::change(op, &names, &mut |p| progress(package_progress(p)), stopped).map_err(|e| format!("{}: {e}", self.describe()))?;
+            let mut said = |p| progress(package_progress(p));
+            let names = if arch::here() {
+                arch::change(op, &names, &mut said, stopped)
+            } else {
+                self.package_services(&mut said)?;
+                match op {
+                    Operation::Install => olo_system::packages::install(&names, &mut said),
+                    Operation::Remove => olo_system::packages::remove(&names, &mut said),
+                }
+                .map_err(|e| e.to_string())
+            }
+            .map_err(|e| format!("{}: {e}", self.describe()))?;
             return Ok(if names.is_empty() {
                 Inverse::default()
             } else {
@@ -431,29 +441,27 @@ impl Step {
         Ok(inverse)
     }
 
+    /// A system with no PackageKit yet, a minimal Fedora: put in place
+    /// first, so a package step works there too.
+    fn package_services(&self, said: &mut dyn FnMut(olo_system::packages::Progress)) -> Result<(), String> {
+        if matches!(self, Step::InstallPackages { .. } | Step::RemovePackages { .. } | Step::UpdatePackages { .. } | Step::InstallRepository { .. } | Step::InstallPackageServices)
+            && !olo_system::packages::missing_services().is_empty()
+        {
+            olo_system::packages::bootstrap(said).map_err(|e| format!("{}: {e}", Step::InstallPackageServices.describe()))?;
+        }
+        Ok(())
+    }
+
     /// Run the step and report progress.
     pub fn run_with(&self, progress: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut said = |p| progress(package_progress(p));
         if matches!(self, Step::InstallRepository { .. } | Step::UpdatePackages { .. }) && olo_system::packages::arch::here() {
             return Err("On Arch, update the whole system in OS Updates.".into());
         }
-        // (A system with no PackageKit yet, a minimal Fedora: put in place
-        // first, so a package step works there too.)
-        if matches!(self, Step::InstallPackages { .. } | Step::RemovePackages { .. } | Step::UpdatePackages { .. } | Step::InstallRepository { .. } | Step::InstallPackageServices)
-            && !olo_system::packages::missing_services().is_empty()
-        {
-            olo_system::packages::bootstrap(&mut said).map_err(|e| format!("{}: {e}", Step::InstallPackageServices.describe()))?;
-        }
+        self.package_services(&mut said)?;
         match self {
             Step::InstallPackageServices => Ok(()),
-            Step::InstallPackages { names } => {
-                let names: Vec<&str> = names.iter().map(String::as_str).collect();
-                olo_system::packages::install(&names, &mut said).map_err(|e| format!("{}: {e}", self.describe()))
-            }
-            Step::RemovePackages { names } => {
-                let names: Vec<&str> = names.iter().map(String::as_str).collect();
-                olo_system::packages::remove(&names, &mut said).map_err(|e| format!("{}: {e}", self.describe()))
-            }
+            Step::InstallPackages { .. } | Step::RemovePackages { .. } => self.run_recorded(progress, &|| false).map(|_| ()),
             Step::UpdatePackages { names } => {
                 let waiting = olo_system::packages::updates().map_err(|e| format!("{}: {e}", self.describe()))?;
                 let ids: Vec<String> = waiting.into_iter().filter(|p| names.iter().any(|n| n == p.name())).map(|p| p.id).collect();
@@ -883,16 +891,8 @@ impl Step {
                 Some(was) => Inverse::restore(vec![Step::SetLoginShell { user: user.clone(), shell: was }]),
                 None => cant(&format!("{user}'s login shell before isn't known.")),
             },
-            // Those it installs that aren't installed now: removed again;
-            // those it removes that are: installed again.
-            Step::InstallPackages { names } => {
-                let new: Vec<String> = names.iter().filter(|n| olo_system::packages::installed(n) == Some(false)).cloned().collect();
-                if new.is_empty() { Inverse::default() } else { Inverse::restore(vec![Step::RemovePackages { names: new }]) }
-            }
-            Step::RemovePackages { names } => {
-                let there: Vec<String> = names.iter().filter(|n| olo_system::packages::installed(n) == Some(true)).cloned().collect();
-                if there.is_empty() { Inverse::default() } else { Inverse::restore(vec![Step::InstallPackages { names: there }]) }
-            }
+            // (Known once they have run: `run_recorded`.)
+            Step::InstallPackages { .. } | Step::RemovePackages { .. } => Inverse::default(),
             Step::KeepOffCores { kept, on } => Inverse::restore(vec![Step::KeepOffCores { kept: kept.clone(), on: !on }]),
             Step::FstabSwapOff => put_back(Path::new("/etc/fstab")).map(Inverse::restore).unwrap_or_default(),
             // What can't be put back, said.

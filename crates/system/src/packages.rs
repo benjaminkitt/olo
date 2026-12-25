@@ -168,13 +168,10 @@ trait Client {
     fn install_packages(&mut self, ids: Vec<String>, progress: &mut dyn FnMut(Progress)) -> Result<()>;
     fn remove_packages(&mut self, ids: Vec<String>, progress: &mut dyn FnMut(Progress)) -> Result<()>;
     fn get_updates(&mut self) -> Result<Vec<Package>>;
-    /// Installed packages that provide `names` under their own names
-    /// (dnf's `whatprovides`), each with the name asked for. Only dnf's
-    /// daemon answers this; everywhere else, none.
-    fn provides_installed(&mut self, names: &[String]) -> Vec<(String, Package)> {
-        let _ = names;
-        Vec::new()
-    }
+    /// The installed packages that provide `names`, each with the name
+    /// asked for, which its id has too. dnf's daemon answers this, so
+    /// there are none without it.
+    fn provides_installed(&mut self, names: &[String]) -> Vec<(String, Package)>;
 }
 
 struct SystemClient;
@@ -246,34 +243,37 @@ fn resolve_with(pk: &mut impl Client, names: &[&str]) -> std::result::Result<Vec
     }
     let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
     let mut out: Vec<Package> = pk.resolve(FILTER_INSTALLED, names.clone()).map_err(ResolveError::Dbus)?.into_iter().filter(native).collect();
-    let mut rest: Vec<String> = names.iter().filter(|n| !out.iter().any(|p| p.name() == *n)).cloned().collect();
+    let mut packagekit_answered = !out.is_empty();
+    let left = |out: &[Package]| -> Vec<String> { names.iter().filter(|n| !out.iter().any(|p| p.name() == *n)).cloned().collect() };
+    let rest = left(&out);
     if !rest.is_empty() {
-        // (PackageKit's DNF5 backend matches package names exactly, so a
-        // package installed under a name that only provides the wanted one
-        // — mesa-vulkan-drivers-freeworld provides mesa-vulkan-drivers
-        // after the documented `dnf swap` — reads as missing. dnf's
-        // whatprovides sees the provider.)
-        for (name, p) in pk.provides_installed(&rest) {
+        // PackageKit's DNF5 backend finds a package only by its own name.
+        // After `dnf swap`, mesa-vulkan-drivers-freeworld provides
+        // mesa-vulkan-drivers, and only dnf's daemon says so.
+        for (name, p) in pk.provides_installed(&rest).into_iter().filter(|(_, p)| native(p)) {
             if !out.iter().any(|q| q.name() == name) {
                 out.push(p);
             }
         }
-        rest = names.iter().filter(|n| !out.iter().any(|p| p.name() == *n)).cloned().collect();
     }
+    let rest = left(&out);
     if !rest.is_empty() {
         for p in pk.resolve(FILTER_NEWEST | FILTER_NOT_INSTALLED, rest).map_err(ResolveError::Dbus)?.into_iter().filter(native) {
+            packagekit_answered = true;
             if !out.iter().any(|q| q.name() == p.name()) {
                 out.push(p);
             }
         }
     }
-    if out.is_empty() && !sack_loaded(pk).map_err(ResolveError::Dbus)? {
+    // (What dnf's daemon found doesn't say that PackageKit's lists are
+    // loaded: it has its own.)
+    if !packagekit_answered && !left(&out).is_empty() && !sack_loaded(pk).map_err(ResolveError::Dbus)? {
         return Err(ResolveError::EmptySack);
     }
     Ok(out)
 }
 
-fn install_with(pk: &mut impl Client, names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<()> {
+fn install_with(pk: &mut impl Client, names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<Vec<String>> {
     let found = match resolve_with(pk, names) {
         Ok(found) => found,
         Err(ResolveError::EmptySack) => {
@@ -289,31 +289,33 @@ fn install_with(pk: &mut impl Client, names: &[&str], progress: &mut dyn FnMut(P
     if !missing.is_empty() {
         return Err(zbus::Error::Failure(format!("not in any repository: {}", missing.join(", "))));
     }
-    let ids: Vec<String> = found.into_iter().filter(|p| !p.installed).map(|p| p.id).collect();
-    if ids.is_empty() {
-        return Ok(());
+    let new: Vec<Package> = found.into_iter().filter(|p| !p.installed).collect();
+    let changed = new.iter().map(|p| p.name().to_owned()).collect();
+    if !new.is_empty() {
+        pk.install_packages(new.into_iter().map(|p| p.id).collect(), progress)?;
     }
-    pk.install_packages(ids, progress)
+    Ok(changed)
 }
 
-fn remove_with<C: Client>(pk: &mut C, names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<()> {
+fn remove_with<C: Client>(pk: &mut C, names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<Vec<String>> {
     if names.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let wanted: Vec<String> = names.iter().map(|n| n.to_string()).collect();
-    let installed_ids = |pk: &mut C| -> Result<Vec<String>> { Ok(pk.resolve(FILTER_INSTALLED, wanted.clone())?.into_iter().filter(native).filter(|p| p.installed).map(|p| p.id).collect()) };
-    let mut ids = installed_ids(pk)?;
-    if ids.is_empty() && !sack_loaded(pk)? {
+    let installed = |pk: &mut C| -> Result<Vec<Package>> { Ok(pk.resolve(FILTER_INSTALLED, wanted.clone())?.into_iter().filter(native).filter(|p| p.installed).collect()) };
+    let mut there = installed(pk)?;
+    if there.is_empty() && !sack_loaded(pk)? {
         pk.refresh(progress)?;
-        ids = installed_ids(pk)?;
-        if ids.is_empty() && !sack_loaded(pk)? {
+        there = installed(pk)?;
+        if there.is_empty() && !sack_loaded(pk)? {
             return Err(empty_sack());
         }
     }
-    if ids.is_empty() {
-        return Ok(());
+    let changed = there.iter().map(|p| p.name().to_owned()).collect();
+    if !there.is_empty() {
+        pk.remove_packages(there.into_iter().map(|p| p.id).collect(), progress)?;
     }
-    pk.remove_packages(ids, progress)
+    Ok(changed)
 }
 
 fn updates_with(pk: &mut impl Client) -> Result<Vec<Package>> {
@@ -325,7 +327,8 @@ fn updates_with(pk: &mut impl Client) -> Result<Vec<Package>> {
 }
 
 /// Each package called one of `names`, for this computer's
-/// architecture: the one installed if there is one, else the newest the
+/// architecture: the one installed if there is one, else an installed one
+/// that provides that name (given under it), else the newest the
 /// repositories have. (Asked for the newest alone, PackageKit gave an
 /// update waiting as not installed, and other architectures' builds:
 /// installing what was missing became updating, which asked for a
@@ -347,10 +350,10 @@ pub fn refresh(progress: &mut dyn FnMut(Progress)) -> Result<()> {
 
 /// Install the packages called `names` (and what they need), from
 /// trusted sources. Those already installed are left; none there: an
-/// error naming them.
-pub fn install(names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<()> {
+/// error naming them. Returns the names it installed, for Undo.
+pub fn install(names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<Vec<String>> {
     if arch::here() {
-        return arch::change(arch::Operation::Install, names, progress, &|| false).map(|_| ()).map_err(zbus::Error::Failure);
+        return arch::change(arch::Operation::Install, names, progress, &|| false).map_err(zbus::Error::Failure);
     }
     install_with(&mut SystemClient, names, progress)
 }
@@ -358,10 +361,10 @@ pub fn install(names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<()>
 /// Remove the installed packages called `names`, and what was installed
 /// only for them (those not installed are passed over). Nothing else
 /// that needs them is taken with them: PackageKit refuses then, and the
-/// error says what would go.
-pub fn remove(names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<()> {
+/// error says what would go. Returns those of `names` it removed.
+pub fn remove(names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<Vec<String>> {
     if arch::here() {
-        return arch::change(arch::Operation::Remove, names, progress, &|| false).map(|_| ()).map_err(zbus::Error::Failure);
+        return arch::change(arch::Operation::Remove, names, progress, &|| false).map_err(zbus::Error::Failure);
     }
     remove_with(&mut SystemClient, names, progress)
 }
@@ -473,11 +476,6 @@ pub fn bootstrap(progress: &mut dyn FnMut(Progress)) -> Result<()> {
     Ok(())
 }
 
-/// Whether this system already has the package.
-pub fn installed(name: &str) -> Option<bool> {
-    resolve(&[name]).ok().map(|ps| ps.iter().any(|p| p.name() == name && p.installed))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,13 +577,8 @@ mod tests {
         assert!(pk.removed.is_empty());
     }
 
-    /// A package installed under a name that only provides the wanted one
-    /// (mesa-vulkan-drivers-freeworld provides mesa-vulkan-drivers after
-    /// the documented `dnf swap`): the name reads as installed through
-    /// dnf's whatprovides, and the fix sees nothing left to install.
     #[test]
     fn installed_under_another_name() {
-        let provider = Package { id: "mesa-vulkan-drivers;26.3.2-1.fc45;x86_64;@System".into(), installed: true, summary: String::new() };
         let mut pk = FakePk {
             loaded: true,
             refresh_heals: false,
@@ -593,12 +586,50 @@ mod tests {
             refreshes: 0,
             installed: vec![],
             removed: vec![],
-            provides: vec![("mesa-vulkan-drivers".to_owned(), provider)],
+            provides: vec![("mesa-vulkan-drivers".to_owned(), FakePk::pkg("mesa-vulkan-drivers", true))],
         };
         let found = resolve_with(&mut pk, &["mesa-vulkan-drivers"]).expect("answered");
         assert_eq!(found.iter().map(|p| (p.name(), p.installed)).collect::<Vec<_>>(), vec![("mesa-vulkan-drivers", true)]);
         install_with(&mut pk, &["mesa-vulkan-drivers"], &mut |_| {}).expect("already installed under another name");
         assert!(pk.installed.is_empty());
+    }
+
+    /// Steam brings the 32-bit driver. The computer's own is still missing.
+    #[test]
+    fn a_32_bit_provider_leaves_the_package_missing() {
+        let missing = FakePk::pkg("mesa-vulkan-drivers", false);
+        let i686 = Package { id: "mesa-vulkan-drivers;26.3.2-1.fc45;i686;updates".into(), installed: true, summary: String::new() };
+        let mut pk = FakePk {
+            loaded: true,
+            refresh_heals: false,
+            packages: vec![FakePk::pkg("glibc", true), missing.clone()],
+            refreshes: 0,
+            installed: vec![],
+            removed: vec![],
+            provides: vec![("mesa-vulkan-drivers".to_owned(), i686)],
+        };
+        assert_eq!(resolve_with(&mut pk, &["mesa-vulkan-drivers"]).unwrap(), std::slice::from_ref(&missing));
+        install_with(&mut pk, &["mesa-vulkan-drivers"], &mut |_| {}).unwrap();
+        assert_eq!(pk.installed, [[missing.id]]);
+    }
+
+    /// dnf's daemon has lists of its own, and every package provides its
+    /// own name: dnf finds gcc while PackageKit's lists aren't loaded.
+    #[test]
+    fn an_answer_from_dnf_does_not_hide_an_empty_sack() {
+        let missing = FakePk::pkg("kernel-devel-matched", false);
+        let mut pk = FakePk {
+            loaded: false,
+            refresh_heals: true,
+            packages: vec![FakePk::pkg("glibc", true), FakePk::pkg("gcc", true), missing.clone()],
+            refreshes: 0,
+            installed: vec![],
+            removed: vec![],
+            provides: vec![("gcc".to_owned(), FakePk::pkg("gcc", true))],
+        };
+        let changed = install_with(&mut pk, &["gcc", "kernel-devel-matched"], &mut |_| {}).expect("the lists are loaded again");
+        assert_eq!(changed, ["kernel-devel-matched"], "what Undo removes");
+        assert_eq!((pk.refreshes, pk.installed), (1, vec![vec![missing.id]]));
     }
 
     /// This machine’s package lists.
