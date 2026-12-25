@@ -65,7 +65,7 @@ use olo_armada_proto::{
 use serde_json::{Value, json};
 
 use super::{ArmadaEngine, RunWork, process_below};
-use crate::conversations::{HeldConversation, MANAGED_UNVERIFIED, Owner, RecordFile, Store, claude_derived_from, claude_forked_from, head_objects, path_kept};
+use crate::conversations::{HeldConversation, MANAGED_UNVERIFIED, Owner, RecordFile, Store, claude_derived_from, claude_forked_from, head_objects, managed_record, path_kept};
 use crate::db::{DbError, StoredAgent};
 use crate::harness::claude_project_key;
 
@@ -202,6 +202,14 @@ impl Heard {
     }
 }
 
+/// The report [`ArmadaEngine::heard_till_stuck`] stopped at, and why. It still waits, as do
+/// those heard after it.
+struct Stuck {
+    run: ReportRun,
+    serial: u64,
+    why: Refusal,
+}
+
 /// A hook's place among what its run's hooks said, given it as it asked, before anything was
 /// looked up ([`ArmadaEngine::place_heard`]): those after it wait till its sender is known.
 /// Let go before that, it stands between them.
@@ -325,6 +333,13 @@ pub(super) fn codex_unverified(id: &str, cwd: &str) -> (String, String) {
 /// Why conversation `id` can't be taken from `other`, whose it is now.
 fn another_agents(id: &str, other: &str) -> (String, String) {
     ("not_its_conversation".into(), format!("{id} is {other}'s conversation now: two harnesses in one conversation write over each other"))
+}
+
+/// Whether the conversation `stored` names never began: the daemon named it as it started the
+/// agent last, and its harness has no record of it in `store`. A start begins afresh instead.
+pub(super) fn never_began(stored: &StoredAgent, store: &Store) -> bool {
+    let recorded = stored.lineage.conversation_id.as_deref().filter(|_| stored.lineage.fresh_unconfirmed);
+    recorded.is_some_and(|id| !crate::harness::probe_conversation(stored.manifest.cli, store, &stored.manifest.cwd, id).found)
 }
 
 fn session_of(report: &Value) -> Option<&str> {
@@ -524,6 +539,7 @@ thread_local! {
     pub(super) static BEFORE_UNSURE_TOLD: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     pub(super) static AFTER_REPORT_PROBE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     pub(super) static BEFORE_IMPORT_COPY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static AFTER_LAST_RUN_HEARD: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     pub(super) static BEFORE_EARLY_TAKEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     pub(super) static STARTS_CONTENDED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     pub(super) static BEFORE_MISMATCH_SAVED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
@@ -715,6 +731,11 @@ impl ArmadaEngine {
     /// start. Several may take them at once: each is dealt with once, by the first to write
     /// what became of it ([`FollowOrigin::heard`]).
     pub(super) fn heard_taken(&self, key: &(String, String)) -> Result<Taken, Refusal> {
+        self.heard_till_stuck(key).map_err(|stuck| stuck.why)
+    }
+
+    /// [`Self::heard_taken`], an error with the report it is of.
+    fn heard_till_stuck(&self, key: &(String, String)) -> Result<Taken, Stuck> {
         loop {
             let (next, own) = match self.next_heard(key) {
                 Ok(next) => next,
@@ -722,36 +743,48 @@ impl ArmadaEngine {
             };
             #[cfg(test)]
             reached(&BEFORE_EARLY_TAKEN);
-            // (What is held of a `/branch` first: decided, only the record doesn't say so yet,
-            // and this one is of the conversation that leaves its agent in. Else where this
-            // one settles it. Of its own run alone: the next counts what it hears from 1 again.)
-            let waits = |one: &Heard| one.serial == next.serial && one.run == next.run;
-            let settled = self.settle_branch(key, |heard, held| heard.iter().any(waits) && (held.decided() || next.settles(&own, held)));
-            // (Nothing else is said by it: the fork is asked about from here on, saved or not.)
-            if !matches!(next.said, Said::Between) {
-                settled?;
-            }
-            let me = match self.db.get_agent(&key.0, &key.1) {
-                Ok(me) if me.agent_id == next.agent_id && me.manifest.cli == next.cli => Some(me),
-                Ok(_) | Err(DbError::NotFound(_)) => None,
-                Err(error) => return Err(error.refusal()),
-            };
-            let written = match (&next.said, &own, me) {
-                (Said::Began { report, .. }, _, Some(me)) if next.cli == CliKind::Codex => {
-                    self.codex_began(&me, report, &next)?;
-                    Written::Nothing
-                }
-                (Said::Began { report, .. }, _, Some(me)) => self.follow_report(&me, report, own, &next.run, Some(&next))?,
-                (Said::Ended(left), Own::Its(harness), Some(me)) => {
-                    self.conversation_ended(&me, left, *harness, &next);
-                    Written::Nothing
-                }
-                _ => Written::Nothing,
-            };
-            if written != Written::Moved {
-                self.with_report_run(key, &next.run, |m| m.heard.retain(|one| one.serial != next.serial));
-            }
+            self.heard_dealt(key, &next, &own).map_err(|why| Stuck { run: next.run.clone(), serial: next.serial, why })?;
         }
+    }
+
+    /// Deals with `next`, heard of run `key` from sender `own`: writes what it says of the
+    /// conversation, and lets it go unless the record was changed after it was read.
+    fn heard_dealt(&self, key: &(String, String), next: &Heard, own: &Own) -> Result<(), Refusal> {
+        // (What is held of a `/branch` first: decided, only the record doesn't say so yet,
+        // and this one is of the conversation that leaves its agent in. Else where this
+        // one settles it. Of its own run alone: the next counts what it hears from 1 again.)
+        let waits = |one: &Heard| one.serial == next.serial && one.run == next.run;
+        let settled = self.settle_branch(key, |heard, held| heard.iter().any(waits) && (held.decided() || next.settles(own, held)));
+        // (Nothing else is said by it: the fork is asked about from here on, saved or not.)
+        if !matches!(next.said, Said::Between) {
+            settled?;
+        }
+        let me = match self.db.get_agent(&key.0, &key.1) {
+            Ok(me) if me.agent_id == next.agent_id && me.manifest.cli == next.cli => Some(me),
+            Ok(_) | Err(DbError::NotFound(_)) => None,
+            Err(error) => return Err(error.refusal()),
+        };
+        let written = match (&next.said, own, me) {
+            (Said::Began { report, .. }, _, Some(me)) if next.cli == CliKind::Codex => {
+                self.codex_began(&me, report, next)?;
+                Written::Nothing
+            }
+            (Said::Began { report, .. }, _, Some(me)) => self.follow_report(&me, report, own.clone(), &next.run, Some(next))?,
+            (Said::Ended(left), Own::Its(harness), Some(me)) => {
+                self.conversation_ended(&me, left, *harness, next);
+                Written::Nothing
+            }
+            _ => Written::Nothing,
+        };
+        if written != Written::Moved {
+            self.with_report_run(key, &next.run, |m| m.heard.retain(|one| one.serial != next.serial));
+        }
+        Ok(())
+    }
+
+    /// Whether the report `stuck` names still waits, and its run is still the agent's last.
+    fn stuck_still(&self, key: &(String, String), stuck: &Stuck) -> bool {
+        self.with_marks(key, |m| m.since == stuck.run.since && m.heard.iter().any(|one| one.serial == stuck.serial)) == Some(true)
     }
 
     /// The first of what run `key`'s hooks said that waits, and whose it is; or what is to be
@@ -1394,10 +1427,15 @@ impl ArmadaEngine {
 
     /// `oa session use`: a person's word that `handle` resumes `chosen` (None: begins
     /// afresh) at its next start. See `Request::SessionUse`.
+    ///
+    /// While a handover waits, a choice is refused: the next start gives the handover first.
+    /// Where that start would itself refuse until a conversation is chosen, the choice is
+    /// taken and the handover stays queued for the start. With both refused, a stopped agent
+    /// had no way on.
     pub(super) fn session_use(&self, caller: &CallerContext, tree_id: &str, handle: &str, chosen: Option<String>, chosen_cli: Option<CliKind>) -> Result<ResponseData, (String, String)> {
         let dbe = |e: crate::db::DbError| e.refusal();
         let held = self.hold_run_queued(tree_id, handle, RunWork::Choose);
-        let stored = self.db.get_agent(tree_id, handle).map_err(dbe)?;
+        let mut stored = self.db.get_agent(tree_id, handle).map_err(dbe)?;
         let cli = stored.manifest.cli;
         if let Some(id) = chosen.as_deref() {
             let foreign = stored.lineage.left.iter().find(|left| left.id == id && left.cli.is_some_and(|owner| owner != cli)).and_then(|left| left.cli);
@@ -1408,13 +1446,49 @@ impl ArmadaEngine {
         if let Some(sess) = self.ptys.get(tree_id, handle).filter(|s| s.is_alive()) {
             return Err(("running".into(), format!("`{handle}` is running (pid {}): stop it first to choose its conversation", sess.pid)));
         }
-        if self.db.handover_pending(tree_id, handle).map_err(dbe)? {
-            return Err(("handover_waiting".into(), "Start the agent and let it receive its handover before choosing a conversation.".into()));
+        let handover_first = || ("handover_waiting".to_owned(), "Start the agent and let it receive its handover before choosing a conversation.".to_owned());
+        let handover_waits = self.db.handover_pending(tree_id, handle).map_err(dbe)?;
+        let stands_in = |agent: &StoredAgent| (agent.lineage.conversation_id.clone(), agent.lineage.conversation_since_ms);
+        // Why a start would ask for a choice though the record isn't marked unsure, each with
+        // the conversation the record named then: a report of the last run can't be checked, or
+        // the harness's records show a `/clear` the daemon didn't hear.
+        let (mut unread, mut unheard) = (None, None);
+        if handover_waits {
+            let before = stands_in(&stored);
+            // (What can be settled now is, as a start settles it. A report whose sender is
+            // still looked for waits on: only a start, or a choice once saved, drops it.)
+            match self.heard_till_stuck(&held.key) {
+                Ok(Taken::All) => self.branch_settled(&held.key, None, None)?,
+                Ok(Taken::Waiting) => {}
+                Err(stuck) if stuck.why.0 == "conversation_unread" => unread = Some((stuck, before)),
+                Err(stuck) => return Err(stuck.why),
+            }
+            #[cfg(test)]
+            reached(&AFTER_LAST_RUN_HEARD);
+            stored = self.db.get_agent(tree_id, handle).map_err(dbe)?;
         }
         let store = self.store_of(&stored.manifest);
+        if handover_waits && !never_began(&stored, &store) && self.missed_clear(&stored).is_some() {
+            unheard = Some(stands_in(&stored));
+        }
+        let would_ask = |now: &StoredAgent| {
+            let stands = stands_in(now);
+            now.lineage.unsure.is_some() || unheard.as_ref() == Some(&stands) || unread.as_ref().is_some_and(|(stuck, before)| *before == stands && self.stuck_still(&held.key, stuck))
+        };
+        if handover_waits && !would_ask(&stored) {
+            return Err(handover_first());
+        }
         let transcript = match &chosen {
             None => None,
-            Some(id) => Some(self.read_only_conversation(&stored, &store, id)?),
+            Some(id) => {
+                let record = self.read_only_conversation(&stored, &store, id)?;
+                // (One a managed start would refuse is refused here, the record left as it is.
+                // Codex's has been checked so already.)
+                if cli != CliKind::Codex && self.managed_launch(cli) && !managed_record(cli, &store, &stored.manifest.cwd, id) {
+                    return Err(("not_its_conversation".into(), MANAGED_UNVERIFIED.into()));
+                }
+                Some(record)
+            }
         };
         // (A person's alone, as `access` says: who, and how the host knew them.)
         let by = self.acting(caller)?;
@@ -1426,9 +1500,13 @@ impl ArmadaEngine {
         }
         let waited = self.state_before_wait(&held);
         let mut from = None;
-        let now = self
+        let (now, taken) = self
             .db
-            .update_agent(tree_id, handle, |now| {
+            .update_agent_if(tree_id, handle, |now| {
+                // (A late report of its last run can have settled its conversation since.)
+                if handover_waits && !would_ask(now) {
+                    return false;
+                }
                 from = now.lineage.conversation_id.clone();
                 let at = now_ms().max(now.lineage.conversation_since_ms.unwrap_or_default().saturating_add(1));
                 match &chosen {
@@ -1458,8 +1536,12 @@ impl ArmadaEngine {
                 {
                     now.state = was;
                 }
+                true
             })
             .map_err(dbe)?;
+        if !taken {
+            return Err(handover_first());
+        }
         self.wait_over(&held);
         self.heard_over(&held.key);
         let _ = self.db.record_audit(caller.user.as_ref(), "session_use", &format!("{tree_id}/{handle}"), json!({ "from": from, "to": chosen }));

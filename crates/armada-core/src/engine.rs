@@ -121,7 +121,7 @@ use crate::conversations::{Finding, Held, Owner, RecordFile, Store};
 use crate::db::{Db, StoredAgent};
 use crate::harness::{
     backup_conversation, classify_screen, compact_command, find_slow_menu_choice, matches_allow_rule, named_key_bytes,
-    parse_context_usage, probe_conversation, set_effort_command, verify_resume_stage1_loaded, verify_resume_wrote,
+    parse_context_usage, set_effort_command, verify_resume_stage1_loaded, verify_resume_wrote,
 };
 use crate::jobs::JobRunner;
 use crate::redact::redact_text;
@@ -8936,10 +8936,7 @@ impl ArmadaEngine {
         // to resume: this start begins afresh, under a new id. One whose transcript is there
         // now did begin, hooks or none, and is resumed. 2026-12-07: it was resumed, and
         // stood as a resume mismatch.)
-        if stored.lineage.fresh_unconfirmed
-            && let Some(cid) = stored.lineage.conversation_id.clone()
-            && !probe_conversation(stored.manifest.cli, &store, &stored.manifest.cwd, &cid).found
-        {
+        if follow::never_began(&stored, &store) {
             stored.manifest.conversation_id = None;
             stored.lineage.conversation_id = None;
             stored.lineage.cli_session_id = None;

@@ -4862,3 +4862,289 @@ fn harness_fix12_a_handover_names_no_path_that_text_cannot_say() {
     }
     assert_eq!(outcomes, [("one that text can say", true, true, false), ("one that it can't", false, false, true)]);
 }
+
+/// b-1, a stopped Pi agent changed to Claude Code, started, and stopped again before its
+/// handover was given: its folder, its conversation, and the handover's id.
+fn changed_with_its_handover_waiting(eng: &Arc<ArmadaEngine>, dir: &Path) -> (PathBuf, String, String) {
+    let work = with_fake_claude(eng, dir, "exec sleep 3600", Default::default(), vec![]);
+    eng.agy_auth.override_cli(CliKind::Pi, dir.join("fake-claude"));
+    eng.db.update_agent("site", "b-1", |agent| agent.manifest.cli = CliKind::Pi).unwrap();
+    current(eng, RECORDED);
+    let changed = change_to_claude(eng);
+    assert!(changed.ok, "{changed:?}");
+    if eng.ptys.get("site", "b-1").is_none() {
+        let started = start(eng, "b-1");
+        assert!(started.ok, "{started:?}");
+    }
+    let first = eng.db.get_agent("site", "b-1").unwrap().lineage.conversation_id.unwrap();
+    claude_record(eng, &work, &first);
+    stop(eng, "b-1");
+    let handover = waiting_handover(eng).expect("its handover was given already");
+    (work, first, handover)
+}
+
+/// The id of the handover queued for b-1.
+fn waiting_handover(eng: &ArmadaEngine) -> Option<String> {
+    let waits = eng.db.handover_pending("site", "b-1").unwrap();
+    let queued = eng.db.list_undelivered_inbox("site", "b-1").unwrap().into_iter().find(|item| item.kind == InboxKind::HarnessHandover).map(|item| item.id);
+    assert_eq!(waits, queued.is_some());
+    queued
+}
+
+/// REPORTED, begun from conversation `from` by a `/clear` the daemon didn't hear.
+fn cleared_unheard(eng: &ArmadaEngine, work: &Path, from: &str) {
+    let path = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), REPORTED);
+    let begun = serde_json::json!({"type":"derived-from","sessions":[{"id":from,"via":"clear"}]});
+    let turn = serde_json::json!({"type":"user","sessionId":REPORTED,"message":{"role":"user","content":"Sort the pears"}});
+    std::fs::write(path, format!("{begun}\n{turn}\n")).unwrap();
+}
+
+/// A handover queued for `handle` of `tree`, as a harness change queues one: its id.
+fn queue_handover(eng: &ArmadaEngine, tree: &str, handle: &str) -> String {
+    let agent = eng.db.get_agent(tree, handle).unwrap();
+    let from = MessageEnvelope::Human { user: UserIdentity { handle: "dana".into(), display_name: "Dana".into(), email: String::new(), auth_level: AuthLevel::LocalPeer { uid: 1000 } }, place: None };
+    eng.db.commit_handover(&agent, &from, |_| format!("You are taking over as {handle}."), |_| {}).unwrap().1.id
+}
+
+#[test]
+fn handover_unsure_a_choice_frees_the_agent_and_its_handover_is_given_at_the_next_start() {
+    for chosen in [Some(REPORTED), None] {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, first, handover) = changed_with_its_handover_waiting(&eng, &dir);
+        cleared_unheard(&eng, &work, &first);
+
+        assert_eq!(start(&eng, "b-1").error_code.as_deref(), Some("conversation_to_choose"));
+        let used = choose(&eng, "b-1", chosen);
+        assert!(used.ok, "{chosen:?}: {used:?}");
+        let lineage = eng.db.get_agent("site", "b-1").unwrap().lineage;
+        assert_eq!((lineage.unsure, lineage.conversation_id.as_deref()), (None, chosen));
+        assert_eq!(waiting_handover(&eng).as_deref(), Some(&*handover), "the choice touched its handover");
+
+        // Its next run stands at a prompt, and takes the handover as its first message.
+        std::fs::write(dir.join("fake-claude"), format!("#!/bin/sh\n{ROADS_FAKE}\n")).unwrap();
+        let started = start(&eng, "b-1");
+        assert!(started.ok, "{chosen:?}: {started:?}");
+        let typed = || std::fs::read_to_string(work.join("b-1.log")).unwrap_or_default();
+        until("the line its handover comes with was typed", 75, &|| typed().contains(deliver::FIXED_LINE));
+        let argv = std::fs::read_to_string(work.join("b-1.argv")).unwrap();
+        let resumed = argv.lines().skip_while(|arg| *arg != "--resume").nth(1);
+        assert_eq!(resumed, chosen, "{argv}");
+        let given = hook(&eng, serde_json::json!({"hook_event_name":"UserPromptSubmit","prompt":deliver::FIXED_LINE})).unwrap_or_default();
+        eng.request_answered(true);
+        assert!(given.contains(&format!("id {handover}]")) && given.contains("You are taking over as b-1"), "{given}");
+        assert_eq!(waiting_handover(&eng), None);
+    }
+}
+
+#[test]
+fn handover_unsure_a_choice_waits_for_the_handover_unless_a_start_would_ask() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let (work, first, handover) = changed_with_its_handover_waiting(&eng, &dir);
+    let before = eng.db.get_agent("site", "b-1").unwrap().lineage;
+    for chosen in [Some(&*first), None] {
+        assert_eq!(choose(&eng, "b-1", chosen).error_code.as_deref(), Some("handover_waiting"));
+    }
+    assert_eq!(eng.db.get_agent("site", "b-1").unwrap().lineage, before);
+
+    // A start goes afresh, asking nothing, where the conversation it named never began.
+    cleared_unheard(&eng, &work, &first);
+    let transcript = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), &first);
+    std::fs::remove_file(transcript).unwrap();
+    assert!(before.fresh_unconfirmed);
+    assert_eq!(choose(&eng, "b-1", Some(REPORTED)).error_code.as_deref(), Some("handover_waiting"));
+
+    // Nobody has pressed Start, so its record isn't marked. A start would ask all the same.
+    claude_record(&eng, &work, &first);
+    let used = choose(&eng, "b-1", Some(REPORTED));
+    assert!(used.ok, "{used:?}");
+    assert_eq!(eng.db.get_agent("site", "b-1").unwrap().lineage.conversation_id.as_deref(), Some(REPORTED));
+    assert_eq!(waiting_handover(&eng), Some(handover));
+}
+
+#[test]
+fn handover_unsure_a_choice_is_refused_once_a_late_report_settles_the_conversation() {
+    for marked in [true, false] {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, first, handover) = changed_with_its_handover_waiting(&eng, &dir);
+        cleared_unheard(&eng, &work, &first);
+        if marked {
+            assert_eq!(start(&eng, "b-1").error_code.as_deref(), Some("conversation_to_choose"));
+        }
+        let (contended, waiting) = std::sync::mpsc::channel();
+        let settling = eng.lock_conversation_starts();
+        let (settled, used) = std::thread::scope(|scope| {
+            let (eng, first) = (&*eng, &*first);
+            let choosing = scope.spawn(move || {
+                crate::engine::follow::STARTS_CONTENDED.with(|hook| *hook.borrow_mut() = Some(Box::new(move || contended.send(()).unwrap())));
+                choose(eng, "b-1", Some(first))
+            });
+            waiting.recv_timeout(REACHED_WITHIN).unwrap();
+            // What a `/clear` followed late saves, with the same lock held.
+            let settled = eng
+                .db
+                .update_agent("site", "b-1", |agent| {
+                    let at = now_ms().max(agent.lineage.conversation_since_ms.unwrap_or_default() + 1);
+                    agent.lineage.moved_to(REPORTED, None, ConversationChange::Clear, at, CliKind::Claude);
+                    agent.lineage.conversation_since_ms = Some(at);
+                    agent.lineage.unsure = None;
+                })
+                .unwrap();
+            drop(settling);
+            (settled.lineage, choosing.join().unwrap())
+        });
+        assert_eq!(used.error_code.as_deref(), Some("handover_waiting"), "marked {marked}: {used:?}");
+        assert_eq!(eng.db.get_agent("site", "b-1").unwrap().lineage, settled);
+        assert_eq!(waiting_handover(&eng), Some(handover));
+    }
+}
+
+#[test]
+fn handover_unsure_a_choice_passes_over_a_report_that_cannot_be_checked() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let (work, sessions) = codex_agent(&eng, &dir);
+    let record = rollout(&sessions, 23, REPORTED, serde_json::json!({"id":REPORTED,"cwd":work}));
+    let day_before = sessions.join("2026/12/22");
+    assert!(start(&eng, "b-1").ok);
+    let handover = queue_handover(&eng, "site", "b-1");
+    readable(&day_before, false);
+    hooked(&eng, &agent_caller(&eng, "site", "b-1"), CliKind::Codex, serde_json::json!({"hook_event_name":"SessionStart","session_id":REPORTED,"transcript_path":record}));
+    let unread = started_again(&eng).0;
+    let used = choose(&eng, "b-1", None);
+    let kept = waiting_handover(&eng);
+    let next = next_start(&eng);
+    readable(&day_before, true);
+    assert_eq!(unread.as_deref(), Some("conversation_unread"));
+    assert!(used.ok, "{used:?}");
+    assert_eq!(kept, Some(handover));
+    assert_eq!(next, (None, None, None));
+}
+
+/// b-1, a Codex agent just started, a handover queued for it: a folder of its rollouts beside
+/// the one of REPORTED, its hook's report that it is in REPORTED, and the handover's id.
+fn codex_with_a_handover(eng: &Arc<ArmadaEngine>, dir: &Path) -> (PathBuf, serde_json::Value, String) {
+    let (work, sessions) = codex_agent(eng, dir);
+    let record = rollout(&sessions, 23, REPORTED, serde_json::json!({"id":REPORTED,"cwd":work}));
+    assert!(start(eng, "b-1").ok);
+    let report = serde_json::json!({"hook_event_name":"SessionStart","session_id":REPORTED,"transcript_path":record});
+    (sessions.join("2026/12/22"), report, queue_handover(eng, "site", "b-1"))
+}
+
+#[test]
+fn handover_unsure_a_choice_is_refused_once_its_unread_report_is_dealt_with() {
+    for anothers in [false, true] {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (day_before, report, handover) = codex_with_a_handover(&eng, &dir);
+        neighbour(&eng, CliKind::Codex, &dir.join("work"));
+        let caller = agent_caller(&eng, "site", "b-1");
+        let untold = eng.hold_end_tells();
+        let ((checking, checked, save), (choosing, unread, go_on)) = (pause(), pause());
+        let used = std::thread::scope(|scope| {
+            let eng = &*eng;
+            // The hook's own thread has checked the report, and is about to save REPORTED.
+            let hook = scope.spawn(move || {
+                crate::engine::hooks::AFTER_CODEX_ROLLOUT_LOOKUP.with(|hook| *hook.borrow_mut() = Some(checking));
+                hooked(eng, &caller, CliKind::Codex, report);
+            });
+            checked.recv_timeout(REACHED_WITHIN).unwrap();
+            if anothers {
+                assert!(choose(eng, "fork-one", Some(REPORTED)).ok);
+            }
+            readable(&day_before, false);
+            ends_by_itself(eng);
+            let choice = scope.spawn(move || {
+                crate::engine::follow::AFTER_LAST_RUN_HEARD.with(|hook| *hook.borrow_mut() = Some(choosing));
+                choose(eng, "b-1", None)
+            });
+            unread.recv_timeout(REACHED_WITHIN).unwrap();
+            save.send(()).unwrap();
+            hook.join().unwrap();
+            go_on.send(()).unwrap();
+            choice.join().unwrap()
+        });
+        readable(&day_before, true);
+        drop(untold);
+        assert_eq!(used.error_code.as_deref(), Some("handover_waiting"), "another's {anothers}: {used:?}");
+        assert_eq!(waiting_handover(&eng), Some(handover));
+        // A start resumes REPORTED, or begins afresh where that is another agent's now.
+        assert_eq!(next_start(&eng), if anothers { (None, None, None) } else { followed() });
+    }
+}
+
+#[test]
+fn handover_unsure_a_refused_choice_drops_no_report_whose_sender_is_looked_for() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let (_, report, handover) = codex_with_a_handover(&eng, &dir);
+    let caller = agent_caller(&eng, "site", "b-1");
+    let (looking, looked, go_on) = pause();
+    let used = std::thread::scope(|scope| {
+        let eng = &*eng;
+        let hook = scope.spawn(move || {
+            crate::engine::follow::AFTER_REPORT_PROBE.with(|hook| *hook.borrow_mut() = Some(looking));
+            hooked(eng, &caller, CliKind::Codex, report);
+        });
+        looked.recv_timeout(REACHED_WITHIN).unwrap();
+        stop(eng, "b-1");
+        let used = choose(eng, "b-1", None);
+        go_on.send(()).unwrap();
+        hook.join().unwrap();
+        used
+    });
+    assert_eq!(used.error_code.as_deref(), Some("handover_waiting"), "{used:?}");
+    assert_eq!(waiting_handover(&eng), Some(handover));
+    assert_eq!(next_start(&eng), followed());
+}
+
+#[test]
+#[ignore = "live: private account host and a stand-in Claude terminal"]
+fn handover_unsure_a_managed_choice_its_start_would_refuse_changes_nothing() {
+    let Some(root) = isolated_pool("harness_change_tests::handover_unsure_a_managed_choice_its_start_would_refuse_changes_nothing", &["private"]) else { return };
+    let (eng, managed, _saved) = managed_engine(&root, CliKind::Claude);
+    eng.agy_auth.override_cli(CliKind::Claude, write_fake_script(&root, "claude", "#!/bin/sh\nexec cat\n"));
+    let work = root.join("work").to_string_lossy().into_owned();
+    std::fs::create_dir(&work).unwrap();
+    let ask_of = |request| ask(&eng, &CallerContext::operator(), request);
+    assert!(ask_of(Request::AgentUpsert { manifest: AgentManifest::minimal("t", "kim", CliKind::Claude, &work), start_now: false }).ok);
+    let start = || ask_of(Request::AgentStart { tree_id: "t".into(), handle: "kim".into() });
+    let choose = |id: Option<&str>| ask_of(Request::SessionUse { tree_id: "t".into(), handle: "kim".into(), conversation_id: id.map(str::to_owned), conversation_cli: None });
+    let lineage = || eng.db.get_agent("t", "kim").unwrap().lineage;
+    eng.db
+        .update_agent("t", "kim", |agent| {
+            agent.lineage.conversation_id = Some(RECORDED.into());
+            agent.lineage.conversation_cli = Some(CliKind::Claude);
+            agent.lineage.conversation_since_ms = Some(0);
+        })
+        .unwrap();
+    queue_handover(&eng, "t", "kim");
+    let records = managed.join("projects").join(crate::harness::claude_project_key(&work));
+    std::fs::create_dir_all(&records).unwrap();
+    let turn = |id: &str| format!("{}\n", serde_json::json!({"type":"user","sessionId":id,"message":{"role":"user","content":"Sort the pears"}}));
+    std::fs::write(records.join(format!("{RECORDED}.jsonl")), turn(RECORDED)).unwrap();
+    // Cut off before its first turn: Claude Code wrote only what it was begun from.
+    let (cleared, begun) = (records.join(format!("{REPORTED}.jsonl")), format!("{}\n", serde_json::json!({"type":"derived-from","sessions":[{"id":RECORDED,"via":"clear"}]})));
+    std::fs::write(&cleared, &begun).unwrap();
+    let asked = start();
+    assert_eq!(asked.error_code.as_deref(), Some("conversation_to_choose"), "{asked:?}");
+
+    let before = lineage();
+    let refused = choose(Some(REPORTED));
+    assert_eq!((refused.error_code.as_deref(), refused.error.as_deref()), (Some("not_its_conversation"), Some(crate::conversations::MANAGED_UNVERIFIED)));
+    assert_eq!(lineage(), before);
+    // With its first turn written it can be chosen.
+    std::fs::write(&cleared, begun + &turn(REPORTED)).unwrap();
+    let taken = choose(Some(REPORTED));
+    assert!(taken.ok, "{taken:?}");
+    // So can beginning afresh, from where the refusal left it, and the agent starts.
+    eng.db.update_agent("t", "kim", |agent| agent.lineage = before).unwrap();
+    let afresh = choose(None);
+    assert!(afresh.ok, "{afresh:?}");
+    let started = start();
+    assert!(started.ok, "{started:?}");
+    assert!(eng.db.handover_pending("t", "kim").unwrap());
+    assert!(ask_of(Request::AgentStop { tree_id: "t".into(), handle: "kim".into(), tree_subtree: false }).ok);
+}

@@ -59394,7 +59394,25 @@ in it is a fixture, a demo or a painted stand-in):
   standing reminders. The handover gives those reminders once. Their
   pinned originals stay available for later compactions. If the new
   harness fails to start, Start can retry it with the handover still
-  waiting. Pi’s handover waits for its empty editor and context footer.
+  waiting. Until the handover is given, `SessionUse` is refused with
+  `handover_waiting`, since the next start gives it first. The
+  exception is an agent whose start would ask a person to choose a
+  conversation: its record is marked unsure, its Claude Code records
+  show a `/clear` the daemon didn’t hear, or its Codex report couldn’t
+  be checked (`conversation_unread`). A `/clear` doesn’t count where the
+  conversation it left never began (`follow::never_began`), because a
+  start replaces that one and asks nothing. The choice is taken, and
+  the handover stays queued for the next start. `session_use` first
+  settles what the last run reported, as a start does, but it leaves a
+  report waiting while its sender is still looked for. Only a start or
+  a saved choice drops that one. As it saves, it checks its reason
+  again without reading the disk: the record must still be marked
+  unsure, or still name the conversation the reason was found for, and
+  an unread report must still wait. If not, the choice is refused and
+  not saved. With a managed account, a conversation the managed start
+  would refuse (`managed_record`) can’t be chosen, whether or not a
+  handover waits.
+  Pi’s handover waits for its empty editor and context footer.
   If writing the transcript copy fails after Stop, the old harness and
   conversation stay recorded on the stopped agent.
   Changing harness does not resume the old conversation. When its
