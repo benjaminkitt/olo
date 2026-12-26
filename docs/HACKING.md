@@ -21402,7 +21402,22 @@ Screens' Export Video uses too).
   destination is split into folder and name at its last `/` as spelled,
   not as `Path` tidies it: one ending in `/`, `/.` or `..`, or empty,
   names no file and is refused (EISDIR) before anything is made, so
-  `--to Trip.mp4/` never replaces Trip.mp4. The recording is opened
+  `--to Trip.mp4/` never replaces Trip.mp4. So is a folder at the name,
+  a link to a folder, and a link that can't be followed. An export over
+  a file keeps that file's ordinary permissions (`rwx`, no special
+  bits), but doesn't copy an ACL. The part is `0600` while it is written
+  and gets them just before it is put in place. They are read again
+  then, so a file made private meanwhile stays private. The checks for a
+  cancel, the part's name and its folder come before that, so a part
+  that fails one isn't opened to others. They are made again after it,
+  as its sync can take a while. If the old file's permissions
+  change after each of three syncs, the export fails (EAGAIN). Where the
+  name is a link, the export replaces the link and takes the permissions
+  of the file it leads to, as the Viewer's saves do (`Entry::mode`). A
+  new file, or one over a link to nothing, is as open as any other new
+  file there. A GIF's video is always `0600`. A filesystem that ignores
+  mode bits, such as a FAT or CIFS mount with fixed permissions, can't
+  keep the part or that video private. The recording is opened
   once (`O_NONBLOCK`, a regular file or refused) and every pass reads
   it through that descriptor, so another file renamed over it
   meanwhile gives the export none of its pictures, sound or marks. A
