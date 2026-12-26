@@ -462,11 +462,16 @@ pub fn parts(local: i64) -> (u32, u32, usize, u32) {
     ((secs / 3600) as u32, ((secs % 3600) / 60) as u32, weekday, day)
 }
 
-/// "Sat 15, 14:00".
+/// "Sat 15, 14:00", on the clock the person chose.
 fn when(local: i64) -> String {
+    when_on(local, crate::clock::twenty_four_hour())
+}
+
+/// [`when`] on a 24-hour clock or a 12-hour one.
+fn when_on(local: i64, h24: bool) -> String {
     let (h, m, _, _) = parts(local);
     let day = super::month::Day::from_number(local.div_euclid(86_400));
-    crate::clock::with_time(&day_label(day), &crate::clock::time(h, m, None, crate::clock::twenty_four_hour()))
+    crate::clock::with_time(&day_label(day), &crate::clock::time(h, m, None, h24))
 }
 
 /// A short weekday and its day of the month, as on the timeline.
@@ -1030,7 +1035,11 @@ mod tests {
         assert_eq!(parts(t), (0, 0, 6, 14));
         assert_eq!(parts(t + 14 * 3600 + 30 * 60), (14, 30, 6, 14));
         assert_eq!(parts(t - 1), (23, 59, 5, 13));
-        assert_eq!(when(t + 3600), "Sat 14, 1:00 AM");
+        // (Each clock by name, not the one set: the kit's tests take the
+        // clock setting of the Olo desktop they run in, through
+        // `$OLO_SOCKET`, and a 24-hour one failed this.)
+        assert_eq!(when_on(t + 3600, false), "Sat 14, 1:00 AM");
+        assert_eq!(when_on(t + 3600, true), "Sat 14, 01:00");
     }
 
     #[test]
