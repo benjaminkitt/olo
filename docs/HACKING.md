@@ -10353,6 +10353,14 @@ monitor on one connector only, the last where its EDID named it. If its
 EDID comes on another connector while a display is only taken for it,
 that display goes by its connector again and keeps its windows
 (`monitor_confirmed`).
+
+Two DRM cards can each have a connector called `DP-1`. The first keeps
+`DP-1`. The other gets its card number in the output name, for example
+`DP-1-card2`. The monitors file remembers the first card for this login,
+so unplugging a display or reloading app_server leaves the names alone.
+For EDID and backlight lookups, use the card and the kernel connector
+name (`card2-DP-1` in sysfs).
+
 A monitor that takes its picture in tiles (a 5K or 6K display over two
 DisplayPort streams: Apple's Studio Display, LG's UltraFine 5K) is a
 connector per tile, each with the kernel's `TILE` property; most offer
@@ -38040,8 +38048,15 @@ on_event)` (a window from `build` on every output, each on a looper of
 its own, and on any added while locked; `on_event`, on the app's
 looper, hears `Locked` once, `Outputs` when the windows covering
 outputs changed, `Finished` if refused, each with those windows) and
-`olo_kit::unlock_session()` (app_server has been told by the time it
-returns; then quit). The lock itself (who is asked, what was answered)
+`olo_kit::unlock_session()` (it tells app_server before it returns, so
+the locker can quit). Each lock window takes the output's arrival number
+from `display_arrivals`. Unplugging and plugging a display back in gives
+it a new number even while its old window is closing. Older servers can
+give two outputs the same name. Both still get a lock window, and if
+that name gets the password box, both show it because either can have
+the keyboard.
+
+The lock itself (who is asked, what was answered)
 is kept on the app's looper, apart from any window: each screen is told
 what to show (`ScreenMsg::Shown`) and says what was typed through
 `olo_kit::proxy()`. The panel with the password box goes on the main

@@ -100,6 +100,8 @@ zbus = { version = "5.19", default-features = false, features = ["blocking-api",
 smol = "2"
 # A Wayland client that drops text onto its own window.
 olo-interface.workspace = true
+# The kit's lock windows on a pair of displays with the same name.
+olo-kit.workspace = true
 # DRM modes made in tests (`keep_current_modes`' timings).
 drm-ffi = "0.9"
 # Runs touchpad.lua against scripted frames (touch_filter's tests).

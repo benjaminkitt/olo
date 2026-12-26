@@ -452,16 +452,12 @@ impl Lock {
         }
     }
 
-    /// Whether the screen at `i` shows the panel: the one on the first
-    /// display in `desktop` that has a window (the main display, unless
-    /// it is dark), or, until app_server has said which displays those
-    /// are, every screen (the first may be switched off). app_server
-    /// gives the keyboard to the window on the same display.
+    /// Show the panel on the first visible display with a window, or
+    /// everywhere until app_server tells us which displays are visible.
+    /// Older servers can give two outputs the same name. Either can
+    /// have the keyboard, so both need the field.
     fn has_panel(&self, i: usize) -> bool {
-        match self.desktop.iter().find_map(|name| self.screens.iter().position(|(output, _)| output == name)) {
-            Some(first) => i == first,
-            None => true,
-        }
+        self.desktop.iter().find(|name| self.screens.iter().any(|(output, _)| output == *name)).is_none_or(|name| self.screens[i].0 == *name)
     }
 
     fn message(&mut self, msg: Msg) {

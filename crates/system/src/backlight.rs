@@ -22,20 +22,30 @@ fn read(path: &Path) -> Option<String> {
 }
 
 /// A Studio Display's backlight, for example, sits below card2-DP-1.
-fn kernel_connector(dir: &Path) -> Option<String> {
+fn kernel_connector(dir: &Path) -> Option<(u32, String)> {
     let real = std::fs::canonicalize(dir).ok()?;
     let parent = real.parent()?.file_name()?.to_str()?;
     let (card, connector) = parent.strip_prefix("card")?.split_once('-')?;
-    card.parse::<u32>().ok()?;
-    Some(connector.to_owned())
+    Some((card.parse().ok()?, connector.to_owned()))
 }
 
 fn built_in(connector: &str) -> bool {
     ["eDP", "LVDS", "DSI"].iter().any(|p| connector.starts_with(p))
 }
 
+fn panel_name(value: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    let connector = match value.split_once("-card") {
+        Some((name, card)) if digits(card) && card.parse::<u32>().is_ok() => name,
+        Some(_) => return false,
+        None => value,
+    };
+    matches!(connector.split_once('-'), Some(("DSI" | "LVDS" | "eDP", number)) if digits(number))
+}
+
 struct Device {
     light: Backlight,
+    card: Option<u32>,
     connector: Option<String>,
     mapped: bool,
     marked: bool,
@@ -54,16 +64,13 @@ impl Device {
         // A DSI host can have no connector in its sysfs path. A local
         // rule can fill in the missing name. Keep a kernel association.
         let record = std::fs::read_to_string(data.join(format!("+backlight:{name}"))).unwrap_or_default();
-        let mut connector = kernel_connector(&dir);
+        let (card, mut connector) = kernel_connector(&dir).unzip();
         let mut mapped = false;
         let mut marked = false;
         for line in record.lines() {
             if let Some(value) = line.strip_prefix("E:OLO_CONNECTOR=")
                 && connector.is_none()
-                && let Some((kind, number)) = value.rsplit_once('-')
-                && matches!(kind, "DSI" | "LVDS" | "eDP")
-                && !number.is_empty()
-                && number.bytes().all(|c| c.is_ascii_digit())
+                && panel_name(value)
             {
                 connector = Some(value.to_owned());
                 mapped = true;
@@ -71,7 +78,7 @@ impl Device {
             marked |= line == "E:OLO_INTERNAL=1";
         }
         let light = Backlight { name, max, subsystem: "backlight", dir };
-        Some(Self { light, connector, mapped, marked, rank })
+        Some(Self { light, card, connector, mapped, marked, rank })
     }
 }
 
@@ -100,7 +107,7 @@ impl Backlights {
         devices.sort_by(|a, b| (a.rank, &a.light.name).cmp(&(b.rank, &b.light.name)));
         let mut marks = devices.iter().enumerate().filter(|(_, d)| d.marked && d.connector.as_deref().is_some_and(built_in));
         let primary = match (marks.next(), marks.next()) {
-            (Some((index, device)), None) if devices.iter().filter(|d| d.connector == device.connector).count() == 1 => Some(index),
+            (Some((index, device)), None) if devices.iter().filter(|d| d.card == device.card && d.connector == device.connector).count() == 1 => Some(index),
             _ => None,
         };
         Self { devices, primary }
@@ -111,19 +118,55 @@ impl Backlights {
         self.devices.get(self.primary?)?.connector.as_deref()
     }
 
-    pub fn internal(&self) -> Option<&Backlight> {
-        let device = match self.primary {
-            Some(index) => &self.devices[index],
+    fn internal_devices(&self) -> impl Iterator<Item = &Device> {
+        let candidates = match self.primary {
+            Some(index) => &self.devices[index..=index],
             // During discovery one rule can arrive before the other.
             // Do not apply one panel's saved level to an arbitrary device.
-            None if self.devices.iter().any(|d| d.mapped || (d.marked && d.connector.as_deref().is_none_or(built_in))) => return None,
-            None => self.devices.iter().find(|d| d.connector.as_deref().is_none_or(built_in))?,
+            None if self.devices.iter().any(|d| d.mapped || (d.marked && d.connector.as_deref().is_none_or(built_in))) => &[],
+            None => self.devices.as_slice(),
         };
-        Some(&device.light)
+        candidates.iter().filter(|d| d.connector.as_deref().is_none_or(built_in))
+    }
+
+    pub fn internal(&self) -> Option<&Backlight> {
+        self.internal_devices().next().map(|d| &d.light)
+    }
+
+    /// Pick the default backlight from the connected panels. A kernel
+    /// device can outlive its panel, even on a card with no outputs left.
+    /// Only a device with no connector can serve an arbitrary panel.
+    pub fn internal_for<'a>(&self, panels: impl Iterator<Item = (&'a str, Option<(u32, &'a str)>)> + Clone) -> Option<(&'a str, &Backlight)> {
+        for device in self.internal_devices() {
+            for (output, drm) in panels.clone() {
+                let light = match drm {
+                    Some((card, connector)) => self.for_output(output, card, connector),
+                    None if device.card.is_none() => self.for_connector(output),
+                    None => continue,
+                };
+                if device.connector.is_none() || light == Some(&device.light) {
+                    return Some((output, &device.light));
+                }
+            }
+        }
+        None
     }
 
     pub fn for_connector(&self, connector: &str) -> Option<&Backlight> {
-        let mut matches = self.devices.iter().filter(|d| d.connector.as_deref() == Some(connector));
+        self.find(connector, |d| d.connector.as_deref() == Some(connector))
+    }
+
+    /// Kernel backlights belong to one card. A local OLO_CONNECTOR
+    /// rule without a kernel path names the output directly.
+    pub fn for_output(&self, output: &str, card: u32, connector: &str) -> Option<&Backlight> {
+        self.find(connector, |d| match d.card {
+            Some(c) => c == card && d.connector.as_deref() == Some(connector),
+            None => d.connector.as_deref() == Some(output),
+        })
+    }
+
+    fn find(&self, connector: &str, matches: impl Fn(&Device) -> bool) -> Option<&Backlight> {
+        let mut matches = self.devices.iter().filter(|d| matches(d));
         let first = matches.next()?;
         if built_in(connector) && matches.next().is_some() {
             return None;
@@ -333,6 +376,55 @@ mod tests {
             }
         }
         (root, class, run)
+    }
+
+    #[test]
+    fn a_backlight_stays_on_its_card_when_connector_names_match() {
+        let (root, class, run) = thor(true);
+        for card in [0, 2] {
+            let light = format!("display{card}");
+            let dir = root.path().join(format!("card{card}-DP-1")).join(&light);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("max_brightness"), "100").unwrap();
+            std::os::unix::fs::symlink(&dir, class.join(light)).unwrap();
+        }
+        let lights = Backlights::read_from(&class, &run.join("data"));
+        assert_eq!(lights.for_output("DP-1", 2, "DP-1").unwrap().name, "display2");
+        assert_eq!(lights.for_output("DP-1-card0", 0, "DP-1").unwrap().name, "display0");
+        assert_eq!(lights.for_output("DP-1-card1", 1, "DP-1"), None);
+        assert_eq!(lights.for_output("DSI-1-card0", 0, "DSI-1"), None);
+    }
+
+    #[test]
+    fn a_rule_can_name_a_panel_with_a_card_suffix() {
+        let (_root, class, run) = thor(true);
+        let data = run.join("data");
+        let record = data.join("+backlight:ae96000.dsi.0");
+        std::fs::write(&record, "E:OLO_CONNECTOR=DSI-1-card2\nE:OLO_INTERNAL=1\n").unwrap();
+        let lights = Backlights::read_from(&class, &data);
+        assert_eq!(lights.primary_connector(), Some("DSI-1-card2"));
+        assert_eq!(lights.for_output("DSI-1-card2", 2, "DSI-1").unwrap().name, "ae96000.dsi.0");
+        assert_eq!(lights.for_output("DSI-1", 0, "DSI-1").unwrap().name, "ae94000.dsi.0");
+        for invalid in ["DSI-1-card", "DSI-1-card+2", "DSI-1-card2-extra", "DSI--card2", "DP-1-card2"] {
+            std::fs::write(&record, format!("E:OLO_CONNECTOR={invalid}\nE:OLO_INTERNAL=1\n")).unwrap();
+            assert_eq!(Backlights::read_from(&class, &data).primary_connector(), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn two_claims_on_the_same_panel_are_ambiguous() {
+        let (root, class, run) = thor(false);
+        let data = run.join("data");
+        for name in ["first", "second"] {
+            let dir = root.path().join("card2-eDP-1").join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("max_brightness"), "100").unwrap();
+            std::os::unix::fs::symlink(dir, class.join(name)).unwrap();
+        }
+        std::fs::write(data.join("+backlight:first"), "E:OLO_INTERNAL=1\n").unwrap();
+        let lights = Backlights::read_from(&class, &data);
+        assert_eq!(lights.internal(), None);
+        assert_eq!(lights.for_output("eDP-1-card2", 2, "eDP-1"), None);
     }
 
     #[test]

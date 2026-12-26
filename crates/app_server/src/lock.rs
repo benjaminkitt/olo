@@ -476,6 +476,74 @@ impl<B: Backend + 'static> SessionLockHandler for AnvilState<B> {
 
 #[cfg(all(test, feature = "udev"))]
 #[test]
+#[ignore = "live: the kit draws lock windows on a software Wayland display"]
+fn the_kit_covers_both_outputs_with_the_same_name() {
+    use crate::test_panels::{Rig, TestBackend, isolated};
+    use olo_interface::{Cx, Element, IntoElement as _, SessionLockEvent, Styled as _, View, div};
+    use std::{os::fd::OwnedFd, process::Command};
+
+    struct Cover;
+    impl View for Cover {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<'_, '_, Self>) -> Element {
+            div().size_full().into_element()
+        }
+    }
+
+    const TEST: &str = "lock::the_kit_covers_both_outputs_with_the_same_name";
+    if std::env::var("OLO_TEST_LOCKER").is_ok_and(|pid| pid == std::os::unix::process::parent_id().to_string()) && std::env::var("WAYLAND_SOCKET").as_deref() == Ok("0") {
+        return olo_interface::run("olo.test.lock", |app| {
+            olo_kit::lock_session(
+                app,
+                |_, _| Cover,
+                |event, _, _| {
+                    if event == SessionLockEvent::Finished {
+                        olo_interface::quit();
+                    }
+                },
+            )
+            .unwrap();
+        });
+    }
+    isolated(TEST, || {
+        let mut rig = Rig::start();
+        // An older app_server could publish the same name on two cards.
+        let panel = rig.panels[0].clone();
+        let twin = Output::new(panel.name(), panel.physical_properties());
+        twin.change_current_state(panel.current_mode(), None, None, None);
+        let _global = twin.create_global::<AnvilState<TestBackend>>(&rig.state.display_handle);
+        rig.state.space.map_output(&twin, (1280, 0));
+        let mut locker = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--ignored", "--nocapture"])
+            .env("OLO_TEST_LOCKER", std::process::id().to_string())
+            .env("WAYLAND_SOCKET", "0")
+            .env("VK_LOADER_DRIVERS_SELECT", "lvp*")
+            .env("VK_IMPLICIT_LAYER_PATH", std::env::temp_dir())
+            .env("MESA_SHADER_CACHE_DISABLE", "true")
+            .env("LP_NUM_THREADS", "2")
+            .stdin(OwnedFd::from(rig.locker()))
+            .spawn()
+            .unwrap();
+        let mut covered = |rig: &mut Rig| {
+            assert!(locker.try_wait().unwrap().is_none(), "the compositor disconnected the locker");
+            rig.state.lock.locked() && rig.state.lock_covers_outputs()
+        };
+        rig.until("missing lock window", &mut covered);
+        let kept = rig.state.lock.surface_for(&twin).unwrap().clone();
+        let first = rig.state.lock.surface_for(&panel).unwrap().clone();
+        assert_ne!(kept, first);
+        rig.state.plug_display(&panel.name(), false).unwrap();
+        rig.state.plug_display(&panel.name(), true).unwrap();
+        rig.until("the returning display has no new lock window", |rig| covered(rig) && rig.state.lock.surface_for(&panel) != Some(&first));
+        assert_eq!(rig.state.lock.surface_for(&twin), Some(&kept));
+        rig.state.lock.surfaces[0].0.ext_session_lock().finished();
+        rig.until("the locker missed the end of the lock", |_| locker.try_wait().unwrap().is_some());
+        assert!(locker.wait().unwrap().success());
+    });
+}
+
+#[cfg(all(test, feature = "udev"))]
+#[test]
 fn never_keeps_manual_locks_and_their_sleep_guard_across_reload() {
     use crate::test_panels::{Rig, isolated_with_env};
     use olo_protocol::{Reply, Request};

@@ -1513,16 +1513,12 @@ impl LinuxClient for WaylandClient {
             }
             _ => None,
         };
-        // Olo: a lock surface covers an output (by name, or the first)
-        // of the session's lock.
+        // The output may have gone while the window's looper started.
+        // Another output with the same name has its own lock window.
         let session_lock = if params.kind == crate::WindowKind::SessionLock {
             let lock = state.session_lock.clone().context("lock_session first")?;
-            let output = state
-                .outputs
-                .iter()
-                .find(|(_, o)| params.session_lock_output.is_none() || o.name == params.session_lock_output)
-                .and_then(|(id, _)| state.wl_outputs.get(id).cloned())
-                .context("no such output")?;
+            let arrival = params.session_lock_output.context("missing lock output")?;
+            let output = state.outputs.iter().find(|(_, o)| o.arrival == arrival).and_then(|(id, _)| state.wl_outputs.get(id).cloned()).context("no such output")?;
             Some((lock, output))
         } else {
             None

@@ -25,6 +25,7 @@ pub struct ExtLockSurfaceUserData {
     // `ExtSessionLockSurfaceV1`. So this reference needs to be weak to avoid a
     // cycle.
     pub(crate) surface: Weak<WlSurface>,
+    pub(super) lock: Weak<ExtSessionLockV1>,
     pub(super) done: Arc<AtomicBool>,
 }
 
@@ -79,6 +80,7 @@ where
         _resource: &ExtSessionLockSurfaceV1,
     ) {
         if let Ok(surface) = self.surface.upgrade() {
+            super::SessionLockState::release_output(&self.lock, &surface);
             compositor::with_states(&surface, |states| {
                 let mut attributes = states
                     .data_map
@@ -198,7 +200,7 @@ impl LockSurface {
     /// Check if the surface is still alive.
     #[inline]
     pub fn alive(&self) -> bool {
-        self.surface.alive()
+        self.surface.alive() && self.shell_surface.is_alive()
     }
 
     /// Returns the lock instance this surface is associated with.

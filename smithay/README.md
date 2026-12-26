@@ -27,6 +27,11 @@ What Olo changed, so far (see "Every frame on time" in
   behind features nothing turns on: not built, kept so the tree stays
   upstream's to merge with (their optional `x11rb` is why that name is
   still in Cargo.lock, in no build).
+- A session lock can cover each `wl_output` global once, even if the
+  client binds it twice. Destroying the lock role or its `wl_surface`
+  frees the output for another lock window. When app_server publishes
+  a panel again after the lid opens, the locker can cover the new
+  global while its previous window closes.
 - When a client destroys a window icon's buffer before the icon,
   upstream sends the fatal `no_buffer` error. Olo drops that buffer,
   keeps the icon's name and other sizes, and warns once per icon.

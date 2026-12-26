@@ -358,6 +358,7 @@ dependencies = [
  "olo-hvif",
  "olo-images",
  "olo-interface",
+ "olo-kit",
  "olo-kit-base",
  "olo-login-key",
  "olo-palm",

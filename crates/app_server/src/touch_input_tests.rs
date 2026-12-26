@@ -1129,6 +1129,109 @@ pub(super) fn lock_cycle_last(rig: &mut Rig, start: impl FnOnce(&mut Rig), locke
     assert!(rig.state.overview.is_none() && !rig.state.hints.active(), "an overlay survived unlock");
 }
 
+/// A locker can replace a window as soon as either its lock role or
+/// its wl_surface goes away. Destroying the other half later must leave
+/// the replacement alone.
+#[test]
+fn a_lock_window_can_be_replaced_in_either_destruction_order() {
+    isolated("input_handler::touch_input_tests::a_lock_window_can_be_replaced_in_either_destruction_order", || {
+        let mut rig = Rig::start();
+        let connection = Connection::from_socket(rig.locker()).unwrap();
+        let mut queue = connection.new_event_queue();
+        let qh = queue.handle();
+        let mut client = Client::default();
+        let _registry = connection.display().get_registry(&qh, ());
+        let mut sync = |rig: &mut Rig, client: &mut Client| Window::roundtrip(rig, &connection, &mut queue, client);
+        sync(&mut rig, &mut client);
+        sync(&mut rig, &mut client);
+        let lock = client.locker.as_ref().unwrap().lock(&qh, ());
+        let compositor = client.compositor.clone().unwrap();
+        let output = client.outputs.values().find(|o| o.name == rig.panels[0].name()).unwrap().wl.clone();
+        let cover = || {
+            let surface = compositor.create_surface(&qh, ());
+            let role = lock.get_lock_surface(&surface, &output, &qh, ());
+            (surface, role)
+        };
+        let (first, first_role) = cover();
+        sync(&mut rig, &mut client);
+        assert!(rig.state.lock.surface_for(&rig.panels[0]).is_some());
+        first_role.destroy();
+        sync(&mut rig, &mut client);
+        assert!(rig.state.lock.surface_for(&rig.panels[0]).is_none(), "the destroyed role still takes input");
+        let (second, second_role) = cover();
+        first.destroy();
+        sync(&mut rig, &mut client);
+        assert!(rig.state.lock.surface_for(&rig.panels[0]).is_some());
+        second.destroy();
+        let (third, third_role) = cover();
+        second_role.destroy();
+        sync(&mut rig, &mut client);
+        assert!(rig.state.lock.surface_for(&rig.panels[0]).is_some());
+
+        // Opening the lid republishes the same panel. The old window
+        // can still be closing when the locker covers the new global.
+        let panel = rig.panels[0].name();
+        rig.state.plug_display(&panel, false).unwrap();
+        rig.state.plug_display(&panel, true).unwrap();
+        sync(&mut rig, &mut client);
+        sync(&mut rig, &mut client);
+        let returned = &client.outputs.values().find(|o| o.name == panel).unwrap().wl;
+        assert_ne!(returned, &output);
+        let surface = compositor.create_surface(&qh, ());
+        let _role = lock.get_lock_surface(&surface, returned, &qh, ());
+        third_role.destroy();
+        third.destroy();
+        sync(&mut rig, &mut client);
+        assert!(rig.state.lock.surface_for(&rig.panels[0]).is_some());
+        assert!(rig.state.lock.locked());
+        lock.unlock_and_destroy();
+        sync(&mut rig, &mut client);
+        assert!(!rig.state.lock.locked());
+    });
+}
+
+#[test]
+fn two_bindings_of_one_output_cannot_take_two_live_lock_windows() {
+    use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_v1::Error;
+
+    isolated("input_handler::touch_input_tests::two_bindings_of_one_output_cannot_take_two_live_lock_windows", || {
+        let mut rig = Rig::start();
+        let connection = Connection::from_socket(rig.locker()).unwrap();
+        let mut queue = connection.new_event_queue();
+        let qh = queue.handle();
+        let mut client = Client::default();
+        let registry = connection.display().get_registry(&qh, ());
+        Window::roundtrip(&mut rig, &connection, &mut queue, &mut client);
+        let (&global, output) = client.outputs.iter().next().unwrap();
+        let other = registry.bind(global, 4, &qh, global);
+        let lock = client.locker.as_ref().unwrap().lock(&qh, ());
+        for wl in [&output.wl, &other] {
+            let surface = client.compositor.as_ref().unwrap().create_surface(&qh, ());
+            lock.get_lock_surface(&surface, wl, &qh, ());
+        }
+        let before = client.synced;
+        connection.display().sync(&qh, ());
+        queue.flush().unwrap();
+        rig.until("no answer to the second lock request", |_| {
+            if let Some(guard) = queue.prepare_read()
+                && ready(guard.connection_fd().as_raw_fd(), 0)
+                && guard.read().is_err()
+            {
+                return true;
+            }
+            queue.dispatch_pending(&mut client).unwrap();
+            assert_eq!(client.synced, before, "the compositor accepted a second lock window");
+            false
+        });
+        let error = connection.protocol_error().unwrap();
+        assert_eq!(error.object_interface, "ext_session_lock_v1");
+        assert_eq!(error.code, Error::DuplicateOutput as u32);
+        assert!(rig.state.lock.locked(), "disconnecting the locker unlocked the session");
+        rig.until("the disconnected locker still owns a window", |rig| rig.state.lock.surfaces().next().is_none());
+        lock_cycle(&mut rig, |rig| assert!(rig.state.lock.locked()), |rig| assert_eq!(rig.state.lock.surfaces().count(), 1));
+    });
+}
+
 /// Locked, with a lock window on every display, as olo-lock covers them:
 /// the keyboard goes to the window with the password box. olo-lock puts
 /// the box on the first display `olo_protocol::password_displays` lists,

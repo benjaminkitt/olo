@@ -2174,11 +2174,11 @@ impl Unidentified {
     /// Those whose EDID `read` finds now, each with the output it is for:
     /// the one `shown` on its connector. One that shows nothing any more,
     /// or has been looked at for a minute, is let go.
-    fn told<T>(&mut self, shown: impl Fn(&str) -> Option<Output>, mut read: impl FnMut(connector::Handle, &str) -> Option<T>) -> Vec<(Output, T)> {
+    fn told<T>(&mut self, shown: impl Fn(&str) -> Option<Output>, mut read: impl FnMut(connector::Handle, &Output) -> Option<T>) -> Vec<(Output, T)> {
         let mut told = Vec::new();
         self.displays.retain(|(handle, name, since)| {
             let Some(output) = shown(name).filter(|_| since.elapsed() < Duration::from_secs(60)) else { return false };
-            let Some(found) = read(*handle, name) else { return true };
+            let Some(found) = read(*handle, &output) else { return true };
             told.push((output, found));
             false
         });
@@ -2757,10 +2757,10 @@ impl AnvilState<UdevData> {
         let Some(device) = self.backend_data.backends.get_mut(&node) else { return false };
         let drm = device.drm_output_manager.device();
         let shown = |name: &str| device.surfaces.values().map(|s| &s.output).find(|o| o.name() == name).cloned();
-        let told = device.unidentified.told(shown, |handle, name| {
+        let told = device.unidentified.told(shown, |handle, output| {
             let who = display_info::for_connector(drm, handle)
                 .and_then(|i| Some((i.make()?, i.model()?, i.serial()?)))
-                .or_else(|| olo_system::edid::for_connector(name).map(|e| (e.maker, e.model.unwrap_or_default(), e.serial.unwrap_or_default())))?;
+                .or_else(|| output.user_data().get::<crate::power::DrmConnector>()?.edid().map(|e| (e.maker, e.model.unwrap_or_default(), e.serial.unwrap_or_default())))?;
             // (The modes listed now. Those it was set up with may be the
             // kernel's own, for a monitor without an EDID.)
             Some((who, drm.get_connector(handle, false).map(|c| c.modes().to_vec()).unwrap_or_default()))
@@ -2818,7 +2818,7 @@ impl AnvilState<UdevData> {
     fn set_up_connector(&mut self, node: DrmNode, connector: connector::Info, crtc: crtc::Handle, tile_only: Option<crate::tiles::Tile>) -> Option<DrmMode> {
         let device = self.backend_data.backends.get_mut(&node)?;
         let handle = connector.handle();
-        let output_name = format!("{}-{}", connector.interface().as_str(), connector.interface_id());
+        let port = crate::power::DrmConnector { card: libc::minor(node.dev_id()), name: format!("{}-{}", connector.interface().as_str(), connector.interface_id()) };
         let drm_device = device.drm_output_manager.device();
 
         let non_desktop = drm_device
@@ -2841,13 +2841,15 @@ impl AnvilState<UdevData> {
         if !non_desktop && !device.pending_outputs.setup_now(handle, self.backend_data.displays_off) {
             return None;
         }
+        let output_name = if non_desktop { port.name.clone() } else { self.backend_data.seen_monitors.output_name(&port.name, port.card) };
         info!(?crtc, "Trying to setup connector {}", output_name,);
         let display_info = display_info::for_connector(drm_device, connector.handle());
         // The kernel's copy of the EDID when the DRM route gives nothing
         // (Apple Silicon's DCP).
-        let edid = olo_system::edid::for_connector(&output_name);
+        let sysfs = port.edid_bytes();
+        let edid = sysfs.as_deref().and_then(olo_system::edid::parse);
         // Its colours and light, and whether it takes HDR (`color`).
-        let display_color = edid_blob(drm_device, connector.handle()).or_else(|| olo_system::edid::bytes_for_connector(&output_name)).map(|b| olo_system::edid::color(&b)).unwrap_or_default();
+        let display_color = edid_blob(drm_device, connector.handle()).or(sysfs).map(|b| olo_system::edid::color(&b)).unwrap_or_default();
         let takes_hdr = connector_takes_hdr(drm_device, connector.handle());
         // A test seat's display (vkms) may pretend to be wide or HDR, as a
         // headless screen does (`OLO_HEADLESS_COLOR`): its connector takes
@@ -2879,12 +2881,16 @@ impl AnvilState<UdevData> {
                 });
                 return None;
             }
-            recalled = self.backend_data.seen_monitors.recall(&output_name, connector.modes());
-            match &recalled {
-                Some((make, model, serial)) => {
-                    info!(connector = output_name, make, model, serial, "no EDID after {IDENTIFY_WAIT:?}: set up as the monitor last on this connector, whose modes it lists")
+            // Leases use bare connector names, which can also belong to
+            // desktop monitors on other cards.
+            if !non_desktop {
+                recalled = self.backend_data.seen_monitors.recall(&output_name, connector.modes());
+                match &recalled {
+                    Some((make, model, serial)) => {
+                        info!(connector = output_name, make, model, serial, "no EDID after {IDENTIFY_WAIT:?}: set up as the monitor last on this connector, whose modes it lists")
+                    }
+                    None => warn!(connector = output_name, "no EDID after {IDENTIFY_WAIT:?}: set up by its connector, looking for it still"),
                 }
-                None => warn!(connector = output_name, "no EDID after {IDENTIFY_WAIT:?}: set up by its connector, looking for it still"),
             }
         } else if device.identifying.contains_key(&connector.handle()) {
             info!(connector = output_name, "the display told who it is");
@@ -2941,6 +2947,7 @@ impl AnvilState<UdevData> {
             output.change_current_state(None, Some(transform), Some(smithay::output::Scale::Fractional(scale)), Some(position));
 
             output.user_data().insert_if_missing(|| UdevOutputId { crtc, device_id: node });
+            output.user_data().insert_if_missing(|| port);
 
             #[cfg(feature = "debug")]
             let fps_element = self.backend_data.fps_texture.clone().map(FpsElement::new);

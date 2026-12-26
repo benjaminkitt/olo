@@ -292,7 +292,7 @@ pub(crate) fn isolated_with_env<V: AsRef<OsStr>>(case: &str, env: &[(&str, V)], 
     let dirs = test_dir::new("panels.");
     let executable = std::env::current_exe().unwrap();
     let mut cmd = Command::new(executable);
-    cmd.args(["--exact", case, "--nocapture"]).env_clear().env(CASE_ENV, format!("{case}@{}", std::process::id())).env("TMPDIR", dirs.path());
+    cmd.args(["--exact", case, "--nocapture", "--include-ignored"]).env_clear().env(CASE_ENV, format!("{case}@{}", std::process::id())).env("TMPDIR", dirs.path());
     for bus in ["DBUS_SYSTEM_BUS_ADDRESS", "DBUS_SESSION_BUS_ADDRESS"] {
         cmd.env(bus, format!("unix:path={}/no-bus", dirs.path().display()));
     }

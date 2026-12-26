@@ -9,8 +9,9 @@ use crate::wayland::compositor::{self, BufferAssignment};
 use _session_lock::ext_session_lock_surface_v1::ExtSessionLockSurfaceV1;
 use _session_lock::ext_session_lock_v1::{Error, ExtSessionLockV1, Request};
 use wayland_protocols::ext::session_lock::v1::server::{self as _session_lock};
-use wayland_server::protocol::wl_output::WlOutput;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource};
+use wayland_server::backend::ObjectId;
+use wayland_server::protocol::{wl_output::WlOutput, wl_surface::WlSurface};
+use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource, Weak};
 
 use crate::wayland::Dispatch2;
 use crate::wayland::session_lock::surface::{ExtLockSurfaceUserData, LockSurface, LockSurfaceAttributes};
@@ -23,10 +24,24 @@ const LOCK_SURFACE_ROLE: &str = "ext_session_lock_surface_v1";
 #[derive(Debug)]
 pub struct SessionLockState {
     pub(super) done: Arc<AtomicBool>,
-    locked_outputs: Mutex<Vec<WlOutput>>,
+    locked_outputs: Mutex<Vec<(WlOutput, ObjectId)>>,
 }
 
 impl SessionLockState {
+    // Either the role or its wl_surface can go first. A late destroy
+    // from the other must leave the new window on that output alone.
+    pub(super) fn release_output(lock: &Weak<ExtSessionLockV1>, surface: &WlSurface) {
+        if let Ok(lock) = lock.upgrade()
+            && let Some(state) = lock.data::<Self>()
+        {
+            state
+                .locked_outputs
+                .lock()
+                .unwrap()
+                .retain(|(_, id)| *id != surface.id());
+        }
+    }
+
     pub(super) fn new() -> Self {
         Self {
             done: Arc::new(AtomicBool::new(false)),
@@ -59,13 +74,16 @@ where
                 }
 
                 // Ensure output is not already locked.
-                let mut locked_outputs = self.locked_outputs.lock().unwrap();
-                if locked_outputs.contains(&output) {
+                if self
+                    .locked_outputs
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(o, _)| crate::output::Output::same_global(o, &output))
+                {
                     lock.post_error(Error::DuplicateOutput, "Output is already locked.");
                     return;
                 }
-                locked_outputs.push(output.clone());
-                drop(locked_outputs);
 
                 // Ensure surface has no existing buffers attached.
                 let has_buffer = compositor::with_states(&surface, |states| {
@@ -80,7 +98,16 @@ where
                     return;
                 }
 
+                self.locked_outputs
+                    .lock()
+                    .unwrap()
+                    .push((output.clone(), surface.id()));
+                let owner = lock.downgrade();
+                compositor::add_destruction_hook::<D, _>(&surface, move |_, surface| {
+                    Self::release_output(&owner, surface);
+                });
                 let data = ExtLockSurfaceUserData {
+                    lock: lock.downgrade(),
                     surface: surface.downgrade(),
                     done: Arc::clone(&self.done),
                 };

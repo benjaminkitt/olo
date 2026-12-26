@@ -109,6 +109,9 @@ pub struct OutputManagerState {
 #[derive(Debug)]
 pub struct WlOutputData {
     output: Output,
+    // Two bindings of one global share this token. If the lid reopens
+    // and the compositor publishes the panel again, it gets a new one.
+    publication: Arc<()>,
 }
 
 /// Events initiated by the clients interacting with outputs
@@ -149,6 +152,7 @@ impl OutputManagerState {
 #[derive(Debug)]
 pub struct OutputUserData {
     pub(crate) output: WeakOutput,
+    publication: Arc<()>,
     last_client_scale: AtomicF64,
     client_scale: Arc<AtomicF64>,
 }
@@ -157,6 +161,7 @@ impl Clone for OutputUserData {
     fn clone(&self) -> Self {
         OutputUserData {
             output: self.output.clone(),
+            publication: self.publication.clone(),
             last_client_scale: AtomicF64::new(self.last_client_scale.load(Ordering::Acquire)),
             client_scale: self.client_scale.clone(),
         }
@@ -208,7 +213,20 @@ impl Output {
     {
         info!(output = self.name(), "Creating new wl_output");
         self.inner.0.lock().unwrap().handle = Some(display.backend_handle().downgrade());
-        display.create_global::<D, WlOutput, _>(4, WlOutputData { output: self.clone() })
+        display.create_global::<D, WlOutput, _>(
+            4,
+            WlOutputData {
+                output: self.clone(),
+                publication: Arc::new(()),
+            },
+        )
+    }
+
+    pub(crate) fn same_global(a: &WlOutput, b: &WlOutput) -> bool {
+        match (a.data::<OutputUserData>(), b.data::<OutputUserData>()) {
+            (Some(a), Some(b)) => Arc::ptr_eq(&a.publication, &b.publication),
+            _ => a == b,
+        }
     }
 
     /// Attempt to retrieve a [`Output`] from an existing resource

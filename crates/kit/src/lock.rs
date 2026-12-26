@@ -81,8 +81,9 @@ pub fn monitor_mark(g: &mut Painter, at: olo_interface::Point<olo_interface::Pix
     rect(g, foot_x, foot_top, foot_w, d(1.0).max(1.0));
 }
 
-/// Locks the session: `build` makes the view covering each output
-/// (named), in a window on a looper of its own; `on_event` hears, on the
+/// Locks the session. `build` makes the view covering each output in a
+/// window on a looper of its own. It gets the output name, which can
+/// repeat or be empty. `on_event` hears, on the
 /// app's looper, `Locked` (once), `Outputs` (each time the outputs
 /// covered changed) and `Finished` (the lock was refused or ended:
 /// quit), with the windows covering outputs now. A window whose output
@@ -94,9 +95,9 @@ pub fn lock_session<V: View>(
     mut on_event: impl FnMut(SessionLockEvent, &[(String, WindowHandle<V>)], &mut AppCx) + 'static,
 ) -> olo_interface::Result<()> {
     let build = Arc::new(build);
-    // Each window with the display it covers and that display's arrival:
-    // a display plugged back in under the same name is covered again at
-    // once, though the window of the one that went may still be closing.
+    // A connector name can belong to two cards. Each Wayland output
+    // gets its own arrival number, including one plugged back in while
+    // its previous window is still closing.
     let mut covered: Vec<(String, u64, WindowHandle<V>)> = Vec::new();
     let mut told = false;
     olo_interface::lock_session(app, move |event, app| {
@@ -104,12 +105,12 @@ pub fn lock_session<V: View>(
         if event == SessionLockEvent::Finished {
             return on_event(event, &list(&covered), app);
         }
-        let now: Vec<(String, u64)> = olo_interface::display_arrivals().into_iter().filter_map(|(name, arrival)| Some((name?, arrival))).collect();
+        let now = olo_interface::display_arrivals();
         let before = covered.len();
         // A window whose display went (or came back as another) is closed
         // and forgotten.
-        covered.retain(|(name, arrival, window)| {
-            let here = now.iter().any(|(n, a)| n == name && a == arrival);
+        covered.retain(|(_, arrival, window)| {
+            let here = now.iter().any(|(_, a)| a == arrival);
             if !here {
                 window.close();
             }
@@ -117,10 +118,11 @@ pub fn lock_session<V: View>(
         });
         let mut changed = covered.len() != before;
         for (name, arrival) in now {
-            if covered.iter().any(|(n, a, _)| *n == name && *a == arrival) {
+            if covered.iter().any(|(_, a, _)| *a == arrival) {
                 continue;
             }
-            let options = WindowOptions { lock_output: Some(name.clone()), panel: false, ..WindowOptions::new("Locked", 1.0, 1.0) };
+            let options = WindowOptions { lock_output: Some(arrival), panel: false, ..WindowOptions::new("Locked", 1.0, 1.0) };
+            let name = name.unwrap_or_default();
             let (build, output) = (build.clone(), name.clone());
             covered.push((name, arrival, crate::open_window(options, move |cx| build(&output, cx))));
             changed = true;

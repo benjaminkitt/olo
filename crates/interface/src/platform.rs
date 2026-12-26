@@ -1176,8 +1176,8 @@ pub(crate) struct WindowParams {
     /// over its window (2026-11-26).
     pub opener: Option<WindowId>,
 
-    /// Olo: the output a lock surface covers (`WindowOptions::session_lock_output`).
-    pub session_lock_output: Option<String>,
+    /// Arrival number of the output this lock surface covers.
+    pub session_lock_output: Option<u64>,
 
     /// Olo: its background and the decorations it will ask for, so its
     /// renderer is made for them (not made transparent, then again).

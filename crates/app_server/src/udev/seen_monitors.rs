@@ -17,8 +17,8 @@
 //! The list is kept next to the window layout
 //! (`$XDG_RUNTIME_DIR/olo-layout-$WAYLAND_DISPLAY.monitors.json`), so that
 //! an app_server started again by a reload or an upgrade knows the monitors
-//! too. It is written only when a connector shows a monitor other than the
-//! one remembered for it.
+//! too. The file also remembers which card got each plain connector name.
+//! A reload can find the cards in the opposite order.
 
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -34,8 +34,12 @@ pub(super) struct SeenMonitors {
     unsaved: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 struct Seen {
+    /// The card that first used this name during the session. Older
+    /// servers saved only monitor details.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    card: Option<u32>,
     make: String,
     model: String,
     serial: String,
@@ -61,6 +65,18 @@ impl SeenMonitors {
         Self { path, connectors, unsaved: false }
     }
 
+    /// Keep the first card's name even while its display is unplugged,
+    /// hidden behind a closed lid or showing another display's picture.
+    pub(super) fn output_name(&mut self, connector: &str, card: u32) -> String {
+        let first = self.connectors.entry(connector.to_owned()).or_default();
+        let new = first.card.is_none();
+        let owner = *first.card.get_or_insert(card);
+        if new || self.unsaved {
+            self.save();
+        }
+        if owner == card { connector.to_owned() } else { format!("{connector}-card{card}") }
+    }
+
     /// `connector` shows the monitor `who`, as its EDID says, and lists
     /// `modes`. The monitor seen there before is forgotten, and so is this
     /// one on any other connector: it has moved, and what comes there
@@ -70,9 +86,16 @@ impl SeenMonitors {
     pub(super) fn saw(&mut self, connector: &str, who: &Who, modes: &[DrmMode]) {
         let (make, model, serial) = who.clone();
         let named = !olo_protocol::is_connector_key(&olo_protocol::display_key(connector, &make, &model, &serial));
-        let seen = Seen { make, model, serial, modes: modes_of(modes) };
+        let card = self.connectors.get(connector).and_then(|s| s.card);
+        let seen = Seen { card, make, model, serial, modes: modes_of(modes) };
         let mut next = self.connectors.clone();
-        next.retain(|c, s| c != connector && (&s.make, &s.model, &s.serial) != (&seen.make, &seen.model, &seen.serial));
+        next.retain(|c, s| {
+            if c == connector || (&s.make, &s.model, &s.serial) == (&seen.make, &seen.model, &seen.serial) {
+                // A monitor can move. Its old connector keeps its name.
+                *s = Seen { card: s.card, ..Seen::default() };
+            }
+            s.card.is_some() || !s.modes.is_empty()
+        });
         if named && !seen.modes.is_empty() {
             next.insert(connector.to_owned(), seen);
         }
@@ -80,6 +103,10 @@ impl SeenMonitors {
             return;
         }
         self.connectors = next;
+        self.save();
+    }
+
+    fn save(&mut self) {
         let Some(path) = &self.path else { return };
         let saved = serde_json::to_vec(&self.connectors).map_err(std::io::Error::other).and_then(|bytes| crate::desktop::replace_file(path, 0o600, &bytes, |_| Ok::<_, std::io::Error>(())));
         self.unsaved = saved.is_err();
@@ -104,6 +131,53 @@ mod tests {
         let mut m: drm_ffi::drm_mode_modeinfo = unsafe { std::mem::zeroed() };
         (m.clock, m.hdisplay, m.vdisplay, m.vrefresh) = (clock, w, h, 60);
         DrmMode::from(m)
+    }
+
+    #[test]
+    fn a_second_card_retries_saving_the_first_cards_name() {
+        let scratch = crate::test_panels::test_dir::new("cards.");
+        let folder = scratch.path().join("run");
+        let path = folder.join("monitors.json");
+        let mut monitors = SeenMonitors::load(Some(path.clone()));
+        std::fs::write(&folder, "in the way").unwrap();
+        assert_eq!(monitors.output_name("eDP-1", 2), "eDP-1");
+        assert!(monitors.unsaved);
+        std::fs::remove_file(&folder).unwrap();
+        assert_eq!(monitors.output_name("eDP-1", 0), "eDP-1-card0");
+        let mut next = SeenMonitors::load(Some(path));
+        assert_eq!(next.output_name("eDP-1", 0), "eDP-1-card0");
+        assert_eq!(next.output_name("eDP-1", 2), "eDP-1");
+    }
+
+    #[test]
+    fn two_cards_keep_their_output_names_across_hotplug_and_reload() {
+        let scratch = crate::test_panels::test_dir::new("cards.");
+        let path = scratch.path().join("monitors.json");
+        let open = || SeenMonitors::load(Some(path.clone()));
+        let modes = [mode(1920, 1080, 148_500)];
+        let first = ("AAA".to_owned(), "Screen".to_owned(), "123".to_owned());
+        let second = ("AAA".to_owned(), "Screen".to_owned(), "456".to_owned());
+        let mut monitors = open();
+        // A server from before card numbers were saved.
+        monitors.saw("DP-1", &first, &modes);
+        let mut monitors = open();
+        assert_eq!(monitors.output_name("DP-1", 2), "DP-1");
+        let other = monitors.output_name("DP-1", 0);
+        assert_eq!(other, "DP-1-card0");
+        assert!(olo_protocol::is_connector_key(&olo_protocol::display_key(&other, "", "", "")));
+        monitors.saw(&other, &second, &modes);
+        assert_eq!(monitors.output_name("DP-1", 2), "DP-1");
+        assert_eq!(monitors.output_name("DP-1", 0), other);
+
+        let mut monitors = open();
+        assert_eq!(monitors.output_name("DP-1", 0), other);
+        assert_eq!(monitors.output_name("DP-1", 2), "DP-1");
+        assert_eq!(monitors.recall(&other, &modes), Some(second));
+        assert_eq!(monitors.recall("DP-1", &modes), Some(first.clone()));
+        monitors.saw("HDMI-A-1", &first, &modes);
+        assert_eq!(open().recall("DP-1", &modes), None);
+        assert_eq!(open().output_name("DP-1", 0), other);
+        assert_eq!(open().output_name("DP-1", 1), "DP-1-card1");
     }
 
     /// A monitor seen on a connector is known again by the next app_server
