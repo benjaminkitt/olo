@@ -19,7 +19,12 @@
 //! swatch and in hex. A click picks it; Escape cancels.
 
 use olo_sync::Mutex;
-use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
 
 use olo_kit::app_kit::Messenger;
 use olo_kit::{
@@ -479,9 +484,10 @@ fn freeze(cut: Arc<Mutex<Option<Cut>>>, pick: Option<Arc<Mutex<Option<[u8; 3]>>>
     });
 }
 
-/// Run the region picker; save what was chosen. Returns the file, as it
-/// was written, and the display it was cut from, or None if cancelled.
-pub fn run() -> Result<Option<(PathBuf, olo_protocol::notifications::FileId, Option<String>)>, String> {
+/// Run the region picker; save what was chosen, into the screenshots
+/// folder, or at `to` as its format (`--to`). Returns the file, as it was
+/// written, and the display it was cut from, or None if cancelled.
+pub fn run(to: Option<(&Path, capture::Format)>) -> Result<Option<(PathBuf, olo_protocol::notifications::FileId, Option<String>)>, String> {
     let cut: Arc<Mutex<Option<Cut>>> = Arc::default();
     freeze(cut.clone(), None);
     let Some((image, [x, y, w, h], display)) = cut.lock().unwrap_or_else(|e| e.into_inner()).take() else { return Ok(None) };
@@ -489,8 +495,11 @@ pub fn run() -> Result<Option<(PathBuf, olo_protocol::notifications::FileId, Opt
     let crop = image::imageops::crop_imm(image.as_ref(), x, y, w, h).to_image();
     let png = capture::scratch_path();
     crop.save_with_format(&png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    let folder = settings.folder();
-    let r = capture::save_new(&Shot { png: png.clone(), image: Arc::new(crop) }, &folder, settings.format);
+    let shot = Shot { png: png.clone(), image: Arc::new(crop) };
+    let r = match to {
+        Some((path, format)) => capture::save(&shot, path, format).map(|id| (path.to_path_buf(), id)),
+        None => capture::save_new(&shot, &settings.folder(), settings.format),
+    };
     let _ = std::fs::remove_file(&png);
     r.map(|(path, id)| Some((path, id, display)))
 }
