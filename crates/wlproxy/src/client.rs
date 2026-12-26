@@ -230,8 +230,8 @@ pub struct Client {
     /// `split::gate` and filling id gaps left by sides on the main
     /// connection: libwayland rejects any new id more than one past this).
     highest_up: u32,
-    /// This program has split a window onto a side connection at least once
-    /// on this upstream connection (so program ids may have gaps on main).
+    /// The program has split off a window. Ids used only on the side can
+    /// leave gaps on main even after the side closes and main reconnects.
     split_used: bool,
     /// Requests waiting to be passed on.
     queue: VecDeque<Msg>,
@@ -1467,7 +1467,6 @@ impl Client {
         self.s_down.clear();
         self.fresh.clear();
         self.highest_up = 1;
-        self.split_used = false;
         if let Some(x) = self.xlate.as_mut() {
             x.reset();
         }
