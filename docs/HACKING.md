@@ -21451,7 +21451,8 @@ Screens' Export Video uses too).
   the hidden name only if it still refers to the draft.
 - **GIFs** (`olo_video::gif`): `--as-gif` (or the settings' `gif`,
   Record… ▸ Save as GIF, which dims the sound ticks) makes the recording
-  a GIF when it's done, the MP4 gone; `olo-screenshot --gif VIDEO
+  a GIF when it's done. The MP4 is kept only if the GIF can't be made or
+  can't be put in its place, at the next free name; `olo-screenshot --gif VIDEO
   [--to PATH] [--fps N] [--width N]` makes any of Olo's recordings one.
   The video decoded by OpenH264 in two passes: the first trains one
   palette for the whole GIF (NeuQuant, 255 colours and a transparent
@@ -21602,15 +21603,24 @@ Screens' Export Video uses too).
 - **Ends** on `olo-screenshot --stop` (SIGTERM to the recorder, which
   finishes the file; `--stop` waits for the recording's file in the
   runtime folder to go, which the recorder removes once what it made is
-  whole, a GIF from it too, by inotify, or for the recorder to end,
+  in its place, a GIF from it too, by inotify, or for the recorder to end,
   whichever comes first: one started by the shortcut lives on a while
   after to say where its file went, and `--stop` used to wait 30 s for
-  it; now 0.13 s; then it prints the path), `--seconds N`, SIGINT, or the window closing. Written as
-  `.mp4.part` until whole, then into the Videos folder as "Screen
-  Recording 2026-11-04 at 18.30.05.mp4" (or `--to PATH`); it prints what
+  it; now 0.13 s; then it prints the path), `--seconds N`, SIGINT, or the
+  window closing. It is written as `.olo-recording-PID-N.part` in the
+  folder it goes to. Once whole it is put in the Videos folder as "Screen
+  Recording 2026-11-04 at 18.30.05.mp4", or as "… (2).mp4" if another file
+  has that name by then. With `--to PATH` it goes to PATH. If a file is
+  there, the video replaces it and takes its permissions, and until then
+  only its owner can read the part. A relative PATH is made absolute when
+  the recording starts, because `--stop`, `--discard` and `--restart` may
+  be run in another folder. The recorder keeps that folder open and makes,
+  places and removes its files through it (`Place`, `Unfinished`), so a
+  folder renamed meanwhile still gets the recording, and `--stop` prints
+  its new path. It prints what
   it made as JSON (`path`, `seconds`, `frames`, `width`, `height`). One
   recording at a time on each display: what's going is in
-  `$XDG_RUNTIME_DIR/olo-recording-<display>.json`
+  `$XDG_RUNTIME_DIR/olo-state/recording-<display>.json`
   (`olo-screenshot --recording` says it), so an Agent Screen's and the
   person's don't meet. ("Display" there is the Wayland display, the
   session.) **Which monitor**: `--display NAME`, else **the one the
@@ -21624,6 +21634,33 @@ Screens' Export Video uses too).
   the laptop's own panel, and the controls, naming none, went to the
   main display: started on an external main display, the bar showed
   there and the laptop's panel was recorded. Ben, 2026-11-17.)
+- **Which recorder, and which file** (`recording.rs`, `current`): a
+  recorder that is killed leaves its status, and another process may get
+  its number. So the status says when the recorder started
+  (`Going::start`), and `--stop`, `--pause`, `--resume`, `--mark`,
+  `--discard` and `--restart` hold that process
+  (`olo_system::process::Id::hold`) and signal it through the pidfd. A
+  status with no start was written by an Olo from before this. The process
+  with its number is then taken for the recorder only if it has the
+  display's lock file open (the same device and inode in `/proc/PID/fd`),
+  and a relative path in the status is read from that process's own
+  folder. The name in the status is the one that was asked for, and
+  another file may have it by the end. So before its status goes, the
+  recorder adds a receipt to `recording-<display>.made` that names it and
+  says where its file went, or that it was discarded. The file keeps the
+  last 16 receipts, because another recording may begin before the command
+  that ended this one reads it. `--stop` prints the path from the receipt.
+  `--discard` and `--restart` report a discard only when the receipt says
+  so, and the recorder writes that only once it has seen its file gone (one
+  moved to another folder is not). No command deletes a recording by its
+  name. If the recording
+  can't be put at `--to` (a folder has taken the name, say), or its GIF
+  can't be made, the recorder keeps the video at the next free name and
+  the receipt says which. A recorder from before this writes no receipt,
+  and it replaces the file at `--to` before it looks for a discard and
+  deletes it. So `--discard` and `--restart` refuse to end that recorder
+  while a file is there, and they fail if it ended without taking the
+  flag away: it may have kept the recording.
 - **A region's shape and size** (`region.rs`, the screenshot's region
   picker too): a bar at the top of each screen while it's picked, as
   CleanShot X's: Free, 16:9, 4:3, 1:1 (keys 1 to 4; ⇧ makes a free drag
@@ -21671,8 +21708,11 @@ Screens' Export Video uses too).
   keyboard. It follows the recording's file (watched; its clock ticks on
   the second while it records, not at all while paused) and goes when
   the recording does. Discard (`olo-screenshot --discard`: a flag beside
-  the recording's file, then SIGTERM; the recorder deletes what it made
-  and says nothing) and Restart (`--restart`: discarded, then the
+  the recording's file that names the recorder, then SIGTERM; the recorder
+  looks for it before it puts the video in its place, so a file that
+  `--to` was to replace stays, and it says nothing; the flag is written
+  whole or not at all, since an empty one, from an older `--discard`, is
+  for any recorder, and the next one clears it) and Restart (`--restart`: discarded, then the
   recorder's own arguments started again, kept in the recording's file
   as `args`, a region that was dragged out given as `--region X,Y,W,H
   --display NAME` so it isn't asked for again). Checked headless at 1×,

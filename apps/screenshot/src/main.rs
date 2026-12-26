@@ -1058,14 +1058,9 @@ fn silent(window: bool, window_id: Option<olo_protocol::WindowId>, to: Option<(&
 /// notification. It is for a program that takes a picture to hand on and
 /// keeps nothing of it. (The Screenshot portal's `--for-app` still saves
 /// into the folder, as ⌘⇧3 does.) None without it; an error, before any
-/// picture is taken, for a name whose extension isn't one of the formats,
-/// or for more than one `--to`.
+/// picture is taken, for a name whose extension isn't one of the formats.
 fn destination(args: &[String]) -> Result<Option<(PathBuf, Format)>, String> {
-    let Some(at) = args.iter().position(|a| a == "--to") else { return Ok(None) };
-    if args[at + 1..].iter().any(|a| a == "--to") {
-        return Err("--to can be given only once".into());
-    }
-    let path = args.get(at + 1).filter(|p| !p.is_empty() && !p.starts_with("--")).map(PathBuf::from).ok_or("--to needs the file to write")?;
+    let Some(path) = file_to_write(args)?.map(PathBuf::from) else { return Ok(None) };
     let format = Format::of_name(&path).ok_or_else(|| format!("{}: the name must end in .png, .jpg, .bmp, .tiff or .webp", path.display()))?;
     Ok(Some((path, format)))
 }
@@ -1125,6 +1120,18 @@ fn after(args: &[String]) -> std::process::ExitCode {
     std::process::ExitCode::SUCCESS
 }
 
+/// What `--to` is given, for a picture, a recording, a GIF or a copy: once,
+/// a file's path. (One that begins with `--` is another option, its path
+/// forgotten: `./--name` is a file of that name.)
+fn file_to_write(args: &[String]) -> Result<Option<&str>, &'static str> {
+    let mut given = args.iter().enumerate().filter(|(_, a)| *a == "--to").map(|(at, _)| at);
+    let Some(at) = given.next() else { return Ok(None) };
+    if given.next().is_some() {
+        return Err("--to can be given only once");
+    }
+    args.get(at + 1).map(String::as_str).filter(|path| !path.is_empty() && !path.starts_with("--")).map(Some).ok_or("--to needs the file to write")
+}
+
 fn main() -> std::process::ExitCode {
     olo_crash::install();
     // A session or install from before the rename (Tabula) carries on.
@@ -1136,6 +1143,17 @@ fn main() -> std::process::ExitCode {
     // which anyone may send: nothing in it is read as another option).
     if args.first().is_some_and(|a| a == "--saved") {
         std::process::exit(saved::act_on(&args));
+    }
+    // A mark's title and a caption are text, and `--to` is a file: neither
+    // is ever read as another option ("--stop", "--discard") below.
+    match args.first().map(String::as_str) {
+        Some("--mark") => std::process::exit(recording::mark(&args)),
+        Some("--caption") => std::process::exit(recording::caption(&args)),
+        _ => {}
+    }
+    if let Err(e) = file_to_write(&args) {
+        eprintln!("olo-screenshot: {e}");
+        return std::process::ExitCode::from(2);
     }
     // Recording the screen (recording.rs): no window, for people's
     // shortcuts and agents alike.
