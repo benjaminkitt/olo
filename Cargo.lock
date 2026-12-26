@@ -9687,6 +9687,7 @@ dependencies = [
  "async-lock",
  "blocking",
  "fast_image_resize",
+ "futures-lite",
  "gbm 0.18.0",
  "libc",
  "memmap2",

@@ -1624,6 +1624,21 @@ address looks for a file with the `%` in its name. A test that puts a
 bus in `TMPDIR` needs a folder whose path has only letters, digits and
 `-_/.*\` (2026-12-22).
 
+### zbus stops reading a connection when one stream is 64 messages behind
+
+Each `MessageStream`, signal iterator and the object server has a queue
+of 64 messages. When one is full, the reader waits for it, and nothing
+else on that connection is read, replies included. A test that
+subscribed to `NameOwnerChanged` and then called a method on the same
+connection hung once 200 programs had come and gone. Subscribe on a
+connection of its own, for as long as the signals are read.
+An interface with `spawn = false` has the same trap: a method that
+awaits a reply from the bus hangs the program when 64 calls are queued
+behind it. Without `spawn = false`, zbus looks for a call's object while
+an earlier call that would export it may not have started: 357 of 500
+calls sent right behind such a call got `UnknownObject` (zbus 5.19,
+2026-12-26; `apps/portal/src/inhibit.rs`).
+
 ### Two builds compared need the same data, and a timing its own program
 
 A build kept somewhere else (`cp --reflink` into `/var/tmp`, for a

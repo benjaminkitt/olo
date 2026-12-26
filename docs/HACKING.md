@@ -17337,8 +17337,8 @@ then asks logind to suspend (`sleep_minutes`). Caffeinated mode
 zwp_idle_inhibit inhibitor, and IPC connections that asked
 `Request::KeepAwake` (for as long as they stay open: olo-portal holds one
 for each app's wake lock, through the Inhibit portal or
-`org.freedesktop.ScreenSaver`, `apps/portal/src/inhibit.rs`, released
-when the app lets go or leaves the bus) count as activity. A `KeepAwake`
+`org.freedesktop.ScreenSaver`, `apps/portal/src/inhibit.rs`, "Wake
+locks" under "Screen sharing" below) count as activity. A `KeepAwake`
 with `sleep_only` holds off only the sleep: the displays dim, turn off
 and lock on their own timers, and nothing lights them as it comes.
 Sleep then counts from the later of the last input and the last tick
@@ -22346,6 +22346,27 @@ its request, for the app's Cancel and for holding an upgrade off.
   only the reply object until the caller closes it, reuses the path
   or disconnects. Olo keeps at most 64 replies for up to 25 seconds.
   The private bus test in `session_tests.rs` exercises both sequences.
+- **Wake locks** (`inhibit.rs`). A hold is recorded with the
+  connection that asked before olo-portal asks app_server for it. It
+  ends when the caller lets go or leaves the bus, also while
+  app_server is answering. For the Inhibit portal the caller is
+  xdg-desktop-portal, so its holds end if it stops. After recording a
+  hold, olo-portal asks the bus whether the caller is still there,
+  because the signal that it left can come first. A hold has 10 s from
+  the call to be granted, less than the 25 s a D-Bus caller waits. That
+  includes the wait for one of the worker threads, which calls that wait
+  for a person can keep busy. A worker doesn't ask app_server for a hold
+  that has ended or is too late, because asking lights a sleeping
+  display.
+  A request's `Close` can come right behind its `Inhibit`. zbus runs
+  each call as a task of its own and could look for the request before
+  `Inhibit` had exported it. The interface therefore has
+  `spawn = false`, which handles its calls in order. Its methods must
+  not wait for app_server, for files or for a reply from the bus. So
+  `Inhibit` replies once the request exists, and app_server gets the
+  hold shortly after.
+  `a_wake_lock_ends_with_its_request_and_its_caller` covers these
+  cases on a private bus.
 - **The picker** (`picker.rs`): a fixed dialog over the asking
   window: who asks (from the app id; "An app" when the
   portal can't tell, as for unsandboxed apps), the screens and the

@@ -119,32 +119,65 @@ struct SessionObject {
 }
 
 impl Registry {
-    async fn connected(conn: &Connection, owner: &zbus::names::UniqueName<'_>) -> fdo::Result<bool> {
+    pub async fn connected(conn: &Connection, owner: &zbus::names::UniqueName<'_>) -> fdo::Result<bool> {
         fdo::DBusProxy::new(conn).await?.name_has_owner(owner.clone().into()).await
+    }
+
+    pub async fn create(&self, conn: &Connection, header: Header<'_>, path: &OwnedObjectPath, install: impl FnOnce(Lifetime) -> Option<Release>) -> bool {
+        let Some(owner) = header.sender() else { return false };
+        // A different connection must wait until the bus confirms the
+        // previous owner is gone. Its loss signal may lag.
+        let previous = self.0.lock().unwrap().paths.get(path).cloned();
+        if let Some(old) = previous.filter(|old| old.owner.as_str() != owner.as_str()) {
+            match Self::connected(conn, &old.owner).await {
+                Ok(false) => self.retire(conn, &old).await,
+                Ok(true) => return false,
+                Err(e) => {
+                    tracing::warn!("portal: couldn't check the previous session owner: {e}");
+                    return false;
+                }
+            }
+        }
+        let Some(entry) = self.export(conn, owner, path, install).await else { return false };
+        // NameOwnerChanged might have arrived before the reservation.
+        match Self::connected(conn, owner).await {
+            Ok(true) => !entry.lifetime.closed(),
+            result => {
+                if let Err(e) = result {
+                    tracing::warn!("portal: couldn't verify session owner: {e}");
+                }
+                self.retire(conn, &entry).await;
+                false
+            }
+        }
+    }
+
+    /// Only give the caller's Close an object to reach. This never waits
+    /// for a reply from the bus (`inhibit.rs` says why), so whether the
+    /// caller left before the reservation is checked afterwards.
+    pub async fn refuse(&self, conn: &Connection, header: Header<'_>, path: &OwnedObjectPath) {
+        let Some(owner) = header.sender() else { return };
+        let Some(entry) = self.export(conn, owner, path, |_| None).await else { return };
+        let (registry, bus) = (self.clone(), conn.clone());
+        let check = async move {
+            match Self::connected(&bus, &entry.owner).await {
+                Ok(true) => {}
+                Ok(false) => registry.retire(&bus, &entry).await,
+                Err(e) => tracing::warn!("portal: couldn't check who asked for a monitor: {e}"),
+            }
+        };
+        conn.executor().spawn(check, "portal-session-owner").detach();
     }
 
     /// Reserve before exporting. A Close already in flight can see
     /// the object as soon as at() succeeds.
-    pub async fn create(&self, conn: &Connection, header: Header<'_>, path: &OwnedObjectPath, install: impl FnOnce(Lifetime) -> Option<Release>) -> bool {
-        let Some(owner) = header.sender() else { return false };
+    async fn export(&self, conn: &Connection, owner: &zbus::names::UniqueName<'_>, path: &OwnedObjectPath, install: impl FnOnce(Lifetime) -> Option<Release>) -> Option<Arc<Entry>> {
         // After Closed, the same frontend can reuse the path without
-        // sending Close. A different connection must wait until the bus
-        // confirms the previous owner is gone. Its loss signal may lag.
+        // sending Close.
         let previous = self.0.lock().unwrap().paths.get(path).cloned();
-        if let Some(old) = previous {
-            if old.owner.as_str() == owner.as_str() {
-                if matches!(*old.state.lock().await, State::Open(_)) {
-                    return false;
-                }
-            } else {
-                match Self::connected(conn, &old.owner).await {
-                    Ok(false) => {}
-                    Ok(true) => return false,
-                    Err(e) => {
-                        tracing::warn!("portal: couldn't check the previous session owner: {e}");
-                        return false;
-                    }
-                }
+        if let Some(old) = previous.filter(|old| old.owner.as_str() == owner.as_str()) {
+            if matches!(*old.state.lock().await, State::Open(_)) {
+                return None;
             }
             self.retire(conn, &old).await;
         }
@@ -153,7 +186,7 @@ impl Registry {
         {
             let mut objects = self.0.lock().unwrap();
             if objects.paths.contains_key(path) {
-                return false;
+                return None;
             }
             objects.paths.insert(path.clone(), entry.clone());
         }
@@ -163,7 +196,7 @@ impl Registry {
             result => {
                 self.0.lock().unwrap().paths.remove(path);
                 tracing::warn!("portal: couldn't export session {path}: {result:?}");
-                return false;
+                return None;
             }
         }
         let oldest = match install(entry.lifetime.clone()) {
@@ -177,17 +210,7 @@ impl Registry {
         if let Some(old) = oldest {
             self.retire(conn, &old).await;
         }
-        // NameOwnerChanged might have arrived before the reservation.
-        match Self::connected(conn, owner).await {
-            Ok(true) => !entry.lifetime.closed(),
-            result => {
-                if let Err(e) = result {
-                    tracing::warn!("portal: couldn't verify session owner: {e}");
-                }
-                self.retire(conn, &entry).await;
-                false
-            }
-        }
+        Some(entry)
     }
 
     fn keep_reply(&self, conn: &Connection, entry: &Arc<Entry>, state: &mut State) -> Option<Arc<Entry>> {
