@@ -23659,6 +23659,9 @@ het ingebouwde scherm
 the command didn’t end in {} s
 de opdracht is niet binnen {} s beëindigd
 
+the command on the host was cut off before it finished
+de opdracht op de host werd afgebroken voordat die klaar was
+
 the connection ended
 de verbinding is verbroken
 
@@ -23727,6 +23730,9 @@ de kopie van de host is niet wat werd gestuurd (de grootte of de SHA-256 verschi
 
 the host’s key couldn’t be read: {}
 de sleutel van de host kon niet worden gelezen: {}
+
+the host’s {} didn’t answer in {} s
+{} op de host heeft niet binnen {} s geantwoord
 
 the key in the keyring is damaged
 de sleutel in de sleutelbos is beschadigd

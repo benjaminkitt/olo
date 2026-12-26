@@ -132,6 +132,51 @@ fn provider_list_keeps_pi_and_reports_the_account_wake_only_when_supported() {
     }
 }
 
+/// Set Up waits for `oa provider inspect-programs`. A program whose version the daemon gives
+/// (it does only for the file it checked) is named without another check; the others are all
+/// asked for at once (this peer answers none before it has every asking), and one that can't
+/// be verified takes no other's name with it.
+#[test]
+fn programs_are_inspected_at_once_and_those_already_checked_are_not_asked_again() {
+    use olo_armada_proto::programs::{self, Action, Editor, Settings, Status, Target};
+    let program = |cli: CliKind, installed: bool, version: Option<&str>| Status {
+        target: Target { host: "h".into(), user: "sue".into(), cli, recipe: programs::REVISION, revision: 0, installed: installed.then(|| "/home/sue/p:1:2:3:4".into()) },
+        detected: None,
+        custom: false,
+        checked: version.is_some(),
+        owned: false,
+        version: version.map(str::to_owned),
+        issue: None,
+        operation: None,
+    };
+    let rows: Vec<Value> = [program(CliKind::Codex, true, Some("1.0")), program(CliKind::Claude, true, None), program(CliKind::Antigravity, false, None), program(CliKind::Pi, true, None)]
+        .map(|status| json!({"cli": status.target.cli, "display_name": "", "supports_pool": false, "use_token_pool": false, "cli_available": true, "direct_signed_in": false, "program": status}))
+        .into();
+    let mut waiting = Vec::new();
+    let out = run(&["inspect-programs"], None, |line, socket| {
+        let env: RpcEnvelope = serde_json::from_str(line).unwrap();
+        match env.request {
+            Request::ProviderList => rpc(line, socket, |_| RpcReply::ok(1, ResponseData::Providers(serde_json::from_value(json!(rows)).unwrap()))),
+            Request::AgentProgram(asked) if matches!(asked.action, Action::Read) => {
+                waiting.push((line.to_owned(), socket, asked.target.cli));
+                if waiting.len() == 2 {
+                    for (line, socket, cli) in waiting.drain(..) {
+                        rpc(&line, socket, |_| match cli {
+                            CliKind::Claude => RpcReply::ok(1, ResponseData::AgentProgram(Box::new(Editor { status: program(cli, true, Some("2.0")), settings: Settings::default() }))),
+                            CliKind::Pi => RpcReply::err(1, "changed", "The program changed."),
+                            _ => panic!("{cli:?} was checked again"),
+                        });
+                    }
+                }
+            }
+            _ => panic!("inspecting asked to change something"),
+        }
+    });
+    let mut named: Vec<&str> = std::str::from_utf8(&out.stdout).unwrap().lines().collect();
+    named.sort_unstable();
+    assert_eq!((named, out.status.success()), (vec!["claude", "codex"], false));
+}
+
 #[test]
 fn a_preview_cannot_double_as_consent_or_retry_a_different_change() {
     for (args, action) in [

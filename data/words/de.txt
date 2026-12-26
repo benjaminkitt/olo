@@ -23659,6 +23659,9 @@ den integrierten Bildschirm
 the command didn’t end in {} s
 der Befehl war nach {} s nicht beendet
 
+the command on the host was cut off before it finished
+der Befehl auf dem Host wurde abgebrochen, bevor er fertig war
+
 the connection ended
 die Verbindung wurde beendet
 
@@ -23727,6 +23730,9 @@ die Kopie des Hosts ist nicht das Gesendete (Größe oder SHA-256 weichen ab)
 
 the host’s key couldn’t be read: {}
 der Schlüssel des Hosts konnte nicht gelesen werden: {}
+
+the host’s {} didn’t answer in {} s
+{} auf dem Host hat nicht innerhalb von {} s geantwortet
 
 the key in the keyring is damaged
 der Schlüssel im Schlüsselbund ist beschädigt

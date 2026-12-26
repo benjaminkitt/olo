@@ -7845,6 +7845,7 @@ the backups' folder in Google Drive was made again elsewhere: following it there
 the bridge on the host ended
 the built-in display
 the command didn’t end in {} s
+the command on the host was cut off before it finished
 the connection ended
 the connection ended ({})
 the connection failed
@@ -7868,6 +7869,7 @@ the host’s bridge returned no reply (is olo-armadad installed and running on t
 the host’s bridge: {}
 the host’s copy isn’t what was sent (its size or its SHA-256 differs)
 the host’s key couldn’t be read: {}
+the host’s {} didn’t answer in {} s
 the key in the keyring is damaged
 the key isn't in this computer's keyring: set DiskBackup up again, or put its key back from Passwords
 the keyring can't be read: {}

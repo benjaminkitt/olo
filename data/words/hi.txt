@@ -23659,6 +23659,9 @@ the built-in display
 the command didn’t end in {} s
 कमांड {} सेकंड में पूरी नहीं हुई
 
+the command on the host was cut off before it finished
+होस्ट पर कमांड पूरी होने से पहले बंद हो गई
+
 the connection ended
 कनेक्शन समाप्त हो गया
 
@@ -23727,6 +23730,9 @@ the host’s copy isn’t what was sent (its size or its SHA-256 differs)
 
 the host’s key couldn’t be read: {}
 होस्ट की कुंजी पढ़ी नहीं जा सकी: {}
+
+the host’s {} didn’t answer in {} s
+होस्ट के {} ने {} सेकंड में जवाब नहीं दिया
 
 the key in the keyring is damaged
 कीरिंग में रखी कुंजी क्षतिग्रस्त है

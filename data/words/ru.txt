@@ -23893,6 +23893,9 @@ the built-in display
 the command didn’t end in {} s
 команда не завершилась за {} с
 
+the command on the host was cut off before it finished
+команда на хосте оборвалась до завершения
+
 the connection ended
 соединение прервано
 
@@ -23961,6 +23964,9 @@ the host’s copy isn’t what was sent (its size or its SHA-256 differs)
 
 the host’s key couldn’t be read: {}
 не удалось прочитать ключ хоста: {}
+
+the host’s {} didn’t answer in {} s
+{} на хосте не ответил за {} с
 
 the key in the keyring is damaged
 ключ в связке повреждён

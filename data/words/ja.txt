@@ -23542,6 +23542,9 @@ the built-in display
 the command didn’t end in {} s
 コマンドが {} 秒以内に終わりませんでした
 
+the command on the host was cut off before it finished
+ホスト上のコマンドが完了する前に途切れました
+
 the connection ended
 接続が終了しました
 
@@ -23610,6 +23613,9 @@ the host’s copy isn’t what was sent (its size or its SHA-256 differs)
 
 the host’s key couldn’t be read: {}
 ホストの鍵を読めませんでした: {}
+
+the host’s {} didn’t answer in {} s
+ホストの {} が {} 秒以内に応答しませんでした
 
 the key in the keyring is damaged
 キーリングの鍵が破損しています

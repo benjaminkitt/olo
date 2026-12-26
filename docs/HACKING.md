@@ -56970,9 +56970,9 @@ in it is a fixture, a demo or a painted stand-in):
   a longer one before anything runs, by its name and never its words,
   which on an older daemon's bridge line hold the person's name
   (`LINE_MOST`).
-  Measured as carried: Set Up's probe 16,835 bytes (the longest),
-  Deprovision's 4,811, Set Up's longest step 4,119 (the agents'
-  account's service, as root), a bridge's about 400 (its person on
+  Measured as carried: Set Up's probe 28,243 bytes (the longest),
+  Deprovision's 6,491, Set Up's longest step 7,079 (Token Manager's,
+  for the agents' account), a bridge's about 400 (its person on
   its input), an older daemon's bridge with a 200-character name,
   email and handle 3,214 (2,338 as written); what goes up (the daemon,
   the screen helper, the pool's program) goes on the command's input,
@@ -57064,11 +57064,49 @@ in it is a fixture, a demo or a painted stand-in):
   | `~/.ssh/authorized_keys`, Set Up's probe (the agents' account's mode) | a regular file, 1 MiB (`KEYS_MOST`; a real one is a few KB) | Set Up stops before any step: "Your SSH key can’t be added to olo-agent-armada", why, and to make it a file of keys or take it away |
   | the same, the step that adds the person's key | the same, looked at again | the step ends in the same words, having added nothing |
   | `~/.ssh`'s files, for private keys | 256 looked in (`SSH_FILES_MOST`) | the rest counted on Confirm's line of what agents can use: "N files in ~/.ssh Set Up didn’t look in" |
+  | `~/tmp`, counted for Confirm's line on removing what is unused there | 2 s (`TEMP_LIMIT`), and not at all once the days are chosen | "~/tmp holds over N files now", or no count where none was read in time |
   | `olo-armadad --version`, first on the PATH | not run: no code read its line since 48528d393 | nothing |
 
   (`a_file_of_keys_set_up_cant_read_holds_neither_the_probe_nor_the_step`,
   `ten_thousand_files_in_the_agents_ssh_hold_no_probe`,
   `the_probe_runs_no_daemon_it_finds_on_the_path`.)
+  **Set Up's look asks little, and each asking has a limit** (issue
+  #260, 2026-12-26). At a load of 200 the look ran out of its 20 s. It
+  counted `~/tmp` for up to 10 s, ran all 17 copies of Olo's helper on
+  the host (each read the whole of `olo-screen`: 5 s in all), and asked
+  each agent program its version in turn, up to 5 s each. Its 12 runs of
+  `systemctl` took little, but nothing ended one that hung. The app
+  sends the look, so an old host gets the limits too.
+
+  | Asked | Limit | Past it |
+  |---|---|---|
+  | systemd: logind, then each manager once for its units, and the agents' manager once for `DefaultLimitNOFILE` | 5 s each (`SYSTEMD_LIMIT`), the system's again as root where who signed in can't ask | the look ends: "the host’s systemctl didn’t answer in 5 s" |
+  | for the agents' own account, whether Rex runs under who signed in's manager | 5 s | Confirm doesn't name Olo Rex |
+  | `oa status --json` | 15 s (`STATUS_LIMIT`) | the look ends the same way |
+  | `elevationd sweep` | 5 s | left for the next look |
+  | the 3 newest helpers' releases, only where this app's own isn't there, with `OLO_HOST_DESKTOP` at a folder that isn't | 2 s each (`HELPER_LIMIT`) | that copy has no release |
+  | `find` in `~/tmp`, only where its days aren't chosen | 2 s (`TEMP_LIMIT`) | "over N files" and no oldest, as for any end of it but 0 |
+  | Token Manager's file (`--release`), then the one running (`ctl`) | 3 s each (`POOL_LIMIT`) | the other one's release |
+  | `oa provider inspect-programs` | 10 s (`PROGRAMS_LIMIT`) | the programs named by then |
+
+  With every part at its limit they add up to less than `PROBE_WAIT`
+  (90 s), the app's wait for a host over SSH. The shell's own work has no
+  limit, and Set Up on this computer has the parts' limits alone. A limit
+  goes inside `sudo` (`sudo -n timeout 5 …`): outside, it can't end what sudo
+  runs. A part the plan rests on fails the look when it gives no answer,
+  since "no answer" read as "no service" had Set Up offer to install one
+  that ran. The look's last line is `PROBE_END=1`; without it, and for
+  any command of Set Up's or Deprovision's that ends with no exit status
+  (`transport::ssh_exec_to_end`), the look or the step has failed. Token
+  Manager's release is the running one's: a hand-over cut off leaves its
+  link at a program that doesn't run yet, and the update is offered again.
+  The helper's step then removes the agents' account's older copies but
+  the 2 newest (`HELPERS_KEPT`) and any that runs or that a link names (a
+  hidden one too), and none where it can't list the links or what runs. In
+  login mode it removes none, for Olo Rex runs them too.
+  (`a_probe_asks_little_and_each_asking_has_a_limit_within_its_wait`,
+  `a_part_that_gives_no_answer_ends_the_look_only_where_the_plan_rests_on_it`,
+  `old_helpers_are_removed_from_the_agents_account_alone_and_none_in_use`.)
   **A terminal's SSH keys are its typist's** (Ben, 2026-12-06: "when
   ssh needs a key, ask the Olo Passwords or 1Password of the Armada
   person using that terminal"). Every terminal is the one account's,
@@ -57858,10 +57896,10 @@ in it is a fixture, a demo or a painted stand-in):
   temp clean --days N`, 0 keeping it, kept in the daemon's settings as
   `temp_clean_days`; Set Up's step "Remove files unused for 30 days from
   ~/tmp" runs it with 30, its line in the plan saying first how many
-  files are there and how old the oldest is (one `find` of 10 s at most,
-  "over N" where it was cut), on a new host (the agents' account not made
-  yet: nothing of a person's there) and on an update, where nobody has
-  chosen yet; where the probe can't enter the account's home without
+  files are there and how old the oldest is (one `find` of 2 s at most;
+  where it was cut, or couldn't read a folder, "over N" and no oldest),
+  on a new host (the agents' account not made yet: nothing of a person's
+  there) and on an update, where nobody has chosen yet; where the probe can't enter the account's home without
   sudo, no step, and the Confirm page says so). The
   walk never follows a link (a link itself goes), never enters a mount
   (as prune doesn't), leaves sockets, pipes and devices, a running

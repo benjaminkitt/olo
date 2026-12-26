@@ -623,6 +623,27 @@ mod tests {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
     }
 
+    /// Set Up takes a version the daemon already has as proof that the program runs. It is
+    /// given only for the file it was read from: one put in its place, or removed, has none.
+    #[test]
+    fn a_version_is_given_only_for_the_file_it_was_read_from() {
+        let (engine, _dir) = test_engine();
+        let pi = engine.home_dir.join(".local/bin/pi");
+        engine.agy_auth.override_cli(CliKind::Pi, pi.clone());
+        script(&pi, "#!/bin/sh\necho 1.0.0\n");
+        let mut status = engine.program_status_info(CliKind::Pi).unwrap();
+        assert_eq!(status.version, None);
+        engine.verify_program(&mut status);
+        assert_eq!(engine.program_status_info(CliKind::Pi).unwrap().version.as_deref(), Some("1.0.0"));
+        let broken = pi.with_file_name("pi.new");
+        script(&broken, "#!/bin/sh\nexit 1\n");
+        fs::rename(&broken, &pi).unwrap();
+        assert_eq!(engine.program_status_info(CliKind::Pi).unwrap().version, None, "another file has the version of the one before");
+        fs::remove_file(&pi).unwrap();
+        let gone = engine.program_status_info(CliKind::Pi).unwrap();
+        assert_eq!((gone.version, gone.target.installed), (None, None));
+    }
+
     #[test]
     fn pi_host_reports_configuration_separately_from_installation() {
         // Give the daemon a private environment without changing any other test's keys.

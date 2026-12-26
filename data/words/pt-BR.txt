@@ -23659,6 +23659,9 @@ a tela integrada
 the command didn’t end in {} s
 o comando não terminou em {} s
 
+the command on the host was cut off before it finished
+o comando no host foi interrompido antes de terminar
+
 the connection ended
 a conexão foi encerrada
 
@@ -23727,6 +23730,9 @@ a cópia do host não é o que foi enviado (o tamanho ou o SHA-256 diferem)
 
 the host’s key couldn’t be read: {}
 não foi possível ler a chave do host: {}
+
+the host’s {} didn’t answer in {} s
+{} no host não respondeu em {} s
 
 the key in the keyring is damaged
 a chave no chaveiro está danificada

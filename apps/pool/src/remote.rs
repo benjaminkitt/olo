@@ -58,6 +58,15 @@ const DIR: &str = ".local/share/olo/pool";
 /// The account's own unit that runs it.
 const UNIT: &str = "olo-pool.service";
 
+/// What [`service_script`] exits with when the pool running there has a claim under way and
+/// can't hand over yet: it was left running, on its own program.
+pub const DEFERRED: u32 = 6;
+
+/// How many times [`service_script`] asks a pool it started whether it runs, a quarter of a
+/// second apart: a minute and what the asking takes, which has no limit here, since a busy
+/// host took more than ten seconds to start one.
+const START_ASKS: u32 = 240;
+
 /// How a host's account is reached: commands run there as that account.
 pub trait Reach: Clone + Send + Sync + 'static {
     /// `command` run by the account's shell there, with `input` on its standard input:
@@ -324,7 +333,7 @@ pub fn service_script(name: &str) -> String {
                if echo \"$out\" | grep -q '\"upgrading\"'; then up=1; \
                else \
                  if [ -n \"$prev\" ]; then ln -sfn \"$prev\" \"$d/olo-pool-host\"; fi; \
-                 if echo \"$out\" | grep -q '\"deferred\"'; then echo 'A reset credit is being claimed there: try again in a minute.'; exit 6; fi; \
+                 if echo \"$out\" | grep -q '\"deferred\"'; then echo 'A reset credit is being claimed there: try again in a minute.'; exit {DEFERRED}; fi; \
                  why=$(printf '%s\\n' \"$out\" | tail -n 1); \
                  echo \"The running Token Manager could not hand over (left running): ${{why:-no answer}}\"; exit 7; \
                fi; \
@@ -336,7 +345,7 @@ pub fn service_script(name: &str) -> String {
                systemctl --user daemon-reload; systemctl --user enable {UNIT} > /dev/null 2>&1 || true; [ $up = 1 ] || systemctl --user restart {UNIT}; \
                loginctl enable-linger \"$(id -un)\" > /dev/null 2>&1 || true; \
              elif [ $up = 0 ]; then (setsid nohup \"$d/olo-pool-host\" serve > /dev/null 2>&1 &); fi; \
-             i=0; while [ $i -lt 40 ]; do if echo '{{\"do\":\"status\"}}' | \"$d/olo-pool-host\" ctl > /dev/null 2>&1; then echo running; exit 0; fi; i=$((i + 1)); sleep 0.25; done; \
+             i=0; while [ $i -lt {START_ASKS} ]; do if echo '{{\"do\":\"status\"}}' | \"$d/olo-pool-host\" ctl > /dev/null 2>&1; then echo running; exit 0; fi; i=$((i + 1)); sleep 0.25; done; \
              echo 'it did not start'; exit 5"
     )
 }
@@ -1363,6 +1372,36 @@ mod tests {
         std::fs::write(&new, body.replacen("#!/bin/sh", "#!/bin/sh\nif [ \"$1\" = --account-pool-revision ]; then echo 'olo-pool-host Account Pool 1'; exit 0; fi", 1)).unwrap();
         assert!(run_case("upgrading").status.success());
         assert_eq!(std::fs::read_link(&link).unwrap(), std::path::Path::new("olo-pool-host-new"));
+    }
+
+    /// On a busy host Token Manager took more than ten seconds to answer once started, and
+    /// Set Up failed with "it did not start" while it was starting.
+    #[test]
+    fn a_pool_that_takes_a_minute_to_start_is_waited_for() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = crate::test_dir::new("slow-start-");
+        let root = folder.path();
+        let (home, bin, slept) = (root.join("home"), root.join("bin"), root.join("slept"));
+        let program = |at: std::path::PathBuf, body: String| {
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        for quiet in ["systemctl", "loginctl"] {
+            program(bin.join(quiet), "exit 0".into());
+        }
+        // (No time passes: each sleep asked for is written down, and the pool answers after the
+        // two hundredth.)
+        program(bin.join("sleep"), format!("echo \"$1\" >> '{}'", slept.display()));
+        program(home.join(DIR).join("olo-pool-host-new"), format!("[ \"$1\" = ctl ] && [ \"$(grep -c . '{}' 2>/dev/null)\" -ge 200 ] && echo '{{\"accounts\":[]}}'", slept.display()));
+        let out = std::process::Command::new("sh")
+            .args(["-c", &service_script("olo-pool-host-new")])
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .output()
+            .unwrap();
+        assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stdout).trim()), (Some(0), "running"), "{out:?}");
     }
 
     #[test]

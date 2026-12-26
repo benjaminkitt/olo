@@ -10541,3 +10541,11 @@ tmpfs the same program lists it. Code that holds a folder and lists it
 later opens `.` in it again for that (`home_files::read_names`). A test
 that makes a file from inside a hook does it before the listing's folder
 is opened, or it looks as if the code passed the file over.
+
+## `timeout` in front of `sudo` ends nothing (2026-12-26)
+
+`timeout 5 sudo -n systemctl …` run by an ordinary user can't end the
+command: sudo and what it starts are root's, and the signal is refused
+(`EPERM`). The limit goes inside, `sudo -n timeout 5 systemctl …`, where
+root's own `timeout` sends it, and its status 124 comes out through sudo.
+A program that may ignore `SIGTERM` needs `-k`, and then ends with 137.

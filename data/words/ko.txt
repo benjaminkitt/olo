@@ -23542,6 +23542,9 @@ the built-in display
 the command didn’t end in {} s
 명령이 {}초 안에 끝나지 않음
 
+the command on the host was cut off before it finished
+호스트의 명령이 끝나기 전에 중단되었습니다
+
 the connection ended
 연결이 끊어졌습니다
 
@@ -23610,6 +23613,9 @@ the host’s copy isn’t what was sent (its size or its SHA-256 differs)
 
 the host’s key couldn’t be read: {}
 호스트의 키를 읽을 수 없습니다: {}
+
+the host’s {} didn’t answer in {} s
+호스트의 {}이(가) {}초 안에 응답하지 않음
 
 the key in the keyring is damaged
 키 모음에 있는 키가 손상됨
