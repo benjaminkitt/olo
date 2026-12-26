@@ -504,6 +504,8 @@ fn a_shared_window_repairs_the_viewers_buffer_alongside_its_own_changes() {
     };
     assert_eq!(pixel(24, 18), [0; 3]);
     file.write_all_at(&[255; 4], at(63, 45)).unwrap();
+    // (Written over without a word to app_server, to see what it copies.)
+    file.write_all_at(&[0x55; 4], at(w - 1, h - 1)).unwrap();
 
     // Two otherwise black frames differ in a small square.
     let mut next = vec![0; POOL];
@@ -526,21 +528,86 @@ fn a_shared_window_repairs_the_viewers_buffer_alongside_its_own_changes() {
     assert_eq!(pixel(63, 45), [0; 3]);
     assert_eq!(pixel(24, h - 19), [0; 3]);
     assert_eq!(pixel(w, 18), [0xaa; 3], "row padding");
+    assert_eq!(pixel(w - 1, h - 1), [0x55; 3], "only the bounds of the damage are copied");
     paint(&app, 0);
     app.capture_into(&share, &buffer, None);
     assert_eq!(pixel(24, 18), [0; 3]);
 
-    // Give the session a different, empty buffer for the next update.
+    // Give the session a different, empty buffer for the next update,
+    // without saying that it is new.
     paint(&app, POOL as i32);
     let fresh = pool.create_buffer(32, w, h, stride, wl_shm::Format::Argb8888, &qh, ());
     file.write_all_at(&vec![0xaa; len as usize], 0).unwrap();
-    app.capture_into(&share, &fresh, Some((0, 0, w, h)));
+    app.capture_into(&share, &fresh, None);
     assert_eq!(pixel(24, 18), [255; 3]);
     assert_eq!(pixel(w - 1, h - 1), [0; 3]);
     fresh.destroy();
     buffer.destroy();
     pool.destroy();
     share.destroy();
+}
+
+/// A viewer can use one buffer for two shares, and take back a request
+/// for a frame. Neither share's buffer may end up with the other's
+/// picture, and a frame taken back doesn't use up the change that the
+/// next request waits for.
+#[test]
+fn two_shares_of_one_buffer_keep_their_pictures_apart() {
+    let server = Server::start();
+    let mut app = App::connect(&server, 6);
+    let mut shares = Vec::new();
+    for app_id in ["olo.test.share.a", "olo.test.share.b"] {
+        app.open(app_id);
+        let name = format!("olo-{}", server.id(app_id));
+        app.pump_until("the window's share handle", |c| c.handles.contains_key(&name));
+        let source = app.client.windows.as_ref().unwrap().create_source(&app.client.handles[&name], &app.queue.handle(), ());
+        app.client.size = None;
+        shares.push(app.share(source));
+    }
+    let (a, b) = (0, 1);
+    let qh = app.queue.handle();
+    let (w, h) = app.client.size.unwrap();
+    let len = w * h * 4;
+    let file = tempfile::tempfile_in(server.dir.path()).unwrap();
+    file.set_len(2 * len as u64).unwrap();
+    let pool = app.client.shm.as_ref().unwrap().create_pool(file.as_fd(), 2 * len, &qh, ());
+    let [one, two] = [0, len].map(|at| pool.create_buffer(at, w, h, w * 4, wl_shm::Format::Xrgb8888, &qh, ()));
+    // The last pixel of `one`, far from B's changes.
+    let corner = || {
+        let mut bgr = [0; 3];
+        file.read_exact_at(&mut bgr, (len - 4) as u64).unwrap();
+        bgr
+    };
+    // The windows start black. The pool's second half is white.
+    let paint = |app: &App, n: usize, offset: usize, (dw, dh)| {
+        let surface = &app.windows[n].surface;
+        let next = app.pool.create_buffer(offset as i32, w, h, w * 4, wl_shm::Format::Xrgb8888, &qh, ());
+        surface.attach(Some(&next), 0, 0);
+        surface.damage_buffer(0, 0, dw, dh);
+        surface.commit();
+        next.destroy();
+    };
+    let all = Some((0, 0, w, h));
+
+    app.capture_into(&shares[a], &two, all);
+    let taken_back = shares[a].create_frame(&qh, ());
+    taken_back.attach_buffer(&one);
+    taken_back.damage_buffer(0, 0, w, h);
+    taken_back.capture();
+    taken_back.destroy();
+    app.capture_into(&shares[b], &one, all);
+    // Both change before the display's next frame, A in every pixel.
+    paint(&app, a, POOL, (w, h));
+    paint(&app, b, 0, (8, 8));
+    app.capture_into(&shares[b], &one, None);
+    assert_eq!(corner(), [0; 3], "the frame taken back was drawn");
+
+    // The buffer goes to A and back to B, with no word of it to B's share.
+    app.capture_into(&shares[a], &one, all);
+    assert_eq!(corner(), [255; 3]);
+    paint(&app, b, 0, (8, 8));
+    app.capture_into(&shares[b], &one, None);
+    assert_eq!(corner(), [0; 3], "B's share left A's picture in the buffer");
 }
 
 #[test]

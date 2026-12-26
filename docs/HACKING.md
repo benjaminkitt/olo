@@ -22308,7 +22308,9 @@ its request, for the app's Cancel and for holding an upgrade off.
   back as BGRA rows. When the client returns the last buffer, one read
   covers the bounds of the redraw, the damage reported to the client and
   the repairs it asks for with `damage_buffer`. A new texture or buffer
-  gets a full copy, as does the next frame after a failed read.
+  gets a full copy, as does the next frame after a failed read, and a
+  buffer that another session has drawn into since. A frame the client
+  destroys while it waits is not drawn (`Captures::take_back`).
   Constraints follow the screen's rotation and are sent again when
   it changes size. The pointer is drawn in when the session asks
   (`paint_cursors`).

@@ -31,7 +31,7 @@ use smithay::{
     utils::{Buffer as BufferCoords, Physical, Rectangle, Size, Transform},
     wayland::{
         dmabuf::get_dmabuf,
-        image_copy_capture::{BufferConstraints, CaptureFailureReason, CursorSession, CursorSessionRef, DmabufConstraints, Frame, Session, SessionRef},
+        image_copy_capture::{BufferConstraints, CaptureFailureReason, CursorSession, CursorSessionRef, DmabufConstraints, Frame, FrameRef, Session, SessionRef},
         shm::{BufferData, with_buffer_contents, with_buffer_contents_mut},
     },
 };
@@ -354,7 +354,8 @@ struct Targets {
     /// Its shared-memory frames, drawn here first (only where they
     /// changed) and read back.
     target: Option<(GlesTexture, OutputDamageTracker, Size<i32, Physical>, f64)>,
-    /// The shared-memory buffer that received the texture's last frame.
+    /// The shared-memory buffer that received the texture's last frame,
+    /// until another session draws into it (`drawn_by_another`).
     /// Keep its identity alone so a discarded pool can go away.
     last_shm: Option<ObjectId>,
     /// The dmabuf it was last drawn into, which holds that frame unless the
@@ -475,6 +476,14 @@ impl Captures {
         self.pending.push((session.clone(), frame));
     }
 
+    /// The client destroyed `frame`. If it still waits, it is not drawn:
+    /// its buffer may hold another session's picture by now, and the
+    /// change it waited for is the next request's.
+    pub fn take_back(&mut self, frame: &FrameRef) {
+        self.pending.retain(|(_, f)| *f != *frame);
+        self.pending_cursors.retain(|(_, f)| *f != *frame);
+    }
+
     /// A new cursor session, kept until the client ends it.
     pub fn add_cursor(&mut self, session: CursorSession) {
         self.cursors.push(CursorCast { session, damage: None, shown: false, targets: Targets::default() });
@@ -573,6 +582,7 @@ impl Captures {
             }
             let damage = if cast.shown { damage } else { None };
             cast.shown = true;
+            let buffer = frame.buffer().id();
             match draw(renderer, &mut cast.targets, &frame, elements, Color32F::TRANSPARENT, (size, scale), damage.as_deref()) {
                 Ok(Some(sync)) => self.drawn.push(Drawn { frame, sync, damage, presented }),
                 Ok(None) => frame.success(Transform::Normal, damage, presented),
@@ -581,6 +591,8 @@ impl Captures {
                     frame.fail(e.reason());
                 }
             }
+            let others = self.cursors.iter_mut().filter(|c| c.session.as_ref() != session).map(|c| &mut c.targets);
+            drawn_by_another(&buffer, others.chain(self.casts.iter_mut().map(|c| &mut c.targets)));
         }
     }
 
@@ -734,6 +746,7 @@ impl Captures {
             }
             let damage = if cast.shown { damage } else { None };
             cast.shown = true;
+            let buffer = frame.buffer().id();
             match draw(renderer, &mut cast.targets, &frame, &pic.elements, pic.clear, (size, scale), damage.as_deref()) {
                 Ok(Some(sync)) => self.drawn.push(Drawn { frame, sync, damage, presented }),
                 Ok(None) => frame.success(Transform::Normal, damage, presented),
@@ -742,6 +755,8 @@ impl Captures {
                     frame.fail(e.reason());
                 }
             }
+            let others = self.casts.iter_mut().filter(|c| c.session.as_ref() != session).map(|c| &mut c.targets);
+            drawn_by_another(&buffer, others.chain(self.cursors.iter_mut().map(|c| &mut c.targets)));
         }
         for id in gone {
             self.window_gone(id);
@@ -890,6 +905,15 @@ where
     }
 }
 
+/// `buffer` no longer holds the last frame of any of `others`: the next
+/// one they draw into it is copied whole, or it would leave the picture
+/// of another window around their own change.
+fn drawn_by_another<'a>(buffer: &ObjectId, others: impl Iterator<Item = &'a mut Targets>) {
+    for targets in others {
+        targets.last_shm.take_if(|last| last == buffer);
+    }
+}
+
 /// One read covers the redraw, the damage reported to the client and
 /// its damage_buffer requests. The texture has a normal transform.
 /// Clip each request before merging so even large ones fit.
@@ -929,7 +953,7 @@ unsafe fn write_rows(ptr: *mut u8, len: usize, data: BufferData, region: Rectang
         unsafe {
             let line = ptr.add(first + y * stride);
             if swizzle {
-                for (x, p) in row.chunks_exact(4).enumerate() {
+                for (x, p) in row.as_chunks::<4>().0.iter().enumerate() {
                     line.add(x * 4).cast::<[u8; 4]>().write([p[2], p[1], p[0], p[3]]);
                 }
             } else {

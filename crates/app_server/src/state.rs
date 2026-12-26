@@ -54,7 +54,7 @@ use smithay::{
         image_capture_source::{
             ImageCaptureSource, ImageCaptureSourceHandler, ImageCaptureSourceState, OutputCaptureSourceHandler, OutputCaptureSourceState, ToplevelCaptureSourceHandler, ToplevelCaptureSourceState,
         },
-        image_copy_capture::{BufferConstraints, Frame, ImageCopyCaptureHandler, ImageCopyCaptureState, Session, SessionRef},
+        image_copy_capture::{BufferConstraints, Frame, FrameRef, ImageCopyCaptureHandler, ImageCopyCaptureState, Session, SessionRef},
         input_method::{InputMethodHandler, InputMethodManagerState, PopupSurface},
         keyboard_shortcuts_inhibit::{KeyboardShortcutsInhibitHandler, KeyboardShortcutsInhibitState, KeyboardShortcutsInhibitor},
         output::{OutputHandler, OutputManagerState},
@@ -1732,6 +1732,10 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
         // resting looks now.
         self.captures.queue(session, frame);
         self.backend_data.wake(None);
+    }
+
+    fn frame_aborted(&mut self, frame: FrameRef) {
+        self.captures.take_back(&frame);
     }
 
     /// The cursor on a screen, apart (the portal's cursor as metadata);
