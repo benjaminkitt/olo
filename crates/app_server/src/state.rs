@@ -1706,6 +1706,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 }
 
+impl<BackendData: Backend> AnvilState<BackendData> {
+    /// Drop the capture sessions whose client destroyed them. One with a
+    /// frame still to come stays until then (`tick`, `Captures::ended`).
+    pub(crate) fn forget_ended_captures(&mut self) {
+        self.image_copy_capture_state.cleanup();
+        self.sight_changed |= self.captures.forget_ended();
+    }
+}
+
 impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
     fn image_copy_capture_state(&mut self) -> &mut ImageCopyCaptureState {
         &mut self.image_copy_capture_state
@@ -1722,9 +1731,8 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
         self.sight_changed = true;
     }
 
-    fn session_destroyed(&mut self, session: SessionRef) {
-        self.captures.remove(&session);
-        self.sight_changed = true;
+    fn session_destroyed(&mut self, _: SessionRef) {
+        self.forget_ended_captures();
     }
 
     fn frame(&mut self, session: &SessionRef, frame: Frame) {
@@ -1736,6 +1744,7 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
 
     fn frame_aborted(&mut self, frame: FrameRef) {
         self.captures.take_back(&frame);
+        self.forget_ended_captures();
     }
 
     /// The cursor on a screen, apart (the portal's cursor as metadata);
@@ -1754,8 +1763,8 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
         self.backend_data.wake(None);
     }
 
-    fn cursor_session_destroyed(&mut self, session: smithay::wayland::image_copy_capture::CursorSessionRef) {
-        self.captures.remove_cursor(&session);
+    fn cursor_session_destroyed(&mut self, _: smithay::wayland::image_copy_capture::CursorSessionRef) {
+        self.forget_ended_captures();
     }
 
     fn cursor_frame(&mut self, session: &smithay::wayland::image_copy_capture::CursorSessionRef, frame: Frame) {

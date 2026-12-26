@@ -16,10 +16,10 @@ use std::{
     time::Instant,
 };
 
-use olo_protocol::{Event, EventKind, Frame, ImageFormat, Reply, Request, SyntheticEvent, WindowId};
+use olo_protocol::{Event, EventKind, Frame, ImageFormat, OutputConfig, Reply, Request, SyntheticEvent, WindowId};
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
-    protocol::{wl_buffer, wl_callback, wl_compositor, wl_output, wl_registry, wl_shm, wl_shm_pool, wl_surface},
+    Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
+    protocol::{wl_buffer, wl_callback, wl_compositor, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface},
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols::xdg::toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1, xdg_toplevel_icon_v1::XdgToplevelIconV1};
@@ -28,8 +28,11 @@ use wayland_protocols::ext::{
     foreign_toplevel_list::v1::client::{ext_foreign_toplevel_handle_v1 as handle, ext_foreign_toplevel_list_v1 as list},
     image_capture_source::v1::client::{
         ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1 as WindowSources, ext_image_capture_source_v1::ExtImageCaptureSourceV1 as Source,
+        ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1 as DisplaySources,
     },
-    image_copy_capture::v1::client::{ext_image_copy_capture_frame_v1 as frame, ext_image_copy_capture_manager_v1 as copy, ext_image_copy_capture_session_v1 as session},
+    image_copy_capture::v1::client::{
+        ext_image_copy_capture_cursor_session_v1 as cursor, ext_image_copy_capture_frame_v1 as frame, ext_image_copy_capture_manager_v1 as copy, ext_image_copy_capture_session_v1 as session,
+    },
 };
 
 #[allow(non_upper_case_globals, non_camel_case_types, unused_imports, dead_code, missing_docs, clippy::all)]
@@ -69,6 +72,9 @@ impl Server {
     }
 }
 
+/// Left, top, width and height.
+type Rect = (i32, i32, i32, i32);
+
 /// A Wayland connection with one or more toplevels.
 #[derive(Default)]
 struct Client {
@@ -76,10 +82,16 @@ struct Client {
     output: Option<wl_output::WlOutput>,
     workspaces: Option<WorkspaceSources>,
     windows: Option<WindowSources>,
+    displays: Option<DisplaySources>,
+    seat: Option<wl_seat::WlSeat>,
     handles: std::collections::HashMap<String, handle::ExtForeignToplevelHandleV1>,
     copier: Option<copy::ExtImageCopyCaptureManagerV1>,
     size: Option<(i32, i32)>,
     ready: bool,
+    stopped: bool,
+    failed: Option<WEnum<frame::FailureReason>>,
+    /// The damage told of the frame asked for last.
+    damage: Vec<Rect>,
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
     icons: Option<XdgToplevelIconManagerV1>,
@@ -106,6 +118,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 }
                 "ext_image_copy_capture_manager_v1" => c.copier = Some(registry.bind(name, 1, qh, ())),
                 "xdg_toplevel_icon_manager_v1" => c.icons = Some(registry.bind(name, 1, qh, ())),
+                "ext_output_image_capture_source_manager_v1" => c.displays = Some(registry.bind(name, 1, qh, ())),
+                "wl_seat" => c.seat = Some(registry.bind(name, 1, qh, ())),
                 "wl_shm" => c.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => {
                     assert!(version >= 6, "app_server offers xdg_wm_base version {version}, without `suspended`");
@@ -120,6 +134,10 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
 delegate_noop!(Client: ignore wl_output::WlOutput);
 delegate_noop!(Client: ignore WorkspaceSources);
 delegate_noop!(Client: ignore WindowSources);
+delegate_noop!(Client: ignore DisplaySources);
+delegate_noop!(Client: ignore wl_seat::WlSeat);
+delegate_noop!(Client: ignore wl_pointer::WlPointer);
+delegate_noop!(Client: ignore cursor::ExtImageCopyCaptureCursorSessionV1);
 delegate_noop!(Client: ignore Source);
 delegate_noop!(Client: ignore copy::ExtImageCopyCaptureManagerV1);
 
@@ -143,7 +161,7 @@ impl Dispatch<session::ExtImageCopyCaptureSessionV1, ()> for Client {
     fn event(c: &mut Self, _: &session::ExtImageCopyCaptureSessionV1, event: session::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
             session::Event::BufferSize { width, height } => c.size = Some((width as i32, height as i32)),
-            session::Event::Stopped => panic!("the share stopped"),
+            session::Event::Stopped => c.stopped = true,
             _ => {}
         }
     }
@@ -153,7 +171,8 @@ impl Dispatch<frame::ExtImageCopyCaptureFrameV1, ()> for Client {
     fn event(c: &mut Self, _: &frame::ExtImageCopyCaptureFrameV1, event: frame::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
             frame::Event::Ready => c.ready = true,
-            frame::Event::Failed { reason } => panic!("capture failed with {reason:?}"),
+            frame::Event::Failed { reason } => c.failed = Some(reason),
+            frame::Event::Damage { x, y, width, height } => c.damage.push((x, y, width, height)),
             _ => {}
         }
     }
@@ -233,6 +252,13 @@ struct App {
 
 /// Each window's size, in points.
 const SIZE: (i32, i32) = (320, 240);
+
+fn centre(file: &File, (w, h): (i32, i32)) -> [u8; 3] {
+    let mut bgr = [0; 3];
+    file.read_exact_at(&mut bgr, ((h / 2 * w + w / 2) * 4) as u64).unwrap();
+    bgr
+}
+
 const POOL: usize = (SIZE.0 * SIZE.1 * 4 * 4) as usize;
 
 impl App {
@@ -286,31 +312,82 @@ impl App {
         session
     }
 
+    fn share_window(&mut self, server: &Server, app_id: &str) -> session::ExtImageCopyCaptureSessionV1 {
+        let name = format!("olo-{}", server.id(app_id));
+        self.pump_until("the window's share handle", |c| c.handles.contains_key(&name));
+        let source = self.client.windows.as_ref().unwrap().create_source(&self.client.handles[&name], &self.queue.handle(), ());
+        self.client.size = None;
+        self.share(source)
+    }
+
+    /// Ask for `frame` in `buffer`, all of it stale.
+    fn capture(&mut self, frame: &frame::ExtImageCopyCaptureFrameV1, buffer: &wl_buffer::WlBuffer) {
+        frame.attach_buffer(buffer);
+        frame.damage_buffer(0, 0, i32::MAX, i32::MAX);
+        (self.client.ready, self.client.failed) = (false, None);
+        self.client.damage.clear();
+        frame.capture();
+    }
+
+    /// The damage told of the frame asked for last, or why it failed.
+    fn captured(&mut self) -> Result<Vec<Rect>, WEnum<frame::FailureReason>> {
+        self.pump_until("the shared frame", |c| c.ready || c.failed.is_some());
+        self.client.failed.map_or(Ok(std::mem::take(&mut self.client.damage)), Err)
+    }
+
+    fn pointer(&self) -> wl_pointer::WlPointer {
+        self.client.seat.as_ref().unwrap().get_pointer(&self.queue.handle(), ())
+    }
+
+    /// A session of the pointer's picture on the display.
+    fn cursor_session(&self, pointer: &wl_pointer::WlPointer) -> cursor::ExtImageCopyCaptureCursorSessionV1 {
+        let (c, qh) = (&self.client, self.queue.handle());
+        let source = c.displays.as_ref().unwrap().create_source(c.output.as_ref().unwrap(), &qh, ());
+        let session = c.copier.as_ref().unwrap().create_pointer_cursor_session(&source, pointer, &qh, ());
+        source.destroy();
+        session
+    }
+
     fn capture_into(&mut self, share: &session::ExtImageCopyCaptureSessionV1, buffer: &wl_buffer::WlBuffer, damage: Option<(i32, i32, i32, i32)>) {
         let frame = share.create_frame(&self.queue.handle(), ());
         frame.attach_buffer(buffer);
         if let Some((x, y, w, h)) = damage {
             frame.damage_buffer(x, y, w, h);
         }
-        self.client.ready = false;
+        (self.client.ready, self.client.failed) = (false, None);
         frame.capture();
-        self.pump_until("the shared frame", |c| c.ready);
+        self.captured().unwrap();
         frame.destroy();
     }
 
-    fn centre_pixel(&mut self, server: &Server, share: &session::ExtImageCopyCaptureSessionV1) -> [u8; 3] {
-        let (w, h) = self.client.size.unwrap();
+    /// A buffer for a frame of a share, and its pixels' file.
+    fn buffer(&self, server: &Server, w: i32, h: i32) -> (wl_buffer::WlBuffer, File) {
         let qh = self.queue.handle();
         let file = tempfile::tempfile_in(server.dir.path()).unwrap();
         file.set_len((w * h * 4) as u64).unwrap();
         let pool = self.client.shm.as_ref().unwrap().create_pool(file.as_fd(), w * h * 4, &qh, ());
         let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, &qh, ());
+        pool.destroy();
+        (buffer, file)
+    }
+
+    /// Turn window `n` white, or black again.
+    fn paint(&self, n: usize, white: bool) {
+        let (w, h) = (SIZE.0 * self.scale, SIZE.1 * self.scale);
+        let next = self.pool.create_buffer(if white { POOL as i32 } else { 0 }, w, h, w * 4, wl_shm::Format::Xrgb8888, &self.queue.handle(), ());
+        let surface = &self.windows[n].surface;
+        surface.attach(Some(&next), 0, 0);
+        surface.damage_buffer(0, 0, w, h);
+        surface.commit();
+        next.destroy();
+    }
+
+    fn centre_pixel(&mut self, server: &Server, share: &session::ExtImageCopyCaptureSessionV1) -> [u8; 3] {
+        let (w, h) = self.client.size.unwrap();
+        let (buffer, file) = self.buffer(server, w, h);
         self.capture_into(share, &buffer, Some((0, 0, w, h)));
         buffer.destroy();
-        pool.destroy();
-        let mut pixel = [0; 3];
-        file.read_exact_at(&mut pixel, ((h / 2 * w + w / 2) * 4) as u64).unwrap();
-        pixel
+        centre(&file, (w, h))
     }
 
     fn pump_until(&mut self, what: &str, done: impl Fn(&Client) -> bool) {
@@ -558,11 +635,7 @@ fn two_shares_of_one_buffer_keep_their_pictures_apart() {
     let mut shares = Vec::new();
     for app_id in ["olo.test.share.a", "olo.test.share.b"] {
         app.open(app_id);
-        let name = format!("olo-{}", server.id(app_id));
-        app.pump_until("the window's share handle", |c| c.handles.contains_key(&name));
-        let source = app.client.windows.as_ref().unwrap().create_source(&app.client.handles[&name], &app.queue.handle(), ());
-        app.client.size = None;
-        shares.push(app.share(source));
+        shares.push(app.share_window(&server, app_id));
     }
     let (a, b) = (0, 1);
     let qh = app.queue.handle();
@@ -608,6 +681,246 @@ fn two_shares_of_one_buffer_keep_their_pictures_apart() {
     paint(&app, b, 0, (8, 8));
     app.capture_into(&shares[b], &one, None);
     assert_eq!(corner(), [0; 3], "B's share left A's picture in the buffer");
+}
+
+/// A frame that fails must not use up the change it was for: the viewer
+/// asks again, and nothing else may ever change.
+#[test]
+fn a_frame_that_fails_leaves_its_change_to_the_next() {
+    let server = Server::start();
+    let mut app = App::connect(&server, 6);
+    let n = app.open("olo.test.amber");
+    let share = app.share_window(&server, "olo.test.amber");
+    let (w, h) = app.client.size.unwrap();
+    let (wide, _) = app.buffer(&server, w + 1, h);
+    let (good, file) = app.buffer(&server, w, h);
+    let capture = |app: &mut App, buffer| {
+        let frame = share.create_frame(&app.queue.handle(), ());
+        app.capture(&frame, buffer);
+        let told = app.captured();
+        frame.destroy();
+        told
+    };
+    let refused = Err(WEnum::Value(frame::FailureReason::BufferConstraints));
+    let whole = Ok(vec![(0, 0, w, h)]);
+    assert_eq!(capture(&mut app, &wide), refused);
+    assert_eq!(capture(&mut app, &good), whole, "the first frame");
+    app.paint(n, true);
+    assert_eq!(capture(&mut app, &wide), refused);
+    assert_eq!(capture(&mut app, &good), whole, "the frame after a failed one");
+    assert_eq!(centre(&file, (w, h)), [255; 3]);
+}
+
+/// "This request doesn't affect ext_image_copy_capture_frame_v1 objects
+/// created by this object": a viewer may end its share as soon as it has
+/// asked for its last frame. The share's hidden window draws until that
+/// frame has come or gone, and no longer.
+#[test]
+fn a_frame_outlives_its_share() {
+    let server = Server::start();
+    let mut app = App::connect(&server, 6);
+    let n = app.open("olo.test.amber");
+    server.move_to(server.id("olo.test.amber"), 1);
+    app.told(n, true, "the window's workspace to hide");
+
+    let mut asked = None;
+    for ended in ["before it is captured", "while it waits", "while it waits, then taken back"] {
+        let share = app.share_window(&server, "olo.test.amber");
+        app.told(n, false, "the share to start");
+        let size = app.client.size.unwrap();
+        let (buffer, file) = app.buffer(&server, size.0, size.1);
+        let frame = if ended == "before it is captured" {
+            let frame = share.create_frame(&app.queue.handle(), ());
+            share.destroy();
+            app.sync();
+            app.capture(&frame, &buffer);
+            frame
+        } else {
+            app.capture_into(&share, &buffer, Some((0, 0, size.0, size.1)));
+            let frame = share.create_frame(&app.queue.handle(), ());
+            app.capture(&frame, &buffer);
+            app.sync();
+            share.destroy();
+            app.sync();
+            assert!(!app.away(n), "the window stopped drawing for the frame that waits");
+            frame
+        };
+        if ended.ends_with("taken back") {
+            frame.destroy();
+        } else {
+            app.paint(n, true);
+            assert_eq!(app.captured().map(|_| ()), Ok(()), "its share ended {ended}");
+            if ended == "while it waits" {
+                assert_eq!(centre(&file, size), [255; 3]);
+            }
+            // (Kept: the share has to end without its destroy.)
+            asked = Some(frame);
+        }
+        app.told(n, true, "the last frame to end the share");
+        app.paint(n, false);
+    }
+    drop(asked);
+}
+
+/// The same of the cursor's picture, where a frame that failed has left
+/// the first one to come. The capture session of a cursor session that
+/// went is still the viewer's to use, and hears the cursor's new size.
+#[test]
+fn a_cursor_frame_outlives_its_session() {
+    let server = Server::start();
+    let mut app = App::connect(&server, 6);
+    let qh = app.queue.handle();
+    let cursor = app.cursor_session(&app.pointer());
+    let share = cursor.get_capture_session(&qh, ());
+    app.pump_until("the cursor's buffer size", |c| c.size.is_some());
+    let (w, h) = app.client.size.unwrap();
+    let pool = app.client.shm.as_ref().unwrap().create_pool(app.file.as_fd(), (POOL * 2) as i32, &qh, ());
+    let [wide, good] = [w + 1, w].map(|w| pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ()));
+
+    let frame = share.create_frame(&qh, ());
+    app.capture(&frame, &wide);
+    assert_eq!(app.captured(), Err(WEnum::Value(frame::FailureReason::BufferConstraints)));
+    frame.destroy();
+    let frame = share.create_frame(&qh, ());
+    cursor.destroy();
+    app.sync();
+    app.capture(&frame, &good);
+    assert_eq!(app.captured(), Ok(vec![(0, 0, w, h)]));
+    frame.destroy();
+    app.sync();
+    // (A protocol error would end the connection.)
+    for _ in 0..2 {
+        share.create_frame(&qh, ()).destroy();
+        app.sync();
+    }
+
+    server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { scale: Some(1.0), ..Default::default() } });
+    let frame = share.create_frame(&qh, ());
+    app.capture(&frame, &good);
+    assert_eq!(app.captured(), Err(WEnum::Value(frame::FailureReason::BufferConstraints)));
+    frame.destroy();
+    app.sync();
+    let (w, h) = app.client.size.filter(|size| *size != (w, h)).expect("the cursor's new size");
+    let small = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
+    let frame = share.create_frame(&qh, ());
+    app.capture(&frame, &small);
+    assert_eq!(app.captured(), Ok(vec![(0, 0, w, h)]));
+}
+
+/// A window can close while its viewer asks for frames. Each one hears
+/// that the share stopped, also one made before and captured after, whose
+/// share the viewer may have ended by then. The viewer stays connected.
+#[test]
+fn a_viewer_survives_the_window_it_shows() {
+    let server = Server::start();
+    let mut app = App::connect(&server, 6);
+    let mut viewer = App::connect(&server, 6);
+    let n = app.open("olo.test.amber");
+    let [waits, idle, over] = [(); 3].map(|_| viewer.share_window(&server, "olo.test.amber"));
+    let (w, h) = viewer.client.size.unwrap();
+    let (buffer, _) = viewer.buffer(&server, w, h);
+    let qh = viewer.queue.handle();
+    let late = [&idle, &over].map(|share| share.create_frame(&qh, ()));
+    over.destroy();
+    viewer.capture_into(&waits, &buffer, Some((0, 0, w, h)));
+    let waiting = waits.create_frame(&qh, ());
+    viewer.capture(&waiting, &buffer);
+    viewer.sync();
+    app.windows[n].toplevel.destroy();
+    app.windows[n]._xdg.destroy();
+    app.windows[n].surface.destroy();
+    app.sync();
+    let stopped = Err(WEnum::Value(frame::FailureReason::Stopped));
+    assert_eq!(viewer.captured(), stopped, "the frame that waited");
+    waiting.destroy();
+    viewer.sync();
+    assert!(viewer.client.stopped);
+    let mut refused = |frame: frame::ExtImageCopyCaptureFrameV1| {
+        viewer.capture(&frame, &buffer);
+        assert_eq!(viewer.captured(), stopped);
+        frame.destroy();
+        viewer.sync();
+    };
+    for frame in late {
+        refused(frame);
+    }
+    // (A session forgotten too early keeps the second frame for good, and
+    // refuses the third as a duplicate.)
+    for _ in 0..3 {
+        refused(idle.create_frame(&qh, ()));
+    }
+}
+
+/// A cursor session gives its capture session once. A client that asks
+/// again is cut off, and nobody else is.
+#[test]
+fn asking_twice_for_a_cursors_share_ends_only_that_client() {
+    let server = Server::start();
+    let mut app = App::connect(&server, 6);
+    let mut other = App::connect(&server, 6);
+    let cursor = app.cursor_session(&app.pointer());
+    let _twice = [(); 2].map(|_| cursor.get_capture_session(&app.queue.handle(), ()));
+    assert!(app.queue.roundtrip(&mut app.client).is_err());
+    let error = app.conn.protocol_error().expect("a protocol error");
+    assert_eq!((error.object_interface.as_str(), error.code), ("ext_image_copy_capture_cursor_session_v1", cursor::Error::DuplicateSession as u32));
+    other.sync();
+}
+
+/// Nothing is drawn on a hidden, bare workspace, so only its colour can
+/// change in a share of it.
+#[test]
+fn a_share_of_a_hidden_bare_workspace_follows_its_colour() {
+    let server = Server::start();
+    let mut app = App::connect(&server, 6);
+    let source = app.client.workspaces.as_ref().unwrap().create_workspace_source(app.client.output.as_ref().unwrap(), 1, &app.queue.handle(), ());
+    let share = app.share(source);
+    let (w, h) = app.client.size.unwrap();
+    let (buffer, file) = app.buffer(&server, w, h);
+    app.capture_into(&share, &buffer, Some((0, 0, w, h)));
+    let frame = share.create_frame(&app.queue.handle(), ());
+    app.capture(&frame, &buffer);
+    app.sync();
+    let Reply::Settings { mut settings } = server.request(&Request::GetSettings) else { panic!("no settings") };
+    settings.workspace_colors = vec![[10, 200, 30]; 2];
+    server.ask(Request::SetSettings { settings });
+    assert_eq!(app.captured(), Ok(vec![(0, 0, w, h)]));
+    assert_eq!(centre(&file, (w, h)), [30, 200, 10]);
+}
+
+/// A program may open a share for every picture it takes, for days. So
+/// may one that follows the pointer.
+#[test]
+fn shares_that_ended_are_forgotten() {
+    let server = Server::start();
+    let mut app = App::connect(&server, 6);
+    let qh = app.queue.handle();
+    let kept = || {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", server.pid)).unwrap();
+        let line = status.lines().find_map(|l| l.strip_prefix("VmRSS:")).unwrap();
+        line.trim().trim_end_matches(" kB").parse::<u64>().unwrap()
+    };
+    let pointer = app.pointer();
+    let open_and_close = |app: &mut App, shares: usize| {
+        for n in 0..shares {
+            let source = app.client.workspaces.as_ref().unwrap().create_workspace_source(app.client.output.as_ref().unwrap(), 1, &qh, ());
+            let share = app.client.copier.as_ref().unwrap().create_session(&source, copy::Options::empty(), &qh, ());
+            source.destroy();
+            share.destroy();
+            let cursor = app.cursor_session(&pointer);
+            let share = cursor.get_capture_session(&qh, ());
+            cursor.destroy();
+            share.destroy();
+            if n % 500 == 499 {
+                app.sync();
+            }
+        }
+    };
+    open_and_close(&mut app, 2_000);
+    let before = kept();
+    open_and_close(&mut app, 20_000);
+    let grew = kept().saturating_sub(before);
+    println!("20,000 shares and cursor sessions left {grew} KiB");
+    assert!(grew < 8 << 10, "20,000 shares and cursor sessions that ended left {grew} KiB in app_server");
 }
 
 #[test]

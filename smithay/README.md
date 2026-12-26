@@ -154,3 +154,22 @@ What Olo changed, so far (see "Every frame on time" in
   drawing during a quick drag asks for it after the button is up, and
   took its drag as still going on: nothing could be dragged out of that
   app until it was started again.
+- `ImageCopyCaptureState::cleanup` forgets a capture session once its
+  client has destroyed it and none of its frames is still to come
+  (`SessionRef::has_ended`). Upstream forgets every session that has
+  stopped or been destroyed. A frame asked for just before the session's
+  destroy then failed, though the protocol says that the destroy doesn't
+  affect it. And a client whose shared window had closed was
+  disconnected at its third frame (`DuplicateFrame`), because a destroyed
+  frame is only cleared from the sessions still listed.
+- The capture session made from a cursor session outlives it, so it
+  still hears of a new buffer size, the cursor session stays listed for
+  it, and the handler hears when it is destroyed
+  (`cursor_session_destroyed`). The cursor session refers to it weakly.
+  Upstream's strong reference was a cycle that kept both for good.
+  Asking for it twice is a `duplicate_session` error. Upstream returned
+  without setting up the new object, which made wayland-server panic.
+- A capture frame made before its session stopped and captured after it
+  hears that the session stopped, also if the client had destroyed the
+  session by then. Upstream never answered it. A frame made after hears
+  the same, where upstream blamed its buffer.

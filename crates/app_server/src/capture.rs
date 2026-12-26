@@ -23,10 +23,14 @@ use smithay::{
     backend::{
         allocator::{Buffer as _, Fourcc, dmabuf::Dmabuf},
         renderer::{
-            Bind, Color32F, ExportMem, ImportAll, ImportMem, Offscreen, Renderer, Texture, TextureMapping as _, damage::OutputDamageTracker, element::RenderElement, gles::GlesTexture, sync::SyncPoint,
+            Bind, Color32F, ExportMem, ImportAll, ImportMem, Offscreen, Renderer, Texture, TextureMapping as _,
+            damage::OutputDamageTracker,
+            element::{Element, RenderElement},
+            gles::GlesTexture,
+            sync::SyncPoint,
         },
     },
-    output::{Output, WeakOutput},
+    output::{Output, OutputNoMode, WeakOutput},
     reexports::wayland_server::{Resource, backend::ObjectId, protocol::wl_shm},
     utils::{Buffer as BufferCoords, Physical, Rectangle, Size, Transform},
     wayland::{
@@ -341,11 +345,31 @@ pub struct Picture<E> {
 /// A client's capture session, and what it last saw.
 struct Cast {
     session: Session,
-    /// What changed since its last frame, at the size and scale it is of.
-    damage: Option<(OutputDamageTracker, Size<i32, Physical>, f64)>,
-    /// Whether it has had a frame: the first comes whatever changed.
-    shown: bool,
+    seen: Seen,
+}
+
+/// What a session last saw, and where its frames are drawn.
+#[derive(Default)]
+struct Seen {
+    /// What changed since its last frame, at the size, scale and
+    /// background it is of. None: it has had no frame, or the last one
+    /// didn't reach it. The next comes at once, and whole.
+    last: Option<(OutputDamageTracker, Size<i32, Physical>, f64, Color32F)>,
     targets: Targets,
+}
+
+impl Seen {
+    /// Where `elements` over `clear` differ from its last frame. None:
+    /// nowhere.
+    fn changed<E: Element>(&mut self, elements: &[E], clear: Color32F, (size, scale): (Size<i32, Physical>, f64)) -> Result<Option<Vec<Rectangle<i32, BufferCoords>>>, OutputNoMode> {
+        // (The tracker isn't told the background here. A new one reports
+        // the whole picture.)
+        if self.last.as_ref().is_none_or(|(_, s, sc, c)| (*s, *sc, *c) != (size, scale, clear)) {
+            self.last = Some((OutputDamageTracker::new(size, scale, Transform::Normal), size, scale, clear));
+        }
+        let (damage, _) = self.last.as_mut().unwrap().0.damage_output(1, elements)?;
+        Ok(damage.map(|d| d.iter().map(|r| Rectangle::new((r.loc.x, r.loc.y).into(), (r.size.w, r.size.h).into())).collect()))
+    }
 }
 
 /// Where a session's frames are drawn.
@@ -368,9 +392,7 @@ struct Targets {
 /// metadata, for an app that draws it itself: a remote desktop's viewer).
 struct CursorCast {
     session: CursorSession,
-    damage: Option<(OutputDamageTracker, Size<i32, Physical>, f64)>,
-    shown: bool,
-    targets: Targets,
+    seen: Seen,
 }
 
 /// A cursor's picture is a square this many points wide, whatever its
@@ -396,9 +418,10 @@ fn cursor_constraints_for(size: Size<i32, Physical>) -> BufferConstraints {
 
 /// A frame drawn into a client's dmabuf, told once the GPU is done.
 struct Drawn {
+    session: SessionRef,
     frame: Frame,
     sync: SyncPoint,
-    damage: Option<Vec<Rectangle<i32, BufferCoords>>>,
+    damage: Vec<Rectangle<i32, BufferCoords>>,
     presented: Duration,
 }
 
@@ -412,6 +435,9 @@ pub struct Captures {
     /// (the first: for its output's next frame).
     pending_cursors: Vec<(CursorSessionRef, Frame)>,
     drawn: Vec<Drawn>,
+    /// Whether a session's last frame has come since its client destroyed
+    /// it (`ended`).
+    ended: bool,
     /// The dmabufs app_server draws into: the render node and the formats
     /// it renders (None: shared memory only).
     pub dma: Option<DmabufConstraints>,
@@ -452,7 +478,7 @@ impl Captures {
     /// A new session, kept until the client ends it (dropping it would
     /// stop it).
     pub fn add(&mut self, session: Session) {
-        self.casts.push(Cast { session, damage: None, shown: false, targets: Targets::default() });
+        self.casts.push(Cast { session, seen: Seen::default() });
     }
 
     /// Whether any session waits for a frame (else there's nothing to
@@ -461,9 +487,25 @@ impl Captures {
         !self.pending.is_empty()
     }
 
-    pub fn remove(&mut self, session: &SessionRef) {
-        self.casts.retain(|c| c.session.as_ref() != *session);
-        self.pending.retain(|(s, _)| s != session);
+    /// Drop the sessions that have ended. Whether a share went.
+    pub fn forget_ended(&mut self) -> bool {
+        let before = self.casts.len();
+        self.casts.retain(|c| !c.session.has_ended());
+        self.cursors.retain(|c| !c.session.has_ended());
+        self.ended = false;
+        self.casts.len() != before
+    }
+
+    /// Whether a frame that came was the last of a session its client had
+    /// destroyed. Only a frame's coming ends one without a word from the
+    /// client.
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+
+    /// Frames have come or failed.
+    fn frames_came(&mut self) {
+        self.ended = self.casts.iter().any(|c| c.session.has_ended()) || self.cursors.iter().any(|c| c.session.has_ended());
     }
 
     /// A frame `session` asked for, drawn with its output's next frame
@@ -478,20 +520,23 @@ impl Captures {
 
     /// The client destroyed `frame`. If it still waits, it is not drawn:
     /// its buffer may hold another session's picture by now, and the
-    /// change it waited for is the next request's.
+    /// change it waited for is the next request's. So is the change of
+    /// one drawn that the GPU hasn't finished: its buffer can't be relied
+    /// on either, so the next is drawn whole, with a fence of its own.
     pub fn take_back(&mut self, frame: &FrameRef) {
         self.pending.retain(|(_, f)| *f != *frame);
         self.pending_cursors.retain(|(_, f)| *f != *frame);
+        if let Some(i) = self.drawn.iter().position(|d| d.frame == *frame) {
+            let session = self.drawn.swap_remove(i).session;
+            if let Some(cast) = self.casts.iter_mut().find(|c| c.session == session) {
+                cast.seen = Seen::default();
+            }
+        }
     }
 
     /// A new cursor session, kept until the client ends it.
     pub fn add_cursor(&mut self, session: CursorSession) {
-        self.cursors.push(CursorCast { session, damage: None, shown: false, targets: Targets::default() });
-    }
-
-    pub fn remove_cursor(&mut self, session: &CursorSessionRef) {
-        self.cursors.retain(|c| c.session.as_ref() != *session);
-        self.pending_cursors.retain(|(s, _)| s != session);
+        self.cursors.push(CursorCast { session, seen: Seen::default() });
     }
 
     /// Whether any client follows the cursor (else nothing to tell).
@@ -565,35 +610,31 @@ impl Captures {
                 continue;
             }
             let elements = elements.get_or_insert_with(|| crate::render::cursor_picture(renderer, scale, status, named.as_ref()));
-            if cast.damage.as_ref().is_none_or(|(_, s, sc)| *s != size || *sc != scale) {
-                cast.damage = Some((OutputDamageTracker::new(size, scale, Transform::Normal), size, scale));
-            }
-            let tracker = &mut cast.damage.as_mut().unwrap().0;
-            let damage = match tracker.damage_output(1, elements) {
-                Ok((d, _)) => d.map(|d| d.iter().map(|r| Rectangle::new((r.loc.x, r.loc.y).into(), (r.size.w, r.size.h).into())).collect::<Vec<_>>()),
+            let damage = match cast.seen.changed(elements, Color32F::TRANSPARENT, (size, scale)) {
+                Ok(Some(damage)) => damage,
+                Ok(None) => {
+                    self.pending_cursors.push((session, frame));
+                    continue;
+                }
                 Err(_) => {
                     frame.fail(CaptureFailureReason::Unknown);
                     continue;
                 }
             };
-            if cast.shown && damage.is_none() {
-                self.pending_cursors.push((session, frame));
-                continue;
-            }
-            let damage = if cast.shown { damage } else { None };
-            cast.shown = true;
             let buffer = frame.buffer().id();
-            match draw(renderer, &mut cast.targets, &frame, elements, Color32F::TRANSPARENT, (size, scale), damage.as_deref()) {
-                Ok(Some(sync)) => self.drawn.push(Drawn { frame, sync, damage, presented }),
-                Ok(None) => frame.success(Transform::Normal, damage, presented),
+            match draw(renderer, &mut cast.seen.targets, &frame, elements, Color32F::TRANSPARENT, (size, scale), &damage) {
+                // (Shared memory alone, `cursor_constraints_for`: done.)
+                Ok(_) => frame.success(Transform::Normal, damage, presented),
                 Err(e) => {
                     tracing::warn!("cursor capture for {}: {e}", output.name());
+                    cast.seen.last = None;
                     frame.fail(e.reason());
                 }
             }
-            let others = self.cursors.iter_mut().filter(|c| c.session.as_ref() != session).map(|c| &mut c.targets);
-            drawn_by_another(&buffer, others.chain(self.casts.iter_mut().map(|c| &mut c.targets)));
+            let others = self.cursors.iter_mut().filter(|c| c.session != session).map(|c| &mut c.seen.targets);
+            drawn_by_another(&buffer, others.chain(self.casts.iter_mut().map(|c| &mut c.seen.targets)));
         }
+        self.frames_came();
     }
 
     /// Whether a frame of a workspace waits (only then is the desk
@@ -636,21 +677,26 @@ impl Captures {
     /// Stop the sessions of window `id` (it went).
     pub fn window_gone(&mut self, id: u64) {
         let gone = |s: &SessionRef| matches!(target(s), Some((Target::Window(w), _)) if w == id);
-        self.pending.retain(|(s, _)| !gone(s));
         let (stopped, kept): (Vec<Cast>, Vec<Cast>) = std::mem::take(&mut self.casts).into_iter().partition(|c| gone(&c.session.as_ref()));
         self.casts = kept;
+        // (This tells their frames so.)
         for c in stopped {
             c.session.stop();
         }
+        self.pending.retain(|(s, _)| !gone(s));
     }
 
     /// Tell the frames whose drawing the GPU has finished.
     pub fn finish(&mut self) {
         let (done, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.drawn).into_iter().partition(|d| d.sync.is_reached());
         self.drawn = rest;
+        if done.is_empty() {
+            return;
+        }
         for d in done {
             d.frame.success(Transform::Normal, d.damage, d.presented);
         }
+        self.frames_came();
     }
 
     /// Whether a frame for `output`'s frame is waiting (so the caller can
@@ -729,35 +775,31 @@ impl Captures {
                 continue;
             }
             // Only when something changed since its last frame.
-            if cast.damage.as_ref().is_none_or(|(_, s, sc)| *s != size || *sc != scale) {
-                cast.damage = Some((OutputDamageTracker::new(size, scale, Transform::Normal), size, scale));
-            }
-            let tracker = &mut cast.damage.as_mut().unwrap().0;
-            let damage = match tracker.damage_output(1, &pic.elements) {
-                Ok((d, _)) => d.map(|d| d.iter().map(|r| Rectangle::new((r.loc.x, r.loc.y).into(), (r.size.w, r.size.h).into())).collect::<Vec<_>>()),
+            let damage = match cast.seen.changed(&pic.elements, pic.clear, (size, scale)) {
+                Ok(Some(damage)) => damage,
+                Ok(None) => {
+                    self.pending.push((session, frame));
+                    continue;
+                }
                 Err(_) => {
                     frame.fail(CaptureFailureReason::Unknown);
                     continue;
                 }
             };
-            if cast.shown && damage.is_none() {
-                self.pending.push((session, frame));
-                continue;
-            }
-            let damage = if cast.shown { damage } else { None };
-            cast.shown = true;
             let buffer = frame.buffer().id();
-            match draw(renderer, &mut cast.targets, &frame, &pic.elements, pic.clear, (size, scale), damage.as_deref()) {
-                Ok(Some(sync)) => self.drawn.push(Drawn { frame, sync, damage, presented }),
+            match draw(renderer, &mut cast.seen.targets, &frame, &pic.elements, pic.clear, (size, scale), &damage) {
+                Ok(Some(sync)) => self.drawn.push(Drawn { session: session.clone(), frame, sync, damage, presented }),
                 Ok(None) => frame.success(Transform::Normal, damage, presented),
                 Err(e) => {
                     tracing::warn!("capture for {}: {e}", output.name());
+                    cast.seen.last = None;
                     frame.fail(e.reason());
                 }
             }
-            let others = self.casts.iter_mut().filter(|c| c.session.as_ref() != session).map(|c| &mut c.targets);
-            drawn_by_another(&buffer, others.chain(self.cursors.iter_mut().map(|c| &mut c.targets)));
+            let others = self.casts.iter_mut().filter(|c| c.session != session).map(|c| &mut c.seen.targets);
+            drawn_by_another(&buffer, others.chain(self.cursors.iter_mut().map(|c| &mut c.seen.targets)));
         }
+        self.frames_came();
         for id in gone {
             self.window_gone(id);
         }
@@ -822,7 +864,7 @@ fn draw<R, E>(
     elements: &[E],
     clear: Color32F,
     (size, scale): (Size<i32, Physical>, f64),
-    damage: Option<&[Rectangle<i32, BufferCoords>]>,
+    damage: &[Rectangle<i32, BufferCoords>],
 ) -> Result<Option<SyncPoint>, DrawError>
 where
     R: Renderer + Bind<Dmabuf> + Offscreen<GlesTexture> + ExportMem,
@@ -865,14 +907,7 @@ where
     let (mapping, swizzle, region) = {
         let mut fb = renderer.bind(texture).map_err(|e| other(&e))?;
         let drawn = tracker.render_output(renderer, &mut fb, 1, elements, clear).map_err(|e| other(&e))?;
-        let region = if let Some(changed) = damage
-            && !new_target
-            && previous.as_ref() == Some(&buffer.id())
-        {
-            read_region(full, drawn.damage.map_or(&[], Vec::as_slice), changed, frame.damage())
-        } else {
-            full
-        };
+        let region = if !new_target && previous.as_ref() == Some(&buffer.id()) { read_region(full, drawn.damage.map_or(&[], Vec::as_slice), damage, frame.damage()) } else { full };
         // BGRA as it is in memory, where the GPU can give it (no swizzle).
         let mut read = |area| match renderer.copy_framebuffer(&fb, area, Fourcc::Argb8888) {
             Ok(m) => Ok((m, false)),
@@ -906,11 +941,12 @@ where
 }
 
 /// `buffer` no longer holds the last frame of any of `others`: the next
-/// one they draw into it is copied whole, or it would leave the picture
-/// of another window around their own change.
+/// one they draw into it is drawn or copied whole, or it would leave the
+/// picture of another window around their own change.
 fn drawn_by_another<'a>(buffer: &ObjectId, others: impl Iterator<Item = &'a mut Targets>) {
     for targets in others {
         targets.last_shm.take_if(|last| last == buffer);
+        targets.drawn_into.take_if(|(last, ..)| last.id() == *buffer);
     }
 }
 
@@ -1048,5 +1084,145 @@ mod tests {
         let rescue = super::Desk { rescue: true, ..desk };
         assert!(rescue.shows(0) && rescue.shows(2));
         assert!(super::Desk::default().windows(0).is_empty());
+    }
+
+    /// The client's side of `a_frame_taken_back_from_the_gpu_is_drawn_whole`.
+    #[cfg(feature = "udev")]
+    mod viewer {
+        use wayland_client::{
+            Connection, Dispatch, QueueHandle, delegate_noop,
+            protocol::{wl_buffer::WlBuffer, wl_callback, wl_output::WlOutput, wl_registry, wl_shm::WlShm, wl_shm_pool::WlShmPool},
+        };
+        use wayland_protocols::ext::{
+            image_capture_source::v1::client::{
+                ext_image_capture_source_v1::ExtImageCaptureSourceV1 as Source, ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1 as Sources,
+            },
+            image_copy_capture::v1::client::{
+                ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1 as Frame, ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1 as Copier,
+                ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1 as Session,
+            },
+        };
+
+        #[derive(Default)]
+        pub struct Viewer {
+            pub output: Option<WlOutput>,
+            pub shm: Option<WlShm>,
+            pub sources: Option<Sources>,
+            pub copier: Option<Copier>,
+            pub synced: usize,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for Viewer {
+            fn event(v: &mut Self, registry: &wl_registry::WlRegistry, event: wl_registry::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+                let wl_registry::Event::Global { name, interface, .. } = event else { return };
+                match interface.as_str() {
+                    "wl_output" => v.output = Some(registry.bind(name, 1, qh, ())),
+                    "wl_shm" => v.shm = Some(registry.bind(name, 1, qh, ())),
+                    "ext_output_image_capture_source_manager_v1" => v.sources = Some(registry.bind(name, 1, qh, ())),
+                    "ext_image_copy_capture_manager_v1" => v.copier = Some(registry.bind(name, 1, qh, ())),
+                    _ => {}
+                }
+            }
+        }
+        impl Dispatch<wl_callback::WlCallback, ()> for Viewer {
+            fn event(v: &mut Self, _: &wl_callback::WlCallback, _: wl_callback::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+                v.synced += 1;
+            }
+        }
+        delegate_noop!(Viewer: ignore WlOutput);
+        delegate_noop!(Viewer: ignore WlShm);
+        delegate_noop!(Viewer: ignore WlShmPool);
+        delegate_noop!(Viewer: ignore WlBuffer);
+        delegate_noop!(Viewer: ignore Sources);
+        delegate_noop!(Viewer: ignore Source);
+        delegate_noop!(Viewer: ignore Copier);
+        delegate_noop!(Viewer: ignore Session);
+        delegate_noop!(Viewer: ignore Frame);
+    }
+
+    /// A client may destroy a frame that the GPU still draws. The buffer
+    /// must be drawn whole for its next request: with nothing new to draw
+    /// in it there would be no fence, and the frame would be told ready
+    /// while the GPU is still at the first. (No GPU here: the frame is
+    /// put where `take` leaves one drawn into a dmabuf.)
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_frame_taken_back_from_the_gpu_is_drawn_whole() {
+        use super::{Drawn, OutputDamageTracker, SyncPoint, Transform};
+        use crate::test_panels::{HEIGHT, Rig, WIDTH, isolated, ready};
+        use smithay::backend::renderer::sync::{Fence, Interrupted};
+        use std::os::{
+            fd::{AsFd, AsRawFd, OwnedFd},
+            unix::net::UnixStream,
+        };
+        use wayland_client::{Connection, protocol::wl_shm::Format};
+        use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_manager_v1::Options;
+
+        #[derive(Debug)]
+        struct Never;
+        impl Fence for Never {
+            fn is_signaled(&self) -> bool {
+                false
+            }
+            fn wait(&self) -> Result<(), Interrupted> {
+                Err(Interrupted)
+            }
+            fn is_exportable(&self) -> bool {
+                false
+            }
+            fn export(&self) -> Option<OwnedFd> {
+                None
+            }
+        }
+
+        isolated("capture::tests::a_frame_taken_back_from_the_gpu_is_drawn_whole", || {
+            let mut rig = Rig::start();
+            let (server, peer) = UnixStream::pair().unwrap();
+            rig.state.display_handle.insert_client(server, std::sync::Arc::new(crate::state::ClientState::default())).unwrap();
+            let conn = Connection::from_socket(peer).unwrap();
+            let mut queue = conn.new_event_queue();
+            let qh = queue.handle();
+            let mut viewer = viewer::Viewer::default();
+            let mut sync = |rig: &mut Rig, viewer: &mut viewer::Viewer| {
+                let before = viewer.synced;
+                conn.display().sync(&qh, ());
+                rig.until("no Wayland round trip", |_| {
+                    queue.flush().unwrap();
+                    if let Some(guard) = queue.prepare_read()
+                        && ready(guard.connection_fd().as_raw_fd(), 0)
+                    {
+                        guard.read().unwrap();
+                    }
+                    queue.dispatch_pending(viewer).unwrap();
+                    viewer.synced > before
+                });
+            };
+            conn.display().get_registry(&qh, ());
+            sync(&mut rig, &mut viewer);
+
+            let source = viewer.sources.as_ref().unwrap().create_source(viewer.output.as_ref().unwrap(), &qh, ());
+            let share = viewer.copier.as_ref().unwrap().create_session(&source, Options::empty(), &qh, ());
+            let file = tempfile::tempfile().unwrap();
+            file.set_len((WIDTH * HEIGHT * 4) as u64).unwrap();
+            let pool = viewer.shm.as_ref().unwrap().create_pool(file.as_fd(), WIDTH * HEIGHT * 4, &qh, ());
+            let buffer = pool.create_buffer(0, WIDTH, HEIGHT, WIDTH * 4, Format::Xrgb8888, &qh, ());
+            let asked = share.create_frame(&qh, ());
+            asked.attach_buffer(&buffer);
+            asked.capture();
+            sync(&mut rig, &mut viewer);
+
+            let captures = &mut rig.state.captures;
+            let (session, frame) = captures.pending.pop().expect("the frame asked for");
+            let size = (WIDTH, HEIGHT).into();
+            captures.casts[0].seen.targets.drawn_into = Some((frame.buffer(), OutputDamageTracker::new(size, 1.0, Transform::Normal), size, 1.0));
+            captures.drawn.push(Drawn { session, frame, sync: SyncPoint::from(Never), damage: Vec::new(), presented: Default::default() });
+            captures.finish();
+            assert_eq!(captures.drawn.len(), 1, "told ready before the GPU was done");
+            asked.destroy();
+            sync(&mut rig, &mut viewer);
+            let captures = &rig.state.captures;
+            assert!(captures.drawn.is_empty());
+            assert!(captures.casts[0].seen.targets.drawn_into.is_none(), "the next frame could reuse a buffer the GPU is still at");
+        });
     }
 }

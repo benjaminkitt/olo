@@ -22330,6 +22330,11 @@ its request, for the app's Cancel and for holding an upgrade off.
   gets a full copy, as does the next frame after a failed read, and a
   buffer that another session has drawn into since. A frame the client
   destroys while it waits is not drawn (`Captures::take_back`).
+  A session's first frame, and the one after a failed draw, comes at
+  once and reports the whole picture as damage. A session stays until
+  the client has destroyed it and its last frame has come or gone
+  (`forget_ended_captures`), so a client may end a share as soon as it
+  has asked for the last frame.
   Constraints follow the screen's rotation and are sent again when
   it changes size. The pointer is drawn in when the session asks
   (`paint_cursors`).

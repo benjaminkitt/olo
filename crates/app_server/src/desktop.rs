@@ -2395,6 +2395,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.last_tick = Some(t);
         self.tick_owed = false;
         self.parked.0.borrow_mut().retain(|w| w.alive());
+        if self.captures.ended() {
+            self.forget_ended_captures();
+        }
         if std::mem::take(&mut self.sight_changed) {
             self.tell_sight();
         }
