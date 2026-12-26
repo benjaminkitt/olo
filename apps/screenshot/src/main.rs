@@ -1058,9 +1058,13 @@ fn silent(window: bool, window_id: Option<olo_protocol::WindowId>, to: Option<(&
 /// notification. It is for a program that takes a picture to hand on and
 /// keeps nothing of it. (The Screenshot portal's `--for-app` still saves
 /// into the folder, as ⌘⇧3 does.) None without it; an error, before any
-/// picture is taken, for a name whose extension isn't one of the formats.
+/// picture is taken, for a name whose extension isn't one of the formats,
+/// or for more than one `--to`.
 fn destination(args: &[String]) -> Result<Option<(PathBuf, Format)>, String> {
     let Some(at) = args.iter().position(|a| a == "--to") else { return Ok(None) };
+    if args[at + 1..].iter().any(|a| a == "--to") {
+        return Err("--to can be given only once".into());
+    }
     let path = args.get(at + 1).filter(|p| !p.is_empty() && !p.starts_with("--")).map(PathBuf::from).ok_or("--to needs the file to write")?;
     let format = Format::of_name(&path).ok_or_else(|| format!("{}: the name must end in .png, .jpg, .bmp, .tiff or .webp", path.display()))?;
     Ok(Some((path, format)))

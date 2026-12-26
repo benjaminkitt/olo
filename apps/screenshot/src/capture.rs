@@ -272,13 +272,26 @@ pub fn file_name(name: &str, format: Format) -> String {
 /// (made new, never one that's there: two shortcuts at once each write
 /// their own), whole and synced; that file, and what it is as written,
 /// read from the descriptor it was written through (what its
-/// notification's actions act on, and nothing else, ever).
-fn write_part(shot: &Shot, folder: &Path, format: Format) -> Result<(PathBuf, FileId), String> {
+/// notification's actions act on, and nothing else, ever). With `over`,
+/// the file it is to replace: private while it is written, then with that
+/// file's permissions (as `olo_xdg::replace_file`).
+fn write_part(shot: &Shot, folder: &Path, format: Format, over: Option<&Path>) -> Result<(PathBuf, FileId), String> {
     use std::io::Write as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    // None: nothing there, or no regular file.
+    let mode_of = || {
+        let Some(over) = over else { return Ok(None) };
+        match std::fs::symlink_metadata(over) {
+            Ok(m) => Ok(m.is_file().then(|| m.permissions().mode() & 0o777)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", over.display())),
+        }
+    };
+    let mode = mode_of()?;
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     for _ in 0..100 {
         let part = folder.join(format!(".olo-screenshot-{}-{}.part", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        let file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&part) {
+        let file = match std::fs::OpenOptions::new().write(true).create_new(true).mode(if mode.is_some() { 0o600 } else { 0o666 }).open(&part) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(format!("{}: {e}", folder.display())),
@@ -304,6 +317,10 @@ fn write_part(shot: &Shot, folder: &Path, format: Format) -> Result<(PathBuf, Fi
             }
             w.flush().map_err(|e| e.to_string())?;
             drop(w);
+            // (Asked again: a file made private meanwhile stays so.)
+            if let Some(mode) = mode_of()?.or(mode) {
+                file.set_permissions(std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
+            }
             file.sync_all().map_err(|e| e.to_string())?;
             FileId::of_file(&file).ok_or_else(|| "the file written couldn't be looked at".to_owned())
         })();
@@ -319,11 +336,12 @@ fn write_part(shot: &Shot, folder: &Path, format: Format) -> Result<(PathBuf, Fi
 }
 
 /// Write `shot` to `path` as `format` (an explicit Save: a name the
-/// person gave, put over a file of that name), whole or not at all. The
-/// file written, as it was written (whatever has its name since).
+/// person gave, put over a file of that name, whose permissions it
+/// keeps), whole or not at all. The file written, as it was written
+/// (whatever has its name since).
 pub fn save(shot: &Shot, path: &Path, format: Format) -> Result<FileId, String> {
     let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let (part, id) = write_part(shot, folder, format)?;
+    let (part, id) = write_part(shot, folder, format, Some(path))?;
     std::fs::rename(&part, path).map(|()| id).map_err(|e| {
         let _ = std::fs::remove_file(&part);
         format!("{}: {e}", path.display())
@@ -335,7 +353,7 @@ pub fn save(shot: &Shot, path: &Path, format: Format) -> Result<FileId, String> 
 /// file: another save taking that name meanwhile, the next. Where it
 /// went, and the file as written.
 pub fn save_new(shot: &Shot, folder: &Path, format: Format) -> Result<(PathBuf, FileId), String> {
-    let (part, id) = write_part(shot, folder, format)?;
+    let (part, id) = write_part(shot, folder, format, None)?;
     let mut from = 1;
     for _ in 0..1000 {
         let (n, stem) = next_name_from(folder, from);

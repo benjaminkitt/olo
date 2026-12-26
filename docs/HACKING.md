@@ -21075,6 +21075,11 @@ extension names (`.png`, `.jpg`, `.bmp`, `.tiff`, `.webp`), over a
 file of that name: nothing goes into the screenshots folder, on the
 clipboard or into a notification, and only the path is printed. It is
 for a program that takes a picture to hand on and keeps nothing of it.
+The picture takes over the permissions of a file it replaces, so a file
+made private beforehand stays private.
+When the person cancels `--region`, it prints nothing, leaves a file
+already at PATH as it was and ends with success, so the program must
+read the output to know whether there is a new picture.
 
 ## Screen recording (apps/screenshot recording.rs, crates/video)
 
