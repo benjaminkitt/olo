@@ -29,11 +29,13 @@ use olo_kit::{
     },
 };
 
+use olo_system::process::Id;
+
 use crate::{
     Access, Shared,
     actions::Action,
     details::Details,
-    processes::{Background, BackgroundChange, PRIORITIES, Said, signal_menu, state_name},
+    processes::{Background, BackgroundChange, PRIORITIES, Said, ids_text, signal_menu, state_name},
     sample::{Proc, System},
     sections::{self, duration},
     tell,
@@ -50,11 +52,11 @@ const TWO_COLUMNS: f32 = 880.0;
 const OOM: [(i32, &str); 5] = [(1000, "First to Go"), (500, "Sooner"), (0, "Normally"), (-500, "Later"), (-1000, "Never")];
 
 /// What a sample says of an inspected process: it (None: it has quit),
-/// its parent's name, and the machine's figures its tabs go by.
+/// its parent and that one's name, and the machine's figures its tabs go by.
 #[derive(Clone, Default)]
 pub struct Seen {
     pub proc: Option<Proc>,
-    pub parent: String,
+    pub parent: Option<(Id, String)>,
     pub uptime: f64,
     pub cores: usize,
     /// Whether the sample listed any processes.
@@ -62,9 +64,9 @@ pub struct Seen {
 }
 
 impl Seen {
-    pub fn of(list: &[Proc], system: &System, pid: i32) -> Seen {
-        let proc = list.iter().find(|p| p.pid == pid).cloned();
-        let parent = proc.as_ref().and_then(|p| list.iter().find(|q| q.pid == p.ppid)).map_or_else(String::new, |q| q.name.clone());
+    pub fn of(list: &[Proc], system: &System, process: Id) -> Seen {
+        let proc = list.iter().find(|p| p.id() == process).cloned();
+        let parent = proc.as_ref().and_then(|p| list.iter().find(|q| q.pid == p.ppid)).map(|q| (q.id(), q.name.clone()));
         Seen { proc, parent, uptime: system.uptime, cores: system.cores, listed: !list.is_empty() }
     }
 }
@@ -85,7 +87,7 @@ pub enum Msg {
 }
 
 pub struct Inspector {
-    pub pid: i32,
+    pub process: Id,
     pub name: String,
     tab: usize,
     details: Option<Result<Details, String>>,
@@ -111,15 +113,16 @@ pub struct Inspector {
 type Me = ViewRef<Inspector>;
 
 impl Inspector {
-    pub fn new(pid: i32, name: String, tab: usize, shared: Shared, seen: Option<Seen>, _: &mut Cx<Self>) -> Self {
+    pub fn new(process: Id, name: String, tab: usize, shared: Shared, seen: Option<Seen>, _: &mut Cx<Self>) -> Self {
         let lists = std::array::from_fn(|_| ListModel::new(false));
         // SAFETY: sysconf has no preconditions.
         let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
         Inspector {
-            pid,
+            process,
             name,
             tab: tab.min(TABS.len() - 1),
-            details: None,
+            // (It had quit before this opened, and which it was isn't known.)
+            details: process.start.is_none().then(|| Err(tr("The process has quit.").to_owned())),
             before: None,
             thread_cpu: HashMap::new(),
             lists,
@@ -163,14 +166,63 @@ impl Inspector {
         self.seen = seen;
     }
 
+    /// Whether its process has quit, or had before this opened. From then
+    /// on nothing is asked about it or done to it: another process may have
+    /// its number. (One that the last sample lists is there, though its
+    /// details couldn't be read this time.)
+    fn gone(&self) -> bool {
+        self.process.start.is_none() || (self.seen.proc.is_none() && (self.seen.listed || matches!(self.details, Some(Err(_)))))
+    }
+
+    /// The inspected process, where `id` is its number alone: that means it
+    /// in this window, whatever process has the number by now.
+    fn own(&self, id: Id) -> Option<Id> {
+        (id == Id { pid: self.process.pid, start: None }).then_some(self.process)
+    }
+
+    /// The process `id` means in this window.
+    fn meant(&self, id: Id) -> Id {
+        self.own(id).unwrap_or_else(|| crate::meant(id, None))
+    }
+
+    /// Whether `command` would do something to the inspected process, or
+    /// say something of it.
+    fn acts(&self, command: &str) -> bool {
+        let mut parts = command.split(':');
+        match (parts.next(), parts.next()) {
+            (Some("quit-process" | "force-quit-process"), None) => true,
+            (Some("signal" | "nice" | "quit" | "force-quit" | "copy-command" | "show-program"), Some(ids)) => {
+                crate::id_list(ids).is_some_and(|ids| ids.into_iter().any(|id| self.own(id).unwrap_or(id) == self.process))
+            }
+            _ => false,
+        }
+    }
+
+    /// `command` as the app is given it: where it is for processes, the
+    /// inspected one is named by when it started too. The app would take its
+    /// number alone for whichever process it lists by that, or has it now.
+    fn for_app(&self, command: &str) -> String {
+        if let Some((what @ ("quit" | "force-quit" | "copy-pid" | "copy-command" | "show-program"), ids)) = command.split_once(':')
+            && let Some(ids) = crate::id_list(ids)
+        {
+            let ids: Vec<Id> = ids.into_iter().map(|id| self.own(id).unwrap_or(id)).collect();
+            return format!("{what}:{}", ids_text(&ids));
+        }
+        command.to_owned()
+    }
+
     /// `command` from its menus and buttons: the Process menu's acting
     /// on this one; what isn't about it is the app's.
     fn run_command(&mut self, command: &str, cx: &mut Cx<Self>) {
-        let (pid, access) = (self.pid, self.shared.access);
-        if let Some(actions) = crate::process_actions(command) {
+        let (process, access) = (self.process, self.shared.access);
+        if self.gone() && self.acts(command) {
+            return crate::alert(tr("The process has quit."), cx);
+        }
+        let listed = |pid| self.seen.proc.as_ref().filter(|p| p.pid == pid);
+        if let Some(actions) = crate::process_actions(command, |id| self.meant(id)) {
             return crate::act_all(access, actions, cx);
         }
-        if let Some(change) = BackgroundChange::of_command(command, crate::uid(), |pid| self.seen.proc.as_ref().filter(|p| p.pid == pid), &self.shared.background) {
+        if let Some(change) = BackgroundChange::of_command(command, crate::uid(), listed, &self.shared.background) {
             let me = cx.messenger();
             return change.save(move |said| {
                 me.send(Msg::Said(said));
@@ -186,16 +238,16 @@ impl Inspector {
         if let Some(name) = command.strip_prefix("supervisor-ignore:") {
             return sections::supervise(sections::Supervise::Ignore(name.to_owned()));
         }
-        if let Some(pid) = command.strip_prefix("inspect:").and_then(|p| p.parse().ok()) {
-            return tell(crate::Msg::Inspect(pid, 0, None));
+        if let Some(id) = command.strip_prefix("inspect:").and_then(|id| id.parse::<Id>().ok()) {
+            return tell(crate::Msg::Inspect(self.meant(id), 0, None));
         }
         match command {
             "close" => cx.close_window(),
-            "quit-process" => crate::quit_processes(access, vec![pid], self.name.clone(), false, cx),
-            "force-quit-process" => crate::quit_processes(access, vec![pid], self.name.clone(), true, cx),
+            "quit-process" => crate::quit_processes(access, vec![process], self.name.clone(), false, cx),
+            "force-quit-process" => crate::quit_processes(access, vec![process], self.name.clone(), true, cx),
             "full-access" => tell(crate::Msg::GetAccess(Vec::new())),
             "supervisor-preferences" => sections::supervise(sections::Supervise::Preferences),
-            _ => tell(crate::Msg::Command(command.to_owned())),
+            _ => tell(crate::Msg::Command(self.for_app(command))),
         }
     }
 
@@ -217,7 +269,7 @@ impl Inspector {
         let p = theme::palette();
         let status = |k: &str| d.status.iter().find(|(n, _)| n == k).map(|(_, v)| v.parse::<u64>().map(style::integer).unwrap_or_else(|_| v.clone())).unwrap_or_default();
         let parent = proc.map(|pr| pr.ppid).unwrap_or(0);
-        let parent_name = if self.seen.parent.is_empty() { String::new() } else { format!("{} ", self.seen.parent) };
+        let parent_name = self.seen.parent.as_ref().map(|(_, name)| format!("{name} ")).unwrap_or_default();
         let io = |k: &str| d.io.as_ref().and_then(|io| io.iter().find(|(n, _)| n == k).map(|(_, v)| *v));
         // A kernel thread has no program or folder, even to root.
         let unreadable = if proc.is_some_and(kernel) { tr("None: a kernel thread") } else { tr("Needs full access") };
@@ -259,18 +311,19 @@ impl Inspector {
         let nice = proc.map_or(0, |pr| pr.nice);
         let options: Vec<SharedString> = PRIORITIES.iter().map(|(n, name)| SharedString::from(format!("{} ({n})", tr(name)))).collect();
         let chosen = PRIORITIES.iter().position(|(n, _)| *n == nice).unwrap_or_else(|| PRIORITIES.iter().position(|(n, _)| *n >= nice).unwrap_or(3));
-        let pid = self.pid;
+        let process = self.process;
         let nice_me = *me;
         // Its choice on the values' line.
         let divider = label_w - m::TEXT_INSET;
-        let field = MenuField::new(SharedString::from(format!("inspect-nice-{pid}")), options, chosen).label("Priority").quiet_label().divider(divider).on_change(move |i, cx| {
+        let field = MenuField::new(SharedString::from(format!("inspect-nice-{}", process.pid)), options, chosen).label("Priority").quiet_label().divider(divider).on_change(move |i, cx| {
             let nice = PRIORITIES[*i].0;
-            Inspector::act_on(&nice_me, Action::Nice { pid, nice }, cx);
+            Inspector::act_on(&nice_me, Action::Nice { process, nice }, cx);
         });
         let mut row = div().flex().items_center().gap(px(m::SPACING)).mt(px(m::TIGHT)).flex_shrink_0();
         if parent > 1 {
             let up = *me;
-            let button = Button::new("Inspect Parent").min_width(130.0).on_click(move |_, cx| Inspector::run(&up, &format!("inspect:{parent}"), cx));
+            let shown = self.seen.parent.as_ref().map_or(Id { pid: parent, start: None }, |(id, _)| *id);
+            let button = Button::new("Inspect Parent").min_width(130.0).on_click(move |_, cx| Inspector::run(&up, &format!("inspect:{shown}"), cx));
             let room = width - m::SPACING - button.natural_width();
             row = if room < field.natural_width() { row.flex_col().items_end().child(field.width(width)) } else { row.flex_row().justify_between().child(field.width(room.min(divider + 200.0))) };
             row = row.child(button);
@@ -313,7 +366,7 @@ impl Inspector {
                 .collect(),
         );
         // (Sorted as it is drawn, from the list's sort: nothing to be told.)
-        list(ColumnListView::new(cx, format!("inspect-threads-{}", self.pid), &self.lists[0], columns, cells.len(), text_cells(cells)).on_sort(|_, _| {}))
+        list(ColumnListView::new(cx, format!("inspect-threads-{}", self.process.pid), &self.lists[0], columns, cells.len(), text_cells(cells)).on_sort(|_, _| {}))
     }
 
     fn files(&self, me: &Me, d: &Details, cx: &mut Cx<Self>) -> Element {
@@ -325,7 +378,7 @@ impl Inspector {
         let (menu_me, menu_cells) = (*me, cells.clone());
         let n = cells.len();
         list(
-            ColumnListView::new(cx, format!("inspect-files-{}", self.pid), &self.lists[1], columns, n, text_cells(cells))
+            ColumnListView::new(cx, format!("inspect-files-{}", self.process.pid), &self.lists[1], columns, n, text_cells(cells))
                 .empty_text("No open files.")
                 .on_open(move |row, cx| {
                     if let Some(Some(path)) = open_paths.get(*row) {
@@ -380,7 +433,7 @@ impl Inspector {
         let Some(regions) = &d.regions else { return out.child(div().flex_1().min_h_0().child(needs_access(me, self.shared.access, "What it maps can be seen with full access."))).into_any_element() };
         let columns = vec![Column::new("Mapped", 340.0), Column::new("Mappings", 70.0).right(), Column::new("Size", 80.0).right(), Column::new("Access", 60.0)];
         let cells: Rc<Vec<[String; 4]>> = Rc::new(regions.iter().map(|r| [r.path.clone(), style::thousands(r.count), format_size(r.size), r.perms.clone()]).collect());
-        out.child(list(ColumnListView::new(cx, format!("inspect-maps-{}", self.pid), &self.lists[2], columns, cells.len(), text_cells(cells)))).into_any_element()
+        out.child(list(ColumnListView::new(cx, format!("inspect-maps-{}", self.process.pid), &self.lists[2], columns, cells.len(), text_cells(cells)))).into_any_element()
     }
 
     fn environment(&self, me: &Me, d: &Details, cx: &mut Cx<Self>) -> Element {
@@ -388,7 +441,8 @@ impl Inspector {
         let columns = vec![Column::new("Name", 180.0), Column::new("Value", 400.0)];
         let cells: Rc<Vec<[String; 2]>> = Rc::new(env.iter().map(|(k, v)| [k.clone(), v.clone()]).collect());
         let (menu_me, menu_cells) = (*me, cells.clone());
-        list(ColumnListView::new(cx, format!("inspect-env-{}", self.pid), &self.lists[3], columns, cells.len(), text_cells(cells)).empty_text("No environment.").on_context(move |&(row, at), cx| {
+        let pid = self.process.pid;
+        list(ColumnListView::new(cx, format!("inspect-env-{pid}"), &self.lists[3], columns, cells.len(), text_cells(cells)).empty_text("No environment.").on_context(move |&(row, at), cx| {
             let Some([k, v]) = menu_cells.get(row) else { return };
             let menu = Menu::new("").item("Copy Value", format!("copy-text:{v}")).item("Copy Name and Value", format!("copy-text:{k}={v}"));
             let to = menu_me;
@@ -438,7 +492,7 @@ impl Inspector {
             })));
         }
         let changed = cores != allowed;
-        let pid = self.pid;
+        let process = self.process;
         let (apply_me, revert_me) = (*me, *me);
         let chosen_cores: Vec<usize> = cores.iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| i).collect();
         let apply = Button::new("Apply").min_width(90.0).enabled(changed && !chosen_cores.is_empty());
@@ -455,7 +509,7 @@ impl Inspector {
                 let cores = chosen_cores.clone();
                 apply_me.update(cx, move |v, cx| {
                     v.cores = None;
-                    v.act(Action::Affinity { pid, cores }, cx);
+                    v.act(Action::Affinity { process, cores }, cx);
                     cx.invalidate();
                 });
             }))
@@ -470,8 +524,8 @@ impl Inspector {
         let adj = d.oom_adjust.unwrap_or(0);
         let chosen = OOM.iter().position(|(v, _)| *v <= adj).unwrap_or(OOM.len() - 1);
         let oom_me = *me;
-        let field = MenuField::new(SharedString::from(format!("inspect-oom-{pid}")), options, chosen).label("Out of memory:").divider(divider).on_change(move |i, cx| {
-            Inspector::act_on(&oom_me, Action::OomAdjust { pid, value: OOM[*i].0 }, cx);
+        let field = MenuField::new(SharedString::from(format!("inspect-oom-{}", process.pid)), options, chosen).label("Out of memory:").divider(divider).on_change(move |i, cx| {
+            Inspector::act_on(&oom_me, Action::OomAdjust { process, value: OOM[*i].0 }, cx);
         });
         let score: SharedString = d.oom_score.map(|s| olo_kit::tr!("Score {} of {}", style::integer(s), style::integer(2000u32))).unwrap_or_default().into();
         let dim = style::disabled_text(&p);
@@ -498,7 +552,7 @@ impl Inspector {
             Rc::new(d.limits.iter().map(|l| [limit_name(&l.name), limit_value(&l.soft, &l.units), limit_value(&l.hard, &l.units), limit_unit(&l.units).into()]).collect());
         let limits = Rc::new(d.limits.clone());
         let menu_me = *me;
-        let limits_list = ColumnListView::new(cx, format!("inspect-limits-{pid}"), &self.lists[4], columns, cells.len(), text_cells(cells)).on_context(move |&(row, at), cx| {
+        let limits_list = ColumnListView::new(cx, format!("inspect-limits-{}", process.pid), &self.lists[4], columns, cells.len(), text_cells(cells)).on_context(move |&(row, at), cx| {
             let Some(l) = limits.get(row) else { return };
             let Some(res) = l.resource.clone() else { return };
             let hard: Option<u64> = l.hard.parse().ok();
@@ -510,7 +564,7 @@ impl Inspector {
                     "hard" => (num(&l.hard), num(&l.hard)),
                     _ => (None, None),
                 };
-                Inspector::act_on(&to, Action::Limit { pid, resource: res.clone(), soft, hard }, cx);
+                Inspector::act_on(&to, Action::Limit { process, resource: res.clone(), soft, hard }, cx);
             });
         });
         let cpus = div().flex().flex_row().min_h_0().child(may);
@@ -613,10 +667,10 @@ fn needs_access(me: &Me, access: Access, text: &'static str) -> Element {
     div().size_full().child(empty).into_any_element()
 }
 
-/// What the supervisor has on `pid`: each finding with how sure it is,
-/// what it means and the evidence; whether it lowered it, and why; or
-/// that it favours it (the active window's app).
-fn supervised(me: &Me, st: &olo_protocol::performance::SupervisorState, pid: i32) -> Element {
+/// What the supervisor has on `process`: each finding with how sure it is,
+/// what it means and the evidence; whether it lowered it, and why; or,
+/// unless it is `gone`, that it favours it (the active window's app).
+fn supervised(me: &Me, st: &olo_protocol::performance::SupervisorState, process: Id, gone: bool) -> Element {
     if !st.running {
         let me = *me;
         return div()
@@ -628,9 +682,9 @@ fn supervised(me: &Me, st: &olo_protocol::performance::SupervisorState, pid: i32
             )
             .into_any_element();
     }
-    let findings: Vec<&olo_protocol::performance::Finding> = st.findings.iter().filter(|f| f.pid == pid).collect();
-    let lowered = st.lowered.iter().find(|l| l.pid == pid);
-    let favoured = st.favoured.as_ref().is_some_and(|(p, _)| *p == pid);
+    let findings: Vec<&olo_protocol::performance::Finding> = st.findings.iter().filter(|f| f.pid == process.pid && f.start.is_none_or(|start| process.start == Some(start))).collect();
+    let lowered = st.lowered.iter().find(|l| Id::new(l.pid, l.start) == process);
+    let favoured = !gone && st.favoured.as_ref().is_some_and(|(p, _)| *p == process.pid);
     if findings.is_empty() && lowered.is_none() && !favoured {
         return div().size_full().child(EmptyState::new("Nothing found").detail("The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.")).into_any_element();
     }
@@ -703,23 +757,25 @@ impl View for Inspector {
     }
 
     fn window_closing(&mut self, _: &mut Cx<Self>) {
-        tell(crate::Msg::InspectorClosed(self.pid));
+        tell(crate::Msg::InspectorClosed(self.process));
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let me = cx.view_ref();
         let p = theme::palette();
-        let pid = self.pid;
+        let process = self.process;
+        let pid = process.pid;
         let proc = self.seen.proc.clone();
         let bar = MenuBar::of(self, cx, |v, _| {
             let nices: Vec<i32> = v.seen.proc.iter().map(|p| p.nice).collect();
             let procs: Vec<&Proc> = v.seen.proc.iter().collect();
             let background = Background::of(&procs, crate::uid(), &v.shared.background, &v.shared.supervisor);
-            crate::menus(&v.shared.settings, &v.shared.sections, v.shared.access, &[v.pid], &nices, background, true)
+            let ids = if v.gone() { vec![] } else { vec![v.process] };
+            crate::menus(&v.shared.settings, &v.shared.sections, v.shared.access, &ids, &nices, background, true)
         });
         let height = f32::from(cx.viewport_size().height);
         let show_head = height >= 480.0;
-        let gone = matches!(self.details, Some(Err(_))) || (proc.is_none() && self.seen.listed);
+        let gone = self.gone();
 
         // The head: its name and how it is doing.
         let name: SharedString = self.name.clone().into();
@@ -772,7 +828,7 @@ impl View for Inspector {
         let show_tabs = !short && tabs.whole_width() <= width;
         let page_width = if show_tabs { width - 2.0 * m::WINDOW_INSET } else { width };
         let content = if self.tab == SUPERVISOR_TAB {
-            supervised(&me, &self.shared.supervisor, pid)
+            supervised(&me, &self.shared.supervisor, process, gone)
         } else {
             match &self.details {
                 None => div().size_full().child(EmptyState::new("Reading…")).into_any_element(),
@@ -822,11 +878,11 @@ impl View for Inspector {
             .flex_shrink_0()
             .child(signal.on_click(move |_, cx| {
                 let (to, b) = (signal_me, cx.listener_bounds());
-                menu::popup(cx, signal_menu(&[pid]), b, Corner::BottomLeft, move |cmd, cx| Inspector::run(&to, cmd, cx));
+                menu::popup(cx, signal_menu(&[process]), b, Corner::BottomLeft, move |cmd, cx| Inspector::run(&to, cmd, cx));
             }))
             .child(div().flex_1())
-            .child(quit.on_click(move |_, cx| Inspector::run(&quit_me, &format!("quit:{pid}"), cx)))
-            .child(force.on_click(move |_, cx| Inspector::run(&force_me, &format!("force-quit:{pid}"), cx)));
+            .child(quit.on_click(move |_, cx| Inspector::run(&quit_me, &format!("quit:{process}"), cx)))
+            .child(force.on_click(move |_, cx| Inspector::run(&force_me, &format!("force-quit:{process}"), cx)));
         div().size_full().flex().flex_col().bg(c(p.panel_background)).child(bar).child(
             div()
                 .flex_1()

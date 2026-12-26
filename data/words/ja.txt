@@ -18937,6 +18937,12 @@ The power mode (Power Saver, Balanced or Performance) is set in Power.
 The power service reported a problem applying this mode. Olo Doctor has the details.
 電源サービスでモードを適用できませんでした。詳細はOlo Doctorで確認できます。
 
+The process couldn’t be verified. Reopen Activity Monitor and try again.
+プロセスを確認できませんでした。アクティビティモニタを開き直して、もう一度お試しください。
+
+The process couldn’t be verified. Reopen Olo Doctor and try again.
+プロセスを確認できませんでした。Olo Doctorを開き直して、もう一度お試しください。
+
 The process has quit.
 プロセスは終了しました。
 

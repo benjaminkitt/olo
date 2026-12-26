@@ -19024,6 +19024,12 @@ Scegli la modalità energetica (Risparmio energetico, Bilanciato o Prestazioni) 
 The power service reported a problem applying this mode. Olo Doctor has the details.
 Il servizio di alimentazione ha riscontrato un problema nell’applicare questa modalità. Trovi i dettagli in Olo Doctor.
 
+The process couldn’t be verified. Reopen Activity Monitor and try again.
+Non è stato possibile verificare il processo. Riapri Monitoraggio attività e riprova.
+
+The process couldn’t be verified. Reopen Olo Doctor and try again.
+Non è stato possibile verificare il processo. Riapri Olo Doctor e riprova.
+
 The process has quit.
 Il processo è terminato.
 

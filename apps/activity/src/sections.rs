@@ -20,6 +20,7 @@ use olo_kit::{
     },
 };
 use olo_protocol::performance::{Lowered, PerformanceSettings};
+use olo_system::process::Id;
 use olo_theme::Palette;
 
 use crate::{
@@ -458,8 +459,8 @@ fn overview(app: &Activity, me: &Me, area: f32, cx: &Cx<Activity>) -> Vec<Elemen
     vec![flow(out, area, 250.0, 3), busiest(app, me, area - 2.0 * m::CARD_INSET)]
 }
 
-/// A process and its figure: (pid, name, figure).
-type Busy = (i32, String, String);
+/// A process and its figure: (which, name, figure).
+type Busy = (Id, String, String);
 
 /// The busiest processes now, or at the moment chosen on a graph.
 fn busiest(app: &Activity, me: &Me, inner: f32) -> Element {
@@ -474,8 +475,8 @@ fn busiest(app: &Activity, me: &Me, inner: f32) -> Element {
     };
     let (cpu, other, other_title): (Vec<Busy>, Vec<Busy>, &str) = match moment {
         Some(m) => (
-            m.cpu.iter().take(rows).map(|(pid, n, v)| (*pid, n.clone(), style::percent(*v, 1))).collect(),
-            m.disk.iter().take(rows).map(|(pid, n, v)| (*pid, n.clone(), Unit::Rate.format(*v))).collect(),
+            m.cpu.iter().take(rows).map(|(id, n, v)| (*id, n.clone(), style::percent(*v, 1))).collect(),
+            m.disk.iter().take(rows).map(|(id, n, v)| (*id, n.clone(), Unit::Rate.format(*v))).collect(),
             "Disk",
         ),
         None => {
@@ -484,8 +485,8 @@ fn busiest(app: &Activity, me: &Me, inner: f32) -> Element {
             let mut by_mem: Vec<&crate::sample::Proc> = app.processes.iter().collect();
             by_mem.sort_by_key(|p| std::cmp::Reverse(p.memory));
             (
-                by_cpu.iter().take(rows).map(|p| (p.pid, p.name.clone(), style::percent(p.cpu, 1))).collect(),
-                by_mem.iter().take(rows).map(|p| (p.pid, p.name.clone(), format_size(p.memory))).collect(),
+                by_cpu.iter().take(rows).map(|p| (p.id(), p.name.clone(), style::percent(p.cpu, 1))).collect(),
+                by_mem.iter().take(rows).map(|p| (p.id(), p.name.clone(), format_size(p.memory))).collect(),
                 "Memory",
             )
         }
@@ -518,16 +519,16 @@ fn busiest(app: &Activity, me: &Me, inner: f32) -> Element {
 fn process_rows(me: &Me, key: &'static str, rows: Vec<Busy>, width: f32) -> Element {
     let head = olo_kit::words::of(key);
     let n = rows.len();
-    let button = |pid: i32| {
+    let button = |id: Id| {
         let me = *me;
         olo_kit::control_canvas(|g, b, state| {
             if state.hovered {
                 g.paint_quad(olo_kit::fill(style::snap(g, b), style::card_ink(&theme::palette()).hover).corner_radii(px(3.0)));
             }
         })
-        .id(format!("busy-{key}-{pid}"))
+        .id(format!("busy-{key}-{}", id.pid))
         .paint_key(0)
-        .on_mouse_down(MouseButton::Left, move |_, cx| me.update(cx, move |a, cx| a.run(&format!("select:{pid}"), cx)))
+        .on_mouse_down(MouseButton::Left, move |_, cx| me.update(cx, move |a, cx| a.run(&format!("select:{id}"), cx)))
         .absolute()
         .left(px(-4.0))
         .right(px(-4.0))
@@ -540,7 +541,7 @@ fn process_rows(me: &Me, key: &'static str, rows: Vec<Busy>, width: f32) -> Elem
     if !rows.iter().all(fits) {
         let ink = style::card_ink(&theme::palette());
         let mut list = div().flex().flex_col().child(StringView::new(head.clone()).small(true).height(FACT_ROW).color(ink.dim));
-        for (pid, name, fig) in rows {
+        for (id, name, fig) in rows {
             let fig_w = f32::from(style::text_width(fig.clone(), style::PLAIN_SIZE, font.clone())).ceil().min(width / 2.0);
             list = list.child(
                 div()
@@ -550,7 +551,7 @@ fn process_rows(me: &Me, key: &'static str, rows: Vec<Busy>, width: f32) -> Elem
                     .items_start()
                     .gap(px(m::SPACING))
                     .min_h(px(FACT_ROW))
-                    .child(button(pid).top(px(0.0)).bottom(px(0.0)).agent("Button", name.clone()).agent_value(fig.clone()))
+                    .child(button(id).top(px(0.0)).bottom(px(0.0)).agent("Button", name.clone()).agent_value(fig.clone()))
                     .child(div().flex_1().min_w_0().child(para(name, ink.text)))
                     .child(div().w(px(fig_w)).flex_shrink_0().child(para(fig, ink.text))),
             );
@@ -561,8 +562,8 @@ fn process_rows(me: &Me, key: &'static str, rows: Vec<Busy>, width: f32) -> Elem
     let mut out = div().relative().w_full().h(px((n + 1) as f32 * FACT_ROW)).flex_shrink_0();
     // Under each row, what lights it under the pointer and takes its
     // press (it alone is drawn again).
-    for (i, (pid, _, _)) in rows.iter().enumerate() {
-        out = out.child(button(*pid).top(px((i + 1) as f32 * FACT_ROW)).h(px(FACT_ROW)));
+    for (i, (id, _, _)) in rows.iter().enumerate() {
+        out = out.child(button(*id).top(px((i + 1) as f32 * FACT_ROW)).h(px(FACT_ROW)));
     }
     let key = style::key((&head, &rows));
     out.child(
@@ -918,7 +919,7 @@ fn network(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Elemen
     let rows: Vec<Busy> = busy
         .iter()
         .take(8)
-        .map(|pr| (pr.pid, format!("{} ({})", pr.name, pr.pid), olo_kit::tr!("{} in · {} out", Unit::Rate.format(pr.received.unwrap_or(0.0)), Unit::Rate.format(pr.sent.unwrap_or(0.0)))))
+        .map(|pr| (pr.id(), format!("{} ({})", pr.name, pr.pid), olo_kit::tr!("{} in · {} out", Unit::Rate.format(pr.received.unwrap_or(0.0)), Unit::Rate.format(pr.sent.unwrap_or(0.0)))))
         .collect();
     let caption = if app.access == Access::Full { "TCP's bytes, each second" } else { "TCP's bytes, each second (other users' need full access)" };
     let mut card = Card::new("net-programs", "Programs Using the Network").caption_within(caption, inner);
@@ -974,8 +975,9 @@ fn network(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Elemen
     })
     .on_open(move |row, cx| {
         if let Some(Some(pid)) = pids.get(*row) {
-            let pid = *pid;
-            opened.update(cx, move |a, cx| a.inspect(pid, cx));
+            // (Its row has the number alone: the process this sample lists by it.)
+            let command = format!("inspect:{pid}");
+            opened.update(cx, move |a, cx| a.run(&command, cx));
         }
     });
     out.push(
@@ -1069,7 +1071,7 @@ fn gpu(app: &Activity, me: &Me, area: f32, inner: f32, cx: &Cx<Activity>) -> Vec
             .filter(|cl| cl.gpu == i)
             .map(|cl| {
                 let busy = cl.busy.map(|b| format!(" · {}", style::percent(b, 0))).unwrap_or_default();
-                (cl.pid, format!("{} ({})", cl.name, cl.pid), format!("{}{busy}", format_size(cl.memory)))
+                (Id { pid: cl.pid, start: None }, format!("{} ({})", cl.name, cl.pid), format!("{}{busy}", format_size(cl.memory)))
             })
             .collect();
         let caption = match (g.asleep, app.access == Access::Full) {
@@ -2047,11 +2049,12 @@ fn supervisor(app: &Activity, me: &Me, inner: f32, _: &Cx<Activity>) -> Vec<Elem
         for e in &f.evidence {
             card = card.child(para(format!("•  {e}"), ink.dim));
         }
-        let (pid, name) = (f.pid, f.name.clone());
+        let (process, name) = (Id { pid: f.pid, start: f.start }, f.name.clone());
+        let pid = f.pid;
         let (inspect, stop) = (*me, *me);
         card = card.child(div().h(px(m::SPACING))).child(buttons(vec![
-            Button::new("Inspect").id(format!("finding-inspect-{pid}")).on_click(move |_, cx| inspect.update(cx, move |a, cx| a.inspect_at(pid, crate::inspector::SUPERVISOR_TAB, cx))),
-            Button::new("Stop Process").id(format!("finding-stop-{pid}")).on_click(move |_, cx| stop.update(cx, move |a, cx| a.act(Action::Signal { pid, signal: libc::SIGTERM }, cx))),
+            Button::new("Inspect").id(format!("finding-inspect-{pid}")).on_click(move |_, cx| inspect.update(cx, move |a, cx| a.inspect_at(process, crate::inspector::SUPERVISOR_TAB, cx))),
+            Button::new("Stop Process").id(format!("finding-stop-{pid}")).on_click(move |_, cx| stop.update(cx, move |a, cx| a.act(Action::Signal { process, signal: libc::SIGTERM }, cx))),
             Button::new("Ignore This Process").id(format!("finding-ignore-{pid}")).on_click(move |_, _| supervise(Supervise::Ignore(name.clone()))),
         ]));
         out.push(card.into_any_element());
@@ -2161,6 +2164,198 @@ mod tests {
         Activity::new(shared(section), crate::sample::Control::new(1000), [vec![cpu], vec![]], pollers, cx)
     }
 
+    fn process(id: Id, name: &str, cpu: f64) -> crate::sample::Proc {
+        crate::sample::Proc {
+            pid: id.pid,
+            ppid: 1,
+            name: name.into(),
+            user: "test".into(),
+            uid: 1,
+            cpu,
+            memory: 1024,
+            threads: 1206,
+            state: 'R',
+            nice: 0,
+            cpu_time: 0.0,
+            started: 0.0,
+            start: id.start.unwrap(),
+            read: None,
+            written: None,
+            sent: None,
+            received: None,
+            gpus: vec![],
+            command: String::new(),
+            program: Default::default(),
+        }
+    }
+
+    /// Whether Quit can be pressed.
+    fn can_quit(nodes: &[olo_kit::commands::UiNode]) -> bool {
+        nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(tr("Quit"))).unwrap().enabled
+    }
+
+    /// A process chosen in the list ends, and the next sample has another by
+    /// its number: that one isn't chosen, and Quit isn't for it.
+    #[test]
+    fn a_choice_does_not_pass_to_the_next_process_with_the_number() {
+        for (start, stays) in [(8812, true), (9000, false)] {
+            let nodes = Lint::new().tree_after(
+                &WindowOptions::new("Activity Monitor", 1000.0, 620.0),
+                |cx| {
+                    Page(cx.new_view(|cx| {
+                        let mut app = page(Section::Processes, cx);
+                        app.processes = vec![process(Id::new(1001, 8812), "shown", 1.0)];
+                        app.selected = vec![Id::new(1001, 8812)];
+                        app
+                    }))
+                },
+                move |view, cx| {
+                    view.0.update(cx, |app, cx| {
+                        let sample = crate::Sample { processes: Some(vec![process(Id::new(1001, start), "listed", 1.0)]), ..Default::default() };
+                        app.message(crate::Msg::Sample(Box::new(sample), false), cx);
+                    })
+                },
+            );
+            assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.contains("listed"))));
+            assert_eq!(can_quit(&nodes), stays, "started at {start}");
+        }
+    }
+
+    /// The same of an inspector: its process has quit, and what it says and
+    /// does isn't about the one that has the number now.
+    #[test]
+    fn an_inspector_does_not_pass_to_the_next_process_with_the_number() {
+        use crate::inspector::{Inspector, Msg, Seen};
+
+        for (start, stays) in [(8812, true), (9000, false)] {
+            let id = Id::new(42, 8812);
+            let nodes = Lint::new().tree_after(
+                &WindowOptions::new("Example", 950.0, 620.0),
+                move |cx| Page(cx.new_view(|cx| Inspector::new(id, "Example".into(), 0, shared(Section::Processes), None, cx))),
+                move |view, cx| {
+                    view.0.update(cx, |v, cx| {
+                        let seen = Seen::of(&[process(Id::new(42, start), "listed", 1.0)], &Default::default(), id);
+                        v.message(Msg::Seen(Box::new(seen)), cx);
+                    })
+                },
+            );
+            assert_eq!(nodes.iter().any(|n| n.name.as_deref() == Some("Process 42 has quit")), !stays, "started at {start}");
+            assert_eq!(can_quit(&nodes), stays, "started at {start}");
+        }
+    }
+
+    /// An inspector for a process that had quit before it opened (from the
+    /// supervisor's alert, say) never knew which that was; another's process
+    /// quits while it is open. Another process has the number by now. The
+    /// Process menu offers nothing to do, and neither what it offered before
+    /// nor an agent's words reach that other process. One that is there and
+    /// whose details couldn't be read this time hasn't quit.
+    #[test]
+    fn the_process_menu_of_one_that_has_quit_reaches_no_other() {
+        use crate::inspector::{Inspector, Msg, Seen};
+        use olo_kit::{Menu, MenuItem, lint, menu};
+        use std::{os::unix::process::ExitStatusExt as _, process::Stdio};
+
+        fn offered(menu: &Menu) -> Vec<String> {
+            let of = |item: &MenuItem| match item {
+                MenuItem::Action(a) if a.enabled => vec![a.command.to_string()],
+                MenuItem::Submenu(menu) => offered(menu),
+                _ => vec![],
+            };
+            menu.items.iter().flat_map(of).collect()
+        }
+
+        let _lint = Lint::new();
+        let mut found = Vec::new();
+        for who in ["there", "unread", "never found", "quit"] {
+            let mut child = std::process::Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+            let now = Id::now(child.id() as i32);
+            let pid = now.pid;
+            let id = match who {
+                "there" | "unread" => now,
+                "never found" => Id { pid, start: None },
+                _ => Id::new(pid, now.start.unwrap() - 1),
+            };
+            let window =
+                olo_kit::open_window(WindowOptions::new("Example", 950.0, 620.0), move |cx| Page(cx.new_view(|cx| Inspector::new(id, "Example".into(), 0, shared(Section::Processes), None, cx))));
+            lint::settle(&window);
+            window.update(move |view, cx| {
+                let seen = Seen::of(&[process(now, "listed", 1.0)], &Default::default(), id);
+                view.0.update(cx, |v, cx| {
+                    v.message(Msg::Seen(Box::new(seen)), cx);
+                    if who == "unread" {
+                        v.message(Msg::Details(Err("Too many open files".into())), cx);
+                    }
+                });
+            });
+            // (As a click on its title opens it: outside every view.)
+            let (tell, told) = std::sync::mpsc::channel();
+            window.with(move |cx| {
+                assert!(menu::open_bar_menu_titled(cx, tr("Process")), "the bar has no Process menu");
+                tell.send(menu::open_menus(cx).first().map(offered)).unwrap();
+                menu::put_away(cx);
+            });
+            let offers = told.recv_timeout(std::time::Duration::from_secs(75)).expect("hang guard waiting for the Process menu").unwrap();
+            let mut commands = vec![format!("signal:{pid}:{}", libc::SIGTERM), format!("nice:{pid}:19")];
+            if id != now {
+                commands.extend(offers.iter().cloned());
+                commands.extend([format!("signal:{id}:{}", libc::SIGTERM), "quit-process".into()]);
+            }
+            window.update(move |view, cx| view.0.update(cx, |v, cx| commands.iter().for_each(|command| assert!(v.command(command, cx)))));
+            lint::settle(&window);
+            let nodes = lint::nodes(&window);
+            window.close();
+            let offers = !offers.is_empty();
+            drop(child.stdin.take());
+            let signalled = child.wait().unwrap().signal().is_some();
+            found.push((who, offers, signalled, nodes.iter().any(|n| n.name.as_deref() == Some(&format!("Process {pid} has quit")))));
+        }
+        assert_eq!(
+            found,
+            [("there", true, true, false), ("unread", true, true, false), ("never found", false, false, true), ("quit", false, false, true)],
+            "(who, its menu offers something, the process with the number was signalled, it is said to have quit)"
+        );
+    }
+
+    /// An inspector's process has quit, and no sample and no details have
+    /// said so yet. What an agent asks of it by the number alone goes to the
+    /// app as that process's, with when it started. By the number the app
+    /// would take the process that has it now, and end that one.
+    #[test]
+    fn an_inspector_tells_the_app_which_process_it_means() {
+        use crate::inspector::Inspector;
+        use olo_kit::lint;
+        use std::sync::mpsc;
+
+        if lint::own_program("sections::tests::an_inspector_tells_the_app_which_process_it_means").is_some() {
+            return;
+        }
+        let (tell, told) = mpsc::channel();
+        let (opened, opens) = mpsc::channel();
+        let _ended = lint::program_that_ends(move |app| {
+            olo_kit::message_handler(app, move |message, _| {
+                if let Ok(message) = message.downcast::<crate::Msg>()
+                    && let crate::Msg::Command(command) = *message
+                {
+                    tell.send(command).unwrap();
+                }
+            });
+            let window = olo_kit::open_window(WindowOptions::new("Example", 950.0, 620.0), |cx| {
+                Page(cx.new_view(|cx| Inspector::new(Id::new(42, 8812), "Example".into(), 0, shared(Section::Processes), None, cx)))
+            });
+            opened.send(window).unwrap();
+        });
+        let window = opens.recv_timeout(lint::HANG_GUARD).unwrap();
+        let reaches = |command: &'static str| {
+            window.update(move |view, cx| view.0.update(cx, |v, cx| assert!(v.command(command, cx))));
+            told.recv_timeout(lint::HANG_GUARD).expect("hang guard waiting for the command to reach the app")
+        };
+        // (Another process is named as it was: the app knows which it lists.)
+        let asked = ["quit:42", "force-quit:42,40", "force-quit:40@7,42", "copy-pid:42", "copy-command:42", "show-program:42", "quit:42@9000", "section:cpu"];
+        let reached = ["quit:42@8812", "force-quit:42@8812,40", "force-quit:40@7,42@8812", "copy-pid:42@8812", "copy-command:42@8812", "show-program:42@8812", "quit:42@9000", "section:cpu"];
+        assert_eq!(asked.map(reaches), reached);
+    }
+
     #[test]
     fn locale_figures_in_sidebar_graph_and_sorted_process_list() {
         crate::test_language::in_language("de", || {
@@ -2172,31 +2367,7 @@ mod tests {
                         let mut app = page(Section::Processes, cx);
                         app.settings.tree = false;
                         app.settings.sort = Some((3, true));
-                        app.processes = [(1001, "High", 10.5), (1002, "Low", 2.5)]
-                            .into_iter()
-                            .map(|(pid, name, cpu)| crate::sample::Proc {
-                                pid,
-                                ppid: 1,
-                                name: name.into(),
-                                user: "test".into(),
-                                uid: 1,
-                                cpu,
-                                memory: 1024,
-                                threads: 1206,
-                                state: 'R',
-                                nice: 0,
-                                cpu_time: 0.0,
-                                started: 0.0,
-                                start: 0,
-                                read: None,
-                                written: None,
-                                sent: None,
-                                received: None,
-                                gpus: vec![],
-                                command: String::new(),
-                                program: Default::default(),
-                            })
-                            .collect();
+                        app.processes = [(1001, "High", 10.5), (1002, "Low", 2.5)].map(|(pid, name, cpu)| process(Id::new(pid, 0), name, cpu)).into();
                         Rc::make_mut(&mut app.history[0]).push_back((1.0, 7.0));
                         assert_eq!(sidebar_value(&app, Section::Cpu), "7 %");
                         assert_eq!(Unit::Load.format(1.5), "1,50");
@@ -2255,7 +2426,7 @@ mod tests {
             let mut lint = Lint::new();
             let nodes = lint.tree_after(
                 &WindowOptions::new("Example", 950.0, 620.0),
-                |cx| Page(cx.new_view(|cx| Inspector::new(42, "Example".into(), 0, shared(Section::Processes), None, cx))),
+                |cx| Page(cx.new_view(|cx| Inspector::new(Id::new(42, 8812), "Example".into(), 0, shared(Section::Processes), None, cx))),
                 |view, cx| view.0.update(cx, |v, cx| {
                     let details = crate::Details { command: vec!["Parent".into()], ..Default::default() };
                     v.message(Msg::Details(Ok(Box::new(details))), cx);
@@ -2278,7 +2449,7 @@ mod tests {
             let mut lint = Lint::new();
             let nodes = lint.tree_after(
                 &WindowOptions::new("Example", 460.0, 720.0),
-                |cx| Page(cx.new_view(|cx| Inspector::new(42, "Example".into(), 4, shared(Section::Processes), None, cx))),
+                |cx| Page(cx.new_view(|cx| Inspector::new(Id::new(42, 8812), "Example".into(), 4, shared(Section::Processes), None, cx))),
                 |view, cx| view.0.update(cx, |v, cx| {
                     let details = crate::Details { environment: Some(vec![("LANG".into(), "C".into())]), ..Default::default() };
                     v.message(Msg::Details(Ok(Box::new(details))), cx);
@@ -2296,7 +2467,7 @@ mod tests {
 
         Lint::new().tree_after(
             &WindowOptions::new("Example", width, height),
-            |cx| Page(cx.new_view(|cx| Inspector::new(42, "Example".into(), 5, shared(Section::Processes), Some(Seen { cores: 64, ..Default::default() }), cx))),
+            |cx| Page(cx.new_view(|cx| Inspector::new(Id::new(42, 8812), "Example".into(), 5, shared(Section::Processes), Some(Seen { cores: 64, ..Default::default() }), cx))),
             |view, cx| {
                 view.0.update(cx, |v, cx| {
                     let limits = ["seconds", "bytes", "processes", "files", "locks", "signals", "us", "ticks"].map(|units| crate::details::Limit {

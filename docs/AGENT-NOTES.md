@@ -1212,8 +1212,9 @@ polls the pidfd: readable means the process ended during the check.
 
 ### A process's number used again: what the kernel does, and a test of it (2026-12-25)
 
-Seen on kernel 7.3 while mending the supervisor's Stop Process
-(`apps/supervisor/src/stop.rs`):
+Seen on kernel 7.3 while mending the supervisor's Stop Process, Activity
+Monitor and Olo Doctor. What acts on a process later goes through
+`olo_system::process` (`Id`, `Held`):
 - `/proc/PID` exists again as soon as another process has the number, so
   "is `/proc/PID` still there" doesn't say that the first one runs. A
   pidfd opened on the first one answers `ESRCH` to a signal.
@@ -1226,13 +1227,20 @@ Seen on kernel 7.3 while mending the supervisor's Stop Process
 - The start time in `/proc/PID/stat` counts hundredths of a second. Two
   processes that start in the same one can't be told apart by number and
   start.
+- `setpriority`, `sched_setaffinity` and `prlimit` take a number alone and
+  change whatever has it. A file of `/proc/PID` that was open before the
+  process ended answers `ESRCH`, whoever has the number since.
+- `pidfd_open` works on another account's process and on a kernel thread.
+  Signal 0 through that pidfd gives `EPERM`: it is there. For 0 and
+  numbers below it, `pidfd_open` gives `EINVAL`.
 
 A test can have a number used again without root and without starting
 four million processes: run the test program in `unshare --user
 --map-root-user --pid --fork --mount-proc --kill-child`, wait for the
 first process, write its number less one to
 `/proc/sys/kernel/ns_last_pid`, and start the next one. It gets that
-number.
+number. `tools/dev/test_pid.rs` does this for a test of any package
+(`in_a_namespace` for the test, `Numbers` for the ignored half of it).
 
 ### A stopped program's menus socket (2026-12-21, #162)
 

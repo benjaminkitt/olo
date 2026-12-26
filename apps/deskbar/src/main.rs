@@ -3169,7 +3169,9 @@ fn supervisor_menu(on: bool, st: &olo_protocol::performance::SupervisorState) ->
     }
     if on {
         for f in st.findings.iter().take(SHOWN) {
-            m = m.item(format!("{}: {} ({}){}", f.kind.title(), f.name, f.pid, if f.urgent { ", Urgent" } else { "" }), format!("run:olo-activity --inspect {}", f.pid));
+            // (That process, not one that has its number by the time this is chosen.)
+            let started = f.start.map(|start| format!(" --started {start}")).unwrap_or_default();
+            m = m.item(format!("{}: {} ({}){}", f.kind.title(), f.name, f.pid, if f.urgent { ", Urgent" } else { "" }), format!("run:olo-activity --inspect {}{started}", f.pid));
         }
         if st.findings.len() > SHOWN {
             m = m.item(olo_kit::words::count((st.findings.len() - SHOWN) as u64, "And 1 More", "And {n} More"), "run:olo-activity --section supervisor");

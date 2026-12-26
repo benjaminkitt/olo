@@ -19024,6 +19024,12 @@ Der Energiemodus (Energiesparen, Ausgewogen oder Leistung) wird unter Energie fe
 The power service reported a problem applying this mode. Olo Doctor has the details.
 Der Energiedienst meldet ein Problem beim Anwenden dieses Modus. Details stehen in Olo Doctor.
 
+The process couldn’t be verified. Reopen Activity Monitor and try again.
+Der Prozess konnte nicht überprüft werden. Öffnen Sie die Aktivitätsanzeige neu und versuchen Sie es erneut.
+
+The process couldn’t be verified. Reopen Olo Doctor and try again.
+Der Prozess konnte nicht überprüft werden. Öffnen Sie Olo Doctor neu und versuchen Sie es erneut.
+
 The process has quit.
 Der Prozess wurde beendet.
 

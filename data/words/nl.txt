@@ -19024,6 +19024,12 @@ De energiemodus (Energiebesparing, Gebalanceerd of Prestaties) stelt u in onder 
 The power service reported a problem applying this mode. Olo Doctor has the details.
 De energiedienst meldde een probleem bij het toepassen van deze modus. Zie Olo Doctor voor de details.
 
+The process couldn’t be verified. Reopen Activity Monitor and try again.
+Het proces kon niet worden geverifieerd. Open Activiteitenweergave opnieuw en probeer het nogmaals.
+
+The process couldn’t be verified. Reopen Olo Doctor and try again.
+Het proces kon niet worden geverifieerd. Open Olo Doctor opnieuw en probeer het nogmaals.
+
 The process has quit.
 Het proces is afgesloten.
 

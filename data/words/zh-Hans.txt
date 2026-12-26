@@ -18937,6 +18937,12 @@ The power mode (Power Saver, Balanced or Performance) is set in Power.
 The power service reported a problem applying this mode. Olo Doctor has the details.
 电源服务报告应用此模式时出了问题。详情见 Olo Doctor。
 
+The process couldn’t be verified. Reopen Activity Monitor and try again.
+无法验证该进程。请重新打开活动监视器，然后重试。
+
+The process couldn’t be verified. Reopen Olo Doctor and try again.
+无法验证该进程。请重新打开 Olo Doctor，然后重试。
+
 The process has quit.
 进程已退出。
 

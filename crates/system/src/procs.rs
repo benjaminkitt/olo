@@ -11,6 +11,8 @@ use std::{collections::HashMap, path::Path, time::Instant};
 use olo_protocol::program::Program;
 use serde::{Deserialize, Serialize};
 
+use crate::process::Id;
+
 fn read(path: impl AsRef<Path>) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
@@ -118,6 +120,12 @@ pub struct Proc {
     /// Which program it is, by the name the Background list has for it.
     #[serde(default)]
     pub program: Program,
+}
+
+impl Proc {
+    pub fn id(&self) -> Id {
+        Id::new(self.pid, self.start)
+    }
 }
 
 /// A program using a GPU, from its DRM file descriptors' fdinfo (and

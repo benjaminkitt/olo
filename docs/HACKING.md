@@ -24122,8 +24122,8 @@ on the main window's looper, `open_window_here`, which has the main
 window do what it sets). Each inspector is an `Inspector` view in a
 window on a looper of its own (a tab of the app's window where the
 session groups them), told each sample's account of its process
-(`Seen`: the process, its parent's name, the machine's figures its
-tabs go by), its details, and what every window knows (`Shared`: the
+(`Seen`: the process, its parent and that one's name, the machine's
+figures its tabs go by), its details, and what every window knows (`Shared`: the
 settings, the access, the sections this machine has, the supervisor's
 state); it keeps its own CPU history. The hub passes on a sample only
 from whoever measures now (the helper, with full access), so the
@@ -24258,10 +24258,44 @@ all of them ("Quit 3 Processes", Force Quit with one alert naming them:
 where all agree, Show Programs in Tracker each program once, Copy
 Process IDs and Command Lines one a line), Inspect on the first; on a
 row not chosen it chooses that one alone. The buttons under the list
-and the Process menu act on the same set. Commands carry the pids
-("quit:12,40,41", `pid_list`), so an agent's menu choice does the same;
-refusals are said once (`act_all`), those wanting full access asked about
-once.
+and the Process menu act on the same set. Refusals are said once
+(`act_all`), those wanting full access asked about once.
+
+**A process is its number and when it started**
+(`olo_system::process::Id`). A menu, an alert or the password's dialog can
+be open for hours, and the kernel gives the number of a process that has
+ended to another one. So the selection, a folded row, an inspector, each
+command ("quit:12@8812,40@9000", `id_list`) and each `Action`, also over
+the pipe to the root helper, carry both, and what was shown is what is
+acted on, or nothing is ("The process has quit."). An agent may send a
+number alone ("quit:12"): it means the process listed by it then, and in
+an inspector that shows process 12, that one, also in what the inspector
+passes on to the app (`Inspector::for_app`). A number of 0 or less is
+refused (`kill` takes those for groups, and -1 for every process), and so
+is a start of 0, which files and messages have where nothing was known
+(`Id::is_known`).
+
+An inspector whose process has quit says so and does nothing more: its
+Process menu offers nothing, a command sent to it is refused, and one that
+never learned which process it is for (`--inspect 12` after 12 had quit)
+asks for no details, which would be the next process's.
+
+How each action keeps to its process (`actions.rs`):
+
+- A signal goes through a pidfd (`Id::hold`, `Held::signal`), and what
+  `oom_score_adj` gets through a file opened while the process still had
+  its number. Neither can reach another process.
+- A nice, the cores and a limit have no call that takes a pidfd. Whether
+  the pidfd's process still has its number is asked right before each
+  call. Between the two calls it could still end and its number be used
+  again, which the kernel gives no way to rule out.
+- A thread that ends while a priority or the cores are set is passed over.
+  Each is looked for in the process's `task` folder right before its call,
+  since its number may be another process's thread by then. If the threads
+  can't be listed or looked for, the action fails and says so.
+- An `Action` that has no start comes from an Activity Monitor that ran
+  through an upgrade and starts the new helper. The helper refuses it, and
+  the window says to reopen Activity Monitor.
 
 **Background**, after Priority in both menus, puts a program on the
 supervisor's Background list or takes it off (`processes::Background`;
@@ -24275,7 +24309,7 @@ kernel's and other accounts'. Of several rows it adds all, or removes
 all where all are on the list. The item's command carries the names as
 the menu showed them (`BackgroundChange`), so a process that has ended by
 the click makes no difference, and another that has its number by then is
-not added. An agent can send `background:PIDS:on|off`, for the
+not added. An agent can send `background:IDS:on|off`, for the
 processes as they are then. Added while the supervisor or its priorities
 are off, the window asks whether to turn both on (Turn On changes nothing
 else).
@@ -24304,6 +24338,8 @@ found by its exact ID (`pid:N` in the search).**
 `cpu`, …); `olo-activity --inspect PID` opens only that process's
 inspector, at its Supervisor tab (the supervisor's alert and Deskbar's
 gauge menu use it; with a copy running, both are handed to it).
+`--started TICKS` beside it says when that process started: if another
+has the number by then, the inspector says that the process has quit.
 
 ## AirPlay (crates/airplay, `olo-airplay`)
 
@@ -26062,7 +26098,17 @@ be, to look at their words at every scale.
 `checks.rs` finds; each `Finding` carries its `Fix` as
 `Step`s (`fix.rs`: write a file, set a sysfs knob, remove a file, start,
 stop, enable or disable a system unit through `olo_system::systemd`,
-signal a process), all done in process. From a terminal or an agent:
+signal a process), all done in process. `Step::Signal` names its process
+by number and start (`olo_system::process::Id`, read first in the scan):
+the fix may be pressed hours later, and the password asked for since, so
+it signals that process through a pidfd or none. The helper turns down a
+request with a signal that has no start (a Doctor from before that field),
+or whose number or start is 0 or less, whole, before its first step
+(`fix::refused`), and the window says to reopen Olo Doctor. The phone
+service is ended only if its state file says when it started and the
+process with its number started then. Where the file doesn't say, Doctor
+goes by the program to tell whether it runs, and offers no fix. From a
+terminal or an agent:
 `olo-doctor --report` (the findings as JSON, each with its `severity`),
 `olo-doctor --fix` (those with a fix, by id, each with its kind, and
 what can be undone), `olo-doctor --fix all|suggestions|ID…` (what the
@@ -29761,15 +29807,16 @@ file in one read) and:
   `ignored`, by name or command), Show in Activity Monitor (`--inspect`),
   Stop Process (TERM, then KILL after 3 s). Not asked again after an
   upgrade.
-  - **Stop Process goes by more than the process's number** (`stop.rs`).
-    The alert can be open for hours, and the kernel gives the number of a
-    process that has ended to another one. So the alert also keeps when
-    the process started. Stop opens a pidfd for the number, then checks
-    that the process there started at that time, and sends both signals
-    through that pidfd. If the process has ended, nothing is sent. If its
-    pidfd can't be opened or its start can't be read, nothing is sent
-    either, and the log says why: there is no `kill` by number to fall
-    back on.
+  - **Stop Process goes by more than the process's number** (`stop.rs`,
+    on `olo_system::process`). The alert can be open for hours, and the
+    kernel gives the number of a process that has ended to another one. So
+    a `Finding` also has when the process started (`start`, published, so
+    that Activity Monitor and Deskbar name the same process). Stop opens a
+    pidfd for the number, then checks that the process there started at
+    that time, and sends both signals through that pidfd. If the process
+    has ended, nothing is sent. If its pidfd can't be opened or its start
+    can't be read, nothing is sent either, and the log says why: there is
+    no `kill` by number to fall back on.
 
 **The embedded controller, watched** (`ecwatch.rs`,
 `olo_system::ec_storm`; always on, whatever Performance says: it isn't

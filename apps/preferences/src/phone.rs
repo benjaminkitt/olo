@@ -135,6 +135,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
 pub fn test_state() -> PhoneState {
     PhoneState {
         pid: 0,
+        start: 0,
         name: "Mira’s iPhone".into(),
         kind: Kind::IPhone,
         path: "/org/bluez/hci0/dev_02_00_00_00_F0_01".into(),

@@ -16,6 +16,7 @@ use olo_kit::{
 };
 
 use olo_protocol::performance::{PerformanceSettings, SupervisorState};
+use olo_system::process::Id;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -38,7 +39,7 @@ pub struct RowsKey {
 /// place, process and name (for typing to select).
 pub struct Rows {
     pub refs: Vec<RowRef>,
-    pub pids: Vec<i32>,
+    pub ids: Vec<Id>,
     pub names: Vec<SharedString>,
 }
 
@@ -178,7 +179,7 @@ fn make_rows(app: &Activity) -> Vec<RowRef> {
         let kids = children.get(&procs[i].pid);
         out.push(RowRef { index: i, depth, children: kids.is_some_and(|k| !k.is_empty()) });
         if let Some(kids) = kids
-            && !app.collapsed.contains(&procs[i].pid)
+            && !app.collapsed.contains(&procs[i].id())
         {
             for &k in kids.iter().rev() {
                 stack.push((k, depth + 1));
@@ -201,17 +202,18 @@ fn started(app: &Activity, since_boot: f64) -> String {
     when::date_and_time((app.system.boot as f64 + since_boot) as i64, when::now(), when::twenty_four_hour())
 }
 
-/// "12" or "12,40,41", for a command.
-pub fn pids_text(pids: &[i32]) -> String {
-    pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",")
+/// "12@8812" or "12@8812,40@9000", for a command: what it is chosen for is
+/// what the menu or the button was shown for, whatever has the number since.
+pub fn ids_text(ids: &[Id]) -> String {
+    ids.iter().map(Id::to_string).collect::<Vec<_>>().join(",")
 }
 
-/// The Send Signal submenu for `pids`.
-pub fn signal_menu(pids: &[i32]) -> Menu {
+/// The Send Signal submenu for `ids`.
+pub fn signal_menu(ids: &[Id]) -> Menu {
     let mut menu = Menu::new("Send Signal");
-    let pids = pids_text(pids);
+    let ids = ids_text(ids);
     for (n, name, what) in SIGNALS {
-        menu = menu.item(format!("{} ({name})", olo_kit::words::tr(what)), format!("signal:{pids}:{n}"));
+        menu = menu.item(format!("{} ({name})", olo_kit::words::tr(what)), format!("signal:{ids}:{n}"));
     }
     menu
 }
@@ -219,14 +221,14 @@ pub fn signal_menu(pids: &[i32]) -> Menu {
 /// The priorities offered, as nice values.
 pub const PRIORITIES: [(i32, &str); 7] = [(-20, "Highest"), (-10, "High"), (-5, "Above Normal"), (0, "Normal"), (5, "Below Normal"), (10, "Low"), (19, "Lowest")];
 
-/// The Priority submenu for `pids`, whose nice values are `nices`: the
+/// The Priority submenu for `ids`, whose nice values are `nices`: the
 /// one they all have checked (none if they differ).
-pub fn priority_menu(pids: &[i32], nices: &[i32]) -> Menu {
+pub fn priority_menu(ids: &[Id], nices: &[i32]) -> Menu {
     let mut menu = Menu::new("Priority");
     let all = nices.first().copied().filter(|n| nices.iter().all(|m| m == n));
-    let pids = pids_text(pids);
+    let ids = ids_text(ids);
     for (n, name) in PRIORITIES {
-        menu = menu.item(format!("{} ({n})", olo_kit::words::tr(name)), format!("nice:{pids}:{n}")).checked(all == Some(n));
+        menu = menu.item(format!("{} ({n})", olo_kit::words::tr(name)), format!("nice:{ids}:{n}")).checked(all == Some(n));
     }
     menu
 }
@@ -325,7 +327,8 @@ impl BackgroundChange {
             "off" => false,
             _ => return None,
         };
-        let procs: Vec<&Proc> = crate::pid_list(pids)?.into_iter().filter_map(proc).filter(|p| can_be_background(p, uid)).collect();
+        let named = |id: Id| proc(id.pid).filter(|p| id.start.is_none_or(|start| start == p.start));
+        let procs: Vec<&Proc> = crate::id_list(pids)?.into_iter().filter_map(named).filter(|p| can_be_background(p, uid)).collect();
         Some(BackgroundChange::new(&procs, list, on))
     }
 
@@ -391,28 +394,28 @@ impl Said {
     }
 }
 
-/// The menu of a row: for the processes chosen (`pids`, the row's among
+/// The menu of a row: for the processes chosen (`ids`, the row's among
 /// them), every item acting on them all; Inspect on the first.
-fn row_menu(app: &Activity, pids: &[i32]) -> Menu {
-    let several = pids.len() > 1;
-    let first = pids.first().copied().unwrap_or_default();
-    let list = pids_text(pids);
+fn row_menu(app: &Activity, ids: &[Id]) -> Menu {
+    let several = ids.len() > 1;
+    let first = ids_text(&ids[..ids.len().min(1)]);
+    let list = ids_text(ids);
     let programs = if several { "Show Programs in Tracker" } else { "Show Program in Tracker" };
     let mut menu = Menu::new("")
         .item("Inspect", format!("inspect:{first}"))
         .separator()
-        .item(if several { olo_kit::tr!("Quit {} Processes", pids.len()) } else { olo_kit::words::tr("Quit").into() }, format!("quit:{list}"))
-        .item(if several { olo_kit::tr!("Force Quit {} Processes…", pids.len()) } else { olo_kit::words::tr("Force Quit…").into() }, format!("force-quit:{list}"))
+        .item(if several { olo_kit::tr!("Quit {} Processes", ids.len()) } else { olo_kit::words::tr("Quit").into() }, format!("quit:{list}"))
+        .item(if several { olo_kit::tr!("Force Quit {} Processes…", ids.len()) } else { olo_kit::words::tr("Force Quit…").into() }, format!("force-quit:{list}"))
         .separator()
-        .submenu(signal_menu(pids))
-        .submenu(priority_menu(pids, &app.nices(pids)));
-    menu = app.background(pids).item(menu);
+        .submenu(signal_menu(ids))
+        .submenu(priority_menu(ids, &app.nices(ids)));
+    menu = app.background(ids).item(menu);
     menu = menu
         .separator()
         .item(programs, format!("show-program:{list}"))
         .item(if several { "Copy Process IDs" } else { "Copy Process ID" }, format!("copy-pid:{list}"))
         .item(if several { "Copy Command Lines" } else { "Copy Command Line" }, format!("copy-command:{list}"));
-    if app.access != Access::Full && pids.iter().any(|&pid| app.proc(pid).is_some_and(|p| p.uid != app.uid)) {
+    if app.access != Access::Full && ids.iter().any(|&id| app.proc(id).is_some_and(|p| p.uid != app.uid)) {
         menu = menu.separator().item("Get Full Access…", "full-access").enabled(app.access == Access::Mine);
     }
     menu
@@ -443,9 +446,9 @@ fn rows_now(app: &mut Activity) -> Rc<Rows> {
         return rows.clone();
     }
     let refs = make_rows(app);
-    let pids = refs.iter().map(|r| app.processes[r.index].pid).collect();
+    let ids = refs.iter().map(|r| app.processes[r.index].id()).collect();
     let names = refs.iter().map(|r| SharedString::from(app.processes[r.index].name.clone())).collect();
-    let rows = Rc::new(Rows { refs, pids, names });
+    let rows = Rc::new(Rows { refs, ids, names });
     app.rows_cache = Some((app.generation, key, rows.clone()));
     rows
 }
@@ -456,7 +459,7 @@ fn cell_text(app: &Activity, r: RowRef, column: usize) -> (String, Option<(u16, 
     let Some(pr) = app.processes.get(r.index) else { return (String::new(), None) };
     let unknown = || "—".to_owned();
     let text = match column {
-        0 if app.settings.tree => return (pr.name.clone(), Some((r.depth, r.children.then(|| !app.collapsed.contains(&pr.pid))))),
+        0 if app.settings.tree => return (pr.name.clone(), Some((r.depth, r.children.then(|| !app.collapsed.contains(&pr.id()))))),
         0 => pr.name.clone(),
         1 => pr.pid.to_string(),
         2 => pr.user.clone(),
@@ -509,9 +512,9 @@ fn list(app: &mut Activity, cx: &mut Cx<Activity>) -> Element {
     // when it leaves the list (filtered out or quit), so an action never
     // reaches a process you can't see chosen.
     if !app.reveal_selected {
-        app.selected.retain(|pid| rows.pids.contains(pid));
+        app.selected.retain(|id| rows.ids.contains(id));
     }
-    let at: std::collections::BTreeSet<usize> = app.selected.iter().filter_map(|pid| rows.pids.iter().position(|p| p == pid)).collect();
+    let at: std::collections::BTreeSet<usize> = app.selected.iter().filter_map(|id| rows.ids.iter().position(|i| i == id)).collect();
     let first = at.iter().next().copied();
     let reveal = std::mem::take(&mut app.reveal_selected);
     {
@@ -604,38 +607,38 @@ fn list(app: &mut Activity, cx: &mut Cx<Activity>) -> Element {
         cx.invalidate();
     }))
     .on_select(cx.listener(move |a: &mut Activity, _: &(), cx| {
-        let pids: Vec<i32> = a.list.state().selected.iter().filter_map(|&r| select_rows.pids.get(r).copied()).collect();
-        a.selected = pids;
+        let ids: Vec<Id> = a.list.state().selected.iter().filter_map(|&r| select_rows.ids.get(r).copied()).collect();
+        a.selected = ids;
         cx.invalidate();
     }))
     // A press on a tree row's triangle opens or closes it.
     .on_press(cx.asks(move |a: &mut Activity, &(row, at): &(usize, Point<Pixels>), cx| {
         let hit = triangles.borrow().get(&row).is_some_and(|b| b.contains(&at));
-        let Some(&pid) = press_rows.pids.get(row).filter(|_| hit) else { return false };
-        if !a.collapsed.remove(&pid) {
-            a.collapsed.insert(pid);
+        let Some(&id) = press_rows.ids.get(row).filter(|_| hit) else { return false };
+        if !a.collapsed.remove(&id) {
+            a.collapsed.insert(id);
         }
         a.rows_cache = None;
         cx.invalidate();
         true
     }))
     .on_open(cx.listener(move |a: &mut Activity, row: &usize, cx| {
-        if let Some(&pid) = open_rows.pids.get(*row) {
-            a.inspect(pid, cx);
+        if let Some(&id) = open_rows.ids.get(*row) {
+            a.inspect(id, cx);
         }
     }))
     .on_context(cx.listener(move |a: &mut Activity, &(row, at): &(usize, Point<Pixels>), cx| {
-        let Some(&pid) = menu_rows.pids.get(row) else { return };
+        let Some(&id) = menu_rows.ids.get(row) else { return };
         // On a chosen row: for every one chosen; else that row, chosen.
-        if !a.selected.contains(&pid) {
-            a.selected = vec![pid];
+        if !a.selected.contains(&id) {
+            a.selected = vec![id];
         }
         cx.invalidate();
-        let pids = a.chosen_pids();
-        if pids.is_empty() {
+        let ids = a.chosen();
+        if ids.is_empty() {
             return;
         }
-        let (menu, to) = (row_menu(a, &pids), cx.view_ref());
+        let (menu, to) = (row_menu(a, &ids), cx.view_ref());
         menu::context_menu(cx, menu, at, crate::runs(to));
     }));
 
@@ -694,10 +697,10 @@ pub fn view(app: &mut Activity, width: f32, cx: &mut Cx<Activity>) -> Element {
     let mut foot =
         if beside { div().flex().flex_row().items_center().justify_between().gap(px(m::SPACING)).child(summary) } else { div().flex().flex_col().gap(px(m::TIGHT)).child(summary.wrap(true)) };
     if beside || !short {
-        let sel = app.chosen_pids();
-        let pids = pids_text(&sel);
+        let sel = app.chosen();
+        let ids = ids_text(&sel);
         let buttons = actions.map(|(label, cmd)| {
-            let command = format!("{cmd}:{pids}");
+            let command = format!("{cmd}:{ids}");
             Button::new(label).min_width(bw).enabled(!sel.is_empty()).on_click(cx.listener(move |a: &mut Activity, _: &ClickEvent, cx| a.run(&command, cx)))
         });
         foot = foot.child(div().flex().flex_row().flex_wrap().justify_end().gap(px(m::SPACING)).children(buttons));

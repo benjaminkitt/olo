@@ -323,10 +323,69 @@ mod tests {
         // (As a Doctor from before sends it: the programs to quit first,
         // then the restart. Had the first step run, a process would be
         // signalled: none is, and nothing is said to have begun.)
-        let steps = [Step::Signal { pid: i32::MAX, signal: libc::SIGTERM }, Step::RestartGpu { address: "0000:01:00.0".into(), modules: vec![], services: vec![], in_use_by: vec![] }];
+        let steps = [
+            Step::Signal { process: olo_system::process::Id::new(i32::MAX, 8812), signal: libc::SIGTERM },
+            Step::RestartGpu { address: "0000:01:00.0".into(), modules: vec![], services: vec![], in_use_by: vec![] },
+        ];
         let ran = run_steps_keeping(&steps, &mut |step| panic!("a step began: {step}"));
         assert_eq!(ran.results, [Err(crate::fix::GPU_RESTART_GONE.to_owned())]);
         assert!(ran.undo.is_empty() && ran.kept.is_empty());
+    }
+
+    const REUSED: &str = "helper::tests::a_number_is_used_again";
+
+    /// Root is asked to end a process, and another has its number once the
+    /// password is given: that one is left alone, and the one meant is ended.
+    /// A Doctor from before an upgrade, which says the number alone, is
+    /// refused.
+    #[test]
+    fn the_next_process_with_the_number_is_left_alone() {
+        crate::test_pid::in_a_namespace(REUSED);
+    }
+
+    /// Not a test by itself: what the one above runs in a PID namespace. It
+    /// does nothing anywhere else.
+    #[test]
+    #[ignore = "a program another test starts"]
+    fn a_number_is_used_again() {
+        use crate::test_pid::{Numbers, let_go, waiting};
+        use olo_system::process::Id;
+        use std::os::unix::process::ExitStatusExt as _;
+        let Some(numbers) = Numbers::here(REUSED) else { return };
+        // What the helper answers to one step, as Doctor sends it.
+        let answer = |step: &str| {
+            let mut out = Vec::new();
+            serve_on(format!(r#"{{"Run":{{"id":1,"steps":[{step}]}}}}"#).as_bytes(), &mut out, &|| false);
+            match serde_json::from_str(String::from_utf8(out).unwrap().lines().last().unwrap()).unwrap() {
+                FromHelper::Done { id: 1, results, .. } => results,
+                other => panic!("{other:?}"),
+            }
+        };
+        let end = |process: Id| serde_json::to_string(&Step::Signal { process, signal: libc::SIGTERM }).unwrap();
+
+        let found = waiting();
+        let id = Id::now(found.id() as i32);
+        assert_eq!(let_go(found).code(), Some(0));
+        let (next, start) = numbers.next_with(id.pid, id.start.unwrap());
+        assert_eq!(answer(&end(id)), [Ok(())], "one that has ended is no failure");
+        let before = answer(&format!(r#"{{"Signal":{{"pid":{},"signal":{}}}}}"#, id.pid, libc::SIGTERM));
+        assert!(matches!(&before[..], [Err(why)] if why.contains("couldn’t be verified")), "{before:?}");
+        // (One process that is said, and one that isn't: nothing is begun.)
+        let there = end(Id::new(id.pid, start));
+        let mut begun = Vec::new();
+        for (pid, start) in [(id.pid, 0), (0, 5), (-1, 5), (-id.pid, start)] {
+            let mixed = answer(&format!("{there},{}", end(Id::new(pid, start))));
+            if !matches!(&mixed[..], [Err(why)] if why.contains("couldn’t be verified")) {
+                begun.push(format!("{pid}@{start}: {mixed:?}"));
+            }
+        }
+        assert!(begun.is_empty(), "not refused whole: {begun:#?}");
+        assert_eq!(let_go(next).code(), Some(0), "it was signalled");
+
+        let (meant, start) = numbers.next_with(id.pid, start);
+        assert_eq!(answer(&end(Id::new(id.pid, start))), [Ok(())]);
+        assert_eq!(let_go(meant).signal(), Some(libc::SIGTERM));
+        numbers.done();
     }
 
     #[test]

@@ -58,6 +58,7 @@ pub mod power;
 pub mod power_profile;
 pub mod presence;
 pub mod priority;
+pub mod process;
 pub mod procs;
 pub mod realtime;
 pub mod recording;

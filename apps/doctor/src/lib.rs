@@ -10,6 +10,10 @@ mod test_dir;
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_pid.rs"]
+mod test_pid;
+
 mod app;
 pub mod applied;
 pub mod checks;

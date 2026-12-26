@@ -6310,6 +6310,8 @@ The place’s time zone can’t be looked up: {}
 The pointer keeps moving, and none of its motion is lost, while the desktop is busy: a slow frame, or a wait in the graphics driver under load. New, and being tried: if the mouse, touchpad or keyboard misbehaves with it on, turn it off.
 The power mode (Power Saver, Balanced or Performance) is set in Power.
 The power service reported a problem applying this mode. Olo Doctor has the details.
+The process couldn’t be verified. Reopen Activity Monitor and try again.
+The process couldn’t be verified. Reopen Olo Doctor and try again.
 The process has quit.
 The processor
 The processor (OpenH264)

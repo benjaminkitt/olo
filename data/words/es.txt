@@ -19024,6 +19024,12 @@ El modo de energía (Ahorro de energía, Equilibrado o Rendimiento) se elige en 
 The power service reported a problem applying this mode. Olo Doctor has the details.
 El servicio de energía ha encontrado un problema al aplicar este modo. Consulta Olo Doctor.
 
+The process couldn’t be verified. Reopen Activity Monitor and try again.
+No se pudo verificar el proceso. Vuelve a abrir el Monitor de actividad e inténtalo de nuevo.
+
+The process couldn’t be verified. Reopen Olo Doctor and try again.
+No se pudo verificar el proceso. Vuelve a abrir Olo Doctor e inténtalo de nuevo.
+
 The process has quit.
 El proceso ha terminado.
 

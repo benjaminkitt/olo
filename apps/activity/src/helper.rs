@@ -24,6 +24,7 @@ use std::{
     sync::Arc,
 };
 
+use olo_system::process::Id;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -35,7 +36,10 @@ use crate::{
 #[derive(Debug, Serialize, Deserialize)]
 pub enum ToHelper {
     Wants(Wants),
-    Inspect { pid: i32 },
+    Inspect {
+        #[serde(flatten)]
+        process: Id,
+    },
     Act { id: u64, action: Action },
 }
 
@@ -44,7 +48,11 @@ pub enum FromHelper {
     Ready,
     Sources(Vec<Source>),
     Sample(Box<Sample>),
-    Details { pid: i32, details: Result<Box<Details>, String> },
+    Details {
+        #[serde(flatten)]
+        process: Id,
+        details: Result<Box<Details>, String>,
+    },
     Done { id: u64, result: Result<(), Refusal> },
 }
 
@@ -92,9 +100,13 @@ pub fn serve() -> ! {
         let Ok(msg) = serde_json::from_str::<ToHelper>(&line) else { continue };
         match msg {
             ToHelper::Wants(w) => control.set(w),
-            ToHelper::Inspect { pid } => {
+            ToHelper::Inspect { process } => {
                 let say = say.clone();
-                std::thread::spawn(move || say(&FromHelper::Details { pid, details: crate::details::read_details(pid).map(Box::new) }));
+                // (An Activity Monitor from before an upgrade asks by the
+                // number alone, and is told of the process that has it. One
+                // from after never does.)
+                let read = if process.start.is_none() { Id::now(process.pid) } else { process };
+                std::thread::spawn(move || say(&FromHelper::Details { process, details: crate::details::read_details(read).map(Box::new) }));
             }
             ToHelper::Act { id, action } => say(&FromHelper::Done { id, result: action.run() }),
         }
@@ -170,9 +182,9 @@ mod tests {
 
     #[test]
     fn messages_round_trip() {
-        let m = ToHelper::Act { id: 3, action: Action::Signal { pid: 5, signal: 15 } };
+        let m = ToHelper::Act { id: 3, action: Action::Signal { process: Id::new(5, 8812), signal: 15 } };
         let back: ToHelper = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
-        assert!(matches!(back, ToHelper::Act { id: 3, action: Action::Signal { pid: 5, signal: 15 } }));
+        assert!(matches!(back, ToHelper::Act { id: 3, action: Action::Signal { process, signal: 15 } } if process == Id::new(5, 8812)));
         let s = FromHelper::Done { id: 1, result: Err(Refusal { message: "x".into(), needs_access: true }) };
         let back: FromHelper = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert!(matches!(back, FromHelper::Done { id: 1, result: Err(_) }));

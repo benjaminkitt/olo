@@ -33,6 +33,10 @@ mod starts;
 mod stop;
 mod who;
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_pid.rs"]
+mod test_pid;
+
 use olo_sync::Mutex;
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
@@ -52,6 +56,7 @@ use olo_protocol::{
 use olo_system::{
     background::{Seen, started, ticks},
     cores::{self, Cores, Held, Limit, Past},
+    process::Id,
 };
 use who::{Before, Kind, Place, Unsure, Windows};
 
@@ -87,8 +92,8 @@ fn now_secs() -> u64 {
 
 /// What the app hears.
 enum Msg {
-    /// A finding to ask the person about, and when its process started.
-    Urgent(Finding, u64),
+    /// A finding to ask the person about.
+    Urgent(Finding),
 }
 
 /// One process followed.
@@ -353,7 +358,7 @@ struct Supervisor {
     windows: Arc<Mutex<Windows>>,
     /// Asks the person about an urgent finding, whose process started then
     /// (its number may be another one's by the time they choose).
-    urgent: Box<dyn Fn(Finding, u64) + Send>,
+    urgent: Box<dyn Fn(Finding) + Send>,
     /// Where what it does is published.
     state: PathBuf,
     /// Nobody is asked until it is set.
@@ -417,10 +422,10 @@ struct Supervisor {
     zombies: HashMap<i32, f64>,
     /// Findings by process and kind, and those already asked about.
     findings: HashMap<(i32, FindingKind), Finding>,
-    asked: HashSet<(i32, u64, FindingKind)>,
-    /// What the supervisor before this one already asked about (the same
-    /// process by its pid and name): not asked again after an upgrade.
-    asked_before: Vec<(i32, String, FindingKind)>,
+    asked: HashSet<(i32, Option<u64>, FindingKind)>,
+    /// What the supervisor before this one already asked about: not asked
+    /// again after an upgrade.
+    asked_before: Vec<Finding>,
     log: VecDeque<LogEntry>,
     swapped: (u64, f64),
     published: Option<SupervisorState>,
@@ -445,7 +450,7 @@ impl Supervisor {
         group: group::Group,
         state: PathBuf,
         only_under: Option<i32>,
-        urgent: Box<dyn Fn(Finding, u64) + Send>,
+        urgent: Box<dyn Fn(Finding) + Send>,
     ) -> Supervisor {
         // SAFETY: plain getuid.
         let uid = unsafe { libc::getuid() };
@@ -1724,13 +1729,14 @@ impl Supervisor {
         }
         // New ones noted; urgent ones asked about, once.
         for (key, f) in &found {
-            if !self.findings.contains_key(key) {
+            if self.findings.get(key).is_none_or(|was| was.start != f.start) {
                 self.note(format!("{}: {} ({}), {:.0}% sure", f.kind.title(), f.name, f.pid, f.confidence * 100.0));
             }
-            let start = self.followed.get(&f.pid).map_or(0, |x| x.start);
-            let before = self.asked_before.iter().any(|(pid, name, kind)| *pid == f.pid && *name == f.name && *kind == f.kind);
-            if f.urgent && settings.alerts && !self.olo_pid(f.pid) && self.asked.insert((f.pid, start, f.kind)) && !before {
-                (self.urgent)(f.clone(), start);
+            // (One from before findings had a start is the same process by
+            // its number and name.)
+            let before = self.asked_before.iter().any(|was| (was.pid, was.kind) == (f.pid, f.kind) && if was.start.is_some() { was.start == f.start } else { was.name == f.name });
+            if f.urgent && settings.alerts && !self.olo_pid(f.pid) && self.asked.insert((f.pid, f.start, f.kind)) && !before {
+                (self.urgent)(f.clone());
             }
         }
         self.findings = found;
@@ -1745,7 +1751,7 @@ impl Supervisor {
         let settings = self.settings.lock().unwrap().clone();
         let keep = settings.enabled && settings.priorities;
         self.log = before.log.into_iter().rev().take(LOG_KEPT).rev().collect();
-        self.asked_before = before.findings.iter().filter(|f| f.urgent).map(|f| (f.pid, f.name.clone(), f.kind)).collect();
+        self.asked_before = before.findings.into_iter().filter(|f| f.urgent).collect();
         {
             let there = |seen: Vec<(i32, u64)>| seen.into_iter().filter(|&(pid, start)| now(pid, start) != Now::Ended).collect::<Vec<_>>();
             let had = there(before.had_window);
@@ -1856,8 +1862,9 @@ impl Supervisor {
 
     /// A finding about `p`, keeping when it was first made.
     fn finding(&self, p: &sample::Proc, j: detect::Judged) -> Finding {
-        let since = self.findings.get(&(p.pid, j.kind)).map_or_else(now_secs, |f| f.since);
-        Finding { pid: p.pid, name: p.name.clone(), command: p.runs.command.clone(), kind: j.kind, confidence: j.confidence, urgent: j.urgent, summary: j.summary, evidence: j.evidence, since }
+        let start = Some(p.start);
+        let since = self.findings.get(&(p.pid, j.kind)).filter(|f| f.start == start).map_or_else(now_secs, |f| f.since);
+        Finding { pid: p.pid, start, name: p.name.clone(), command: p.runs.command.clone(), kind: j.kind, confidence: j.confidence, urgent: j.urgent, summary: j.summary, evidence: j.evidence, since }
     }
 
     /// Write what it's doing, if that changed.
@@ -2182,9 +2189,8 @@ fn alert_text(f: &Finding) -> String {
     format!("“{}” ({}): {}\n{}\n({:.0}% sure.)", f.name, f.pid, f.summary, evidence.join("\n"), f.confidence * 100.0)
 }
 
-/// What the person chose for a finding about the process that started at
-/// `start`.
-fn chose(f: &Finding, start: u64, choice: usize) {
+/// What the person chose for a finding.
+fn chose(f: &Finding, choice: usize) {
     match choice {
         0 => {
             let name = f.name.clone();
@@ -2201,26 +2207,29 @@ fn chose(f: &Finding, start: u64, choice: usize) {
                 }
             });
         }
-        1 => show_in_activity_monitor(f.pid),
-        _ => stop::stop(f.pid, start, f.name.clone()),
+        1 => show_in_activity_monitor(Id { pid: f.pid, start: f.start }),
+        _ => stop::stop(Id { pid: f.pid, start: f.start }, f.name.clone()),
     }
 }
 
 /// Asks the person about an urgent finding (an alert of the program's
 /// own, on a looper of its own; closing it from its tab is no choice).
-fn ask(f: Finding, start: u64) {
+fn ask(f: Finding) {
     let icon = if f.kind == FindingKind::Zombies { "warning" } else { "stop" };
     let text = alert_text(&f);
     widgets::open_app_alert(f.kind.title(), icon, &text, BUTTONS, move |choice| {
         if let Some(choice) = choice {
-            chose(&f, start, choice);
+            chose(&f, choice);
         }
     });
 }
 
 /// Activity Monitor, at the process (its inspector).
-fn show_in_activity_monitor(pid: i32) {
-    let args = ["--inspect".to_owned(), pid.to_string()];
+fn show_in_activity_monitor(process: Id) {
+    let mut args = vec!["--inspect".to_owned(), process.pid.to_string()];
+    // (Beside the number and not with it: an Activity Monitor from before
+    // this argument passes it over.)
+    args.extend(process.start.map(|start| ["--started".to_owned(), start.to_string()]).into_iter().flatten());
     if instance::forward("olo.activity", &args) {
         return;
     }
@@ -2313,7 +2322,7 @@ fn main() -> std::process::ExitCode {
             group::Group::new(),
             SupervisorState::path(),
             std::env::var("OLO_SUPERVISOR_ONLY_UNDER").ok().and_then(|p| p.parse().ok()),
-            Box::new(move |finding, start| proxy.send(Msg::Urgent(finding, start))),
+            Box::new(move |finding| proxy.send(Msg::Urgent(finding))),
         );
         sup.windows_now = Box::new(windows_now);
         sup.units = Some(Units::of_the_session());
@@ -2352,8 +2361,8 @@ fn main() -> std::process::ExitCode {
         drop(go);
         olo_kit::message_handler(app, move |message, _| {
             if let Ok(msg) = message.downcast::<Msg>() {
-                let Msg::Urgent(f, start) = *msg;
-                ask(f, start);
+                let Msg::Urgent(f) = *msg;
+                ask(f);
             }
         });
     });
@@ -2767,7 +2776,7 @@ mod look_tests {
             group::Group::with(None, String::new(), PathBuf::new(), None),
             state.to_owned(),
             Some(under),
-            Box::new(|_, _| {}),
+            Box::new(|_| {}),
         );
         sup.windows_now = Box::new(|| Some(Vec::new()));
         sup
@@ -5071,7 +5080,8 @@ mod look_tests {
     }
 
     /// Stop Process, in the alert that a look asks for, ends the process that
-    /// the look found.
+    /// the look found. After an upgrade the person isn't asked about that one
+    /// again, and is about another that has its number and its name by then.
     #[test]
     fn stop_process_in_the_alert_ends_what_was_found() {
         use std::os::unix::process::ExitStatusExt as _;
@@ -5079,27 +5089,44 @@ mod look_tests {
         let program = fixtures::program(dir.path(), "a) R 1 (b");
         let mut child = std::process::Command::new(program).stdin(std::process::Stdio::piped()).spawn().unwrap();
         let pid = child.id() as i32;
-        let mut sup = supervisor_under(pid, "my-build", &dir.path().join("state.json"));
-        {
-            let mut settings = sup.settings.lock().unwrap();
-            settings.watchdog = true;
-            // (Any process holds too much memory, and the system is short.)
-            let th = &mut settings.thresholds;
-            (th.memory_share, th.memory_available, th.memory_stall) = (0.0, 100.0, 0.0);
-        }
-        let (alert, alerts) = std::sync::mpsc::channel();
-        sup.urgent = Box::new(move |finding, start| alert.send((finding, start)).unwrap());
-        // (A look at a busy computer may end before it comes to this one.)
-        let guard = Instant::now() + fixtures::HANG_GUARD;
-        let (finding, start) = loop {
-            sup.tick();
-            if let Ok(asked) = alerts.try_recv() {
-                break asked;
+        let start = Id::now(pid).start;
+        assert!(start.is_some());
+        let state = dir.path().join("state.json");
+        // What a supervisor that starts now publishes and asks about.
+        let asks = || {
+            let mut sup = supervisor_under(pid, "my-build", &state);
+            {
+                let mut settings = sup.settings.lock().unwrap();
+                settings.watchdog = true;
+                // (Any process holds too much memory, and the system is short.)
+                let th = &mut settings.thresholds;
+                (th.memory_share, th.memory_available, th.memory_stall) = (0.0, 100.0, 0.0);
             }
-            assert!(Instant::now() < guard, "hang guard waiting for a look to ask about {pid}");
+            let (alert, alerts) = std::sync::mpsc::channel();
+            sup.urgent = Box::new(move |finding| alert.send(finding).unwrap());
+            sup.adopt();
+            // (A look at a busy computer may end before it comes to this one.)
+            let guard = Instant::now() + fixtures::HANG_GUARD;
+            while sup.findings.is_empty() {
+                assert!(Instant::now() < guard, "hang guard waiting for a look to find {pid}");
+                sup.tick();
+            }
+            let told = SupervisorState::read_from(&state);
+            assert_eq!(told.findings.iter().map(|f| (f.pid, f.start)).collect::<Vec<_>>(), [(pid, start)]);
+            (told, alerts.try_recv().ok())
         };
-        assert_eq!(finding.pid, pid);
-        chose(&finding, start, BUTTONS.iter().position(|b| *b == "Stop Process").unwrap());
+        let (mut told, asked) = asks();
+        let finding = asked.expect("nobody was asked");
+        assert_eq!(asks().1, None, "asked again after an upgrade");
+        // (As a supervisor before that field published it.)
+        told.findings[0].start = None;
+        told.save_to(&state).unwrap();
+        assert_eq!(asks().1, None, "asked again after an upgrade from an older one");
+        told.findings[0].start = start.map(|start| start - 1);
+        told.save_to(&state).unwrap();
+        assert!(asks().1.is_some(), "another process was taken for the one asked about before");
+
+        chose(&finding, BUTTONS.iter().position(|b| *b == "Stop Process").unwrap());
         assert_eq!(fixtures::end_of(&mut child).signal(), Some(libc::SIGTERM));
     }
 

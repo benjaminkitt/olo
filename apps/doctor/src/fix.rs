@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use olo_system::process::Id;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -113,8 +114,10 @@ pub enum Step {
         nocow: bool,
         user_service: Option<String>,
     },
+    /// Send `process` a signal: that one, or none if it has ended.
     Signal {
-        pid: i32,
+        #[serde(flatten)]
+        process: Id,
         signal: i32,
     },
     /// List a program in /etc/shells (a login shell must be there).
@@ -364,7 +367,7 @@ impl Step {
             }
             Step::SetFileNoCow { path, nocow: true, .. } => format!("Disabling copy-on-write on {}", path.display()),
             Step::SetFileNoCow { path, nocow: false, .. } => format!("Restoring copy-on-write on {}", path.display()),
-            Step::Signal { pid, .. } => format!("Stopping process {pid}"),
+            Step::Signal { process, .. } => format!("Stopping process {}", process.pid),
             Step::RestartGpu { address, .. } => format!("Starting the graphics card at {address} and its driver again"),
             Step::RestartBluetooth { device, .. } => {
                 format!("Starting Bluetooth's hardware ({}) and its driver again", device.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default())
@@ -545,10 +548,13 @@ impl Step {
             Step::SetFileNoCow { path, nocow, user_service } => {
                 olo_system::btrfs::rewrite_file_nocow_with_service(path, *nocow, user_service.as_deref(), &mut |_, _| {}).map_err(|e| format!("{}: {e}", self.describe()))
             }
-            Step::Signal { pid, signal } => {
-                // SAFETY: kill with a pid and signal number has no memory effects.
-                if unsafe { libc::kill(*pid, *signal) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) { Ok(()) } else { Err(failed(std::io::Error::last_os_error())) }
-            }
+            // (The window may have shown the fix for hours, and the password
+            // been asked for since: another process may have the number.)
+            Step::Signal { process, signal } => match process.hold() {
+                Ok(Some(held)) => held.signal(*signal).map(drop).map_err(failed),
+                Ok(None) => Ok(()),
+                Err(e) => Err(failed(e)),
+            },
             Step::RestartGpu { .. } => Err(GPU_RESTART_GONE.to_owned()),
             Step::RestartBluetooth { device, driver } => restart_bluetooth(device, driver),
             Step::KeepOffCores { kept, on } => {
@@ -1213,7 +1219,14 @@ pub(crate) const GPU_RESTART_GONE: &str =
 /// is begun, so nothing of a request that can't be finished is done (the
 /// programs quit and the services stopped ahead of a card's restart).
 pub(crate) fn refused(steps: &[Step]) -> Option<&'static str> {
-    steps.iter().any(|s| matches!(s, Step::RestartGpu { .. })).then_some(GPU_RESTART_GONE)
+    if steps.iter().any(|s| matches!(s, Step::RestartGpu { .. })) {
+        return Some(GPU_RESTART_GONE);
+    }
+    // (As a Doctor from before an upgrade sends it to a helper from after:
+    // the number alone, which may be another process's by now. Or what is no
+    // process: ending it would seem to be done, since none is there.)
+    let unknown = steps.iter().any(|s| matches!(s, Step::Signal { process, .. } if !process.is_known()));
+    unknown.then(|| olo_kit::en!("The process couldn’t be verified. Reopen Olo Doctor and try again."))
 }
 
 fn package_progress(p: olo_system::packages::Progress) -> String {
@@ -1934,7 +1947,7 @@ mod tests {
             Step::WriteFile { path: rule.clone(), content: "a rule\n".into(), mode: 0o644 },
             Step::CopyFile { from: conf.clone(), to: program.clone(), mode: 0o755 },
             Step::MakeDir { path: dir.join("made"), mode: 0o755, owner: None },
-            Step::Signal { pid: 0, signal: 0 },
+            Step::Signal { process: Id::now(0), signal: 0 },
             Step::UpdatePackages { names: vec!["x".into()] },
         ];
         let before: Vec<Inverse> = steps.iter().map(Step::inverse).collect();
@@ -2350,7 +2363,7 @@ mod tests {
             Step::Unit { name: "keyd.service".into(), action: UnitAction::Disable },
             Step::UserUnit { name: "kache.service".into(), action: UnitAction::Restart },
             Step::SetFileNoCow { path: "/home/me/.cache/kache/index.db".into(), nocow: true, user_service: Some("kache.service".into()) },
-            Step::Signal { pid: 4, signal: 15 },
+            Step::Signal { process: Id::new(4, 8812), signal: 15 },
         ];
         let back: Vec<Step> = serde_json::from_str(&serde_json::to_string(&steps).unwrap()).unwrap();
         assert_eq!(back, steps);
@@ -2390,7 +2403,7 @@ mod tests {
     fn signalling_a_gone_process_is_fine() {
         // No such pid (the largest allowed is far below), and a signal
         // 0 never changes anything.
-        assert!(Step::Signal { pid: i32::MAX, signal: 0 }.run().is_ok());
+        assert!(Step::Signal { process: Id::new(i32::MAX, 8812), signal: 0 }.run().is_ok());
     }
 
     /// `restart_bluetooth` skips `unbind` when a controller was already left
