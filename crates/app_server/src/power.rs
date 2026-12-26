@@ -871,8 +871,10 @@ impl<B: Backend> AnvilState<B> {
         }
     }
 
+    /// Cap the chosen mode during Saver and restore it when Saver ends.
     pub fn panel_mode_chosen(&mut self, mode: smithay::output::Mode) {
         self.power.panel_before_saver = self.limits_refresh().then_some(mode);
+        self.apply_saver_refresh();
     }
 
     /// Watch the presence sensor while a setting wants it (locking when
@@ -2533,7 +2535,7 @@ mod tests {
             // Rescue uses a safe display layout. Clients still edit their own settings.
             let real = state.settings.clone();
             state.settings.display.main = Some(crate::desktop::display_key(&rig.panels[0]));
-            state.rescue = Some(crate::rescue::Rescue { real, workspace: 1, before: Default::default(), since: Instant::now() });
+            state.rescue = Some(crate::rescue::Rescue::new(real, 1, Default::default()));
             state.set_brightness(0.25);
             state.set_output_brightness("DSI-2", 0.625).unwrap();
             let Some(Reply::Settings { settings }) = state.handle_ipc(Request::GetSettings, &conn) else { panic!("missing settings") };

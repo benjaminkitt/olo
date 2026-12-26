@@ -252,7 +252,16 @@ pub struct Rescue {
     pub workspace: u32,
     /// The workspace each display showed, by its key.
     pub(crate) before: HashMap<String, u32>,
+    /// The saved modes before Rescue, in case the driver rejects a change.
+    modes: HashMap<String, olo_protocol::Mode>,
     pub since: Instant,
+}
+
+impl Rescue {
+    pub(crate) fn new(real: Settings, workspace: u32, before: HashMap<String, u32>) -> Self {
+        let modes = real.display.outputs.iter().filter_map(|(key, entry)| Some((key.clone(), entry.mode.clone()?))).collect();
+        Self { real, workspace, before, modes, since: Instant::now() }
+    }
 }
 
 impl<B: Backend + 'static> AnvilState<B> {
@@ -323,7 +332,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.set_safe_color(o);
         }
         ACTIVE.store(true, Ordering::Relaxed);
-        self.rescue = Some(Rescue { real, workspace, before, since: Instant::now() });
+        self.rescue = Some(Rescue::new(real, workspace, before));
         // (Now that Rescue is on: its keys are Olo's own, not the person's commands.)
         self.bind_shortcuts();
         self.brighten_for_rescue();
@@ -357,20 +366,31 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         self.apply_settings(r.real);
         for o in &outputs {
-            let saved = self.settings.display.config(&display_key(o), &o.name()).and_then(|c| c.mode);
-            self.set_rescue_mode(o, saved);
+            let (key, name) = (display_key(o), o.name());
+            let saved = self.settings.display.config(&key, &name).and_then(|c| c.mode);
+            let previous = r.modes.get(&key).or_else(|| r.modes.get(&name));
+            if !self.set_rescue_mode(o, saved.as_ref()) && saved.as_ref() != previous {
+                // A new choice gets its first real test here. Keep the old
+                // preference even if memory is too tight to apply it now.
+                self.set_rescue_mode(o, previous);
+                self.settings.display.config_mut(&key, &name).mode = previous.cloned();
+            }
             if let Err(e) = self.apply_color(o) {
                 warn!(output = o.name(), "colours: {e}");
             }
-            if self.settings.display.config(&display_key(o), &o.name()).and_then(|c| c.vrr) == Some(true)
+            if self.settings.display.config(&key, &name).and_then(|c| c.vrr) == Some(true)
                 && let Err(e) = self.backend_data.set_vrr(o, true)
             {
                 warn!(output = o.name(), "VRR: {e}");
             }
         }
+        if let Some(mode) = outputs.iter().find(|o| crate::power::is_internal(&o.name())).and_then(Output::current_mode) {
+            self.panel_mode_chosen(mode);
+        }
         let pointer = self.pointer.current_location();
         crate::shell::fixup_positions(&mut self.space, &self.settings.display, pointer);
         self.rehome_windows();
+        self.lock_outputs_changed();
         // (With the brightness Rescue left.)
         crate::desktop::save_settings(&self.settings);
         self.tell_workspaces();
@@ -383,21 +403,26 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     /// `o` at `mode` (None: its preferred one), if it isn't already.
-    fn set_rescue_mode(&mut self, o: &Output, mode: Option<olo_protocol::Mode>) {
+    fn set_rescue_mode(&mut self, o: &Output, mode: Option<&olo_protocol::Mode>) -> bool {
         let want = match mode {
             Some(m) => smithay::output::Mode { size: (m.width, m.height).into(), refresh: m.refresh },
             None => match o.preferred_mode() {
                 Some(m) => m,
-                None => return,
+                None => return false,
             },
         };
-        if o.current_mode() == Some(want) || !self.backend_data.supports_mode(o, want) {
-            return;
+        if o.current_mode() == Some(want) {
+            return true;
         }
-        match self.backend_data.set_mode(o, want) {
-            Ok(()) => self.backend_data.reset_buffers(o),
-            Err(e) => warn!(output = o.name(), "its mode: {e}"),
+        if !self.backend_data.supports_mode(o, want) {
+            return false;
         }
+        if let Err(e) = self.backend_data.set_mode(o, want) {
+            warn!(output = o.name(), "could not set the display mode: {e}");
+            return false;
+        }
+        self.backend_data.reset_buffers(o);
+        true
     }
 
     /// `o` in SDR, Accurate, without VRR (the safe settings have no

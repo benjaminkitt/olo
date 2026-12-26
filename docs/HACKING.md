@@ -9862,6 +9862,10 @@ at 60 or 120 Hz (`refresh` is 60000 or 120000 in millihertz). The width
 can be 320 to 6144, the height 240 to 6144, with at most 16,777,216
 pixels. The original modes stay available, plus the current size while
 it differs. Without the variable only the original modes are accepted.
+app_server binds the new framebuffer before accepting a size. If that
+fails, the viewer keeps the previous mode and picture. A resize keeps
+neighbouring displays together and refits windows even when the request
+also sets `enabled` to true on a display that's already on.
 
 Each headless screen draws at its mode's rate (60 or 120 Hz), on time:
 check anything that moves at 120 Hz too. Every kit app's `{"frames":true}`
@@ -10487,6 +10491,13 @@ would be sent, not the sRGB picture a screenshot is) and checked against
 what's computed: greys kept and sRGB's blue as P3's numbers in Accurate
 SDR; in HDR, sRGB's grey at its light against SDR's 203 cd/m², PQ's 100
 cd/m² as it is, nothing above SDR's white.
+An `as_shown` request reads the next frame, including on a mirror.
+The mirror measures windows at the source's scale, fits them to its
+own screen and encodes the result in its own colours. Only the source
+sends frame callbacks, presentation feedback and `Painted` events.
+The request returns an error if the display disconnects or can't draw
+that frame. The renderer retries a failed HDR buffer allocation on the
+next frame.
 On the machine, `tools/dev/panel-hdr-check` checks a built-in panel's
 HDR as the panel itself has it (in the person's session, with their
 agreement; sudo for the AUX channel): its HDR registers (DPCD
@@ -15707,9 +15718,9 @@ put back in reach whatever happened meanwhile (`reachable`). A display
 moved in Preferences leaves the others where they are (`keep_neighbours`
 pins them). `place` (agents) puts a window where asked but in reach: its
 top edge on a display, enough of it to take hold of (`into_reach`).
-`refit` leaves a window alone when it fits and is in reach (`in_reach`:
-the top of its tab or frame inside the area, at least 48 px of it
-across), even hanging off an edge, as people leave windows.
+`refit` leaves a window alone when it fits and is in reach (`in_reach`),
+even if it hangs off an edge. Both keep 48 points across the top and
+one tab height visible, or as much as the window and usable area allow.
 
 Next Tab and Previous Tab (⌃⇥ and ⌃⇧⇥ by default) usually go to the
 app. The keymap types Ctrl+Tab or Ctrl+Shift+Tab into the focused window
@@ -20975,8 +20986,11 @@ with that output's next frame (`screenshot::take`): the screen via
 `render::capture`, or the window alone over transparency via
 `render::offscreen` (its tab and border with `border`, keeping the tab's
 shape, or only the client's area). A thread then draws the pointer in
-(the cursor it is showing, from `cursor.rs`), unpremultiplies, encodes and
-writes `NAME.part` and renames it, so readers never see half a file.
+(the cursor it is showing, from `cursor.rs`), unpremultiplies and encodes
+the picture. Each ordinary screenshot gets its own private file beside
+the destination. The worker renames it into place once the write
+finishes. If two requests use the same destination, the last rename
+wins. A failed write or rename removes that request's temporary file.
 A raw RGBA file is its two dimensions, then the picture as app_server
 already has it. Putting both in one buffer first took a second copy of
 the screen (56 MiB at 5120 × 2880).
@@ -20990,7 +21004,6 @@ and unlinks the worker's staging file or the finished picture. A late
 writer cannot recreate either name. A write or rename error also
 triggers cleanup. If an unlink fails for any reason except a missing
 file, app_server logs the error kind. A file can remain in that case.
-Other shots go straight into `NAME.part`.
 Window shots are refused while the screen is locked. The picture's
 target texture is kept for the next shot of its size in its GL context
 (`render::kept_target`), and smithay's GLES renderer keeps the last
@@ -38111,9 +38124,12 @@ In Rescue:
   each display's saved scale, rotation, mode, place, mirroring and
   colours, so Preferences ▸ Display shows what broke), and
   `SetSettings` and `ConfigureOutput` change them, saved at once, applied
-  as Rescue ends (`AnvilState::told_settings`, `settings_changed`). So
-  agents and tools reading `Outputs` in Rescue get the saved scale, not
-  the safe one on screen (tsession's crops are then off).
+  as Rescue ends (`AnvilState::told_settings`, `settings_changed`).
+  If the display rejects a new mode on exit, app_server keeps the
+  previous choice and tries to restore it. Battery Saver caps the
+  restored panel mode. The lock screen gets the final display size.
+  During Rescue, `Outputs` reports the saved scale, so
+  tsession's crops can be off when the safe scale differs.
 * **olo-rescue** (apps/rescue) covers each display with a layer surface:
   on the main one, Rescue itself, on the others "Rescue is on …" and
   Show Rescue Here (only Rescue's takes the keyboard, and app_server

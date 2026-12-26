@@ -169,3 +169,53 @@ fn the_login_screen_hands_the_service_a_capture_connection_that_ends_with_it() {
         Err(e) => panic!("the capture connection outlived the service's (hit the hang guard): {e}"),
     }
 }
+
+#[test]
+#[ignore = "live: Remote Desktop with limited memory for the headless screen"]
+fn a_device_cannot_take_a_display_the_server_cannot_draw() {
+    let me = std::env::current_exe().unwrap();
+    let start = || Server::start_with(&[(PEER, me.to_str().unwrap()), ("MALLOC_ARENA_MAX", "1")]);
+    let enter = |size| Ask::Enter { device: Device { name: "Viewer".into(), network: "Test".into() }, size };
+    let large = Size { width: 3840, height: 2160, scale: 1.0 };
+    let small = Size { width: 1280, height: 800, scale: 1.0 };
+    for resize in [false, true] {
+        let server = start();
+        let mut service = Service::connect(&server);
+        if resize {
+            service.ask(&enter(small));
+            assert_eq!(service.said(), Some(Said::Entered { size: small }));
+            assert_eq!(service.said(), Some(Said::Locked { locked: true }));
+        }
+        let before = displays(&server);
+        let request = if resize { Ask::Resize { size: large } } else { enter(large) };
+        let answer = server.with_memory_limit(12, || {
+            service.ask(&request);
+            service.said()
+        });
+        assert!(matches!(answer, Some(Said::Refused { .. })), "{request:?} got {answer:?}");
+        assert_eq!(displays(&server), before);
+        assert!(locked(&server));
+    }
+}
+
+#[test]
+#[ignore = "live: a burst of Remote Desktop resizes"]
+fn a_device_can_resize_repeatedly_with_room_for_only_a_few_frames() {
+    let me = std::env::current_exe().unwrap();
+    let server = Server::start_with(&[(PEER, me.to_str().unwrap()), ("MALLOC_ARENA_MAX", "1")]);
+    let mut service = Service::connect(&server);
+    let size = Size { width: 1280, height: 800, scale: 1.0 };
+    service.ask(&Ask::Enter { device: Device { name: "Viewer".into(), network: "Test".into() }, size });
+    assert_eq!(service.said(), Some(Said::Entered { size }));
+    assert_eq!(service.said(), Some(Said::Locked { locked: true }));
+    let sizes = (0..16).map(|n| Size { width: 2700 + n * 2, height: 1760, scale: 1.0 });
+    let batch: String = sizes.clone().map(|size| serde_json::to_string(&Ask::Resize { size }).unwrap() + "\n").collect();
+    let before = server.address_space("VmPeak");
+    service.to.write_all(batch.as_bytes()).unwrap();
+    for size in sizes {
+        assert_eq!(service.said(), Some(Said::Resized { size }));
+    }
+    let grown = (server.address_space("VmPeak") - before) >> 20;
+    // Each picture takes 18 MiB. Keeping them all takes over 280 MiB.
+    assert!(grown < 128, "16 resizes took {grown} MiB");
+}

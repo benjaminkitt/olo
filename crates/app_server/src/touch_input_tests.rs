@@ -17,7 +17,7 @@ use wayland_client::{
     },
 };
 use wayland_protocols::ext::session_lock::v1::client::{
-    ext_session_lock_manager_v1::ExtSessionLockManagerV1, ext_session_lock_surface_v1::ExtSessionLockSurfaceV1, ext_session_lock_v1::ExtSessionLockV1,
+    ext_session_lock_manager_v1::ExtSessionLockManagerV1, ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1}, ext_session_lock_v1::ExtSessionLockV1,
 };
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
     zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1, zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
@@ -135,6 +135,7 @@ struct SeenOutput {
 #[derive(Default)]
 struct Client {
     locker: Option<ExtSessionLockManagerV1>,
+    lock_size: Option<(u32, u32)>,
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
     icons: Option<XdgToplevelIconManagerV1>,
@@ -409,7 +410,14 @@ delegate_noop!(Client: ignore ZwpKeyboardShortcutsInhibitorV1);
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore ExtSessionLockManagerV1);
 delegate_noop!(Client: ignore ExtSessionLockV1);
-delegate_noop!(Client: ignore ExtSessionLockSurfaceV1);
+impl Dispatch<ExtSessionLockSurfaceV1, ()> for Client {
+    fn event(c: &mut Self, surface: &ExtSessionLockSurfaceV1, event: ext_session_lock_surface_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let ext_session_lock_surface_v1::Event::Configure { serial, width, height } = event {
+            surface.ack_configure(serial);
+            c.lock_size = Some((width, height));
+        }
+    }
+}
 delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore XdgToplevelIconManagerV1);
 delegate_noop!(Client: ignore XdgToplevelIconV1);
@@ -1021,6 +1029,64 @@ impl KeyboardLayer {
     fn sync(&mut self, rig: &mut Rig) {
         Window::roundtrip(rig, &self.connection, &mut self.queue, &mut self.client);
     }
+}
+
+#[test]
+fn shrinking_an_enabled_display_keeps_its_neighbour_window_and_pointer_in_reach() {
+    isolated("input_handler::touch_input_tests::shrinking_an_enabled_display_keeps_its_neighbour_window_and_pointer_in_reach", || {
+        let mut rig = Rig::start();
+        let mut app = Window::on_panel(&mut rig, 0, false);
+        app.follow_sizes(&mut rig);
+        let window = rig.state.all_windows().pop().unwrap();
+        let frame = olo_protocol::Frame { x: 520, y: 360, width: 80, height: 70 };
+        rig.request_ok(Request::Place { id: window.id(), frame });
+        app.follow_sizes(&mut rig);
+        let shrink = |name: &str| Request::ConfigureOutput {
+            name: name.into(),
+            config: olo_protocol::OutputConfig { enabled: Some(true), scale: Some(2.0), ..Default::default() },
+        };
+        rig.request_ok(shrink("DSI-2"));
+        rig.state.warp_pointer((570.0, 420.0).into());
+        rig.request_ok(shrink("DSI-1"));
+        app.follow_sizes(&mut rig);
+        let space = &rig.state.space;
+        let first = space.output_geometry(&rig.panels[0]).unwrap();
+        assert_eq!(space.output_geometry(&rig.panels[1]).unwrap().loc.x, first.size.w);
+        assert!(first.contains_rect(space.element_geometry(&window).unwrap()));
+        assert!(first.to_f64().contains(rig.state.pointer.current_location()));
+    });
+}
+
+#[test]
+fn the_locker_gets_the_display_size_after_a_resize_and_after_rescue() {
+    isolated("input_handler::touch_input_tests::the_locker_gets_the_display_size_after_a_resize_and_after_rescue", || {
+        let mut rig = Rig::start();
+        rig.state.backend_data.allow_resolution_change = true;
+        rig.panels[0].add_mode(smithay::output::Mode { size: (512, 320).into(), refresh: 60_000 });
+        let connection = Connection::from_socket(rig.locker()).unwrap();
+        let mut queue = connection.new_event_queue();
+        let qh = queue.handle();
+        let mut client = Client::default();
+        let _registry = connection.display().get_registry(&qh, ());
+        Window::roundtrip(&mut rig, &connection, &mut queue, &mut client);
+        Window::roundtrip(&mut rig, &connection, &mut queue, &mut client);
+        let lock = client.locker.as_ref().unwrap().lock(&qh, ());
+        let surface = client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let output = &client.outputs.values().find(|o| o.name == "DSI-1").unwrap().wl;
+        let _role = lock.get_lock_surface(&surface, output, &qh, ());
+        let mut size = |rig: &mut Rig| {
+            Window::roundtrip(rig, &connection, &mut queue, &mut client);
+            client.lock_size.unwrap()
+        };
+        assert_eq!(size(&mut rig), (640, 480));
+        let mode = Some(olo_protocol::Mode { width: 512, height: 320, refresh: 60_000 });
+        rig.request_ok(Request::ConfigureOutput { name: "DSI-1".into(), config: olo_protocol::OutputConfig { enabled: Some(true), mode, scale: Some(1.0), ..Default::default() } });
+        let resized = size(&mut rig);
+        rig.request_ok(Request::Rescue { on: true });
+        assert_eq!(size(&mut rig), (640, 480));
+        rig.request_ok(Request::Rescue { on: false });
+        assert_eq!([resized, size(&mut rig)], [(512, 320); 2]);
+    });
 }
 
 // Bind the private lock protocol on a socket pair. Exercise the keyboard

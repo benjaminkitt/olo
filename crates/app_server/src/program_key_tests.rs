@@ -159,7 +159,7 @@ fn no_key_opens_anything_where_the_keyboard_isnt_free() {
         assert_eq!(press_every_opening_key(&mut rig), nothing(), "over the login screen");
         gone(&mut rig, login, LOGIN_LAYER);
 
-        rig.state.rescue = Some(crate::rescue::Rescue { real: rig.state.settings.clone(), workspace: 1, before: Default::default(), since: std::time::Instant::now() });
+        rig.state.rescue = Some(crate::rescue::Rescue::new(rig.state.settings.clone(), 1, Default::default()));
         assert_eq!(press_every_opening_key(&mut rig), nothing(), "in Olo Rescue");
         rig.state.rescue = None;
 

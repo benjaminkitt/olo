@@ -138,22 +138,7 @@ fn screen(server: &Server) -> OutputInfo {
 
 /// The screen's picture: its width and height, then its pixels.
 fn picture(server: &Server) -> Vec<u8> {
-    let path = server.dir.path().join("screen.rgba");
-    server.ask(Request::Screenshot { path: path.to_string_lossy().into_owned(), output: None, window: None, border: true, pointer: false, format: ImageFormat::Rgba, as_shown: true });
-    std::fs::read(path).unwrap()
-}
-
-/// That picture once the desktop has been drawn. A new size starts with
-/// an empty one.
-fn drawn(server: &Server) -> Vec<u8> {
-    let [r, g, b] = settings(server).workspace_color(0);
-    loop {
-        let picture = picture(server);
-        if picture.ends_with(&[r, g, b, 255]) {
-            return picture;
-        }
-        assert!(Instant::now() < server.deadline, "hit the hang guard waiting for the desktop to be drawn");
-    }
+    server.display_picture("HEADLESS-1")
 }
 
 /// Olo Rescue shows each screen at its preferred size. After it, the
@@ -187,14 +172,6 @@ fn the_viewers_size_is_back_after_rescue() {
     assert_eq!(shown(), [1743, 971]);
 }
 
-/// app_server's address space in bytes: `VmSize` now, or `VmPeak`, the
-/// most it has been.
-fn address_space(server: &Server, which: &str) -> u64 {
-    let status = std::fs::read_to_string(format!("/proc/{}/status", server.pid)).unwrap();
-    let line = status.lines().find_map(|l| l.strip_prefix(which)?.strip_prefix(':')).unwrap();
-    line.trim().trim_end_matches(" kB").parse::<u64>().unwrap() * 1024
-}
-
 /// With no memory for a picture of the new size, the viewer is told so
 /// and the screen keeps its size, modes, settings and picture.
 #[test]
@@ -203,21 +180,10 @@ fn a_size_there_is_no_memory_for_leaves_the_screen_as_it_was() {
     let server = Server::with_screens("1600x900", &[("OLO_HEADLESS_RESIZE", "1")]);
     server.ask(resize(1371, 823, 60_000));
     let said = || (screen(&server), settings(&server).display);
-    let (before, shown) = (said(), drawn(&server));
+    let (before, shown) = (said(), picture(&server));
 
-    let limit = |most: Option<&libc::rlimit>| {
-        let mut was = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-        // SAFETY: both limits outlive the call, and the process is this
-        // test's own.
-        let done = unsafe { libc::prlimit(server.pid as i32, libc::RLIMIT_AS, most.map_or(std::ptr::null(), std::ptr::from_ref), &mut was) };
-        assert_eq!(done, 0, "{}", std::io::Error::last_os_error());
-        was
-    };
     // The new picture takes 64 MiB.
-    let was = limit(None);
-    limit(Some(&libc::rlimit { rlim_cur: address_space(&server, "VmSize") + (32 << 20), ..was }));
-    let answer = server.ipc().request(&resize(4096, 4096, 60_000));
-    limit(Some(&was));
+    let answer = server.with_memory_limit(32, || server.ipc().request(&resize(4096, 4096, 60_000)));
 
     assert!(matches!(answer, Err(olo_protocol::ClientError::Server(_))), "answered {answer:?}");
     assert_eq!(said(), before);
@@ -234,7 +200,7 @@ fn a_burst_of_sizes_does_not_keep_every_picture() {
     let mut viewer = UnixStream::connect(server.ipc_path()).unwrap();
     viewer.set_read_timeout(Some(server.deadline.saturating_duration_since(Instant::now()))).unwrap();
     let burst: String = (0..32).map(|n| serde_json::to_string(&resize(4096 - n, 4096, 60_000)).unwrap() + "\n").collect();
-    let before = address_space(&server, "VmPeak");
+    let before = server.address_space("VmPeak");
     viewer.write_all(burst.as_bytes()).unwrap();
     let mut answers = BufReader::new(viewer).lines();
     for n in 0..32 {
@@ -242,7 +208,7 @@ fn a_burst_of_sizes_does_not_keep_every_picture() {
         assert!(matches!(serde_json::from_str(&answer), Ok(Reply::Ok)), "answered {answer}");
     }
     assert_eq!(screen(&server).current_mode, Some(Mode { width: 4065, height: 4096, refresh: 60_000 }));
-    let grown = (address_space(&server, "VmPeak") - before) >> 20;
+    let grown = (server.address_space("VmPeak") - before) >> 20;
     // (64 MiB each: 2 GiB for them all.)
     assert!(grown < 512, "32 sizes took {grown} MiB at once");
 }
@@ -262,4 +228,166 @@ fn battery_saver_caps_the_viewers_size_and_gives_its_rate_back() {
     assert_eq!(screen(&server).current_mode, at(60_000));
     server.ask(Request::SetPowerMode { mode: Balanced });
     assert_eq!(screen(&server).current_mode, at(120_000));
+}
+
+/// A viewer can ask for the new picture in the same IPC batch as the
+/// resize. Even the first read must contain the desktop.
+#[test]
+#[ignore = "live: headless display buffers over app_server IPC"]
+fn the_first_picture_after_a_resize_shows_the_desktop() {
+    let server = Server::start_with(&[("OLO_HEADLESS_RESIZE", "1")]);
+    let path = server.dir.path().join("first.rgba");
+    let shot = Request::Screenshot { path: path.to_string_lossy().into_owned(), output: None, window: None, border: true, pointer: false, format: ImageFormat::Rgba, as_shown: true };
+    let mut viewer = UnixStream::connect(server.ipc_path()).unwrap();
+    viewer.set_read_timeout(Some(server.deadline.saturating_duration_since(Instant::now()))).unwrap();
+    let batch = [resize(1372, 824, 60_000), shot].map(|r| serde_json::to_string(&r).unwrap() + "\n").concat();
+    viewer.write_all(batch.as_bytes()).unwrap();
+    let mut answers = BufReader::new(viewer).lines();
+    for _ in 0..2 {
+        let reply = answers.next().expect("a reply").unwrap();
+        assert_eq!(serde_json::from_str::<Reply>(&reply).unwrap(), Reply::Ok);
+    }
+    let image = std::fs::read(path).unwrap();
+    assert_eq!(image.len(), 8 + 1372 * 824 * 4);
+    let [r, g, b] = settings(&server).workspace_color(0);
+    assert_eq!(&image[image.len() - 4..], [r, g, b, 255]);
+}
+
+#[test]
+#[ignore = "live: mirrored headless display over app_server IPC"]
+fn a_mirror_draws_its_source_after_changing_size() {
+    let server = Server::with_screens("1280x800,1600x900", &[("OLO_HEADLESS_RESIZE", "1")]);
+    let source = picture(&server);
+    let mode = Some(Mode { width: 1280, height: 800, refresh: 60_000 });
+    server.ask(Request::ConfigureOutput { name: "HEADLESS-2".into(), config: OutputConfig { mode, mirror: Some("HEADLESS-1".into()), ..Default::default() } });
+    assert!(server.display_picture("HEADLESS-2") == source, "the mirror and its source differ");
+}
+
+#[test]
+#[ignore = "live: a headless mirror with its own display signal"]
+fn a_mirror_encodes_the_scene_in_its_own_colours() {
+    let server = Server::with_screens("1280x800,1280x800", &[("OLO_HEADLESS_COLOR", "p3-hdr")]);
+    let signal = |name| {
+        let pixels = server.display_picture(name);
+        pixels[pixels.len() - 4..].to_vec()
+    };
+    let check = |hdr| {
+        let config = OutputConfig { hdr: Some(hdr), mirror: Some(String::new()), ..Default::default() };
+        server.ask(Request::ConfigureOutput { name: "HEADLESS-2".into(), config });
+        server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { hdr: Some(!hdr), ..Default::default() } });
+        let expected = signal("HEADLESS-2");
+        assert_ne!(expected, signal("HEADLESS-1"));
+        let config = OutputConfig { mirror: Some("HEADLESS-1".into()), ..Default::default() };
+        server.ask(Request::ConfigureOutput { name: "HEADLESS-2".into(), config });
+        (expected, signal("HEADLESS-2"))
+    };
+    let [(hdr, mirrored_hdr), (sdr, mirrored_sdr)] = [check(true), check(false)];
+    assert_eq!([mirrored_hdr, mirrored_sdr], [hdr, sdr]);
+}
+
+#[test]
+#[ignore = "live: memory for a headless SDR mirror of an HDR source"]
+fn an_sdr_mirror_needs_no_float_buffer() {
+    let server = Server::with_screens("1280x800,3072x2048", &[("OLO_HEADLESS_COLOR", "p3-hdr"), ("MALLOC_ARENA_MAX", "1"), ("MALLOC_MMAP_THRESHOLD_", "131072")]);
+    server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { hdr: Some(true), ..Default::default() } });
+    picture(&server);
+    let expected = server.display_picture("HEADLESS-2");
+    let before = server.address_space("VmSize");
+    let config = OutputConfig { mirror: Some("HEADLESS-1".into()), ..Default::default() };
+    server.ask(Request::ConfigureOutput { name: "HEADLESS-2".into(), config });
+    let actual = server.display_picture("HEADLESS-2");
+    // The mirror's float texture alone would take 48 MiB.
+    let grown = server.address_space("VmSize").saturating_sub(before) >> 20;
+    assert!(grown < 32, "the SDR mirror kept {grown} extra MiB");
+    assert!(actual == expected, "the mirror changed its signal");
+}
+
+#[test]
+#[ignore = "live: headless frame callbacks on a faster mirror"]
+fn only_the_source_runs_its_repaint_hooks() {
+    let server = Server::with_screens("1280x800,1280x800", &[("OLO_HEADLESS_RESIZE", "1")]);
+    server.ask(resize(1280, 800, 60_000));
+    let mode = Some(Mode { width: 1280, height: 800, refresh: 120_000 });
+    let config = OutputConfig { mode, mirror: Some("HEADLESS-1".into()), ..Default::default() };
+    server.ask(Request::ConfigureOutput { name: "HEADLESS-2".into(), config });
+    let watch = Request::Timings { quiet: true };
+    server.request(&watch);
+    picture(&server);
+    server.display_picture("HEADLESS-2");
+    let Reply::Timings { timings } = server.request(&watch) else { panic!("no frame counts") };
+    let frames = |name| timings.outputs.iter().find(|o| o.output == name).map_or(0, |o| o.frames);
+    let calls = |name| timings.phases.iter().find(|p| p.name == name).map_or(0, |p| p.count);
+    assert!(frames("HEADLESS-1") > 0 && frames("HEADLESS-2") > 0, "{:?}", timings.outputs);
+    // Only the source asks clients for frames and releases FIFO barriers.
+    assert_eq!(calls("pre_repaint"), frames("HEADLESS-1"));
+    assert_eq!(calls("post_repaint"), frames("HEADLESS-1"));
+}
+
+#[test]
+#[ignore = "live: simulated HDR and headless memory limits"]
+fn hdr_recovers_when_there_is_room_for_the_blending_buffer_again() {
+    let server = Server::start_with(&[("OLO_HEADLESS_RESIZE", "1"), ("OLO_HEADLESS_COLOR", "p3-hdr"), ("MALLOC_ARENA_MAX", "1")]);
+    server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { hdr: Some(true), ..Default::default() } });
+    assert_eq!(screen(&server).hdr, Some(true));
+    // Count a frame attempt without reading the picture under the limit.
+    let frame = || {
+        let mut ipc = server.ipc();
+        let watch = Request::Timings { quiet: true };
+        ipc.request(&watch).unwrap();
+        loop {
+            let Reply::Timings { timings } = ipc.request(&watch).unwrap() else { panic!("no frame counts") };
+            if timings.phases.iter().any(|phase| phase.name == "pre_repaint" && phase.count > 0) {
+                break;
+            }
+        }
+    };
+    frame();
+    let before = picture(&server);
+    // 24 MiB for RGBA, another 48 MiB for the HDR pass.
+    server.with_memory_limit(36, || {
+        server.ask(resize(3072, 2048, 60_000));
+        frame();
+    });
+    let after = picture(&server);
+    assert_eq!(after.len(), 8 + 3072 * 2048 * 4);
+    assert_eq!(&after[after.len() - 4..], &before[before.len() - 4..]);
+}
+
+#[test]
+#[ignore = "live: Olo Rescue and headless memory limits"]
+fn rescue_does_not_keep_a_mode_that_failed_to_apply() {
+    let server = Server::start_with(&[("OLO_HEADLESS_RESIZE", "1")]);
+    server.ask(resize(1372, 824, 60_000));
+    let before = (screen(&server).current_mode, settings(&server).display);
+    server.ask(Request::Rescue { on: true });
+    server.ask(resize(4096, 4096, 60_000));
+    server.with_memory_limit(32, || server.ask(Request::Rescue { on: false }));
+    assert_eq!((screen(&server).current_mode, settings(&server).display), before);
+    let file = std::fs::read(server.dir.path().join("h/.config/olo/app_server.json")).unwrap();
+    assert_eq!(serde_json::from_slice::<Settings>(&file).unwrap().display, before.1);
+
+    // A temporary shortage on exit must not erase an earlier choice
+    // that worked when it was made.
+    server.ask(resize(4096, 4096, 60_000));
+    let saved = settings(&server).display;
+    server.ask(Request::Rescue { on: true });
+    server.with_memory_limit(32, || server.ask(Request::Rescue { on: false }));
+    assert_eq!(settings(&server).display, saved);
+}
+
+#[test]
+#[ignore = "live: Olo Rescue and Battery Saver over app_server IPC"]
+fn battery_saver_follows_the_mode_chosen_during_rescue() {
+    use olo_protocol::power_mode::Mode::{Balanced, PowerSaver};
+
+    let server = Server::start_with(&[("OLO_HEADLESS_RESIZE", "1"), ("OLO_INTERNAL_OUTPUT", "HEADLESS-1")]);
+    server.ask(resize(1372, 824, 120_000));
+    server.ask(Request::SetPowerMode { mode: PowerSaver });
+    server.ask(Request::Rescue { on: true });
+    server.ask(resize(1744, 972, 120_000));
+    server.ask(Request::Rescue { on: false });
+    let capped = screen(&server).current_mode;
+    server.ask(Request::SetPowerMode { mode: Balanced });
+    let at = |refresh| Some(Mode { width: 1744, height: 972, refresh });
+    assert_eq!([capped, screen(&server).current_mode], [at(60_000), at(120_000)]);
 }

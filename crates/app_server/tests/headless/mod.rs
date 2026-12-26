@@ -142,6 +142,51 @@ impl Server {
         &self.ipc
     }
 
+    /// The next frame in the named display's own colours, as raw RGBA.
+    #[allow(dead_code)]
+    pub fn display_picture(&self, name: &str) -> Vec<u8> {
+        let path = self.dir.path().join("display.rgba");
+        self.ask(Request::Screenshot {
+            path: path.to_string_lossy().into_owned(),
+            output: Some(name.into()),
+            window: None,
+            border: true,
+            pointer: false,
+            format: olo_protocol::ImageFormat::Rgba,
+            as_shown: true,
+        });
+        std::fs::read(path).unwrap()
+    }
+
+    /// app_server's address space in bytes: `VmSize` now, or `VmPeak`, the
+    /// most it has been.
+    #[allow(dead_code)]
+    pub fn address_space(&self, which: &str) -> u64 {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", self.pid)).unwrap();
+        let line = status.lines().find_map(|l| l.strip_prefix(which)?.strip_prefix(':')).unwrap();
+        line.trim().trim_end_matches(" kB").parse::<u64>().unwrap() * 1024
+    }
+
+    /// Allow the compositor at most this much extra address space while it
+    /// handles a request. Restore its limit before asking for a screenshot.
+    #[allow(dead_code)]
+    pub fn with_memory_limit<T>(&self, extra_mib: u64, request: impl FnOnce() -> T) -> T {
+        let limit = |most: Option<&libc::rlimit>| {
+            let mut was = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            // SAFETY: both limits outlive the call, and the process is this
+            // test's own.
+            let done = unsafe { libc::prlimit(self.pid as i32, libc::RLIMIT_AS, most.map_or(std::ptr::null(), std::ptr::from_ref), &mut was) };
+            assert_eq!(done, 0, "{}", std::io::Error::last_os_error());
+            was
+        };
+        let was = limit(None);
+        let rlim_cur = was.rlim_cur.min(self.address_space("VmSize") + (extra_mib << 20));
+        limit(Some(&libc::rlimit { rlim_cur, ..was }));
+        let answer = request();
+        limit(Some(&was));
+        answer
+    }
+
     pub fn ipc(&self) -> olo_protocol::Client {
         let left = self.deadline.saturating_duration_since(Instant::now());
         assert!(!left.is_zero(), "hit the IPC hang guard");

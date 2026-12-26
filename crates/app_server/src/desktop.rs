@@ -4207,6 +4207,9 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// the rest not yet settled (`displays_settled`): several of them
     /// leave as a whole card or dock does.
     pub(crate) fn test_display_gone(&mut self, output: &Output) {
+        // A remote display can come back under the same name for a
+        // different connection. Its frames belong to the new connection.
+        self.ipc.refuse_shots_for(&output.name());
         if self.space.output_geometry(output).is_some() {
             self.display_leaving(output);
         }
@@ -4914,7 +4917,6 @@ impl<B: Backend + 'static> AnvilState<B> {
             && crate::power::is_internal(name)
         {
             self.panel_mode_chosen(mode);
-            self.apply_saver_refresh();
         }
         if config.sdr_nits.is_some() {
             self.sdr_white_set(&output);
@@ -4931,7 +4933,14 @@ impl<B: Backend + 'static> AnvilState<B> {
         // Re-enabling an output takes effect during remapping.
         let now_on = self.backend_data.output_on(&output);
         let changed_displays = was.0.zip(output.current_mode()).is_some_and(|(old, new)| (old.size != new.size || was_on != now_on) && B::output_configuration_committed(self, &output, old, was_on));
-        if needs_mirroring && !changed_displays {
+        // Enabling a display that's already on can also change its size.
+        // Keep its place and refit it when the layout stayed mapped.
+        if let Some(old) = before.filter(|_| !remapped) {
+            self.space.map_output(&output, old.loc);
+            if let Some(new) = self.space.output_geometry(&output) {
+                self.keep_neighbours(name, old, new);
+            }
+        } else if !changed_displays {
             if remapped {
                 self.finish_mirroring();
             }
@@ -4942,11 +4951,6 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.ipc.broadcast(Event::OutputsChanged { outputs: self.output_infos() });
             self.tell_usable_areas();
             return Ok(());
-        } else if !needs_mirroring {
-            self.space.map_output(&output, before.map(|g| g.loc).unwrap_or_default());
-            if let (Some(old), Some(new)) = (before, self.space.output_geometry(&output)) {
-                self.keep_neighbours(name, old, new);
-            }
         }
         self.display_change_saved(&config);
         if changed_displays {
@@ -5977,7 +5981,7 @@ mod settings_tests {
                 normalize_loaded_settings(&mut old);
                 assert_eq!(old.security.never_lock_by_itself, Some(false));
                 if rescue {
-                    state.rescue = Some(crate::rescue::Rescue { real: old, workspace: 1, before: Default::default(), since: std::time::Instant::now() });
+                    state.rescue = Some(crate::rescue::Rescue::new(old, 1, Default::default()));
                 }
                 for (wire, expected) in
                     [(r#"{"security":{"never_lock_by_itself":true}}"#, true), (r#"{"security":{}}"#, true), (r#"{"language":"de"}"#, true), (r#"{"security":{"never_lock_by_itself":false}}"#, false)]

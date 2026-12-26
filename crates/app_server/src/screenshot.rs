@@ -4,8 +4,8 @@
 //! A request becomes a [`Shot`] for one output; the backend takes it with
 //! that output's next frame ([`take`]: rendered offscreen and read back,
 //! the only part that needs the GPU) and a thread draws the pointer in,
-//! encodes the PNG and writes it (as `NAME.part`, then renamed, so readers
-//! never see half a file). The requester is answered once it is on disk.
+//! encodes the PNG and renames the finished file into place. The requester
+//! gets a reply once the file is on disk.
 //! A shot can be withdrawn ([`withdraw`]) after its frame has taken it:
 //! the screen saver's picture of the desktop, as the screen locks.
 
@@ -122,6 +122,22 @@ fn write_rgba(mut file: impl Write, img: &image::RgbaImage) -> std::io::Result<(
     file.write_all(img.as_raw())
 }
 
+/// Each writer owns a private file beside the destination until the rename.
+/// Dropping it after a write or rename error removes only that writer's file.
+fn save_picture(path: &Path, format: ImageFormat, img: image::RgbaImage) -> Result<(), String> {
+    let dir = path.parent().ok_or("missing screenshot file name")?;
+    let mut part = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    match format {
+        ImageFormat::Png => {
+            let mut writer = std::io::BufWriter::new(part.as_file_mut());
+            image::DynamicImage::ImageRgba8(img).write_to(&mut writer, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+            writer.flush().map_err(|e| e.to_string())?;
+        }
+        ImageFormat::Rgba => write_rgba(part.as_file_mut(), &img).map_err(|e| e.to_string())?,
+    }
+    part.persist(path).map(|_| ()).map_err(|e| e.error.to_string())
+}
+
 #[test]
 fn an_rgba_file_has_little_endian_dimensions_then_the_pixels() {
     let img = image::RgbaImage::from_raw(2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
@@ -132,6 +148,10 @@ fn an_rgba_file_has_little_endian_dimensions_then_the_pixels() {
 }
 
 impl Shot {
+    pub fn reads_display(&self) -> bool {
+        self.as_shown && self.window.is_none()
+    }
+
     /// The whole of whichever output draws next.
     pub fn screen(path: PathBuf) -> Shot {
         Shot { path, conn: None, output: None, window: None, border: true, pointer: false, format: ImageFormat::Png, as_shown: false, withdrawn: None }
@@ -168,24 +188,31 @@ impl<B: Backend + 'static> AnvilState<B> {
 }
 
 impl IpcState {
-    /// The shots waiting for `name`'s next frame refused: it was switched
-    /// off, and draws none until it's back on.
+    /// The display went away or was switched off. A later frame could
+    /// belong to a different display with the same name.
     pub fn refuse_shots_for(&mut self, name: &str) {
         let (theirs, rest) = std::mem::take(&mut self.pending_screenshots).into_iter().partition(|s: &Shot| s.output.as_deref() == Some(name));
         self.pending_screenshots = rest;
         for shot in theirs {
             if let Some(conn) = shot.conn {
-                conn.send(&Reply::Error { message: format!("{name} was switched off") });
+                conn.send(&Reply::Error { message: format!("{name} is no longer available") });
             }
         }
     }
 
     /// The shots `output`'s frame should take.
     pub fn shots_for(&mut self, output: &Output) -> Vec<Shot> {
+        self.take_shots(output, |_| true)
+    }
+
+    /// Headless displays read the display buffer and draw offscreen
+    /// pictures at different points in the frame.
+    pub fn take_shots(&mut self, output: &Output, take: impl Fn(&Shot) -> bool) -> Vec<Shot> {
+        if self.pending_screenshots.is_empty() {
+            return Vec::new();
+        }
         let name = output.name();
-        let (mine, rest) = std::mem::take(&mut self.pending_screenshots).into_iter().partition(|s| s.output.as_ref().is_none_or(|o| *o == name));
-        self.pending_screenshots = rest;
-        mine
+        self.pending_screenshots.extract_if(.., |s| s.output.as_ref().is_none_or(|o| *o == name) && take(s)).collect()
     }
 }
 
@@ -347,19 +374,16 @@ fn save(ipc: &mut IpcState, shot: Shot, captured: Result<Captured, String>, scan
                     }
                 }
             }
-            let mut part = path.clone().into_os_string();
-            part.push(".part");
-            let part = PathBuf::from(part);
-            let res = match &withdrawn {
-                Some(withdrawn) => match format {
+            let res = if let Some(withdrawn) = &withdrawn {
+                let mut part = path.clone().into_os_string();
+                part.push(".part");
+                let part = PathBuf::from(part);
+                match format {
                     ImageFormat::Png => encoded_png(img).and_then(|bytes| publish(&part, &path, withdrawn, |file| file.write_all(&bytes))),
                     ImageFormat::Rgba => publish(&part, &path, withdrawn, |file| write_rgba(file, &img)),
-                },
-                None => match format {
-                    ImageFormat::Png => image::DynamicImage::ImageRgba8(img).save_with_format(&part, image::ImageFormat::Png).map_err(|e| e.to_string()),
-                    ImageFormat::Rgba => std::fs::File::create(&part).and_then(|file| write_rgba(file, &img)).map_err(|e| e.to_string()),
                 }
-                .and_then(|()| std::fs::rename(&part, &path).map_err(|e| e.to_string())),
+            } else {
+                save_picture(&path, format, img)
             };
             if let Some(tx) = done {
                 let _ = tx.send((id, res));
@@ -450,6 +474,68 @@ fn draw_cursor(img: &mut image::RgbaImage, at: Point<f64, smithay::utils::Physic
 mod tests {
     use super::*;
     use std::{io::BufRead, os::fd::AsRawFd, time::Instant};
+
+    #[test]
+    fn a_pending_picture_ends_with_its_display() {
+        use crate::test_panels::{Rig, isolated};
+
+        isolated("screenshot::tests::a_pending_picture_ends_with_its_display", || {
+            let mut rig = Rig::start();
+            let output = &rig.panels[1];
+            let dir = crate::test_panels::test_dir::new("shots.");
+            let shot = Shot { output: Some(output.name()), as_shown: true, ..Shot::screen(dir.path().join("display.png")) };
+            rig.state.request_screenshot(shot).unwrap();
+            rig.state.test_display_gone(output);
+            assert!(rig.state.ipc.shots_for(output).is_empty());
+        });
+    }
+
+    #[test]
+    fn simultaneous_screenshots_publish_whole_pictures_and_keep_other_files() {
+        use crate::test_panels::{Rig, isolated, ready};
+        use std::os::unix::fs::PermissionsExt;
+
+        isolated("screenshot::tests::simultaneous_screenshots_publish_whole_pictures_and_keep_other_files", || {
+            let mut rig = Rig::start();
+            let dir = crate::test_panels::test_dir::new("shots.");
+            let path = dir.path().join("screen");
+            let part = dir.path().join("screen.part");
+            let (conn, peer) = crate::ipc::Conn::test_pair();
+            let mut answers = std::io::BufReader::new(peer);
+            let start = |rig: &mut Rig, format| {
+                let shot = Shot { conn: Some(conn.clone()), format, ..Shot::screen(path.clone()) };
+                let image = image::RgbaImage::from_pixel(64, 48, image::Rgba([1, 2, 3, 255]));
+                save_taken(&mut rig.state.ipc, shot, Ok(image), None, false);
+            };
+            let mut answer = |rig: &mut Rig| -> Reply {
+                rig.until("the screenshot did not finish", |_| !answers.buffer().is_empty() || ready(answers.get_ref().as_raw_fd(), 0));
+                let mut line = String::new();
+                answers.read_line(&mut line).unwrap();
+                serde_json::from_str(&line).unwrap()
+            };
+
+            std::fs::write(&part, b"keep this").unwrap();
+            for format in [ImageFormat::Png, ImageFormat::Rgba] {
+                start(&mut rig, format);
+                start(&mut rig, format);
+                assert_eq!([answer(&mut rig), answer(&mut rig)], [Reply::Ok, Reply::Ok]);
+                let bytes = std::fs::read(&path).unwrap();
+                let pixels = match format {
+                    ImageFormat::Png => image::load_from_memory(&bytes).unwrap().into_rgba8().into_raw(),
+                    ImageFormat::Rgba => bytes[8..].to_vec(),
+                };
+                assert!(pixels == [1, 2, 3, 255].repeat(64 * 48));
+                assert_eq!(std::fs::read(&part).unwrap(), b"keep this");
+                assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+            }
+            std::fs::remove_file(&path).unwrap();
+            std::fs::remove_file(&part).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            start(&mut rig, ImageFormat::Png);
+            assert!(matches!(answer(&mut rig), Reply::Error { .. }));
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "a failed rename left a staging file");
+        });
+    }
 
     #[test]
     fn a_saver_never_reuses_or_removes_an_occupied_part() {
