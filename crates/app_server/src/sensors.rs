@@ -84,14 +84,18 @@ fn tablet_switch(devices: &str) -> bool {
 impl Sensors {
     /// Empty paths advertise controls to headless Preferences without
     /// starting a reader. Only an explicit test folder supplies samples.
+    /// The one `OLO_SENSORS` names is a tablet's, folded: nothing else
+    /// here has the switch that says so.
     pub(crate) fn stand_in() -> Sensors {
-        let on = std::env::var_os("OLO_SENSORS").is_some_and(|v| !v.is_empty());
-        let light = std::env::var_os("OLO_LIGHT_SENSOR").map(PathBuf::from).filter(|path| path.is_absolute() && path.is_dir());
-        Sensors { tilt: on.then(PathBuf::new), light: light.or_else(|| on.then(PathBuf::new)), ..Default::default() }
+        let folder = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute() && path.is_dir());
+        let samples = folder("OLO_SENSORS");
+        let tablet = samples.is_some();
+        let either = samples.or_else(|| std::env::var_os("OLO_SENSORS").filter(|v| !v.is_empty()).map(|_| PathBuf::new()));
+        Sensors { light: folder("OLO_LIGHT_SENSOR").or_else(|| either.clone()), tilt: either, tablet, ..Default::default() }
     }
 
     pub(crate) fn reads(&self) -> bool {
-        self.light.as_ref().is_some_and(|path| !path.as_os_str().is_empty())
+        [&self.tilt, &self.light].into_iter().flatten().any(|path| !path.as_os_str().is_empty())
     }
 
     /// What this computer has.

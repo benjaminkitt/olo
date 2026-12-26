@@ -3736,21 +3736,14 @@ fn expand(r: Bounds<Pixels>, by: f32) -> Bounds<Pixels> {
 
 /// Where the middle of tray item `r` is on the screen (`sni::At`): a
 /// Deskbar of size `bar`, at `spot` on `display`, is in that corner or
-/// along that edge of it. None while the display isn't known.
-fn tray_point(display: Option<&OutputInfo>, spot: Spot, bar: olo_kit::Size<Pixels>, r: Bounds<Pixels>) -> Option<sni::At> {
-    let o = display?;
-    let mode = o.current_mode.as_ref()?;
-    if o.scale <= 0.0 {
-        return None;
-    }
-    // In points, rounded as app_server lays the displays out.
-    let points = |pixels: i32| (pixels as f64 / o.scale).round() as f32;
-    let (w, h) = if o.rotation == 90 || o.rotation == 270 { (mode.height, mode.width) } else { (mode.width, mode.height) };
+/// along that edge of it. The display is as it is shown now: a tablet's
+/// is turned by its sensor, which its settings (`OutputInfo`) don't say.
+fn tray_point(display: Bounds<Pixels>, spot: Spot, bar: olo_kit::Size<Pixels>, r: Bounds<Pixels>) -> sni::At {
     let (top, bottom, left, right) = spot.anchor();
-    let x = if right && !left { points(w) - f32::from(bar.width) } else { 0.0 };
-    let y = if bottom && !top { points(h) - f32::from(bar.height) } else { 0.0 };
+    let x = if right && !left { display.right() - bar.width } else { display.left() };
+    let y = if bottom && !top { display.bottom() - bar.height } else { display.top() };
     let middle = r.center();
-    Some(((o.position.0 as f32 + x + f32::from(middle.x)).round() as i32, (o.position.1 as f32 + y + f32::from(middle.y)).round() as i32))
+    (f32::from(x + middle.x).round() as i32, f32::from(y + middle.y).round() as i32)
 }
 
 /// The mouse button used on an area of the bar.
@@ -4467,15 +4460,12 @@ impl Deskbar {
             let (item_key, title, entries) = (it.key.clone(), it.title.clone(), it.menu.clone().filter(|m| !m.is_empty()));
             let (m, v, m2) = (model.clone(), view.clone(), model.clone());
             let wheel_key = it.key.clone();
-            let on = display.clone();
             d.hits.push(
                 h.on_any_button(move |e, cx| {
                     let b = button(e);
-                    // Where it is now, as the app is told with what was done.
-                    let at = {
-                        let model = m.read();
-                        tray_point(model.outputs.iter().find(|o| Some(&o.name) == on.as_ref()), model.spot, cx.viewport_size(), r).unwrap_or_default()
-                    };
+                    // Where it is now, as the app is told with what was
+                    // done: (0, 0) while the display isn't known.
+                    let at = cx.display_bounds().map(|d| tray_point(d, m.read().spot, cx.viewport_size(), r)).unwrap_or_default();
                     // Either button: its menu, if it has one (ending with
                     // what a click did, opening the program), else what a
                     // click does.

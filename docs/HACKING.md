@@ -20572,9 +20572,12 @@ the lid and a late light reading on private files.
 
 For headless tests, set `OLO_INTERNAL_OUTPUT` to the panel names
 separated by commas. `OLO_SENSORS=1` shows both controls without
-sampling anything. `OLO_LIGHT_SENSOR` takes the absolute path to a
-test folder with an `in_illuminance_raw` file. Only the headless backend
-reads these settings.
+sampling anything. Given the absolute path to a test folder instead, it
+makes the panel a folded tablet's, turned by the folder's
+`in_accel_x_raw`, `in_accel_y_raw` and `in_accel_z_raw`.
+`OLO_LIGHT_SENSOR` takes the absolute path to a test folder with an
+`in_illuminance_raw` file. Only the headless backend reads these
+settings.
 
 ## The touchpad (app_server udev.rs, momentum.rs, touch_filter.rs)
 
