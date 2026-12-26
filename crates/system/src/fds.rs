@@ -11,12 +11,67 @@
 //! says so), and the reserve is taken back. Every Olo program raises
 //! its limit as it starts (`olo_crash::raise_open_files`), so this is
 //! for what should no longer happen.
+//!
+//! And the pipe on which `olo-session --exec` tells olo-login that a
+//! session's program couldn't be started ([`exec_failed`]).
 
 use std::{
     fs::File,
     io,
+    os::{
+        fd::{FromRawFd as _, RawFd},
+        unix::fs::FileTypeExt as _,
+    },
+    path::Path,
     time::{Duration, Instant},
 };
+
+/// The environment variable with the number of [`exec_failed`]'s pipe.
+pub const EXEC_FAILED_ENV: &str = "OLO_EXEC_FAILED_FD";
+
+/// The pipe on which a program that only starts another (`olo-session
+/// --exec`) says why it couldn't, given by its number in
+/// [`EXEC_FAILED_ENV`]. The exec closes it, and whoever reads the other end
+/// takes a pipe closed with nothing written to mean that the program
+/// started. None where no pipe was given, or where the number is one of the
+/// program's own three descriptors or isn't the writing end of a pipe
+/// (SELinux puts `/dev/null` in the place of a descriptor the program may
+/// not have). Such a descriptor is left as it is.
+///
+/// # Safety
+/// Called once, as the program begins and before anything in it opens a
+/// descriptor. The number then names one that the program was started with
+/// and that nothing in it owns.
+pub unsafe fn exec_failed() -> Option<File> {
+    // (`black_box`: the name stays in the program's file in one piece, where
+    // `says_exec_failed` looks for it.)
+    let fd = std::env::var(std::hint::black_box(EXEC_FAILED_ENV)).ok()?.parse::<RawFd>().ok().filter(|fd| *fd > 2)?;
+    // SAFETY: fcntl only reads of a number that may be no descriptor.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || flags & libc::O_ACCMODE != libc::O_WRONLY {
+        return None;
+    }
+    // SAFETY: open (above), and nobody else's (the caller's promise).
+    let pipe = std::mem::ManuallyDrop::new(unsafe { File::from_raw_fd(fd) });
+    // (One that can't be looked at is taken for the pipe: left to the
+    // program that starts, it would have olo-login wait for that to end.)
+    if pipe.metadata().is_ok_and(|m| !m.file_type().is_fifo()) {
+        return None;
+    }
+    let pipe = std::mem::ManuallyDrop::into_inner(pipe);
+    // SAFETY: a flag of our own descriptor. (Where it can't be set, the pipe
+    // is closed here.)
+    (unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == 0).then_some(pipe)
+}
+
+/// Whether the program at `path` (an olo-session) uses the pipe
+/// ([`exec_failed`]): its file has the variable's name in it. One of an
+/// earlier release hasn't, and would leave the pipe open in the desktop it
+/// starts for as long as that runs. (It can't be asked: given anything but
+/// `--exec` it starts a desktop.)
+pub fn says_exec_failed(path: &Path) -> bool {
+    std::fs::read(path).is_ok_and(|program| memchr::memmem::find(&program, EXEC_FAILED_ENV.as_bytes()).is_some())
+}
 
 pub struct Reserve {
     spare: Option<File>,

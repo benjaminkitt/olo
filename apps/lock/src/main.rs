@@ -39,7 +39,7 @@ use std::{
 use olo_kit::{
     AppCx, Bounds, Child, Cx, Element, FontWeight, InteractiveElement as _, ParentElement as _, SessionLockEvent, Styled as _, View, WindowHandle, canvas, div, icons, metrics as m, point, px, size,
     style, theme,
-    widgets::{StringView, TextControl, TextField, TextFieldEvent, text_field},
+    widgets::{TextControl, TextField, TextFieldEvent, text_field},
 };
 use olo_protocol::{
     passwords_link::{Link, Message, Method},
@@ -49,7 +49,7 @@ use olo_system::{auth, fingerprint};
 use zeroize::Zeroizing;
 
 const APP_ID: &str = "olo.lock";
-const PANEL: (f32, f32) = (340.0, 150.0);
+const PANEL: (f32, f32) = (340.0, 160.0);
 const BELOW_CENTRE: f32 = 40.0;
 /// How long a wrong answer shakes the panel.
 const SHAKE: f32 = 0.4;
@@ -62,7 +62,7 @@ enum Verified {
 
 enum Msg {
     Password {
-        result: Result<Zeroizing<String>, auth::AuthError>,
+        result: Result<Zeroizing<String>, auth::Refusal>,
         /// For a password typed on a device's display: whether the same
         /// connection was still there once PAM answered.
         same_device: bool,
@@ -376,7 +376,7 @@ impl Lock {
                     tracing::warn!("Remote Desktop's count of wrong passwords: {e}");
                 }
                 let same_device = !by_device || (device.is_some() && current == device);
-                proxy.send(Msg::Password { result: result.map_err(|r| r.error), same_device });
+                proxy.send(Msg::Password { result, same_device });
             })
             .expect("thread");
     }
@@ -473,18 +473,25 @@ impl Lock {
                     self.status = Status::Idle;
                 }
             }
-            Msg::Password { result: Err(e), same_device } => {
+            Msg::Password { result: Err(refused), same_device } => {
                 if self.by_device != self.device_here || !same_device {
                     self.status = Status::Idle;
                 } else {
-                    self.status = Status::Error(match e {
-                        auth::AuthError::Denied(_) => olo_kit::tr!("Incorrect password").into(),
-                        // (A module's error alone; its notices, a lockout's,
-                        // under the refusal.)
-                        told @ auth::AuthError::Told(..) => told.shown(olo_kit::tr!("Incorrect password")),
+                    // (An account that has expired or is locked refuses the
+                    // right password too. PAM or a notice says which.)
+                    let refusal = if refused.wrong_password { olo_kit::tr!("Incorrect password") } else { olo_kit::tr!("Can’t unlock") };
+                    self.status = Status::Error(match refused.error {
                         auth::AuthError::Unavailable(m) => olo_kit::tr!("Can’t check passwords ({})", m),
+                        auth::AuthError::Denied(why) if !refused.wrong_password => format!("{refusal}\n{why}"),
+                        // (A module's error alone; its notices under the
+                        // refusal.)
+                        error => error.shown(refusal),
                     });
-                    self.shake();
+                    // (Not for an account refused, or PAM unusable: the
+                    // password may well be right.)
+                    if refused.wrong_password {
+                        self.shake();
+                    }
                 }
             }
             // (A listen stopped, as a device connected: not heard, a match
@@ -722,7 +729,7 @@ impl Screen {
             }
         }
         let (name, user) = (self.name.clone(), self.user.clone());
-        let (mut note, error) = (self.shown.note.clone(), self.shown.error);
+        let (note, error) = (self.shown.note.clone(), self.shown.error);
         let inset = m::WINDOW_INSET;
         let key = style::key((&name, &user));
         let face = canvas(move |g, b| {
@@ -750,28 +757,12 @@ impl Screen {
         // Grow down from the field, leaving a margin at the screen edge.
         let p = theme::palette();
         let color = if error { style::c(p.failure) } else { style::disabled_text(&p) };
-        let line = style::PLAIN_SIZE * style::LINE_HEIGHT;
         let remote = self.shown.line.clone();
         let below = if remote.is_some() { olo_kit::REMOTE_LINE_GAP + olo_kit::REMOTE_LINE_HEIGHT } else { 0.0 };
         let room = (f32::from(cx.viewport_size().height) - PANEL.1) / 2.0 - BELOW_CENTRE - inset - below;
-        let limit = 1 + (room.max(0.0) / line).floor() as usize;
-        let layout = olo_kit::para::Para::plain(&note, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), color, PANEL.0 - 2.0 * inset, None);
-        let rows = (layout.h / layout.lh).round().max(1.0) as usize;
-        if rows > limit && limit >= 3 {
-            // Keep the refusal at the start and the retry time often given
-            // at the end. Cut at the same row breaks the kit draws.
-            let tail = 2.min(limit - 2);
-            let start = |row| layout.index_at(point(px(0.0), px(row as f32 * layout.lh)));
-            if let (Some(from), Some(to)) = (start(limit - tail - 1), start(rows - tail))
-                && from < to
-            {
-                note = format!("{}\n…\n{}", note[..from].trim_end(), note[to..].trim_start());
-            }
-        }
-        let more = rows.min(limit).saturating_sub(1) as f32 * line;
-        let note = StringView::new(if note.is_empty() { " ".to_owned() } else { note }).wrap(true).centred(true).color(color);
-        let note_top = inset + 64.0 + inset + m::CONTROL_HEIGHT + inset + 4.0 - line / 2.0;
-        let note = div().absolute().left(px(inset)).right(px(inset)).top(px(note_top)).text_center().line_clamp(limit).child(note);
+        let note = olo_kit::PanelNote::new(note, PANEL.0 - 2.0 * inset, room);
+        let more = note.growth();
+        let note = note.paragraph(inset, inset + 64.0 + inset + m::CONTROL_HEIGHT + inset + 4.0, color);
         let panel = div().relative().left(px(dx)).w(px(PANEL.0)).h(px(PANEL.1 + more)).child(face).child(field).child(note).id("panel");
         // Centred, a little below the middle (grown downwards only: the
         // date and time above it stay clear), Remote Desktop's line under
@@ -841,21 +832,22 @@ fn main() {
 mod test_language;
 
 #[test]
-fn a_long_refusal_keeps_the_retry_time_on_the_smallest_screen() {
+fn a_long_refusal_stays_on_the_smallest_screen() {
     test_language::in_language("en", || {
         let mut lint = olo_kit::lint::Lint::new();
         let options = olo_kit::WindowOptions::new("Lock", 1280.0, 800.0);
         for word in ["W", "界"] {
             let detail = [word.repeat(200), word.repeat(200), word.repeat(200), format!("{} Retry in 8 minutes.", word.repeat(180))].join(" ");
             let note = auth::AuthError::Told(auth::Said::Notice, detail).shown("Incorrect password");
+            let told = note.clone();
             let nodes = lint.tree_after(
                 &options,
                 |cx| Screen::new("sam".into(), "Sam".into(), "DSI-1".into(), [0; 3], cx),
-                move |screen, cx| screen.message(ScreenMsg::Shown(Shown { panel: true, note: note.clone(), error: true, checking: false, line: None }), cx),
+                move |screen, cx| screen.message(ScreenMsg::Shown(Shown { panel: true, note: told, error: true, checking: false, line: None }), cx),
             );
-            let label = nodes.iter().find(|n| n.name.as_deref().is_some_and(|s| s.starts_with("Incorrect password"))).unwrap();
+            // (An agent reads all of it, with what isn't shown.)
+            let label = nodes.iter().find(|n| n.name.as_deref() == Some(&note)).expect("the refusal, whole");
             assert!(label.y + label.height < 800.0, "refusal ends at {}", label.y + label.height);
-            assert!(label.name.as_deref().unwrap().ends_with("Retry in 8 minutes."));
         }
     });
 }
@@ -866,10 +858,36 @@ fn a_password_error_takes_precedence_over_the_reader_hint_until_typing() {
     let mut lock = Lock::new(None, std::sync::mpsc::channel().0, "sam".into());
     lock.face_looking = true; // Typing cannot start a camera check in this test.
     lock.message(Msg::Finger { listen: 0, event: fingerprint::Event::Ready { swipe: true } });
-    lock.message(Msg::Password { result: Err(auth::AuthError::Unavailable("EIO".into())), same_device: true });
+    lock.message(Msg::Password { result: Err(auth::Refusal { error: auth::AuthError::Unavailable("EIO".into()), wrong_password: false }), same_device: true });
     assert_eq!(lock.note(), ("パスワードを確認できません（EIO）".into(), true));
     lock.message(Msg::Typed);
     assert_eq!(lock.note(), ("指をスライドするか、パスワードを入力してください".into(), false));
+}
+
+/// Someone who had typed the right password was told "Incorrect password"
+/// where PAM refused their account: one that has expired, or one locked
+/// after too many wrong passwords, which a notice says. A notice that came
+/// before a wrong password is under the refusal, and a module's own error is
+/// shown alone, as before.
+#[test]
+fn only_a_wrong_password_is_called_one() {
+    test_language::in_language("en", || {
+        let expired = "User account has expired";
+        let locked = "The account is locked due to 3 failed logins. (10 minutes left to unlock)";
+        let touch = "Touch your security key";
+        for (error, wrong_password, says) in [
+            (auth::AuthError::Denied("Authentication failure".into()), true, "Incorrect password".to_owned()),
+            (auth::AuthError::Denied(expired.into()), false, format!("Can’t unlock\n{expired}")),
+            (auth::AuthError::Told(auth::Said::Error, expired.into()), false, expired.to_owned()),
+            (auth::AuthError::Told(auth::Said::Error, expired.into()), true, expired.to_owned()),
+            (auth::AuthError::Told(auth::Said::Notice, locked.into()), false, format!("Can’t unlock\n{locked}")),
+            (auth::AuthError::Told(auth::Said::Notice, touch.into()), true, format!("Incorrect password\n{touch}")),
+        ] {
+            let mut lock = Lock::new(None, std::sync::mpsc::channel().0, "sam".into());
+            lock.message(Msg::Password { result: Err(auth::Refusal { error, wrong_password }), same_device: true });
+            assert_eq!(lock.note(), (says, true));
+        }
+    });
 }
 
 /// Remote Desktop's side of the lock screen, each test in a program of

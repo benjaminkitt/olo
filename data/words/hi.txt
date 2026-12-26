@@ -28974,6 +28974,9 @@ Welcome
 There's no session to start
 शुरू करने के लिए कोई सत्र नहीं है
 
+The session couldn’t start
+सत्र शुरू नहीं हो सका
+
 The login service isn't answering ({})
 लॉगिन सेवा से जवाब नहीं मिला ({})
 
@@ -28988,6 +28991,9 @@ Connected from {} over {}
 
 Can’t check passwords ({})
 पासवर्ड की जाँच नहीं हो सकी ({})
+
+Can’t unlock
+अनलॉक नहीं हो सकता
 
 Swipe your finger or enter your password
 उँगली सरकाएँ या पासवर्ड लिखें

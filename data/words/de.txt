@@ -28973,6 +28973,9 @@ Willkommen
 There's no session to start
 Keine Sitzung zum Starten vorhanden
 
+The session couldn’t start
+Sitzung konnte nicht gestartet werden
+
 The login service isn't answering ({})
 Anmeldedienst antwortet nicht ({})
 
@@ -28987,6 +28990,9 @@ Verbindung von {} über {}
 
 Can’t check passwords ({})
 Passwortprüfung nicht möglich ({})
+
+Can’t unlock
+Entsperren nicht möglich
 
 Swipe your finger or enter your password
 Finger ziehen oder Passwort eingeben

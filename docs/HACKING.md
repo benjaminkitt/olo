@@ -2691,6 +2691,19 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   `olo_kit::watch_password_displays` hears app_server's displays in
   `olo_protocol::password_displays`' order (the main display first,
   dark ones last), now and on every change, on a thread of its own.
+* The note under the lock and login screens' password field:
+  `olo_kit::PanelNote::new(text, width, room)`. It wraps, `growth()` is
+  how much taller the panel is for it, and `draw(…)` centres its rows
+  (`paragraph(…)` does it for the lock screen, which centres its text to
+  a part of a pixel). Rows of a text with right-to-left words are broken
+  in the order the words are read, which isn't the order `Para` has their
+  glyphs in (`Para::rows` has none then). Within a row such words are still
+  drawn from left to right, as everywhere in Olo: the text engine
+  (`layout_line`) doesn't order them.
+  Text with no room keeps its start and its last two rows, with “…”
+  between. An agent reads the whole text as one label. `olo_kit::NOTE_ROW`
+  is a row's height, for a panel with two notes (the login screen's
+  refusal and PAM's question).
 * Remote Desktop's line under the lock and login screens' panel:
   `olo_kit::remote_line(text)`, `REMOTE_LINE_GAP` below the panel, its
   monitor `olo_kit::monitor_mark` (Preferences' panel of a device
@@ -9122,6 +9135,29 @@ with `--revert-plymouth`.
   `olo-login-greeter` (in without a question), running `olo-session
   --tty-udev --greeter`; it comes back when it ends and when the person
   logs out.
+* **A session that doesn't start** brings the login screen back, which
+  says why. The worker reports it (PAM refused the session, the account
+  has gone, no process, no such program), or ends without a word and its
+  exit status is the reason. The greeter that asked for the session has
+  quit by then, so the daemon keeps the reason and tells the next one
+  once, after its `Users`: `Event::Error` with a `cause`, which the
+  greeter shows under “The session couldn’t start”. The `reason` beside
+  it is the whole sentence, for a greeter of an earlier build. A daemon
+  runs until the computer restarts, while the workers and the greeters it
+  starts are the ones installed since, so a field added to these messages
+  is optional both ways (`Event::Failed`'s `wrong` too). A PAM module
+  that asks something as the session opens gets no answer, because the
+  greeter that could ask the person has quit, and the session is refused.
+  One that asks something in the login screen's own service
+  (`olo-login-greeter`) gets none either. That session is refused, and the
+  daemon tries again as it does for a greeter that ended.
+* **A login screen that can't be started** ends the daemon with exit 1
+  when no person's session is there or starting. Nothing would try
+  again, and the seat would have neither a desktop nor a login screen.
+  systemd starts the daemon again (`Restart=always`), or another login
+  screen where that keeps failing (`OnFailure=`).
+* **Out of descriptors**, both accept loops wait before they try again
+  (`accept_each`: 10 ms, doubling to 1 s).
 * **The session divided** (the worker, for a person's Olo session
   only: not the greeter's, nor another desktop chosen at the login
   screen; for what the supervisor does with it, and not able to keep
@@ -9209,7 +9245,31 @@ with `--revert-plymouth`.
   takes the keyboard (`LayerKeyboard::Exclusive`, moved with the
   panel): the person's picture, who (a choice when there are several),
   their password, what the ways in say ("Place your finger on the
-  reader"), the session, and Sleep, Restart and Shut Down. Until
+  reader"), the session, and Sleep, Restart and Shut Down. A wrong
+  password shakes the panel and says “Incorrect password”. Any other
+  refusal (an account that has expired, or one that pam_faillock has
+  locked) says “Can’t sign in” with the module's own error under it, the
+  lockout's notice, or PAM's words, and doesn't shake. A banner that PAM
+  shows before it refuses isn't taken for the reason. The refusal stays
+  until the person types or chooses someone else, though the next login
+  begins by itself meanwhile. What that one says before it asks for a
+  password shows only under “Incorrect password”: the wrong password may
+  have locked the account.
+  The field is for whatever PAM asks. PAM's own question for the password
+  is never shown, since the field says “Password” (nor is a question
+  without words). Any other (“Verification code:”) shows at once in the
+  panel's text colour, 6 points under a refusal or a notice, or in their
+  place, and stays while the person types. The field then has no hint, has
+  the question as its name for agents, and shows what is typed where PAM
+  asked for that (`PAM_PROMPT_ECHO_ON`). It is emptied each time it is for
+  another answer, so a password is never there to read. Where the panel
+  has no room for both texts, the question is cut last.
+  A login that PAM ends before it asks for
+  anything, with a refusal or with no session to start, is begun again
+  after 1 s, doubling to 30 s; choosing a person begins at once.
+  A long reason makes the card taller (`olo_kit::PanelNote`): what is
+  over it stays, and what is under it moves down, to 16 points above the
+  power buttons at most, with room kept for the keyboard's row. Until
   app_server has said which display is main, the first window has it.
   The greeter's own app_server picks the main display from its own
   settings, so without a choice saved there it is the first display
@@ -9219,6 +9279,28 @@ with `--revert-plymouth`.
   panel). It
   used to put the panel on the first display in a hash map's order,
   which changed from one start to the next (2026-12-15).
+* **A lockout that ends while the login screen waits.** pam_faillock
+  decides as a login begins, and at the login screen that is long before
+  the person types. A login that began while the account was locked
+  refuses the right password after the lock has ended too. So the worker
+  tells the daemon that its login has said the account is locked
+  (`FromWorker::Prompt`'s `locked`, by `olo_system::auth::says_locked`,
+  as the lock screen's check does), and the daemon gives the password to
+  a login it begins then (`Daemon::answer`). Where that one asks for
+  something else first, hidden or not, the password is dropped and the
+  person is asked. Only a login whose first question is the hidden one is
+  begun again so. One that asked something else before it still says that
+  the account is locked, and its refusal isn't a wrong password.
+  With pam_faillock `silent` nothing says that the account is locked, so
+  this can't help, and the refusal says “Incorrect password”.
+* **PAM's language at the login screen.** PAM's modules translate their
+  words only in a program that has set its locale. `olo-login`'s worker
+  sets `LC_CTYPE` and `LC_MESSAGES` as it starts, from
+  `/etc/locale.conf`, which its unit reads. Where that locale isn't
+  installed PAM speaks English. The worker gives the greeter PAM's own
+  question for the password in English (“Password:”), by which every
+  build of the greeter knows it (`olo_system::auth::asks_password`). The
+  lock screen doesn't set its locale yet, so PAM speaks English there.
 * **Remote Desktop before sign-in** (#152; the service's side is in
   "Remote Desktop's service"). Olo Doctor enrols the person who allows
   it, with an administrator's password (`olo-doctor
@@ -9277,7 +9359,20 @@ with `--revert-plymouth`.
   login screen comes back. The worker says the session started only once
   its program runs: the child writes why its exec failed down a pipe the
   exec closes unwritten, so a session whose program isn't there, or
-  whose terminal can't be opened, is a failure and no sign-in.
+  whose terminal can't be opened, is a failure and no sign-in. On a seat
+  the program is started by `olo-session --exec`, which is handed the
+  pipe (`OLO_EXEC_FAILED_FD`, `olo_system::fds::exec_failed`), marks it
+  close-on-exec and takes the variable out of the session's environment.
+  An `olo-session` of an earlier release would leave the pipe open in the
+  desktop, and the worker would wait for it to close until the person
+  logged out. So the worker hands it only to one whose file has the
+  variable's name in it (`fds::says_exec_failed`), and both installers
+  copy `olo-session` before `olo-login`. Two failures still count as a
+  session started, since the pipe closes as it does when a program starts:
+  one that an earlier `olo-session` couldn't start, and an `olo-session`
+  killed before it says anything.
+  Before 2026-12-25 the pipe closed as `olo-session` itself started, so
+  on a seat a missing program counted as a session started.
   `olo-login` passes sockets and counts only.
   It never reads the Remote Desktop password or the service's files.
 * **Plymouth handed over as GDM does** (apps/login `plymouth.rs`,
@@ -9465,7 +9560,12 @@ computer: the firmware's own logo still comes first, before Linux.
   held; a second request after the sign-in is refused; and each refused
   connection is closed. `a_session_starting_is_never_stopped_for_a_device`:
   a device that asks while a session starts is refused `busy`, and one
-  whose session never starts gets no `signed_in`. The greeter's
+  whose session never starts gets no `signed_in`.
+  `a_session_that_doesnt_start_brings_the_login_screen_back_with_the_reason`
+  and `a_daemon_that_cant_start_the_login_screen_ends` have the daemon run
+  the login screen's session too: it does in a test whose `DIR/programs`
+  has a stand-in for `olo-session`, which also starts each session's
+  program (`--exec`). The greeter's
   `a_remote_sign_in_keeps_the_remembered_session`. To picture the
   greeter's line, run the daemon and the greeter as below and play the
   device the same way: listen on `DIR/remote-greeter.sock`, then send
@@ -20013,7 +20113,8 @@ certificate would change the fingerprint every device saved.
   lockout, doesn't. pam_faillock's lockout is told by its message before
   the prompt (“The account is locked due to 3 failed logins.”, looked up
   in PAM's own catalog, so in whatever language it speaks), as the
-  password module then refuses the right password too. A lockout
+  password module then refuses the right password too. The login screen
+  goes by the same message. A lockout
   configured `silent` (as Fedora's authselect sets up `with-faillock`)
   says nothing, can't be told from a wrong password, and counts.
   olo-lock reads Remote Desktop's files on a thread of its own, never
@@ -38161,8 +38262,13 @@ keys": a key left plugged in mustn't open a computer someone found).
 
 When PAM refuses a check, `olo_system::auth` keeps only messages from
 the stage that refused it. An explicit error takes precedence. Otherwise
-the lock screen shows notices such as a retry time below its own
-refusal. It keeps the beginning and end of long messages so the field
+the lock screen says “Incorrect password” for a wrong password, which
+alone shakes the panel, with any notices given before the password under
+it. It says “Can’t unlock” for any other refusal, with pam_faillock's
+notices under it where the account is locked, and else PAM's own reason.
+A banner shown first (“Touch your device”) is never given as the reason.
+The note keeps the beginning and end of long messages
+(`olo_kit::PanelNote`) so the field
 stays put and the retry time stays visible. The first password prompt
 ends notice collection, even if the account check follows. A successful
 check discards all messages. For Approve Without Asking, Deskbar

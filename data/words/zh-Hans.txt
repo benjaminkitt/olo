@@ -28684,6 +28684,9 @@ Welcome
 There's no session to start
 没有可启动的会话
 
+The session couldn’t start
+无法启动会话
+
 The login service isn't answering ({})
 登录服务无响应（{}）
 
@@ -28698,6 +28701,9 @@ Connected from {} over {}
 
 Can’t check passwords ({})
 无法验证密码（{}）
+
+Can’t unlock
+无法解锁
 
 Swipe your finger or enter your password
 滑动手指或输入密码

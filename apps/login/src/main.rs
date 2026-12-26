@@ -11,7 +11,9 @@
 //! `DIR/pam`'s (a stand-in; never the real one), the people and sessions
 //! `DIR/root`'s, the greeter connects to `DIR/greeter.sock`, and a
 //! session runs as whoever runs the test (`DIR/started` and `DIR/ended`
-//! say when).
+//! say when). A stand-in for olo-session, `DIR/programs/olo-session`, runs
+//! the greeter's session (`--tty-udev --greeter`) and starts each session's
+//! program (`--exec`), as olo-session does on a seat.
 
 mod daemon;
 mod plymouth;
@@ -21,7 +23,7 @@ mod worker;
 use std::path::PathBuf;
 
 const USAGE: &str = "usage: olo-login --daemon [--programs DIR] [--vt N] [--test DIR]
-       olo-login --worker password|fingerprint|face|greeter USER [--vt N] [--test DIR]";
+       olo-login --worker password|greeter USER [--vt N] [--test DIR]";
 
 fn main() {
     olo_crash::install();
@@ -36,7 +38,11 @@ fn main() {
                 eprintln!("olo-login: the daemon runs as root (or with --test DIR)");
                 std::process::exit(1);
             }
-            let programs = value("--programs").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/usr/local/libexec/olo"));
+            let programs = match (&test, value("--programs")) {
+                (Some(dir), _) => dir.join("programs"),
+                (None, Some(dir)) => dir.into(),
+                (None, None) => "/usr/local/libexec/olo".into(),
+            };
             daemon::run(daemon::Config { test, programs, vt })
         }
         Some("--worker") => {

@@ -10515,6 +10515,7 @@ dependencies = [
  "hkdf",
  "libc",
  "libloading",
+ "memchr",
  "num-bigint 0.4.8",
  "nvml-wrapper",
  "olo-boot-gpu",

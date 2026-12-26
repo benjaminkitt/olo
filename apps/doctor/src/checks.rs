@@ -8745,7 +8745,11 @@ mod tests {
         assert!(fix.steps.iter().any(|s| matches!(s, Step::Unit { name, action: crate::fix::UnitAction::Disable } if name == "gdm.service")));
         assert!(fix.steps.iter().any(|s| matches!(s, Step::WriteFile { path, content, .. } if path == Path::new("/etc/olo/login-replaced") && content == "gdm.service\n")), "the one replaced, kept for the way back");
         assert!(matches!(fix.steps.last(), Some(Step::Unit { name, action: crate::fix::UnitAction::Enable }) if name == "olo-login.service"));
-        assert_eq!(fix.steps.iter().filter(|s| matches!(s, Step::CopyFile { to, .. } if to.starts_with(crate::login_screen::LIBEXEC))).count(), 5);
+        let copied: Vec<&str> = fix.steps.iter().filter_map(|s| if let Step::CopyFile { to, .. } = s { to.strip_prefix(crate::login_screen::LIBEXEC).ok()?.to_str() } else { None }).collect();
+        assert_eq!(copied.len(), 5);
+        // (An upgrade cut short leaves the older olo-login, which any
+        // olo-session serves, and not the older olo-session.)
+        assert!(copied.iter().position(|name| *name == "olo-session") < copied.iter().position(|name| *name == "olo-login"), "{copied:?}");
         // Doctor has no way to restore another manager.
         let link = fs.join("etc/systemd/system/display-manager.service");
         std::fs::remove_file(&link).unwrap();

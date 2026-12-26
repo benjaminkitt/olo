@@ -11,9 +11,13 @@
 //! question, and its session is `logind`'s greeter class.
 
 use std::{
+    cell::{Cell, RefCell},
     ffi::CString,
     io::{BufRead, Write},
+    os::unix::process::ExitStatusExt as _,
     path::PathBuf,
+    process::ExitStatus,
+    rc::Rc,
 };
 
 use olo_greet::{FromWorker, PromptKind, ToWorker, pam};
@@ -28,8 +32,27 @@ pub struct Setup {
     /// The seat's terminal (`1`: /dev/tty1).
     pub vt: u32,
     /// A test (`OLO_LOGIN_TEST`): PAM's stack from this folder, and the
-    /// session run as whoever runs the test, without a terminal.
+    /// session run as whoever runs the test, without a terminal, and
+    /// through the folder's own `programs/olo-session` if it has one.
     pub test: Option<PathBuf>,
+}
+
+impl Setup {
+    /// The system's `olo-session`, which starts a session's program
+    /// (`--exec`), where it is installed.
+    fn trampoline(&self) -> Option<PathBuf> {
+        let path = match &self.test {
+            Some(dir) => dir.join("programs/olo-session"),
+            None => std::env::current_exe().ok()?.parent()?.join("olo-session"),
+        };
+        path.is_file().then_some(path)
+    }
+}
+
+/// The session didn't start: `what` happened, and `why`.
+fn unstarted(what: &str, why: &str) -> i32 {
+    say(&FromWorker::Failed { reason: format!("{what}{why}"), wrong: false, cause: Some(olo_greet::without_code(why).to_owned()) });
+    1
 }
 
 fn say(m: &FromWorker) {
@@ -51,27 +74,87 @@ fn hear() -> Option<ToWorker> {
     }
 }
 
-pub fn run(setup: Setup) -> i32 {
-    let converse: pam::Converse = Box::new(|kind, text: &str| {
-        say(&FromWorker::Prompt { kind, text: text.to_owned() });
-        match kind {
-            PromptKind::Secret | PromptKind::Visible => match hear() {
-                Some(ToWorker::Answer { text: Some(t) }) => pam::Answer::Said(Some(t)),
-                _ => pam::Answer::GiveUp,
-            },
-            PromptKind::Info | PromptKind::Error => pam::Answer::Said(None),
+/// What this login's PAM conversation has come to.
+#[derive(Default)]
+struct Talk {
+    /// A hidden question has been asked (the password's, mostly).
+    asked: Cell<bool>,
+    /// That the account is locked, in pam_faillock's words and what followed
+    /// them (when to try again), said before a hidden question. Whatever is
+    /// answered then is refused.
+    lockout: RefCell<String>,
+    /// Nobody is there to answer: this login is the login screen's own, or
+    /// the session is opening and the greeter has quit for it.
+    unattended: Cell<bool>,
+}
+
+impl Talk {
+    fn hear(&self, kind: PromptKind, text: &str) -> pam::Answer {
+        let question = matches!(kind, PromptKind::Secret | PromptKind::Visible);
+        if question && self.unattended.get() {
+            // (Not `eprintln!`, which ends the program where its output
+            // can't be written.)
+            let _ = writeln!(std::io::stderr(), "olo-login: PAM asked {:?} when nobody can answer", text.trim());
+            return pam::Answer::GiveUp;
         }
+        if kind == PromptKind::Secret {
+            self.asked.set(true);
+        } else if !question && !self.asked.get() {
+            let mut lockout = self.lockout.borrow_mut();
+            if !lockout.is_empty() {
+                lockout.push(' ');
+                lockout.push_str(text.trim());
+            } else if olo_system::auth::says_locked(text) {
+                lockout.push_str(text.trim());
+            }
+        }
+        // (In English, PAM's own question for the password is one that every
+        // build of the greeter knows for that.)
+        let text = if question && olo_system::auth::asks_password(text) { "Password: " } else { text };
+        say(&FromWorker::Prompt { kind, text: text.to_owned(), locked: !self.lockout.borrow().is_empty() });
+        if !question {
+            return pam::Answer::Said(None);
+        }
+        match hear() {
+            Some(ToWorker::Answer { text: Some(t) }) => pam::Answer::Said(Some(t)),
+            _ => pam::Answer::GiveUp,
+        }
+    }
+}
+
+/// PAM's words come in the computer's language, which the daemon's unit has
+/// from `/etc/locale.conf`: its modules translate nothing until the program
+/// they run in has set its locale. (With none set or installed they stay in
+/// English. Numbers are written as they were.)
+fn speak_the_computers_language() {
+    for category in [libc::LC_CTYPE, libc::LC_MESSAGES] {
+        // SAFETY: a terminated string, and one thread (the worker never
+        // starts another).
+        unsafe { libc::setlocale(category, c"".as_ptr()) };
+    }
+}
+
+pub fn run(setup: Setup) -> i32 {
+    speak_the_computers_language();
+    let talk = Rc::new(Talk { unattended: Cell::new(setup.class == "greeter"), ..Talk::default() });
+    let converse: pam::Converse = Box::new({
+        let talk = talk.clone();
+        move |kind, text: &str| talk.hear(kind, text)
     });
     let confdir = setup.test.as_ref().map(|t| t.join("pam"));
     let mut p = match pam::Pam::start(&setup.service, &setup.user, confdir.as_deref(), converse) {
         Ok(p) => p,
         Err(reason) => {
-            say(&FromWorker::Failed { reason, wrong: false });
+            say(&FromWorker::Failed { reason, wrong: false, cause: None });
             return 1;
         }
     };
     if let Err(reason) = p.authenticate() {
-        say(&FromWorker::Failed { reason, wrong: p.wrong_answer() });
+        // (A locked account refuses the right password too, in the words of
+        // a wrong one.)
+        let lockout = talk.lockout.take();
+        let locked = !lockout.is_empty();
+        say(&FromWorker::Failed { reason: if locked { lockout } else { reason }, wrong: p.wrong_answer() && !locked, cause: None });
         return 1;
     }
     say(&FromWorker::Authenticated);
@@ -85,16 +168,13 @@ pub fn run(setup: Setup) -> i32 {
         let _ = p.putenv("XDG_VTNR", &setup.vt.to_string());
         let _ = p.set_tty(&tty);
     }
+    talk.unattended.set(true);
     if let Err(reason) = p.open_session() {
-        say(&FromWorker::Failed { reason: format!("the session couldn't open: {reason}"), wrong: false });
-        return 1;
+        return unstarted("the session couldn't open: ", &reason);
     }
     let account = match account(&setup.user, setup.test.as_ref().map(|t| t.join("root")).as_deref()) {
         Some(a) => a,
-        None => {
-            say(&FromWorker::Failed { reason: format!("{} has no account", setup.user), wrong: false });
-            return 1;
-        }
+        None => return unstarted("", &format!("{} has no account", setup.user)),
     };
     // The session's environment: PAM's (XDG_SESSION_ID, XDG_RUNTIME_DIR
     // and the rest), the person's, the session's own.
@@ -116,13 +196,17 @@ pub fn run(setup: Setup) -> i32 {
     let personal_olo = olo_session(setup.class, &command);
     let seat_entry = personal_olo && env.iter().any(|(k, v)| k == "XDG_SESSION_DESKTOP" && v == "olo") && command.iter().skip(1).all(|a| matches!(a.as_str(), "--tty-udev" | "--no-shell"));
     vars.extend(env);
+    // (PAM's environment may have the variable from the computer's own
+    // settings, and a program reads the first one in the list.)
+    vars.retain(|(name, _)| name != olo_system::fds::EXEC_FAILED_ENV);
     // Through the system's olo-session beside us (`--exec`): SELinux moves
     // the session into the person's domain as it starts a system program,
     // as GDM's does through gdm-wayland-session (a fresh Fedora 45: starting
     // ~/.local/bin/olo-session from the login screen's domain was denied).
-    let command: Vec<String> = match std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("olo-session"))) {
-        Some(trampoline) if setup.test.is_none() && trampoline.is_file() => std::iter::once(trampoline.display().to_string()).chain(std::iter::once("--exec".to_owned())).chain(command).collect(),
-        _ => command,
+    let trampoline = setup.trampoline();
+    let command: Vec<String> = match &trampoline {
+        Some(trampoline) => std::iter::once(trampoline.display().to_string()).chain(std::iter::once("--exec".to_owned())).chain(command).collect(),
+        None => command,
     };
     // The person's session divided into the desktop and background work
     // (`olo_system::session_groups`), before anything of it runs. Whatever
@@ -157,13 +241,24 @@ pub fn run(setup: Setup) -> i32 {
     // is said to have started only then: a child that ended before its exec
     // (no such program, the terminal gone) was a session started, and a
     // device that signed in was told so. (Without the pipe, as before.)
+    // The trampoline is given the pipe, or its own exec would close it: a
+    // person's program that wasn't there was a session started too. An
+    // earlier release's isn't (an upgrade cut short can leave one here): it
+    // knows nothing of the pipe and would leave it open in the desktop. The
+    // pipe closes then as that olo-session starts, so a program that it
+    // can't start still counts as a session started.
     let mut told = [-1i32; 2];
     // SAFETY: our array of two.
     let told = (unsafe { libc::pipe2(told.as_mut_ptr(), libc::O_CLOEXEC) } == 0).then_some(told);
+    let given = told.filter(|_| trampoline.as_deref().is_some_and(olo_system::fds::says_exec_failed)).map(|[_, write]| write);
+    if let Some(fd) = given {
+        vars.push((olo_system::fds::EXEC_FAILED_ENV.into(), fd.to_string()));
+    }
     // SAFETY: one thread (the worker never starts another), so the child
     // may do anything before it execs.
     let pid = unsafe { libc::fork() };
     if pid < 0 {
+        let why = std::io::Error::last_os_error();
         if let Some([read, write]) = told {
             // SAFETY: our descriptors.
             unsafe {
@@ -180,13 +275,17 @@ pub fn run(setup: Setup) -> i32 {
                 said(format!("couldn't undo session groups after fork failed: {why}"));
             }
         }
-        say(&FromWorker::Failed { reason: "fork failed".into(), wrong: false });
-        return 1;
+        return unstarted("the session couldn't start: ", &why.to_string());
     }
     if pid == 0 {
         if let Some([read, _]) = told {
             // SAFETY: the parent's end, ours since the fork.
             unsafe { libc::close(read) };
+        }
+        if let Some(fd) = given {
+            // SAFETY: a flag of our end of the pipe, which this process
+            // alone keeps through its exec.
+            unsafe { libc::fcntl(fd, libc::F_SETFD, 0) };
         }
         let why = become_and_exec(&setup, &account, &tty, &command, &vars, seat_entry, groups.is_some().then_some(gate));
         eprintln!("olo-login: the session couldn't start: {why}");
@@ -219,42 +318,95 @@ pub fn run(setup: Setup) -> i32 {
         }
     }
     // (After the gate: the child waits there before it execs.)
-    if let Some(why) = told.and_then(|[read, _]| exec_failed(read)) {
-        let mut status = 0;
-        // SAFETY: our child, which ends at once.
-        while unsafe { libc::waitpid(pid, &mut status, 0) } < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {}
-        say(&FromWorker::Failed { reason: format!("the session couldn't start: {why}"), wrong: false });
-        return 1;
+    let outcome = told.map_or(Exec::Done, |[read, _]| exec(read, pid));
+    if matches!(outcome, Exec::Done) {
+        say(&FromWorker::Started { pid });
     }
-    say(&FromWorker::Started { pid });
     let mut status = 0;
-    // SAFETY: our child.
+    // SAFETY: our child. (It ends at once where its exec failed.)
     while unsafe { libc::waitpid(pid, &mut status, 0) } < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {}
-    say(&FromWorker::Ended);
+    match outcome {
+        Exec::Done => say(&FromWorker::Ended),
+        Exec::Failed(why) => return unstarted("the session couldn't start: ", &why),
+        Exec::Never => return unstarted("the session couldn't start: ", &format!("olo-session ended ({})", ExitStatus::from_raw(status))),
+    }
     // (Dropping the transaction closes the session and its credentials.)
     drop(p);
     0
 }
 
-/// What the child wrote on `read` before it ended (why its exec failed),
-/// once its end is closed; None when its exec closed it unwritten. Closes
-/// `read`.
-fn exec_failed(read: i32) -> Option<String> {
+/// The most kept of why a session couldn't start.
+const MOST_WHY: usize = 4096;
+
+/// What became of the session's program.
+enum Exec {
+    Done,
+    /// Why it couldn't be started.
+    Failed(String),
+    /// The child ended without a word while someone else held the pipe.
+    Never,
+}
+
+/// What became of the exec of the child `pid`, which writes on `read` why
+/// it failed. An exec closes the pipe unwritten. So does a trampoline that
+/// is killed before its exec, and the two look the same from here: that one
+/// is [`Exec::Done`] too. This stops at the child's end even while the pipe
+/// is open: the trampoline runs as the person, whose other programs could
+/// have opened the pipe and hold it, and then the login screen would never
+/// come back. They could write to it too, so control characters become
+/// spaces before the text goes in the journal and on the login screen.
+/// Closes `read`.
+fn exec(read: i32, pid: i32) -> Exec {
     let mut why = Vec::new();
     let mut buf = [0u8; 512];
-    loop {
+    // SAFETY: a descriptor for our child, not waited for yet. (Below 0 on a
+    // kernel without them: `poll` passes over it.)
+    let child = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as i32;
+    let (mut ended, mut closed) = (false, false);
+    while why.len() < MOST_WHY {
+        let mut ready = [read, child].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
+        // (Once the child has ended, all it wrote is in the pipe, and there
+        // is nothing to wait for.)
+        // SAFETY: our array of two.
+        if unsafe { libc::poll(ready.as_mut_ptr(), 2, if ended { 0 } else { -1 }) } < 0 {
+            if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            break;
+        }
+        if ready[0].revents == 0 {
+            if ended {
+                break;
+            }
+            // (It may have written since the pipe was looked at.)
+            ended = true;
+            continue;
+        }
+        let room = buf.len().min(MOST_WHY - why.len());
         // SAFETY: our descriptor and our buffer.
-        let n = unsafe { libc::read(read, buf.as_mut_ptr().cast(), buf.len()) };
-        match n {
-            0 => break,
+        match unsafe { libc::read(read, buf.as_mut_ptr().cast(), room) } {
             n if n > 0 => why.extend_from_slice(&buf[..n as usize]),
-            _ if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) => {}
-            _ => break,
+            n if n < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) => {}
+            _ => {
+                closed = true;
+                break;
+            }
         }
     }
-    // SAFETY: our descriptor.
-    unsafe { libc::close(read) };
-    (!why.is_empty()).then(|| String::from_utf8_lossy(&why).into_owned())
+    // SAFETY: our descriptors.
+    unsafe {
+        libc::close(read);
+        if child >= 0 {
+            libc::close(child);
+        }
+    }
+    if !why.is_empty() {
+        Exec::Failed(String::from_utf8_lossy(&why).replace(char::is_control, " "))
+    } else if ended && !closed {
+        Exec::Never
+    } else {
+        Exec::Done
+    }
 }
 
 /// Whether what a worker is about to start is a person's Olo session

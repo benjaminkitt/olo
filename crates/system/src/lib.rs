@@ -8,6 +8,9 @@
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_faillock.rs"]
+mod test_faillock;
 
 pub mod accounts;
 pub mod airpods;

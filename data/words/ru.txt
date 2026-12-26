@@ -29554,6 +29554,9 @@ Welcome
 There's no session to start
 Нет сеанса для запуска
 
+The session couldn’t start
+Не удалось запустить сеанс
+
 The login service isn't answering ({})
 Служба входа не отвечает ({})
 
@@ -29568,6 +29571,9 @@ Connected from {} over {}
 
 Can’t check passwords ({})
 Не удалось проверить пароль ({})
+
+Can’t unlock
+Не удаётся разблокировать
 
 Swipe your finger or enter your password
 Проведите пальцем или введите пароль

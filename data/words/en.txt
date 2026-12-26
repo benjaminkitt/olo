@@ -9559,11 +9559,13 @@ Try Again opens a new sign-in terminal.
 Incorrect password
 Welcome
 There's no session to start
+The session couldn’t start
 The login service isn't answering ({})
 its connection ended
 Connected from {}
 Connected from {} over {}
 Can’t check passwords ({})
+Can’t unlock
 Swipe your finger or enter your password
 Touch ID or enter your password
 Fingerprint not recognised

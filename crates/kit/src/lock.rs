@@ -2,14 +2,19 @@
 //! makes on every output, and on any output added while locked, until
 //! [`unlock_session`]. Over app_server's ext-session-lock. The displays a
 //! lock or login screen puts its password box on are followed by
-//! [`watch_password_displays`]. Both screens draw the Remote Desktop
-//! line under their panel with [`remote_line`].
+//! [`watch_password_displays`]. Both screens draw the note under their
+//! panel's password field with [`PanelNote`], and the Remote Desktop line
+//! under the panel with [`remote_line`].
 
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
-use olo_interface::{AppCx, Bounds, Cx, Element, FontWeight, IntoElement as _, Painter, SessionLockEvent, SharedString, Styled as _, View, WindowHandle, canvas, point, px};
+use olo_interface::{
+    AppCx, Bounds, Cx, Element, FontWeight, Hsla, IntoElement as _, Painter, ParentElement as _, SessionLockEvent, SharedString, Styled as _, View, WindowHandle, canvas, div, point, px,
+};
 
-use crate::{WindowOptions, style, theme};
+use unicode_segmentation::UnicodeSegmentation as _;
+
+use crate::{WindowOptions, para::Para, style, theme, widgets::StringView};
 
 /// The Remote Desktop line under a lock or login screen's panel: its top
 /// below the panel's bottom edge, and its height (its mark's), in points.
@@ -17,6 +22,109 @@ pub const REMOTE_LINE_GAP: f32 = 16.0;
 pub const REMOTE_LINE_HEIGHT: f32 = 16.0;
 /// Between the line's mark and its words (points).
 const REMOTE_MARK_GAP: f32 = 8.0;
+
+/// A row of a [`PanelNote`], in points.
+pub const NOTE_ROW: f32 = style::PLAIN_SIZE * style::LINE_HEIGHT;
+
+/// What a lock or login screen says under its panel's password field (why
+/// PAM refused, mostly, in words of any length): in as many rows as it
+/// takes, each centred, and the panel as much taller ([`Self::growth`]).
+/// Where there is no room for them all it keeps its start and its last two
+/// rows, with "…" between: a refusal says first what it is, and often last
+/// when to try again. An agent reads the whole of it, as one label.
+pub struct PanelNote {
+    text: SharedString,
+    rows: Vec<SharedString>,
+}
+
+impl PanelNote {
+    /// `text` in rows of `width` points, in a panel that has room to be
+    /// `room` points taller than with one row.
+    pub fn new(text: impl Into<SharedString>, width: f32, room: f32) -> PanelNote {
+        let text: SharedString = text.into();
+        let para = Para::plain(&text, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), Hsla::default(), width, None);
+        let rows = para.rows().unwrap_or_else(|| rows_in_order(&text, width));
+        let mut rows: Vec<SharedString> = rows.into_iter().map(|row| text[row].trim().to_owned().into()).collect();
+        let most = 1 + (room.max(0.0) / NOTE_ROW).floor() as usize;
+        if rows.len() > most {
+            if most >= 3 {
+                let tail = 2.min(most - 2);
+                rows.splice(most - tail - 1..rows.len() - tail, ["…".into()]);
+            } else {
+                rows.truncate(most);
+            }
+        }
+        PanelNote { text, rows }
+    }
+
+    /// How much taller than with one row the panel is.
+    pub fn growth(&self) -> f32 {
+        self.rows.len().saturating_sub(1) as f32 * NOTE_ROW
+    }
+
+    /// The note, drawn in `ink` and centred across the panel (its parent),
+    /// with the middle of its first row `middle` points from the panel's
+    /// top. (It measures from the panel's top as it draws. In a box of its
+    /// own, whose top layout puts on a whole pixel, the text was a pixel
+    /// lower at 1.5×.)
+    pub fn draw(self, middle: f32, ink: Hsla) -> Element {
+        let key = style::key((&self.text, &self.rows, middle.to_bits(), style::ink_key(Some(ink))));
+        canvas(move |g, b| {
+            let mut at: Option<Bounds<olo_interface::Pixels>> = None;
+            for (i, row) in self.rows.iter().enumerate() {
+                let y = b.top() + px(middle + i as f32 * NOTE_ROW);
+                let drawn = style::label(g, b.center().x, y, style::Align::Center, row.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink);
+                at = Some(at.map_or(drawn, |at| at.union(&drawn)));
+            }
+            if let Some(at) = at {
+                g.agent(crate::agent::Node::label(self.text.clone(), at));
+            }
+        })
+        .paint_key(key)
+        .absolute()
+        .inset_0()
+        .into_element()
+    }
+
+    /// The same for the lock screen, whose note is a paragraph `inset`
+    /// points from either side of the panel. A paragraph is centred to a
+    /// part of a pixel and a label ([`Self::draw`]) to a whole one, so the
+    /// lock screen's text would move sideways by that if it used `draw`.
+    pub fn paragraph(self, inset: f32, middle: f32, ink: Hsla) -> Element {
+        let rows = self.rows.join("\n");
+        let key = style::key(&self.text);
+        let label = canvas(move |g, b| g.agent(crate::agent::Node::label(self.text.clone(), b))).paint_key(key).absolute().inset_0();
+        div().absolute().left(px(inset)).right(px(inset)).top(px(middle - NOTE_ROW / 2.0)).text_center().child(StringView::new(rows).unlabelled().wrap(true).centred(true).color(ink)).child(label)
+    }
+}
+
+/// The bytes of a note's `text` in each row of `width` points, for a text
+/// with right-to-left words: as many whole words as fit, in the order they
+/// are read. A word longer than a row is broken where the row is full.
+/// (A [`Para`] fills its rows in the order glyphs are drawn, so its first
+/// row has a right-to-left text's last words.)
+fn rows_in_order(text: &str, width: f32) -> Vec<Range<usize>> {
+    let fits = |row: &str| style::text_width(row.trim().to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)) <= px(width);
+    let mut rows = Vec::new();
+    let mut start = 0;
+    for paragraph in text.split('\n') {
+        let end = start + paragraph.len();
+        while !fits(&text[start..end]) {
+            let rest = &text[start..end];
+            let ends: Vec<usize> = rest.grapheme_indices(true).map(|(at, letter)| at + letter.len()).collect();
+            let full = ends[ends.partition_point(|&end| fits(&rest[..end])).max(1) - 1];
+            // (After the last space there, or the one the row ends at.)
+            let word = rest[..full].trim_start().len();
+            let space = |c: char| c.is_ascii_whitespace();
+            let cut = if rest[full..].starts_with(space) { full } else { rest[..full].rfind(space).filter(|at| full - at < word).map_or(full, |at| at + 1) };
+            rows.push(start..start + cut);
+            start += cut;
+        }
+        rows.push(start..end);
+        start = end + 1;
+    }
+    rows
+}
 
 /// The Remote Desktop line: a monitor mark, then `text` (where a device
 /// is connected from, or when one was), centred together in the
@@ -185,5 +293,52 @@ pub fn watch_password_displays(told: impl Fn(Vec<String>) + Send + 'static) {
     });
     if let Err(e) = spawned {
         tracing::warn!("no watch of the displays for the password box: {e}");
+    }
+}
+
+/// A refusal longer than its panel has room for keeps what it is and when to
+/// try again (a lockout's last words), and every row is inside the panel, a
+/// path's with nowhere to break too.
+#[cfg(test)]
+#[test]
+fn a_note_too_long_for_its_panel_keeps_its_start_and_its_end() {
+    let _lint = crate::lint::Lint::new();
+    let width = 328.0;
+    for long in ["PAM said a great deal. ".repeat(60), "界".repeat(600), format!("/nonexistent/{}", "olo-session".repeat(90))] {
+        let note = PanelNote::new(format!("Incorrect password\n{long} Retry in 8 minutes."), width, 6.5 * NOTE_ROW);
+        assert_eq!(note.growth(), 6.0 * NOTE_ROW);
+        assert_eq!((note.rows[0].as_ref(), note.rows[4].as_ref()), ("Incorrect password", "…"));
+        assert!(note.rows[5..].join(" ").ends_with("Retry in 8 minutes."), "{:?}", note.rows);
+        for row in &note.rows {
+            assert!(style::text_width(row.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)) <= px(width), "{row}");
+        }
+    }
+}
+
+/// A right-to-left text of three rows or more ended the lock screen and the
+/// login screen: its glyphs come in the order they are drawn, which was read
+/// as the order of its letters. The rows have all its words in the order
+/// they are read, also where the text mixes both directions.
+#[cfg(test)]
+#[test]
+fn a_right_to_left_note_has_its_words_in_order() {
+    let _lint = crate::lint::Lint::new();
+    let width = 328.0;
+    let hebrew = "החשבון נעול לאחר שלושה ניסיונות כניסה שגויים.";
+    let texts = [
+        "א".repeat(160),
+        [hebrew; 5].join(" "),
+        format!("Incorrect password\n{} sam@example.com {} 14:30 {hebrew}", [hebrew; 2].join(" "), [hebrew; 2].join(" ")),
+        format!("The account of {} was locked by its administrator until Monday morning, and nobody else can unlock it before then.", ["ליאור כהן"; 9].join(" ")),
+    ];
+    for text in texts {
+        let note = PanelNote::new(text.clone(), width, 40.0 * NOTE_ROW);
+        assert!(note.rows.len() > 3, "{:?}", note.rows);
+        for row in &note.rows {
+            assert!(style::text_width(row.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)) <= px(width), "{row}");
+        }
+        // (Only a word longer than a row is broken.)
+        let words = |text: &str| text.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(words(&note.rows.join(" ").replace("א א", "אא")), words(&text));
     }
 }

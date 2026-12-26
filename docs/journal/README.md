@@ -12,6 +12,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Agent Screens: Stop says which screens keep running](2026-12-26/005419-agent-screens-stop-says-which-screens-keep-runni.png)
 
+## 2026-12-25
+
+### The login screen says why it refused
+
+*23:44* — Before on the left, now on the right. Above, the right password for an expired account: it was called incorrect and the panel shook, and now it says Can’t sign in with the system's reason under it. Below, the login screen as it comes back after a session that couldn't start: it said nothing, and now it says so with the cause. The reason stays until the person types, and the card grows downwards for a long one. An account locked after too many wrong passwords says Can’t sign in too, with the minutes left. The lock screen says Can’t unlock the same way.
+
+![The login screen says why it refused](2026-12-25/234435-the-login-screen-says-why-it-refused.png)
+
 ## 2026-12-24
 
 ### Deskbar: Bluetooth in the tray

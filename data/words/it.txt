@@ -28978,6 +28978,9 @@ Benvenuto
 There's no session to start
 Nessuna sessione da avviare
 
+The session couldn’t start
+Impossibile avviare la sessione
+
 The login service isn't answering ({})
 Il servizio di accesso non risponde ({})
 
@@ -28992,6 +28995,9 @@ Connesso da {} tramite {}
 
 Can’t check passwords ({})
 Impossibile verificare la password ({})
+
+Can’t unlock
+Impossibile sbloccare
 
 Swipe your finger or enter your password
 Scorri il dito o inserisci la password

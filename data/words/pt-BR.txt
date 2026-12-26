@@ -28978,6 +28978,9 @@ Boas-vindas
 There's no session to start
 Não há sessão para iniciar
 
+The session couldn’t start
+Não foi possível iniciar a sessão
+
 The login service isn't answering ({})
 Serviço de login sem resposta ({})
 
@@ -28992,6 +28995,9 @@ Conectado de {} via {}
 
 Can’t check passwords ({})
 Não foi possível verificar a senha ({})
+
+Can’t unlock
+Não é possível desbloquear
 
 Swipe your finger or enter your password
 Deslize o dedo ou digite sua senha

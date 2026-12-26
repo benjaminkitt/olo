@@ -28684,6 +28684,9 @@ Welcome
 There's no session to start
 開始できるセッションがありません
 
+The session couldn’t start
+セッションを開始できませんでした
+
 The login service isn't answering ({})
 ログインサービスが応答しません（{}）
 
@@ -28698,6 +28701,9 @@ Connected from {} over {}
 
 Can’t check passwords ({})
 パスワードを確認できません（{}）
+
+Can’t unlock
+ロックを解除できません
 
 Swipe your finger or enter your password
 指をスライドするか、パスワードを入力してください

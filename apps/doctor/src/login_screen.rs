@@ -32,9 +32,12 @@ pub const UNIT: &str = include_str!("../../../data/systemd/olo-login.service");
 pub const SYSUSERS: &str = include_str!("../../../data/sysusers/olo-greeter.conf");
 pub const TMPFILES: &str = include_str!("../../../data/tmpfiles/olo-greeter.conf");
 
-/// Where the login screen's programs are copied, and which.
+/// Where the login screen's programs are copied, and which, in the order
+/// they are: olo-session before olo-login, which hands it a pipe since
+/// December 2026. An upgrade cut short between them then leaves the older
+/// olo-login, which hands over nothing. (tools/install-login.sh: the same.)
 pub const LIBEXEC: &str = "/usr/local/libexec/olo";
-pub const PROGRAMS: [&str; 5] = ["olo-login", "olo-greeter", "olo-session", "olo-app-server", "olo-wlproxy"];
+pub const PROGRAMS: [&str; 5] = ["olo-session", "olo-login", "olo-greeter", "olo-app-server", "olo-wlproxy"];
 /// Olo's data the login screen draws with (icons, its look).
 const SHARE: &str = "/usr/local/share/olo";
 const SHARED: [&str; 5] = ["icons", "brand", "fonts", "wallpapers", "themes"];

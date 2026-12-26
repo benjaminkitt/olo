@@ -83,6 +83,12 @@ pub enum Event {
     Failed {
         by: Way,
         reason: String,
+        /// Whether the answers were wrong, and not the account refused
+        /// after right ones or PAM failing. None: a daemon of an earlier
+        /// build, which doesn't say (it runs until the computer restarts,
+        /// while the greeter it starts is the one installed since).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wrong: Option<bool>,
     },
     /// The person is in: [`Request::Start`] starts their session.
     Authenticated {
@@ -93,6 +99,12 @@ pub enum Event {
     /// Something went wrong outside the person's answers.
     Error {
         reason: String,
+        /// The last session asked for didn't start, and this is why, in
+        /// the system's words, for the greeter to put under its own.
+        /// None: anything else, or a daemon of an earlier build. (A
+        /// greeter of one shows `reason`, which says it all.)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<String>,
     },
     /// A device connected over Remote Desktop is at the login screen
     /// (None: it has gone). While it is, [`Event::Users`] lists the
@@ -151,6 +163,11 @@ pub enum FromWorker {
     Prompt {
         kind: PromptKind,
         text: String,
+        /// The login has said that the account is locked (pam_faillock, in
+        /// this or an earlier message), before it asked anything hidden.
+        /// (Written only then: a daemon of an earlier build passes over it.)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        locked: bool,
     },
     Authenticated,
     Failed {
@@ -161,6 +178,9 @@ pub enum FromWorker {
         /// passes over it.)
         #[serde(default)]
         wrong: bool,
+        /// Its session didn't start: why ([`Event::Error`]'s `cause`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<String>,
     },
     /// The session started (its process).
     Started {
@@ -168,6 +188,13 @@ pub enum FromWorker {
     },
     /// The session ended (the person logged out).
     Ended,
+}
+
+/// `why` without the number Rust ends a system error's words with ("No
+/// such file or directory (os error 2)"): for a person to read.
+pub fn without_code(why: &str) -> &str {
+    let cut = why.strip_suffix(')').and_then(|w| w.rsplit_once(" (os error "));
+    cut.filter(|(_, code)| code.parse::<i32>().is_ok()).map_or(why, |(words, _)| words)
 }
 
 /// Where the daemon listens for the greeter: `OLO_LOGIN_SOCKET` (given
@@ -192,5 +219,18 @@ mod tests {
         let w = ToWorker::Start { command: vec!["olo-session".into(), "--tty-udev".into()], env: vec![("XDG_SESSION_DESKTOP".into(), "olo".into())] };
         assert_eq!(serde_json::from_str::<ToWorker>(&serde_json::to_string(&w).unwrap()).unwrap(), w);
         assert_eq!(Way::Password.service(), "olo-login");
+    }
+
+    /// The daemon and the greeter may be of different builds: a daemon runs
+    /// until the computer restarts, and starts the greeter installed since.
+    /// An earlier build's daemon doesn't say whether the password was wrong.
+    /// The greeter has to see that nothing was said: read as "not wrong",
+    /// every wrong password would show as some other refusal.
+    #[test]
+    fn a_refusal_from_an_earlier_daemon_doesnt_say_whether_it_was_the_password() {
+        let failed = |wrong| Event::Failed { by: Way::Password, reason: "Authentication failure".into(), wrong };
+        let earlier = r#"{"type":"failed","by":"password","reason":"Authentication failure"}"#;
+        assert_eq!(serde_json::from_str::<Event>(earlier).unwrap(), failed(None));
+        assert_eq!(serde_json::from_str::<Event>(&serde_json::to_string(&failed(Some(true))).unwrap()).unwrap(), failed(Some(true)));
     }
 }

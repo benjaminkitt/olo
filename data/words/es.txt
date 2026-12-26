@@ -28978,6 +28978,9 @@ Te damos la bienvenida
 There's no session to start
 No hay ninguna sesión que iniciar
 
+The session couldn’t start
+No se pudo iniciar la sesión del escritorio
+
 The login service isn't answering ({})
 El inicio de sesión no responde ({})
 
@@ -28992,6 +28995,9 @@ Conectado desde {} a través de {}
 
 Can’t check passwords ({})
 No se puede verificar la contraseña ({})
+
+Can’t unlock
+No se puede desbloquear
 
 Swipe your finger or enter your password
 Desliza el dedo o escribe tu contraseña
