@@ -1,5 +1,5 @@
 //! Keep the real Wayland windows and display layout. Stand in for one DRM card.
-use super::{PendingOutputs, WakeStep, connector};
+use super::{PendingOutputs, Unidentified, WakeStep, connector};
 use crate::{
     input_handler::touch_input_tests::Window,
     test_panels::{Rig, isolated},
@@ -116,6 +116,72 @@ fn a_monitor_back_before_its_edid_gets_its_place_and_windows_when_named() {
 
         rig.state.display_identified(&anonymous, benq.0.into(), benq.1.into(), benq.2.into());
         assert_eq!(snapshot(&rig), before);
+    });
+}
+
+/// A monitor that gives no serial number is known by its connector, also
+/// once its EDID has come late. Its make and model are told all the same
+/// (Preferences shows them).
+#[test]
+fn a_late_edid_without_a_serial_number_tells_the_make_and_model() {
+    isolated("udev::sleep_tests::a_late_edid_without_a_serial_number_tells_the_make_and_model", || {
+        let mut rig = Rig::start();
+        let late = rig.attach_as("HDMI-A-1", 1024, 768, ("Unknown", "Unknown", "Unknown"));
+        rig.state.display_identified(&late, "PNP(AOC)".into(), "24B2W1".into(), String::new());
+        let info = rig.state.output_infos().into_iter().find(|o| o.name == "HDMI-A-1").unwrap();
+        assert_eq!((info.key.as_str(), info.make.as_str(), info.model.as_str()), ("HDMI-A-1", "PNP(AOC)", "24B2W1"));
+    });
+}
+
+/// A display without an EDID is taken for the monitor last seen on its
+/// connector. When that monitor's EDID comes on another display, only that
+/// one is the monitor. The other keeps its window and goes by its
+/// connector.
+#[test]
+fn a_monitor_named_by_its_edid_is_no_longer_guessed_elsewhere() {
+    isolated("udev::sleep_tests::a_monitor_named_by_its_edid_is_no_longer_guessed_elsewhere", || {
+        let mut rig = Rig::start();
+        let benq = ("PNP(BNQ)", "BenQ PD3220U", "ABC1234567");
+        let key = "PNP(BNQ) BenQ PD3220U ABC1234567";
+        rig.state.settings.display.main = Some(key.into());
+        rig.state.settings.display.config_mut(key, "DP-1").scale = Some(1.25);
+        rig.state.settings.display.config_mut("DP-1", "DP-1").scale = Some(1.0);
+        let guess = rig.attach_as("DP-1", 1024, 768, benq);
+        crate::desktop::guess_monitor(&guess);
+        rig.state.apply_output_settings(&guess);
+        rig.state.displays_settled();
+        let _client = Window::framed(&mut rig, 0);
+        let window = rig.state.space.elements().next().cloned().unwrap();
+        let from = rig.state.display_of(&window).unwrap();
+        rig.state.move_to_output(&window, &from, &guess, false);
+
+        let late = rig.attach_as("DP-2", 1024, 768, ("Unknown", "Unknown", "Unknown"));
+        rig.state.display_identified(&late, benq.0.into(), benq.1.into(), benq.2.into());
+        let told = |name: &str| rig.state.output_infos().into_iter().find(|o| o.name == name).map(|o| (o.key, o.scale, o.main)).unwrap();
+        assert_eq!([told("DP-1"), told("DP-2")], [("DP-1".into(), 1.0, false), (key.into(), 1.25, true)]);
+        assert_eq!(rig.state.display_of(&window).as_ref(), Some(&guess), "the window stays where it is");
+    });
+}
+
+/// An EDID looked for after set-up is told to the display on that
+/// connector only, though another has taken the place of one that left.
+#[test]
+fn a_late_edid_goes_only_to_the_display_on_its_connector() {
+    isolated("udev::sleep_tests::a_late_edid_goes_only_to_the_display_on_its_connector", || {
+        let mut rig = Rig::start();
+        let mut waiting = Unidentified::default();
+        rig.attach("DP-1");
+        waiting.displays.push((from_u32(1).unwrap(), "DP-1".into(), std::time::Instant::now()));
+        let look = |waiting: &mut Unidentified, rig: &Rig, edid: Option<&'static str>| {
+            waiting.told(|name| rig.state.space.outputs().find(|o| o.name() == name).cloned(), |_, _| edid).into_iter().map(|(o, edid)| (o.name(), edid)).collect::<Vec<_>>()
+        };
+        assert_eq!(look(&mut waiting, &rig, None), [], "none yet");
+        rig.detach("DP-1");
+        rig.attach("DP-2");
+        assert_eq!(look(&mut waiting, &rig, Some("DP-1's")), [], "DP-1 has left");
+        rig.attach("DP-1");
+        waiting.displays.push((from_u32(1).unwrap(), "DP-1".into(), std::time::Instant::now()));
+        assert_eq!(look(&mut waiting, &rig, Some("DP-1's")), [("DP-1".into(), "DP-1's")]);
     });
 }
 

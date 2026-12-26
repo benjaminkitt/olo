@@ -10337,7 +10337,11 @@ modes the connector listed for it (`udev::seen_monitors`, in
 `olo-layout-$WAYLAND_DISPLAY.monitors.json` beside the layout, so a
 reload knows them too). A connector that comes back without an EDID but
 lists exactly those modes is set up as that monitor, and the backend
-keeps looking for the EDID in case it names another.
+keeps looking for the EDID in case it names another. The list has a
+monitor on one connector only, the last where its EDID named it. If its
+EDID comes on another connector while a display is only taken for it,
+that display goes by its connector again and keeps its windows
+(`monitor_confirmed`).
 A monitor that takes its picture in tiles (a 5K or 6K display over two
 DisplayPort streams: Apple's Studio Display, LG's UltraFine 5K) is a
 connector per tile, each with the kernel's `TILE` property; most offer
@@ -15876,7 +15880,8 @@ The layout carries the bundle name, tab numbers and membership.
 `olo-layout-<display>.bundles.json` beside it keeps the login's
 number counters and app masking choices even if every window closed.
 The server accepts it only with the layout from the same
-`OLO_SESSION_PID`. The session removes both files at login and logout.
+`OLO_SESSION_PID`. The session removes the layout and every file beside
+it at login and logout.
 Older builds ignore the optional `bundle` field on each placement.
 They can still use the window positions and show every tab.
 

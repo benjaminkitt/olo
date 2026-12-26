@@ -30,6 +30,8 @@ use tracing::warn;
 pub(super) struct SeenMonitors {
     path: Option<PathBuf>,
     connectors: BTreeMap<String, Seen>,
+    /// The file is not as `connectors` is: it couldn't be written.
+    unsaved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,25 +58,32 @@ impl SeenMonitors {
     /// The monitors that an app_server before this one saw, from `path`.
     pub(super) fn load(path: Option<PathBuf>) -> Self {
         let connectors = path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-        Self { path, connectors }
+        Self { path, connectors, unsaved: false }
     }
 
-    /// `connector` shows the monitor `who`, which lists `modes`. Saved if
-    /// that is news. A monitor that doesn't give all three of its make,
-    /// model and serial number is known by its connector anyway
-    /// (`olo_protocol::display_key`), so it isn't kept.
+    /// `connector` shows the monitor `who`, as its EDID says, and lists
+    /// `modes`. The monitor seen there before is forgotten, and so is this
+    /// one on any other connector: it has moved, and what comes there
+    /// without an EDID is another monitor. One that doesn't give all three
+    /// of its make, model and serial number is known by its connector
+    /// anyway (`olo_protocol::display_key`), so it isn't kept.
     pub(super) fn saw(&mut self, connector: &str, who: &Who, modes: &[DrmMode]) {
         let (make, model, serial) = who.clone();
-        if olo_protocol::is_connector_key(&olo_protocol::display_key(connector, &make, &model, &serial)) {
-            return;
-        }
+        let named = !olo_protocol::is_connector_key(&olo_protocol::display_key(connector, &make, &model, &serial));
         let seen = Seen { make, model, serial, modes: modes_of(modes) };
-        if seen.modes.is_empty() || self.connectors.get(connector) == Some(&seen) {
+        let mut next = self.connectors.clone();
+        next.retain(|c, s| c != connector && (&s.make, &s.model, &s.serial) != (&seen.make, &seen.model, &seen.serial));
+        if named && !seen.modes.is_empty() {
+            next.insert(connector.to_owned(), seen);
+        }
+        if next == self.connectors && !self.unsaved {
             return;
         }
-        self.connectors.insert(connector.to_owned(), seen);
+        self.connectors = next;
         let Some(path) = &self.path else { return };
-        if let Err(e) = serde_json::to_vec(&self.connectors).map_err(std::io::Error::other).and_then(|bytes| std::fs::write(path, bytes)) {
+        let saved = serde_json::to_vec(&self.connectors).map_err(std::io::Error::other).and_then(|bytes| crate::desktop::replace_file(path, 0o600, &bytes, |_| Ok::<_, std::io::Error>(())));
+        self.unsaved = saved.is_err();
+        if let Err(e) = saved {
             warn!(%e, path = %path.display(), "could not save the monitors seen on each connector");
         }
     }
@@ -115,5 +124,33 @@ mod tests {
         assert_eq!(next.recall("HDMI-A-1", &modes[..2]), None, "another monitor's modes");
         assert_eq!(next.recall("HDMI-A-1", &[]), None, "no modes listed");
         assert_eq!(next.recall("DP-1", &modes), None, "another connector");
+    }
+
+    /// A monitor that moved, or was replaced by one without a serial
+    /// number, isn't recalled where it was. The list is private, and one
+    /// that couldn't be saved is saved the next time a monitor is seen.
+    #[test]
+    fn a_monitor_moved_or_replaced_is_forgotten_where_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = crate::test_panels::test_dir::new("seen-monitors.");
+        let folder = scratch.path().join("run");
+        let path = folder.join("olo-layout-wayland-1.monitors.json");
+        let modes = [mode(3840, 2160, 594_000)];
+        let who = |make: &str, model: &str, serial: &str| (make.to_owned(), model.to_owned(), serial.to_owned());
+        let benq = who("PNP(BNQ)", "BenQ PD3220U", "ABC1234567");
+        let restarted = || SeenMonitors::load(Some(path.clone()));
+
+        let mut monitors = restarted();
+        std::fs::write(&folder, "in the way").unwrap();
+        monitors.saw("HDMI-A-1", &benq, &modes);
+        std::fs::remove_file(&folder).unwrap();
+        monitors.saw("HDMI-A-1", &benq, &modes);
+        assert_eq!(restarted().recall("HDMI-A-1", &modes), Some(benq.clone()), "saved the second time");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+
+        monitors.saw("DP-1", &benq, &modes);
+        assert_eq!([restarted().recall("HDMI-A-1", &modes), restarted().recall("DP-1", &modes)], [None, Some(benq)], "moved");
+        monitors.saw("DP-1", &who("PNP(AOC)", "24B2W1", "Unknown"), &modes);
+        assert_eq!(restarted().recall("DP-1", &modes), None, "replaced");
     }
 }

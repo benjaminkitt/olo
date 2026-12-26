@@ -1311,7 +1311,7 @@ fn replace_config_file<T>(
 /// that is on the disk, and what it returns comes back once it is in place. It
 /// is given the folder all this is done in. That stays the one that was opened,
 /// whatever has its name by then.
-fn replace_file<T, E: From<std::io::Error>>(path: &std::path::Path, mode: u32, bytes: &[u8], may: impl FnOnce(&std::fs::File) -> Result<T, E>) -> Result<T, E> {
+pub(crate) fn replace_file<T, E: From<std::io::Error>>(path: &std::path::Path, mode: u32, bytes: &[u8], may: impl FnOnce(&std::fs::File) -> Result<T, E>) -> Result<T, E> {
     static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     use std::io::Write;
     use std::os::{
@@ -1927,6 +1927,20 @@ pub fn display_identity(output: &Output) -> (String, String, String) {
     }
     let p = output.physical_properties();
     (p.make, p.model, p.serial_number)
+}
+
+/// On a display set up without an EDID as the monitor last seen on its
+/// connector (`udev::seen_monitors`): true until an EDID says whether it
+/// is that monitor (`monitor_confirmed`).
+struct Guessed(Cell<bool>);
+
+/// `output` is only taken for its monitor (`Guessed`).
+pub fn guess_monitor(output: &Output) {
+    output.user_data().insert_if_missing(|| Guessed(Cell::new(true)));
+}
+
+fn guessed(output: &Output) -> bool {
+    output.user_data().get::<Guessed>().is_some_and(|g| g.0.get())
 }
 
 thread_local! {
@@ -4069,11 +4083,16 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
-    /// Whether the display `key` names is one of the computer's now: in
-    /// the layout, mirroring, switched off, or out of it for a closed lid
-    /// or a remote session.
+    /// The computer's displays now: in the layout, mirroring, switched
+    /// off, or out of it for a closed lid or a remote session. (One can
+    /// come twice.)
+    fn displays_here(&self) -> impl Iterator<Item = &Output> {
+        self.space.outputs().chain(&self.mirrors).chain(&self.displays_off).chain(&self.lid_hidden).chain(&self.remote_desktop.hidden)
+    }
+
+    /// Whether the display `key` names is one of the computer's now.
     fn has_display(&self, key: &str) -> bool {
-        self.space.outputs().chain(&self.mirrors).chain(&self.displays_off).chain(&self.lid_hidden).chain(&self.remote_desktop.hidden).any(|o| display_key(o) == key)
+        self.displays_here().any(|o| display_key(o) == key)
     }
 
     fn restore_panels(&mut self) {
@@ -4415,16 +4434,19 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// its monitor's, its windows going with it. The windows that left the
     /// monitor when it was last unplugged come back to it too.
     pub fn display_identified(&mut self, output: &Output, make: String, model: String, serial: String) {
-        let was = self.showing_raw(output);
-        output.user_data().insert_if_missing(|| Identity(RefCell::new(None)));
-        if let Some(Identity(told)) = output.user_data().get::<Identity>() {
-            *told.borrow_mut() = Some((make, model, serial));
+        let key = olo_protocol::display_key(&output.name(), &make, &model, &serial);
+        let other = self.monitor_confirmed(output, &key);
+        // (All three, not the key: a monitor with no serial number has its
+        // connector's key, and its make and model are still news.)
+        let who = (make, model, serial);
+        if !other && display_identity(output) == who {
+            info!(output = output.name(), "the display told who it is: the monitor it was taken for");
+            return;
         }
-        let key = display_key(output);
         info!(output = output.name(), key, "the display told who it is: its settings now");
+        let was = self.showing_raw(output);
         // Its saved workspace, switched to from the one it showed.
-        let saved = self.showing.insert(key, was);
-        self.apply_output_settings(output);
+        let saved = self.known_as(output, who);
         // Its saved place, Off or mirroring and the main role are kept
         // under its monitor's name, not its port's, so they apply only now.
         // The windows that left it when it was unplugged come back now too
@@ -4436,6 +4458,47 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.switch_workspace_on(output, ws);
         }
         self.tell_workspaces();
+    }
+
+    /// `output`'s own EDID says it is the monitor `key`. Another display
+    /// only taken for that monitor (`Guessed`) isn't it, and goes by its
+    /// connector from now on. It keeps its windows and the workspace it
+    /// shows. True if there was one: the caller settles the displays, then
+    /// rehomes the windows.
+    pub fn monitor_confirmed(&mut self, output: &Output, key: &str) -> bool {
+        if let Some(Guessed(guess)) = output.user_data().get() {
+            guess.set(false);
+        }
+        let mut found = false;
+        loop {
+            let other = self.displays_here().find(|o| guessed(o) && display_key(o) == key).cloned();
+            let Some(other) = other else { return found };
+            if let Some(Guessed(guess)) = other.user_data().get() {
+                guess.set(false);
+            }
+            let name = other.name();
+            info!(output = name, key, on = output.name(), "not the monitor it was taken for: it goes by its connector");
+            // (Perhaps never used by its connector: its first scale.)
+            let (native, size) = (other.preferred_mode().map_or((0, 0), |m| (m.size.w, m.size.h)), other.physical_properties().size);
+            self.settle_scale(&name, &name, olo_protocol::fitted_scale(native, (size.w, size.h)));
+            let unknown = || "Unknown".to_owned();
+            self.known_as(&other, (unknown(), unknown(), unknown()));
+            found = true;
+        }
+    }
+
+    /// `output` goes by the monitor `who` from now on: that monitor's
+    /// settings, and the workspace `output` shows. Returns the workspace
+    /// the monitor showed last, if there is one.
+    fn known_as(&mut self, output: &Output, who: (String, String, String)) -> Option<u32> {
+        let shows = self.showing_raw(output);
+        output.user_data().insert_if_missing(|| Identity(RefCell::new(None)));
+        if let Some(Identity(told)) = output.user_data().get::<Identity>() {
+            *told.borrow_mut() = Some(who);
+        }
+        let last = self.showing.insert(display_key(output), shows);
+        self.apply_output_settings(output);
+        last
     }
 
     /// Something of app_server's own is moving (a scroll being paced or
