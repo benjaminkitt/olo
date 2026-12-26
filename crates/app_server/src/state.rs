@@ -2709,6 +2709,11 @@ pub trait Backend {
     fn set_vrr(&mut self, _output: &Output, _on: bool) -> Result<(), String> {
         Err("this display can't vary its refresh rate".into())
     }
+    /// Modes ConfigureOutput can ask for. A virtual display may also
+    /// take the exact size of the window showing it.
+    fn supports_mode(&self, output: &Output, mode: smithay::output::Mode) -> bool {
+        output.modes().contains(&mode)
+    }
     fn set_mode(&mut self, _output: &Output, _mode: smithay::output::Mode) -> Result<(), String> {
         Err("This display's resolution can't be changed.".into())
     }

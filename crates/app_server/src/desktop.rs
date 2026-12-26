@@ -4780,7 +4780,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         let want = config.mode.as_ref().map(|mode| smithay::output::Mode { size: (mode.width, mode.height).into(), refresh: mode.refresh });
         if let Some(mode) = want
-            && !output.modes().contains(&mode)
+            && !self.backend_data.supports_mode(&output, mode)
         {
             return Err(format!("{name} doesn't offer {}×{}", mode.size.w, mode.size.h));
         }

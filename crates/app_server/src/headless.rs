@@ -9,6 +9,8 @@
 //!
 //! Each size is a screen (HEADLESS-1, HEADLESS-2, …), offering that size
 //! and a few smaller modes so Preferences ▸ Display can be tested.
+//! With `OLO_HEADLESS_RESIZE=1`, ConfigureOutput can also give a screen
+//! the size of the window showing it.
 
 use std::{fs::OpenOptions, sync::atomic::Ordering, time::Duration};
 
@@ -48,6 +50,12 @@ pub const OUTPUT_NAME: &str = "HEADLESS-1";
 
 /// The screen a headless test uses as its built-in panel.
 pub(crate) static INTERNAL_OUTPUT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Only on screens made at startup with OLO_HEADLESS_RESIZE=1. Keep
+/// their original modes when the viewer moves on to another size.
+struct Resizable {
+    presets: Vec<Mode>,
+}
 
 /// One offscreen screen.
 struct Screen {
@@ -314,14 +322,32 @@ impl Backend for HeadlessData {
         self.screens.retain(|s| s.output != *output);
     }
 
+    fn supports_mode(&self, output: &Output, mode: Mode) -> bool {
+        let Some(screen) = output.user_data().get::<Resizable>() else { return output.modes().contains(&mode) };
+        if screen.presets.contains(&mode) {
+            return true;
+        }
+        // At most 64 MiB per RGBA buffer. Check both sides before multiplying.
+        let (w, h) = (mode.size.w, mode.size.h);
+        (320..=6144).contains(&w) && (240..=6144).contains(&h) && w * h <= 16_777_216 && matches!(mode.refresh, 60_000 | 120_000)
+    }
+
     fn set_mode(&mut self, output: &Output, mode: Mode) -> Result<(), String> {
-        if !output.modes().contains(&mode) {
+        if !self.supports_mode(output, mode) {
             return Err("the screen doesn't offer that mode".into());
         }
         let screen = self.screens.iter_mut().find(|s| s.output == *output).ok_or("no such screen")?;
         let size: Size<i32, Buffer> = (mode.size.w, mode.size.h).into();
         screen.target = self.renderer.create_buffer(Fourcc::Abgr8888, size).map_err(|e| e.to_string())?;
+        let previous = output.current_mode();
         output.change_current_state(Some(mode), None, None, None);
+        if let Some(old) = previous
+            && old != mode
+            && let Some(resizable) = output.user_data().get::<Resizable>()
+            && !resizable.presets.contains(&old)
+        {
+            output.delete_mode(old);
+        }
         screen.damage_tracker = OutputDamageTracker::from_output(output);
         info!(output = output.name(), ?mode, "mode changed");
         Ok(())
@@ -466,6 +492,7 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
     // found (a test of a monitor whose EDID comes late, as Apple's DCP
     // gives it after an upgrade: `display_identified`).
     let anonymous = std::env::var("OLO_HEADLESS_ANONYMOUS_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|&ms| ms > 0).map(Duration::from_millis);
+    let resizable = std::env::var("OLO_HEADLESS_RESIZE").as_deref() == Ok("1");
     let mut screens = Vec::new();
     for (i, &size) in sizes.iter().enumerate() {
         let modes = modes_for(size);
@@ -491,6 +518,9 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
         }
         output.change_current_state(Some(modes[0]), Some(Transform::Normal), None, Some((0, 0).into()));
         output.set_preferred(modes[0]);
+        if resizable {
+            output.user_data().insert_if_missing(|| Resizable { presets: modes });
+        }
         let buffer_size: Size<i32, Buffer> = size.into();
         let target: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, buffer_size).expect("offscreen buffer");
         let damage_tracker = OutputDamageTracker::from_output(&output);
