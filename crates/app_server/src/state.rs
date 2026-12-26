@@ -2686,8 +2686,6 @@ pub trait Backend {
     fn wake(&mut self, _outputs: Option<&[Output]>) {}
     fn early_import(&mut self, surface: &WlSurface);
     fn update_led_state(&mut self, led_state: LedState);
-    /// Switch `output` to `mode` (one of `output.modes()`), updating the
-    /// output's current mode on success.
     /// Turn the screens off (DPMS) for idleness, or back on.
     fn set_displays_on(&mut self, _on: bool) {}
     /// Turn one screen off, or back on: the built-in panel at the bottom
@@ -2714,6 +2712,8 @@ pub trait Backend {
     fn supports_mode(&self, output: &Output, mode: smithay::output::Mode) -> bool {
         output.modes().contains(&mode)
     }
+    /// Switch `output` to `mode`, one [`Backend::supports_mode`] allows,
+    /// and make it the output's current mode.
     fn set_mode(&mut self, _output: &Output, _mode: smithay::output::Mode) -> Result<(), String> {
         Err("This display's resolution can't be changed.".into())
     }

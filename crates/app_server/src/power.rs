@@ -850,12 +850,15 @@ impl<B: Backend> AnvilState<B> {
             if now.refresh <= 60_000 {
                 return;
             }
-            let Some(capped) = panel.modes().into_iter().filter(|m| m.size == now.size && m.refresh <= 60_000).max_by_key(|m| m.refresh) else { return };
+            // (A viewer's own size is listed only at the rate it has now.)
+            let at_60 = smithay::output::Mode { refresh: 60_000, ..now };
+            let listed = panel.modes().into_iter().filter(|m| m.size == now.size && m.refresh <= 60_000).max_by_key(|m| m.refresh);
+            let Some(capped) = listed.or_else(|| self.backend_data.supports_mode(&panel, at_60).then_some(at_60)) else { return };
             self.power.panel_before_saver = Some(now);
             capped
         } else {
             let Some(previous) = self.power.panel_before_saver.take() else { return };
-            if !panel.modes().contains(&previous) {
+            if !self.backend_data.supports_mode(&panel, previous) {
                 return;
             }
             previous

@@ -4380,6 +4380,13 @@ impl<B: Backend + 'static> AnvilState<B> {
                 info.scale = d.scale_for(&info.key, &info.name);
                 info.rotation = d.rotation_for(&info.key, &info.name);
                 if let Some(m) = c.mode {
+                    // (A viewer's own size left the screen's list when
+                    // Rescue took its place.)
+                    let mode = smithay::output::Mode { size: (m.width, m.height).into(), refresh: m.refresh };
+                    let mut outputs = self.space.outputs().chain(self.mirrors.iter());
+                    if !info.modes.contains(&m) && outputs.any(|o| o.name() == info.name && self.backend_data.supports_mode(o, mode)) {
+                        info.modes.push(m.clone());
+                    }
                     info.current_mode = Some(m);
                 }
                 if let Some(p) = c.position {

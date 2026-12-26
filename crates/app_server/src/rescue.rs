@@ -391,7 +391,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 None => return,
             },
         };
-        if o.current_mode() == Some(want) || !o.modes().contains(&want) {
+        if o.current_mode() == Some(want) || !self.backend_data.supports_mode(o, want) {
             return;
         }
         match self.backend_data.set_mode(o, want) {

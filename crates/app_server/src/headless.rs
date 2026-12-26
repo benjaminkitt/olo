@@ -19,9 +19,9 @@ use smithay::{
         allocator::{Fourcc, dmabuf::Dmabuf, gbm::GbmDevice},
         egl::{EGLContext, EGLDevice, EGLDisplay},
         renderer::{
-            Bind, ImportDma, ImportMemWl, Offscreen,
+            Bind, ImportDma, ImportMemWl, Offscreen, Renderer,
             damage::OutputDamageTracker,
-            gles::{GlesMapping, GlesRenderer, GlesTexture},
+            gles::{GlesError, GlesMapping, GlesRenderer, GlesTexture},
         },
     },
     input::keyboard::LedState,
@@ -337,8 +337,17 @@ impl Backend for HeadlessData {
             return Err("the screen doesn't offer that mode".into());
         }
         let screen = self.screens.iter_mut().find(|s| s.output == *output).ok_or("no such screen")?;
-        let size: Size<i32, Buffer> = (mode.size.w, mode.size.h).into();
-        screen.target = self.renderer.create_buffer(Fourcc::Abgr8888, size).map_err(|e| e.to_string())?;
+        // `create_buffer` succeeds even where GL had no memory for the
+        // texture or the size is past its limit. Binding it finds out, so
+        // the old one stays until the new one has been bound.
+        let made = bound_target(&mut self.renderer, mode).map(|target| screen.target = target);
+        // The renderer deletes a dropped texture after its next frame.
+        // Requests that come together have none between them, so the one
+        // just dropped goes now.
+        if let Err(e) = self.renderer.cleanup_texture_cache() {
+            warn!(output = output.name(), "can't free the last screen's texture: {e}");
+        }
+        made.map_err(|e| format!("a screen of {}×{} can't be drawn: {e}", mode.size.w, mode.size.h))?;
         let previous = output.current_mode();
         output.change_current_state(Some(mode), None, None, None);
         if let Some(old) = previous
@@ -352,6 +361,13 @@ impl Backend for HeadlessData {
         info!(output = output.name(), ?mode, "mode changed");
         Ok(())
     }
+}
+
+/// What a screen at `mode` is drawn into, known to be good to draw in.
+fn bound_target(renderer: &mut GlesRenderer, mode: Mode) -> Result<GlesTexture, GlesError> {
+    let mut target = renderer.create_buffer(Fourcc::Abgr8888, (mode.size.w, mode.size.h).into())?;
+    renderer.bind(&mut target)?;
+    Ok(target)
 }
 
 /// The GPU a headless app_server draws on, as its render node: the one
