@@ -3084,7 +3084,9 @@ with no grab and an empty input region, so it takes no clicks; a
 card's takes the pointer, below), below
 the thing or else above it, slid to stay on the screen; it comes after
 a rest, at once if another showed a moment ago, and not after a click
-(`tip::pressed`). A text tip says at most 12 lines and 600 characters,
+(`tip::pressed`). As a drag begins in the window, `tip::cancel(cx)` puts
+the tip away with any still waiting to show, which `tip::hide` keeps. A
+text tip says at most 12 lines and 600 characters,
 cut short with "…" past them: a tip is a glance, and a cut text's whole
 (a file's line) can be any length. `tip::retext(cx, key, text)` changes what a
 tip showing says (a live value: Deskbar's widgets' tips), resized and
@@ -37244,12 +37246,16 @@ list (`BarView::app_moved`): the row stays lit, a 2 pt line in the accent
 shows where it will go (`drop_among`), and the release puts it there
 without counting as a click. It stays among the applications of the
 workspace it was pressed under, or of Background, and no window moves.
+Let go beside its own place, it changes no order (`AppDrop::own`).
 Every workspace and display shares one order (`Deskbar::order`), so an
 application moved on one moves on all. The order is kept through a reload
 or an upgrade, and for `GONE_KEEP` after an application quits; a new login
-starts in launch order. Escape puts the application back. An agent sends
+starts in launch order. Escape puts the application back. No tip or
+widget's card opens under an application being dragged
+(`BarView::dragging`). An agent sends
 `{"invoke":"place-app:APP:BEFORE"}` with two app ids, or an empty BEFORE
-for the end of the list. Dragged more than `DRAG_OUT` past the bar's edge,
+for the end of the list. Deskbar refuses an app that has quit, and a
+request it can read two ways. Dragged more than `DRAG_OUT` past the bar's edge,
 an application becomes a link to its
 program (`olo_kit::dnd`, its icon and name under the pointer); files
 dropped on one open with it, its row lit as they come over it. A

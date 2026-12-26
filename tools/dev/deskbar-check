@@ -112,6 +112,17 @@ def check(lint, name):
     ts("up")
     wait("the dragged app first", lambda: node(last["name"])["x"] < node(first["name"])["x"])
     assert focused() == before, "a drag counted as a click"
+    # Taken away and back to its own button, it is still no click: counted
+    # as one, it would bring the app forward and the click after hide it.
+    other, pid = ("Mail", mail) if window(tracker)["focused"] else ("Tracker", tracker)
+    x = int(node(other)["x"] + 10)
+    ts("move", x, 15)
+    ts("down", x, 15)
+    for at in (x + 20, x + 2):
+        ts("move", at, 15)
+    ts("up")
+    ts("click", x, 15)
+    wait(f"a click to bring {other} forward", lambda: (window(pid) or {}).get("focused"))
     place("top", True)
 
     ts("scale", 2)

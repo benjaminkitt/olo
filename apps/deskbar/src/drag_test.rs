@@ -1,7 +1,8 @@
 //! Applications dragged into another order, in a bar with no display.
 
 use super::*;
-use olo_kit::lint::{DRAWN_GUARD, Lint, drawn};
+use olo_kit::lint::{DRAWN_GUARD, Lint, drawn, own_program_with, until_drawn};
+use std::os::unix::net::UnixListener;
 
 struct Bar {
     window: WindowHandle<BarView>,
@@ -22,27 +23,36 @@ impl Bar {
         let model: Model = Arc::new(Mutex::new(deskbar));
         let window = open_bar(model.clone(), None);
         if spot.is_row() {
-            // (The display's answer is on its way: asked again until it is
-            // here.)
-            let began = Instant::now();
-            while !drawn(&window, |cx| {
+            // (The display's answer is on its way: asked for again as each
+            // flush ends until it is here.)
+            until_drawn(&window, "the row's width", |_, cx| {
                 cx.resize_window(size(px(1280.0), px(BAR_ROW)));
                 cx.viewport_size().width == px(1280.0)
-            }) {
-                assert!(began.elapsed() < DRAWN_GUARD, "the row never got its width");
-                std::thread::sleep(Duration::from_millis(3));
-            }
+            });
         }
         Bar { window, model, _program: program }
     }
 
-    /// The applications as agents read them, in the order they show in.
-    fn apps(&self) -> Vec<(String, Point<Pixels>)> {
+    /// The processors' widget at the bar's foot, under the applications.
+    fn add_cpu(&self) {
+        let cpu = serde_json::json!({"id": 1, "measure": {"kind": "cpu", "cores": false}, "place": "foot"});
+        self.model.read().live.widgets = vec![serde_json::from_value(cpu).unwrap()];
+    }
+
+    /// What agents read in the bar, from its top left on: each name, and
+    /// the middle of what has it.
+    fn named(&self) -> Vec<(String, Point<Pixels>)> {
         self.window.with(|cx| cx.refresh());
         let nodes = drawn(&self.window, |cx| agent::tree(cx).nodes);
-        let mut apps: Vec<_> =
-            nodes.into_iter().filter_map(|n| Some((n.name.filter(|n| ["Alpha", "Beta", "Gamma", "Delta"].contains(&n.as_str()))?, point(px(n.x + n.width / 2.0), px(n.y + n.height / 2.0))))).collect();
-        apps.sort_by(|(_, a), (_, b)| f32::from(a.y).total_cmp(&f32::from(b.y)).then(f32::from(a.x).total_cmp(&f32::from(b.x))));
+        let mut named: Vec<_> = nodes.into_iter().filter_map(|n| Some((n.name?, point(px(n.x + n.width / 2.0), px(n.y + n.height / 2.0))))).collect();
+        named.sort_by(|(_, a), (_, b)| f32::from(a.y).total_cmp(&f32::from(b.y)).then(f32::from(a.x).total_cmp(&f32::from(b.x))));
+        named
+    }
+
+    /// The applications, in the order they show in.
+    fn apps(&self) -> Vec<(String, Point<Pixels>)> {
+        let mut apps = self.named();
+        apps.retain(|(name, _)| ["Alpha", "Beta", "Gamma", "Delta"].contains(&name.as_str()));
         apps
     }
 
@@ -50,19 +60,41 @@ impl Bar {
         self.apps().into_iter().map(|(name, _)| name).collect()
     }
 
+    /// The middle of the first thing whose name starts with `name`.
     fn at(&self, name: &str) -> Point<Pixels> {
-        self.apps().into_iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("no {name}")).1
+        self.named().into_iter().find(|(n, _)| n.starts_with(name)).unwrap_or_else(|| panic!("no {name}")).1
     }
 
     /// `app` pressed and taken to each of `to`.
     fn hold(&self, app: &str, to: &[Point<Pixels>]) {
-        let from = self.at(app);
+        self.press(self.at(app), to);
+    }
+
+    fn press(&self, from: Point<Pixels>, to: &[Point<Pixels>]) {
         let took = drawn(&self.window, move |cx| cx.headless_button(from, MouseButton::Left, true));
         took.recv_timeout(DRAWN_GUARD).unwrap();
         for &at in to {
-            let took = drawn(&self.window, move |cx| cx.headless_move(at, Some(MouseButton::Left), Default::default()));
-            took.recv_timeout(DRAWN_GUARD).unwrap();
+            self.move_to(at, Some(MouseButton::Left));
         }
+    }
+
+    fn move_to(&self, at: Point<Pixels>, held: Option<MouseButton>) {
+        let took = drawn(&self.window, move |cx| cx.headless_move(at, held, Default::default()));
+        took.recv_timeout(DRAWN_GUARD).unwrap();
+    }
+
+    /// What the tip showing is of, where tips wait for `wait`. (One the
+    /// last move asked for is due before this timer, and the display opens
+    /// it before it answers this.)
+    fn tip(&self, wait: Duration) -> Option<SharedString> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.window.update(move |_, cx| {
+            cx.after_do(wait, move |_, cx| {
+                let _ = tx.send(cx.headless_externals());
+            });
+        });
+        rx.recv_timeout(DRAWN_GUARD).unwrap().recv_timeout(DRAWN_GUARD).unwrap();
+        drawn(&self.window, tip::shown)
     }
 
     fn release(&self, at: Point<Pixels>) {
@@ -121,6 +153,114 @@ fn an_application_dragged_along_a_row_takes_its_place_there() {
     assert_eq!(bar.names(), ["Gamma", "Alpha", "Beta"]);
 }
 
+/// Alpha has a window on each of two workspaces, and in the order they
+/// share Delta, of the second alone, comes between it and Beta.
+#[test]
+fn an_application_let_go_in_its_own_place_moves_on_no_workspace() {
+    let bar = Bar::open(Spot::TopRight);
+    let mut windows = bar.model.read().windows.clone();
+    windows.push(WindowInfo { id: 1, workspace: 1, ..windows[0].clone() });
+    bar.model.read().set_windows(windows);
+    bar.model.read().move_app("test.delta", "test.beta", false);
+    let before = ["Alpha", "Beta", "Gamma", "Alpha", "Delta"];
+    assert_eq!(bar.names(), before);
+    let (alpha, beta) = (bar.at("Alpha"), bar.at("Beta"));
+    // Its own upper and lower half, and the near half of the next.
+    for to in [by(alpha, 0.0, -4.0), by(alpha, 0.0, 4.0), by(beta, 0.0, -4.0)] {
+        bar.hold("Alpha", &[beta, to]);
+        bar.release(to);
+        assert_eq!(bar.names(), before);
+        assert_eq!(bar.model.read().order, ["test.alpha", "test.delta", "test.beta", "test.gamma"]);
+    }
+}
+
+/// An app_server of the test's own hears what a click asks for, in a
+/// program of the test's own.
+#[test]
+fn a_drag_back_to_its_own_row_is_not_a_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let ran = own_program_with("drag_test::a_drag_back_to_its_own_row_is_not_a_click", |program| {
+        program.env(olo_protocol::SOCKET_ENV, dir.path().join("server"));
+    });
+    if ran.is_some() {
+        return;
+    }
+    let server = UnixListener::bind(std::env::var_os(olo_protocol::SOCKET_ENV).unwrap()).unwrap();
+    let (tx, shown) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for client in server.incoming() {
+            let mut line = String::new();
+            let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(client.unwrap()), &mut line);
+            if let Ok(Request::ActivateAll { ids }) = serde_json::from_str(&line) {
+                let _ = tx.send(ids);
+            }
+        }
+    });
+    let bar = Bar::open(Spot::TopRight);
+    let [alpha, beta] = ["test.alpha", "test.beta"].map(|app| bar.model.read().windows.iter().find(|w| w.app_id == app).unwrap().id);
+    let (own, away) = (by(bar.at("Alpha"), 0.0, 2.0), bar.at("Gamma"));
+    bar.hold("Alpha", &[away, own]);
+    bar.release(own);
+    // One request for each click after it, and none for the drag.
+    for (app, window) in [("Alpha", alpha), ("Beta", beta)] {
+        bar.hold(app, &[]);
+        bar.release(bar.at(app));
+        assert_eq!(shown.recv_timeout(DRAWN_GUARD).unwrap(), [window]);
+    }
+}
+
+#[test]
+fn no_tip_opens_under_a_dragged_application() {
+    let bar = Bar::open(Spot::TopRight);
+    tip::set_delay(0);
+    bar.add_cpu();
+    let beta = bar.at("Beta");
+    // A button that says its name, and a widget with a card.
+    let things = [bar.at("Hide Deskbar"), bar.at("CPU")];
+    for thing in things {
+        // Straight there with the first move, then there again from a row.
+        for way in [&[thing][..], &[beta, thing]] {
+            bar.hold("Alpha", way);
+            assert_eq!(bar.tip(Duration::ZERO), None);
+            bar.release(thing);
+            bar.move_to(beta, None);
+        }
+    }
+    // With nothing held, each has its own.
+    let shown = things.map(|thing| {
+        bar.move_to(thing, None);
+        bar.tip(Duration::ZERO)
+    });
+    assert!(shown[0].is_some() && shown[1].is_some() && shown[0] != shown[1], "{shown:?}");
+    tip::set_delay(olo_protocol::TIP_DELAY_MS);
+}
+
+/// The pointer comes to something with a tip, or a widget with a card, in
+/// the few points before a press becomes a drag.
+#[test]
+fn a_tip_waiting_as_a_drag_begins_never_opens() {
+    const WAIT: Duration = Duration::from_millis(250);
+    let bar = Bar::open(Spot::TopRight);
+    bar.add_cpu();
+    tip::set_delay(WAIT.as_millis() as u32);
+    let (mode, half) = (bar.at("Workspace 1: "), ROW_H / 2.0 - 1.0);
+    // Up from the first application, and down from the last.
+    let ways = [(point(mode.x, bar.at("Alpha").y - px(half)), -4.0), (by(bar.at("Delta"), 0.0, half), 4.0)];
+    for (from, step) in ways {
+        bar.press(from, &[by(from, 0.0, step), by(from, 0.0, 2.0 * step)]);
+        assert_eq!(bar.tip(WAIT), None);
+        bar.release(from);
+    }
+    // Not yet a drag, the same press lets each open.
+    for (from, step) in ways {
+        bar.press(from, &[by(from, 0.0, step)]);
+        assert!(bar.tip(WAIT).is_some());
+        bar.release(from);
+        bar.move_to(bar.at("Beta"), None);
+    }
+    tip::set_delay(olo_protocol::TIP_DELAY_MS);
+}
+
 /// What an agent asks for through Deskbar's socket.
 #[test]
 fn place_app_moves_only_applications_that_are_listed() {
@@ -133,4 +273,13 @@ fn place_app_moves_only_applications_that_are_listed() {
     d.run_command("place-app:pid:7:");
     assert_eq!(d.order, ["test.alpha", "test.beta", "pid:7"]);
     assert!(d.offers("place-app:pid:7:") && !d.offers("place-app:test.gone:test.beta"));
+    // "a" before "b:c", or "a:b" before "c".
+    d.order = ["c", "b:c", "a:b", "a"].map(str::to_owned).to_vec();
+    assert!(!d.offers("place-app:a:b:c") && d.offers("place-app:a:b:a"));
+    // One that has quit keeps its place in the order for a while.
+    let app = |id: &str| serde_json::from_value(serde_json::json!({"id": 1, "app_id": id, "title": id, "workspace": 0, "minimized": false, "focused": false})).unwrap();
+    d.set_windows(vec![app("test.alpha"), app("test.beta")]);
+    d.set_windows(vec![app("test.alpha")]);
+    assert!(d.order.contains(&"test.beta".to_owned()));
+    assert!(!d.offers("place-app:test.beta:test.alpha") && !d.offers("place-app:test.alpha:test.beta"));
 }

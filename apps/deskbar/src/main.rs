@@ -1323,13 +1323,17 @@ impl Deskbar {
 
     /// What `place-app:APP:BEFORE` names: the application to move, and the
     /// one it goes before (None, for an empty BEFORE: the end). An
-    /// application with no id is listed as "pid:N", so each colon is tried.
+    /// application with no id is listed as "pid:N", so each colon is tried,
+    /// and what can be read two ways names nothing. Nor does one that has
+    /// quit, though it keeps its place in the order a while.
     fn placing(&self, rest: &str) -> Option<(String, Option<String>)> {
-        let listed = |k: &str| self.order.iter().any(|o| o == k);
-        rest.match_indices(':').find_map(|(i, _)| {
+        let listed = |k: &str| !self.gone.contains_key(k) && self.order.iter().any(|o| o == k);
+        let mut ways = rest.match_indices(':').filter_map(|(i, _)| {
             let (app, before) = (&rest[..i], &rest[i + 1..]);
             (listed(app) && (before.is_empty() || listed(before))).then(|| (app.to_owned(), (!before.is_empty()).then(|| before.to_owned())))
-        })
+        });
+        let way = ways.next();
+        way.filter(|_| ways.next().is_none())
     }
 
     /// The applications that run on with no windows, each given its place
@@ -3503,6 +3507,9 @@ struct AppRow {
 struct AppDrop {
     beside: String,
     after: bool,
+    /// Its own place among the rows shown. (In the order they share, other
+    /// workspaces' applications may lie between it and `beside`.)
+    own: bool,
     line: Bounds<Pixels>,
 }
 
@@ -3523,6 +3530,7 @@ fn drop_among(rows: &[AppRow], key: &str, at: Point<Pixels>, across: bool, size:
         last = Some(row);
     }
     let (row, after) = next.map(|r| (r, false)).or(last.map(|r| (r, true)))?;
+    let own = row.key == key || last.is_some_and(|r| r.key == key);
     let b = row.bounds;
     // (At the bar's very end, clear of its edge.)
     let line = if across {
@@ -3533,7 +3541,7 @@ fn drop_among(rows: &[AppRow], key: &str, at: Point<Pixels>, across: bool, size:
         let y = (y - LINE / 2.0).min(f32::from(size.height) - LINE - 1.0);
         rect(f32::from(b.left()) + olo_kit::metrics::TIGHT, y, f32::from(b.size.width) - 2.0 * olo_kit::metrics::TIGHT, LINE)
     };
-    Some(AppDrop { beside: row.team.clone(), after, line })
+    Some(AppDrop { beside: row.team.clone(), after, own, line })
 }
 
 /// An inbox button press captured at mouse-down so a redraw while the button
@@ -3651,6 +3659,12 @@ impl BarView {
         }
     }
 
+    /// Whether an application is being dragged, not only pressed. No tip
+    /// opens under it.
+    fn dragging(&self) -> bool {
+        self.press.as_ref().is_some_and(|p| p.now.is_some())
+    }
+
     /// Where the application being dragged would go.
     fn app_drop(&self) -> Option<AppDrop> {
         let press = self.press.as_ref()?;
@@ -3690,7 +3704,7 @@ impl BarView {
                 return;
             }
             self.dragged.set(true);
-            tip::hide(cx);
+            tip::cancel(cx);
             self.drag_focus.focus_if_none(cx);
             cx.set_layer_keyboard(LayerKeyboard::Exclusive);
         }
@@ -3724,7 +3738,7 @@ impl BarView {
         if press.now.is_some() {
             cx.invalidate();
         }
-        if let Some(to) = to {
+        if let Some(to) = to.filter(|to| !to.own) {
             self.model.update(|d| d.move_app(&press.team, &to.beside, to.after));
         }
     }
@@ -4178,7 +4192,7 @@ fn hit_tipped(view: &ViewRef<BarView>, key: &str, r: Bounds<Pixels>, tip_text: O
             if let Some(id) = widget_of(&key) {
                 v.update(cx, move |v, cx| {
                     v.set_hot(&key, on, cx);
-                    let card = if on { v.model.read().card(id) } else { None };
+                    let card = if on && !v.dragging() { v.model.read().card(id) } else { None };
                     let (beside, side) = widget_card_place(v.spot, r);
                     match card {
                         Some(card) => tip::hover_card_beside(cx, key, card, r, beside, side, on),
@@ -4187,10 +4201,13 @@ fn hit_tipped(view: &ViewRef<BarView>, key: &str, r: Bounds<Pixels>, tip_text: O
                 });
                 return;
             }
-            v.update(cx, move |v, cx| v.set_hot(&key, on, cx));
-            if let Some(t) = &t {
-                tip::hover(cx, k.clone(), t.clone(), anchor, on);
-            }
+            let t = t.clone();
+            v.update(cx, move |v, cx| {
+                if let Some(t) = t {
+                    tip::hover(cx, key.clone(), t, anchor, on && !v.dragging());
+                }
+                v.set_hot(&key, on, cx);
+            });
         })
         .on_mouse_down(MouseButton::Left, move |_, cx| tip::pressed(cx, pk.clone()))
         .on_mouse_down(MouseButton::Right, move |_, cx| tip::pressed(cx, rk.clone()))

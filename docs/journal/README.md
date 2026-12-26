@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-26
 
+### Deskbar: drag running apps into another order
+
+*06:27* — Drag a running app along Deskbar to change its place, in a corner column or in a row. A blue line shows where it will go, and Escape puts it back. Dragged 24 points past Deskbar's edge, it is a link to its program as before.
+
+![Deskbar: drag running apps into another order](2026-12-26/062732-deskbar-drag-running-apps-into-another-order.png)
+
 ### Agent Screens: Stop says which screens keep running
 
 *00:54* — Stop did nothing for a screen with no recorded actions, and skipped one without a word when several were chosen. It now asks for that screen too. A screen whose history can't be read keeps running, and the dialog says which and why (issue #261).
@@ -307,12 +313,6 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 *06:54* — A project with a colour has a 4 pt strip of it under the menu bar and a chip before its name in the location field. A project with no colour looks as it did.
 
 ![Armada: a project's accent colour](2026-12-19/065440-armada-a-project-s-accent-colour.png)
-
-### Deskbar: drag running apps into another order
-
-*04:38* — Drag a running app along Deskbar to move it. A blue line shows where it will go, in a corner column (above, light and dark) and in a row. Dragged off Deskbar, it is still a link to the program.
-
-![Deskbar: drag running apps into another order](2026-12-19/043801-deskbar-drag-running-apps-into-another-order.png)
 
 ### Tracker selects every file it is asked to show
 
