@@ -22304,10 +22304,14 @@ its request, for the app's Cancel and for holding an upgrade off.
   what changed, when it is the buffer drawn last) and told ready when its
   fence signals (`Captures::finish`), so app_server's loop spends 0.26 ms
   median, 0.57 ms p95 a frame at 5120×2880 with the pointer moving; a
-  shared-memory buffer is drawn into the session's own texture and read
-  back as BGRA rows (a few ms at 5K: the fallback). Constraints follow the
-  screen's rotation and are sent again when it changes size; the pointer
-  is drawn in when the session asks (`paint_cursors`).
+  shared-memory frame is drawn into the session's own texture and read
+  back as BGRA rows. When the client returns the last buffer, one read
+  covers the bounds of the redraw, the damage reported to the client and
+  the repairs it asks for with `damage_buffer`. A new texture or buffer
+  gets a full copy, as does the next frame after a failed read.
+  Constraints follow the screen's rotation and are sent again when
+  it changes size. The pointer is drawn in when the session asks
+  (`paint_cursors`).
 - **Windows** (`capture::Target::Window`): each window has a handle in
   the foreign-toplevel list whose identifier is `olo-ID`
   (`AnvilState::sync_toplevel_handles`, as the window list changes), so
