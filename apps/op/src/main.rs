@@ -454,8 +454,14 @@ fn chosen<'a>(item: &'a Value, spec: &str) -> Vec<&'a Value> {
     out
 }
 
+/// Passwords assigns the PASSWORD purpose by field ID, even if a
+/// template sets the type to STRING. Keep new types hidden until we
+/// know what they hold.
 fn concealed(f: &Value) -> bool {
-    matches!(s(f, "type").as_str(), "CONCEALED" | "OTP" | "CREDIT_CARD_NUMBER")
+    if f["purpose"] == "PASSWORD" {
+        return true;
+    }
+    !matches!(f["type"].as_str(), Some("STRING" | "CREDIT_CARD_TYPE" | "PHONE" | "URL" | "EMAIL" | "REFERENCE" | "MENU" | "MONTH_YEAR" | "ADDRESS" | "DATE"))
 }
 
 fn item_get(a: &Args, key: &str) -> Result<ExitCode> {
