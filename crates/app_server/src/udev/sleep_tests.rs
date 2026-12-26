@@ -72,6 +72,53 @@ fn hdmi_reconnect_waits_for_wake() {
     });
 }
 
+/// A monitor that drops its connection as it goes into standby, and comes
+/// back known only by its connector because its EDID is late, gets back
+/// its place among the displays, the main role and its windows once its
+/// EDID names it.
+#[test]
+fn a_monitor_back_before_its_edid_gets_its_place_and_windows_when_named() {
+    isolated("udev::sleep_tests::a_monitor_back_before_its_edid_gets_its_place_and_windows_when_named", || {
+        let mut rig = Rig::start();
+        rig.state.settings.display.scale = 1.0;
+        let benq = ("PNP(BNQ)", "BenQ PD3220U", "ABC1234567");
+        let key = olo_protocol::display_key("HDMI-A-1", benq.0, benq.1, benq.2);
+        // Arranged left of the panels, and the main display.
+        let width = crate::test_panels::WIDTH;
+        rig.state.settings.display.config_mut(&key, "HDMI-A-1").position = Some((0, 0));
+        for (n, panel) in rig.panels.clone().iter().enumerate() {
+            rig.state.settings.display.config_mut(&crate::desktop::display_key(panel), &panel.name()).position = Some((1024 + n as i32 * width, 0));
+        }
+        rig.state.settings.display.main = Some(key);
+        rig.state.displays_changed();
+        let monitor = rig.attach_as("HDMI-A-1", 1024, 768, benq);
+        let _client = Window::framed(&mut rig, 0);
+        let w = rig.state.space.elements().next().unwrap().clone();
+        w.meta().placed.set(true);
+        for _ in 0..3 {
+            if rig.state.display_of(&w).as_ref() != Some(&monitor) {
+                rig.state.run_shortcut(olo_protocol::Shortcut::NextDisplay, Some(w.clone()));
+            }
+        }
+        let snapshot = |rig: &Rig| {
+            let monitor = rig.state.space.outputs().find(|o| o.name() == "HDMI-A-1").cloned();
+            let main = rig.state.main_output().map(|o| o.name());
+            let geometry = monitor.as_ref().and_then(|m| rig.state.space.output_geometry(m));
+            (geometry, main, rig.state.display_of(&w).map(|o| o.name()), rig.state.space.element_location(&w))
+        };
+        let before = snapshot(&rig);
+        assert_eq!(before.2.as_deref(), Some("HDMI-A-1"));
+        assert_eq!(before.1.as_deref(), Some("HDMI-A-1"));
+
+        rig.detach("HDMI-A-1");
+        let anonymous = rig.attach_as("HDMI-A-1", 1024, 768, ("Unknown", "Unknown", "Unknown"));
+        assert_ne!(rig.state.display_of(&w).as_ref(), Some(&anonymous), "known only by its connector: not yet its windows");
+
+        rig.state.display_identified(&anonymous, benq.0.into(), benq.1.into(), benq.2.into());
+        assert_eq!(snapshot(&rig), before);
+    });
+}
+
 #[test]
 fn hdmi_reconnect_bandwidth_failure_does_not_block_wake() {
     let [hdmi, gone, new]: [connector::Handle; 3] = [1, 2, 3].map(|n| from_u32(n).unwrap());
