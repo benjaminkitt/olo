@@ -13191,7 +13191,13 @@ only a menu), the right button opens its menu as an Olo menu (the
 entries' mnemonics gone, checkmarks and radio items as checks, disabled
 and hidden ones as they say, submenus as submenus) and tells the app
 (`AboutToShow`), a choice goes back as its `Event … clicked`, the middle
-button is its secondary action, and scrolling over it scrolls it. Items
+button is its secondary action, and scrolling over it scrolls it.
+`Activate`, `SecondaryActivate` and `ContextMenu` carry the middle of
+the item on the screen, in the desktop's coordinates (points, the space
+each display's `position` is in: `tray_point`). The StatusNotifierItem
+specification gives that point as the place to show a window. An app
+that draws its own popup on a layer surface opens it by the icon; one
+that can't place a window ignores the point. Items
 re-register by themselves when Deskbar restarts (they watch the
 watcher's name). The same worker hears launcher badges
 (`com.canonical.Unity.LauncherEntry`'s Update signal, which Chromium,
