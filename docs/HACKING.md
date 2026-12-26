@@ -21439,8 +21439,16 @@ Screens' Export Video uses too).
   Viewer the player's timeline gets a handle at each end of what's kept
   (`PreviewView::set_trimming`; what's cut dimmed; dragging one shows
   the picture there; its two handles are what agents see of the bar
-  then), Cancel and Trim over the picture; Trim writes "NAME
-  (trimmed).mp4" beside it on a worker and shows it.
+  then), with Cancel and Trim over the picture. Viewer writes a copy
+  beside the source on a worker and opens the file it saved. Like
+  `olo-screenshot --trim` without `--to`, it tries "NAME (trimmed).mp4",
+  then "NAME (trimmed) (2).mp4" through "NAME (trimmed) (999).mp4".
+  `trim_into` writes through the open file descriptor. Viewer asks for
+  mode `0600` for a Trim draft and `0666` for an Export draft. The umask
+  applies to both. `Draft::seal(None)` and `Entry::put_new_first` keep
+  those permissions and leave existing names alone. Edit ▸ Cancel Trimming
+  also works during the copy. If the trim fails or stops, Viewer removes
+  the hidden name only if it still refers to the draft.
 - **GIFs** (`olo_video::gif`): `--as-gif` (or the settings' `gif`,
   Record… ▸ Save as GIF, which dims the sound ticks) makes the recording
   a GIF when it's done, the MP4 gone; `olo-screenshot --gif VIDEO
