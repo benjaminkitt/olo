@@ -657,6 +657,8 @@ impl Session {
             log(format!("could not create a Wayland socket: {e}"));
             std::process::exit(1);
         });
+        // One an older version or a killed session left on this display.
+        clear_handover(&display);
         let ipc_path = runtime_dir().join(format!("olo-{display}.sock"));
         let _ = std::fs::remove_file(&ipc_path);
         // Window places carry over a reload, never into a new session.
@@ -2083,6 +2085,8 @@ impl Session {
             keyd::restore();
             graphical::stop();
         }
+        // app_server wrote one as it exited, above.
+        clear_handover(&self.display);
         for (path, id) in &self.files {
             if id.is_some() && identity(path) == *id {
                 let _ = std::fs::remove_file(path);
@@ -2345,6 +2349,16 @@ fn set_cloexec(fd: RawFd, on: bool) {
 fn identity(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     std::fs::symlink_metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// Remove what app_server hands to its successor over a reload: Olo
+/// Rescue, caffeine and the rest (see app_server's handover.rs). It writes
+/// this at every clean exit, and a new session on the same display would
+/// take it for its own.
+fn clear_handover(display: &str) {
+    for end in ["json", "secret"] {
+        let _ = std::fs::remove_file(run_file(format!("olo-handover-{display}.{end}")));
+    }
 }
 
 /// Where app_server leaves window places for its successor (see

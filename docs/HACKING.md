@@ -8361,6 +8361,13 @@ for a 3-second `sleep`.
   backend loop. Startup finishes, the loop sees the stop request
   and skips straight to saving the layout, including windows still
   due back. With no saved or open windows the layout is empty.
+  app_server also writes `olo-handover-<display>.json` there at every
+  clean exit: Olo Rescue, caffeine, the simulated power mode and the
+  apps due back. The next app_server takes it on. `olo-session` removes
+  it when a session starts, and again when one ends, once app_server has
+  exited. A reload or an upgrade in place keeps it. Before this, an
+  Agent Screen stopped in Rescue sent the next screen on its display
+  number into Rescue (#262).
   `layout.rs` decides what is returning: the same process on a new
   connection (title, else app id, within a minute), or an app started
   again after its old process ended, with the very same app id and title

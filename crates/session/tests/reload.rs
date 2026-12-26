@@ -110,11 +110,19 @@ fn server(reader: &mut BufReader<UnixStream>) -> i32 {
     services.iter().find(|s| s.window_server).unwrap().pid
 }
 
+/// A runtime folder of its own, short enough for the session's sockets.
+fn runtime() -> tempfile::TempDir {
+    test_dir::with_limit("reload-", 107 - "/olo-session-wayland-256.sock".len())
+}
+
 fn with_session(check: impl FnOnce(&mut Session) + Send + 'static) {
-    let dir = test_dir::with_limit("reload-", 107 - "/olo-session-wayland-256.sock".len());
-    let home = dir.path();
+    session_in(runtime().path(), check);
+}
+
+fn session_in(home: &std::path::Path, check: impl FnOnce(&mut Session) + Send + 'static) {
     // Give the real session a stand-in for its sibling olo-app-server.
     // It tells us when reload has sent TERM, then waits for our line.
+    // As app_server does, it writes its handover as it exits.
     let session = home.join("olo-session");
     let exe = env!("CARGO_BIN_EXE_olo-session");
     let preparing = EXECUTABLES.lock().unwrap_or_else(|e| e.into_inner());
@@ -122,7 +130,7 @@ fn with_session(check: impl FnOnce(&mut Session) + Send + 'static) {
         fs::copy(exe, &session).unwrap();
     }
     let server = home.join("olo-app-server");
-    fs::write(&server, "#!/bin/sh\ntrap 'echo stopping; read -r go; exit 0' TERM\necho \"$WAYLAND_DISPLAY $$\"\nread -r end\n").unwrap();
+    fs::write(&server, "#!/bin/sh\nnote=\"$XDG_RUNTIME_DIR/olo-handover-$WAYLAND_DISPLAY\"\ntrap 'echo stopping; read -r go; echo {} >\"$note.json\"; echo x >\"$note.secret\"; exit 0' TERM\necho \"$WAYLAND_DISPLAY $$\"\nread -r end\n").unwrap();
     fs::set_permissions(server, fs::Permissions::from_mode(0o700)).unwrap();
     // The priority lookup starts D-Bus workers even if the bus is down.
     let bus = format!("unix:path={}/bus", home.display());
@@ -179,6 +187,32 @@ fn services_during_reload_report_the_replacement_server() {
         sent.unwrap();
         assert_eq!(server(&mut BufReader::new(request)), s.server);
     });
+}
+
+/// Olo Rescue, caffeine and the like go on over a reload, and an upgrade's.
+/// The next session on the same display number starts without them.
+#[test]
+fn a_handover_reaches_the_next_server_but_never_the_next_session() {
+    let runtime = runtime();
+    let notes = ["json", "secret"].map(|end| runtime.path().join(format!("olo-handover-wayland-1.{end}")));
+    let left = |notes: &[std::path::PathBuf; 2]| notes.each_ref().map(|note| note.exists());
+    for note in &notes {
+        fs::write(note, "{}").unwrap();
+    }
+    let handed = notes.clone();
+    session_in(runtime.path(), move |s| {
+        assert_eq!(s.display, "wayland-1");
+        assert_eq!(left(&handed), [false; 2], "a new session was handed the last one's state");
+        s.signal(libc::SIGHUP);
+        s.replacement();
+        assert_eq!(left(&handed), [true; 2], "a reload lost what was handed over");
+        s.install(LISTENER, 0o700);
+        s.signal(libc::SIGHUP);
+        assert_eq!(s.line(), "replacing");
+        s.resume();
+        assert_eq!(left(&handed), [true; 2], "an upgrade lost what was handed over");
+    });
+    assert_eq!(left(&notes), [false; 2], "the session left its state for the next one");
 }
 
 const LISTENER: &str = "olo-session/services-listener/1";
