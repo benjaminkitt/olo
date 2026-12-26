@@ -4,6 +4,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-26
+
+### Agent Screens: Stop says which screens keep running
+
+*00:54* — Stop did nothing for a screen with no recorded actions, and skipped one without a word when several were chosen. It now asks for that screen too. A screen whose history can't be read keeps running, and the dialog says which and why (issue #261).
+
+![Agent Screens: Stop says which screens keep running](2026-12-26/005419-agent-screens-stop-says-which-screens-keep-runni.png)
+
 ## 2026-12-24
 
 ### Deskbar: Bluetooth in the tray

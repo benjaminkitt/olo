@@ -696,6 +696,8 @@ pub(crate) fn last_used_fast_in(root: &Path, name: &str) -> Option<u64> {
 /// (`at + ms`, milliseconds since epoch) for guarded Delete / Clear / Stop
 /// (Astra #2–#3, #23; Agy-review R1 #6):
 /// - Missing screen directory or missing/empty `actions.jsonl` -> `Ok(None)`.
+/// - `root`, or a folder above it, a link to nowhere (its drive is away) ->
+///   `Err(...)`.
 /// - Symlinked/unreadable directory, non-regular/unreadable `actions.jsonl`, or
 ///   a trailing corrupt/truncated line -> `Err(...)` immediately (NEVER falls
 ///   back past a corrupt newest line to an earlier valid record).
@@ -703,11 +705,7 @@ pub(crate) fn last_used_fast_in(root: &Path, name: &str) -> Option<u64> {
 ///   complete JSON objects and skipping valid oversized placeholders.
 pub fn last_used_fast_checked_in(root: &Path, name: &str) -> Result<Option<u64>, String> {
     crate::screens::require_valid_name(name)?;
-    let root_fd = match open_root_dir(root) {
-        Ok(fd) => fd,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("couldn't inspect screens folder: {e}")),
-    };
+    let Some(root_fd) = open_history_root_if_present(root).map_err(|e| format!("couldn't inspect screens folder: {e}"))? else { return Ok(None) };
     let cname = CString::new(name).map_err(|_| format!("{name:?} can't name a screen"))?;
     // SAFETY: valid root dir fd and NUL-terminated single-component name.
     let raw_dfd = unsafe { libc::openat(root_fd.as_raw_fd(), cname.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };

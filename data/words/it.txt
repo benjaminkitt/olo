@@ -4736,6 +4736,9 @@ Impossibile caricare “{}”: {}.
 Couldn’t use sudo as {}
 Impossibile usare sudo come {}
 
+Couldn’t verify these screens’ latest activity before stopping them. Try again once their histories can be read.
+Impossibile verificare l’ultima attività di queste schermate prima di arrestarle. Riprova quando sarà possibile leggere le cronologie.
+
 Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.
 Impossibile verificare l’ultima attività di questa schermata prima di arrestarla. Riprova quando sarà possibile leggere la cronologia.
 

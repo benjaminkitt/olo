@@ -148,7 +148,7 @@ fn status_said_whole(label: &str, tone: CompactStatusTone, fits: impl Fn(&str) -
 
 const CONTROL_LABELS: [&str; 3] = ["Take Control", "Taking Control…", "Stop Controlling"];
 const CONTROL_POPUP_PREFIX: &str = "screen-pane-control:";
-const STOP_HISTORY_UNREADABLE: &str = "Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.";
+pub const STOP_HISTORY_UNREADABLE: &str = "Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.";
 
 fn control_label(controlling: bool, pending: bool) -> &'static str {
     CONTROL_LABELS[if controlling { 2 } else { usize::from(pending) }]

@@ -4708,6 +4708,9 @@ Couldn’t upload “{}”: {}.
 Couldn’t use sudo as {}
 {} としてsudoを使えませんでした
 
+Couldn’t verify these screens’ latest activity before stopping them. Try again once their histories can be read.
+停止する前に、これらの画面の最新の動作を確認できませんでした。履歴を読み込めるようになったら、もう一度お試しください。
+
 Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.
 停止する前に、この画面の最新の動作を確認できませんでした。履歴を読み込めるようになったら、もう一度お試しください。
 

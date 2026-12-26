@@ -4736,6 +4736,9 @@ Não foi possível enviar “{}”: {}.
 Couldn’t use sudo as {}
 Não foi possível usar o sudo como {}
 
+Couldn’t verify these screens’ latest activity before stopping them. Try again once their histories can be read.
+Não foi possível verificar a última atividade destas telas antes de pará-las. Tente novamente quando for possível ler os históricos.
+
 Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.
 Não foi possível verificar a última atividade desta tela antes de pará-la. Tente novamente quando for possível ler o histórico.
 

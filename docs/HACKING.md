@@ -34710,7 +34710,13 @@ and in `olo-screen list` as `title`. Screens are chosen together with
 the menu for all of them (for the one clicked alone if it isn't one),
 as the Screen menu has it too, each item saying how many it acts on:
 Rename…, Start, Archive, Unarchive, Stop… and Delete… (asked once for
-all). Every screen is kept from its start, not only once an agent has
+all). Stop… asks for a screen nothing was done on as for any other. A
+screen whose history can't be read is left running, and the dialog, or
+an alert where none can be stopped, says so (`Row::unreadable`; one
+with no actions looked the same, and Stop did nothing, #261). A history
+folder that is a link to nowhere counts as unreadable, not as empty, and
+Stop reads the list again after leaving a screen out. Every screen is
+kept from its start, not only once an agent has
 acted on it: `screens::start` writes what it was started with
 (`screen.json`: size, scale, sound) beside its history, which is what
 lists a stopped one (`history::names`: a folder with `screen.json` or

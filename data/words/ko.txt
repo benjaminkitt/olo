@@ -4708,6 +4708,9 @@ Couldn’t upload “{}”: {}.
 Couldn’t use sudo as {}
 {} 계정으로 sudo를 쓸 수 없음
 
+Couldn’t verify these screens’ latest activity before stopping them. Try again once their histories can be read.
+이 화면들을 중지하기 전에 최근 활동을 확인하지 못했습니다. 기록을 읽을 수 있게 되면 다시 시도하세요.
+
 Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.
 이 화면을 중지하기 전에 최근 활동을 확인하지 못했습니다. 기록을 읽을 수 있게 되면 다시 시도하세요.
 

@@ -4736,6 +4736,9 @@ Couldn’t upload “{}”: {}.
 Couldn’t use sudo as {}
 Kon sudo niet gebruiken als {}
 
+Couldn’t verify these screens’ latest activity before stopping them. Try again once their histories can be read.
+De laatste activiteit van deze schermen kon niet worden gecontroleerd voordat ze werden gestopt. Probeer het opnieuw zodra de geschiedenissen leesbaar zijn.
+
 Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.
 De laatste activiteit van dit scherm kon niet worden gecontroleerd voordat het werd gestopt. Probeer het opnieuw zodra de geschiedenis leesbaar is.
 
