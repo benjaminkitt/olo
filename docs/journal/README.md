@@ -308,6 +308,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Armada: a project's accent colour](2026-12-19/065440-armada-a-project-s-accent-colour.png)
 
+### Deskbar: drag running apps into another order
+
+*04:38* — Drag a running app along Deskbar to move it. A blue line shows where it will go, in a corner column (above, light and dark) and in a row. Dragged off Deskbar, it is still a link to the program.
+
+![Deskbar: drag running apps into another order](2026-12-19/043801-deskbar-drag-running-apps-into-another-order.png)
+
 ### Tracker selects every file it is asked to show
 
 *04:21* — Asked to show several files at once, Tracker selects all the files of each folder together, and each folder gets its own window. Before, each file replaced the selection of the one before it, so only the last stayed selected.

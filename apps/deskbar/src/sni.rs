@@ -174,6 +174,12 @@ pub struct Host {
 }
 
 impl Host {
+    /// No tray behind it, for a Deskbar with no D-Bus.
+    #[cfg(test)]
+    pub fn none() -> Host {
+        Host { tx: mpsc::channel().0 }
+    }
+
     pub fn send(&self, key: &str, what: Do) {
         let _ = self.tx.send(Event::Do(key.to_owned(), what));
     }
