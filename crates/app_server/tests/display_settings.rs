@@ -13,7 +13,6 @@ mod headless;
 use headless::Server;
 
 use std::{
-    collections::HashMap,
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixStream,
     time::Instant,
@@ -144,6 +143,19 @@ fn picture(server: &Server) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
+/// That picture once the desktop has been drawn. A new size starts with
+/// an empty one.
+fn drawn(server: &Server) -> Vec<u8> {
+    let [r, g, b] = settings(server).workspace_color(0);
+    loop {
+        let picture = picture(server);
+        if picture.ends_with(&[r, g, b, 255]) {
+            return picture;
+        }
+        assert!(Instant::now() < server.deadline, "hit the hang guard waiting for the desktop to be drawn");
+    }
+}
+
 /// Olo Rescue shows each screen at its preferred size. After it, the
 /// viewer's own is back, or the one it asked for meanwhile.
 #[test]
@@ -191,19 +203,21 @@ fn a_size_there_is_no_memory_for_leaves_the_screen_as_it_was() {
     let server = Server::with_screens("1600x900", &[("OLO_HEADLESS_RESIZE", "1")]);
     server.ask(resize(1371, 823, 60_000));
     let said = || (screen(&server), settings(&server).display);
-    let (before, shown) = (said(), picture(&server));
+    let (before, shown) = (said(), drawn(&server));
 
-    let limit = |most: u64| {
-        let limit = libc::rlimit { rlim_cur: most, rlim_max: libc::RLIM_INFINITY };
-        // SAFETY: the limit is read during the call, and the process is
-        // this test's own.
-        let done = unsafe { libc::prlimit(server.pid as i32, libc::RLIMIT_AS, &limit, std::ptr::null_mut()) };
+    let limit = |most: Option<&libc::rlimit>| {
+        let mut was = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: both limits outlive the call, and the process is this
+        // test's own.
+        let done = unsafe { libc::prlimit(server.pid as i32, libc::RLIMIT_AS, most.map_or(std::ptr::null(), std::ptr::from_ref), &mut was) };
         assert_eq!(done, 0, "{}", std::io::Error::last_os_error());
+        was
     };
     // The new picture takes 64 MiB.
-    limit(address_space(&server, "VmSize") + (32 << 20));
+    let was = limit(None);
+    limit(Some(&libc::rlimit { rlim_cur: address_space(&server, "VmSize") + (32 << 20), ..was }));
     let answer = server.ipc().request(&resize(4096, 4096, 60_000));
-    limit(libc::RLIM_INFINITY);
+    limit(Some(&was));
 
     assert!(matches!(answer, Err(olo_protocol::ClientError::Server(_))), "answered {answer:?}");
     assert_eq!(said(), before);
@@ -222,66 +236,30 @@ fn a_burst_of_sizes_does_not_keep_every_picture() {
     let burst: String = (0..32).map(|n| serde_json::to_string(&resize(4096 - n, 4096, 60_000)).unwrap() + "\n").collect();
     let before = address_space(&server, "VmPeak");
     viewer.write_all(burst.as_bytes()).unwrap();
-    for reply in BufReader::new(viewer).lines().take(32) {
-        let reply = reply.expect("an answer within the hang guard");
-        assert!(matches!(serde_json::from_str(&reply), Ok(Reply::Ok)), "answered {reply}");
+    let mut answers = BufReader::new(viewer).lines();
+    for n in 0..32 {
+        let answer = answers.next().unwrap_or_else(|| panic!("the connection closed after {n} answers")).expect("an answer within the hang guard");
+        assert!(matches!(serde_json::from_str(&answer), Ok(Reply::Ok)), "answered {answer}");
     }
+    assert_eq!(screen(&server).current_mode, Some(Mode { width: 4065, height: 4096, refresh: 60_000 }));
     let grown = (address_space(&server, "VmPeak") - before) >> 20;
     // (64 MiB each: 2 GiB for them all.)
     assert!(grown < 512, "32 sizes took {grown} MiB at once");
 }
 
-/// The computer's power profiles daemon.
-struct PowerProfiles(String);
-
-#[zbus::interface(name = "org.freedesktop.UPower.PowerProfiles")]
-impl PowerProfiles {
-    #[zbus(property)]
-    fn active_profile(&self) -> &str {
-        &self.0
-    }
-
-    #[zbus(property)]
-    fn set_active_profile(&mut self, profile: String) {
-        self.0 = profile;
-    }
-
-    #[zbus(property)]
-    fn profiles(&self) -> Vec<HashMap<String, zbus::zvariant::Value<'static>>> {
-        ["power-saver", "balanced"].map(|p| HashMap::from([("Profile".to_owned(), p.into())])).into()
-    }
-}
-
 /// Battery Saver keeps a built-in display to 60 Hz. A viewer's own size
-/// at 120 Hz is drawn at 60 meanwhile, and at 120 again after.
+/// at 120 Hz is drawn at 60 meanwhile, and at 120 again after. (The power
+/// modes are the ones a headless app_server simulates.)
 #[test]
 #[ignore = "live: headless resolutions and power modes over app_server IPC"]
 fn battery_saver_caps_the_viewers_size_and_gives_its_rate_back() {
     use olo_protocol::power_mode::Mode::{Balanced, PowerSaver};
 
-    let dir = test_dir::with_limit("pp.", 100);
-    let address = format!("unix:path={}", dir.path().join("bus").display());
-    let mut bus = zbus::block_on(olo_bus::bus::Bus::for_address(Some(&address))).unwrap();
-    std::thread::spawn(move || zbus::block_on(bus.run()));
-    let name = "org.freedesktop.UPower.PowerProfiles";
-    let daemon = zbus::blocking::connection::Builder::address(address.as_str()).unwrap().name(name).unwrap();
-    let _daemon = daemon.serve_at("/org/freedesktop/UPower/PowerProfiles", PowerProfiles("balanced".into())).unwrap().build().unwrap();
-    let env = [("OLO_HEADLESS_RESIZE", "1"), ("OLO_INTERNAL_OUTPUT", "HEADLESS-1"), ("DBUS_SYSTEM_BUS_ADDRESS", address.as_str())];
-    let server = Server::with_screens("1600x900", &env);
-
-    let mut told = server.ipc().into_events_of(&[EventKind::Power, EventKind::Outputs]).unwrap();
-    let mut until = |done: &dyn Fn(&Event) -> bool| while !done(&told.next().expect("the events go on").expect("an event within the hang guard")) {};
-    let modes = |server: &Server| {
-        let Reply::Power { status } = server.request(&Request::PowerStatus) else { panic!("no power status") };
-        status.policy.modes
-    };
-    if modes(&server).is_none() {
-        until(&|e| matches!(e, Event::PowerChanged { status } if status.policy.modes.is_some()));
-    }
-    server.ask(resize(1371, 823, 120_000));
+    let server = Server::with_screens("1600x900", &[("OLO_HEADLESS_RESIZE", "1"), ("OLO_INTERNAL_OUTPUT", "HEADLESS-1")]);
     let at = |refresh| Some(Mode { width: 1371, height: 823, refresh });
+    server.ask(resize(1371, 823, 120_000));
     server.ask(Request::SetPowerMode { mode: PowerSaver });
-    until(&|e| matches!(e, Event::OutputsChanged { outputs } if outputs[0].current_mode == at(60_000)));
+    assert_eq!(screen(&server).current_mode, at(60_000));
     server.ask(Request::SetPowerMode { mode: Balanced });
-    until(&|e| matches!(e, Event::OutputsChanged { outputs } if outputs[0].current_mode == at(120_000)));
+    assert_eq!(screen(&server).current_mode, at(120_000));
 }
