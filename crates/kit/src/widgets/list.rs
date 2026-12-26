@@ -730,6 +730,9 @@ pub struct Cell<'a> {
     pub column: usize,
     pub selected: bool,
     pub text_color: Hsla,
+    /// What the row is drawn on, for an ink worked out to be read there
+    /// ([`style::secondary_on`]).
+    pub ground: olo_theme::Rgba,
     pub align: style::Align,
     texts: &'a mut RowTexts,
     /// Its row's corner, and its row's link cells ([`Cell::link`]).
@@ -1844,24 +1847,25 @@ fn paint_row<V>(
     spots: &mut LinkSpots,
 ) {
     let p = theme::palette();
-    let text_color = if bare {
+    let (text_color, ground) = if bare {
         // (On a sidebar's ground, as the sidebar's own rows.)
         if let Some(ground) = super::sidebar::row_ground(&p, selected, focused, false) {
             style::fill_rect(g, r, ground);
         }
-        super::sidebar::row_text(&p, selected, focused)
+        (super::sidebar::row_text(&p, selected, focused), super::sidebar::row_behind(&p, selected, focused))
+    } else if selected {
+        let ground = style::selection_ground(&p, p.list_background, focused);
+        style::fill_rect(g, r, style::c(ground));
+        (style::c(style::selection_text(&p, p.list_item_text, focused)), ground)
     } else {
-        if selected {
-            style::fill_rect(g, r, style::c(style::selection_ground(&p, p.list_background, focused)));
-        }
-        style::c(if selected { style::selection_text(&p, p.list_item_text, focused) } else { p.list_item_text })
+        (style::c(p.list_item_text), p.list_background)
     };
     let mut texts = RowTexts::new();
     for (at, (x0, x1)) in spans(widths, r.left(), r.right(), sideways).into_iter().enumerate() {
         let i = order[at];
         let b = Bounds::from_corners(point(x0, r.top()), point(x1, r.bottom()));
         g.with_content_mask(Some(ContentMask { bounds: b }), |g| {
-            cell(view, &mut Cell { bounds: b, row, column: i, selected, text_color, align: columns[i].align, texts: &mut texts, corner: r.origin, spots }, g);
+            cell(view, &mut Cell { bounds: b, row, column: i, selected, text_color, ground, align: columns[i].align, texts: &mut texts, corner: r.origin, spots }, g);
         });
     }
     let name = row_name(&texts);

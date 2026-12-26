@@ -4,6 +4,34 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-26
+
+### Deskbar: drag running apps into another order
+
+*06:27* — Drag a running app along Deskbar to change its place, in a corner column or in a row. A blue line shows where it will go, and Escape puts it back. Dragged 24 points past Deskbar's edge, it is a link to its program as before.
+
+![Deskbar: drag running apps into another order](2026-12-26/062732-deskbar-drag-running-apps-into-another-order.png)
+
+### Agent Screens: Stop says which screens keep running
+
+*00:54* — Stop did nothing for a screen with no recorded actions, and skipped one without a word when several were chosen. It now asks for that screen too. A screen whose history can't be read keeps running, and the dialog says which and why (issue #261).
+
+![Agent Screens: Stop says which screens keep running](2026-12-26/005419-agent-screens-stop-says-which-screens-keep-runni.png)
+
+### Olo asks before an app takes the keyboard
+
+*00:10* — A virtual machine or a remote desktop viewer can ask for every key pressed in its window. Olo asks once each time the app runs, and Return refuses. Release keyboard capture and Olo Rescue still work while the app has the keyboard. Both now have a row in Preferences ▸ Keyboard ▸ Shortcuts, where Olo Rescue's keys can't be changed.
+
+![Olo asks before an app takes the keyboard](2026-12-26/001021-olo-asks-before-an-app-takes-the-keyboard.png)
+
+## 2026-12-25
+
+### The login screen says why it refused
+
+*23:44* — Before on the left, now on the right. Above, the right password for an expired account: it was called incorrect and the panel shook, and now it says Can’t sign in with the system's reason under it. Below, the login screen as it comes back after a session that couldn't start: it said nothing, and now it says so with the cause. The reason stays until the person types, and the card grows downwards for a long one. An account locked after too many wrong passwords says Can’t sign in too, with the minutes left. The lock screen says Can’t unlock the same way.
+
+![The login screen says why it refused](2026-12-25/234435-the-login-screen-says-why-it-refused.png)
+
 ## 2026-12-24
 
 ### Deskbar: Bluetooth in the tray

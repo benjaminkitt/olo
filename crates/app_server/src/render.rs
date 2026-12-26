@@ -491,8 +491,28 @@ where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Clone + Send + 'static,
 {
+    elements_on(output, output, space, custom_elements, renderer, overview, desktop_color, locked)
+}
+
+/// A mirror shares the scene with its source. Each display tracks its
+/// own keep-warm pixel so one pass cannot consume the other's change.
+#[allow(clippy::too_many_arguments)]
+fn elements_on<R>(
+    display: &Output,
+    output: &Output,
+    space: &Space<WindowElement>,
+    custom_elements: impl IntoIterator<Item = CustomRenderElements<R>>,
+    renderer: &mut R,
+    overview: Option<&crate::overview::Overview>,
+    desktop_color: Color32F,
+    locked: bool,
+) -> (Vec<OutputRenderElements<R, WindowRenderElement<R>>>, Color32F)
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Clone + Send + 'static,
+{
     let fullscreen = crate::shell::shown_fullscreen(space, output).is_some();
-    let warm = keep_warm(output, fullscreen).map(|e| OutputRenderElements::Custom(CustomRenderElements::Warm(e)));
+    let warm = keep_warm(display, fullscreen).map(|e| OutputRenderElements::Custom(CustomRenderElements::Warm(e)));
     if warm_uploads() {
         crate::shell::deco::warm_tab_upload(renderer);
     }
@@ -822,7 +842,7 @@ pub fn render_output<'a, 'd, R>(
     overview: Option<&crate::overview::Overview>,
     desktop_color: Color32F,
     locked: bool,
-    fit: Option<Fit>,
+    mirror: Option<(&Output, Fit)>,
 ) -> Result<RenderOutputResult<'d>, OutputDamageTrackerError<R::Error>>
 where
     R: Renderer + ImportAll + ImportMem,
@@ -830,9 +850,13 @@ where
 {
     let start = std::time::Instant::now();
     let cpu = ThreadUse::now();
-    let (elements, clear_color) = output_elements(output, space, custom_elements, renderer, overview, desktop_color, locked);
-    let elements = frame(elements, fit);
-    note_content(output, &elements);
+    let scene = mirror.map_or(output, |(source, _)| source);
+    let (elements, clear_color) = elements_on(output, scene, space, custom_elements, renderer, overview, desktop_color, locked);
+    let elements = frame(elements, mirror.map(|(_, fit)| fit));
+    // A fitted copy says nothing about what changed on the source.
+    if mirror.is_none() {
+        note_content(output, &elements);
+    }
     let gathered = start.elapsed();
     part("gather (all)", start);
     let t = std::time::Instant::now();
@@ -1275,8 +1299,8 @@ where
 /// ([`offscreen_start`]): its pixels copied into a buffer of the
 /// renderer's, which [`offscreen_finish`] maps.
 pub struct Readback<M> {
-    mapping: M,
-    size: Size<i32, Physical>,
+    pub(crate) mapping: M,
+    pub(crate) size: Size<i32, Physical>,
 }
 
 /// Draw `elements` offscreen and ask for the pixels back, without waiting

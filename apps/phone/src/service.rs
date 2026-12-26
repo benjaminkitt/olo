@@ -854,7 +854,7 @@ pub fn run() -> ! {
         contacts_at: None,
         contacts_tries: 0,
         settings: PhoneSettings::load(),
-        state: PhoneState { pid: std::process::id(), ..Default::default() },
+        state: PhoneState { pid: std::process::id(), start: olo_protocol::program::started(std::process::id() as i32).ok().flatten().unwrap_or_default(), ..Default::default() },
         published: None,
         contacts: Vec::new(),
         threads: Vec::new(),

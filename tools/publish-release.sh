@@ -570,16 +570,18 @@ native=${OLO_LADYBIRD_SRC:-$WORK/ladybird}
 [[ $native = /* && -x "$native/Build/olo/libexec/ladybird-hub" ]] ||
     fail "set OLO_LADYBIRD_SRC to the full path of the pinned tools/browser/build-engine checkout"
 native=$(realpath -e "$native")
-browser_args=(-v "$native:/opt/olo-ladybird:ro" -e OLO_LADYBIRD_SRC=/opt/olo-ladybird)
+LADYBIRD_AT=$native
+browser_sign_args=()
 if [[ -v OLO_BROWSER_SIGNING_PUBLIC || -v OLO_BROWSER_SIGNATURE ]]; then
     [[ ${OLO_BROWSER_SIGNING_PUBLIC:-} =~ ^[[:xdigit:]]{64}$ && -f ${OLO_BROWSER_SIGNATURE:-} ]] ||
         fail "give both OLO_BROWSER_SIGNING_PUBLIC and OLO_BROWSER_SIGNATURE"
     install -m 644 "$OLO_BROWSER_SIGNATURE" "$WORK/Browser.sig"
-    browser_args+=(-e "OLO_BROWSER_SIGNING_PUBLIC=$OLO_BROWSER_SIGNING_PUBLIC"
-                   -v "$WORK/Browser.sig:/opt/Browser.sig:ro" -e OLO_BROWSER_SIGNATURE=/opt/Browser.sig)
+    browser_sign_args+=(-e "OLO_BROWSER_SIGNING_PUBLIC=$OLO_BROWSER_SIGNING_PUBLIC"
+                        -v "$WORK/Browser.sig:/opt/Browser.sig:ro" -e OLO_BROWSER_SIGNATURE=/opt/Browser.sig)
 else
-    browser_args+=(--tmpfs /run/olo-browser-signing:rw,nosuid,nodev,noexec,size=1m,mode=1777)
+    browser_sign_args+=(--tmpfs /run/olo-browser-signing:rw,nosuid,nodev,noexec,size=1m,mode=1777)
 fi
+browser_args=(-v "$LADYBIRD_AT:/opt/olo-ladybird:ro" -e OLO_LADYBIRD_SRC=/opt/olo-ladybird "${browser_sign_args[@]}")
 # (The release's container has its target mounted over the checkout's
 # target/, and the suite's build here writes to target/ itself: made
 # first, as the caller's. Left for the container to make as its mount
@@ -865,10 +867,12 @@ machine_end() {
     [ -z "$kept" ] || say "kept cache: $kept (at most $KEPT_GB GB; emptied by tools/dev/armada-vm drop-kept release)"
 }
 machine_up() {
-    # (As much of this computer's memory as half of it, up to 96 GB, and
+    # (As much of this computer's memory as half of it, up to 64 GB, and
     # its processors, or as many as CARGO_BUILD_JOBS says: a release build
-    # is the build slot's holder's.)
-    memory=$(awk '/^MemTotal/ { m = int($2 / 2048); print (m > 98304 ? 98304 : m) }' /proc/meminfo)
+    # is the build slot's holder's. Cold parallel builds peaked at 37.8 GiB
+    # and warm builds under 20 GiB; 64 GB leaves room while returning 32 GB
+    # to the host compared with 96 GB.)
+    memory=$(awk '/^MemTotal/ { m = int($2 / 2048); print (m > 65536 ? 65536 : m) }' /proc/meminfo)
     CPUS=${CARGO_BUILD_JOBS:-$(nproc)}
     cp --reflink=auto "$(command -v jato)" "$JATO_AT"
     # (The release's own list, as of the commit released: what a computer
@@ -908,7 +912,7 @@ machine_up() {
             say "the machine's prepared image: $PREPARED, made $(date -u -d "@$made" '+%Y-%m-%d %H:%M') UTC"
         fi
         start_machine "olo-release-$$" "$PREPARED" --attach "release:$KEPT_GB" \
-            --share "$WORK" --share "$GIT_DIR_OF_ALL:ro" --share "$CARGO_AT/registry:ro" --share "$native:ro" \
+            --share "$WORK" --share "$GIT_DIR_OF_ALL:ro" --share "$CARGO_AT/registry:ro" \
             || fail "the release's machine didn't start, or its names were taken or no ports were free, six tries (see $LOG)"
         MACHINE=$STARTED
         MACHINE_UP=1
@@ -1016,6 +1020,15 @@ EOF
     # tests find what they built where they always have.)
     guest sudo sh "$WORK/machine-kept.sh" bind "$OWN" "$SRC_AT" sam >> "$LOG" 2>&1 || fail "the suite's target couldn't be put on the kept disk (see $LOG)"
     lap "copy"
+    # (Copy the pinned Ladybird checkout onto the machine's own disk in one
+    # tar stream: stage-engine verifies all ~70,000 tracked files against its
+    # commit and patches, which took ~46 minutes over 9p vs ~1 minute locally.)
+    LADYBIRD_AT=/home/sam/olo-ladybird
+    tar -C "$native" -cf - . | "$VM" ssh "$MACHINE" "chmod -R u+w '$LADYBIRD_AT' 2>/dev/null || true; rm -rf '$LADYBIRD_AT' && mkdir -p '$LADYBIRD_AT' && if command -v tar >/dev/null 2>&1; then tar -C '$LADYBIRD_AT' -xf -; else python3 -c 'import sys, tarfile; tarfile.open(fileobj=sys.stdin.buffer, mode=\"r|\").extractall(sys.argv[1], filter=\"data\")' '$LADYBIRD_AT'; fi" >> "$LOG" 2>&1 \
+        || fail "the Ladybird checkout couldn't be copied to the machine's own disk (see $LOG)"
+    browser_args=(-v "$LADYBIRD_AT:/opt/olo-ladybird:ro" -e OLO_LADYBIRD_SRC=/opt/olo-ladybird "${browser_sign_args[@]}")
+    say "the Ladybird checkout copied to the machine's own disk, $LADYBIRD_AT"
+    lap "ladybird copy"
 fi
 
 step "2. the builds, side by side: the suite's test programs, and the release in Fedora 44"

@@ -143,6 +143,13 @@ pub fn key_word(key: u32) -> String {
 /// evdev codes of the modifier keys (never a chord's key).
 pub const MODIFIER_KEYS: &[u32] = &[29, 97, 42, 54, 56, 100, 125, 126, 58];
 
+/// evdev codes of the keys for the computer's own hardware (mute, volume,
+/// brightness, the keyboard's light, the microphone, the radios, the
+/// cameras, sleep) and of the playback keys. app_server acts on them before
+/// it looks for a shortcut, while an app has captured the keyboard too, so
+/// a shortcut on one would never work.
+pub const HARDWARE_KEYS: &[u32] = &[113, 114, 115, 142, 163, 164, 165, 166, 200, 201, 224, 225, 228, 229, 230, 247, 248, 589];
+
 impl Chord {
     pub fn new(key: u32) -> Chord {
         Chord { ctrl: false, alt: false, shift: false, cmd: false, key }
@@ -545,6 +552,9 @@ pub enum Shortcut {
     /// own button does: `deskbar.folded`, every display's; Ben,
     /// 2026-11-18: "ctrl+cmd+d by default (but customizable)").
     ToggleDeskbar,
+    /// Take the keyboard back from a program that captured it
+    /// ([`crate::keyboard_capture`]). See [`release_keys`].
+    ReleaseKeyboardCapture,
     ScreenshotScreen,
     ScreenshotRegion,
     ScreenshotWindow,
@@ -1382,12 +1392,29 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(Shortcut::Caffeinate, "caffeinate", DESKTOP, "Stay awake, or not", &["Ctrl+Cmd+A"], &["Alt+Cmd+A"], &["Ctrl+Alt+A"]),
     // (BeOS's ⌃⌘D is its left third: ⌥⌘D there.)
     s(Shortcut::ToggleDeskbar, "toggle-deskbar", DESKTOP, "Hide or show Deskbar", &["Ctrl+Cmd+D"], &["Ctrl+Cmd+D"], &["Alt+Cmd+D"]),
+    // (Never without keys: `release_keys`. Olo Rescue comes after it:
+    // `FIXED`.)
+    s(Shortcut::ReleaseKeyboardCapture, RELEASE, DESKTOP, "Release keyboard capture", &["Ctrl+Alt+Cmd+Escape"], &["Ctrl+Alt+Cmd+Escape"], &["Ctrl+Alt+Cmd+Escape"]),
     s(Shortcut::ScreenshotScreen, "screenshot-screen", SCREENSHOTS, "Screenshot of the screen", &["Shift+Cmd+3", "Print"], &["Cmd+Print"], &["Shift+Print"]),
     s(Shortcut::ScreenshotRegion, "screenshot-region", SCREENSHOTS, "Screenshot of an area", &["Shift+Cmd+4"], &["Shift+Cmd+S", "Print"], &["Ctrl+Print"]),
     s(Shortcut::ScreenshotWindow, "screenshot-window", SCREENSHOTS, "Screenshot of the window", &["Alt+Print"], &["Alt+Print"], &["Alt+Print"]),
     s(Shortcut::ScreenshotApp, "screenshot-app", SCREENSHOTS, "Screenshot app", &["Shift+Cmd+5"], &["Shift+Cmd+R"], &["Print"]),
     s(Shortcut::ScreenRecording, "screen-recording", SCREENSHOTS, "Record the screen, or stop", &["Shift+Cmd+6"], &["Ctrl+Alt+Print"], &["Ctrl+Alt+Print"]),
 ];
+
+/// The id of [`Shortcut::ReleaseKeyboardCapture`].
+pub const RELEASE: &str = "release-keyboard-capture";
+
+/// Keys that are the same whatever the settings, listed after their
+/// group's shortcuts to be found there. They can't be changed.
+pub struct Fixed {
+    pub id: &'static str,
+    pub group: &'static str,
+    pub title: &'static str,
+    pub keys: fn(Platform) -> Chord,
+}
+
+pub const FIXED: &[Fixed] = &[Fixed { id: "olo-rescue", group: DESKTOP, title: "Olo Rescue", keys: crate::rescue::chord }];
 
 /// The shortcut with this id.
 pub fn by_id(id: &str) -> Option<&'static ShortcutInfo> {
@@ -1403,10 +1430,36 @@ pub type ShortcutSettings = BTreeMap<String, Vec<String>>;
 
 /// The keys of a shortcut in `profile`.
 pub fn keys_for(info: &ShortcutInfo, profile: &KeyboardProfile) -> Vec<Keys> {
+    if info.id == RELEASE {
+        return release_keys(profile);
+    }
     match profile.shortcuts.get(info.id) {
         Some(keys) => keys.iter().filter_map(|k| k.parse().ok()).collect(),
         None => info.default_keys(profile.platform),
     }
+}
+
+/// The keys that take the keyboard back from a program that captured it.
+/// There are always some, since the person has little else to get it back
+/// with: the profile's, or the platform's where the profile has none that
+/// a key of the layout types, a group of two, keys that would be missed
+/// while the keyboard is captured, or one of [`HARDWARE_KEYS`].
+pub fn release_keys(profile: &KeyboardProfile) -> Vec<Keys> {
+    let letters = letters::current();
+    let works = |keys: &Keys| {
+        let chord = keys.single().filter(|c| !MODIFIER_KEYS.contains(&c.key) && !HARDWARE_KEYS.contains(&c.key) && *c != Chord::new(ESCAPE));
+        chord.is_some_and(|c| reserved(RELEASE, c, true, profile).is_none()) && letters.settled(*keys).is_some()
+    };
+    let theirs = profile.shortcuts.get(RELEASE).into_iter().flatten().filter_map(|k| k.parse().ok()).filter(works);
+    let theirs: Vec<Keys> = theirs.collect();
+    if theirs.is_empty() { by_id(RELEASE).map(|i| i.default_keys(profile.platform)).unwrap_or_default() } else { theirs }
+}
+
+/// [`release_keys`] by the one name each has on the keyboard's layout
+/// ([`Letters::settled`]), as the keymap knows a press.
+pub fn release_chords(profile: &KeyboardProfile) -> Vec<Chord> {
+    let letters = letters::current();
+    release_keys(profile).into_iter().filter_map(|keys| letters.settled(keys)).map(|keys| keys.first).collect()
 }
 
 /// Every shortcut's keys and what they do in `profile` (the first
@@ -1417,7 +1470,7 @@ pub fn bindings(profile: &KeyboardProfile) -> Vec<(Keys, Shortcut)> {
 
 /// The shortcuts a command shortcut can never take: what gets the person
 /// out of trouble or into the desktop's own tools.
-pub const KEPT_FROM_COMMANDS: [Shortcut; 3] = [Shortcut::Lock, Shortcut::Palette, Shortcut::ActivityMonitor];
+pub const KEPT_FROM_COMMANDS: [Shortcut; 4] = [Shortcut::Lock, Shortcut::Palette, Shortcut::ActivityMonitor, Shortcut::ReleaseKeyboardCapture];
 
 fn kept_from_commands(id: &str) -> bool {
     SHORTCUTS.iter().any(|i| i.id == id && KEPT_FROM_COMMANDS.contains(&i.action))
@@ -1437,30 +1490,58 @@ fn kept_from_commands(id: &str) -> bool {
 /// nothing. The reason is for the person and never names the program.
 pub fn refuse_command_keys(keys: &Keys, profile: &KeyboardProfile) -> Option<String> {
     let letters = letters::current();
-    refused(keys, &kept_keys(profile, &letters), &letters)
+    let settled = |keys: Keys| letters.settled(keys).unwrap_or(keys);
+    // (First, or its Escape was only "kept for cancelling".)
+    let mut kept: Vec<(Shortcut, Keys)> = release_keys(profile).into_iter().map(|keys| (Shortcut::ReleaseKeyboardCapture, settled(keys))).collect();
+    if let Some(why) = kept_for(&settled(*keys), &kept) {
+        return Some(why);
+    }
+    kept.extend(kept_keys(profile, &letters));
+    refused(keys, &kept, &letters)
 }
 
-/// The keys that [`KEPT_FROM_COMMANDS`] work on, by their settled names.
+/// The keys that [`KEPT_FROM_COMMANDS`] work on, by their settled names,
+/// but for Release's ([`RELEASE`]): a command that had them before there
+/// was a Release keeps them.
 fn kept_keys(profile: &KeyboardProfile, letters: &Letters) -> Vec<(Shortcut, Keys)> {
-    let mut rows: Vec<Row> = SHORTCUTS.iter().filter(|i| KEPT_FROM_COMMANDS.contains(&i.action)).filter_map(|i| entry(i.id)).flat_map(|e| Row::of_entry(&e, profile, letters)).collect();
+    let mut rows: Vec<Row> =
+        SHORTCUTS.iter().filter(|i| KEPT_FROM_COMMANDS.contains(&i.action) && i.id != RELEASE).filter_map(|i| entry(i.id)).flat_map(|e| Row::of_entry(&e, profile, letters)).collect();
     settle(&mut rows, |_| true);
     let kept = |row: Row| if let Whose::Entry(id) = row.whose { Some((by_id(id)?.action, letters.settled(row.keys)?)) } else { None };
     rows.into_iter().filter(|row| row.works).filter_map(kept).collect()
+}
+
+/// Every chord `keys` are pressed as: the first, and a second part both as
+/// written and with the first's modifiers still held (the keymap takes
+/// either: [`Keys::picked_by`]).
+fn pressed_as(keys: &Keys) -> Vec<(bool, Chord)> {
+    let mut pressed = vec![(true, keys.first)];
+    if let Some((then, held)) = keys.seconds() {
+        pressed.push((false, then));
+        pressed.push((false, held));
+    }
+    pressed
+}
+
+/// Why `keys` can't start a command where shortcuts no command may take
+/// have the `kept` ones.
+fn kept_for(keys: &Keys, kept: &[(Shortcut, Keys)]) -> Option<String> {
+    let has = |(first, chord): (bool, Chord)| kept.iter().find(|(_, k)| if first { k.clashes(keys) } else { k.first == chord });
+    let (action, _) = pressed_as(keys).into_iter().find_map(has)?;
+    let what = match action {
+        Shortcut::Lock => "locking the screen",
+        Shortcut::Palette => "the Palette",
+        Shortcut::ReleaseKeyboardCapture => "releasing keyboard capture",
+        _ => "Activity Monitor",
+    };
+    Some(format!("These keys are kept for {what} in this keyboard profile."))
 }
 
 /// [`refuse_command_keys`], where those that no command may take have the
 /// `kept` keys.
 fn refused(keys: &Keys, kept: &[(Shortcut, Keys)], letters: &Letters) -> Option<String> {
     let keys = &letters.settled(*keys).unwrap_or(*keys);
-    // Every chord the keys are pressed as: the first, and a second part
-    // both as written and with the first's modifiers still held (the
-    // keymap takes either: `Keys::picked_by`).
-    let mut pressed = vec![(true, keys.first)];
-    if let Some((then, held)) = keys.seconds() {
-        pressed.push((false, then));
-        pressed.push((false, held));
-    }
-    for (first, chord) in pressed {
+    for (first, chord) in pressed_as(keys) {
         if let Some(why) = kept_chord(chord) {
             return Some(why.into());
         }
@@ -1469,16 +1550,8 @@ fn refused(keys: &Keys, kept: &[(Shortcut, Keys)], letters: &Letters) -> Option<
         if first && plain && !assignable_alone(chord.key) {
             return Some("Keys that type are kept for typing. Add Ctrl, Alt or Cmd.".into());
         }
-        if let Some((action, _)) = kept.iter().find(|(_, k)| if first { k.clashes(keys) } else { k.first == chord }) {
-            let what = match action {
-                Shortcut::Lock => "locking the screen",
-                Shortcut::Palette => "the Palette",
-                _ => "Activity Monitor",
-            };
-            return Some(format!("These keys are kept for {what} in this keyboard profile."));
-        }
     }
-    None
+    kept_for(keys, kept)
 }
 
 /// A key that types nothing and is meant for shortcuts, so it may start
@@ -1490,34 +1563,108 @@ pub fn assignable_alone(key: u32) -> bool {
     matches!(key, 59..=68 | 87 | 88 | 183..=194 | PRINT | 148 | 149 | 202 | 203)
 }
 
-/// Why `chord` is kept whatever the profile, if it is: a modifier alone,
-/// Escape, Olo Rescue, the emergency quit, a switch to a text console.
-fn kept_chord(chord: Chord) -> Option<&'static str> {
-    const ESC: u32 = 1;
-    const BACKSPACE: u32 = 14;
-    const DELETE: u32 = 111;
-    let f1_to_f12 = (59..=68).contains(&chord.key) || chord.key == 87 || chord.key == 88;
-    if MODIFIER_KEYS.contains(&chord.key) {
-        Some("A modifier key alone can't start a command.")
-    } else if chord.key == ESC {
-        Some("Escape is kept for cancelling.")
-    } else if chord.ctrl && chord.shift && chord.cmd && matches!(chord.key, DELETE | BACKSPACE) {
-        Some("These keys are kept for Olo Rescue.")
-    } else if chord.ctrl && chord.alt && chord.key == BACKSPACE {
-        Some("Ctrl+Alt+Backspace is kept for quitting Olo in an emergency.")
-    } else if chord.ctrl && chord.alt && f1_to_f12 {
-        Some("Ctrl+Alt and a function key are kept for switching to a text console.")
-    } else {
-        None
+const ESCAPE: u32 = 1;
+
+/// What Olo keeps a chord for, whatever the profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reserved {
+    /// Olo Rescue.
+    Rescue,
+    /// The emergency quit (Ctrl+Alt+Backspace).
+    Quit,
+    /// A switch to a text console (Ctrl+Alt+F1 to F12).
+    Console,
+}
+
+impl Reserved {
+    fn of(chord: Chord) -> Option<Reserved> {
+        let f1_to_f12 = (59..=68).contains(&chord.key) || chord.key == 87 || chord.key == 88;
+        if crate::rescue::opens(chord) {
+            Some(Reserved::Rescue)
+        } else if chord.ctrl && chord.alt && chord.key == crate::rescue::BACKSPACE {
+            Some(Reserved::Quit)
+        } else {
+            (chord.ctrl && chord.alt && f1_to_f12).then_some(Reserved::Console)
+        }
     }
+}
+
+/// Why `chord` can't start a command whatever the profile, if it can't: a
+/// modifier alone, Escape, or a chord of [`Reserved`].
+fn kept_chord(chord: Chord) -> Option<&'static str> {
+    if MODIFIER_KEYS.contains(&chord.key) {
+        return Some("A modifier key alone can't start a command.");
+    } else if chord.key == ESCAPE {
+        return Some("Escape is kept for cancelling.");
+    }
+    Reserved::of(chord).map(|kept| match kept {
+        Reserved::Rescue => "These keys are kept for Olo Rescue.",
+        Reserved::Quit => "Ctrl+Alt+Backspace is kept for quitting Olo in an emergency.",
+        Reserved::Console => "Ctrl+Alt and a function key are kept for switching to a text console.",
+    })
+}
+
+/// Why a shortcut can't have the keys the person typed for it
+/// ([`refuse_keys`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// [`RELEASE`] always needs keys, one chord of them. It still has
+    /// these.
+    Needed(Keys),
+    /// The chord is one of [`RELEASE`]'s.
+    Release(Chord),
+    Reserved(Reserved, Chord),
+    /// The key types: alone, or with Shift, it is for typing.
+    Types,
+}
+
+/// Why shortcut `id` (app_server's or an app's) can't be given `keys` in
+/// `profile` (None: no keys), or `None` when it can. A program of the
+/// person's own is asked about with [`refuse_command_keys`], which keeps
+/// more from it.
+///
+/// Olo Rescue's keys, the emergency quit's, a console switch's and keys
+/// that type are kept, but for those a desktop shortcut comes with on the
+/// profile's platform: ⌃⌥⌫ is "Back to its own size" on a Mac profile.
+pub fn refuse_keys(id: &str, keys: Option<Keys>, profile: &KeyboardProfile) -> Option<Refusal> {
+    let release = || release_keys(profile);
+    if id == RELEASE && keys.is_none_or(|k| k.then.is_some()) {
+        return release().first().copied().map(Refusal::Needed);
+    }
+    let letters = letters::current();
+    let settled = |keys: Keys| letters.settled(keys).unwrap_or(keys);
+    let keys = settled(keys?);
+    let desktop = entry(id).is_none_or(|e| e.scope.is_none());
+    if id != RELEASE && release().into_iter().any(|k| pressed_as(&keys).into_iter().any(|(_, chord)| settled(k).first == chord)) {
+        return release().first().map(|k| Refusal::Release(k.first));
+    }
+    pressed_as(&keys).into_iter().find_map(|(first, chord)| reserved(id, chord, first && desktop, profile))
+}
+
+/// What keeps `chord` from shortcut `id` in `profile`, if no shortcut of
+/// the desktop's comes with it. `types`: a key that types is kept too.
+fn reserved(id: &str, chord: Chord, types: bool, profile: &KeyboardProfile) -> Option<Refusal> {
+    let plain = !(chord.ctrl || chord.alt || chord.cmd);
+    let refusal = Reserved::of(chord).map(|kept| Refusal::Reserved(kept, chord)).or((types && plain && types_something(chord.key)).then_some(Refusal::Types))?;
+    // (The second chord of a group is no reason to have it first: ⌃⌥⌘F A
+    // types nothing, and A does.)
+    let comes_as = |k: &Keys| pressed_as(k).iter().any(|(first, c)| *c == chord && (*first || !types));
+    let comes_with_it = entries().filter(|e| e.scope.is_none() || e.id == id).any(|e| e.default_keys(profile.platform).iter().any(comes_as));
+    (!comes_with_it).then_some(refusal)
+}
+
+/// Whether `key` types a character: the letters, digits and signs of the
+/// keyboard's main block and of its number pad, and Space. A key that goes
+/// by its place ([`letters`]: German ß) is one like the rest.
+fn types_something(key: u32) -> bool {
+    matches!(key.checked_sub(letters::OWN).unwrap_or(key), 2..=13 | 16..=27 | 30..=41 | 43..=53 | 55 | 57 | 71..=83 | 86 | 89 | 98 | 117 | 121 | 124)
 }
 
 /// Whether `chord` must reach the desktop even in the middle of a group
 /// of shortcuts waiting for its second key: Lock, the Palette or
 /// Activity Monitor in `bindings`, or a key kept whatever the profile.
 pub fn desktop_keeps(chord: Chord, bindings: &[(Keys, Shortcut)]) -> bool {
-    (!MODIFIER_KEYS.contains(&chord.key) && chord.key != 1 && kept_chord(chord).is_some())
-        || bindings.iter().any(|(k, s)| KEPT_FROM_COMMANDS.contains(s) && k.first == chord)
+    Reserved::of(chord).is_some() || bindings.iter().any(|(k, s)| KEPT_FROM_COMMANDS.contains(s) && k.first == chord)
 }
 
 /// [`bindings`], with the person's own programs ([`CommandShortcut`])
@@ -1544,7 +1691,15 @@ pub fn bindings_with(profile: &KeyboardProfile, commands: &[CommandShortcut]) ->
         };
         Some((letters.settled(row.keys)?, action))
     };
-    works.filter_map(binding).collect()
+    let mut bound: Vec<(Keys, Shortcut)> = works.filter_map(binding).collect();
+    // (Release's keys do something only while the keyboard is captured, and
+    // the keymap knows them then without these. Bound here where nothing
+    // else is on them, an app's shortcut neither, a second press reaches no
+    // program.)
+    let apps: Vec<Keys> = entries().filter(|e| e.scope.is_some()).flat_map(|e| e.keys(profile)).filter_map(|keys| letters.settled(keys)).collect();
+    let release = release_keys(profile).into_iter().filter_map(|keys| letters.settled(keys)).filter(|keys| !bound.iter().map(|(k, _)| k).chain(&apps).any(|k| k.clashes(keys)));
+    bound.extend(release.map(|keys| (keys, Shortcut::ReleaseKeyboardCapture)).collect::<Vec<_>>());
+    bound
 }
 
 /// `keys` of the person's own, recorded before shortcuts went by the
@@ -1659,7 +1814,9 @@ fn weigh<'a>(profile: &KeyboardProfile, commands: impl Iterator<Item = (usize, &
         let row = |keys: &String| Row::new(Whose::Command(n), None, true, keys.parse().ok()?, letters);
         rows.extend(command.keys.iter().filter_map(row).map(|row| Row { works: refused(&row.keys, &kept, letters).is_none(), ..row }));
     }
-    rows.extend(entries().filter(|e| two_names || e.scope.is_none()).flat_map(|e| Row::of_entry(&e, profile, letters)));
+    // (Release's keys work only while the keyboard is captured, when no
+    // other shortcut does: it takes nobody's and loses its own to none.)
+    rows.extend(entries().filter(|e| (two_names || e.scope.is_none()) && e.id != RELEASE).flat_map(|e| Row::of_entry(&e, profile, letters)));
     settle(&mut rows, start);
     rows
 }
@@ -1885,6 +2042,9 @@ impl Entry {
 
     /// Its keys in `profile`.
     pub fn keys(&self, profile: &KeyboardProfile) -> Vec<Keys> {
+        if self.id == RELEASE {
+            return release_keys(profile);
+        }
         match profile.shortcuts.get(self.id) {
             Some(keys) => keys.iter().filter_map(|k| k.parse().ok()).collect(),
             None => self.default_keys(profile.platform),
@@ -1923,12 +2083,17 @@ pub fn entry(id: &str) -> Option<Entry> {
 /// keys) in `profile`, taking them from any other they would clash with
 /// (the same keys; or one of them the other's first part alone: a chord
 /// that is a shortcut by itself can't begin another). Returns the titles
-/// of those they were taken from.
+/// of those they were taken from. [`RELEASE`] keeps the keys it has where
+/// it would come to have none, and never loses them to another. (Ask
+/// [`refuse_keys`] first.)
 pub fn assign(profile: &mut KeyboardProfile, id: &str, keys: Option<Keys>) -> Vec<&'static str> {
     let mut taken = Vec::new();
     let Some(this) = entry(id) else { return taken };
+    if id == RELEASE && keys.is_none() {
+        return taken;
+    }
     if let Some(c) = keys {
-        for other in entries().filter(|e| e.id != id && e.clashes_with(&this)) {
+        for other in entries().filter(|e| e.id != id && e.id != RELEASE && e.clashes_with(&this)) {
             let theirs = other.keys(profile);
             if theirs.iter().any(|k| k.clashes(&c)) {
                 let rest: Vec<String> = theirs.iter().filter(|k| !k.clashes(&c)).map(|k| k.to_string()).collect();
@@ -2573,6 +2738,7 @@ mod tests {
         for keys in ["Ctrl+Cmd+Q", "Cmd+Space", "Alt+Cmd+Escape", "Ctrl+Shift+Cmd+Delete", "Ctrl+Shift+Cmd+Backspace", "Ctrl+Alt+Backspace", "Ctrl+Alt+F2", "Escape", "Q", "Shift+Q", "Ctrl+Alt+Y Escape"] {
             assert!(refused(keys, &mac).is_some(), "{keys} was let start a command");
         }
+        assert_eq!(refused("Ctrl+Alt+Cmd+Escape", &mac).unwrap(), "These keys are kept for releasing keyboard capture in this keyboard profile.");
         // A modifier alone (Alt, written by its code), with or without others.
         assert!(refused("Key56", &mac).is_some_and(|why| why.contains("modifier")) && refused("Ctrl+Key56", &mac).is_some());
         for keys in ["Cmd+Q", "Ctrl+Alt+T", "F5", "Ctrl+Alt+Y U"] {
@@ -2601,6 +2767,92 @@ mod tests {
         assert!(refused("Cmd+L", &windows).is_some_and(|why| why.contains("locking")));
         let after = bindings_with(&windows, &mine);
         assert!(after.contains(&(lock_keys, Shortcut::Lock)) && !after.iter().any(|(_, s)| matches!(s, Shortcut::Command(_))));
+    }
+
+    /// Someone whose program has captured the keyboard gets it back with
+    /// these keys: settings that leave them out, can't be read or give
+    /// them away still have some that work.
+    #[test]
+    fn release_always_has_keys() {
+        use super::*;
+        let default: Keys = "Ctrl+Alt+Cmd+Escape".parse().unwrap();
+        for platform in Platform::ALL {
+            let mut p = KeyboardProfile::builtin(platform);
+            assert_eq!(release_keys(&p), [default]);
+            for bad in ["", "nonsense", "Ctrl+Alt+Cmd+Y U", "Escape", "Q", "Shift+Q", "A", "1", "Key4108", "Key56", "Key115", "Shift+Key164", "Ctrl+Shift+Cmd+Delete", "Ctrl+Alt+F3"] {
+                p.shortcuts.insert(RELEASE.into(), bad.split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect());
+                assert_eq!(release_keys(&p), [default], "{platform:?}: {bad:?}");
+                assert_eq!(entry(RELEASE).unwrap().keys(&p), [default], "Preferences would show other keys than work");
+            }
+            p.shortcuts.insert(RELEASE.into(), vec!["Shift+Cmd+F12".into()]);
+            assert_eq!(release_keys(&p), ["Shift+Cmd+F12".parse::<Keys>().unwrap()]);
+            assign(&mut p, RELEASE, None);
+            assign(&mut p, "zoom", "Shift+Cmd+F12".parse().ok());
+            assert_eq!(release_keys(&p), ["Shift+Cmd+F12".parse::<Keys>().unwrap()], "taken away");
+        }
+    }
+
+    /// A profile from before there was a Release may have its keys on
+    /// something else. That goes on working, no list calls it lost, and
+    /// Release has them still.
+    #[test]
+    fn an_upgrade_takes_no_keys_for_release() {
+        use super::*;
+        let keys: Keys = "Ctrl+Alt+Cmd+Escape".parse().unwrap();
+        let mut p = KeyboardProfile::builtin(Platform::Mac);
+        let bound = |p: &KeyboardProfile, commands: &[CommandShortcut]| bindings_with(p, commands).into_iter().filter(|(k, _)| k.clashes(&keys)).map(|(_, s)| s).collect::<Vec<_>>();
+        assert_eq!(bound(&p, &[]), [Shortcut::ReleaseKeyboardCapture]);
+        p.shortcuts.insert("zoom".into(), vec![keys.to_string()]);
+        assert_eq!(bound(&p, &[]), [Shortcut::Zoom]);
+        assert_eq!(release_keys(&p), [keys]);
+        assert_eq!((working_keys("zoom", &p), working_keys(RELEASE, &p)), (vec![keys], vec![keys]));
+        assert_eq!(shadowed_in_list(&p, &[], &[], &letters::current()), []);
+        // An app's own go to the app.
+        p.shortcuts.remove("zoom");
+        p.shortcuts.insert("app.copy".into(), vec![keys.to_string()]);
+        assert_eq!((bound(&p, &[]), release_keys(&p)), (vec![], vec![keys]));
+    }
+
+    /// The keys that get someone out of trouble stay out of the desktop's
+    /// shortcuts, and yet each shortcut can be given what it comes with
+    /// again: ⌃⌥⌫ is the emergency quit and a Mac's "Back to its own
+    /// size".
+    #[test]
+    fn reserved_keys_and_every_default() {
+        use super::*;
+        for platform in Platform::ALL {
+            let p = KeyboardProfile::builtin(platform);
+            for e in entries() {
+                for keys in e.default_keys(platform) {
+                    assert_eq!(refuse_keys(e.id, Some(keys), &p), None, "{platform:?}: {} can't have its own {keys} again", e.id);
+                }
+            }
+            let refused = |id: &str, keys: &str| refuse_keys(id, keys.parse().ok(), &p);
+            let chord = |keys: &str| keys.parse::<Keys>().unwrap().first;
+            for id in ["zoom", "app.copy", RELEASE] {
+                assert_eq!(refused(id, "Ctrl+Alt+F5"), Some(Refusal::Reserved(Reserved::Console, chord("Ctrl+Alt+F5"))), "{id}");
+                for keys in ["Ctrl+Shift+Cmd+Delete", "Ctrl+Shift+Cmd+Backspace"] {
+                    assert_eq!(refused(id, keys), Some(Refusal::Reserved(Reserved::Rescue, chord(keys))), "{id}");
+                }
+            }
+            for keys in ["Ctrl+Alt+Cmd+Escape", "Ctrl+Alt+Cmd+Escape Z", "Ctrl+Alt+Cmd+Z Escape"] {
+                assert_eq!(refused("zoom", keys), Some(Refusal::Release(chord("Ctrl+Alt+Cmd+Escape"))), "{keys}");
+            }
+            // (A, 1, V and Z are the second keys of groups Olo comes with.)
+            for keys in ["Q", "Shift+Q", "Space", "Shift+Slash", "A", "1", "V", "Z"] {
+                assert_eq!(refused("zoom", keys), Some(Refusal::Types), "{keys}");
+                assert_eq!(refused(RELEASE, keys), Some(Refusal::Types), "{keys}");
+                assert_eq!(refused("app.copy", keys), None, "an app may have {keys} for a command of its own");
+            }
+            for keys in ["Ctrl+Escape", "Shift+F5", "F5"] {
+                assert_eq!(refused("zoom", keys), None, "{keys}");
+            }
+            assert_eq!(refused(RELEASE, ""), Some(Refusal::Needed("Ctrl+Alt+Cmd+Escape".parse().unwrap())));
+            assert_eq!(refused("zoom", ""), None, "any other can be turned off");
+        }
+        let quits = |platform| refuse_keys("zoom", "Ctrl+Alt+Backspace".parse().ok(), &KeyboardProfile::builtin(platform));
+        assert_eq!(quits(Platform::Mac), None, "Restore's own keys");
+        assert!(matches!(quits(Platform::Windows), Some(Refusal::Reserved(Reserved::Quit, _))));
     }
 
     /// Each workspace's layout its own once chosen, else the default;

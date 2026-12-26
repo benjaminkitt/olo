@@ -1,5 +1,6 @@
 //! An isolated desktop portal, two frontend connections and a display
-//! peer that can hold a grant reply across a session change.
+//! peer that can hold a grant reply across a session change. The wake
+//! locks' test (`inhibit.rs`) runs on the same private bus.
 use crate::portal;
 use olo_protocol::{Reply, Request};
 use std::{
@@ -19,6 +20,12 @@ const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
 #[test]
 #[ignore = "live: session teardown on a private olo-bus"]
 fn closing_a_session_releases_only_its_own_grants() {
+    on_a_private_bus(exercise);
+}
+
+/// Run the calling test's `exercise` in a child of its own, with a private
+/// bus, home and runtime folder.
+pub(crate) fn on_a_private_bus(exercise: fn()) {
     if std::env::var_os("OLO_PORTAL_CHILD").is_some() {
         std::thread::spawn(|| {
             std::thread::sleep(HANG_GUARD);
@@ -28,7 +35,8 @@ fn closing_a_session_releases_only_its_own_grants() {
         exercise();
         return;
     }
-    let home = std::env::temp_dir().join(format!("portal-{}", std::process::id()));
+    static HOMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let home = std::env::temp_dir().join(format!("portal-{}-{}", std::process::id(), HOMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir(&home).unwrap();
     let address = format!("unix:path={}/bus", home.display());
     let exe = std::env::current_exe().unwrap();

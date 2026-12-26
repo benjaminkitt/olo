@@ -160,13 +160,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 if let Some(release) = release {
                     let _ = self.physical_key(release, false, Event::time(&evt));
                 }
-                if !self.lock.locked() {
+                if !self.lock.locked() && !self.capture_tap(crate::power::keys::SWITCH_VIDEO_MODE) {
                     self.spawn_program("olo-preferences", &["display"]);
                 }
                 return KeyAction::None;
             }
             crate::asus_keys::Route::Control => {
-                if !self.lock.locked() {
+                if !self.lock.locked() && !self.capture_tap(crate::asus_keys::KEY_PROG1) {
                     self.spawn_program("olo-preferences", &["power"]);
                 }
                 return KeyAction::None;
@@ -190,7 +190,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let key = if let Some(route) = route {
             use crate::apple_keys::RowKey;
             let pressed = evt.state() == KeyState::Pressed;
-            if self.globe.feed(key, pressed, std::time::Instant::now()) && self.settings.keyboard.globe_emoji {
+            if self.globe.feed(key, pressed, std::time::Instant::now()) && self.settings.keyboard.globe_emoji && !self.capture_tap(crate::power::keys::EMOJI_PICKER) {
                 self.spawn_program("olo-emoji-picker", &["--toggle"]);
             }
             match route {
@@ -266,6 +266,18 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.backend_data.wake(None);
     }
 
+    /// A key that opens something of Olo's, which reads it before
+    /// `physical_key` does: pressed and let go for the window that captured
+    /// the keyboard, in Olo's place. False where none has.
+    fn capture_tap(&mut self, key: u32) -> bool {
+        self.keyboard_capture_sync();
+        let captured = self.keymap.captured();
+        if captured {
+            self.press_physical(&[key]);
+        }
+        captured
+    }
+
     /// A key from a device (or a test): map it (⌘, Caps Lock, …), act on
     /// app_server's own chords and send the rest to the focused client.
     fn physical_key(&mut self, key: u32, pressed: bool, time: InputTime) -> KeyAction {
@@ -313,6 +325,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 return KeyAction::None;
             }
         }
+        if pressed {
+            self.keyboard_capture_sync();
+        }
         // Fork: a window that asked for every key gets it (fork/shortcuts_inhibit.rs).
         if let Some(state) = crate::fork::shortcuts_inhibit::takes(self, key, pressed) {
             return self.client_key((key + 8).into(), state, time);
@@ -325,6 +340,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return KeyAction::None;
         }
         if self.rescue.is_none() && !self.lock.locked() && (self.accents_key(key, pressed) || self.hints_key(key, pressed) || self.overview_key(key, pressed)) {
+            self.keyboard_capture_soon();
             return KeyAction::None;
         }
         let mut opts = crate::keymap::Options::from(&self.settings.keyboard);
@@ -487,7 +503,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         false
     }
 
-    fn keymap_action(&mut self, action: crate::keymap::Action) {
+    pub(crate) fn keymap_action(&mut self, action: crate::keymap::Action) {
         use crate::keymap::Action as A;
         let action = match (self.rescue.is_some(), crate::rescue::in_rescue(action)) {
             (false, _) => action,
@@ -599,6 +615,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 }
             }
             S::Lock => self.lock_screen(),
+            S::ReleaseKeyboardCapture => self.release_keyboard(),
             S::Overview => self.toggle_overview(),
             S::AppOverview => self.toggle_app_overview(focused),
             // From the palette or an agent, with no keys to hold: a quick
@@ -1010,7 +1027,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             || self.swipe_held()
     }
 
-    fn client_key(&mut self, keycode: smithay::input::keyboard::Keycode, state: KeyState, time: InputTime) -> KeyAction {
+    pub(crate) fn client_key(&mut self, keycode: smithay::input::keyboard::Keycode, state: KeyState, time: InputTime) -> KeyAction {
         debug!(?keycode, ?state, "key");
         let serial = SCOUNTER.next_serial();
         let mut suppressed_keys = self.suppressed_keys.clone();
@@ -1057,15 +1074,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return KeyAction::None;
         }
 
-        let inhibited = self
-            .window_under(self.pointer.current_location())
-            .and_then(|(window, _)| {
-                let surface = window.wl_surface()?;
-                self.seat.keyboard_shortcuts_inhibitor_for_surface(&surface)
-            })
-            .map(|inhibitor| inhibitor.is_active())
-            .unwrap_or(false);
-
+        let captured = self.keymap.captured();
         // (A key that changes nothing by itself isn't followed to the
         // display: `felt`.)
         let mut alone = false;
@@ -1089,19 +1098,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 // so that we can decide on a release if the key
                 // should be forwarded to the client or not.
                 if let KeyState::Pressed = state {
-                    if !inhibited {
-                        let action = process_keyboard_shortcut(*modifiers, keysym);
+                    let action = process_keyboard_shortcut(*modifiers, keysym, captured);
 
-                        if action.is_some() {
-                            suppressed_keys.push(keysym);
-                        } else {
-                            typed = Some((keysym, *modifiers));
-                        }
-
-                        action.map(FilterResult::Intercept).unwrap_or(FilterResult::Forward)
-                    } else {
-                        FilterResult::Forward
+                    if action.is_some() {
+                        suppressed_keys.push(keysym);
+                    } else if !captured {
+                        typed = Some((keysym, *modifiers));
                     }
+
+                    action.map(FilterResult::Intercept).unwrap_or(FilterResult::Forward)
                 } else {
                     let suppressed = suppressed_keys.contains(&keysym);
                     if suppressed {
@@ -1380,6 +1385,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             // put up (`snap`).
             if self.hints.active() {
                 self.hints.close();
+                self.keyboard_capture_soon();
             }
             self.snap_put_away();
             // A ⌘-click: letting go of ⌘ after isn't a tap of it.
@@ -2483,8 +2489,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     /// Input injected over IPC by UI tests.
     /// Take the next key as a shortcut (Preferences is recording one), for
-    /// up to 30 s.
+    /// up to 30 s. Not while the screen is locked: it would be the first of
+    /// the password.
     pub fn record_shortcut(&mut self, on: bool) {
+        if on && self.lock.locked() {
+            self.ipc.broadcast(olo_protocol::Event::ShortcutRecorded { keys: None });
+            return;
+        }
         self.keymap.record(on);
         self.recording_shortcut += 1;
         if !on {
@@ -2496,12 +2507,19 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let ticket = self.recording_shortcut;
         let timer = smithay::reexports::calloop::timer::Timer::from_duration(std::time::Duration::from_secs(30));
         let _ = self.handle.insert_source(timer, move |_, _, state| {
-            if state.recording_shortcut == ticket && state.keymap.recording() {
-                state.keymap.record(false);
-                state.ipc.broadcast(olo_protocol::Event::ShortcutRecorded { keys: None });
+            if state.recording_shortcut == ticket {
+                state.cancel_shortcut_recording();
             }
             smithay::reexports::calloop::timer::TimeoutAction::Drop
         });
+    }
+
+    /// Stop waiting for a shortcut's keys, if it does, as Escape stops it.
+    pub fn cancel_shortcut_recording(&mut self) {
+        if self.keymap.recording() {
+            self.keymap.record(false);
+            self.ipc.broadcast(olo_protocol::Event::ShortcutRecorded { keys: None });
+        }
     }
 
     /// The pointer enters what is under it now, if that isn't what it is
@@ -3350,10 +3368,13 @@ fn as_swapped(swap: &[String], name: impl FnOnce() -> String, key: u32) -> u32 {
     if !swap.is_empty() && matches!(key, 56 | 100 | 125 | 126) && swap.contains(&name()) { crate::keymap::swap_alt_super(key) } else { key }
 }
 
-fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Option<KeyAction> {
+/// `captured`: the window in front has captured the keyboard. It gets
+/// Ctrl+Alt+Backspace too, which many a guest system has a use for, and
+/// Olo keeps the switch to a text console.
+fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym, captured: bool) -> Option<KeyAction> {
     // The ⌘ chords live in `keymap`; Super never reaches here as a command
     // key, so these are only the emergency exits.
-    if modifiers.ctrl && modifiers.alt && keysym == Keysym::BackSpace {
+    if modifiers.ctrl && modifiers.alt && keysym == Keysym::BackSpace && !captured {
         Some(KeyAction::Quit)
     } else if (xkb::KEY_XF86Switch_VT_1..=xkb::KEY_XF86Switch_VT_12).contains(&keysym.raw()) {
         Some(KeyAction::VtSwitch((keysym.raw() - xkb::KEY_XF86Switch_VT_1 + 1) as i32))
@@ -3503,3 +3524,11 @@ mod program_key_tests;
 #[cfg(all(test, feature = "udev"))]
 #[path = "keyboard_layout_tests.rs"]
 mod keyboard_layout_tests;
+
+#[cfg(all(test, feature = "udev"))]
+#[path = "playback_key_tests.rs"]
+mod playback_key_tests;
+
+#[cfg(all(test, feature = "udev"))]
+#[path = "keyboard_capture_tests.rs"]
+mod keyboard_capture_tests;

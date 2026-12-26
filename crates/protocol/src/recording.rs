@@ -12,6 +12,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Going {
     pub pid: u32,
+    /// When that process started ([`crate::program::started`]): another
+    /// one may have its number once it has ended. 0: not said, as by a
+    /// recorder from before this was.
+    #[serde(default)]
+    pub start: u64,
     pub path: PathBuf,
     /// Seconds since the epoch.
     pub started: u64,
@@ -84,7 +89,8 @@ pub fn lock_path_for(display: &str) -> PathBuf {
 }
 
 /// Beside the status file while a recording is being discarded
-/// (`--discard`): the recorder, finishing, deletes what it made.
+/// (`--discard`): which recorder is to keep nothing of it, by its number
+/// and start ("12@8812"; empty, from an older `--discard`: the one going).
 pub fn discard_path_for(display: &str) -> PathBuf {
     path_for(display).with_extension("discard")
 }
@@ -105,10 +111,15 @@ pub fn path_for(display: &str) -> PathBuf {
     crate::runtime::state_dir().join(format!("recording-{display}.json"))
 }
 
-/// The recording going on `display`, if one is (its process alive).
+/// The recording going on `display`, if one is: its process is there, and
+/// is the one that said so (where the status says when it started).
 pub fn going_on(display: &str) -> Option<Going> {
     let g: Going = serde_json::from_slice(&std::fs::read(path_for(display)).ok()?).ok()?;
-    Path::new(&format!("/proc/{}", g.pid)).exists().then_some(g)
+    let there = match g.start {
+        0 => Path::new(&format!("/proc/{}", g.pid)).exists(),
+        start => crate::program::started(i32::try_from(g.pid).ok()?).ok()? == Some(start),
+    };
+    there.then_some(g)
 }
 
 /// The recording going on this program's display.

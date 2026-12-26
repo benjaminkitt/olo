@@ -5,8 +5,21 @@
 //! so a version that doesn't ask, or asks only on some paths, leaves
 //! nothing behind in the runtime directory (memory, on tmpfs).
 
-use olo_sync::Mutex;
-use std::{path::PathBuf, process::Command, sync::OnceLock};
+use olo_sync::{Condvar, Mutex, MutexGuard};
+use std::{
+    ffi::{CString, OsStr},
+    os::{
+        fd::{AsRawFd as _, FromRawFd as _, OwnedFd, RawFd},
+        unix::ffi::{OsStrExt as _, OsStringExt as _},
+    },
+    path::PathBuf,
+    process::Command,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicPtr, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 /// The variable naming the file.
 pub const ENV: &str = "OLO_RESTORE";
@@ -164,7 +177,6 @@ extern "C" fn on_upgrade_signal(_: libc::c_int) {
 /// become the new version ([`exec_new_version`]) when it's between
 /// things. Once per program; None if it can't be had.
 pub fn upgrade_signal() -> Option<std::fs::File> {
-    use std::os::fd::FromRawFd as _;
     let mut fds = [0; 2];
     // SAFETY: a pipe, and a handler that only writes to it.
     unsafe {
@@ -214,12 +226,22 @@ pub fn exec_new_version() -> std::io::Error {
     exec_new_version_with(&[])
 }
 
+/// This program's file as installed: once an upgrade has replaced it,
+/// /proc adds " (deleted)" to the name of the one running. The path stays
+/// as it is where the install folder's name isn't UTF-8.
+pub fn program() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(match exe.as_os_str().as_bytes().strip_suffix(b" (deleted)") {
+        Some(installed) => PathBuf::from(OsStr::from_bytes(installed)),
+        None => exe,
+    })
+}
+
 /// [`exec_new_version`] with `env` set for the new version: what it is
 /// handed (a listening socket's descriptor, left open across the exec).
 pub fn exec_new_version_with(env: &[(&str, String)]) -> std::io::Error {
-    // (The file it ran from was replaced: /proc names it "(deleted)".)
-    let exe = match std::env::current_exe() {
-        Ok(exe) => PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)")),
+    let exe = match program() {
+        Ok(exe) => exe,
         Err(e) => return e,
     };
     olo_xdg::exec_self(Command::new(&exe).args(std::env::args_os().skip(1)).envs(env.iter().map(|(k, v)| (*k, v.as_str()))))
@@ -249,6 +271,227 @@ pub fn exec_on_upgrade() {
         let e = exec_new_version();
         eprintln!("couldn't become the new version: {e}");
     });
+}
+
+/// How long a service has to finish what it has under way once it is told
+/// of a new version ([`Upgrade`]). After that it becomes the new version
+/// all the same: olo-session leaves alone a program that says it waits, so
+/// nothing else would end one that is stuck.
+const FINISHES_WITHIN: Duration = Duration::from_secs(5 * 60);
+
+/// The upgrade of a session service that has a loop of its own, and things
+/// under way that an exec would cut (a sync, a notification not yet sent).
+///
+/// A thread of its own hears olo-session's SIGURG. It writes the
+/// [`waiting_marker`], so that olo-session doesn't stop the service
+/// meanwhile, and wakes the loop. The loop looks at [`Upgrade::asked`]
+/// between one thing and the next, takes on nothing new once it says so,
+/// and once nothing is under way calls [`Upgrade::deliver`] and
+/// [`Upgrade::become_new_version`].
+///
+/// The marker goes before the new version starts, when this is dropped (the
+/// service ends by itself), and when SIGTERM or SIGINT ends the process
+/// meanwhile. Those two still end it at once.
+pub struct Upgrade(Arc<Shared>);
+
+struct Shared {
+    /// Held for the whole of an exec: the service's loop and the limit
+    /// never start two.
+    turn: Mutex<Turn>,
+    changed: Condvar,
+    limit: Duration,
+    /// Left open for the new version, each under the name it asks for it by.
+    hand: Vec<(&'static str, OwnedFd)>,
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Turn {
+    #[default]
+    Running,
+    /// A new version waits for this one to finish. The marker is there.
+    Asked,
+    /// The service ends by itself.
+    Ended,
+}
+
+impl Upgrade {
+    /// Listens for olo-session from now on. `wake` runs on the listening
+    /// thread each time an upgrade is asked for, and once the limit has
+    /// tried one that failed. Each descriptor of `hand` stays open for the
+    /// new version, which takes it by its name ([`handed`]). They are open
+    /// here until the process ends. Called once, as the service starts and
+    /// before it starts any program: the children its version before left
+    /// are waited for too ([`reap_inherited_except`]).
+    pub fn listen(hand: Vec<(&'static str, OwnedFd)>, wake: impl Fn() + Send + 'static) -> Upgrade {
+        Upgrade::listen_within(FINISHES_WITHIN, hand, wake)
+    }
+
+    fn listen_within(limit: Duration, hand: Vec<(&'static str, OwnedFd)>, wake: impl Fn() + Send + 'static) -> Upgrade {
+        reap_inherited_except(&[]);
+        // (Left by a program that had this pid before, and was killed.)
+        mark_waiting(false);
+        let shared = Arc::new(Shared { turn: Mutex::default(), changed: Condvar::new(), limit, hand });
+        let upgrade = Upgrade(shared.clone());
+        let Some(mut signals) = upgrade_signal() else { return upgrade };
+        let _ = std::thread::Builder::new().name("upgrade".into()).spawn(move || {
+            use std::io::Read as _;
+            let mut byte = [0u8; 1];
+            while signals.read_exact(&mut byte).is_ok() {
+                {
+                    let mut turn = shared.turn();
+                    if *turn == Turn::Ended {
+                        return;
+                    }
+                    wait_marked(true);
+                    *turn = Turn::Asked;
+                }
+                wake();
+                let until = Instant::now() + shared.limit;
+                let mut turn = shared.turn();
+                while *turn == Turn::Asked {
+                    let left = until.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        tracing::warn!("still busy {} s after an upgrade: becoming the new version all the same", shared.limit.as_secs());
+                        shared.exec(turn);
+                        wake();
+                        break;
+                    }
+                    turn = shared.changed.wait_timeout(turn, left).unwrap_or_else(|e| e.into_inner()).0;
+                }
+            }
+        });
+        upgrade
+    }
+
+    /// Whether a new version waits for this one to finish.
+    pub fn asked(&self) -> bool {
+        *self.0.turn() == Turn::Asked
+    }
+
+    /// Waits until everything given to `notes` is sent, and what was pressed
+    /// on it has reached the service's callback: an exec loses both. A
+    /// notification centre that is slow to answer is waited for until the
+    /// limit. Where there is none, or it refuses, this returns at once.
+    pub fn deliver(&self, notes: &crate::notify::Notifier) {
+        notes.delivered(self.0.limit);
+    }
+
+    /// Becomes the new version, once one is asked for, with everything saved
+    /// on disk ([`crate::store::flush`]). This returns only if the new
+    /// version couldn't be started: [`Upgrade::asked`] is false again, the
+    /// service goes on as it is, and olo-session can ask again.
+    pub fn become_new_version(&self) {
+        self.0.exec(self.0.turn());
+    }
+}
+
+impl Drop for Upgrade {
+    fn drop(&mut self) {
+        let mut turn = self.0.turn();
+        *turn = Turn::Ended;
+        wait_marked(false);
+        self.0.changed.notify_all();
+    }
+}
+
+impl Shared {
+    fn turn(&self) -> MutexGuard<'_, Turn> {
+        self.turn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn exec(&self, mut turn: MutexGuard<'_, Turn>) {
+        if *turn != Turn::Asked {
+            return;
+        }
+        crate::store::flush();
+        wait_marked(false);
+        tracing::info!("upgraded: becoming the new version");
+        let env: Vec<(&str, String)> = self.hand.iter().map(|(name, fd)| (*name, fd.as_raw_fd().to_string())).collect();
+        for (_, fd) in &self.hand {
+            close_on_exec(fd.as_raw_fd(), false);
+        }
+        let e = exec_new_version_with(&env);
+        for (_, fd) in &self.hand {
+            close_on_exec(fd.as_raw_fd(), true);
+        }
+        tracing::warn!("couldn't become the new version ({e}): going on as this one");
+        *turn = Turn::Running;
+        self.changed.notify_all();
+    }
+}
+
+/// Sets whether `fd` is closed when this process execs. False if it isn't
+/// open.
+fn close_on_exec(fd: RawFd, on: bool) -> bool {
+    // SAFETY: a flag set on a number; one that is no descriptor is refused.
+    unsafe { libc::fcntl(fd, libc::F_SETFD, if on { libc::FD_CLOEXEC } else { 0 }) == 0 }
+}
+
+/// The descriptor the version before this one handed over as `name`
+/// ([`Upgrade::listen`]); None on an ordinary start. It is closed on exec
+/// again and the variable is removed, so no program started from here has
+/// either. The caller checks that it is what it expects.
+///
+/// # Safety
+///
+/// Called as the program starts, while it has no other thread (the
+/// environment is changed) and before it opens anything it keeps (the
+/// descriptor is owned by what this returns, so nothing else here may own
+/// that number). `name` is one that only [`Upgrade`] sets.
+pub unsafe fn handed(name: &str) -> Option<OwnedFd> {
+    let fd: RawFd = std::env::var_os(name)?.to_str().and_then(|v| v.parse().ok()).unwrap_or(-1);
+    // SAFETY: as the caller promises, there is no other thread.
+    unsafe { std::env::remove_var(name) };
+    // SAFETY: open, as setting its flag says, and nothing else's, as the
+    // caller promises.
+    (fd > libc::STDERR_FILENO && close_on_exec(fd, true)).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// The marker's path for [`end_marked`], which can't allocate one.
+static MARKER: AtomicPtr<libc::c_char> = AtomicPtr::new(std::ptr::null_mut());
+
+/// SIGTERM or SIGINT while the marker is there: it goes, and the signal
+/// ends the process as it would have (its handler was taken off as it was
+/// called, `SA_RESETHAND`).
+extern "C" fn end_marked(signal: libc::c_int) {
+    // SAFETY: both are async-signal-safe, and the path is never freed.
+    unsafe {
+        libc::unlink(MARKER.load(Ordering::Acquire));
+        libc::raise(signal);
+    }
+}
+
+/// [`mark_waiting`], for [`Upgrade`]: SIGTERM and SIGINT take the marker
+/// with them while it is there. (Left behind, it would speak for the next
+/// program with this pid.) One that the program handles or ignores already
+/// is left as it is.
+fn wait_marked(on: bool) {
+    if on && MARKER.load(Ordering::Acquire).is_null() {
+        let Ok(path) = CString::new(waiting_marker(std::process::id()).into_os_string().into_vec()) else { return };
+        MARKER.store(path.into_raw(), Ordering::Release);
+    }
+    let (ours, default) = (end_marked as *const () as usize, libc::SIG_DFL);
+    let (from, to) = if on { (default, ours) } else { (ours, default) };
+    if !on {
+        mark_waiting(false);
+    }
+    for signal in [libc::SIGTERM, libc::SIGINT] {
+        // SAFETY: whole sigactions of ours, and a handler that only makes
+        // async-signal-safe calls. The path it reads is set above.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(signal, std::ptr::null(), &mut action) != 0 || action.sa_sigaction != from {
+                continue;
+            }
+            action.sa_sigaction = to;
+            action.sa_flags = if on { libc::SA_RESETHAND } else { 0 };
+            libc::sigemptyset(&mut action.sa_mask);
+            libc::sigaction(signal, &action, std::ptr::null_mut());
+        }
+    }
+    if on {
+        mark_waiting(true);
+    }
 }
 
 #[cfg(test)]
@@ -291,6 +534,47 @@ mod tests {
         drop(hold);
         wait_for_reap(long_pid);
         reaper.join().unwrap();
+    }
+
+    /// olo-session leaves alone a service that says it waits, so one that
+    /// never finishes would stay the old version for good. What it holds
+    /// locked stays locked: Mail's window starts syncing beside the new
+    /// service if it finds that lock free.
+    #[test]
+    fn a_service_that_never_finishes_becomes_the_new_version_at_the_limit() {
+        // The signal and the exec are the whole process's: one of its own.
+        const CHILD: &str = "OLO_KIT_TEST_LIMIT";
+        const HANDED: &str = "OLO_KIT_TEST_LOCK";
+        const CASE: [&str; 3] = ["--exact", "restore::tests::a_service_that_never_finishes_becomes_the_new_version_at_the_limit", "--nocapture"];
+        let Some(old) = std::env::var_os(CHILD).map(PathBuf::from).filter(|_| std::env::args().skip(1).eq(CASE)) else {
+            let dir = tempfile::tempdir().unwrap();
+            let out = Command::new(std::env::current_exe().unwrap()).args(CASE).env(CHILD, dir.path().join("old")).env("XDG_RUNTIME_DIR", dir.path()).output().unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && stdout.contains("1 passed"), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
+            return;
+        };
+        let me = std::process::id();
+        if let Ok(before) = std::fs::read_to_string(&old) {
+            assert_eq!(before, me.to_string(), "another process");
+            assert!(!waiting_marker(me).exists(), "its marker stays");
+            let again = std::fs::File::open(&old).unwrap().try_lock();
+            assert!(matches!(again, Err(std::fs::TryLockError::WouldBlock)), "the lock was let go of");
+            assert!(std::env::var_os(HANDED).is_some(), "the new version isn't told of the lock");
+            return;
+        }
+        std::fs::write(&old, me.to_string()).unwrap();
+        let lock = std::fs::File::open(&old).unwrap();
+        lock.try_lock().unwrap();
+        let (tx, woken) = std::sync::mpsc::channel();
+        let _upgrade = Upgrade::listen_within(Duration::ZERO, vec![(HANDED, lock.into())], move || {
+            let _ = tx.send(());
+        });
+        // SAFETY: a signal to this process, which handles it.
+        unsafe { libc::kill(me as libc::pid_t, libc::SIGURG) };
+        // Told of it, and busy ever after: only the exec ends this.
+        woken.recv_timeout(Duration::from_secs(75)).expect("the service isn't woken");
+        let _ = woken.recv_timeout(Duration::from_secs(75));
+        panic!("still the old version");
     }
 
     /// A child the previous self left (forgotten, as an exec forgets it)

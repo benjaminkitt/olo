@@ -682,6 +682,10 @@ impl FindingKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
     pub pid: i32,
+    /// When it started (clock ticks after boot), which with `pid` says
+    /// which process it is. (None from a supervisor before this field.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<u64>,
     pub name: String,
     pub command: String,
     pub kind: FindingKind,

@@ -37,7 +37,10 @@ use std::{
     time::Instant,
 };
 
-use olo_protocol::{DisplaySettings, KeyboardSettings, NightLightMode, Settings, Shortcut, rescue::NAMESPACE};
+use olo_protocol::{
+    DisplaySettings, KeyboardSettings, NightLightMode, Settings, Shortcut,
+    rescue::{BACKSPACE, DELETE, NAMESPACE},
+};
 use smithay::{desktop::LayerSurface, output::Output};
 use tracing::{info, warn};
 
@@ -94,8 +97,6 @@ const KEY_LEFTSHIFT: u32 = 42;
 const KEY_RIGHTSHIFT: u32 = 54;
 const KEY_LEFTMETA: u32 = 125;
 const KEY_RIGHTMETA: u32 = 126;
-const KEY_DELETE: u32 = 111;
-const KEY_BACKSPACE: u32 = 14;
 
 /// The modifiers held, physically, each of its own bit.
 fn bit(key: u32) -> Option<u8> {
@@ -144,7 +145,7 @@ impl Chord {
             return Fed::Swallow;
         }
         let all = self.held & 3 != 0 && self.held & 12 != 0 && self.held & 48 != 0;
-        if pressed && all && matches!(key, KEY_DELETE | KEY_BACKSPACE) {
+        if pressed && all && matches!(key, DELETE | BACKSPACE) {
             self.swallowing = Some(key);
             return Fed::Rescue;
         }
@@ -252,7 +253,16 @@ pub struct Rescue {
     pub workspace: u32,
     /// The workspace each display showed, by its key.
     pub(crate) before: HashMap<String, u32>,
+    /// The saved modes before Rescue, in case the driver rejects a change.
+    modes: HashMap<String, olo_protocol::Mode>,
     pub since: Instant,
+}
+
+impl Rescue {
+    pub(crate) fn new(real: Settings, workspace: u32, before: HashMap<String, u32>) -> Self {
+        let modes = real.display.outputs.iter().filter_map(|(key, entry)| Some((key.clone(), entry.mode.clone()?))).collect();
+        Self { real, workspace, before, modes, since: Instant::now() }
+    }
 }
 
 impl<B: Backend + 'static> AnvilState<B> {
@@ -289,6 +299,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.hints.close();
         // (A held letter's accents too, and the keys they took: `accents`.)
         self.accents_reset();
+        // (The first key typed in Rescue would be Preferences' new shortcut.)
+        self.cancel_shortcut_recording();
         let real = self.settings.clone();
         let workspace = real.workspace_count.max(1);
         let shown: Vec<Output> = self.space.outputs().cloned().collect();
@@ -323,7 +335,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.set_safe_color(o);
         }
         ACTIVE.store(true, Ordering::Relaxed);
-        self.rescue = Some(Rescue { real, workspace, before, since: Instant::now() });
+        self.rescue = Some(Rescue::new(real, workspace, before));
+        self.keyboard_capture_soon();
         // (Now that Rescue is on: its keys are Olo's own, not the person's commands.)
         self.bind_shortcuts();
         self.brighten_for_rescue();
@@ -341,6 +354,7 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     pub fn leave_rescue(&mut self) {
         let Some(r) = self.rescue.take() else { return };
+        self.keyboard_capture_soon();
         ACTIVE.store(false, Ordering::Relaxed);
         stop_rescue_app();
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
@@ -357,20 +371,31 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         self.apply_settings(r.real);
         for o in &outputs {
-            let saved = self.settings.display.config(&display_key(o), &o.name()).and_then(|c| c.mode);
-            self.set_rescue_mode(o, saved);
+            let (key, name) = (display_key(o), o.name());
+            let saved = self.settings.display.config(&key, &name).and_then(|c| c.mode);
+            let previous = r.modes.get(&key).or_else(|| r.modes.get(&name));
+            if !self.set_rescue_mode(o, saved.as_ref()) && saved.as_ref() != previous {
+                // A new choice gets its first real test here. Keep the old
+                // preference even if memory is too tight to apply it now.
+                self.set_rescue_mode(o, previous);
+                self.settings.display.config_mut(&key, &name).mode = previous.cloned();
+            }
             if let Err(e) = self.apply_color(o) {
                 warn!(output = o.name(), "colours: {e}");
             }
-            if self.settings.display.config(&display_key(o), &o.name()).and_then(|c| c.vrr) == Some(true)
+            if self.settings.display.config(&key, &name).and_then(|c| c.vrr) == Some(true)
                 && let Err(e) = self.backend_data.set_vrr(o, true)
             {
                 warn!(output = o.name(), "VRR: {e}");
             }
         }
+        if let Some(mode) = outputs.iter().find(|o| crate::power::is_internal(&o.name())).and_then(Output::current_mode) {
+            self.panel_mode_chosen(mode);
+        }
         let pointer = self.pointer.current_location();
         crate::shell::fixup_positions(&mut self.space, &self.settings.display, pointer);
         self.rehome_windows();
+        self.lock_outputs_changed();
         // (With the brightness Rescue left.)
         crate::desktop::save_settings(&self.settings);
         self.tell_workspaces();
@@ -383,21 +408,26 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     /// `o` at `mode` (None: its preferred one), if it isn't already.
-    fn set_rescue_mode(&mut self, o: &Output, mode: Option<olo_protocol::Mode>) {
+    fn set_rescue_mode(&mut self, o: &Output, mode: Option<&olo_protocol::Mode>) -> bool {
         let want = match mode {
             Some(m) => smithay::output::Mode { size: (m.width, m.height).into(), refresh: m.refresh },
             None => match o.preferred_mode() {
                 Some(m) => m,
-                None => return,
+                None => return false,
             },
         };
-        if o.current_mode() == Some(want) || !o.modes().contains(&want) {
-            return;
+        if o.current_mode() == Some(want) {
+            return true;
         }
-        match self.backend_data.set_mode(o, want) {
-            Ok(()) => self.backend_data.reset_buffers(o),
-            Err(e) => warn!(output = o.name(), "its mode: {e}"),
+        if !self.backend_data.supports_mode(o, want) {
+            return false;
         }
+        if let Err(e) = self.backend_data.set_mode(o, want) {
+            warn!(output = o.name(), "could not set the display mode: {e}");
+            return false;
+        }
+        self.backend_data.reset_buffers(o);
+        true
     }
 
     /// `o` in SDR, Accurate, without VRR (the safe settings have no
@@ -505,23 +535,23 @@ mod tests {
     fn the_chord_from_any_side_and_its_delete_unseen() {
         let mut c = Chord::default();
         // Delete alone, or with only some of them: nothing.
-        assert_eq!(c.feed(KEY_DELETE, true), Fed::Pass);
-        assert_eq!(c.feed(KEY_DELETE, false), Fed::Pass);
+        assert_eq!(c.feed(DELETE, true), Fed::Pass);
+        assert_eq!(c.feed(DELETE, false), Fed::Pass);
         c.feed(KEY_LEFTCTRL, true);
         c.feed(KEY_RIGHTSHIFT, true);
-        assert_eq!(c.feed(KEY_DELETE, true), Fed::Pass);
-        assert_eq!(c.feed(KEY_DELETE, false), Fed::Pass);
+        assert_eq!(c.feed(DELETE, true), Fed::Pass);
+        assert_eq!(c.feed(DELETE, false), Fed::Pass);
         // With Super too (either side): Rescue, and its Delete's going
         // up seen by nobody.
         c.feed(KEY_RIGHTMETA, true);
-        assert_eq!(c.feed(KEY_DELETE, true), Fed::Rescue);
-        assert_eq!(c.feed(KEY_DELETE, false), Fed::Swallow);
+        assert_eq!(c.feed(DELETE, true), Fed::Rescue);
+        assert_eq!(c.feed(DELETE, false), Fed::Swallow);
         // A Mac's delete (Backspace) does too.
-        assert_eq!(c.feed(KEY_BACKSPACE, true), Fed::Rescue);
-        assert_eq!(c.feed(KEY_BACKSPACE, false), Fed::Swallow);
+        assert_eq!(c.feed(BACKSPACE, true), Fed::Rescue);
+        assert_eq!(c.feed(BACKSPACE, false), Fed::Swallow);
         // Let go of Shift: not any more.
         c.feed(KEY_RIGHTSHIFT, false);
-        assert_eq!(c.feed(KEY_DELETE, true), Fed::Pass);
+        assert_eq!(c.feed(DELETE, true), Fed::Pass);
     }
 
     #[test]
@@ -564,7 +594,7 @@ mod tests {
     #[test]
     #[ignore]
     fn rescue_cost() {
-        let keys = [KEY_LEFTCTRL, 30, 31, KEY_LEFTSHIFT, 32, KEY_DELETE, 14, 57];
+        let keys = [KEY_LEFTCTRL, 30, 31, KEY_LEFTSHIFT, 32, DELETE, 14, 57];
         let mut c = Chord::default();
         let n = 10_000_000u32;
         let t = std::time::Instant::now();

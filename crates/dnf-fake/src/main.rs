@@ -67,6 +67,8 @@ struct Pkg {
     reason: String,
     changelog: Vec<(i64, String, String)>,
     requires: Vec<String>,
+    /// The names it provides besides its own.
+    provides: Vec<String>,
 }
 
 impl Pkg {
@@ -82,6 +84,9 @@ impl Pkg {
     fn matches(&self, spec: &str) -> bool {
         let nvr = format!("{}-{}-{}", self.name, self.version, self.release);
         spec == self.name || spec == self.key() || spec == self.nevra() || spec == nvr || spec == format!("{}-{}", self.name, self.evr()) || spec == "*"
+    }
+    fn provides(&self, name: &str) -> bool {
+        name == self.name || self.provides.iter().any(|p| p == name)
     }
     fn attrs(&self, wanted: &[String], installed: bool) -> Attrs {
         let mut a = Attrs::new();
@@ -112,7 +117,10 @@ impl Pkg {
                 "id" => val(1i32),
                 "changelogs" => val(self.changelog.clone()),
                 "requires" => val(self.requires.clone()),
-                "provides" => val(vec![format!("{} = {}", self.name, self.evr()), format!("{}({}) = {}", self.name, if self.arch == "noarch" { "noarch" } else { "x86-64" }, self.evr())]),
+                "provides" => {
+                    let own = [format!("{} = {}", self.name, self.evr()), format!("{}({}) = {}", self.name, if self.arch == "noarch" { "noarch" } else { "x86-64" }, self.evr())];
+                    val(own.into_iter().chain(self.provides.iter().map(|p| format!("{p} = {}", self.evr()))).collect::<Vec<_>>())
+                }
                 "obsoletes" | "conflicts" | "recommends" | "suggests" | "enhances" | "supplements" | "requires_pre" | "files" => val(Vec::<String>::new()),
                 _ => continue,
             };
@@ -155,6 +163,8 @@ fn pkg(name: &str, vr: &str, arch: &str, repo: &str, summary: &str, kb: u64, ins
         reason: "User".into(),
         changelog: Vec::new(),
         requires: vec!["glibc".into()],
+        // (Fedora's vim-enhanced provides vim.)
+        provides: if name == "vim-enhanced" { vec!["vim".into()] } else { Vec::new() },
     }
 }
 
@@ -745,8 +755,11 @@ impl RpmI {
         let scope = opt_str(&options, "scope").unwrap_or_else(|| "all".into());
         let patterns = opt_strs(&options, "patterns");
         let repos = opt_strs(&options, "repo");
+        let provided = opt_strs(&options, "whatprovides");
         let m = lock(&self.0.model);
-        let wanted = |p: &Pkg| (patterns.is_empty() || patterns.iter().any(|s| p.matches(s))) && (repos.is_empty() || repos.contains(&p.repo));
+        let wanted = |p: &Pkg| {
+            (patterns.is_empty() || patterns.iter().any(|s| p.matches(s))) && (repos.is_empty() || repos.contains(&p.repo)) && (provided.is_empty() || provided.iter().any(|n| p.provides(n)))
+        };
         let mut out: Vec<(Pkg, bool)> = Vec::new();
         match scope.as_str() {
             "installed" => out.extend(m.installed.iter().filter(|p| wanted(p)).map(|p| (p.clone(), true))),

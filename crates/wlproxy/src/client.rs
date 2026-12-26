@@ -230,8 +230,8 @@ pub struct Client {
     /// `split::gate` and filling id gaps left by sides on the main
     /// connection: libwayland rejects any new id more than one past this).
     highest_up: u32,
-    /// This program has split a window onto a side connection at least once
-    /// on this upstream connection (so program ids may have gaps on main).
+    /// The program has split off a window. Ids used only on the side can
+    /// leave gaps on main even after the side closes and main reconnects.
     split_used: bool,
     /// Requests waiting to be passed on.
     queue: VecDeque<Msg>,
@@ -1467,7 +1467,6 @@ impl Client {
         self.s_down.clear();
         self.fresh.clear();
         self.highest_up = 1;
-        self.split_used = false;
         if let Some(x) = self.xlate.as_mut() {
             x.reset();
         }
@@ -1563,6 +1562,10 @@ impl Client {
                 | "xdg_activation_token_v1"
                 | "wp_drm_lease_v1"
                 | "wp_drm_lease_request_v1" => self.zombify(id),
+                // The keyboard was the program's own only with that
+                // app_server. The next one says `active` if it is again,
+                // and nothing at all where the person refuses.
+                "zwp_keyboard_shortcuts_inhibitor_v1" => self.send_down(Msg::new(id, event(iface, "inactive"), vec![])),
                 _ if id >= SERVER_START => self.zombify(id),
                 _ => {}
             }
@@ -2567,16 +2570,19 @@ mod tests {
         fn new() -> Input {
             let (client, down, up, disp, reg) = setup_live_with_registry();
             let mut p = Input { client, down, up, kinds: HashMap::from([(1, disp), (2, reg)]), heard: Vec::new() };
-            let globals: [(u32, &[u8], u32); 4] = [(1, b"wl_compositor", 4), (2, b"wl_seat", 7), (3, b"zwp_text_input_manager_v3", 1), (4, b"wl_data_device_manager", 3)];
-            p.server(globals.iter().map(|&(name, iface, version)| Msg::new(2, event(reg, "global"), vec![Arg::Uint(name), Arg::Str(Some(iface.to_vec())), Arg::Uint(version)])).collect());
-            p.program(
-                globals
-                    .iter()
-                    .zip(3..)
-                    .map(|(&(name, iface, version), id)| Msg::new(2, request(reg, "bind"), vec![Arg::Uint(name), Arg::Str(Some(iface.to_vec())), Arg::Uint(version), Arg::NewId(id)]))
-                    .collect(),
-            );
+            let globals: [(&[u8], u32); 4] = [(b"wl_compositor", 4), (b"wl_seat", 7), (b"zwp_text_input_manager_v3", 1), (b"wl_data_device_manager", 3)];
+            for ((iface, version), id) in globals.into_iter().zip(3..) {
+                p.bind(iface, version, id);
+            }
             p
+        }
+
+        /// app_server has a global, which the program binds as `id`.
+        fn bind(&mut self, iface: &[u8], version: u32, id: u32) {
+            let reg = self.kinds[&2];
+            let global = || vec![Arg::Uint(id), Arg::Str(Some(iface.to_vec())), Arg::Uint(version)];
+            self.server(vec![Msg::new(2, event(reg, "global"), global())]);
+            self.program(vec![Msg::new(2, request(reg, "bind"), global().into_iter().chain([Arg::NewId(id)]).collect())]);
         }
 
         /// The program's requests, read by the proxy.
@@ -2716,6 +2722,21 @@ mod tests {
         assert_eq!(to(10), [leave], "the drag over A, which the program destroyed, ends with its data device's leave");
         assert_eq!(to(11), [leave], "so does a drag whose enter came while A's destroy was on its way");
         assert_eq!(to(12), [] as [u16; 0], "a drag that has left heard a second leave");
+    }
+
+    /// A window whose keys were all its own hears that they no longer are
+    /// as app_server goes. The next one says `active` where they are
+    /// again, and nothing where the person refuses. (After a crash they
+    /// are asked again.) The window went on taking Olo's keys for its own.
+    #[test]
+    fn keyboard_capture_ends_with_the_app_server_that_gave_it() {
+        let mut p = Input::new();
+        p.bind(b"zwp_keyboard_shortcuts_inhibit_manager_v1", 1, 7);
+        p.program(vec![p.make("create_surface", 8)]);
+        p.program(vec![p.req(7, "inhibit_shortcuts", vec![Arg::NewId(9), Arg::Object(8), Arg::Object(4)])]);
+        p.server(vec![p.ev(9, "active", vec![])]);
+        let told: Vec<u16> = p.restart().iter().filter(|m| m.id == 9).map(|m| m.op).collect();
+        assert_eq!(told, [event(p.kinds[&9], "inactive")]);
     }
 
     /// When app_server goes away, only a device the program still has

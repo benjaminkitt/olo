@@ -299,7 +299,7 @@ pub struct System {
     pub privileged: bool,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Sample {
     /// When (seconds since the sampler started).
     pub at: f64,

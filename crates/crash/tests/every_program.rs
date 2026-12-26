@@ -26,14 +26,20 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 /// helper, Token Manager's own, and the DiskBackup host service there.
 const ON_A_HOST: [&str; 3] = ["crates/rex-link/src/main.rs", "crates/pool/src/bin/olo-pool-host.rs", "crates/diskbackup/src/bin/olo-diskbackup-host.rs"];
 
-/// Programs whose main first hands one mode to code that must start with
-/// nothing set up, then installs the report before anything else for
-/// every other: Agent Armada's daemon is also each sandbox's first
-/// process (`sandbox-init`, the init of the sandbox's own process
-/// namespace), which forks before any thread, and which the report's
-/// handlers would open to an agent's `kill -ABRT 1` and its journal
-/// to the host's.
-const INIT_FIRST: [&str; 1] = ["apps/armadad/src/main.rs"];
+/// Programs whose main does one thing that must come before anything is
+/// set up, then installs the report before anything else.
+///
+/// Agent Armada's daemon hands one mode to other code: it is also each
+/// sandbox's first process (`sandbox-init`, the init of the sandbox's own
+/// process namespace), which forks before any thread, and which the
+/// report's handlers would open to an agent's `kill -ABRT 1` and its
+/// journal to the host's.
+///
+/// olo-session takes the pipe olo-login started it with
+/// (`olo_system::fds::exec_failed`). It knows the pipe only by its number,
+/// which could name another file once the program has opened one, and
+/// `install` opens the journal's socket where stderr goes nowhere.
+const INIT_FIRST: [&str; 2] = ["apps/armadad/src/main.rs", "crates/session/src/main.rs"];
 
 #[test]
 fn every_program_installs_it_first() {
@@ -54,13 +60,17 @@ fn every_program_installs_it_first() {
             continue;
         }
         if INIT_FIRST.contains(&rel.as_str()) {
-            // (The hand-off, then the report, in this main: nothing else first.)
+            // (That one thing, then the report, in this main: nothing else first.)
             let body: Vec<&str> = text.lines().skip(at + 1).map(str::trim).take_while(|l| !l.starts_with("fn ")).collect();
-            let handed_off_first = body
-                .iter()
-                .position(|l| *l == "olo_crash::install();")
-                .is_some_and(|i| body[..i].iter().any(|l| l.contains("\"sandbox-init\"")) && !body[..i].iter().any(|l| l.contains("tracing") || l.contains("set_var")));
-            if !handed_off_first {
+            let as_it_should = body.iter().position(|l| *l == "olo_crash::install();").is_some_and(|i| {
+                let before = &body[..i];
+                if rel == "crates/session/src/main.rs" {
+                    before.iter().filter(|l| !l.is_empty() && !l.starts_with("//")).eq(&["let failed = unsafe { olo_system::fds::exec_failed() };"])
+                } else {
+                    before.iter().any(|l| l.contains("\"sandbox-init\"")) && !before.iter().any(|l| l.contains("tracing") || l.contains("set_var"))
+                }
+            });
+            if !as_it_should {
                 missing.push(rel);
             }
             continue;

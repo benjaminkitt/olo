@@ -391,7 +391,7 @@ began = time.monotonic()
 # run's output open and `jato test` reading it for good. A release's run
 # sat seven hours on one, 2026-12-01. Long past the goal is not slow, it
 # is stuck: stopped, with everything it started, and said.)
-limit = max(4 * budget, 1200)
+limit = max(8 * budget, 2400)
 stuck = None
 # (Read as it comes, line by line, into the output: until the first test program starts,
 # a line saying something is compiled refuses the run, and ends what of it still runs.

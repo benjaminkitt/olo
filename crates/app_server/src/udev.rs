@@ -89,6 +89,7 @@ use smithay_drm_extras::{
 };
 use tracing::{debug, error, info, trace, warn};
 
+mod seen_monitors;
 mod shared_probe;
 #[cfg(test)]
 mod sleep_tests;
@@ -166,6 +167,9 @@ pub struct UdevData {
     /// Remote Desktop's display, while a device is connected
     /// (`remote_screen`).
     remote: Option<remote_screen::RemoteScreen>,
+    /// The monitor last seen on each connector, for one that comes back
+    /// without its EDID (`seen_monitors`).
+    seen_monitors: seen_monitors::SeenMonitors,
 }
 
 #[path = "udev_remote.rs"]
@@ -1595,6 +1599,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
                 thread_senders,
                 dormant: HashMap::new(),
                 remote: None,
+                seen_monitors: seen_monitors::SeenMonitors::load(crate::layout::monitors_path()),
             };
             let mut state = AnvilState::init(display, event_loop.handle(), data, true, running).map_err(|why| error!("{why}"))?;
             // (Before any display is set up: settings from before Olo fitted
@@ -2151,6 +2156,36 @@ impl PendingOutputs {
     }
 }
 
+/// Displays set up without an EDID, still looked at for one
+/// (`look_for_edid`).
+#[derive(Default)]
+struct Unidentified {
+    /// Each one's connector, the connector's name, and since when.
+    displays: Vec<(connector::Handle, String, Instant)>,
+    /// What looks at them all, while there are any.
+    timer: Option<RegistrationToken>,
+}
+
+impl Unidentified {
+    fn gone(&mut self, handle: connector::Handle) {
+        self.displays.retain(|(h, ..)| *h != handle);
+    }
+
+    /// Those whose EDID `read` finds now, each with the output it is for:
+    /// the one `shown` on its connector. One that shows nothing any more,
+    /// or has been looked at for a minute, is let go.
+    fn told<T>(&mut self, shown: impl Fn(&str) -> Option<Output>, mut read: impl FnMut(connector::Handle, &Output) -> Option<T>) -> Vec<(Output, T)> {
+        let mut told = Vec::new();
+        self.displays.retain(|(handle, name, since)| {
+            let Some(output) = shown(name).filter(|_| since.elapsed() < Duration::from_secs(60)) else { return false };
+            let Some(found) = read(*handle, &output) else { return true };
+            told.push((output, found));
+            false
+        });
+        told
+    }
+}
+
 struct BackendData {
     pending_outputs: PendingOutputs,
     surfaces: HashMap<crtc::Handle, SurfaceData>,
@@ -2174,9 +2209,7 @@ struct BackendData {
     /// (`connector_connected` waits for its EDID).
     identifying: HashMap<connector::Handle, Instant>,
     output_setup: OutputSetup,
-    /// Displays set up by their connector after that wait, still looked
-    /// at for their EDID (`look_for_edid`): connector, its screen, since.
-    unidentified: Vec<(connector::Handle, crtc::Handle, String, Instant)>,
+    unidentified: Unidentified,
     covered: CoveredTiles,
     /// The card is being looked at again by itself, a display having
     /// left it (`look_again`): which of `LOOKS_AFTER_LEAVING` is next,
@@ -2708,7 +2741,7 @@ impl AnvilState<UdevData> {
                 ctm: Default::default(),
                 identifying: HashMap::new(),
                 output_setup: Default::default(),
-                unidentified: Vec::new(),
+                unidentified: Unidentified::default(),
             },
         );
 
@@ -2722,28 +2755,24 @@ impl AnvilState<UdevData> {
     /// still to be looked at (for a minute at most).
     fn look_for_edid(&mut self, node: DrmNode) -> bool {
         let Some(device) = self.backend_data.backends.get_mut(&node) else { return false };
-        device.unidentified.retain(|(_, crtc, _, since)| device.surfaces.contains_key(crtc) && since.elapsed() < Duration::from_secs(60));
-        let mut told = Vec::new();
-        device.unidentified.retain(|(handle, crtc, name, _)| {
-            let info = display_info::for_connector(device.drm_output_manager.device(), *handle);
-            let found = info
-                .as_ref()
+        let drm = device.drm_output_manager.device();
+        let shown = |name: &str| device.surfaces.values().map(|s| &s.output).find(|o| o.name() == name).cloned();
+        let told = device.unidentified.told(shown, |handle, output| {
+            let who = display_info::for_connector(drm, handle)
                 .and_then(|i| Some((i.make()?, i.model()?, i.serial()?)))
-                .or_else(|| olo_system::edid::for_connector(name).map(|e| (e.maker, e.model.unwrap_or_default(), e.serial.unwrap_or_default())));
-            match found {
-                Some(who) => {
-                    told.push((*crtc, who));
-                    false
-                }
-                None => true,
-            }
+                .or_else(|| output.user_data().get::<crate::power::DrmConnector>()?.edid().map(|e| (e.maker, e.model.unwrap_or_default(), e.serial.unwrap_or_default())))?;
+            // (The modes listed now. Those it was set up with may be the
+            // kernel's own, for a monitor without an EDID.)
+            Some((who, drm.get_connector(handle, false).map(|c| c.modes().to_vec()).unwrap_or_default()))
         });
-        let more = !device.unidentified.is_empty();
-        for (crtc, (make, model, serial)) in told {
-            let output = self.backend_data.backends.get(&node).and_then(|d| d.surfaces.get(&crtc)).map(|s| s.output.clone());
-            if let Some(output) = output {
-                self.display_identified(&output, make, model, serial);
-            }
+        let more = !device.unidentified.displays.is_empty();
+        if !more {
+            device.unidentified.timer = None;
+        }
+        for (output, (who, modes)) in told {
+            self.backend_data.seen_monitors.saw(&output.name(), &who, &modes);
+            let (make, model, serial) = who;
+            self.display_identified(&output, make, model, serial);
         }
         more
     }
@@ -2756,7 +2785,20 @@ impl AnvilState<UdevData> {
             return;
         }
         match device.drm_output_manager.device().get_connector(handle, false) {
-            Ok(info) if info.state() == connector::State::Connected => self.connector_connected(node, info, crtc),
+            Ok(info) if info.state() == connector::State::Connected => {
+                self.connector_connected(node, info, crtc);
+                // The display was set up only now, after the wait, so the
+                // displays are settled as a scan settles them: the display
+                // takes its saved place, the main display is followed, and
+                // the windows that left it when it was unplugged come back
+                // to it. On a wake from display sleep nothing else did
+                // this. The wake settled the displays before this one was
+                // set up, so the monitor stayed beside the others and its
+                // windows stayed on the built-in panel.
+                if self.backend_data.backends.get(&node).is_some_and(|d| !d.identifying.contains_key(&handle) && d.surfaces.contains_key(&crtc)) {
+                    self.displays_settled();
+                }
+            }
             _ => {
                 device.identifying.remove(&handle);
             }
@@ -2776,7 +2818,7 @@ impl AnvilState<UdevData> {
     fn set_up_connector(&mut self, node: DrmNode, connector: connector::Info, crtc: crtc::Handle, tile_only: Option<crate::tiles::Tile>) -> Option<DrmMode> {
         let device = self.backend_data.backends.get_mut(&node)?;
         let handle = connector.handle();
-        let output_name = format!("{}-{}", connector.interface().as_str(), connector.interface_id());
+        let port = crate::power::DrmConnector { card: libc::minor(node.dev_id()), name: format!("{}-{}", connector.interface().as_str(), connector.interface_id()) };
         let drm_device = device.drm_output_manager.device();
 
         let non_desktop = drm_device
@@ -2799,13 +2841,15 @@ impl AnvilState<UdevData> {
         if !non_desktop && !device.pending_outputs.setup_now(handle, self.backend_data.displays_off) {
             return None;
         }
+        let output_name = if non_desktop { port.name.clone() } else { self.backend_data.seen_monitors.output_name(&port.name, port.card) };
         info!(?crtc, "Trying to setup connector {}", output_name,);
         let display_info = display_info::for_connector(drm_device, connector.handle());
         // The kernel's copy of the EDID when the DRM route gives nothing
         // (Apple Silicon's DCP).
-        let edid = olo_system::edid::for_connector(&output_name);
+        let sysfs = port.edid_bytes();
+        let edid = sysfs.as_deref().and_then(olo_system::edid::parse);
         // Its colours and light, and whether it takes HDR (`color`).
-        let display_color = edid_blob(drm_device, connector.handle()).or_else(|| olo_system::edid::bytes_for_connector(&output_name)).map(|b| olo_system::edid::color(&b)).unwrap_or_default();
+        let display_color = edid_blob(drm_device, connector.handle()).or(sysfs).map(|b| olo_system::edid::color(&b)).unwrap_or_default();
         let takes_hdr = connector_takes_hdr(drm_device, connector.handle());
         // A test seat's display (vkms) may pretend to be wide or HDR, as a
         // headless screen does (`OLO_HEADLESS_COLOR`): its connector takes
@@ -2822,7 +2866,12 @@ impl AnvilState<UdevData> {
         // or none. Windows coming back wait for it meanwhile. (A built-in
         // panel may have none to give.)
         let internal = matches!(connector.interface(), connector::Interface::EmbeddedDisplayPort | connector::Interface::LVDS | connector::Interface::DSI);
-        if display_info.is_none() && edid.is_none() && !internal {
+        // The monitor last seen on this connector, when it gives no EDID
+        // after the wait but its connector lists that monitor's modes
+        // (`seen_monitors`).
+        let mut recalled = None;
+        let told = display_info.is_some() || edid.is_some();
+        if !told && !internal {
             let since = *device.identifying.entry(connector.handle()).or_insert_with(Instant::now);
             if since.elapsed() < IDENTIFY_WAIT {
                 let handle = connector.handle();
@@ -2832,21 +2881,30 @@ impl AnvilState<UdevData> {
                 });
                 return None;
             }
-            warn!(connector = output_name, "no EDID after {IDENTIFY_WAIT:?}: set up by its connector, looking for it still");
-            device.unidentified.push((connector.handle(), crtc, output_name.clone(), Instant::now()));
-            let _ = self.handle.insert_source(Timer::from_duration(Duration::from_millis(500)), move |_, _, data| {
-                if data.look_for_edid(node) { TimeoutAction::ToDuration(Duration::from_millis(500)) } else { TimeoutAction::Drop }
-            });
-        }
-        if device.identifying.remove(&connector.handle()).is_some() {
+            // Leases use bare connector names, which can also belong to
+            // desktop monitors on other cards.
+            if !non_desktop {
+                recalled = self.backend_data.seen_monitors.recall(&output_name, connector.modes());
+                match &recalled {
+                    Some((make, model, serial)) => {
+                        info!(connector = output_name, make, model, serial, "no EDID after {IDENTIFY_WAIT:?}: set up as the monitor last on this connector, whose modes it lists")
+                    }
+                    None => warn!(connector = output_name, "no EDID after {IDENTIFY_WAIT:?}: set up by its connector, looking for it still"),
+                }
+            }
+        } else if device.identifying.contains_key(&connector.handle()) {
             info!(connector = output_name, "the display told who it is");
         }
+        device.identifying.remove(&connector.handle());
 
         let make = display_info.as_ref().and_then(|info| info.make()).or_else(|| edid.as_ref().map(|e| e.maker.clone())).unwrap_or_else(|| "Unknown".into());
 
         let model = display_info.as_ref().and_then(|info| info.model()).or_else(|| edid.as_ref().and_then(|e| e.model.clone())).unwrap_or_else(|| "Unknown".into());
 
         let serial_number = display_info.as_ref().and_then(|info| info.serial()).or_else(|| edid.as_ref().and_then(|e| e.serial.clone())).unwrap_or_else(|| "Unknown".into());
+        // (No EDID: the monitor last seen on the connector, if it lists that
+        // monitor's modes.)
+        let (make, model, serial_number) = recalled.clone().unwrap_or((make, model, serial_number));
 
         if non_desktop {
             info!("Connector {} is non-desktop, setting up for leasing", output_name);
@@ -2857,6 +2915,10 @@ impl AnvilState<UdevData> {
             None
         } else {
             let key = olo_protocol::display_key(&output_name, &make, &model, &serial_number);
+            // (Remembered for when it comes back without its EDID.)
+            if told && !internal {
+                self.backend_data.seen_monitors.saw(&output_name, &(make.clone(), model.clone(), serial_number.clone()), connector.modes());
+            }
             let config = self.settings.display.config(&key, &output_name);
             let (phys_w, phys_h) = connector.size().unwrap_or((0, 0));
             let physical = PhysicalProperties { size: (phys_w as i32, phys_h as i32).into(), subpixel: connector.subpixel().into(), make, model, serial_number };
@@ -2885,6 +2947,7 @@ impl AnvilState<UdevData> {
             output.change_current_state(None, Some(transform), Some(smithay::output::Scale::Fractional(scale)), Some(position));
 
             output.user_data().insert_if_missing(|| UdevOutputId { crtc, device_id: node });
+            output.user_data().insert_if_missing(|| port);
 
             #[cfg(feature = "debug")]
             let fps_element = self.backend_data.fps_texture.clone().map(FpsElement::new);
@@ -3014,6 +3077,20 @@ impl AnvilState<UdevData> {
             let shown = surface.output.clone();
             device.surfaces.insert(crtc, surface);
             device.covered.forget(handle);
+            if !told && !internal {
+                if recalled.is_some() {
+                    crate::desktop::guess_monitor(&shown);
+                }
+                device.unidentified.displays.push((handle, shown.name(), Instant::now()));
+                if device.unidentified.timer.is_none() {
+                    let every = Duration::from_millis(500);
+                    let timer = self.handle.insert_source(Timer::from_duration(every), move |_, _, data| if data.look_for_edid(node) { TimeoutAction::ToDuration(every) } else { TimeoutAction::Drop });
+                    device.unidentified.timer = timer.ok();
+                }
+            } else if self.monitor_confirmed(&shown, &key) {
+                // (Whoever set this display up settles the displays first.)
+                self.handle.insert_idle(|state| state.rehome_windows());
+            }
             // (Its variable refresh rate, if the person turned it on.)
             if self.settings.display.config(&crate::desktop::display_key(&shown), &shown.name()).and_then(|c| c.vrr) == Some(true)
                 && let Err(e) = self.backend_data.set_vrr(&shown, true)
@@ -3157,6 +3234,7 @@ impl AnvilState<UdevData> {
         };
 
         device.identifying.remove(&connector.handle());
+        device.unidentified.gone(connector.handle());
         device.output_setup.forget(connector.handle());
         device.covered.forget(connector.handle());
         if let Some(pos) = device.non_desktop_connectors.iter().position(|(handle, _)| *handle == connector.handle()) {
@@ -3327,6 +3405,9 @@ impl AnvilState<UdevData> {
             }
 
             self.handle.remove(backend_data.registration_token);
+            if let Some(timer) = backend_data.unidentified.timer.take() {
+                self.handle.remove(timer);
+            }
 
             debug!("Dropping device");
         }

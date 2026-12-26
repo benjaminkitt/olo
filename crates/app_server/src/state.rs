@@ -54,7 +54,7 @@ use smithay::{
         image_capture_source::{
             ImageCaptureSource, ImageCaptureSourceHandler, ImageCaptureSourceState, OutputCaptureSourceHandler, OutputCaptureSourceState, ToplevelCaptureSourceHandler, ToplevelCaptureSourceState,
         },
-        image_copy_capture::{BufferConstraints, Frame, ImageCopyCaptureHandler, ImageCopyCaptureState, Session, SessionRef},
+        image_copy_capture::{BufferConstraints, Frame, FrameRef, ImageCopyCaptureHandler, ImageCopyCaptureState, Session, SessionRef},
         input_method::{InputMethodHandler, InputMethodManagerState, PopupSurface},
         keyboard_shortcuts_inhibit::{KeyboardShortcutsInhibitHandler, KeyboardShortcutsInhibitState, KeyboardShortcutsInhibitor},
         output::{OutputHandler, OutputManagerState},
@@ -285,6 +285,7 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub ext_data_control_state: smithay::wayland::selection::ext_data_control::DataControlState,
     pub seat_state: SeatState<AnvilState<BackendData>>,
     pub keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState,
+    pub(crate) keyboard_capture: crate::keyboard_capture::Capture,
     /// ext-idle-notify: programs told when the person goes idle and comes
     /// back (Chrome's and Electron apps' presence, idle detection).
     pub idle_notifier_state: smithay::wayland::idle_notify::IdleNotifierState<AnvilState<BackendData>>,
@@ -759,6 +760,7 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
         }
         // A letter's accents are its field's alone (`accents`).
         self.accents_focus(wl_surface.as_deref());
+        self.keyboard_capture_soon();
         let dh = &self.display_handle;
 
         let focus = wl_surface.and_then(|s| dh.get_client(s.id()).ok());
@@ -876,11 +878,11 @@ impl<BackendData: Backend> KeyboardShortcutsInhibitHandler for AnvilState<Backen
     }
 
     fn new_inhibitor(&mut self, inhibitor: KeyboardShortcutsInhibitor) {
-        // Just grant the wish for everyone
-        inhibitor.activate();
-        // (A group waiting for its second key isn't finished in a window
-        // that takes every key for itself.)
-        self.chord_let_go();
+        self.keyboard_capture_asked(inhibitor);
+    }
+
+    fn inhibitor_destroyed(&mut self, inhibitor: KeyboardShortcutsInhibitor) {
+        self.keyboard_capture_withdrawn(&inhibitor);
     }
 }
 
@@ -1706,6 +1708,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 }
 
+impl<BackendData: Backend> AnvilState<BackendData> {
+    /// Drop the capture sessions whose client destroyed them. One with a
+    /// frame still to come stays until then (`tick`, `Captures::ended`).
+    pub(crate) fn forget_ended_captures(&mut self) {
+        self.image_copy_capture_state.cleanup();
+        self.sight_changed |= self.captures.forget_ended();
+    }
+}
+
 impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
     fn image_copy_capture_state(&mut self) -> &mut ImageCopyCaptureState {
         &mut self.image_copy_capture_state
@@ -1722,9 +1733,8 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
         self.sight_changed = true;
     }
 
-    fn session_destroyed(&mut self, session: SessionRef) {
-        self.captures.remove(&session);
-        self.sight_changed = true;
+    fn session_destroyed(&mut self, _: SessionRef) {
+        self.forget_ended_captures();
     }
 
     fn frame(&mut self, session: &SessionRef, frame: Frame) {
@@ -1732,6 +1742,11 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
         // resting looks now.
         self.captures.queue(session, frame);
         self.backend_data.wake(None);
+    }
+
+    fn frame_aborted(&mut self, frame: FrameRef) {
+        self.captures.take_back(&frame);
+        self.forget_ended_captures();
     }
 
     /// The cursor on a screen, apart (the portal's cursor as metadata);
@@ -1750,8 +1765,8 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
         self.backend_data.wake(None);
     }
 
-    fn cursor_session_destroyed(&mut self, session: smithay::wayland::image_copy_capture::CursorSessionRef) {
-        self.captures.remove_cursor(&session);
+    fn cursor_session_destroyed(&mut self, _: smithay::wayland::image_copy_capture::CursorSessionRef) {
+        self.forget_ended_captures();
     }
 
     fn cursor_frame(&mut self, session: &smithay::wayland::image_copy_capture::CursorSessionRef, frame: Frame) {
@@ -1993,6 +2008,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             ext_data_control_state,
             seat_state,
             keyboard_shortcuts_inhibit_state,
+            keyboard_capture: Default::default(),
             idle_notifier_state,
             shm_state,
             viewporter_state,
@@ -2686,8 +2702,6 @@ pub trait Backend {
     fn wake(&mut self, _outputs: Option<&[Output]>) {}
     fn early_import(&mut self, surface: &WlSurface);
     fn update_led_state(&mut self, led_state: LedState);
-    /// Switch `output` to `mode` (one of `output.modes()`), updating the
-    /// output's current mode on success.
     /// Turn the screens off (DPMS) for idleness, or back on.
     fn set_displays_on(&mut self, _on: bool) {}
     /// Turn one screen off, or back on: the built-in panel at the bottom
@@ -2709,6 +2723,13 @@ pub trait Backend {
     fn set_vrr(&mut self, _output: &Output, _on: bool) -> Result<(), String> {
         Err("this display can't vary its refresh rate".into())
     }
+    /// Modes ConfigureOutput can ask for. A virtual display may also
+    /// take the exact size of the window showing it.
+    fn supports_mode(&self, output: &Output, mode: smithay::output::Mode) -> bool {
+        output.modes().contains(&mode)
+    }
+    /// Switch `output` to `mode`, one [`Backend::supports_mode`] allows,
+    /// and make it the output's current mode.
     fn set_mode(&mut self, _output: &Output, _mode: smithay::output::Mode) -> Result<(), String> {
         Err("This display's resolution can't be changed.".into())
     }

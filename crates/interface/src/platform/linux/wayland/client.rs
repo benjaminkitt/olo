@@ -35,6 +35,7 @@ use wayland_protocols::ext::session_lock::v1::client::{ext_session_lock_manager_
 use wayland_protocols::wp::cursor_shape::v1::client::{wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1};
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
 use wayland_protocols::wp::idle_inhibit::zv1::client::{zwp_idle_inhibit_manager_v1, zwp_idle_inhibitor_v1};
+use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{zwp_keyboard_shortcuts_inhibit_manager_v1, zwp_keyboard_shortcuts_inhibitor_v1};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1;
 use wayland_protocols::wp::pointer_gestures::zv1::client::{zwp_pointer_gesture_pinch_v1, zwp_pointer_gesture_swipe_v1, zwp_pointer_gestures_v1};
 use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::{ContentHint, ContentPurpose};
@@ -117,6 +118,8 @@ pub struct Globals {
     pub text_input_manager: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
     /// Olo: keeping the screen awake while a window shows (a video).
     pub idle_inhibit_manager: Option<zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1>,
+    /// Olo: for `Window::set_keyboard_capture`.
+    pub shortcuts_inhibit_manager: Option<zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1>,
     /// Olo: pinches (a touchpad's, a touch screen's as app_server makes
     /// them).
     pub pointer_gestures: Option<zwp_pointer_gestures_v1::ZwpPointerGesturesV1>,
@@ -167,6 +170,7 @@ impl Globals {
             session_lock_manager: globals.bind(&qh, 1..=1, ()).ok(),
             text_input_manager: globals.bind(&qh, 1..=1, ()).ok(),
             idle_inhibit_manager: globals.bind(&qh, 1..=1, ()).ok(),
+            shortcuts_inhibit_manager: globals.bind(&qh, 1..=1, ()).ok(),
             pointer_gestures: globals.bind(&qh, 1..=3, ()).ok(),
             xdg_output_manager: globals.bind(&qh, 3..=3, ()).ok(),
             subcompositor: globals.bind(&qh, 1..=1, ()).ok(),
@@ -1513,16 +1517,12 @@ impl LinuxClient for WaylandClient {
             }
             _ => None,
         };
-        // Olo: a lock surface covers an output (by name, or the first)
-        // of the session's lock.
+        // The output may have gone while the window's looper started.
+        // Another output with the same name has its own lock window.
         let session_lock = if params.kind == crate::WindowKind::SessionLock {
             let lock = state.session_lock.clone().context("lock_session first")?;
-            let output = state
-                .outputs
-                .iter()
-                .find(|(_, o)| params.session_lock_output.is_none() || o.name == params.session_lock_output)
-                .and_then(|(id, _)| state.wl_outputs.get(id).cloned())
-                .context("no such output")?;
+            let arrival = params.session_lock_output.context("missing lock output")?;
+            let output = state.outputs.iter().find(|(_, o)| o.arrival == arrival).and_then(|(id, _)| state.wl_outputs.get(id).cloned()).context("no such output")?;
             Some((lock, output))
         } else {
             None
@@ -1945,6 +1945,31 @@ delegate_noop!(WaylandClientStatePtr: ignore org_kde_kwin_blur_manager::OrgKdeKw
 delegate_noop!(WaylandClientStatePtr: ignore zwp_text_input_manager_v3::ZwpTextInputManagerV3);
 delegate_noop!(WaylandClientStatePtr: ignore zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1);
 delegate_noop!(WaylandClientStatePtr: ignore zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1);
+delegate_noop!(WaylandClientStatePtr: ignore zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1);
+
+/// Olo: the compositor's shortcuts are this window's keys, or its own
+/// again.
+impl Dispatch<zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1, ObjectId> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        inhibitor: &zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
+        event: zwp_keyboard_shortcuts_inhibitor_v1::Event,
+        surface_id: &ObjectId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let on = match event {
+            zwp_keyboard_shortcuts_inhibitor_v1::Event::Active => true,
+            zwp_keyboard_shortcuts_inhibitor_v1::Event::Inactive => false,
+            _ => return,
+        };
+        let client = this.get_client();
+        let window = get_window(&mut client.borrow_mut(), surface_id);
+        if let Some(window) = window {
+            window.keyboard_captured(inhibitor, on);
+        }
+    }
+}
 delegate_noop!(WaylandClientStatePtr: ignore org_kde_kwin_blur::OrgKdeKwinBlur);
 delegate_noop!(WaylandClientStatePtr: ignore wp_viewporter::WpViewporter);
 delegate_noop!(WaylandClientStatePtr: ignore wp_viewport::WpViewport);
@@ -2476,9 +2501,12 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 let Some(keymap_state) = state.keymap_state.as_ref() else { return };
                 let keycode = Keycode::from(key + MIN_KEYCODE);
                 let keysym = keymap_state.key_get_one_sym(keycode);
-                // (KEY_RIGHTCTRL: app_server's ⌘.)
+                // (KEY_RIGHTCTRL: app_server's ⌘. In a window that
+                // captures the keyboard it is the person's own right Ctrl:
+                // ⌘ comes there as Super.)
                 if key == 97 {
-                    crate::platform::RIGHT_CONTROL.store(key_state == wl_keyboard::KeyState::Pressed, std::sync::atomic::Ordering::Relaxed);
+                    let command = key_state == wl_keyboard::KeyState::Pressed && !focused_window.captures_keyboard();
+                    crate::platform::RIGHT_CONTROL.store(command, std::sync::atomic::Ordering::Relaxed);
                 }
 
                 match key_state {

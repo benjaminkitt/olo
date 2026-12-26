@@ -23,6 +23,8 @@
 //! olo-screenshot --gif VIDEO.mp4 [--to PATH] [--fps N] [--width N]
 //! olo-screenshot --trim VIDEO.mp4 --start S --end E [--to PATH]
 //! olo-screenshot --stop          the recording on this display, finished
+//! olo-screenshot --discard       ended with nothing kept
+//! olo-screenshot --restart       discarded, and the same one started again
 //! olo-screenshot --pause         nothing recorded till --resume
 //! olo-screenshot --resume
 //! olo-screenshot --recording     whether one is going, as JSON
@@ -43,7 +45,7 @@
 //! `sound_note` why).
 //!
 //! `--as-gif` (or the settings' `gif`: Screenshot's Record… ▸ Save as GIF)
-//! makes the recording a GIF once it's done (no sound), the MP4 gone;
+//! makes the recording a GIF once it's done (no sound), and no MP4;
 //! `--gif` makes any of Olo's recordings one (`olo_video::gif`: 10 frames
 //! a second, at most 960 wide, one palette, each frame what changed).
 //!
@@ -109,8 +111,8 @@
 //! most powerful encoder there is unless told (`--encoder`): NVIDIA's
 //! GPU (NVENC: 4K in 13 ms a frame) where it opens, else the processor
 //! (OpenH264: 4K in 111 ms); by default into the Videos
-//! folder as "Screen Recording 2026-11-04 at 18.30.05.mp4", written as
-//! `.part` until whole. One at a time on each display: what's going is
+//! folder as "Screen Recording 2026-11-04 at 18.30.05.mp4", or over the
+//! file that `--to` names, written as `.part` until whole. One at a time on each display: what's going is
 //! in `$XDG_RUNTIME_DIR/olo-state/recording-<display>.json` (so an Agent
 //! Screen's and the person's don't meet).
 //!
@@ -124,6 +126,7 @@
 //! processor.
 
 use std::{
+    ffi::{OsStr, OsString},
     os::fd::{AsRawFd as _, FromRawFd as _},
     path::{Path, PathBuf},
     sync::{
@@ -134,7 +137,8 @@ use std::{
 };
 
 use olo_capture::{Capture, Source};
-use serde::Serialize;
+use olo_system::process::{Held, Id};
+use serde::{Deserialize, Serialize};
 
 /// Asked to stop (SIGINT, SIGTERM: `--stop`).
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -205,19 +209,16 @@ fn take_marks() -> Vec<String> {
 /// `--mark TITLE`: this moment of the recording on this display marked,
 /// a chapter of the video (`chpl`) and in what it prints (`marks`).
 pub fn mark(args: &[String]) -> i32 {
-    let Some(g) = going() else {
-        eprintln!("olo-screenshot: nothing is being recorded on this display");
-        return 1;
+    let (g, recorder) = match one_going() {
+        Ok(one) => one,
+        Err(e) => return failed(&e),
     };
     let title = option(args, "--mark").unwrap_or("").replace(['\n', '\r'], " ").trim().to_owned();
     let line = format!("{title}\n");
     let written = std::fs::OpenOptions::new().create(true).append(true).open(marks_path()).and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
-    if let Err(e) = written {
-        eprintln!("olo-screenshot: {e}");
-        return 1;
+    if let Err(e) = written.map_err(|e| e.to_string()).and_then(|()| tell(&recorder, mark_signal())) {
+        return failed(&e);
     }
-    // SAFETY: a signal to the recorder's process.
-    unsafe { libc::kill(g.pid as i32, mark_signal()) };
     println!("{}", serde_json::json!({ "path": g.path, "mark": title }));
     0
 }
@@ -228,6 +229,136 @@ fn going_path() -> PathBuf {
     olo_protocol::recording::path_for(&olo_protocol::recording::this_display())
 }
 
+fn discard_path() -> PathBuf {
+    olo_protocol::recording::discard_path_for(&olo_protocol::recording::this_display())
+}
+
+const NOTHING: &str = "nothing is being recorded on this display";
+
+fn failed(why: &str) -> i32 {
+    eprintln!("olo-screenshot: {why}");
+    1
+}
+
+/// Which process records `g`.
+fn recorder_of(g: &Going) -> Id {
+    Id { pid: i32::try_from(g.pid).unwrap_or(0), start: Some(g.start).filter(|start| *start > 0) }
+}
+
+/// The recording going on this display, if one is, and its recorder, held:
+/// what is then done to it is done to that process or to none. The status
+/// of one that was killed stays, and another process may have its number
+/// by now.
+///
+/// A status from before it said when its recorder started (one that has
+/// recorded since before an upgrade) is taken for that of the process with
+/// its number only if that has this display's lock open, as a recorder has
+/// all along. Such a status may have a path from the recorder's own folder:
+/// here it is whole.
+fn current() -> Result<Option<(Going, Held)>, String> {
+    let Some(mut g) = going() else { return Ok(None) };
+    let id = recorder_of(&g);
+    if id.is_known() {
+        return Ok(id.hold().map_err(cant_reach)?.map(|recorder| (g, recorder)));
+    }
+    let now = Id::now(id.pid);
+    if !now.is_known() {
+        return Ok(None);
+    }
+    let Some(recorder) = now.hold().map_err(cant_reach)? else { return Ok(None) };
+    let folder = std::fs::read_link(format!("/proc/{}/cwd", id.pid));
+    // (What was read by the number is its own if it has that still.)
+    if !has_lock_open(id.pid) || !recorder.has_its_number().map_err(cant_reach)? {
+        return Ok(None);
+    }
+    if g.path.is_relative() {
+        g.path = folder.map_err(|e| format!("can't tell which folder {} is in: {e}", g.path.display()))?.join(&g.path);
+        g.args = with_to(std::mem::take(&mut g.args), &g.path);
+    }
+    Ok(Some((g, recorder)))
+}
+
+/// [`current`], for what needs one.
+fn one_going() -> Result<(Going, Held), String> {
+    current()?.ok_or_else(|| NOTHING.into())
+}
+
+fn cant_reach(e: std::io::Error) -> String {
+    format!("can't reach the recorder: {e}")
+}
+
+/// Whether process `pid` has this display's recorder lock open: that very
+/// file, whatever either is called by now.
+fn has_lock_open(pid: i32) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    // (Through `/proc/PID/fd/N` it's the open file that is looked at.)
+    let file = |path: PathBuf| std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()));
+    let lock = file(olo_protocol::recording::lock_path_for(&olo_protocol::recording::this_display()));
+    lock.is_some() && std::fs::read_dir(format!("/proc/{pid}/fd")).into_iter().flatten().flatten().any(|fd| file(fd.path()) == lock)
+}
+
+/// Sends the recorder `signal`.
+fn tell(recorder: &Held, signal: libc::c_int) -> Result<(), String> {
+    if recorder.signal(signal).map_err(cant_reach)? { Ok(()) } else { Err(NOTHING.into()) }
+}
+
+/// What became of a recording. Its recorder says it before its status goes,
+/// for `--stop` and `--discard`.
+#[derive(Serialize, Deserialize)]
+enum Outcome {
+    /// Its file, by the name it got: the status has the one that was asked
+    /// for, and the file may have the next free one, or be a GIF.
+    Saved(PathBuf),
+    Discarded,
+}
+
+/// What `recorder` said of its recording.
+#[derive(Serialize, Deserialize)]
+struct Receipt {
+    recorder: Id,
+    outcome: Outcome,
+}
+
+/// How many recordings' receipts are kept on a display. The next recording
+/// may begin before a `--stop` has read what became of the last.
+const RECEIPTS: usize = 16;
+
+fn receipts_path() -> PathBuf {
+    going_path().with_extension("made")
+}
+
+/// The last recordings' receipts, the newest last.
+fn receipts() -> Vec<Receipt> {
+    std::fs::read(receipts_path()).ok().and_then(|said| serde_json::from_slice(&said).ok()).unwrap_or_default()
+}
+
+/// What became of `recorder`'s recording, if it has said so.
+fn outcome_of(recorder: Id) -> Option<Outcome> {
+    receipts().into_iter().rfind(|r| r.recorder == recorder).map(|r| r.outcome)
+}
+
+/// Says what became of `recorder`'s recording, this one's. (One recorder at
+/// a time does, the one that has the display's lock.)
+fn say_outcome(recorder: Id, outcome: Outcome) {
+    let mut said = receipts();
+    said.drain(..(said.len() + 1).saturating_sub(RECEIPTS));
+    said.push(Receipt { recorder, outcome });
+    if let Err(e) = write_json(&receipts_path(), &said) {
+        eprintln!("olo-screenshot: what became of the recording can't be said to --stop: {e}");
+    }
+}
+
+/// Whether `recorder`, this one, is to keep nothing (`--discard`), its flag
+/// taken away. A flag for another recorder is left alone.
+fn discarded(recorder: Id) -> bool {
+    let flag = discard_path();
+    let asked = std::fs::read_to_string(&flag).is_ok_and(|to| to.is_empty() || to.parse() == Ok(recorder));
+    if asked {
+        let _ = std::fs::remove_file(&flag);
+    }
+    asked
+}
+
 /// The recording's status said (`going_path`), whole: written beside it
 /// and put in its place, so that whoever reads it as it's paused or goes
 /// on (Notifications, deciding whether a recording is going) reads what
@@ -236,14 +367,25 @@ fn going_path() -> PathBuf {
 /// (Written first to a file of this recorder's own, its pid in its name:
 /// never one another is writing.)
 fn write_going(g: &Going) -> std::io::Result<()> {
-    write_going_at(&going_path(), g)
+    write_json(&going_path(), g)
 }
 
-fn write_going_at(path: &Path, g: &Going) -> std::io::Result<()> {
+/// `what` as JSON at `path` ([`write_whole`]).
+fn write_json(path: &Path, what: &impl Serialize) -> std::io::Result<()> {
+    write_whole(path, &serde_json::to_vec(what).map_err(std::io::Error::other)?)
+}
+
+/// `what` at `path`, for this account alone: all of it, or, where it can't
+/// be written, whatever was there before.
+fn write_whole(path: &Path, what: &[u8]) -> std::io::Result<()> {
+    use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _};
     let mut part = path.to_owned().into_os_string();
     part.push(format!(".{}.part", std::process::id()));
     let part = PathBuf::from(part);
-    let written = serde_json::to_vec(g).map_err(std::io::Error::other).and_then(|json| std::fs::write(&part, json)).and_then(|()| std::fs::rename(&part, path));
+    // (An earlier process with this number may have left one.)
+    let _ = std::fs::remove_file(&part);
+    let made = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part);
+    let written = made.and_then(|mut file| file.write_all(what)).and_then(|()| std::fs::rename(&part, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&part);
     }
@@ -387,82 +529,253 @@ pub struct Made {
     pub id: Option<olo_protocol::notifications::FileId>,
 }
 
-/// A file of its own to write a recording, a GIF or a trimmed copy into,
-/// beside `dst` (on its file system, to be renamed there): made
-/// exclusively under a name of its own (`.olo-recording-PID-N.part`), so
-/// two writers never share one (two sessions' recorders choosing the same
-/// second's name truncated each other's), and nothing given that name
-/// first, a link or another's file, is followed or written over.
-pub(crate) fn part_beside(dst: &Path) -> Result<(PathBuf, std::fs::File), String> {
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let dir = dst.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    for _ in 0..1000 {
-        let part = dir.join(format!(".olo-recording-{}-{}.part", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&part) {
-            Ok(file) => return Ok((part, file)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("{}: {e}", part.display())),
+/// Where a recording, a GIF or a trimmed copy is to go: `name` in its
+/// folder, over what's there only if `replace` (a name the person gave);
+/// else, that name taken, at the next free one ("… (2).mp4"), never over
+/// another file.
+struct Place {
+    /// The folder as it was given.
+    folder: PathBuf,
+    /// The folder itself, held open: what goes there is made, put in its
+    /// place and removed through this, whatever the folder is called by
+    /// then (one that is renamed while it's recorded into).
+    dir: Arc<std::fs::File>,
+    name: OsString,
+    replace: bool,
+    /// The permissions of the regular file that was there to be replaced.
+    mode: Option<u32>,
+}
+
+impl Place {
+    fn new(path: &Path, replace: bool) -> Result<Place, String> {
+        use std::os::unix::{ffi::OsStrExt as _, fs::OpenOptionsExt as _};
+        // (Split as it's spelled: a `Path` says that "clips/" is "clips".)
+        let bytes = path.as_os_str().as_bytes();
+        let (folder, name) = bytes.split_at(bytes.iter().rposition(|b| *b == b'/').map_or(0, |at| at + 1));
+        if matches!(name, b"" | b"." | b"..") {
+            return Err(format!("{} is a folder", path.display()));
+        }
+        let folder = PathBuf::from(OsStr::from_bytes(folder));
+        // (Held, not read: it may be one that can't be listed.)
+        let held = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC).open(or_here(&folder));
+        let dir = Arc::new(held.map_err(|e| format!("{}: {e}", path.display()))?);
+        let mut place = Place { folder, dir, name: OsStr::from_bytes(name).to_owned(), replace, mode: None };
+        place.mode = place.mode_now()?;
+        Ok(place)
+    }
+
+    /// The next free name for a recording's video in the same folder, where
+    /// it can't be had as it was asked for.
+    fn for_the_video(&self) -> Place {
+        let name = Path::new(&self.name).with_extension("mp4").into_os_string();
+        Place { folder: self.folder.clone(), dir: self.dir.clone(), name, replace: false, mode: None }
+    }
+
+    /// As it was asked for.
+    fn asked(&self) -> PathBuf {
+        self.folder.join(&self.name)
+    }
+
+    /// The permissions of the regular file it replaces, if one is there.
+    fn mode_now(&self) -> Result<Option<u32>, String> {
+        use std::os::unix::fs::PermissionsExt as _;
+        if !self.replace {
+            return Ok(None);
+        }
+        let path = self.asked();
+        match entry(&self.dir, &self.name) {
+            // (Said before any of it is recorded, not once it all is.)
+            Ok(m) if m.is_dir() => Err(format!("{} is a folder", path.display())),
+            Ok(m) => Ok(m.is_file().then(|| m.permissions().mode() & 0o777)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", path.display())),
         }
     }
-    Err(format!("no free name to write in {}", dir.display()))
-}
 
-/// A part being written, removed however its writing ends but in its place
-/// (`done`): a recording, a GIF or a copy that failed leaves nothing.
-pub(crate) struct Part(pub PathBuf, bool);
-
-impl Part {
-    pub(crate) fn new(path: PathBuf) -> Part {
-        Part(path, false)
-    }
-
-    /// Put where it goes: kept.
-    pub(crate) fn done(mut self) {
-        self.1 = true;
-    }
-}
-
-impl Drop for Part {
-    fn drop(&mut self) {
-        if !self.1 {
-            let _ = std::fs::remove_file(&self.0);
+    /// What its folder is called now: as it was given while that leads to
+    /// it, else as the system has it. An error where the folder is gone.
+    fn folder_now(&self) -> Result<PathBuf, String> {
+        let own = self.dir.metadata().map(|m| same(&m)).ok();
+        let leads = |path: &Path| own.is_some() && std::fs::metadata(path).ok().map(|m| same(&m)) == own;
+        if leads(or_here(&self.folder)) {
+            return Ok(self.folder.clone());
         }
+        let now = std::fs::read_link(format!("/proc/self/fd/{}", self.dir.as_raw_fd()));
+        // (A deleted folder has its last name with that after it.)
+        now.ok().filter(|now| !now.to_string_lossy().ends_with(" (deleted)") || leads(now)).ok_or_else(|| format!("{}: its folder is gone", self.asked().display()))
     }
-}
 
-/// `part`, written whole by `written` (its descriptor, synced), put where
-/// it goes: at `path`, over what's there only if `replace` (a name the
-/// person gave); else, that name taken, the next free one ("… (2).mp4"),
-/// never over another file. Where it went, and what it is: read from the
-/// descriptor that wrote it, never from a name, and that file found where
-/// it went (another put in its place by name meanwhile is no recording of
-/// this one's: a program waiting for it to end could have).
-fn publish(part: &Path, written: &std::fs::File, path: &Path, replace: bool) -> Result<(PathBuf, Option<olo_protocol::notifications::FileId>), String> {
-    use olo_protocol::notifications::FileId;
-    let id = written.metadata().ok().filter(|m| m.is_file()).and_then(|_| FileId::of_file(written));
-    let to = if replace {
-        std::fs::rename(part, path).map_err(|e| format!("{}: {e}", path.display()))?;
-        path.to_path_buf()
-    } else {
-        let mut to = None;
-        for n in 1..1000u32 {
-            let candidate = if n == 1 { path.to_path_buf() } else { numbered(path, n) };
-            match crate::saved::rename_new(part, &candidate) {
-                Ok(()) => {
-                    to = Some(candidate);
-                    break;
+    /// A file of its own to write into, in the folder it goes to (on its
+    /// file system, to be renamed there): made exclusively under a name of
+    /// its own (`.olo-recording-PID-N.part`), so two writers never share one
+    /// (two sessions' recorders choosing the same second's name truncated
+    /// each other's), and nothing given that name first, a link or another's
+    /// file, is followed or written over. Where it's to replace a file, this
+    /// account alone can read it until it has that one's permissions. With
+    /// it, a descriptor to write it by.
+    fn part(&self) -> Result<(Unfinished, std::fs::File), String> {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let mode = if self.mode.is_some() { 0o600 } else { 0o666 };
+        let cant = |e: std::io::Error| format!("can't write in {}: {e}", or_here(&self.folder).display());
+        for _ in 0..1000 {
+            let name = OsString::from(format!(".olo-recording-{}-{}.part", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            match open_in(&self.dir, &name, libc::O_RDWR | libc::O_CREAT | libc::O_EXCL, mode) {
+                Ok(file) => {
+                    let part = Unfinished { dir: self.dir.clone(), name, file, placed: false };
+                    let writer = part.file.try_clone().map_err(cant)?;
+                    return Ok((part, writer));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(format!("{}: {e}", candidate.display())),
+                Err(e) => return Err(cant(e)),
             }
         }
-        to.ok_or_else(|| format!("no free name beside {}", path.display()))?
-    };
-    let there = std::fs::symlink_metadata(&to).ok().filter(|m| m.file_type().is_file()).map(|m| FileId::of_meta(&m));
-    if id.is_some() && there != id {
-        return Err(format!("{}: another file took the recording's place as it was put there", to.display()));
+        Err(format!("no free name to write in {}", or_here(&self.folder).display()))
     }
-    Ok((to, id))
+
+    /// `part`, written whole and synced, put where it goes, with the
+    /// permissions of the file it replaces (asked again: one made private
+    /// meanwhile stays private). One that can't be put there stays the
+    /// caller's. Where it went, and what it is: read from the descriptor it
+    /// was made with, never from a name, and that file found under its name
+    /// before, and where it went after (another put in its place by name
+    /// meanwhile is no recording of this one's: a program waiting for it to
+    /// end could have).
+    fn publish(&self, part: &mut Unfinished) -> Result<(PathBuf, Option<olo_protocol::notifications::FileId>), String> {
+        use olo_protocol::notifications::FileId;
+        use std::os::unix::fs::PermissionsExt as _;
+        if !part.holds() {
+            return Err(format!("{}: the file that was written for it has been moved, deleted or replaced", self.asked().display()));
+        }
+        let folder = self.folder_now()?;
+        let said = |name: &OsStr, e: std::io::Error| format!("{}: {e}", folder.join(name).display());
+        if let Some(mode) = self.mode_now()?.or(self.mode)
+            && let Err(e) = part.file.set_permissions(std::fs::Permissions::from_mode(mode))
+        {
+            // (A file system that has none to set: no reason to lose what
+            // was recorded.)
+            eprintln!("olo-screenshot: {}: its permissions can't be kept: {e}", self.asked().display());
+        }
+        let id = part.file.metadata().ok().filter(|m| m.is_file()).and_then(|_| FileId::of_file(&part.file));
+        let to = if self.replace {
+            rename_in(&self.dir, &part.name, &self.name, 0).map_err(|e| said(&self.name, e))?;
+            self.name.clone()
+        } else {
+            let mut to = None;
+            for n in 1..1000u32 {
+                let candidate = if n == 1 { self.name.clone() } else { numbered(Path::new(&self.name), n).into_os_string() };
+                match rename_in(&self.dir, &part.name, &candidate, libc::RENAME_NOREPLACE) {
+                    Ok(()) => {
+                        to = Some(candidate);
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(said(&candidate, e)),
+                }
+            }
+            to.ok_or_else(|| format!("no free name beside {}", folder.join(&self.name).display()))?
+        };
+        part.placed = true;
+        let there = entry(&self.dir, &to).ok().filter(|m| m.file_type().is_file()).map(|m| FileId::of_meta(&m));
+        let to = self.folder_now().unwrap_or(folder).join(to);
+        if id.is_some() && there != id {
+            return Err(format!("{}: another file took the recording's place as it was put there", to.display()));
+        }
+        Ok((to, id))
+    }
+}
+
+/// `folder` as it can be opened: a bare name's is the one we are in.
+fn or_here(folder: &Path) -> &Path {
+    if folder.as_os_str().is_empty() { Path::new(".") } else { folder }
+}
+
+/// Which file `m` is of.
+fn same(m: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt as _;
+    (m.dev(), m.ino())
+}
+
+fn c_name(name: &OsStr) -> std::io::Result<std::ffi::CString> {
+    use std::os::unix::ffi::OsStrExt as _;
+    std::ffi::CString::new(name.as_bytes()).map_err(std::io::Error::other)
+}
+
+/// `name` in the folder `dir` opened, and nothing that it links to.
+fn open_in(dir: &std::fs::File, name: &OsStr, flags: libc::c_int, mode: libc::c_uint) -> std::io::Result<std::fs::File> {
+    let name = c_name(name)?;
+    // SAFETY: an open folder and a C string, alive for the call.
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags | libc::O_NOFOLLOW | libc::O_CLOEXEC, mode) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: a descriptor just opened, owned from here.
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+}
+
+/// What `name` in the folder `dir` is (a link itself, not what it's to).
+fn entry(dir: &std::fs::File, name: &OsStr) -> std::io::Result<std::fs::Metadata> {
+    open_in(dir, name, libc::O_PATH, 0)?.metadata()
+}
+
+fn rename_in(dir: &std::fs::File, from: &OsStr, to: &OsStr, flags: libc::c_uint) -> std::io::Result<()> {
+    let (from, to) = (c_name(from)?, c_name(to)?);
+    // SAFETY: an open folder and two C strings, alive for the call.
+    if unsafe { libc::renameat2(dir.as_raw_fd(), from.as_ptr(), dir.as_raw_fd(), to.as_ptr(), flags) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+/// A recording, a GIF or a copy being written, under a name of its own in
+/// the folder it goes to ([`Place::part`]). Removed however its writing
+/// ends but in its place: one that failed leaves nothing. Only while its
+/// name holds it, never another file that has the name by then.
+struct Unfinished {
+    dir: Arc<std::fs::File>,
+    name: OsString,
+    file: std::fs::File,
+    /// It has been put in its place, or is gone.
+    placed: bool,
+}
+
+impl Unfinished {
+    /// This very file, whatever its name, for what takes a path.
+    fn path(&self) -> PathBuf {
+        format!("/proc/self/fd/{}", self.file.as_raw_fd()).into()
+    }
+
+    /// Whether its name in its folder still holds it.
+    fn holds(&self) -> bool {
+        entry(&self.dir, &self.name).is_ok_and(|there| self.file.metadata().is_ok_and(|own| same(&there) == same(&own)))
+    }
+
+    fn unlink(&self) -> std::io::Result<()> {
+        if !self.holds() {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        let name = c_name(&self.name)?;
+        // SAFETY: an open folder and a C string, alive for the call.
+        if unsafe { libc::unlinkat(self.dir.as_raw_fd(), name.as_ptr(), 0) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    }
+
+    /// Deleted, and seen to be: an error where it has a name somewhere yet
+    /// (it was moved to another folder, or linked).
+    fn remove(mut self) -> Result<(), String> {
+        use std::os::unix::fs::MetadataExt as _;
+        let names = |file: &std::fs::File| file.metadata().map(|m| m.nlink()).ok();
+        // (Its only name taken away is enough. A network file system may
+        // keep a file that is open under a name of its own till it's closed,
+        // and then says that there is one.)
+        let only = names(&self.file) == Some(1);
+        let gone = self.unlink().is_ok() && only;
+        self.placed = true;
+        if gone || names(&self.file) == Some(0) { Ok(()) } else { Err("what was recorded couldn't be deleted: it was moved, or has another name".into()) }
+    }
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        if !self.placed {
+            let _ = self.unlink();
+        }
+    }
 }
 
 /// `path` with ` (N)` before its extension: "Screen Recording … (2).mp4".
@@ -510,13 +823,10 @@ pub fn trim(args: &[String]) -> i32 {
         // (Into a name of its own, made exclusively, never another's;
         // then beside its video at the first free name, over a file only at
         // a name the person gave.)
-        let (part, file) = part_beside(&dst)?;
-        let part = Part::new(part);
-        drop(file);
-        let t = olo_video::trim::trim(&src, &part.0, start, end)?;
-        let written = std::fs::File::open(&part.0).map_err(|e| format!("{}: {e}", part.0.display()))?;
-        let (to, _) = publish(&part.0, &written, &dst, option(args, "--to").is_some())?;
-        part.done();
+        let place = Place::new(&dst, option(args, "--to").is_some())?;
+        let (mut part, _) = place.part()?;
+        let t = olo_video::trim::trim(&src, &part.path(), start, end)?;
+        let (to, _) = place.publish(&mut part)?;
         Ok(serde_json::json!({ "path": to, "seconds": t.seconds, "frames": t.frames, "sound": t.sound }))
     };
     match run() {
@@ -633,8 +943,15 @@ pub fn gif(args: &[String]) -> i32 {
     }
     // (Over a file only at a name the person gave: beside its video, the
     // next free name.)
-    match make_gif(&src, &dst, option(args, "--to").is_some(), &opts) {
-        Ok((g, to, _)) => {
+    let run = || {
+        let place = Place::new(&dst, option(args, "--to").is_some())?;
+        let (mut part, out) = place.part()?;
+        let g = make_gif(&src, out, &opts)?;
+        let (to, _) = place.publish(&mut part)?;
+        Ok::<_, String>((g, to))
+    };
+    match run() {
+        Ok((g, to)) => {
             println!("{}", serde_json::json!({ "path": to, "frames": g.frames, "width": g.width, "height": g.height, "bytes": g.bytes }));
             0
         }
@@ -645,16 +962,11 @@ pub fn gif(args: &[String]) -> i32 {
     }
 }
 
-/// `src` made a GIF at `dst` (written beside it, then put in place, with
-/// what it is as written: `publish`); stopped by SIGINT/SIGTERM as a
+/// `src` made a GIF, written into `out`; stopped by SIGINT/SIGTERM as a
 /// recording is.
-fn make_gif(src: &Path, dst: &Path, replace: bool, opts: &olo_video::gif::Options) -> Result<(GifMade, PathBuf, Option<olo_protocol::notifications::FileId>), String> {
-    let (part, file) = part_beside(dst)?;
-    let part = Part::new(part);
-    let (made, written) = olo_video::gif::from_mp4_into(src, file, opts, &STOP, &|_| {})?;
-    let (to, id) = publish(&part.0, &written, dst, replace)?;
-    part.done();
-    Ok((GifMade { frames: made.frames, width: made.width, height: made.height, bytes: made.bytes }, to, id))
+fn make_gif(src: &Path, out: std::fs::File, opts: &olo_video::gif::Options) -> Result<GifMade, String> {
+    let (made, _) = olo_video::gif::from_mp4_into(src, out, opts, &STOP, &|_| {})?;
+    Ok(GifMade { frames: made.frames, width: made.width, height: made.height, bytes: made.bytes })
 }
 
 /// `--record`: record until told to stop; what it made printed. Exit 0
@@ -747,7 +1059,7 @@ fn record(args: &[String]) -> Result<Option<Made>, String> {
     // started at once can't both find none and record, one's status in
     // place of the other's, and either's end taking the other's away.)
     let _lock = recorder_lock()?;
-    if let Some(g) = going() {
+    if let Some((g, _)) = current()? {
         return Err(format!("this display is being recorded already (into {}; olo-screenshot --stop)", g.path.display()));
     }
     let mut source = match option(args, "--window") {
@@ -840,10 +1152,23 @@ fn record(args: &[String]) -> Result<Option<Made>, String> {
         },
     };
     let seconds: Option<f64> = option(args, "--seconds").map(str::parse).transpose().map_err(|_| "--seconds takes a number")?;
-    let path = option(args, "--to").map_or_else(default_path, PathBuf::from);
+    // (Whole, wherever `--to` is said from: `--stop` and `--restart` are
+    // run in other folders.)
+    let path = std::path::absolute(option(args, "--to").map_or_else(default_path, PathBuf::from)).map_err(|e| format!("where it's to go: {e}"))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
+    // At a name the person gave, over what's there; else at the first free
+    // one, over nothing (two recorders a second apart don't take one name).
+    // A GIF has the video's name but for its end (`.gif`), and is put over
+    // another only if the person gave that very name.
+    let place = if as_gif {
+        let gif = path.with_extension("gif");
+        let named = gif == path;
+        Place::new(&gif, named)?
+    } else {
+        Place::new(&path, option(args, "--to").is_some())?
+    };
     let pointer = !args.iter().any(|a| a == "--no-pointer");
     let mut capture = Capture::new(&source, pointer)?;
     if let Some(r) = region {
@@ -872,9 +1197,11 @@ fn record(args: &[String]) -> Result<Option<Made>, String> {
         Source::Output(_) | Source::Display(_) => "display".into(),
         Source::Workspace { index, .. } => format!("workspace {}", index + 1),
     };
+    let me = Id::now(std::process::id() as i32);
     let now_secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let g = Going {
         pid: std::process::id(),
+        start: me.start.unwrap_or(0),
         path: path.clone(),
         started: now_secs,
         what,
@@ -882,15 +1209,23 @@ fn record(args: &[String]) -> Result<Option<Made>, String> {
         recording: false,
         recorded_ms: 0,
         as_of: 0,
-        args: again(args, picked, crop, scale_of(capture.name())),
+        args: with_to(again(args, picked, crop, scale_of(capture.name())), &path),
         output: shown_on(&source, capture.name()),
     };
+    // (An older `--discard` leaves a flag that names no recorder, where the
+    // one it was for was killed. Nobody knows of this recording yet: it's
+    // for an earlier one. A flag that names another is left to that one.)
+    discarded(me);
     // (Not said, there'd be a recording nobody could find: no controls,
     // no Stop, banners in it. Said before any of it is.)
     write_going(&g).map_err(|e| format!("can't say that a recording is going ({}: {e})", going_path().display()))?;
-    // The status says it goes until what it makes is whole (a GIF made
-    // from it too, or it deleted when discarded), however this ends.
+    // The status says it goes until what it makes is in its place (or
+    // nothing is kept, when discarded), however this ends.
     let _status = Status;
+    // Written into a file of its own, made exclusively (two recorders
+    // choosing one second's name never share one), removed however the
+    // recording ends but in its place, before the status goes.
+    let (video, out) = place.part()?;
     // Clicks and keys shown while it records, the pointer as asked, and
     // as before after.
     let zoom = if zoom_follow && matches!(source, Source::Output(_)) && crop.is_none() { ZOOM } else { 0.0 };
@@ -941,44 +1276,72 @@ fn record(args: &[String]) -> Result<Option<Made>, String> {
             }
         },
     };
-    // (At a name the person gave, over what's there; else at the first free
-    // one, over nothing: two recorders a second apart don't take one name.)
-    let chosen = option(args, "--to").is_some();
-    let result = record_into(&mut capture, &path, fps, seconds, (choice, codec), crop, backdrop, inset, sound, countdown.min(10), &g, woken.as_raw_fd(), chosen);
+    let result = record_into(&mut capture, out, fps, seconds, (choice, codec), crop, backdrop, inset, sound, countdown.min(10), &g, woken.as_raw_fd());
     if showing {
         set_showing(false, false, 1.0, false, 0.0);
     }
     drop(bubble);
     WAKE.store(-1, Ordering::SeqCst);
     drop(waker);
+    // A stop from now on stops the making of a GIF.
+    STOP.store(false, Ordering::SeqCst);
+    // Discarded (`--discard`: the controls' Discard or Restart): nothing is
+    // kept, and nothing has been replaced, since what was recorded has not
+    // been put in its place yet. (The flag is there before the stop is sent,
+    // so one sent before the line above is seen here.)
+    // It's said to be discarded once it's seen to be gone.
+    let nothing_kept = |parts: Vec<Unfinished>| {
+        parts.into_iter().try_for_each(Unfinished::remove)?;
+        say_outcome(me, Outcome::Discarded);
+        Ok(None)
+    };
+    // The video, and the GIF that is made from it.
+    let mut parts = vec![video];
+    if discarded(me) {
+        return nothing_kept(parts);
+    }
     let mut made = result?;
     (made.camera, made.camera_note) = (camera, camera_note);
     made.display = g.output.clone();
-    // Discarded (`--discard`: the controls' Discard or Restart): nothing kept.
-    let discard = olo_protocol::recording::discard_path_for(&olo_protocol::recording::this_display());
-    if discard.exists() {
-        let _ = std::fs::remove_file(&made.path);
-        let _ = std::fs::remove_file(&discard);
-        return Ok(None);
-    }
-    if as_gif {
-        // Made a GIF beside it, the video gone (a stop now stops this).
-        STOP.store(false, Ordering::SeqCst);
-        let gif_path = made.path.with_extension("gif");
-        // (In the video's place when it has the GIF's own name, `--to
-        // demo.gif`; else beside it, at the first free name, over nothing.)
-        let (g, to, id) = make_gif(&made.path, &gif_path, made.path == gif_path, &olo_video::gif::Options::default())?;
-        // (Not where the video was given the GIF's own name: the GIF has
-        // taken its place, and removing "the video" removed what was made.)
-        if made.path != to {
-            let _ = std::fs::remove_file(&made.path);
+    let put = if as_gif {
+        let drawn = place.part().and_then(|(gif, out)| {
+            let video = parts[0].path();
+            parts.push(gif);
+            make_gif(&video, out, &olo_video::gif::Options::default())
+        });
+        // (Discarded while the GIF was made.)
+        if discarded(me) {
+            return nothing_kept(parts);
         }
-        made.path = to;
-        (made.width, made.height) = (g.width, g.height);
-        made.gif = Some(g);
-        made.id = id;
+        drawn.map_err(|e| format!("no GIF was made: {e}")).and_then(|g| {
+            let put = place.publish(&mut parts[1])?;
+            (made.width, made.height) = (g.width, g.height);
+            made.gif = Some(g);
+            Ok(put)
+        })
+    } else {
+        place.publish(&mut parts[0])
+    };
+    let problem = match put {
+        Ok(put) => {
+            (made.path, made.id) = put;
+            None
+        }
+        // What was recorded is kept, though it can't be had as it was asked
+        // for: the video, at the next free name.
+        Err(e) => {
+            if discarded(me) {
+                return nothing_kept(parts);
+            }
+            (made.path, made.id) = place.for_the_video().publish(&mut parts[0]).map_err(|and| format!("{e}; {and}"))?;
+            Some(e)
+        }
+    };
+    say_outcome(me, Outcome::Saved(made.path.clone()));
+    match problem {
+        Some(e) => Err(format!("{e}; the video is kept as {}", made.path.display())),
+        None => Ok(Some(made)),
     }
-    Ok(Some(made))
 }
 
 /// The recording's status file, removed when this goes: `--stop` and the
@@ -992,42 +1355,37 @@ impl Drop for Status {
 }
 
 /// Waits (half a minute at most) for the recording `g` to finish: its
-/// status gone (what it made is whole) or its process ended, whichever
+/// status gone (what it made is in its place) or its process ended, whichever
 /// comes first; a recorder started by the desktop's shortcut lives on a
-/// while after, to say where its file went.
-fn wait_finished(g: &Going) {
+/// while after, to say where its file went. False: it hasn't finished.
+fn wait_finished(g: &Going, recorder: Held) -> bool {
+    const FINISHING: Duration = Duration::from_secs(30);
     let (tx, rx) = std::sync::mpsc::channel();
     let watched = tx.clone();
     let _watch = olo_kit::watch::watch([going_path()], move |_| {
         let _ = watched.send(());
     });
-    let pid = g.pid;
+    let recorder = Arc::new(recorder);
+    let held = recorder.clone();
     std::thread::spawn(move || {
-        // SAFETY: pidfd_open and poll on the recorder's process.
-        unsafe {
-            let pidfd = libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) as i32;
-            if pidfd >= 0 {
-                let mut p = libc::pollfd { fd: pidfd, events: libc::POLLIN, revents: 0 };
-                libc::poll(&mut p, 1, 30_000);
-                libc::close(pidfd);
-            }
-        }
+        let _ = held.ended_within(FINISHING);
         let _ = tx.send(());
     });
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let ended = || going().is_none_or(|now| now.pid != g.pid) || !Path::new(&format!("/proc/{}", g.pid)).exists();
-    while !ended() {
+    let deadline = Instant::now() + FINISHING;
+    let finished = || going().is_none_or(|now| (now.pid, now.start) != (g.pid, g.start)) || recorder.ended_within(Duration::ZERO).unwrap_or(false);
+    while !finished() {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() || rx.recv_timeout(left).is_err() {
-            return;
+            return finished();
         }
     }
+    true
 }
 
 #[allow(clippy::too_many_arguments)]
 fn record_into(
     capture: &mut Capture,
-    path: &Path,
+    out: std::fs::File,
     fps: u32,
     seconds: Option<f64>,
     (choice, codec): (olo_video::Choice, olo_video::Codec),
@@ -1038,7 +1396,6 @@ fn record_into(
     countdown: u32,
     going: &Going,
     woken: i32,
-    chosen: bool,
 ) -> Result<Made, String> {
     // The encoder opened first, on its worker (NVENC's CUDA context takes
     // over two seconds to make, and belongs to the thread that made it):
@@ -1057,11 +1414,6 @@ fn record_into(
     let ended = Arc::new(AtomicBool::new(false));
     // Where the video ends (milliseconds of it), for its last frame.
     let end = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    // Written into a file of its own, made exclusively (two recorders
-    // choosing one second's name never share one), removed however the
-    // recording ends but in its place.
-    let (part, file) = part_beside(path)?;
-    let part = Part::new(part);
     // Frames lent to the encoder as they are, in the GPU's memory (see
     // the top): the whole display, as it is, on the encoder's GPU. Till
     // the encoder can't take one: then copied.
@@ -1074,7 +1426,7 @@ fn record_into(
         let (slot, ended, end, sound_in, marks, copy_only) = (slot.clone(), ended.clone(), end.clone(), sound_in.clone(), marks.clone(), copy_only.clone());
         std::thread::Builder::new()
             .name("recording encoder".into())
-            .spawn(move || encode(&slot, &ended, &end, file, fps, (choice, codec), size, backdrop.as_ref(), inset, &ready_tx, &sound_in, &marks, &copy_only))
+            .spawn(move || encode(&slot, &ended, &end, out, fps, (choice, codec), size, backdrop.as_ref(), inset, &ready_tx, &sound_in, &marks, &copy_only))
             .map_err(|e| e.to_string())?
     };
     // The countdown meanwhile, a number a second (a stop ends it).
@@ -1242,15 +1594,12 @@ fn record_into(
     slot.1.notify_one();
     let made = worker.join().map_err(|_| "the encoder failed".to_string())?;
     result?;
-    let (frames, frames_on_gpu, (width, height), encoder, codec, stopped_early, encoder_note, written) = made?;
-    // The file finished by the worker, then put where it goes (at the name
-    // the person gave, else the first free one), with what it is as
-    // written, read from the very descriptor that wrote it.
-    let (to, id) = publish(&part.0, &written, path, chosen)?;
-    part.done();
+    let (frames, frames_on_gpu, (width, height), encoder, codec, stopped_early, encoder_note, _) = made?;
+    // (The file is finished by the worker: `record` puts it where it goes,
+    // and then says where that is.)
     Ok(Made {
-        id,
-        path: to,
+        id: None,
+        path: PathBuf::new(),
         seconds: (total.as_millis() as f64 / 1000.0),
         frames,
         width,
@@ -1616,8 +1965,10 @@ fn fit(w: &Waiting, canvas: &mut [u8], vw: u32, vh: u32) {
 /// `--toggle-record` (the desktop's shortcut): a recording of the screen
 /// started, told of when saved, or the one going finished.
 pub fn toggle(args: &[String]) -> i32 {
-    if going().is_some() {
-        return stop();
+    match current() {
+        Ok(None) => {}
+        Ok(Some(_)) => return stop(),
+        Err(e) => return failed(&e),
     }
     // A person's start: counted down, as the settings say (unless given).
     let mut args = args.to_vec();
@@ -1662,45 +2013,93 @@ pub fn toggle(args: &[String]) -> i32 {
 /// `--stop`: the recording on this display asked to finish; waits for it
 /// (its file whole), then says where it went.
 pub fn stop() -> i32 {
-    let Some(g) = going() else {
-        eprintln!("olo-screenshot: nothing is being recorded on this display");
-        return 1;
+    let (g, recorder) = match one_going() {
+        Ok(one) => one,
+        Err(e) => return failed(&e),
     };
     // Its end waited for (nothing polled), half a minute at most:
     // finishing writes the file's index (and a GIF from it, if asked).
-    // SAFETY: a signal to the recorder's process.
-    unsafe { libc::kill(g.pid as i32, libc::SIGTERM) };
-    wait_finished(&g);
-    let gif = g.path.with_extension("gif");
-    if let Some(path) = [&g.path, &gif].into_iter().find(|p| p.exists()) {
-        println!("{}", serde_json::json!({ "path": path }));
-        0
-    } else {
-        eprintln!("olo-screenshot: the recording didn't finish ({})", g.path.display());
-        1
+    // (One that ended by itself just now has said where its file went too.)
+    if let Err(e) = recorder.signal(libc::SIGTERM) {
+        return failed(&cant_reach(e));
+    }
+    if !wait_finished(&g, recorder) {
+        return failed(&format!("the recording is still being finished after half a minute ({})", g.path.display()));
+    }
+    let path = match outcome_of(recorder_of(&g)) {
+        Some(Outcome::Saved(path)) => Some(path),
+        Some(Outcome::Discarded) => return failed(&format!("the recording was discarded ({})", g.path.display())),
+        // (One from before an upgrade doesn't say: looked for by its name.)
+        None => [g.path.clone(), g.path.with_extension("gif")].into_iter().find(|p| g.start == 0 && p.exists()),
+    };
+    match path {
+        Some(path) => {
+            println!("{}", serde_json::json!({ "path": path }));
+            0
+        }
+        None => failed(&format!("the recorder ended without saying that it saved the recording ({})", g.path.display())),
     }
 }
 
 /// `--discard`: the recording on this display stopped and nothing kept
 /// (the controls' Discard; Restart, then started again).
 pub fn discard() -> i32 {
-    let Some(g) = going() else {
-        eprintln!("olo-screenshot: nothing is being recorded on this display");
-        return 1;
-    };
-    let flag = olo_protocol::recording::discard_path_for(&olo_protocol::recording::this_display());
-    if let Err(e) = std::fs::write(&flag, b"") {
-        eprintln!("olo-screenshot: {e}");
-        return 1;
+    match one_going().and_then(|(g, recorder)| keep_nothing(&g, recorder)) {
+        Ok(()) => 0,
+        Err(e) => failed(&e),
     }
-    // (Its end waited for, as `--stop` does; it deletes what it made.)
-    // SAFETY: a signal to the recorder's process.
-    unsafe { libc::kill(g.pid as i32, libc::SIGTERM) };
-    wait_finished(&g);
-    let _ = std::fs::remove_file(&g.path);
-    let _ = std::fs::remove_file(&flag);
+}
+
+/// The recording `g` ended with nothing kept, and that said. Its recorder
+/// does it: what it made is a file of its own until it has put it in its
+/// place, and only the recorder knows which file that is. Nothing is
+/// removed here by the name in the status, which may be another file's, and
+/// it's said to be discarded only where the recorder has said so.
+///
+/// A recorder from before an upgrade puts the video at `--to` first, over
+/// what's there, and then deletes it: where there is a file it's asked for
+/// nothing. It looks for the flag once, takes it away then, and says no
+/// more: while it makes a GIF it doesn't look, and leaves the video.
+fn keep_nothing(g: &Going, recorder: Held) -> Result<(), String> {
+    let id = recorder_of(g);
+    let older = g.start == 0;
+    let free = || std::fs::symlink_metadata(&g.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    if older && option(&g.args, "--to").is_some() && !free() {
+        return Err(format!(
+            "{} is there, and this recording's recorder, from before Olo was upgraded, would replace or delete it. Nothing was done: move that file away first, then end the recording (--stop, --discard or --restart)",
+            g.path.display()
+        ));
+    }
+    let flag = discard_path();
+    write_whole(&flag, id.to_string().as_bytes()).map_err(|e| format!("{}: {e}", flag.display()))?;
+    if let Err(e) = recorder.signal(libc::SIGTERM) {
+        discarded(id);
+        return Err(cant_reach(e));
+    }
+    if !wait_finished(g, recorder) {
+        // (The flag stays: the recorder looks for it when it comes to that.)
+        return Err(format!("the recording is still being finished after half a minute, and it isn't known whether it will be discarded ({})", g.path.display()));
+    }
+    // (One that had ended by itself hasn't looked for the flag.)
+    let looked = !flag.exists();
+    discarded(id);
+    match outcome_of(id) {
+        Some(Outcome::Saved(kept)) => return Err(format!("the recording had finished already: it is {}", kept.display())),
+        Some(Outcome::Discarded) => {}
+        None if older && looked => {}
+        None => return Err(format!("the recorder ended without saying that it discarded the recording, which may still be there ({})", g.path.display())),
+    }
     println!("{}", serde_json::json!({ "discarded": g.path }));
-    0
+    Ok(())
+}
+
+/// `args` with `--to`, where they have it, given as `to`.
+fn with_to(mut args: Vec<String>, to: &Path) -> Vec<String> {
+    let at = args.iter().position(|a| a == "--to");
+    if let Some(given) = at.and_then(|at| args.get_mut(at + 1)) {
+        *given = to.to_string_lossy().into_owned();
+    }
+    args
 }
 
 /// What Restart runs again: `args`, a region that was dragged out (on
@@ -1725,29 +2124,23 @@ fn again(args: &[String], picked: Option<Option<String>>, crop: Option<[u32; 4]>
 /// discarded and the same one started again, with its own arguments (the
 /// region dragged out kept), its controls with it if it had them.
 pub fn restart() -> i32 {
-    let Some(g) = going() else {
-        eprintln!("olo-screenshot: nothing is being recorded on this display");
-        return 1;
+    let (g, recorder) = match one_going() {
+        Ok(one) => one,
+        Err(e) => return failed(&e),
     };
-    if discard() != 0 {
-        return 1;
+    if let Err(e) = keep_nothing(&g, recorder) {
+        return failed(&e);
     }
     let exe = match std::env::current_exe() {
         Ok(exe) => PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)")),
-        Err(e) => {
-            eprintln!("olo-screenshot: {e}");
-            return 1;
-        }
+        Err(e) => return failed(&e.to_string()),
     };
     match std::process::Command::new(exe).args(&g.args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).spawn() {
         Ok(child) => {
             println!("{}", serde_json::json!({ "restarted": g.path, "pid": child.id() }));
             0
         }
-        Err(e) => {
-            eprintln!("olo-screenshot: {e}");
-            1
-        }
+        Err(e) => failed(&e.to_string()),
     }
 }
 
@@ -1759,14 +2152,17 @@ fn now_ms() -> u64 {
 /// `--pause` (`on`) or `--resume`: the recording on this display paused
 /// or going on again; says so once it has (its status file says it).
 pub fn pause(on: bool) -> i32 {
-    let Some(g) = going() else {
-        eprintln!("olo-screenshot: nothing is being recorded on this display");
-        return 1;
-    };
-    // SAFETY: a signal to the recorder's process.
-    unsafe { libc::kill(g.pid as i32, if on { libc::SIGUSR1 } else { libc::SIGUSR2 }) };
-    println!("{}", serde_json::json!({ "path": g.path, "paused": on }));
-    0
+    let asked = one_going().and_then(|(g, recorder)| {
+        tell(&recorder, if on { libc::SIGUSR1 } else { libc::SIGUSR2 })?;
+        Ok(g)
+    });
+    match asked {
+        Ok(g) => {
+            println!("{}", serde_json::json!({ "path": g.path, "paused": on }));
+            0
+        }
+        Err(e) => failed(&e),
+    }
 }
 
 /// `--caption TEXT [--seconds N]`: a caption in what's recorded (and
@@ -1867,31 +2263,73 @@ mod tests {
         let folder = crate::test_dir::new("olo-recording-parts-test-");
         let dir = folder.path();
         let dst = dir.join("Screen Recording 2026-11-28 at 10.00.00.mp4");
-        let (a_path, mut a) = part_beside(&dst).unwrap();
-        let (b_path, mut b) = part_beside(&dst).unwrap();
-        assert_ne!(a_path, b_path);
+        let place = Place::new(&dst, false).unwrap();
+        let (mut a_part, mut a) = place.part().unwrap();
+        let (mut b_part, mut b) = place.part().unwrap();
+        assert_ne!(a_part.name, b_part.name);
         a.write_all(b"first").unwrap();
         b.write_all(b"second").unwrap();
         a.sync_all().unwrap();
         b.sync_all().unwrap();
-        let (a_to, a_id) = publish(&a_path, &a, &dst, false).unwrap();
-        let (b_to, b_id) = publish(&b_path, &b, &dst, false).unwrap();
+        let (a_to, a_id) = place.publish(&mut a_part).unwrap();
+        let (b_to, b_id) = place.publish(&mut b_part).unwrap();
         assert_eq!(a_to, dst);
         assert_eq!(b_to, dir.join("Screen Recording 2026-11-28 at 10.00.00 (2).mp4"));
         assert_eq!((std::fs::read(&a_to).unwrap(), std::fs::read(&b_to).unwrap()), (b"first".to_vec(), b"second".to_vec()));
         assert!(a_id.is_some() && a_id != b_id);
-        // Another file put in a part's place by name before it's published: found out, not published as it.
-        let (c_path, mut c) = part_beside(&dst).unwrap();
+        // Another file put in a part's place by name before it's published: found out, not published as it, and
+        // neither that file nor the one that was to be replaced is touched.
+        let (c_to, earlier) = (dir.join("c.mp4"), b"an earlier file");
+        std::fs::write(&c_to, earlier).unwrap();
+        let given = Place::new(&c_to, true).unwrap();
+        let (mut c_part, mut c) = given.part().unwrap();
+        let c_path = dir.join(&c_part.name);
         c.write_all(b"third").unwrap();
         c.sync_all().unwrap();
         let other = dir.join("other");
         std::fs::write(&other, b"not the recording").unwrap();
         std::fs::rename(&other, &c_path).unwrap();
-        assert!(publish(&c_path, &c, &dir.join("c.mp4"), true).is_err(), "a substituted part was taken for the recording");
+        assert!(given.publish(&mut c_part).is_err(), "a substituted part was taken for the recording");
+        drop(c_part);
+        assert_eq!((std::fs::read(&c_to).unwrap(), std::fs::read(&c_path).unwrap()), (earlier.to_vec(), b"not the recording".to_vec()));
         // Not published: gone.
-        let (d_path, _) = part_beside(&dst).unwrap();
-        drop(Part::new(d_path.clone()));
+        let (d_part, _) = place.part().unwrap();
+        let d_path = dir.join(&d_part.name);
+        drop(d_part);
         assert!(!d_path.exists());
+    }
+
+    /// What is put over a private file is private from its first byte, and has that file's permissions in the
+    /// end: also when it was made private, or removed, while it was being written.
+    #[test]
+    fn a_private_file_replaced_stays_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = crate::test_dir::new("olo-recording-modes-test-");
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let set = |path: &Path, mode: u32| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        let path = folder.path().join("clip.mp4");
+        // (Before, and while it's written: its permissions, none for no file.)
+        for (before, meanwhile, after) in [(0o600, Some(0o600), 0o600), (0o640, Some(0o600), 0o600), (0o600, Some(0o644), 0o644), (0o600, None, 0o600)] {
+            std::fs::write(&path, b"earlier").unwrap();
+            set(&path, before);
+            let place = Place::new(&path, true).unwrap();
+            let (mut part, _) = place.part().unwrap();
+            assert_eq!(mode(&folder.path().join(&part.name)), 0o600, "over a file of {before:o}, others can read what is being written");
+            match meanwhile {
+                Some(meanwhile) => set(&path, meanwhile),
+                None => std::fs::remove_file(&path).unwrap(),
+            }
+            place.publish(&mut part).unwrap();
+            assert_eq!(mode(&path), after, "{before:o}, then {meanwhile:?}");
+            std::fs::remove_file(&path).unwrap();
+        }
+        // A name nothing had when it was begun, and a private file has by the end.
+        let place = Place::new(&path, true).unwrap();
+        let (mut part, _) = place.part().unwrap();
+        std::fs::write(&path, b"private").unwrap();
+        set(&path, 0o600);
+        place.publish(&mut part).unwrap();
+        assert_eq!(mode(&path), 0o600);
     }
 
     /// One recorder at a time on a display: another started while the first holds its lock is refused, at once
@@ -1920,13 +2358,13 @@ mod tests {
         };
         let _second = recorder_lock_at(&lock, finishing, LOCK_HANG_GUARD).expect("acquired after the first let go");
         let status = dir.join("recording-test.json");
-        let g = Going { pid: 7, path: "/v/a.mp4".into(), started: 1, what: "display".into(), paused: false, recording: true, recorded_ms: 0, as_of: 0, args: vec![], output: None };
-        write_going_at(&status, &g).unwrap();
+        let g = Going { pid: 7, start: 9, path: "/v/a.mp4".into(), started: 1, what: "display".into(), paused: false, recording: true, recorded_ms: 0, as_of: 0, args: vec![], output: None };
+        write_json(&status, &g).unwrap();
         assert_eq!(serde_json::from_slice::<Going>(&std::fs::read(&status).unwrap()).unwrap(), g);
         let mut left: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         assert_eq!(left, ["recording-test.json", "recording-test.lock"], "nothing of its writing left beside it");
-        assert!(write_going_at(&dir.join("gone").join("recording-test.json"), &g).is_err());
+        assert!(write_json(&dir.join("gone").join("recording-test.json"), &g).is_err());
     }
 
     /// Restart records the region that was dragged out, in points, on its

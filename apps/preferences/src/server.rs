@@ -95,6 +95,12 @@ impl Server {
         Server { tx: channel().0, pane: None, recorded: Recorded::default() }
     }
 
+    /// `keys` come from app_server for the shortcut being recorded.
+    #[cfg(test)]
+    pub fn records(&self, keys: Option<&str>) {
+        *self.recorded.lock().unwrap() = Some(keys.map(Into::into));
+    }
+
     /// A link to the test: `sent` gets the settings, and None for
     /// `load_keyboard_layout`.
     #[cfg(test)]

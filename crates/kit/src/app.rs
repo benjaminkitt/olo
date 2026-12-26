@@ -47,8 +47,8 @@ pub struct WindowOptions {
     pub dialog: Option<olo_interface::Dialog>,
     /// Never resized (an alert).
     pub fixed: bool,
-    /// Covers this output while the session is locked (`lock_session`).
-    pub lock_output: Option<String>,
+    /// The arrival number from `display_arrivals` for this lock window.
+    pub lock_output: Option<u64>,
     /// Belongs to the app's window that has the keyboard (a chat's Info
     /// over its chat): opens over it, never a tab beside it.
     pub child: bool,
@@ -330,7 +330,7 @@ impl WindowOptions {
             dialog: self.dialog,
             toplevel_tag: (!tags.is_empty()).then(|| tags.join(" ")),
             foreign_parent: self.foreign_parent.clone(),
-            session_lock_output: self.lock_output.clone(),
+            session_lock_output: self.lock_output,
             // A layer that draws no panel (an overlay drawing its own
             // panel, the command palette's) shows what's under it.
             background: if self.layer.is_some() && !self.panel { olo_interface::WindowBackgroundAppearance::Transparent } else { olo_interface::WindowBackgroundAppearance::Opaque },

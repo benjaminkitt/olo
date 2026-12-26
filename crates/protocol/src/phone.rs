@@ -283,6 +283,9 @@ impl CallState {
 pub struct PhoneState {
     /// The service's process (a state file left by one gone isn't it).
     pub pid: u32,
+    /// When that started (clock ticks after boot), which with `pid` says
+    /// which process it is. (0 from a service before this field.)
+    pub start: u64,
     /// The phone paired, as it's named ("Mira's iPhone"; empty: none).
     pub name: String,
     pub kind: Kind,
@@ -813,6 +816,7 @@ mod tests {
             keys,
             [
                 "pid",
+                "start",
                 "name",
                 "kind",
                 "path",

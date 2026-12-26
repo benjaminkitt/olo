@@ -27,6 +27,11 @@ What Olo changed, so far (see "Every frame on time" in
   behind features nothing turns on: not built, kept so the tree stays
   upstream's to merge with (their optional `x11rb` is why that name is
   still in Cargo.lock, in no build).
+- A session lock can cover each `wl_output` global once, even if the
+  client binds it twice. Destroying the lock role or its `wl_surface`
+  frees the output for another lock window. When app_server publishes
+  a panel again after the lid opens, the locker can cover the new
+  global while its previous window closes.
 - When a client destroys a window icon's buffer before the icon,
   upstream sends the fatal `no_buffer` error. Olo drops that buffer,
   keeps the icon's name and other sizes, and warns once per icon.
@@ -154,3 +159,26 @@ What Olo changed, so far (see "Every frame on time" in
   drawing during a quick drag asks for it after the button is up, and
   took its drag as still going on: nothing could be dragged out of that
   app until it was started again.
+- `ImageCopyCaptureState::cleanup` forgets a capture session once its
+  client has destroyed it and none of its frames is still to come
+  (`SessionRef::has_ended`). Upstream forgets every session that has
+  stopped or been destroyed. A frame asked for just before the session's
+  destroy then failed, though the protocol says that the destroy doesn't
+  affect it. And a client whose shared window had closed was
+  disconnected at its third frame (`DuplicateFrame`), because a destroyed
+  frame is only cleared from the sessions still listed.
+- The capture session made from a cursor session outlives it, so it
+  still hears of a new buffer size, the cursor session stays listed for
+  it, and the handler hears when it is destroyed
+  (`cursor_session_destroyed`). The cursor session refers to it weakly.
+  Upstream's strong reference was a cycle that kept both for good.
+  Asking for it twice is a `duplicate_session` error. Upstream returned
+  without setting up the new object, which made wayland-server panic.
+- A capture frame made before its session stopped and captured after it
+  hears that the session stopped, also if the client had destroyed the
+  session by then. Upstream never answered it. A frame made after hears
+  the same, where upstream blamed its buffer.
+- `XdgForeignState::export` gives the compositor a handle for a toplevel
+  whose client exported nothing, and `revoke` ends it. app_server hands
+  one to the program that asks about keyboard capture, so the question
+  opens over the window it is about (HACKING, "Keyboard capture").

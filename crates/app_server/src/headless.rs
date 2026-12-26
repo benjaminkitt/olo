@@ -9,6 +9,8 @@
 //!
 //! Each size is a screen (HEADLESS-1, HEADLESS-2, …), offering that size
 //! and a few smaller modes so Preferences ▸ Display can be tested.
+//! With `OLO_HEADLESS_RESIZE=1`, ConfigureOutput can also give a screen
+//! the size of the window showing it.
 
 use std::{fs::OpenOptions, sync::atomic::Ordering, time::Duration};
 
@@ -17,13 +19,13 @@ use smithay::{
         allocator::{Fourcc, dmabuf::Dmabuf, gbm::GbmDevice},
         egl::{EGLContext, EGLDevice, EGLDisplay},
         renderer::{
-            Bind, ImportDma, ImportMemWl, Offscreen,
+            Bind, ImportDma, ImportMemWl, Offscreen, Renderer,
             damage::OutputDamageTracker,
-            gles::{GlesMapping, GlesRenderer, GlesTexture},
+            gles::{GlesError, GlesMapping, GlesRenderer, GlesTexture},
         },
     },
     input::keyboard::LedState,
-    output::{Mode, Output, PhysicalProperties, Subpixel},
+    output::{Mode, Output, OutputModeSource, PhysicalProperties, Subpixel, WeakOutput},
     reexports::{
         calloop::{
             EventLoop, LoopHandle, RegistrationToken,
@@ -49,11 +51,19 @@ pub const OUTPUT_NAME: &str = "HEADLESS-1";
 /// The screen a headless test uses as its built-in panel.
 pub(crate) static INTERNAL_OUTPUT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+/// Only on screens made at startup with OLO_HEADLESS_RESIZE=1. Keep
+/// their original modes when the viewer moves on to another size.
+struct Resizable {
+    presets: Vec<Mode>,
+}
+
 /// One offscreen screen.
 struct Screen {
     output: Output,
     target: GlesTexture,
     damage_tracker: OutputDamageTracker,
+    /// The source and fit used for the previous frame on a mirror.
+    mirror: Option<(WeakOutput, crate::render::Fit)>,
     /// When its next frame is due.
     due: std::time::Instant,
     /// When the GPU has finished its last frame. A display takes a frame
@@ -290,41 +300,111 @@ impl Backend for HeadlessData {
 
     fn add_remote_output(&mut self, output: &Output) -> Result<(), String> {
         let mode = output.current_mode().ok_or("no mode")?;
-        let size: Size<i32, Buffer> = (mode.size.w, mode.size.h).into();
-        let target = self.renderer.create_buffer(Fourcc::Abgr8888, size).map_err(|e| e.to_string())?;
+        let target = bound_target(&mut self.renderer, Fourcc::Abgr8888, (mode.size.w, mode.size.h).into());
+        free_textures(&mut self.renderer);
+        let target = target.map_err(|e| e.to_string())?;
         let damage_tracker = OutputDamageTracker::from_output(output);
         // (Resting, and woken below: its first frame now.)
         let now = std::time::Instant::now();
-        self.screens.push(Screen { output: output.clone(), target, damage_tracker, due: now, drawn: None, idle_frames: 0, asleep: true, looked: None, vrr: false, hdr: None });
+        self.screens.push(Screen { output: output.clone(), target, damage_tracker, mirror: None, due: now, drawn: None, idle_frames: 0, asleep: true, looked: None, vrr: false, hdr: None });
         info!(output = output.name(), ?mode, "a screen for a remote device");
         self.wake(Some(std::slice::from_ref(output)));
         Ok(())
     }
 
     fn resize_remote_output(&mut self, output: &Output, size: (i32, i32)) -> Result<(), String> {
-        let Some(screen) = self.screens.iter_mut().find(|s| s.output == *output) else { return Ok(()) };
-        let size: Size<i32, Buffer> = size.into();
-        screen.target = self.renderer.create_buffer(Fourcc::Abgr8888, size).map_err(|e| e.to_string())?;
-        screen.damage_tracker = OutputDamageTracker::from_output(output);
+        let screen = self.screens.iter_mut().find(|s| s.output == *output).ok_or("no such screen")?;
+        screen.resize(&mut self.renderer, size.into())?;
         self.wake(Some(std::slice::from_ref(output)));
         Ok(())
     }
 
     fn remove_remote_output(&mut self, output: &Output) {
         self.screens.retain(|s| s.output != *output);
+        free_textures(&mut self.renderer);
+    }
+
+    fn supports_mode(&self, output: &Output, mode: Mode) -> bool {
+        let Some(screen) = output.user_data().get::<Resizable>() else { return output.modes().contains(&mode) };
+        if screen.presets.contains(&mode) {
+            return true;
+        }
+        // At most 64 MiB per RGBA buffer. Check both sides before multiplying.
+        let (w, h) = (mode.size.w, mode.size.h);
+        (320..=6144).contains(&w) && (240..=6144).contains(&h) && w * h <= 16_777_216 && matches!(mode.refresh, 60_000 | 120_000)
     }
 
     fn set_mode(&mut self, output: &Output, mode: Mode) -> Result<(), String> {
-        if !output.modes().contains(&mode) {
+        if !self.supports_mode(output, mode) {
             return Err("the screen doesn't offer that mode".into());
         }
         let screen = self.screens.iter_mut().find(|s| s.output == *output).ok_or("no such screen")?;
-        let size: Size<i32, Buffer> = (mode.size.w, mode.size.h).into();
-        screen.target = self.renderer.create_buffer(Fourcc::Abgr8888, size).map_err(|e| e.to_string())?;
+        screen.resize(&mut self.renderer, (mode.size.w, mode.size.h).into())?;
+        let previous = output.current_mode();
         output.change_current_state(Some(mode), None, None, None);
-        screen.damage_tracker = OutputDamageTracker::from_output(output);
+        if let Some(old) = previous
+            && old != mode
+            && let Some(resizable) = output.user_data().get::<Resizable>()
+            && !resizable.presets.contains(&old)
+        {
+            output.delete_mode(old);
+        }
         info!(output = output.name(), ?mode, "mode changed");
         Ok(())
+    }
+}
+
+impl Screen {
+    /// Smithay measures surfaces, damage and opacity at the scene's scale.
+    /// The buffer size and transform still belong to the display drawing it.
+    fn follow_scene(&mut self, mirror: Option<(&Output, crate::render::Fit)>) {
+        if mirror.is_none() && self.mirror.is_none() {
+            return;
+        }
+        let next = mirror.map(|(source, fit)| (source.downgrade(), fit));
+        let scale = mirror.map_or(&self.output, |(source, _)| source).current_scale().fractional_scale();
+        let mode = if mirror.is_some() {
+            let size = smithay::backend::renderer::Texture::size(&self.target);
+            OutputModeSource::Static { size: (size.w, size.h).into(), scale: scale.into(), transform: self.output.current_transform() }
+        } else {
+            OutputModeSource::from(&self.output)
+        };
+        if self.mirror == next && self.damage_tracker.mode() == &mode {
+            return;
+        }
+        self.mirror = next;
+        self.damage_tracker = OutputDamageTracker::from_mode_source(mode);
+        // Recompose the new scene without allocating another float texture.
+        if let Some(hdr) = self.hdr.take() {
+            let size = hdr.size();
+            self.hdr = Some(crate::color::HdrFrame::new(hdr.texture, size, scale));
+        }
+    }
+
+    /// Keep the current picture and its damage until GL accepts the new size.
+    fn resize(&mut self, renderer: &mut GlesRenderer, size: Size<i32, Buffer>) -> Result<(), String> {
+        let made = bound_target(renderer, Fourcc::Abgr8888, size).map(|target| {
+            self.target = target;
+            self.damage_tracker = OutputDamageTracker::from_output(&self.output);
+            self.hdr = None;
+        });
+        free_textures(renderer);
+        made.map_err(|e| format!("a screen of {}×{} can't be drawn: {e}", size.w, size.h))
+    }
+}
+
+/// GL can return a texture even when it had no memory for its pixels.
+fn bound_target(renderer: &mut GlesRenderer, format: Fourcc, size: Size<i32, Buffer>) -> Result<GlesTexture, GlesError> {
+    let mut target = renderer.create_buffer(format, size)?;
+    renderer.bind(&mut target)?;
+    Ok(target)
+}
+
+/// A burst of resizes can replace many textures before the next frame
+/// would free them. A failed allocation may leave no frame to do it.
+fn free_textures(renderer: &mut GlesRenderer) {
+    if let Err(e) = renderer.cleanup_texture_cache() {
+        warn!("can't free the last screen's texture: {e}");
     }
 }
 
@@ -466,6 +546,7 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
     // found (a test of a monitor whose EDID comes late, as Apple's DCP
     // gives it after an upgrade: `display_identified`).
     let anonymous = std::env::var("OLO_HEADLESS_ANONYMOUS_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|&ms| ms > 0).map(Duration::from_millis);
+    let resizable = std::env::var("OLO_HEADLESS_RESIZE").as_deref() == Ok("1");
     let mut screens = Vec::new();
     for (i, &size) in sizes.iter().enumerate() {
         let modes = modes_for(size);
@@ -491,10 +572,13 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
         }
         output.change_current_state(Some(modes[0]), Some(Transform::Normal), None, Some((0, 0).into()));
         output.set_preferred(modes[0]);
+        if resizable {
+            output.user_data().insert_if_missing(|| Resizable { presets: modes });
+        }
         let buffer_size: Size<i32, Buffer> = size.into();
         let target: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, buffer_size).expect("offscreen buffer");
         let damage_tracker = OutputDamageTracker::from_output(&output);
-        screens.push(Screen { output, target, damage_tracker, due: std::time::Instant::now(), drawn: None, idle_frames: 0, asleep: false, looked: None, vrr: false, hdr: None });
+        screens.push(Screen { output, target, damage_tracker, mirror: None, due: std::time::Instant::now(), drawn: None, idle_frames: 0, asleep: false, looked: None, vrr: false, hdr: None });
     }
 
     // Feedback naming the render node: Mesa's EGL finds the GPU through it
@@ -644,18 +728,7 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
         state.timings.phase("tick", t);
         state.timings.handled(|| "tick".into(), start);
         for output in &outputs {
-            for shot in state.ipc.shots_for(output) {
-                // The screen's own buffer, as a display would be sent it.
-                if shot.as_shown && shot.window.is_none() {
-                    let data = &mut state.backend_data;
-                    let img = match data.screens.iter_mut().find(|s| s.output == *output) {
-                        Some(screen) => read_target(&mut data.renderer, &mut screen.target),
-                        None => Err("no such screen".into()),
-                    };
-                    let hdr = matches!(crate::color::drawing(output), crate::color::Drawing::Hdr { .. });
-                    crate::screenshot::save_taken(&mut state.ipc, shot, img, state.white_point, hdr);
-                    continue;
-                }
+            for shot in state.ipc.take_shots(output, |s| !s.reads_display()) {
                 let color = state.desktop_color(output);
                 let mut overlays = twitcher_overlay(&mut state, output);
                 let locked = state.lock.locked();
@@ -843,19 +916,30 @@ fn frames_due(state: &mut AnvilState<HeadlessData>) -> std::time::Instant {
         let awake = state.keeps_awake();
         let t = std::time::Instant::now();
         RESTING_LOOK.set(was_asleep);
-        let new = render_frame(state, i);
+        let rendered = render_frame(state, i);
         state.timings.phase("look (whole)", t);
         for (name, took) in crate::render::take_parts() {
             state.timings.add(name, took);
         }
-        let screen = &mut state.backend_data.screens[i];
+        let data = &mut state.backend_data;
+        let screen = &mut data.screens[i];
+        // A resize can replace the target in the same batch as a request
+        // for its pixels. Read it only after a successful frame.
+        for shot in state.ipc.take_shots(&screen.output, crate::screenshot::Shot::reads_display) {
+            let img = match rendered {
+                Some(_) => read_target(&mut data.renderer, &mut screen.target),
+                None => Err("the display could not draw its picture".into()),
+            };
+            let hdr = matches!(crate::color::drawing(&screen.output), crate::color::Drawing::Hdr { .. });
+            crate::screenshot::save_taken(&mut state.ipc, shot, img, state.white_point, hdr);
+        }
         // (A resting look that found only the keep-warm pixel changed
         // rests on.)
         let output = screen.output.clone();
         // A disconnected output keeps its decoded picture. It cannot
         // upload any strips until it returns, so let it sleep meanwhile.
         let uploading = crate::wallpaper::coming(&output) && state.space.output_geometry(&output).is_some();
-        let new = new && !(was_asleep && crate::render::warm_changed(&output)) || uploading || awake;
+        let new = rendered == Some(true) && !(was_asleep && crate::render::warm_changed(&output)) || uploading || awake;
         screen.idle_frames = if new { 0 } else { screen.idle_frames.saturating_add(1) };
         if new && was_asleep {
             // Something changed without waking it (worth a wake): where.
@@ -927,37 +1011,37 @@ fn note_resting_damage(damage: Option<&Vec<smithay::utils::Rectangle<i32, smitha
     }
 }
 
-/// Draw screen `index`; whether anything on it was new.
-fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> bool {
+/// Whether the frame changed. None means there is no frame to read.
+fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> Option<bool> {
     let screen = state.backend_data.screens[index].output.clone();
-    // (Not found yet: `OLO_HEADLESS_LATE_MS`.)
-    if state.space.output_geometry(&screen).is_none() {
-        return false;
-    }
-    // A mirror draws its source's frame, fitted.
+    // Only the source of a mirror has a place in the desktop.
     let source = crate::render::mirror_source(&screen);
-    let fit = source.as_ref().map(|s| crate::render::fit_outputs(&screen, s, &state.space));
     let output = source.as_ref().unwrap_or(&screen);
-    let (start, name) = (std::time::Instant::now(), output.name());
+    state.space.output_geometry(output)?;
+    let mirror = source.as_ref().map(|s| (s, crate::render::fit_outputs(&screen, s, &state.space)));
+    let (start, name) = (std::time::Instant::now(), screen.name());
     let now = state.clock.now();
     let frame = frame_time(output);
     let frame_target = now + frame;
-    let t = std::time::Instant::now();
-    state.pre_repaint(output, frame_target);
-    state.timings.phase("pre_repaint", t);
+    if mirror.is_none() {
+        let t = std::time::Instant::now();
+        state.pre_repaint(output, frame_target);
+        state.timings.phase("pre_repaint", t);
+    }
     let desktop_color = state.desktop_color(output);
     let overlay = twitcher_overlay(state, output);
     let locked = state.lock.locked();
     // (Compared with the last frame only while someone watches.)
-    let watched = state.ipc.wanted(olo_protocol::EventKind::Painted);
+    let watched = mirror.is_none() && state.ipc.wanted(olo_protocol::EventKind::Painted);
     crate::render::watch_content(watched);
     let data = &mut state.backend_data;
     let screen = &mut data.screens[index];
+    screen.follow_scene(mirror);
     let result = {
         let bind = std::time::Instant::now();
         let Ok(mut fb) = data.renderer.bind(&mut screen.target) else {
             warn!("cannot bind offscreen target");
-            return false;
+            return None;
         };
         // (Binding should be nothing; when it isn't, the GPU was busy.)
         if bind.elapsed() > std::time::Duration::from_millis(4) {
@@ -966,9 +1050,9 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> bool {
         if let Some(checks) = &data.dmabuf_checks {
             checks.frame_done();
         }
-        match crate::color::drawing(output) {
+        match crate::color::drawing(&screen.output) {
             crate::color::Drawing::Plain => render_output(
-                output,
+                &screen.output,
                 &state.space,
                 overlay,
                 &mut data.renderer,
@@ -979,7 +1063,7 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> bool {
                 state.overview.as_ref(),
                 desktop_color,
                 locked,
-                fit,
+                mirror,
             )
             .map(|r| {
                 note_resting_damage(r.damage);
@@ -987,7 +1071,7 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> bool {
             }),
             crate::color::Drawing::Sdr(target) => {
                 data.renderer.set_color_target(Some(target));
-                let r = render_output(output, &state.space, overlay, &mut data.renderer, &mut fb, &mut screen.damage_tracker, 1, state.overview.as_ref(), desktop_color, locked, fit)
+                let r = render_output(&screen.output, &state.space, overlay, &mut data.renderer, &mut fb, &mut screen.damage_tracker, 1, state.overview.as_ref(), desktop_color, locked, mirror)
                     .map(|r| (r.damage.is_some(), r.sync, r.states));
                 data.renderer.set_color_target(None);
                 r
@@ -999,16 +1083,17 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> bool {
                 let size = smithay::backend::renderer::Texture::size(&screen.target);
                 let size: Size<i32, smithay::utils::Physical> = (size.w, size.h).into();
                 if screen.hdr.as_ref().is_none_or(|h| h.size() != size) {
-                    let Ok(t) = data.renderer.create_buffer(Fourcc::Abgr16161616f, (size.w, size.h).into()) else {
+                    let Ok(t) = bound_target(&mut data.renderer, Fourcc::Abgr16161616f, (size.w, size.h).into()) else {
+                        free_textures(&mut data.renderer);
                         warn!("no float buffer for HDR");
-                        return false;
+                        return None;
                     };
                     screen.hdr = Some(crate::color::HdrFrame::new(t, size, output.current_scale().fractional_scale()));
                 }
                 let hdr = screen.hdr.as_mut().expect("made above");
                 data.renderer.set_color_target(Some(blend));
                 let composed = match data.renderer.bind(&mut hdr.texture) {
-                    Ok(mut fb) => render_output(output, &state.space, overlay, &mut data.renderer, &mut fb, &mut hdr.tracker, 1, state.overview.as_ref(), desktop_color, locked, fit)
+                    Ok(mut fb) => render_output(&screen.output, &state.space, overlay, &mut data.renderer, &mut fb, &mut hdr.tracker, 1, state.overview.as_ref(), desktop_color, locked, mirror)
                         .map(|r| (r.damage.cloned(), r.states)),
                     Err(e) => Err(smithay::backend::renderer::damage::Error::Rendering(e)),
                 };
@@ -1026,10 +1111,16 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> bool {
         }
     };
     let new = match result {
+        // Only the source can present its clients' frames and release
+        // their FIFO barriers. The mirror waits on its own GPU work.
+        Ok((damaged, sync, _)) if mirror.is_some() => {
+            screen.drawn = Some(sync);
+            Some(damaged)
+        }
         Ok((damaged, sync, states)) => {
             // Something new to see, not just the keep-warm pixel.
             let seen = damaged && watched && crate::render::content_changed();
-            state.backend_data.screens[index].drawn = Some(sync);
+            screen.drawn = Some(sync);
             // Without this every surface counts as off-screen and Smithay
             // throttles its frame callbacks to one a second.
             update_primary_scanout_output(&state.space, output, &state.dnd_icon, &state.cursor_status, &states);
@@ -1040,13 +1131,9 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> bool {
                 // no display shows a frame as it is drawn.)
                 crate::state::felt_framed(&mut state.felt, &state.space, output);
                 crate::state::felt_shown(&mut state.felt, output);
-                // So do the windows programs watch (a mirror's frames
-                // don't count).
-                if source.is_none() {
-                    let mut drawn = state.sight_drawn(output);
-                    drawn.confirm(&states);
-                    state.sight_presented(drawn, frame_target.into());
-                }
+                let mut drawn = state.sight_drawn(output);
+                drawn.confirm(&states);
+                state.sight_presented(drawn, frame_target.into());
             }
             let t = std::time::Instant::now();
             state.post_repaint(output, None, &states);
@@ -1055,11 +1142,11 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> bool {
             if seen {
                 state.ipc.broadcast(olo_protocol::Event::Painted { output: name.clone() });
             }
-            damaged
+            Some(damaged)
         }
         Err(e) => {
             warn!("headless render: {e:?}");
-            false
+            None
         }
     };
     state.timings.frame(&name, start.elapsed());
@@ -1202,20 +1289,12 @@ fn headless_panel() -> ((i32, i32), Subpixel) {
 
 /// A screen's buffer as it holds it (8 bits a channel, top row first).
 fn read_target(renderer: &mut GlesRenderer, target: &mut GlesTexture) -> Result<image::RgbaImage, String> {
-    use smithay::backend::renderer::{ExportMem, Texture, TextureMapping};
+    use smithay::backend::renderer::{ExportMem, Texture};
     let size = target.size();
     let fb = renderer.bind(target).map_err(|e| e.to_string())?;
     let mapping = renderer.copy_framebuffer(&fb, smithay::utils::Rectangle::from_size(size), Fourcc::Abgr8888).map_err(|e| e.to_string())?;
     drop(fb);
-    let flipped = mapping.flipped();
-    let bytes = renderer.map_texture(&mapping).map_err(|e| e.to_string())?.to_vec();
-    let mut img = image::RgbaImage::from_raw(size.w as u32, size.h as u32, bytes).ok_or("the screen's size")?;
-    // (GL's rows come bottom up from a texture drawn into as the screen
-    // is: the mapping says unflipped.)
-    if !flipped {
-        img = image::imageops::flip_vertical(&img);
-    }
-    Ok(img)
+    crate::render::offscreen_finish(renderer, crate::render::Readback { mapping, size: (size.w, size.h).into() })
 }
 
 #[cfg(test)]

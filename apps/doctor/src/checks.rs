@@ -17,6 +17,7 @@ use std::{
 };
 
 use olo_kit::{en, words};
+use olo_system::process::Id;
 use serde::{Deserialize, Serialize};
 
 use crate::fix::{Step, UnitAction, UnitState};
@@ -600,6 +601,9 @@ impl Roots {
 /// A process of this machine, as much of it as the checks need.
 struct Proc {
     pid: i32,
+    /// When it started: with its number, which process it is
+    /// ([`Proc::id`]).
+    start: Option<u64>,
     uid: u32,
     /// Its program's name (the command line's first word, by its file
     /// name; else the comm).
@@ -610,6 +614,13 @@ struct Proc {
     /// The login session it belongs to ("session-2.scope"); None for
     /// the user's services, which every session shares.
     scope: Option<String>,
+}
+
+impl Proc {
+    /// For a fix that is to end it.
+    fn id(&self) -> Id {
+        Id { pid: self.pid, start: self.start }
+    }
 }
 
 /// A user's home, from /etc/passwd.
@@ -688,7 +699,7 @@ fn test_desktops(roots: &Roots, procs: &[Proc], r: &mut Report) {
         .iter()
         .filter(mine)
         .filter(|p| test_desktop_of(&roots.fs, p.pid).is_some_and(|name| old.iter().any(|(n, _)| *n == name)))
-        .map(|p| Step::Signal { pid: p.pid, signal: libc::SIGTERM })
+        .map(|p| Step::Signal { process: p.id(), signal: libc::SIGTERM })
         .collect();
     test_desktops_finding(r, old, steps);
 }
@@ -747,6 +758,9 @@ fn processes(fs: &Path) -> Vec<Proc> {
         let Ok(pid) = e.file_name().to_string_lossy().parse::<i32>() else { continue };
         let dir = e.path();
         let Ok(meta) = dir.metadata() else { continue };
+        // (First: should its number be used again while the rest is read, it
+        // is the one that has ended.)
+        let Id { start, .. } = Id::now_in(fs, pid);
         let cmdline = std::fs::read(dir.join("cmdline")).unwrap_or_default();
         let first = cmdline.split(|b| *b == 0).next().unwrap_or(&[]);
         let exe = std::fs::read_link(dir.join("exe")).ok().map(|p| p.to_string_lossy().into_owned());
@@ -764,7 +778,7 @@ fn processes(fs: &Path) -> Vec<Proc> {
             name = std::fs::read_to_string(dir.join("comm")).unwrap_or_default().trim().to_owned();
         }
         let scope = scope_of(&std::fs::read_to_string(dir.join("cgroup")).unwrap_or_default());
-        v.push(Proc { pid, uid: meta.uid(), name, exe, scope });
+        v.push(Proc { pid, start, uid: meta.uid(), name, exe, scope });
     }
     // (By process, as /proc lists them: a folder elsewhere, a test's on
     // ext4, lists in another order, and what is said of them, and the
@@ -993,7 +1007,7 @@ pub fn scan(roots: &Roots) -> Report {
     voice_realtime(roots, &procs, realtime_leave, &mut r);
     airpods_listening(roots, &procs, &mut r);
     phone(roots, &mut r);
-    phone_link(roots, &mut r);
+    phone_link(roots, &procs, &mut r);
     phone_class(roots, &procs, &mut r);
     util_clamp(roots, &mut r);
     kept_core(roots, &mut r);
@@ -1868,7 +1882,7 @@ fn remappers(roots: &Roots, procs: &[Proc], input_names: &[String], r: &mut Repo
                 steps.push(Step::Unit { name: unit.to_string(), action: UnitAction::Stop });
             } else {
                 // Started by hand: stopped as a process.
-                steps.extend(running.iter().map(|p| Step::Signal { pid: p.pid, signal: libc::SIGTERM }));
+                steps.extend(running.iter().map(|p| Step::Signal { process: p.id(), signal: libc::SIGTERM }));
             }
         }
         if state.enabled {
@@ -1937,7 +1951,7 @@ fn foreign(roots: &Roots, procs: &[Proc], r: &mut Report) {
         return;
     }
     let names = by_program(&mine);
-    let steps = mine.iter().map(|(p, _)| Step::Signal { pid: p.pid, signal: libc::SIGTERM }).collect();
+    let steps = mine.iter().map(|(p, _)| Step::Signal { process: p.id(), signal: libc::SIGTERM }).collect();
     let title = if names.len() == 1 {
         en!("A program of another desktop runs in this session").into()
     } else {
@@ -1955,15 +1969,15 @@ fn foreign(roots: &Roots, procs: &[Proc], r: &mut Report) {
 
 /// The processes `found`, a program's together, the programs in the order
 /// they were first found: as [`by_program`] lists them.
-fn in_program_order(found: &[(&Proc, &str)]) -> Vec<i32> {
-    let mut programs: Vec<(&str, Vec<i32>)> = Vec::new();
+fn in_program_order(found: &[(&Proc, &str)]) -> Vec<Id> {
+    let mut programs: Vec<(&str, Vec<Id>)> = Vec::new();
     for (p, _) in found {
         match programs.iter_mut().find(|(name, _)| *name == p.name) {
-            Some((_, pids)) => pids.push(p.pid),
-            None => programs.push((&p.name, vec![p.pid])),
+            Some((_, ids)) => ids.push(p.id()),
+            None => programs.push((&p.name, vec![p.id()])),
         }
     }
-    programs.into_iter().flat_map(|(_, pids)| pids).collect()
+    programs.into_iter().flat_map(|(_, ids)| ids).collect()
 }
 
 fn by_program(found: &[(&Proc, &'static str)]) -> Vec<Detail> {
@@ -2015,7 +2029,7 @@ fn gnome_services(roots: &Roots, procs: &[Proc], r: &mut Report) {
     }
     let names = by_program(&found);
     let gvfs = found.iter().any(|(p, _)| p.name.starts_with("gvfs"));
-    let steps = in_program_order(&found).into_iter().map(|pid| Step::Signal { pid, signal: libc::SIGTERM }).collect();
+    let steps = in_program_order(&found).into_iter().map(|process| Step::Signal { process, signal: libc::SIGTERM }).collect();
     gnome_finding(r, names, gvfs, steps);
 }
 
@@ -3420,13 +3434,27 @@ const PHONE_STALLED: u64 = 180;
 /// `trouble`), and this says it where the person will see it. A service
 /// that isn't running (the session leaves one stopped that ended again
 /// and again) is said too.
-fn phone_link(roots: &Roots, r: &mut Report) {
+fn phone_link(roots: &Roots, procs: &[Proc], r: &mut Report) {
+    // (Its program was once the Phone window's, told to be the service.)
+    let is_service = |p: &Proc| match p.name.as_str() {
+        "olo-phoned" => true,
+        "olo-phone" => std::fs::read(roots.fs.join(format!("proc/{}/cmdline", p.pid))).is_ok_and(|line| line.split(|b| *b == 0).nth(1) == Some(b"--service")),
+        _ => false,
+    };
     if !roots.phone {
         return;
     }
     let state: Option<olo_protocol::phone::PhoneState> = read(&roots.temp.phone_state_file).and_then(|t| serde_json::from_str(&t).ok());
-    let running = state.as_ref().is_some_and(|s| s.pid > 0 && roots.fs.join(format!("proc/{}", s.pid)).exists());
-    let Some(state) = state.filter(|_| running) else {
+    // (A service gone left its number in the file, and another program may
+    // have that by now. One from before the file said when it started is
+    // known by its program, which is enough to say that it runs and not to
+    // end it.)
+    let running = state.and_then(|s| {
+        let known = Id { pid: i32::try_from(s.pid).ok()?, start: Some(s.start).filter(|start| *start > 0) };
+        let its = |p: &&Proc| p.pid == known.pid && if known.is_known() { p.id() == known } else { p.uid == roots.uid && is_service(p) };
+        procs.iter().find(its).map(|_| (known, s))
+    });
+    let Some((service, state)) = running else {
         r.findings.push(Finding {
             id: "phone-service".into(),
             severity: Severity::Problem,
@@ -3459,17 +3487,19 @@ fn phone_link(roots: &Roots, r: &mut Report) {
         if !state.trouble.is_empty() {
             sentences.push(Data(state.trouble));
         }
-        sentences.push(Phrase(
-            en!("The fix starts the phone service afresh. If it’s the same after: on the phone, turn its switches for this computer off and on (its Bluetooth settings), or pair again from {}."),
-            vec![Menu(&["Preferences", "Phone"])],
-        ));
+        if service.is_known() {
+            sentences.push(Phrase(
+                en!("The fix starts the phone service afresh. If it’s the same after: on the phone, turn its switches for this computer off and on (its Bluetooth settings), or pair again from {}."),
+                vec![Menu(&["Preferences", "Phone"])],
+            ));
+        }
         let detail = r.describe("phone-messages", List(Join::Sentences, sentences));
         r.findings.push(Finding {
             id: "phone-messages".into(),
             severity: Severity::Problem,
             title: en!("The phone is connected, but its messages aren’t reaching Olo").into(),
             detail,
-            fix: Some(Fix { label: en!("Start the Phone Service Again").into(), root: false, steps: vec![Step::Signal { pid: state.pid as i32, signal: libc::SIGTERM }] }),
+            fix: service.is_known().then(|| Fix { label: en!("Start the Phone Service Again").into(), root: false, steps: vec![Step::Signal { process: service, signal: libc::SIGTERM }] }),
         });
         return;
     }
@@ -5579,13 +5609,13 @@ fn secrets_store(roots: &Roots, procs: &[Proc], r: &mut Report) {
     let status = secrets_status(roots);
     if let Some(v) = status.as_ref().filter(|v| v["serving"].as_bool() == Some(true)) {
         if login_keyrings(v) > 1 {
-            let pid = procs.iter().find(|p| p.uid == roots.uid && p.name == "olo-secrets").map(|p| p.pid);
+            let service = procs.iter().find(|p| p.uid == roots.uid && p.name == "olo-secrets");
             r.findings.push(Finding {
                 id: "secrets:two-logins".into(),
                 severity: Severity::Problem,
                 title: "Olo's keyring has two login keyrings".into(),
                 detail: "Programs that keep their secrets in the login keyring don't all look in the same one: gh (through go-keyring) reads “login”, others the default, “Login”, so gh can lose its token. olo-secrets merges them, each secret kept once (the newest), as it starts; the fix starts it again (its programs carry on).".into(),
-                fix: pid.map(|pid| Fix { label: "Merge Them".into(), root: false, steps: vec![Step::Signal { pid, signal: libc::SIGTERM }] }),
+                fix: service.map(|p| Fix { label: "Merge Them".into(), root: false, steps: vec![Step::Signal { process: p.id(), signal: libc::SIGTERM }] }),
             });
             return;
         }
@@ -6294,7 +6324,7 @@ fn stale(roots: &Roots, procs: &[Proc], r: &mut Report) {
         severity: Severity::Advice,
         title: format!("{} still running an older version", plural(old.len(), "Olo program is", "Olo programs are")),
         detail: format!("{}: each runs a program file an upgrade has since replaced. Quitting them lets the session start the current version.", names.join(", ")),
-        fix: Some(Fix { label: "Quit Them".into(), root: false, steps: old.iter().map(|p| Step::Signal { pid: p.pid, signal: libc::SIGTERM }).collect() }),
+        fix: Some(Fix { label: "Quit Them".into(), root: false, steps: old.iter().map(|p| Step::Signal { process: p.id(), signal: libc::SIGTERM }).collect() }),
     });
 }
 
@@ -6352,7 +6382,7 @@ fn token_pool(roots: &Roots, procs: &[Proc], r: &mut Report) {
             [] => String::new(),
         }
     };
-    let quit = |label: &str| Fix { label: label.into(), root: false, steps: idle.iter().map(|&pid| Step::Signal { pid, signal: libc::SIGTERM }).collect() };
+    let quit = |label: &str| Fix { label: label.into(), root: false, steps: pools.iter().filter(|p| idle.contains(&p.pid)).map(|p| Step::Signal { process: p.id(), signal: libc::SIGTERM }).collect() };
     if serving.is_empty() {
         let others = olo_system::listening::holders(&roots.fs, port, |pid| !ids.contains(&pid) && procs.iter().any(|p| p.pid == pid && p.uid == roots.uid));
         if let Some(other) = others.iter().find_map(|h| procs.iter().find(|p| p.pid == *h)) {
@@ -6832,7 +6862,7 @@ mod tests {
     #[test]
     fn the_desktop_first_on_the_gpu_is_the_owners_choice() {
         let (fs, mut roots) = machine("compositor-first");
-        let server = Proc { pid: 950, uid: roots.uid, name: "olo-app-server".into(), exe: None, scope: roots.scope.clone() };
+        let server = Proc { pid: 950, start: None, uid: roots.uid, name: "olo-app-server".into(), exe: None, scope: roots.scope.clone() };
         let look = |roots: &Roots| {
             let mut r = Report::default();
             compositor_first(roots, std::slice::from_ref(&server), &mut r);
@@ -6927,7 +6957,7 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("stat"), format!("{pid} ({name}) S{} {}\n", " 0".repeat(18), started_secs * ticks)).unwrap();
             std::fs::write(dir.join("environ"), env.replace(' ', "\0")).unwrap();
-            Proc { pid, uid: roots.uid, name: name.into(), exe: None, scope: roots.scope.clone() }
+            Proc { pid, start: Some(started_secs * ticks), uid: roots.uid, name: name.into(), exe: None, scope: roots.scope.clone() }
         };
         let mut procs = Vec::new();
         // The person's own, an agent's screen, and a test desktop ten minutes old.
@@ -6956,9 +6986,9 @@ mod tests {
             .steps
             .iter()
             .map(|s| {
-                if let Step::Signal { pid, signal } = s {
+                if let Step::Signal { process, signal } = s {
                     assert_eq!(*signal, libc::SIGTERM);
-                    *pid
+                    process.pid
                 } else {
                     panic!("{s:?}")
                 }
@@ -7666,7 +7696,8 @@ mod tests {
         };
         // Two of this account's programs holding three instances between
         // them, and another account's one (not counted).
-        let procs: Vec<Proc> = [(101, roots.uid), (102, roots.uid), (103, roots.uid + 1)].iter().map(|&(pid, uid)| Proc { pid, uid, name: "olo-tracker".into(), exe: None, scope: None }).collect();
+        let procs: Vec<Proc> =
+            [(101, roots.uid), (102, roots.uid), (103, roots.uid + 1)].iter().map(|&(pid, uid)| Proc { pid, start: None, uid, name: "olo-tracker".into(), exe: None, scope: None }).collect();
         for (pid, n) in [(101, 2), (102, 1), (103, 1)] {
             let dir = fs.join(format!("proc/{pid}/fd"));
             std::fs::create_dir_all(&dir).unwrap();
@@ -7968,11 +7999,12 @@ mod tests {
             roots.phone = true;
             roots.temp.phone_state_file = fs.join("run/user/1000/olo-phone.json");
             std::fs::create_dir_all(roots.temp.phone_state_file.parent().unwrap()).unwrap();
-            let state = olo_protocol::phone::PhoneState { pid: 900, trouble: "sam (E42)".into(), ..Default::default() };
+            std::fs::write(fs.join("proc/900/stat"), format!("900 (olo-phoned) S{} 8812\n", " 0".repeat(18))).unwrap();
+            let state = olo_protocol::phone::PhoneState { pid: 900, start: 8812, trouble: "sam (E42)".into(), ..Default::default() };
             std::fs::write(&roots.temp.phone_state_file, serde_json::to_vec(&state).unwrap()).unwrap();
             let mut r = Report::default();
             phone(&roots, &mut r);
-            phone_link(&roots, &mut r);
+            phone_link(&roots, &processes(&fs), &mut r);
             let report = serde_json::to_value(&r).unwrap();
             assert!(r.find("phone-blueferry").unwrap().detail.contains("Preferences ▸ Phone"));
             for (lang, path, again) in [("de", "Einstellungen\u{a0}▸\u{a0}Telefon", "jede Minute"), ("ja", "環境設定\u{a0}▸\u{a0}電話", "1分ごと")] {
@@ -8280,7 +8312,7 @@ mod tests {
         assert_eq!(f.title, "Token Manager is running twice");
         assert!(f.detail.starts_with("Token Manager (process 950) serves") && f.detail.contains("another (process 951)"), "{}", f.detail);
         assert_eq!(f.fix.as_ref().unwrap().label, "Quit It");
-        assert_eq!(f.fix.as_ref().unwrap().steps, [Step::Signal { pid: 951, signal: libc::SIGTERM }]);
+        assert_eq!(f.fix.as_ref().unwrap().steps, [Step::Signal { process: Id::new(951, (96400.0 * hz) as u64), signal: libc::SIGTERM }]);
         // A launch on its way (5 s old) isn't a second Token Manager.
         stat(951, 5.0);
         let r = scan(&roots);
@@ -8292,7 +8324,10 @@ mod tests {
         std::fs::remove_dir_all(fs.join("proc/950")).unwrap();
         let r = scan(&roots);
         let f = r.find("token-pool:no-gateway").expect("no gateway");
-        assert_eq!((f.fix.as_ref().unwrap().label.as_str(), f.fix.as_ref().unwrap().steps.clone()), ("Start It Again", vec![Step::Signal { pid: 951, signal: libc::SIGTERM }]));
+        assert_eq!(
+            (f.fix.as_ref().unwrap().label.as_str(), f.fix.as_ref().unwrap().steps.clone()),
+            ("Start It Again", vec![Step::Signal { process: Id::new(951, (96400.0 * hz) as u64), signal: libc::SIGTERM }])
+        );
         // Another program has the port: said, nothing to press.
         w("proc/960/cmdline", "python3\0-m\0http.server\0");
         link("socket:[555]", "proc/960/fd/3");
@@ -8599,7 +8634,7 @@ mod tests {
         w(&status, r#"{"serving":true,"collections":[{"id":"login","label":"Login","items":3},{"id":"session","label":"Session","items":0},{"id":"Login","label":"Login","items":12}]}"#);
         let r = scan(&roots);
         let f = r.find("secrets:two-logins").expect("two found");
-        assert_eq!(f.fix.as_ref().unwrap().steps, [Step::Signal { pid: 960, signal: libc::SIGTERM }]);
+        assert_eq!(f.fix.as_ref().unwrap().steps, [Step::Signal { process: Id { pid: 960, start: None }, signal: libc::SIGTERM }]);
         assert!(after_fix("secrets:two-logins").is_some());
         // Mended as it started: said, nothing found.
         w(&status, r#"{"serving":true,"collections":[{"id":"login","label":"Login","items":13}],"healed":{"merged":["Login"],"duplicates":2,"schemas":2}}"#);
@@ -8710,7 +8745,11 @@ mod tests {
         assert!(fix.steps.iter().any(|s| matches!(s, Step::Unit { name, action: crate::fix::UnitAction::Disable } if name == "gdm.service")));
         assert!(fix.steps.iter().any(|s| matches!(s, Step::WriteFile { path, content, .. } if path == Path::new("/etc/olo/login-replaced") && content == "gdm.service\n")), "the one replaced, kept for the way back");
         assert!(matches!(fix.steps.last(), Some(Step::Unit { name, action: crate::fix::UnitAction::Enable }) if name == "olo-login.service"));
-        assert_eq!(fix.steps.iter().filter(|s| matches!(s, Step::CopyFile { to, .. } if to.starts_with(crate::login_screen::LIBEXEC))).count(), 5);
+        let copied: Vec<&str> = fix.steps.iter().filter_map(|s| if let Step::CopyFile { to, .. } = s { to.strip_prefix(crate::login_screen::LIBEXEC).ok()?.to_str() } else { None }).collect();
+        assert_eq!(copied.len(), 5);
+        // (An upgrade cut short leaves the older olo-login, which any
+        // olo-session serves, and not the older olo-session.)
+        assert!(copied.iter().position(|name| *name == "olo-session") < copied.iter().position(|name| *name == "olo-login"), "{copied:?}");
         // Doctor has no way to restore another manager.
         let link = fs.join("etc/systemd/system/display-manager.service");
         std::fs::remove_file(&link).unwrap();
@@ -9029,7 +9068,7 @@ WantedBy=multi-user.target
         // (A program running twice is said once, with both processes.)
         assert!(f.detail.contains("(dconf-service, process 950)") && f.detail.contains("(gvfsd, processes 951 and 954)") && f.detail.contains("network folders"), "{}", f.detail);
         assert!(!f.detail.contains("xdg-desktop-portal-gtk"), "{}", f.detail);
-        assert_eq!(f.fix.unwrap().steps, [950, 951, 954, 952].map(|pid| Step::Signal { pid, signal: libc::SIGTERM }));
+        assert_eq!(f.fix.unwrap().steps, [950, 951, 954, 952].map(|pid| Step::Signal { process: Id { pid, start: None }, signal: libc::SIGTERM }));
     }
 
     #[test]
@@ -9138,7 +9177,7 @@ WantedBy=multi-user.target
         command(930, 931, "/usr/bin/bash", "bash");
         let r = scan(&roots);
         let stale = r.find("stale").unwrap();
-        assert!(!stale.detail.contains("930") && stale.fix.as_ref().unwrap().steps == vec![Step::Signal { pid: 900, signal: libc::SIGTERM }], "{}", stale.detail);
+        assert!(!stale.detail.contains("930") && stale.fix.as_ref().unwrap().steps == vec![Step::Signal { process: Id { pid: 900, start: None }, signal: libc::SIGTERM }], "{}", stale.detail);
         command(932, 933, &format!("{}/olo-session", roots.bin.display()), "olo-session");
         let stale = scan(&roots).find("stale").cloned().unwrap();
         assert!(stale.detail.contains("(932)") && !stale.detail.contains("(930)"), "{}", stale.detail);
@@ -9199,6 +9238,18 @@ WantedBy=multi-user.target
         let _ = std::fs::remove_dir_all(&fs);
     }
 
+    /// A key remapper that someone started by hand: root ends the process
+    /// that was found, after a password, and none that has its number by then.
+    #[test]
+    fn a_remapper_started_by_hand_is_ended_by_more_than_its_number() {
+        let (fs, mut roots) = machine("by-hand");
+        std::fs::write(fs.join("proc/772/stat"), format!("772 (keyd) S{} 8812\n", " 0".repeat(18))).unwrap();
+        roots.units = Box::new(|_| Ok(UnitState::default()));
+        let fix = scan(&roots).find("remapper:keyd").unwrap().fix.clone().unwrap();
+        assert!(fix.root);
+        assert_eq!(fix.steps, [Step::Signal { process: Id::new(772, 8812), signal: libc::SIGTERM }]);
+    }
+
     /// A phone paired: the phone service running with its profiles
     /// registered is fine; not running, or its profiles not registered
     /// (another program has them; Bluetooth not answering), a problem.
@@ -9211,6 +9262,7 @@ WantedBy=multi-user.target
         let state = |pid: u32, profiles: bool| {
             let s = olo_protocol::phone::PhoneState {
                 pid,
+                start: 8812,
                 name: "Mira’s iPhone".into(),
                 profiles,
                 trouble: if profiles { String::new() } else { "Another program has the phone’s message profiles.".into() },
@@ -9223,6 +9275,7 @@ WantedBy=multi-user.target
         assert_eq!(found(&roots), ["phone-service"], "no state: not running");
         // (A process that's there: this test's own; one that isn't.)
         std::fs::create_dir_all(fs.join("proc/4242")).unwrap();
+        std::fs::write(fs.join("proc/4242/stat"), format!("4242 (olo-phoned) S{} 8812\n", " 0".repeat(18))).unwrap();
         state(4243, true);
         assert_eq!(found(&roots), ["phone-service"], "its process gone");
         state(4242, false);
@@ -9238,6 +9291,7 @@ WantedBy=multi-user.target
         let mut stalled = |since: u64, connected: bool| {
             let s = olo_protocol::phone::PhoneState {
                 pid: 4242,
+                start: 8812,
                 name: "Mira’s iPhone".into(),
                 profiles: true,
                 link: olo_protocol::phone::Link::Connecting,
@@ -9254,8 +9308,42 @@ WantedBy=multi-user.target
         assert!(stalled(now - 600, false).is_none(), "the phone not connected: out of reach, nothing wrong");
         let f = stalled(now - 600, true).expect("said");
         assert!(f.detail.contains("for 10 minutes") && f.detail.contains("br-connection-busy"), "{}", f.detail);
-        assert_eq!(f.fix.unwrap().steps, [Step::Signal { pid: 4242, signal: libc::SIGTERM }]);
+        assert_eq!(f.fix.unwrap().steps, [Step::Signal { process: Id::new(4242, 8812), signal: libc::SIGTERM }]);
+        // The service gone, and its number another program's by now: that one
+        // isn't offered to be ended.
+        std::fs::write(fs.join("proc/4242/stat"), format!("4242 (firefox) S{} 9000\n", " 0".repeat(18))).unwrap();
+        assert_eq!(found(&roots), ["phone-service"]);
         let _ = std::fs::remove_dir_all(&fs);
+    }
+
+    /// The state of a phone service that doesn't say when it started (one
+    /// from before it did, or one that couldn't tell), which may be long
+    /// gone. Whatever has its number now isn't offered to be ended, and is
+    /// taken for the service only if it is its program: the Phone window
+    /// isn't, though the service was that program once, told so.
+    #[test]
+    fn a_phone_state_without_a_start_ends_no_process() {
+        let (fs, mut roots) = machine("phone-no-start");
+        roots.temp.phone_state_file = fs.join("run/user/1000/olo-phone.json");
+        std::fs::create_dir_all(roots.temp.phone_state_file.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(fs.join("proc/4242")).unwrap();
+        std::fs::write(fs.join("proc/4242/stat"), format!("4242 (any) S{} 9000\n", " 0".repeat(18))).unwrap();
+        (roots.phone, roots.phone_connected) = (true, true);
+        let state = olo_protocol::phone::PhoneState { pid: 4242, profiles: true, link: olo_protocol::phone::Link::Connecting, since: 1, ..Default::default() };
+        let zero = serde_json::to_value(&state).unwrap();
+        assert_eq!(zero["start"], 0);
+        let mut omitted = zero.clone();
+        omitted.as_object_mut().unwrap().remove("start");
+        let mut found = Vec::new();
+        for state in [omitted, zero] {
+            std::fs::write(&roots.temp.phone_state_file, state.to_string()).unwrap();
+            for program in ["/usr/lib64/firefox/firefox\0", "/home/me/.local/bin/olo-phone\0", "/home/me/.local/bin/olo-phone\0--service\0", "/home/me/.local/bin/olo-phoned\0"] {
+                std::fs::write(fs.join("proc/4242/cmdline"), program).unwrap();
+                found.extend(scan(&roots).findings.into_iter().filter(|f| f.id.starts_with("phone-")).map(|f| (f.id, f.fix.map(|fix| fix.steps))));
+            }
+        }
+        let said = ["phone-service", "phone-service", "phone-messages", "phone-messages"].map(|id| (id.to_owned(), None));
+        assert_eq!(found, [said.clone(), said].concat());
     }
 
     /// An iPhone paired: BlueZ set to present the computer as hands-free,

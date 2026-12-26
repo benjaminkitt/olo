@@ -34,7 +34,7 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::mpsc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use olo_greet::{Event, Power, PromptKind, Request, Session, User, Way, remote::RemoteDevice};
@@ -56,6 +56,16 @@ const CHOICES_APART: f32 = 10.0;
 const SHAKE: f32 = 0.4;
 /// A person's picture's side (points).
 const PICTURE: f32 = 64.0;
+/// The panel and what is under it stand this far below the middle.
+const BELOW_CENTRE: f32 = 40.0;
+/// The power buttons' place over the screen's bottom edge, and the least
+/// there is between them and what is under a panel that grew.
+const POWER_INSET: f32 = m::WINDOW_INSET * 2.0;
+const ABOVE_POWER: f32 = 16.0;
+/// How long after PAM refused a login before it asked for anything (no
+/// rules for olo-login, nobody let in as the computer goes down) another
+/// is begun, at first and at most (doubling each time in between).
+const AGAIN: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(30));
 
 enum Msg {
     Heard(Event),
@@ -79,6 +89,8 @@ enum Msg {
     LayoutCame(Came),
     /// The panel says: the password's question was answered.
     Submit(String),
+    /// Begin again, if this login (its number) is still the last begun.
+    Again(u64),
     /// The panel in this window says: the person changed the field's text, and
     /// whether there is any.
     Typed(u64, bool),
@@ -133,8 +145,32 @@ struct Greeter {
     /// The password's question asked (the field takes an answer).
     asking: bool,
     checking: bool,
-    /// What the ways in last said (and whether it's something wrong).
+    /// What went wrong last (a refusal, a session that didn't start), and
+    /// whether that was a wrong password. It shows till the person types or
+    /// chooses who logs in. The next login begins by itself meanwhile, and
+    /// nothing it says takes this away.
+    failure: Option<(String, bool)>,
+    /// What the login under way last said (and whether it's something
+    /// wrong).
     note: Option<(String, bool)>,
+    /// What it asks for, where that isn't the password, and whether the
+    /// answer is shown as it is typed. The field is for that answer till the
+    /// login asks for something else or another login begins.
+    question: Option<(String, bool)>,
+    /// Why PAM would refuse this login, in its modules' own words, and
+    /// whether they are an error: their errors since it began or was
+    /// answered, else their notices from before the question (a lockout's,
+    /// which says in a second one when to try again).
+    said: Option<(String, bool)>,
+    /// The logins begun, and how many in a row ended without the person
+    /// being asked for anything.
+    begun: u64,
+    refusals: u32,
+    /// Another login is to begin after this long ([`Msg::Again`]).
+    /// `waiting` is false again once the last one asks for something or
+    /// lets the person in after all.
+    again: Option<Duration>,
+    waiting: bool,
     /// In: their session starting.
     entering: bool,
     last: Last,
@@ -160,6 +196,37 @@ fn connected_from(device: &RemoteDevice) -> String {
 }
 
 impl Greeter {
+    /// Before the daemon has said anything.
+    fn new(last: Last, last_path: PathBuf, desktop: [u8; 3]) -> Greeter {
+        Greeter {
+            to_daemon: None,
+            users: Vec::new(),
+            chosen: None,
+            sessions: Vec::new(),
+            session: 0,
+            keyboard: Keyboard::default(),
+            held: false,
+            refused: false,
+            asking: false,
+            checking: false,
+            failure: None,
+            note: None,
+            question: None,
+            said: None,
+            begun: 0,
+            refusals: 0,
+            again: None,
+            waiting: false,
+            entering: false,
+            last,
+            last_path,
+            desktop,
+            screens: Vec::new(),
+            order: Vec::new(),
+            remote: None,
+        }
+    }
+
     fn ask(&mut self, r: &Request) {
         if let Some(s) = &mut self.to_daemon {
             let line = serde_json::to_string(r).unwrap_or_default();
@@ -220,13 +287,50 @@ impl Greeter {
     fn choose(&mut self, i: usize) {
         let Some(name) = self.users.get(i).map(|u| u.name.clone()) else { return };
         self.chosen = Some(i);
+        self.begun += 1;
+        self.again = None;
+        self.waiting = false;
         self.asking = false;
         self.checking = false;
+        self.entering = false;
+        self.failure = None;
         self.note = None;
+        self.question = None;
+        self.said = None;
         self.to_panel(ScreenMsg::Forget);
         let change = self.keyboard.typing(false);
         self.type_with(change);
         self.ask(&Request::Begin { user: name });
+    }
+
+    /// This login came to nothing: show the `failure` (and whether it was a
+    /// `wrong` password) and begin another for the same person, every way of
+    /// signing in from its start. That one begins at once where the person
+    /// had answered. Otherwise PAM may end it as fast as this one, so the
+    /// greeter waits first (without the wait it began 135 a second, with a
+    /// process each).
+    fn begin_again(&mut self, failure: String, wrong: bool) {
+        if self.checking {
+            if let Some(i) = self.chosen {
+                self.choose(i);
+            }
+            self.checking = false;
+        } else {
+            self.asking = false;
+            self.entering = false;
+            self.note = None;
+            self.again = Some((AGAIN.0 * (1 << self.refusals.min(5))).min(AGAIN.1));
+            self.waiting = true;
+            self.refusals += 1;
+        }
+        self.failure = Some((failure, wrong));
+    }
+
+    /// The person is in and there is no session for them: why, and which
+    /// there are by now.
+    fn no_session(&mut self, why: String) {
+        self.begin_again(why, false);
+        self.ask(&Request::Sessions);
     }
 
     /// Have app_server make `change`, if there is one. What it came to comes
@@ -257,6 +361,9 @@ impl Greeter {
         }
         self.checking = true;
         self.asking = false;
+        self.failure = None;
+        self.note = None;
+        self.said = None;
         // (Until it is refused.)
         self.keyboard.typing(true);
         self.ask(&Request::Answer { text: Some(password) });
@@ -282,35 +389,61 @@ impl Greeter {
                 (Way::Password, PromptKind::Secret | PromptKind::Visible) => {
                     self.asking = true;
                     self.checking = false;
-                    // ("Password:" is what the field says; anything else, said.)
-                    let plain = text.trim().trim_end_matches(':').eq_ignore_ascii_case("password");
-                    if !plain {
-                        self.note = Some((text.trim().to_owned(), false));
+                    self.refusals = 0;
+                    // (A refusal that was on its way as the person chose
+                    // someone else had another login wait to begin.)
+                    self.waiting = false;
+                    // ("Password:" is what the field says, and a question
+                    // without words is taken for it. Anything else is shown.)
+                    let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+                    let text = lines.join("\n");
+                    self.question = (!text.is_empty() && !text.trim_end_matches(':').eq_ignore_ascii_case("password")).then_some((text, kind == PromptKind::Visible));
+                }
+                (_, kind) => {
+                    let (text, error) = (text.trim(), kind == PromptKind::Error);
+                    // (Some modules send empty messages.)
+                    if !text.is_empty() {
+                        if error || !self.asking && !self.checking {
+                            match &mut self.said {
+                                Some((said, was)) if *was == error => *said = format!("{said} {text}"),
+                                Some((_, true)) => {}
+                                _ => self.said = Some((text.to_owned(), error)),
+                            }
+                            self.note = self.said.clone();
+                        } else {
+                            self.note = Some((text.to_owned(), false));
+                        }
                     }
                 }
-                (_, PromptKind::Error) => self.note = Some((text.trim().to_owned(), true)),
-                (_, _) => self.note = Some((text.trim().to_owned(), false)),
             },
-            Msg::Heard(Event::Failed { by, reason }) => {
-                if by == Way::Password {
-                    // Refused just after an answer: the password was wrong
-                    // (PAM's own words for it vary with its modules);
-                    // before any, something else is, said as PAM says it.
-                    let refused = self.checking || reason.contains("Authentication failure");
-                    self.checking = false;
-                    self.refused |= refused;
+            Msg::Heard(Event::Failed { by: Way::Password, reason, wrong }) => {
+                // (A daemon of an earlier build doesn't say. The greeter
+                // takes any password it refused for a wrong one, as it did
+                // before.)
+                let wrong = wrong.unwrap_or(self.checking);
+                let failure = if wrong {
+                    self.refused = true;
                     self.to_panel(ScreenMsg::Shake);
-                    self.note = Some((if refused { olo_kit::tr!("Incorrect password").to_owned() } else { reason }, true));
-                    // Asked again (every way, from the start).
-                    if let Some(i) = self.chosen {
-                        let note = self.note.clone();
-                        self.choose(i);
-                        self.note = note;
-                    }
+                    olo_kit::tr!("Incorrect password").to_owned()
+                } else {
+                    // (A lockout's notices are the reason by now. Any other
+                    // notice is a banner, which doesn't say why.)
+                    let said = self.said.take().filter(|(_, error)| *error);
+                    format!("{}\n{}", olo_kit::tr!("Can’t sign in"), said.map_or(reason, |(said, _)| said))
+                };
+                self.begin_again(failure, wrong);
+            }
+            Msg::Again(login) => {
+                if let Some(i) = self.chosen.filter(|_| self.waiting && login == self.begun) {
+                    let failure = self.failure.take();
+                    self.choose(i);
+                    self.failure = failure;
                 }
             }
             Msg::Heard(Event::Authenticated { .. }) => {
                 self.entering = true;
+                self.waiting = false;
+                self.failure = None;
                 self.note = Some((olo_kit::tr!("Welcome").to_owned(), false));
                 let session = self.sessions.get(self.session).map(|s| s.id.clone());
                 // (Signed in over Remote Desktop, to Olo's session, the only
@@ -326,21 +459,29 @@ impl Greeter {
                 }
                 match session {
                     Some(id) => self.ask(&Request::Start { session: id }),
-                    None => self.note = Some((olo_kit::tr!("There's no session to start").to_owned(), true)),
+                    None => self.no_session(olo_kit::tr!("There's no session to start").to_owned()),
                 }
             }
             // Theirs starts as ours ends.
             Msg::Heard(Event::Started) => olo_kit::quit(),
-            Msg::Heard(Event::Error { reason }) => {
-                self.entering = false;
-                self.note = Some((reason, true));
-            }
+            // (The person is signed in but the daemon refused the session.
+            // That login can't be used again, and the field takes nothing
+            // until another begins.)
+            Msg::Heard(Event::Error { reason, .. }) if self.entering => self.no_session(reason),
+            // (The session the last greeter asked for didn't start. The
+            // daemon tells this one, which it started in its place.)
+            Msg::Heard(Event::Error { cause: Some(cause), .. }) => self.failure = Some((format!("{}\n{cause}", olo_kit::tr!("The session couldn’t start")), false)),
+            Msg::Heard(Event::Error { reason, .. }) => self.failure = Some((reason, false)),
             Msg::Heard(Event::Remote { device }) => self.remote = device,
             Msg::Gone(why) => {
                 self.to_daemon = None;
-                self.note = Some((olo_kit::tr!("The login service isn't answering ({})", why), true));
+                self.waiting = false;
+                self.failure = Some((olo_kit::tr!("The login service isn't answering ({})", why), false));
             }
-            Msg::Choose(i) => self.choose(i),
+            Msg::Choose(i) => {
+                self.refusals = 0;
+                self.choose(i);
+            }
             Msg::Session(i) => self.session = i,
             Msg::Keyboard(keyboard) => {
                 let change = self.keyboard.arrived(keyboard, self.last.keyboard.as_ref());
@@ -375,7 +516,9 @@ impl Greeter {
                 if panel == Some(from) {
                     let change = self.keyboard.typing(any || self.checking);
                     self.type_with(change);
-                    if self.note.as_ref().is_some_and(|(_, error)| *error) {
+                    // (What the next login said goes too: it was under the
+                    // failure, or hidden by it.)
+                    if self.failure.take().is_some() || self.note.as_ref().is_some_and(|(_, error)| *error) {
                         self.note = None;
                     }
                 }
@@ -402,8 +545,15 @@ impl Greeter {
         self.tell_screens();
     }
 
-    /// What shows under the field.
+    /// What shows under the field, over what the login asks for (nothing,
+    /// where that question is all there is to say).
     fn note(&self) -> (String, bool) {
+        if let Some((failure, wrong)) = &self.failure {
+            // (A wrong password may have locked the account, which the next
+            // login says before it asks for one.)
+            let under = self.said.as_ref().filter(|_| *wrong);
+            return (under.map_or_else(|| failure.clone(), |(said, _)| format!("{failure}\n{said}")), true);
+        }
         if let Some(n) = &self.note {
             return n.clone();
         }
@@ -413,15 +563,21 @@ impl Greeter {
         if self.to_daemon.is_none() {
             return (olo_kit::tr!("Connecting to the login service…").to_owned(), false);
         }
+        if self.asked().is_some() {
+            return (String::new(), false);
+        }
         (olo_kit::tr!("Enter your password").to_owned(), false)
     }
 
-    /// Every window is told what it shows now: the panel's, the panel;
-    /// the rest, that they have none. (A window told what it shows
-    /// already draws nothing again.)
-    fn tell_screens(&self) {
+    /// The question that waits for an answer, where it isn't the password's.
+    fn asked(&self) -> Option<&str> {
+        self.question.as_ref().filter(|_| self.asking).map(|(question, _)| question.as_str())
+    }
+
+    /// What the window with the panel shows now.
+    fn shown(&self) -> Shown {
         let (note, error) = self.note();
-        let panel = Shown {
+        Shown {
             panel: true,
             users: self.users.clone(),
             chosen: self.chosen,
@@ -430,10 +586,19 @@ impl Greeter {
             keyboard: self.keyboard.shown(self.refused),
             note,
             error,
+            question: self.asked().unwrap_or_default().to_owned(),
+            answers: self.question.clone(),
             asking: self.asking && !self.checking,
             remote: self.remote.as_ref().map(|d| connected_from(d).into()),
             held: self.held,
-        };
+        }
+    }
+
+    /// Every window is told what it shows now: the panel's, the panel;
+    /// the rest, that they have none. (A window told what it shows
+    /// already draws nothing again.)
+    fn tell_screens(&self) {
+        let panel = self.shown();
         let at = self.panel_at();
         for (i, (_, _, window)) in self.screens.iter().enumerate() {
             let shown = if Some(i) == at { panel.clone() } else { Shown::default() };
@@ -457,7 +622,13 @@ struct Shown {
     keyboard: (Vec<SharedString>, usize),
     note: String,
     error: bool,
-    /// The password's question is asked: the field takes an answer.
+    /// What the login asks for, under the note (empty: the password, or
+    /// nothing now).
+    question: String,
+    /// What the field is for, as [`Greeter::question`]. It stays so while
+    /// the answer is checked.
+    answers: Option<(String, bool)>,
+    /// Something is asked: the field takes an answer.
     asking: bool,
     /// The Remote Desktop line under the panel.
     remote: Option<SharedString>,
@@ -530,6 +701,27 @@ impl Screen {
         cx.invalidate();
     }
 
+    /// The field is for another answer than it was. What was typed for the
+    /// last one goes first: a password would be there to read in a field
+    /// that shows its text.
+    fn ask_for(&self, cx: &mut Cx<Self>) {
+        let Some(field) = &self.field else { return };
+        let any = self.any(cx);
+        let (name, hint, shows): (SharedString, _, _) = match &self.shown.answers {
+            Some((question, shows)) => (question.clone().into(), "", *shows),
+            None => ("Password".into(), "Password", false),
+        };
+        field.update(cx, |f, cx| {
+            f.clear_secret(cx);
+            f.set_password(!shows, cx);
+            f.set_name(name, cx);
+            f.set_hint(hint, cx);
+        });
+        if any {
+            olo_kit::proxy().send(Msg::Emptied(cx.window_id().as_u64()));
+        }
+    }
+
     fn typed(&self, cx: &Cx<Self>) {
         olo_kit::proxy().send(Msg::Typed(cx.window_id().as_u64(), self.any(cx)));
     }
@@ -563,7 +755,11 @@ impl View for Screen {
                     return;
                 }
                 let had_panel = self.shown.panel;
+                let answers = self.shown.answers != shown.answers;
                 self.shown = *shown;
+                if answers {
+                    self.ask_for(cx);
+                }
                 // The keyboard goes with the panel.
                 if self.keyboard != self.shown.panel {
                     self.keyboard = self.shown.panel;
@@ -655,10 +851,9 @@ impl Screen {
         let inset = m::WINDOW_INSET;
         let user = self.user().cloned();
         let several = self.shown.users.len() > 1;
-        let (note, error) = (self.shown.note.clone(), self.shown.error);
         let s = cx.scale_factor();
         let picture = user.as_ref().and_then(|u| u.picture.clone());
-        let face_key = style::key((user.as_ref().map(|u| (&u.full_name, &u.name)), several, &note, error));
+        let face_key = style::key((user.as_ref().map(|u| (&u.full_name, &u.name)), several));
         let face = canvas(move |g, b| {
             let p = theme::palette();
             let outer = Bounds::from_corners(b.origin - point(px(1.0), px(1.0)), b.bottom_right() + point(px(1.0), px(1.0)));
@@ -674,10 +869,6 @@ impl Screen {
                     style::label(g, text_x, well.top() + px(38.0), style::Align::Left, u.name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::disabled_text(&p));
                 }
             }
-            let color = if error { style::c(p.failure) } else { style::disabled_text(&p) };
-            let note_y = b.top() + px(inset + PICTURE + inset + m::CONTROL_HEIGHT + inset + 4.0);
-            let at = style::label(g, b.center().x, note_y, style::Align::Center, note.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), color);
-            g.agent(olo_kit::agent::Node::label(note.clone(), at));
         })
         .paint_key(face_key)
         .absolute()
@@ -709,7 +900,51 @@ impl Screen {
         .left(px(inset))
         .top(px(inset))
         .size(px(PICTURE));
-        let mut card = div().relative().left(px(dx)).top(px(40.0)).w(px(PANEL.0)).h(px(PANEL.1)).child(face).child(portrait);
+        // What is under the card, down to the keyboard's row: a device at
+        // the login screen, or the session (none while a device is here:
+        // Olo's alone).
+        let remote = self.shown.remote.clone();
+        let has_session = self.shown.sessions.len() > 1 && remote.is_none();
+        let mut above = PANEL.1 + m::SPACING;
+        let mut column_height = PANEL.1;
+        if remote.is_some() {
+            above = PANEL.1 + olo_kit::REMOTE_LINE_GAP + olo_kit::REMOTE_LINE_HEIGHT + CHOICES_APART;
+            column_height += m::SPACING + olo_kit::REMOTE_LINE_HEIGHT;
+        }
+        if has_session {
+            above += m::CONTROL_HEIGHT + CHOICES_APART;
+            column_height += m::SPACING + m::CONTROL_HEIGHT;
+        }
+        // The card grows down for a note of several rows and a question
+        // under it, and what is under the card goes down as far; nothing
+        // over the note's second row moves. Never nearer the power buttons
+        // than ABOVE_POWER, with a keyboard's row that may not be there yet.
+        let height = f32::from(cx.viewport_size().height);
+        let lowest = (height - column_height) / 2.0 + BELOW_CENTRE + above + m::CONTROL_HEIGHT;
+        let power = height - POWER_INSET - m::CONTROL_HEIGHT;
+        let room = power - ABOVE_POWER - lowest;
+        let p = theme::palette();
+        let color = if self.shown.error { style::c(p.failure) } else { style::disabled_text(&p) };
+        let first = inset + PICTURE + inset + m::CONTROL_HEIGHT + inset + 4.0;
+        // (Two texts have a row and a gap more than one. The question has its
+        // room first, since nobody can go on without it.)
+        let (note, question) = (&self.shown.note, &self.shown.question);
+        let mut more = if note.is_empty() || question.is_empty() { 0.0 } else { olo_kit::NOTE_ROW + m::TIGHT };
+        let mut text = |text: &String| {
+            let text = (!text.is_empty()).then(|| olo_kit::PanelNote::new(text.clone(), PANEL.0 - 2.0 * inset, room - more))?;
+            more += text.growth();
+            Some(text)
+        };
+        let question = text(question);
+        let note = text(note);
+        above += more;
+        let under = note.as_ref().map_or(0.0, |note| note.growth() + olo_kit::NOTE_ROW + m::TIGHT);
+        let note = note.map(|note| note.draw(first, color));
+        let question = question.map(|question| question.draw(first + under, style::c(p.panel_text)));
+        // (The column is centred, so when it grows its top rises by half of
+        // that.)
+        let down = BELOW_CENTRE + more / 2.0;
+        let mut card = div().relative().left(px(dx)).top(px(down)).w(px(PANEL.0)).h(px(PANEL.1 + more)).child(face).child(portrait).children(note).children(question);
         // Several people: who, chosen from a menu beside the picture.
         if several {
             let names: Vec<SharedString> = self.shown.users.iter().map(|u| u.full_name.clone().into()).collect();
@@ -719,20 +954,16 @@ impl Screen {
         let control = div().absolute().left(px(inset)).right(px(inset)).top(px(inset + PICTURE + inset)).h(px(m::CONTROL_HEIGHT)).child(TextControl::new(cx, field));
         card = card.child(control);
         let mut column = div().relative().flex().flex_col().items_center().gap(px(m::SPACING)).child(card);
-        // (What follows the card is moved down with it, by 40.)
-        let mut below = 40.0;
-        let mut above = PANEL.1 + m::SPACING;
+        // (What follows the card is moved down with it.)
+        let mut below = down;
         // A device at the login screen: where from, REMOTE_LINE_GAP under
         // the card (the column's own gap taken back), the session after it.
-        if let Some(text) = self.shown.remote.clone() {
+        if let Some(text) = remote {
             below += olo_kit::REMOTE_LINE_GAP - m::SPACING;
             column = column.child(div().relative().top(px(below)).w(px(PANEL.0 * 2.0)).h(px(olo_kit::REMOTE_LINE_HEIGHT)).child(olo_kit::remote_line(text)));
-            above = PANEL.1 + olo_kit::REMOTE_LINE_GAP + olo_kit::REMOTE_LINE_HEIGHT + CHOICES_APART;
         }
-        // The session (none while a device is here: Olo's alone) and the
-        // keyboard's layout, each where there's a choice, one under the
-        // other and as wide.
-        let has_session = self.shown.sessions.len() > 1 && self.shown.remote.is_none();
+        // The session and the keyboard's layout, each where there's a
+        // choice, one under the other and as wide.
         let (layouts, layout) = &self.shown.keyboard;
         let mut choosers = Vec::new();
         if has_session {
@@ -755,9 +986,8 @@ impl Screen {
         let mut choosers = choosers.into_iter();
         if has_session {
             column = column.children(choosers.next().map(|session| under(session).relative().top(px(below))));
-            above += m::CONTROL_HEIGHT + CHOICES_APART;
         }
-        column = column.children(choosers.next().map(|keyboard| div().absolute().left_0().right_0().top(px(40.0 + above)).flex().justify_center().child(under(keyboard))));
+        column = column.children(choosers.next().map(|keyboard| div().absolute().left_0().right_0().top(px(down + above)).flex().justify_center().child(under(keyboard))));
         div().absolute().inset_0().flex().items_center().justify_center().child(column)
     }
 }
@@ -791,7 +1021,7 @@ fn power_row(_: &mut Cx<Screen>) -> Element {
         .absolute()
         .left_0()
         .right_0()
-        .bottom(px(m::WINDOW_INSET * 2.0))
+        .bottom(px(POWER_INSET))
         .flex()
         .justify_center()
         .gap(px(m::SPACING))
@@ -823,26 +1053,7 @@ fn main() {
     olo_kit::run(APP_ID, |app| {
         let desktop = olo_kit::settings::current().unwrap_or_default().workspace_color(0);
         let last: Last = std::fs::read_to_string(last_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        let greeter = Rc::new(RefCell::new(Greeter {
-            to_daemon: None,
-            users: Vec::new(),
-            chosen: None,
-            sessions: Vec::new(),
-            session: 0,
-            keyboard: Keyboard::default(),
-            held: false,
-            refused: false,
-            asking: false,
-            checking: false,
-            note: None,
-            entering: false,
-            last,
-            last_path: last_path(),
-            desktop,
-            screens: Vec::new(),
-            order: Vec::new(),
-            remote: None,
-        }));
+        let greeter = Rc::new(RefCell::new(Greeter::new(last, last_path(), desktop)));
         // A window on each display, over everything, following the
         // displays as they come and go; the panel's has the keyboard, on
         // the main display once app_server has said which that is.
@@ -872,11 +1083,305 @@ fn main() {
             }
             Err(e) => proxy.send(Msg::Gone(e.to_string())),
         }
-        olo_kit::message_handler(app, move |m, _| {
+        olo_kit::message_handler(app, move |m, app| {
             if let Ok(m) = m.downcast::<Msg>() {
-                greeter.borrow_mut().heard(*m);
+                let mut greeter = greeter.borrow_mut();
+                greeter.heard(*m);
+                if let Some(wait) = greeter.again.take() {
+                    let login = greeter.begun;
+                    app.looper().after(wait, move |_| olo_kit::proxy().send(Msg::Again(login)));
+                }
             }
         });
+    });
+}
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+/// A greeter with sam chosen, whose login has begun, and the daemon's end
+/// of its socket.
+#[cfg(test)]
+fn at_the_login_screen() -> (Greeter, UnixStream) {
+    let (ours, daemon) = UnixStream::pair().unwrap();
+    daemon.set_nonblocking(true).unwrap();
+    let mut greeter = Greeter { to_daemon: Some(ours), ..Greeter::new(Last::default(), PathBuf::from("/nonexistent/greeter.json"), [0; 3]) };
+    greeter.heard(Msg::Heard(Event::Users { users: vec![User { name: "sam".into(), full_name: "Sam".into(), picture: None }] }));
+    assert_eq!(begun(&daemon), 1);
+    (greeter, daemon)
+}
+
+/// How many logins the greeter has asked `daemon` to begin since this was
+/// last asked.
+#[cfg(test)]
+fn begun(daemon: &UnixStream) -> usize {
+    let asked = BufReader::new(daemon).lines().map_while(Result::ok);
+    asked.filter(|line| matches!(serde_json::from_str(line).unwrap(), Request::Begin { .. })).count()
+}
+
+#[cfg(test)]
+fn prompt(kind: PromptKind, text: &str) -> Msg {
+    Msg::Heard(Event::Prompt { by: Way::Password, kind, text: text.into() })
+}
+
+/// Someone with an expired or locked account who typed the right password
+/// was told "Incorrect password". The daemon now says which it was, and the
+/// greeter shows PAM's reason (its module's own error, if one gave it). An
+/// earlier build's daemon, which runs till the computer restarts, doesn't
+/// say. After each refusal the field takes a password again, and the refusal
+/// stays till the person types: what the next login says goes under a wrong
+/// password (that may have locked the account), and shows nowhere else.
+#[test]
+fn only_a_wrong_password_is_called_one() {
+    test_language::in_language("en", || {
+        let expired = "User account has expired";
+        let told = "Your account has expired; please contact your system administrator";
+        let locked = ["The account is locked due to 3 failed logins.", "(10 minutes left to unlock)"];
+        let lockout = locked.join(" ");
+        for (wrong, module, reason, says) in [
+            (Some(true), None, "Authentication failure", "Incorrect password".to_owned()),
+            (Some(false), None, expired, format!("Can’t sign in\n{expired}")),
+            (Some(false), Some(told), expired, format!("Can’t sign in\n{told}")),
+            (Some(false), Some(" "), expired, format!("Can’t sign in\n{expired}")),
+            (Some(false), None, &lockout, format!("Can’t sign in\n{lockout}")),
+            // (An account PAM denies, in the words of a wrong password.)
+            (Some(false), None, "Authentication failure", "Can’t sign in\nAuthentication failure".to_owned()),
+            (None, None, "Authentication failure", "Incorrect password".to_owned()),
+        ] {
+            let (mut greeter, daemon) = at_the_login_screen();
+            greeter.heard(prompt(PromptKind::Secret, "Password: "));
+            greeter.heard(Msg::Submit("open sesame".into()));
+            if let Some(module) = module {
+                greeter.heard(prompt(PromptKind::Error, module));
+            }
+            greeter.heard(Msg::Heard(Event::Failed { by: Way::Password, reason: reason.into(), wrong }));
+            assert_eq!(greeter.note(), (says.clone(), true));
+            assert_eq!(begun(&daemon), 1, "{says}");
+            let wrong = says == "Incorrect password";
+            assert_eq!(greeter.refused, wrong, "{says}");
+            for notice in locked {
+                greeter.heard(prompt(PromptKind::Info, notice));
+            }
+            greeter.heard(prompt(PromptKind::Info, ""));
+            greeter.heard(prompt(PromptKind::Secret, "Password: "));
+            let says = if wrong { format!("{says}\n{lockout}") } else { says };
+            assert_eq!(greeter.note(), (says, true), "gone before the person typed");
+            assert!(greeter.asking);
+        }
+        // In, and then the session refused.
+        let (mut greeter, daemon) = at_the_login_screen();
+        greeter.sessions = vec![Session { id: "olo".into(), name: "Olo".into(), command: vec!["olo".into()], desktop_names: vec![] }];
+        greeter.heard(prompt(PromptKind::Secret, "Password: "));
+        greeter.heard(Msg::Submit("open sesame".into()));
+        greeter.heard(Msg::Heard(Event::Authenticated { by: Way::Password }));
+        greeter.heard(Msg::Heard(Event::Error { reason: "no session “olo”".into(), cause: None }));
+        assert_eq!((greeter.note(), begun(&daemon)), (("no session “olo”".into(), true), 1));
+    });
+}
+
+/// The daemon tells a new greeter that the last session didn't start. The
+/// greeter says so in the person's language, with the cause under it. An
+/// earlier build's daemon sends one sentence of its own, shown as it is.
+#[test]
+fn a_session_that_didnt_start_is_said_till_the_person_types() {
+    test_language::in_language("de", || {
+        let (reason, cause) = ("the session couldn't start: olo-session: not there", "olo-session: not there");
+        for (cause, says) in [(Some(cause.to_owned()), format!("Sitzung konnte nicht gestartet werden\n{cause}")), (None, reason.to_owned())] {
+            let (mut greeter, daemon) = at_the_login_screen();
+            greeter.heard(Msg::Heard(Event::Error { reason: reason.into(), cause }));
+            greeter.heard(prompt(PromptKind::Info, "Willkommen bei Olo"));
+            greeter.heard(prompt(PromptKind::Secret, "Password: "));
+            assert_eq!((greeter.note(), greeter.asking, begun(&daemon)), ((says, true), true, 0));
+        }
+    });
+}
+
+/// A reason of several rows makes the card taller: what is over it stays
+/// where it was, what is under it goes down as far as the card grew, and
+/// never onto the power buttons. The keyboard's row, which comes after a
+/// wrong password, has its room kept, so nothing is cut again for it. A
+/// question under a reason that leaves no room is there whole.
+#[test]
+fn a_long_reason_moves_only_what_is_under_it() {
+    test_language::in_language("en", || {
+        let mut lint = olo_kit::lint::Lint::new();
+        let options = WindowOptions::new("Login", 1280.0, 800.0);
+        let mut tree = |note: &str, question: &str, keyboards: usize, remote: bool| {
+            let shown = Shown {
+                panel: true,
+                users: vec![User { name: "sam".into(), full_name: "Sam Example".into(), picture: None }],
+                chosen: Some(0),
+                sessions: vec!["Olo".into(), "GNOME".into()],
+                keyboard: (["German", "French"].map(SharedString::from)[..keyboards].to_vec(), 0),
+                note: note.into(),
+                question: question.into(),
+                error: true,
+                remote: remote.then(|| "Connected from laptop over Tailscale".into()),
+                ..Shown::default()
+            };
+            let nodes = lint.tree_after(&options, |cx| Screen::new([0; 3], true, cx), move |screen, cx| screen.message(ScreenMsg::Shown(Box::new(shown)), cx));
+            // Where each is: its top, and its bottom.
+            move |name: &str| {
+                let node = nodes.iter().find(|n| n.name.as_deref().is_some_and(|s| s.trim_end_matches(':') == name));
+                node.map(|n| (n.y, n.y + n.height)).unwrap_or_else(|| panic!("no {name}"))
+            }
+        };
+        let short = "Can’t sign in";
+        let long = format!("{short}\n{} Retry in 8 minutes.", "/nonexistent/olo-session".repeat(60));
+        for (remote, under) in [(false, "Session"), (true, "Connected from laptop over Tailscale")] {
+            let (one, many) = (tree(short, "", 2, remote), tree(&long, "", 2, remote));
+            let grew = many(&long).1 - one(short).1;
+            assert!(grew > 100.0, "{grew}");
+            for still in ["Password", "Sleep"] {
+                assert_eq!(one(still), many(still), "{still} moved");
+            }
+            assert!((one(short).0 - many(&long).0).abs() < 0.01, "its first row moved");
+            // (Its rows' ends are on whole pixels, as the text is drawn.)
+            let down = [under, "Keyboard"].map(|lower| many(lower).0 - one(lower).0);
+            assert!(down[0] == down[1] && (down[0] - grew).abs() <= 1.0, "{down:?}, the card {grew}");
+            assert!(many("Keyboard").1 + ABOVE_POWER <= many("Sleep").0 + 0.01);
+            assert_eq!(tree(&long, "", 0, remote)(&long), many(&long), "cut again for the keyboard's row");
+        }
+        let question = "Which role?\nstaff\noperator\nadministrator";
+        let (one, alone, both) = (tree(short, "", 2, false), tree("", question, 2, false), tree(&long, question, 2, false));
+        assert_eq!(alone(question).0, one(short).0, "not in the first row's place");
+        assert_eq!(both(question).1 - both(question).0, alone(question).1 - alone(question).0, "the question is cut");
+        let apart = both(question).0 - both(&long).1;
+        assert!((apart - m::TIGHT).abs() <= 1.0, "{apart} between them");
+        assert!(both(question).1 < both("Session").0 && both("Keyboard").1 + ABOVE_POWER <= both("Sleep").0 + 0.01);
+    });
+}
+
+/// The field said "Password" and hid what was typed whatever PAM asked for.
+/// It is for the answer PAM waits for, under the name of the question, and
+/// shows it where PAM would. A password typed before such a question came is
+/// never there to read.
+#[test]
+fn the_field_is_for_what_is_asked() {
+    test_language::in_language("en", || {
+        let mut lint = olo_kit::lint::Lint::new();
+        let options = WindowOptions::new("Login", 1280.0, 800.0);
+        // The field's name and what is read of its text once `typed`, and
+        // once `next` shows then; and whether `question` is said under it.
+        let mut field = |now: Shown, typed: &'static str, next: Option<Shown>, question: &str| {
+            let nodes = lint.tree_after(
+                &options,
+                |cx| Screen::new([0; 3], true, cx),
+                move |screen, cx| {
+                    screen.message(ScreenMsg::Shown(Box::new(now)), cx);
+                    screen.field.as_ref().unwrap().update(cx, |f, cx| f.insert(typed, cx));
+                    next.into_iter().for_each(|next| screen.message(ScreenMsg::Shown(Box::new(next)), cx));
+                },
+            );
+            let field = nodes.iter().find(|n| n.role == "TextInput").expect("the field");
+            let said = nodes.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(question));
+            (field.name.clone().unwrap_or_default(), field.value.clone().unwrap_or_default(), said)
+        };
+        let (mut greeter, _daemon) = at_the_login_screen();
+        let field_for = |name: &str, value: &str, said: bool| (name.to_owned(), value.to_owned(), said);
+        greeter.heard(prompt(PromptKind::Secret, "Password: "));
+        let password = greeter.shown();
+        assert_eq!(field(password.clone(), "open", None, "Enter your password"), field_for("Password", "••••", true));
+        // (A question without words is the password's.)
+        greeter.heard(prompt(PromptKind::Visible, " "));
+        assert_eq!(field(greeter.shown(), "open", None, "Enter your password"), field_for("Password", "••••", true));
+        greeter.heard(prompt(PromptKind::Secret, "Verification code: "));
+        assert_eq!(field(greeter.shown(), "1234", None, "Verification code:"), field_for("Verification code:", "••••", true));
+        greeter.heard(prompt(PromptKind::Visible, "\nWhich role?\n\nstaff or operator \n"));
+        let (role, asks) = (greeter.shown(), "Which role?\nstaff or operator");
+        assert_eq!(field(role.clone(), "operator", None, asks), field_for(asks, "operator", true));
+        assert_eq!(field(password, "open sesame", Some(role), asks), field_for(asks, "", true));
+        // Answered, it isn't asked any more. The next login begins with the
+        // password.
+        greeter.heard(Msg::Submit("operator".into()));
+        assert_eq!(field(greeter.shown(), "", None, asks), field_for(asks, "", false));
+        greeter.heard(Msg::Choose(0));
+        assert_eq!(field(greeter.shown(), "", None, asks), field_for("Password", "", false));
+        // What the login says before its question stays over it.
+        let sent = "A code was sent to your phone.";
+        greeter.heard(prompt(PromptKind::Info, sent));
+        greeter.heard(prompt(PromptKind::Secret, "Verification code: "));
+        assert_eq!(field(greeter.shown(), "1234", None, sent), field_for("Verification code:", "••••", true));
+    });
+}
+
+/// Where PAM refuses a login before it asks for anything, the greeter began
+/// the next at once, and the next: 135 a second, with a process each, while
+/// nobody touched the computer. Each now waits longer than the last, with the
+/// reason still there to read (a lockout's, or PAM's words, which a banner
+/// each login shows first took the place of), till PAM asks for a password
+/// or the person chooses who logs in.
+#[test]
+fn a_login_refused_before_it_asks_is_begun_again_ever_more_slowly() {
+    test_language::in_language("en", || {
+        let (mut greeter, daemon) = at_the_login_screen();
+        let failed = |reason: &str| Msg::Heard(Event::Failed { by: Way::Password, reason: reason.into(), wrong: Some(false) });
+        let refused = || failed("Permission denied");
+        let locked = ["The account is locked due to 3 failed logins.", "(10 minutes left to unlock)"];
+        let lockout = locked.join(" ");
+        for (wait, notices, reason) in [
+            (1, &locked[..], &*lockout),
+            (2, &locked, &lockout),
+            (4, &["Welcome to Olo"], "Permission denied"),
+            (8, &["Welcome to Olo"], "Permission denied"),
+            (16, &[], "Permission denied"),
+            (30, &[], "Permission denied"),
+            (30, &locked, &lockout),
+        ] {
+            let says = (format!("Can’t sign in\n{reason}"), true);
+            let before = greeter.note();
+            for notice in notices {
+                greeter.heard(prompt(PromptKind::Info, notice));
+                assert!(wait == 1 || greeter.note() == before, "{:?}", greeter.note());
+            }
+            greeter.heard(failed(reason));
+            assert_eq!((greeter.again.take(), begun(&daemon)), (Some(Duration::from_secs(wait)), 0));
+            greeter.heard(Msg::Again(greeter.begun));
+            assert_eq!((greeter.note(), begun(&daemon)), (says.clone(), 1));
+        }
+        // The person chooses meanwhile: that login begins, and no other.
+        greeter.heard(refused());
+        let waited = greeter.begun;
+        greeter.heard(Msg::Choose(0));
+        assert_eq!((greeter.again, begun(&daemon)), (None, 1));
+        greeter.heard(Msg::Again(waited));
+        assert_eq!(begun(&daemon), 0, "a login under way was begun again");
+        greeter.heard(refused());
+        assert_eq!(greeter.again.take(), Some(Duration::from_secs(1)));
+        // (That was the last login's refusal, on its way as the person chose.
+        // Theirs asks for the password, which they are typing by the time
+        // the greeter would have begun another.)
+        greeter.heard(prompt(PromptKind::Secret, "Password: "));
+        greeter.heard(Msg::Again(greeter.begun));
+        assert_eq!((greeter.asking, begun(&daemon)), (true, 0), "what the person typed is gone");
+    });
+}
+
+/// Someone let in without a question whose session can't start (there is
+/// none to start, or the daemon has it no more) was let in again at once,
+/// and again. Each login waits longer than the last, and the sessions are
+/// asked for again meanwhile.
+#[test]
+fn someone_let_in_with_no_session_to_start_is_let_in_ever_more_slowly() {
+    test_language::in_language("en", || {
+        let olo = Session { id: "olo".into(), name: "Olo".into(), command: vec!["olo".into()], desktop_names: vec![] };
+        for (sessions, says) in [(vec![], "There's no session to start"), (vec![olo], "no session “olo”")] {
+            let (mut greeter, daemon) = at_the_login_screen();
+            for wait in [1, 2, 4] {
+                greeter.heard(Msg::Heard(Event::Sessions { sessions: sessions.clone() }));
+                greeter.heard(Msg::Heard(Event::Authenticated { by: Way::Password }));
+                if !sessions.is_empty() {
+                    greeter.heard(Msg::Heard(Event::Error { reason: says.into(), cause: None }));
+                }
+                assert_eq!(greeter.note(), (says.into(), true));
+                assert_eq!(greeter.again.take(), Some(Duration::from_secs(wait)));
+                let asked: Vec<Request> = BufReader::new(&daemon).lines().map_while(Result::ok).map(|line| serde_json::from_str(&line).unwrap()).collect();
+                assert_eq!(asked.last(), Some(&Request::Sessions), "{asked:?}");
+                greeter.heard(Msg::Again(greeter.begun));
+                assert_eq!((greeter.note(), begun(&daemon)), ((says.into(), true), 1));
+            }
+        }
     });
 }
 
@@ -884,27 +1389,8 @@ fn main() {
 #[test]
 fn a_refusal_and_a_disconnect_say_why_until_the_panel_is_typed_in() {
     olo_kit::words::set("de");
-    let mut greeter = Greeter {
-        to_daemon: Some(UnixStream::pair().unwrap().0),
-        users: vec![],
-        chosen: None,
-        sessions: vec![],
-        session: 0,
-        keyboard: Keyboard::default(),
-        held: false,
-        refused: false,
-        asking: false,
-        checking: true,
-        note: None,
-        entering: false,
-        last: Last::default(),
-        last_path: PathBuf::from("/nonexistent/greeter.json"),
-        desktop: [0; 3],
-        screens: Vec::new(),
-        order: Vec::new(),
-        remote: None,
-    };
-    greeter.heard(Msg::Heard(Event::Failed { by: Way::Password, reason: "Authentication failure".into() }));
+    let mut greeter = Greeter { to_daemon: Some(UnixStream::pair().unwrap().0), checking: true, ..Greeter::new(Last::default(), PathBuf::from("/nonexistent/greeter.json"), [0; 3]) };
+    greeter.heard(Msg::Heard(Event::Failed { by: Way::Password, reason: "Authentication failure".into(), wrong: Some(true) }));
     assert_eq!(greeter.note(), ("Falsches Passwort".into(), true));
     greeter.heard(Msg::Typed(0, true));
     assert_eq!(greeter.note(), ("Falsches Passwort".into(), true), "typed in a window that hasn't the panel");
@@ -928,26 +1414,8 @@ fn a_remote_sign_in_keeps_the_remembered_session() {
     let last: Last = serde_json::from_str(&std::fs::read_to_string(&last_path).unwrap()).unwrap();
     let (ours, daemon) = UnixStream::pair().unwrap();
     let session = |id: &str| Session { id: id.into(), name: id.into(), command: vec![id.into()], desktop_names: vec![] };
-    let mut greeter = Greeter {
-        to_daemon: Some(ours),
-        users: vec![User { name: "sam".into(), full_name: "Sam".into(), picture: None }],
-        chosen: Some(0),
-        sessions: vec![],
-        session: 0,
-        keyboard: Keyboard::default(),
-        held: false,
-        refused: false,
-        asking: false,
-        checking: true,
-        note: None,
-        entering: false,
-        last,
-        last_path: last_path.clone(),
-        desktop: [0; 3],
-        screens: Vec::new(),
-        order: Vec::new(),
-        remote: None,
-    };
+    let users = vec![User { name: "sam".into(), full_name: "Sam".into(), picture: None }];
+    let mut greeter = Greeter { to_daemon: Some(ours), users, chosen: Some(0), checking: true, ..Greeter::new(last, last_path.clone(), [0; 3]) };
     greeter.heard(Msg::Heard(Event::Remote { device: Some(RemoteDevice { name: "laptop".into(), network: "Tailscale".into() }) }));
     greeter.heard(Msg::Heard(Event::Sessions { sessions: vec![session("olo")] }));
     greeter.heard(Msg::Heard(Event::Authenticated { by: Way::Password }));
@@ -1048,26 +1516,9 @@ fn a_password_is_typed_on_one_layout() {
         for (.., window) in &screens {
             opened.send(window.clone()).unwrap();
         }
-        let mut greeter = Greeter {
-            to_daemon: None,
-            users: vec![User { name: "sam".into(), full_name: "Sam Example".into(), picture: None }],
-            chosen: Some(0),
-            sessions: vec![],
-            session: 0,
-            keyboard: Keyboard::default(),
-            held: false,
-            refused: false,
-            asking: true,
-            checking: false,
-            note: None,
-            entering: false,
-            last: Last { keyboard: Some(("fr".to_owned(), String::new()).into()), ..Last::default() },
-            last_path: home.path().join("greeter.json"),
-            desktop: [0; 3],
-            screens: screens.into(),
-            order: Vec::new(),
-            remote: None,
-        };
+        let last = Last { keyboard: Some(("fr".to_owned(), String::new()).into()), ..Last::default() };
+        let users = vec![User { name: "sam".into(), full_name: "Sam Example".into(), picture: None }];
+        let mut greeter = Greeter { users, chosen: Some(0), asking: true, screens: screens.into(), ..Greeter::new(last, home.path().join("greeter.json"), [0; 3]) };
         greeter.tell_screens();
         olo_kit::message_handler(app, move |m, _| {
             let m = *m.downcast::<Msg>().unwrap();
@@ -1104,7 +1555,7 @@ fn a_password_is_typed_on_one_layout() {
         lint::drawn(window, |_| ());
     };
     let proxy = olo_kit::proxy();
-    let asks = || Msg::Heard(Event::Prompt { by: Way::Password, kind: PromptKind::Secret, text: "Password:".into() });
+    let asks = || Msg::Heard(Event::Prompt { by: Way::Password, kind: PromptKind::Secret, text: "Verification code: ".into() });
 
     takes(&window, "a field that takes the password");
     drawn.store(true, Ordering::SeqCst);
@@ -1164,7 +1615,7 @@ fn a_password_is_typed_on_one_layout() {
     quiet(&window);
 
     // It is refused, and nothing is typed any more.
-    proxy.send(Msg::Heard(Event::Failed { by: Way::Password, reason: "Authentication failure".into() }));
+    proxy.send(Msg::Heard(Event::Failed { by: Way::Password, reason: "Authentication failure".into(), wrong: Some(true) }));
     settings("us");
     let answer = changes("fr");
     proxy.send(asks());
@@ -1172,7 +1623,11 @@ fn a_password_is_typed_on_one_layout() {
     assert_eq!(press(&window, "b", Some("b")), ("".into(), 0), "typed on German still");
     // The panel goes to the other display and back before this one has emptied
     // its field, and there again. It says why all the while.
-    let refusal = |window: &WindowHandle<Screen>| lint::drawn(window, |cx| cx.agent_nodes().iter().any(|n| n.name.as_ref().is_some_and(|name| name.as_ref() == "Incorrect password")));
+    let label = |window: &WindowHandle<Screen>, says: &'static str| {
+        lint::drawn(window, move |cx| cx.agent_nodes().iter().any(|n| n.role == "Label" && n.name.as_ref().is_some_and(|name| name.as_ref() == says)))
+    };
+    let refusal = |window: &WindowHandle<Screen>| label(window, "Incorrect password");
+    let question = |window: &WindowHandle<Screen>| label(window, "Verification code:");
     let has = |window: &WindowHandle<Screen>| lint::until_drawn(window, "the display with the panel", |screen, _| screen.shown.panel);
     let hangs = hang(&window);
     panel_to("DP-2");
@@ -1198,9 +1653,10 @@ fn a_password_is_typed_on_one_layout() {
     assert_eq!(press(&window, "c", Some("c")), ("".into(), 0), "nobody knows on which");
     takes(&window, "the field again");
     assert!(refusal(&window), "nothing was typed yet");
+    assert!(question(&window), "what to type is said only once something is");
     assert_eq!(press(&window, "d", Some("d")), ("d".into(), NONE_CHOSEN));
-    lint::until_drawn(&window, "the panel once the person types", |screen, _| !screen.shown.error);
-    assert!(!refusal(&window));
+    lint::until_drawn(&window, "the refusal gone once the person types", |screen, _| !screen.shown.error);
+    assert!(!refusal(&window) && question(&window));
     let says = |window: &WindowHandle<Screen>| lint::drawn(window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "ComboBox").and_then(|n| n.value).map(|value| value.to_string()));
     assert_eq!(says(&window).as_deref(), Some("Unknown"));
     assert_eq!(press(&window, "backspace", None), ("".into(), NONE_CHOSEN));

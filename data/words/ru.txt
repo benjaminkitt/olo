@@ -3151,6 +3151,9 @@ Can’t Reach Screens on This Computer
 Can’t Reach {}
 Не удаётся связаться: {}
 
+Can’t be changed
+Нельзя изменить
+
 Can’t come back as it was: {} and {} more.
 Не удалось восстановить: {} и ещё {}.
 
@@ -4791,6 +4794,9 @@ Couldn’t upload “{}”: {}.
 
 Couldn’t use sudo as {}
 Не удалось использовать sudo как {}
+
+Couldn’t verify these screens’ latest activity before stopping them. Try again once their histories can be read.
+Не удалось проверить последнюю активность этих экранов перед их остановкой. Повторите попытку, когда их истории станут доступны.
 
 Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.
 Не удалось проверить последнюю активность этого экрана перед его остановкой. Повторите попытку, когда история станет доступна.
@@ -7981,6 +7987,18 @@ Kept for {} until they run again
 Key Type
 Тип ключа
 
+Keyboard Capture
+Захват клавиатуры
+
+Keyboard captured
+Клавиатура захвачена
+
+Keyboard released
+Клавиатура освобождена
+
+Keys that type are kept for typing. Add {}, {} or {}.
+Клавиши, которые печатают, нужны для ввода текста. Добавьте {}, {} или {}.
+
 Leftovers
 Остатки
 
@@ -8761,6 +8779,12 @@ Its harness says it is in this one
 Launch options to remove · {}
 Удаляемые параметры запуска · {}
 
+Let an app capture the keyboard?
+Разрешить приложению захват клавиатуры?
+
+Let “{}” capture the keyboard?
+Разрешить «{}» захват клавиатуры?
+
 Looking… ({})
 Поиск… ({})
 
@@ -8851,6 +8875,9 @@ Not shown. Only release signing uses it.
 Olo Doctor sets up this key
 Olo Doctor настраивает эту клавишу
 
+Olo Rescue
+Olo Rescue
+
 Olo can’t verify the fan record
 Olo не может проверить запись о вентиляторах
 
@@ -8920,6 +8947,9 @@ Recorded Conversation · {}
 Recording {}
 Запись {}
 
+Release keyboard capture
+Освободить клавиатуру
+
 Remove Items
 Удалить элементы
 
@@ -8964,6 +8994,9 @@ Resolved
 
 Resolved by {} · {}
 Решил {} · {}
+
+Return edits these keys. They take the keyboard back from an app that captured it.
+Enter изменяет эти клавиши. Они возвращают клавиатуру, захваченную приложением.
 
 Reveal
 Показать
@@ -9109,6 +9142,12 @@ The workspace pager appears when Deskbar is in a corner.
 There isn’t enough USB bandwidth for {}.
 Для {} не хватает пропускной способности USB.
 
+These keys can’t be changed. They open Olo Rescue whatever your settings are.
+Эти клавиши нельзя изменить. Они открывают Olo Rescue при любых настройках.
+
+These still work, so you can always get the keyboard back:
+Эти клавиши работают всегда, и клавиатуру можно вернуть в любой момент:
+
 Timer
 Таймер
 
@@ -9117,6 +9156,12 @@ Timer:
 
 To comment on a pin, choose Comment… from the pin’s menu.
 Чтобы прокомментировать закреп, выберите «Комментировать…» в его меню.
+
+Type the keys. Esc cancels.
+Нажмите клавиши. Esc отменяет ввод.
+
+Until you come back to this window
+Пока вы не вернётесь в это окно
 
 Update Olo on this computer to see this item’s other fields here.
 Обновите Olo на этом компьютере, чтобы увидеть здесь остальные поля этого элемента.
@@ -9141,6 +9186,12 @@ Clean pacman’s package cache?
 
 Websites
 Сайты
+
+While its window is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+Пока окно приложения впереди, нажатия клавиш идут в него. Сочетания Olo не переключают приложения и не блокируют экран. Так будет, пока вы не завершите приложение.
+
+While “{}” is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+Пока окно «{}» впереди, нажатия клавиш идут в него. Сочетания Olo не переключают приложения и не блокируют экран. Так будет, пока вы не завершите приложение.
 
 Write a comment
 Напишите комментарий
@@ -10066,6 +10117,24 @@ few: {n} раскладки. Поиск находит и редкие.
 many: {n} раскладок. Поиск находит и редкие.
 other: {n} раскладки. Поиск находит и редкие.
 
+{} is kept for Olo Rescue. Choose other keys.
+{} — клавиши Olo Rescue. Выберите другие.
+
+{} is kept for quitting Olo in an emergency. Choose other keys.
+{} — клавиши аварийного выхода из Olo. Выберите другие.
+
+{} is kept for switching to a text console. Choose other keys.
+{} — клавиши перехода в текстовую консоль. Выберите другие.
+
+{} is kept for “Release keyboard capture”. Choose other keys.
+{} — клавиши команды «Освободить клавиатуру». Выберите другие.
+
+{} releases it
+Освободить: {}
+
+{}, can’t be changed
+{}, нельзя изменить
+
 {}: keyboards there use {} too.
 {}: там на клавиатурах тоже используется раскладка «{}».
 
@@ -10095,6 +10164,9 @@ Olo is set to English (US).
 
 Keep English (US)
 Оставить «Английская (США)»
+
+“Release keyboard capture” always needs keys. It still has {}.
+Команде «Освободить клавиатуру» всегда нужны клавиши. Остаётся {}.
 
 “{}” uses these keys on this layout.
 В этой раскладке эти клавиши использует «{}».
@@ -19198,6 +19270,12 @@ The power mode (Power Saver, Balanced or Performance) is set in Power.
 The power service reported a problem applying this mode. Olo Doctor has the details.
 Служба питания сообщила об ошибке при применении режима. Подробнее в Olo Doctor.
 
+The process couldn’t be verified. Reopen Activity Monitor and try again.
+Не удалось проверить процесс. Откройте монитор активности заново и повторите попытку.
+
+The process couldn’t be verified. Reopen Olo Doctor and try again.
+Не удалось проверить процесс. Откройте Olo Doctor заново и повторите попытку.
+
 The process has quit.
 Процесс завершён.
 
@@ -23884,6 +23962,9 @@ the built-in display
 the command didn’t end in {} s
 команда не завершилась за {} с
 
+the command on the host was cut off before it finished
+команда на хосте оборвалась до завершения
+
 the connection ended
 соединение прервано
 
@@ -23952,6 +24033,9 @@ the host’s copy isn’t what was sent (its size or its SHA-256 differs)
 
 the host’s key couldn’t be read: {}
 не удалось прочитать ключ хоста: {}
+
+the host’s {} didn’t answer in {} s
+{} на хосте не ответил за {} с
 
 the key in the keyring is damaged
 ключ в связке повреждён
@@ -24789,12 +24873,6 @@ one: {n} ждёт вас
 few: {n} ждут вас
 many: {n} ждут вас
 other: {n} ждут вас
-
-{n} new
-one: {n} новый
-few: {n} новых
-many: {n} новых
-other: {n} новых
 
 {n} new items in Activity
 one: {n} новый элемент в «Активности»
@@ -29539,6 +29617,9 @@ Welcome
 There's no session to start
 Нет сеанса для запуска
 
+The session couldn’t start
+Не удалось запустить сеанс
+
 The login service isn't answering ({})
 Служба входа не отвечает ({})
 
@@ -29553,6 +29634,9 @@ Connected from {} over {}
 
 Can’t check passwords ({})
 Не удалось проверить пароль ({})
+
+Can’t unlock
+Не удаётся разблокировать
 
 Swipe your finger or enter your password
 Проведите пальцем или введите пароль

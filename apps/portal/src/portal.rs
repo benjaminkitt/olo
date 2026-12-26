@@ -496,10 +496,13 @@ pub fn serve(address: Option<&str>, to_ui: impl Fn(ToUi) + Send + Sync + 'static
     let remote = crate::remote::RemoteDesktop::new(shared.clone());
     let settings = crate::settings::Settings::default();
     let notification = crate::notification::Notification::default();
+    let inhibit = crate::inhibit::Inhibit { registry: registry.clone(), holds: Default::default() };
+    let saver = crate::inhibit::ScreenSaver::default();
+    let holds = [inhibit.holds.clone(), saver.0.clone()];
     let conn = builder
         .serve_at(PATH, ScreenCast { shared })?
         .serve_at(PATH, remote)?
-        .serve_at(PATH, crate::inhibit::Inhibit(registry.clone()))?
+        .serve_at(PATH, inhibit)?
         .serve_at(PATH, crate::shot::Screenshot)?
         .serve_at(PATH, access)?
         .serve_at(PATH, account)?
@@ -513,8 +516,7 @@ pub fn serve(address: Option<&str>, to_ui: impl Fn(ToUi) + Send + Sync + 'static
         .serve_at(PATH, settings.clone())?
         .serve_at(PATH, notification.clone())?
         .build()?;
-    let saver = crate::inhibit::ScreenSaver::default();
-    crate::inhibit::watch_owners(&conn, saver.clone(), registry)?;
+    crate::inhibit::watch_owners(&conn, holds, registry)?;
     crate::settings::follow(conn.clone(), settings);
     crate::notification::follow(conn.clone(), notification);
     let flags = zbus::fdo::RequestNameFlags::DoNotQueue.into();

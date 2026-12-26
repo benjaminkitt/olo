@@ -20,11 +20,13 @@
 //! `olo-palette --toggle`, which hands the toggle to the running copy.
 //! It shows a window's menu (a right-click on its tab) the same way, from
 //! `--window-menu` (window_menu.rs), and the shortcuts sheet (⇧⌘/) from
-//! `--shortcuts` (sheet.rs).
+//! `--shortcuts` (sheet.rs). Asking whether an app may capture the
+//! keyboard is a copy of its own (`--keyboard-capture`, capture.rs).
 
 mod answer;
 mod ask;
 mod calc;
+mod capture;
 mod chord;
 mod model;
 mod rank;
@@ -1367,6 +1369,9 @@ fn main() {
     if args.first().is_some_and(|a| a == "--model") {
         println!("{}", serde_json::to_string_pretty(&model::Ranker::load().describe()).unwrap_or_default());
         return;
+    }
+    if args.first().is_some_and(|a| a == "--keyboard-capture") {
+        return capture::ask();
     }
     if instance::forward(APP_ID, &args) {
         return;

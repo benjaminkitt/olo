@@ -14,7 +14,7 @@ use headless::{Server, pump_until};
 
 use std::os::{fd::AsFd, unix::net::UnixStream};
 
-use olo_protocol::{OutputConfig, Reply, Request};
+use olo_protocol::{Event, EventKind, Frame, Mode, OutputConfig, Reply, Request, WindowId};
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
     protocol::{wl_buffer, wl_callback, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface},
@@ -95,15 +95,15 @@ delegate_noop!(Client: ignore wl_buffer::WlBuffer);
 delegate_noop!(Client: ignore wl_surface::WlSurface);
 delegate_noop!(Client: ignore WpFractionalScaleManagerV1);
 
-/// Two screens, the second at 2×: a window moved to the second is told
-/// 2×; the second switched off, the window is on the first, which takes
-/// over as its primary display and tells it 1×.
-#[test]
-fn a_window_off_a_display_switched_off_follows_the_one_drawing_it() {
-    let server = Server::with_screens("1280x800,1280x800", &[]);
-    // (Headless screens start at 2×.)
-    server.configure("HEADLESS-1", OutputConfig { scale: Some(1.0), ..Default::default() });
-    server.configure("HEADLESS-2", OutputConfig { scale: Some(2.0), ..Default::default() });
+struct Window<Draw> {
+    conn: Connection,
+    queue: EventQueue<Client>,
+    client: Client,
+    id: WindowId,
+    draw: Draw,
+}
+
+fn open_window(server: &Server, (w, h): (i32, i32)) -> Window<impl Fn()> {
     let conn = Connection::from_socket(UnixStream::connect(&server.wayland).expect("connect")).expect("wayland connection");
     let mut queue = conn.new_event_queue::<Client>();
     let qh = queue.handle();
@@ -120,33 +120,43 @@ fn a_window_off_a_display_switched_off_follows_the_one_drawing_it() {
     toplevel.set_app_id("olo.test.primary".into());
     surface.commit();
     pump_until(server.deadline, &mut queue, &mut client, "the first configure", |c| c.configured);
-    // A window's picture, drawn again whenever a display has drawn it:
-    // what keeps the displays drawing it.
-    let (w, h) = (600, 400);
     let file = tempfile::tempfile_in(server.dir.path()).unwrap();
     file.set_len((w * h * 4) as u64).unwrap();
     let pool = client.shm.as_ref().unwrap().create_pool(file.as_fd(), w * h * 4, &qh, ());
-    let draw = |surface: &wl_surface::WlSurface| {
+    let draw = move || {
         let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, &qh, ());
         surface.attach(Some(&buffer), 0, 0);
         surface.damage_buffer(0, 0, w, h);
         surface.commit();
         buffer.destroy();
     };
-    draw(&surface);
+    draw();
 
     let before = client.synced;
-    let _sync = conn.display().sync(&qh, ());
+    let _sync = conn.display().sync(&queue.handle(), ());
     pump_until(server.deadline, &mut queue, &mut client, "the window to map", |c| c.synced > before);
     let Reply::Windows { windows } = server.request(&Request::ListWindows) else { panic!("no windows") };
     let id = windows.iter().find(|w| w.app_id == "olo.test.primary").expect("the window").id;
+    Window { conn, queue, client, id, draw }
+}
+
+/// Two screens, the second at 2×: a window moved to the second is told
+/// 2×; the second switched off, the window is on the first, which takes
+/// over as its primary display and tells it 1×.
+#[test]
+fn a_window_off_a_display_switched_off_follows_the_one_drawing_it() {
+    let server = Server::with_screens("1280x800,1280x800", &[]);
+    // (Headless screens start at 2×.)
+    server.configure("HEADLESS-1", OutputConfig { scale: Some(1.0), ..Default::default() });
+    server.configure("HEADLESS-2", OutputConfig { scale: Some(2.0), ..Default::default() });
+    let Window { conn, mut queue, mut client, id, draw } = open_window(&server, (600, 400));
     server.ask(Request::MoveToWorkspace { id, index: 0, output: Some("HEADLESS-2".into()) });
     let drawn = |client: &mut Client, queue: &mut EventQueue<Client>, want: u32, what: &str| {
         let deadline = server.deadline;
         loop {
             // A sync reply can arrive on every draw without the expected scale.
             assert!(std::time::Instant::now() < deadline, "hit the redraw hang guard waiting for {what}");
-            draw(&surface);
+            draw();
             let before = client.synced;
             let _sync = conn.display().sync(&queue.handle(), ());
             pump_until(deadline, queue, client, what, |c| c.synced > before || c.preferred == Some(want));
@@ -159,4 +169,53 @@ fn a_window_off_a_display_switched_off_follows_the_one_drawing_it() {
 
     server.configure("HEADLESS-2", OutputConfig { enabled: Some(false), mirror: Some(String::new()), ..Default::default() });
     drawn(&mut client, &mut queue, 120, "1× from the display drawing it, the second switched off");
+}
+
+#[test]
+#[ignore = "live: Wayland surface geometry on a headless mirror"]
+fn a_mirror_follows_the_source_scale_for_the_whole_window() {
+    let server = Server::with_screens("1280x800,1280x800,1280x800", &[]);
+    server.configure("HEADLESS-2", OutputConfig { mirror: Some("HEADLESS-1".into()), ..Default::default() });
+    let window = open_window(&server, (48, 64));
+    for (source, mirror) in [(2.0, 1.0), (1.0, 2.0), (2.0, 2.0)] {
+        server.configure("HEADLESS-1", OutputConfig { scale: Some(source), ..Default::default() });
+        server.configure("HEADLESS-2", OutputConfig { scale: Some(mirror), ..Default::default() });
+        server.ask(Request::Place { id: window.id, frame: Frame { x: 41, y: 97, width: 48, height: 64 } });
+        let pixels = server.display_picture("HEADLESS-1");
+        let black = pixels[8..].as_chunks::<4>().0.iter().filter(|p| **p == [0, 0, 0, 255]).count();
+        assert_eq!(black, 48 * 64 * source as usize * source as usize);
+        assert!(server.display_picture("HEADLESS-2") == pixels, "mirror at {mirror}× differs from source at {source}×");
+    }
+    // The same scale and mode can now show a different desktop.
+    server.configure("HEADLESS-2", OutputConfig { mirror: Some("HEADLESS-3".into()), ..Default::default() });
+    assert!(server.display_picture("HEADLESS-2") == server.display_picture("HEADLESS-3"));
+}
+
+#[test]
+#[ignore = "live: headless mirror and the source's Painted events"]
+fn refitting_a_mirror_does_not_report_a_change_on_its_source() {
+    let server = Server::with_screens("1280x800,1280x800", &[("OLO_HEADLESS_RESIZE", "1")]);
+    server.configure("HEADLESS-2", OutputConfig { mirror: Some("HEADLESS-1".into()), ..Default::default() });
+    let mut watch = server.ipc();
+    watch.subscribe_to(&[EventKind::Painted]).unwrap();
+    // A ping on the same connection marks the end of the events so far.
+    let mut painted = || {
+        watch.send(&Request::Ping).unwrap();
+        let mut outputs = Vec::new();
+        loop {
+            match watch.read().unwrap() {
+                Reply::Pong { .. } => return outputs,
+                Reply::Event { event: Event::Painted { output } } => outputs.push(output),
+                other => panic!("unexpected reply {other:?}"),
+            }
+        }
+    };
+    let _window = open_window(&server, (48, 64));
+    server.display_picture("HEADLESS-1");
+    server.display_picture("HEADLESS-2");
+    assert!(painted().iter().any(|name| name == "HEADLESS-1"));
+    let mode = Some(Mode { width: 960, height: 600, refresh: 60_000 });
+    server.configure("HEADLESS-2", OutputConfig { mode, ..Default::default() });
+    server.display_picture("HEADLESS-2");
+    assert!(!painted().iter().any(|name| name == "HEADLESS-1"));
 }

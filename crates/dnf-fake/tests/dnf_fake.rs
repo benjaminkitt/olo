@@ -63,6 +63,8 @@ fn against_the_fake() {
     assert_eq!(h.iter().map(|t| t.id).collect::<Vec<_>>(), [4, 3, 2, 1]);
     assert_eq!(h[0].upgraded[0].original_evr, "2.8.3-1.fc45");
     assert!(!s.offline().unwrap().pending);
+    let provided = dnf::installed_providing(&["vim", "firefox", "no-such-package"]).unwrap();
+    assert_eq!(provided.iter().map(|(name, p)| (name.as_str(), p.name.as_str())).collect::<Vec<_>>(), [("vim", "vim-enhanced"), ("firefox", "firefox")]);
 
     // A transaction resolved, then run, heard as it goes.
     s.upgrade(&["firefox".into()]).unwrap();

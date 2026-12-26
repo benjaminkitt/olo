@@ -1860,6 +1860,12 @@ fn to_reveal(args: &[String]) -> Option<String> {
 
 fn main() -> std::process::ExitCode {
     olo_crash::install();
+    // The reminders service (the session's; no window).
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--service") {
+        let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+        let _ = tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).try_init();
+        return service::run();
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--print") => return print(&args),
@@ -1867,12 +1873,6 @@ fn main() -> std::process::ExitCode {
         Some("--done") => return args.get(1).map_or(std::process::ExitCode::FAILURE, |uid| done(uid)),
         // Deskbar's widgets (no window).
         Some("--glance") => return glance::serve(),
-        // The reminders service (the session's; no window).
-        Some("--service") => {
-            let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-            let _ = tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).try_init();
-            return service::run();
-        }
         _ => {}
     }
     if instance::forward(APP_ID, &args) {

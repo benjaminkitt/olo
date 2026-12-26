@@ -338,6 +338,7 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 name = "app_server"
 version = "0.1.0"
 dependencies = [
+ "async-io",
  "bitflags 2.13.2",
  "cosmic-text",
  "drm-ffi 0.9.1",
@@ -358,6 +359,7 @@ dependencies = [
  "olo-hvif",
  "olo-images",
  "olo-interface",
+ "olo-kit",
  "olo-kit-base",
  "olo-login-key",
  "olo-palm",
@@ -8420,7 +8422,9 @@ name = "olo-calendar-app"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "libc",
  "olo-ai",
+ "olo-bus",
  "olo-calendar",
  "olo-crash",
  "olo-kit",
@@ -8429,8 +8433,10 @@ dependencies = [
  "olo-xdg",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
+ "zbus",
 ]
 
 [[package]]
@@ -9395,6 +9401,7 @@ dependencies = [
  "jiff",
  "libc",
  "olo-ai",
+ "olo-bus",
  "olo-crash",
  "olo-kit",
  "olo-mail",
@@ -9407,6 +9414,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "zbus",
 ]
 
 [[package]]
@@ -9707,6 +9715,7 @@ dependencies = [
  "async-lock",
  "blocking",
  "fast_image_resize",
+ "futures-lite",
  "gbm 0.18.0",
  "libc",
  "memmap2",
@@ -9967,7 +9976,10 @@ dependencies = [
  "olo-system",
  "olo-theme",
  "olo-xdg",
+ "tempfile",
  "tracing",
+ "wayland-client",
+ "wayland-protocols 0.32.13",
 ]
 
 [[package]]
@@ -10535,6 +10547,7 @@ dependencies = [
  "hkdf",
  "libc",
  "libloading",
+ "memchr",
  "num-bigint 0.4.8",
  "nvml-wrapper",
  "olo-boot-gpu",
@@ -10667,6 +10680,8 @@ name = "olo-todo-app"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "libc",
+ "olo-bus",
  "olo-calendar",
  "olo-crash",
  "olo-kit",
@@ -10676,8 +10691,10 @@ dependencies = [
  "olo-xdg",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
+ "zbus",
 ]
 
 [[package]]

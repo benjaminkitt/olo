@@ -3117,6 +3117,9 @@ Não foi possível acessar as telas deste computador
 Can’t Reach {}
 Não foi possível alcançar {}
 
+Can’t be changed
+Não pode ser alterado
+
 Can’t come back as it was: {} and {} more.
 Não foi possível restaurar {} e mais {}.
 
@@ -4735,6 +4738,9 @@ Não foi possível enviar “{}”: {}.
 
 Couldn’t use sudo as {}
 Não foi possível usar o sudo como {}
+
+Couldn’t verify these screens’ latest activity before stopping them. Try again once their histories can be read.
+Não foi possível verificar a última atividade destas telas antes de pará-las. Tente novamente quando for possível ler os históricos.
 
 Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.
 Não foi possível verificar a última atividade desta tela antes de pará-la. Tente novamente quando for possível ler o histórico.
@@ -7887,6 +7893,18 @@ Guardado para {} até rodarem de novo
 Key Type
 Tipo de chave
 
+Keyboard Capture
+Captura do teclado
+
+Keyboard captured
+Teclado capturado
+
+Keyboard released
+Teclado liberado
+
+Keys that type are kept for typing. Add {}, {} or {}.
+As teclas que digitam são reservadas para digitar. Adicione {}, {} ou {}.
+
 Leftovers
 Restos
 
@@ -8657,6 +8675,12 @@ O programa diz que está nesta
 Launch options to remove · {}
 Opções de inicialização a remover · {}
 
+Let an app capture the keyboard?
+Permitir que um app capture o teclado?
+
+Let “{}” capture the keyboard?
+Permitir que “{}” capture o teclado?
+
 Looking… ({})
 Procurando… ({})
 
@@ -8747,6 +8771,9 @@ Não exibida. Só a assinatura de versões a usa.
 Olo Doctor sets up this key
 O Olo Doctor configura esta tecla
 
+Olo Rescue
+Olo Rescue
+
 Olo can’t verify the fan record
 O Olo não consegue verificar o registro das ventoinhas
 
@@ -8816,6 +8843,9 @@ Conversa registrada · {}
 Recording {}
 Gravando {}
 
+Release keyboard capture
+Liberar o teclado
+
 Remove Items
 Remover itens
 
@@ -8860,6 +8890,9 @@ Resolvidos
 
 Resolved by {} · {}
 Resolvido por {} · {}
+
+Return edits these keys. They take the keyboard back from an app that captured it.
+Enter edita essas teclas. Elas retomam o teclado de um app que o capturou.
 
 Reveal
 Mostrar
@@ -8999,6 +9032,12 @@ A visão geral dos espaços de trabalho aparece quando a Deskbar está em um can
 There isn’t enough USB bandwidth for {}.
 Não há largura de banda USB suficiente para {}.
 
+These keys can’t be changed. They open Olo Rescue whatever your settings are.
+Essas teclas são fixas. Elas abrem o Olo Rescue sejam quais forem seus ajustes.
+
+These still work, so you can always get the keyboard back:
+Estas teclas continuam funcionando, para você sempre poder retomar o teclado:
+
 Timer
 Temporizador
 
@@ -9007,6 +9046,12 @@ Temporizador:
 
 To comment on a pin, choose Comment… from the pin’s menu.
 Para comentar num pin, escolha Comentar… no menu do pin.
+
+Type the keys. Esc cancels.
+Pressione as teclas. Esc cancela.
+
+Until you come back to this window
+Até você voltar a esta janela
 
 Update Olo on this computer to see this item’s other fields here.
 Atualize o Olo neste computador para ver aqui os outros campos deste item.
@@ -9029,6 +9074,12 @@ Limpar o cache de pacotes do pacman?
 
 Websites
 Sites
+
+While its window is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+Enquanto a janela do app estiver à frente, ela receberá as teclas que você pressionar. Os atalhos do Olo não vão trocar de app nem bloquear a tela. Isso dura até você sair do app.
+
+While “{}” is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+Enquanto “{}” estiver à frente, essa janela receberá as teclas que você pressionar. Os atalhos do Olo não vão trocar de app nem bloquear a tela. Isso dura até você sair do app.
 
 Write a comment
 Escreva um comentário
@@ -9928,6 +9979,24 @@ other: {n} disposições
 one: {n} disposição. A busca também encontra as raras.
 other: {n} disposições. A busca também encontra as raras.
 
+{} is kept for Olo Rescue. Choose other keys.
+{} é reservado para o Olo Rescue. Escolha outras teclas.
+
+{} is kept for quitting Olo in an emergency. Choose other keys.
+{} é reservado para sair do Olo em uma emergência. Escolha outras teclas.
+
+{} is kept for switching to a text console. Choose other keys.
+{} é reservado para mudar para um console de texto. Escolha outras teclas.
+
+{} is kept for “Release keyboard capture”. Choose other keys.
+{} é reservado para “Liberar o teclado”. Escolha outras teclas.
+
+{} releases it
+{} libera o teclado
+
+{}, can’t be changed
+{}, não pode ser alterado
+
 {}: keyboards there use {} too.
 {}: os teclados de lá também usam {}.
 
@@ -9957,6 +10026,9 @@ O Olo está configurado para Inglês (EUA).
 
 Keep English (US)
 Manter Inglês (EUA)
+
+“Release keyboard capture” always needs keys. It still has {}.
+“Liberar o teclado” sempre precisa de teclas. Continua com {}.
 
 “{}” uses these keys on this layout.
 “{}” usa essas teclas nesta disposição.
@@ -19024,6 +19096,12 @@ Escolha o modo de energia (Economia de energia, Equilibrado ou Desempenho) em En
 The power service reported a problem applying this mode. Olo Doctor has the details.
 O serviço de energia encontrou um problema ao aplicar este modo. Veja os detalhes no Olo Doctor.
 
+The process couldn’t be verified. Reopen Activity Monitor and try again.
+Não foi possível verificar o processo. Reabra o Monitor de Atividade e tente de novo.
+
+The process couldn’t be verified. Reopen Olo Doctor and try again.
+Não foi possível verificar o processo. Reabra o Olo Doctor e tente de novo.
+
 The process has quit.
 O processo foi encerrado.
 
@@ -23650,6 +23728,9 @@ a tela integrada
 the command didn’t end in {} s
 o comando não terminou em {} s
 
+the command on the host was cut off before it finished
+o comando no host foi interrompido antes de terminar
+
 the connection ended
 a conexão foi encerrada
 
@@ -23718,6 +23799,9 @@ a cópia do host não é o que foi enviado (o tamanho ou o SHA-256 diferem)
 
 the host’s key couldn’t be read: {}
 não foi possível ler a chave do host: {}
+
+the host’s {} didn’t answer in {} s
+{} no host não respondeu em {} s
 
 the key in the keyring is damaged
 a chave no chaveiro está danificada
@@ -24388,10 +24472,6 @@ other: mais {n} aguardando
 {n} need you
 one: {n} precisa de você
 other: {n} precisam de você
-
-{n} new
-one: {n} novo
-other: {n} novos
 
 {n} new items in Activity
 one: {n} item novo em Atividade
@@ -28963,6 +29043,9 @@ Boas-vindas
 There's no session to start
 Não há sessão para iniciar
 
+The session couldn’t start
+Não foi possível iniciar a sessão
+
 The login service isn't answering ({})
 Serviço de login sem resposta ({})
 
@@ -28977,6 +29060,9 @@ Conectado de {} via {}
 
 Can’t check passwords ({})
 Não foi possível verificar a senha ({})
+
+Can’t unlock
+Não é possível desbloquear
 
 Swipe your finger or enter your password
 Deslize o dedo ou digite sua senha

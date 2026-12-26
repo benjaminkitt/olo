@@ -3117,6 +3117,9 @@ Schermen op deze computer zijn onbereikbaar
 Can’t Reach {}
 Kan {} niet bereiken
 
+Can’t be changed
+Niet te wijzigen
+
 Can’t come back as it was: {} and {} more.
 Herstellen mislukt voor {} en nog {} andere.
 
@@ -4735,6 +4738,9 @@ Couldn’t upload “{}”: {}.
 
 Couldn’t use sudo as {}
 Kon sudo niet gebruiken als {}
+
+Couldn’t verify these screens’ latest activity before stopping them. Try again once their histories can be read.
+De laatste activiteit van deze schermen kon niet worden gecontroleerd voordat ze werden gestopt. Probeer het opnieuw zodra de geschiedenissen leesbaar zijn.
 
 Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.
 De laatste activiteit van dit scherm kon niet worden gecontroleerd voordat het werd gestopt. Probeer het opnieuw zodra de geschiedenis leesbaar is.
@@ -7887,6 +7893,18 @@ Bewaard voor {} tot ze weer draaien
 Key Type
 Sleuteltype
 
+Keyboard Capture
+Toetsenbordovername
+
+Keyboard captured
+Toetsenbord overgenomen
+
+Keyboard released
+Toetsenbord vrijgegeven
+
+Keys that type are kept for typing. Add {}, {} or {}.
+Toetsen die tekens typen zijn gereserveerd voor typen. Voeg {}, {} of {} toe.
+
 Leftovers
 Restanten
 
@@ -8657,6 +8675,12 @@ Het programma zegt dat het in dit gesprek is
 Launch options to remove · {}
 Te verwijderen opstartopties · {}
 
+Let an app capture the keyboard?
+Een app het toetsenbord laten overnemen?
+
+Let “{}” capture the keyboard?
+‘{}’ het toetsenbord laten overnemen?
+
 Looking… ({})
 Zoeken… ({})
 
@@ -8747,6 +8771,9 @@ Niet getoond. Alleen het ondertekenen van releases gebruikt deze.
 Olo Doctor sets up this key
 Olo Doctor stelt deze toets in
 
+Olo Rescue
+Olo Rescue
+
 Olo can’t verify the fan record
 Olo kan de ventilatorgegevens niet controleren
 
@@ -8816,6 +8843,9 @@ Vastgelegd gesprek · {}
 Recording {}
 Opname {}
 
+Release keyboard capture
+Toetsenbord vrijgeven
+
 Remove Items
 Items verwijderen
 
@@ -8860,6 +8890,9 @@ Afgehandeld
 
 Resolved by {} · {}
 Afgehandeld door {} · {}
+
+Return edits these keys. They take the keyboard back from an app that captured it.
+Enter bewerkt deze toetsen. Ze halen het toetsenbord terug van een app die het overnam.
 
 Reveal
 Tonen
@@ -8999,6 +9032,12 @@ Het werkbladoverzicht verschijnt als Deskbar in een hoek staat.
 There isn’t enough USB bandwidth for {}.
 Er is niet genoeg USB-bandbreedte voor {}.
 
+These keys can’t be changed. They open Olo Rescue whatever your settings are.
+Deze toetsen kunt u niet wijzigen. Ze openen Olo Rescue, wat uw instellingen ook zijn.
+
+These still work, so you can always get the keyboard back:
+Deze toetsen blijven werken, zodat u het toetsenbord altijd kunt terugkrijgen:
+
 Timer
 Zelfontspanner
 
@@ -9007,6 +9046,12 @@ Zelfontspanner:
 
 To comment on a pin, choose Comment… from the pin’s menu.
 Kies Reageren… in het menu van de pin om op een pin te reageren.
+
+Type the keys. Esc cancels.
+Druk op de gewenste toetsen. Esc annuleert.
+
+Until you come back to this window
+Tot u terugkeert naar dit venster
 
 Update Olo on this computer to see this item’s other fields here.
 Werk Olo op deze computer bij om hier de andere velden van dit onderdeel te zien.
@@ -9029,6 +9074,12 @@ Pakketcache van pacman opschonen?
 
 Websites
 Websites
+
+While its window is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+Zolang het venster van de app vooraan staat, gaan uw toetsaanslagen daarheen. De sneltoetsen van Olo wisselen dan niet van app en vergrendelen het scherm niet. Dit duurt tot u de app afsluit.
+
+While “{}” is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+Zolang ‘{}’ vooraan staat, gaan uw toetsaanslagen daarheen. De sneltoetsen van Olo wisselen dan niet van app en vergrendelen het scherm niet. Dit duurt tot u de app afsluit.
 
 Write a comment
 Schrijf een reactie
@@ -9928,6 +9979,24 @@ other: {n} indelingen
 one: {n} indeling. Zoeken vindt ook zeldzame.
 other: {n} indelingen. Zoeken vindt ook zeldzame.
 
+{} is kept for Olo Rescue. Choose other keys.
+{} is gereserveerd voor Olo Rescue. Kies andere toetsen.
+
+{} is kept for quitting Olo in an emergency. Choose other keys.
+{} is gereserveerd om Olo in noodgevallen af te sluiten. Kies andere toetsen.
+
+{} is kept for switching to a text console. Choose other keys.
+{} is gereserveerd om naar een tekstconsole te gaan. Kies andere toetsen.
+
+{} is kept for “Release keyboard capture”. Choose other keys.
+{} is gereserveerd voor ‘Toetsenbord vrijgeven’. Kies andere toetsen.
+
+{} releases it
+{} geeft het vrij
+
+{}, can’t be changed
+{}, niet te wijzigen
+
 {}: keyboards there use {} too.
 {}: toetsenborden daar gebruiken ook {}.
 
@@ -9957,6 +10026,9 @@ Olo is ingesteld op Engels (VS).
 
 Keep English (US)
 Engels (VS) behouden
+
+“Release keyboard capture” always needs keys. It still has {}.
+‘Toetsenbord vrijgeven’ heeft altijd toetsen nodig. Het blijft {}.
 
 “{}” uses these keys on this layout.
 “{}” gebruikt deze toetsen bij deze indeling.
@@ -19024,6 +19096,12 @@ De energiemodus (Energiebesparing, Gebalanceerd of Prestaties) stelt u in onder 
 The power service reported a problem applying this mode. Olo Doctor has the details.
 De energiedienst meldde een probleem bij het toepassen van deze modus. Zie Olo Doctor voor de details.
 
+The process couldn’t be verified. Reopen Activity Monitor and try again.
+Het proces kon niet worden geverifieerd. Open Activiteitenweergave opnieuw en probeer het nogmaals.
+
+The process couldn’t be verified. Reopen Olo Doctor and try again.
+Het proces kon niet worden geverifieerd. Open Olo Doctor opnieuw en probeer het nogmaals.
+
 The process has quit.
 Het proces is afgesloten.
 
@@ -23650,6 +23728,9 @@ het ingebouwde scherm
 the command didn’t end in {} s
 de opdracht is niet binnen {} s beëindigd
 
+the command on the host was cut off before it finished
+de opdracht op de host werd afgebroken voordat die klaar was
+
 the connection ended
 de verbinding is verbroken
 
@@ -23718,6 +23799,9 @@ de kopie van de host is niet wat werd gestuurd (de grootte of de SHA-256 verschi
 
 the host’s key couldn’t be read: {}
 de sleutel van de host kon niet worden gelezen: {}
+
+the host’s {} didn’t answer in {} s
+{} op de host heeft niet binnen {} s geantwoord
 
 the key in the keyring is damaged
 de sleutel in de sleutelbos is beschadigd
@@ -24388,10 +24472,6 @@ other: nog {n} in afwachting
 {n} need you
 one: {n} heeft u nodig
 other: {n} hebben u nodig
-
-{n} new
-one: {n} nieuw
-other: {n} nieuw
 
 {n} new items in Activity
 one: {n} nieuw item in Activiteit
@@ -28958,6 +29038,9 @@ Welkom
 There's no session to start
 Geen sessie om te starten
 
+The session couldn’t start
+De sessie kon niet starten
+
 The login service isn't answering ({})
 Aanmeldservice reageert niet ({})
 
@@ -28972,6 +29055,9 @@ Verbonden vanaf {} via {}
 
 Can’t check passwords ({})
 Kan wachtwoord niet controleren ({})
+
+Can’t unlock
+Kan niet ontgrendelen
 
 Swipe your finger or enter your password
 Veeg met uw vinger of typ uw wachtwoord

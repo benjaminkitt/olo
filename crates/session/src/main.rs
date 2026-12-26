@@ -1,6 +1,10 @@
 //! olo-session (see lib.rs).
 
 fn main() {
+    // (olo-login, which starts a session with `--exec`, waits to hear whether
+    // its program started.)
+    // SAFETY: first of all, with nothing opened yet.
+    let failed = unsafe { olo_system::fds::exec_failed() };
     olo_crash::install();
     olo_system::caps::passwords::dispatch();
     // (First, as in every program: in the trampoline below too, which the
@@ -13,6 +17,14 @@ fn main() {
     // home (`~/.local/bin`, which the login screen's domain may not run).
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     if args.get(1).is_some_and(|a| a == "--exec") && args.len() > 2 {
+        use std::{io::Write as _, os::unix::process::CommandExt as _};
+        let end = |why: String| -> ! {
+            if let Some(mut failed) = failed.as_ref() {
+                let _ = failed.write_all(why.as_bytes());
+            }
+            eprintln!("olo-session: {why}");
+            std::process::exit(127);
+        };
         // (What the login handed on goes through to a person's Olo
         // session and to nothing else this might be asked to start.)
         use olo_system::caps;
@@ -21,15 +33,12 @@ fn main() {
         let result = if forward { caps::for_exec(caps::SYS_NICE) } else { caps::rest(None) };
         if let Err(e) = result {
             if let Err(drop_error) = caps::rest(None) {
-                eprintln!("olo-session: cannot verify trampoline credentials: {drop_error}");
-                std::process::exit(127);
+                end(format!("cannot verify trampoline credentials: {drop_error}"));
             }
             eprintln!("olo-session: starting without compositor scheduling permission: {e}");
         }
-        use std::os::unix::process::CommandExt as _;
-        let e = std::process::Command::new(&args[2]).args(&args[3..]).exec();
-        eprintln!("olo-session: {}: {e}", args[2].to_string_lossy());
-        std::process::exit(127);
+        let e = std::process::Command::new(&args[2]).args(&args[3..]).env_remove(olo_system::fds::EXEC_FAILED_ENV).exec();
+        end(format!("{}: {e}", args[2].to_string_lossy()));
     }
     olo_session::run();
 }

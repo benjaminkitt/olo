@@ -754,6 +754,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             held: None,
             drawn: RefCell::new(HashMap::new()),
         });
+        self.keyboard_capture_soon();
         // (Windows of other workspaces show in it, drawing: in sight.)
         self.sight_changed = true;
         // Off whatever window the pointer was over.
@@ -1025,6 +1026,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // during the fade drops it nowhere. (Escape, then letting go over
         // another workspace, moved it there.)
         o.drag = None;
+        self.keyboard_capture_soon();
         // If the last matching window closes during a swipe, its next
         // motion would open the full Overview. Ignore it until lift.
         self.swipe_gives_way();

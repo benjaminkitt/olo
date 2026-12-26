@@ -113,13 +113,19 @@ pub struct Item {
     pub serial: u64,
 }
 
+/// Where an item is on the screen, in the desktop's coordinates (points,
+/// as each display's `position` is given): what `Activate`,
+/// `SecondaryActivate` and `ContextMenu` tell the app, so it can open
+/// what it shows by its icon. (0, 0) when Deskbar doesn't know.
+pub type At = (i32, i32);
+
 /// What was done to an item.
 #[derive(Debug, Clone, Copy)]
 pub enum Do {
-    Activate,
-    SecondaryActivate,
+    Activate(At),
+    SecondaryActivate(At),
     /// The right button, for an item with no menu of ours to show.
-    ContextMenu,
+    ContextMenu(At),
     /// Scrolled over it by this much (positive: down).
     Scroll(i32),
     /// Its menu is open (it may update it).
@@ -168,6 +174,12 @@ pub struct Host {
 }
 
 impl Host {
+    /// No tray behind it, for a Deskbar with no D-Bus.
+    #[cfg(test)]
+    pub fn none() -> Host {
+        Host { tx: mpsc::channel().0 }
+    }
+
     pub fn send(&self, key: &str, what: Do) {
         let _ = self.tx.send(Event::Do(key.to_owned(), what));
     }
@@ -535,9 +547,9 @@ fn act(conn: &Connection, k: &Known, what: Do) {
     let (conn, bus, path, menu) = (conn.clone(), k.bus.clone(), k.path.clone(), k.menu_path.clone());
     let _ = std::thread::Builder::new().name("tray-act".into()).spawn(move || {
         let r = match what {
-            Do::Activate => conn.call_method(Some(bus.as_str()), path.as_str(), Some(ITEM), "Activate", &(0i32, 0i32)).map(drop),
-            Do::SecondaryActivate => conn.call_method(Some(bus.as_str()), path.as_str(), Some(ITEM), "SecondaryActivate", &(0i32, 0i32)).map(drop),
-            Do::ContextMenu => conn.call_method(Some(bus.as_str()), path.as_str(), Some(ITEM), "ContextMenu", &(0i32, 0i32)).map(drop),
+            Do::Activate(at) => conn.call_method(Some(bus.as_str()), path.as_str(), Some(ITEM), "Activate", &at).map(drop),
+            Do::SecondaryActivate(at) => conn.call_method(Some(bus.as_str()), path.as_str(), Some(ITEM), "SecondaryActivate", &at).map(drop),
+            Do::ContextMenu(at) => conn.call_method(Some(bus.as_str()), path.as_str(), Some(ITEM), "ContextMenu", &at).map(drop),
             Do::Scroll(delta) => conn.call_method(Some(bus.as_str()), path.as_str(), Some(ITEM), "Scroll", &(delta, "vertical")).map(drop),
             Do::MenuShown => match &menu {
                 Some(m) => conn.call_method(Some(bus.as_str()), m.as_str(), Some(MENU), "AboutToShow", &(0i32,)).map(drop),

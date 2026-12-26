@@ -1210,6 +1210,38 @@ it is read. The service reads the pid from the pidfd's
 `/proc/self/fdinfo` entry, checks the program at that pid, and then
 polls the pidfd: readable means the process ended during the check.
 
+### A process's number used again: what the kernel does, and a test of it (2026-12-25)
+
+Seen on kernel 7.3 while mending the supervisor's Stop Process, Activity
+Monitor and Olo Doctor. What acts on a process later goes through
+`olo_system::process` (`Id`, `Held`):
+- `/proc/PID` exists again as soon as another process has the number, so
+  "is `/proc/PID` still there" doesn't say that the first one runs. A
+  pidfd opened on the first one answers `ESRCH` to a signal.
+- Threads get their numbers from the same series. `kill(TID)` ends the
+  whole process that the thread belongs to. `pidfd_open(TID, 0)` is refused
+  with `ENOENT`.
+- A process that has ended keeps its number, its `/proc/PID` and its
+  start time until its parent waits for it. A signal to it through a
+  pidfd succeeds. `poll` on the pidfd says at once that it has ended.
+- The start time in `/proc/PID/stat` counts hundredths of a second. Two
+  processes that start in the same one can't be told apart by number and
+  start.
+- `setpriority`, `sched_setaffinity` and `prlimit` take a number alone and
+  change whatever has it. A file of `/proc/PID` that was open before the
+  process ended answers `ESRCH`, whoever has the number since.
+- `pidfd_open` works on another account's process and on a kernel thread.
+  Signal 0 through that pidfd gives `EPERM`: it is there. For 0 and
+  numbers below it, `pidfd_open` gives `EINVAL`.
+
+A test can have a number used again without root and without starting
+four million processes: run the test program in `unshare --user
+--map-root-user --pid --fork --mount-proc --kill-child`, wait for the
+first process, write its number less one to
+`/proc/sys/kernel/ns_last_pid`, and start the next one. It gets that
+number. `tools/dev/test_pid.rs` does this for a test of any package
+(`in_a_namespace` for the test, `Numbers` for the ignored half of it).
+
 ### A stopped program's menus socket (2026-12-21, #162)
 
 A test or picture that stops a kit program (`SIGSTOP`, as a program
@@ -1591,6 +1623,21 @@ zbus 5.19 escapes a socket's path as it writes a bus address
 address looks for a file with the `%` in its name. A test that puts a
 bus in `TMPDIR` needs a folder whose path has only letters, digits and
 `-_/.*\` (2026-12-22).
+
+### zbus stops reading a connection when one stream is 64 messages behind
+
+Each `MessageStream`, signal iterator and the object server has a queue
+of 64 messages. When one is full, the reader waits for it, and nothing
+else on that connection is read, replies included. A test that
+subscribed to `NameOwnerChanged` and then called a method on the same
+connection hung once 200 programs had come and gone. Subscribe on a
+connection of its own, for as long as the signals are read.
+An interface with `spawn = false` has the same trap: a method that
+awaits a reply from the bus hangs the program when 64 calls are queued
+behind it. Without `spawn = false`, zbus looks for a call's object while
+an earlier call that would export it may not have started: 357 of 500
+calls sent right behind such a call got `UnknownObject` (zbus 5.19,
+2026-12-26; `apps/portal/src/inhibit.rs`).
 
 ### Two builds compared need the same data, and a timing its own program
 
@@ -8692,6 +8739,10 @@ above is of the days before). What met:
   to correct isn't found (or a new one is added beside the old). Match
   keys against `en.txt` itself (`cat -A` shows `M-BM-` for one), and have
   the script refuse when a key it was given isn't there.
+- **`words gather --help` starts a gather** (2026-12-25): the tool reads no
+  `--help` after a command. It ran the lints, builds included, and wrote
+  to `/var/tmp/olo-words`. What each command does is at the top of
+  `tools/dev/words`.
 - **`words gather --write` keeps a word a lint saw in a draft** (2026-12-08):
   of the account move's 161, 68 were in no commit's code, only in a build
   the lints ran before its words were changed. Before translating what
@@ -10509,3 +10560,35 @@ tmpfs the same program lists it. Code that holds a folder and lists it
 later opens `.` in it again for that (`home_files::read_names`). A test
 that makes a file from inside a hook does it before the listing's folder
 is opened, or it looks as if the code passed the file over.
+
+## `timeout` in front of `sudo` ends nothing (2026-12-26)
+
+`timeout 5 sudo -n systemctl …` run by an ordinary user can't end the
+command: sudo and what it starts are root's, and the signal is refused
+(`EPERM`). The limit goes inside, `sudo -n timeout 5 systemctl …`, where
+root's own `timeout` sends it, and its status 124 comes out through sudo.
+A program that may ignore `SIGTERM` needs `-k`, and then ends with 137.
+
+## A test desktop's app_server isn't the one that owns its socket (2026-12-26)
+
+With `tsession start --session`, `olo-session` makes the desktop's sockets
+and app_server only answers on them. `SO_PEERCRED` on a connection to
+`OLO_SOCKET` therefore names `olo-session`, and so does `pid` in the
+desktop's `env.json`. To crash app_server in a test, take the child of that
+pid named `olo-app-server` and signal it through a pidfd
+(`apps/rescue/tests/keyboard_capture.py`). An app on the kit starts again by
+itself when app_server goes. A fault in what `olo-wlproxy` keeps for a
+program shows only in a Wayland client that isn't on the kit.
+
+## A click can come before what it is for is on the screen (2026-12-26)
+
+An app's tree (`{"tree":true}`) lists a surface's controls once they are
+laid out, before the surface's first frame. On a busy host a script that
+clicks then clicks what is behind it: up to a third of the clicks on a new
+Olo Rescue's button were lost. A window has `settling` in `list_windows`.
+A layer such as Rescue has nothing there, so wait until its tree says
+`active`: app_server gives it the keyboard only once it is drawn. A popup
+menu is `active` before it is drawn. Move the pointer over its item until
+the item is `selected`, then click. Leave the pointer somewhere else before
+a window opens. A push button that comes up under a pointer at rest takes
+no click for half a second (`InteractiveElement::guards_clicks`).

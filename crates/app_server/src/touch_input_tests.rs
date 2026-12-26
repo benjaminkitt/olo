@@ -17,10 +17,11 @@ use wayland_client::{
     },
 };
 use wayland_protocols::ext::session_lock::v1::client::{
-    ext_session_lock_manager_v1::ExtSessionLockManagerV1, ext_session_lock_surface_v1::ExtSessionLockSurfaceV1, ext_session_lock_v1::ExtSessionLockV1,
+    ext_session_lock_manager_v1::ExtSessionLockManagerV1, ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1}, ext_session_lock_v1::ExtSessionLockV1,
 };
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
-    zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1, zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
+    zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
+    zwp_keyboard_shortcuts_inhibitor_v1::{self, ZwpKeyboardShortcutsInhibitorV1},
 };
 use wayland_protocols::wp::pointer_constraints::zv1::client::{
     zwp_confined_pointer_v1::ZwpConfinedPointerV1,
@@ -135,6 +136,7 @@ struct SeenOutput {
 #[derive(Default)]
 struct Client {
     locker: Option<ExtSessionLockManagerV1>,
+    lock_size: Option<(u32, u32)>,
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
     icons: Option<XdgToplevelIconManagerV1>,
@@ -160,6 +162,11 @@ struct Client {
     /// How many times the keyboard came to its surface.
     enters: usize,
     keys: Vec<u32>,
+    /// Each key that went down or came up (true: down).
+    strokes: Vec<(u32, bool)>,
+    /// Whether the last of its requests for the keyboard was granted.
+    /// Each time it was told that it captures the keyboard, or no longer.
+    captured: Vec<bool>,
     modifiers: Vec<u32>,
     received: Vec<Touch>,
     touch_frames: usize,
@@ -286,7 +293,10 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
                 c.enters += 1;
                 c.keys.extend(keys.as_chunks::<4>().0.iter().copied().map(u32::from_ne_bytes));
             }
-            wl_keyboard::Event::Key { key, .. } => c.keys.push(key),
+            wl_keyboard::Event::Key { key, state, .. } => {
+                c.keys.push(key);
+                c.strokes.push((key, state == wayland_client::WEnum::Value(wl_keyboard::KeyState::Pressed)));
+            }
             wl_keyboard::Event::Modifiers { mods_depressed, .. } => c.modifiers.push(mods_depressed),
             _ => {}
         }
@@ -405,11 +415,24 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, wl_surface::WlSurface> 
 
 delegate_noop!(Client: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
 delegate_noop!(Client: ignore ZwpKeyboardShortcutsInhibitManagerV1);
-delegate_noop!(Client: ignore ZwpKeyboardShortcutsInhibitorV1);
+
+impl Dispatch<ZwpKeyboardShortcutsInhibitorV1, ()> for Client {
+    fn event(c: &mut Self, _: &ZwpKeyboardShortcutsInhibitorV1, event: zwp_keyboard_shortcuts_inhibitor_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        c.captured.push(matches!(event, zwp_keyboard_shortcuts_inhibitor_v1::Event::Active));
+    }
+}
+
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore ExtSessionLockManagerV1);
 delegate_noop!(Client: ignore ExtSessionLockV1);
-delegate_noop!(Client: ignore ExtSessionLockSurfaceV1);
+impl Dispatch<ExtSessionLockSurfaceV1, ()> for Client {
+    fn event(c: &mut Self, surface: &ExtSessionLockSurfaceV1, event: ext_session_lock_surface_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let ext_session_lock_surface_v1::Event::Configure { serial, width, height } = event {
+            surface.ack_configure(serial);
+            c.lock_size = Some((width, height));
+        }
+    }
+}
 delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore XdgToplevelIconManagerV1);
 delegate_noop!(Client: ignore XdgToplevelIconV1);
@@ -559,6 +582,11 @@ impl Window {
         Self::open(rig, n, false, true)
     }
 
+    /// A framed window of process `pid`, not the test's own.
+    pub(crate) fn framed_by(rig: &mut Rig, n: i32, pid: u32) -> Self {
+        Self::open_as(rig, n, false, true, ClientState { pid: Some(pid as i32), ..ClientState::default() })
+    }
+
     /// Framed, and taking touch as touch.
     pub(super) fn framed_touch(rig: &mut Rig, n: i32) -> Self {
         Self::open(rig, n, true, true)
@@ -580,8 +608,12 @@ impl Window {
     }
 
     fn open(rig: &mut Rig, n: i32, wants_touch: bool, frame: bool) -> Self {
+        Self::open_as(rig, n, wants_touch, frame, ClientState::default())
+    }
+
+    fn open_as(rig: &mut Rig, n: i32, wants_touch: bool, frame: bool, state: ClientState) -> Self {
         let (server, peer) = UnixStream::pair().unwrap();
-        rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState::default())).unwrap();
+        rig.state.display_handle.insert_client(server, std::sync::Arc::new(state)).unwrap();
         let connection = Connection::from_socket(peer).unwrap();
         let mut queue = connection.new_event_queue();
         let qh = queue.handle();
@@ -858,7 +890,7 @@ impl Window {
     }
 
     /// It asks for every key, shortcuts too, as a remote desktop's viewer
-    /// does (Olo grants it at once).
+    /// does.
     pub(crate) fn inhibit_shortcuts(&mut self, rig: &mut Rig) -> ZwpKeyboardShortcutsInhibitorV1 {
         let qh = self.queue.handle();
         let inhibitor = self.client.inhibits.as_ref().expect("the server's shortcuts inhibitor").inhibit_shortcuts(&self._surface, self.client.seat.as_ref().unwrap(), &qh, ());
@@ -895,6 +927,19 @@ impl Window {
         self.sync(rig);
         assert!(self.client.keyboard.is_some());
         std::mem::take(&mut self.client.keys)
+    }
+
+    /// Each key it saw go down or come up since this was last asked.
+    pub(super) fn take_strokes(&mut self, rig: &mut Rig) -> Vec<(u32, bool)> {
+        self.sync(rig);
+        std::mem::take(&mut self.client.strokes)
+    }
+
+    /// What it was told of capturing the keyboard since this was last
+    /// asked: that it does, or no longer.
+    pub(super) fn take_captured(&mut self, rig: &mut Rig) -> Vec<bool> {
+        self.sync(rig);
+        std::mem::take(&mut self.client.captured)
     }
 
     /// How many times it was given the keyboard since this was last asked.
@@ -1023,6 +1068,64 @@ impl KeyboardLayer {
     }
 }
 
+#[test]
+fn shrinking_an_enabled_display_keeps_its_neighbour_window_and_pointer_in_reach() {
+    isolated("input_handler::touch_input_tests::shrinking_an_enabled_display_keeps_its_neighbour_window_and_pointer_in_reach", || {
+        let mut rig = Rig::start();
+        let mut app = Window::on_panel(&mut rig, 0, false);
+        app.follow_sizes(&mut rig);
+        let window = rig.state.all_windows().pop().unwrap();
+        let frame = olo_protocol::Frame { x: 520, y: 360, width: 80, height: 70 };
+        rig.request_ok(Request::Place { id: window.id(), frame });
+        app.follow_sizes(&mut rig);
+        let shrink = |name: &str| Request::ConfigureOutput {
+            name: name.into(),
+            config: olo_protocol::OutputConfig { enabled: Some(true), scale: Some(2.0), ..Default::default() },
+        };
+        rig.request_ok(shrink("DSI-2"));
+        rig.state.warp_pointer((570.0, 420.0).into());
+        rig.request_ok(shrink("DSI-1"));
+        app.follow_sizes(&mut rig);
+        let space = &rig.state.space;
+        let first = space.output_geometry(&rig.panels[0]).unwrap();
+        assert_eq!(space.output_geometry(&rig.panels[1]).unwrap().loc.x, first.size.w);
+        assert!(first.contains_rect(space.element_geometry(&window).unwrap()));
+        assert!(first.to_f64().contains(rig.state.pointer.current_location()));
+    });
+}
+
+#[test]
+fn the_locker_gets_the_display_size_after_a_resize_and_after_rescue() {
+    isolated("input_handler::touch_input_tests::the_locker_gets_the_display_size_after_a_resize_and_after_rescue", || {
+        let mut rig = Rig::start();
+        rig.state.backend_data.allow_resolution_change = true;
+        rig.panels[0].add_mode(smithay::output::Mode { size: (512, 320).into(), refresh: 60_000 });
+        let connection = Connection::from_socket(rig.locker()).unwrap();
+        let mut queue = connection.new_event_queue();
+        let qh = queue.handle();
+        let mut client = Client::default();
+        let _registry = connection.display().get_registry(&qh, ());
+        Window::roundtrip(&mut rig, &connection, &mut queue, &mut client);
+        Window::roundtrip(&mut rig, &connection, &mut queue, &mut client);
+        let lock = client.locker.as_ref().unwrap().lock(&qh, ());
+        let surface = client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let output = &client.outputs.values().find(|o| o.name == "DSI-1").unwrap().wl;
+        let _role = lock.get_lock_surface(&surface, output, &qh, ());
+        let mut size = |rig: &mut Rig| {
+            Window::roundtrip(rig, &connection, &mut queue, &mut client);
+            client.lock_size.unwrap()
+        };
+        assert_eq!(size(&mut rig), (640, 480));
+        let mode = Some(olo_protocol::Mode { width: 512, height: 320, refresh: 60_000 });
+        rig.request_ok(Request::ConfigureOutput { name: "DSI-1".into(), config: olo_protocol::OutputConfig { enabled: Some(true), mode, scale: Some(1.0), ..Default::default() } });
+        let resized = size(&mut rig);
+        rig.request_ok(Request::Rescue { on: true });
+        assert_eq!(size(&mut rig), (640, 480));
+        rig.request_ok(Request::Rescue { on: false });
+        assert_eq!([resized, size(&mut rig)], [(512, 320); 2]);
+    });
+}
+
 // Bind the private lock protocol on a socket pair. Exercise the keyboard
 // before the locker draws its first buffer, then unlock through the protocol.
 pub(super) fn lock_cycle(rig: &mut Rig, start: impl FnOnce(&mut Rig), locked: impl FnOnce(&mut Rig)) {
@@ -1061,6 +1164,109 @@ pub(super) fn lock_cycle_last(rig: &mut Rig, start: impl FnOnce(&mut Rig), locke
     Window::roundtrip(rig, &connection, &mut queue, &mut client);
     assert!(!rig.state.lock.locked());
     assert!(rig.state.overview.is_none() && !rig.state.hints.active(), "an overlay survived unlock");
+}
+
+/// A locker can replace a window as soon as either its lock role or
+/// its wl_surface goes away. Destroying the other half later must leave
+/// the replacement alone.
+#[test]
+fn a_lock_window_can_be_replaced_in_either_destruction_order() {
+    isolated("input_handler::touch_input_tests::a_lock_window_can_be_replaced_in_either_destruction_order", || {
+        let mut rig = Rig::start();
+        let connection = Connection::from_socket(rig.locker()).unwrap();
+        let mut queue = connection.new_event_queue();
+        let qh = queue.handle();
+        let mut client = Client::default();
+        let _registry = connection.display().get_registry(&qh, ());
+        let mut sync = |rig: &mut Rig, client: &mut Client| Window::roundtrip(rig, &connection, &mut queue, client);
+        sync(&mut rig, &mut client);
+        sync(&mut rig, &mut client);
+        let lock = client.locker.as_ref().unwrap().lock(&qh, ());
+        let compositor = client.compositor.clone().unwrap();
+        let output = client.outputs.values().find(|o| o.name == rig.panels[0].name()).unwrap().wl.clone();
+        let cover = || {
+            let surface = compositor.create_surface(&qh, ());
+            let role = lock.get_lock_surface(&surface, &output, &qh, ());
+            (surface, role)
+        };
+        let (first, first_role) = cover();
+        sync(&mut rig, &mut client);
+        assert!(rig.state.lock.surface_for(&rig.panels[0]).is_some());
+        first_role.destroy();
+        sync(&mut rig, &mut client);
+        assert!(rig.state.lock.surface_for(&rig.panels[0]).is_none(), "the destroyed role still takes input");
+        let (second, second_role) = cover();
+        first.destroy();
+        sync(&mut rig, &mut client);
+        assert!(rig.state.lock.surface_for(&rig.panels[0]).is_some());
+        second.destroy();
+        let (third, third_role) = cover();
+        second_role.destroy();
+        sync(&mut rig, &mut client);
+        assert!(rig.state.lock.surface_for(&rig.panels[0]).is_some());
+
+        // Opening the lid republishes the same panel. The old window
+        // can still be closing when the locker covers the new global.
+        let panel = rig.panels[0].name();
+        rig.state.plug_display(&panel, false).unwrap();
+        rig.state.plug_display(&panel, true).unwrap();
+        sync(&mut rig, &mut client);
+        sync(&mut rig, &mut client);
+        let returned = &client.outputs.values().find(|o| o.name == panel).unwrap().wl;
+        assert_ne!(returned, &output);
+        let surface = compositor.create_surface(&qh, ());
+        let _role = lock.get_lock_surface(&surface, returned, &qh, ());
+        third_role.destroy();
+        third.destroy();
+        sync(&mut rig, &mut client);
+        assert!(rig.state.lock.surface_for(&rig.panels[0]).is_some());
+        assert!(rig.state.lock.locked());
+        lock.unlock_and_destroy();
+        sync(&mut rig, &mut client);
+        assert!(!rig.state.lock.locked());
+    });
+}
+
+#[test]
+fn two_bindings_of_one_output_cannot_take_two_live_lock_windows() {
+    use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_v1::Error;
+
+    isolated("input_handler::touch_input_tests::two_bindings_of_one_output_cannot_take_two_live_lock_windows", || {
+        let mut rig = Rig::start();
+        let connection = Connection::from_socket(rig.locker()).unwrap();
+        let mut queue = connection.new_event_queue();
+        let qh = queue.handle();
+        let mut client = Client::default();
+        let registry = connection.display().get_registry(&qh, ());
+        Window::roundtrip(&mut rig, &connection, &mut queue, &mut client);
+        let (&global, output) = client.outputs.iter().next().unwrap();
+        let other = registry.bind(global, 4, &qh, global);
+        let lock = client.locker.as_ref().unwrap().lock(&qh, ());
+        for wl in [&output.wl, &other] {
+            let surface = client.compositor.as_ref().unwrap().create_surface(&qh, ());
+            lock.get_lock_surface(&surface, wl, &qh, ());
+        }
+        let before = client.synced;
+        connection.display().sync(&qh, ());
+        queue.flush().unwrap();
+        rig.until("no answer to the second lock request", |_| {
+            if let Some(guard) = queue.prepare_read()
+                && ready(guard.connection_fd().as_raw_fd(), 0)
+                && guard.read().is_err()
+            {
+                return true;
+            }
+            queue.dispatch_pending(&mut client).unwrap();
+            assert_eq!(client.synced, before, "the compositor accepted a second lock window");
+            false
+        });
+        let error = connection.protocol_error().unwrap();
+        assert_eq!(error.object_interface, "ext_session_lock_v1");
+        assert_eq!(error.code, Error::DuplicateOutput as u32);
+        assert!(rig.state.lock.locked(), "disconnecting the locker unlocked the session");
+        rig.until("the disconnected locker still owns a window", |rig| rig.state.lock.surfaces().next().is_none());
+        lock_cycle(&mut rig, |rig| assert!(rig.state.lock.locked()), |rig| assert_eq!(rig.state.lock.surfaces().count(), 1));
+    });
 }
 
 /// Locked, with a lock window on every display, as olo-lock covers them:

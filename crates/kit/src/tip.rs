@@ -671,6 +671,21 @@ pub fn hide(cx: &mut WindowCx) {
     }
 }
 
+/// A drag began in the window: its tip goes, one waiting to show is
+/// forgotten, and what the pointer is on shows none until the pointer
+/// comes to it again. ([`hide`] keeps the one waiting, which is for the
+/// thing the pointer went on to.)
+pub fn cancel(cx: &mut WindowCx) {
+    let window = cx.window_id();
+    let tips = tips(cx);
+    tips.over.retain(|o| o.window != window);
+    let waiting = tips.waiting.take().map(|w| w.timer);
+    if let Some(timer) = waiting {
+        cx.looper().cancel(timer);
+    }
+    hide(cx);
+}
+
 fn show(cx: &mut WindowCx, key: SharedString, text: Body, anchor: Bounds<Pixels>, place: Place) {
     let parent = cx.window_id();
     if tips(cx).pressed.as_ref().is_some_and(|(w, k)| *w == parent && *k == key) {
@@ -891,6 +906,33 @@ mod tests {
             assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), expected.map(|text| (action != "other owner", text.to_owned(), tip_size(text))), "{action}");
             host.close();
         }
+    }
+
+    /// The pointer is on something inside a widget with a tip of its own.
+    /// Leaving that asks for the widget's again, but not in a drag.
+    #[cfg(feature = "lint")]
+    #[test]
+    fn a_drag_leaves_no_tip_to_come_back() {
+        use super::*;
+        let _lint = crate::lint::Lint::new();
+        let host = olo_interface::open_window(WindowSpec::new("Shelf", 200., 100.), |_| TipView { body: Body::text("Shelf".into()) });
+        for (dragged, left) in [(false, Some("widget")), (true, None)] {
+            let shows = crate::lint::drawn(&host, move |cx| {
+                let at = Bounds::default();
+                hover(cx, "widget", "Widget", at, true);
+                show_now(cx, "button", "Button", at);
+                if dragged {
+                    cancel(cx);
+                    assert_eq!(shown(cx), None);
+                }
+                hover(cx, "button", "Button", at, false);
+                let shows = shown(cx);
+                hover(cx, "widget", "Widget", at, false);
+                shows
+            });
+            assert_eq!(shows.as_ref().map(|key| key.as_str()), left);
+        }
+        host.close();
     }
 
     /// A bar's control follows another's tip at once; a row of a list

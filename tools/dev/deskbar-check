@@ -95,6 +95,36 @@ def check(lint, name):
     assert not node("Tracker", "MenuItem")
     ts("click", int(button["x"] + 12), int(button["y"] + button["height"] + item["y"] + item["height"] / 2))
     wait("Mail to reopen", lambda: node("Mail") and window(mail))
+
+    # Drag the last button to the front with the real pointer. Its release
+    # must not count as a click, which would bring the app forward.
+    place("top", False)
+    def settled():
+        a, b = node("Tracker"), node("Mail")
+        return a and b and not node("Background") and sorted((a, b), key=lambda n: n["x"])
+    first, last = wait("two buttons", settled)
+    focused = lambda: [w["id"] for w in ask("list_windows")["windows"] if w["focused"]]
+    before = focused()
+    ts("move", int(last["x"] + 10), 15)
+    ts("down", int(last["x"] + 10), 15)
+    ts("move", int(last["x"] - 10), 15)
+    ts("move", int(first["x"] + 5), 15)
+    ts("up")
+    wait("the dragged app first", lambda: node(last["name"])["x"] < node(first["name"])["x"])
+    assert focused() == before, "a drag counted as a click"
+    # Taken away and back to its own button, it is still no click: counted
+    # as one, it would bring the app forward and the click after hide it.
+    other, pid = ("Mail", mail) if window(tracker)["focused"] else ("Tracker", tracker)
+    x = int(node(other)["x"] + 10)
+    ts("move", x, 15)
+    ts("down", x, 15)
+    for at in (x + 20, x + 2):
+        ts("move", at, 15)
+    ts("up")
+    ts("click", x, 15)
+    wait(f"a click to bring {other} forward", lambda: (window(pid) or {}).get("focused"))
+    place("top", True)
+
     ts("scale", 2)
     wait("the 320 pt row", lambda: any(t.get("layer") == "deskbar" and t["width"] == 320
                                       for t in lint["ask_app"](bar, {"tree": True}) or []))

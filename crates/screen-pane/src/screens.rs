@@ -3425,6 +3425,33 @@ mod tests {
         assert_eq!((kept_with_dangling_root, below_dangling_ancestor), (true, true));
     }
 
+    /// Histories behind a link to nowhere (their drive is away) can't be
+    /// read. Only a folder that isn't there means nothing was recorded.
+    #[test]
+    fn stop_refuses_a_history_behind_a_link_to_nowhere() {
+        if safety_fixture(concat!(module_path!(), "::stop_refuses_a_history_behind_a_link_to_nowhere")) {
+            return;
+        }
+        let session = SafetySession::new("qa");
+        session.publish("qa");
+        let launch = get("qa").unwrap().launch_identity();
+        let root = crate::history::root_dir();
+        let read = || crate::history::last_used_fast_checked_in(&root, "qa");
+        let runs = || is_screen_session_alive_in(&dir(), session.pid(), "qa", None);
+        let mut refused = Vec::new();
+        for link in [root.as_path(), root.parent().unwrap()] {
+            std::fs::remove_dir_all(link).unwrap();
+            std::os::unix::fs::symlink("away", link).unwrap();
+            refused.push((read().is_err(), stop_if_launch_expected("qa", launch, Some(0)).is_err(), runs()));
+            std::fs::remove_file(link).unwrap();
+        }
+        assert_eq!(refused, [(true, true, true); 2]);
+
+        assert_eq!(read(), Ok(None));
+        stop_if_launch_expected("qa", launch, Some(0)).unwrap();
+        assert!(!runs(), "a screen with nothing recorded was not stopped");
+    }
+
     #[test]
     fn recorder_cluster_program_logs_do_not_replace_other_logs() {
         if safety_fixture(concat!(module_path!(), "::recorder_cluster_program_logs_do_not_replace_other_logs")) {

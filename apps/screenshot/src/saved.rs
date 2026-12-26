@@ -578,7 +578,7 @@ fn poster(file: &std::sync::Arc<std::fs::File>, path: &Path, kind: Kind, id: Fil
     // shares it; put in place over nothing, and if another put it there
     // first, that one is the poster. Removed however it fails.)
     let (part, file) = poster_part(&dir, id)?;
-    let part = crate::recording::Part::new(part);
+    let part = Part(part, false);
     let mut w = std::io::BufWriter::new(file);
     small.write_to(&mut w, image::ImageFormat::Png).ok()?;
     let file = w.into_inner().ok()?;
@@ -590,6 +590,25 @@ fn poster(file: &std::sync::Arc<std::fs::File>, path: &Path, kind: Kind, id: Fil
         Err(_) => return None,
     }
     Some(out)
+}
+
+/// A poster being written, removed however its writing ends but in its
+/// place (`done`): one that failed leaves nothing.
+struct Part(PathBuf, bool);
+
+impl Part {
+    /// Put where it goes: kept.
+    fn done(mut self) {
+        self.1 = true;
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        if !self.1 {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
 }
 
 /// A file of its own in `dir` to write recording `id`'s poster into, made

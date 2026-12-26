@@ -441,6 +441,16 @@ impl TextField {
         self
     }
 
+    /// Changes what agents call it (a login's field, which takes the answer
+    /// to whatever is asked).
+    pub fn set_name(&mut self, name: impl Into<SharedString>, cx: &mut Cx<Self>) {
+        let name = crate::words::of_name(name);
+        if name != self.name {
+            self.name = name;
+            cx.notify();
+        }
+    }
+
     /// Its text to begin with (the caret after it).
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
         self.text = text.into();

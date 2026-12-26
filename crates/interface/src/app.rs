@@ -115,7 +115,7 @@ struct LockHandler(std::rc::Rc<std::cell::RefCell<dyn FnMut(crate::SessionLockEv
 /// Locks the session (ext-session-lock; app_server lets only its lock
 /// screen): `on_event` hears, on the app's looper, when it's locked
 /// (then a window with `WindowSpec::session_lock_output` is opened on
-/// each of [`display_names`]), when outputs change while it is (cover
+/// each of [`display_arrivals`]), when outputs change while it is (cover
 /// the new ones), and when app_server ends or refuses it.
 pub fn lock_session(app: &mut AppCx, on_event: impl FnMut(crate::SessionLockEvent, &mut AppCx) + 'static) -> anyhow::Result<()> {
     app.looper.set_state(LockHandler(std::rc::Rc::new(std::cell::RefCell::new(on_event))));
@@ -564,7 +564,8 @@ pub struct WindowSpec {
     /// The xdg-toplevel-tag words app_server reads (`floating`…).
     pub toplevel_tag: Option<String>,
     pub foreign_parent: Option<String>,
-    pub session_lock_output: Option<String>,
+    /// Arrival number of the display to cover, from [`display_arrivals`].
+    pub session_lock_output: Option<u64>,
     pub background: WindowBackgroundAppearance,
     pub fullscreen: bool,
     /// The person can size it.
@@ -636,7 +637,7 @@ impl WindowSpec {
             fullscreen: self.fullscreen,
             foreign_parent: self.foreign_parent.clone(),
             opener: None,
-            session_lock_output: self.session_lock_output.clone(),
+            session_lock_output: self.session_lock_output,
             background: self.background,
             decorations: WindowDecorations::Server,
             window_min_size: self.min_size.map(to_size),

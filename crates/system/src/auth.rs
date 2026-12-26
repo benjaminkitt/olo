@@ -51,12 +51,13 @@ pub enum AuthError {
     /// - `Said::Error`: its error message, why it refused (pam_nologin's
     ///   "System is going down", an account check's refusal): shown on
     ///   its own.
-    /// - `Said::Notice`: notices given before the password was asked for
-    ///   (pam_faillock says a lockout so: "The account is locked due to 3
-    ///   failed logins. (10 minutes left to unlock)"; a "Touch your
-    ///   device" preamble is one too): shown under the program's own
-    ///   refusal, never instead of it, so a preamble can't hide a wrong
-    ///   password and a lockout isn't taken for one.
+    /// - `Said::Notice`: a lockout's notices, as pam_faillock gives them
+    ///   before the password is asked for ("The account is locked due to 3
+    ///   failed logins. (10 minutes left to unlock)"), or with a wrong
+    ///   password any given then ("Touch your device"): shown under the
+    ///   program's own refusal, never instead of it, so a preamble can't
+    ///   hide a wrong password and a lockout isn't taken for one. Another
+    ///   refusal has PAM's own reason (`Denied`), which a preamble isn't.
     Told(Said, String),
     /// PAM couldn't be used at all.
     Unavailable(String),
@@ -115,20 +116,32 @@ unsafe extern "C" {
     fn dgettext(domain: *const c_char, msgid: *const c_char) -> *mut c_char;
 }
 
+/// A message of PAM's in the language this process speaks: its modules look
+/// it up in the same catalog.
+fn in_pams_words(msgid: &CStr) -> String {
+    // SAFETY: two terminated strings; the result is msgid or the catalog's
+    // own string, which lives as long as the program.
+    unsafe { CStr::from_ptr(dgettext(c"Linux-PAM".as_ptr(), msgid.as_ptr())) }.to_string_lossy().into_owned()
+}
+
+/// Whether `text` is PAM's own question for the password: "Password:", or as
+/// PAM puts it in the language its modules speak here.
+pub fn asks_password(text: &str) -> bool {
+    let text = text.trim();
+    text.trim_end_matches(':').eq_ignore_ascii_case("password") || text == in_pams_words(c"Password: ").trim()
+}
+
 /// Whether `text` is pam_faillock's word that the account is locked ("The
 /// account is locked due to 3 failed logins.", or as an older release or
-/// pam_tally2 put it), in the language its modules speak here: they and
-/// this look it up in the same catalog. A stack that checks the password
+/// pam_tally2 put it), in the language its modules speak here. A stack that checks the password
 /// after such a lockout refuses the right one too, and it is no wrong
 /// password. (A lockout `silent` says nothing, and can't be told apart.)
-fn says_locked(text: &CStr) -> bool {
+/// The login screen's PAM (`olo-login`) asks this too.
+pub fn says_locked(text: &str) -> bool {
     const LOCKED: [&CStr; 2] = [c"The account is locked due to %u failed logins.", c"Account locked due to %u failed logins"];
-    let text = text.to_string_lossy();
     let text = text.trim();
     LOCKED.iter().any(|msgid| {
-        // SAFETY: two terminated strings; the result is msgid or the
-        // catalog's own string, which lives as long as the program.
-        let format = unsafe { CStr::from_ptr(dgettext(c"Linux-PAM".as_ptr(), msgid.as_ptr())) }.to_string_lossy();
+        let format = in_pams_words(msgid);
         let Some((before, after)) = format.trim().split_once("%u") else { return false };
         text.strip_prefix(before).and_then(|t| t.strip_suffix(after)).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     })
@@ -193,8 +206,10 @@ unsafe extern "C" fn converse(n: c_int, msgs: *mut *const PamMessage, resp: *mut
                 PAM_PROMPT_ECHO_ON => Some(answers.user),
                 // Words for the person that say why if refused.
                 PAM_ERROR_MSG | PAM_TEXT_INFO if !(*m).msg.is_null() => {
-                    if !answers.asked.get() && says_locked(CStr::from_ptr((*m).msg)) {
+                    if !answers.asked.get() && !answers.locked.get() && says_locked(&CStr::from_ptr((*m).msg).to_string_lossy()) {
                         answers.locked.set(true);
+                        // (What came before it is no part of it.)
+                        answers.notices.borrow_mut().clear();
                     }
                     let kept = match (*m).msg_style {
                         PAM_ERROR_MSG => Some(&answers.errors),
@@ -324,6 +339,7 @@ fn attempt(service: &str, confdir: Option<&Path>, user: &str, password: &str) ->
             // Only the account check can explain an account refusal.
             answers.errors.borrow_mut().clear();
             answers.notices.borrow_mut().clear();
+            answers.locked.set(false);
             r = acct_mgmt(handle, 0);
         }
         let message = if r == PAM_SUCCESS {
@@ -336,12 +352,13 @@ fn attempt(service: &str, confdir: Option<&Path>, user: &str, password: &str) ->
         if r == PAM_SUCCESS {
             return Ok(());
         }
-        // The refusing stage's error first; its notices only where it gave
-        // none.
+        // The refusing stage's error first. Its notices only where it gave
+        // none, and they are a lockout's or the password was wrong: a
+        // preamble doesn't say why anything else was refused.
         let (errors, notices) = (answers.errors.borrow().join(" "), answers.notices.borrow().join(" "));
         let error = if !errors.is_empty() {
             AuthError::Told(Said::Error, errors)
-        } else if !notices.is_empty() {
+        } else if !notices.is_empty() && (wrong_password || answers.locked.get()) {
             AuthError::Told(Said::Notice, notices)
         } else {
             AuthError::Denied(message)
@@ -418,12 +435,18 @@ mod tests {
         let preamble = format!("auth optional pam_exec.so stdout quiet {}", touch.display());
         let password = format!("auth required pam_exec.so expose_authtok quiet {}", script.display());
         let permit = "account required pam_permit.so".to_owned();
-        service("preamble", &[preamble.clone(), password.clone(), permit.clone()]);
+        // (A wrong password is PAM_AUTH_ERR, as pam_unix's.)
+        let stack = [format!("auth [success=done default=ignore] pam_exec.so expose_authtok quiet {}", script.display()), "auth required pam_deny.so".to_owned()];
+        service("preamble", &[vec![preamble.clone()], stack.to_vec(), vec![permit.clone()]].concat());
         // A preamble and a wrong password: the refusal stays, the notice
         // under it.
         let refused = check("preamble", Some(dir), &user, "wrong").unwrap_err();
         assert_eq!(refused, AuthError::Told(Said::Notice, "Touch your device".into()));
         assert_eq!(refused.shown("Incorrect password"), "Incorrect password\nTouch your device");
+        // Refused for something else, a preamble is no reason, and PAM's
+        // words are.
+        service("banner", &[preamble.clone(), "auth requisite pam_deny.so".into(), permit.clone()]);
+        assert!(matches!(check("banner", Some(dir), &user, "open sesame"), Err(AuthError::Denied(_))), "a preamble said why");
         // The right password with notices: let in.
         assert_eq!(check("preamble", Some(dir), &user, "open sesame"), Ok(()));
         // A preamble, then a module's error: the error, alone.
@@ -437,11 +460,11 @@ mod tests {
         let deny = "account required pam_deny.so".to_owned();
         service("silent", &[preamble.clone(), password.clone(), deny.clone()]);
         assert!(matches!(check("silent", Some(dir), &user, "open sesame"), Err(AuthError::Denied(_))));
-        // An account notice is useful only before the first password prompt.
+        // Nor is a notice of the account check, wherever it comes.
         let later = notice("later", "Try again later.", false);
         let account = format!("account optional pam_exec.so stdout quiet {}", later.display());
         service("without-prompt", &["auth required pam_permit.so".into(), account.clone(), deny.clone()]);
-        assert_eq!(check("without-prompt", Some(dir), &user, "pw"), Err(AuthError::Told(Said::Notice, "Try again later.".into())));
+        assert!(matches!(check("without-prompt", Some(dir), &user, "pw"), Err(AuthError::Denied(_))));
         service("with-prompt", &[password.clone(), account, deny]);
         assert!(matches!(check("with-prompt", Some(dir), &user, "open sesame"), Err(AuthError::Denied(_))));
         // A notice after the password (a greeting) is no reason.
@@ -455,7 +478,7 @@ mod tests {
         // checks one, a refusal before the password is asked for, or of
         // the account after the right one, is not.
         let wrong = |service: &str, password: &str| attempt(service, Some(dir), &user, password).err().map(|r| r.wrong_password);
-        service("stack", &[format!("auth [success=done default=ignore] pam_exec.so expose_authtok quiet {}", script.display()), "auth required pam_deny.so".into(), permit.clone()]);
+        service("stack", &[stack.to_vec(), vec![permit.clone()]].concat());
         assert_eq!((wrong("stack", "open sesame!"), wrong("stack", "open sesame")), (Some(true), None));
         assert_eq!(wrong("deny", "pw"), Some(false), "refused before the password was asked for");
         assert_eq!(wrong("error", "open sesame"), Some(false), "refused before the password was asked for");
@@ -463,37 +486,22 @@ mod tests {
         assert_eq!(wrong("silent", "open sesame"), Some(false), "the account refused");
         // A module's text cleaned: no control or direction marks, cut short.
         let long = format!("Locked\u{061c}until\u{202e}noon {}", "x".repeat(400));
-        let noisy = notice("noisy", &long, true);
-        service("noisy", &[format!("auth requisite pam_exec.so stdout quiet {}", noisy.display()), permit.clone()]);
-        let Err(AuthError::Told(Said::Notice, said)) = check("noisy", Some(dir), &user, "pw") else { panic!("the notice wasn't kept") };
+        std::fs::write(&nologin, long).unwrap();
+        let Err(AuthError::Told(Said::Error, said)) = check("error", Some(dir), &user, "pw") else { panic!("the error wasn't kept") };
         assert!(said.starts_with("Locked until noon ") && said.ends_with('…') && said.chars().count() == MOST_CHARS);
-        // pam_faillock itself, with a tally and settings of the test's own
-        // (not the host's faillock.conf): a wrong password is wrong, and
-        // locks the account at one; the next try, the right password too,
-        // is refused with its notices, in whatever language it speaks.
-        let faillock = ["/usr/lib/security", "/usr/lib64/security", "/lib/security", "/lib64/security", "/lib/x86_64-linux-gnu/security"].iter().any(|d| Path::new(d).join("pam_faillock.so").exists());
-        if faillock {
-            let tally = dir.join("tally");
-            std::fs::create_dir(&tally).unwrap();
-            std::fs::write(dir.join("faillock.conf"), "").unwrap();
-            let opts = format!("conf={} dir={} deny=1 unlock_time=600", dir.join("faillock.conf").display(), tally.display());
-            service(
-                "lockout",
-                &[
-                    format!("auth required pam_faillock.so preauth {opts}"),
-                    format!("auth [success=1 default=bad] pam_exec.so expose_authtok quiet {}", script.display()),
-                    format!("auth [default=die] pam_faillock.so authfail {opts}"),
-                    format!("auth sufficient pam_faillock.so authsucc {opts}"),
-                    permit.clone(),
-                ],
+        // pam_faillock itself: a wrong password is wrong, and locks the
+        // account; the next try, the right password too, is refused with
+        // its notices, in whatever language it speaks.
+        if let Some(rules) = crate::test_faillock::rules(dir, &script) {
+            service("lockout", &[vec![preamble.clone()], rules, vec![permit.clone()]].concat());
+            assert_eq!(wrong("lockout", "wrong"), Some(true), "a wrong password is only wrong");
+            assert!(
+                matches!(check("lockout", Some(dir), &user, "open sesame"), Err(AuthError::Told(Said::Notice, ref said)) if !said.is_empty() && !said.contains("Touch")),
+                "the lockout said, and nothing else"
             );
-            assert!(matches!(check("lockout", Some(dir), &user, "wrong"), Err(AuthError::Denied(_))), "a wrong password is only wrong");
-            assert!(matches!(check("lockout", Some(dir), &user, "open sesame"), Err(AuthError::Told(Said::Notice, ref said)) if !said.is_empty()), "the lockout said");
             // Locked out, the right password refused is no wrong password
             // (a device's count went up for it).
             assert_eq!(wrong("lockout", "open sesame"), Some(false), "the lockout counted as a wrong password");
-        } else {
-            eprintln!("pam_faillock isn't installed here: its lockout isn't checked");
         }
     }
 

@@ -373,8 +373,8 @@ struct Doc {
     focus: FocusHandle,
     /// A press on the picture while cropping, and whether it has dragged.
     crop_press: Option<bool>,
-    /// A video being trimmed into a copy, on a worker.
-    trimming: bool,
+    /// While a worker writes a trimmed copy, this flag stops it.
+    trimming: Option<Arc<AtomicBool>>,
     /// A video being edited (`video_edit`).
     video_edit: Option<video_edit::VideoEdit>,
     next_video_edit: u64,
@@ -833,7 +833,7 @@ impl Doc {
             load_id: 0,
             gamut: Gamut::Srgb,
             edit: None,
-            trimming: false,
+            trimming: None,
             video_edit: None,
             next_video_edit: 0,
             opening_video: false,
@@ -871,7 +871,7 @@ impl Doc {
         self.sized = false;
         self.edit = None;
         self.retire_video_editor(cx);
-        self.trimming = false;
+        self.retire_trim();
         self.writing = None;
         self.write_queue.clear();
         self.leave_after_writes = None;
@@ -1212,7 +1212,7 @@ impl Doc {
 
     /// Unsaved, or being saved.
     fn busy(&self, cx: &WindowCx) -> bool {
-        self.dirty(cx) || self.writes_pending() || self.video_edit.as_ref().is_some_and(|e| e.exporting.is_some())
+        self.dirty(cx) || self.writes_pending() || self.trimming.is_some() || self.video_edit.as_ref().is_some_and(|e| e.exporting.is_some())
     }
 
     fn dirty(&self, cx: &WindowCx) -> bool {
@@ -1747,15 +1747,15 @@ impl Doc {
                 None => Menu::new("Edit")
                     .item("Edit Video…", "edit-video")
                     .key("e")
-                    .enabled(!trimming && !self.trimming)
+                    .enabled(!trimming && self.trimming.is_none())
                     .separator()
                     .item("Trim…", "trim")
                     .key("t")
-                    .enabled(!trimming && !self.trimming)
+                    .enabled(!trimming && self.trimming.is_none())
                     .item("Trim to Selection", "trim-save")
                     .enabled(trimming)
                     .item("Cancel Trimming", "trim-cancel")
-                    .enabled(trimming),
+                    .enabled(trimming || self.trimming.is_some()),
             };
             menus.push(menu);
         }
@@ -2663,11 +2663,25 @@ impl Doc {
             .into_any_element()
     }
 
-    /// Trim… (a video): handles on its timeline (the player's own,
-    /// `PreviewView::set_trimming`), Cancel and Trim over it; Trim copies
-    /// the stretch kept into "NAME (trimmed).mp4" beside it on a worker
-    /// (`olo_video::trim`: nothing encoded again) and shows that.
+    /// Stop the old document's worker when the window closes or changes files.
+    fn retire_trim(&mut self) {
+        if let Some(cancel) = self.trimming.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Trim… puts handles on the timeline. A worker copies the selected
+    /// stretch without encoding it again and returns the name it saved.
     fn trim_command(&mut self, command: &str, cx: &mut Cx<Self>) {
+        if let Some(cancel) = &self.trimming {
+            if command == "trim-cancel" {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
+        if self.opening_video || self.video_edit.is_some() {
+            return;
+        }
         let Content::Other(prev) = &self.content else { return };
         match command {
             "trim" => prev.update(cx, |p, cx| p.set_trimming(true, cx)),
@@ -2675,20 +2689,21 @@ impl Doc {
             _ => {
                 let Some((from, to)) = prev.read(cx).trimming() else { return };
                 prev.update(cx, |p, cx| {
-                    p.stop(cx);
+                    // Keep the player for Cancel Trimming and for a retry if the save fails.
+                    if p.playing_video() {
+                        p.toggle_playback(cx);
+                    }
                     p.set_trimming(false, cx);
                 });
-                self.trimming = true;
-                let (src, done, load) = (self.path.clone(), cx.messenger(), self.load_id);
+                let cancel = Arc::new(AtomicBool::new(false));
+                self.trimming = Some(cancel.clone());
+                let (src, source, done, load) = (self.path.clone(), self.shown_file(cx), cx.messenger(), self.load_id);
+                // If the last window closes, let the worker remove its draft before Viewer exits.
+                let hold = olo_kit::expect_window();
                 std::thread::spawn(move || {
-                    let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                    let dst = src.with_file_name(format!("{stem} (trimmed).mp4"));
-                    let part = dst.with_extension("mp4.part");
-                    let r = olo_video::trim::trim(&src, &part, from, to).and_then(|_| std::fs::rename(&part, &dst).map_err(|e| e.to_string()));
-                    if r.is_err() {
-                        let _ = std::fs::remove_file(&part);
-                    }
-                    done.send(DocMsg::Trimmed(load, r.map(|()| dst)));
+                    let result = video_edit::trim_new(&src, source, from, to, &cancel);
+                    done.send(DocMsg::Trimmed(load, result));
+                    drop(hold);
                 });
             }
         }
@@ -2869,12 +2884,14 @@ impl View for Doc {
                 }
             }
             DocMsg::Trimmed(load, result) if load == self.load_id => {
-                self.trimming = false;
+                let cancelled = self.trimming.take().is_some_and(|cancel| cancel.load(Ordering::Relaxed));
                 match result {
                     // The trimmed copy shown in this window.
                     Ok(path) => self.leave(After::Open(path), cx),
+                    Err(_) if cancelled => {}
                     Err(e) => self.error(format!("The video couldn’t be trimmed.\n\n{e}"), cx),
                 }
+                self.settled(cx);
                 cx.invalidate();
             }
             DocMsg::Trimmed(..) => {}
@@ -2925,6 +2942,7 @@ impl View for Doc {
     }
 
     fn window_closing(&mut self, cx: &mut Cx<Self>) {
+        self.retire_trim();
         self.retire_video_editor(cx);
         if let Some(question) = self.save_question.take() {
             question.window.close(cx);
@@ -4205,6 +4223,88 @@ mod key_tests {
         });
         assert_eq!(shown_document(&window), ("video-cut-next.mp4".into(), true));
         assert_eq!(answer_alert("Stop editing without exporting?", "Stop Editing"), 1);
+    }
+
+    /// Pause the worker once the MP4 is complete, before it takes a name.
+    fn trim_until_sealed(folder: &Path) -> (olo_kit::WindowHandle<Doc>, std::sync::mpsc::Sender<()>) {
+        let src = folder.join("Trip.mp4");
+        video_fixture(&src);
+        let window = open(src, false);
+        loaded(&window, "Trip.mp4");
+        olo_kit::lint::until_drawn(&window, "video duration", |d, cx| matches!(&d.content, Content::Other(p) if p.read(cx).duration().is_some_and(|n| n > 1.0)));
+        let (sealed, resume) = video_edit::export_hold::at_seal();
+        window.update(|d, cx| {
+            d.run("trim", cx);
+            d.run("trim-save", cx);
+        });
+        sealed.recv_timeout(HANG_GUARD).expect("the trim worker never finished writing");
+        (window, resume)
+    }
+
+    #[test]
+    fn viewer_trim_keeps_a_copy_that_arrived_during_the_save_and_ignores_the_old_part_link() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("Trip (trimmed).mp4");
+        let part = first.with_extension("mp4.part");
+        let other = dir.path().join("notes");
+        std::fs::write(&other, b"notes").unwrap();
+        symlink(&other, &part).unwrap();
+        let (window, resume) = trim_until_sealed(dir.path());
+        std::fs::write(&first, b"another copy").unwrap();
+        resume.send(()).unwrap();
+        olo_kit::lint::until_drawn(&window, "Trim to finish", |d, _| d.trimming.is_none());
+        let shown = shown_document(&window).0;
+        window.close();
+        assert_eq!(shown, "Trip (trimmed) (2).mp4");
+        assert_eq!(std::fs::read(first).unwrap(), b"another copy");
+        assert_eq!(std::fs::read_link(part).unwrap(), other);
+        assert_eq!(std::fs::read(other).unwrap(), b"notes");
+        let copy = dir.path().join(shown);
+        assert_eq!(copy.symlink_metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(olo_video::read::Video::open(&copy).unwrap().seconds(), 2.0);
+    }
+
+    #[test]
+    fn viewer_trim_cancelled_after_sync_discards_only_its_own_draft() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("Trip (trimmed).mp4.part");
+        std::fs::write(&part, b"unfinished download").unwrap();
+        let (window, resume) = trim_until_sealed(dir.path());
+        window.update(|d, cx| d.run("trim-cancel", cx));
+        olo_kit::lint::settle(&window);
+        resume.send(()).unwrap();
+        olo_kit::lint::until_drawn(&window, "Trim to stop", |d, _| d.trimming.is_none());
+        assert_eq!(shown_document(&window).0, "Trip.mp4");
+        window.update(|d, cx| d.run("trim", cx));
+        let can_retry = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Trim")));
+        window.close();
+        assert!(can_retry, "cancelling a trim left the player unable to trim again");
+        assert_eq!(std::fs::read(part).unwrap(), b"unfinished download");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn viewer_trim_neither_publishes_nor_removes_a_replacement_draft() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let (window, resume) = trim_until_sealed(dir.path());
+        let draft = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().path()).find(|p| !p.ends_with("Trip.mp4")).unwrap();
+        let mode = draft.metadata().unwrap().permissions().mode() & 0o777;
+        let moved = dir.path().join("moved");
+        std::fs::rename(&draft, &moved).unwrap();
+        symlink(&moved, &draft).unwrap();
+        resume.send(()).unwrap();
+        olo_kit::lint::until_drawn(&window, "Trim to finish", |d, _| d.trimming.is_none());
+        assert_eq!(shown_document(&window).0, "Trip.mp4");
+        assert_eq!(answer_alert("The video couldn’t be trimmed.", "OK"), 1);
+        window.close();
+        assert_eq!(mode, 0o600);
+        assert_eq!(std::fs::read_link(draft).unwrap(), moved);
+        assert!(!dir.path().join("Trip (trimmed).mp4").exists());
     }
 
     #[test]

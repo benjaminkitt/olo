@@ -1683,6 +1683,7 @@ mod tests {
         use olo_protocol::performance::{Finding, FindingKind, Lowered, SupervisorState};
         let finding = |confidence: f32, evidence: &str| Finding {
             pid: 42,
+            start: Some(8812),
             name: "busy".into(),
             command: "busy --forever".into(),
             kind: FindingKind::Spin,

@@ -57,6 +57,7 @@ use olo_kit::{
     search::{SearchEvent, SearchField, search_field},
     widgets::{AlertFrame, Button, ListModel, MenuField, Sidebar, TextControl, TextField, TextFieldEvent, button_row, open_alert, paragraph, sidebar::Row, text_field},
 };
+use olo_system::process::Id;
 use sample::{Connection, Proc, Sample, Source, System};
 use serde::{Deserialize, Serialize};
 
@@ -241,7 +242,7 @@ pub enum Msg {
     /// From the sampler here (false) or the helper's (true).
     Sources(Vec<Source>, bool),
     Sample(Box<Sample>, bool),
-    Details(i32, Result<Box<Details>, String>),
+    Details(Id, Result<Box<Details>, String>),
     Helper(Option<FromHelper>),
     /// What the supervisor published (`olo-supervisor.json`).
     Supervisor(Box<olo_protocol::performance::SupervisorState>),
@@ -272,8 +273,8 @@ pub enum Msg {
     GetAccess(Vec<Action>),
     /// Open (or bring forward) a process's inspector at a tab, with what
     /// the asker knows of it.
-    Inspect(i32, usize, Option<Box<inspector::Seen>>),
-    InspectorClosed(i32),
+    Inspect(Id, usize, Option<Box<inspector::Seen>>),
+    InspectorClosed(Id),
     /// A command from an inspector's menus that is the app's.
     Command(String),
 
@@ -485,8 +486,8 @@ pub const FRAME_HISTORY_SECONDS: f64 = 1800.0;
 /// The busiest processes at a moment, for looking back from a graph.
 pub struct Moment {
     pub at: f64,
-    pub cpu: Vec<(i32, String, f64)>,
-    pub disk: Vec<(i32, String, f64)>,
+    pub cpu: Vec<(Id, String, f64)>,
+    pub disk: Vec<(Id, String, f64)>,
 }
 
 /// The person's own user ID: the processes they may change without help.
@@ -546,9 +547,9 @@ fn has_gpu_and_sensors<'a>(sources: impl IntoIterator<Item = &'a Source>) -> (bo
 }
 
 /// The menu bar: the main window's, or an inspector's (`inspected`),
-/// its Process menu for `pids` (those chosen, or the inspected one),
+/// its Process menu for `ids` (those chosen, or the inspected one),
 /// whose nice values are `nices` and which are `background` work or not.
-pub fn menus(settings: &Settings, sections: &[Section], access: Access, pids: &[i32], nices: &[i32], background: processes::Background, inspected: bool) -> Vec<Menu> {
+pub fn menus(settings: &Settings, sections: &[Section], access: Access, ids: &[Id], nices: &[i32], background: processes::Background, inspected: bool) -> Vec<Menu> {
     let mut interval = Menu::new("Update Interval");
     for (ms, label) in INTERVALS {
         interval = interval.item(label, format!("interval:{ms}")).checked(settings.interval_ms == ms);
@@ -568,7 +569,7 @@ pub fn menus(settings: &Settings, sections: &[Section], access: Access, pids: &[
     }
     let view =
         view.separator().item("Processes as a Tree", "tree").checked(settings.tree).item("Smooth Scrolling Graphs", "smooth").checked(settings.smooth).separator().submenu(span).submenu(interval);
-    let any = !pids.is_empty();
+    let any = !ids.is_empty();
     let mut process = Menu::new("Process")
         .item("Inspect", "inspect-process")
         .key("i")
@@ -579,7 +580,7 @@ pub fn menus(settings: &Settings, sections: &[Section], access: Access, pids: &[
         .item("Force Quit…", "force-quit-process")
         .enabled(any);
     if any {
-        process = process.separator().submenu(processes::signal_menu(pids)).submenu(processes::priority_menu(pids, nices));
+        process = process.separator().submenu(processes::signal_menu(ids)).submenu(processes::priority_menu(ids, nices));
         process = background.item(process);
     }
     let full = match access {
@@ -647,22 +648,22 @@ pub fn act_all(access: Access, actions: Vec<Action>, cx: &mut WindowCx) {
     }
 }
 
-/// Quit `pids` (SIGTERM), or force them to (SIGKILL), asked first: one
+/// Quit `ids` (SIGTERM), or force them to (SIGKILL), asked first: one
 /// alert naming them all (`names`).
-pub fn quit_processes(access: Access, pids: Vec<i32>, names: String, force: bool, cx: &mut WindowCx) {
-    if pids.is_empty() {
+pub fn quit_processes(access: Access, ids: Vec<Id>, names: String, force: bool, cx: &mut WindowCx) {
+    if ids.is_empty() {
         return;
     }
     if !force {
-        return act_all(access, pids.into_iter().map(|pid| Action::Signal { pid, signal: libc::SIGTERM }).collect(), cx);
+        return act_all(access, ids.into_iter().map(|process| Action::Signal { process, signal: libc::SIGTERM }).collect(), cx);
     }
-    let message = match pids.as_slice() {
-        [pid] => olo_kit::tr!("Force “{}” ({}) to quit? Any unsaved work in it will be lost.", names, pid),
-        _ => olo_kit::tr!("Force {} processes to quit ({})? Any unsaved work in them will be lost.", pids.len(), names),
+    let message = match ids.as_slice() {
+        [id] => olo_kit::tr!("Force “{}” ({}) to quit? Any unsaved work in it will be lost.", names, id.pid),
+        _ => olo_kit::tr!("Force {} processes to quit ({})? Any unsaved work in them will be lost.", ids.len(), names),
     };
     open_alert(cx, "Activity Monitor", "warning", &message, &["Cancel", "Force Quit"], move |choice, cx| {
         if *choice == Some(1) {
-            act_all(access, pids.iter().map(|&pid| Action::Signal { pid, signal: libc::SIGKILL }).collect(), cx);
+            act_all(access, ids.iter().map(|&process| Action::Signal { process, signal: libc::SIGKILL }).collect(), cx);
         }
     });
 }
@@ -708,8 +709,8 @@ pub struct Activity {
     pub list: ListModel,
     /// The processes chosen in the table, in its order: what its row
     /// menu, the buttons under it and the Process menu act on.
-    pub selected: Vec<i32>,
-    pub collapsed: HashSet<i32>,
+    pub selected: Vec<Id>,
+    pub collapsed: HashSet<Id>,
     pub rows_cache: Option<(u64, processes::RowsKey, Rc<processes::Rows>)>,
     /// Where each tree row's triangle was drawn, for a press on it (kept
     /// from frame to frame: a row drawn as it was isn't drawn again to
@@ -955,7 +956,7 @@ impl Activity {
         }
         if let Some(list) = s.processes {
             let top = |f: &dyn Fn(&Proc) -> f64| {
-                let mut v: Vec<(i32, String, f64)> = list.iter().map(|p| (p.pid, p.name.clone(), f(p))).filter(|(_, _, x)| *x > 0.0).collect();
+                let mut v: Vec<(Id, String, f64)> = list.iter().map(|p| (p.id(), p.name.clone(), f(p))).filter(|(_, _, x)| *x > 0.0).collect();
                 v.sort_by(|a, b| b.2.total_cmp(&a.2));
                 v.truncate(8);
                 v
@@ -1022,24 +1023,19 @@ impl Activity {
         act_all(self.access, actions, cx);
     }
 
-    /// The first process chosen (the one Inspect opens).
-    pub fn selected_proc(&self) -> Option<&Proc> {
-        self.selected.first().and_then(|&pid| self.processes.iter().find(|p| p.pid == pid))
-    }
-
     /// The processes an action on the chosen ones reaches: those chosen
     /// and still running, and in Tree, a collapsed one's children with
     /// it (its row stands for them).
-    pub fn chosen_pids(&self) -> Vec<i32> {
-        let mut out: Vec<i32> = self.selected.iter().copied().filter(|&pid| self.proc(pid).is_some()).collect();
+    pub fn chosen(&self) -> Vec<Id> {
+        let mut out: Vec<Id> = self.selected.iter().copied().filter(|&id| self.proc(id).is_some()).collect();
         if self.settings.tree {
             // A collapsed row stands for everything under it.
-            let mut stack: Vec<i32> = out.iter().copied().filter(|p| self.collapsed.contains(p)).collect();
+            let mut stack: Vec<Id> = out.iter().copied().filter(|id| self.collapsed.contains(id)).collect();
             while let Some(parent) = stack.pop() {
                 for p in &self.processes {
-                    if p.ppid == parent && p.pid != parent && !out.contains(&p.pid) {
-                        out.push(p.pid);
-                        stack.push(p.pid);
+                    if p.ppid == parent.pid && p.pid != parent.pid && !out.contains(&p.id()) {
+                        out.push(p.id());
+                        stack.push(p.id());
                     }
                 }
             }
@@ -1047,22 +1043,22 @@ impl Activity {
         out
     }
 
-    /// The nice values of `pids` (those still running).
-    pub fn nices(&self, pids: &[i32]) -> Vec<i32> {
-        pids.iter().filter_map(|&pid| self.proc(pid).map(|p| p.nice)).collect()
+    /// The nice values of `ids` (those still running).
+    pub fn nices(&self, ids: &[Id]) -> Vec<i32> {
+        ids.iter().filter_map(|&id| self.proc(id).map(|p| p.nice)).collect()
     }
 
-    /// Whether `pids` are background work.
-    fn background(&self, pids: &[i32]) -> processes::Background {
-        let procs: Vec<&Proc> = pids.iter().filter_map(|&pid| self.proc(pid)).collect();
+    /// Whether `ids` are background work.
+    fn background(&self, ids: &[Id]) -> processes::Background {
+        let procs: Vec<&Proc> = ids.iter().filter_map(|&id| self.proc(id)).collect();
         processes::Background::of(&procs, self.uid, &self.background, &self.supervisor)
     }
 
-    /// "chrome ×11, olo-fuzz": what `pids` are, by name, most first.
-    pub fn names_of(&self, pids: &[i32]) -> String {
+    /// "chrome ×11, olo-fuzz": what `ids` are, by name, most first.
+    pub fn names_of(&self, ids: &[Id]) -> String {
         let mut counts: Vec<(String, usize)> = Vec::new();
-        for pid in pids {
-            let name = self.proc(*pid).map_or_else(|| pid.to_string(), |p| p.name.clone());
+        for id in ids {
+            let name = self.proc(*id).map_or_else(|| id.pid.to_string(), |p| p.name.clone());
             match counts.iter_mut().find(|(n, _)| *n == name) {
                 Some((_, c)) => *c += 1,
                 None => counts.push((name, 1)),
@@ -1072,30 +1068,32 @@ impl Activity {
         counts.into_iter().map(|(n, c)| if c > 1 { format!("{n} ×{c}") } else { n }).collect::<Vec<_>>().join(", ")
     }
 
-    pub fn proc(&self, pid: i32) -> Option<&Proc> {
+    pub fn proc(&self, id: Id) -> Option<&Proc> {
+        self.processes.iter().find(|p| p.id() == id)
+    }
+
+    /// The process listed now with the number `pid`.
+    fn listed(&self, pid: i32) -> Option<&Proc> {
         self.processes.iter().find(|p| p.pid == pid)
     }
 
-    pub fn quit_process(&mut self, pid: i32, force: bool, cx: &mut Cx<Self>) {
-        self.quit_processes(vec![pid], force, cx);
+    /// Quit `ids`, or force them to, asked first.
+    pub fn quit_processes(&mut self, ids: Vec<Id>, force: bool, cx: &mut Cx<Self>) {
+        let names = self.names_of(&ids);
+        quit_processes(self.access, ids, names, force, cx);
     }
 
-    /// Quit `pids`, or force them to, asked first.
-    pub fn quit_processes(&mut self, pids: Vec<i32>, force: bool, cx: &mut Cx<Self>) {
-        let names = self.names_of(&pids);
-        quit_processes(self.access, pids, names, force, cx);
-    }
-
-    /// Open (or bring forward) the inspector of `pid`: the app's to do,
+    /// Open (or bring forward) the inspector of `process`: the app's to do,
     /// told what's known of the process now.
-    pub fn inspect(&mut self, pid: i32, cx: &mut Cx<Self>) {
-        self.inspect_at(pid, 0, cx);
+    pub fn inspect(&mut self, process: Id, cx: &mut Cx<Self>) {
+        self.inspect_at(process, 0, cx);
     }
 
-    /// The inspector of `pid` at `tab` (the supervisor's findings).
-    pub fn inspect_at(&mut self, pid: i32, tab: usize, _: &mut Cx<Self>) {
-        let seen = inspector::Seen::of(&self.processes, &self.system, pid);
-        tell(Msg::Inspect(pid, tab, Some(Box::new(seen))));
+    /// The inspector of `process` at `tab` (the supervisor's findings).
+    pub fn inspect_at(&mut self, process: Id, tab: usize, _: &mut Cx<Self>) {
+        let process = meant(process, self.listed(process.pid));
+        let seen = inspector::Seen::of(&self.processes, &self.system, process);
+        tell(Msg::Inspect(process, tab, Some(Box::new(seen))));
     }
 
     /// A dialog to set one of the kernel's tunables.
@@ -1149,15 +1147,17 @@ impl Activity {
         {
             return self.set_section(s, cx);
         }
-        // A process's commands, each for one or several: "signal:PIDS:N",
-        // "nice:PIDS:N", PIDS being "12" or "12,40,41".
-        if let Some(actions) = process_actions(command) {
+        // A process's commands, each for one or several: "signal:IDS:N",
+        // "nice:IDS:N", IDS being "12@8812" or "12@8812,40@9000" (a number
+        // and when that process started) or, as an agent may say it, "12".
+        if let Some(actions) = process_actions(command, |id| meant(id, self.listed(id.pid))) {
             return self.act_all(actions, cx);
         }
-        if let Some(pid) = command.strip_prefix("inspect:").and_then(pid_list).and_then(|p| p.first().copied()) {
-            return self.inspect(pid, cx);
+        let ids = |after: &str| Some(id_list(command.strip_prefix(after)?)?.into_iter().map(|id| meant(id, self.listed(id.pid))).collect::<Vec<Id>>());
+        if let Some(id) = ids("inspect:").and_then(|ids| ids.first().copied()) {
+            return self.inspect(id, cx);
         }
-        if let Some(change) = processes::BackgroundChange::of_command(command, self.uid, |pid| self.proc(pid), &self.background) {
+        if let Some(change) = processes::BackgroundChange::of_command(command, self.uid, |pid| self.listed(pid), &self.background) {
             let me = cx.messenger();
             return change.save(move |said| {
                 me.send(Msg::Said(said));
@@ -1169,26 +1169,27 @@ impl Activity {
         if let Some(name) = command.strip_prefix("supervisor-ignore:") {
             return sections::supervise(sections::Supervise::Ignore(name.to_owned()));
         }
-        if let Some(pids) = command.strip_prefix("quit:").and_then(pid_list) {
-            return self.quit_processes(pids, false, cx);
+        if let Some(ids) = ids("quit:") {
+            return self.quit_processes(ids, false, cx);
         }
-        if let Some(pids) = command.strip_prefix("force-quit:").and_then(pid_list) {
-            return self.quit_processes(pids, true, cx);
+        if let Some(ids) = ids("force-quit:") {
+            return self.quit_processes(ids, true, cx);
         }
         // Copied one a line.
-        if let Some(pids) = command.strip_prefix("copy-pid:").and_then(pid_list) {
-            let text = pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("\n");
+        if let Some(ids) = ids("copy-pid:") {
+            let text = ids.iter().map(|id| id.pid.to_string()).collect::<Vec<_>>().join("\n");
             return clipboard::write(ClipboardItem::new_string(text));
         }
-        if let Some(pids) = command.strip_prefix("copy-command:").and_then(pid_list) {
-            let text = pids.iter().filter_map(|&pid| self.proc(pid).map(|p| p.command.clone())).collect::<Vec<_>>().join("\n");
+        if let Some(ids) = ids("copy-command:") {
+            let text = ids.iter().filter_map(|&id| self.proc(id).map(|p| p.command.clone())).collect::<Vec<_>>().join("\n");
             return clipboard::write(ClipboardItem::new_string(text));
         }
         // Each program once, however many of its processes.
-        if let Some(pids) = command.strip_prefix("show-program:").and_then(pid_list) {
+        if let Some(ids) = ids("show-program:") {
             let mut shown = Vec::new();
-            for pid in pids {
-                if let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe"))
+            for id in ids {
+                if let Ok(exe) = std::fs::read_link(format!("/proc/{}/exe", id.pid))
+                    && Id::now(id.pid) == id
                     && !shown.contains(&exe)
                 {
                     let _ = olo_kit::tracker::open(&exe);
@@ -1207,24 +1208,23 @@ impl Activity {
         if let Some(name) = command.strip_prefix("tune:") {
             return self.tune(name, cx);
         }
-        if let Some(pid) = command.strip_prefix("select:").and_then(|p| p.parse::<i32>().ok()) {
-            self.selected = vec![pid];
+        if let Some(ids) = ids("select:") {
+            self.selected = ids;
             self.reveal_selected = true;
             return self.set_section(Section::Processes, cx);
         }
         let in_processes = self.settings.section == Section::Processes;
-        let pids = if in_processes { self.chosen_pids() } else { Vec::new() };
-        let pid = pids.first().copied();
+        let chosen = if in_processes { self.chosen() } else { Vec::new() };
         match command {
             "add-graph" => {
                 self.settings.views.push(vec!["cpu".into()]);
                 self.set_section(Section::Graphs, cx);
             }
-            "quit-process" => self.quit_processes(pids, false, cx),
-            "force-quit-process" => self.quit_processes(pids, true, cx),
+            "quit-process" => self.quit_processes(chosen, false, cx),
+            "force-quit-process" => self.quit_processes(chosen, true, cx),
             "inspect-process" => {
-                if let Some(pid) = pid {
-                    self.inspect(pid, cx);
+                if let Some(&first) = chosen.first() {
+                    self.inspect(first, cx);
                 }
             }
             "tree" => {
@@ -1264,7 +1264,7 @@ impl Activity {
 
     /// The main window's menu bar.
     pub fn menus(&self) -> Vec<Menu> {
-        let chosen = if self.settings.section == Section::Processes { self.chosen_pids() } else { Vec::new() };
+        let chosen = if self.settings.section == Section::Processes { self.chosen() } else { Vec::new() };
         menus(&self.settings, &self.sections(), self.access, &chosen, &self.nices(&chosen), self.background(&chosen), false)
     }
 
@@ -1303,19 +1303,21 @@ pub fn runs(me: olo_kit::ViewRef<Activity>) -> impl Fn(&str, &mut WindowCx) + 's
     }
 }
 
-/// "signal:PIDS:N" and "nice:PIDS:N" as what they do.
-pub fn process_actions(command: &str) -> Option<Vec<Action>> {
+/// "signal:IDS:N" and "nice:IDS:N" as what they do, in a window where an ID
+/// is the process it is `meant` as.
+pub fn process_actions(command: &str, meant: impl Fn(Id) -> Id) -> Option<Vec<Action>> {
+    let processes = |ids: Vec<Id>| ids.into_iter().map(&meant);
     if let Some(rest) = command.strip_prefix("signal:")
-        && let Some((pids, sig)) = rest.split_once(':')
-        && let (Some(pids), Ok(signal)) = (pid_list(pids), sig.parse())
+        && let Some((ids, sig)) = rest.split_once(':')
+        && let (Some(ids), Ok(signal)) = (id_list(ids), sig.parse())
     {
-        return Some(pids.into_iter().map(|pid| Action::Signal { pid, signal }).collect());
+        return Some(processes(ids).map(|process| Action::Signal { process, signal }).collect());
     }
     if let Some(rest) = command.strip_prefix("nice:")
-        && let Some((pids, n)) = rest.split_once(':')
-        && let (Some(pids), Ok(nice)) = (pid_list(pids), n.parse())
+        && let Some((ids, n)) = rest.split_once(':')
+        && let (Some(ids), Ok(nice)) = (id_list(ids), n.parse())
     {
-        return Some(pids.into_iter().map(|pid| Action::Nice { pid, nice }).collect());
+        return Some(processes(ids).map(|process| Action::Nice { process, nice }).collect());
     }
     None
 }
@@ -1539,7 +1541,7 @@ struct Hub {
     /// the app ends when it closes).
     pollers: Option<Pollers>,
     /// Each inspector open: its process and window.
-    inspectors: Vec<(i32, WindowHandle<inspector::Inspector>)>,
+    inspectors: Vec<(Id, WindowHandle<inspector::Inspector>)>,
     shared: Shared,
     control: sample::Control,
     /// What each sampler measures (here, the helper), as it said.
@@ -1548,7 +1550,7 @@ struct Hub {
     /// Actions to do once full access comes.
     after_access: Vec<Action>,
     next_action: u64,
-    inspect_tx: mpsc::Sender<i32>,
+    inspect_tx: mpsc::Sender<Id>,
 }
 
 impl Hub {
@@ -1577,26 +1579,31 @@ impl Hub {
         }
     }
 
-    fn inspected(&self) -> HashSet<i32> {
-        self.inspectors.iter().map(|(pid, _)| *pid).collect()
+    fn inspected(&self) -> HashSet<Id> {
+        self.inspectors.iter().map(|(process, _)| *process).collect()
     }
 
     fn full(&self) -> bool {
         self.shared.access == Access::Full
     }
 
-    fn request_details(&self, pid: i32) {
+    fn request_details(&self, process: Id) {
+        // (Its inspector says that it has quit, and not what the next
+        // process with its number is like.)
+        if process.start.is_none() {
+            return;
+        }
         match &self.helper {
-            Some(h) if self.full() => h.send(&ToHelper::Inspect { pid }),
+            Some(h) if self.full() => h.send(&ToHelper::Inspect { process }),
             _ => {
-                let _ = self.inspect_tx.send(pid);
+                let _ = self.inspect_tx.send(process);
             }
         }
     }
 
     fn refresh_soon(&self) {
-        for pid in self.inspected() {
-            self.request_details(pid);
+        for process in self.inspected() {
+            self.request_details(process);
         }
     }
 
@@ -1641,10 +1648,12 @@ impl Hub {
         }
     }
 
-    /// Open (or bring forward) the inspector of `pid` at `tab`.
-    fn inspect(&mut self, pid: i32, tab: usize, seen: Option<Box<inspector::Seen>>) {
+    /// Open (or bring forward) the inspector of `process` at `tab`.
+    fn inspect(&mut self, process: Id, tab: usize, seen: Option<Box<inspector::Seen>>) {
         self.inspectors.retain(|(_, w)| w.is_open());
-        if let Some((_, w)) = self.inspectors.iter().find(|(p, _)| *p == pid) {
+        // (A number that no process has now: the one that had it.)
+        let same = |p: Id| p == process || process.start.is_none() && p.pid == process.pid;
+        if let Some((_, w)) = self.inspectors.iter().find(|(p, _)| same(*p)) {
             if tab > 0 {
                 w.messenger().send(inspector::Msg::Tab(tab));
             }
@@ -1655,14 +1664,14 @@ impl Hub {
         let name = seen
             .as_ref()
             .and_then(|s| s.proc.as_ref().map(|p| p.name.clone()))
-            .or_else(|| Some(std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?.trim().to_owned()))
-            .unwrap_or_else(|| pid.to_string());
+            .or_else(|| olo_protocol::program::called(process.pid).ok().flatten().filter(|(_, start)| process.start == Some(*start)).map(|(name, _)| name))
+            .unwrap_or_else(|| process.pid.to_string());
         let shared = self.shared.clone();
         let width = olo_kit::widgets::tabs_width(&inspector::TABS) + 2.0 * m::WINDOW_INSET;
-        let options = WindowOptions::new(format!("{name} ({pid})"), width.max(620.0), 520.0).min_size(MIN_WIDTH, MIN_HEIGHT).keep_size("inspector");
-        let window = olo_kit::open_window(options, move |cx| inspector::Inspector::new(pid, name, tab, shared, seen.map(|s| *s), cx));
-        self.inspectors.push((pid, window));
-        self.request_details(pid);
+        let options = WindowOptions::new(format!("{name} ({})", process.pid), width.max(620.0), 520.0).min_size(MIN_WIDTH, MIN_HEIGHT).keep_size("inspector");
+        let window = olo_kit::open_window(options, move |cx| inspector::Inspector::new(process, name, tab, shared, seen.map(|s| *s), cx));
+        self.inspectors.push((process, window));
+        self.request_details(process);
     }
 
     fn take_sources(&mut self, sources: Vec<Source>, from_helper: bool) {
@@ -1684,16 +1693,16 @@ impl Hub {
         }
         self.inspectors.retain(|(_, w)| w.is_open());
         if let Some(list) = &s.processes {
-            for (pid, w) in &self.inspectors {
-                w.messenger().send(inspector::Msg::Seen(Box::new(inspector::Seen::of(list, &s.system, *pid))));
+            for (process, w) in &self.inspectors {
+                w.messenger().send(inspector::Msg::Seen(Box::new(inspector::Seen::of(list, &s.system, *process))));
             }
         }
         self.refresh_soon();
         self.to_main(Msg::Sample(s, from_helper));
     }
 
-    fn take_details(&self, pid: i32, details: Result<Box<Details>, String>) {
-        if let Some((_, w)) = self.inspectors.iter().find(|(p, _)| *p == pid) {
+    fn take_details(&self, process: Id, details: Result<Box<Details>, String>) {
+        if let Some((_, w)) = self.inspectors.iter().find(|(p, _)| *p == process) {
             w.messenger().send(inspector::Msg::Details(details));
         }
     }
@@ -1712,7 +1721,7 @@ impl Hub {
             }
             Some(FromHelper::Sources(s)) => self.take_sources(s, true),
             Some(FromHelper::Sample(s)) => self.take_sample(s, true),
-            Some(FromHelper::Details { pid, details }) => self.take_details(pid, details),
+            Some(FromHelper::Details { process, details }) => self.take_details(process, details),
             Some(FromHelper::Done { result, .. }) => {
                 if let Err(r) = result {
                     self.alert(r.message);
@@ -1778,11 +1787,13 @@ impl Hub {
     }
 
     /// `--section NAME`: that section; `--inspect PID`: that process's
-    /// inspector, at what the supervisor found.
+    /// inspector, at what the supervisor found, `--started TICKS` saying
+    /// which process is meant should the number be used again.
     fn follow_args(&mut self, args: &[String]) {
         let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
         // (Asked for a process: its inspector alone, in front.)
-        if !inspecting(args) {
+        let process = to_inspect(args);
+        if process.is_none() {
             self.open_main();
         }
         if let Some(name) = after("--section")
@@ -1791,8 +1802,8 @@ impl Hub {
             self.command(s.command());
         }
         // (From the supervisor: at what it found.)
-        if let Some(pid) = after("--inspect").and_then(|p| p.parse().ok()) {
-            self.inspect(pid, inspector::SUPERVISOR_TAB, None);
+        if let Some(process) = process {
+            self.inspect(meant(process, None), inspector::SUPERVISOR_TAB, None);
         }
     }
 
@@ -1805,10 +1816,10 @@ impl Hub {
         match *msg {
             Msg::Sources(s, from_helper) => self.take_sources(s, from_helper),
             Msg::Sample(s, from_helper) => self.take_sample(s, from_helper),
-            Msg::Details(pid, d) => {
+            Msg::Details(process, d) => {
                 // Full access answers for inspectors now.
                 if !self.full() {
-                    self.take_details(pid, d);
+                    self.take_details(process, d);
                 }
             }
             Msg::Helper(m) => self.heard(m),
@@ -1830,8 +1841,8 @@ impl Hub {
                 self.after_access.extend(actions);
                 self.get_full_access();
             }
-            Msg::Inspect(pid, tab, seen) => self.inspect(pid, tab, seen),
-            Msg::InspectorClosed(pid) => self.inspectors.retain(|(p, w)| *p != pid && w.is_open()),
+            Msg::Inspect(process, tab, seen) => self.inspect(process, tab, seen),
+            Msg::InspectorClosed(process) => self.inspectors.retain(|(p, w)| *p != process && w.is_open()),
             Msg::Command(command) => self.command(command),
             // (The pollers', which only the main window shows.)
             msg @ (Msg::Frames(..) | Msg::Model(..) | Msg::Palms(..)) => self.to_main(msg),
@@ -1866,18 +1877,18 @@ fn main() {
         let (model_ask, model_rx) = mpsc::channel::<bool>();
         std::thread::Builder::new().name("activity-model".into()).spawn(move || model_poller(tell, model_rx)).expect("spawn");
         // Inspectors' details, read off the UI thread.
-        let (inspect_tx, inspect_rx) = mpsc::channel::<i32>();
+        let (inspect_tx, inspect_rx) = mpsc::channel::<Id>();
         std::thread::Builder::new()
             .name("activity-inspect".into())
             .spawn(move || {
-                while let Ok(pid) = inspect_rx.recv() {
+                while let Ok(process) = inspect_rx.recv() {
                     // Asked for several times while busy: once will do.
-                    let mut pids = vec![pid];
-                    pids.extend(inspect_rx.try_iter());
-                    pids.sort_unstable();
-                    pids.dedup();
-                    for pid in pids {
-                        tell(Msg::Details(pid, details::read_details(pid).map(Box::new)));
+                    let mut asked = vec![process];
+                    asked.extend(inspect_rx.try_iter());
+                    asked.sort_unstable();
+                    asked.dedup();
+                    for process in asked {
+                        tell(Msg::Details(process, details::read_details(process).map(Box::new)));
                     }
                 }
             })
@@ -1925,26 +1936,85 @@ fn main() {
     });
 }
 
-/// Whether `args` ask for a process's inspector (`--inspect PID`).
-fn inspecting(args: &[String]) -> bool {
-    args.iter().any(|a| a == "--inspect")
+/// The process whose inspector `args` ask for (`--inspect PID`, and
+/// `--started TICKS` with it). None too where either isn't one: a start that
+/// can't be read doesn't make it whatever process has the number.
+fn to_inspect(args: &[String]) -> Option<Id> {
+    let after = |flag: &str| args.iter().position(|a| a == flag).map(|i| args.get(i + 1).map_or("", String::as_str));
+    let id: Id = after("--inspect")?.parse().ok()?;
+    match after("--started") {
+        Some(start) => Some(Id::new(id.pid, start.parse().ok()?)).filter(|id| id.is_known()),
+        None => Some(id),
+    }
 }
 
-/// "12" or "12,40,41": the pids a command is for (none: not one).
-pub fn pid_list(text: &str) -> Option<Vec<i32>> {
-    let pids: Vec<i32> = text.split(',').map(|p| p.trim().parse().ok()).collect::<Option<_>>()?;
-    (!pids.is_empty()).then_some(pids)
+/// "12@8812" or "12@8812,40@9000", or numbers alone: the processes a
+/// command is for (None: not one).
+pub fn id_list(text: &str) -> Option<Vec<Id>> {
+    text.split(',').map(|id| id.parse().ok()).collect()
 }
 
+/// The process `id` means. One named by its number alone, as an agent may
+/// name it, is the process `listed` by that, or else the one that has it now.
+fn meant(id: Id, listed: Option<&Proc>) -> Id {
+    if id.start.is_some() { id } else { listed.map_or_else(|| Id::now(id.pid), Proc::id) }
+}
+
+/// Which process a command is for.
 #[cfg(test)]
-mod pid_tests {
+mod command_tests {
+    use olo_kit::MenuItem;
+
+    use super::*;
+
+    fn processes(command: &str, listed: &[Proc]) -> Option<Vec<Id>> {
+        let actions = process_actions(command, |id| meant(id, listed.iter().find(|p| p.pid == id.pid)))?;
+        Some(actions.into_iter().map(|a| if let Action::Signal { process, .. } | Action::Nice { process, .. } = a { process } else { unreachable!() }).collect())
+    }
+
+    /// The processes a menu was shown for end while it is open, and others
+    /// have their numbers when an item is chosen: it is still for the first.
     #[test]
-    fn commands_for_several() {
-        assert_eq!(super::pid_list("12"), Some(vec![12]));
-        assert_eq!(super::pid_list("12,40,41"), Some(vec![12, 40, 41]));
-        assert_eq!(super::pid_list("12,x"), None);
-        assert_eq!(super::pid_list(""), None);
-        assert_eq!(crate::processes::pids_text(&[12, 40]), "12,40");
+    fn a_menu_acts_on_what_it_was_shown_for() {
+        let shown = [Id::new(12, 7), Id::new(40, 9)];
+        let others = shown.map(|id| background_tests::process(id.pid, 1000, "another", "/usr/bin/another", &[]));
+        let others = others.map(|p| Proc { start: 5000, ..p });
+        let bar = menus(&Settings::default(), &[], Access::Mine, &shown, &[0, 0], processes::Background::default(), false);
+        let process = bar.into_iter().find(|m| m.title == "Process").unwrap();
+        let mut seen = 0;
+        for menu in process.items.into_iter().filter_map(|i| if let MenuItem::Submenu(menu) = i { Some(menu) } else { None }) {
+            for item in menu.items {
+                let MenuItem::Action(item) = item else { continue };
+                assert_eq!(processes(&item.command, &others).as_deref(), Some(&shown[..]), "{}", item.command);
+                seen += 1;
+            }
+        }
+        assert!(seen > processes::PRIORITIES.len(), "Send Signal and Priority have items");
+    }
+
+    /// An agent may say a number alone: the process the window lists by it.
+    /// 0 and less are no process: `kill` would take them for whole groups,
+    /// and -1 for everything this account runs.
+    #[test]
+    fn a_number_alone_is_the_process_listed() {
+        let listed = [12, 40].map(|pid| background_tests::process(pid, 1000, "shown", "/usr/bin/shown", &[]));
+        assert_eq!(processes("signal:12,40:15", &listed), Some(vec![Id::new(12, 7), Id::new(40, 7)]));
+        for ids in ["-1", "0", "12,-40", "12,x", "12@0", ""] {
+            assert_eq!(processes(&format!("signal:{ids}:9"), &listed), None, "{ids}");
+        }
+    }
+
+    /// What the supervisor and Deskbar's gauge start this with. A start that
+    /// can't be read asks for no process: it isn't left out, which would show
+    /// whatever has the number by now.
+    #[test]
+    fn a_start_that_cant_be_read_is_no_other_process() {
+        let asked = |args: &str| to_inspect(&args.split(' ').map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!(asked("--inspect 12 --started 8812"), Some(Id::new(12, 8812)));
+        assert_eq!(asked("--inspect 12"), Some(Id { pid: 12, start: None }));
+        for args in ["--inspect 12 --started x", "--inspect 12 --started -1", "--inspect 12 --started 0", "--inspect 12 --started", "--inspect x", "--section CPU"] {
+            assert_eq!(asked(args), None, "{args}");
+        }
     }
 }
 
@@ -1984,7 +2054,7 @@ mod background_tests {
 
     const ME: u32 = 1000;
 
-    fn process(pid: i32, uid: u32, name: &str, exe: &str, args: &[&str]) -> Proc {
+    pub fn process(pid: i32, uid: u32, name: &str, exe: &str, args: &[&str]) -> Proc {
         let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
         let program = Program::new(name, Some(std::path::Path::new(exe)), &args);
         serde_json::from_value::<Proc>(serde_json::json!({
@@ -1997,8 +2067,8 @@ mod background_tests {
     /// The item for `procs`: checked, can be chosen, what it says at the
     /// right, and what it does.
     fn item(procs: &[&Proc], list: &[String], st: &SupervisorState) -> (bool, bool, Option<String>, processes::BackgroundChange) {
-        let pids: Vec<i32> = procs.iter().map(|p| p.pid).collect();
-        let bar = menus(&Settings::default(), &[], Access::Mine, &pids, &[], processes::Background::of(procs, ME, list, st), false);
+        let ids: Vec<Id> = procs.iter().map(|p| p.id()).collect();
+        let bar = menus(&Settings::default(), &[], Access::Mine, &ids, &[], processes::Background::of(procs, ME, list, st), false);
         let process = bar.iter().find(|m| m.title == "Process").unwrap();
         let at = process.items.iter().position(|i| matches!(i, MenuItem::Action(a) if a.label == "Background")).unwrap();
         assert!(matches!(&process.items[at - 1], MenuItem::Submenu(m) if m.title == "Priority"), "it comes after Priority");

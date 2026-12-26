@@ -39,6 +39,7 @@ where
             resource,
             OutputUserData {
                 output: self.output.downgrade(),
+                publication: self.publication.clone(),
                 last_client_scale: AtomicF64::new(client_scale.load(Ordering::Acquire)),
                 client_scale,
             },

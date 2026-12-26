@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use olo_system::process::Id;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -113,8 +114,10 @@ pub enum Step {
         nocow: bool,
         user_service: Option<String>,
     },
+    /// Send `process` a signal: that one, or none if it has ended.
     Signal {
-        pid: i32,
+        #[serde(flatten)]
+        process: Id,
         signal: i32,
     },
     /// List a program in /etc/shells (a login shell must be there).
@@ -364,7 +367,7 @@ impl Step {
             }
             Step::SetFileNoCow { path, nocow: true, .. } => format!("Disabling copy-on-write on {}", path.display()),
             Step::SetFileNoCow { path, nocow: false, .. } => format!("Restoring copy-on-write on {}", path.display()),
-            Step::Signal { pid, .. } => format!("Stopping process {pid}"),
+            Step::Signal { process, .. } => format!("Stopping process {}", process.pid),
             Step::RestartGpu { address, .. } => format!("Starting the graphics card at {address} and its driver again"),
             Step::RestartBluetooth { device, .. } => {
                 format!("Starting Bluetooth's hardware ({}) and its driver again", device.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default())
@@ -406,17 +409,27 @@ impl Step {
         }
     }
 
-    /// An Arch transaction tells us which targets changed while it holds
-    /// the lock. A separate check before the lock could undo a package
-    /// another program installed in between.
+    /// Run the step, and what undoes it. Installing and removing packages
+    /// says which of them changed. (Asking first looked each one up on its
+    /// own, and on Arch, where the change holds the lock, could undo a
+    /// package another program installed in between.)
     pub(crate) fn run_recorded(&self, progress: &mut dyn FnMut(String), stopped: &dyn Fn() -> bool) -> Result<Inverse, String> {
         use olo_system::packages::arch::{self, Operation};
-        if let Step::InstallPackages { names } | Step::RemovePackages { names } = self
-            && arch::here()
-        {
+        if let Step::InstallPackages { names } | Step::RemovePackages { names } = self {
             let op = if matches!(self, Step::InstallPackages { .. }) { Operation::Install } else { Operation::Remove };
             let names: Vec<_> = names.iter().map(String::as_str).collect();
-            let names = arch::change(op, &names, &mut |p| progress(package_progress(p)), stopped).map_err(|e| format!("{}: {e}", self.describe()))?;
+            let mut said = |p| progress(package_progress(p));
+            let names = if arch::here() {
+                arch::change(op, &names, &mut said, stopped)
+            } else {
+                self.package_services(&mut said)?;
+                match op {
+                    Operation::Install => olo_system::packages::install(&names, &mut said),
+                    Operation::Remove => olo_system::packages::remove(&names, &mut said),
+                }
+                .map_err(|e| e.to_string())
+            }
+            .map_err(|e| format!("{}: {e}", self.describe()))?;
             return Ok(if names.is_empty() {
                 Inverse::default()
             } else {
@@ -431,29 +444,27 @@ impl Step {
         Ok(inverse)
     }
 
+    /// A system with no PackageKit yet, a minimal Fedora: put in place
+    /// first, so a package step works there too.
+    fn package_services(&self, said: &mut dyn FnMut(olo_system::packages::Progress)) -> Result<(), String> {
+        if matches!(self, Step::InstallPackages { .. } | Step::RemovePackages { .. } | Step::UpdatePackages { .. } | Step::InstallRepository { .. } | Step::InstallPackageServices)
+            && !olo_system::packages::missing_services().is_empty()
+        {
+            olo_system::packages::bootstrap(said).map_err(|e| format!("{}: {e}", Step::InstallPackageServices.describe()))?;
+        }
+        Ok(())
+    }
+
     /// Run the step and report progress.
     pub fn run_with(&self, progress: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut said = |p| progress(package_progress(p));
         if matches!(self, Step::InstallRepository { .. } | Step::UpdatePackages { .. }) && olo_system::packages::arch::here() {
             return Err("On Arch, update the whole system in OS Updates.".into());
         }
-        // (A system with no PackageKit yet, a minimal Fedora: put in place
-        // first, so a package step works there too.)
-        if matches!(self, Step::InstallPackages { .. } | Step::RemovePackages { .. } | Step::UpdatePackages { .. } | Step::InstallRepository { .. } | Step::InstallPackageServices)
-            && !olo_system::packages::missing_services().is_empty()
-        {
-            olo_system::packages::bootstrap(&mut said).map_err(|e| format!("{}: {e}", Step::InstallPackageServices.describe()))?;
-        }
+        self.package_services(&mut said)?;
         match self {
             Step::InstallPackageServices => Ok(()),
-            Step::InstallPackages { names } => {
-                let names: Vec<&str> = names.iter().map(String::as_str).collect();
-                olo_system::packages::install(&names, &mut said).map_err(|e| format!("{}: {e}", self.describe()))
-            }
-            Step::RemovePackages { names } => {
-                let names: Vec<&str> = names.iter().map(String::as_str).collect();
-                olo_system::packages::remove(&names, &mut said).map_err(|e| format!("{}: {e}", self.describe()))
-            }
+            Step::InstallPackages { .. } | Step::RemovePackages { .. } => self.run_recorded(progress, &|| false).map(|_| ()),
             Step::UpdatePackages { names } => {
                 let waiting = olo_system::packages::updates().map_err(|e| format!("{}: {e}", self.describe()))?;
                 let ids: Vec<String> = waiting.into_iter().filter(|p| names.iter().any(|n| n == p.name())).map(|p| p.id).collect();
@@ -537,10 +548,13 @@ impl Step {
             Step::SetFileNoCow { path, nocow, user_service } => {
                 olo_system::btrfs::rewrite_file_nocow_with_service(path, *nocow, user_service.as_deref(), &mut |_, _| {}).map_err(|e| format!("{}: {e}", self.describe()))
             }
-            Step::Signal { pid, signal } => {
-                // SAFETY: kill with a pid and signal number has no memory effects.
-                if unsafe { libc::kill(*pid, *signal) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) { Ok(()) } else { Err(failed(std::io::Error::last_os_error())) }
-            }
+            // (The window may have shown the fix for hours, and the password
+            // been asked for since: another process may have the number.)
+            Step::Signal { process, signal } => match process.hold() {
+                Ok(Some(held)) => held.signal(*signal).map(drop).map_err(failed),
+                Ok(None) => Ok(()),
+                Err(e) => Err(failed(e)),
+            },
             Step::RestartGpu { .. } => Err(GPU_RESTART_GONE.to_owned()),
             Step::RestartBluetooth { device, driver } => restart_bluetooth(device, driver),
             Step::KeepOffCores { kept, on } => {
@@ -883,16 +897,8 @@ impl Step {
                 Some(was) => Inverse::restore(vec![Step::SetLoginShell { user: user.clone(), shell: was }]),
                 None => cant(&format!("{user}'s login shell before isn't known.")),
             },
-            // Those it installs that aren't installed now: removed again;
-            // those it removes that are: installed again.
-            Step::InstallPackages { names } => {
-                let new: Vec<String> = names.iter().filter(|n| olo_system::packages::installed(n) == Some(false)).cloned().collect();
-                if new.is_empty() { Inverse::default() } else { Inverse::restore(vec![Step::RemovePackages { names: new }]) }
-            }
-            Step::RemovePackages { names } => {
-                let there: Vec<String> = names.iter().filter(|n| olo_system::packages::installed(n) == Some(true)).cloned().collect();
-                if there.is_empty() { Inverse::default() } else { Inverse::restore(vec![Step::InstallPackages { names: there }]) }
-            }
+            // (Known once they have run: `run_recorded`.)
+            Step::InstallPackages { .. } | Step::RemovePackages { .. } => Inverse::default(),
             Step::KeepOffCores { kept, on } => Inverse::restore(vec![Step::KeepOffCores { kept: kept.clone(), on: !on }]),
             Step::FstabSwapOff => put_back(Path::new("/etc/fstab")).map(Inverse::restore).unwrap_or_default(),
             // What can't be put back, said.
@@ -1213,7 +1219,14 @@ pub(crate) const GPU_RESTART_GONE: &str =
 /// is begun, so nothing of a request that can't be finished is done (the
 /// programs quit and the services stopped ahead of a card's restart).
 pub(crate) fn refused(steps: &[Step]) -> Option<&'static str> {
-    steps.iter().any(|s| matches!(s, Step::RestartGpu { .. })).then_some(GPU_RESTART_GONE)
+    if steps.iter().any(|s| matches!(s, Step::RestartGpu { .. })) {
+        return Some(GPU_RESTART_GONE);
+    }
+    // (As a Doctor from before an upgrade sends it to a helper from after:
+    // the number alone, which may be another process's by now. Or what is no
+    // process: ending it would seem to be done, since none is there.)
+    let unknown = steps.iter().any(|s| matches!(s, Step::Signal { process, .. } if !process.is_known()));
+    unknown.then(|| olo_kit::en!("The process couldn’t be verified. Reopen Olo Doctor and try again."))
 }
 
 fn package_progress(p: olo_system::packages::Progress) -> String {
@@ -1934,7 +1947,7 @@ mod tests {
             Step::WriteFile { path: rule.clone(), content: "a rule\n".into(), mode: 0o644 },
             Step::CopyFile { from: conf.clone(), to: program.clone(), mode: 0o755 },
             Step::MakeDir { path: dir.join("made"), mode: 0o755, owner: None },
-            Step::Signal { pid: 0, signal: 0 },
+            Step::Signal { process: Id::now(0), signal: 0 },
             Step::UpdatePackages { names: vec!["x".into()] },
         ];
         let before: Vec<Inverse> = steps.iter().map(Step::inverse).collect();
@@ -2350,7 +2363,7 @@ mod tests {
             Step::Unit { name: "keyd.service".into(), action: UnitAction::Disable },
             Step::UserUnit { name: "kache.service".into(), action: UnitAction::Restart },
             Step::SetFileNoCow { path: "/home/me/.cache/kache/index.db".into(), nocow: true, user_service: Some("kache.service".into()) },
-            Step::Signal { pid: 4, signal: 15 },
+            Step::Signal { process: Id::new(4, 8812), signal: 15 },
         ];
         let back: Vec<Step> = serde_json::from_str(&serde_json::to_string(&steps).unwrap()).unwrap();
         assert_eq!(back, steps);
@@ -2390,7 +2403,7 @@ mod tests {
     fn signalling_a_gone_process_is_fine() {
         // No such pid (the largest allowed is far below), and a signal
         // 0 never changes anything.
-        assert!(Step::Signal { pid: i32::MAX, signal: 0 }.run().is_ok());
+        assert!(Step::Signal { process: Id::new(i32::MAX, 8812), signal: 0 }.run().is_ok());
     }
 
     /// `restart_bluetooth` skips `unbind` when a controller was already left

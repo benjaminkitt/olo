@@ -657,6 +657,8 @@ impl Session {
             log(format!("could not create a Wayland socket: {e}"));
             std::process::exit(1);
         });
+        // One an older version or a killed session left on this display.
+        clear_handover(&display);
         let ipc_path = runtime_dir().join(format!("olo-{display}.sock"));
         let _ = std::fs::remove_file(&ipc_path);
         // Window places carry over a reload, never into a new session.
@@ -2083,6 +2085,8 @@ impl Session {
             keyd::restore();
             graphical::stop();
         }
+        // app_server wrote one as it exited, above.
+        clear_handover(&self.display);
         for (path, id) in &self.files {
             if id.is_some() && identity(path) == *id {
                 let _ = std::fs::remove_file(path);
@@ -2347,6 +2351,16 @@ fn identity(path: &Path) -> Option<(u64, u64)> {
     std::fs::symlink_metadata(path).ok().map(|m| (m.dev(), m.ino()))
 }
 
+/// Remove what app_server hands to its successor over a reload: Olo
+/// Rescue, caffeine and the rest (see app_server's handover.rs). It writes
+/// this at every clean exit, and a new session on the same display would
+/// take it for its own.
+fn clear_handover(display: &str) {
+    for end in ["json", "secret"] {
+        let _ = std::fs::remove_file(run_file(format!("olo-handover-{display}.{end}")));
+    }
+}
+
 /// Where app_server leaves window places for its successor (see
 /// app_server's layout.rs).
 fn layout_path(display: &str) -> PathBuf {
@@ -2354,8 +2368,11 @@ fn layout_path(display: &str) -> PathBuf {
 }
 
 fn clear_layout(layout: &Path) {
-    let _ = std::fs::remove_file(layout);
-    let _ = std::fs::remove_file(layout.with_extension("bundles.json"));
+    // The layout, and beside it the bundles' names, the auto-tiling trees
+    // and the monitors seen on each connector.
+    for kind in ["json", "bundles.json", "tiles.json", "monitors.json"] {
+        let _ = std::fs::remove_file(layout.with_extension(kind));
+    }
 }
 
 /// How many `wayland-N` names are tried (libwayland's own clients stop at
@@ -2628,16 +2645,17 @@ mod tmpdir_tests {
     }
 
     #[test]
-    fn logout_removes_only_this_displays_layout_and_bundle_names() {
+    fn logout_removes_only_this_displays_layout_and_what_goes_with_it() {
         let dir = super::test_dir::new("olo-session-layout-");
-        let layout = dir.path().join("olo-layout-wayland-1.json");
-        let names = dir.path().join("olo-layout-wayland-1.bundles.json");
-        let other = dir.path().join("olo-layout-wayland-2.bundles.json");
-        for path in [&layout, &names, &other] {
-            std::fs::write(path, "Amber").unwrap();
+        for display in 1..=2 {
+            for kind in ["json", "bundles.json", "tiles.json", "monitors.json"] {
+                std::fs::write(dir.path().join(format!("olo-layout-wayland-{display}.{kind}")), "Amber").unwrap();
+            }
         }
-        super::clear_layout(&layout);
-        assert_eq!([layout.exists(), names.exists(), other.exists()], [false, false, true]);
+        super::clear_layout(&dir.path().join("olo-layout-wayland-1.json"));
+        let mut left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["bundles.json", "json", "monitors.json", "tiles.json"].map(|kind| format!("olo-layout-wayland-2.{kind}")));
     }
 
     #[test]

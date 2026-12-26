@@ -35,6 +35,7 @@ olo-color.workspace = true
 half = "2"
 zeroize = "1"
 getrandom = "0.3"
+tempfile = "3"
 olo-hvif.workspace = true
 libc = "0.2"
 rustix = { version = "1.0.7", features = ["fs", "process"] }
@@ -100,7 +101,8 @@ zbus = { version = "5.19", default-features = false, features = ["blocking-api",
 smol = "2"
 # A Wayland client that drops text onto its own window.
 olo-interface.workspace = true
-tempfile = "3"
+# The kit's lock windows on a pair of displays with the same name.
+olo-kit.workspace = true
 # DRM modes made in tests (`keep_current_modes`' timings).
 drm-ffi = "0.9"
 # Runs touchpad.lua against scripted frames (touch_filter's tests).
@@ -113,3 +115,5 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging", "uns
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # tests/accents: an input method of the person's own (IBus's protocol).
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
+# playback_key_tests: a stand-in media player on a bus of the test's own.
+async-io = "2"

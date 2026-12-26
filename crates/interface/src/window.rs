@@ -1625,6 +1625,11 @@ impl<'a> WindowCx<'a> {
                 {
                     self.with_any_view(view, |view, id, cx| view.window_shown(id, !state.hidden, cx));
                 }
+                if before.captures_keyboard != state.captures_keyboard
+                    && let Some(view) = self.core.main_view.or(self.core.root_view)
+                {
+                    self.with_any_view(view, |view, id, cx| view.keyboard_captured(id, state.captures_keyboard, cx));
+                }
             }
         }
     }
@@ -2742,6 +2747,24 @@ impl<'a> WindowCx<'a> {
     /// window closes.
     pub fn set_keep_awake(&self, on: bool) {
         self.on_display(move |window| window.set_keep_awake(on));
+    }
+
+    /// Asks for every key while the window is in front, Olo's shortcuts
+    /// too (a remote desktop, a virtual machine), or stops asking. The
+    /// person is asked once for each run of the program, and can take the
+    /// keyboard back at any time, so its view hears when the keys are its
+    /// own ([`View::keyboard_captured`]) and [`Self::captures_keyboard`]
+    /// says whether they are now. They come as pressed: ⌘C as Super and C,
+    /// not the Ctrl+C that a window otherwise gets. A window with nowhere
+    /// to send such keys doesn't ask.
+    pub fn set_keyboard_capture(&self, on: bool) {
+        self.on_display(move |window| window.set_keyboard_capture(on));
+    }
+
+    /// Whether every key is the window's own now
+    /// ([`Self::set_keyboard_capture`]).
+    pub fn captures_keyboard(&self) -> bool {
+        self.core.state.captures_keyboard
     }
 
     /// Draws the window in `gamut` from its next frame (Display P3 while

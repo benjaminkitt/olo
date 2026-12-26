@@ -108,15 +108,32 @@ fn host_program(sock: &Path, args: &[&str]) -> Result<()> {
         }
     };
     if args == ["inspect-programs"] {
-        for row in rows {
-            if let Some(status) = row.program
-                && status.target.installed.is_some()
-                && verify(status)?.version.is_some()
-            {
-                println!("{}", row.cli.as_str());
-            }
+        // (The daemon gives a version only while the file it checked is the one there, so a
+        // program with one is named at once. The others are asked for theirs, all at the same
+        // time and each named as it answers: Set Up waits for this, and a busy host takes
+        // seconds for each.)
+        let installed = rows.into_iter().filter_map(|row| Some((row.cli, row.program?))).filter(|(_, status)| status.target.installed.is_some());
+        let (known, unknown): (Vec<_>, Vec<_>) = installed.partition(|(_, status)| status.version.is_some());
+        for (cli, _) in known {
+            println!("{}", cli.as_str());
         }
-        return Ok(());
+        let verify = &verify;
+        return std::thread::scope(|scope| {
+            let checks: Vec<_> = unknown
+                .into_iter()
+                .map(|(cli, status)| {
+                    scope.spawn(move || {
+                        if verify(status)?.version.is_some() {
+                            println!("{}", cli.as_str());
+                        }
+                        Ok(())
+                    })
+                })
+                .collect();
+            // (Every check waited for, so one that failed takes no other's name with it.)
+            let ends: Vec<Result<()>> = checks.into_iter().map(|check| check.join().unwrap_or(Err(UNCERTAIN))).collect();
+            ends.into_iter().collect()
+        });
     }
     let ["setup-program", name, account, revision] = args else { return Err(USAGE) };
     let cli = CliKind::parse(name).ok_or(USAGE)?;

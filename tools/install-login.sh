@@ -139,7 +139,9 @@ esac
 LIBEXEC=/usr/local/libexec/olo
 SHARE=/usr/local/share/olo
 as_root install -d -m 755 "$LIBEXEC" "$SHARE"
-for name in olo-login olo-greeter olo-session olo-app-server olo-wlproxy; do
+# (olo-session before olo-login, which hands it a pipe: `PROGRAMS` in
+# apps/doctor/src/login_screen.rs says why.)
+for name in olo-session olo-login olo-greeter olo-app-server olo-wlproxy; do
     [ -x "target/release/$name" ] || continue
     # Under a temporary name, then renamed (a running one keeps its file).
     as_root install -m 755 "target/release/$name" "$LIBEXEC/.$name.new"

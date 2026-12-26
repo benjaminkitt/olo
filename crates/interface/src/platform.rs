@@ -333,6 +333,14 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// Olo: keeps the screen from dimming, locking or sleeping while the
     /// window shows (a playing video), until called with `false`.
     fn set_keep_awake(&self, _on: bool) {}
+    /// Olo: asks the compositor for the keys its shortcuts would take, or
+    /// no longer (keyboard-shortcuts-inhibit).
+    fn set_keyboard_capture(&self, _on: bool) {}
+    /// Olo: whether it gets them now: it has the keyboard, and the
+    /// compositor said that all of its keys are the window's own.
+    fn captures_keyboard(&self) -> bool {
+        false
+    }
     /// Olo: an activation token made with this window (and the last
     /// press in it), for another program to take the focus with (a
     /// notification's app, as its action is invoked); None if there is
@@ -1176,8 +1184,8 @@ pub(crate) struct WindowParams {
     /// over its window (2026-11-26).
     pub opener: Option<WindowId>,
 
-    /// Olo: the output a lock surface covers (`WindowOptions::session_lock_output`).
-    pub session_lock_output: Option<String>,
+    /// Arrival number of the output this lock surface covers.
+    pub session_lock_output: Option<u64>,
 
     /// Olo: its background and the decorations it will ask for, so its
     /// renderer is made for them (not made transparent, then again).

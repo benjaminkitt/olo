@@ -701,9 +701,7 @@ const GRAB: i32 = 32;
 /// Whether a window at `frame` can be taken hold of in `area`: its top
 /// edge is inside the area top to bottom, and enough of it across.
 pub fn in_reach(frame: Rectangle<i32, Logical>, area: Rectangle<i32, Logical>) -> bool {
-    let (w, h) = REACH;
-    let top = Rectangle::new(frame.loc, Size::from((frame.size.w, h.min(frame.size.h))));
-    frame.loc.y >= area.loc.y && frame.loc.y + h <= area.loc.y + area.size.h && top.intersection(area).is_some_and(|r| r.size.w >= w.min(frame.size.w))
+    !area.size.is_empty() && !frame.size.is_empty() && into_reach(frame, area) == frame
 }
 
 /// A window moved by `delta` along with its display: the frames it
@@ -729,10 +727,11 @@ pub fn shift_remembered(window: &WindowElement, delta: Point<i32, Logical>) {
 /// `frame` moved as little as it takes to be in reach in `area`: it may
 /// still hang off any edge but the top.
 pub fn into_reach(frame: Rectangle<i32, Logical>, area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
-    let (w, h) = REACH;
-    let w = w.min(frame.size.w);
-    let x = frame.loc.x.clamp(area.loc.x + w - frame.size.w, area.loc.x + area.size.w - w);
-    let y = frame.loc.y.clamp(area.loc.y, (area.loc.y + area.size.h - h).max(area.loc.y));
+    // Deskbar or an exclusive layer can leave less room than the tab needs.
+    let w = REACH.0.min(frame.size.w).min(area.size.w);
+    let h = REACH.1.min(frame.size.h).min(area.size.h);
+    let x = frame.loc.x.clamp(area.loc.x.saturating_sub(frame.size.w - w), area.loc.x.saturating_add(area.size.w - w));
+    let y = frame.loc.y.clamp(area.loc.y, area.loc.y.saturating_add(area.size.h - h));
     Rectangle::new(Point::from((x, y)), frame.size)
 }
 
@@ -3156,6 +3155,13 @@ mod tests {
         assert_eq!(into_reach(hanging, area), hanging);
         // Narrower than the reach: all of it across.
         assert_eq!(into_reach(r(2230, 10, 30, 30), area), r(2210, 10, 30, 30));
+        // A Deskbar column can leave less room than a tab needs.
+        let strip = r(12, 8, 24, 10);
+        let placed = into_reach(r(100, 60, 48, 70), strip);
+        assert_eq!(placed, r(12, 8, 48, 70));
+        assert!(in_reach(placed, strip));
+        assert_eq!(into_reach(r(-100, 0, 48, 70), strip), r(-12, 8, 48, 70));
+        assert_eq!(into_reach(placed, r(12, 8, 0, 0)), placed);
     }
 
     #[test]

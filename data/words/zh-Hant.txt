@@ -3100,6 +3100,9 @@ Can’t Reach Screens on This Computer
 Can’t Reach {}
 無法連線 {}
 
+Can’t be changed
+無法更改
+
 Can’t come back as it was: {} and {} more.
 以下項目無法恢復原狀：{}，另有 {} 項。
 
@@ -4707,6 +4710,9 @@ Couldn’t upload “{}”: {}.
 
 Couldn’t use sudo as {}
 無法以 {} 身分使用 sudo
+
+Couldn’t verify these screens’ latest activity before stopping them. Try again once their histories can be read.
+停止這些螢幕之前，無法確認它們的最新活動。請在可以讀取其歷史記錄後重試。
 
 Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.
 停止此螢幕之前，無法確認它的最新活動。請在可以讀取其歷史記錄後重試。
@@ -7840,6 +7846,18 @@ Kept for {} until they run again
 Key Type
 金鑰類型
 
+Keyboard Capture
+鍵盤擷取
+
+Keyboard captured
+已擷取鍵盤
+
+Keyboard released
+已釋放鍵盤
+
+Keys that type are kept for typing. Add {}, {} or {}.
+輸入字元的按鍵保留用於打字。請加上{}、{}或{}。
+
 Leftovers
 殘留檔案
 
@@ -8605,6 +8623,12 @@ Its harness says it is in this one
 Launch options to remove · {}
 要移除的啟動選項 · {}
 
+Let an app capture the keyboard?
+允許應用程式擷取鍵盤？
+
+Let “{}” capture the keyboard?
+允許「{}」擷取鍵盤？
+
 Looking… ({})
 正在尋找… ({})
 
@@ -8695,6 +8719,9 @@ Not shown. Only release signing uses it.
 Olo Doctor sets up this key
 Olo Doctor 可設定此鍵
 
+Olo Rescue
+Olo Rescue
+
 Olo can’t verify the fan record
 Olo 無法驗證風扇記錄
 
@@ -8764,6 +8791,9 @@ Recorded Conversation · {}
 Recording {}
 正在錄製 {}
 
+Release keyboard capture
+釋放鍵盤
+
 Remove Items
 移除項目
 
@@ -8808,6 +8838,9 @@ Resolved
 
 Resolved by {} · {}
 由 {} 解決 · {}
+
+Return edits these keys. They take the keyboard back from an app that captured it.
+按 Return 鍵編輯這些按鍵。它們可以從擷取鍵盤的應用程式收回鍵盤。
 
 Reveal
 顯示
@@ -8944,6 +8977,12 @@ The workspace pager appears when Deskbar is in a corner.
 There isn’t enough USB bandwidth for {}.
 USB 頻寬不足，無法使用 {}。
 
+These keys can’t be changed. They open Olo Rescue whatever your settings are.
+這些按鍵無法更改。無論您如何設定，它們都會打開 Olo Rescue。
+
+These still work, so you can always get the keyboard back:
+以下按鍵仍然有效，您隨時可以收回鍵盤：
+
 Timer
 計時器
 
@@ -8952,6 +8991,12 @@ Timer:
 
 To comment on a pin, choose Comment… from the pin’s menu.
 若要在釘選上留言，請從釘選的選單中選擇「留言…」。
+
+Type the keys. Esc cancels.
+請按下要使用的按鍵。Esc 取消。
+
+Until you come back to this window
+直到您回到此視窗
 
 Update Olo on this computer to see this item’s other fields here.
 在這台電腦上更新 Olo，即可在此查看此項目的其他欄位。
@@ -8973,6 +9018,12 @@ Clean pacman’s package cache?
 
 Websites
 網站
+
+While its window is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+該應用程式的視窗位於前景時，您按下的按鍵都會傳送給它，Olo 的快速鍵不會切換應用程式或鎖定螢幕。這會持續到您結束該應用程式。
+
+While “{}” is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+「{}」位於前景時，您按下的按鍵都會傳送給它，Olo 的快速鍵不會切換應用程式或鎖定螢幕。這會持續到您結束該應用程式。
 
 Write a comment
 寫留言
@@ -9080,7 +9131,7 @@ other: {n} 個中斷的下載
 other: {n} 個符合
 
 {n} new
-other: {n} 則新的
+other: {n} 項新內容
 
 {n} new comments
 other: {n} 則新留言
@@ -9859,6 +9910,24 @@ other: {n} 種配置
 {n} layouts. Search finds rare ones too.
 other: {n} 種配置。搜尋也能找到罕見配置。
 
+{} is kept for Olo Rescue. Choose other keys.
+{}保留給 Olo Rescue。請選擇其他按鍵。
+
+{} is kept for quitting Olo in an emergency. Choose other keys.
+{}保留用於在緊急情況下結束 Olo。請選擇其他按鍵。
+
+{} is kept for switching to a text console. Choose other keys.
+{}保留用於切換到文字主控台。請選擇其他按鍵。
+
+{} is kept for “Release keyboard capture”. Choose other keys.
+{}保留給「釋放鍵盤」。請選擇其他按鍵。
+
+{} releases it
+按{}釋放
+
+{}, can’t be changed
+{}，無法更改
+
 {}: keyboards there use {} too.
 {}的鍵盤也使用{}。
 
@@ -9888,6 +9957,9 @@ Olo 目前設定為英語 (美式)。
 
 Keep English (US)
 保留英語 (美式)
+
+“Release keyboard capture” always needs keys. It still has {}.
+「釋放鍵盤」必須有按鍵。仍使用{}。
 
 “{}” uses these keys on this layout.
 在此配置中，「{}」使用這些按鍵。
@@ -18937,6 +19009,12 @@ The power mode (Power Saver, Balanced or Performance) is set in Power.
 The power service reported a problem applying this mode. Olo Doctor has the details.
 電源服務報告套用這個模式時出了問題。詳細資訊見 Olo Doctor。
 
+The process couldn’t be verified. Reopen Activity Monitor and try again.
+無法驗證該行程。請重新開啟活動監視器，然後再試一次。
+
+The process couldn’t be verified. Reopen Olo Doctor and try again.
+無法驗證該行程。請重新開啟 Olo Doctor，然後再試一次。
+
 The process has quit.
 行程已退出。
 
@@ -23533,6 +23611,9 @@ the built-in display
 the command didn’t end in {} s
 命令未在 {} 秒內結束
 
+the command on the host was cut off before it finished
+主機上的命令在完成前中斷了
+
 the connection ended
 連線已結束
 
@@ -23601,6 +23682,9 @@ the host’s copy isn’t what was sent (its size or its SHA-256 differs)
 
 the host’s key couldn’t be read: {}
 無法讀取主機的金鑰：{}
+
+the host’s {} didn’t answer in {} s
+主機的 {} 未在 {} 秒內回應
 
 the key in the keyring is damaged
 鑰匙圈中的金鑰已損壞
@@ -24189,9 +24273,6 @@ other: 另有 {n} 項正在等待
 
 {n} need you
 other: {n} 個待處理
-
-{n} new
-other: {n} 項新內容
 
 {n} new items in Activity
 other: 「活動」中有 {n} 個新項目
@@ -28669,6 +28750,9 @@ Welcome
 There's no session to start
 沒有可啟動的工作階段
 
+The session couldn’t start
+無法啟動工作階段
+
 The login service isn't answering ({})
 登入服務沒有回應（{}）
 
@@ -28683,6 +28767,9 @@ Connected from {} over {}
 
 Can’t check passwords ({})
 無法驗證密碼（{}）
+
+Can’t unlock
+無法解鎖
 
 Swipe your finger or enter your password
 滑動手指或輸入密碼

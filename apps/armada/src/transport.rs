@@ -3150,8 +3150,53 @@ impl Drop for Closing {
 }
 
 /// Execute a command on an open `russh` session, optionally piping `stdin_bytes`
-/// and streaming stdout/stderr lines to `on_line`.
-pub async fn ssh_exec(handle: &russh::client::Handle<SshClientHandler>, what: &str, command: &str, path: LinePath, stdin_bytes: Option<&[u8]>, timeout: Duration, mut on_line: impl FnMut(&str)) -> Result<ExecOutput, String> {
+/// and streaming stdout/stderr lines to `on_line`. (A host that closes the channel without an
+/// exit status is read as 0: what a bridge answered is read from its line.)
+pub async fn ssh_exec(
+    handle: &russh::client::Handle<SshClientHandler>,
+    what: &str,
+    command: &str,
+    path: LinePath,
+    stdin_bytes: Option<&[u8]>,
+    timeout: Duration,
+    on_line: impl FnMut(&str),
+) -> Result<ExecOutput, String> {
+    ssh_run(handle, what, command, path, stdin_bytes, timeout, on_line).await.map(|(out, _)| out)
+}
+
+/// [`ssh_exec`] for a command that must have run to its end (Set Up's and Deprovision's
+/// probes and steps): one whose channel closed with no exit status is an error. Its shell was
+/// killed, or the connection went, so what it printed may be cut off and the rest not done.
+pub async fn ssh_exec_to_end(
+    handle: &russh::client::Handle<SshClientHandler>,
+    what: &str,
+    command: &str,
+    path: LinePath,
+    stdin_bytes: Option<&[u8]>,
+    timeout: Duration,
+    on_line: impl FnMut(&str),
+) -> Result<ExecOutput, String> {
+    match ssh_run(handle, what, command, path, stdin_bytes, timeout, on_line).await? {
+        (out, true) => Ok(out),
+        (_, false) => Err(cut_off()),
+    }
+}
+
+/// What a command that was cut off is said to have done.
+pub(crate) fn cut_off() -> String {
+    olo_kit::en!("the command on the host was cut off before it finished").into()
+}
+
+/// [`ssh_exec`], and whether the host said how the command ended.
+async fn ssh_run(
+    handle: &russh::client::Handle<SshClientHandler>,
+    what: &str,
+    command: &str,
+    path: LinePath,
+    stdin_bytes: Option<&[u8]>,
+    timeout: Duration,
+    mut on_line: impl FnMut(&str),
+) -> Result<(ExecOutput, bool), String> {
     let mut channel = Closing::new(handle.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
     exec_line(&channel, what, command, path).await?;
 
@@ -3186,7 +3231,7 @@ pub async fn ssh_exec(handle: &russh::client::Handle<SshClientHandler>, what: &s
     }
     let stdout = stdout.finish(&mut on_line);
     let stderr = stderr.finish(&mut on_line);
-    Ok(ExecOutput { exit_code: exit_code.unwrap_or(0), stdout, stderr })
+    Ok((ExecOutput { exit_code: exit_code.unwrap_or(0), stdout, stderr }, exit_code.is_some()))
 }
 
 /// The daemon's reply in what a bridge started for one request said: its first line.
@@ -5143,6 +5188,23 @@ pub(crate) mod test_rpc {
             }
         });
         Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user: dana_user(), next_id: Arc::default(), wait: ANSWER_WAIT })
+    }
+
+    /// A host that closes a command's channel with no exit status (its shell killed, or the
+    /// connection going) was read as one whose command went well: Set Up called a step done
+    /// that wasn't, and planned from half a look. A bridge's answer is its line, and stands.
+    #[test]
+    fn a_command_that_ends_without_an_exit_status_did_not_go_well_for_set_up() {
+        let ctrl = MockRpcController::new();
+        let conn = ssh_conn(ctrl.clone());
+        let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = &*conn else { unreachable!() };
+        let half = || *ctrl.stdout.lock().unwrap() = Some(vec![b"OS=Linux\n".to_vec()]);
+        half();
+        let got = rt.block_on(ssh_exec_to_end(ssh, "This step", "look", LinePath::SystemFirst, None, SSH_ANSWER_WAIT, |_| {}));
+        assert_eq!(got.map(|o| o.stdout), Err("the command on the host was cut off before it finished".to_owned()));
+        half();
+        let got = rt.block_on(ssh_exec(ssh, "Reading the reply", "bridge", LinePath::Account, None, SSH_ANSWER_WAIT, |_| {})).unwrap();
+        assert_eq!((got.exit_code, got.stdout.as_str()), (0, "OS=Linux\n"));
     }
 
     #[test]

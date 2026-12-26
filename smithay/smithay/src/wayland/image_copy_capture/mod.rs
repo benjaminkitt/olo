@@ -248,6 +248,13 @@ impl IsAlive for SessionRef {
 }
 
 impl SessionRef {
+    /// Whether the client has destroyed this session and none of its
+    /// frames is still to come: destroying a session "doesn't affect
+    /// ext_image_copy_capture_frame_v1 objects created by this object".
+    pub fn has_ended(&self) -> bool {
+        !self.obj.is_alive() && no_frame_to_come(&self.inner.lock().unwrap().active_frame)
+    }
+
     /// Update the buffer constraints for this session.
     ///
     /// This sends the constraint events to the client and stores them
@@ -336,11 +343,12 @@ impl Drop for Session {
     fn drop(&mut self) {
         let mut inner = self.0.inner.lock().unwrap();
 
-        if !self.0.obj.is_alive() || inner.stopped {
+        if inner.stopped {
             return;
         }
 
-        // Fail the active frame
+        // Fail the active frame, which outlives a session the client has
+        // destroyed
         if let Some(frame) = inner.active_frame.take() {
             frame
                 .inner
@@ -376,7 +384,9 @@ impl Session {
 /// Inner state for a cursor capture session.
 #[derive(Debug)]
 struct CursorSessionInner {
-    session_obj: Option<ExtImageCopyCaptureSessionV1>,
+    /// The capture session the client has asked for (once at most). Weak:
+    /// its user data holds this.
+    session_obj: Option<Weak<ExtImageCopyCaptureSessionV1>>,
     stopped: bool,
     constraints: Option<BufferConstraints>,
     source: ImageCaptureSource,
@@ -398,6 +408,12 @@ impl CursorSessionInner {
             active_frame: None,
             pointer,
         }
+    }
+
+    /// The capture session, unless the client has destroyed it. It
+    /// outlives the cursor session it was asked of.
+    fn capture_session(&self) -> Option<ExtImageCopyCaptureSessionV1> {
+        self.session_obj.as_ref()?.upgrade().ok()
     }
 }
 
@@ -422,15 +438,22 @@ impl IsAlive for CursorSessionRef {
 }
 
 impl CursorSessionRef {
+    /// Whether the client has destroyed this session and its capture
+    /// session, and no frame is still to come.
+    pub fn has_ended(&self) -> bool {
+        let inner = self.inner.lock().unwrap();
+        !self.obj.is_alive() && inner.capture_session().is_none() && no_frame_to_come(&inner.active_frame)
+    }
+
     /// Update the buffer constraints for cursor capture.
     pub fn update_constraints(&self, constraints: BufferConstraints) {
         let mut inner = self.inner.lock().unwrap();
 
-        if !self.obj.is_alive() || inner.stopped {
+        if inner.stopped {
             return;
         }
 
-        if let Some(session_obj) = inner.session_obj.as_ref() {
+        if let Some(session_obj) = inner.capture_session() {
             session_obj.buffer_size(constraints.size.w as u32, constraints.size.h as u32);
             for fmt in &constraints.shm {
                 session_obj.shm_format(*fmt);
@@ -554,11 +577,11 @@ impl Drop for CursorSession {
     fn drop(&mut self) {
         let mut inner = self.0.inner.lock().unwrap();
 
-        if !self.0.obj.is_alive() || inner.stopped {
+        if inner.stopped {
             return;
         }
 
-        if let Some(session_obj) = inner.session_obj.as_ref() {
+        if let Some(session_obj) = inner.capture_session() {
             session_obj.stopped();
         }
         inner.constraints.take();
@@ -670,6 +693,16 @@ impl FrameRef {
     pub fn has_failed(&self) -> bool {
         self.inner.lock().unwrap().failed.is_some()
     }
+
+    /// Whether this frame is ready or has failed.
+    fn has_ended(&self) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.ready || inner.failed.is_some()
+    }
+}
+
+fn no_frame_to_come(active: &Option<FrameRef>) -> bool {
+    active.as_ref().is_none_or(FrameRef::has_ended)
 }
 
 /// An owned capture frame.
@@ -838,7 +871,8 @@ pub trait ImageCopyCaptureHandler:
         let _ = session;
     }
 
-    /// Called when a cursor session is destroyed.
+    /// Called when a cursor session is destroyed, and when the capture
+    /// session made from it is.
     ///
     /// Note: Destruction might happen explicitly by the client, or implicitly
     /// when the client quits. In case of implicit destruction the order the
@@ -940,10 +974,13 @@ impl ImageCopyCaptureState {
         &self.cursor_sessions
     }
 
-    /// Clean up dead sessions.
+    /// Forget the sessions that have ended ([`SessionRef::has_ended`]).
+    /// One that is only stopped stays: a destroyed frame is cleared from
+    /// the sessions listed here, and in any other the client's next frame
+    /// would be refused as a duplicate.
     pub fn cleanup(&mut self) {
-        self.sessions.retain(|s| s.alive());
-        self.cursor_sessions.retain(|s| s.alive());
+        self.sessions.retain(|s| !s.has_ended());
+        self.cursor_sessions.retain(|s| !s.has_ended());
     }
 }
 
@@ -1183,6 +1220,22 @@ where
             _ => unreachable!(),
         }
     }
+
+    fn destroyed(
+        &self,
+        state: &mut D,
+        _client: wayland_server::backend::ClientId,
+        _resource: &ExtImageCopyCaptureSessionV1,
+    ) {
+        let sessions = &state.image_copy_capture_state().cursor_sessions;
+        let session_ref = sessions
+            .iter()
+            .find(|s| Arc::ptr_eq(&s.inner, &self.inner))
+            .cloned();
+        if let Some(session_ref) = session_ref {
+            state.cursor_session_destroyed(session_ref);
+        }
+    }
 }
 
 impl<D> Dispatch2<ExtImageCopyCaptureCursorSessionV1, D> for CursorSessionData
@@ -1193,7 +1246,7 @@ where
         &self,
         _state: &mut D,
         _client: &Client,
-        _resource: &ExtImageCopyCaptureCursorSessionV1,
+        resource: &ExtImageCopyCaptureCursorSessionV1,
         request: ext_image_copy_capture_cursor_session_v1::Request,
         _dh: &DisplayHandle,
         data_init: &mut DataInit<'_, D>,
@@ -1203,7 +1256,10 @@ where
                 let mut inner = self.inner.lock().unwrap();
 
                 if inner.session_obj.is_some() {
-                    // Protocol error: only one session allowed
+                    resource.post_error(
+                        ext_image_copy_capture_cursor_session_v1::Error::DuplicateSession,
+                        "get_capture_session sent twice",
+                    );
                     return;
                 }
 
@@ -1237,7 +1293,7 @@ where
                     obj.done();
                 }
 
-                inner.session_obj = Some(obj);
+                inner.session_obj = Some(obj.downgrade());
             }
             ext_image_copy_capture_cursor_session_v1::Request::Destroy => {}
             _ => unreachable!(),
@@ -1303,10 +1359,15 @@ where
 
                 {
                     let mut inner = self.inner.lock().unwrap();
-                    if inner.capture_requested || inner.failed.is_some() {
+                    if inner.capture_requested {
                         return;
                     }
                     inner.capture_requested = true;
+                    // Its session stopped before this request.
+                    if let Some(reason) = inner.failed {
+                        resource.failed(reason);
+                        return;
+                    }
 
                     let buffer = match inner.buffer.as_ref() {
                         Some(b) => b,
@@ -1324,8 +1385,8 @@ where
                             }
                         }
                         None => {
-                            // Session was never properly initialized
-                            inner.fail(resource, FailureReason::BufferConstraints);
+                            // Only a stopped session has none
+                            inner.fail(resource, FailureReason::Stopped);
                             return;
                         }
                     }

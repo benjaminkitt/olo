@@ -131,6 +131,21 @@ impl Para {
         }
     }
 
+    /// The bytes of the text in each row, from the top. None where the
+    /// glyphs aren't in the text's order (a right-to-left script): what a
+    /// row shows isn't one range of the text then.
+    pub fn rows(&self) -> Option<Vec<std::ops::Range<usize>>> {
+        let mut rows = Vec::new();
+        for (p, (start, _)) in self.lines.iter().zip(self.tops()) {
+            if !p.unwrapped_layout.runs.iter().flat_map(|run| &run.glyphs).is_sorted_by_key(|glyph| glyph.index) {
+                return None;
+            }
+            let starts = row_starts(p);
+            rows.extend(starts.iter().enumerate().map(|(r, &s)| start + s..start + starts.get(r + 1).copied().unwrap_or(p.len())));
+        }
+        Some(rows)
+    }
+
     /// The byte of the text under `q` (from the text's top left), if any.
     pub fn index_at(&self, q: Point<Pixels>) -> Option<usize> {
         for (p, (start, y)) in self.lines.iter().zip(self.tops()) {

@@ -9,7 +9,12 @@
 //! where a recording's encoder failed and another went on) are copied as
 //! they are.
 
-use std::{fs::File, io::BufReader, path::Path};
+use std::{
+    fs::File,
+    io::BufReader,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use crate::{Mp4, aac};
 
@@ -23,6 +28,25 @@ pub struct Trimmed {
 
 /// `src` from `start` to `end` seconds, into `dst`.
 pub fn trim(src: &Path, dst: &Path, start: f64, end: f64) -> Result<Trimmed, String> {
+    trim_with(src, start, end, &AtomicBool::new(false), |w, h, scale, entry| Mp4::copying(dst, w, h, scale, entry)).map(|(made, _)| made)
+}
+
+/// Like [`trim`], writing to an empty file the caller has open for writing.
+/// Returns the same file, complete and synced. On failure or cancellation
+/// the caller discards the draft.
+pub fn trim_into(src: &Path, out: File, start: f64, end: f64, cancel: &AtomicBool) -> Result<(Trimmed, File), String> {
+    trim_with(src, start, end, cancel, |w, h, scale, entry| {
+        let codec = entry.get(4..8).and_then(crate::Codec::of_entry).unwrap_or_default();
+        let mut mp4 = Mp4::create_in(out, w, h, scale, codec)?;
+        mp4.next_entry(entry)?;
+        Ok(mp4)
+    })
+}
+
+/// Wait for a usable key frame before creating or truncating a destination.
+fn trim_with(src: &Path, start: f64, end: f64, cancel: &AtomicBool, create: impl FnOnce(u32, u32, u32, Vec<u8>) -> std::io::Result<Mp4>) -> Result<(Trimmed, File), String> {
+    let check = || if cancel.load(Ordering::Relaxed) { Err("cancelled") } else { Ok(()) };
+    check()?;
     if !(start >= 0.0 && end > start) {
         return Err("the end must come after the start".into());
     }
@@ -51,6 +75,7 @@ pub fn trim(src: &Path, dst: &Path, start: f64, end: f64) -> Result<Trimmed, Str
     let to_ticks = (end * f64::from(vscale)).round() as u64;
     let mut samples = Vec::new();
     for i in 1..=vcount {
+        check()?;
         let Some(s) = r.read_sample(vt, i).map_err(|e| e.to_string())? else { break };
         if s.rendering_offset != 0 {
             return Err("this video's frames are reordered (B-frames): it can't be trimmed without encoding it again".into());
@@ -76,7 +101,8 @@ pub fn trim(src: &Path, dst: &Path, start: f64, end: f64) -> Result<Trimmed, Str
     let Some((first_i, first)) = samples.first() else { return Err("nothing between the start and the end".into()) };
     let lead = from_ticks.saturating_sub(first.start_time).min(u64::from(u32::MAX)) as u32;
     let mut entry_now = entry_of(*first_i);
-    let mut mp4 = Mp4::copying(dst, w, h, vscale, entry_now.clone()).map_err(|e| e.to_string())?;
+    check()?;
+    let mut mp4 = create(w, h, vscale, entry_now.clone()).map_err(|e| e.to_string())?;
     // (A trim of Olo's recording is one too.)
     if crate::made_by_olo(src) {
         mp4.mark_olo();
@@ -97,6 +123,7 @@ pub fn trim(src: &Path, dst: &Path, start: f64, end: f64) -> Result<Trimmed, Str
             mp4.with_sound(&track, rate, *bitrate);
             let mut aus = Vec::new();
             for i in a0..a1 {
+                check()?;
                 if let Some(s) = r.read_sample(*at, i as u32 + 1).map_err(|e| e.to_string())? {
                     aus.push(s.bytes.to_vec());
                 }
@@ -111,6 +138,7 @@ pub fn trim(src: &Path, dst: &Path, start: f64, end: f64) -> Result<Trimmed, Str
     let mut sound = audio_samples.into_iter();
     let per = sound.len().div_ceil(n.max(1)).max(1);
     for (k, (i, s)) in samples.iter().enumerate() {
+        check()?;
         let shown_till = (s.start_time + u64::from(s.duration)).min(to_ticks);
         let duration = shown_till.saturating_sub(s.start_time).max(1) as u32;
         // (Another encoder's stream from here: its entry too.)
@@ -120,15 +148,19 @@ pub fn trim(src: &Path, dst: &Path, start: f64, end: f64) -> Result<Trimmed, Str
         }
         mp4.add_sample(&s.bytes, k == 0 || s.is_sync, duration).map_err(|e| e.to_string())?;
         for au in sound.by_ref().take(per) {
+            check()?;
             mp4.add_sound(&au).map_err(|e| e.to_string())?;
         }
     }
     for au in sound {
+        check()?;
         mp4.add_sound(&au).map_err(|e| e.to_string())?;
     }
+    check()?;
     mp4.start_at(lead);
-    mp4.finish().map_err(|e| e.to_string())?;
-    Ok(Trimmed { seconds: end - start, frames: n, sound: has_sound })
+    let file = mp4.finish_file().map_err(|e| e.to_string())?;
+    check()?;
+    Ok((Trimmed { seconds: end - start, frames: n, sound: has_sound }, file))
 }
 
 /// The video track's first sample entry (the whole box: `avc1`, `hvc1`,
@@ -284,22 +316,24 @@ mod tests {
     use super::*;
     use crate::{H264, Order};
 
-    /// Four seconds, a picture a second (its shade the second), a key frame
-    /// every two: trimmed from 1.5 to 3.2 s, read back.
-    #[test]
-    fn a_recording_trimmed() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-trim-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let (src, dst) = (dir.join("r.mp4"), dir.join("t.mp4"));
+    /// Four seconds, a picture a second and a key frame every two seconds.
+    fn recording(src: &Path) {
         let (w, h) = (64u32, 48u32);
         let mut enc = H264::new(w, h, 1).unwrap();
-        let mut mp4 = Mp4::create(&src, w, h, 1000).unwrap();
+        let mut mp4 = Mp4::create(src, w, h, 1000).unwrap();
         for i in 0..4u8 {
             let px: Vec<u8> = (0..w * h).flat_map(|_| [i * 60, i * 60, i * 60, 255]).collect();
             let (bits, key) = enc.encode(&px, w as usize * 4, Order::Bgra).unwrap();
             mp4.add(&bits, key, 1000).unwrap();
         }
         mp4.finish().unwrap();
+    }
+
+    #[test]
+    fn a_recording_trimmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("r.mp4"), dir.path().join("t.mp4"));
+        recording(&src);
         let t = trim(&src, &dst, 1.5, 3.2).unwrap();
         assert!(t.frames >= 3, "{t:?}");
         let f = std::fs::File::open(&dst).unwrap();
@@ -312,11 +346,32 @@ mod tests {
         assert!(starts.get(&1).is_some_and(|&s| s == 500 || s == 1500), "{starts:?}");
         assert!((1650..=1750).contains(&r.duration().as_millis()), "{:?}", r.duration());
         assert!(v.sample_count() >= 3);
-        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trim_into_keeps_writing_the_open_file_when_its_name_changes() {
+        use std::os::fd::AsRawFd as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        recording(&path("input"));
+        let expected = trim(&path("input"), &path("expected"), 1.5, 3.2).unwrap();
+        let out = File::create_new(path("draft")).unwrap();
+        let fd = out.as_raw_fd();
+        std::fs::rename(path("draft"), path("moved")).unwrap();
+        std::fs::write(path("draft"), b"other file").unwrap();
+        let (made, file) = trim_into(&path("input"), out, 1.5, 3.2, &AtomicBool::new(false)).unwrap();
+        assert_eq!(file.as_raw_fd(), fd);
+        assert_eq!(made, expected);
+        assert_eq!(std::fs::read(path("moved")).unwrap(), std::fs::read(path("expected")).unwrap());
+        assert_eq!(std::fs::read(path("draft")).unwrap(), b"other file");
     }
 
     #[test]
     fn refuses_backwards() {
-        assert!(trim(Path::new("/nonexistent"), Path::new("/tmp/x"), 3.0, 1.0).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let dst = dir.path().join("saved.mp4");
+        std::fs::write(&dst, b"earlier copy").unwrap();
+        assert!(trim(&dir.path().join("missing"), &dst, 3.0, 1.0).is_err());
+        assert_eq!(std::fs::read(dst).unwrap(), b"earlier copy");
     }
 }

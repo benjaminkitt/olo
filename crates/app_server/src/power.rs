@@ -85,6 +85,18 @@ pub mod keys {
     /// (apps/camera-key); app_server takes the key and shows what came of
     /// it. An ASUS laptop's sends KEY_CAMERA instead (asus_keys.rs).
     pub const CAMERA_ACCESS_TOGGLE: u32 = 589;
+    /// The playback keys, on an Apple keyboard's F7 to F9, a Logitech MX
+    /// Keys' F8 to F10 and most other keyboards. In the person's session
+    /// each goes to a player on the session bus
+    /// (`olo_system::media::Remote`).
+    pub const NEXT_SONG: u32 = 163;
+    pub const PLAY_PAUSE: u32 = 164;
+    pub const PREVIOUS_SONG: u32 = 165;
+    /// A Bluetooth headset's stop, play and pause, as BlueZ passes them
+    /// on (AVRCP), and the same keys on some keyboards.
+    pub const STOP_CD: u32 = 166;
+    pub const PLAY_CD: u32 = 200;
+    pub const PAUSE_CD: u32 = 201;
 
     /// The keys for the computer's own hardware: the built-in display's
     /// backlight, the keyboard's light, the radios, the cameras and
@@ -96,7 +108,8 @@ pub mod keys {
     /// only, so the device's press showed an outcome for a press it never
     /// saw. The volume and microphone keys still work for the device:
     /// they change the session's sound settings, which Deskbar's sound
-    /// menu changes for the device as well.
+    /// menu changes for the device as well. So do the playback keys,
+    /// which play and pause the session's players.
     pub const THE_COMPUTERS: [u32; 8] = [BRIGHTNESS_DOWN, BRIGHTNESS_UP, KBD_TOGGLE, KBD_DOWN, KBD_UP, RFKILL, SLEEP, CAMERA_ACCESS_TOGGLE];
 }
 
@@ -138,7 +151,48 @@ enum Job {
     /// with the cameras as they are.
     CameraUnserved,
     /// Look for brightness controls for these connectors.
-    FindDisplays(Vec<String>),
+    FindDisplays(Vec<BrightnessOutput>),
+}
+
+/// The kernel identifies a connector by both its card and its name.
+/// Its Wayland name can have a suffix to distinguish two cards.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct DrmConnector {
+    pub card: u32,
+    pub name: String,
+}
+
+impl DrmConnector {
+    pub(crate) fn edid_bytes(&self) -> Option<Vec<u8>> {
+        let path = format!("/sys/class/drm/card{}-{}/edid", self.card, self.name);
+        std::fs::read(path).ok().filter(|b| b.len() >= 128)
+    }
+
+    pub(crate) fn edid(&self) -> Option<olo_system::edid::Edid> {
+        olo_system::edid::parse(&self.edid_bytes()?)
+    }
+}
+
+/// The output name used in settings, and its connector on a DRM seat.
+type BrightnessOutput = (String, Option<DrmConnector>);
+
+#[derive(PartialEq)]
+enum PrimaryPanel {
+    Automatic,
+    Output(String),
+    /// The marked panel is away. Another card can still have a panel
+    /// with the same kernel connector name.
+    Absent,
+}
+
+impl PrimaryPanel {
+    fn matches(&self, connector: &str) -> bool {
+        match self {
+            Self::Automatic => is_internal(connector),
+            Self::Output(name) => name == connector,
+            Self::Absent => false,
+        }
+    }
 }
 
 /// A display with its own brightness control, separate from the default.
@@ -261,7 +315,7 @@ pub struct Power {
     kept_from_sleep_at: Option<Instant>,
     /// A local rule can name the default brightness target. This does
     /// not change which screens are physically built in.
-    primary: Option<String>,
+    primary: PrimaryPanel,
     backlight: Option<Control>,
     /// Perceived brightness, 0–1 (simulated when there is no backlight to drive).
     pub brightness: Option<f32>,
@@ -288,6 +342,9 @@ pub struct Power {
     /// Whether the camera service's outcomes are followed
     /// (`watch_camera`).
     camera_watched: bool,
+    /// Where the playback keys' commands go: the session bus's players
+    /// (session only; a test gives it a bus of its own).
+    pub(crate) media: Option<olo_system::media::Remote>,
     /// The presence sensor: the channel its watcher tells the loop on
     /// (the session's), the watcher's stop while it watches (only while
     /// a setting wants it), what it said last, and since when the person
@@ -305,7 +362,7 @@ pub struct Power {
     pub(crate) displays_found: Option<calloop::channel::Channel<Displays>>,
     others: Vec<DisplayLevel>,
     /// The connectors when we last looked, and since when they are so.
-    looked: (Vec<String>, Instant),
+    looked: (Vec<BrightnessOutput>, Instant),
     /// A brightness changed and is yet to be saved.
     unsaved: bool,
 }
@@ -371,7 +428,7 @@ impl Power {
             keep_awake: Vec::new(),
             keep_from_sleep: Vec::new(),
             kept_from_sleep_at: None,
-            primary: None,
+            primary: PrimaryPanel::Automatic,
             backlight: (!is_session).then_some(Control::Simulated),
             brightness: (!is_session).then_some(1.0),
             keyboard,
@@ -384,6 +441,7 @@ impl Power {
             airplane: false,
             camera_off: false,
             camera_watched: false,
+            media: is_session.then(olo_system::media::Remote::session).flatten(),
             presence_tx,
             presence_rx,
             presence_stop: None,
@@ -414,7 +472,7 @@ impl Power {
     }
 
     pub(crate) fn default_panel(&self, connector: &str) -> bool {
-        self.primary.as_deref().map_or_else(|| is_internal(connector), |name| name == connector)
+        self.primary.matches(connector)
     }
 
     pub(crate) fn brightness_for(&self, connector: &str) -> Option<f32> {
@@ -633,23 +691,31 @@ impl Control {
 /// The worker supplies the default panel and the independent controls
 /// together. Only the power worker opens devices.
 pub(crate) struct Displays {
-    connectors: Vec<String>,
-    primary: Option<String>,
+    connectors: Vec<BrightnessOutput>,
+    primary: PrimaryPanel,
     backlight: Option<Control>,
     others: Vec<DisplayLevel>,
 }
 
 impl Displays {
-    fn backlights(connectors: Vec<String>, lights: Backlights) -> Self {
-        let primary = lights.primary_connector().map(str::to_owned);
-        let present = primary.as_ref().map_or_else(|| connectors.iter().any(|name| is_internal(name)), |main| connectors.contains(main));
-        let backlight = lights.internal().filter(|b| present && b.level().is_some()).map(|b| Control::Backlight(Arc::new(b.clone())));
+    fn backlights(connectors: Vec<BrightnessOutput>, lights: Backlights) -> Self {
+        let panels = connectors.iter().filter(|(name, _)| is_internal(name)).map(|(name, drm)| (name.as_str(), drm.as_ref().map(|port| (port.card, port.name.as_str()))));
+        let marked = lights.primary_connector().is_some();
+        let (primary, backlight) = match lights.internal_for(panels) {
+            Some((name, b)) => (PrimaryPanel::Output(name.to_owned()), b.level().map(|_| Control::Backlight(Arc::new(b.clone())))),
+            None if marked => (PrimaryPanel::Absent, None),
+            None => (PrimaryPanel::Automatic, None),
+        };
         let mut others = Vec::new();
-        for name in &connectors {
-            if is_internal(name) && primary.as_ref().is_none_or(|main| main == name) {
+        for (name, drm) in &connectors {
+            if is_internal(name) && (!marked || primary.matches(name)) {
                 continue;
             }
-            if let Some(b) = lights.for_connector(name)
+            let light = match drm {
+                Some(port) => lights.for_output(name, port.card, &port.name),
+                None => lights.for_connector(name),
+            };
+            if let Some(b) = light
                 && let Some(level) = b.level()
             {
                 others.push(DisplayLevel { output: name.clone(), level, control: Control::Backlight(Arc::new(b.clone())) });
@@ -662,11 +728,11 @@ impl Displays {
     /// Studio Display accepts USB writes without changing the picture.
     fn add_monitors(&mut self, warned: &mut std::collections::HashSet<std::path::PathBuf>) {
         let mut monitors: Option<Vec<olo_system::hid_monitor::HidMonitor>> = None;
-        for name in &self.connectors {
+        for (name, drm) in &self.connectors {
             if is_internal(name) || self.others.iter().any(|e| &e.output == name) {
                 continue;
             }
-            let Some(maker) = olo_system::edid::for_connector(name).map(|e| e.maker) else { continue };
+            let Some(maker) = drm.as_ref().and_then(DrmConnector::edid).map(|e| e.maker) else { continue };
             let monitors = monitors.get_or_insert_with(olo_system::hid_monitor::all);
             let Some(i) = monitors.iter().position(|m| m.edid_vendor() == Some(maker.as_str())) else { continue };
             let m = monitors.remove(i);
@@ -833,12 +899,15 @@ impl<B: Backend> AnvilState<B> {
             if now.refresh <= 60_000 {
                 return;
             }
-            let Some(capped) = panel.modes().into_iter().filter(|m| m.size == now.size && m.refresh <= 60_000).max_by_key(|m| m.refresh) else { return };
+            // (A viewer's own size is listed only at the rate it has now.)
+            let at_60 = smithay::output::Mode { refresh: 60_000, ..now };
+            let listed = panel.modes().into_iter().filter(|m| m.size == now.size && m.refresh <= 60_000).max_by_key(|m| m.refresh);
+            let Some(capped) = listed.or_else(|| self.backend_data.supports_mode(&panel, at_60).then_some(at_60)) else { return };
             self.power.panel_before_saver = Some(now);
             capped
         } else {
             let Some(previous) = self.power.panel_before_saver.take() else { return };
-            if !panel.modes().contains(&previous) {
+            if !self.backend_data.supports_mode(&panel, previous) {
                 return;
             }
             previous
@@ -851,8 +920,10 @@ impl<B: Backend> AnvilState<B> {
         }
     }
 
+    /// Cap the chosen mode during Saver and restore it when Saver ends.
     pub fn panel_mode_chosen(&mut self, mode: smithay::output::Mode) {
         self.power.panel_before_saver = self.limits_refresh().then_some(mode);
+        self.apply_saver_refresh();
     }
 
     /// Watch the presence sensor while a setting wants it (locking when
@@ -1542,12 +1613,12 @@ impl<B: Backend> AnvilState<B> {
     /// Start discovery when a display arrives, then retry on the existing
     /// power ticks while USB devices and udev records catch up.
     pub(crate) fn discover_brightness(&mut self) {
-        let mut names: Vec<String> = self.connected_outputs().map(|o| o.name()).collect();
+        let mut names: Vec<_> = self.connected_outputs().map(|o| (o.name(), o.user_data().get::<DrmConnector>().cloned())).collect();
         names.sort();
         if names == self.power.looked.0 {
             return;
         }
-        self.power.others.retain(|e| names.contains(&e.output));
+        self.power.others.retain(|e| names.iter().any(|(name, _)| *name == e.output));
         self.power.looked = (names, Instant::now());
         self.apply_saver_refresh();
         self.find_brightness();
@@ -1560,8 +1631,10 @@ impl<B: Backend> AnvilState<B> {
         } else {
             // Name the simulated panel too, so discovery restores its
             // saved level when a headless session reloads.
-            let primary = connectors.iter().find(|name| is_internal(name)).cloned();
-            let others = connectors.iter().filter(|name| Some(*name) != primary.as_ref()).map(|name| DisplayLevel { output: name.clone(), level: 1.0, control: Control::Simulated }).collect();
+            let names = connectors.iter().map(|(name, _)| name);
+            let primary = names.clone().find(|name| is_internal(name)).cloned();
+            let others = names.filter(|name| Some(*name) != primary.as_ref()).map(|name| DisplayLevel { output: name.clone(), level: 1.0, control: Control::Simulated }).collect();
+            let primary = primary.map_or(PrimaryPanel::Automatic, PrimaryPanel::Output);
             self.displays_found(Displays { connectors, primary, backlight: Some(Control::Simulated), others });
         }
     }
@@ -1688,14 +1761,33 @@ impl<B: Backend> AnvilState<B> {
         self.power_changed();
     }
 
-    /// Brightness and volume keys. True if `key` was one (then it is not
-    /// passed to clients; both press and release are taken).
+    /// Brightness, volume and playback keys, and the keys that open a
+    /// program. True if `key` was one (then it is not passed to clients;
+    /// both press and release are taken).
     pub fn media_key(&mut self, key: u32, pressed: bool) -> bool {
         // (While a remote device has the session, the computer's own
         // keyboard reaches nothing: these keys are the device's, or a
         // program's synthetic ones.)
         if self.remote_desktop.holds() && keys::THE_COMPUTERS.contains(&key) {
             return true;
+        }
+        if self.playback_key(key, pressed) {
+            return true;
+        }
+        // The keys that open a program (or the overview) open nothing where
+        // programs mustn't open (`program_key_live`). The others,
+        // brightness, volume and the playback keys, are as useful there.
+        let opens_a_program = matches!(key, keys::SWITCH_VIDEO_MODE | keys::EMOJI_PICKER | keys::NOTIFICATION_CENTER | keys::SCALE | keys::SEARCH | keys::CONFIG | keys::FILE);
+        // One of these goes to a program that captured the keyboard, as its
+        // letters do. So does its release, wherever the keyboard is by then.
+        if opens_a_program && (pressed && self.keymap.captured() || self.keymap.is_held(&[key])) {
+            return false;
+        }
+        // (Release keyboard capture can't be on one of the others, as it
+        // would never work: `shortcuts::release_keys` knows them by the
+        // same list.)
+        if !opens_a_program && !olo_protocol::shortcuts::HARDWARE_KEYS.contains(&key) {
+            return false;
         }
         let action: fn(&mut Self) = match key {
             keys::BRIGHTNESS_UP => |s| s.step_brightness(STEP),
@@ -1735,10 +1827,6 @@ impl<B: Backend> AnvilState<B> {
             },
             _ => return false,
         };
-        // The keys that open a program (or the overview) open nothing where
-        // programs mustn't open (`program_key_live`). The others,
-        // brightness and volume, are as useful there.
-        let opens_a_program = matches!(key, keys::SWITCH_VIDEO_MODE | keys::EMOJI_PICKER | keys::NOTIFICATION_CENTER | keys::SCALE | keys::SEARCH | keys::CONFIG | keys::FILE);
         if pressed && opens_a_program {
             // (A group of shortcuts waiting for its second key waits no
             // more: the key was no part of it.)
@@ -1746,6 +1834,29 @@ impl<B: Backend> AnvilState<B> {
         }
         if pressed && (!opens_a_program || self.program_key_live(key)) {
             action(self);
+        }
+        true
+    }
+
+    /// A playback key's command, sent to the player it is for. True if
+    /// `key` was one and was taken. Outside the person's session no player
+    /// is followed, because a headless screen without a bus of its own
+    /// shares the person's bus, and a key there would stop their music.
+    /// The window with the keyboard gets the key there.
+    fn playback_key(&self, key: u32, pressed: bool) -> bool {
+        use olo_system::media::Command;
+        let command = match key {
+            keys::PLAY_PAUSE => Command::PlayPause,
+            keys::PLAY_CD => Command::Play,
+            keys::PAUSE_CD => Command::Pause,
+            keys::STOP_CD => Command::Stop,
+            keys::NEXT_SONG => Command::Next,
+            keys::PREVIOUS_SONG => Command::Previous,
+            _ => return false,
+        };
+        let Some(remote) = &self.power.media else { return false };
+        if pressed {
+            remote.send(command);
         }
         true
     }
@@ -2488,7 +2599,7 @@ mod tests {
             // Rescue uses a safe display layout. Clients still edit their own settings.
             let real = state.settings.clone();
             state.settings.display.main = Some(crate::desktop::display_key(&rig.panels[0]));
-            state.rescue = Some(crate::rescue::Rescue { real, workspace: 1, before: Default::default(), since: Instant::now() });
+            state.rescue = Some(crate::rescue::Rescue::new(real, 1, Default::default()));
             state.set_brightness(0.25);
             state.set_output_brightness("DSI-2", 0.625).unwrap();
             let Some(Reply::Settings { settings }) = state.handle_ipc(Request::GetSettings, &conn) else { panic!("missing settings") };
@@ -2567,7 +2678,97 @@ mod tests {
                 assert_eq!(output.brightness, Some(level));
                 assert_eq!(state.settings.display.brightness_for(&output.key, name), level);
             }
+
+            // The other panel keeps its own slider while the default
+            // panel is disconnected.
+            let bottom = names.into_iter().filter(|(name, _)| name == "DSI-1").collect();
+            let found = Displays::backlights(bottom, Backlights::read_from(&class, &data));
+            assert!(found.backlight.is_none());
+            assert_eq!(found.others.iter().map(|d| d.output.as_str()).collect::<Vec<_>>(), ["DSI-1"]);
         });
+    }
+
+    /// Both cards have an eDP-1 backlight. The firmware device on card2
+    /// ranks first and stays in sysfs even when its panel is unplugged.
+    #[cfg(feature = "udev")]
+    fn check_panel_backlights(marked: bool, connected: bool) {
+        use std::fs;
+
+        let mut rig = crate::test_panels::Rig::start();
+        let first = rig.attach("eDP-1");
+        let second = connected.then(|| rig.attach("eDP-1-card2"));
+        rig.detach("DSI-1");
+        rig.detach("DSI-2");
+        let state = &mut rig.state;
+        let root = tempfile::tempdir().unwrap();
+        let class = root.path().join("backlight");
+        fs::create_dir(&class).unwrap();
+        for (card, panel, name, kind, level) in [(0, Some(first), "left", "raw", 0.25), (2, second, "right", "firmware", 0.5)] {
+            let dir = root.path().join(format!("card{card}-eDP-1")).join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("max_brightness"), "256").unwrap();
+            fs::write(dir.join("brightness"), "1").unwrap();
+            fs::write(dir.join("type"), kind).unwrap();
+            std::os::unix::fs::symlink(dir, class.join(name)).unwrap();
+            if let Some(panel) = panel {
+                panel.user_data().insert_if_missing(|| DrmConnector { card, name: "eDP-1".into() });
+                state.settings.display.config_mut(&crate::desktop::display_key(&panel), &panel.name()).brightness = Some(level);
+            }
+        }
+        if marked {
+            fs::write(root.path().join("+backlight:right"), "E:OLO_INTERNAL=1\n").unwrap();
+        }
+        let (tx, rx) = channel();
+        state.power.jobs = Some(tx);
+        state.discover_brightness();
+        let Job::FindDisplays(names) = rx.try_recv().unwrap() else { panic!("expected display discovery") };
+        state.displays_found(Displays::backlights(names, Backlights::read_from(&class, root.path())));
+        let writes = || {
+            rx.try_iter()
+                .map(|job| match job {
+                    Job::Brightness(b, raw) => (b.name.clone(), raw),
+                    _ => panic!("unexpected power job"),
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut restored = writes();
+        restored.sort();
+        let mut expected = vec![("left".to_owned(), 16)];
+        if connected {
+            expected.push(("right".to_owned(), 64));
+        }
+        assert_eq!(restored, expected);
+        assert_eq!(state.power.brightness_for("eDP-1"), Some(0.25));
+        assert_eq!(state.power.default_panel("eDP-1"), !marked);
+        state.set_output_brightness("eDP-1", 0.75).unwrap();
+        assert_eq!(writes(), [("left".into(), 144)]);
+        if connected {
+            assert!(state.power.default_panel("eDP-1-card2"));
+            state.set_output_brightness("eDP-1-card2", 0.25).unwrap();
+            assert_eq!(writes(), [("right".into(), 16)]);
+        } else if marked {
+            assert_eq!(state.power_status().brightness, None);
+            state.set_brightness(0.5);
+            assert!(writes().is_empty());
+        }
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn two_cards_keep_their_own_panel_backlights() {
+        crate::test_panels::isolated("power::tests::two_cards_keep_their_own_panel_backlights", || check_panel_backlights(true, true));
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn unplugging_the_marked_panel_keeps_the_other_cards_slider() {
+        crate::test_panels::isolated("power::tests::unplugging_the_marked_panel_keeps_the_other_cards_slider", || check_panel_backlights(true, false));
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn an_unmarked_backlight_must_belong_to_a_connected_panel() {
+        crate::test_panels::isolated("power::tests::an_unmarked_backlight_must_belong_to_a_connected_panel", || check_panel_backlights(false, false));
     }
 
     /// DRM sets the panel colour before the worker can report a backlight.

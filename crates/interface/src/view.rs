@@ -71,6 +71,12 @@ pub trait View: Sized + 'static {
     /// See [`WindowCx::is_window_shown`].
     fn window_shown(&mut self, _shown: bool, _cx: &mut Cx<Self>) {}
 
+    /// The window's keys are all its own now, or no longer: what it asked
+    /// for with [`WindowCx::set_keyboard_capture`] began, paused (another
+    /// window has the keyboard, the screen is locked, the person released
+    /// it) or ended. (For the window's own view.)
+    fn keyboard_captured(&mut self, _on: bool, _cx: &mut Cx<Self>) {}
+
     /// The window is closing (for the window's own view): the last
     /// thing it's told.
     fn window_closing(&mut self, _cx: &mut Cx<Self>) {}
@@ -146,6 +152,7 @@ pub(crate) trait AnyView: 'static {
     fn close_requested(&mut self, id: ViewId, cx: &mut WindowCx) -> bool;
     fn window_activated(&mut self, id: ViewId, active: bool, cx: &mut WindowCx);
     fn window_shown(&mut self, id: ViewId, shown: bool, cx: &mut WindowCx);
+    fn keyboard_captured(&mut self, id: ViewId, on: bool, cx: &mut WindowCx);
     fn window_closing(&mut self, id: ViewId, cx: &mut WindowCx);
     fn displays_changed(&mut self, id: ViewId, cx: &mut WindowCx);
     fn save_state(&mut self, id: ViewId, cx: &mut WindowCx) -> Option<String>;
@@ -186,6 +193,10 @@ impl<V: View> AnyView for V {
 
     fn window_shown(&mut self, id: ViewId, shown: bool, cx: &mut WindowCx) {
         View::window_shown(self, shown, &mut Cx::new(cx, id))
+    }
+
+    fn keyboard_captured(&mut self, id: ViewId, on: bool, cx: &mut WindowCx) {
+        View::keyboard_captured(self, on, &mut Cx::new(cx, id))
     }
 
     fn takes_drops(&self) -> bool {

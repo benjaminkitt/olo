@@ -5,6 +5,7 @@
 
 use std::{collections::HashMap, path::Path};
 
+use olo_system::process::Id;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -250,10 +251,13 @@ fn policy(pid: i32) -> String {
     .into()
 }
 
-/// Everything about `pid` this process may see.
-pub fn read_details(pid: i32) -> Result<Details, String> {
+/// Everything about `process` this one may see.
+pub fn read_details(process: Id) -> Result<Details, String> {
+    let quit = || olo_kit::words::tr("The process has quit.").to_owned();
+    let pid = process.pid;
+    let held = crate::actions::hold(process, &olo_kit::tr!("Process {}", pid)).map_err(|why| why.message)?;
     let dir = Path::new("/proc").join(pid.to_string());
-    let status = read(dir.join("status")).ok_or_else(|| olo_kit::words::tr("The process has quit.").to_owned())?;
+    let status = read(dir.join("status")).ok_or_else(quit)?;
     let mut d = Details {
         pid,
         exe: link(dir.join("exe")),
@@ -344,7 +348,8 @@ pub fn read_details(pid: i32) -> Result<Details, String> {
             d.namespaces.push((kind.into(), theirs));
         }
     }
-    Ok(d)
+    // (All that was by the number: its own only if it still has it.)
+    if held.has_its_number().map_err(|e| e.to_string())? { Ok(d) } else { Err(quit()) }
 }
 
 #[cfg(test)]
@@ -353,7 +358,8 @@ mod tests {
 
     #[test]
     fn reads_itself() {
-        let d = read_details(std::process::id() as i32).unwrap();
+        let me = Id::now(std::process::id() as i32);
+        let d = read_details(me).unwrap();
         assert!(d.exe.is_some() && d.cwd.is_some());
         assert!(!d.threads.is_empty());
         assert!(d.files.as_ref().is_some_and(|f| !f.is_empty()));
@@ -369,7 +375,11 @@ mod tests {
             _ => "Normal",
         };
         assert_eq!(d.policy, ours);
-        assert!(read_details(i32::MAX).is_err());
+        // (Another process that had this one's number, and none at all.)
+        assert!(read_details(Id::new(me.pid, me.start.unwrap() + 1)).is_err());
+        assert!(read_details(Id::new(i32::MAX, 1)).is_err());
+        // (Its number alone: which process that was isn't known.)
+        assert!(read_details(Id { pid: me.pid, start: None }).is_err());
     }
 
     #[test]
