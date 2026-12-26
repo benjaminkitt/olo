@@ -18,3 +18,9 @@ olo-xdg.workspace = true
 tracing.workspace = true
 alacritty_terminal = "0.26"
 libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+# tests/keyboard_capture: an app of someone else's that asks for the keyboard.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }

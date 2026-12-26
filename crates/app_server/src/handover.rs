@@ -1,6 +1,7 @@
-//! The window server saves returning apps, caffeine, rescue and the
-//! simulated power mode in the runtime directory for the next version.
-//! Approval stays out of these files.
+//! The window server saves returning apps, caffeine, rescue, which apps may
+//! capture the keyboard and the simulated power mode in the runtime
+//! directory for the next version. Approval of a program's requests for a
+//! secret stays out of these files.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -22,6 +23,10 @@ struct Handover {
     /// before it, by the display's key.
     #[serde(default)]
     rescue: Option<std::collections::HashMap<String, u32>>,
+    /// What the person answered the apps that asked for the keyboard, for
+    /// as long as each one runs (`keyboard_capture`).
+    #[serde(default)]
+    keyboard_capture: Vec<crate::keyboard_capture::Kept>,
 }
 
 fn paths() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
@@ -47,8 +52,9 @@ impl<B: Backend + 'static> AnvilState<B> {
             caffeinated_until,
             caffeinated_lid,
             rescue: self.rescue.as_ref().map(|r| r.before.clone()),
+            keyboard_capture: self.keyboard_capture_kept(),
         };
-        if h.returning.is_empty() && !h.caffeinated && h.rescue.is_none() && h.simulated_mode.is_none_or(|m| m == olo_protocol::power_mode::Mode::Balanced) {
+        if h.returning.is_empty() && h.keyboard_capture.is_empty() && !h.caffeinated && h.rescue.is_none() && h.simulated_mode.is_none_or(|m| m == olo_protocol::power_mode::Mode::Balanced) {
             let _ = std::fs::remove_file(&state_path);
             return;
         }
@@ -71,6 +77,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let Ok(text) = text else { return };
         let Ok(h) = serde_json::from_str::<Handover>(&text) else { return };
         self.expect_returning_apps(h.returning);
+        self.restore_keyboard_capture(h.keyboard_capture);
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         if !B::IS_SESSION
             && let Some(m) = h.simulated_mode

@@ -54,7 +54,7 @@ pub trait XdgForeignHandler: 'static {
 /// It may be shared with any client, which then can use it to import the surface by calling xdg_importer.import_toplevel.
 /// A handle may be used to import the surface multiple times.
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
-struct XdgForeignHandle(String);
+pub struct XdgForeignHandle(String);
 
 impl XdgForeignHandle {
     fn new() -> Self {
@@ -118,6 +118,26 @@ impl XdgForeignState {
             exporter,
             importer,
         }
+    }
+
+    /// Exports a toplevel for the compositor itself, whose client didn't:
+    /// a program the compositor starts can then make its dialog a child of
+    /// that toplevel. Call [`Self::revoke`] when it is no longer needed.
+    pub fn export(&mut self, toplevel: WlSurface) -> XdgForeignHandle {
+        let handle = XdgForeignHandle::new();
+        let state = ExportedState {
+            exported_surface: toplevel,
+            requested_child: None,
+            imported_by: HashSet::new(),
+        };
+        self.exported.insert(handle.clone(), state);
+        handle
+    }
+
+    /// Ends an export made with [`Self::export`]. A child that was made
+    /// with it keeps its parent.
+    pub fn revoke(&mut self, handle: &XdgForeignHandle) {
+        self.exported.remove(handle);
     }
 
     /// Returns the xdg_exporter global.

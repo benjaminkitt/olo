@@ -3578,6 +3578,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.ipc.broadcast(Event::SettingsChanged { settings: self.told_settings() });
         }
         self.keymap.set_bindings(bindings);
+        self.keymap.set_release(olo_protocol::shortcuts::release_chords(&self.settings.keyboard.profile));
+        self.keyboard_capture_words_changed();
         self.chord_let_go();
     }
 

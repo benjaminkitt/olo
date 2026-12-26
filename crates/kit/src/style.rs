@@ -1502,6 +1502,17 @@ pub fn label_fit(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, tex
     at
 }
 
+/// [`label`] at the left where all of it fits `max_width`, and nothing
+/// where it doesn't: a remark after a name, which the row is read without
+/// ("Olo Rescue · Can’t be changed").
+#[allow(clippy::too_many_arguments)]
+pub fn label_whole(g: &mut Painter, x: Pixels, center_y: Pixels, text: impl Into<SharedString>, font_size: f32, font: Font, color: Hsla, max_width: Pixels) {
+    let text = text.into();
+    if text_width(text.clone(), font_size, font.clone()) <= max_width {
+        label(g, x, center_y, Align::Left, text, font_size, font, color);
+    }
+}
+
 /// A line of a secret shown on request (a revealed password, a one-time
 /// code), drawn and cut short as [`label_runs_fit`] does a label, with
 /// nothing noted of it: no tip of what "…" cut off, no review record, and

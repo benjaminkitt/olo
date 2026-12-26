@@ -5,6 +5,8 @@
 //! full screen: a terminal, the processes (to end one), Preferences and
 //! a way back ([`crate::Request::Rescue`]).
 
+use crate::shortcuts::{Chord, Platform};
+
 /// olo-rescue's app id.
 pub const APP_ID: &str = "olo.rescue";
 /// olo-rescue's program.
@@ -18,3 +20,19 @@ pub const NAMESPACE: &str = "olo-rescue";
 pub const START_ENV: &str = "OLO_RESCUE";
 /// The keys, as people read them.
 pub const KEYS: &str = "Ctrl Shift Super Delete";
+/// The two keys that open Rescue with Ctrl, Shift and Super held: Delete,
+/// and Backspace, which is a Mac keyboard's delete key.
+pub const DELETE: u32 = 111;
+pub const BACKSPACE: u32 = 14;
+
+/// Whether `chord` opens Rescue.
+pub fn opens(chord: Chord) -> bool {
+    chord.ctrl && chord.shift && chord.cmd && matches!(chord.key, DELETE | BACKSPACE)
+}
+
+/// The chord to show for Rescue in a list of shortcuts: with the delete
+/// key of that platform's keyboards.
+pub fn chord(platform: Platform) -> Chord {
+    let key = if platform == Platform::Mac { BACKSPACE } else { DELETE };
+    Chord { ctrl: true, alt: false, shift: true, cmd: true, key }
+}

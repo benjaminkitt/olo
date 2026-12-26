@@ -153,12 +153,16 @@ impl<B: Backend + 'static> AnvilState<B> {
         // A held letter's accents put away, and the keys they took let
         // go of (`accents`).
         self.accents_reset();
+        // (The first key typed at the lock screen would be Preferences'
+        // new shortcut, told to every program that asks.)
+        self.cancel_shortcut_recording();
         // Cancel the drag immediately. During the normal Overview fade,
         // releasing the button could still move the window.
         if self.overview.take().is_some() {
             self.sight_changed = true;
         }
         self.hints.close_for_lock();
+        self.keyboard_capture_soon();
         self.snap_put_away();
         // (Windows programs watch are lost as it locks, `sight_tick`.)
         self.sight_tick();

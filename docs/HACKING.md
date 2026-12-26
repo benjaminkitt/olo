@@ -2645,6 +2645,14 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   it is visible) until `false` or the window closes; app_server counts
   these in `PowerStatus::app_inhibitors`. The Viewer and Quick Look hold
   one while a video plays.
+* Every key: `cx.set_keyboard_capture(true)` asks for the keys that
+  Olo's shortcuts would take, while the window is in front, until
+  `false` or the window closes. The person is asked once for each run of
+  the program and can take the keyboard back at any time, so
+  `View::keyboard_captured(on)` says when capture begins, pauses and
+  ends, and `cx.captures_keyboard()` whether the window has it now. A
+  window that isn't in front hasn't. The keys come as they are pressed:
+  ⌘C is Super and C there. See "Keyboard capture".
 * Activation. A focused app can bring a window forward with recent
   input. It can also pass the token from `cx.activation_token(done)` to
   another app, as when opening a link. Olo apps can ask directly or
@@ -5759,7 +5767,8 @@ it.
   clusters, so a cut never leaves a letter's mark alone after "…": a
   decomposed "é" as macOS names files, Hindi's vowel signs, an emoji's
   skin tone; plain ASCII is cut as by characters),
-  `style::label_spaced` and `text_width_spaced` (letters
+  `style::label_whole` (a remark after a name, drawn only where all of
+  it fits), `style::label_spaced` and `text_width_spaced` (letters
   spaced out, CSS's letter-spacing, kerning kept: small bold capitals
   such as a tab group's label; `ShapedLine::tracked`, the spaced line
   kept so it isn't shaped again), `style::selection_band`, `style::selection_wash` (a thing
@@ -6797,7 +6806,8 @@ it.
 - `TextRun::size` (a run at a size of its own in one line:
   code in a paragraph); `Painter::paint_image_nearest` (a picture drawn
   with nearest sampling); `WindowCx::set_keep_awake(on)` (idle-inhibit
-  while the window shows); `WindowCx::display_bounds` is the display a
+  while the window shows); `WindowCx::set_keyboard_capture(on)`
+  (keyboard-shortcuts-inhibit, "Keyboard capture"); `WindowCx::display_bounds` is the display a
   window is on (`olo_kit::displays()` lists them all, to size a
   window for its content before it opens); displays' sizes are xdg-output's, in points,
   so right at fractional scales (wl_output's whole-number scale made a
@@ -7159,6 +7169,8 @@ it.
   while not, and no window read; `cargo run -p olo-capture --example
   live` measures it in a test desktop). `Cell::icon_text(g, icon, fallback,
   text)`: a list cell's 16-point icon and name, which names its row.
+  `Cell::ground` is the colour its row is drawn on, selected or not:
+  quieter text in a cell is `style::secondary_on(p, cell.ground)`.
   `image_view::from_bgra` makes a picture of pixels in the kit's own order
   (a captured frame). A `TextControl` whose field is disabled
   (`TextField::set_enabled(false)`) is drawn faded, label and well, and
@@ -14824,6 +14836,26 @@ each new heading a translation in every catalog under `data/words`.
 Settings refer to shortcuts by ID, so moving a shortcut to another
 group preserves its keys.
 
+**Kept keys.** `shortcuts::refuse_keys` says why a shortcut of the
+desktop's or an app's can't have the keys typed for it, as a `Refusal`
+that Preferences puts into words under the list. It keeps the keys of
+Olo Rescue, the emergency quit (Ctrl+Alt+Backspace), a switch to a text
+console (Ctrl+Alt+F1 to F12), Release keyboard capture and, for the
+desktop's shortcuts, those that type a character alone or with Shift. A
+shortcut may still have any chord that comes with a desktop shortcut on
+the profile's platform, so every default can be recorded again: ⌃⌥⌫ is
+"Back to its own size" on a Mac profile. Release keyboard capture always
+has one chord. `shortcuts::release_keys` gives it the platform's where
+the settings leave it none, a group of two or keys that would be missed
+while the keyboard is captured.
+
+`shortcuts::FIXED` lists the keys that no setting changes, today Olo
+Rescue's (`rescue::chord`), under the group they are read with. The
+sheet and Preferences show each after the group's shortcuts with "Can’t
+be changed" beside its name. Preferences lets a fixed row be selected
+and found, and answers Return on it with the reason. The palette leaves
+Olo Rescue and Release keyboard capture out of its commands.
+
 **Command shortcuts** start programs from Preferences ▸ Keyboard ▸
 Shortcuts. Choose Add Command…, enter a name and program, then record
 the keys. Add a Second Key makes a group. Click a row under Commands
@@ -14845,19 +14877,21 @@ the child. `session_env` passes the session's paths, locale, bus,
 `OLO_SCREEN`, browser profile (`CHROME_CONFIG_HOME`) and sound
 route (`PULSE_SERVER`), including mute.
 
-`shortcuts::refuse_command_keys` reserves Lock, Palette and Activity
-Monitor in the current profile. It also protects Escape, modifiers
+`shortcuts::refuse_command_keys` reserves Lock, Palette, Activity
+Monitor and Release keyboard capture in the current profile. A command
+that had Release's keys before Olo had that shortcut still works until
+a window captures the keyboard. It also protects Escape, modifiers
 alone, Rescue, emergency quit (Ctrl+Alt+Backspace) and text consoles
 (Ctrl+Alt+F1 to F12). Start with Ctrl, Alt or Cmd, or use F1 to F24,
 Print or a spare launch key. Right Alt stays available for typing.
 The second key must leave protected shortcuts and their prefixes free,
-both with the first key's modifiers held and with them released. One of
-those three shortcuts that lost its keys to another of them reserves
-nothing. `bindings_with` checks again when the profile changes.
+both with the first key's modifiers held and with them released. Lock,
+Palette or Activity Monitor reserves nothing once it has lost its keys to
+another of them. `bindings_with` checks again when the profile changes.
 
 `commands_live` prevents a command from starting while the screen is
 locked, during Rescue, while a layer or popup takes the keyboard or
-while the focused window inhibits shortcuts. Changes to focus, grabs
+while the focused window has captured it. Changes to focus, grabs
 or bindings can cancel a pending group. The login session
 (`olo-session --greeter`, which sets `OLO_GREETER`) skips commands.
 Synthetic input can trigger commands under the same rules.
@@ -38368,7 +38402,9 @@ In Rescue:
   panels (`olo_xdg::apps::PREFERENCE_PANELS`; what's changed applies as
   Rescue ends), Reset Display Settings… (every display Olo's own again,
   brightness kept), Start Over (`olo-session reload`: Rescue stays on),
-  Log Out… and Restart…, and Leave Rescue.
+  Log Out… and Restart…, and Leave Rescue. While an app may capture the
+  keyboard, a strip under the heading names it and has End Keyboard
+  Capture ("Keyboard capture", below).
 
 Pressed in Rescue, the keys bring olo-rescue back if it had gone. While
 locked they change the displays (a lock screen must be seen to be
@@ -38388,6 +38424,103 @@ its shell taking the keyboard at once, each display's scale (2×, 1×,
 1.5×) and the layout review on each, Leave Rescue clicked (the window
 and the saved scale back), the keys while locked, and a restart in
 place.
+
+## Keyboard capture (app_server keyboard_capture.rs, `olo_protocol::keyboard_capture`, olo-palette capture.rs)
+
+A virtual machine, a remote desktop's viewer or a game can ask for every
+key while its window is in front, Olo's shortcuts too. It asks with
+Wayland's `zwp_keyboard_shortcuts_inhibit_manager_v1`; a kit program does
+with `WindowCx::set_keyboard_capture`. Until 2026-12-25 every program
+that asked got the keys at once and nobody was told. Now the person
+decides, and has two shortcuts that always work: Release keyboard capture
+(⌃⌥⌘ Esc, theirs to change) and Olo Rescue.
+
+**The question.** The first time a window whose program asks has the
+keyboard, app_server starts `olo-palette --keyboard-capture` over it (the
+dialog is a child of the window by xdg-foreign, so it moves and hides
+with it). The dialog's standard input is a socket: a `Question` comes on
+it, again when the keys, the language or the app's name change, and one
+`Answer` goes back. A dialog that ends without an answer means no. The
+dialog stays about the window it opened over, whichever of the program's
+windows comes in front meanwhile. If that window closes, the dialog is
+put away and an answer from it counts for nothing, and the program is
+asked about again over its next window. Someone may be typing as the dialog opens, so
+Return and Escape answer Don't Allow wherever the keyboard is, and a key
+held since before the dialog had the keyboard does nothing in it. Allow
+takes a click, or Tab and Space.
+
+**One question for each run.** The answer is kept by the process (its id
+and start time) until that process ends, which a pidfd tells. SDL
+destroys its inhibitor each time its window loses the keyboard and makes
+a new one as it gets it back. The dialog takes the keyboard, so an answer
+that lasted only as long as the inhibitor would ask without end. Nothing
+is written to the settings. Yes and no go with the handover when
+app_server is started again in place, and count again only if the
+process's first window in front still has the same app id. After a crash
+the person is asked again.
+
+**While a window has the keyboard** (`State::Captured`), `keymap` passes
+each key on as it is pressed, without the profile's changes: ⌘C arrives
+as Super and C, and Caps Lock that is another Control stays one. Only
+Release and Rescue are taken. Super with a mouse button goes to the
+window as well. Three things stay Olo's:
+
+- the computer's own keys for volume, brightness, muting, playback,
+  airplane mode, the camera and Do Not Disturb (`power::media_key`; the
+  keys are `shortcuts::HARDWARE_KEYS`, and Release can't be on one, since
+  the media key would answer first); a key that opens a program goes to
+  the window;
+- Ctrl+Alt+F1 to F12, the switch to a text console, on a seat;
+- anything of Olo's in front (the lock screen, Rescue, the overview,
+  keyboard hints, a layer that takes keys, a menu), which pauses capture.
+
+Keys that were held as capture begins or ends are let go of for the
+window that saw them pressed, so a guest is never left with Ctrl down.
+
+**What the program is told.** `active` goes to the inhibitor of the
+window that captures, and to no other of the program's. `inactive` goes
+to them when capture ends (Release, End Keyboard Capture, the tab menu)
+and when the overview or keyboard hints read the keys while the window
+keeps the keyboard. A window that only loses the keyboard is sent
+nothing, as the protocol says: its `wl_keyboard.leave` tells it. So a
+window has the keys while it was last told `active` and has the keyboard,
+and the kit's `captures_keyboard` and `View::keyboard_captured` ask for
+both. When app_server goes away, or the window moves to an Agent Screen or
+back, olo-wlproxy sends `inactive` for it: the app_server that has the
+window next says `active` again where the keys are the window's, and says
+nothing where the person refuses.
+
+**Taking it back.** Release frees the keyboard at once, until the person
+goes to another window and comes back. Capture ends for that run with End
+Keyboard Capture in Olo Rescue, with Keyboard Capture in the window's tab
+menu, or when the app is quit. The tab menu shows Keyboard Capture only
+where the program has asked, and allows it again too. A notice says
+`Keyboard captured`, with the keys that release it, each time a window
+gets the keyboard after it was elsewhere, and `Keyboard released` when
+Release is pressed. The kit reads a raw right Ctrl as Ctrl in a window
+that has captured the keyboard; anywhere else that key is app_server's ⌘
+(`olo_kit::right_control_held`).
+
+**Agents.** `{"type":"keyboard_capture"}` lists each program that asked
+since it started: its name, app id, pid, window title, state
+(`asking`, `captured`, `paused`, `released` or `refused`) and `has_tab`,
+whether any of its windows has an Olo tab, whose menu could allow it
+again. Olo Rescue names that menu only when every app it speaks of has
+one. `EventKind::KeyboardCapture` tells of each change, and of the end of
+the last program that asked. It has to be named, and an app_server from
+before it refuses a subscription that names it, so subscribe on a
+connection of its own as Rescue does.
+`release_keyboard_capture` ends capture for every program. No request
+allows it: the answer comes only on the dialog's own socket, or from the
+tab menu (`ChooseKeyboardCapture`, private to olo-palette, spends what
+`KeyboardCaptureMenu` offered on that connection once). Input made with
+`synthetic` can press the dialog's buttons, as it can any window's.
+
+`keyboard_capture_tests.rs` drives it through app_server's own input with
+Wayland clients in the test. `apps/rescue/tests/keyboard_capture.rs` runs
+a plain Wayland client and a kit app on a private desktop, with the real
+dialog, tab menu and Olo Rescue, and in a second case kills app_server
+under the supervisor and olo-wlproxy.
 
 ## DiskBackup (crates/diskbackup, `olo-diskbackup`)
 

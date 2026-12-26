@@ -21,6 +21,7 @@ use wayland_client::{
     protocol::{wl_buffer, wl_output, wl_subsurface, wl_surface},
 };
 use wayland_protocols::ext::session_lock::v1::client::{ext_session_lock_surface_v1, ext_session_lock_v1};
+use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1;
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1;
 use wayland_protocols::wp::viewporter::client::wp_viewport;
 use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1;
@@ -108,6 +109,12 @@ pub struct WaylandWindowState {
     blur: Option<org_kde_kwin_blur::OrgKdeKwinBlur>,
     /// Olo: the screen kept awake while it shows.
     inhibitor: Option<wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1>,
+    /// Olo: asks for the compositor's shortcuts as keys of its own, and
+    /// whether it gets them now.
+    shortcuts_inhibitor: Option<ZwpKeyboardShortcutsInhibitorV1>,
+    /// Its keys are all its own while it has the keyboard, as the
+    /// compositor last said ([`WaylandWindowStatePtr::captures_keyboard`]).
+    captures_keyboard: bool,
     /// Olo: its scale's object and, for a dialog, the dialog's, destroyed
     /// with it (left alive, they name a surface or toplevel that's gone,
     /// whose id goes to something else: olo-wlproxy making them again
@@ -454,6 +461,8 @@ impl WaylandWindowState {
             app_id: options.app_id.clone(),
             blur: None,
             inhibitor: None,
+            shortcuts_inhibitor: None,
+            captures_keyboard: false,
             fractional_scale: None,
             dialog: None,
             imported: None,
@@ -673,6 +682,9 @@ impl Drop for WaylandWindow {
             scale.destroy();
         }
         if let Some(inhibitor) = state.inhibitor.take() {
+            inhibitor.destroy();
+        }
+        if let Some(inhibitor) = state.shortcuts_inhibitor.take() {
             inhibitor.destroy();
         }
         if let Some(blur) = &state.blur {
@@ -1604,6 +1616,26 @@ impl WaylandWindowStatePtr {
         }
     }
 
+    /// The compositor says that this window's keys are all its own now, or
+    /// no longer (one that asked and took it back meanwhile hears nothing).
+    pub(crate) fn keyboard_captured(&self, inhibitor: &ZwpKeyboardShortcutsInhibitorV1, on: bool) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.shortcuts_inhibitor.as_ref() != Some(inhibitor) || std::mem::replace(&mut state.captures_keyboard, on) == on {
+                return;
+            }
+        }
+        self.tell_appearance();
+    }
+
+    /// Whether every key is the window's own now. The compositor says
+    /// nothing as another window gets the keyboard: the inhibitor is as it
+    /// was then, for when it comes back.
+    pub(crate) fn captures_keyboard(&self) -> bool {
+        let state = self.state.borrow();
+        state.captures_keyboard && state.active
+    }
+
     /// Whoever draws the window is told its look changed (how it's held,
     /// its text, its decorations): the callback taken out while it runs,
     /// so what it asks of the window (its text's rendering, which can
@@ -2104,10 +2136,17 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn set_focused(&self, focus: bool) {
-        self.state.borrow_mut().active = focus;
+        let captures = {
+            let mut state = self.state.borrow_mut();
+            state.active = focus;
+            state.captures_keyboard
+        };
         self.used(focus);
         if let Some(ref mut fun) = self.callbacks.borrow_mut().active_status_change {
             fun(focus);
+        }
+        if captures {
+            self.tell_appearance();
         }
     }
 
@@ -2582,6 +2621,31 @@ impl PlatformWindow for WaylandWindow {
             (false, Some(i)) => i.destroy(),
             (false, None) => {}
         }
+    }
+
+    fn set_keyboard_capture(&self, on: bool) {
+        let mut state = self.borrow_mut();
+        match (on, state.shortcuts_inhibitor.take()) {
+            (true, Some(i)) => state.shortcuts_inhibitor = Some(i),
+            (true, None) => {
+                let globals = &state.globals;
+                let made = globals.shortcuts_inhibit_manager.as_ref().map(|m| m.inhibit_shortcuts(&state.surface, &globals.seat, &globals.qh, state.surface.id()));
+                state.shortcuts_inhibitor = made;
+            }
+            (false, Some(i)) => {
+                i.destroy();
+                if std::mem::take(&mut state.captures_keyboard) {
+                    // (The stage has the window now: told once it hasn't.)
+                    let this = self.0.clone();
+                    state.globals.executor.spawn(async move { this.tell_appearance() }).detach();
+                }
+            }
+            (false, None) => {}
+        }
+    }
+
+    fn captures_keyboard(&self) -> bool {
+        self.0.captures_keyboard()
     }
 
     fn toggle_fullscreen(&self) {

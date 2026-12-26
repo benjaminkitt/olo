@@ -18,6 +18,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Agent Screens: Stop says which screens keep running](2026-12-26/005419-agent-screens-stop-says-which-screens-keep-runni.png)
 
+### Olo asks before an app takes the keyboard
+
+*00:10* — A virtual machine or a remote desktop viewer can ask for every key pressed in its window. Olo asks once each time the app runs, and Return refuses. Release keyboard capture and Olo Rescue still work while the app has the keyboard. Both now have a row in Preferences ▸ Keyboard ▸ Shortcuts, where Olo Rescue's keys can't be changed.
+
+![Olo asks before an app takes the keyboard](2026-12-26/001021-olo-asks-before-an-app-takes-the-keyboard.png)
+
 ## 2026-12-25
 
 ### The login screen says why it refused

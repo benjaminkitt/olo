@@ -285,6 +285,7 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub ext_data_control_state: smithay::wayland::selection::ext_data_control::DataControlState,
     pub seat_state: SeatState<AnvilState<BackendData>>,
     pub keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState,
+    pub(crate) keyboard_capture: crate::keyboard_capture::Capture,
     /// ext-idle-notify: programs told when the person goes idle and comes
     /// back (Chrome's and Electron apps' presence, idle detection).
     pub idle_notifier_state: smithay::wayland::idle_notify::IdleNotifierState<AnvilState<BackendData>>,
@@ -759,6 +760,7 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
         }
         // A letter's accents are its field's alone (`accents`).
         self.accents_focus(wl_surface.as_deref());
+        self.keyboard_capture_soon();
         let dh = &self.display_handle;
 
         let focus = wl_surface.and_then(|s| dh.get_client(s.id()).ok());
@@ -876,11 +878,11 @@ impl<BackendData: Backend> KeyboardShortcutsInhibitHandler for AnvilState<Backen
     }
 
     fn new_inhibitor(&mut self, inhibitor: KeyboardShortcutsInhibitor) {
-        // Just grant the wish for everyone
-        inhibitor.activate();
-        // (A group waiting for its second key isn't finished in a window
-        // that takes every key for itself.)
-        self.chord_let_go();
+        self.keyboard_capture_asked(inhibitor);
+    }
+
+    fn inhibitor_destroyed(&mut self, inhibitor: KeyboardShortcutsInhibitor) {
+        self.keyboard_capture_withdrawn(&inhibitor);
     }
 }
 
@@ -2006,6 +2008,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             ext_data_control_state,
             seat_state,
             keyboard_shortcuts_inhibit_state,
+            keyboard_capture: Default::default(),
             idle_notifier_state,
             shm_state,
             viewporter_state,

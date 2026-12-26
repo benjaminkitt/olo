@@ -9947,7 +9947,10 @@ dependencies = [
  "olo-system",
  "olo-theme",
  "olo-xdg",
+ "tempfile",
  "tracing",
+ "wayland-client",
+ "wayland-protocols 0.32.13",
 ]
 
 [[package]]

@@ -252,6 +252,19 @@ fn super_key(key: u32) -> bool {
     matches!(key, LEFTMETA | RIGHTMETA)
 }
 
+/// The modifier that programs see for the physical `key`, if it is one and
+/// not the command key. `captured`: to a program that captured the
+/// keyboard, each is itself. (Caps Lock is Control for one too: what the
+/// person made of it, as with Alt and Super that change places.)
+fn modifier(key: u32, opts: Options, captured: bool) -> Option<u32> {
+    match key {
+        CAPSLOCK => opts.caps_lock_control.then_some(LEFTCTRL),
+        LEFTMETA | RIGHTMETA if !captured && opts.command == CommandKey::Alt => Some(LEFTALT),
+        RIGHTCTRL if !captured && opts.command != CommandKey::Control => Some(LEFTCTRL),
+        _ => MODIFIERS.contains(&key).then_some(key),
+    }
+}
+
 /// What a physical key that is down produced, so its release undoes exactly
 /// that, whatever has changed since.
 #[derive(Debug, Default)]
@@ -309,6 +322,11 @@ pub struct Keymap {
     grabs: Vec<Chord>,
     /// The next key is a shortcut being recorded.
     recording: bool,
+    /// The window in front has captured the keyboard (`keyboard_capture`):
+    /// it gets each key as it is pressed.
+    captured: bool,
+    /// The chords that release the keyboard then.
+    release: Vec<Chord>,
     /// Control going down and up on its own, for a double press
     /// (keyboard hints).
     ctrl_presses: Option<CtrlPresses>,
@@ -410,7 +428,8 @@ impl Keymap {
         let (letters, layout) = (std::mem::take(&mut self.letters), self.layout);
         let app_chords = std::mem::take(&mut self.app_chords);
         let local_prefixes = std::mem::take(&mut self.local_prefixes);
-        *self = Keymap { bindings, grabs, recording, chrome, letters, layout, app_chords, local_prefixes, ..Keymap::default() };
+        let release = std::mem::take(&mut self.release);
+        *self = Keymap { bindings, grabs, recording, chrome, letters, layout, app_chords, local_prefixes, release, ..Keymap::default() };
         out
     }
 
@@ -546,6 +565,70 @@ impl Keymap {
     /// The chords other programs have taken.
     pub fn set_grabs(&mut self, grabs: Vec<Chord>) {
         self.grabs = grabs;
+    }
+
+    /// The chords that release the keyboard from the window that captured
+    /// it.
+    pub fn set_release(&mut self, release: Vec<Chord>) {
+        self.release = release;
+    }
+
+    /// Whether the window in front gets each key as it is pressed.
+    pub fn captured(&self) -> bool {
+        self.captured
+    }
+
+    /// The window in front captures the keyboard, or no longer does. What
+    /// it saw go down comes up, so no key sticks there: the modifiers of
+    /// the shortcut that released the keyboard above all. One still held
+    /// goes down again, as what it is from here on, once a key needs it.
+    pub fn set_captured(&mut self, on: bool, opts: Options) -> Vec<Out> {
+        let mut out = Vec::new();
+        if std::mem::replace(&mut self.captured, on) == on {
+            return out;
+        }
+        if self.switching.take().is_some() {
+            out.push(Out::Action(Action::SwitchDone));
+        }
+        if self.chord_let_go() {
+            out.push(Out::Action(Action::ChordEnded));
+        }
+        let mut down: Vec<u32> = self.down.drain().map(|(k, _)| k).collect();
+        // (A chord's key before its modifiers, as a person lets them go.)
+        down.sort_by_key(|k| (MODIFIERS.contains(k), *k));
+        out.extend(down.into_iter().map(|k| Out::Key(k, false)));
+        (self.cmd_keys, self.cmd_ctrl, self.super_used, self.ctrl_presses) = (0, false, true, None);
+        self.lifted.clear();
+        for (&key, h) in &mut self.held {
+            h.release.clear();
+            (h.cmd, h.restore_ctrl) = (false, false);
+            if !on && command_key(key, opts) {
+                h.cmd = true;
+                self.cmd_keys += 1;
+            } else if let Some(modifier) = modifier(key, opts, on) {
+                h.release.push(modifier);
+                self.lifted.push(modifier);
+            }
+        }
+        out
+    }
+
+    /// A key goes down while the window in front has captured the
+    /// keyboard.
+    fn press_captured(&mut self, key: u32, opts: Options, out: &mut Vec<Out>) {
+        let mut h = Held { sup: super_key(key), ..Held::default() };
+        // (No tap of Super, nor of Control.)
+        self.super_keys += u32::from(h.sup);
+        (self.super_used, self.ctrl_presses) = (true, None);
+        if self.release.contains(&self.chord(key)) {
+            out.push(Out::Action(Action::Shortcut(Shortcut::ReleaseKeyboardCapture)));
+        } else {
+            self.restore_lifted(out);
+            let to = modifier(key, opts, true).unwrap_or(key);
+            self.emit_press(to, out);
+            h.release.push(to);
+        }
+        self.held.insert(key, h);
     }
 
     /// Whether `chord` is one of app_server's own shortcuts (or begins
@@ -820,6 +903,9 @@ impl Keymap {
         if self.held.contains_key(&key) {
             // A duplicate press (two devices, or a stuck state): ignore.
             return;
+        }
+        if self.captured {
+            return self.press_captured(key, opts, out);
         }
         if opts.hints {
             // Control on its own, nothing else down (⌘, Shift, a letter),

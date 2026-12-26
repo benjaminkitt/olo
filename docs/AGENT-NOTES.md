@@ -8739,6 +8739,10 @@ above is of the days before). What met:
   to correct isn't found (or a new one is added beside the old). Match
   keys against `en.txt` itself (`cat -A` shows `M-BM-` for one), and have
   the script refuse when a key it was given isn't there.
+- **`words gather --help` starts a gather** (2026-12-25): the tool reads no
+  `--help` after a command. It ran the lints, builds included, and wrote
+  to `/var/tmp/olo-words`. What each command does is at the top of
+  `tools/dev/words`.
 - **`words gather --write` keeps a word a lint saw in a draft** (2026-12-08):
   of the account move's 161, 68 were in no commit's code, only in a build
   the lints ran before its words were changed. Before translating what
@@ -10564,3 +10568,27 @@ command: sudo and what it starts are root's, and the signal is refused
 (`EPERM`). The limit goes inside, `sudo -n timeout 5 systemctl …`, where
 root's own `timeout` sends it, and its status 124 comes out through sudo.
 A program that may ignore `SIGTERM` needs `-k`, and then ends with 137.
+
+## A test desktop's app_server isn't the one that owns its socket (2026-12-26)
+
+With `tsession start --session`, `olo-session` makes the desktop's sockets
+and app_server only answers on them. `SO_PEERCRED` on a connection to
+`OLO_SOCKET` therefore names `olo-session`, and so does `pid` in the
+desktop's `env.json`. To crash app_server in a test, take the child of that
+pid named `olo-app-server` and signal it through a pidfd
+(`apps/rescue/tests/keyboard_capture.py`). An app on the kit starts again by
+itself when app_server goes. A fault in what `olo-wlproxy` keeps for a
+program shows only in a Wayland client that isn't on the kit.
+
+## A click can come before what it is for is on the screen (2026-12-26)
+
+An app's tree (`{"tree":true}`) lists a surface's controls once they are
+laid out, before the surface's first frame. On a busy host a script that
+clicks then clicks what is behind it: up to a third of the clicks on a new
+Olo Rescue's button were lost. A window has `settling` in `list_windows`.
+A layer such as Rescue has nothing there, so wait until its tree says
+`active`: app_server gives it the keyboard only once it is drawn. A popup
+menu is `active` before it is drawn. Move the pointer over its item until
+the item is `selected`, then click. Leave the pointer somewhere else before
+a window opens. A push button that comes up under a pointer at rest takes
+no click for half a second (`InteractiveElement::guards_clicks`).

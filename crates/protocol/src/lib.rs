@@ -29,6 +29,7 @@ pub mod deskbar;
 pub mod diskbackup;
 pub mod doctor;
 pub mod glance;
+pub mod keyboard_capture;
 pub mod keyboards;
 pub mod launch;
 pub mod letters;
@@ -298,6 +299,22 @@ pub enum Request {
     ChooseTabs {
         choice: TabChoice,
     },
+    /// Who asked for the keyboard ([`keyboard_capture`]), and how it is
+    /// with each: [`Reply::KeyboardCapture`].
+    KeyboardCapture,
+    /// End keyboard capture for every program that has it, until the
+    /// person allows it again (Olo Rescue's End Keyboard Capture). The
+    /// answer lists the programs as they are then.
+    ReleaseKeyboardCapture,
+    /// Private to the window menu, as [`Request::TabMenu`]: whether window
+    /// `id` has a Keyboard Capture item. It has one when its program asked
+    /// for the keyboard since it started.
+    KeyboardCaptureMenu {
+        id: WindowId,
+    },
+    /// The person chose that item: what [`Request::KeyboardCaptureMenu`]
+    /// offered on this connection, the other way around. It is spent then.
+    ChooseKeyboardCapture,
     /// The windows being shared now (olo-portal's window shares): each
     /// ringed on screen while it is, so the person knows (none: none).
     SharedWindows {
@@ -1198,6 +1215,14 @@ pub enum Reply {
     TabMenu {
         menu: TabMenu,
     },
+    /// [`Request::KeyboardCapture`] and [`Request::ReleaseKeyboardCapture`].
+    KeyboardCapture {
+        apps: Vec<keyboard_capture::App>,
+    },
+    /// [`Request::KeyboardCaptureMenu`]: None, no such item.
+    KeyboardCaptureMenu {
+        menu: Option<keyboard_capture::Menu>,
+    },
     ScreenFillStarted {
         guard: String,
     },
@@ -1636,6 +1661,12 @@ pub enum EventKind {
     /// from before it, subscribed to all, never meets it. Subscribing
     /// sends the act under way at once, if there is one.
     SessionEnding,
+    /// [`Event::KeyboardCapture`]: only by name (Olo Rescue's), so a
+    /// program from before it, subscribed to all, never meets it.
+    /// Subscribing sends how it is at once. An app_server from before it
+    /// refuses a subscription that names it, so it is asked for on a
+    /// connection of its own.
+    KeyboardCapture,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1677,7 +1708,8 @@ pub enum Event {
     },
     /// The key pressed after [`Request::RecordShortcut`], as a [`Chord`]
     /// ("Shift+Cmd+Left"); "" for Backspace or Delete alone (no keys);
-    /// None if it was cancelled (Escape alone, or nothing for a while).
+    /// None if it was cancelled (Escape alone, nothing for a while, or the
+    /// screen locked).
     ShortcutRecorded {
         keys: Option<String>,
     },
@@ -1755,6 +1787,10 @@ pub enum Event {
     /// Where the act of [`Request::EndSession`] is now.
     SessionEnding {
         act: SessionEnding,
+    },
+    /// Who asked for the keyboard, or how it is with one of them, changed.
+    KeyboardCapture {
+        apps: Vec<keyboard_capture::App>,
     },
 }
 
@@ -1852,6 +1888,7 @@ impl Event {
             Event::UsableAreasChanged { .. } => EventKind::UsableAreas,
             Event::AppsChanged { .. } => EventKind::Apps,
             Event::SessionEnding { .. } => EventKind::SessionEnding,
+            Event::KeyboardCapture { .. } => EventKind::KeyboardCapture,
             Event::KeyGrab { .. } | Event::QuitRequested => return None,
         })
     }

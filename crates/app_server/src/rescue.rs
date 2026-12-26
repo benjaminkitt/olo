@@ -37,7 +37,10 @@ use std::{
     time::Instant,
 };
 
-use olo_protocol::{DisplaySettings, KeyboardSettings, NightLightMode, Settings, Shortcut, rescue::NAMESPACE};
+use olo_protocol::{
+    DisplaySettings, KeyboardSettings, NightLightMode, Settings, Shortcut,
+    rescue::{BACKSPACE, DELETE, NAMESPACE},
+};
 use smithay::{desktop::LayerSurface, output::Output};
 use tracing::{info, warn};
 
@@ -94,8 +97,6 @@ const KEY_LEFTSHIFT: u32 = 42;
 const KEY_RIGHTSHIFT: u32 = 54;
 const KEY_LEFTMETA: u32 = 125;
 const KEY_RIGHTMETA: u32 = 126;
-const KEY_DELETE: u32 = 111;
-const KEY_BACKSPACE: u32 = 14;
 
 /// The modifiers held, physically, each of its own bit.
 fn bit(key: u32) -> Option<u8> {
@@ -144,7 +145,7 @@ impl Chord {
             return Fed::Swallow;
         }
         let all = self.held & 3 != 0 && self.held & 12 != 0 && self.held & 48 != 0;
-        if pressed && all && matches!(key, KEY_DELETE | KEY_BACKSPACE) {
+        if pressed && all && matches!(key, DELETE | BACKSPACE) {
             self.swallowing = Some(key);
             return Fed::Rescue;
         }
@@ -298,6 +299,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.hints.close();
         // (A held letter's accents too, and the keys they took: `accents`.)
         self.accents_reset();
+        // (The first key typed in Rescue would be Preferences' new shortcut.)
+        self.cancel_shortcut_recording();
         let real = self.settings.clone();
         let workspace = real.workspace_count.max(1);
         let shown: Vec<Output> = self.space.outputs().cloned().collect();
@@ -333,6 +336,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         ACTIVE.store(true, Ordering::Relaxed);
         self.rescue = Some(Rescue::new(real, workspace, before));
+        self.keyboard_capture_soon();
         // (Now that Rescue is on: its keys are Olo's own, not the person's commands.)
         self.bind_shortcuts();
         self.brighten_for_rescue();
@@ -350,6 +354,7 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     pub fn leave_rescue(&mut self) {
         let Some(r) = self.rescue.take() else { return };
+        self.keyboard_capture_soon();
         ACTIVE.store(false, Ordering::Relaxed);
         stop_rescue_app();
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
@@ -530,23 +535,23 @@ mod tests {
     fn the_chord_from_any_side_and_its_delete_unseen() {
         let mut c = Chord::default();
         // Delete alone, or with only some of them: nothing.
-        assert_eq!(c.feed(KEY_DELETE, true), Fed::Pass);
-        assert_eq!(c.feed(KEY_DELETE, false), Fed::Pass);
+        assert_eq!(c.feed(DELETE, true), Fed::Pass);
+        assert_eq!(c.feed(DELETE, false), Fed::Pass);
         c.feed(KEY_LEFTCTRL, true);
         c.feed(KEY_RIGHTSHIFT, true);
-        assert_eq!(c.feed(KEY_DELETE, true), Fed::Pass);
-        assert_eq!(c.feed(KEY_DELETE, false), Fed::Pass);
+        assert_eq!(c.feed(DELETE, true), Fed::Pass);
+        assert_eq!(c.feed(DELETE, false), Fed::Pass);
         // With Super too (either side): Rescue, and its Delete's going
         // up seen by nobody.
         c.feed(KEY_RIGHTMETA, true);
-        assert_eq!(c.feed(KEY_DELETE, true), Fed::Rescue);
-        assert_eq!(c.feed(KEY_DELETE, false), Fed::Swallow);
+        assert_eq!(c.feed(DELETE, true), Fed::Rescue);
+        assert_eq!(c.feed(DELETE, false), Fed::Swallow);
         // A Mac's delete (Backspace) does too.
-        assert_eq!(c.feed(KEY_BACKSPACE, true), Fed::Rescue);
-        assert_eq!(c.feed(KEY_BACKSPACE, false), Fed::Swallow);
+        assert_eq!(c.feed(BACKSPACE, true), Fed::Rescue);
+        assert_eq!(c.feed(BACKSPACE, false), Fed::Swallow);
         // Let go of Shift: not any more.
         c.feed(KEY_RIGHTSHIFT, false);
-        assert_eq!(c.feed(KEY_DELETE, true), Fed::Pass);
+        assert_eq!(c.feed(DELETE, true), Fed::Pass);
     }
 
     #[test]
@@ -589,7 +594,7 @@ mod tests {
     #[test]
     #[ignore]
     fn rescue_cost() {
-        let keys = [KEY_LEFTCTRL, 30, 31, KEY_LEFTSHIFT, 32, KEY_DELETE, 14, 57];
+        let keys = [KEY_LEFTCTRL, 30, 31, KEY_LEFTSHIFT, 32, DELETE, 14, 57];
         let mut c = Chord::default();
         let n = 10_000_000u32;
         let t = std::time::Instant::now();

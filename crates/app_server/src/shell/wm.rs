@@ -280,6 +280,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // One that draws its own title bar has no Olo frame, and is dragged
         // from inside all the same.
         let Some(window) = self.window_for_surface(&root).filter(|w| !w.drawn_fullscreen() && !super::autotile::fullscreen(w) && w.meta().placed.get()) else { return };
+        // (The Super key and the button are the program's that captured the
+        // keyboard.)
+        if self.captured(&window) {
+            return;
+        }
         let Some(geometry) = self.space.element_geometry(&window) else { return };
         let location = pointer.current_location();
         let start_data = PointerGrabStartData { focus: Some((PointerFocusTarget::WlSurface(surface), origin)), button, location };

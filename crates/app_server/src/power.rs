@@ -1772,6 +1772,21 @@ impl<B: Backend> AnvilState<B> {
         if self.playback_key(key, pressed) {
             return true;
         }
+        // The keys that open a program (or the overview) open nothing where
+        // programs mustn't open (`program_key_live`). The others,
+        // brightness, volume and the playback keys, are as useful there.
+        let opens_a_program = matches!(key, keys::SWITCH_VIDEO_MODE | keys::EMOJI_PICKER | keys::NOTIFICATION_CENTER | keys::SCALE | keys::SEARCH | keys::CONFIG | keys::FILE);
+        // One of these goes to a program that captured the keyboard, as its
+        // letters do. So does its release, wherever the keyboard is by then.
+        if opens_a_program && (pressed && self.keymap.captured() || self.keymap.is_held(&[key])) {
+            return false;
+        }
+        // (Release keyboard capture can't be on one of the others, as it
+        // would never work: `shortcuts::release_keys` knows them by the
+        // same list.)
+        if !opens_a_program && !olo_protocol::shortcuts::HARDWARE_KEYS.contains(&key) {
+            return false;
+        }
         let action: fn(&mut Self) = match key {
             keys::BRIGHTNESS_UP => |s| s.step_brightness(STEP),
             keys::BRIGHTNESS_DOWN => |s| s.step_brightness(-STEP),
@@ -1810,10 +1825,6 @@ impl<B: Backend> AnvilState<B> {
             },
             _ => return false,
         };
-        // The keys that open a program (or the overview) open nothing where
-        // programs mustn't open (`program_key_live`). The others,
-        // brightness, volume and the playback keys, are as useful there.
-        let opens_a_program = matches!(key, keys::SWITCH_VIDEO_MODE | keys::EMOJI_PICKER | keys::NOTIFICATION_CENTER | keys::SCALE | keys::SEARCH | keys::CONFIG | keys::FILE);
         if pressed && opens_a_program {
             // (A group of shortcuts waiting for its second key waits no
             // more: the key was no part of it.)

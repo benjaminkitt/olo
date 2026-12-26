@@ -3100,6 +3100,9 @@ Can’t Reach Screens on This Computer
 Can’t Reach {}
 {}에 연결할 수 없음
 
+Can’t be changed
+변경할 수 없음
+
 Can’t come back as it was: {} and {} more.
 이전 상태로 복원할 수 없습니다: {} 외 {}개.
 
@@ -7843,6 +7846,18 @@ Kept for {} until they run again
 Key Type
 키 유형
 
+Keyboard Capture
+키보드 캡처
+
+Keyboard captured
+키보드 캡처됨
+
+Keyboard released
+키보드 캡처 해제됨
+
+Keys that type are kept for typing. Add {}, {} or {}.
+문자를 입력하는 키는 입력에만 사용합니다. {}, {}, {} 중 하나를 추가하세요.
+
 Leftovers
 남은 파일
 
@@ -8608,6 +8623,12 @@ Its harness says it is in this one
 Launch options to remove · {}
 삭제할 실행 옵션 · {}
 
+Let an app capture the keyboard?
+앱이 키보드를 캡처하도록 허용할까요?
+
+Let “{}” capture the keyboard?
+“{}”의 키보드 캡처를 허용할까요?
+
 Looking… ({})
 찾는 중… ({})
 
@@ -8698,6 +8719,9 @@ Not shown. Only release signing uses it.
 Olo Doctor sets up this key
 Olo Doctor에서 이 키를 설정합니다
 
+Olo Rescue
+Olo Rescue
+
 Olo can’t verify the fan record
 Olo가 팬 기록을 확인할 수 없습니다
 
@@ -8767,6 +8791,9 @@ Recorded Conversation · {}
 Recording {}
 녹화 중 {}
 
+Release keyboard capture
+키보드 캡처 해제
+
 Remove Items
 항목 제거
 
@@ -8811,6 +8838,9 @@ Resolved
 
 Resolved by {} · {}
 {}님이 해결함 · {}
+
+Return edits these keys. They take the keyboard back from an app that captured it.
+Enter 키를 눌러 이 키를 편집합니다. 앱이 캡처한 키보드를 되찾는 키입니다.
 
 Reveal
 표시
@@ -8947,6 +8977,12 @@ Deskbar를 모서리에 두면 작업 공간 목록이 표시됩니다.
 There isn’t enough USB bandwidth for {}.
 {}에 필요한 USB 대역폭이 부족합니다.
 
+These keys can’t be changed. They open Olo Rescue whatever your settings are.
+이 키는 변경할 수 없습니다. 설정과 관계없이 Olo Rescue를 엽니다.
+
+These still work, so you can always get the keyboard back:
+다음 키는 계속 작동하므로 언제든지 키보드를 되찾을 수 있습니다:
+
 Timer
 타이머
 
@@ -8955,6 +8991,12 @@ Timer:
 
 To comment on a pin, choose Comment… from the pin’s menu.
 핀에 댓글을 달려면 핀의 메뉴에서 댓글…을 선택하십시오.
+
+Type the keys. Esc cancels.
+키를 누르세요. Esc로 취소합니다.
+
+Until you come back to this window
+이 창으로 돌아올 때까지
 
 Update Olo on this computer to see this item’s other fields here.
 이 항목의 다른 필드를 여기에서 보려면 이 컴퓨터의 Olo를 업데이트하세요.
@@ -8976,6 +9018,12 @@ pacman의 패키지 캐시를 정리할까요?
 
 Websites
 웹사이트
+
+While its window is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+이 앱의 창이 맨 앞에 있는 동안 누르는 키는 모두 그 창으로 전달됩니다. Olo의 단축키로 앱을 전환하거나 화면을 잠글 수 없습니다. 앱을 종료할 때까지 계속됩니다.
+
+While “{}” is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+“{}” 창이 맨 앞에 있는 동안 누르는 키는 모두 그 창으로 전달됩니다. Olo의 단축키로 앱을 전환하거나 화면을 잠글 수 없습니다. 앱을 종료할 때까지 계속됩니다.
 
 Write a comment
 댓글 쓰기
@@ -9862,6 +9910,24 @@ other: 배열 {n}개
 {n} layouts. Search finds rare ones too.
 other: 배열 {n}개. 검색하면 드문 배열도 찾을 수 있습니다.
 
+{} is kept for Olo Rescue. Choose other keys.
+{}: Olo Rescue 전용 키입니다. 다른 키를 선택하세요.
+
+{} is kept for quitting Olo in an emergency. Choose other keys.
+{}: 비상시에 Olo를 종료하는 키입니다. 다른 키를 선택하세요.
+
+{} is kept for switching to a text console. Choose other keys.
+{}: 텍스트 콘솔로 전환하는 키입니다. 다른 키를 선택하세요.
+
+{} is kept for “Release keyboard capture”. Choose other keys.
+{}: “키보드 캡처 해제” 전용 키입니다. 다른 키를 선택하세요.
+
+{} releases it
+{} 키로 해제
+
+{}, can’t be changed
+{}, 변경할 수 없음
+
 {}: keyboards there use {} too.
 {}의 키보드도 {} 배열을 사용합니다.
 
@@ -9891,6 +9957,9 @@ Olo는 영어 (미국) 배열로 설정되어 있습니다.
 
 Keep English (US)
 영어 (미국) 유지
+
+“Release keyboard capture” always needs keys. It still has {}.
+“키보드 캡처 해제”에는 항상 키가 필요합니다. 현재 키는 그대로 {}입니다.
 
 “{}” uses these keys on this layout.
 이 배열에서는 “{}”에서 이 키를 사용합니다.
@@ -24204,9 +24273,6 @@ other: {n}개 더 대기 중
 
 {n} need you
 other: {n}개 확인 필요
-
-{n} new
-other: 새 항목 {n}개
 
 {n} new items in Activity
 other: 활동에 새 항목 {n}개

@@ -78,6 +78,7 @@ live_helpers = {
     "apps/portal/src/inhibit.rs": [("olo-bus", "olo-bus")],
     "apps/portal/src/session_tests.rs": [("olo-bus", "olo-bus")],
     "apps/preferences/tests/backup_running.rs": [("app_server", "olo-app-server")],
+    "apps/rescue/tests/keyboard_capture.rs": [("app_server", "olo-app-server"), ("olo-palette", "olo-palette"), ("olo-session", "olo-session"), ("olo-wlproxy", "olo-wlproxy")],
     "apps/screenshot/src/bubble.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
     "apps/screenshot/tests/recording_control.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
     "apps/screenshot/tests/to_path.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],

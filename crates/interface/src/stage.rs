@@ -260,6 +260,10 @@ pub struct WindowState {
     /// or a scratchpad window put away (xdg_toplevel's `suspended`). Not
     /// a way of holding its size.
     pub hidden: bool,
+    /// Its keys are its own, Olo's shortcuts among them
+    /// ([`crate::WindowCx::set_keyboard_capture`]). Not a way of holding
+    /// its size either.
+    pub captures_keyboard: bool,
 }
 
 impl WindowState {
@@ -941,7 +945,8 @@ impl Stage {
         // next.)
         let Ok(window) = self.window.try_borrow() else { return };
         let Some(window) = window.as_ref() else { return };
-        let state = WindowState { maximized: window.is_maximized(), fullscreen: window.is_fullscreen(), tiling: window.tiling(), hidden: window.is_suspended() };
+        let state =
+            WindowState { maximized: window.is_maximized(), fullscreen: window.is_fullscreen(), tiling: window.tiling(), hidden: window.is_suspended(), captures_keyboard: window.captures_keyboard() };
         if self.state.replace(state) != state {
             self.link.send(WindowEvent::State(state));
         }

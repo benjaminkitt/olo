@@ -413,7 +413,9 @@ pub fn context() -> (Option<WindowInfo>, Vec<Item>) {
         _ => Default::default(),
     };
     let front = windows.iter().find(|w| w.focused).cloned();
-    for info in shortcuts::SHORTCUTS.iter().filter(|i| i.action != olo_protocol::Shortcut::Palette) {
+    // (Nothing is captured while the palette has the keyboard.)
+    let here = [olo_protocol::Shortcut::Palette, olo_protocol::Shortcut::ReleaseKeyboardCapture];
+    for info in shortcuts::SHORTCUTS.iter().filter(|i| !here.contains(&i.action)) {
         let keys = shortcuts::working_keys(info.id, &profile);
         // (Deskbar's fold said as it stands: Hide Deskbar, Show Deskbar; off
         // everywhere but the top right, saying why.)

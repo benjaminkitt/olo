@@ -163,6 +163,7 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         self.screen_fill_surface_gone(surface.wl_surface());
+        self.keyboard_capture_soon();
         // A program that is not Olo's, asked to close its windows as the
         // session ends, agrees once its last has gone (looked at once it
         // has left the lists).

@@ -67,6 +67,12 @@ pub enum Indicator {
     },
     /// The camera key: what came of it.
     Camera(CameraKey),
+    /// The window in front captured the keyboard, which `keys` release.
+    KeyboardCaptured {
+        keys: String,
+    },
+    /// Those keys were pressed.
+    KeyboardReleased,
 }
 
 /// What came of a press of the camera key.
@@ -172,6 +178,8 @@ impl Indicator {
             },
             Indicator::DoNotDisturb { on: true } => "Do Not Disturb on",
             Indicator::DoNotDisturb { on: false } => "Do Not Disturb off",
+            Indicator::KeyboardCaptured { .. } => "Keyboard captured",
+            Indicator::KeyboardReleased => "Keyboard released",
             Indicator::Camera(key) => {
                 use olo_system::camera::Outcome;
                 match key {
@@ -194,6 +202,12 @@ impl Indicator {
             Indicator::Mode(m) => Some(Cow::Borrowed(m.detail())),
             Indicator::Pinned(true) => Some(Cow::Borrowed("It keeps its place")),
             Indicator::Pinned(false) => Some(Cow::Borrowed("A new window takes it")),
+            Indicator::KeyboardCaptured { keys } => {
+                let pattern = "{} releases it";
+                let pattern = olo_kit_base::words::lookup(pattern).unwrap_or(pattern);
+                Some(Cow::Owned(olo_kit_base::words::fill(pattern, &[keys])))
+            }
+            Indicator::KeyboardReleased => Some(Cow::Borrowed("Until you come back to this window")),
             Indicator::Camera(key) => {
                 use olo_system::camera::Outcome;
                 // (Filled here, in the language chosen: the words for a
@@ -238,6 +252,8 @@ impl Indicator {
             | Indicator::Microphone { .. }
             | Indicator::Airplane { .. }
             | Indicator::DoNotDisturb { .. }
+            | Indicator::KeyboardCaptured { .. }
+            | Indicator::KeyboardReleased
             | Indicator::Camera(_) => None,
         }
     }
@@ -272,7 +288,13 @@ fn draw(ind: &Indicator, s: f64) -> Pixmap {
     } else {
         let title_w = text::measure(title, title_size, true).ceil() as i32;
         let detail_w = detail_owned.as_deref().map_or(0, |d| text::measure(d, detail_size, false).ceil() as i32);
-        title_w.max(detail_w).max(px(110.0)).min(px(if is_slot { 280.0 } else { 230.0 }))
+        let widest = title_w.max(detail_w).max(px(110.0));
+        match ind {
+            // (Never cut: the keys are how the person gets the keyboard
+            // back.)
+            Indicator::KeyboardCaptured { .. } | Indicator::KeyboardReleased => widest,
+            _ => widest.min(px(if is_slot { 280.0 } else { 230.0 })),
+        }
     };
     let w = pad * 2 + icon_w + gap + content_w;
     let h = if is_slot { pad * 2 + px(30.0) } else { px(PAD) * 2 + px(ICON + 8.0) };
@@ -750,6 +772,55 @@ fn draw_icon(pm: &mut Pixmap, ind: &Indicator, (x, y, size): (f32, f32, f32), rg
                 }
             }
         }
+        Indicator::KeyboardCaptured { .. } | Indicator::KeyboardReleased => {
+            // A keyboard of two rows, the space bar in the lower: solid
+            // with its keys cut out while captured, an outline with its
+            // keys drawn once released. Its keys are of whole device pixels
+            // and evenly apart, and the plate is as wide as they need, 28 of
+            // the 32 or a pixel more.
+            let solid = *ind != Indicator::KeyboardReleased;
+            let px = |l: f32| (l * k).round();
+            let (corner, key, pitch) = if solid { (1.5, 3.0, 4.75) } else { (3.0, 2.5, 4.375) };
+            let (key, pitch, high) = ((key * k - 0.01).round().max(1.0), px(pitch), px(17.0));
+            let side = ((28.0 * k - 4.0 * pitch - key) / 2.0).round();
+            let wide = 4.0 * pitch + key + 2.0 * side;
+            let over = ((high - 2.0 * key) / 3.0).round();
+            let (left, top) = (x.round() + ((32.0 * k - wide) / 2.0).round(), y.round() + px(7.5));
+            let mut pb = PathBuilder::new();
+            let plate = |pb: &mut PathBuilder, inset: f32, r: f32| {
+                let (l, t, r2, b) = (left + inset, top + inset, left + wide - inset, top + high - inset);
+                let c = r * 0.45;
+                pb.move_to(l + r, t);
+                pb.line_to(r2 - r, t);
+                pb.cubic_to(r2 - c, t, r2, t + c, r2, t + r);
+                pb.line_to(r2, b - r);
+                pb.cubic_to(r2, b - c, r2 - c, b, r2 - r, b);
+                pb.line_to(l + r, b);
+                pb.cubic_to(l + c, b, l, b - c, l, b - r);
+                pb.line_to(l, t + r);
+                pb.cubic_to(l, t + c, l + c, t, l + r, t);
+                pb.close();
+            };
+            plate(&mut pb, 0.0, corner * k);
+            if !solid {
+                plate(&mut pb, px(2.0), k);
+            }
+            let mut keycap = |from: u8, to: u8, down: f32| {
+                let l = left + side + pitch * f32::from(from);
+                if let Some(r) = tiny_skia::Rect::from_xywh(l, top + down, pitch * f32::from(to - from) + key, key) {
+                    pb.push_rect(r);
+                }
+            };
+            for i in 0..5 {
+                keycap(i, i, over);
+            }
+            for (from, to) in [(0, 0), (1, 3), (4, 4)] {
+                keycap(from, to, high - over - key);
+            }
+            if let Some(all) = pb.finish() {
+                pm.fill_path(&all, &paint, FillRule::EvenOdd, id, None);
+            }
+        }
         Indicator::Caffeinated { on, .. } => {
             // A cup with a handle; steam while on.
             let mut pb = PathBuilder::new();
@@ -787,8 +858,16 @@ fn draw_icon(pm: &mut Pixmap, ind: &Indicator, (x, y, size): (f32, f32, f32), rg
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What a test had shown since it last looked, and where.
+    pub(crate) static SHOWN_BY_TESTS: std::cell::RefCell<Vec<(String, Indicator)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Put `ind` up on `output` (and take it down elsewhere).
 pub fn show<'a>(outputs: impl Iterator<Item = &'a Output>, on: &Output, ind: &Indicator) {
+    #[cfg(test)]
+    SHOWN_BY_TESTS.with_borrow_mut(|shown| shown.push((on.name(), ind.clone())));
     for o in outputs {
         if o != on {
             *slot(o).0.lock().unwrap() = None;
@@ -881,6 +960,9 @@ mod tests {
             Indicator::Camera(CameraKey::Did(olo_system::camera::Outcome::Off)),
             Indicator::Camera(CameraKey::Did(olo_system::camera::Outcome::On)),
             Indicator::KeyboardBacklight(olo_system::backlight::to_level(1, 3)),
+            Indicator::KeyboardCaptured { keys: "⌃⌥⌘ Esc".into() },
+            Indicator::KeyboardCaptured { keys: "Win+Ctrl+Alt+Esc".into() },
+            Indicator::KeyboardReleased,
         ];
         sheet(&inds, &[1.0, 1.25, 1.5, 1.75, 2.0], out);
     }

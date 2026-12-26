@@ -149,6 +149,9 @@ mod tests {
             // Recorded on a German keyboard's key left of Z, which is \ on
             // a British one.
             assert_eq!(runs("gb", "", &[("overview", "Cmd+Key86")], &[], &[&[cmd, beside_z]]), [Shortcut::Overview]);
+            // Release's keys are an app's by another name of theirs, and go
+            // to the app while no window has captured the keyboard.
+            assert_eq!(runs("de", "", &[("release-keyboard-capture", "Shift+Cmd+7"), ("app.copy", "Cmd+Slash")], &[], &[&[cmd, shift, seven]]), []);
             // Two groups that a US keyboard begins on two keys.
             let groups = [("overview", "Ctrl+Alt+Slash X"), ("app-overview", "Ctrl+Alt+Shift+7 Y")];
             let begun: &[u32] = &[ctrl, alt, shift, seven];

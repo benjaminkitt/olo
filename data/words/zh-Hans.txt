@@ -3100,6 +3100,9 @@ Can’t Reach Screens on This Computer
 Can’t Reach {}
 无法连接 {}
 
+Can’t be changed
+无法更改
+
 Can’t come back as it was: {} and {} more.
 以下项目无法恢复原状：{}，另有 {} 项。
 
@@ -7843,6 +7846,18 @@ Kept for {} until they run again
 Key Type
 密钥类型
 
+Keyboard Capture
+键盘捕获
+
+Keyboard captured
+已捕获键盘
+
+Keyboard released
+已释放键盘
+
+Keys that type are kept for typing. Add {}, {} or {}.
+输入字符的键保留用于打字。请加上{}、{}或{}。
+
 Leftovers
 残留文件
 
@@ -8608,6 +8623,12 @@ Its harness says it is in this one
 Launch options to remove · {}
 要移除的启动选项 · {}
 
+Let an app capture the keyboard?
+允许应用捕获键盘？
+
+Let “{}” capture the keyboard?
+允许“{}”捕获键盘？
+
 Looking… ({})
 正在查找… ({})
 
@@ -8698,6 +8719,9 @@ Not shown. Only release signing uses it.
 Olo Doctor sets up this key
 Olo Doctor 可设置此键
 
+Olo Rescue
+Olo Rescue
+
 Olo can’t verify the fan record
 Olo 无法验证风扇记录
 
@@ -8767,6 +8791,9 @@ Recorded Conversation · {}
 Recording {}
 正在录制 {}
 
+Release keyboard capture
+释放键盘
+
 Remove Items
 移除条目
 
@@ -8811,6 +8838,9 @@ Resolved
 
 Resolved by {} · {}
 由 {} 解决 · {}
+
+Return edits these keys. They take the keyboard back from an app that captured it.
+按回车键编辑这些键。它们可以从捕获键盘的应用那里收回键盘。
 
 Reveal
 显示
@@ -8947,6 +8977,12 @@ The workspace pager appears when Deskbar is in a corner.
 There isn’t enough USB bandwidth for {}.
 USB 带宽不足，无法使用 {}。
 
+These keys can’t be changed. They open Olo Rescue whatever your settings are.
+这些键无法更改。无论您如何设置，它们都会打开 Olo Rescue。
+
+These still work, so you can always get the keyboard back:
+以下按键仍然有效，您随时可以收回键盘：
+
 Timer
 定时器
 
@@ -8955,6 +8991,12 @@ Timer:
 
 To comment on a pin, choose Comment… from the pin’s menu.
 要评论置顶，请从置顶的菜单中选取“评论…”。
+
+Type the keys. Esc cancels.
+请按下要使用的按键。Esc 取消。
+
+Until you come back to this window
+直到您回到此窗口
 
 Update Olo on this computer to see this item’s other fields here.
 在此电脑上更新 Olo，即可在此查看此项目的其他字段。
@@ -8976,6 +9018,12 @@ Clean pacman’s package cache?
 
 Websites
 网站
+
+While its window is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+该应用的窗口位于前台时，您按下的键都会发送给它，Olo 的快捷键不会切换应用或锁定屏幕。这会持续到您退出该应用。
+
+While “{}” is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+“{}”位于前台时，您按下的键都会发送给它，Olo 的快捷键不会切换应用或锁定屏幕。这会持续到您退出该应用。
 
 Write a comment
 写评论
@@ -9083,7 +9131,7 @@ other: {n} 个中断的下载
 other: {n} 个匹配
 
 {n} new
-other: {n} 条新的
+other: {n} 项新内容
 
 {n} new comments
 other: {n} 条新评论
@@ -9862,6 +9910,24 @@ other: {n} 种布局
 {n} layouts. Search finds rare ones too.
 other: {n} 种布局。搜索还能找到罕见布局。
 
+{} is kept for Olo Rescue. Choose other keys.
+{}保留给 Olo Rescue。请选择其他键。
+
+{} is kept for quitting Olo in an emergency. Choose other keys.
+{}保留用于在紧急情况下退出 Olo。请选择其他键。
+
+{} is kept for switching to a text console. Choose other keys.
+{}保留用于切换到文本控制台。请选择其他键。
+
+{} is kept for “Release keyboard capture”. Choose other keys.
+{}保留给“释放键盘”。请选择其他键。
+
+{} releases it
+按{}释放
+
+{}, can’t be changed
+{}，无法更改
+
 {}: keyboards there use {} too.
 {}的键盘也使用{}。
 
@@ -9891,6 +9957,9 @@ Olo 目前设置为英语（美国）。
 
 Keep English (US)
 保留英语（美国）
+
+“Release keyboard capture” always needs keys. It still has {}.
+“释放键盘”必须有按键。仍使用{}。
 
 “{}” uses these keys on this layout.
 在此布局中，“{}”使用这些键。
@@ -24204,9 +24273,6 @@ other: 另有 {n} 项正在等待
 
 {n} need you
 other: {n} 个待处理
-
-{n} new
-other: {n} 项新内容
 
 {n} new items in Activity
 other: “活动”中有 {n} 个新项目

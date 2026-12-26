@@ -1031,6 +1031,7 @@ Cannot download olo-armadad on this host
 Can’t Reach Olo Agent Armada on This Computer
 Can’t Reach Screens on This Computer
 Can’t Reach {}
+Can’t be changed
 Can’t come back as it was: {} and {} more.
 Can’t come back as it was: {}.
 Can’t move {} to {}
@@ -2612,6 +2613,10 @@ Keep {n} Lines
 Kept for {} until it runs again
 Kept for {} until they run again
 Key Type
+Keyboard Capture
+Keyboard captured
+Keyboard released
+Keys that type are kept for typing. Add {}, {} or {}.
 Leftovers
 IP Address: {}
 IP address:
@@ -2867,6 +2872,8 @@ Its folder’s MCP servers (.mcp.json): held off, with the account’s
 Its folder’s developer instructions stand; Olo Agent Armada’s rules go with its first message
 Its harness says it is in this one
 Launch options to remove · {}
+Let an app capture the keyboard?
+Let “{}” capture the keyboard?
 Looking… ({})
 Mail closes its window once the message being sent has gone.
 Mail didn’t close: a reply wasn’t sent (its card says why).
@@ -2897,6 +2904,7 @@ Not shown. Agents sign in through SSH with it.
 Not shown. Nothing uses it while Key Use is Disabled.
 Not shown. Only release signing uses it.
 Olo Doctor sets up this key
+Olo Rescue
 Olo can’t verify the fan record
 Olo couldn’t confirm it’s the same camera
 Olo couldn’t read the cameras
@@ -2920,6 +2928,7 @@ Public Key
 Reading fields…
 Recorded Conversation · {}
 Recording {}
+Release keyboard capture
 Remove Items
 Remove Items…
 Remove the olo-agent-armada account, its home and the Vault
@@ -2935,6 +2944,7 @@ Resolve
 Resolve Pin
 Resolved
 Resolved by {} · {}
+Return edits these keys. They take the keyboard back from an app that captured it.
 Reveal
 Rotate automatically in tablet mode
 Saving which Chrome to start…
@@ -2980,9 +2990,13 @@ The video couldn’t be saved: {}
 The video couldn’t be started: {}
 The workspace pager appears when Deskbar is in a corner.
 There isn’t enough USB bandwidth for {}.
+These keys can’t be changed. They open Olo Rescue whatever your settings are.
+These still work, so you can always get the keyboard back:
 Timer
 Timer:
 To comment on a pin, choose Comment… from the pin’s menu.
+Type the keys. Esc cancels.
+Until you come back to this window
 Update Olo on this computer to see this item’s other fields here.
 Update Olo on {} to see this item’s other fields here.
 Vault Details
@@ -2990,6 +3004,8 @@ Video
 Remove the partial files from {n} interrupted downloads.
 Clean pacman’s package cache?
 Websites
+While its window is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+While “{}” is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
 Write a comment
 Write a comment…
 Your account can’t read {}.
@@ -3285,6 +3301,12 @@ Try a language, a country or a layout’s name.
 Olo couldn’t read this computer’s list of keyboard layouts.
 {n} layouts
 {n} layouts. Search finds rare ones too.
+{} is kept for Olo Rescue. Choose other keys.
+{} is kept for quitting Olo in an emergency. Choose other keys.
+{} is kept for switching to a text console. Choose other keys.
+{} is kept for “Release keyboard capture”. Choose other keys.
+{} releases it
+{}, can’t be changed
 {}: keyboards there use {} too.
 Couldn’t load {}. Olo is using {}.
 This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
@@ -3295,6 +3317,7 @@ The login screen uses this computer’s layout, {}.
 This computer’s keyboard is {}
 Olo is set to English (US).
 Keep English (US)
+“Release keyboard capture” always needs keys. It still has {}.
 “{}” uses these keys on this layout.
 No key types {} on this layout.
 Lead Agent Configuration

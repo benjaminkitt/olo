@@ -523,6 +523,12 @@ never come.
   `.raised()` paints it over its siblings.
 - `cx.stop_propagation()` in a handler keeps what's under from hearing
   the same event.
+- A window that shows another computer asks for every key, Olo's
+  shortcuts too, with `cx.set_keyboard_capture(true)`. Olo asks the
+  person first, and they can take the keyboard back at any time. Draw and
+  send keys by what `View::keyboard_captured` last said, never by having
+  asked. It says `false` too while another window is in front. The keys come as pressed, so ⌘C is Super and C. (HACKING,
+  "Keyboard capture".)
 
 **The pointer's moves reach a window only where they matter.** The
 display thread sends a window's looper a move with no button held only

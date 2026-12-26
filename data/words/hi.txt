@@ -3117,6 +3117,9 @@ Can’t Reach Screens on This Computer
 Can’t Reach {}
 {} तक नहीं पहुँच सकते
 
+Can’t be changed
+बदला नहीं जा सकता
+
 Can’t come back as it was: {} and {} more.
 पहले की तरह बहाल नहीं हो सके: {} और {} अन्य।
 
@@ -7890,6 +7893,18 @@ Kept for {} until they run again
 Key Type
 कुंजी का प्रकार
 
+Keyboard Capture
+कीबोर्ड कैप्चर
+
+Keyboard captured
+कीबोर्ड कैप्चर हुआ
+
+Keyboard released
+कीबोर्ड मुक्त हुआ
+
+Keys that type are kept for typing. Add {}, {} or {}.
+अक्षरों की कुंजियाँ टाइपिंग के लिए आरक्षित हैं। {}, {} या {} जोड़ें।
+
 Leftovers
 बचा हुआ
 
@@ -8660,6 +8675,12 @@ Its harness says it is in this one
 Launch options to remove · {}
 हटाए जाने वाले लॉन्च विकल्प · {}
 
+Let an app capture the keyboard?
+किसी ऐप को कीबोर्ड कैप्चर करने दें?
+
+Let “{}” capture the keyboard?
+“{}” को कीबोर्ड कैप्चर करने दें?
+
 Looking… ({})
 खोज रहे हैं… ({})
 
@@ -8750,6 +8771,9 @@ Not shown. Only release signing uses it.
 Olo Doctor sets up this key
 Olo Doctor इस कुंजी को सेट करता है
 
+Olo Rescue
+Olo Rescue
+
 Olo can’t verify the fan record
 Olo पंखों के रिकॉर्ड की जाँच नहीं कर सका
 
@@ -8819,6 +8843,9 @@ Recorded Conversation · {}
 Recording {}
 रिकॉर्डिंग {}
 
+Release keyboard capture
+कीबोर्ड मुक्त करें
+
 Remove Items
 आइटम हटाएँ
 
@@ -8863,6 +8890,9 @@ Resolved
 
 Resolved by {} · {}
 {} ने हल किया · {}
+
+Return edits these keys. They take the keyboard back from an app that captured it.
+Enter से ये कुंजियाँ बदलें। ये ऐप से कैप्चर किया कीबोर्ड वापस लेती हैं।
 
 Reveal
 दिखाएँ
@@ -9002,6 +9032,12 @@ The workspace pager appears when Deskbar is in a corner.
 There isn’t enough USB bandwidth for {}.
 {} के लिए USB बैंडविड्थ काफ़ी नहीं है।
 
+These keys can’t be changed. They open Olo Rescue whatever your settings are.
+ये कुंजियाँ बदली नहीं जा सकतीं। हर सेटिंग में ये Olo Rescue खोलती हैं।
+
+These still work, so you can always get the keyboard back:
+ये कुंजियाँ तब भी काम करती हैं, ताकि आप कीबोर्ड कभी भी वापस ले सकें:
+
 Timer
 टाइमर
 
@@ -9010,6 +9046,12 @@ Timer:
 
 To comment on a pin, choose Comment… from the pin’s menu.
 किसी पिन पर टिप्पणी करने के लिए, पिन के मेनू से टिप्पणी करें… चुनें।
+
+Type the keys. Esc cancels.
+कुंजियाँ दबाएँ। Esc रद्द करता है।
+
+Until you come back to this window
+जब तक आप इस विंडो पर वापस नहीं आते
 
 Update Olo on this computer to see this item’s other fields here.
 इस आइटम के बाकी फ़ील्ड यहाँ देखने के लिए इस कंप्यूटर पर Olo अपडेट करें।
@@ -9032,6 +9074,12 @@ pacman का पैकेज कैश साफ़ करें?
 
 Websites
 वेबसाइटें
+
+While its window is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+जब तक इसकी विंडो सामने है, आपकी दबाई कुंजियाँ इसी को मिलेंगी। इसलिए Olo के शॉर्टकट न ऐप बदलेंगे, न स्क्रीन लॉक करेंगे। यह ऐप बंद करने तक चलता है।
+
+While “{}” is in front, the keys you press go to it, so Olo’s shortcuts won’t switch apps or lock the screen. This lasts until you quit the app.
+जब तक “{}” सामने है, आपकी दबाई कुंजियाँ इसी को मिलेंगी। इसलिए Olo के शॉर्टकट न ऐप बदलेंगे, न स्क्रीन लॉक करेंगे। यह ऐप बंद करने तक चलता है।
 
 Write a comment
 टिप्पणी लिखें
@@ -9144,8 +9192,8 @@ one: {n} मिलान
 other: {n} मिलान
 
 {n} new
-one: {n} नई
-other: {n} नई
+one: {n} नया
+other: {n} नए
 
 {n} new comments
 one: {n} नई टिप्पणी
@@ -9931,6 +9979,24 @@ other: {n} लेआउट
 one: {n} लेआउट। खोज में कम इस्तेमाल होने वाले भी मिलते हैं।
 other: {n} लेआउट। खोज में कम इस्तेमाल होने वाले भी मिलते हैं।
 
+{} is kept for Olo Rescue. Choose other keys.
+{} Olo Rescue के लिए आरक्षित है। दूसरी कुंजियाँ चुनें।
+
+{} is kept for quitting Olo in an emergency. Choose other keys.
+{} आपात स्थिति में Olo बंद करने के लिए आरक्षित है। दूसरी कुंजियाँ चुनें।
+
+{} is kept for switching to a text console. Choose other keys.
+{} टेक्स्ट कंसोल पर जाने के लिए आरक्षित है। दूसरी कुंजियाँ चुनें।
+
+{} is kept for “Release keyboard capture”. Choose other keys.
+{} “कीबोर्ड मुक्त करें” के लिए आरक्षित है। दूसरी कुंजियाँ चुनें।
+
+{} releases it
+{} से मुक्त करें
+
+{}, can’t be changed
+{}, बदला नहीं जा सकता
+
 {}: keyboards there use {} too.
 {} के कीबोर्ड भी {} इस्तेमाल करते हैं।
 
@@ -9960,6 +10026,9 @@ Olo अभी English (US) पर सेट है।
 
 Keep English (US)
 English (US) ही रखें
+
+“Release keyboard capture” always needs keys. It still has {}.
+“कीबोर्ड मुक्त करें” के लिए कुंजियाँ हमेशा ज़रूरी हैं। इसमें अब भी {} है।
 
 “{}” uses these keys on this layout.
 इस लेआउट में “{}” इन कुंजियों का उपयोग करता है।
@@ -24402,10 +24471,6 @@ other: {n} और प्रतीक्षा में
 {n} need you
 one: {n} को आपकी ज़रूरत है
 other: {n} को आपकी ज़रूरत है
-
-{n} new
-one: {n} नया
-other: {n} नए
 
 {n} new items in Activity
 one: गतिविधि में {n} नया आइटम

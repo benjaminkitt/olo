@@ -20,7 +20,8 @@ use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1::ExtSessionLockManagerV1, ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1}, ext_session_lock_v1::ExtSessionLockV1,
 };
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
-    zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1, zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
+    zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
+    zwp_keyboard_shortcuts_inhibitor_v1::{self, ZwpKeyboardShortcutsInhibitorV1},
 };
 use wayland_protocols::wp::pointer_constraints::zv1::client::{
     zwp_confined_pointer_v1::ZwpConfinedPointerV1,
@@ -161,6 +162,11 @@ struct Client {
     /// How many times the keyboard came to its surface.
     enters: usize,
     keys: Vec<u32>,
+    /// Each key that went down or came up (true: down).
+    strokes: Vec<(u32, bool)>,
+    /// Whether the last of its requests for the keyboard was granted.
+    /// Each time it was told that it captures the keyboard, or no longer.
+    captured: Vec<bool>,
     modifiers: Vec<u32>,
     received: Vec<Touch>,
     touch_frames: usize,
@@ -287,7 +293,10 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
                 c.enters += 1;
                 c.keys.extend(keys.as_chunks::<4>().0.iter().copied().map(u32::from_ne_bytes));
             }
-            wl_keyboard::Event::Key { key, .. } => c.keys.push(key),
+            wl_keyboard::Event::Key { key, state, .. } => {
+                c.keys.push(key);
+                c.strokes.push((key, state == wayland_client::WEnum::Value(wl_keyboard::KeyState::Pressed)));
+            }
             wl_keyboard::Event::Modifiers { mods_depressed, .. } => c.modifiers.push(mods_depressed),
             _ => {}
         }
@@ -406,7 +415,13 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, wl_surface::WlSurface> 
 
 delegate_noop!(Client: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
 delegate_noop!(Client: ignore ZwpKeyboardShortcutsInhibitManagerV1);
-delegate_noop!(Client: ignore ZwpKeyboardShortcutsInhibitorV1);
+
+impl Dispatch<ZwpKeyboardShortcutsInhibitorV1, ()> for Client {
+    fn event(c: &mut Self, _: &ZwpKeyboardShortcutsInhibitorV1, event: zwp_keyboard_shortcuts_inhibitor_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        c.captured.push(matches!(event, zwp_keyboard_shortcuts_inhibitor_v1::Event::Active));
+    }
+}
+
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore ExtSessionLockManagerV1);
 delegate_noop!(Client: ignore ExtSessionLockV1);
@@ -567,6 +582,11 @@ impl Window {
         Self::open(rig, n, false, true)
     }
 
+    /// A framed window of process `pid`, not the test's own.
+    pub(crate) fn framed_by(rig: &mut Rig, n: i32, pid: u32) -> Self {
+        Self::open_as(rig, n, false, true, ClientState { pid: Some(pid as i32), ..ClientState::default() })
+    }
+
     /// Framed, and taking touch as touch.
     pub(super) fn framed_touch(rig: &mut Rig, n: i32) -> Self {
         Self::open(rig, n, true, true)
@@ -588,8 +608,12 @@ impl Window {
     }
 
     fn open(rig: &mut Rig, n: i32, wants_touch: bool, frame: bool) -> Self {
+        Self::open_as(rig, n, wants_touch, frame, ClientState::default())
+    }
+
+    fn open_as(rig: &mut Rig, n: i32, wants_touch: bool, frame: bool, state: ClientState) -> Self {
         let (server, peer) = UnixStream::pair().unwrap();
-        rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState::default())).unwrap();
+        rig.state.display_handle.insert_client(server, std::sync::Arc::new(state)).unwrap();
         let connection = Connection::from_socket(peer).unwrap();
         let mut queue = connection.new_event_queue();
         let qh = queue.handle();
@@ -866,7 +890,7 @@ impl Window {
     }
 
     /// It asks for every key, shortcuts too, as a remote desktop's viewer
-    /// does (Olo grants it at once).
+    /// does.
     pub(crate) fn inhibit_shortcuts(&mut self, rig: &mut Rig) -> ZwpKeyboardShortcutsInhibitorV1 {
         let qh = self.queue.handle();
         let inhibitor = self.client.inhibits.as_ref().expect("the server's shortcuts inhibitor").inhibit_shortcuts(&self._surface, self.client.seat.as_ref().unwrap(), &qh, ());
@@ -903,6 +927,19 @@ impl Window {
         self.sync(rig);
         assert!(self.client.keyboard.is_some());
         std::mem::take(&mut self.client.keys)
+    }
+
+    /// Each key it saw go down or come up since this was last asked.
+    pub(super) fn take_strokes(&mut self, rig: &mut Rig) -> Vec<(u32, bool)> {
+        self.sync(rig);
+        std::mem::take(&mut self.client.strokes)
+    }
+
+    /// What it was told of capturing the keyboard since this was last
+    /// asked: that it does, or no longer.
+    pub(super) fn take_captured(&mut self, rig: &mut Rig) -> Vec<bool> {
+        self.sync(rig);
+        std::mem::take(&mut self.client.captured)
     }
 
     /// How many times it was given the keyboard since this was last asked.

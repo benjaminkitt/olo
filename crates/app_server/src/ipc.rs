@@ -38,6 +38,8 @@ pub struct Conn {
     dead: RefCell<bool>,
     tabs: RefCell<Option<Box<crate::shell::bundles::Offer>>>,
     launch: RefCell<Option<crate::state::LaunchReceipt>>,
+    /// Keyboard Capture as a window's tab menu offered it.
+    keyboard_capture: std::cell::Cell<Option<crate::keyboard_capture::Offer>>,
     /// A test's stand-in for the peer's process and whether it is Olo's
     /// own program (`Some(None)`: no pid could be told).
     #[cfg(test)]
@@ -50,7 +52,15 @@ impl Conn {
     #[cfg(test)]
     pub(crate) fn test_pair() -> (Rc<Self>, UnixStream) {
         let (stream, peer) = UnixStream::pair().unwrap();
-        let conn = Rc::new(Self { stream, dead: RefCell::new(false), tabs: RefCell::default(), launch: RefCell::default(), peer: std::cell::Cell::new(None), ours: std::cell::Cell::new(None) });
+        let conn = Rc::new(Self {
+            stream,
+            dead: RefCell::new(false),
+            tabs: RefCell::default(),
+            launch: RefCell::default(),
+            keyboard_capture: Default::default(),
+            peer: std::cell::Cell::new(None),
+            ours: std::cell::Cell::new(None),
+        });
         (conn, peer)
     }
 
@@ -502,6 +512,7 @@ impl Subscriber {
                     | EventKind::Accents
                     | EventKind::WorkspaceMap
                     | EventKind::SessionEnding
+                    | EventKind::KeyboardCapture
             ),
         }
     }
@@ -688,6 +699,7 @@ fn accept<B: Backend + 'static>(state: &mut AnvilState<B>, stream: UnixStream) {
         dead: RefCell::new(false),
         tabs: RefCell::default(),
         launch: RefCell::default(),
+        keyboard_capture: Default::default(),
         #[cfg(test)]
         peer: std::cell::Cell::new(None),
         #[cfg(test)]
@@ -798,6 +810,8 @@ impl<B: Backend + 'static> AnvilState<B> {
                 | Request::PointerDisplay
                 | Request::PowerStatus
                 | Request::Accents
+                | Request::KeyboardCapture
+                | Request::KeyboardCaptureMenu { .. }
                 | Request::ApproveOnePasswordUnlock { .. }
                 | Request::ActivationToken
                 | Request::DesktopActivationToken { .. }
@@ -833,12 +847,13 @@ impl<B: Backend + 'static> AnvilState<B> {
                 // (A Deskbar started again during a log out shows its
                 // notice again.)
                 let ending = events.contains(&EventKind::SessionEnding).then(|| self.session_end_event()).flatten();
+                let capture = events.contains(&EventKind::KeyboardCapture);
                 self.ipc.subscribe(conn, Some(events));
                 // Where windows go now, right after the answer, to one
                 // that asks to be told as it changes: one told only of
                 // changes missed a fold between its question and its
                 // subscription (Astra's review, 2026-11-28).
-                if !usable && !map && ending.is_none() {
+                if !usable && !map && !capture && ending.is_none() {
                     return Some(Reply::Ok);
                 }
                 conn.send(&Reply::Ok);
@@ -849,6 +864,9 @@ impl<B: Backend + 'static> AnvilState<B> {
                     for map in &self.ipc.maps {
                         conn.send(&Reply::Event { event: map.event() });
                     }
+                }
+                if capture {
+                    conn.send(&Reply::Event { event: Event::KeyboardCapture { apps: self.keyboard_capture_apps() } });
                 }
                 if let Some(event) = ending {
                     conn.send(&Reply::Event { event });
@@ -1023,6 +1041,25 @@ impl<B: Backend + 'static> AnvilState<B> {
                     Err(reason) => Reply::TabMenu { menu: olo_protocol::TabMenu::Blocked(reason) },
                 }
             }
+            Request::KeyboardCapture => Reply::KeyboardCapture { apps: self.keyboard_capture_apps() },
+            Request::ReleaseKeyboardCapture => {
+                self.end_keyboard_capture();
+                Reply::KeyboardCapture { apps: self.keyboard_capture_apps() }
+            }
+            Request::KeyboardCaptureMenu { id } => {
+                conn.keyboard_capture.take();
+                if !conn.peer_is_ours("olo-palette") {
+                    return Some(Reply::Error { message: "Only the window menu can ask about Keyboard Capture.".into() });
+                }
+                let menu = self.keyboard_capture_menu(id);
+                conn.keyboard_capture.set(menu.map(|m| (id, m.allowed)));
+                Reply::KeyboardCaptureMenu { menu }
+            }
+            Request::ChooseKeyboardCapture => match conn.keyboard_capture.take() {
+                None => Reply::Error { message: "No Keyboard Capture was offered on this connection.".into() },
+                Some(offer) if self.keyboard_capture_chosen(offer) => Reply::Ok,
+                Some(_) => Reply::Error { message: "Keyboard Capture has changed since the menu opened.".into() },
+            },
             Request::GroupWindow { id, with, index } => match (self.window_by_id(id), self.window_by_id(with)) {
                 (Some(w), Some(t)) if self.space.element_location(&w).is_some() && self.space.element_location(&t).is_some() => {
                     if self.put_in_group(&w, &t, index.map(|i| i as usize)) {
@@ -2090,6 +2127,7 @@ mod tests {
                     dead: RefCell::new(false),
                     tabs: RefCell::default(),
                     launch: RefCell::default(),
+                    keyboard_capture: Default::default(),
                     #[cfg(test)]
                     peer: std::cell::Cell::new(None),
                     #[cfg(test)]

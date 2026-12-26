@@ -491,7 +491,7 @@ Keep these two cards handy while the keys settle in. Each is the default Mac pro
 
 *Page 27*
 
-These window, tiling and standard app shortcuts work consistently across Olo, and every binding can be customised in **Preferences ▸ Keyboard ▸ Shortcuts**.
+These window, tiling and standard app shortcuts work consistently across Olo, and every binding can be customised in **Preferences ▸ Keyboard ▸ Shortcuts**. A virtual machine or a remote desktop viewer can ask for every key you press in its window. Olo asks you first.
 
 **Windows and tiling**
 
@@ -507,6 +507,7 @@ These window, tiling and standard app shortcuts work consistently across Olo, an
 | ⌃⌘Z | Undo window arrangement |
 | ⌃⌥⌘Space | Next auto-tiling layout |
 | ⌃⌥⌘T | Auto-tiling on or off |
+| ⌃⌥⌘Esc | Take the keyboard back from an app that captured it |
 
 **In every app**
 
@@ -601,6 +602,7 @@ At rest, Olo does no background work. **DeskCalc**’s `1000 ÷ 120` is the 8.3 
 - Kanban board: 19
 - Keep It Going: 16
 - Keyboard
+  - capture: 27
   - hints: 9
   - profiles: 5, 26
   - shortcut cards: 26, 27

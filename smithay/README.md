@@ -178,3 +178,7 @@ What Olo changed, so far (see "Every frame on time" in
   hears that the session stopped, also if the client had destroyed the
   session by then. Upstream never answered it. A frame made after hears
   the same, where upstream blamed its buffer.
+- `XdgForeignState::export` gives the compositor a handle for a toplevel
+  whose client exported nothing, and `revoke` ends it. app_server hands
+  one to the program that asks about keyboard capture, so the question
+  opens over the window it is about (HACKING, "Keyboard capture").

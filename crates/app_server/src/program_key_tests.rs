@@ -172,6 +172,8 @@ fn no_key_opens_anything_where_the_keyboard_isnt_free() {
         let element = rig.state.all_windows().into_iter().find(|w| w.app_id() == "olo.test.touch-0").unwrap();
         rig.state.focus_window(&element);
         let inhibitor = window.inhibit_shortcuts(&mut rig);
+        assert_eq!(press_every_opening_key(&mut rig), OPENING.map(|(_, opened)| opened), "in a window that asks for every key, before the person allows it");
+        super::keyboard_capture_tests::allow(&mut rig);
         assert_eq!(press_every_opening_key(&mut rig), nothing(), "in a window that takes every key");
         inhibitor.destroy();
         // Wait for the server to process the release while this window still has focus.

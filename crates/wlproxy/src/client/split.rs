@@ -676,7 +676,7 @@ impl Client {
     /// first (a role before its xdg_surface before its surface), and
     /// forgotten when it has said so (`gate`). The program is told what
     /// that ends here: its input in them leaves, its frame callbacks
-    /// fire.
+    /// fire, and its capture of the keyboard ends.
     fn take_out(&mut self, ids: &[u32]) {
         let focus: Vec<(u32, u32)> = self.focus.iter().filter(|(_, s)| ids.contains(s)).map(|(d, s)| (*d, *s)).collect();
         for (dev, surface) in focus {
@@ -710,6 +710,11 @@ impl Client {
                 // for it now.
                 self.objs.remove(&id);
                 continue;
+            }
+            // The keyboard was the window's own only with this app_server
+            // (`lost`), whether or not it has the focus now.
+            if iface.name == "zwp_keyboard_shortcuts_inhibitor_v1" {
+                self.send_down(Msg::new(id, event(iface, "inactive"), vec![]));
             }
             // What the program waits on there ends, as at a restart. (Its
             // id ends only if this app_server frees it, `event`: one that
@@ -2540,6 +2545,49 @@ mod tests {
         assert_eq!(evs.iter().find(|e| e.2 == "keymap").unwrap().3.uint(2), 111);
         assert_eq!(evs.iter().find(|e| e.2 == "enter").unwrap().3.uint(1), 14);
         assert_eq!(evs.iter().find(|e| e.2 == "modifiers").unwrap().3.uint(1), 1);
+    }
+
+    /// A window that has captured the keyboard hears that this ended when it
+    /// moves to another app_server. That one says `active` if the person
+    /// allows it there, and nothing if they refuse: a viewer went on taking
+    /// Olo's shortcuts for its own. The program's other window, which stays,
+    /// keeps the keyboard and hears nothing.
+    #[test]
+    fn keyboard_capture_ends_for_the_window_that_moves() {
+        let mut rig = Rig::new(2);
+        let (reg, seat) = (rig.kinds[&2], 6);
+        let name = b"zwp_keyboard_shortcuts_inhibit_manager_v1";
+        let manager = ifs::global(name).unwrap();
+        let inhibit = request(manager, "inhibit_shortcuts");
+        let inhibitor = manager.requests[inhibit as usize].child_interface.unwrap();
+        let global = |registry: u32| Msg::new(registry, event(reg, "global"), vec![Arg::Uint(30), Arg::Str(Some(name.to_vec())), Arg::Uint(1)]);
+
+        // Manager 18, and an inhibitor for each window: 19 for W0, 20 for W1.
+        rig.kinds.extend([(18, manager), (19, inhibitor), (20, inhibitor)]);
+        rig.srv1.send(global(2));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+        rig.down.send(Msg::new(2, request(reg, "bind"), vec![Arg::Uint(30), Arg::Str(Some(name.to_vec())), Arg::Uint(1), Arg::NewId(18)]));
+        rig.down.send(Msg::new(18, inhibit, vec![Arg::NewId(19), Arg::Object(10), Arg::Object(seat)]));
+        rig.down.send(Msg::new(18, inhibit, vec![Arg::NewId(20), Arg::Object(14), Arg::Object(seat)]));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+        for id in [19, 20] {
+            rig.srv1.send(Msg::new(id, event(inhibitor, "active"), vec![]));
+        }
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+        let told = |rig: &mut Rig| -> Vec<(u32, &str)> { drain_down(&mut rig.down, &rig.kinds).iter().filter(|e| e.0 == 19 || e.0 == 20).map(|e| (e.0, e.2)).collect() };
+        assert_eq!(told(&mut rig), [(19, "active"), (20, "active")]);
+
+        // W0 moves to an app_server that has the manager too, and says nothing.
+        rig.client.split(10, Some(PathBuf::from("/screen-b"))).unwrap();
+        let mut srv2 = rig.connect_side(0, 202);
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut srv2]);
+        srv2.send(global(rig.client.sides[0].xlate.as_ref().unwrap().up_id(2).unwrap()));
+        for _ in 0..6 {
+            flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut srv2]);
+        }
+        assert_eq!(rig.client.sides[0].phase, Phase::Live);
+        assert_eq!(srv2.log.iter().filter(|e| e.2 == "inhibit_shortcuts").count(), 1, "W0 asks for the keyboard where it came");
+        assert_eq!(told(&mut rig), [(19, "inactive")]);
     }
 
     #[test]
