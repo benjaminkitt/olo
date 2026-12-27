@@ -1,0 +1,6 @@
+[package]
+name = "olo-screen-runtime"
+description = "Find the Olo programs shared by Agent Screens and Armada"
+version.workspace = true
+edition.workspace = true
+license.workspace = true

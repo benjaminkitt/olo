@@ -311,6 +311,38 @@ fn olo_is_not_removed_under_a_running_screen() {
     assert!(out(&host.helper(&["remove"])).contains("nothing to take off"));
 }
 
+#[test]
+fn a_local_desktop_supplies_screens_without_becoming_an_install_target() {
+    let host = Host::with_desktop("local-desktop", "home/.local".as_ref());
+    host.with_olo("[]");
+    let bin = host.prefix().join("bin");
+    let tool = bin.join("olo-screen");
+    let program = "#!/bin/sh\nOLO_TEST_SCREEN_CAPS=screens-state,lifecycle-lock,control-lock\necho \"$@\"\n";
+    std::fs::write(&tool, program).unwrap();
+    for name in ["olo-session", "olo-app-server", "olo-chrome"] {
+        std::fs::copy(&tool, bin.join(name)).unwrap();
+    }
+    let run = |args: &[&str]| host.command(Path::new(HELPER)).env_remove("OLO_HOST_DESKTOP").env("OLO_ALLOW_TEST_SCREEN_CAPS", "1").arg("screen").args(args).output().unwrap();
+    let view = run(&["tree", "demo"]);
+    assert!(view.status.success(), "{}", err(&view));
+    assert_eq!(out(&view).trim(), "tree demo");
+    assert!(out(&run(&["--protocol"])).contains("screens-state"));
+    let status: serde_json::Value = serde_json::from_slice(&run(&["status"]).stdout).unwrap();
+    assert_eq!(status["installed"], "9-test");
+    assert_eq!(status["bytes"], 0, "never count the whole account as a removable bundle");
+    let remove = run(&["remove"]);
+    assert!(remove.status.success() && out(&remove).contains("uses Olo Desktop"));
+    assert_eq!(std::fs::read_to_string(&tool).unwrap(), program);
+    let managed = host.prefix().join("share/olo/desktop");
+    std::fs::create_dir(&managed).unwrap();
+    assert!(!run(&["tree", "demo"]).status.success(), "never mask a partially installed bundle");
+    std::fs::remove_dir(managed).unwrap();
+    let other = host.command(Path::new(HELPER)).env("OLO_HOST_DESKTOP", host.dir.join("explicit")).args(["screen", "tree", "demo"]).output().unwrap();
+    assert!(!other.status.success(), "an explicit empty prefix must stay empty");
+    std::fs::write(&tool, "#!/bin/sh\necho unisolated\n").unwrap();
+    assert!(!run(&["tree", "demo"]).status.success());
+}
+
 /// `olo screen` on a host: the desktop's unless told (`--on`, then
 /// `OLO_SCREENS_ON`, then the host's default), with `--on` and its word
 /// taken out of what is passed on either way; what puts Olo here and

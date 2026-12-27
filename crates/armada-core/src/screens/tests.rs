@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn desktop_screens_work_before_host_setup_and_stay_separate() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let home = root.join("home");
+    let managed = default_desktop_prefix(&home);
+    let local = home.join(".local");
+    let kept = desktop_olo(&home);
+    std::fs::write(kept.join("personal.state"), "running").unwrap();
+    let engine = ArmadaEngine::open_in(root.join("state"), root.join("daemon.sock"), home.clone(), "dana".into(), root.join("run")).unwrap();
+    let screens = &engine.screens;
+    assert_eq!(screens.bin_dir(), Some(local.join("bin")));
+    assert_eq!(screens.prefix(), managed, "host updates must keep their own destination");
+    assert_eq!(screens.installation().release.version.as_deref(), Some("2026.12.25-test"));
+    assert!(screens.get("personal").is_some_and(|s| s.running));
+    assert!(!managed.exists());
+    // Replacing the desktop tool with one that cannot isolate screens must fail closed.
+    std::fs::write(local.join("bin/olo-screen"), "#!/bin/sh\nexit 1\n").unwrap();
+    assert!(screens.require_agent_screens().is_err());
+    assert!(screens.bin_dir().is_none());
+    stand_in_olo(&home);
+    assert_eq!(screens.bin_dir(), Some(managed.join("bin")));
+}
+
+pub(crate) fn desktop_olo(home: &Path) -> PathBuf {
+    let managed = default_desktop_prefix(home);
+    let local = home.join(".local");
+    let kept = stand_in_olo(home);
+    std::fs::rename(managed.join("bin"), local.join("bin")).unwrap();
+    std::fs::remove_dir(&managed).unwrap();
+    for name in ["olo-session", "olo-app-server", "olo-chrome"] {
+        std::fs::copy(local.join("bin/olo-screen"), local.join("bin").join(name)).unwrap();
+    }
+    std::fs::write(local.join("share/olo/version"), "2026.12.25-test\n").unwrap();
+    kept
+}
+
+#[test]
 fn issue209_session_start_accepts_non_utf8_process_name() {
     let mut stat = b"123 (name)\xff left) S".to_vec();
     for _ in 0..18 {

@@ -99,6 +99,7 @@ olo-rex-sync = { path = "crates/rex-sync" }
 olo-screen-codec = { path = "crates/screen-codec" }
 olo-screen-fill-wire = { path = "crates/screen-fill-wire" }
 olo-screen-pane = { path = "crates/screen-pane" }
+olo-screen-runtime = { path = "crates/screen-runtime" }
 olo-armada-proto = { path = "crates/armada-proto" }
 olo-armada-pty = { path = "crates/armada-pty" }
 olo-pty = { path = "crates/pty" }

@@ -8180,6 +8180,7 @@ dependencies = [
  "olo-pqc",
  "olo-rex-vt",
  "olo-screen-fill-wire",
+ "olo-screen-runtime",
  "olo-ssh-sign",
  "olo-sync",
  "olo-watch",
@@ -10159,6 +10160,7 @@ dependencies = [
  "olo-rex-client",
  "olo-rex-sync",
  "olo-screen-codec",
+ "olo-screen-runtime",
  "quinn",
  "regex",
  "russh",
@@ -10338,6 +10340,10 @@ dependencies = [
  "zbus",
  "zstd 0.14.3",
 ]
+
+[[package]]
+name = "olo-screen-runtime"
+version = "0.1.0"
 
 [[package]]
 name = "olo-screensaver"

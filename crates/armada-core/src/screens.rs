@@ -398,9 +398,17 @@ struct ListedFor {
     entries: std::collections::HashMap<(PathBuf, PathBuf), AgentScreenCacheEntry>,
 }
 
+pub(crate) struct ScreenInstallation {
+    pub installed: bool,
+    pub isolates: bool,
+    pub desktop_managed: bool,
+    pub release: InstalledRelease,
+}
+
 pub struct ScreenManager {
     db: Arc<Db>,
-    /// Where Olo is on this host, for its screens.
+    home: PathBuf,
+    /// Only the separate host bundle can be installed or updated by Armada.
     prefix: PathBuf,
     /// The runtime folder the host's screens are kept in ([`runtime_dir`]).
     runtime: PathBuf,
@@ -617,29 +625,37 @@ pub(crate) fn desktop_prefix(home: &Path) -> PathBuf {
 }
 
 pub(crate) fn default_desktop_prefix(home: &Path) -> PathBuf {
-    home.join(".local/share/olo/desktop")
+    olo_screen_runtime::managed_prefix(home)
 }
 
 /// Whether Agent Screens are set up on this host for the account of home `home` and new
 /// enough to keep each agent's screens in its own folder ([`ScreenManager::bin_dir`]'s test,
 /// with no manager).
 pub fn set_up(home: &Path) -> bool {
-    let program = desktop_prefix(home).join("bin/olo-screen");
+    let managed = desktop_prefix(home);
+    let prefix = olo_screen_runtime::desktop(home, &managed).unwrap_or(managed);
+    let program = prefix.join("bin/olo-screen");
     program.is_file() && inspect_program(&program).is_some_and(|caps| caps.isolates_agent_screens)
 }
 
 impl ScreenManager {
     /// Screens in `runtime` using the desktop installed under the given home.
     pub fn new(db: Arc<Db>, home_dir: &Path, runtime: PathBuf) -> Self {
-        Self::with_prefix(db, default_desktop_prefix(home_dir), runtime)
+        Self::with_prefix(db, home_dir, default_desktop_prefix(home_dir), runtime)
     }
 
-    pub(crate) fn with_prefix(db: Arc<Db>, prefix: PathBuf, runtime: PathBuf) -> Self {
-        Self { db, prefix, runtime, listed: Mutex::new(ListedScreens::default()), listed_for: Mutex::new(ListedFor::default()), tool_caps: Mutex::new(None) }
+    pub(crate) fn with_prefix(db: Arc<Db>, home: &Path, prefix: PathBuf, runtime: PathBuf) -> Self {
+        Self { db, home: home.to_owned(), prefix, runtime, listed: Mutex::new(ListedScreens::default()), listed_for: Mutex::new(ListedFor::default()), tool_caps: Mutex::new(None) }
+    }
+
+    fn runtime_prefix(&self) -> PathBuf {
+        olo_screen_runtime::desktop(&self.home, &self.prefix)
+            .filter(|prefix| self.caps_for(&prefix.join("bin/olo-screen")).is_some_and(|caps| caps.isolates_agent_screens))
+            .unwrap_or_else(|| self.prefix.clone())
     }
 
     fn program(&self) -> PathBuf {
-        self.prefix.join("bin/olo-screen")
+        self.runtime_prefix().join("bin/olo-screen")
     }
 
     /// Prefix where Olo's Agent Screens bundle lives (`~/.local/share/olo/desktop` or `OLO_HOST_DESKTOP`).
@@ -647,7 +663,7 @@ impl ScreenManager {
         &self.prefix
     }
 
-    /// Whether `bin/olo-screen` exists under [`Self::prefix`].
+    /// Whether the active installation supplies a screen tool.
     pub fn installed(&self) -> bool {
         self.program().is_file()
     }
@@ -657,8 +673,13 @@ impl ScreenManager {
         std::fs::symlink_metadata(self.program()).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
     }
 
-    pub(crate) fn installed_meta(&self) -> InstalledRelease {
-        installed_release(&self.prefix)
+    /// Check one location for the tool, isolation, ownership and release.
+    pub(crate) fn installation(&self) -> ScreenInstallation {
+        let prefix = self.runtime_prefix();
+        let program = prefix.join("bin/olo-screen");
+        let installed = program.is_file();
+        let isolates = installed && self.caps_for(&program).is_some_and(|caps| caps.isolates_agent_screens);
+        ScreenInstallation { installed, isolates, desktop_managed: prefix != self.prefix, release: installed_release(&prefix) }
     }
 
     /// Drop cached listings and capability probes (for example after an Agent Screens update).
@@ -678,25 +699,31 @@ impl ScreenManager {
     /// Plain-words refusal when an installed `olo-screen` predates per-agent screen
     /// isolation, or `None` when it is absent or current.
     pub fn stale_installed(&self) -> Option<String> {
-        (self.program().is_file() && !self.isolates_agent_screens()).then(|| self.stale_agent_screens_refusal())
+        let program = self.program();
+        (program.is_file() && !self.caps_for(&program).is_some_and(|caps| caps.isolates_agent_screens)).then(|| self.stale_agent_screens_refusal())
     }
 
     /// Check that Agent Screens are installed and new enough to keep each agent's screens
     /// in its own folder, returning the plain-words refusal otherwise.
     pub fn require_agent_screens(&self) -> Result<(), String> {
-        if !self.program().is_file() {
+        self.agent_program().map(|_| ())
+    }
+
+    fn agent_program(&self) -> Result<PathBuf, String> {
+        let program = self.program();
+        if !program.is_file() {
             return Err(MISSING_SCREEN_TOOLS.into());
         }
-        if !self.isolates_agent_screens() {
+        if !self.caps_for(&program).is_some_and(|caps| caps.isolates_agent_screens) {
             return Err(self.stale_agent_screens_refusal());
         }
-        Ok(())
+        Ok(program)
     }
 
     /// Plain-words refusal when the installed Olo on this host predates per-agent screen
     /// isolation and would read and write the account's folder instead.
     pub fn stale_agent_screens_refusal(&self) -> String {
-        match installed_release_name(&self.prefix) {
+        match installed_release_name(&self.runtime_prefix()) {
             Some(ver) => format!("Olo on this host ({ver}) keeps every agent's screens in the account's folder: press Update in Olo Agent Armada (or Agent Screens \u{25b8} Update)"),
             None => "Olo on this host keeps every agent's screens in the account's folder: press Update in Olo Agent Armada (or Agent Screens \u{25b8} Update)".into(),
         }
@@ -706,7 +733,7 @@ impl ScreenManager {
     /// on a screen: `olo-chrome`); none until Agent Screens are set up here with a build
     /// that keeps each agent's screens in its own folder.
     pub fn bin_dir(&self) -> Option<PathBuf> {
-        (self.program().is_file() && self.isolates_agent_screens()).then(|| self.prefix.join("bin"))
+        self.agent_program().ok()?.parent().map(Path::to_owned)
     }
 
     /// The runtime folder the host's screens are kept in, for what the daemon runs (an
@@ -723,7 +750,7 @@ impl ScreenManager {
             return Err(MISSING_SCREEN_TOOLS.into());
         }
         let path = std::env::var_os("PATH").unwrap_or_default();
-        let path = std::env::join_paths(std::iter::once(self.prefix.join("bin")).chain(std::env::split_paths(&path))).unwrap_or(path);
+        let path = std::env::join_paths(std::iter::once(program.parent().expect("olo-screen has a bin directory").to_owned()).chain(std::env::split_paths(&path))).unwrap_or(path);
         // (Nothing of the daemon's goes with it, a screen it starts living on: `fds::command`.)
         let mut tool = olo_armada_proto::fds::command(program);
         tool.args(args).env("PATH", path).env("XDG_RUNTIME_DIR", &self.runtime).env_remove("OLO_SCREENS_STATE").env_remove("OLO_SCREENS_STATE_FOR").stdin(Stdio::null());
@@ -823,11 +850,10 @@ impl ScreenManager {
     }
 
     fn call_for(&self, ctx: &AgentRunScreens<'_>, args: &[&str], stdin: Option<&str>) -> Result<SuperviseAnswer, String> {
-        self.require_agent_screens()?;
-        let program = self.program();
+        let program = self.agent_program()?;
         let mut argv = vec![program.to_string_lossy().into_owned()];
         argv.extend(args.iter().map(|a| (*a).to_owned()));
-        let path = format!("{}:/usr/local/bin:/usr/bin:/bin", self.prefix.join("bin").display());
+        let path = format!("{}:/usr/local/bin:/usr/bin:/bin", program.parent().expect("olo-screen has a bin directory").display());
         let mut env = vec![("XDG_RUNTIME_DIR".to_owned(), ctx.run.to_string_lossy().into_owned()), ("PATH".to_owned(), path)];
         env.extend(ctx.screens_env.iter().cloned());
         ctx.supervisor.run(&argv, &env, stdin, Duration::from_secs(60))
@@ -848,7 +874,7 @@ impl ScreenManager {
         }
         let mut argv = vec![program.to_string_lossy().into_owned(), "screen".to_owned()];
         argv.extend(args.iter().cloned());
-        let path = format!("{}:/usr/local/bin:/usr/bin:/bin", self.prefix.join("bin").display());
+        let path = format!("{}:/usr/local/bin:/usr/bin:/bin", self.runtime_prefix().join("bin").display());
         let mut env = vec![("XDG_RUNTIME_DIR".to_owned(), ctx.run.to_string_lossy().into_owned()), ("PATH".to_owned(), path)];
         env.extend(ctx.screens_env.iter().cloned());
         Ok((argv, env))
@@ -981,16 +1007,19 @@ impl ScreenManager {
 
     /// Capabilities of the installed `olo-screen`.
     fn tool_caps(&self) -> Option<ToolCaps> {
-        let program = self.program();
-        let key = crate::host_sync::FileStamp::read(&program)?;
+        self.caps_for(&self.program())
+    }
+
+    fn caps_for(&self, program: &Path) -> Option<ToolCaps> {
+        let key = crate::host_sync::FileStamp::read(program)?;
         let mut known = self.tool_caps.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((of, caps)) = &*known
             && *of == key
         {
             return Some(*caps);
         }
-        let caps = inspect_program(&program)?;
-        if crate::host_sync::FileStamp::read(&program) != Some(key) {
+        let caps = inspect_program(program)?;
+        if crate::host_sync::FileStamp::read(program) != Some(key) {
             return None;
         }
         *known = Some((key, caps));

@@ -2262,7 +2262,7 @@ impl ArmadaEngine {
         ptys.set_scrollback(scrollback::kept(&db) as usize);
         let (job_pty_tx, job_pty_rx) = mpsc::channel();
         let jobs = Arc::new(JobRunner::new(db.clone(), state_dir.clone(), push_subs.clone(), ptys.clone()));
-        let screens = Arc::new(ScreenManager::with_prefix(db.clone(), screen_prefix, runtime));
+        let screens = Arc::new(ScreenManager::with_prefix(db.clone(), &home_dir, screen_prefix, runtime));
         let agy_auth = Arc::new(AgyAuthManager::new(state_dir.clone(), home_dir.clone()));
         let (vault, vault_wake) = vault_backend::Vault::open(&state_dir, &home_dir, db.vault_was_moved()?)?;
         let endpoints = crate::endpoints::Endpoints::new(&agents, &state_dir);
