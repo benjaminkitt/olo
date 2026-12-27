@@ -217,6 +217,17 @@ pub fn prefix() -> PathBuf {
     std::env::var_os("OLO_HOST_DESKTOP").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join(".local/share/olo/desktop"))
 }
 
+/// Only the host bundle belongs to this installer. The desktop and
+/// unrelated user files share the account's .local directory.
+fn install_target() -> PathBuf {
+    let target = prefix();
+    let local = home().join(".local");
+    if target == local || matches!((local.metadata(), target.metadata()), (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino()) {
+        fail("Olo Desktop manages this folder. Choose a separate folder for the host bundle.");
+    }
+    target
+}
+
 /// Where this host's default is kept: one word, `host` or `desktop`.
 pub(crate) fn default_file() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join(".config")).join("olo/screens-on")
@@ -3685,7 +3696,7 @@ fn releases_repo(given: Option<String>, prefix: &Path) -> Option<String> {
 }
 
 fn install(args: &[String]) -> ! {
-    let prefix = prefix();
+    let prefix = install_target();
     if olo_release::arch() != "x86_64" && option(args, "--from").is_none() {
         fail(format_args!("Olo's releases are for x86_64; this host is {}", olo_release::arch()));
     }
@@ -4005,7 +4016,7 @@ fn running_screens() -> Result<Vec<String>, String> {
 }
 
 fn remove() -> ! {
-    let prefix = prefix();
+    let prefix = install_target();
     if !prefix.join("bin/olo-screen").is_file() {
         println!("Olo isn't on this host: nothing to take off");
         std::process::exit(0);
