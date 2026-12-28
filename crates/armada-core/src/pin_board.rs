@@ -396,9 +396,8 @@ impl ArmadaEngine {
                 None => Default::default(),
                 Some(agent) if !self.takes_own_words(agent) => (String::new(), TAKES_NO_WORDS.to_owned()),
                 Some(agent) => {
-                    let comment = crate::db::CommentTo { comment: (id, rev), agent_id: agent.agent_id.clone() };
-                    let of = crate::db::EntryOf { from_bar: Some("pin_comment".to_owned()), comment: Some(comment), ..Default::default() };
-                    match self.deliver_begin(agent, &text, &goes.from, false, &of) {
+                    let of = crate::db::EntryOf { from_bar: Some("pin_comment".to_owned()), comment: Some((id, rev)), ..Default::default() };
+                    match self.deliver_begin(agent, &text, &goes.from, false, &of, &|_| Vec::new()) {
                         Ok(b) => {
                             begun.push(b);
                             continue;

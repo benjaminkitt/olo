@@ -1361,6 +1361,14 @@ impl Size<Pixels> {
 }
 
 impl Bounds<Pixels> {
+    /// Whether the snapped edges enclose any device pixels. A clipped
+    /// row can have a tiny positive height after a fractional scroll
+    /// even when both edges land on the same pixel.
+    pub fn has_device_pixels(&self, scale: f32) -> bool {
+        let edge = |v: Pixels| (v.0 * scale).round();
+        edge(self.left()) < edge(self.right()) && edge(self.top()) < edge(self.bottom())
+    }
+
     /// Scales the bounds by a given factor, typically used to adjust for display scaling.
     ///
     /// This method multiplies the origin and size of the bounds by the provided scaling factor,

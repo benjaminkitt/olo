@@ -51,6 +51,14 @@ olo-pacman = { workspace = true, features = ["fixtures"] }
 # (The secrets tests' private bus: `Builder::p2p`/`server`, as olo-xdg's.)
 zbus = { version = "5.19", default-features = false, features = ["blocking-api", "async-io", "p2p"] }
 
+# A PAM module the password check's tests load (`src/auth.rs`), built with
+# them. (Another name than olo-login's and olo-lock's: Cargo puts every
+# package's in one folder.)
+[[example]]
+name = "pam_asks_system"
+path = "../../tools/dev/pam_asks.rs"
+crate-type = ["cdylib"]
+
 [[bin]]
 name = "udisks-fake"
 path = "src/bin/udisks_fake.rs"

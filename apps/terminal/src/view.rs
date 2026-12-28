@@ -2959,8 +2959,9 @@ mod tests {
 
     /// What asking it of every cell of a full screen costs (240 × 67,
     /// a 4K window's worth), against asking only for a space or an empty
-    /// cell as before: `jato test --release -p olo-terminal
-    /// draws_nothing_cost -- --ignored --nocapture`.
+    /// cell as before. Build the test with `jato dev test --profile release
+    /// -p olo-terminal --no-run`. From the package directory, run the
+    /// reported test binary with `draws_nothing_cost --ignored --nocapture`.
     #[test]
     #[ignore]
     fn draws_nothing_cost() {

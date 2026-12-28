@@ -133,8 +133,14 @@ other: +{n}
 1 extent
 1 extent
 
+1 ended job it asked for: its record and its log
+1 beëindigde job waar hij om vroeg: het record en het logboek
+
 1 failed
 1 mislukt
+
+1 file on its pins: it goes (the pins stay)
+1 bestand op zijn pins: het wordt verwijderd (de pins blijven)
 
 1 hour
 1 uur
@@ -142,11 +148,17 @@ other: +{n}
 1 hour before
 1 uur van tevoren
 
+1 message it was never given, shown in Activity as not delivered
+1 bericht dat hij nooit heeft gekregen, in Activiteit getoond als niet bezorgd
+
 1 minute
 1 minuut
 
 1 needs you
 1 heeft u nodig
+
+1 of its pins stops updating itself: its source goes (the pin stays, as it is)
+1 van zijn pins werkt zichzelf niet meer bij: de bron wordt verwijderd (de pin blijft zoals hij is)
 
 1 request running
 1 actief verzoek
@@ -291,6 +303,9 @@ Open 1Password, schakel Instellingen ▸ Ontwikkelaar ▸ Integratie met andere 
 
 256 MB a screen
 256 MB per scherm
+
+256-bit XChaCha20-Poly1305 + Argon2id across Passwords, Secrets, Token Manager, Preferences, and DiskBackup; SHA-512 release checksums.
+256-bits XChaCha20-Poly1305 en Argon2id in Passwords, Secrets, Token Manager, Voorkeuren en DiskBackup; SHA-512-controlesommen voor releases.
 
 26 weeks
 26 weken
@@ -465,6 +480,9 @@ Een accu die altijd helemaal vol is, slijt sneller. Gebruik dit voor een compute
 
 A board's lanes are the list's sections, one for each stage of the work, and last what's done. Drag to-dos between them.
 Elk onderdeel van de lijst is een kolom op het bord voor één fase van het werk. De laatste kolom bevat de afgeronde taken. Sleep taken van de ene kolom naar de andere.
+
+A browser policy explicitly sets PostQuantumKeyAgreementEnabled to false, downgrading HTTPS connections in Chrome/Chromium to classical X25519. Writing Olo's managed policy restores ML-KEM hybrid TLS key exchange.
+Browserbeleid zet PostQuantumKeyAgreementEnabled op false, waardoor HTTPS-verbindingen in Chrome/Chromium alleen nog het klassieke X25519 gebruiken. Het beheerde beleid van Olo herstelt de hybride TLS-sleuteluitwisseling met ML-KEM.
 
 A build of Olo is running. Olo upgrades once it finishes. Click to open Software Update.
 Er loopt een Olo-build. Olo werkt bij zodra die klaar is. Klik om Software-update te openen.
@@ -648,6 +666,9 @@ Een programma dat om meer vraagt, mag er zoveel hebben als de eigen instellingen
 
 A project needs a folder on the host.
 Een project heeft een map op de host nodig.
+
+A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
+Er is al een opname bezig.\n\nOlo maakt één opname tegelijk. Om een andere te starten, opent u eerst het menu Opnemen… en kiest u Opname stoppen.
 
 A red dot beside a window’s or a tab’s name says something there is unread.
 Een rode stip naast de naam van een venster of tabblad zegt dat daar iets ongelezen is.
@@ -963,6 +984,9 @@ Google-account toevoegen…
 Add a Kind
 Type toevoegen
 
+Add a Receiver…
+Ontvanger toevoegen…
+
 Add a Second Key
 Tweede toets toevoegen
 
@@ -1026,8 +1050,14 @@ Toegevoegd door
 Added by a busy line
 Extra vertraging bij een drukke verbinding
 
+Added to menus
+In de menu’s
+
 Added turned off.
 Toegevoegd en uitgeschakeld.
+
+Added {}.
+{} is toegevoegd.
 
 Added “{}” to the Vault.
 ‘{}’ aan de kluis toegevoegd.
@@ -1226,11 +1256,11 @@ Agenten kunnen het niet meer uit de kluis lezen, en een SSH-sleutel erin onderte
 Agree
 Akkoord
 
-AirPlay
-AirPlay
+AirPlay & Chromecast
+AirPlay en Chromecast
 
-AirPlay Preferences…
-AirPlay-voorkeuren…
+AirPlay & Chromecast Preferences…
+Voorkeuren voor AirPlay en Chromecast…
 
 AirPlay Settings…
 AirPlay-instellingen…
@@ -1396,6 +1426,9 @@ Allow {} to add “{}” to {}?
 
 Allow {} to change “{}” in {}?
 {} toestaan ‘{}’ in {} te wijzigen?
+
+Allow {} to control this computer?
+Mag {} deze computer bedienen?
 
 Allow {} to delete “{}” from {}?
 {} toestaan ‘{}’ uit {} te verwijderen?
@@ -1570,6 +1603,9 @@ Altijd licht
 
 Always on Top
 Altijd bovenop
+
+An SSH key uses a weak legacy algorithm
+Een SSH-sleutel gebruikt een zwak, verouderd algoritme
 
 An account can answer again.
 Een account kan weer antwoorden.
@@ -1856,6 +1892,9 @@ AppImages
 
 Appearance
 Uiterlijk
+
+Apple AirPlay & AirPods BLE
+Apple AirPlay en AirPods (BLE)
 
 Apple {} GPU
 Apple {}-GPU
@@ -3138,6 +3177,9 @@ Kan niet inloggen
 Cap unwritten data in memory
 Ongeschreven gegevens in het geheugen begrenzen
 
+Caps Lock
+Caps Lock
+
 Caps Lock is another Control key
 Caps Lock als extra Control-toets gebruiken
 
@@ -3239,6 +3281,12 @@ Zowel hier als in 1Password gewijzigd. De versie van 1Password komt hier te staa
 
 Changed by {} {}
 Gewijzigd door {} {}
+
+Changed elsewhere to “{}”.
+Elders gewijzigd in ‘{}’.
+
+Changed elsewhere while you were editing.
+Elders gewijzigd terwijl u bezig was.
 
 Changed elsewhere: Cancel to see it.
 Elders gewijzigd: Annuleren om het te zien.
@@ -3533,6 +3581,9 @@ Buiten dnf gekozen
 Chosen: {} takes it up at its next start.
 Gekozen: {} pakt het bij de volgende start op.
 
+Chrome Extensions (CRX3) & Telegram
+Chrome-extensies (CRX3) en Telegram
+
 Chrome Olo Starts
 Chrome dat Olo start
 
@@ -3554,6 +3605,12 @@ Chrome kon niet op de host worden gezet. Schermen werken zonder.
 Chrome holds it, as it may be harmful: keep it or delete it in Chrome’s Downloads.
 Chrome houdt het bestand tegen omdat het mogelijk schadelijk is. Via Downloads in Chrome kunt u het bewaren of verwijderen.
 
+Chrome/Chromium already negotiates ML-KEM hybrid TLS by default; installing Olo's managed policy locks PostQuantumKeyAgreementEnabled on so it cannot silently turn off if an experiment flag resets.
+Chrome/Chromium gebruikt standaard al hybride TLS met ML-KEM. Het beheerde beleid van Olo zet PostQuantumKeyAgreementEnabled vast, zodat het aan blijft als een experimentele optie wordt teruggezet.
+
+Chrome/Chromium post-quantum TLS policy isn't locked on
+Post-kwantum-TLS is niet vastgezet in Chrome/Chromium
+
 Chrome: Bookmarks and History
 Chrome: bladwijzers en geschiedenis
 
@@ -3568,6 +3625,9 @@ Chrome: tabbladen en vensters
 
 Chrome: View
 Chrome: weergave
+
+Chromecast
+Chromecast
 
 City or region
 Stad of regio
@@ -3616,6 +3676,9 @@ Claude Code en Codex gebruiken hun eigen aanmeldingen zolang hij uit staat. Er w
 
 Clean Up
 Opruimen
+
+Clean Up All
+Alles opruimen
 
 Clean Up Microphone Sound
 Microfoongeluid opschonen
@@ -4487,6 +4550,9 @@ Kan de afbeelding niet plakken
 Couldn’t Read Project
 Project kon niet worden gelezen
 
+Couldn’t Read the Messages
+Berichten konden niet worden gelezen
+
 Couldn’t Sign In to {}@{}
 Kan niet aanmelden bij {}@{}
 
@@ -5114,6 +5180,9 @@ Delete “{}” for good? Its attached files can’t come back.
 Delete “{}”? Edit ▸ Undo makes it again until Passwords locks.
 ‘{}’ verwijderen? Via Bewerken ▸ Ongedaan maken kunt u dit herstellen totdat Passwords wordt vergrendeld.
 
+Deleted elsewhere. Add saves it as a new item.
+Elders verwijderd. ‘Toevoegen’ slaat het op als nieuw onderdeel.
+
 Deleted in 1Password
 Verwijderd in 1Password
 
@@ -5343,8 +5412,11 @@ Verwerpen
 Discard Recording
 Opname verwerpen
 
-Discard the changes to this item?
-Wijzigingen in dit onderdeel verwerpen?
+Discard the changes to “{}”?
+Wijzigingen in ‘{}’ verwerpen?
+
+Discard the new item?
+Het nieuwe onderdeel verwerpen?
 
 Disconnect
 Verbinding verbreken
@@ -5531,6 +5603,9 @@ Documentatie
 Documents
 Documenten
 
+Does nothing
+Doet niets
+
 Does “{}” show this number?
 Staat dit nummer op ‘{}’?
 
@@ -5564,11 +5639,17 @@ Gereed.
 Done: {}
 Afgerond: {}
 
+Don’t Allow
+Niet toestaan
+
 Don’t Cancel
 Niet annuleren
 
 Don’t Make It
 Niet maken
+
+Don’t Reply to {}
+Niet antwoorden aan {}
 
 Don’t Save
 Niet opslaan
@@ -5993,6 +6074,9 @@ Prullenbak legen
 Enable Screen Saver
 Schermbeveiliging inschakelen
 
+Enable opportunistic DNS-over-TLS in systemd-resolved (optional).
+Opportunistisch DNS-over-TLS inschakelen in systemd-resolved (optioneel).
+
 Enable systemd lingering for {}
 Lingering van systemd inschakelen voor {}
 
@@ -6007,6 +6091,9 @@ Coderen op:
 
 Encrypt it with a passphrase
 Versleutelen met een wachtzin
+
+Encrypted volume {} uses 128-bit effective symmetric strength (64-bit post-quantum Grover security). Back up with Olo DiskBackup first, then follow the Transition Wizard's offline AES-256-XTS re-encryption guide.
+Het versleutelde volume {} heeft een effectieve symmetrische sterkte van 128 bits (64 bits tegen het kwantumalgoritme van Grover). Maak eerst een back-up met Olo DiskBackup en volg daarna de uitleg in de overgangsassistent om het offline opnieuw te versleutelen met AES-256-XTS.
 
 End
 Beëindigen
@@ -6052,6 +6139,9 @@ Beëindigt de lopende beurt. De vensters van Codex maken opnieuw verbinding.
 
 Ends:
 Einde:
+
+Enforces strong ciphers and post-quantum ML-KEM / ML-DSA across OpenSSL, GnuTLS, NSS, and OpenSSH.
+Dwingt sterke versleuteling en de post-kwantumalgoritmen ML-KEM en ML-DSA af in OpenSSL, GnuTLS, NSS en OpenSSH.
 
 English (Australia)
 Engels (Australië)
@@ -6172,6 +6262,9 @@ Esc wist de zoekopdracht
 
 Esc closes
 Esc sluit
+
+Escape
+Escape
 
 Ethernet
 Ethernet
@@ -6359,6 +6452,12 @@ Al het overige
 Everything else's brightness
 Helderheid van de rest van het scherm
 
+Everything in the one you choose is shown until you stop sharing.
+Alles in wat u kiest, wordt getoond totdat u stopt met delen.
+
+Everything in the one you choose is shown.
+Alles in wat u kiest, wordt getoond.
+
 Everything it needs looked for, in {}.
 In {} is nagegaan of alle benodigde gegevens aanwezig zijn.
 
@@ -6425,6 +6524,9 @@ Uitbreidingen
 Extensions:
 Uitbreidingen:
 
+External libsecret Apps (Chrome, Slack)
+Externe libsecret-apps (Chrome, Slack)
+
 Extra High
 Extra hoog
 
@@ -6448,6 +6550,12 @@ Extreem
 
 FD
 FD
+
+FIDO2 / WebAuthn Passkeys
+FIDO2-/WebAuthn-passkeys
+
+FIPS 203 ML-KEM-1024 + HKDF-SHA-384 + 256-bit XChaCha20-Poly1305 on D-Bus between Olo’s own programs. Other apps use the Secret Service’s older encryption, or none if they ask for none.
+ML-KEM-1024 (FIPS 203), HKDF-SHA-384 en 256-bits XChaCha20-Poly1305 via D-Bus tussen Olo’s eigen programma’s. Andere apps gebruiken de oudere versleuteling van Secret Service, of geen als ze daarom vragen.
 
 FOLDER
 MAP
@@ -6587,6 +6695,9 @@ Fedora {} is ook beschikbaar. U kunt die versie na deze upgrade installeren.
 Fedora {} is out.
 Fedora {} is beschikbaar.
 
+Fedora's DEFAULT policy already puts X25519MLKEM768, mlkem768x25519-sha256, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled, without breaking web compatibility. Click Ignore if you intentionally want FUTURE.
+Het beleid DEFAULT van Fedora geeft X25519MLKEM768, mlkem768x25519-sha256, ML-DSA en 256-bits AEAD al voorrang, met SHA-1-handtekeningen uitgeschakeld en zonder problemen op het web. Klik op ‘Negeren’ als u FUTURE bewust gebruikt.
+
 Fedora’s list of releases couldn’t be read: {}
 De versielijst van Fedora kan niet worden gelezen: {}
 
@@ -6670,6 +6781,9 @@ Olo herkent bestanden met deze extensies als dit type en opent ze in de bijbehor
 
 Files your agents send, pins they make, and what they need from you appear here.
 Bestanden die uw agents sturen, pins die ze maken en wat ze van u nodig hebben, verschijnen hier.
+
+Files: {}
+Bestanden: {}
 
 File…
 Bestand…
@@ -6824,6 +6938,21 @@ In Olo Doctor verhelpen…
 Fixed ({})
 Opgelost ({})
 
+Fixed by Apple hardware protocols (HomeKit HAP X25519/Ed25519 and AES-128 RPA, no encryption for a film file).
+Vastgelegd door de hardwareprotocollen van Apple (HomeKit HAP met X25519/Ed25519 en RPA met AES-128, geen versleuteling voor een filmbestand).
+
+Fixed by Apple hardware protocols (HomeKit HAP X25519/Ed25519 and AES-128 RPA, no encryption for a film file). A receiver from before AirPlay 2 has no encryption for a live screen either: others on the network could see what is played or shown on it.
+Vastgelegd door de hardwareprotocollen van Apple (HomeKit HAP met X25519/Ed25519 en RPA met AES-128, geen versleuteling voor een filmbestand). Een ontvanger van vóór AirPlay 2 heeft ook geen versleuteling voor een live scherm: anderen op het netwerk zouden kunnen zien wat erop wordt afgespeeld of getoond.
+
+Fixed by CTAP2 hardware keys and WebAuthn ES256 relying parties (local Olo FIDO seal uses 256-bit XChaCha20-Poly1305).
+Vastgelegd door CTAP2-hardwaresleutels en WebAuthn-diensten met ES256 (het lokale FIDO-zegel van Olo gebruikt 256-bits XChaCha20-Poly1305).
+
+Fixed by Chromium's CRX3 P-256 manifest format and Telegram's MTProto 2.0 servers.
+Vastgelegd door de CRX3-manifestindeling met P-256 van Chromium en de MTProto 2.0-servers van Telegram.
+
+Fixed by Google's Cast protocol (TLS with a certificate the receiver signs itself, AES-128-CTR for a live screen, no encryption for a film file). Use a Chromecast only on a network you trust. Another device there could answer in its place and get what you play or show.
+Vastgelegd door het Cast-protocol van Google (TLS met een certificaat dat de ontvanger zelf ondertekent, AES-128-CTR voor een live scherm, geen versleuteling voor een filmbestand). Gebruik een Chromecast alleen op een netwerk dat u vertrouwt. Een ander apparaat op dat netwerk kan in plaats daarvan antwoorden en ontvangen wat u afspeelt of toont.
+
 Fleet
 Vloot
 
@@ -6962,6 +7091,9 @@ For 4 Hours
 For 5 Minutes
 5 minuten
 
+For AirPods, set this in Preferences ▸ AirPods.
+Voor AirPods stelt u dit in via Voorkeuren ▸ AirPods.
+
 For Every Link
 Voor elke verbinding
 
@@ -6973,6 +7105,9 @@ Onbeperkt
 
 For finding out why
 Om de oorzaak te achterhalen
+
+For headphones that sense when you wear them. Music plays again when you put them back on.
+Voor koptelefoons die merken of u ze draagt. De muziek speelt verder als u ze weer opzet.
 
 For one agent, turn it on in Olo Rex Client’s Agents menu, or in a pane’s, a tab’s or an Activity row’s menu.
 Voor één agent zet u het aan in het menu Agents van Olo Rex Client, of in het menu van een paneel, een tabblad of een rij in Activiteit.
@@ -7025,8 +7160,14 @@ Model vergeten
 Forget Saved Group
 Bewaarde groep vergeten
 
+Forgetting…
+Vergeten…
+
 Forget…
 Vergeten…
+
+Forgot {}: add it again to use it.
+{} is vergeten. Voeg het apparaat opnieuw toe om het te gebruiken.
 
 Forgot {}: pair with it again to use it.
 {} is vergeten. Koppel het apparaat opnieuw om het te gebruiken.
@@ -7406,6 +7547,9 @@ Google
 Google (8.8.8.8)
 Google (8.8.8.8)
 
+Google Cast (Chromecast)
+Google Cast (Chromecast)
+
 Google Chrome
 Google Chrome
 
@@ -7682,6 +7826,9 @@ Details verbergen
 Hide List
 Lijst verbergen
 
+Hide Messages
+Berichten verbergen
+
 Hide Others
 Anderen verbergen
 
@@ -7850,6 +7997,15 @@ Luchtvochtigheid
 Humidity and pressure ({})
 Vochtigheid en luchtdruk ({})
 
+Hybrid X25519MLKEM768 key exchange preferred first with 256-bit AES-256-GCM / ChaCha20-Poly1305.
+De hybride sleuteluitwisseling X25519MLKEM768 krijgt voorrang, met 256-bits versleuteling door AES-256-GCM of ChaCha20-Poly1305.
+
+Hybrid mlkem768x25519-sha256 and 256-bit AEAD ciphers preferred first, with non-blocking fallback and warning notifications for older hosts or keys.
+Het hybride mlkem768x25519-sha256 en 256-bits AEAD-versleuteling krijgen voorrang. Oudere hosts en sleutels blijven werken, met een waarschuwing.
+
+Hyper key:
+Hyper-toets:
+
 I/O Pressure
 I/O-druk
 
@@ -7871,8 +8027,14 @@ Geïmporteerd uit
 Imported “{}” into the Vault without its {}.
 ‘{}’ zonder {} in de kluis geïmporteerd.
 
+Its attached files can’t come back.
+De bijlagen kunnen niet worden teruggezet.
+
 Its menu needs you: slow response
 Het menu heeft u nodig: trage reactie
+
+Keep Mine
+Mijne behouden
 
 Keep less scrollback on this computer?
 Minder terugrolbuffer bewaren op deze computer?
@@ -7982,6 +8144,9 @@ Genegeerd ({})
 
 Image
 Afbeelding
+
+Immediately
+Onmiddellijk
 
 Immediately needs a small helper that only the administrator can install. Until it's installed, Immediately restarts or shuts down as Restart and Shut Down do.
 Voor Onmiddellijk is een hulpprogramma nodig dat alleen de beheerder kan installeren. Tot dan volgen onmiddellijk herstarten en uitschakelen de normale procedure.
@@ -8444,6 +8609,27 @@ De back-up begint zodra de computer met een netwerkkabel is verbonden. {}. {}.
 It backs up once the computer is plugged in. {}. {}.
 De back-up begint zodra de computer op netvoeding werkt. {}. {}.
 
+It can move the pointer and click as you do, until you stop it.
+De app kan net als u de aanwijzer bewegen en klikken, totdat u de app stopt.
+
+It can move the pointer, click and touch the screen as you do, until you stop it.
+De app kan net als u de aanwijzer bewegen, klikken en het scherm aanraken, totdat u de app stopt.
+
+It can touch the screen as you do, until you stop it.
+De app kan net als u het scherm aanraken, totdat u de app stopt.
+
+It can type and touch the screen as you do, until you stop it.
+De app kan net als u typen en het scherm aanraken, totdat u de app stopt.
+
+It can type as you do, until you stop it.
+De app kan net als u typen, totdat u de app stopt.
+
+It can type, move the pointer and click as you do, until you stop it.
+De app kan net als u typen, de aanwijzer bewegen en klikken, totdat u de app stopt.
+
+It can type, move the pointer, click and touch the screen as you do, until you stop it.
+De app kan net als u typen, de aanwijzer bewegen, klikken en het scherm aanraken, totdat u de app stopt.
+
 It can’t be stopped once it has started.
 Eenmaal gestart kan dit niet meer worden gestopt.
 
@@ -8702,6 +8888,15 @@ Mail stopt zodra het bericht dat wordt verzonden weg is.
 Main display only
 Alleen hoofdscherm
 
+Message Menu
+Berichtmenu
+
+Message to {}
+Bericht aan {}
+
+Menu key
+Menutoets
+
 Mirror Preview
 Voorvertoning spiegelen
 
@@ -8716,6 +8911,9 @@ Volgende camera
 
 Next New Comment
 Volgende nieuwe reactie
+
+Next New Reply
+Volgend nieuw antwoord
 
 Next Pin That Asks
 Volgende pin die iets vraagt
@@ -8756,6 +8954,9 @@ Niet bezorgd: {} hebben het project verlaten
 Not delivered: {} is a command and takes no messages
 Niet bezorgd: {} is een opdracht en neemt geen berichten aan
 
+Not saved: choose which “{}” to keep.
+Niet opgeslagen: kies welke ‘{}’ u wilt behouden.
+
 Not shown. Agents can sign in through SSH with it once it is shared.
 Niet getoond. Agents kunnen er via SSH mee inloggen zodra deze is gedeeld.
 
@@ -8767,6 +8968,18 @@ Niet getoond. Niets gebruikt deze zolang Sleutelgebruik is uitgeschakeld.
 
 Not shown. Only release signing uses it.
 Niet getoond. Alleen het ondertekenen van releases gebruikt deze.
+
+Not used: the item is no longer being edited.
+Niet gebruikt: het onderdeel wordt niet meer bewerkt.
+
+Not used: “{}” is no longer a password field.
+Niet gebruikt: ‘{}’ is geen wachtwoordveld meer.
+
+Not used: “{}” is no longer an SSH key field.
+Niet gebruikt: ‘{}’ is geen SSH-sleutelveld meer.
+
+Not used: “{}” was removed elsewhere.
+Niet gebruikt: ‘{}’ is elders verwijderd.
 
 Olo Doctor sets up this key
 Olo Doctor stelt deze toets in
@@ -8837,6 +9050,9 @@ Openbare sleutel
 Reading fields…
 Velden lezen…
 
+Reading the messages…
+Berichten worden gelezen…
+
 Recorded Conversation · {}
 Vastgelegd gesprek · {}
 
@@ -8876,6 +9092,12 @@ Antwoord tegengehouden
 Reply withheld by the provider
 Antwoord tegengehouden door de aanbieder
 
+Replying to
+Antwoord aan
+
+Replying to {}: {}
+Antwoord aan {}: {}
+
 Reported Conversation · {}
 Gemeld gesprek · {}
 
@@ -8896,6 +9118,30 @@ Enter bewerkt deze toetsen. Ze halen het toetsenbord terug van een app die het o
 
 Reveal
 Tonen
+
+Right Alt
+Rechter Alt
+
+Right Control
+Rechter Control
+
+Right Ctrl
+Rechter Ctrl
+
+Right Option (the Super key)
+Rechter Option (de Super-toets)
+
+Right Windows key
+Rechter Windows-toets
+
+Right ⌃ Control
+Rechter ⌃ Control
+
+Right ⌘ Command
+Rechter ⌘ Command
+
+Right ⌥ Option
+Rechter ⌥ Option
 
 Rotate automatically in tablet mode
 Automatisch draaien in tabletmodus
@@ -8926,6 +9172,12 @@ Kluisdienst wordt ingesteld…
 Share For
 Delen voor
 
+Share Screen
+Scherm delen
+
+Share Screen and Control
+Scherm en bediening delen
+
 Share with project’s agents
 Delen met projectagenten
 
@@ -8935,8 +9187,17 @@ Reacties tonen
 Show Fewer
 Minder tonen
 
+Show Messages
+Berichten tonen
+
 Show Pins
 Pins tonen
+
+Show in Activity
+In Activiteit tonen
+
+Show in {}
+In {} tonen
 
 Show the pin
 Pin tonen
@@ -8945,14 +9206,30 @@ Show {n} More
 one: Nog {n} tonen
 other: Nog {n} tonen
 
+Show {n} More Lines
+one: Nog {n} regel tonen
+other: Nog {n} regels tonen
+
 Start Recording
 Opname starten
 
 Take Photo
 Foto maken
 
+Tapped alone:
+Alleen aangetikt:
+
 That camera isn’t connected.
 Die camera is niet aangesloten.
+
+That message is archived, or the host no longer has it.
+Dat bericht is gearchiveerd, of de host heeft het niet meer.
+
+The Hyper key (✦) includes Shift
+De Hyper-toets (✦) omvat Shift
+
+The Hyper key (✦) includes ⇧ Shift
+De Hyper-toets (✦) omvat ⇧ Shift
 
 The Vault service and its passwords and keys stay on this host.
 De kluisdienst en de bijbehorende wachtwoorden en sleutels blijven op deze host staan.
@@ -9059,6 +9336,9 @@ Werk Olo op deze computer bij om hier de andere velden van dit onderdeel te zien
 Update Olo on {} to see this item’s other fields here.
 Werk Olo op {} bij om hier de andere velden van dit onderdeel te zien.
 
+Use Saved
+Bewaarde gebruiken
+
 Vault Details
 Kluisdetails
 
@@ -9090,6 +9370,9 @@ Schrijf een reactie…
 Your account can’t read {}.
 Uw account kan {} niet lezen.
 
+another app was in use
+een andere app was in gebruik
+
 attachments
 bijlagen
 
@@ -9111,8 +9394,17 @@ opnemen lukt niet
 couldn’t read its attachment “{}”: {}
 de bijlage ‘{}’ kon niet worden gelezen: {}
 
+last words in its terminal
+laatste woorden in zijn terminal
+
+new
+nieuw
+
 no windows open
 geen vensters open
+
+reply to {}
+antwoord aan {}
 
 sections
 secties
@@ -9191,6 +9483,10 @@ other: {n} onderbroken downloads
 one: {n} overeenkomst
 other: {n} overeenkomsten
 
+{n} messages in this thread
+one: {n} bericht in dit gesprek
+other: {n} berichten in dit gesprek
+
 {n} new
 one: {n} nieuw
 other: {n} nieuw
@@ -9199,9 +9495,21 @@ other: {n} nieuw
 one: {n} nieuwe reactie
 other: {n} nieuwe reacties
 
+{n} new replies
+one: {n} nieuw antwoord
+other: {n} nieuwe antwoorden
+
+{n} new replies out of sight
+one: {n} nieuw antwoord buiten beeld
+other: {n} nieuwe antwoorden buiten beeld
+
 {n} pins changed since you last looked
 one: {n} pin gewijzigd sinds u voor het laatst keek
 other: {n} pins gewijzigd sinds u voor het laatst keek
+
+{n} playing and shown on TVs. Click to pause or stop them.
+one: {n} uitzending op tv. Klik om te pauzeren of te stoppen.
+other: {n} uitzendingen op tv. Klik om te pauzeren of te stoppen.
 
 {n} updating
 one: {n} wordt bijgewerkt
@@ -9979,6 +10287,43 @@ other: {n} indelingen
 one: {n} indeling. Zoeken vindt ook zeldzame.
 other: {n} indelingen. Zoeken vindt ook zeldzame.
 
+{} ended jobs it asked for: their records and their logs
+{} beëindigde jobs waar hij om vroeg: de records en de logboeken
+
+{} files on its pins: they go (the pins stay)
+{} bestanden op zijn pins: ze worden verwijderd (de pins blijven)
+
+{} is in the middle of a step
+{} is midden in een stap
+
+{} messages it was never given, shown in Activity as not delivered
+{} berichten die hij nooit heeft gekregen, in Activiteit getoond als niet bezorgd
+
+{} of its pins stop updating themselves: their sources go (the pins stay, as they are)
+{} van zijn pins werken zichzelf niet meer bij: de bronnen worden verwijderd (de pins blijven zoals ze zijn)
+
+{} replied
+{} heeft geantwoord
+
+{} replied to {}: {}
+{} heeft {} geantwoord: {}
+
+{} sent a message
+{} heeft een bericht gestuurd
+
+{} sent {n} replies
+one: {} heeft {n} antwoord gestuurd
+other: {} heeft {n} antwoorden gestuurd
+
+{} to {}
+{} aan {}
+
+{} wrote to {}: {}
+{} schreef aan {}: {}
+
+{} → you: message
+{} → jij: bericht
+
 {} is kept for Olo Rescue. Choose other keys.
 {} is gereserveerd voor Olo Rescue. Kies andere toetsen.
 
@@ -10026,6 +10371,9 @@ Olo is ingesteld op Engels (VS).
 
 Keep English (US)
 Engels (VS) behouden
+
+{}’s replies show here.
+Antwoorden van {} verschijnen hier.
 
 “Release keyboard capture” always needs keys. It still has {}.
 ‘Toetsenbord vrijgeven’ heeft altijd toetsen nodig. Het blijft {}.
@@ -10366,17 +10714,23 @@ Vergrendeling en aanwezigheid
 Lock After
 Vergrendelen na
 
+Lock On Browser PQC
+PQC in de browser vastzetten
+
+Lock PostQuantumKeyAgreementEnabled on via managed browser policy (optional).
+PostQuantumKeyAgreementEnabled vastzetten met beheerd browserbeleid (optioneel).
+
 Lock Screen
 Vergrendelscherm
 
 Lock Terminal
 Terminal vergrendelen
 
-Lock after
-Vergrendelen na
-
 Lock after idle for:
 Vergrendelen na inactiviteit van:
+
+Lock after the screen saver starts
+Vergrendelen na start van de schermbeveiliging
 
 Lock the Screen
 Scherm vergrendelen
@@ -10413,6 +10767,9 @@ Vergrendeld: schrijf in de berichtenbalk hieronder, of kies ‘Terminal ontgrend
 
 Locks
 Vergrendelingen
+
+Locks after {} without use.
+Vergrendelt na {} inactiviteit.
 
 Log Out
 Afmelden
@@ -10509,6 +10866,9 @@ Netwerkapparaten zoeken…
 
 Looking for phones nearby…
 Zoeken naar telefoons in de buurt…
+
+Looking for receivers…
+Zoeken naar ontvangers…
 
 Looking for releases in {}…
 Zoeken naar versies in {}…
@@ -10759,8 +11119,14 @@ Rex-server beheren…
 Open Token Manager…
 Token Manager openen…
 
+Open Transition Wizard…
+Overgangsassistent openen…
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Beheer zijn accounts en dienst in zijn venster. Synchroniseren vanaf desktop… daar brengt de jouwe over.
+
+Managed policy keeps PostQuantumKeyAgreementEnabled on for Chrome/Chromium.
+Beheerd beleid houdt PostQuantumKeyAgreementEnabled ingeschakeld in Chrome/Chromium.
 
 Manage…
 Beheren…
@@ -11175,6 +11541,12 @@ Groep naar venster verplaatsen
 
 Move Here
 Hierheen verplaatsen
+
+Move Icon
+Pictogram verplaatsen
+
+Move Icons
+Pictogrammen verplaatsen
 
 Move Tab Left
 Tabblad naar links verplaatsen
@@ -11710,6 +12082,9 @@ Volgend venster rechts van de tegel
 Next workspace
 Volgend werkblad
 
+Next {}
+Volgende back-up {}
+
 Next {}.
 Volgende {}.
 
@@ -11739,6 +12114,9 @@ Geen agent geselecteerd
 
 No Agent of {} Has a Screen
 Geen agent van {} heeft een scherm
+
+No AirPlay receivers or Chromecasts answered on this network.
+Geen enkele AirPlay-ontvanger of Chromecast op dit netwerk heeft gereageerd.
 
 No Conversation Yet
 Nog geen gesprek
@@ -11842,8 +12220,8 @@ Nog geen projecten
 No Pull Request
 Geen pull request
 
-No Receivers Paired
-Geen gekoppelde ontvangers
+No Receivers Added
+Geen toegevoegde ontvangers
 
 No Reminders
 Geen herinneringen
@@ -11920,8 +12298,11 @@ Geen agents
 No agents in this project.
 Geen agents in dit project.
 
-No answer came for the message to {} ({}): it may not have been sent, and what you wrote is back in its draft.
-Er kwam geen antwoord op het bericht aan {} ({}): het is misschien niet verzonden, en wat u schreef staat weer in zijn concept.
+The host didn’t confirm the message to {} ({}): it may not have been sent, and what you wrote is back in its draft.
+De host heeft het bericht aan {} niet bevestigd ({}): het is misschien niet verzonden, en wat u schreef staat weer in zijn concept.
+
+The host didn’t confirm the message to {} ({}): it may not have been sent.
+De host heeft het bericht aan {} niet bevestigd ({}): het is misschien niet verzonden.
 
 No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back.
 Een app heeft toestemming nodig om een onderdeel op te vragen. Kies Altijd goedkeuren om ook volgende verzoeken toe te staan. U kunt die toestemming hier intrekken.
@@ -12274,6 +12655,9 @@ Geen datum: laat de woorden in de titel staan
 Not a number
 Geen getal
 
+Not added
+Niet toegevoegd
+
 Not all of it applied: {}.
 Niet alles is toegepast: {}.
 
@@ -12432,6 +12816,9 @@ Niet opgeslagen: {}
 
 Not sent to {} at {}: {}
 Niet verzonden naar {} om {}: {}
+
+Not sent. {}
+Niet verzonden. {}
 
 Not sent: {}
 Niet verzonden: {}
@@ -13009,6 +13396,12 @@ Olo Rex Client meldt zich aan als {}@{}, net als bij het verbinden.
 Olo Rex Client: Agents & Sessions
 Olo Rex Client: Agents en sessies
 
+Olo Rex QUIC Host Link
+QUIC-verbinding van Olo Rex met de host
+
+Olo Rex SSH Transport
+SSH-transport van Olo Rex
+
 Olo Rex:
 Olo Rex:
 
@@ -13053,6 +13446,9 @@ Olo komt in de thuismap van het account op de host, en nergens anders. Er wordt 
 
 Olo is put under the account’s home on the host, and nowhere else.
 Olo komt in de thuismap van het account op de host, en nergens anders.
+
+Olo is set to never lock by itself. You can change that in Screen Lock.
+Olo is ingesteld om nooit vanzelf te vergrendelen. U kunt dat wijzigen in ‘Schermvergrendeling’.
 
 Olo is up to date (looked {}).
 Olo is up-to-date (gecontroleerd: {}).
@@ -13119,6 +13515,9 @@ Olo werkt bij elke start van een agent zijn skills voor agents bij, of nu.
 
 Olo upgrades once the build finishes. Your windows stay open.
 Olo werkt bij zodra de build klaar is. Uw vensters blijven open.
+
+Olo uses post-quantum encryption
+Olo gebruikt post-kwantumversleuteling
 
 Olo will download it (about {} MB), install it and reload in place.
 Olo downloadt de versie (ongeveer {} MB), installeert deze en herstart ter plekke.
@@ -13243,9 +13642,6 @@ Olo-vensters veranderen meteen van taal. Andere programma’s gebruiken de taal 
 On
 Aan
 
-On AirPlay
-Op AirPlay
-
 On All Workspaces
 Op alle werkbladen
 
@@ -13254,6 +13650,9 @@ Op accuvoeding
 
 On Custom {}
 Aangepast {}
+
+On TV
+Op tv
 
 On This Computer
 Op deze computer
@@ -13795,9 +14194,6 @@ Koppelen
 Pair a Device
 Een apparaat koppelen
 
-Pair a Receiver…
-Ontvanger koppelen…
-
 Paired
 Gekoppeld
 
@@ -14116,6 +14512,9 @@ Opname pauzeren
 Pause Updates
 Updates pauzeren
 
+Pause music when you take your headphones off
+Muziek pauzeren als u de koptelefoon afzet
+
 Paused
 Gepauzeerd
 
@@ -14259,6 +14658,9 @@ Afspelen
 Playback Speed
 Afspeelsnelheid
 
+Playing
+Speelt af
+
 Playing the original at {} s.
 Origineel afspelen op {} s.
 
@@ -14387,6 +14789,9 @@ Voorkeuren
 
 Preferences…
 Voorkeuren…
+
+Prefers ML-KEM, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled while staying compatible with 2048-bit public web certificates.
+Geeft ML-KEM, ML-DSA en 256-bits AEAD voorrang. SHA-1-handtekeningen zijn uitgeschakeld en openbare webcertificaten van 2048 bits blijven werken.
 
 Preparing Upload…
 Upload voorbereiden…
@@ -14772,6 +15177,9 @@ Bereik
 
 Rate limited
 Te veel verzoeken
+
+Re-enable PostQuantumKeyAgreementEnabled in Chrome/Chromium managed policies.
+PostQuantumKeyAgreementEnabled weer inschakelen in het beheerde beleid van Chrome/Chromium.
 
 Reach its local servers
 Lokale servers bereiken
@@ -15812,9 +16220,6 @@ Opnieuw uitvoeren
 Run again
 Opnieuw uitgevoerd
 
-Run module
-Module uitvoeren
-
 Run on it with “olo-screen run”
 Programma starten met ‘olo-screen run’
 
@@ -16308,6 +16713,9 @@ Tweede:
 Secondary click (three: middle)
 Secundaire klik (drie vingers: middelklik)
 
+Secret Service & Keyring Prompts
+Secret Service en sleutelhangervragen
+
 Section
 Onderdeel
 
@@ -16561,6 +16969,9 @@ Bureaubladachtergrond instellen
 Set Model
 Model instellen
 
+Set Policy to DEFAULT
+Beleid op DEFAULT zetten
+
 Set Rex up there if it needs it
 Rex daar instellen indien nodig
 
@@ -16795,6 +17206,9 @@ Ernst
 Shaping
 Verkeersregeling
 
+Shaping {}.
+{} heeft een verkeersbeperking.
+
 Share
 Delen
 
@@ -16969,9 +17383,6 @@ Gestopte tonen
 Show Toolbars
 Werkbalken tonen
 
-Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on AirPlay. Play a film from Viewer or Tracker: Play On.
-Klik met rechts op de venstertitel of open de vermelding in de Deskbar en kies Tonen op AirPlay. Kies voor een film in Viewer of Tracker Afspelen op.
-
 Show banners for:
 Banners tonen gedurende:
 
@@ -17011,14 +17422,14 @@ Naam tonen
 Show its value
 Waarde tonen
 
-Show on AirPlay
-Tonen op AirPlay
-
 Show on All Workspaces
 Op alle werkbladen tonen
 
 Show on Status
 Tonen bij Status
+
+Show on TV
+Tonen op tv
 
 Show on all workspaces
 Op alle werkbladen tonen
@@ -17064,6 +17475,9 @@ Verbruik tonen in plaats van de resterende hoeveelheid
 
 Show:
 Tonen:
+
+Showing
+Wordt getoond
 
 Showing its code
 Code zichtbaar
@@ -17536,6 +17950,9 @@ Terminal hier starten
 Start Test
 Test starten
 
+Start after
+Starten na
+
 Start and Stop
 Starten en stoppen
 
@@ -17706,6 +18123,9 @@ Alles stoppen
 Stop Controlling
 Bediening loslaten
 
+Stop Deleting
+Verwijderen stoppen
+
 Stop Ignoring
 Niet langer negeren
 
@@ -17714,6 +18134,9 @@ Proces stoppen
 
 Stop Recording
 Opname stoppen
+
+Stop Remote Control
+Bediening op afstand stoppen
 
 Stop Saving
 Bewaren stoppen
@@ -17730,6 +18153,9 @@ Scherm stoppen…
 Stop Sharing
 Delen stoppen
 
+Stop Tidying
+Opruimen stoppen
+
 Stop Updating
 Stoppen met bijwerken
 
@@ -17738,6 +18164,9 @@ Stoppen met bijwerken…
 
 Stop Upload
 Uploaden stoppen
+
+Stop Validating
+Controle stoppen
 
 Stop and remove system olo-armadad.service
 Systeemdienst olo-armadad.service stoppen en verwijderen
@@ -17869,6 +18298,9 @@ De lading rekken en dagelijks werk vlot houden.
 
 Stretch the remaining charge while keeping everyday work responsive.
 Langer werken op de resterende acculading, terwijl dagelijkse taken vlot blijven reageren.
+
+Strict CNSA 2.0: ML-KEM-1024 key exchange, NIST FIPS 204 ML-DSA-87 certificates, AES-256-GCM-SHA384, and SHA-384 pinning.
+Strikt CNSA 2.0: sleuteluitwisseling met ML-KEM-1024, certificaten met ML-DSA-87 (NIST FIPS 204), AES-256-GCM-SHA384 en pinning met SHA-384.
 
 Strikeout
 Doorhalen
@@ -18002,6 +18434,9 @@ De actieve daemon overzetten op de nieuwe build
 Switch to Battery Saver:
 Overschakelen op Accubesparing:
 
+Switch to DEFAULT
+Omzetten naar DEFAULT
+
 Switch to a woken program at once
 Gewekt programma meteen laten draaien
 
@@ -18059,8 +18494,26 @@ Wordt gelijkgezet…
 System
 Systeem
 
+System DNS queries are sent unencrypted
+DNS-verzoeken van het systeem worden onversleuteld verstuurd
+
+System DNS-over-TLS is enabled
+DNS-over-TLS is ingeschakeld in het systeem
+
 System Font
 Systeemlettertype
+
+System crypto policy (FUTURE) blocks 2048-bit web certificates
+Het cryptobeleid van het systeem (FUTURE) blokkeert webcertificaten van 2048 bits
+
+System crypto policy ({}) disables post-quantum or strong encryption
+Het cryptobeleid van het systeem ({}) schakelt post-kwantum- of sterke versleuteling uit
+
+System crypto policy is {}
+Het cryptobeleid van het systeem is {}
+
+System crypto policy is {} (post-quantum preferred)
+Het cryptobeleid van het systeem is {} (voorrang voor post-kwantum)
 
 Systemd Linger:
 Lingering van systemd:
@@ -18684,6 +19137,9 @@ Het apparaat heeft geen verbinding gemaakt.
 The disk is full.
 De schijf is vol.
 
+The displays turn off after {}, before the screen saver can lock the screen.
+De schermen gaan na {} uit, voordat de schermbeveiliging het scherm kan vergrendelen.
+
 The displays' settings are Olo's own again, from when you leave Rescue.
 Bij het verlaten van de herstelmodus krijgen de schermen weer de standaardinstellingen van Olo.
 
@@ -18933,6 +19389,12 @@ Het menu, de actieve apps, het systeemvak en de klok.
 The message to {} wasn’t sent ({}): what you wrote is back in its draft.
 Het bericht aan {} is niet verzonden ({}): wat u schreef staat weer in zijn concept.
 
+The message to {} wasn’t sent ({}).
+Het bericht aan {} is niet verzonden ({}).
+
+What you wrote now goes to {}.
+Wat u schreef gaat nu naar {}.
+
 The message wasn’t given to {} ({}): what you wrote is back in its draft.
 Het bericht is niet aan {} gegeven ({}): wat u schreef staat weer in zijn concept.
 
@@ -18962,6 +19424,15 @@ De verhuizing is opgegeven
 
 The network couldn't be asked for receivers.
 Zoeken naar ontvangers op het netwerk is mislukt.
+
+The network couldn't be forgotten.
+Het netwerk vergeten is mislukt.
+
+The network couldn't be joined.
+Deelnemen aan het netwerk is mislukt.
+
+The network couldn't be left.
+De verbinding met het netwerk verbreken is mislukt.
 
 The network failed.
 Het netwerk is uitgevallen.
@@ -19020,9 +19491,6 @@ Pakketten lezen is mislukt
 
 The pad clicks at {}/{} (all contacts together); with a palm on it, Olo counts the click only if the fingers press that hard alone.
 Het touchpad klikt bij {}/{} voor alle contacten samen. Rust er een handpalm op, dan telt Olo een klik alleen als de vingers zelf hard genoeg drukken.
-
-The pairing with {} couldn't be forgotten: {}.
-Koppeling met {} vergeten mislukt: {}.
 
 The password couldn’t be kept in the keyring ({}).
 Wachtwoord in de sleutelbos bewaren is mislukt ({}).
@@ -19336,6 +19804,9 @@ Er zijn geen verbindingen om te begrenzen.
 There are no network interfaces.
 Er zijn geen netwerkinterfaces.
 
+There is no active window to record.\n\nOpen or click the window you want to record, then choose Record Active Window again.
+Er is geen actief venster om op te nemen.\n\nOpen het venster dat u wilt opnemen of klik erop, en kies daarna opnieuw Actief venster opnemen.
+
 There is no journal for this user to read (in /var/log/journal or /run/log/journal).
 In /var/log/journal of /run/log/journal staat geen logboek dat deze gebruiker kan lezen.
 
@@ -19522,14 +19993,17 @@ Deze computer heeft geen Bluetooth.
 This computer has no battery.
 Deze computer heeft geen accu.
 
-This computer is “{}” to AirPlay receivers.
-AirPlay-ontvangers zien deze computer als ‘{}’.
+This computer is “{}” to receivers.
+Ontvangers zien deze computer als ‘{}’.
 
 This computer is “{}”.
 Deze computer heet ‘{}’.
 
 This computer runs Fedora {}.
 Deze computer draait Fedora {}.
+
+This computer uses Fedora's FUTURE crypto policy, which enforces OpenSSL @SECLEVEL=3 (3072-bit RSA minimum) and breaks everyday sites and tools that still serve 2048-bit TLS certificates (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
+Deze computer gebruikt het cryptobeleid FUTURE van Fedora. Dat dwingt OpenSSL @SECLEVEL=3 af (RSA van minstens 3072 bits) en blokkeert veelgebruikte sites en hulpmiddelen die nog TLS-certificaten van 2048 bits hebben (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
 
 This computer's sensor sees when someone is in front of it.
 De sensor van deze computer detecteert of er iemand voor het scherm zit.
@@ -19691,6 +20165,9 @@ De Olo Agent Armada van deze host is ouder: alleen bestanden worden getoond. Kie
 
 This host’s Olo Agent Armada is older: to send files with a message, update it with {}.
 De Olo Agent Armada van deze host is ouder: werk hem bij met {} om bestanden met een bericht te sturen.
+
+This host’s Olo Agent Armada is older: to send this as a reply, update it with {}. To send it as a message, close the reply.
+De Olo Agent Armada van deze host is ouder: werk hem bij met {} om dit als antwoord te sturen. Sluit het antwoord om het als bericht te sturen.
 
 This host’s Olo Agent Armada is older: update it to see its files.
 Olo Agent Armada op deze host is ouder: werk het bij om de bestanden te zien.
@@ -19857,9 +20334,6 @@ Drie vingers
 
 Three months
 Drie maanden
-
-Three touches type a code
-Drie keer aanraken typt een code
 
 Throttled
 Begrensd
@@ -21355,6 +21829,9 @@ Kluis:
 Vaults
 Kluizen
 
+Vaults, Backups & Releases
+Kluizen, back-ups en releases
+
 Verify Olo Agent Armada is completely removed
 Controleren of Olo Agent Armada volledig is verwijderd
 
@@ -21943,6 +22420,9 @@ Oorzaken van cachemissers
 Wi-Fi
 Wifi
 
+Wi-Fi couldn't be turned on or off.
+Wifi in- of uitschakelen is mislukt.
+
 Wi-Fi networks
 Wifinetwerken
 
@@ -22376,6 +22856,9 @@ Uw handpalm over de linkerrand
 Your palm over the right edge
 Uw handpalm over de rechterrand
 
+Your password can’t be checked here, because this computer also asks “{}”.
+Uw wachtwoord kan hier niet worden gecontroleerd, omdat deze computer ook om ‘{}’ vraagt.
+
 Your password couldn’t be checked ({}).
 Uw wachtwoord controleren is mislukt ({}).
 
@@ -22774,6 +23257,9 @@ kon niet worden geopend
 couldn’t start: {}
 kon niet starten: {}
 
+creating SSH key: {}
+SSH-sleutel maken is mislukt: {}
+
 daemon error
 daemonfout
 
@@ -22825,6 +23311,15 @@ eerdere regels niet getoond
 
 empty
 leeg
+
+encoding private key: {}
+privésleutel coderen is mislukt: {}
+
+encoding public key: {}
+openbare sleutel coderen is mislukt: {}
+
+encrypting SSH key with passphrase: {}
+SSH-sleutel versleutelen met de wachtwoordzin is mislukt: {}
 
 ended by signal {}
 beëindigd door signaal {}
@@ -23076,8 +23571,17 @@ klokfrequentie tot {} MHz
 its disk has {}
 de schijf heeft {}
 
+its folder of the daemon’s
+zijn map bij de daemon
+
+its history in Activity, with its messages and replies, until the project’s retention deletes them
+zijn geschiedenis in Activiteit, met zijn berichten en antwoorden, tot ze na de bewaartermijn van het project worden verwijderd
+
 its host answered something else
 de host antwoordde iets anders
+
+its jobs’ logs (jobs)
+de logboeken van zijn jobs (jobs)
 
 its key couldn’t be read
 de sleutel kon niet worden gelezen
@@ -23085,8 +23589,17 @@ de sleutel kon niet worden gelezen
 its ports: {}
 poorten: {}
 
+its record: its settings and what was shared with it
+zijn record: zijn instellingen en wat met hem is gedeeld
+
 its record isn’t there
 het verslag is er niet
+
+its rules, as its harness is given them (rules)
+zijn regels, zoals zijn programma ze krijgt (rules)
+
+its screens’ state: their browsers’ profiles, sign-ins among them (xdg-state)
+de staat van zijn schermen: de profielen van hun browsers, inclusief aanmeldingen (xdg-state)
 
 its session has ended.
 de sessie is beëindigd.
@@ -23094,11 +23607,17 @@ de sessie is beëindigd.
 its shells have all ended
 alle shells zijn afgesloten
 
+its temporary folder
+zijn tijdelijke map
+
 its turn
 zijn beurt
 
 its updates are failing
 de updates mislukken
+
+its working folder, {}, and all in it
+zijn werkmap, {}, met alles erin
 
 it’s a link, and its name comes from the launcher it leads to
 het is een koppeling, en de naam komt van de starter waarnaar die leidt
@@ -23680,6 +24199,12 @@ sudo zonder wachtwoord · nog {} min · eindigt om {}
 systemd is required on the target host
 systemd is vereist op de doelhost
 
+systemd-resolved currently sends DNS lookups in plaintext UDP/53. Opportunistic DNS-over-TLS upgrades queries to TLS whenever your resolver supports it and falls back on captive portals and LAN DNS (note: a few routers that silently drop port 853 can add a brief initial delay before fallback).
+systemd-resolved verstuurt DNS-verzoeken nu als leesbare tekst via UDP/53. Opportunistisch DNS-over-TLS schakelt over op TLS zodra uw DNS-server het ondersteunt en valt terug op leesbare tekst bij inlogportalen en DNS op het lokale netwerk. (Sommige routers negeren poort 853 zonder melding. Dan kan het begin even duren.)
+
+systemd-resolved encrypts DNS queries over TLS when supported by your resolver.
+systemd-resolved versleutelt DNS-verzoeken met TLS als uw DNS-server het ondersteunt.
+
 tags
 labels
 
@@ -23751,6 +24276,9 @@ het bureaublad blijft bij het eigen scherm
 
 the fans {}{}
 de ventilatoren {}{}
+
+the files put for it to read (files)
+de bestanden die voor hem zijn klaargezet om te lezen (files)
 
 the host answered something else than the item
 de host antwoordde iets anders dan het item
@@ -23848,6 +24376,9 @@ het pakket {}
 the phone didn't take it: {}
 de telefoon heeft het geweigerd: {}
 
+the pictures of pins drawn for it (pins)
+de afbeeldingen van pins die voor hem zijn getekend (pins)
+
 the power profiles daemon, through {}
 de dienst voor energieprofielen, via {}
 
@@ -23895,6 +24426,15 @@ de onvoltooide back-up
 
 the window server
 de vensterserver
+
+the ~/.ssh of its own an older build gave it (ssh)
+zijn eigen ~/.ssh, gemaakt door een oudere versie (ssh)
+
+the ~/.ssh of its own an older build gave it, with 1 private key (ssh)
+zijn eigen ~/.ssh, gemaakt door een oudere versie, met 1 privésleutel (ssh)
+
+the ~/.ssh of its own an older build gave it, with {} private keys (ssh)
+zijn eigen ~/.ssh, gemaakt door een oudere versie, met {} privésleutels (ssh)
 
 the {} didn't get going: {}
 {} startte niet: {}
@@ -24105,6 +24645,9 @@ wat aankwam is niet wat werd gestuurd (de SHA-256 verschilt)
 what holds it back
 wat dit vertraagt
 
+what {} keeps of its own in the account’s home (its conversations among it)
+wat {} zelf bewaart in de thuismap van het account (waaronder zijn gesprekken)
+
 when it yields
 als het voorrang geeft
 
@@ -24194,6 +24737,10 @@ other: Nog {n} in Agenda…
 {n} SSH keys
 one: {n} SSH-sleutel
 other: {n} SSH-sleutels
+
+{n} SSH keys use weak legacy algorithms
+one: {n} SSH-sleutel gebruikt een zwak, verouderd algoritme
+other: {n} SSH-sleutels gebruiken zwakke, verouderde algoritmen
 
 {n} Screens Selected
 one: {n} scherm geselecteerd
@@ -24354,9 +24901,9 @@ other: {n} bestanden uit de map van {} verwijderd.
 one: {n} bestand te kopiëren
 other: {n} bestanden te kopiëren
 
-{n} films playing on AirPlay receivers. Click to pause or stop them.
-one: {n} film op AirPlay. Klik om te pauzeren of te stoppen.
-other: {n} films op AirPlay. Klik om te pauzeren of te stoppen.
+{n} films playing on TVs. Click to pause or stop them.
+one: {n} film op tv. Klik om te pauzeren of te stoppen.
+other: {n} films op tv. Klik om te pauzeren of te stoppen.
 
 {n} folder programs
 one: {n} mapprogramma
@@ -24553,10 +25100,6 @@ other: {n} pins wachten op u
 one: {n} pin wacht op uw antwoord
 other: {n} pins wachten op uw antwoord
 
-{n} playing and shown on AirPlay receivers. Click to pause or stop them.
-one: {n} uitzending via AirPlay. Klik om te pauzeren of te stoppen.
-other: {n} uitzendingen via AirPlay. Klik om te pauzeren of te stoppen.
-
 {n} ports forwarded here.
 one: {n} poort hierheen doorgestuurd.
 other: {n} poorten hierheen doorgestuurd.
@@ -24625,9 +25168,9 @@ other: {n} schermen in andere projecten
 one: {n} scherm opnieuw geladen.
 other: {n} schermen opnieuw geladen.
 
-{n} screens shown on AirPlay receivers. Click to pause or stop them.
-one: {n} scherm op AirPlay. Klik om te pauzeren of te stoppen.
-other: {n} schermen op AirPlay. Klik om te pauzeren of te stoppen.
+{n} screens shown on TVs. Click to pause or stop them.
+one: {n} scherm op tv. Klik om te pauzeren of te stoppen.
+other: {n} schermen op tv. Klik om te pauzeren of te stoppen.
 
 {n} seconds
 one: {n} seconde
@@ -24896,6 +25439,9 @@ Accounts van {} stel je in op het tabblad {}.
 {} ago · click a graph for another moment
 {} geleden · klik op een grafiek voor een ander tijdstip
 
+{} already exists; choose a new filename so existing keys are untouched.
+{} bestaat al. Kies een andere bestandsnaam, zodat bestaande sleutels ongemoeid blijven.
+
 {} and {}
 {} en {}
 
@@ -24907,6 +25453,9 @@ Accounts van {} stel je in op het tabblad {}.
 
 {} and {} more couldn’t be put back in the Trash. Look in “{}”.
 Niet in de prullenbak teruggezet: {} en {} meer. Kijk in ‘{}’.
+
+{} and {} of time
+{} en {}
 
 {} and {} more stayed in the Trash.
 In de prullenbak gebleven: {} en {} meer.
@@ -24925,6 +25474,9 @@ In de prullenbak gebleven: {} en {} meer.
 
 {} answering now
 {} antwoordt nu
+
+{} answers.
+{} reageert.
 
 {} applications are keeping the display awake.
 {} apps houden het scherm wakker.
@@ -25039,6 +25591,12 @@ maximaal {} cd/m², {} over het hele scherm
 
 {} copied: 1Password doesn’t let other apps read its archive.
 {}. 1Password laat andere apps geen gearchiveerde onderdelen lezen.
+
+{} couldn't be added: {}.
+{} kan niet worden toegevoegd: {}.
+
+{} couldn't be forgotten: {}.
+{} kan niet worden vergeten: {}.
 
 {} couldn't be found: {}
 {} niet gevonden: {}
@@ -25384,6 +25942,12 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 
 {} is no longer in this project: nothing can be sent to it.
 {} hoort niet meer bij dit project: er kan niets naartoe gestuurd worden.
+
+This answers an earlier {}, which has left the project. To send it to the new one, close the reply.
+Dit is een antwoord aan een eerdere {}, die het project heeft verlaten. Sluit het antwoord om het naar de nieuwe te sturen.
+
+{} has left the project. To send this to {} instead, close the reply.
+{} heeft het project verlaten. Sluit het antwoord om dit in plaats daarvan naar {} te sturen.
 
 {} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
 {} heeft geen quotum meer, en de Token Manager heeft geen ander account van die soort om het over te nemen: voeg er een toe (‘{}’).
@@ -26031,6 +26595,24 @@ meestal {}, {} op het 99e percentiel, langste {} ({} metingen in de afgelopen mi
 {} wants to run this with sudo{}:
 {} wil dit met sudo uitvoeren{}:
 
+{} wants to see a window and control this computer.
+{} wil een venster zien en deze computer bedienen.
+
+{} wants to see your screen and control this computer.
+{} wil uw scherm zien en deze computer bedienen.
+
+{} wants to see your screen or a window and control this computer.
+{} wil uw scherm of een venster zien en deze computer bedienen.
+
+{} wants to share a window.
+{} wil een venster delen.
+
+{} wants to share your screen or a window.
+{} wil uw scherm of een venster delen.
+
+{} wants to share your screen.
+{} wil uw scherm delen.
+
 {} wants your attention
 {} vraagt uw aandacht
 
@@ -26298,6 +26880,9 @@ quotum {1} van {0}
 {}, {}% of its life used
 {}, {}% van de levensduur verbruikt
 
+{}, {}, {}-bit effective cipher
+{}, {}, effectief {}-bits versleuteling
+
 {}. Click to pause or stop.
 {}. Klik om te pauzeren of te stoppen.
 
@@ -26507,6 +27092,9 @@ Terminal van {}, ontgrendeld
 
 ~/.ssh/authorized_keys of olo-agent-armada is longer than {} MiB, or not a file, so Set Up neither reads it nor adds your key to it. Make it a file of keys as olo-agent-armada, or take it away.
 ~/.ssh/authorized_keys van olo-agent-armada is groter dan {} MiB, of geen bestand, dus Instellen leest het niet en voegt uw sleutel er niet aan toe. Maak er als olo-agent-armada een bestand met sleutels van, of haal het weg.
+
+~/.ssh/config sets `{}`, which blocks OpenSSH from negotiating mlkem768x25519-sha256. Remove that line or place mlkem768x25519-sha256 first.
+~/.ssh/config bevat `{}`, waardoor OpenSSH mlkem768x25519-sha256 niet kan gebruiken. Verwijder die regel of zet mlkem768x25519-sha256 vooraan.
 
 ~/Videos/raw, **/*.iso
 ~/Videos/raw, **/*.iso
@@ -26815,6 +27403,9 @@ Ongeldige begintijd ‘{}’. Probeer 14:30 of 2:30 PM.
 “{}” may have closed: Olo Rex Client couldn’t confirm it.
 ‘{}’ is misschien gesloten: Olo Rex Client kon het niet bevestigen.
 
+“{}” may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
+Misschien staat ‘{}’ nog in de map van {}. Open {} en kies {} om alle daar geplakte bestanden te verwijderen.
+
 “{}” needs you
 ‘{}’ heeft u nodig
 
@@ -26842,8 +27433,14 @@ Ongeldige begintijd ‘{}’. Probeer 14:30 of 2:30 PM.
 “{}” wants you to sign in before it lets anything through. Click to open its sign-in page.
 ‘{}’ vraagt u zich aan te melden voor het internetverkeer wordt doorgelaten. Klik om de aanmeldpagina te openen.
 
+“{}” was changed elsewhere. Your edits are kept.
+‘{}’ is elders gewijzigd. Uw wijzigingen blijven behouden.
+
 “{}” was copied to “{}”, but what it came from, “{}”, couldn’t all be removed: {}
 ‘{}’ is gekopieerd naar ‘{}’, maar waar het vandaan kwam, ‘{}’, kon niet helemaal worden verwijderd: {}
+
+“{}” was deleted elsewhere. Your draft is still open.
+‘{}’ is elders verwijderd. Uw concept is nog open.
 
 “{}” was not imported: {}
 ‘{}’ is niet geïmporteerd: {}
@@ -26893,6 +27490,9 @@ Actief veld controleren…
 
 The field “{}” in “{}” (window {}).
 Het veld ‘{}’ in ‘{}’ (venster {}).
+
+The file couldn't be read.
+Het bestand lezen is mislukt.
 
 Focus the field on the screen, then check it here.
 Geef het veld op het scherm de focus en controleer het daarna hier.
@@ -27187,6 +27787,9 @@ bewolking {}%
 
 sun {}–{}
 zon van {} tot {}
+
+system randomness failed: {}
+de toevalsgenerator van het systeem werkte niet: {}
 
 {} {}
 {} {}
@@ -27965,9 +28568,6 @@ Schermbeveiliging…
 Power…
 Energie…
 
-The screen saver starts after {} of inactivity. It can only lock the screen while it’s running. Both timers start together.
-De schermbeveiliging start na {} inactiviteit. Alleen dan kan deze het scherm vergrendelen. Beide timers starten tegelijk.
-
 Turn on the screen saver to use its password lock.
 Schakel de schermbeveiliging in voor vergrendeling met een wachtwoord.
 
@@ -28308,6 +28908,9 @@ Instellingenbestand
 Disk space
 Schijfruimte
 
+Disk volume {} uses {}-bit encryption
+Volume {} gebruikt {}-bits versleuteling
+
 Versions
 Versies
 
@@ -28436,6 +29039,9 @@ niets gevonden
 
 Found on this computer
 Op deze computer gevonden
+
+Found {}. Rotating an SSH key requires adding the new public key to GitHub and your servers before retiring the old one. Open the Post-Quantum Transition Wizard to generate a replacement Ed25519 key.
+Gevonden: {}. Als u een SSH-sleutel vervangt, voeg dan eerst de nieuwe openbare sleutel toe aan GitHub en uw servers en verwijder daarna de oude. De assistent voor de post-kwantumovergang maakt een nieuwe Ed25519-sleutel.
 
 Search on Server
 Op server zoeken
@@ -29344,6 +29950,9 @@ Controleer de netwerkverbinding. Wacht tot de eventuele systeemupdate klaar is e
 RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
 De servers van RPM Fusion zijn mogelijk bezet. Probeer het later opnieuw of ga verder zonder RPM Fusion. Olo werkt ook zonder.
 
+RSA keys smaller than 3072 bits still work (Olo warns rather than blocking), but fall short of transition guidance. Replace with Ed25519 when ready.
+RSA-sleutels onder 3072 bits werken nog (Olo waarschuwt en blokkeert ze niet), maar voldoen niet aan de richtlijnen voor de overgang. Vervang ze door Ed25519 als het u uitkomt.
+
 Finding Olo
 Olo zoeken
 
@@ -29370,6 +29979,9 @@ Probeer het opnieuw.
 
 The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
 De limiet voor open bestanden kon niet worden verhoogd ({}). Olo Doctor kan dit doen.
+
+The link couldn't be connected.
+De koppeling verbinden is mislukt.
 
 Try again: this computer has no other login screen, so Olo needs its own.
 Probeer het opnieuw. Deze computer heeft geen ander aanmeldscherm, dus Olo heeft een eigen scherm nodig.
@@ -29631,6 +30243,9 @@ Gelezen
 
 Disk Written
 Geschreven
+
+Disk encryption uses a 128-bit cipher
+De schijfversleuteling gebruikt 128 bits
 
 Electrical Power
 Vermogen
@@ -31018,6 +31633,24 @@ Na de correctie kan de kaart in de slaapstand tot de computer opnieuw opstart.
 An app or display using the second card wakes it.
 Een app of beeldscherm dat de tweede kaart gebruikt, haalt deze uit de slaapstand.
 
+An app wants to see a window and control this computer.
+Een app wil een venster zien en deze computer bedienen.
+
+An app wants to see your screen and control this computer.
+Een app wil uw scherm zien en deze computer bedienen.
+
+An app wants to see your screen or a window and control this computer.
+Een app wil uw scherm of een venster zien en deze computer bedienen.
+
+An app wants to share a window.
+Een app wil een venster delen.
+
+An app wants to share your screen or a window.
+Een app wil uw scherm of een venster delen.
+
+An app wants to share your screen.
+Een app wil uw scherm delen.
+
 The {} graphics card's sleep isn't kept at boot
 De slaapstand van de grafische kaart van {} blijft niet bewaard bij het opstarten
 
@@ -31113,6 +31746,12 @@ De grafische chip van Intel kan H.264 en HEVC niet decoderen
 
 Windows' graphics memory stays in memory
 Het grafisch geheugen van vensters blijft in het werkgeheugen
+
+WireGuard ({}) relies on Curve25519 alone without a 256-bit PresharedKey, leaving recorded traffic vulnerable to quantum decryption. Adding a matching PresharedKey on both ends makes the tunnel post-quantum safe.
+WireGuard ({}) steunt alleen op Curve25519, zonder PresharedKey van 256 bits. Een kwantumcomputer zou opgenomen verkeer kunnen ontsleutelen. Met dezelfde PresharedKey aan beide kanten is de tunnel beschermd.
+
+WireGuard tunnel has no quantum-resistant pre-shared key
+De WireGuard-tunnel heeft geen kwantumbestendige vooraf gedeelde sleutel
 
 Swap is off, so Intel's graphics driver (xe) has nowhere to move windows' buffers out to.
 Swap staat uit. Het grafische stuurprogramma van Intel (xe) kan de vensterbuffers er dus niet naartoe verplaatsen.
@@ -31349,6 +31988,9 @@ Start “{}”?
 To resume paused or draining agents, choose “{}”.
 Kies ‘{}’ om agents te hervatten die gepauzeerd zijn of hun werk afronden.
 
+To stop it, click the sharing icon in Deskbar and choose Stop Remote Control.
+Klik om te stoppen op het deelsymbool in Deskbar en kies ‘Bediening op afstand stoppen’.
+
 The list of stopped agents changed. Choose “{}” again.
 De lijst met gestopte agents is gewijzigd. Kies opnieuw ‘{}’.
 
@@ -31400,6 +32042,9 @@ Voeg een Google-, Fastmail- of IMAP-account toe om hier de mail ervan te lezen.
 
 TLS
 TLS
+
+TLS 1.3 X25519MLKEM768 + 256-bit AEAD, Rex QUIC ML-KEM-1024 + ML-DSA-87, SSH mlkem768x25519-sha256, Secret Service & prompts ML-KEM-1024 + XChaCha20-Poly1305, and 256-bit vaults and backups.
+TLS 1.3 met X25519MLKEM768 en 256-bits AEAD, Rex via QUIC met ML-KEM-1024 en ML-DSA-87, SSH met mlkem768x25519-sha256, Secret Service en sleutelhangervragen met ML-KEM-1024 en XChaCha20-Poly1305, en 256-bits kluizen en back-ups.
 
 STARTTLS
 STARTTLS
@@ -31686,6 +32331,9 @@ Browser kon het certificaat van de site niet controleren.
 Browser doesn’t trust the issuer of this certificate.
 Browser vertrouwt de uitgever van dit certificaat niet.
 
+Browser enforces post-quantum TLS key exchange
+De browser dwingt de post-kwantumsleuteluitwisseling voor TLS af
+
 Browser is using the camera and microphone. Click to stop both.
 Browser gebruikt de camera en microfoon. Klik om beide uit te schakelen.
 
@@ -31697,6 +32345,9 @@ Browser gebruikt de microfoon. Klik om deze uit te schakelen.
 
 Browser opens only HTML files from this computer.
 Browser opent alleen HTML-bestanden van deze computer.
+
+Browser policy disables post-quantum TLS key exchange
+Browserbeleid schakelt de post-kwantumsleuteluitwisseling voor TLS uit
 
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 Browser laadt deze pagina’s opnieuw als u terugkeert. Als er weinig geheugen vrij is, kan Browser slapende tabbladen eerder uit het geheugen verwijderen.
@@ -31854,6 +32505,9 @@ DNS {} · Verbinden {} · Wachten {} · Ontvangen {} ms
 DOM
 DOM
 
+DSA is cryptographically broken and disabled in modern OpenSSH. Generate a replacement Ed25519 key.
+DSA is cryptografisch gebroken en uitgeschakeld in recente versies van OpenSSH. Maak een nieuwe Ed25519-sleutel.
+
 Dark Pages
 Donkere pagina’s
 
@@ -31949,6 +32603,9 @@ Code ophalen
 
 HTTPS connection
 HTTPS-verbinding
+
+HTTPS, Mail, Calendar & Updates (TLS 1.3)
+HTTPS, Mail, Agenda en updates (TLS 1.3)
 
 Handles
 Handles
@@ -32708,6 +33365,12 @@ Uitschakelen
 Enable
 Inschakelen
 
+Enable Browser PQC
+PQC in de browser inschakelen
+
+Enable DNS-over-TLS
+DNS-over-TLS inschakelen
+
 Needs Sign-In
 Aanmelden vereist
 
@@ -33109,6 +33772,9 @@ Aanmeldmethode van {} wijzigen?
 
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
 {} gebruikt {} voor alle projecten op deze host. Actieve agenten pauzeren en starten nieuwe sessies.
+
+{} with {} ({}-bit key).
+{} met {} ({}-bits sleutel).
 
 Change the account for {}?
 Account van {} wijzigen?
@@ -33667,6 +34333,9 @@ Sommige uitvoeringen zijn niet beschikbaar.
 Switch project
 Ander project kiezen
 
+Switch system crypto policy from {} to DEFAULT.
+Het cryptobeleid van het systeem van {} omzetten naar DEFAULT.
+
 Unknown result
 Onbekend resultaat
 
@@ -33694,6 +34363,12 @@ other: {n} uitvoeringen geladen
 
 {} on {}
 {} op {}
+
+{} on {} (loading)
+{} op {} (laden)
+
+{} on {} (paused)
+{} op {} (gepauzeerd)
 
 {} passed
 {} geslaagd
@@ -33903,6 +34578,24 @@ Tussen vensters
 Choose Current workspace to remove only the workspace rule.
 Kies ‘Huidig werkblad’ om alleen de werkbladregel te verwijderen.
 
+Opacity
+Dekking
+
+When active
+Indien actief
+
+When not active
+Indien niet actief
+
+For {}. Full-screen windows, and screenshots and recordings of a single window, don’t use this setting.
+Voor {}. Deze instelling geldt niet voor vensters op volledig scherm en ook niet voor schermafbeeldingen of opnamen van één venster.
+
+Add or select an app to choose how opaque its windows are.
+Voeg een app toe of kies een app om de dekking van de vensters in te stellen.
+
+Update Olo to choose how opaque an app’s windows are.
+Werk Olo bij om de dekking van de vensters van een app in te stellen.
+
 Current workspace
 Huidig werkblad
 
@@ -33999,6 +34692,9 @@ Geen tussenruimte bij één automatisch getegeld venster
 Snap at screen edges
 Vastklikken aan schermranden
 
+Snap to Grid
+Vastklikken aan raster
+
 Spacing
 Tussenruimte
 
@@ -34074,8 +34770,8 @@ Geschiedenis…
 Keep for:
 Bewaren gedurende:
 
-Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
-Na aanmelding werken sleutels voor apps en beheerdersverzoeken. U kunt er niet mee aanmelden of het scherm ontgrendelen.
+A touch of a key you set up stands for your password in apps and administrator prompts. It can’t sign you in or unlock the screen.
+Een aanraking van een ingestelde sleutel vervangt uw wachtwoord in apps en bij beheerdersverzoeken. U kunt er niet mee aanmelden of het scherm ontgrendelen.
 
 Look for one-time codes in
 Eenmalige codes zoeken in
@@ -34122,8 +34818,23 @@ Aanmelden, schermslot en wachtwoordvragen
 Sync, clipboard and the op command
 Synchronisatie, klembord en de opdracht op
 
-Three touches type the key’s one-time code into the active app.
-Bij drie aanrakingen typt de sleutel de eenmalige code in de actieve app.
+Type the key’s code:
+Code van de sleutel typen:
+
+After one touch
+Na één aanraking
+
+After two touches in a row
+Na twee aanrakingen achter elkaar
+
+After three touches in a row
+Na drie aanrakingen achter elkaar
+
+The key types its code like a keyboard, into the active app or on the lock screen. Don’t keep a whole password on the key: anyone who finds the key could type it.
+De sleutel typt de code als een toetsenbord, in de actieve app of op het vergrendelscherm. Bewaar geen volledig wachtwoord op de sleutel: wie de sleutel vindt, kan het typen.
+
+With one touch, an accidental touch types the code too. On the lock screen, that can count as a wrong password.
+Met deze keuze typt ook een onbedoelde aanraking de code. Op het vergrendelscherm kan dat als een onjuist wachtwoord tellen.
 
 Use for
 Gebruik
@@ -34187,6 +34898,9 @@ Agentmap: {}
 
 Allow account MCP servers and connectors
 MCP-servers en connectors van account toestaan
+
+Allow an app to control this computer?
+Mag een app deze computer bedienen?
 
 Already installed
 Al geïnstalleerd
@@ -34527,6 +35241,9 @@ Instellingen voor ‘{}’
 
 Show a red dot for unread items
 Een rode stip tonen bij ongelezen items
+
+Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
+Klik met rechts op de venstertitel of open de vermelding in de Deskbar en kies Tonen op tv. Kies voor een film in Viewer of Tracker Afspelen op.
 
 System tools
 Systeemhulpmiddelen
@@ -35297,12 +36014,6 @@ Verbonden, geen router
 sign-in needed
 aanmelden vereist
 
-Looking for AirPlay receivers…
-Zoeken naar AirPlay-ontvangers…
-
-No AirPlay receivers answered on this network.
-Geen enkele AirPlay-ontvanger op dit netwerk heeft gereageerd.
-
 Above Normal
 Hoger dan normaal
 
@@ -35630,6 +36341,9 @@ De bewaking vond geen problemen bij dit proces en heeft de prioriteit niet veran
 The supervisor is off
 De bewaking staat uit
 
+The system crypto policy in /etc/crypto-policies/config is set to {}. This weakens or disables ML-KEM post-quantum key exchange and modern cipher preferences across OpenSSL, GnuTLS, NSS, and OpenSSH. Switching to DEFAULT restores post-quantum ML-KEM / ML-DSA and 256-bit AEAD priority system-wide without breaking 2048-bit web certificates, and can be undone from Olo Doctor.
+Het cryptobeleid in /etc/crypto-policies/config is {}. Dat verzwakt of blokkeert de post-kwantumsleuteluitwisseling met ML-KEM en de voorrang van moderne versleuteling in OpenSSL, GnuTLS, NSS en OpenSSH. DEFAULT geeft ML-KEM, ML-DSA en 256-bits AEAD weer voorrang in het hele systeem zonder webcertificaten van 2048 bits te blokkeren. U kunt dit in Olo Doctor ongedaan maken.
+
 Touch the pad to see how quickly its reports arrive
 Raak het touchpad aan om de vertraging te zien
 
@@ -35838,6 +36552,9 @@ Sleutelgebruik
 
 Key Use:
 Sleutelgebruik:
+
+Key filename must use letters, digits, '-', '_' or '.' with no path separators.
+De bestandsnaam mag alleen letters, cijfers, ‘-’, ‘_’ of ‘.’ bevatten, zonder padscheidingstekens.
 
 Key fingerprint (SHA-256)
 Sleutelvingerafdruk (SHA-256)
@@ -36133,6 +36850,9 @@ Uitvoeringen tonen of verbergen
 Stop Auto Answer
 Automatisch antwoorden stoppen
 
+Stop Backing Up
+Back-up stoppen
+
 Switch Project
 Van project wisselen
 
@@ -36336,6 +37056,12 @@ Tot morgen delen
 
 Share Until…
 Delen tot…
+
+Share Your Screen
+Uw scherm delen
+
+Share and Control Your Screen
+Uw scherm delen en bedienen
 
 Share for 1 Hour
 1 uur delen
@@ -37076,6 +37802,12 @@ De accentkleur van ‘{}’ is niet gewijzigd: {}
 {} on {}, {}
 {} op {}, {}
 
+{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.
+{} heeft een ouder AirPlay: een scherm dat erop wordt getoond loopt een paar seconden achter, en anderen op het netwerk zouden kunnen zien wat ernaartoe wordt gestuurd.
+
+Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
+Gebruik ‘{}’ alleen op een netwerk dat u vertrouwt. Een ander apparaat op dat netwerk kan in plaats daarvan antwoorden en ontvangen wat u afspeelt of toont.
+
 {} changed the accent colour of the project “{}” to {}
 {} heeft de accentkleur van project ‘{}’ gewijzigd in {}
 
@@ -37269,8 +38001,14 @@ other: De {n} bewerkte video’s worden naast de originelen geëxporteerd als de
 It closes once it’s sent.
 Het sluit zodra het bericht is verzonden.
 
+It couldn't be disconnected.
+De verbinding verbreken is mislukt.
+
 {} · Recorder
 {} · Schermrecorder
+
+{} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
+Misschien staan {} nog in de map van {}. Open {} en kies {} om alle daar geplakte bestanden te verwijderen.
 
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
 Misschien staan er nog {} in de map van {}: Agent ▸ Geplakte bestanden verwijderen… verwijdert ze.
@@ -37401,6 +38139,9 @@ Op deze computer kan vóór het aanmelden maar het extern bureaublad van één p
 Switch
 Wisselen
 
+Switch Fedora crypto policy from FUTURE back to DEFAULT (keeps ML-KEM & ML-DSA first without breaking developer tools).
+Het cryptobeleid van Fedora van FUTURE terugzetten naar DEFAULT (ML-KEM en ML-DSA houden voorrang en ontwikkeltools blijven werken).
+
 Needs Olo’s login screen on this computer.
 Vereist het aanmeldscherm van Olo op deze computer.
 
@@ -37412,6 +38153,9 @@ Geluid afspelen op het andere apparaat
 
 The connected device didn’t ask for sound when it connected.
 Het verbonden apparaat heeft bij het verbinden geen geluid gevraagd.
+
+The connection couldn't be changed.
+De verbinding wijzigen is mislukt.
 
 Share the clipboard’s text
 Tekst van het klembord delen
@@ -37784,6 +38528,12 @@ De prullenbak op deze host leidt buiten uw persoonlijke map, dus er wordt vanaf 
 The Trash’s own folders can’t be changed from here.
 De eigen mappen van de prullenbak kunnen vanaf hier niet worden gewijzigd.
 
+The VPN couldn't be connected.
+Verbinden met de VPN is mislukt.
+
+The VPN couldn't be removed.
+De VPN verwijderen is mislukt.
+
 The folder couldn’t be made: {}.
 De map kon niet worden gemaakt: {}.
 
@@ -37796,8 +38546,14 @@ De host kon het verzoek niet lezen. Start de download opnieuw.
 The host’s list of the items to download is damaged, so nothing was downloaded.
 De lijst van de host met de te downloaden onderdelen is beschadigd, dus er is niets gedownload.
 
+The hotspot couldn't be started.
+De hotspot starten is mislukt.
+
 The record of where “{}” came from is damaged.
 De registratie van waar ‘{}’ vandaan kwam is beschadigd.
+
+The screen saver starts after {} without use.
+De schermbeveiliging start na {} inactiviteit.
 
 There’s already an item named “{}” in this folder.
 Er is al een onderdeel met de naam ‘{}’ in deze map.
@@ -37816,6 +38572,9 @@ Er is niet geregistreerd waar ‘{}’ vandaan kwam, dus het kan niet worden ter
 
 There’s nothing at {}.
 Er is niets op {}.
+
+These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
+Deze apps kiezen de Diffie-Hellman-sleuteluitwisseling van 1024 bits van Secret Service of geen versleuteling. Olo Secrets accepteert beide, zodat ze blijven werken.
 
 This download has more than 100,000 items. Download fewer at a time.
 Deze download heeft meer dan 100.000 onderdelen. Download er minder tegelijk.
@@ -37846,6 +38605,9 @@ Uw persoonlijke map zelf kan vanaf hier niet worden gewijzigd.
 
 Your whole home can’t be downloaded at once. Choose the items in it.
 Uw hele persoonlijke map kan niet in één keer worden gedownload. Kies de onderdelen erin.
+
+Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
+Uw ~/.ssh/config legt de SSH-sleuteluitwisseling vast zonder post-kwantumalgoritmen
 
 {} isn’t in a folder: part of the way there is a file.
 {} staat niet in een map: een deel van het pad is een bestand.
@@ -37956,3 +38718,122 @@ other: Ze konden daar niet worden gelezen.
 They changed while they were read.
 one: Het is tijdens het lezen gewijzigd.
 other: Ze zijn tijdens het lezen gewijzigd.
+
+Decrease {}
+{} verlagen
+
+Increase {}
+{} verhogen
+
+Enter a valid date.
+Voer een geldige datum in.
+
+Use {} or a later date.
+Kies {} of een latere datum.
+
+Use {} or an earlier date.
+Kies {} of een eerdere datum.
+
+Press Enter to use this date.
+Druk op Enter om deze datum te gebruiken.
+
+Marked
+Gemarkeerd
+
+{n} rows
+one: {n} rij
+other: {n} rijen
+
+{n} columns
+one: {n} kolom
+other: {n} kolommen
+
+Some unsaved text was lost
+Een deel van de niet-opgeslagen tekst is verloren gegaan
+
+OTalk couldn’t keep every draft while the app was changing.
+OTalk kon tijdens het wijzigen van de app niet alle concepten bewaren.
+
+unverified
+ongeverifieerd
+
+changed
+gewijzigd
+
+{} unverified
+{} te checken
+
+{} changed
+{} gewijzigd
+
+{} to review
+{} na te zien
+
+Remove from Collector
+Uit het verzamelvak verwijderen
+
+Show {}
+{} tonen
+
+Collector: {}, {}
+Verzamelvak: {}, {}
+
+Add again or remove from Collector.
+Voeg opnieuw toe of haal uit het verzamelvak.
+
+Some items changed. Add them again or remove them (×).
+Sommige items zijn gewijzigd. Voeg ze opnieuw toe of haal ze weg (×).
+
+From an older save. Add them again or remove them (×).
+Deze items komen uit een oudere versie. Voeg ze opnieuw toe of haal ze weg (×).
+
+it changed since the scan
+het item is sinds de scan gewijzigd
+
+Experimental
+Experimenteel
+
+Enable OTalk
+OTalk inschakelen
+
+New App…
+Nieuwe app…
+
+With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
+Als de pilotversie van OTalk is geïnstalleerd, kunt u de apps starten en in het Deskbar-menu ‘Nieuwe app…’ kiezen.
+
+Close all OTalk windows before turning off OTalk.
+Sluit alle OTalk-vensters voordat u OTalk uitschakelt.
+
+Copied to the clipboard
+Naar het klembord gekopieerd
+
+Couldn’t read recording settings.
+De opname-instellingen konden niet worden gelezen.
+
+Couldn’t start the recorder.
+De opname kon niet worden gestart.
+
+No screenshot yet
+Nog geen schermafbeelding
+
+Reading recording settings…
+Opname-instellingen lezen…
+
+Recording finished
+Opname voltooid
+
+Recording…
+Bezig met opnemen…
+
+Saved and copied to the clipboard
+Opgeslagen en naar het klembord gekopieerd
+
+Saved. Couldn’t copy to the clipboard.
+Opgeslagen. Kopiëren naar het klembord is mislukt.
+
+Take a screenshot first.
+Maak eerst een schermafbeelding.
+
+Taking a screenshot…
+Schermafbeelding maken…

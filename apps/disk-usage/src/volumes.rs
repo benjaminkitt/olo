@@ -13,6 +13,7 @@ pub struct Volume {
     pub mount: PathBuf,
     pub total: u64,
     pub free: u64,
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -64,8 +65,8 @@ fn on_disk(m: &Mount) -> bool {
     m.source.starts_with("/dev/") && !matches!(m.fstype.as_str(), "squashfs" | "overlay" | "iso9660" | "erofs")
 }
 
-/// (total, free) bytes of the file system holding `path`.
-pub fn space(path: &Path) -> Option<(u64, u64)> {
+/// Total and available bytes, and whether the mount is read-only.
+fn space(path: &Path) -> Option<(u64, u64, bool)> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     // SAFETY: statvfs fills the zeroed struct from a valid C string.
@@ -74,7 +75,7 @@ pub fn space(path: &Path) -> Option<(u64, u64)> {
         return None;
     }
     let block = st.f_frsize as u64;
-    Some((st.f_blocks as u64 * block, st.f_bavail as u64 * block))
+    Some((st.f_blocks as u64 * block, st.f_bavail as u64 * block, st.f_flag & libc::ST_RDONLY != 0))
 }
 
 /// Labels by device (/dev/disk/by-label).
@@ -107,14 +108,14 @@ pub fn volumes() -> Vec<Volume> {
     let mut out: Vec<Volume> = best
         .into_values()
         .filter_map(|m| {
-            let (total, free) = space(&m.point)?;
+            let (total, free, read_only) = space(&m.point)?;
             let label = std::fs::canonicalize(&m.source).ok().and_then(|d| labels.get(&d).cloned());
             let name = if m.point == Path::new("/") {
                 system_name()
             } else {
                 label.unwrap_or_else(|| m.point.file_name().map_or_else(|| m.point.display().to_string(), |n| n.to_string_lossy().into_owned()))
             };
-            Some(Volume { name, mount: m.point, total, free })
+            Some(Volume { name, mount: m.point, total, free, read_only })
         })
         .collect();
     out.sort_by(|a, b| (a.mount != Path::new("/")).cmp(&(b.mount != Path::new("/"))).then(a.mount.cmp(&b.mount)));

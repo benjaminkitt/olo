@@ -277,6 +277,8 @@ impl ArmadaApp {
             self.say(olo_kit::tr!("{} was already removed.", handle), false, cx);
         }
         self.agents_gone(tree_id, handle, &[Some(agent_id)], cx);
+        // (What was kept for it was not delivered: Activity's preview says so.)
+        self.activity.preview.forget_threads();
         // (One fewer in its project: the counts the projects' menu says are asked again.)
         self.ask_status(cx);
     }
@@ -289,6 +291,8 @@ impl ArmadaApp {
         let at = rows.iter().position(|row| row == handle);
         self.agents.retain(|a| !gone.contains(&Some(a.agent_id.as_str())));
         self.other_live.retain(|id, _| !gone.contains(&Some(id.as_str())));
+        self.messages.agents_left(gone);
+        self.messages_follow_agents(cx);
         let shown = self.selected_agent.as_deref() == Some(handle) && self.active_tree.as_deref() == Some(tree_id);
         if shown && !self.agents.iter().any(|a| a.tree_id == tree_id && a.handle == handle) {
             // (Not a choice of the person's: a file manager in front stays there.)
@@ -428,7 +432,7 @@ mod tests {
         let part = |what: &str, bytes: Option<u64>, at_least: bool, within: bool| PrunePart { what: what.into(), path: Some("/home/zoe/.local/state/olo-armada/agents/x".into()), bytes, at_least, within };
         PruneList {
             goes: vec![
-                PrunePart { what: "its record: its settings, the messages waiting for it, and what was shared with it".into(), ..Default::default() },
+                PrunePart { what: "its record: its settings and what was shared with it".into(), ..Default::default() },
                 PrunePart { what: "1 ended job it asked for: its record and its log".into(), ..Default::default() },
                 part("its folder of the daemon’s", Some(3_000_000), true, false),
                 part("`a-link`", Some(4096), false, true),
@@ -437,7 +441,12 @@ mod tests {
                 part("`it`s`", Some(4096), false, true),
                 part("its temporary folder", Some(0), false, false),
             ],
-            stays: vec!["its working folder, /home/zoe/src/site, and all in it".into(), "what Claude Code keeps of its own in the account’s home (its conversations among it)".into()],
+            stays: vec![
+                "its working folder, /home/zoe/src/site, and all in it".into(),
+                "its history in Activity, with its messages and replies, until the project’s retention deletes them".into(),
+                "2 messages it was never given, shown in Activity as not delivered".into(),
+                "what Claude Code keeps of its own in the account’s home (its conversations among it)".into(),
+            ],
             refused: None,
             agent_id: None,
         }
@@ -548,7 +557,7 @@ mod tests {
             said,
             "Remove b-2 for good?\n\n\
              This removes all this host keeps of b-2:\n\
-             • its record: its settings, the messages waiting for it, and what was shared with it\n\
+             • its record: its settings and what was shared with it\n\
              • 1 ended job it asked for: its record and its log\n\
              • its folder of the daemon’s, at least 3.0\u{a0}MB\n    \
              – “a-link”, 5\u{a0}KB\n    \
@@ -559,6 +568,8 @@ mod tests {
              \n\
              It leaves:\n\
              • its working folder, /home/zoe/src/site, and all in it\n\
+             • its history in Activity, with its messages and replies, until the project’s retention deletes them\n\
+             • 2 messages it was never given, shown in Activity as not delivered\n\
              • what Claude Code keeps of its own in the account’s home (its conversations among it)"
         );
         press(&window, CANCEL);

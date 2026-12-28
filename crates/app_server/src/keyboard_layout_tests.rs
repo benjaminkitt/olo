@@ -234,6 +234,30 @@ fn a_virtual_keyboard_keeps_its_layout_and_modifiers() {
     });
 }
 
+/// Ctrl+Alt+Backspace on a keyboard on the screen ends the session, and
+/// doesn't with ⌘ held on it too. It sends which modifiers are held, and no
+/// key goes down for them, so ⌃⌥⌘⌫ there ended the session.
+#[test]
+fn a_virtual_keyboards_command_is_no_emergency_exit() {
+    isolated("input_handler::keyboard_layout_tests::a_virtual_keyboards_command_is_no_emergency_exit", || {
+        const CTRL_ALT: u32 = 4 | 8;
+        const LOGO: u32 = 64;
+        let mut rig = Rig::start();
+        let mut app = Window::framed(&mut rig, 0);
+        let window = rig.state.all_windows().pop().unwrap();
+        rig.state.focus_window(&window);
+        let screens = app.virtual_keyboard(&mut rig, &xkb_keymap("us", "").get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1));
+        rig.state.running.store(true, std::sync::atomic::Ordering::SeqCst);
+        for (held, runs) in [(CTRL_ALT | LOGO, true), (CTRL_ALT, false)] {
+            screens.modifiers(held, 0, 0, 0);
+            screens.key(0, BACKSPACE, 1);
+            screens.key(0, BACKSPACE, 0);
+            app.take_keys(&mut rig);
+            assert_eq!(rig.state.running.load(std::sync::atomic::Ordering::SeqCst), runs, "modifiers {held}");
+        }
+    });
+}
+
 /// Someone who changes between two layouts with a key stays on the one they
 /// are on when a keyboard on the screen has typed, and when Num Lock is set.
 /// With Num Lock on, their next key was on the first of the two.

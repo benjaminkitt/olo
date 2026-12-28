@@ -241,6 +241,9 @@ pub(crate) struct AgentSpec {
     pub(crate) value: Option<SharedString>,
     pub(crate) checked: Option<bool>,
     pub(crate) selected: Option<bool>,
+    pub(crate) row: Option<usize>,
+    pub(crate) rows: Option<usize>,
+    pub(crate) busy: bool,
     /// Whether it takes clicks, if that isn't to be read off its
     /// handlers.
     pub(crate) clickable: Option<bool>,
@@ -419,6 +422,7 @@ pub struct Element {
     pub(crate) key: Option<ElementId>,
     pub(crate) children: Vec<Element>,
     pub(crate) inter: Option<Box<Interactivity>>,
+    pub(crate) agent_hidden: bool,
     /// What it holds is rows made as they come into view
     /// ([`uniform_rows`]).
     pub(crate) rows: Option<RowsSpec>,
@@ -540,11 +544,18 @@ pub type AnyElement = Element;
 
 impl Element {
     pub(crate) fn new(kind: Kind) -> Element {
-        Element { kind, style: StyleRefinement::default(), key: None, children: Vec::new(), inter: None, rows: None }
+        Element { kind, style: StyleRefinement::default(), key: None, children: Vec::new(), inter: None, agent_hidden: false, rows: None }
     }
 
     pub(crate) fn inter(&mut self) -> &mut Interactivity {
         self.inter.get_or_insert_with(Default::default)
+    }
+
+    /// Omit this element and its descendants from the agent tree. The
+    /// window still draws them and routes pointer and keyboard events.
+    pub fn agent_hidden(mut self) -> Self {
+        self.agent_hidden = true;
+        self
     }
 
     /// Whether a default button ([`InteractiveElement::default_key`]) is
@@ -995,10 +1006,12 @@ pub trait InteractiveElement: Sized {
 
     /// A press on it is taken only from a pointer that came to it: one
     /// within half a second of a click let go where it is, by a pointer
-    /// that hasn't moved off since (a few points), when it wasn't under
-    /// the pointer then, is let go by; so is one in a window that appeared
-    /// under a still pointer, in its first half second, until the pointer
-    /// moves off or leaves (`dispatch::Guarding`). For a button: what took
+    /// that hasn't moved off since (further than a double click's second
+    /// press may be), when it wasn't under the pointer then, is let go by;
+    /// so is one in a window that appeared under a still pointer, in its
+    /// first half second, until the pointer moves off or leaves
+    /// (`dispatch::Guarding`). For a button, or a pane with all that is in
+    /// it that a click brings in front: what took
     /// the place of what was clicked (Continue becoming Cancel; an alert
     /// opening over a double-click) isn't pressed by a second click meant
     /// for that ("For about 0.5 s, ignore clicks on a button that has just
@@ -1053,6 +1066,17 @@ pub trait InteractiveElement: Sized {
     fn on_bounds_changed(mut self, listener: impl Fn(&Bounds<Pixels>, &mut WindowCx) + 'static) -> Self {
         self.interactivity().bounds_listeners.push(Rc::new(listener));
         self
+    }
+
+    /// Report the element's layout bounds before any ancestor scrolls.
+    /// These coordinates match `ScrollHandle::bounds`, even inside a
+    /// second scroller. Use `on_bounds_changed` for window coordinates.
+    fn on_layout_bounds_changed(self, listener: impl Fn(&Bounds<Pixels>, &mut WindowCx) + 'static) -> Self {
+        self.on_bounds_changed(move |_, cx| {
+            if let Some(bounds) = cx.core.current.and_then(|id| cx.core.nodes.get(id)).map(|n| n.bounds) {
+                listener(&bounds, cx);
+            }
+        })
     }
 
     /// It's drawn again whenever `handle`'s scroller moves or its ends
@@ -1169,6 +1193,21 @@ pub trait InteractiveElement: Sized {
     /// Whether agents read it as selected (a list's row, a tab).
     fn agent_selected(mut self, selected: Option<bool>) -> Self {
         self.interactivity().agent.get_or_insert_with(Default::default).selected = selected;
+        self
+    }
+
+    /// Give a row its position in the whole list, starting at zero.
+    /// On the list itself, report the active row while it has focus.
+    fn agent_position(mut self, row: Option<usize>, rows: usize) -> Self {
+        let info = self.interactivity().agent.get_or_insert_with(Default::default);
+        info.row = row.filter(|&i| i < rows);
+        info.rows = Some(rows);
+        self
+    }
+
+    /// Tell agents that a control is still loading its contents.
+    fn agent_busy(mut self, busy: bool) -> Self {
+        self.interactivity().agent.get_or_insert_with(Default::default).busy = busy;
         self
     }
 

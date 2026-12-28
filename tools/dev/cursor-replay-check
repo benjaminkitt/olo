@@ -13,9 +13,11 @@ app_server received (WAYLAND_DEBUG on both sides).
 
     /usr/bin/python3 -I tools/dev/cursor-replay-check [OLO-WLPROXY]
 
-from the checkout, on release builds (`cargo build --release
---workspace`); OLO-WLPROXY: another proxy to try in place of
-target/release's. It needs the Chrome Olo installed
+Run from the checkout after building the session and Chrome launcher.
+
+    jato dev build --release -p app_server -p olo-session -p olo-bus -p olo-wlproxy -p olo-chrome
+
+Pass OLO-WLPROXY to try a different proxy. The check needs the Chrome Olo installed
 (~/.local/share/olo/chrome/current). Its last line says it all:
 
     After two reloads: video=128, after motion=128, crosshair=100, outside=82
@@ -40,7 +42,7 @@ import time
 from PIL import Image, ImageChops
 
 ROOT = Path.cwd()
-RELEASE = ROOT / "target/release"
+RELEASE = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).absolute() / "release"
 NAME = "cursor-replay-check"
 CHROME = (Path.home() / ".local/share/olo/chrome/current").resolve(strict=True)
 WIRE = re.compile(rb"(?:wp_cursor_shape_device_v1[#@]\d+\.set_shape|wl_pointer[#@]\d+\.(?:set_cursor|enter|leave|release))\([^\n\0)]{0,120}\)")
@@ -79,7 +81,7 @@ def run(d, new_proxy):
         directory.mkdir(mode=0o700)
     for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "OLO_SOCKET", "OLO_WAYLAND_FD",
                 "OLO_REAL_SESSION", "OLO_SESSION", "OLO_SESSION_PID", "OLO_SCREEN", "OLO_UPGRADE_FROM",
-                "OLO_NO_WAYLAND_PROXY", "OLO_HEADLESS_TOUCH", "OLO_HEADLESS_TABLET", "CARGO_TARGET_DIR",
+                "OLO_NO_WAYLAND_PROXY", "OLO_HEADLESS_TOUCH", "OLO_HEADLESS_TABLET",
                 "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_ACTIVATION_TOKEN", "AT_SPI_BUS_ADDRESS", "TSESSION_SESSION_EXE"):
         os.environ.pop(key, None)
     os.environ.update(TSESSION_PROFILE="release", TMPDIR=str(tmp), XDG_RUNTIME_DIR=str(runtime),

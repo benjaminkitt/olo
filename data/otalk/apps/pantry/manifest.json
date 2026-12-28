@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "pantry",
+  "publisher": "olo",
+  "version": 1,
+  "host": [1, 1],
+  "entry": "app.otalk",
+  "name": "Pantry",
+  "icon": "otalk-pantry",
+  "operations": [],
+  "access": []
+}

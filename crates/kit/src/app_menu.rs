@@ -128,8 +128,21 @@ pub fn barless_settings() -> Option<String> {
     BARLESS_SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// The app's name as people know it ("Activity Monitor"), from its id.
+static DISPLAY_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Set a display name before opening the first window when the instance
+/// ID includes a profile or another internal identifier.
+pub fn set_app_name(name: String) {
+    if !name.trim().is_empty() && !name.contains(char::is_control) {
+        let _ = DISPLAY_NAME.set(name);
+    }
+}
+
+/// The app's name as people know it ("Activity Monitor").
 pub fn app_name() -> String {
+    if let Some(name) = DISPLAY_NAME.get() {
+        return name.clone();
+    }
     let id = olo_kit_base::keys::app_id();
     let bin = id.replacen("olo.", "olo-", 1);
     match olo_xdg::apps::OUR_APPS.iter().find(|(b, ..)| *b == bin) {
@@ -204,7 +217,7 @@ fn singular(name: &str) -> &str {
 /// they work anywhere, so the item shows them without taking them).
 fn shortcuts_keys() -> Option<String> {
     let p = olo_kit_base::keys::profile();
-    olo_protocol::shortcuts::working_keys("shortcut-help", &p).first().map(|c| c.label(p.platform))
+    olo_protocol::shortcuts::working_keys("shortcut-help", &p).first().map(|c| c.label_in(&p))
 }
 
 impl Menu {
@@ -306,6 +319,11 @@ struct About(Option<AboutHandler>);
 /// palette and agent all call the same handler on the window's looper.
 pub fn on_about(cx: &mut WindowCx, handler: impl Fn(&mut WindowCx) + 'static) {
     cx.window_state::<About>().0 = Some(std::rc::Rc::new(handler));
+}
+
+/// Restore the kit's About alert when a running app removes its handler.
+pub fn clear_about(cx: &mut WindowCx) {
+    cx.window_state::<About>().0 = None;
 }
 
 /// Runs `command` if it's one of the kit's (About, Keyboard Shortcuts, a
@@ -562,6 +580,9 @@ mod tests {
         assert_eq!(on(&custom, |cx| run(ABOUT, cx) && cx.window_title().as_ref() == "About Log"), Some(true));
         assert_eq!(alerts(), 0);
         assert_eq!(on(&ordinary, |cx| run(ABOUT, cx)), Some(true));
+        assert_eq!(alerts(), 1);
+        on(&custom, clear_about).unwrap();
+        assert_eq!(on(&custom, |cx| run(ABOUT, cx)), Some(true));
         assert_eq!(alerts(), 1);
         custom.close();
         ordinary.close();

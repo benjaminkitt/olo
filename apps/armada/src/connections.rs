@@ -42,6 +42,7 @@ enum State {
 }
 
 struct Live {
+    since: Instant,
     payload: ConnectedPayload,
     /// A probe of this connection is out, and whether the network changed again since it
     /// was sent: then one more follows it, however many changes came meanwhile.
@@ -306,6 +307,7 @@ impl Host {
             State::Waiting(Some(timer), _) => cx.cancel(timer),
             State::Dialing => self.sign_in.cancel(),
             State::Live(mut live) => {
+                live.payload.conn.calls().retire();
                 self.replaces = live.present;
                 live.cancel_screen_recheck(cx);
             }
@@ -490,8 +492,7 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
     // A local daemon counts an accepted socket as a request until its
     // first reply. Use both streams even when Helm opens without a pane.
     let local = if host.is_local() {
-        let line = conn.open_navigation()?;
-        sign_in.listing(&line)?;
+        let line = conn.open_navigation_until(deadline, sign_in)?;
         Some(line)
     } else {
         None
@@ -512,9 +513,7 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
     let line = if let Some(line) = local {
         line
     } else {
-        let line = conn.open_navigation()?;
-        sign_in.listing(&line)?;
-        line
+        conn.open_navigation_until(deadline, sign_in)?
     };
     // Listen first so changes during the listing arrive on top of it.
     let hearing = conn.hear_until(status.presence_channel, replaces, transport::remaining(deadline)?, sign_in)?;
@@ -530,7 +529,7 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
     }
     // Account events heard after this request can supersede its screen list.
     let revision = screens_tab::next_account_revision();
-    let mut replies = line.batch(requests, transport::remaining(deadline)?)?;
+    let mut replies = line.batch_until(requests, deadline)?;
     let mut last = || {
         let reply = replies.pop().unwrap();
         if reply.ok { Ok(reply.data.unwrap_or(ResponseData::Ok)) } else { Err(reply.error.unwrap_or_else(|| olo_kit::en!("daemon error").into())) }
@@ -585,6 +584,24 @@ impl ArmadaApp {
         let host = self.connections.hosts.get(self.connected_host_id.as_ref()?)?;
         let State::Live(live) = &host.state else { return None };
         live.pictures.as_ref()?.screen(&terminal(agent)?).ok()?
+    }
+
+    pub(super) fn show_picture(&mut self, id: u64, watch: u64, cx: &mut Cx<Self>) {
+        if !self.term_sync.waiting() || self.term_sync.denied() || self.term_sync.screen_pty().is_some()
+            || !self.window_visible || self.agent_in_front().is_none()
+        {
+            return;
+        }
+        let Some(tile) = self.current_agent_ref().and_then(terminal) else { return };
+        let Some(host) = self.connected_host_id.as_ref().and_then(|id| self.connections.hosts.get(id)) else { return };
+        let State::Live(live) = &host.state else { return };
+        let Some(lease) = &live.pictures else { return };
+        if lease.matches(&host.book.epoch, host.generation)
+            && self.conn.as_ref().is_some_and(|conn| Arc::ptr_eq(conn.calls(), live.payload.conn.calls()))
+            && let Some(picture) = lease.arrived(id, watch, &tile)
+        {
+            self.terminal.update(cx, |t, cx| t.show_picture(&tile.pty_id, &picture, cx));
+        }
     }
 
     pub(super) fn sync_previews(&mut self, id: &str, cx: &mut Cx<Self>) {
@@ -744,8 +761,8 @@ impl ArmadaApp {
                 if let Some(line) = &payload.navigation_line {
                     let end = cx.messenger();
                     let lost = id.clone();
-                    line.lost(move |why| {
-                        end.send(Msg::HostLost(lost, generation, format!("a navigation line failed: {why}")));
+                    line.lost(move |_| {
+                        end.send(Msg::PipeFailed(lost.clone(), generation));
                     });
                 }
                 let out = payload.hearing.take_out();
@@ -762,6 +779,7 @@ impl ArmadaApp {
                 screens.account_inventory(&payload.snapshot.screens, &payload.snapshot.screen_completeness, payload.snapshot.screens_inventory_revision.unwrap_or(0));
                 let pool = PoolPane::default();
                 let mut live = Box::new(Live {
+                    since: Instant::now(),
                     loading: HashMap::new(),
                     terminals: HashMap::new(),
                     #[cfg(test)]
@@ -799,18 +817,25 @@ impl ArmadaApp {
                     let conn = Arc::downgrade(&live.payload.conn);
                     let host = id.clone();
                     let to = cx.messenger();
-                    olo_kit::app_kit::pool::run(move || {
-                        for tree in others {
-                            let Some(conn) = conn.upgrade() else { break };
-                            let snap = fetch_project(&conn, tree.clone(), None).ok().map(Box::new);
-                            to.send(Msg::Preloaded(host.clone(), generation, tree, snap));
+                    // Let the foreground request its terminal before the
+                    // other projects start competing for the link.
+                    cx.after_do(Duration::from_millis(750), move |app, _| {
+                        if !app.connections.hosts.get(&host).is_some_and(|s| s.generation == generation && matches!(s.state, State::Live(_))) {
+                            return;
                         }
-                    }).detach();
+                        olo_kit::app_kit::pool::run(move || {
+                            for tree in others {
+                                let Some(conn) = conn.upgrade() else { break };
+                                if conn.calls().retired() { break }
+                                let snap = fetch_project(&conn, tree.clone(), None).ok().map(Box::new);
+                                to.send(Msg::Preloaded(host.clone(), generation, tree, snap));
+                            }
+                        }).detach();
+                    });
                 }
                 crate::file_manager::connected(&id, live.payload.conn.clone(), &live.payload.status.home);
                 let home = live.payload.status.home.clone();
                 let probe = slot.moved;
-                slot.attempts = 0;
                 slot.replaces = None;
                 if std::mem::take(&mut slot.retry_host_sync) {
                     let conn = live.payload.conn.clone();
@@ -1329,6 +1354,9 @@ impl ArmadaApp {
         let active = self.connected_host_id.as_deref() == Some(id) || (!self.helm.active && self.config.active_host_id.as_deref() == Some(id));
         let live = matches!(slot.state, State::Live(_));
         if let State::Live(live) = &slot.state {
+            if live.since.elapsed() >= Duration::from_secs(30) {
+                slot.attempts = 0;
+            }
             let owns_visit = self.connected_host_id.as_deref() == Some(id) && self.conn.as_ref().is_some_and(|conn| Arc::ptr_eq(conn.calls(), live.payload.conn.calls()));
             slot.carried_account = if owns_visit { self.screens_pane.carried_account(id).unwrap_or_else(|| live.screens.carried_account()) } else { live.screens.carried_account() };
         }
@@ -1380,6 +1408,7 @@ impl ArmadaApp {
             self.ports = Default::default();
             self.presence_out = None;
             self.place_said = None;
+            self.cancel_terminal_work();
             self.attached_agent = None;
             self.people.gone();
             self.people_changed();
@@ -1407,6 +1436,15 @@ impl ArmadaApp {
         }
     }
 
+    // Broken pipes on the same connection share one independent probe.
+    pub(super) fn pipe_failed(&mut self, id: &str, generation: u64, cx: &mut Cx<Self>) {
+        if let Some(host) = self.connections.hosts.get(id)
+            && host.generation == generation && matches!(&host.state, State::Live(live) if !live.probing)
+        {
+            self.probe_host(id, cx);
+        }
+    }
+
     /// Asks host `id`, on a worker, whether it still answers over its live connection. One
     /// probe of a connection is out at a time. A network switch is several changes in a
     /// few seconds, and each asked again while the last was still out. None is sent with
@@ -1428,11 +1466,10 @@ impl ArmadaApp {
             self.connections.probes += 1;
         }
         let (conn, id, generation, to) = (live.payload.conn.clone(), id.to_owned(), host.generation, cx.messenger());
-        olo_kit::app_kit::pool::run(move || {
+        std::thread::spawn(move || {
             let answered = conn.probe();
             to.send(Msg::HostProbed(id, generation, answered));
-        })
-        .detach();
+        });
     }
 
     /// Host `id`'s probe is back: the host is lost if it didn't answer, and asked once more
@@ -1447,13 +1484,13 @@ impl ArmadaApp {
         let again = std::mem::take(&mut live.probe_again);
         let stale = std::mem::take(&mut live.probe_stale);
         match answered {
-            Err(why) if stale || !self.online => {
-                tracing::info!("{id}: a probe failed with the network away ({why}); the connection is kept");
+            Err(_) if stale || !self.online => {
+                tracing::info!(stage = "probe", reason = "offline", "keeping the connection");
                 if again {
                     self.probe_host(id, cx);
                 }
             }
-            Err(why) => self.lost(id, generation, &format!("it didn't answer after a network change: {why}"), cx),
+            Err(_) => self.lost(id, generation, "independent probe failed", cx),
             Ok(()) if again => self.probe_host(id, cx),
             Ok(()) => {}
         }

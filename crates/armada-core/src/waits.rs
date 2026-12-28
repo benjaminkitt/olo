@@ -380,15 +380,11 @@ enum Whom {
 }
 
 impl ArmadaEngine {
-    /// The payload of a turn's end told again with its words (its record wrote them after
-    /// its screen showed it at rest): its state, and the event it corrects.
+    /// Activity fixtures append the correction right after the event they created.
+    #[cfg(test)]
     pub(super) fn correcting(&self, stored: &StoredAgent) -> serde_json::Value {
-        let mut payload = serde_json::to_value(&stored.state).unwrap_or_default();
-        let before = self.db.agent_events_latest(&stored.agent_id, &[EventKind::AgentIdle, EventKind::AgentDone], 1).ok().and_then(|e| e.first().map(|e| e.seq));
-        if let (Some(seq), Some(fields)) = (before, payload.as_object_mut()) {
-            fields.insert("corrects".into(), seq.into());
-        }
-        payload
+        let seq = self.db.agent_events_latest(&stored.agent_id, &[EventKind::AgentIdle, EventKind::AgentDone], 1).unwrap()[0].seq;
+        Self::correction_payload(stored, seq)
     }
 
     /// A watch of `tree` held: woken by its events (`oa watch` no longer looks every 120 ms).

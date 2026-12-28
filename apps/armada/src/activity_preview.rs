@@ -29,7 +29,7 @@ use olo_armada_proto::files::{Delivery, FileAnswer, FileAsk, MAX_FILES_HEADER, h
 use olo_armada_proto::job_log::{JobLogAsk, Stripper};
 use olo_armada_proto::{AgentState, BoardSection, JobRecord, JobStatus, Request, ResponseData};
 use olo_kit::files::Kind as FileKind;
-use olo_kit::widgets::{Button, ScrollView, StringView, TextView, text_view};
+use olo_kit::widgets::{Button, LinkButton, ScrollView, StringView, TextView, text_view};
 use olo_kit::{
     Child, Cx, Element, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, RenderImage, ScrollHandle, SharedString, Styled as _, TextRun, canvas, div,
     metrics as m, px, style, theme,
@@ -38,6 +38,7 @@ use olo_theme::ThemeMode;
 use sha2::Digest as _;
 
 use crate::activity_tab::SavedProbe;
+use crate::messages::{Thread, ThreadEvent};
 use crate::pin_pictures::{self, Decoded, Failure, RESIZE_REST};
 use crate::transport::ArmadaConn;
 use crate::{ArmadaApp, Msg, armada_empty_well_for, status_mark_el};
@@ -239,7 +240,7 @@ fn picture_offline() -> Failure {
 /// Async messages for Activity's preview pane.
 #[derive(Clone)]
 pub enum PreviewMsg {
-    Detail(Weak<ArmadaConn>, String, (u64, u8), Result<Box<ActivityDetail>, String>),
+    Detail(Weak<ArmadaConn>, String, (u64, u8), u64, Result<Box<ActivityDetail>, String>),
     TextFile(Option<Weak<ArmadaConn>>, (String, String), Result<TextPreview, String>),
     PictureFetched(Option<Weak<ArmadaConn>>, PictureKey, u64, Result<PictureLoad, Failure>),
     PictureRested(PictureKey, (u32, u32)),
@@ -252,7 +253,7 @@ pub enum PreviewMsg {
 impl std::fmt::Debug for PreviewMsg {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Detail(_, tree, key, _) => f.debug_tuple("Detail").field(tree).field(key).finish(),
+            Self::Detail(_, tree, key, ..) => f.debug_tuple("Detail").field(tree).field(key).finish(),
             Self::TextFile(_, key, _) => f.debug_tuple("TextFile").field(key).finish(),
             Self::PictureFetched(_, key, _, _) => f.debug_tuple("PictureFetched").field(key).finish(),
             Self::PictureRested(key, sz) => f.debug_tuple("PictureRested").field(key).field(sz).finish(),
@@ -266,6 +267,8 @@ impl std::fmt::Debug for PreviewMsg {
 
 /// State owned by [`crate::activity_tab::ActivityPane`] for its bottom preview pane.
 pub struct ActivityPreview {
+    /// A message's conversation.
+    thread: Child<Thread>,
     pub reader: Child<TextView>,
     pub mono_reader: Child<TextView>,
     pub scroll: ScrollHandle,
@@ -280,6 +283,9 @@ pub struct ActivityPreview {
     /// Bounded caches cleared on tree/host switch.
     details: HashMap<(u64, u8), Load<ActivityDetail>>,
     detail_order: VecDeque<(u64, u8)>,
+    /// How many times conversations were forgotten ([`Self::forget_threads`]): one asked for
+    /// before the last is as it was then.
+    threads_forgotten: u64,
     texts: HashMap<(String, String), Load<TextPreview>>,
     text_order: VecDeque<(String, String)>,
     pictures: HashMap<PictureKey, FilePicture>,
@@ -297,7 +303,13 @@ impl ActivityPreview {
     pub fn new(cx: &mut Cx<ArmadaApp>) -> Self {
         let reader = text_view(cx, |v| v.wrap(true).link_policy(olo_kit::links::Policy::WebOnly));
         let mono_reader = text_view(cx, |v| v.mono(true).size(style::SMALL_SIZE).wrap(true));
+        let thread = cx.new_view(|_| Thread::new());
+        cx.subscribe(&thread, |app: &mut ArmadaApp, event: &ThreadEvent, cx| {
+            let ThreadEvent::Choose(seq) = event;
+            app.activity_choose_message(*seq, cx);
+        });
         ActivityPreview {
+            thread,
             reader,
             mono_reader,
             scroll: ScrollHandle::new(),
@@ -306,6 +318,7 @@ impl ActivityPreview {
             shown_reader: None,
             details: HashMap::new(),
             detail_order: VecDeque::new(),
+            threads_forgotten: 0,
             texts: HashMap::new(),
             text_order: VecDeque::new(),
             pictures: HashMap::new(),
@@ -333,6 +346,19 @@ impl ActivityPreview {
         self.job_order.clear();
         self.job_logs.clear();
         self.job_log_order.clear();
+    }
+
+    /// Conversations are read again when they are next shown.
+    pub(crate) fn forget_threads(&mut self) {
+        self.threads_forgotten += 1;
+        self.details.retain(|_, v| !matches!(v, Load::Ready(d) if !d.thread.is_empty()));
+        self.detail_order.retain(|k| self.details.contains_key(k));
+    }
+
+    /// Whether agent `handle` of `tree`, one end of message `id` of the conversation shown, has
+    /// been removed.
+    pub(crate) fn is_gone(&self, id: &str, tree: &str, handle: &str, cx: &Cx<ArmadaApp>) -> bool {
+        self.thread.read(cx).message(id).is_some_and(|(m, _)| m.is_gone(tree, handle))
     }
 
     /// Retry any link-related failures after reconnecting.
@@ -460,8 +486,16 @@ impl ArmadaApp {
             None => self.conn.is_none(),
         };
         match msg {
-            PreviewMsg::Detail(weak, tree, key, got) => {
+            PreviewMsg::Detail(weak, tree, key, forgotten, got) => {
                 if same_conn(&weak) && self.activity.tree_id.as_deref() == Some(tree.as_str()) {
+                    let preview = &mut self.activity.preview;
+                    if forgotten != preview.threads_forgotten && matches!(&got, Ok(d) if !d.thread.is_empty()) {
+                        // (Changed since it was asked for: asked for again as it is drawn.)
+                        preview.details.remove(&key);
+                        preview.detail_order.retain(|k| *k != key);
+                        cx.invalidate();
+                        return;
+                    }
                     let val = match got {
                         Ok(d) => Load::Ready(*d),
                         Err(e) => Load::Failed(e),
@@ -655,7 +689,7 @@ impl ArmadaApp {
                     self.preview_wants_you(cx, item, pane_h)
                 }
             }
-            ActivityKind::People => self.preview_people(cx, item, pane_h),
+            ActivityKind::People | ActivityKind::Message => self.preview_people(cx, item, inner_w, pane_h),
             ActivityKind::Agent | ActivityKind::Unknown => self.preview_agent_event(cx, item, pane_h),
         }
     }
@@ -741,7 +775,7 @@ impl ArmadaApp {
         let (Some(conn), Some(tree)) = (self.conn.clone(), self.activity.tree_id.clone()) else { return None };
         self.activity.preview.remember_detail(key, Load::Loading);
         let weak = Arc::downgrade(&conn);
-        let seq = item.seq;
+        let (seq, forgotten) = (item.seq, self.activity.preview.threads_forgotten);
         let ask_tree = tree.clone();
         cx.work(
             move || match conn.call(Request::ActivityDetail { tree_id: ask_tree, seq }) {
@@ -749,7 +783,7 @@ impl ArmadaApp {
                 Ok(_) => Err(olo_kit::words::tr("The host’s answer wasn’t understood.").to_owned()),
                 Err(e) => Err(olo_kit_base::words::of_said(&e).to_string()),
             },
-            move |res| Msg::Activity(crate::activity_tab::ActivityMsg::Preview(PreviewMsg::Detail(weak, tree, key, res))),
+            move |res| Msg::Activity(crate::activity_tab::ActivityMsg::Preview(PreviewMsg::Detail(weak, tree, key, forgotten, res))),
         );
         Some(Load::Loading)
     }
@@ -1613,8 +1647,47 @@ impl ArmadaApp {
 
     // ---- People's action preview -------------------------------------------
 
-    fn preview_people(&mut self, cx: &mut Cx<Self>, item: &ActivityItem, pane_h: f32) -> Element {
+    /// A message in its conversation: who wrote it to whom and when, the way to its agent, and
+    /// the whole of it. None till the host has said it, but where the conversation shown has it.
+    fn preview_thread(&mut self, cx: &mut Cx<Self>, item: &ActivityItem, detail: Option<&Load<ActivityDetail>>, inner_w: f32, pane_h: f32) -> Option<Element> {
+        let id = item.message.as_deref()?;
+        let read = match detail {
+            Some(Load::Ready(d)) => d.thread.iter().any(|m| m.id == id).then_some((d.thread.as_slice(), d.thread_of)),
+            _ => None,
+        };
+        let view = &self.activity.preview.thread;
+        if read.is_none() && view.read(cx).message(id).is_none() {
+            return None;
+        }
+        view.update(cx, |v, cx| v.set(read, id, inner_w, cx));
+        let (message, of) = view.read(cx).message(id).map(|(m, of)| (m.clone(), of))?;
+        let tree = self.activity.tree_id.as_deref();
+        let said = |party: &olo_armada_proto::replies::Party| match party {
+            olo_armada_proto::replies::Party::Agent { tree: of, .. } if tree != Some(of.as_str()) => party.said(),
+            _ => party.name().to_owned(),
+        };
+        let mut parts = vec![olo_kit::tr!("{} to {}", said(&message.from), said(&message.to)), self.activity_when(message.at)];
+        if of > 1 {
+            parts.push(olo_kit::words::count(of as u64, "1 message in this thread", "{n} messages in this thread"));
+        }
+        let head = StringView::new(parts.join(" · ")).small(true).dim(true).cut(true).height(m::LABEL_ROW).into_element();
+        let action = match &item.target {
+            // (One removed has no page: an agent of its name now is another.)
+            ActivityTarget::Agent { handle } if !message.is_gone(tree.unwrap_or_default(), handle) && self.agents.iter().any(|a| a.handle == *handle) => {
+                let item = item.clone();
+                Some(LinkButton::new(olo_kit::tr!("Show in {}", handle)).on_click(cx.listener(move |this: &mut Self, _, cx| this.activity_show_item(item.clone(), cx))).into_element())
+            }
+            _ => None,
+        };
+        let body = self.activity.preview.thread.element();
+        Some(self.preview_frame(head, action, pane_h, body))
+    }
+
+    fn preview_people(&mut self, cx: &mut Cx<Self>, item: &ActivityItem, inner_w: f32, pane_h: f32) -> Element {
         let detail = self.ensure_activity_detail(item, cx);
+        if let Some(thread) = self.preview_thread(cx, item, detail.as_ref(), inner_w, pane_h) {
+            return thread;
+        }
         let mut parts = Vec::new();
         if let Some(who) = self.activity_who_label(item) {
             parts.push(who);

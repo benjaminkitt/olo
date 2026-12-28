@@ -3,7 +3,10 @@
 //! tests). The service knows who's asking from the bus, so each asks
 //! about its own user. Everything here blocks: call it from a worker.
 
-use crate::Result;
+use crate::{
+    Result,
+    auth::{AuthError, Said},
+};
 
 const NAME: &str = "org.olo.Face1";
 const PATH: &str = "/org/olo/Face1";
@@ -62,9 +65,34 @@ pub fn verify(timeout_ms: u32) -> Look {
     }
 }
 
+/// The service's answer where PAM didn't take the password: a word for what
+/// happened, and the module's own words on the lines under it.
+pub fn refusal(e: &AuthError) -> String {
+    match e {
+        AuthError::Denied(_) => "wrong-password".into(),
+        AuthError::Told(Said::Notice, said) => format!("wrong-password\n{said}"),
+        AuthError::Told(Said::Error, said) => format!("refused\n{said}"),
+        AuthError::Asks(question) => format!("asks\n{question}"),
+        AuthError::Unavailable(e) => format!("error: {e}"),
+    }
+}
+
+/// Why PAM didn't take the password, from the service's `answer`
+/// ([`refusal`]). None: it is about something else.
+pub fn refused(answer: &str) -> Option<AuthError> {
+    match answer.split_once('\n') {
+        None if answer == "wrong-password" => Some(AuthError::Denied(String::new())),
+        Some(("wrong-password", said)) => Some(AuthError::Told(Said::Notice, said.into())),
+        Some(("refused", said)) => Some(AuthError::Told(Said::Error, said.into())),
+        Some(("asks", question)) => Some(AuthError::Asks(question.into())),
+        _ => None,
+    }
+}
+
 /// Enrol this user's face (their `password` first): the service's
-/// answer ("enrolled", "wrong-password", "no-face", "no-camera"), each
-/// look as it's kept going to `progress` (so many of so many).
+/// answer ("enrolled", "no-face", "no-camera", or why the password didn't
+/// do: [`refused`]), each look as it's kept going to `progress` (so many of
+/// so many).
 pub fn enroll(password: &str, progress: impl Fn(u32, u32) + Send + 'static) -> Result<String> {
     let c = conn()?;
     // The progress signals, heard on a connection of their own.
@@ -89,4 +117,22 @@ pub fn enroll(password: &str, progress: impl Fn(u32, u32) + Send + 'static) -> R
 pub fn forget(password: &str) -> Result<String> {
     let reply = conn()?.call_method(Some(NAME), PATH, Some(NAME), "Forget", &(user(), password))?;
     reply.body().deserialize()
+}
+
+/// The service and its clients are installed apart and agree on these words
+/// alone. It called every refusal a wrong password: a locked account, and a
+/// computer that also asks for a code.
+#[test]
+fn a_client_hears_why_the_password_didnt_do() {
+    for why in [
+        AuthError::Denied(String::new()),
+        AuthError::Told(Said::Notice, "The account is locked due to 3 failed logins.\n(10 minutes left to unlock)".into()),
+        AuthError::Told(Said::Error, "Your account has expired".into()),
+        AuthError::Asks("Verification code".into()),
+    ] {
+        assert_eq!(refused(&refusal(&why)), Some(why));
+    }
+    for other in ["enrolled", "no-face", "error: wrong-password"] {
+        assert_eq!(refused(other), None);
+    }
 }

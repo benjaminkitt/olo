@@ -1,4 +1,5 @@
-//! Showing a screen on a receiver, live (AirPlay's screen mirroring):
+//! Showing a screen on a receiver, live (AirPlay's screen mirroring;
+//! a Chromecast's is [`crate::cast::mirror`], and [`Shows`] is either):
 //! this computer captures and encodes, the receiver decodes and shows,
 //! a few dozen milliseconds behind (`Options::lead`): a window, a whole
 //! display, an agent screen, with what the computer plays.
@@ -87,21 +88,158 @@ pub struct Screen {
     pub largest: (u32, u32),
     /// Frames a second it shows.
     pub fps: u32,
+    /// The shape (width to height) every picture must have, where the
+    /// receiver doesn't put bars around those of another itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape: Option<(u32, u32)>,
+    /// The most bits a second it takes, where it says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bits: Option<u32>,
 }
 
 impl Screen {
+    /// The largest picture made smaller for it: its size, or, where it
+    /// wants all of one shape, the largest of that shape inside it (16 to
+    /// 10 in 1280 × 720: 1152 × 720).
+    pub fn most(&self) -> (u32, u32) {
+        self.shaped((self.width, self.height))
+    }
+
+    /// The largest of its shape, if it wants one, inside `most`.
+    fn shaped(&self, most: (u32, u32)) -> (u32, u32) {
+        let Some((sw, sh)) = self.shape.filter(|s| s.0 > 0 && s.1 > 0) else { return most };
+        let (across, down) = (u64::from(most.0) * u64::from(sh), u64::from(most.1) * u64::from(sw));
+        if of_a_shape(across, down) {
+            return most;
+        }
+        let even = |n: u64| (n as u32 & !1).max(2);
+        if across > down { (even(down / u64::from(sh)), most.1) } else { (most.0, even(across / u64::from(sw))) }
+    }
+
     /// The size a picture of `w` × `h` is encoded at: as it is where the
-    /// receiver takes it, else made smaller, its shape kept, to fit the
-    /// receiver's screen. Even (H.264's), never 0.
+    /// receiver takes it (in its shape, if it wants one), else made
+    /// smaller, its shape kept, to fit the receiver's screen. Even
+    /// (H.264's), never 0.
     pub fn fit(&self, w: u32, h: u32) -> (u32, u32) {
         let (w, h) = (w.max(2), h.max(2));
-        let (fw, fh) = if w <= self.largest.0 && h <= self.largest.1 {
+        let (largest, most) = (self.shaped(self.largest), self.most());
+        let (fw, fh) = if w <= largest.0 && h <= largest.1 {
             (w, h)
         } else {
-            let k = (f64::from(self.width) / f64::from(w)).min(f64::from(self.height) / f64::from(h)).min(1.0);
+            let k = (f64::from(most.0) / f64::from(w)).min(f64::from(most.1) / f64::from(h)).min(1.0);
             ((f64::from(w) * k).round() as u32, (f64::from(h) * k).round() as u32)
         };
         ((fw & !1).max(2), (fh & !1).max(2))
+    }
+
+    /// The size a picture of `w` × `h` (as [`fit`](Self::fit) gives it)
+    /// is shown in the middle of, the rest black: its own, unless the
+    /// receiver wants all of one shape.
+    pub fn canvas(&self, w: u32, h: u32) -> (u32, u32) {
+        let Some((sw, sh)) = self.shape.filter(|s| s.0 > 0 && s.1 > 0) else { return (w, h) };
+        let (across, down) = (u64::from(w) * u64::from(sh), u64::from(h) * u64::from(sw));
+        if of_a_shape(across, down) {
+            return (w, h);
+        }
+        let (cw, ch) = if across > down { (u64::from(w), across.div_ceil(u64::from(sw))) } else { (down.div_ceil(u64::from(sh)), u64::from(h)) };
+        let even = |n: u64, most: u32, least: u32| (n.next_multiple_of(2).min(u64::from(most & !1)) as u32).max(least);
+        let most = self.most();
+        (even(cw, most.0, w), even(ch, most.1, h))
+    }
+}
+
+/// Whether two shapes are one, by the width of each times the height of
+/// the other: a hundredth off, they are (1366 × 768 is 16 to 9).
+fn of_a_shape(across: u64, down: u64) -> bool {
+    across.abs_diff(down) * 100 <= across.max(down)
+}
+
+/// Why a live screen ended. A stop at the receiver is a normal exit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum End {
+    Stopped(String),
+    Failed(String),
+}
+
+impl End {
+    pub(crate) fn message(self) -> String {
+        match self {
+            Self::Stopped(why) | Self::Failed(why) => why,
+        }
+    }
+}
+
+/// A receiver showing a screen live, whichever way it's spoken to.
+/// Dropped, it stops.
+pub trait Shows: Send + Sync {
+    /// Its screen: what to encode for ([`Screen::fit`]).
+    fn screen(&self) -> Screen;
+    /// How far behind capture it's shown.
+    fn lead(&self) -> Duration;
+    /// The rate the sound is taken at (stereo); None: no sound goes.
+    fn sounds(&self) -> Option<u32>;
+    /// Its volume, as the computer's is now ([`Options::volume`]). Never
+    /// waits on the receiver.
+    fn set_volume(&self, level: f32);
+    /// Whether a picture captured at `at` is worth encoding: false while
+    /// the receiver is behind with those before it ([`Options::ready`]
+    /// says when it no longer is).
+    fn room(&self, _at: Instant) -> bool {
+        true
+    }
+    /// Whether the next picture must be a key frame, whatever the
+    /// encoder would make it.
+    fn wants_key(&self) -> bool {
+        false
+    }
+    /// How often a picture that hasn't changed is sent again, for a
+    /// receiver that takes silence for the end.
+    fn again(&self) -> Option<Duration> {
+        None
+    }
+    /// One encoded picture (H.264, Annex B, as an encoder writes it) of
+    /// `size`, a key frame or not, captured at `captured`. An error: the
+    /// receiver is gone.
+    fn show(&self, annex_b: &[u8], key: bool, size: (u32, u32), captured: Instant) -> Result<(), String>;
+    /// Sound captured at `captured` (its first sample): stereo,
+    /// interleaved, at the rate [`sounds`](Self::sounds) says.
+    fn sound(&self, samples: &[i16], captured: Instant);
+    /// Why it ended, once it has.
+    fn end_reason(&self) -> Option<End>;
+
+    /// The message for someone watching the screen.
+    fn ended(&self) -> Option<String> {
+        self.end_reason().map(End::message)
+    }
+}
+
+impl Shows for Mirror {
+    fn screen(&self) -> Screen {
+        self.screen()
+    }
+
+    fn lead(&self) -> Duration {
+        self.lead()
+    }
+
+    fn sounds(&self) -> Option<u32> {
+        self.sounds().then_some(sound::RATE)
+    }
+
+    fn set_volume(&self, level: f32) {
+        self.set_volume(level);
+    }
+
+    fn show(&self, annex_b: &[u8], _key: bool, size: (u32, u32), captured: Instant) -> Result<(), String> {
+        self.show(annex_b, size, captured)
+    }
+
+    fn sound(&self, samples: &[i16], captured: Instant) {
+        self.sound(samples, captured);
+    }
+
+    fn end_reason(&self) -> Option<End> {
+        self.shared.ended.lock().unwrap().clone()
     }
 }
 
@@ -115,10 +253,15 @@ pub struct Options {
     pub sound: bool,
     /// How far behind its capture the receiver shows a picture. None:
     /// by the connection, 40 ms on a wire and 75 over Wi-Fi (sound 10 ms
-    /// more), as doubletake has found works.
+    /// more), as doubletake has found works; a Chromecast's, 400 ms, as
+    /// Google's senders ask.
     pub lead: Option<Duration>,
     /// Told (on another thread) when the receiver stops showing it.
     pub ended: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Told (on another thread) when the receiver has room again for a
+    /// picture, or wants a key frame ([`Shows::room`],
+    /// [`Shows::wants_key`]).
+    pub ready: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Each step and what was said to it, for finding out why a receiver
     /// won't show.
     pub trace: Option<Trace>,
@@ -132,7 +275,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Options {
-        Options { name: "Olo".into(), wait: Duration::from_secs(8), sound: true, lead: None, ended: None, trace: None, ntp: false, volume: 1.0 }
+        Options { name: "Olo".into(), wait: Duration::from_secs(8), sound: true, lead: None, ended: None, ready: None, trace: None, ntp: false, volume: 1.0 }
     }
 }
 
@@ -140,7 +283,7 @@ impl Default for Options {
 /// -30 (the quietest) to 0 (the loudest), the slider's place spread
 /// evenly between them (the receiver puts its own curve on it); -144 is
 /// silence.
-fn decibels(level: f32) -> f32 {
+pub(crate) fn decibels(level: f32) -> f32 {
     if level.is_nan() || level <= 0.0 { -144.0 } else { -30.0 + 30.0 * level.min(1.0) }
 }
 
@@ -150,7 +293,7 @@ fn volume_body(level: f32) -> Vec<u8> {
 }
 
 struct Shared {
-    ended: Mutex<Option<String>>,
+    ended: Mutex<Option<End>>,
     changed: Condvar,
     stop: AtomicBool,
     /// A volume to tell the receiver ([`Mirror::set_volume`]), told by
@@ -169,15 +312,15 @@ impl Shared {
     }
 
     /// It's over, for this reason (the first said is kept).
-    fn end(&self, why: &str) {
+    fn end(&self, why: End) {
         let mut ended = self.ended.lock().unwrap();
         if ended.is_some() || self.stop.load(Relaxed) {
             return;
         }
-        *ended = Some(why.to_owned());
+        *ended = Some(why.clone());
         self.changed.notify_all();
         drop(ended);
-        self.say(|| format!("ended: {why}"));
+        self.say(|| format!("ended: {}", why.message()));
         if let Some(f) = &self.on_end {
             f();
         }
@@ -388,7 +531,8 @@ impl Mirror {
 
         // What it is.
         let one_080 = features >> SHOWS_1080 & 1 == 1;
-        let guessed = Screen { width: if one_080 { 1920 } else { 1280 }, height: if one_080 { 1080 } else { 720 }, largest: if one_080 { (1920, 1080) } else { (1280, 720) }, fps: 60 };
+        let guessed =
+            Screen { width: if one_080 { 1920 } else { 1280 }, height: if one_080 { 1080 } else { 720 }, largest: if one_080 { (1920, 1080) } else { (1280, 720) }, fps: 60, shape: None, bits: None };
         let mut info = Info { features, version: version.to_owned(), screen: guessed, sound: SCREEN_ALAC };
         let got = rtsp.send("GET", Some("/info"), "RTSP/1.0", AGENT, &[], None)?;
         told("GET /info", &got);
@@ -490,7 +634,7 @@ impl Mirror {
             let hearer = shared.clone();
             let heard = move |e: Event| {
                 if let Event::Closed = e {
-                    hearer.end("the receiver stopped showing it");
+                    hearer.end(End::Stopped("the receiver stopped showing it".into()));
                 }
             };
             Events::connect(SocketAddr::new(peer.ip(), port), keys, options.wait, heard).map(Some).map_err(|e| Error::Receiver(pairing::Error::Io(format!("its event channel: {e}"))))
@@ -603,7 +747,7 @@ impl Mirror {
                     let _ = reading.set_read_timeout(None);
                     let mut buf = [0u8; 256];
                     while let Ok(1..) = reading.read(&mut buf) {}
-                    shared.end("the receiver stopped showing it");
+                    shared.end(End::Stopped("the receiver stopped showing it".into()));
                 })
                 .map_err(io)?
         };
@@ -717,7 +861,7 @@ impl Mirror {
         out.extend(pictures.sealer.seal(&p.units, p.key, stamp, timeline));
         if let Err(e) = pictures.stream.write_all(&out) {
             drop(pictures);
-            self.shared.end(&format!("the receiver can't be reached: {e}"));
+            self.shared.end(End::Failed(format!("the receiver can't be reached: {e}")));
             return Err(e.to_string());
         }
         pictures.shown = true;
@@ -743,14 +887,14 @@ impl Mirror {
     /// Why it ended, once it has: the receiver stopped showing it, or
     /// went.
     pub fn ended(&self) -> Option<String> {
-        self.shared.ended.lock().unwrap().clone()
+        self.end_reason().map(End::message)
     }
 
     /// Wait for it to end, `wait` at most: why, if it has.
     pub fn wait_ended(&self, wait: Duration) -> Option<String> {
         let ended = self.shared.ended.lock().unwrap();
         let (ended, _) = self.shared.changed.wait_timeout_while(ended, wait, |e| e.is_none()).unwrap();
-        ended.clone()
+        ended.clone().map(End::message)
     }
 }
 
@@ -764,7 +908,7 @@ fn keep(shared: &Shared, control: &Mutex<Rtsp>, uri: &str, pictures: &Mutex<Pict
                 true
             }
             Err(e) => {
-                shared.end(&format!("the receiver can't be reached: {e}"));
+                shared.end(End::Failed(format!("the receiver can't be reached: {e}")));
                 false
             }
         }
@@ -790,7 +934,7 @@ fn keep(shared: &Shared, control: &Mutex<Rtsp>, uri: &str, pictures: &Mutex<Pict
             match answer {
                 Ok(answer) => shared.say(|| format!("SET_PARAMETER volume {:.1} dB: {}", decibels(level), answer.status)),
                 Err(e) => {
-                    shared.end(&format!("the receiver can't be reached: {e}"));
+                    shared.end(End::Failed(format!("the receiver can't be reached: {e}")));
                     return;
                 }
             }
@@ -806,7 +950,7 @@ fn keep(shared: &Shared, control: &Mutex<Rtsp>, uri: &str, pictures: &Mutex<Pict
                 && let Err(e) = p.stream.write_all(&video::heartbeat())
             {
                 drop(p);
-                shared.end(&format!("the receiver can't be reached: {e}"));
+                shared.end(End::Failed(format!("the receiver can't be reached: {e}")));
                 return;
             }
         }
@@ -945,7 +1089,7 @@ mod tests {
         let at = fake::serve(tv.clone());
         let lead = Duration::from_millis(60);
         let mirror = Mirror::begin(at, &credentials, 0, "", &Options { lead: Some(lead), ..quick() }).unwrap();
-        assert_eq!(mirror.screen(), Screen { width: 1920, height: 1080, largest: (1920, 1080), fps: 60 });
+        assert_eq!(mirror.screen(), Screen { width: 1920, height: 1080, largest: (1920, 1080), fps: 60, shape: None, bits: None });
         assert!(mirror.sounds());
         // A picture before any key frame: left out.
         mirror.show(&[0, 0, 0, 1, 0x41, 1, 2, 3], (640, 360), Instant::now()).unwrap();
@@ -1022,9 +1166,38 @@ mod tests {
         assert!(matches!(Mirror::begin(at, &theirs, 0, "", &quick()), Err(Error::Receiver(_))));
     }
 
+    /// What a receiver that wants all of one shape gets black around, and
+    /// how much.
+    #[test]
+    fn a_picture_in_the_receivers_shape() {
+        let any = Screen { width: 1920, height: 1080, largest: (1920, 1080), fps: 60, shape: None, bits: None };
+        let wide = Screen { shape: Some((16, 9)), ..any };
+        assert_eq!(any.canvas(1000, 1000), (1000, 1000));
+        // Tall, wide, and near enough.
+        assert_eq!([wide.canvas(1080, 1080), wide.canvas(1920, 800), wide.canvas(1366, 768)], [(1920, 1080), (1920, 1080), (1366, 768)]);
+        // Whatever the window: even sides, the picture inside, the
+        // screen's size at most.
+        for (w, h) in [(300, 4000), (4000, 300), (1728, 1080), (2, 2), (641, 479)] {
+            let (w, h) = wide.fit(w, h);
+            let (cw, ch) = wide.canvas(w, h);
+            assert!(cw % 2 == 0 && ch % 2 == 0 && w <= cw && h <= ch && cw <= 1920 && ch <= 1080, "{w} × {h} in {cw} × {ch}");
+            // (Within a hundredth of its shape, or the two pixels evening a side may take.)
+            assert!((i64::from(cw) * 9 - i64::from(ch) * 16).abs() <= (i64::from(cw) * 9 / 100).max(48), "{cw} × {ch} isn't 16 to 9");
+        }
+        assert_eq!(Screen { shape: Some((0, 9)), ..any }.canvas(1000, 1000), (1000, 1000));
+        // A 16 to 10 screen whose decoder takes less of its height than
+        // of its width: black above and below a wide picture, never one
+        // drawn out of its shape.
+        let tall = Screen { width: 1280, height: 720, largest: (1280, 720), shape: Some((16, 10)), ..any };
+        assert_eq!((tall.most(), tall.fit(1280, 720), tall.canvas(1152, 648)), ((1152, 720), (1152, 648), (1152, 720)));
+        // And a wide one that takes 4 to 3.
+        let wide = Screen { width: 1024, height: 768, largest: (1024, 768), ..wide };
+        assert_eq!((wide.most(), wide.fit(1024, 768), wide.canvas(768, 576)), ((1024, 576), (768, 576), (1024, 576)));
+    }
+
     #[test]
     fn a_picture_fitted_to_the_receiver() {
-        let tv = Screen { width: 1920, height: 1080, largest: (1920, 1080), fps: 60 };
+        let tv = Screen { width: 1920, height: 1080, largest: (1920, 1080), fps: 60, shape: None, bits: None };
         // A 16:10 display at 2×: made smaller, its shape kept.
         assert_eq!(tv.fit(2880, 1800), (1728, 1080));
         // A window that fits is sent as it is (made even).
@@ -1044,9 +1217,9 @@ mod tests {
             ("supportedFormats", pl::dict([("screenStream", Value::from(0x0104_0000i64))])),
             ("displays", Value::Array(vec![pl::dict([("widthPixels", Value::from(3840i64)), ("heightPixels", Value::from(2160i64)), ("maxFPS", Value::from(60i64))])])),
         ]);
-        let info = read_info(Some(&said), Info { features: 0, version: String::new(), screen: Screen { width: 1280, height: 720, largest: (1280, 720), fps: 30 }, sound: 0 });
+        let info = read_info(Some(&said), Info { features: 0, version: String::new(), screen: Screen { width: 1280, height: 720, largest: (1280, 720), fps: 30, shape: None, bits: None }, sound: 0 });
         assert_eq!((info.features >> 41 & 1, info.version.as_str(), info.sound & SCREEN_ALAC != 0), (1, "870.14.1", true));
-        assert_eq!(info.screen, Screen { width: 3840, height: 2160, largest: (3840, 2160), fps: 60 });
+        assert_eq!(info.screen, Screen { width: 3840, height: 2160, largest: (3840, 2160), fps: 60, shape: None, bits: None });
         assert!(takes_ptp("870.14.1") && takes_ptp("354.54.6") && !takes_ptp("354.54.5") && !takes_ptp("377.40.1") && !takes_ptp(""));
     }
 

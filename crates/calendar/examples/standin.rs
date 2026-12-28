@@ -2,7 +2,7 @@
 //! trying Calendar and Preferences ▸ Integrations ▸ Calendars with no
 //! account of anyone's (HACKING.md, "Calendar"):
 //!
-//!     cargo run --release -p olo-calendar --example standin [YYYY-MM-DD]
+//!     jato dev run --release -p olo-calendar --example standin [YYYY-MM-DD]
 //!
 //! It prints where it is and how to sign in, and runs until it's ended.
 //! It signs in by name and password (as Fastmail does, or any CalDAV

@@ -31,7 +31,7 @@ pub struct Receiver {
     /// and what each said it's called.
     pub paired: Vec<(Vec<u8>, [u8; 32], Vec<u8>)>,
     srp: Option<srp::Server>,
-    session: Option<[u8; 64]>,
+    session: Option<Vec<u8>>,
     verifying: Option<([u8; 32], [u8; 32], [u8; 32])>,
     /// The keys of the last connection proved, to compare.
     pub proved: Option<[u8; 32]>,
@@ -69,7 +69,7 @@ impl Receiver {
     fn setup(&mut self, said: &Tlv) -> Vec<u8> {
         match said.byte(tlv8::STATE) {
             Some(1) => {
-                let server = srp::Server::new(&random::<32>(), &random::<16>(), &self.code);
+                let server = srp::Server::new(&srp::HOMEKIT, srp::NAME, &random::<32>(), &random::<16>(), &self.code);
                 let answer = Tlv::default().with(tlv8::STATE, [2]).with(tlv8::SALT, server.salt.clone()).with(tlv8::PUBLIC_KEY, server.public.clone());
                 self.srp = Some(server);
                 answer.write()

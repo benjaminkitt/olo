@@ -1,0 +1,609 @@
+# Running the otalk pilot
+
+Use the `otalk` binary from the pilot bundle. To try the source in an Olo
+checkout, the lead can run `/usr/bin/python3 tools/dev/otalk --build`
+for a private headless session. See the [developer commands](README.md#developer-commands)
+for the host, Activity and Screenshot builds.
+
+Olo’s regular release script takes executables whose names start with
+`olo-`. The pilot has its own executable and data directory. Extract a
+pilot archive into a directory of your choice. Enter the extracted
+`otalk` directory and run `bin/otalk version` there. The archive includes
+the source of each example under `share/olo/otalk/apps` and sample layers
+under `share/olo/otalk/layers`. The host embeds the same source.
+It does not start at login or change your default apps.
+
+## Enable OTalk
+
+Open **O ▸ Preferences ▸ Experimental** and check **Enable OTalk**.
+This desktop setting starts off, including after an upgrade. It applies
+to all your OTalk profiles. The pilot host and the desktop both need
+versions that support this preference.
+
+Deskbar shows your registered apps and adds **New App…** at the bottom
+of the **O** menu when it can find the pilot. Right-click an app’s title
+tab or its Deskbar button for **Change App** or **Change Game**.
+
+To turn OTalk off, close its windows and clear the checkbox. You can
+turn it back on without reinstalling your apps. The desktop keeps
+your launchers, data, layers, file associations and saved drafts.
+Offline commands such as `check`, `export` and `backup` still work.
+
+## Try Hours with sample entries
+
+Choose a new directory. The following commands assume the pilot’s `bin`
+directory is on your PATH and an Olo desktop is running.
+
+```sh
+profile="$HOME/.local/share/olo/otalk-demo"
+otalk --profile "$profile" init atlas
+otalk --profile "$profile" list
+otalk --profile "$profile" open hours
+```
+
+`init` builds the sample in a temporary directory beside the named path
+and refuses to replace an existing directory. Atlas has four time entries.
+Rae has a different set of projects and entries. Blank has no shared
+records. All three samples use noon on December 24, 2026 in Seattle.
+The host grants the bundled examples access to the fictional data.
+Use these profiles only for examples. Give personal records a separate
+profile. The `large` sample adds 40,000 entries for performance tests.
+
+Hours opens with the log beside the editor. The colored marks beside
+projects also mark time on each day’s strip. The strips all start at
+midnight. They disappear before the day labels or totals run out of
+space. If you group entries by project, the weekday moves into each row.
+
+Open Billing in the same profile to see the same time entries through
+its Charge lens. The same project keeps its color. Billing gets the
+project, start time and billable minutes.
+It can ask Hours to open the matching entry. The note stays in Hours.
+Notebook uses the native file panel. Planner and Availability can run
+separately with `otalk provider-demo planner` and
+`otalk provider-demo availability`. Those commands use disposable sources.
+
+Run `otalk --profile "$profile" open hours --new-window` to open a second
+window. Both windows take part in changes. Use the same display for both.
+To opt into a Deskbar entry, run `otalk --profile "$profile" register hours`.
+`unregister hours` removes that profile's entry. Neither command changes
+the default file handler. Keep the binary in place while registered.
+
+## Change grouping while a window stays open
+
+Keep the Hours window open. Start typing a note. In another terminal,
+use the same value of `profile` as above. Pick a new folder for `samples`.
+
+```sh
+otalk samples "$HOME/otalk-source"
+layer="$HOME/otalk-source/layers/weekly-totals.otalk"
+otalk --profile "$profile" preview hours "$layer"
+otalk --profile "$profile" layer hours add "$layer"
+otalk --profile "$profile" setting hours grouping '"Day"'
+otalk --profile "$profile" rollback hours
+```
+
+The preview runs against sample inputs. Applying the layer adds a
+grouping choice and two subtotals. Atlas has 3 h 30. Ferry has 3 h 15.
+Changing the setting back to Day leaves the week total at 6 h 45.
+The last command undoes that setting change. It does not undo the note.
+
+You can edit `$profile/hours/layers/weekly-totals.otalk` directly.
+`otalk --profile "$profile" watch hours` saves drafts and prints check
+results after editor saves. Add `--apply` to request activation after
+passing checks. Incomplete source stays on disk.
+
+Use the same build for the watcher and the app windows. For direct editing,
+use r5 or later. Before switching builds, stop the old watcher, close all
+pilot windows and back up the whole profile directory. The `backup`
+command only exports shared records. Reopen the windows and start the
+watcher with the new build.
+
+After the rollback, keep Hours open. In another terminal, set
+`profile` to the same directory and run
+`otalk --profile "$profile" open hours --private`. Return to the
+terminal where you ran the rollback. With both windows open, run
+`otalk --profile "$profile" setting hours grouping '"Day"'` again.
+Thursday should show 2 h 00 in both windows. Run
+`otalk --profile "$profile" setting hours grouping null` to restore
+the layer's Project default. A private window omits the agent tree
+and saved draft. Its contents remain visible in screen captures.
+
+Builds before r2 could put an unwanted edit back on disk if you undid
+a save while a window waited for you to finish a gesture. Starting
+with r2, the host checks the files again before publishing and leaves those
+files alone during recovery.
+
+When your editor renames a completed layer into place, otalk can start
+checking it immediately. For writes in place, the watcher gathers
+changes for 25 ms. If the watcher reports that it cannot watch the
+directory, check whether you can read that folder and whether the
+system has run out of file watches. Restart the watcher after you fix
+the problem. It checks the current files on startup.
+
+If you save again while a check is running, the watcher reads the latest
+files on its next pass. Several quick saves can lead to one check.
+
+Keep the editor open if Hours rejects a change. The last working
+version stays on screen. Fix the source and save again. Stop the
+watcher with Ctrl+C when you're done. To remove a layer use
+`layer hours remove weekly-totals`. Deleting its working file cannot
+silently remove it from a running program.
+
+## Explore other layouts
+
+From the extracted pilot folder, start each of these examples with a
+fresh profile. Each demo has its own data and starts without access to
+other apps. The five desktop utilities leave the existing apps, default
+handlers and shortcuts in place.
+
+```sh
+for app in mixer departures quiz convert pantry fieldbook upkeep clatter calculator diskusage tracker activity screenshot
+do
+    bin/otalk --profile "$HOME/.local/share/olo/otalk-demo-$app" demo "$app" --no-open
+done
+bin/otalk --profile "$HOME/.local/share/olo/otalk-demo-departures" open departures
+```
+
+Use the same `open` command with the other names to try them. For
+example, `bin/otalk --profile "$HOME/.local/share/olo/otalk-demo-calculator" open calculator`
+reopens the calculator. If you already have a demo profile, skip
+`demo` for that app and use `open` directly.
+
+* **Departures** shows times in bold. The 06:25 train has a five-minute
+  delay and the 06:40 train is cancelled. Sort by destination or search
+  for a train. Its status and selection follow it.
+* **Mixer** shows the left and right levels as you move the sliders.
+  Set all three channels to full volume to see the peak colors. Switch
+  presets and restore a saved mix. It leaves system audio alone.
+* **Quiz** fills one segment per remembered phrase. Reveal the answer,
+  choose Remembered and look for the check beside the reviewed card.
+* **Convert** changes its drawing with the selected measurement. Swap
+  units and edit the amount to see the answer beside its unit.
+* **Pantry** combines ingredients across recipes. Choose Mint yogurt dip
+  and Honey yogurt. Mark Greek yogurt as bought, then raise the servings
+  of Honey yogurt. The shopping list shows how much more you need.
+  **View Recipe** opens the ingredients and directions.
+* **Fieldbook** keeps a bird count for each outing. Open **Totals**,
+  choose Mallard and enter the number you saw. Select **Add Sighting**
+  to update the totals. Click an entry in **Sightings** to correct it.
+* **Upkeep** keeps a service log. Choose **Smoke alarms** and set
+  **Done on** to January 31, 2024. **Next due** shows February 29.
+  Choose **Mark Done**, then **Undo** to remove the entry.
+* **Clatter** plays an eight-step rhythm four times. Choose **Mute**
+  in **Rhythm** to try it silently. Click a pad, then use the arrow
+  keys and Space to change another one. Enter starts playback and
+  Escape stops it.
+* **Calculator** opens DeskCalc with its basic keypad. Color separates
+  the operators, Clear and Equals from the digits. Right-click the keypad to switch to the scientific layout, hide the keys or change
+  angle units. Use the arrow keys to revisit calculations.
+* **DiskUsage** measures Home, a volume or a folder. The map fills the
+  circle even when the folder has few levels. On writable volumes the
+  meter turns amber at 85% used and red at 95%. Click a ring or
+  open a folder in the sortable list. Click the center or **Up** to
+  go back. Drop items in the Collector to see their combined size.
+  If an entry says **unverified** or **changed**, click it to see
+  what occupies that path now. Use **Add to Collector** to confirm
+  the current item or **Remove from Collector** to leave it out.
+  Click the count or **+N** to see every item, including those
+  that don’t fit. From the keyboard, Tab to the count and press
+  Space. **Show** selects an item or opens the nearest remaining
+  folder if it’s gone. **Remove from Collector** leaves the file
+  on disk.
+* **Tracker** starts at Home. Its folder icon gives way to a long path
+  when you narrow the window. Use **View** to switch between columns,
+  a list, icons and mini icons. Navigator, Quick Look and file operations
+  work on your real files. Use a spare folder for experiments.
+* **Activity** waits for you to start monitoring. Follow a resource’s
+  color from its graph to its legend. Inspect a process,
+  choose a graph or use Alt+Left and Alt+Right to revisit sections.
+  Test desktops show fictional readings and disable process actions.
+* **Screenshot** asks before the first capture. Your picture replaces
+  the capture icon in the preview. Select the screen or
+  active window, choose the border and pointer options and set a delay.
+  Copy the preview, save it as PNG, JPEG, BMP, TIFF or WebP, or choose
+  **Record…**. Keep the matching `olo-screenshot` and `olo-activity`
+  beside `otalk` for recording and Activity’s full access option.
+
+The native parts of these windows handle the files, process IDs and
+pictures. The script sees changes such as the current view mode or
+monitoring page. A private window, safe start or isolated preview
+doesn’t mount these desktop components.
+
+Run `bin/otalk guide layout` for working examples of the controls these
+apps use. A new version of the pilot leaves the installed source in
+existing profiles alone. Use a fresh profile to see the new layouts.
+
+## Update an older sample profile
+
+To keep an r9 profile, close its windows and copy the whole profile
+directory to a private backup. Set `profile` to the original directory
+and work from the new pilot folder. Check the installed versions with
+`bin/otalk --profile "$profile" list`.
+
+Before you update Hours, adopt version 2 of each sample layer you
+already have, including disabled ones. Skip any layer you do not have.
+If a command reports conflicts, stop and review the competing changes
+before you update the app.
+
+```sh
+samples=share/olo/otalk
+bin/otalk --profile "$profile" layer hours adopt "$samples/layers/weekly-totals.otalk" '{}'
+bin/otalk --profile "$profile" layer hours adopt "$samples/layers/entry-count.otalk" '{}'
+bin/otalk --profile "$profile" compare-update "$samples/apps/hours"
+```
+
+After reviewing the comparison, run
+`bin/otalk --profile "$profile" update "$samples/apps/hours"`.
+Compare and update Billing next, using `"$samples/apps/billing"`.
+For a separate demo such as Quiz, use its own profile and
+`"$samples/apps/quiz"`. Register the new launcher if you want Deskbar
+to open the updated pilot.
+
+A new base package needs a new [access review](#access-and-privacy).
+Run `access hours` and `access billing` with this profile and check the
+fields before granting anything. In a new Atlas profile, **Open in Hours**
+can read only the entry’s start and deletion flag on Billing’s behalf.
+A manual review of that caller can request more fields, including the
+note. Leave it unapproved if you want to keep the narrower scope.
+
+## Play Sam and change the course
+
+In the extracted pilot folder, choose a fresh profile for Sam.
+
+```sh
+sam="$HOME/.local/share/olo/otalk-sam-11"
+bin/otalk --profile "$sam" demo sam
+```
+
+Run in either direction with Left and Right. Space or Up jumps.
+Press B to bark at a cat or squirrel, even in midair. Bounce on
+toasters. M turns sound off or on. P pauses and R restarts. After
+Super+Tab, press an arrow to resume moving. Choose a course by name
+or press its number. Use `bin/otalk --profile "$sam" open sam`
+on later visits.
+
+Water bowls restore half a heart and toast restores a whole one.
+On a high route in Windmill Pass, look for a slice of pizza. It
+restores all three hearts or banks a 1UP if you already have three.
+The 1UP returns Sam to his last checkpoint with his rings. Run or
+jump to the flag and wait for Sam to slide down and sit.
+
+Choose **File > About Sam and the O Rings** for Sir Samwise’s
+portrait and dedication. Back and Escape return you to the game.
+The original photo travels with the game in `assets/sir-samwise.png`.
+
+Right-click the title tab or Sam’s Deskbar button. Choose **Change
+Game** and then **Ask for a Change…**. Try “Add a fourth beach with a
+kite sprite. Make Sam jump higher there. Keep the first three courses
+as they are and add a check for the new jump.”
+
+The pilot includes a worked version. Keep Sam open and run these
+commands from the pilot folder in a second terminal.
+
+```sh
+sam="$HOME/.local/share/olo/otalk-sam-11"
+bin/otalk --profile "$sam" layer sam add share/olo/otalk/layers/sam-trails.otalk
+bin/otalk --profile "$sam" check sam
+```
+
+Press 4 to play Kite Hollow. A live change pauses play. Disable the
+layer with `bin/otalk --profile "$sam" layer sam disable sam-trails`
+and the course picker returns to the first three courses. Change
+`disable` to `enable` to bring it back. Read the game guide with `bin/otalk guide games`.
+
+### Bring an existing Sam profile forward
+
+Close the old game and set `sam` to its profile. Use the new pilot’s
+`bin/otalk` for these commands. If you installed the original,
+unmodified Kite Hollow, add its new version first. The new layer
+accepts Sam versions 1 through 11. Skip this step if you never added it.
+Keep any custom layer edits and review their base versions first.
+
+```sh
+bin/otalk --profile "$sam" layer sam add share/olo/otalk/layers/sam-trails.otalk
+```
+
+Run `compare-update` first. Check both `conflicts` and `merged.failures`.
+A layer that still expects an older Sam can fail even when the files
+merge cleanly. If you edited `controlKey` in `app.otalk`, merge your keys
+with version 6’s jump handling. If you edited `step` in `motion.otalk`,
+keep version 7’s early returns after `encounter` and `contact`. Otherwise
+a toaster can launch Sam as soon as a 1UP returns him to the checkpoint.
+If you changed `hurt`, keep version 8’s reset of `nearBowl` and `splashing`
+so Sam stops paddling when he leaves the bowl.
+If you edited pickups, keep version 9’s `collected` updates in
+`motion.otalk` and the call to `restorePickups` in `app.otalk`.
+Older games saved each ring and slice of toast by its place in the
+list. Open the updated game once before changing that order so Sam
+can remember the positions. If you go back and play in an older
+version, Sam uses that version’s pickup list when you return.
+If you edited `levels.otalk`, keep version 10’s optional `Stage.id` and
+`courseKeys`. The game uses the course title when `id` is empty.
+Keep version 11’s `courseIds` and `resumeKeys` in `levels.otalk` and
+the matching `on updated` check in `app.otalk`.
+
+Sam 9 saved the title. Sam 10 saved the ID or, if empty, the title.
+If two courses used the same value, update and reopen Sam with
+both layers active before disabling either one. Sam 11 can then
+detect the conflict. If one layer is already gone, its finish
+can appear on the remaining course. Select that course again to
+start it at the first dune.
+
+The comparison compiles the game. The `update` command runs the saved
+checks and leaves the previous revision active if a check fails.
+
+```sh
+bin/otalk --profile "$sam" compare-update share/olo/otalk/apps/sam
+bin/otalk --profile "$sam" update share/olo/otalk/apps/sam
+bin/otalk --profile "$sam" check sam
+bin/otalk --profile "$sam" open sam
+```
+
+## Ask an agent
+
+Right-click the Hours title tab or its button in Deskbar. Choose
+**Change App** and then **Ask for a Change…**. You can also choose **Show Rules…**, select a
+rule and use its Change menu. Write what should change and how you will
+check it. For example, “Group this week’s entries by project. Keep the
+weekly total.”
+
+The title tab targets that window. Deskbar uses the most recently active
+public window of that app. Both menus include **Edit Source…**,
+**Manage Layers…** and **Review Access…**. **Rule for Control** lists
+the rules for controls in that window. A private window offers no edits.
+
+These two menus need the matching Olo Palette and Deskbar. If either
+menu is missing, focus Hours, open Olo’s **Command Palette**, type “Ask
+for a Change” and choose the command for Hours. You can keep Rex running.
+
+Choose **Ask with Rex** and **Choose Agent…**. This saves your request.
+Starting with r7, the terminal opens inside the source window. You can
+leave an older Olo Rex Client running. The pilot talks directly to the
+local Rex server. Install Rex and the agent you want on this computer.
+
+* Select a running local agent and choose **Use Tab**, or double-click
+  its row. Remote sessions and managed subagents stay out of the list.
+* To start an installed agent, choose **Codex**, **Claude**,
+  **Antigravity** (`agy`), **Droid** or **Pi**. Rex opens a new tab in
+  the local `otalk` session, creating the session on the first request.
+* Choose **Prompt…** to read or edit the instructions. They include the
+  executable, a copy of the otalk skill and the saved request. Answer
+  folder or account questions in the terminal. **Insert Prompt** fills
+  the agent’s empty input. Press Return in the terminal to send it.
+  Use **Copy Prompt** for Droid, for a session shared with a desktop
+  Rex client or if otalk cannot confirm that the input is empty.
+  Before pasting, turn off **Keep It Going** and **Auto Approve** for
+  this pane in Rex. Another client can send Return even while you edit.
+* Drag the divider to resize the terminal. In a narrow window, switch
+  between **Terminal** and **Review**. The agent keeps running while
+  you read the reply. You can keep talking to it in the same terminal.
+  Tab, Escape and Return go to the terminal when it has focus.
+  Ctrl+Shift+F6 moves to the next control in the window.
+
+**Detach** returns to the request. Closing the window also leaves the
+agent running. Reopen the request and choose **Choose Agent… > Resume**
+to return to its terminal. **Switch…** lets you choose another agent.
+**Open in Rex** hands the tab to the desktop client. When another client
+takes the tab, otalk stops writing to it and leaves its size alone.
+
+The prompt leaves out your records and unsaved window contents.
+An agent runs with its usual account permissions and may send what
+you give it to its provider. Choose a tab you trust. Editing the prompt
+keeps the original saved question and its revision in otalk.
+
+Choose **Save here for later** and **Ask** to work without Rex. An agent
+on this computer can retrieve the saved question with `requests` and
+attach a checked draft with `reply`. The embedded window watches for the
+reply. If needed, use **Check for Reply**. Read **Installed**, **Proposed**
+and the checks. **Compare** opens two sample windows. Choose **Accept**
+to apply the reviewed change. If the draft changes, review it again.
+**Edit** starts a new question and keeps the old request ID separate.
+
+To use the r6 external picker instead, set `OLO_OTALK_EXTERNAL_REX=1`
+when starting otalk. Only that option requires a desktop client with
+management protocol 5 or later.
+
+## Build an app in Rex
+
+Click the **O** at the top of Deskbar. Choose **New App…** at the bottom
+of the menu.
+With a public otalk app in front, New App uses that app’s profile.
+With no otalk app open, Deskbar looks for the pilot executable and
+uses its default profile. If you extracted the pilot elsewhere or have
+an older Deskbar, run `otalk --profile "$profile" new-app`.
+
+Give the app a name and describe
+its behavior. Choose **Choose Agent…** and review the prompt as above.
+
+The agent edits a standalone starter in a separate folder beside the
+profile. Click the controls in **Preview** to try the app with example
+data. In narrow windows, switch between **Terminal** and **Preview**.
+The preview runs in a sandbox with simulated file panels. Protected
+fields show a placeholder. **Restart** resets the example data.
+
+New App checks saved edits. If a change breaks a check, the last
+working preview stays on screen with an **Outdated** label. Ask the
+agent to fix the failure. The agent can run `preview-app` and use
+`submit-app` to offer a checked package. Review the preview, checks,
+collections and requested access. Changes to the package or its local
+data mapping require a new review. **Create App** installs the reviewed
+version without granting access. Use **Open App** to try it.
+
+To return later, choose **Resume Latest** or list pending requests with
+`otalk --profile "$profile" new-apps`. Pass the request ID to
+`new-app ID` to reopen it, `review-app ID` for the checked preview or
+`discard-app ID` to retire the request and keep its source. Pending requests depend
+on their original profile and sibling `.otalk-new-*` directory. Keep
+both in place. An installed app has its own copy of the source.
+
+## Use the client directly
+
+Run `otalk --profile "$profile" client`. Each line is a JSON request.
+Use distinct request IDs and copy the revision from discovery into
+`base` on changes. A retry with the same ID must repeat the whole request.
+
+```json
+{"version":1,"id":"see","op":"discover","app":"hours"}
+{"version":1,"id":"why","op":"rule","app":"hours","rule":"hours.week"}
+{"version":1,"id":"how","op":"definition","app":"hours","definition":"week"}
+```
+
+Use `otalk guide api` for the protocol schema. The batch response identifies
+a draft even when the check fails. Use `repair` to amend it, `preview` to
+compare it with the active revision, then `apply` to activate it or
+`discard` to drop it. `undo` and `redo` refer to source revisions.
+The editor cannot decide permission requests.
+
+For an interactive comparison use `compare hours DRAFT` with the draft
+ID from the client. This opens two sample windows on an Agent Screen.
+Use `effects SCREEN` to read simulated writes, then `stop-preview SCREEN`
+with the returned screen name. Run `migration hours DRAFT` to try schema
+changes against a copy. These commands share the same `--profile`.
+
+### Preview a selected record
+
+Saved checks always start with fixtures. A separate command can copy
+approved fields from a small selection into an isolated private window.
+For example, save this selection as `selected.json` in the Atlas example.
+
+```json
+{"records":[{"kind":"Entry","ids":["thursday"],"fields":["project","start","end"]},{"kind":"Project","ids":["ferry"],"fields":[]}]}
+```
+
+Run `otalk --profile "$profile" preview-selected hours DRAFT selected.json`.
+Check the field names and draft in the confirmation window. Cancel
+leaves the selection untouched. This preview requires existing read
+access, locally owned public kinds with matching schemas and direct
+fields. It accepts dates, times, durations, flags and links between the
+selected records. It assigns new IDs, substitutes example text and
+rejects private or deleted rows. It excludes windows, lenses and apps
+with dependencies. No writes or new grants leave the preview.
+
+## Access and privacy
+
+`otalk --profile "$profile" access billing` lists the operations and fields
+requested by Billing. To review the first request for one hour, run
+`otalk --profile "$profile" review billing 1 1h`. A protected window asks
+you to confirm. Return, Escape and Cancel keep the current decision.
+Other periods are `once`, `15m`, `day` and `always`. The last has no
+time limit. Compatible edits to settings or layers can retain access.
+Changing the published base, the affected layer or the caller can
+require another review. Use `deny` or `revoke` to block the operation.
+For a layer, append its ID. To review access on behalf of another app,
+append the layer ID or `-`, then the caller’s app ID. Repeat both scope
+arguments to revoke that decision. A new lens has its own protected
+review through `review-mapping APP DRAFT`.
+
+`open hours --private` omits the window's state and controls from the
+agent API and session snapshots. It disables real file panels and
+opening writes. **Screenshots, screen sharing and recordings can still
+show the contents of a visible window.** Anyone with a live view of an
+Agent Screen can also see what’s on it. Use a display you trust.
+The trusted host, permissions
+database and files belong to the local OS account. Keep other programs
+running as that account in mind when choosing who can edit your profile.
+
+## Sharing, repair and backups
+
+Use `open-package` to pick a file in Olo or `open-package FILE` to
+inspect one. Opening the viewer leaves the installed app alone.
+For a command-line review use `send-preview FILE`. Compare the digest
+before using `try-package FILE SHA256`. A successful trial prints an
+open command for a separate profile. It uses synthetic inputs and takes
+no grants from the sender. To consider a feature in the current app,
+use `adopt-feature APP FILE SHA256`, review the preview and checks,
+then use `apply-feature APP DRAFT BASE` with the returned IDs.
+
+Use `export hours hours.pack` for the published base,
+`export-layer hours weekly-totals totals.pack` for a layer and
+`export-rule hours hours.week.totals totals.pack` for a rule with its
+dependencies. Choose a new path for each export. Inspect source and assets
+with `inspect` or `inspect-layer`. Read every included file for names, paths
+and personal examples before sending. The automatic review cannot
+recognize every private value. On another profile use `install` for a
+base or `layer hours add` for a layer. Review updates with `update` for
+a base or `layer hours adopt PATH '{}'` for a layer. Resolve reported
+conflicts by key with `"take"`, `"skip"` or `{"merge":"replacement text"}`.
+
+Use `compare-update FILE` to inspect a proposed release. You can pass
+the same choices to both `compare-update` and `update`, for example
+`'{"disable/short-dates":"take"}'` when the comparison reports that
+specific conflict. To check dependencies before changing layers, run
+`plan-layer hours '{"edit":"toggle","layer":"weekly-totals","enabled":false}'`.
+
+For a direct transfer, each participant creates a public card with
+`card NAME FILE`. Exchange the cards and check the fingerprints with
+each other. On each side use `pair ALIAS FILE FINGERPRINT` with the
+other person's card. Review `peers` and `offer FILE`. Agree on the
+digest and a reachable IP address and port. The recipient starts
+`receive ALIAS ADDRESS SHA256` and the sender runs
+`send ALIAS ADDRESS FILE SHA256`. Each uses their local alias for
+the other participant. Progress goes to standard error. A retry of
+the same transfer returns the existing receipt. Check `inbox` and
+`received SHA256` before opening anything. `forget ALIAS` removes the
+pairing. Receipt leaves installation and permissions up to the recipient.
+
+Without `--profile`, otalk uses `$XDG_DATA_HOME/olo/otalk`, normally
+`~/.local/share/olo/otalk`. Back up the profile with all windows closed.
+Keep the app directories, source objects, revisions, drafts, settings,
+personal layers and the records database under `.records`. The `.run`
+directory contains temporary locks and sockets. Include any SQLite
+journals with the databases in a private backup. Never transfer
+`.records/access.sqlite3` or its journals to give another installation
+permissions. Use the public record export when sharing data.
+
+`records` describes installed record kinds. `backup FILE` exports shared
+records with IDs. This export omits private values, grants and history.
+In a separate profile, install the compatible app, use `probe APP` to
+bind its schema and then run `restore FILE`. Review access separately.
+`undo-record SEQUENCE` asks the store to reverse a record change.
+Review conflicts before retrying. A code rollback never restores deleted
+records or reverses an outside operation.
+
+If a change prevents startup, close the app and use `open hours --safe`
+to start its published base without personal layers or startup writes.
+`diagnose hours`
+checks compilation and reports revision IDs without printing private
+window text. Inspect `history hours` and use `rollback hours REVISION`
+to propose an earlier revision. Use `repair hours` to rebuild a revision
+from available source. If the base is damaged, `repair hours FILE`
+requires the original matching package. Run `probe hours` after repair.
+
+An interrupted launch can leave an action in `unfinished.action`.
+Check its result before another launch. A submitted action may already
+have changed data or reached another app. A missing submission
+confirmation leaves that outcome uncertain. After checking, close all
+windows of this app and use the exact `acknowledge-start APP SERIAL`
+arguments from `after_checking`. This clears the receipt. It cannot
+undo the action.
+
+`disable APP` stops new launches. `plan-removal APP` lists dependants
+and exports. `remove APP` unregisters the app and keeps its source
+history and data. Reinstall the same package to recover them.
+
+## Recovery limits
+
+On close and session replacement, the host writes an authorized window
+draft into the profile. If the profile is full, a normal session
+handoff can still carry the current text. If both paths fail, the next
+launch can recover only the last complete draft. A draft is separate
+from a saved time entry or document.
+
+Before showing its first secret field, a normal window clears its earlier
+draft and the list of controls kept for inspection. If Olo can’t
+clear those files, it leaves the field closed. Close the window and
+check that you can write to the app’s `window-drafts` and `windows`
+folders in your profile before reopening the app. If you used
+`--safe`, check the `safe-windows` folder instead.
+
+After a window displays a secret field, it stays protected until you
+close it, even if the field disappears. It leaves no recovery copy.
+Finish the work in that window and close it before applying an update.
+If it loses access, reopen explicitly so the host cannot accidentally
+repeat an opening action.
+
+For app-to-app reads a view can observe 32 results, and a supplier
+can maintain 64 watches in total. An unavailable answer can mean the
+supplier is closed, permission is missing or the watch limit is full.
+Opening the supplier again can restore the view. The host never retries
+an uncertain command on your behalf.

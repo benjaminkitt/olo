@@ -1,0 +1,262 @@
+#!/usr/bin/python3
+"""Audit the otalk source tree or bundle a tested binary with its public source."""
+
+import argparse
+from contextlib import ExitStack
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
+SOURCE = ROOT / "data/otalk"
+HOST = ROOT / "apps/otalk"
+ICON_NAMES = Path("crates/otalk-lang/src/standalone_icons.rs")
+DONOR = re.compile(rb"(?i)\bply3\b|\bply[-_](?:draw|agent|store|lang|spec|share|run)\b|\.ply\b|/home/ben/")
+ROOTS = [HOST, SOURCE, *sorted((ROOT / "crates").glob("otalk-*"))]
+SHARED = ("hours", "billing", "notebook")
+DEMOS = ("mixer", "departures", "quiz", "convert", "diskusage", "tracker", "activity", "calculator", "screenshot",
+         "pantry", "fieldbook", "sam", "clatter", "upkeep")
+
+
+def check(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def audit():
+    info = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline", "--locked"], cwd=ROOT))
+    packages = {Path(pkg["manifest_path"]).parent: pkg for pkg in info["packages"]}
+    for folder in ROOTS:
+        if folder != SOURCE:
+            check(folder in packages, f"Unregistered package {folder}")
+            package = packages[folder]
+            for dep in package["dependencies"]:
+                if dep.get("path"):
+                    check(Path(dep["path"]).resolve().is_relative_to(ROOT), f"Outside dependency in {folder}")
+                check(not (dep.get("source") or "").startswith("git+"), f"Git dependency in {folder}")
+        for path in [folder, *folder.rglob("*")]:
+            check(not path.is_symlink(), f"Symbolic link in pilot source at {path}")
+            if path.is_file() and path.name != "LICENSE-Ply3" and path.suffix != ".md":
+                check(not DONOR.search(path.read_bytes()), f"External source reference in {path}")
+    check(not DONOR.search((ROOT / "Cargo.lock").read_bytes()), "A donor reference reached the lockfile.")
+    bins = [target["name"] for target in packages[HOST]["targets"] if "bin" in target["kind"]]
+    check(bins == ["otalk"], f"Unexpected host programs {bins}")
+    release = (ROOT / "tools/release.sh").read_text()
+    check("for b in target/release/olo-*" in release and "otalk" not in release,
+          "Review the release inputs before shipping Olo.")
+    print(f"Checked {len(ROOTS) - 1} workspace packages, example inputs and release selection.")
+
+
+def smoke(binary, destination=None, rex=None, desktop=None):
+    # Move only the binary and the installed data it writes into an empty home.
+    with tempfile.TemporaryDirectory(prefix="otalk-offline-", dir="/var/tmp") as temp:
+        base = Path(temp)
+        stage = base / "otalk"
+        exe = stage / "bin/otalk"
+        exe.parent.mkdir(parents=True)
+        shutil.copy2(binary, exe)
+        profile = base / "profile"
+        env = {"HOME": temp, "TMPDIR": temp, "XDG_RUNTIME_DIR": temp,
+               "OLO_REX_AGENTS_DIR": str(base / "empty"), "REX_SERVER_SOCKET": f"unix://{temp}/no-rex",
+               "OLO_POOL_PORT": "0", "OLO_POOL_PROXY_PORT": "0", "LANG": "C.UTF-8"}
+        def run(*args, root=profile):
+            return json.loads(subprocess.check_output([exe, "--profile", root, *args],
+                                                       cwd=base, env=env, timeout=120))
+        atlas = run("init", "atlas")
+        check(sorted(p["id"] for p in atlas["installed"]) == sorted(SHARED), "The Atlas profile has the wrong apps.")
+        for app in SHARED:
+            check(run("probe", app)["controls"] > 1, f"Missing {app} view.")
+        check(run("probe", "hours", "--safe")["safe"], "Safe start failed.")
+        for app in DEMOS:
+            folder = base / app
+            demo = run("demo", app, "--no-open", root=folder)
+            check([p["id"] for p in demo["installed"]] == [app], f"The {app} demo needs its own profile.")
+            check(run("access", app, root=folder)["requests"] == [], f"The {app} demo requests access.")
+            minimum = 1 if app in ("tracker", "activity") else 2
+            check(run("probe", app, root=folder)["controls"] >= minimum, f"Missing {app} view.")
+            if app == "sam":
+                run("layer", "sam", "add", SOURCE / "layers/sam-trails.otalk", root=folder)
+                run("check", "sam", root=folder)
+                run("layer", "sam", "disable", "sam-trails", root=folder)
+                run("check", "sam", root=folder)
+        export_samples(stage, run)
+        print(f"Opened {len(SHARED) + len(DEMOS)} apps from the binary in a fresh home.")
+        if destination:
+            if desktop:
+                for name in ("olo-activity", "olo-screenshot"):
+                    helper = desktop / name
+                    check(helper.is_file() and not helper.is_symlink() and os.access(helper, os.X_OK),
+                          f"Build {name} in {desktop} before packaging.")
+                    copied = shutil.copy2(helper, stage / "bin" / name)
+                    Path(copied).chmod(0o755)
+                (stage / "bin").chmod(0o755)
+            if rex:
+                shutil.copy2(rex, stage / "bin/olo-rex")
+            archive(stage, destination, env)
+
+
+def read_asset(root, relative, *, optional=False):
+    """Open only regular files under root, without following links in the path."""
+    check(not relative.is_absolute() and ".." not in relative.parts, f"Invalid pilot path {relative}.")
+    try:
+        with ExitStack() as files:
+            directory = None
+            for part in (root, *relative.parts[:-1]):
+                directory = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+                files.callback(os.close, directory)
+            fd = os.open(relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, "rb") as source:
+                check(stat.S_ISREG(os.fstat(fd).st_mode), f"Expected a regular file at {relative}.")
+                return source.read()
+    except OSError as error:
+        if optional and isinstance(error, FileNotFoundError):
+            return None
+        raise SystemExit(f"Cannot read {relative} without following links. {error.strerror}.") from error
+
+
+def icon_names():
+    # The literal list also drives include_bytes! in the standalone host.
+    source = read_asset(ROOT, ICON_NAMES).decode()
+    lists = re.findall(r"^icons!\(([^)]*)\);", source, re.MULTILINE)
+    check(len(lists) == 1 and re.fullmatch(r'\s*(?:"[a-z0-9_-]+",\s*)+', lists[0]),
+          f"Expected one list of icon names in {ICON_NAMES}.")
+    names = re.findall(r'"([^"]+)"', lists[0])
+    check(names == sorted(set(names)), f"Sort the names in {ICON_NAMES} and remove duplicates.")
+    return names
+
+
+def export_icons(stage, manifests):
+    names = icon_names()
+    missing = manifests.difference(names)
+    check(not missing, f"Add sample icons to {ICON_NAMES} before packaging. Missing {sorted(missing)}.")
+
+    def copy(relative, *, optional=False):
+        art = read_asset(ROOT, Path("data") / relative, optional=optional)
+        if art is not None:
+            check(art, f"Empty icon file at {relative}.")
+            target = stage / "share/olo" / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as output:
+                output.write(art)
+
+    for name in names:
+        copy(Path("icons/svg") / f"{name}.svg")
+    for theme in ("amiga", "aqua", "beos", "flat", "platinum"):
+        icons = Path("themes") / theme / "icons"
+        copy(icons / "recolour.txt")
+        for name in names:
+            copy(icons / "svg" / f"{name}.svg", optional=True)
+
+
+def export_samples(stage, run):
+    data = stage / "share/olo/otalk"
+    data.parent.mkdir(parents=True)
+    packages = run("samples", data)
+    for path in stage.rglob("*"):
+        check(not path.is_symlink(), f"Symbolic link in pilot output at {path}")
+    check(sorted(p["id"] for p in packages) == sorted(SHARED + DEMOS), "Missing or unexpected sample apps.")
+    layers = {p.name: p.read_bytes() for p in (SOURCE / "layers").glob("*.otalk")}
+    bundled = {p.name: p.read_bytes() for p in (data / "layers").glob("*.otalk")}
+    check(bundled == layers, "The sample layers differ from the editable sources.")
+    manifests = set()
+    for package in packages:
+        app = package["id"]
+        original = SOURCE / "apps" / app
+        expected = {str(p.relative_to(original)) for p in original.rglob("*") if p.is_file()}
+        check("manifest.json" in expected and set(package["files"]) == expected, f"The {app} package has the wrong files.")
+        for name in expected:
+            relative = Path("apps") / app / name
+            source = read_asset(SOURCE, relative)
+            copy = read_asset(data, relative)
+            if name == "manifest.json":
+                # The host fills in omitted optional fields.
+                defaults = {"dependencies": {}, "access": [], "assets": [], "features": []}
+                manifest = json.loads(copy)
+                check(isinstance(manifest, dict), f"Invalid manifest for {app}.")
+                same = (defaults | json.loads(source)) == manifest
+                icon = manifest.get("icon")
+                check(isinstance(icon, str) and re.fullmatch("[a-z0-9_-]+", icon), f"Invalid icon for {app}.")
+                manifests.add(icon)
+            else:
+                same = source == copy
+            check(same, f"The bundled {app}/{name} differs from the editable source.")
+    export_icons(stage, manifests)
+    (data / "packages.json").write_text(json.dumps(packages, indent=2) + "\n")
+
+
+def archive(stage, destination, env):
+    # The build output can change during the probe. Package the private copy we opened.
+    check(not destination.exists(), f"Choose a new output path. {destination} already exists.")
+    data = stage / "share/olo/otalk"
+    def capture(*args):
+        return subprocess.check_output([stage / "bin/otalk", *args], cwd=stage.parent, env=env, timeout=120)
+
+    formats = json.loads(capture("version"))
+    check(all(isinstance(formats.get(k), int) and formats[k] > 0
+              for k in ("host", "language", "kit", "package", "database", "window", "client", "worker", "data", "sharing")),
+          "The host did not report its supported formats.")
+    (data / "formats.json").write_text(json.dumps(formats, indent=2) + "\n")
+    api = json.loads(capture("guide", "api"))
+    check(api["version"] == formats["client"] and api.get("request") and api.get("response"),
+          "The client schema does not match this host.")
+    (data / "client.json").write_text(json.dumps(api, indent=2) + "\n")
+    (data / "language.md").write_bytes(capture("guide", "language"))
+    # Include the native menu and dialog captions for the pilot languages.
+    words = stage / "share/olo/words"
+    words.mkdir(parents=True)
+    for code in ("en", "de"):
+        shutil.copy2(ROOT / "data/words" / f"{code}.txt", words)
+    skill = ROOT / ".claude/skills/otalk"
+    for rel in ("SKILL.md", "agents/openai.yaml"):
+        dest = stage / "skills/otalk" / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(skill / rel, dest)
+    shutil.copy2(SOURCE / "LICENSE-Ply3", stage)
+    shutil.copy2(ROOT / "LICENSE", stage)
+    for name in ("README.md", "ORIGIN.md", "PILOT.md", "RELEASE-NOTES.md"):
+        shutil.copy2(ROOT / "docs/otalk" / name, stage)
+    files = [p for p in sorted(stage.rglob("*")) if p.is_file()]
+    entries = {}
+    for path in files:
+        with path.open("rb") as source:
+            entries[str(path.relative_to(stage))] = hashlib.file_digest(source, "sha256").hexdigest()
+    (stage / "contents.json").write_text(json.dumps({"version": 1, "sha256": entries}, indent=2) + "\n")
+    with tempfile.NamedTemporaryFile(dir=destination.parent) as output:
+        with tarfile.open(fileobj=output, mode="w:gz") as tar:
+            tar.add(stage, "otalk")
+        output.flush()
+        os.fsync(output.fileno())
+        os.link(output.name, destination)
+    print(f"Wrote {destination}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, help="also test this binary outside the source tree")
+    parser.add_argument("--archive", type=Path, help="test and package the binary without installing it")
+    parser.add_argument("--rex", type=Path, help="include a matching, tested Olo Rex Client beside otalk in the archive")
+    parser.add_argument("--desktop-dir", type=Path, help="include the matching Activity helper and Screenshot recorder from this build")
+    args = parser.parse_args()
+    if args.desktop_dir and not args.archive:
+        parser.error("--desktop-dir requires --archive")
+    if args.rex and not args.archive:
+        parser.error("--rex requires --archive")
+    if args.rex and not (args.rex.is_file() and os.access(args.rex, os.X_OK)):
+        parser.error("--rex needs the path to the executable")
+    audit()
+    if args.binary or args.archive:
+        binary = args.binary or TARGET / "release/otalk"
+        smoke(binary, args.archive, args.rex, args.desktop_dir)
+
+
+if __name__ == "__main__":
+    main()

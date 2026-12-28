@@ -32,7 +32,7 @@ use std::{
 };
 
 use olo_greet::{
-    Event, FromWorker, PromptKind, Request, Session, ToWorker, Way,
+    AnswerText, Event, FromWorker, PromptKind, Request, Session, ToWorker, Way,
     remote::{self, FromLogin, Refusal, RemoteDevice, ToLogin},
     sessions::OLO,
 };
@@ -94,8 +94,8 @@ enum Splash {
 enum Role {
     /// The greeter's own session.
     GreeterSession,
-    /// A way in for the person logging in.
-    Login(Way),
+    /// The greeter assigns a number to each attempt on its connection.
+    Login(Way, Option<u64>),
 }
 
 struct Worker {
@@ -104,20 +104,14 @@ struct Worker {
     input: std::process::ChildStdin,
     /// It has asked something.
     asked: bool,
-    /// It has been given an answer (a refusal after one is a wrong
-    /// password).
-    answered: bool,
     /// It began while the account was locked and refuses any password. The
     /// answer to this, its first question, goes to another login
     /// (`Daemon::answer`).
     outdated: Option<String>,
-    /// It began with a password to be given to it, and hasn't asked for
-    /// anything else first. A lockout it tells of shows with its refusal
-    /// then, not before.
-    checking: bool,
-    /// The question the person was answering and that password, until it
-    /// asks something or lets them in.
-    held: Option<(String, String)>,
+    /// The question the person was answering and the password they typed for
+    /// it, kept until this login asks something or lets them in. Until then a
+    /// lockout it tells of shows with its refusal, not before.
+    held: Option<(String, AnswerText)>,
     /// It said the person is in.
     authenticated: bool,
     /// Its session was asked for (now, or once the greeter's session
@@ -441,13 +435,20 @@ impl Daemon {
         self.next
     }
 
+    /// Login numbers belong to one connection. A replacement greeter
+    /// can reuse the numbers, but cannot take over a pending login.
+    fn set_greeter(&mut self, greeter: Option<(u64, UnixStream)>) {
+        self.stop_logins(None);
+        self.greeter = greeter;
+    }
+
     /// Whether there was a greeter to tell.
     fn tell(&mut self, e: &Event) -> bool {
         let Some((_, s)) = &mut self.greeter else { return false };
         let line = serde_json::to_string(e).unwrap_or_default();
         let told = writeln!(s, "{line}").and_then(|_| s.flush()).is_ok();
         if !told {
-            self.greeter = None;
+            self.set_greeter(None);
         }
         told
     }
@@ -460,7 +461,7 @@ impl Daemon {
     fn spawn(&mut self, role: Role, user: &str, keep: Option<RawFd>) -> std::io::Result<u64> {
         let way = match role {
             Role::GreeterSession => "greeter",
-            Role::Login(Way::Password) => "password",
+            Role::Login(Way::Password, _) => "password",
         };
         // (Upgraded since it started: the program in its place now.)
         let exe = std::env::current_exe()?;
@@ -496,13 +497,13 @@ impl Daemon {
             }
             let _ = tx.send(Msg::WorkerGone(id));
         });
-        self.workers.insert(id, Worker { role, child, input, asked: false, answered: false, outdated: None, checking: false, held: None, authenticated: false, launching: false, started: false });
+        self.workers.insert(id, Worker { role, child, input, asked: false, outdated: None, held: None, authenticated: false, launching: false, started: false });
         Ok(id)
     }
 
     fn send(&mut self, id: u64, m: &ToWorker) {
         if let Some(w) = self.workers.get_mut(&id) {
-            let _ = writeln!(w.input, "{}", serde_json::to_string(m).unwrap_or_default()).and_then(|_| w.input.flush());
+            let _ = olo_greet::write_line(&mut w.input, m);
         }
     }
 
@@ -515,25 +516,24 @@ impl Daemon {
     /// (Ben, 2026-11-15: "just make the login require typing the password --
     /// simple"). The face and the fingerprint unlock the lock screen, once
     /// logged in.
-    fn begin(&mut self, user: String, held: Option<(String, String)>) {
+    fn begin(&mut self, user: String, login: Option<u64>, held: Option<(String, AnswerText)>) {
         self.stop_logins(None);
-        match self.spawn(Role::Login(Way::Password), &user, None) {
+        match self.spawn(Role::Login(Way::Password, login), &user, None) {
             Ok(id) => {
                 if let Some(w) = self.workers.get_mut(&id) {
-                    w.checking = held.is_some();
                     w.held = held;
                 }
             }
             Err(e) => {
-                self.tell(&Event::Failed { by: Way::Password, reason: format!("the login couldn't start: {}", olo_greet::without_code(&e.to_string())), wrong: Some(false) });
+                self.tell(&Event::Failed { login, by: Way::Password, reason: format!("the login couldn't start: {}", olo_greet::without_code(&e.to_string())), wrong: Some(false) });
             }
         }
         self.user = Some(user);
     }
 
     /// The person's answer to the login under way.
-    fn answer(&mut self, text: Option<String>) {
-        let Some((&id, w)) = self.workers.iter_mut().find(|(_, w)| w.role == Role::Login(Way::Password)) else { return };
+    fn answer(&mut self, login: Option<u64>, text: Option<AnswerText>) {
+        let Some((&id, w)) = self.workers.iter_mut().find(|(_, w)| w.role == Role::Login(Way::Password, login) && !w.authenticated) else { return };
         // pam_faillock decides as a login begins, long before the person
         // types: one that began while the account was locked refuses the
         // right password after the lock has ended too, with the minutes
@@ -542,9 +542,8 @@ impl Daemon {
             && let Some(question) = w.outdated.take()
             && let Some(user) = self.user.clone()
         {
-            return self.begin(user, text.map(|password| (question, password)));
+            return self.begin(user, login, text.map(|password| (question, password)));
         }
-        w.answered = text.is_some();
         self.send(id, &ToWorker::Answer { text });
     }
 
@@ -552,7 +551,10 @@ impl Daemon {
     /// up, or one of them won: `but`). One whose session is starting or
     /// has started is never stopped.
     fn stop_logins(&mut self, but: Option<u64>) {
-        let ids: Vec<u64> = self.workers.iter().filter(|(id, w)| matches!(w.role, Role::Login(_)) && Some(**id) != but && !w.launching).map(|(id, _)| *id).collect();
+        if but.is_none() {
+            self.user = None;
+        }
+        let ids: Vec<u64> = self.workers.iter().filter(|(id, w)| matches!(w.role, Role::Login(..)) && Some(**id) != but && !w.launching).map(|(id, _)| *id).collect();
         for id in ids {
             if let Some(mut w) = self.workers.remove(&id) {
                 // SAFETY: our child.
@@ -669,16 +671,14 @@ impl Daemon {
                 let Ok(reader) = stream.try_clone() else { return };
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
-                    for line in BufReader::new(reader).lines().map_while(Result::ok) {
-                        if let Ok(r) = serde_json::from_str(&line)
-                            && tx.send(Msg::Asked(id, r)).is_err()
-                        {
+                    for r in olo_greet::messages(reader) {
+                        if tx.send(Msg::Asked(id, r)).is_err() {
                             return;
                         }
                     }
                     let _ = tx.send(Msg::GreeterGone(id));
                 });
-                self.greeter = Some((id, stream));
+                self.set_greeter(Some((id, stream)));
                 // The login screen is up: the boot splash makes way.
                 self.splash_gone(true);
                 // (A greeter come back while a device is at the login
@@ -690,7 +690,7 @@ impl Daemon {
             }
             Msg::GreeterGone(id) => {
                 if self.greeter.as_ref().is_some_and(|(g, _)| *g == id) {
-                    self.greeter = None;
+                    self.set_greeter(None);
                 }
             }
             Msg::Asked(id, request) => {
@@ -728,33 +728,33 @@ impl Daemon {
                 let sessions = self.sessions();
                 self.tell(&Event::Sessions { sessions });
             }
-            Request::Begin { user } => {
+            Request::Begin { user, login } => {
                 // Invariant 13 (#152): while a device is at the login
                 // screen, only the enrolled person signs in.
                 if let Some(r) = self.remote.as_ref().filter(|r| r.user != user) {
                     let reason = format!("Only {} can sign in while a device is connected.", r.user);
-                    self.tell(&Event::Error { reason, cause: None });
+                    self.tell(&Event::Error { login, reason, cause: None });
                     return;
                 }
-                self.begin(user, None);
+                self.begin(user, login, None);
             }
-            Request::Answer { text } => self.answer(text),
-            Request::Cancel => {
-                self.stop_logins(None);
-                self.user = None;
-            }
-            Request::Start { session } => {
+            Request::Answer { text, login } => self.answer(login, text),
+            Request::Cancel => self.stop_logins(None),
+            Request::Start { session, login } => {
                 // (A session already starting isn't asked for again.)
-                let Some(winner) = self.workers.iter().find(|(_, w)| w.authenticated && !w.launching && matches!(w.role, Role::Login(_))).map(|(id, _)| *id) else {
-                    self.tell(&Event::Error { reason: "nobody is logged in yet".into(), cause: None });
+                let Some((&winner, worker)) = self.workers.iter().find(|(_, w)| w.authenticated && !w.launching && matches!(w.role, Role::Login(..))) else {
+                    self.tell(&Event::Error { login, reason: "nobody is logged in yet".into(), cause: None });
                     return;
                 };
+                if worker.role != Role::Login(Way::Password, login) {
+                    return;
+                }
                 // While a device is at the login screen, Olo's session
                 // alone (#152): the device is carried over to it.
                 let Some(s) = self.sessions().into_iter().find(|s| s.id == session) else {
                     let reason =
                         if self.remote.is_some() && session != OLO { "Only Olo's session can start while a device is connected.".to_owned() } else { format!("there's no session called {session}") };
-                    self.tell(&Event::Error { reason, cause: None });
+                    self.tell(&Event::Error { login, reason, cause: None });
                     return;
                 };
                 let mut env = vec![("XDG_SESSION_DESKTOP".into(), s.id.clone()), ("DESKTOP_SESSION".into(), s.id.clone()), ("XDG_CURRENT_DESKTOP".into(), s.desktop_names.join(":"))];
@@ -789,7 +789,7 @@ impl Daemon {
                     olo_greet::Power::Suspend => olo_system::power::suspend(),
                 };
                 if let Err(e) = r {
-                    self.tell(&Event::Error { reason: e.to_string(), cause: None });
+                    self.tell(&Event::Error { login: None, reason: e.to_string(), cause: None });
                 }
             }
         }
@@ -806,40 +806,37 @@ impl Daemon {
             }
             (Role::GreeterSession, FromWorker::Failed { reason, .. }) => eprintln!("olo-login: the greeter's session: {reason}"),
             (Role::GreeterSession, _) => {}
-            (Role::Login(way), FromWorker::Prompt { kind, text, locked }) => {
+            (Role::Login(way, login), FromWorker::Prompt { kind, text, locked }) => {
                 let Some(w) = self.workers.get_mut(&id) else { return };
                 if matches!(kind, PromptKind::Secret | PromptKind::Visible) {
                     let first = !std::mem::replace(&mut w.asked, true);
                     // (Never for another question than the one it was typed
                     // for, a verification code's for one: the person is asked
                     // that, and types the password again after.)
-                    match w.held.take().filter(|(question, _)| kind == PromptKind::Secret && *question == text) {
-                        Some((_, password)) => return self.answer(Some(password)),
-                        None if first => w.checking = false,
-                        None => {}
+                    if let Some((_, password)) = w.held.take().filter(|(question, _)| kind == PromptKind::Secret && *question == text) {
+                        return self.answer(login, Some(password));
                     }
                     w.outdated = (locked && first && kind == PromptKind::Secret).then(|| text.clone());
-                } else if locked && w.checking {
+                } else if locked && w.held.is_some() && kind == PromptKind::Info {
                     return;
                 }
                 // (Words from a way the person hasn't set up stay quiet.)
                 if way == Way::Password || kind == PromptKind::Info {
-                    self.tell(&Event::Prompt { by: way, kind, text });
+                    self.tell(&Event::Prompt { login, by: way, kind, text });
                 }
             }
-            (Role::Login(way), FromWorker::Failed { reason, wrong, cause }) => {
+            (Role::Login(way, login), FromWorker::Failed { reason, wrong, cause }) => {
                 let Some(w) = self.workers.get_mut(&id) else { return };
                 // Its session didn't start: the greeter that asked for it
                 // has gone, so the next one says so (`asked`).
                 if w.launching {
                     eprintln!("olo-login: {reason}");
-                    self.unstarted = Some(Event::Error { reason, cause });
+                    self.unstarted = Some(Event::Error { login: None, reason, cause });
                     return;
                 }
                 // (An account PAM refuses after the right password is no
                 // wrong password.)
-                let wrong = wrong && w.answered && !w.authenticated;
-                w.answered = false;
+                let wrong = wrong && !w.authenticated;
                 // A wrong password from a device at the login screen
                 // counts toward its limit: the service is told, and told
                 // nothing else.
@@ -847,11 +844,13 @@ impl Daemon {
                     && let Some(r) = &mut self.remote
                     && r.stream.write_all(&remote::line(&FromLogin::WrongPassword)).is_err()
                 {
-                    self.remote_gone();
+                    // (Nobody at the computer typed that password. Their own
+                    // login begins.)
+                    return self.remote_gone();
                 }
-                self.tell(&Event::Failed { by: way, reason, wrong: Some(wrong) });
+                self.tell(&Event::Failed { login, by: way, reason, wrong: Some(wrong) });
             }
-            (Role::Login(way), FromWorker::Authenticated) => {
+            (Role::Login(way, login), FromWorker::Authenticated) => {
                 if self.workers.values().any(|w| w.authenticated) {
                     return;
                 }
@@ -861,9 +860,9 @@ impl Daemon {
                     w.held = None;
                 }
                 self.stop_logins(Some(id));
-                self.tell(&Event::Authenticated { by: way });
+                self.tell(&Event::Authenticated { login, by: way });
             }
-            (Role::Login(_), FromWorker::Started { pid }) => {
+            (Role::Login(..), FromWorker::Started { pid }) => {
                 if let Some(w) = self.workers.get_mut(&id) {
                     w.started = true;
                 }
@@ -880,7 +879,7 @@ impl Daemon {
                     let _ = std::fs::write(dir.join("started"), format!("{pid}\n"));
                 }
             }
-            (Role::Login(_), FromWorker::Ended) => {}
+            (Role::Login(..), FromWorker::Ended) => {}
         }
     }
 
@@ -969,7 +968,6 @@ impl Daemon {
         // device in. The login screen offers the enrolled person and
         // Olo's session alone, from the start.
         self.stop_logins(None);
-        self.user = None;
         self.remote = Some(Attached { id, stream, device: device.clone(), user, winner: None });
         self.tell(&Event::Remote { device: Some(device) });
         self.tell_lists();
@@ -977,9 +975,11 @@ impl Daemon {
 
     /// The device left the login screen (or it went, or the session it
     /// signed in to didn't start): everyone may log in again, to any
-    /// session.
+    /// session. A login it began stops, or whoever is at the computer would
+    /// be let in to its session. (One already starting goes on, held.)
     fn remote_gone(&mut self) {
         let Some(r) = self.remote.take() else { return };
+        self.stop_logins(None);
         let _ = r.stream.shutdown(std::net::Shutdown::Both);
         eprintln!("olo-login: the device connected over Remote Desktop left the login screen");
         self.tell(&Event::Remote { device: None });
@@ -1014,7 +1014,7 @@ impl Daemon {
                     self.greeter_session();
                 }
             }
-            Role::Login(_) if w.started => {
+            Role::Login(..) if w.started => {
                 // Logged out: the greeter again.
                 self.user = None;
                 if let Some(dir) = &self.config.test {
@@ -1026,14 +1026,14 @@ impl Daemon {
             // account gone, no fork, no such program): the login screen
             // again, which says why, and a device that signed in to it is
             // let go, never told it signed in.
-            Role::Login(_) if w.launching => {
+            Role::Login(..) if w.launching => {
                 eprintln!("olo-login: the session didn't start; back to the login screen");
                 self.unstarted.get_or_insert_with(|| {
                     // (Its worker ended without saying why, so how it ended is
                     // all there is to tell.)
                     let how = ended.map_or_else(|e| e.to_string(), |status| status.to_string());
                     let cause = format!("olo-login ended ({how})");
-                    Event::Error { reason: format!("the session couldn't start: {cause}"), cause: Some(cause) }
+                    Event::Error { login: None, reason: format!("the session couldn't start: {cause}"), cause: Some(cause) }
                 });
                 if self.pending.as_ref().is_some_and(|(p, ..)| *p == id) {
                     self.pending = None;
@@ -1044,7 +1044,7 @@ impl Daemon {
                 self.user = None;
                 self.greeter_session();
             }
-            Role::Login(_) => {}
+            Role::Login(..) => {}
         }
     }
 }
@@ -1106,7 +1106,7 @@ fn an_accept_that_keeps_failing_waits_longer_each_time() {
 fn a_greeter_that_went_leaves_the_reason_for_the_next() {
     let config = Config { test: Some("/nonexistent".into()), programs: "/nonexistent".into(), vt: 1 };
     let mut daemon = Daemon::new(config, mpsc::channel().0, Splash::Gone);
-    let why = Event::Error { reason: "the session couldn't start: not there".into(), cause: Some("not there".into()) };
+    let why = Event::Error { login: None, reason: "the session couldn't start: not there".into(), cause: Some("not there".into()) };
     daemon.unstarted = Some(why.clone());
     let mut told = |stays: bool| {
         let (ours, theirs) = UnixStream::pair().unwrap();

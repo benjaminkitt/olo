@@ -10,6 +10,8 @@ mod desk;
 mod desktop;
 #[path = "../../../tools/dev/test_child.rs"]
 mod test_child;
+#[path = "../../../tools/dev/test_live.rs"]
+mod test_live;
 mod watch;
 
 use std::{

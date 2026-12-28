@@ -55,6 +55,32 @@ impl ListState {
         self.selected.iter().next().copied()
     }
 
+    /// Follow the same items through a sort, filter or refresh. Return the new
+    /// index of an old row, or None if it left the list. The keyboard cursor
+    /// can be on an unselected item, and a Shift range can run either way.
+    pub fn remap_rows(&mut self, mut position: impl FnMut(usize) -> Option<usize>) {
+        let anchor = self.anchor.and_then(&mut position);
+        let cursor = if self.cursor == self.anchor { anchor } else { self.cursor.and_then(&mut position) };
+        // A single selection normally has both ends on the same row.
+        // Ask for that item's new position only once.
+        self.selected = self
+            .selected
+            .iter()
+            .filter_map(|&row| {
+                if self.anchor == Some(row) {
+                    anchor
+                } else if self.cursor == Some(row) {
+                    cursor
+                } else {
+                    position(row)
+                }
+            })
+            .collect();
+        self.anchor = anchor;
+        self.cursor = cursor;
+        self.roving &= cursor.is_some();
+    }
+
     /// `row` alone.
     pub fn select(&mut self, row: usize) {
         self.selected.clear();
@@ -436,6 +462,33 @@ mod tests {
         one.select(1);
         one.move_cursor(3);
         assert_eq!(one.selected, set(&[3]));
+    }
+
+    #[test]
+    fn remapping_preserves_both_ends_of_a_reversed_range() {
+        let mut rows = list(&[]);
+        rows.select(2);
+        rows.move_to(1, true);
+        rows.remap_rows(|i| Some(3 - i));
+        assert_eq!((rows.anchor, rows.cursor()), (Some(1), Some(2)));
+        rows.move_to(3, true);
+        assert_eq!(rows.selected, set(&[1, 2, 3]));
+    }
+
+    #[test]
+    fn remapping_tracks_an_unselected_cursor_until_its_item_disappears() {
+        let mut rows = list(&[]);
+        rows.select(0);
+        rows.move_cursor(2);
+        rows.remap_rows(|i| [Some(1), None, Some(0)][i]);
+        assert_eq!((rows.anchor, rows.cursor()), (Some(1), Some(0)));
+        assert_eq!(rows.selected, set(&[1]));
+        rows.remap_rows(|i| i.checked_sub(1));
+        assert!(!rows.roving);
+        assert_eq!((rows.anchor, rows.cursor()), (Some(0), Some(0)));
+        rows.remap_rows(|_| None);
+        assert_eq!((rows.anchor, rows.cursor()), (None, None));
+        assert!(rows.selected.is_empty());
     }
 
     #[test]

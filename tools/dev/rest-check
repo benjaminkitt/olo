@@ -37,8 +37,8 @@ and wake-ups, files replaced) and exits 1 if one is over its mark; 2,
 saying what stopped it (`tsession`'s own words), where nothing could be
 measured (its desktop didn't start, Terminal or Deskbar's widgets never
 came).
-Programs come from target/debug; TSESSION_PROFILE=release for the
-release builds (what the person runs: the figures to put in a commit).
+Programs come from tsession's dev build. Set TSESSION_PROFILE=release
+to measure a release.
 A run stops only the desktop it started and removes only the folders it
 made. With --keep it leaves the desktop running, keeps its folders and
 prints their paths.
@@ -335,14 +335,9 @@ WAITED = [0.0]
 
 
 def wait_for_room(what):
-    """Waits to measure until the machine has room (as tools/dev/ui-lint
-    waits to begin a session): while for a quarter of the last ten
-    seconds something waited for a processor, a quarter of an hour at
-    most in all. Measured on a busy machine (a build beside a push's
-    hook, 2026-11-23), the Inbox's provider kept up with half its
-    changes, and the check failed saying it was off."""
+    """Wait at most 15 seconds across both samples on a busy machine."""
     said = False
-    while WAITED[0] < 900:
+    while WAITED[0] < 15:
         short = processors_short()
         if short is None or short < 25.0:
             return
@@ -428,13 +423,14 @@ def main():
     sys.exit(1 if wrong else 0 if stopped else 2)
 
 
-try:
-    main()
-except SystemExit:
-    raise
-except BaseException as e:
-    # (Exit 1 is a finding and nothing else: an error of its own, or a stop, ended Python
-    # with exit 1, which the push took for a desktop that didn't stay at rest. The desktop
-    # was stopped and its scratch home removed on the way out: `main`'s own.)
-    traceback.print_exc()
-    couldnt(f"it stopped on {'a stop (Ctrl-C)' if isinstance(e, KeyboardInterrupt) else f'an error of its own, {type(e).__name__}'} (above); nothing was measured")
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit:
+        raise
+    except BaseException as e:
+        # (Exit 1 is a finding and nothing else: an error of its own, or a stop, ended Python
+        # with exit 1, which the push took for a desktop that didn't stay at rest. The desktop
+        # was stopped and its scratch home removed on the way out: `main`'s own.)
+        traceback.print_exc()
+        couldnt(f"it stopped on {'a stop (Ctrl-C)' if isinstance(e, KeyboardInterrupt) else f'an error of its own, {type(e).__name__}'} (above); nothing was measured")

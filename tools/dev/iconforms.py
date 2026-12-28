@@ -16,7 +16,7 @@ is written beside them, by hand.
     write("crate", "Crate: a wooden crate.", sd + d, se + b)   # data/icons/svg/crate.svg
 
 then look at it at every size (`icontrace.py review OUT.png crate`) and
-run `cargo test -p olo-xdg svg`. The drawing is what's kept, and is
+run `jato dev test -p olo-xdg svg`. The drawing is what's kept, and is
 edited by hand from then on: these only start one.
 
 The planes (the `transform` of a group whose content is drawn flat):

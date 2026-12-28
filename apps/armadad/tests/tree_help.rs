@@ -57,6 +57,8 @@ fn tree_verbs_print_their_help_without_a_daemon() {
         "last",
         "send",
         "tell",
+        "reply",
+        "thread",
         "inbox",
         "inbox unpin",
         "reminder list",
@@ -106,7 +108,8 @@ fn tree_verbs_print_their_help_without_a_daemon() {
             let err = String::from_utf8(out.stderr).unwrap();
             let canonical = if verb == "agent upsert" { "agent add" } else { verb };
             assert!(out.status.success() && err.is_empty(), "oa {verb} {flag}: {err}");
-            assert!(usage.contains(&format!("oa {canonical} TREE")), "oa {verb} {flag}: {usage}");
+            let of = if matches!(verb, "reply" | "thread") { "ID" } else { "TREE" };
+            assert!(usage.contains(&format!("oa {canonical} {of}")), "oa {verb} {flag}: {usage}");
             assert!(!usage.contains("oa <COMMAND>"), "{usage}");
         }
     }

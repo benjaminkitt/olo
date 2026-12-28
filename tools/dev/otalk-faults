@@ -1,0 +1,1017 @@
+#!/usr/bin/python3
+"""Check otalk recovery using disposable profiles and a headless desktop.
+
+Build olo-otalk, app_server, olo-session and olo-fakesound first. The checks
+use Linux user and mount namespaces for two private tmpfs mounts, and
+IPv4 loopback for delivery between two local children. They write JSON
+results and headless screenshots to the requested output folder.
+"""
+
+import argparse
+import contextlib
+import ctypes
+import fcntl
+import hashlib
+import json
+import os
+import resource
+import runpy
+import select
+import shutil
+import signal
+import socket
+import sqlite3
+import struct
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve()
+ROOT = HERE.parents[2] if HERE.parent.name == "dev" else Path.cwd().resolve()
+REPORT = None
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
+PROFILE = os.environ.get("TSESSION_PROFILE", "debug")
+PROGRAM = TARGET / PROFILE / "otalk"
+PYTHON = "/usr/bin/python3"
+WEEK = ROOT / "data/otalk/layers/weekly-totals.otalk"
+WORK = Path(os.environ.get("TMPDIR", "/var/tmp")).resolve()
+os.umask(0o077)
+MAX = 8 << 20
+
+
+def clean(home):
+    p = {
+        "PATH": "/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "TMPDIR": str(home),
+        "TSESSION_PROFILE": PROFILE,
+        "CARGO_TARGET_DIR": str(TARGET),
+        "OLO_DATA": str(ROOT / "data"),
+        "OLO_POOL_PORT": "0",
+        "OLO_POOL_PROXY_PORT": "0",
+        "OLO_REX_AGENTS_DIR": str(home / "agents"),
+        "REX_SERVER_SOCKET": "unix://" + str(home / "none"),
+        "OLO_CRASH_JOURNAL": str(home / "no-journal"),
+        "TSESSION_TREE_ONLY": "1",
+        "TSESSION_DIR": str(home),
+    }
+    for k, d in [
+        ("HOME", "home"),
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_RUNTIME_DIR", "run"),
+        ("XDG_CACHE_HOME", "cache"),
+        ("XDG_STATE_HOME", "state"),
+    ]:
+        (home / d).mkdir(mode=0o700, exist_ok=True)
+        p[k] = str(home / d)
+    return p
+
+
+def emit(case, **facts):
+    item = dict(case=case, **facts)
+    line = json.dumps(item, ensure_ascii=False)
+    if REPORT is not None:
+        with REPORT.open("a") as report:
+            print(line, file=report)
+    print(line, flush=True)
+    return item
+
+
+MS_RDONLY, MS_NOSUID, MS_NODEV, MS_NOEXEC, MS_REMOUNT, MS_BIND = 1, 2, 4, 8, 32, 4096
+
+
+def private_mount(src, dst, fstype, flags, options):
+    mount = ctypes.CDLL(None, use_errno=True).mount
+    mount.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_ulong, ctypes.c_char_p]
+    if mount(src, os.fsencode(dst), fstype, flags, options):
+        num = ctypes.get_errno()
+        raise OSError(num, os.strerror(num))
+
+
+def limits(memory=None):
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if memory is not None:
+        cap = memory << 20
+        resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+
+
+def wait_until(test, seconds=12):
+    until = time.monotonic() + seconds
+    while True:
+        try:
+            result = test()
+            if result:
+                return result
+        except (FileNotFoundError, ConnectionRefusedError):
+            pass
+        if time.monotonic() >= until:
+            raise TimeoutError(f"No response from {test.__name__}")
+        time.sleep(0.025)
+
+
+def frame(stream, request):
+    data = json.dumps(request, separators=(",", ":")).encode()
+    assert len(data) <= MAX
+    stream.sendall(struct.pack("!I", len(data)) + data)
+
+
+def receive(stream, versioned=False):
+    def exact(n):
+        data = bytearray()
+        while len(data) < n:
+            part = stream.recv(n - len(data))
+            if not part:
+                raise EOFError("The owner closed the test socket.")
+            data.extend(part)
+        return data
+
+    if versioned:
+        assert struct.unpack("!I", exact(4))[0] == 1
+    size = struct.unpack("!I", exact(4))[0]
+    assert 0 < size <= MAX
+    return json.loads(exact(size))
+
+
+class Run:
+    def __init__(self, home):
+        self.home = home
+        self.profile = home / "p"
+        self.env = clean(home)
+        self.db = self.profile / ".records/records.sqlite3"
+        self.runtime = self.profile / ".run"
+        self.command = [str(PROGRAM), "--profile", str(self.profile)]
+
+    def run(self, *args):
+        return subprocess.run(
+            [*self.command, *map(str, args)],
+            env=self.env,
+            cwd=ROOT,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=50,
+            check=False,
+        )
+
+    def ok(self, *args):
+        r = self.run(*args)
+        assert r.returncode == 0, (args, r.returncode, r.stderr[-300:])
+        return json.loads(r.stdout)
+
+    def reject(self, *args):
+        r = self.run(*args)
+        assert r.returncode == 1 and not r.stdout, (args, r.returncode, r.stdout[:120], r.stderr[:350])
+        msg = json.loads(r.stderr)["error"]
+        assert msg and "Pier plan" not in msg and "Review the tide chart" not in msg
+        return msg.replace(str(self.home), "$HOME")
+
+    def sql(self, query, params=()):
+        with contextlib.closing(sqlite3.connect(self.db.as_uri() + "?mode=ro", uri=True, timeout=2)) as c:
+            return c.execute(query, params).fetchall()
+
+    def records(self):
+        assert self.sql("pragma integrity_check") == [("ok",)]
+        rows = self.sql(
+            "select kind,id,body from things where next is null and body is not null and kind in ('Entry','Project') order by kind,id"
+        )
+        assert len(rows) == 6 and len([r for r in rows if r[0] == "Entry"]) == 4, len(rows)
+        return rows
+
+    def stable(self):
+        live = self.ok("status", "hours")
+        assert live["enabled"] and live["installed"]
+        return live["revision"], self.records()
+
+    def editor(self):
+        self.ok("layer", "hours", "add", WEEK)
+        initial = self.stable()
+        app = self.profile / "hours"
+        path = app / "layers/weekly-totals.otalk"
+        first = path.read_bytes()
+        order = b"groups.sorted(by: g => g.title)"
+        assert first.count(order) == 1
+        changed = first.replace(order, order + b".reversed()")
+        before = set((app / "drafts").glob("*.json"))
+
+        def save(body):
+            new = self.home / "save"
+            new.write_bytes(body)
+            new.replace(path)
+
+        def waiting():
+            for file in set((app / "drafts").glob("*.json")) - before:
+                last = json.loads(file.read_bytes())["events"][-1]
+                if last["actor"] == "editor" and last["phase"] == "waiting":
+                    return file
+            return None
+
+        with subprocess.Popen([*self.command, "watch", "hours", "--apply"], cwd=ROOT, env=self.env,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as watcher:
+            pending = bytearray()
+
+            def reply():
+                end = time.monotonic() + 40
+                while b"\n" not in pending:
+                    timeout = end - time.monotonic()
+                    if timeout <= 0 or not select.select([watcher.stdout], [], [], timeout)[0]:
+                        raise TimeoutError("No reply from the editor watcher.")
+                    data = os.read(watcher.stdout.fileno(), 65536)
+                    assert data and len(pending) + len(data) <= MAX
+                    pending.extend(data)
+                stop = pending.index(b"\n")
+                result = json.loads(pending[:stop])
+                del pending[:stop + 1]
+                return result
+
+            try:
+                unchanged = {"active": initial[0], "changed": False}
+                assert reply() == unchanged
+                # This lock holds the publisher between checking the draft
+                # and asking the windows to prepare the revision.
+                with (self.runtime / "launch-hours").open("a+b") as gate:
+                    fcntl.flock(gate, fcntl.LOCK_EX)
+                    save(changed)
+                    draft = wait_until(waiting, 30)
+                    save(first)
+                result = reply()
+                assert path.read_bytes() == first, "The watcher overwrote the editor's revert."
+                assert result.get("ok") is False and "Another save" in result["error"], result
+                assert json.loads(draft.read_bytes())["events"][-1]["phase"] == "rejected"
+                assert reply() == unchanged and self.stable() == initial
+                save(changed)
+                activated = reply()
+                assert activated["previous"] == initial[0] and activated["revision"] != initial[0]
+                assert self.stable() == (activated["revision"], initial[1]) and path.read_bytes() == changed
+                emit("editor-revert", previous=initial[0], next=activated["revision"], preserved=True, rows=len(initial[1]))
+            finally:
+                watcher.terminate()
+                try:
+                    watcher.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    watcher.kill()
+
+    def mount_test(self, mode):
+        # This branch belongs to a private mount namespace made by unshare.
+        # Never mount into the namespace that started the check.
+        assert os.readlink("/proc/self/ns/mnt") != os.environ["R3_PARENT_MOUNT"]
+        assert os.geteuid() == 0
+        assert self.home.is_relative_to(WORK) and self.profile.resolve() == self.profile
+        if mode == "readonly":
+            private_mount(os.fsencode(self.profile), self.profile, None, MS_BIND, None)
+            private_mount(None, self.profile, None, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV, None)
+            assert os.statvfs(self.profile).f_flag & os.ST_RDONLY
+            msg = self.reject("layer", "hours", "add", WEEK)
+            assert "os error 30" in msg or "Read-only file system" in msg
+            return emit("readonly", error=msg)
+        # A real ENOSPC on an isolated 256 KiB tmpfs. Check the capacity
+        # and new mount before allocating a single block.
+        dst = self.home / "limited"
+        dst.mkdir(mode=0o700)
+        parent = dst.stat().st_dev
+        private_mount(b"tmpfs", dst, b"tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, b"size=256k,nr_inodes=64,mode=0700")
+        fs = os.statvfs(dst)
+        maximum = fs.f_blocks * fs.f_frsize
+        assert dst.stat().st_dev != parent and 0 < maximum <= 262144
+        with (dst / "filler").open("wb") as f:
+            os.posix_fallocate(f.fileno(), 0, maximum)
+        assert os.statvfs(dst).f_bavail == 0
+        export = self.reject("export", "hours", dst / "atlas.otpack")
+        backup = self.reject("backup", dst / "records.json")
+        assert all("os error 28" in msg or "No space left" in msg for msg in (export, backup)), (export, backup)
+        assert sorted(p.name for p in dst.iterdir()) == ["filler"]
+        (dst / "filler").unlink()
+        info = self.ok("export", "hours", dst / "atlas.otpack")
+        assert self.ok("inspect", dst / "atlas.otpack")["inspection"]["sha256"] == info["sha256"]
+        self.ok("backup", dst / "records.json")
+        assert len(json.loads((dst / "records.json").read_bytes())["records"]) == 6
+        full_write(self)
+        return emit("full", bytes=maximum, export=export, backup=backup, retry=True)
+
+    def storage(self):
+        before = self.stable()
+        for mode in ["readonly", "full"]:
+            env = dict(self.env, R3_PARENT_PID=str(os.getpid()), R3_PARENT_MOUNT=os.readlink("/proc/self/ns/mnt"))
+            exe = [
+                "/usr/bin/unshare",
+                "--user",
+                "--map-root-user",
+                "--mount",
+                "--propagation",
+                "private",
+                "--",
+                PYTHON,
+                str(HERE),
+                "--mount-test",
+                mode,
+                "--scratch",
+                str(self.home),
+            ]
+            r = subprocess.run(exe, cwd=ROOT, env=env, capture_output=True, text=True, timeout=65, check=False)
+            assert r.returncode == 0, (mode, r.stderr[-600:], r.stdout[:170])
+            for line in r.stdout.splitlines():
+                item = json.loads(line)
+                emit(item.pop("case"), **item)
+            assert self.stable() == before
+        self.ok("check", "hours")
+        assert self.ok("probe", "hours")["controls"] > 0
+        emit("storage-reopened", revision=before[0], rows=6, integrity="ok")
+
+    def memory(self):
+        before = self.stable()
+        # Constrain the child more strictly than its normal 512 MiB limit.
+        limited = subprocess.run(
+            [PYTHON, HERE, "--limited-probe"],
+            cwd=ROOT,
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=45,
+            check=False,
+        )
+        message = limited.stderr.decode(errors="replace").strip()
+        assert limited.returncode == 0, message[:250]
+        assert json.loads(limited.stdout)["controls"] > 0
+        assert "Pier plan" not in message and "Review the tide chart" not in message
+        assert self.stable() == before
+        retry = self.ok("probe", "hours")
+        assert retry["controls"] > 0
+        emit(
+            "memory",
+            limit_mib=384,
+            exit=limited.returncode,
+            message=message[-220:].replace(str(self.home), "$HOME"),
+            subsequent_controls=retry["controls"],
+            integrity="ok",
+        )
+
+        # Deny allocation of another worker stack on the disposable owner.
+        # Keep the first connection open and check the same owner afterwards.
+        with self.owner() as (child, first):
+            prior = resource.prlimit(child.pid, resource.RLIMIT_AS)
+            usage = Path(f"/proc/{child.pid}/status").read_text().splitlines()
+            ceiling = int(next(line.split()[1] for line in usage if line.startswith("VmSize:"))) * 1024
+
+            def connect():
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.settimeout(5)
+                    client.connect(str(self.runtime / "data"))
+                    frame(client, {"Hello": {"app": "hours", "version": 2}})
+                    assert receive(client)["Hello"][0]["checked_delivery"]
+
+            try:
+                resource.prlimit(child.pid, resource.RLIMIT_AS, (ceiling, prior[1]))
+                try:
+                    connect()
+                except (EOFError, ConnectionError):
+                    refused = True
+                else:
+                    refused = False
+            finally:
+                assert child.poll() is None
+                resource.prlimit(child.pid, resource.RLIMIT_AS, prior)
+            assert refused, "The additional worker fit within the original address space."
+            frame(first, {"Begin": None})
+            assert receive(first) == "Ack"
+            frame(first, "Rollback")
+            assert receive(first) == "Ack"
+            connect()
+        assert self.stable() == before
+        emit(
+            "owner-memory",
+            ceiling_bytes=ceiling,
+            allocation_refused=refused,
+            first_connection=True,
+            owner_survived=True,
+            new_connection=True,
+            integrity="ok",
+        )
+
+    @contextlib.contextmanager
+    def owner(self):
+        # Hold a shared lease before spawning a private, directly owned server.
+        with (self.runtime / "lease").open("a+b") as lease:
+            fcntl.flock(lease, fcntl.LOCK_SH)
+            ready, writer = socket.socketpair()
+            ready.settimeout(10)
+            with writer:
+                child = subprocess.Popen(
+                    [*self.command, "_owner"],
+                    cwd=ROOT,
+                    env=self.env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=writer,
+                    stderr=subprocess.PIPE,
+                )
+            try:
+                with ready:
+                    assert receive(ready, True)["Ok"]["protocol"] == 1
+                with socket.socket(socket.AF_UNIX) as sock:
+                    sock.settimeout(5)
+                    sock.connect(str(self.runtime / "data"))
+                    frame(sock, {"Hello": {"app": "hours", "version": 2}})
+                    assert receive(sock)["Hello"][0]["checked_delivery"]
+                    yield child, sock
+            finally:
+                fcntl.flock(lease, fcntl.LOCK_UN)
+                try:
+                    child.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+                child.stderr.close()
+
+    def crash(self):
+        before = self.stable()
+
+        def change(text):
+            return {"Change": {"kind": "Entry", "id": "monday", "fields": [["note", text]]}}
+
+        with self.owner() as (child, sock):
+            frame(sock, {"Begin": None})
+            assert receive(sock) == "Ack"
+            frame(sock, {"Edit": [change("Discarded staging"), None]})
+            assert receive(sock) == {"Edited": "monday"}
+            child.kill()
+            assert child.wait(timeout=5) == -signal.SIGKILL
+        assert self.stable() == before
+        emit("owner-before-commit", rows=6, revision=before[0], integrity="ok")
+        marker = "Completed once"
+        revision = self.sql("select seq from things where kind='Entry' and id='monday' and next is null")[0][0]
+        op = "r3-owner-ack"
+        request = {
+            "Apply": {
+                "request": {"operation": op, "cause": op, "actor": "person", "layer": ""},
+                "edits": [{"expected": revision, "change": change(marker), "reason": None}],
+                "preview": False,
+            }
+        }
+        with self.owner() as (child, sock):
+            frame(sock, request)
+
+            def committed():
+                return self.sql("select last from requests where operation=?", (op,))
+
+            receipt = wait_until(committed, 5)
+            # Preserve the lost acknowledgement by never reading the reply.
+            child.kill()
+            assert child.wait(timeout=5) == -signal.SIGKILL
+        with self.owner() as (child, sock):
+            frame(sock, request)
+            assert receive(sock) == {"Outcome": {"Accepted": ["monday"]}}
+            assert committed() == receipt
+        assert child.returncode == 0, child.returncode
+        assert self.sql(
+            "select count(*) from things where id='monday' and kind='Entry' and json_extract(body,'$.note')=?", (marker,)
+        ) == [(1,)]
+        after = self.stable()
+        assert after[0] == before[0] and len([1 for a, b in zip(before[1], after[1]) if a != b]) == 1
+        assert self.ok("probe", "hours")["controls"] > 0
+        emit("owner-after-commit", reply_recovered=True, committed_revision=receipt[0][0], exactly_once=True, integrity="ok")
+
+
+@contextlib.contextmanager
+def isolated_process(desktop, pid, binary):
+    # Pin the process before checking the executable and private desktop ID.
+    # A recycled PID or a different session must never receive a signal.
+    info = desktop.desktop()
+    assert info["OLO_TEST_DESKTOP_ID"]
+    assert Path(info["OLO_SOCKET"]).parent.resolve() == desktop.scratch / "run"
+    fd = os.pidfd_open(pid)
+    try:
+        proc = Path("/proc") / str(pid)
+        assert (proc / "exe").samefile(TARGET / PROFILE / binary)
+        env = (proc / "environ").read_bytes().split(b"\0")
+        assert b"OLO_TEST_DESKTOP_ID=" + info["OLO_TEST_DESKTOP_ID"].encode() in env
+        assert b"XDG_RUNTIME_DIR=" + os.fsencode(desktop.scratch / "run") in env
+        yield lambda sig: signal.pidfd_send_signal(fd, sig)
+    finally:
+        os.close(fd)
+
+
+def native(runner, out):
+    # Use the same launch, menu, tree and restart helpers as tools/dev/otalk.
+    fixtures = runpy.run_path(str(ROOT / "tools/dev/otalk"))
+    folder = runner.home / "test"
+    folder.mkdir()
+    s = fixtures["Session"](folder, out)
+    s.name = "faults"
+    s.env = clean(folder)
+    s.profile = runner.profile
+    s.failures = []
+    name = "hours"
+    total = "Week total"
+    phrase = "Review the tide chart, pier"
+
+    def note(nodes):
+        return next((n.get("value") for n in nodes if n.get("name") == "Note" and n["role"] == "TextInput"), None)
+
+    def intact(nodes):
+        return note(nodes) == phrase and any(n.get("name") == total and n.get("value") == "6 h 45" for n in nodes)
+
+    def grouped(nodes):
+        return intact(nodes) and any(n.get("name") == "Atlas total" and n.get("value") == "3 h 30" for n in nodes)
+
+    def status():
+        return json.loads((runner.profile / "hours/active.json").read_bytes())["revision"]
+
+    def capture(label, window, nodes):
+        f = window["frame"]
+        s.kit("shot", out / f"{label}.png", f["x"], f["y"], f["width"], f["height"])
+        (out / f"{label}.json").write_text(json.dumps(nodes, indent=2))
+
+    def publisher():
+        return subprocess.Popen(
+            [*runner.command, "layer", "hours", "add", str(WEEK)],
+            cwd=ROOT,
+            env=runner.env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+    def pending(child):
+        # This lock is taken just before the real windows vote on a checked draft.
+        def gate():
+            if child.poll() is not None:
+                raise RuntimeError(f"The publisher returned too early ({child.returncode}).")
+            with (runner.runtime / "launch-hours").open("rb") as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return True
+            return False
+
+        wait_until(gate, 20)
+        assert child.poll() is None
+
+    @contextlib.contextmanager
+    def suspended(window_signal):
+        def stopped():
+            status_file = Path(f"/proc/{s.pid}/status").read_text()
+            return any(row.startswith("State:") and "(stopped)" in row for row in status_file.splitlines())
+
+        window_signal(signal.SIGSTOP)
+        try:
+            wait_until(stopped, 3)
+            yield
+        finally:
+            window_signal(signal.SIGCONT)
+
+    try:
+        s.kit("start", "2560x1600", "--session", "--light", "--scale", "1", "--owner", os.getpid())
+        s.pid = int(s.kit("run", "otalk", "--profile", s.profile, "open", name).split()[-1])
+        win, nodes = s.wait(lambda n: note(n) == "Review the tide chart")
+        field = next(n for n in nodes if n.get("name") == "Note" and n.get("role") == "TextInput")
+        box = win["content"]
+        s.kit("click", round(box["x"] + field["x"] + field["width"] / 2), round(box["y"] + field["y"] + field["height"] / 2))
+        s.kit("key", 107)
+        s.kit("type", ", pier")
+        win, nodes = s.wait(intact)
+        capture("initial", win, nodes)
+        base, rows = runner.stable()
+        assert status() == base
+        with isolated_process(s, s.pid, "otalk") as window_signal:
+            for interrupt in (True, False):
+                child = None
+                try:
+                    with suspended(window_signal):
+                        child = publisher()
+                        pending(child)
+                        assert status() == base
+                        if interrupt:
+                            child.kill()
+                            assert child.wait(timeout=8) == -signal.SIGKILL
+                    stdout, stderr = child.communicate(timeout=50)
+                finally:
+                    if child is not None:
+                        with child:
+                            if child.poll() is None:
+                                child.kill()
+                if interrupt:
+                    assert status() == base and runner.records() == rows
+                    win, nodes = s.wait(intact)
+                    capture("publisher-died", win, nodes)
+                    emit("publisher-died", prior_complete=True, unsaved_text=True, revision=base)
+                else:
+                    assert child.returncode == 0, (child.returncode, stderr[-320:], stdout[:160])
+                    next_rev = json.loads(stdout)["revision"]
+                    assert status() == next_rev and next_rev != base
+                    win, nodes = s.wait(grouped)
+                    assert runner.records() == rows
+                    capture("resumed", win, nodes)
+                    emit("resumed", prior=base, current=next_rev, unsaved_text=True, integrity="ok")
+
+        old = s.server_pid()
+        assert old
+        with isolated_process(s, old, "olo-app-server") as server_signal:
+            server_signal(signal.SIGKILL)
+        win, nodes = s.wait(grouped, previous_server=old)
+        replacement = s.server_pid()
+        assert replacement and replacement != old and status() == next_rev
+        capture("display-reconnected", win, nodes)
+        emit("display-lost", restarted=True, unsaved_text=True, revision=next_rev)
+        win, nodes = s.reload(grouped)
+        assert status() == next_rev and runner.records() == rows
+        capture("reloaded", win, nodes)
+        emit("session-reload", reconnected=True, unsaved_text=True, integrity="ok")
+        # Interrupt only after the publisher replaces active.json. The
+        # remaining real window must settle on one whole revision.
+        app = runner.profile / "hours"
+        decisions = app / "decisions"
+        previous = set(decisions.iterdir())
+        interrupt_after(runner, app, lambda e: e == "active.json", "layer", "hours", "disable", "weekly-totals")
+
+        def decision():
+            return next((p for p in decisions.iterdir() if p not in previous and len(p.name) == 64), None)
+
+        receipt = wait_until(decision, 28)
+        outcome = receipt.read_text()
+        assert outcome in ("abort", "accept")
+        final_rev = next_rev if outcome == "abort" else receipt.name
+        wait_until(lambda: status() == final_rev, 15)
+
+        def repaired(nodes):
+            return intact(nodes) and (grouped(nodes) if outcome == "abort" else not grouped(nodes))
+
+        win, nodes = s.wait(repaired)
+        capture("settled-after-receipt", win, nodes)
+        assert runner.records() == rows and runner.ok("diagnose", "hours")["active_compiles"]
+        assert runner.ok("probe", "hours")["controls"] > 0
+        emit("publisher-after-receipt", decision=outcome, revision=final_rev, unsaved_text=True, integrity="ok")
+    finally:
+        try:
+            desk = s.scratch / "desks" / s.name
+            for log in ("otalk.log", "app_server.log"):
+                if (desk / log).exists():
+                    (out / log).write_bytes((desk / log).read_bytes()[-65536:])
+        finally:
+            s.kit("stop")
+
+
+def interrupt_after(runner, folder, match, *args, on_start=None):
+    # Watch only files inside this new profile. No delay estimates decide
+    # where to stop. Check the durable state again after the process exits.
+    assert folder.is_relative_to(runner.profile) and folder.resolve() == folder
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    if fd < 0:
+        raise OSError(ctypes.get_errno(), "inotify_init1")
+    try:
+        if libc.inotify_add_watch(fd, os.fsencode(folder), 0x80 | 0x100) < 0:
+            raise OSError(ctypes.get_errno(), "inotify_add_watch")
+        cmd = [*runner.command, *map(str, args)]
+        with subprocess.Popen(
+            cmd,
+            env=runner.env,
+            cwd=ROOT,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as child:
+            handle = os.pidfd_open(child.pid)
+            try:
+                if on_start:
+                    on_start(child)
+                deadline = time.monotonic() + 35
+                while True:
+                    readable, _, _ = select.select([fd, handle], [], [], max(0, deadline - time.monotonic()))
+                    if fd not in readable:
+                        if handle in readable:
+                            raise RuntimeError(f"The publisher exited before the expected write in {folder.name}.")
+                        raise TimeoutError(f"No expected write in {folder.name}")
+                    data = os.read(fd, 65536)
+                    i = 0
+                    while i < len(data):
+                        _, _, _, n = struct.unpack_from("iIII", data, i)
+                        i += 16
+                        entry = os.fsdecode(data[i : i + n].rstrip(b"\0"))
+                        i += n
+                        if match(entry):
+                            signal.pidfd_send_signal(handle, signal.SIGKILL)
+                            assert child.wait(timeout=5) == -signal.SIGKILL
+                            return entry
+            finally:
+                os.close(handle)
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+    finally:
+        os.close(fd)
+
+
+DRAFT_PHASES = ["draft", "checking", "ready", "waiting", "active"]
+
+
+def publication_writes(original, app):
+    # Read the stopped copy before any recovery code can change its files.
+    def added(folder, pattern):
+        prior = {p.name for p in (original / folder).glob(pattern)}
+        return [p for p in (app / folder).glob(pattern) if p.name not in prior]
+
+    assert len(added("objects", "?" * 64)) == 1
+    writes = ["source-object"]
+    journals = added("drafts", "*.json")
+    phases = []
+    if journals:
+        assert len(journals) == 1
+        phases = [event["phase"] for event in json.loads(journals[0].read_bytes())["events"]]
+        # Direct activation combines two pairs of events. A journal ending
+        # in Ready would leave an unexpected write outside this test.
+        assert len(phases) in (2, 4, 5) and phases == DRAFT_PHASES[: len(phases)], phases
+        writes.append("draft-and-checking")
+        if "waiting" in phases:
+            writes.append("ready-and-waiting")
+    if added("revisions", "*.json"):
+        writes.append("immutable-revision")
+    if (app / "layers/weekly-totals.otalk").is_file():
+        writes.append("personal-source")
+    if (app / "active.json").read_bytes() != (original / "active.json").read_bytes():
+        writes.append("active-receipt")
+    if phases and phases[-1] == "active":
+        writes.append("active")
+    return writes, phases
+
+
+def publication(runner):
+    initial = runner.stable()
+    expected = []
+    for kind, directory, match in [
+        ("source-object", "objects", lambda e: len(e) == 64),
+        ("draft-and-checking", "drafts", None),
+        ("ready-and-waiting", "drafts", None),
+        ("immutable-revision", "revisions", lambda e: e.endswith(".json")),
+        ("personal-source", "layers", lambda e: e == "weekly-totals.otalk"),
+        ("active-receipt", "", lambda e: e == "active.json"),
+        ("active", "drafts", None),
+    ]:
+        expected.append(kind)
+        folder = runner.home / kind
+        folder.mkdir()
+        copy = Run(folder)
+        shutil.copytree(runner.profile, copy.profile, ignore=shutil.ignore_patterns(".run"))
+        app = copy.profile / "hours"
+        watch = app / directory
+        if directory == "drafts":
+            phase = {"draft-and-checking": "checking", "ready-and-waiting": "waiting"}.get(kind, kind)
+            stop_at = DRAFT_PHASES.index(phase)
+
+            def match(name, watch=watch, stop_at=stop_at):
+                if not name.endswith(".json"):
+                    return False
+                latest = json.loads((watch / name).read_bytes())["events"][-1]["phase"]
+                # Stop on an overshoot too, then report it from the final files.
+                return DRAFT_PHASES.index(latest) >= stop_at
+
+        interrupt_after(copy, watch, match, "layer", "hours", "add", WEEK)
+        writes, phases = publication_writes(runner.profile / "hours", app)
+        if writes != expected:
+            emit(kind, result="inconclusive", writes=writes, journal=phases)
+            raise RuntimeError(f"Expected to stop at {kind}. Found {writes}.")
+        current = copy.stable()
+        assert initial[1] == current[1]
+        old = current[0] == initial[0]
+        assert old == ("active-receipt" not in writes)
+        status = copy.ok("status", "hours")
+        assert status["layers"] == ([] if old else ["weekly-totals"])
+        report = copy.ok("diagnose", "hours")
+        assert report["active_compiles"] and report["base_compiles"]
+        assert copy.ok("probe", "hours")["controls"] > 0
+        if old:
+            retry = copy.ok("layer", "hours", "add", WEEK)
+            assert retry["layers"] == ["weekly-totals"]
+        assert copy.ok("probe", "hours")["controls"] > 0
+        assert copy.records() == initial[1]
+        emit(kind, observed="previous" if old else "next", journal=phases, complete=True, checked=True, integrity="ok")
+
+
+def full_write(runner):
+    base = runner.home / "w"
+    base.mkdir()
+    private_mount(b"tmpfs", base, b"tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, b"size=4m,nr_inodes=2048,mode=0700")
+    assert base.stat().st_dev != runner.home.stat().st_dev
+    capacity = os.statvfs(base)
+    assert 0 < capacity.f_blocks * capacity.f_frsize <= 4 << 20
+    copy = Run(base)
+    shutil.copytree(runner.profile, copy.profile, ignore=shutil.ignore_patterns(".run"))
+    copy.runtime.mkdir(mode=0o700)
+    before = copy.records()
+    revision = copy.sql("select seq from things where kind='Entry' and id='monday' and next is null")[0][0]
+    body = "Progress note " * 4096
+    request = {
+        "Apply": {
+            "request": {"operation": "r3-full", "cause": "r3-full", "actor": "person", "layer": ""},
+            "edits": [
+                {
+                    "expected": revision,
+                    "change": {"Change": {"kind": "Entry", "id": "monday", "fields": [["note", body]]}},
+                    "reason": None,
+                }
+            ],
+            "preview": False,
+        }
+    }
+    with copy.owner() as (owner, socket):
+        free = os.statvfs(base)
+        remaining = free.f_bavail * free.f_frsize
+        assert 0 < remaining <= 4 << 20
+        with (base / "filler").open("wb") as file:
+            os.posix_fallocate(file.fileno(), 0, remaining)
+        assert os.statvfs(base).f_bavail == 0
+        frame(socket, request)
+        reply = receive(socket)
+        assert "Error" in reply and ("full" in reply["Error"].lower() or "space" in reply["Error"].lower()), str(reply)[:170]
+        (base / "filler").unlink()
+        assert copy.records() == before
+        assert copy.sql("select count(*) from requests where operation='r3-full'") == [(0,)]
+        frame(socket, request)
+        assert receive(socket) == {"Outcome": {"Accepted": ["monday"]}}
+    assert owner.returncode == 0
+    assert len([r for r in copy.records() if r[1] == "monday" and json.loads(r[2])["note"] == body]) == 1
+    emit("full-database", bytes=4 << 20, failed=reply["Error"], unchanged=True, retry=True, integrity="ok")
+
+
+def migration(runner):
+    # The first schema predates the shared revision counter and its two triggers.
+    initial = runner.stable()
+    for early in (True, False):
+        folder = runner.home / ("interrupted" if early else "upgraded")
+        folder.mkdir()
+        copy = Run(folder)
+        shutil.copytree(runner.profile, copy.profile, ignore=shutil.ignore_patterns(".run"))
+        copy.runtime.mkdir(mode=0o700)
+        with contextlib.closing(sqlite3.connect(copy.db)) as db:
+            assert db.execute("pragma user_version").fetchone() == (2,)
+            assert db.execute("pragma journal_mode=delete").fetchone() == ("delete",)
+            db.executescript(
+                "drop trigger shared_insert; drop trigger shared_remove; drop table shared_revision; pragma user_version=1;"
+            )
+        with (copy.runtime / "lease").open("a+b") as lease:
+            fcntl.flock(lease, fcntl.LOCK_SH)
+            if early:
+                # An existing SQLite reader holds the upgrade before commit.
+                # The migration can write its journal but cannot publish yet.
+                with contextlib.closing(sqlite3.connect(copy.db)) as reader:
+                    reader.execute("begin")
+                    assert reader.execute("pragma user_version").fetchone() == (1,)
+                    reader.execute("select id from apps").fetchall()
+                    interrupt_after(copy, copy.db.parent, lambda e: e == "records.sqlite3-journal", "_owner")
+            else:
+                interrupt_after(copy, copy.runtime, lambda e: e == "data", "_owner")
+        with contextlib.closing(sqlite3.connect(copy.db)) as db:
+            retained = db.execute("pragma user_version").fetchone()[0]
+            assert retained == (1 if early else 2), retained
+        assert copy.ok("probe", "hours")["controls"] > 0
+        assert copy.sql("pragma user_version") == [(2,)]
+        assert copy.sql(
+            "select count(*) from sqlite_master where name in ('shared_revision','shared_insert','shared_remove')"
+        ) == [(3,)]
+        assert copy.stable() == initial
+        emit("migration-journal" if early else "migration-complete", retained=retained, after_restart=2, integrity="ok", rows=6)
+
+
+def transfer(sender):
+    # Both ends are test children on IPv4 loopback with fresh test cards.
+    # Only a package of synthetic source is sent. The receiving profile is empty.
+    package = sender.home / "hours.otpack"
+    digest = sender.ok("export", "hours", package)["sha256"]
+    assert sender.ok("offer", package)["inspection"]["sha256"] == digest
+    first = sender.home / "source.card"
+    sender_id = sender.ok("card", "Source", first)["fingerprint"]
+    for phase in ("staging", "published"):
+        home = sender.home / phase
+        home.mkdir()
+        recipient = Run(home)
+        second = home / "receiver.card"
+        identity = recipient.ok("card", "Receiver", second)["fingerprint"]
+        sender.ok("pair", phase, second, identity)
+        recipient.ok("pair", "source", first, sender_id)
+        incoming = recipient.profile / ".sharing/inbox"
+        assert not recipient.ok("inbox")
+        listener = ["receive", "source", "127.0.0.1:0", digest]
+        send = None
+
+        def offer(receiver, phase=phase):
+            nonlocal send
+            assert select.select([receiver.stderr], [], [], 8)[0]
+            address = json.loads(receiver.stderr.readline())["listening"]
+            host, port = address.split(":")
+            assert host == "127.0.0.1" and 0 < int(port) < 65536
+            send = subprocess.Popen(
+                [*sender.command, "send", phase, address, str(package), digest],
+                cwd=ROOT,
+                env=sender.env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+
+        def match(name, phase=phase):
+            return name.startswith(".") if phase == "staging" else name == digest
+
+        try:
+            interrupt_after(recipient, incoming, match, *listener, on_start=offer)
+            reply, _ = send.communicate(timeout=12)
+            assert send.returncode in (0, 1)
+            if send.returncode == 0:
+                assert json.loads(reply)["sha256"] == digest
+            acknowledged = send.returncode == 0
+            inbox = recipient.ok("inbox")
+            assert len(inbox) == int(phase == "published"), (phase, len(inbox))
+            private = [p for p in incoming.iterdir() if p.name.startswith(".")]
+            # A retry must yield exactly one receipt, even after the first
+            # receiver published its file but lost the acknowledgement.
+            with subprocess.Popen(
+                [*recipient.command, *listener],
+                cwd=ROOT,
+                env=recipient.env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            ) as rx:
+                try:
+                    offer(rx)
+                    result, error = send.communicate(timeout=12)
+                    arrived, issue = rx.communicate(timeout=12)
+                    assert send.returncode == 0 and rx.returncode == 0, (error[-180:], issue[-180:])
+                finally:
+                    if rx.poll() is None:
+                        rx.kill()
+            duplicate = phase == "published"
+            for receipt in (json.loads(result), json.loads(arrived)):
+                assert receipt["duplicate"] == duplicate and receipt["sha256"] == digest
+            assert len(recipient.ok("inbox")) == 1
+            assert Path(recipient.ok("received", digest)).read_bytes() == package.read_bytes()
+            assert not recipient.ok("list")
+            residual = [p for p in incoming.iterdir() if p.name.startswith(".")]
+            total = sum(f.stat().st_size for p in residual for f in p.rglob("*") if f.is_file())
+            emit(
+                f"transfer-{phase}",
+                acknowledged=acknowledged,
+                duplicate=duplicate,
+                receipts=1,
+                installed=False,
+                hidden_staging_dirs=len(private),
+                after_retry=len(residual),
+                residual_bytes=total,
+            )
+            assert not residual, "An interrupted receive left files in the private inbox."
+        finally:
+            if send and send.poll() is None:
+                send.kill()
+                send.wait()
+
+
+def main():
+    global REPORT
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--case", choices=["storage", "memory", "crash", "migration", "transfer", "publication", "editor", "native", "all"], default="all"
+    )
+    parser.add_argument("--mount-test", choices=["readonly", "full"], help=argparse.SUPPRESS)
+    parser.add_argument("--scratch", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--out", type=Path, required=False)
+    parser.add_argument("--limited-probe", action="store_true", help=argparse.SUPPRESS)
+    a = parser.parse_args()
+    limits()
+    if a.limited_probe:
+        assert WORK.name.startswith("fc-")
+        limits(384)
+        os.execv(PROGRAM, [str(PROGRAM), "--profile", str(WORK / "p"), "probe", "hours"])
+    if a.mount_test:
+        assert a.scratch and a.scratch.resolve() == WORK and WORK.name.startswith("fc-")
+        assert os.getppid() == int(os.environ["R3_PARENT_PID"])
+        Run(a.scratch).mount_test(a.mount_test)
+        return
+    assert PROFILE in ("debug", "jato-dev", "release")
+    assert not a.scratch
+    assert os.geteuid() != 0 and PROGRAM.is_file() and (ROOT / "tools/dev/tsession").exists()
+    out = a.out.resolve() if a.out else Path(tempfile.mkdtemp(prefix="otalk-faults-", dir=WORK))
+    out.mkdir(exist_ok=True, parents=True)
+    assert not any(out.iterdir()), "Use a new evidence directory."
+    REPORT = out / "report.jsonl"
+    with PROGRAM.open("rb") as binary:
+        emit("binary", sha256=hashlib.file_digest(binary, "sha256").hexdigest(), out=str(out))
+    for name in ["storage", "memory", "crash", "migration", "publication", "editor", "native", "transfer"]:
+        if a.case not in (name, "all"):
+            continue
+        with tempfile.TemporaryDirectory(prefix="fc-", dir=WORK) as temp:
+            home = Path(temp)
+            runner = Run(home)
+            runner.ok("init", "atlas")
+            if name == "transfer":
+                transfer(runner)
+            elif name == "migration":
+                migration(runner)
+            elif name == "publication":
+                publication(runner)
+            elif name == "native":
+                native(runner, out)
+            else:
+                getattr(runner, name)()
+
+
+if __name__ == "__main__":
+    main()

@@ -38,9 +38,9 @@ pub(crate) enum Notice {
 }
 
 /// The room for the notice in the menu bar's line of a window `width` wide whose bar's titles
-/// end at `titles_end`: from a gap after them to the window's inset.
-fn line_room(width: f32, titles_end: f32) -> f32 {
-    (width - m::WINDOW_INSET - titles_end - m::SPACING).max(0.0)
+/// end at `titles_end`: from a gap after them to `inset` from the window's right.
+fn line_room(width: f32, titles_end: f32, inset: f32) -> f32 {
+    (width - inset - titles_end - m::SPACING).max(0.0)
 }
 
 /// Where a menu bar of `menus` ends its titles, from the window's left (as the kit's bar
@@ -101,11 +101,12 @@ impl Offers {
 
 impl ArmadaApp {
     /// The notice in a window `width` by `height` whose menu bar's titles end at
-    /// `titles_end` ([`titles_end`]): none while the settings read and save.
-    pub(crate) fn settings_notice(&self, width: f32, height: f32, titles_end: f32, cx: &mut Cx<Self>) -> Option<Notice> {
+    /// `titles_end` ([`titles_end`]), and the controls under it `inset` from its right: none
+    /// while the settings read and save.
+    pub(crate) fn settings_notice(&self, width: f32, height: f32, titles_end: f32, inset: f32, cx: &mut Cx<Self>) -> Option<Notice> {
         let said = self.settings_said()?;
-        Some(if height < ROW_UNDER && line_room(width, titles_end) >= LINE_LEAST {
-            self.notice_line(said, width, titles_end, cx)
+        Some(if height < ROW_UNDER && line_room(width, titles_end, inset) >= LINE_LEAST {
+            self.notice_line(said, width, titles_end, inset, cx)
         } else if height < ROW_UNDER || said.row {
             let (row, h) = self.notice_row(said, width, cx);
             Notice::Under(row, h)
@@ -237,11 +238,11 @@ impl ArmadaApp {
     /// the few words cut (whole in their tip, and as the alert's value to agents), and its
     /// buttons where they fit whole beside the title, else only in the whole. Its words go
     /// first, then its buttons; the title is cut only where the line hasn't room even for it.
-    fn notice_line(&self, said: Said, width: f32, titles_end: f32, cx: &mut Cx<Self>) -> Notice {
+    fn notice_line(&self, said: Said, width: f32, titles_end: f32, inset: f32, cx: &mut Cx<Self>) -> Notice {
         use olo_kit::{InteractiveElement as _, menu::BAR_HEIGHT, widgets::StringView};
         let p = theme::palette();
         let x = titles_end + m::SPACING;
-        let room = line_room(width, titles_end);
+        let room = line_room(width, titles_end, inset);
         let mark = if said.done { 0.0 } else { 8.0 + m::TIGHT };
         let title_w = f32::from(style::text_width(said.title.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))) + 1.0;
         let (labels, ringed) = said.offers.labels();

@@ -1,0 +1,350 @@
+#!/usr/bin/python3
+"""Test Hours upgrades, draft recovery and a rejected migration in private profiles.
+
+Run after building the packages used by tools/dev/otalk. The running app tests
+use a draft-only copy of Hours. Only the migration test uses the bundled Atlas
+records and their grants. No step changes the person's session or profile.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import tempfile
+import time
+
+
+dev = runpy.run_path(str(Path(__file__).with_name("otalk")))
+Session, PROGRAM, ROOT = dev["Session"], dev["PROGRAM"], dev["ROOT"]
+CURRENT = 4
+LIVE = {"direct": 1, "from-v2": 2, "recent": 3}
+CASES = (*LIVE, "cold", "layered", "failure")
+
+
+def require(ok, reason):
+    if not ok:
+        raise RuntimeError(reason)
+
+
+def draft_fixture(source, dest, version):
+    """Keep the shipped Draft, editor, week and controls. Remove reads and writes.
+
+    New package versions need independent grants. Test live updates here without
+    granting a synthetic publisher any access. Use the real app for data repair.
+    """
+    shutil.copytree(source, dest)
+    manifest = json.loads((dest / "manifest.json").read_text())
+    manifest.update(version=version, access=[], operations=[])
+    (dest / "manifest.json").write_text(json.dumps(manifest, indent=2))
+
+    app = (dest / "app.otalk").read_text()
+    app = app[:app.index("    needs ")] + app[app.index("    state monday"):]
+    app = app[:app.index("    offer action")] + app[app.index("    on key"):]
+    app = app.replace('                "s" => save()\n', '')
+    panel = "        Workspace() {\n"
+    require(app.count(panel) == 1, "Update the Hours panel in the draft fixture.")
+    app = app.replace(panel, panel + f'            Text("Hours version {version}", id: "release")\n')
+    if version == 1:
+        require("state draft: Draft? = none" in app, "Update the legacy draft fixture.")
+        app = app.replace("state draft: Draft? = none", 'keep draft: Draft? = none "Your unfinished entry and private note"')
+    (dest / "app.otalk").write_text(app)
+
+    entry = (dest / "entry.otalk").read_text()
+    opening = entry[:entry.index("fn fields")] + entry[entry.index("fn localTime"):entry.index("action save()")]
+    warning = entry[entry.index("fn shortWarning()"):entry.index("view form()")]
+    form = """view form() for line hours.entry {
+    if let d = draft { entryForm(d) }
+}
+
+"""
+    # Keep the project and time fields and the private note. The project
+    # picker and save actions need data the upgrade profile cannot read.
+    editor = entry[entry.index("view entryForm"):]
+    controls = editor[:editor.index("            if choosing {")] + "        }\n"
+    controls += editor[editor.index("        FieldRow("):editor.index("        ActionBar(")]
+    controls += """        ActionBar() {
+            Button("Discard", id: "discard-entry", press: () => { draft = none; message = "" })
+        }
+    }
+}
+
+"""
+    controls += editor[editor.index("view startField"):]
+    (dest / "entry.otalk").write_text(opening + warning + form + controls)
+
+    week = (dest / "week.otalk").read_text()
+    empty = "fn entries() -> List<Entry> for line hours.week { [] }\n\n"
+    week = week[:week.index("fn entries()")] + empty + week[week.index("// @id duration"):]
+    week = week.replace('Project.get(e.project)?.name ?? "Unavailable project"', '"Example project"')
+    # Reproduce the first two releases from the frozen third release.
+    if version < 3:
+        require("fn week(" in week and "in week(" in week, "Update the grouping fixture.")
+        week = week.replace("week(", "dailyGroups(")
+    if version == 1:
+        boundary = "let next = day.plus(days: 1).start"
+        require(boundary in week, "Update the day boundary fixture.")
+        week = week.replace(boundary, "let next = day.start + 24h")
+    (dest / "week.otalk").write_text(week)
+    (dest / "checks.otalk").write_text("""check hours.draft "Keep the text while resizing." {
+    click("New Entry")
+    fill("Note", with: "The pier")
+    resize(700, 580)
+    expect screen.text("Note") == "The pier"
+}
+""")
+    spec = (dest / "spec.md").read_text().splitlines()
+    (dest / "spec.md").write_text("\n".join(line for line in spec if "{hours.open}" not in line) + "\n")
+
+
+def layer(key, label):
+    info = dict(id=key, name=label, app="hours", origin="probe", version=1, host=[1, 1], base=[1, CURRENT])
+    return f"""// @layer {json.dumps(info)}
+// @after summary
+Text("{label}", id: "{key}") for line hours.{key}
+// @spec
+- Show “{label}” next to the entry controls. {{hours.{key}}}
+// @checks
+check hours.{key} "Read the new label." {{
+    expect screen.has("{label}")
+}}
+"""
+
+
+class Upgrade(Session):
+    def save(self, name, body):
+        (self.out / f"{name}.json").write_text(json.dumps(body, indent=2))
+
+    def expect(self, *labels):
+        def visible(nodes):
+            values = {n.get(prop, "") for n in nodes for prop in ("name", "value")}
+            return all(label in values for label in labels)
+
+        return self.wait(visible)
+
+    def click(self, name):
+        window, nodes = self.expect(name)
+        item = next(n for n in nodes if n.get("name") == name and n["role"] in ("Button", "TextInput"))
+        frame = window["content"]
+        self.kit("click", round(frame["x"] + item["x"] + item["width"] / 2),
+                 round(frame["y"] + item["y"] + item["height"] / 2))
+
+    def fill(self, name, value):
+        self.click(name)
+        self.kit("key", 29, 30)  # Ctrl+A
+        self.ipc("insert_text", text=value)
+        self.expect(value)
+
+    def opening(self):
+        start = self.kit("run", "otalk", "--profile", self.profile, "open", "hours")
+        self.pid = int(start.split()[-1])
+        self.wait(lambda nodes: len(nodes) > 5)
+
+    def close(self):
+        require(self.menu(invoke="close")["ok"], "Hours refused to close.")
+        until = time.monotonic() + 20
+        while self.windows() and time.monotonic() < until:
+            time.sleep(0.05)
+        require(not self.windows(), "Hours did not close.")
+
+    def client(self, op, *, success=True, **kwargs):
+        request = dict(version=1, id="upgrade-" + op, op=op, app="hours", **kwargs)
+        response = self.cli("client", data=json.dumps(request) + "\n")
+        self.save(op, response)
+        require(response["ok"] == success, f"Unexpected result for {op}. See {op}.json.")
+        return response
+
+    def rejected(self, name, *args, message=None):
+        result = subprocess.run([PROGRAM, "--profile", self.profile, *args], cwd=ROOT, env=self.env,
+                                capture_output=True, text=True, timeout=120)
+        (self.out / f"{name}.txt").write_text(result.stdout + result.stderr)
+        require(result.returncode and json.loads(result.stderr)["ok"] is False,
+                f"{args[0]} did not reject this change. See {name}.txt.")
+        if message:
+            require(message in result.stderr, f"Unexpected reason for rejection. See {name}.txt.")
+
+    def initial(self, version):
+        self.save("installed", self.cli("install", self.packages[version]))
+        self.opening()
+        self.capture("initial", *self.expect(f"Hours version {version}"))
+        self.click("New Entry")
+        self.fill("Project", "Estuary")
+        self.fill("Note", "Draft on the pier")
+        self.capture("before", *self.expect("Estuary", "Draft on the pier"))
+
+    def live(self, version):
+        self.initial(version)
+        base = self.client("discover")["revision"]
+        edit = dict(edit="write", path="layers/pending.otalk", text=layer("pending", "Preview only"))
+        check = dict(rule="hours.pending", name="Read the new label.", assertion='screen.has("Preview only")')
+        change = self.client("batch", base=base, edits=[edit], expect=[check])["result"]
+        require(change["valid"], "The pending change failed its checks. See batch.json.")
+        draft = change["draft"]
+        preview = self.client("preview", base=base, draft=draft)
+        require("Preview only" in json.dumps(preview["result"]["after"]["view"]), "Missing preview label.")
+        require("Draft on the pier" not in json.dumps(preview), "Live draft text appeared in the preview.")
+        side = self.cli("compare", "hours", draft)
+        try:
+            self.save("side", side)
+            require(side["base"] == base and side["draft"] == draft, "Wrong revision in the comparison.")
+            self.fill("Note", "Draft updated during preview")
+            update = self.cli("update", self.packages[CURRENT])
+            self.save("updated", update)
+            require(update["previous"] == base and update["version"] == CURRENT, "Wrong upgrade path.")
+            self.capture("after", *self.expect(f"Hours version {CURRENT}", "Estuary", "Draft updated during preview"))
+            rejected = self.client("apply", success=False, base=base, draft=draft)
+            require(rejected["error"]["code"] == "conflict" and rejected["revision"] == update["revision"],
+                    "The pending proposal should conflict with the installed version.")
+            _, nodes = self.expect(f"Hours version {CURRENT}", "Draft updated during preview")
+            require("Preview only" not in json.dumps(nodes), "The pending change reached the running app.")
+        finally:
+            self.cli("stop-preview", side["screen"])
+        self.close()
+        self.opening()
+        self.capture("reopened", *self.expect(f"Hours version {CURRENT}", "Estuary", "Draft updated during preview"))
+
+    def cold(self, layered):
+        self.initial(1)
+        self.close()
+        # A legacy installation may have the keep but no recent window snapshot.
+        saved = self.profile / "hours" / "window-drafts"
+        if saved.is_dir():
+            saved.rename(self.scratch / "old-snapshots")
+        if layered:
+            self.save("second", self.cli("update", self.packages[2]))
+            self.save("third", self.cli("update", self.packages[3]))
+        self.save("updated", self.cli("update", self.packages[CURRENT]))
+        expected = [f"Hours version {CURRENT}", "Estuary", "Draft on the pier"]
+        if layered:
+            path = self.scratch / "caption.otalk"
+            path.write_text(layer("caption", "My layer"))
+            self.save("layer", self.cli("layer", "hours", "add", path))
+            expected.append("My layer")
+        require(not list(saved.glob("*.json")), "A window snapshot appeared before the first launch.")
+        self.opening()
+        self.capture("after", *self.expect(*expected))
+        self.close()
+        self.opening()
+        self.capture("reopened", *self.expect(*expected))
+
+    def failure(self):
+        self.cli("init", "atlas")
+        initial = self.cli("status", "hours")
+        self.save("installed", initial)
+        self.cli("backup", self.out / "original.json")
+        self.opening()
+        self.expect("6 h 45")
+        self.click("New Entry")
+        self.fill("Project", "Atlas")
+        self.fill("Start", "2026-12-25 10:00")
+        self.fill("End", "2026-12-25 10:30")
+        self.fill("Note", "Retain the new survey")
+        self.click("Save Entry")
+        expected = ("7 h 15", "Retain the new survey")
+        self.capture("newer-record", *self.expect(*expected))
+        self.cli("backup", self.out / "newer.json")
+
+        # This rule passes every shipped check. Only the newest entry breaks it.
+        broken = self.scratch / "incompatible"
+        shutil.copytree(self.full, broken)
+        manifest = broken / "manifest.json"
+        info = json.loads(manifest.read_text())
+        info["version"] += 1
+        manifest.write_text(json.dumps(info, indent=2))
+        path = broken / "app.otalk"
+        rule = '    must note != "Retain the new survey" because "The new rule conflicts with an existing entry."'
+        source = path.read_text().replace("    must end > start", rule + "\n    must end > start")
+        path.write_text(source)
+        self.save("source-checks", self.cli("check-source", broken))
+        edit = dict(edit="write", path="app.otalk", text=source)
+        change = self.client("batch", base=initial["revision"], edits=[edit])["result"]
+        require(change["valid"], "The candidate must compile and pass its source checks.")
+        self.rejected("migration", "migration", "hours", change["draft"], message="does not fit the installed records")
+        self.rejected("update-error", "update", broken)
+        now = self.cli("status", "hours")
+        self.save("after-failure", now)
+        require(now["revision"] == initial["revision"], "The failed migration changed the active revision.")
+        decision = now["decision"]
+        require(now["generation"] > initial["generation"] and decision["phase"] == "reverted"
+                and decision["revision"] and decision["revision"] != initial["revision"],
+                "The incompatible candidate did not reach a live switch and rollback.")
+
+        def backup(name):
+            return json.loads((self.out / f"{name}.json").read_text())
+
+        self.cli("backup", self.out / "after.json")
+        require(backup("newer") == backup("after"), "The failed update changed records.")
+        self.rejected("older-restore", "restore", self.out / "original.json", message="already has this ID")
+        self.cli("backup", self.out / "after-old-restore.json")
+        require(backup("newer") == backup("after-old-restore"), "The older backup changed newer records.")
+        self.close()
+        self.opening()
+        self.capture("reopened", *self.expect(*expected))
+        self.close()
+
+        self.profile = self.scratch / "restored"
+        self.cli("init", "blank")
+        self.save("restore", self.cli("restore", self.out / "newer.json"))
+        self.cli("backup", self.out / "restored.json")
+
+        def rows(name):
+            return {(r["kind"], r["id"]): r["body"] for r in backup(name)["records"]}
+
+        require(len(rows("original")) == 6 and len(rows("newer")) == 7, "Unexpected Atlas fixture size.")
+        require(rows("restored") == rows("newer"), "The clean profile lost record IDs or values.")
+        self.opening()
+        self.capture("restored", *self.expect(*expected))
+
+    def exercise(self, case):
+        self.failures = []
+        self.env.update(OLO_DATA=str(ROOT / "data"), OLO_LANGUAGE="en")
+        folder = self.scratch / "samples"
+        self.cli("samples", folder)
+        self.full = folder / "apps" / "hours"
+        require(json.loads((self.full / "manifest.json").read_text())["version"] == CURRENT,
+                "Add the new Hours release to the upgrade cases.")
+        if case != "failure":
+            previous = ROOT / "crates/otalk-examples/history/hours-v3"
+            self.packages = {v: self.scratch / f"hours-v{v}" for v in range(1, CURRENT + 1)}
+            for version, path in self.packages.items():
+                draft_fixture(self.full if version == CURRENT else previous, path, version)
+        try:
+            self.kit("start", "2560x1600", "--session", "--owner", os.getpid())
+            self.appearance("light")
+            self.kit("scale", 2)
+            if case in LIVE:
+                self.live(LIVE[case])
+            elif case in ("cold", "layered"):
+                self.cold(case == "layered")
+            else:
+                self.failure()
+            require(not self.failures, f"Review the pictures and reports for {self.failures}.")
+        finally:
+            self.kit("stop")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, help="new directory for pictures, trees and reports")
+    parser.add_argument("--case", action="append", choices=CASES, help="run only this case, repeat for several")
+    args = parser.parse_args()
+    if not PROGRAM.is_file():
+        parser.error(f"Build {PROGRAM} first or run tools/dev/otalk --build.")
+    if args.out:
+        out = args.out.resolve()
+        out.mkdir(mode=0o700)
+    else:
+        out = Path(tempfile.mkdtemp(prefix="otalk-upgrade-", dir="/var/tmp"))
+    print(f"Reports and pictures in {out}", flush=True)
+    for case in dict.fromkeys(args.case or CASES):
+        report = out / case
+        report.mkdir(mode=0o700)
+        with tempfile.TemporaryDirectory(prefix="ot-up-", dir="/var/tmp") as scratch:
+            Upgrade(Path(scratch), report).exercise(case)
+        print(f"{case} passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()

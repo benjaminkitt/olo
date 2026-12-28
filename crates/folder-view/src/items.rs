@@ -863,15 +863,18 @@ pub struct Rename {
     pub path: PathBuf,
     pub field: Child<TextField>,
     link: bool,
+    launcher_generation: Option<u64>,
 }
 
 impl Rename {
     /// Starts editing `path`'s name, its name up to its extension
     /// selected (".txt" rarely changes); the field has the keyboard.
-    /// `shown` is the name the item shows when that differs from its
-    /// file's name (a launcher's application name, which is what gets
-    /// edited). It starts with all of that name selected.
-    pub fn new<V: View>(path: PathBuf, link: bool, shown: Option<&str>, cx: &mut Cx<V>) -> Rename {
+    /// A trusted launcher edits the application's whole name.
+    pub fn new<V: View>(path: PathBuf, entry: Option<&Entry>, cx: &mut Cx<V>) -> Rename {
+        let link = entry.is_some_and(|e| e.is_link);
+        let shown = entry.and_then(Entry::active_launcher).and_then(|l| l.application_name());
+        let may_switch = crate::launchers::may_be(&path) && entry.and_then(|e| e.launcher.as_ref()).is_none_or(|l| l.entry.is_otalk());
+        let launcher_generation = may_switch.then(olo_xdg::experimental::generation);
         let name = shown.map_or_else(|| fs::leaf_name(&path), str::to_owned);
         let stem = match name.rfind('.') {
             Some(i) if i > 0 && shown.is_none() => i,
@@ -883,7 +886,12 @@ impl Rename {
             f.set_selection(0..stem, cx);
         });
         field.focus(cx);
-        Rename { path, field, link }
+        Rename { path, field, link, launcher_generation }
+    }
+
+    /// Changing OTalk can switch Edit Name between the file and the app.
+    pub fn target_changed(&self) -> bool {
+        self.launcher_generation.is_some_and(|was| was != olo_xdg::experimental::generation())
     }
 
     pub fn text(&self, cx: &WindowCx) -> String {

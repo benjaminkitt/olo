@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -28,8 +29,19 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR", "/var/tmp")) as sc
     for folder, package, _ in scripts:
         manifest += f'[[bin]]\nname="{package}"\npath={json.dumps(str(repo / folder / "build.rs"))}\n'
     (work / "Cargo.toml").write_text(manifest)
-    subprocess.run(["jato", "build", "--manifest-path", work / "Cargo.toml", "--target-dir", work / "target"],
-                   cwd=repo, env=dict(os.environ, JATO_CACHE_DIR=str(work / "scripts-cache")), check=True)
+    runner = ["jato", "dev", "build"] if shutil.which("jato") else ["cargo", "build"]
+    # Jato dev chooses its own target. Direct Cargo uses this scratch folder.
+    env = dict(os.environ, JATO_CACHE_DIR=str(work / "scripts-cache"), CARGO_TARGET_DIR=str(work / "target"))
+    built = subprocess.run([*runner, "--manifest-path", work / "Cargo.toml", "--message-format=json-render-diagnostics"],
+                           cwd=repo, env=env, check=True, stdout=subprocess.PIPE, text=True)
+    executables = {}
+    for line in built.stdout.splitlines():
+        message = json.loads(line)
+        if message.get("reason") == "compiler-artifact" and message.get("executable"):
+            executables[message["target"]["name"]] = message["executable"]
+    for _, package, _ in scripts:
+        if package not in executables or not Path(executables[package]).is_file():
+            raise SystemExit(f"The build produced no executable for {package}")
 
     (work / "zig").write_text("#!/bin/sh\nexit 0\n")
     nested = work / "nested"
@@ -72,7 +84,7 @@ if os.environ["CASE"] == "built":
         seen.write_text("")
         env = dict(os.environ, PATH=str(work), CARGO=str(nested), OUT_DIR=str(out), CASE=case, XDG_CACHE_HOME=str(cache), ZIG_SEEN=str(seen))
         env.pop(prefix + "_SKIP", None)
-        result = subprocess.run([work / "target/debug" / package], env=env, cwd=work, capture_output=True, text=True)
+        result = subprocess.run([executables[package]], env=env, cwd=work, capture_output=True, text=True)
         builds = [json.loads(line) for line in seen.read_text().splitlines()]
         found = set()
         for build in builds:
@@ -111,8 +123,7 @@ if os.environ["CASE"] == "built":
 
     # Run the DiskBackup script under plain Cargo, with the real include_bytes!
     # calls and the empty files used for a local check. Keep the target
-    # across runs so Cargo itself decides Fresh/Dirty and replaces lost files
-    # (an empty Jato cache intentionally forces a fingerprint recheck).
+    # across runs so Cargo itself decides Fresh/Dirty and replaces lost files.
     package = work / "check/diskbackup-host"
     package.mkdir(parents=True)
     (work / "crates").symlink_to(repo / "crates")

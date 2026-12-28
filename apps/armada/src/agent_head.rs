@@ -164,6 +164,10 @@ impl ArmadaApp {
         if lock.is_some() {
             left -= SMALL_BUTTON_HEIGHT + m::TIGHT;
         }
+        let count = self.messages_at_head(cx);
+        if let Some((_, w)) = &count {
+            left -= w + m::TIGHT;
+        }
         let mut below = Vec::new();
         let mut beside = Vec::new();
         let state_w = label_width(&state, style::PLAIN_SIZE, FontWeight::NORMAL);
@@ -210,7 +214,8 @@ impl ArmadaApp {
             word = word.wrap(true);
         }
         row = row.child(div().w(px(state_w.min(available))).child(word)).children(beside.into_iter().map(caution_state));
-        let typing = compact.then(|| people::typing_here(self.people.typing(&agent.tree_id, &agent.handle))).flatten();
+        row = row.children(count.map(|(count, _)| count));
+        let typing = (compact && !self.messages_say_typing()).then(|| people::typing_here(self.people.typing(&agent.tree_id, &agent.handle))).flatten();
         let here = self.people.on_agent(&agent.tree_id, &agent.handle);
         let mut spare = left - name_w - state_w - m::TIGHT;
         if let Some(said) = typing {
@@ -245,10 +250,8 @@ impl ArmadaApp {
 
     pub(super) fn agent_head(&self, agent: &AgentView, width: f32, compact: bool, cx: &mut Cx<Self>) -> Element {
         let under_name = 8.0 + m::TIGHT + if self.back_in_page() { m::CONTROL_HEIGHT + m::TIGHT } else { 0.0 };
-        // When the tab panel folds away, only the workspace padding remains.
-        let inset = m::WINDOW_INSET - m::SPACING;
-        let room = width - under_name - inset;
-        let head = div().flex().flex_col().gap(px(m::TIGHT)).w_full().pr(px(inset)).child(self.heading(agent, room, compact, cx));
+        let room = width - under_name;
+        let head = div().flex().flex_col().gap(px(m::TIGHT)).w_full().child(self.heading(agent, room, compact, cx));
         if compact {
             return head.into_element();
         }
@@ -743,6 +746,10 @@ impl ArmadaApp {
         let name = label_width(&agent.handle, style::PLAIN_SIZE, FontWeight::BOLD).min((room * 0.15).max(48.0));
         room -= name + m::TIGHT;
         row = row.child(div().w(px(name)).flex_shrink_0().child(StringView::new(agent.handle.clone()).bold(true).cut(true).height(HEAD_ROW)));
+        if let Some((count, w)) = self.messages_at_head(cx) {
+            row = row.child(count);
+            room -= w + m::TIGHT;
+        }
         if let Some(history) = &agent.refused {
             room -= olo_kit::widgets::button_width_of(refusal_label(history), true) + m::TIGHT;
             row = row.child(refusals(history, cx));

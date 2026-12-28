@@ -726,9 +726,11 @@ impl ArmadaEngine {
                 ended.why
             );
         }
-        self.clear_viewers(conn);
         self.ports_left(conn);
         self.people.left(conn);
+        // Retire the channel before clearing its visits. A job request
+        // that gets the viewer lock next must see the channel is gone.
+        self.clear_viewers(conn);
         self.sources_places_changed();
     }
 

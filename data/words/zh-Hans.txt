@@ -130,8 +130,14 @@ other: 另有 {n} 项
 1 extent
 1 个分段
 
+1 ended job it asked for: its record and its log
+1 个由它发起、已结束的作业：记录和日志
+
 1 failed
 1 项失败
+
+1 file on its pins: it goes (the pins stay)
+它的置顶上的 1 个文件：会被删除（置顶保留）
 
 1 hour
 1 小时
@@ -139,11 +145,17 @@ other: 另有 {n} 项
 1 hour before
 1 小时前
 
+1 message it was never given, shown in Activity as not delivered
+1 条它从未收到的消息，在活动中显示为未送达
+
 1 minute
 1 分钟
 
 1 needs you
 1 个需要你处理
+
+1 of its pins stops updating itself: its source goes (the pin stays, as it is)
+它的 1 个置顶不再自动更新：来源会被删除（置顶保持原样）
 
 1 request running
 1 个请求运行中
@@ -288,6 +300,9 @@ other: 另有 {n} 项
 
 256 MB a screen
 每个屏幕 256 MB
+
+256-bit XChaCha20-Poly1305 + Argon2id across Passwords, Secrets, Token Manager, Preferences, and DiskBackup; SHA-512 release checksums.
+Passwords、Secrets、Token Manager、偏好设置和 DiskBackup 使用 256 位 XChaCha20-Poly1305 和 Argon2id；发布版本使用 SHA-512 校验和。
 
 26 weeks
 26 周
@@ -462,6 +477,9 @@ A battery kept full wears faster: for a computer that's mostly plugged in.
 
 A board's lanes are the list's sections, one for each stage of the work, and last what's done. Drag to-dos between them.
 看板上的每一列都是列表中的一个分组，对应一个工作阶段。最后一列放已完成的任务。拖动任务即可将它移到另一列。
+
+A browser policy explicitly sets PostQuantumKeyAgreementEnabled to false, downgrading HTTPS connections in Chrome/Chromium to classical X25519. Writing Olo's managed policy restores ML-KEM hybrid TLS key exchange.
+某个浏览器策略将 PostQuantumKeyAgreementEnabled 设为 false，使 Chrome/Chromium 的 HTTPS 连接只能使用传统的 X25519。写入 Olo 的托管策略可恢复 ML-KEM 混合 TLS 密钥交换。
 
 A build of Olo is running. Olo upgrades once it finishes. Click to open Software Update.
 Olo 正在构建中。完成后将自动升级。点击打开软件更新。
@@ -645,6 +663,9 @@ A program that asks for more may have as many as this host’s own settings give
 
 A project needs a folder on the host.
 项目需要主机上的一个文件夹。
+
+A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
+已有录制正在进行。\n\nOlo 一次只进行一项录制。要开始另一项，请先在“录制…”菜单中选取“停止录制”。
 
 A red dot beside a window’s or a tab’s name says something there is unread.
 窗口或标签页名称旁的红点表示那里有未读内容。
@@ -958,6 +979,9 @@ Add a Google Account…
 Add a Kind
 添加类型
 
+Add a Receiver…
+添加接收器…
+
 Add a Second Key
 添加第二个按键
 
@@ -1021,8 +1045,14 @@ Added By
 Added by a busy line
 线路繁忙增加的延迟
 
+Added to menus
+已添加到菜单
+
 Added turned off.
 已添加，尚未启用。
+
+Added {}.
+已添加 {}。
 
 Added “{}” to the Vault.
 已将“{}”添加到保险库。
@@ -1219,11 +1249,11 @@ Agents stop being able to read it from the Vault, and an SSH key in it stops sig
 Agree
 同意
 
-AirPlay
-AirPlay
+AirPlay & Chromecast
+AirPlay 和 Chromecast
 
-AirPlay Preferences…
-AirPlay 偏好设置…
+AirPlay & Chromecast Preferences…
+AirPlay 和 Chromecast 偏好设置…
 
 AirPlay Settings…
 AirPlay 设置…
@@ -1389,6 +1419,9 @@ Allow {} to add “{}” to {}?
 
 Allow {} to change “{}” in {}?
 允许{0}更改{2}中的“{1}”吗？
+
+Allow {} to control this computer?
+允许 {} 控制这台电脑吗？
 
 Allow {} to delete “{}” from {}?
 允许{0}从{2}中删除“{1}”吗？
@@ -1563,6 +1596,9 @@ Always light
 
 Always on Top
 置顶
+
+An SSH key uses a weak legacy algorithm
+有一个 SSH 密钥使用较弱的旧算法
 
 An account can answer again.
 已有账户恢复可用。
@@ -1848,6 +1884,9 @@ AppImages
 
 Appearance
 外观
+
+Apple AirPlay & AirPods BLE
+Apple AirPlay 和 AirPods（BLE）
 
 Apple {} GPU
 Apple {} GPU
@@ -3121,6 +3160,9 @@ Can’t sign in
 Cap unwritten data in memory
 限制内存中未写入的数据
 
+Caps Lock
+Caps Lock
+
 Caps Lock is another Control key
 将 Caps Lock 用作额外的 Control 键
 
@@ -3222,6 +3264,12 @@ Changed both here and in 1Password: 1Password’s version replaces it here, and 
 
 Changed by {} {}
 {} 于{}更改
+
+Changed elsewhere to “{}”.
+已在别处更改为“{}”。
+
+Changed elsewhere while you were editing.
+在您编辑时已在别处更改。
 
 Changed elsewhere: Cancel to see it.
 已在别处更改：取消即可查看。
@@ -3514,6 +3562,9 @@ Chosen outside dnf
 Chosen: {} takes it up at its next start.
 已选择：{} 下次启动时将继续它。
 
+Chrome Extensions (CRX3) & Telegram
+Chrome 扩展程序（CRX3）和 Telegram
+
 Chrome Olo Starts
 Olo 启动的 Chrome
 
@@ -3535,6 +3586,12 @@ Chrome couldn’t be put on the host. Screens work without it.
 Chrome holds it, as it may be harmful: keep it or delete it in Chrome’s Downloads.
 Chrome 已暂扣此文件，因为它可能有害。可在 Chrome 的“下载内容”中选择保留或删除。
 
+Chrome/Chromium already negotiates ML-KEM hybrid TLS by default; installing Olo's managed policy locks PostQuantumKeyAgreementEnabled on so it cannot silently turn off if an experiment flag resets.
+Chrome/Chromium 默认已使用 ML-KEM 混合 TLS。Olo 的托管策略会锁定 PostQuantumKeyAgreementEnabled，即使实验标志被重置也不会关闭。
+
+Chrome/Chromium post-quantum TLS policy isn't locked on
+Chrome/Chromium 的后量子 TLS 未锁定为启用
+
 Chrome: Bookmarks and History
 Chrome：书签和历史记录
 
@@ -3549,6 +3606,9 @@ Chrome：标签页和窗口
 
 Chrome: View
 Chrome：显示
+
+Chromecast
+Chromecast
 
 City or region
 城市或地区
@@ -3596,7 +3656,10 @@ Claude Code and Codex use their own sign-ins while it’s off. Nothing is resta
 关闭期间，Claude Code 和 Codex 使用各自的登录。不会重启任何东西。
 
 Clean Up
-清理
+整理
+
+Clean Up All
+全部整理
 
 Clean Up Microphone Sound
 净化麦克风声音
@@ -4459,6 +4522,9 @@ Couldn’t Paste the Picture
 Couldn’t Read Project
 无法读取项目
 
+Couldn’t Read the Messages
+无法读取消息
+
 Couldn’t Sign In to {}@{}
 无法登录 {}@{}
 
@@ -5083,6 +5149,9 @@ Delete “{}” for good? Its attached files can’t come back.
 Delete “{}”? Edit ▸ Undo makes it again until Passwords locks.
 删除“{}”吗？在 Passwords 锁定前，仍可通过“编辑 ▸ 撤销”恢复。
 
+Deleted elsewhere. Add saves it as a new item.
+已在别处删除。“添加”会将其保存为新项目。
+
 Deleted in 1Password
 已在 1Password 中删除
 
@@ -5311,8 +5380,11 @@ Discard
 Discard Recording
 丢弃录制内容
 
-Discard the changes to this item?
-丢弃对此项的更改吗？
+Discard the changes to “{}”?
+丢弃对“{}”的更改吗？
+
+Discard the new item?
+丢弃新项目吗？
 
 Disconnect
 断开连接
@@ -5494,6 +5566,9 @@ Documentation
 Documents
 文档
 
+Does nothing
+无操作
+
 Does “{}” show this number?
 “{}”上显示的是这个号码吗？
 
@@ -5527,11 +5602,17 @@ Done.
 Done: {}
 已完成：{}
 
+Don’t Allow
+不允许
+
 Don’t Cancel
 不取消
 
 Don’t Make It
 不创建
+
+Don’t Reply to {}
+不回复 {}
 
 Don’t Save
 不保存
@@ -5956,6 +6037,9 @@ Emptying the Trash
 Enable Screen Saver
 启用屏幕保护程序
 
+Enable opportunistic DNS-over-TLS in systemd-resolved (optional).
+在 systemd-resolved 中启用机会性 DNS over TLS（可选）。
+
 Enable systemd lingering for {}
 为 {} 启用 systemd lingering
 
@@ -5970,6 +6054,9 @@ Encode on:
 
 Encrypt it with a passphrase
 使用口令加密
+
+Encrypted volume {} uses 128-bit effective symmetric strength (64-bit post-quantum Grover security). Back up with Olo DiskBackup first, then follow the Transition Wizard's offline AES-256-XTS re-encryption guide.
+加密卷 {} 的有效对称强度为 128 位（面对量子 Grover 算法时为 64 位）。请先用 Olo DiskBackup 备份，再按照迁移助手中的说明离线重新加密为 AES-256-XTS。
 
 End
 结束
@@ -6015,6 +6102,9 @@ Ends a turn going on; Codex’s windows reconnect.
 
 Ends:
 结束：
+
+Enforces strong ciphers and post-quantum ML-KEM / ML-DSA across OpenSSL, GnuTLS, NSS, and OpenSSH.
+在 OpenSSL、GnuTLS、NSS 和 OpenSSH 中强制使用强加密以及后量子算法 ML-KEM 和 ML-DSA。
 
 English (Australia)
 英语（澳大利亚）
@@ -6135,6 +6225,9 @@ Esc clears the search
 
 Esc closes
 按 Esc 关闭
+
+Escape
+Escape
 
 Ethernet
 Ethernet
@@ -6316,6 +6409,12 @@ Everything Else
 Everything else's brightness
 其他内容的亮度
 
+Everything in the one you choose is shown until you stop sharing.
+在您停止共享之前，所选项目中的所有内容都会显示。
+
+Everything in the one you choose is shown.
+所选项目中的所有内容都会显示。
+
 Everything it needs looked for, in {}.
 已在 {} 中检查所有必需数据。
 
@@ -6382,6 +6481,9 @@ Extensions
 Extensions:
 扩展名：
 
+External libsecret Apps (Chrome, Slack)
+使用 libsecret 的外部应用（Chrome、Slack）
+
 Extra High
 极高
 
@@ -6405,6 +6507,12 @@ Extreme
 
 FD
 FD
+
+FIDO2 / WebAuthn Passkeys
+FIDO2 / WebAuthn 通行密钥
+
+FIPS 203 ML-KEM-1024 + HKDF-SHA-384 + 256-bit XChaCha20-Poly1305 on D-Bus between Olo’s own programs. Other apps use the Secret Service’s older encryption, or none if they ask for none.
+Olo 自带程序之间通过 D-Bus 使用 ML-KEM-1024（FIPS 203）、HKDF-SHA-384 和 256 位 XChaCha20-Poly1305。其他应用使用 Secret Service 较旧的加密方式；如果应用要求不加密，则不加密。
 
 FOLDER
 文件夹
@@ -6541,6 +6649,9 @@ Fedora {} 也已发布。完成本次升级后可继续升级。
 Fedora {} is out.
 Fedora {} 已发布。
 
+Fedora's DEFAULT policy already puts X25519MLKEM768, mlkem768x25519-sha256, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled, without breaking web compatibility. Click Ignore if you intentionally want FUTURE.
+Fedora 的 DEFAULT 策略已经优先使用 X25519MLKEM768、mlkem768x25519-sha256、ML-DSA 和 256 位 AEAD，并停用了 SHA-1 签名，不影响网页访问。如果您有意使用 FUTURE，请点击“忽略”。
+
 Fedora’s list of releases couldn’t be read: {}
 无法读取 Fedora 版本列表：{}
 
@@ -6624,6 +6735,9 @@ Olo 会根据这些扩展名识别文件类型，并用相应应用打开。如�
 
 Files your agents send, pins they make, and what they need from you appear here.
 智能体发送的文件、创建的置顶以及需要您处理的事项都会显示在这里。
+
+Files: {}
+文件：{}
 
 File…
 文件…
@@ -6778,6 +6892,21 @@ Fix in Olo Doctor…
 Fixed ({})
 已修复（{}）
 
+Fixed by Apple hardware protocols (HomeKit HAP X25519/Ed25519 and AES-128 RPA, no encryption for a film file).
+由 Apple 硬件协议决定（HomeKit HAP 使用 X25519/Ed25519，RPA 使用 AES-128，影片文件不加密）。
+
+Fixed by Apple hardware protocols (HomeKit HAP X25519/Ed25519 and AES-128 RPA, no encryption for a film file). A receiver from before AirPlay 2 has no encryption for a live screen either: others on the network could see what is played or shown on it.
+由 Apple 硬件协议决定（HomeKit HAP 使用 X25519/Ed25519，RPA 使用 AES-128，影片文件不加密）。AirPlay 2 之前的接收器对实时屏幕也不加密：网络上的其他人可能会看到在上面播放或显示的内容。
+
+Fixed by CTAP2 hardware keys and WebAuthn ES256 relying parties (local Olo FIDO seal uses 256-bit XChaCha20-Poly1305).
+由 CTAP2 硬件密钥和使用 ES256 的 WebAuthn 服务决定（Olo 的本地 FIDO 封装使用 256 位 XChaCha20-Poly1305）。
+
+Fixed by Chromium's CRX3 P-256 manifest format and Telegram's MTProto 2.0 servers.
+由 Chromium 的 CRX3 清单格式（P-256）和 Telegram 的 MTProto 2.0 服务器决定。
+
+Fixed by Google's Cast protocol (TLS with a certificate the receiver signs itself, AES-128-CTR for a live screen, no encryption for a film file). Use a Chromecast only on a network you trust. Another device there could answer in its place and get what you play or show.
+由 Google 的 Cast 协议决定（TLS 使用接收器自签名的证书，实时屏幕使用 AES-128-CTR，影片文件不加密）。请仅在您信任的网络中使用 Chromecast。该网络中的其他设备可能会代替它响应，并收到您播放或显示的内容。
+
 Fleet
 舰队
 
@@ -6916,6 +7045,9 @@ For 4 Hours
 For 5 Minutes
 5 分钟
 
+For AirPods, set this in Preferences ▸ AirPods.
+AirPods 请在“偏好设置 ▸ AirPods”中设置。
+
 For Every Link
 用于所有连接
 
@@ -6927,6 +7059,9 @@ For ever
 
 For finding out why
 用于查找原因
+
+For headphones that sense when you wear them. Music plays again when you put them back on.
+适用于能感知佩戴状态的耳机。重新戴上后，音乐会继续播放。
 
 For one agent, turn it on in Olo Rex Client’s Agents menu, or in a pane’s, a tab’s or an Activity row’s menu.
 若只针对一个智能体，请在 Olo Rex Client 的“智能体”菜单中开启，或在窗格、标签页或“活动”行的菜单中开启。
@@ -6979,8 +7114,14 @@ Forget My Model
 Forget Saved Group
 移除已保存的组
 
+Forgetting…
+正在忘记…
+
 Forget…
 忘记…
+
+Forgot {}: add it again to use it.
+已忘记 {}。要再次使用，请重新添加。
 
 Forgot {}: pair with it again to use it.
 已忘记 {}。要再次使用，请重新配对。
@@ -7360,6 +7501,9 @@ Google
 Google (8.8.8.8)
 Google (8.8.8.8)
 
+Google Cast (Chromecast)
+Google Cast（Chromecast）
+
 Google Chrome
 Google Chrome
 
@@ -7636,6 +7780,9 @@ Hide Details
 Hide List
 隐藏列表
 
+Hide Messages
+隐藏消息
+
 Hide Others
 隐藏其他
 
@@ -7804,6 +7951,15 @@ Humidity
 Humidity and pressure ({})
 湿度与气压（{}）
 
+Hybrid X25519MLKEM768 key exchange preferred first with 256-bit AES-256-GCM / ChaCha20-Poly1305.
+优先使用混合密钥交换 X25519MLKEM768，并采用 256 位 AES-256-GCM 或 ChaCha20-Poly1305 加密。
+
+Hybrid mlkem768x25519-sha256 and 256-bit AEAD ciphers preferred first, with non-blocking fallback and warning notifications for older hosts or keys.
+优先使用混合算法 mlkem768x25519-sha256 和 256 位 AEAD 加密。较旧的主机和密钥仍可使用，并会显示警告。
+
+Hyper key:
+Hyper 键：
+
 I/O Pressure
 I/O 压力
 
@@ -7825,8 +7981,14 @@ Imported From
 Imported “{}” into the Vault without its {}.
 已将“{}”导入保险库，未包含其{}。
 
+Its attached files can’t come back.
+其附件将无法恢复。
+
 Its menu needs you: slow response
 其菜单需要您：响应缓慢
+
+Keep Mine
+保留我的
 
 Keep less scrollback on this computer?
 要减少这台电脑上的回滚缓冲区吗？
@@ -7935,6 +8097,9 @@ Ignored ({})
 
 Image
 图像
+
+Immediately
+立即
 
 Immediately needs a small helper that only the administrator can install. Until it's installed, Immediately restarts or shuts down as Restart and Shut Down do.
 “立即”操作需要一个只能由管理员安装的辅助程序。在安装前，立即重启和关机仍按普通重启和关机的方式执行。
@@ -8392,6 +8557,27 @@ It backs up once the computer is connected by a cable. {}. {}.
 It backs up once the computer is plugged in. {}. {}.
 电脑接通电源后会开始备份。{}。{}。
 
+It can move the pointer and click as you do, until you stop it.
+在您停止之前，它可以像您一样移动指针和点击。
+
+It can move the pointer, click and touch the screen as you do, until you stop it.
+在您停止之前，它可以像您一样移动指针、点击和触摸屏幕。
+
+It can touch the screen as you do, until you stop it.
+在您停止之前，它可以像您一样触摸屏幕。
+
+It can type and touch the screen as you do, until you stop it.
+在您停止之前，它可以像您一样输入文字和触摸屏幕。
+
+It can type as you do, until you stop it.
+在您停止之前，它可以像您一样输入文字。
+
+It can type, move the pointer and click as you do, until you stop it.
+在您停止之前，它可以像您一样输入文字、移动指针和点击。
+
+It can type, move the pointer, click and touch the screen as you do, until you stop it.
+在您停止之前，它可以像您一样输入文字、移动指针、点击和触摸屏幕。
+
 It can’t be stopped once it has started.
 开始后无法中途停止。
 
@@ -8650,6 +8836,15 @@ Mail quits once the message being sent has gone.
 Main display only
 仅主显示器
 
+Message Menu
+消息菜单
+
+Message to {}
+发给 {} 的消息
+
+Menu key
+菜单键
+
 Mirror Preview
 镜像预览
 
@@ -8664,6 +8859,9 @@ Next Camera
 
 Next New Comment
 下一条新评论
+
+Next New Reply
+下一条新回复
 
 Next Pin That Asks
 下一个提问的置顶
@@ -8704,6 +8902,9 @@ Not delivered: {} have left the project
 Not delivered: {} is a command and takes no messages
 未送达：{} 是命令，不接收消息
 
+Not saved: choose which “{}” to keep.
+未保存：请选择要保留哪个“{}”。
+
 Not shown. Agents can sign in through SSH with it once it is shared.
 不显示。共享后，代理可用它通过 SSH 登录。
 
@@ -8715,6 +8916,18 @@ Not shown. Nothing uses it while Key Use is Disabled.
 
 Not shown. Only release signing uses it.
 不显示。仅用于发布签名。
+
+Not used: the item is no longer being edited.
+未使用：该项目已不在编辑中。
+
+Not used: “{}” is no longer a password field.
+未使用：“{}”已不再是密码字段。
+
+Not used: “{}” is no longer an SSH key field.
+未使用：“{}”已不再是 SSH 密钥字段。
+
+Not used: “{}” was removed elsewhere.
+未使用：“{}”已在别处移除。
 
 Olo Doctor sets up this key
 Olo Doctor 可设置此键
@@ -8785,6 +8998,9 @@ Public Key
 Reading fields…
 正在读取字段…
 
+Reading the messages…
+正在读取消息…
+
 Recorded Conversation · {}
 已记录的对话 · {}
 
@@ -8824,6 +9040,12 @@ Reply withheld
 Reply withheld by the provider
 提供方扣留了回复
 
+Replying to
+回复
+
+Replying to {}: {}
+回复 {}：{}
+
 Reported Conversation · {}
 已报告的对话 · {}
 
@@ -8844,6 +9066,30 @@ Return edits these keys. They take the keyboard back from an app that captured i
 
 Reveal
 显示
+
+Right Alt
+右 Alt
+
+Right Control
+右 Control
+
+Right Ctrl
+右 Ctrl
+
+Right Option (the Super key)
+右 Option（Super 键）
+
+Right Windows key
+右 Windows 键
+
+Right ⌃ Control
+右 ⌃ Control
+
+Right ⌘ Command
+右 ⌘ Command
+
+Right ⌥ Option
+右 ⌥ Option
 
 Rotate automatically in tablet mode
 在平板模式下自动旋转
@@ -8872,6 +9118,12 @@ Setting up the Vault service…
 Share For
 共享时长
 
+Share Screen
+共享屏幕
+
+Share Screen and Control
+共享屏幕和控制
+
 Share with project’s agents
 与项目智能体共享
 
@@ -8881,8 +9133,17 @@ Show Comments
 Show Fewer
 收起
 
+Show Messages
+显示消息
+
 Show Pins
 显示置顶
+
+Show in Activity
+在活动中显示
+
+Show in {}
+在 {} 中显示
 
 Show the pin
 显示置顶
@@ -8890,14 +9151,29 @@ Show the pin
 Show {n} More
 other: 显示另外 {n} 项
 
+Show {n} More Lines
+other: 显示另外 {n} 行
+
 Start Recording
 开始录制
 
 Take Photo
 拍照
 
+Tapped alone:
+单按时：
+
 That camera isn’t connected.
 那台相机没有连接。
+
+That message is archived, or the host no longer has it.
+该消息已归档，或主机上已没有它。
+
+The Hyper key (✦) includes Shift
+Hyper 键（✦）包含 Shift
+
+The Hyper key (✦) includes ⇧ Shift
+Hyper 键（✦）包含 ⇧ Shift
 
 The Vault service and its passwords and keys stay on this host.
 保险库服务及其中的密码和密钥将保留在此主机上。
@@ -9004,6 +9280,9 @@ Update Olo on this computer to see this item’s other fields here.
 Update Olo on {} to see this item’s other fields here.
 在 {} 上更新 Olo，即可在此查看此项目的其他字段。
 
+Use Saved
+使用已保存的
+
 Vault Details
 保险库详情
 
@@ -9034,6 +9313,9 @@ Write a comment…
 Your account can’t read {}.
 你的账户无法读取 {}。
 
+another app was in use
+当时正在使用其他应用
+
 attachments
 附件
 
@@ -9055,8 +9337,17 @@ can't record
 couldn’t read its attachment “{}”: {}
 无法读取其附件“{}”：{}
 
+last words in its terminal
+它在终端里的最后几句话
+
+new
+新
+
 no windows open
 没有打开的窗口
+
+reply to {}
+回复 {}
 
 sections
 节
@@ -9130,14 +9421,26 @@ other: {n} 个中断的下载
 {n} matches
 other: {n} 个匹配
 
+{n} messages in this thread
+other: 此对话中有 {n} 条消息
+
 {n} new
 other: {n} 项新内容
 
 {n} new comments
 other: {n} 条新评论
 
+{n} new replies
+other: {n} 条新回复
+
+{n} new replies out of sight
+other: {n} 条新回复不在视野内
+
 {n} pins changed since you last looked
 other: 自您上次查看后有 {n} 个置顶项更改
+
+{n} playing and shown on TVs. Click to pause or stop them.
+other: 电视上有 {n} 项正在播放或显示。点击暂停或停止。
 
 {n} updating
 other: {n} 个正在更新
@@ -9910,6 +10213,42 @@ other: {n} 种布局
 {n} layouts. Search finds rare ones too.
 other: {n} 种布局。搜索还能找到罕见布局。
 
+{} ended jobs it asked for: their records and their logs
+{} 个由它发起、已结束的作业：记录和日志
+
+{} files on its pins: they go (the pins stay)
+它的置顶上的 {} 个文件：会被删除（置顶保留）
+
+{} is in the middle of a step
+{} 正在进行一个步骤
+
+{} messages it was never given, shown in Activity as not delivered
+{} 条它从未收到的消息，在活动中显示为未送达
+
+{} of its pins stop updating themselves: their sources go (the pins stay, as they are)
+它的 {} 个置顶不再自动更新：来源会被删除（置顶保持原样）
+
+{} replied
+{} 已回复
+
+{} replied to {}: {}
+{} 回复了 {}：{}
+
+{} sent a message
+{} 发来一条消息
+
+{} sent {n} replies
+other: {} 发来 {n} 条回复
+
+{} to {}
+{} 发给 {}
+
+{} wrote to {}: {}
+{} 写给 {}：{}
+
+{} → you: message
+{} → 你：消息
+
 {} is kept for Olo Rescue. Choose other keys.
 {}保留给 Olo Rescue。请选择其他键。
 
@@ -9957,6 +10296,9 @@ Olo 目前设置为英语（美国）。
 
 Keep English (US)
 保留英语（美国）
+
+{}’s replies show here.
+{} 的回复显示在这里。
 
 “Release keyboard capture” always needs keys. It still has {}.
 “释放键盘”必须有按键。仍使用{}。
@@ -10297,17 +10639,23 @@ Lock & presence
 Lock After
 延时锁定
 
+Lock On Browser PQC
+锁定浏览器 PQC
+
+Lock PostQuantumKeyAgreementEnabled on via managed browser policy (optional).
+通过浏览器托管策略将 PostQuantumKeyAgreementEnabled 锁定为启用（可选）。
+
 Lock Screen
 锁定屏幕
 
 Lock Terminal
 锁定终端
 
-Lock after
-延时锁定
-
 Lock after idle for:
 空闲多久后锁定：
+
+Lock after the screen saver starts
+屏幕保护程序启动后锁定
 
 Lock the Screen
 锁定屏幕
@@ -10344,6 +10692,9 @@ Locked: write in the message bar below, or Unlock Terminal
 
 Locks
 锁
+
+Locks after {} without use.
+闲置 {} 后锁定。
 
 Log Out
 退出登录
@@ -10440,6 +10791,9 @@ Looking for network devices…
 
 Looking for phones nearby…
 正在查找附近的手机…
+
+Looking for receivers…
+正在查找接收器…
 
 Looking for releases in {}…
 正在 {} 中查找发布版本…
@@ -10690,8 +11044,14 @@ Manage Rex Server…
 Open Token Manager…
 打开 Token Manager…
 
+Open Transition Wizard…
+打开迁移助手…
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 在它的窗口中管理账户和服务。那里的“从桌面同步…”可把您的账户移过去。
+
+Managed policy keeps PostQuantumKeyAgreementEnabled on for Chrome/Chromium.
+托管策略让 Chrome/Chromium 的 PostQuantumKeyAgreementEnabled 保持启用。
 
 Manage…
 管理…
@@ -11106,6 +11466,12 @@ Move Group to Window
 
 Move Here
 移动到此处
+
+Move Icon
+移动图标
+
+Move Icons
+移动图标
 
 Move Tab Left
 将标签页左移
@@ -11641,6 +12007,9 @@ Next window to the tile's right
 Next workspace
 下一个工作区
 
+Next {}
+下次备份：{}
+
 Next {}.
 下次：{}。
 
@@ -11670,6 +12039,9 @@ No Agent Selected
 
 No Agent of {} Has a Screen
 {} 的代理没有屏幕
+
+No AirPlay receivers or Chromecasts answered on this network.
+此网络上没有 AirPlay 接收器或 Chromecast 响应。
 
 No Conversation Yet
 还没有对话
@@ -11773,8 +12145,8 @@ No Projects Yet
 No Pull Request
 没有拉取请求
 
-No Receivers Paired
-没有已配对的接收器
+No Receivers Added
+没有已添加的接收器
 
 No Reminders
 没有提醒
@@ -11851,8 +12223,11 @@ No agents
 No agents in this project.
 此项目中没有代理。
 
-No answer came for the message to {} ({}): it may not have been sent, and what you wrote is back in its draft.
-发给 {} 的消息没有收到回应（{}）：它可能没有发出，您写的内容已放回它的草稿。
+The host didn’t confirm the message to {} ({}): it may not have been sent, and what you wrote is back in its draft.
+主机没有确认发给 {} 的消息（{}）：它可能没有发出，您写的内容已放回它的草稿。
+
+The host didn’t confirm the message to {} ({}): it may not have been sent.
+主机没有确认发给 {} 的消息（{}）：它可能没有发出。
 
 No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back.
 应用必须先请求授权才能访问项目。请求出现时，选择“始终批准”即可长期授权，之后可在这里撤销。
@@ -12205,6 +12580,9 @@ Not a due: keep the words in its title
 Not a number
 不是数字
 
+Not added
+未添加
+
 Not all of it applied: {}.
 部分设置未能应用：{}。
 
@@ -12363,6 +12741,9 @@ Not saved: {}
 
 Not sent to {} at {}: {}
 未能发送给 {}（{}）：{}
+
+Not sent. {}
+未发送。{}
 
 Not sent: {}
 未发送：{}
@@ -12940,6 +13321,12 @@ Olo Rex Client 将以 {}@{} 身份登录，与连接时相同。
 Olo Rex Client: Agents & Sessions
 Olo Rex Client：智能体与会话
 
+Olo Rex QUIC Host Link
+Olo Rex 与主机的 QUIC 连接
+
+Olo Rex SSH Transport
+Olo Rex 的 SSH 传输
+
 Olo Rex:
 Olo Rex:
 
@@ -12984,6 +13371,9 @@ Olo 只放在主机上该账户的主目录下，别处都不放。需下载约 
 
 Olo is put under the account’s home on the host, and nowhere else.
 Olo 只放在主机上该账户的主目录下，别处都不放。
+
+Olo is set to never lock by itself. You can change that in Screen Lock.
+Olo 已设为从不自动锁定。可在“屏幕锁定”中更改。
 
 Olo is up to date (looked {}).
 Olo 已是最新版本（检查于 {}）。
@@ -13050,6 +13440,9 @@ Olo 会在每个智能体启动时更新其智能体技能，也可以现在更�
 
 Olo upgrades once the build finishes. Your windows stay open.
 构建完成后 Olo 将自动升级。打开的窗口会保留。
+
+Olo uses post-quantum encryption
+Olo 使用后量子加密
 
 Olo will download it (about {} MB), install it and reload in place.
 Olo 会下载该版本（约 {} MB）、安装并就地重启。
@@ -13174,9 +13567,6 @@ Olo 窗口会立即切换语言。其他程序会在下次启动时切换到各�
 On
 开
 
-On AirPlay
-通过 AirPlay
-
 On All Workspaces
 在所有工作区
 
@@ -13185,6 +13575,9 @@ On Battery
 
 On Custom {}
 使用自定义{}
+
+On TV
+在电视上
 
 On This Computer
 在这台电脑上
@@ -13726,9 +14119,6 @@ Pair
 Pair a Device
 配对设备
 
-Pair a Receiver…
-配对接收器…
-
 Paired
 已配对
 
@@ -14047,6 +14437,9 @@ Pause Recording
 Pause Updates
 暂停更新
 
+Pause music when you take your headphones off
+摘下耳机时暂停播放音乐
+
 Paused
 已暂停
 
@@ -14188,6 +14581,9 @@ Playback
 Playback Speed
 播放速度
 
+Playing
+正在播放
+
 Playing the original at {} s.
 正在播放原声，位置 {} 秒。
 
@@ -14316,6 +14712,9 @@ Preferences
 
 Preferences…
 偏好设置…
+
+Prefers ML-KEM, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled while staying compatible with 2048-bit public web certificates.
+优先使用 ML-KEM、ML-DSA 和 256 位 AEAD。SHA-1 签名已停用，2048 位公共网站证书仍可使用。
 
 Preparing Upload…
 正在准备上传…
@@ -14700,6 +15099,9 @@ Range
 
 Rate limited
 请求过于频繁
+
+Re-enable PostQuantumKeyAgreementEnabled in Chrome/Chromium managed policies.
+在 Chrome/Chromium 的托管策略中重新启用 PostQuantumKeyAgreementEnabled。
 
 Reach its local servers
 访问其本地服务器
@@ -15739,9 +16141,6 @@ Run Again
 Run again
 再次运行
 
-Run module
-运行模块
-
 Run on it with “olo-screen run”
 使用“olo-screen run”在此运行
 
@@ -16231,6 +16630,9 @@ Second:
 Secondary click (three: middle)
 辅助点击（三指为中键）
 
+Secret Service & Keyring Prompts
+Secret Service 和密钥环提示
+
 Section
 节
 
@@ -16483,6 +16885,9 @@ Set Background
 Set Model
 设置模型
 
+Set Policy to DEFAULT
+将策略设为 DEFAULT
+
 Set Rex up there if it needs it
 如需要则在远程配置 Rex
 
@@ -16717,6 +17122,9 @@ Severity
 Shaping
 流量整形
 
+Shaping {}.
+正在对 {} 限速。
+
 Share
 共享
 
@@ -16891,9 +17299,6 @@ Show Stopped
 Show Toolbars
 显示工具栏
 
-Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on AirPlay. Play a film from Viewer or Tracker: Play On.
-右键点击窗口标题或打开其 Deskbar 菜单，选择“通过 AirPlay 显示”即可投送窗口。在 Viewer 或 Tracker 中选择“播放到”可投送影片。
-
 Show banners for:
 横幅显示时长：
 
@@ -16933,14 +17338,14 @@ Show its name
 Show its value
 显示数值
 
-Show on AirPlay
-通过 AirPlay 显示
-
 Show on All Workspaces
 在所有工作区显示
 
 Show on Status
 在状态中显示
+
+Show on TV
+在电视上显示
 
 Show on all workspaces
 在所有工作区显示
@@ -16986,6 +17391,9 @@ Show what's used, not what's left
 
 Show:
 显示：
+
+Showing
+正在显示
 
 Showing its code
 正在显示验证码
@@ -17458,6 +17866,9 @@ Start Terminal Here
 Start Test
 开始测试
 
+Start after
+启动前的等待时间
+
 Start and Stop
 启动和停止
 
@@ -17626,6 +18037,9 @@ Stop All
 Stop Controlling
 交还操作
 
+Stop Deleting
+停止删除
+
 Stop Ignoring
 不再忽略
 
@@ -17634,6 +18048,9 @@ Stop Process
 
 Stop Recording
 停止录制
+
+Stop Remote Control
+停止远程控制
 
 Stop Saving
 停止存储
@@ -17650,6 +18067,9 @@ Stop Screen…
 Stop Sharing
 停止共享
 
+Stop Tidying
+停止清理
+
 Stop Updating
 停止更新
 
@@ -17658,6 +18078,9 @@ Stop Updating…
 
 Stop Upload
 停止上传
+
+Stop Validating
+停止验证
 
 Stop and remove system olo-armadad.service
 停止并移除系统级 olo-armadad.service
@@ -17787,6 +18210,9 @@ Stretch the charge and keep everyday work responsive.
 
 Stretch the remaining charge while keeping everyday work responsive.
 延长剩余电量的使用时间，同时保持日常操作流畅。
+
+Strict CNSA 2.0: ML-KEM-1024 key exchange, NIST FIPS 204 ML-DSA-87 certificates, AES-256-GCM-SHA384, and SHA-384 pinning.
+严格遵循 CNSA 2.0：ML-KEM-1024 密钥交换、ML-DSA-87 证书（NIST FIPS 204）、AES-256-GCM-SHA384 和 SHA-384 固定。
 
 Strikeout
 删除线
@@ -17920,6 +18346,9 @@ Switch the running daemon to the new build
 Switch to Battery Saver:
 切换到省电模式：
 
+Switch to DEFAULT
+切换为 DEFAULT
+
 Switch to a woken program at once
 立即运行刚唤醒的程序
 
@@ -17977,8 +18406,26 @@ Syncing…
 System
 系统
 
+System DNS queries are sent unencrypted
+系统 DNS 查询未加密发送
+
+System DNS-over-TLS is enabled
+系统已启用 DNS over TLS
+
 System Font
 系统字体
+
+System crypto policy (FUTURE) blocks 2048-bit web certificates
+系统加密策略（FUTURE）阻止了 2048 位网站证书
+
+System crypto policy ({}) disables post-quantum or strong encryption
+系统加密策略（{}）停用了后量子加密或强加密
+
+System crypto policy is {}
+系统加密策略为 {}
+
+System crypto policy is {} (post-quantum preferred)
+系统加密策略为 {}（优先使用后量子算法）
 
 Systemd Linger:
 systemd lingering：
@@ -18598,6 +19045,9 @@ The device didn't connect.
 The disk is full.
 磁盘已满。
 
+The displays turn off after {}, before the screen saver can lock the screen.
+显示器会在 {} 后关闭，屏幕保护程序来不及锁定屏幕。
+
 The displays' settings are Olo's own again, from when you leave Rescue.
 退出救援模式后，显示器将重新使用 Olo 的原有设置。
 
@@ -18847,6 +19297,12 @@ The menu, the running apps, the tray and the clock.
 The message to {} wasn’t sent ({}): what you wrote is back in its draft.
 发给 {} 的消息未发送（{}）：您写的内容已放回它的草稿。
 
+The message to {} wasn’t sent ({}).
+发给 {} 的消息未发送（{}）。
+
+What you wrote now goes to {}.
+您写的内容现在会发给 {}。
+
 The message wasn’t given to {} ({}): what you wrote is back in its draft.
 消息未交给 {}（{}）：您写的内容已放回它的草稿。
 
@@ -18876,6 +19332,15 @@ The move was given up
 
 The network couldn't be asked for receivers.
 无法在网络上查找接收器。
+
+The network couldn't be forgotten.
+无法忘记网络。
+
+The network couldn't be joined.
+无法加入网络。
+
+The network couldn't be left.
+无法断开网络。
 
 The network failed.
 网络出错。
@@ -18933,9 +19398,6 @@ The packages can’t be read
 
 The pad clicks at {}/{} (all contacts together); with a palm on it, Olo counts the click only if the fingers press that hard alone.
 触控板所有接触点的总压力达到 {}/{} 时触发点击。有手掌放在上面时，只有手指自身的压力达到此值，Olo 才会将其识别为点击。
-
-The pairing with {} couldn't be forgotten: {}.
-无法取消与 {} 的配对：{}。
 
 The password couldn’t be kept in the keyring ({}).
 无法将密码存入密钥环（{}）。
@@ -19249,6 +19711,9 @@ There are no links to shape.
 There are no network interfaces.
 没有网络接口。
 
+There is no active window to record.\n\nOpen or click the window you want to record, then choose Record Active Window again.
+没有可录制的活动窗口。\n\n请打开或点击要录制的窗口，然后再次选取“录制活动窗口”。
+
 There is no journal for this user to read (in /var/log/journal or /run/log/journal).
 在 /var/log/journal 和 /run/log/journal 中都没有此用户可读的日志。
 
@@ -19435,14 +19900,17 @@ This computer has no Bluetooth.
 This computer has no battery.
 这台电脑没有电池。
 
-This computer is “{}” to AirPlay receivers.
-AirPlay 接收器会将这台电脑显示为“{}”。
+This computer is “{}” to receivers.
+接收器会将这台电脑显示为“{}”。
 
 This computer is “{}”.
 这台电脑的名称是“{}”。
 
 This computer runs Fedora {}.
 这台电脑运行 Fedora {}。
+
+This computer uses Fedora's FUTURE crypto policy, which enforces OpenSSL @SECLEVEL=3 (3072-bit RSA minimum) and breaks everyday sites and tools that still serve 2048-bit TLS certificates (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
+这台电脑使用 Fedora 的 FUTURE 加密策略。该策略强制使用 OpenSSL @SECLEVEL=3（RSA 至少 3072 位），导致仍使用 2048 位 TLS 证书的常用网站和工具无法使用（crates.io、PyPI、1Password、Slack、AWS、cargo、pip、curl、git）。
 
 This computer's sensor sees when someone is in front of it.
 本机的传感器可以检测电脑前是否有人。
@@ -19593,6 +20061,9 @@ This host’s Olo Agent Armada is older: only files are shown. To update it, cho
 
 This host’s Olo Agent Armada is older: to send files with a message, update it with {}.
 此主机上的 Olo Agent Armada 版本较旧：要随消息发送文件，请用 {} 更新它。
+
+This host’s Olo Agent Armada is older: to send this as a reply, update it with {}. To send it as a message, close the reply.
+此主机上的 Olo Agent Armada 版本较旧：要将此内容作为回复发送，请用 {} 更新它。要作为消息发送，请关闭回复。
 
 This host’s Olo Agent Armada is older: update it to see its files.
 此主机的 Olo Agent Armada 版本较旧：更新它以查看其文件。
@@ -19758,9 +20229,6 @@ Three fingers
 
 Three months
 三个月
-
-Three touches type a code
-触摸三次输入验证码
 
 Throttled
 已限速
@@ -21256,6 +21724,9 @@ Vault:
 Vaults
 保险库
 
+Vaults, Backups & Releases
+保险库、备份和发布版本
+
 Verify Olo Agent Armada is completely removed
 确认 Olo Agent Armada 已完全移除
 
@@ -21844,6 +22315,9 @@ Why misses missed
 Wi-Fi
 Wi-Fi
 
+Wi-Fi couldn't be turned on or off.
+无法打开或关闭 Wi-Fi。
+
 Wi-Fi networks
 Wi-Fi 网络
 
@@ -22276,6 +22750,9 @@ Your palm over the left edge
 Your palm over the right edge
 将手掌放在右侧边缘
 
+Your password can’t be checked here, because this computer also asks “{}”.
+无法在此处验证您的密码，因为这台电脑还会询问“{}”。
+
 Your password couldn’t be checked ({}).
 无法验证您的密码（{}）。
 
@@ -22541,7 +23018,7 @@ at the bottom
 底部
 
 at {}
-在 {}
+{}
 
 at {},{}
 位于 {},{}
@@ -22669,6 +23146,9 @@ couldn’t be opened
 couldn’t start: {}
 无法启动：{}
 
+creating SSH key: {}
+无法创建 SSH 密钥：{}
+
 daemon error
 守护进程错误
 
@@ -22719,6 +23199,15 @@ earlier lines not shown
 
 empty
 空
+
+encoding private key: {}
+无法编码私钥：{}
+
+encoding public key: {}
+无法编码公钥：{}
+
+encrypting SSH key with passphrase: {}
+无法用密码短语加密 SSH 密钥：{}
 
 ended by signal {}
 被信号 {} 结束
@@ -22966,8 +23455,17 @@ its clock up to {} MHz
 its disk has {}
 其磁盘上有 {}
 
+its folder of the daemon’s
+它在守护进程中的文件夹
+
+its history in Activity, with its messages and replies, until the project’s retention deletes them
+它在活动中的历史记录，包括消息和回复，直到项目的保留期限过后删除
+
 its host answered something else
 它的主机给出了其他回答
+
+its jobs’ logs (jobs)
+它的作业日志（jobs）
 
 its key couldn’t be read
 无法读取其密钥
@@ -22975,8 +23473,17 @@ its key couldn’t be read
 its ports: {}
 其端口：{}
 
+its record: its settings and what was shared with it
+它的记录：设置以及与它共享的内容
+
 its record isn’t there
 它的记录不在
+
+its rules, as its harness is given them (rules)
+它的规则，即交给其程序的内容（rules）
+
+its screens’ state: their browsers’ profiles, sign-ins among them (xdg-state)
+它的屏幕的状态：浏览器配置文件，包括登录信息（xdg-state）
 
 its session has ended.
 其会话已结束。
@@ -22984,11 +23491,17 @@ its session has ended.
 its shells have all ended
 其所有 shell 均已结束
 
+its temporary folder
+它的临时文件夹
+
 its turn
 轮到它
 
 its updates are failing
 更新一直失败
+
+its working folder, {}, and all in it
+它的工作文件夹 {} 及其中的所有内容
 
 it’s a link, and its name comes from the launcher it leads to
 它是链接，名称来自它指向的启动器
@@ -23563,6 +24076,12 @@ sudo 无需密码 · 剩余 {} 分钟 · {} 结束
 systemd is required on the target host
 目标主机上需要 systemd
 
+systemd-resolved currently sends DNS lookups in plaintext UDP/53. Opportunistic DNS-over-TLS upgrades queries to TLS whenever your resolver supports it and falls back on captive portals and LAN DNS (note: a few routers that silently drop port 853 can add a brief initial delay before fallback).
+systemd-resolved 目前通过 UDP/53 以明文发送 DNS 查询。机会性 DNS over TLS 会在 DNS 服务器支持时改用 TLS，在需要登录的网络和局域网 DNS 中退回明文。（少数路由器会静默丢弃 853 端口的数据，此时开头可能会稍有延迟。）
+
+systemd-resolved encrypts DNS queries over TLS when supported by your resolver.
+DNS 服务器支持时，systemd-resolved 会用 TLS 加密 DNS 查询。
+
 tags
 标签
 
@@ -23634,6 +24153,9 @@ the desktop stays with its display
 
 the fans {}{}
 风扇{}{}
+
+the files put for it to read (files)
+放在那里供它读取的文件（files）
 
 the host answered something else than the item
 主机回答的不是该条目
@@ -23728,6 +24250,9 @@ the package {}
 the phone didn't take it: {}
 手机未接受：{}
 
+the pictures of pins drawn for it (pins)
+为它绘制的置顶图片（pins）
+
 the power profiles daemon, through {}
 电源配置服务，经由 {}
 
@@ -23775,6 +24300,15 @@ the unfinished backup
 
 the window server
 窗口服务器
+
+the ~/.ssh of its own an older build gave it (ssh)
+旧版本为它创建的专用 ~/.ssh（ssh）
+
+the ~/.ssh of its own an older build gave it, with 1 private key (ssh)
+旧版本为它创建的专用 ~/.ssh，含 1 个私钥（ssh）
+
+the ~/.ssh of its own an older build gave it, with {} private keys (ssh)
+旧版本为它创建的专用 ~/.ssh，含 {} 个私钥（ssh）
 
 the {} didn't get going: {}
 {} 未能启动：{}
@@ -23983,6 +24517,9 @@ what came isn’t what was sent (its SHA-256 differs)
 what holds it back
 限制因素
 
+what {} keeps of its own in the account’s home (its conversations among it)
+{} 自行保存在该账户主目录中的内容（包括它的对话）
+
 when it yields
 主动让出时
 
@@ -24063,6 +24600,9 @@ other: 在日历中查看更多（{n} 个）…
 
 {n} SSH keys
 other: {n} 个 SSH 密钥
+
+{n} SSH keys use weak legacy algorithms
+other: 有 {n} 个 SSH 密钥使用较弱的旧算法
 
 {n} Screens Selected
 other: 已选 {n} 个屏幕
@@ -24184,8 +24724,8 @@ other: 已从 {} 的文件夹中移除 {n} 个文件。
 {n} files to copy
 other: 待复制 {n} 个文件
 
-{n} films playing on AirPlay receivers. Click to pause or stop them.
-other: AirPlay 接收器正在播放 {n} 部影片。点击暂停或停止。
+{n} films playing on TVs. Click to pause or stop them.
+other: 电视正在播放 {n} 部影片。点击暂停或停止。
 
 {n} folder programs
 other: {n} 个文件夹程序
@@ -24334,9 +24874,6 @@ other: {n} 个置顶项在等您
 {n} pins wait for your answer
 other: {n} 个置顶项等待您的回答
 
-{n} playing and shown on AirPlay receivers. Click to pause or stop them.
-other: AirPlay 接收器上有 {n} 项正在播放或显示。点击暂停或停止。
-
 {n} ports forwarded here.
 other: 已转发 {n} 个端口到此电脑。
 
@@ -24388,8 +24925,8 @@ other: 其他项目中的 {n} 个屏幕
 {n} screens reloaded.
 other: 已重新加载 {n} 个屏幕。
 
-{n} screens shown on AirPlay receivers. Click to pause or stop them.
-other: AirPlay 接收器上正在显示 {n} 个屏幕。点击暂停或停止。
+{n} screens shown on TVs. Click to pause or stop them.
+other: 电视上正在显示 {n} 个屏幕。点击暂停或停止。
 
 {n} seconds
 other: {n} 秒
@@ -24634,6 +25171,9 @@ other: {n} 个工作中
 {} ago · click a graph for another moment
 {}前 · 点击图表查看其他时刻
 
+{} already exists; choose a new filename so existing keys are untouched.
+{} 已存在。请选择其他文件名，以免改动现有密钥。
+
 {} and {}
 {} 和 {}
 
@@ -24645,6 +25185,9 @@ other: {n} 个工作中
 
 {} and {} more couldn’t be put back in the Trash. Look in “{}”.
 无法放回废纸篓：{}，另有 {} 个。请查看“{}”。
+
+{} and {} of time
+{} {}
 
 {} and {} more stayed in the Trash.
 仍留在废纸篓中：{}，另有 {} 个。
@@ -24663,6 +25206,9 @@ other: {n} 个工作中
 
 {} answering now
 {} 个正在响应
+
+{} answers.
+{} 有响应。
 
 {} applications are keeping the display awake.
 有 {} 个应用正在阻止显示器休眠。
@@ -24777,6 +25323,12 @@ other: {n} 个工作中
 
 {} copied: 1Password doesn’t let other apps read its archive.
 已复制 {}。1Password 不允许其他应用读取归档。
+
+{} couldn't be added: {}.
+无法添加 {}：{}。
+
+{} couldn't be forgotten: {}.
+无法忘记 {}：{}。
 
 {} couldn't be found: {}
 找不到 {}：{}
@@ -25122,6 +25674,12 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} is no longer in this project: nothing can be sent to it.
 {} 已不在此项目中：无法向它发送任何内容。
+
+This answers an earlier {}, which has left the project. To send it to the new one, close the reply.
+这是对之前那个 {} 的回复，它已离开项目。要发给新的代理，请关闭回复。
+
+{} has left the project. To send this to {} instead, close the reply.
+{} 已离开项目。要改为发给 {}，请关闭回复。
 
 {} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
 {} 的配额已用完，Token Manager 中也没有同类的其他账户可以接替：请添加一个（“{}”）。
@@ -25768,6 +26326,24 @@ other: {} 将此主机的回滚缓冲区设为 {n} 行。
 {} wants to run this with sudo{}:
 {} 想用 sudo 执行以下命令{}：
 
+{} wants to see a window and control this computer.
+{} 想查看一个窗口并控制这台电脑。
+
+{} wants to see your screen and control this computer.
+{} 想查看您的屏幕并控制这台电脑。
+
+{} wants to see your screen or a window and control this computer.
+{} 想查看您的屏幕或一个窗口并控制这台电脑。
+
+{} wants to share a window.
+{} 想共享一个窗口。
+
+{} wants to share your screen or a window.
+{} 想共享您的屏幕或一个窗口。
+
+{} wants to share your screen.
+{} 想共享您的屏幕。
+
 {} wants your attention
 {} 需要您查看
 
@@ -26035,6 +26611,9 @@ other: {} 将此主机的回滚缓冲区设为 {n} 行。
 {}, {}% of its life used
 {}，已用寿命 {}%
 
+{}, {}, {}-bit effective cipher
+{}，{}，有效 {} 位加密
+
 {}. Click to pause or stop.
 {}。点击暂停或停止。
 
@@ -26244,6 +26823,9 @@ other: {} 将此主机的回滚缓冲区设为 {n} 行。
 
 ~/.ssh/authorized_keys of olo-agent-armada is longer than {} MiB, or not a file, so Set Up neither reads it nor adds your key to it. Make it a file of keys as olo-agent-armada, or take it away.
 olo-agent-armada 的 ~/.ssh/authorized_keys 大于 {} MiB 或不是文件，因此设置既不会读取它，也不会把您的密钥加入其中。请以 olo-agent-armada 身份把它改成一个密钥文件，或者将其移走。
+
+~/.ssh/config sets `{}`, which blocks OpenSSH from negotiating mlkem768x25519-sha256. Remove that line or place mlkem768x25519-sha256 first.
+~/.ssh/config 中有 `{}`，因此 OpenSSH 无法协商 mlkem768x25519-sha256。请删除该行，或将 mlkem768x25519-sha256 放在最前面。
 
 ~/Videos/raw, **/*.iso
 ~/Videos/raw, **/*.iso
@@ -26548,6 +27130,9 @@ other: “{}”和另外 {n} 个程序仍在此窗口中运行。仍要关闭吗
 “{}” may have closed: Olo Rex Client couldn’t confirm it.
 “{}”可能已关闭：Olo Rex Client 无法确认。
 
+“{}” may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
+“{}”可能还留在 {} 的文件夹中。若要移除粘贴到那里的所有文件，请打开 {}，然后选择 {}。
+
 “{}” needs you
 “{}”需要你处理
 
@@ -26575,8 +27160,14 @@ other: “{}”和另外 {n} 个程序仍在此窗口中运行。仍要关闭吗
 “{}” wants you to sign in before it lets anything through. Click to open its sign-in page.
 “{}”需要先登录才能访问网络。点击打开登录页面。
 
+“{}” was changed elsewhere. Your edits are kept.
+“{}”已在别处更改。您的编辑仍保留。
+
 “{}” was copied to “{}”, but what it came from, “{}”, couldn’t all be removed: {}
 “{}”已复制到“{}”，但无法完全删除它的来源“{}”：{}
+
+“{}” was deleted elsewhere. Your draft is still open.
+“{}”已在别处删除。您的草稿仍处于打开状态。
 
 “{}” was not imported: {}
 “{}”未导入：{}
@@ -26625,6 +27216,9 @@ Checking the focused field…
 
 The field “{}” in “{}” (window {}).
 字段“{}”，位于“{}”（窗口 {}）。
+
+The file couldn't be read.
+无法读取文件。
 
 Focus the field on the screen, then check it here.
 先在屏幕上将焦点移到该字段，再在这里检查。
@@ -26919,6 +27513,9 @@ cloud {}%
 
 sun {}–{}
 日出至日落 {}–{}
+
+system randomness failed: {}
+无法获取系统随机数：{}
 
 {} {}
 {1}日 周{0}
@@ -27685,9 +28282,6 @@ Screen Saver…
 Power…
 电源…
 
-The screen saver starts after {} of inactivity. It can only lock the screen while it’s running. Both timers start together.
-闲置 {} 后启动屏幕保护程序。它只能在运行期间锁定屏幕。两个计时器同时开始计时。
-
 Turn on the screen saver to use its password lock.
 请启用屏幕保护程序以使用密码锁定。
 
@@ -28027,6 +28621,9 @@ Settings file
 Disk space
 磁盘空间
 
+Disk volume {} uses {}-bit encryption
+磁盘卷 {} 使用 {} 位加密
+
 Versions
 版本
 
@@ -28155,6 +28752,9 @@ nothing found
 
 Found on this computer
 本机搜索结果
+
+Found {}. Rotating an SSH key requires adding the new public key to GitHub and your servers before retiring the old one. Open the Post-Quantum Transition Wizard to generate a replacement Ed25519 key.
+已找到：{}。更换 SSH 密钥时，请先将新公钥添加到 GitHub 和您的服务器，再停用旧密钥。后量子迁移助手可以生成新的 Ed25519 密钥。
 
 Search on Server
 在服务器上搜索
@@ -29056,6 +29656,9 @@ Check the network connection, then try again. If the system's software was updat
 RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
 RPM Fusion 服务器可能正忙。请稍后重试，或跳过 RPM Fusion 继续安装。Olo 仍可正常运行。
 
+RSA keys smaller than 3072 bits still work (Olo warns rather than blocking), but fall short of transition guidance. Replace with Ed25519 when ready.
+小于 3072 位的 RSA 密钥仍可使用（Olo 只警告，不阻止），但不符合迁移指南的要求。请在方便时更换为 Ed25519。
+
 Finding Olo
 正在查找 Olo
 
@@ -29082,6 +29685,9 @@ Try again.
 
 The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
 无法提高打开文件数上限（{}）。您可以使用 Olo Doctor 提高此上限。
+
+The link couldn't be connected.
+无法连接链路。
 
 Try again: this computer has no other login screen, so Olo needs its own.
 请重试。此计算机没有其他登录屏幕，必须安装 Olo 登录屏幕。
@@ -29340,6 +29946,9 @@ Disk Read
 
 Disk Written
 写入
+
+Disk encryption uses a 128-bit cipher
+磁盘加密使用 128 位加密算法
 
 Electrical Power
 功率
@@ -30715,6 +31324,24 @@ The fix lets it sleep for this boot.
 An app or display using the second card wakes it.
 应用或显示器使用第二张显卡时会将其唤醒。
 
+An app wants to see a window and control this computer.
+某个应用想查看一个窗口并控制这台电脑。
+
+An app wants to see your screen and control this computer.
+某个应用想查看您的屏幕并控制这台电脑。
+
+An app wants to see your screen or a window and control this computer.
+某个应用想查看您的屏幕或一个窗口并控制这台电脑。
+
+An app wants to share a window.
+某个应用想共享一个窗口。
+
+An app wants to share your screen or a window.
+某个应用想共享您的屏幕或一个窗口。
+
+An app wants to share your screen.
+某个应用想共享您的屏幕。
+
 The {} graphics card's sleep isn't kept at boot
 启动时未保留 {} 显卡的休眠设置
 
@@ -30810,6 +31437,12 @@ Intel 显卡无法解码 H.264 和 HEVC 视频
 
 Windows' graphics memory stays in memory
 窗口的图形数据保留在内存中
+
+WireGuard ({}) relies on Curve25519 alone without a 256-bit PresharedKey, leaving recorded traffic vulnerable to quantum decryption. Adding a matching PresharedKey on both ends makes the tunnel post-quantum safe.
+WireGuard（{}）仅依赖 Curve25519，没有 256 位 PresharedKey。被记录的流量可能会被量子计算机解密。在两端添加相同的 PresharedKey 即可保护隧道。
+
+WireGuard tunnel has no quantum-resistant pre-shared key
+WireGuard 隧道没有抗量子的预共享密钥
 
 Swap is off, so Intel's graphics driver (xe) has nowhere to move windows' buffers out to.
 交换空间已关闭，Intel 图形驱动程序（xe）无法将窗口缓冲区移到交换空间。
@@ -31045,6 +31678,9 @@ Start “{}”?
 To resume paused or draining agents, choose “{}”.
 要让已暂停或正在完成手头任务的智能体继续工作，请选择“{}”。
 
+To stop it, click the sharing icon in Deskbar and choose Stop Remote Control.
+要停止控制，请点击 Deskbar 中的共享图标，然后选择“停止远程控制”。
+
 The list of stopped agents changed. Choose “{}” again.
 已停止的智能体列表已更改。请再次选择“{}”。
 
@@ -31095,6 +31731,9 @@ Add a Google, Fastmail or IMAP account to read its mail here.
 
 TLS
 TLS
+
+TLS 1.3 X25519MLKEM768 + 256-bit AEAD, Rex QUIC ML-KEM-1024 + ML-DSA-87, SSH mlkem768x25519-sha256, Secret Service & prompts ML-KEM-1024 + XChaCha20-Poly1305, and 256-bit vaults and backups.
+TLS 1.3 使用 X25519MLKEM768 和 256 位 AEAD，Rex QUIC 使用 ML-KEM-1024 和 ML-DSA-87，SSH 使用 mlkem768x25519-sha256，Secret Service 和提示使用 ML-KEM-1024 和 XChaCha20-Poly1305，保险库和备份使用 256 位加密。
 
 STARTTLS
 STARTTLS
@@ -31381,6 +32020,9 @@ Browser 无法验证网站证书。
 Browser doesn’t trust the issuer of this certificate.
 Browser 不信任此证书的颁发者。
 
+Browser enforces post-quantum TLS key exchange
+浏览器强制使用后量子 TLS 密钥交换
+
 Browser is using the camera and microphone. Click to stop both.
 Browser 正在使用摄像头和麦克风。点击可同时停用。
 
@@ -31392,6 +32034,9 @@ Browser 正在使用麦克风。点击可停用。
 
 Browser opens only HTML files from this computer.
 Browser 只能打开这台电脑上的 HTML 文件。
+
+Browser policy disables post-quantum TLS key exchange
+浏览器策略停用了后量子 TLS 密钥交换
 
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 返回标签页时，Browser 会重新加载页面。内存不足时，Browser 可能提前释放休眠标签页占用的内存。
@@ -31549,6 +32194,9 @@ DNS {} · 连接 {} · 等待 {} · 接收 {} 毫秒
 DOM
 DOM
 
+DSA is cryptographically broken and disabled in modern OpenSSH. Generate a replacement Ed25519 key.
+DSA 在密码学上已被攻破，新版 OpenSSH 已将其停用。请生成新的 Ed25519 密钥。
+
 Dark Pages
 深色页面
 
@@ -31644,6 +32292,9 @@ Get Code
 
 HTTPS connection
 HTTPS 连接
+
+HTTPS, Mail, Calendar & Updates (TLS 1.3)
+HTTPS、Mail、日历和更新（TLS 1.3）
 
 Handles
 句柄
@@ -32398,6 +33049,12 @@ Disable
 Enable
 启用
 
+Enable Browser PQC
+启用浏览器 PQC
+
+Enable DNS-over-TLS
+启用 DNS over TLS
+
 Needs Sign-In
 需要登录
 
@@ -32799,6 +33456,9 @@ Change how {} signs in?
 
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
 {} 将在此主机的所有项目中使用 {}。运行中的智能体将暂停并启动新会话。
+
+{} with {} ({}-bit key).
+{}，{}（{} 位密钥）。
 
 Change the account for {}?
 切换 {} 的账户？
@@ -33355,6 +34015,9 @@ Some runs are unavailable.
 Switch project
 切换项目
 
+Switch system crypto policy from {} to DEFAULT.
+将系统加密策略从 {} 切换为 DEFAULT。
+
 Unknown result
 结果未知
 
@@ -33378,6 +34041,12 @@ other: 已加载 {n} 条运行记录
 
 {} on {}
 {}（{}）
+
+{} on {} (loading)
+{}（{}，正在加载）
+
+{} on {} (paused)
+{}（{}，已暂停）
 
 {} passed
 {} 次通过
@@ -33586,6 +34255,24 @@ Between windows
 Choose Current workspace to remove only the workspace rule.
 选择“当前工作区”可仅移除工作区规则。
 
+Opacity
+不透明度
+
+When active
+活动窗口
+
+When not active
+非活动窗口
+
+For {}. Full-screen windows, and screenshots and recordings of a single window, don’t use this setting.
+适用于 {}。全屏窗口以及单个窗口的截图和录屏不使用此设置。
+
+Add or select an app to choose how opaque its windows are.
+添加或选择应用以设置其窗口的不透明度。
+
+Update Olo to choose how opaque an app’s windows are.
+请更新 Olo 以设置应用窗口的不透明度。
+
 Current workspace
 当前工作区
 
@@ -33682,6 +34369,9 @@ Skip spacing for a single auto-tiled window
 Snap at screen edges
 在屏幕边缘吸附
 
+Snap to Grid
+吸附到网格
+
 Spacing
 间距
 
@@ -33757,8 +34447,8 @@ History…
 Keep for:
 保留时长：
 
-Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
-登录后，密钥可用于应用和管理员权限请求。不能用来登录或解锁屏幕。
+A touch of a key you set up stands for your password in apps and administrator prompts. It can’t sign you in or unlock the screen.
+触摸已设置的密钥，可在应用和管理员权限请求中代替密码。不能用来登录或解锁屏幕。
 
 Look for one-time codes in
 查找一次性验证码的位置
@@ -33805,8 +34495,23 @@ Sign-in, screen lock and password prompts
 Sync, clipboard and the op command
 同步、剪贴板和 op 命令
 
-Three touches type the key’s one-time code into the active app.
-触摸三次即可在当前应用中输入密钥的一次性验证码。
+Type the key’s code:
+输入密钥内容：
+
+After one touch
+触摸一次后
+
+After two touches in a row
+连续触摸两次后
+
+After three touches in a row
+连续触摸三次后
+
+The key types its code like a keyboard, into the active app or on the lock screen. Don’t keep a whole password on the key: anyone who finds the key could type it.
+密钥会像键盘一样，将其中的内容输入到当前应用或锁屏。请勿将完整密码存放在密钥上：捡到密钥的人可能会输入它。
+
+With one touch, an accidental touch types the code too. On the lock screen, that can count as a wrong password.
+选择此项时，误触也会输入密钥内容。在锁屏上，这可能会计为一次密码错误。
 
 Use for
 用途
@@ -33870,6 +34575,9 @@ Agent folder: {}
 
 Allow account MCP servers and connectors
 允许账户的 MCP 服务器和连接器
+
+Allow an app to control this computer?
+允许应用控制这台电脑吗？
 
 Already installed
 已安装
@@ -34209,6 +34917,9 @@ Settings matching “{}”
 
 Show a red dot for unread items
 用红点标记未读项目
+
+Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
+右键点击窗口标题或打开其 Deskbar 菜单，选择“在电视上显示”即可投送窗口。在 Viewer 或 Tracker 中选择“播放到”可投送影片。
 
 System tools
 系统工具
@@ -34978,12 +35689,6 @@ Connected, no router
 sign-in needed
 需要登录
 
-Looking for AirPlay receivers…
-正在查找 AirPlay 接收器…
-
-No AirPlay receivers answered on this network.
-此网络上没有 AirPlay 接收器响应。
-
 Above Normal
 高于正常
 
@@ -35311,6 +36016,9 @@ The supervisor hasn’t found anything wrong with this process, and hasn’t cha
 The supervisor is off
 监控已关闭
 
+The system crypto policy in /etc/crypto-policies/config is set to {}. This weakens or disables ML-KEM post-quantum key exchange and modern cipher preferences across OpenSSL, GnuTLS, NSS, and OpenSSH. Switching to DEFAULT restores post-quantum ML-KEM / ML-DSA and 256-bit AEAD priority system-wide without breaking 2048-bit web certificates, and can be undone from Olo Doctor.
+/etc/crypto-policies/config 中的加密策略为 {}。它会削弱或停用 OpenSSL、GnuTLS、NSS 和 OpenSSH 中的 ML-KEM 后量子密钥交换以及现代加密算法的优先级。切换为 DEFAULT 后，整个系统会重新优先使用 ML-KEM、ML-DSA 和 256 位 AEAD，2048 位网站证书仍可使用。您可以在 Olo Doctor 中撤销此更改。
+
 Touch the pad to see how quickly its reports arrive
 轻触触控板查看延迟
 
@@ -35517,6 +36225,9 @@ Key Use
 
 Key Use:
 密钥用途：
+
+Key filename must use letters, digits, '-', '_' or '.' with no path separators.
+密钥文件名只能包含字母、数字、“-”、“_”或“.”，不能包含路径分隔符。
 
 Key fingerprint (SHA-256)
 密钥指纹 (SHA-256)
@@ -35809,6 +36520,9 @@ Show or Hide Runs
 Stop Auto Answer
 停止自动回答
 
+Stop Backing Up
+停止备份
+
 Switch Project
 切换项目
 
@@ -36012,6 +36726,12 @@ Share Until Tomorrow
 
 Share Until…
 共享到…
+
+Share Your Screen
+共享您的屏幕
+
+Share and Control Your Screen
+共享并控制您的屏幕
 
 Share for 1 Hour
 共享 1 小时
@@ -36724,6 +37444,12 @@ The accent colour of “{}” wasn’t changed: {}
 {} on {}, {}
 {}（{}），{}
 
+{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.
+{} 的 AirPlay 版本较旧：在上面显示的屏幕会延迟几秒，并且网络上的其他人可能会看到发送给它的内容。
+
+Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
+请仅在您信任的网络中使用“{}”。该网络中的其他设备可能会代替它响应，并收到您播放或显示的内容。
+
 {} changed the accent colour of the project “{}” to {}
 {} 将项目“{}”的强调色更改为 {}
 
@@ -36913,8 +37639,14 @@ other: 编辑过的 {n} 个视频会以显示的名称导出为 MP4，保存在�
 It closes once it’s sent.
 邮件发出后会关闭。
 
+It couldn't be disconnected.
+无法断开连接。
+
 {} · Recorder
 {} · 屏幕录制
+
+{} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
+{}可能还留在 {} 的文件夹中。若要移除粘贴到那里的所有文件，请打开 {}，然后选择 {}。
 
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
 {}可能还留在 {} 的文件夹中：用智能体 ▸ 移除粘贴的文件… 移除它们。
@@ -37045,6 +37777,9 @@ Only one person’s Remote Desktop can answer before sign-in on this computer. {
 Switch
 切换
 
+Switch Fedora crypto policy from FUTURE back to DEFAULT (keeps ML-KEM & ML-DSA first without breaking developer tools).
+将 Fedora 的加密策略从 FUTURE 改回 DEFAULT（仍优先使用 ML-KEM 和 ML-DSA，开发工具可以正常工作）。
+
 Needs Olo’s login screen on this computer.
 需要这台电脑使用 Olo 的登录界面。
 
@@ -37056,6 +37791,9 @@ Play sound on the other device
 
 The connected device didn’t ask for sound when it connected.
 已连接的设备在连接时没有请求声音。
+
+The connection couldn't be changed.
+无法更改连接。
 
 Share the clipboard’s text
 共享剪贴板文本
@@ -37423,6 +38161,12 @@ The Trash on this host leads out of your home, so nothing is moved to it from he
 The Trash’s own folders can’t be changed from here.
 废纸篓自身的文件夹无法从这里更改。
 
+The VPN couldn't be connected.
+无法连接 VPN。
+
+The VPN couldn't be removed.
+无法移除 VPN。
+
 The folder couldn’t be made: {}.
 无法创建文件夹：{}。
 
@@ -37435,8 +38179,14 @@ The host couldn’t read what was asked of it. Start the download again.
 The host’s list of the items to download is damaged, so nothing was downloaded.
 主机发来的下载项目列表已损坏，因此未下载任何内容。
 
+The hotspot couldn't be started.
+无法启动热点。
+
 The record of where “{}” came from is damaged.
 “{}”原位置的记录已损坏。
+
+The screen saver starts after {} without use.
+闲置 {} 后启动屏幕保护程序。
 
 There’s already an item named “{}” in this folder.
 此文件夹中已有名为“{}”的项目。
@@ -37455,6 +38205,9 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 {} 处没有任何内容。
+
+These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
+这些应用会选择 Secret Service 的 1024 位 Diffie-Hellman 密钥交换或不加密。Olo Secrets 两者都接受，以便它们继续工作。
 
 This download has more than 100,000 items. Download fewer at a time.
 此次下载超过 100,000 个项目。请分批下载。
@@ -37485,6 +38238,9 @@ Your home folder itself can’t be changed from here.
 
 Your whole home can’t be downloaded at once. Choose the items in it.
 无法一次下载整个主文件夹。请选择其中的项目。
+
+Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
+您的 ~/.ssh/config 指定了不含后量子算法的 SSH 密钥交换
 
 {} isn’t in a folder: part of the way there is a file.
 {} 不在文件夹中：路径中有一部分是文件。
@@ -37593,3 +38349,120 @@ other: 在主机上无法读取。
 
 They changed while they were read.
 other: 读取时发生了更改。
+
+Decrease {}
+减少{}
+
+Increase {}
+增加{}
+
+Enter a valid date.
+请输入有效的日期。
+
+Use {} or a later date.
+请选择 {} 当天或之后的日期。
+
+Use {} or an earlier date.
+请选择 {} 当天或之前的日期。
+
+Press Enter to use this date.
+按回车键使用此日期。
+
+Marked
+已标记
+
+{n} rows
+other: {n} 行
+
+{n} columns
+other: {n} 列
+
+Some unsaved text was lost
+部分未保存的文字已丢失
+
+OTalk couldn’t keep every draft while the app was changing.
+更改应用时，OTalk 未能保留所有草稿。
+
+unverified
+未验证
+
+changed
+已更改
+
+{} unverified
+{} 项未验证
+
+{} changed
+{} 项已更改
+
+{} to review
+{} 项待检查
+
+Remove from Collector
+从收集器中移除
+
+Show {}
+显示{}
+
+Collector: {}, {}
+收集器：{}，{}
+
+Add again or remove from Collector.
+请重新添加或从收集器中移除。
+
+Some items changed. Add them again or remove them (×).
+部分项目已更改。请重新添加或移除（×）。
+
+From an older save. Add them again or remove them (×).
+这些项目来自以前的存档。请重新添加或移除（×）。
+
+it changed since the scan
+扫描后该项目已更改
+
+Experimental
+实验性功能
+
+Enable OTalk
+启用 OTalk
+
+New App…
+新建应用…
+
+With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
+安装 OTalk 试验版后，你可以运行 OTalk 应用，也可以在 Deskbar 菜单中选择“新建应用…”。
+
+Close all OTalk windows before turning off OTalk.
+停用 OTalk 前，请先关闭所有 OTalk 窗口。
+
+Copied to the clipboard
+已拷贝到剪贴板
+
+Couldn’t read recording settings.
+无法读取录屏设置。
+
+Couldn’t start the recorder.
+无法开始录屏。
+
+No screenshot yet
+还没有截屏
+
+Reading recording settings…
+正在读取录屏设置…
+
+Recording finished
+录屏已结束
+
+Recording…
+正在录屏…
+
+Saved and copied to the clipboard
+已存储并拷贝到剪贴板
+
+Saved. Couldn’t copy to the clipboard.
+已存储。无法拷贝到剪贴板。
+
+Take a screenshot first.
+请先截屏。
+
+Taking a screenshot…
+正在截屏…

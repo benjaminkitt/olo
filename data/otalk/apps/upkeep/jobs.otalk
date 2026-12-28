@@ -1,0 +1,245 @@
+enum Unit { weeks, months }
+
+record Job {
+    number: Int
+    name: Text
+    interval: Int
+    unit: Unit
+    first: Date
+    history: List<Date> = []
+    sample: Bool = false
+    sampleDates: Int = 0
+}
+
+record Draft {
+    number: Int = 0
+    name: Text = ""
+    interval: Int = 1
+    unit: Unit = .months
+    first: Date? = none
+}
+
+enum Route { create, edit, open(number: Int), cancel, delete }
+enum Change { added, edited, logged, deleted }
+enum NameIssue { missing, format, duplicate }
+record Undo { change: Change, job: Job, prior: Int, after: Job? = none }
+
+// @id samples
+fn examples(day: Date) -> List<Job> for line upkeep.list {
+    let start = day.plus(days: -59)
+    let services = [start, start.plus(weeks: 4)]
+    [
+        Job(1, "Furnace filter", 4, .weeks, start, history: services, sample: true, sampleDates: services.count),
+        Job(2, "Smoke alarms", 1, .months, day, sample: true),
+        Job(3, "Dryer vent", 6, .months, day.month_start.plus(months: 2, days: 14), sample: true)
+    ]
+}
+// @end
+
+// @id recurrence
+fn nextDate(day: Date, interval: Int, unit: Unit) -> Date for line upkeep.due {
+    if unit == .months { day.plus(months: interval) } else { day.plus(weeks: interval) }
+}
+// @end
+
+fn due(job: Job) -> Date for line upkeep.due {
+    if let day = job.history.last { nextDate(day, job.interval, job.unit) } else { job.first }
+}
+
+// Keep jobs in due order. An empty name finds the first job due on or after a day.
+fn position(day: Date, name: Text) -> Int for line upkeep.list {
+    var low = 0
+    var high = jobs.count
+    while low < high {
+        let mid = (low + high) / 2
+        let item = jobs[mid]
+        let when = due(item)
+        if when < day || (when == day && item.name.lower < name) {
+            low = mid + 1
+        } else {
+            high = mid
+        }
+    }
+    low
+}
+
+action insertJob(job: Job) for line upkeep.list {
+    let index = position(due(job), job.name.lower)
+    jobs.insert(job, at: index)
+}
+
+fn current() -> Job? for line upkeep.list {
+    jobs.find(j => j.number == windowJob)
+}
+
+fn group(day: Date, now: Date) -> Int for line upkeep.list {
+    if day < now { return 0 }
+    if day.month_start == now.month_start { 1 } else { 2 }
+}
+
+fn clean(name: Text) -> Text for line upkeep.names {
+    let spaced = name.chars.map(c => if c.trim().is_empty { " " } else { c }).join()
+    spaced.split(by: " ").filter(part => !part.is_empty).join(with: " ")
+}
+
+fn oneLine(name: Text) -> Bool for line upkeep.names {
+    if name.contains("%E2%80%A8".from_address) || name.contains("%E2%80%A9".from_address) { return false }
+    let nbsp = "%C2%A0".from_address
+    name.chars.all(c => c >= " " && (c <= "~" || c >= nbsp))
+}
+
+fn taken(name: Text, number: Int) -> Bool for line upkeep.names {
+    // Straße and STRASSE have the same uppercase spelling.
+    let key = name.lower.upper
+    jobs.any(j => j.number != number && j.name.lower.upper == key)
+}
+
+fn nameIssue() -> NameIssue? for line upkeep.names {
+    if draft.name.count > 80 || !oneLine(draft.name) { return .format }
+    let name = clean(draft.name)
+    if name.is_empty { return .missing }
+    if name == original.name { return none }
+    if taken(name, draft.number) { return .duplicate }
+    none
+}
+
+fn canSave(issue: NameIssue?) -> Bool for lines upkeep.create, upkeep.names {
+    !stale && issue == none && draft.first != none && draft.interval >= 1 && draft.interval <= 120
+}
+
+fn doneOn() -> Date? for line upkeep.log {
+    if changedDate { done } else { today() }
+}
+
+fn canLog(job: Job) -> Bool for line upkeep.log {
+    let day = doneOn() else { return false }
+    if day > today() { return false }
+    if let previous = job.history.last { return day > previous }
+    true
+}
+
+fn changed() -> Bool for line upkeep.draft {
+    if editing { return draft != original }
+    if !changedDate { return false }
+    let day = done else { return true }
+    let job = current() else { return false }
+    day != today() && day != job.history.last
+}
+
+action resetForm() for line upkeep.draft {
+    editing = false
+    editingJob = none
+    stale = false
+    changedDate = false
+    done = none
+    attempted = false
+    formNumber += 1
+}
+
+action selectJob(number: Int) for line upkeep.list {
+    resetForm()
+    historyOpen = false
+    windowJob = number
+    lastJob = number
+    detail = number != 0
+}
+
+action request(next: Route) for line upkeep.draft {
+    if pending != none { return }
+    if next == .delete || changed() {
+        pending = next
+    } else {
+        follow(next)
+    }
+}
+
+action follow(next: Route) for lines upkeep.list, upkeep.create, upkeep.edit, upkeep.draft {
+    pending = none
+    match next {
+        .create => begin(Draft(first: today()))
+        .edit => {
+            if let job = current() {
+                begin(Draft(job.number, job.name, job.interval, job.unit, job.first))
+                editingJob = job
+            }
+        }
+        .open(number) => {
+            if number != windowJob { recent = none }
+            selectJob(number)
+        }
+        .cancel => resetForm()
+        .delete => deleteJob()
+    }
+}
+
+action begin(value: Draft) for lines upkeep.create, upkeep.edit {
+    resetForm()
+    draft = value
+    original = value
+    editing = true
+}
+
+action save() for lines upkeep.create, upkeep.edit, upkeep.names {
+    if !editing || pending != none { return }
+    attempted = true
+    if !canSave(nameIssue()) { return }
+    let first = draft.first else { return }
+    let name = clean(draft.name)
+    if draft.number == 0 {
+        serial += 1
+        let job = Job(serial, name, draft.interval, draft.unit, first)
+        recent = Undo(.added, job, windowJob, job)
+        insertJob(job)
+        selectJob(job.number)
+    } else {
+        let i = jobs.position(j => j.number == draft.number) else { return }
+        let job = jobs[i]
+        var cleaned = draft
+        cleaned.name = name
+        if cleaned != original {
+            let edited = Job(job.number, name, draft.interval, draft.unit, first, job.history, sampleDates: job.sampleDates)
+            recent = Undo(.edited, job, windowJob, edited)
+            jobs.remove(at: i)
+            insertJob(edited)
+        }
+        selectJob(job.number)
+    }
+}
+
+action markDone() for lines upkeep.log, upkeep.due {
+    if pending != none || editing || historyOpen || (window.compact && !detail) { return }
+    let i = jobs.position(j => j.number == windowJob) else { return }
+    let job = jobs[i]
+    if !canLog(job) { return }
+    let day = doneOn() else { return }
+    var entry = jobs.remove(at: i)
+    entry.history.add(day)
+    entry.sample = false
+    recent = Undo(.logged, job, windowJob, entry)
+    insertJob(entry)
+    lastJob = windowJob
+    if day == today() { changedDate = false; done = none }
+    detail = true
+}
+
+action deleteJob() for line upkeep.delete {
+    if !editing || draft.number == 0 || stale { return }
+    let i = jobs.position(j => j.number == draft.number) else { return }
+    let job = jobs.remove(at: i)
+    recent = Undo(.deleted, job, windowJob)
+    selectJob(jobs.first?.number ?? 0)
+    detail = false
+}
+
+fn canUndo() -> Bool for line upkeep.undo {
+    !editing && !historyOpen && pending == none && recent != none && !changed()
+}
+
+action restore() for line upkeep.undo {
+    if !canUndo() { return }
+    let saved = recent else { return }
+    jobs.remove_all(where: j => j.number == saved.job.number)
+    if saved.change != .added { insertJob(saved.job) }
+    recent = none
+    selectJob(if jobs.any(j => j.number == saved.prior) { saved.prior } else { jobs.first?.number ?? 0 })
+}

@@ -48,6 +48,7 @@ use crate::{
 };
 
 pub const APP_ID: &str = "olo.rex";
+const STATUS_ROW_H: f32 = 18.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct WinId(pub u64);
@@ -362,6 +363,7 @@ struct WorkspaceSelection {
     session: Option<String>,
     block: Option<String>,
     active: bool,
+    terminal: bool,
 }
 
 impl WorkspaceSelection {
@@ -482,11 +484,13 @@ pub fn init_app(settings: Settings, _initial_cwd: Option<String>, _restored: Vec
 fn handle_hub_notice(notice: HubNotice) {
     match notice {
         HubNotice::BlockOutput(key) => {
+            crate::otalk::changed(Some(&key));
             for slot in wins().map.values().filter(|w| w.selection.matches(&key.host_key, Some(&key.session_id), None)) {
                 slot.handle.messenger().send(WinMsg::Screens);
             }
         }
         HubNotice::StateChanged => {
+            crate::otalk::changed(None);
             // Rebuild keymap if server bindings updated.
             if let (Some(m), Some(hub)) = (APP.get(), HUB.get()) {
                 let (bindings, modes, diags) = {
@@ -1124,6 +1128,11 @@ fn selected_workspace(host: &str, session: Option<&str>, block: Option<&str>) ->
     wins().map.iter().filter(|(_, w)| w.role == WinRole::Workspace && w.selection.matches(host, session, block)).min_by_key(|(id, w)| (!w.selection.active, **id)).map(|(_, w)| w.handle.clone())
 }
 
+pub(crate) fn otalk_target_ready(key: &BlockKey, window: &str) -> bool {
+    let shown = wins().map.values().any(|slot| slot.role == WinRole::Workspace && slot.selection.terminal && slot.selection.matches(&key.host_key, Some(&key.session_id), Some(&key.block_id)));
+    shown && !app().broadcast_windows.contains(&(key.host_key.clone(), key.session_id.clone(), window.to_owned()))
+}
+
 pub fn request_action(host: &str, session: Option<String>, block: Option<String>, action: String, args: Option<Value>) -> bool {
     let Some(w) = selected_workspace(host, session.as_deref(), block.as_deref()) else { return false };
     w.messenger().send(WinMsg::PerformAction { host: host.to_owned(), session, block, action, args });
@@ -1132,6 +1141,26 @@ pub fn request_action(host: &str, session: Option<String>, block: Option<String>
 
 fn workspace() -> Option<WindowHandle<RexWindow>> {
     wins().map.iter().filter(|(_, s)| s.role == WinRole::Workspace).min_by_key(|(id, w)| (!w.selection.active, **id)).map(|(_, s)| s.handle.clone())
+}
+
+fn can_focus_otalk(overlay: Option<&ActiveOverlay>, searching: bool, pending: Option<&BlockKey>) -> bool {
+    overlay.is_none() && !searching && pending.is_none()
+}
+
+pub(crate) fn review_otalk(key: &BlockKey, above: impl FnOnce() + Send + 'static) {
+    if workspace().is_none() {
+        open_workspace_window(None);
+    }
+    if let Some(window) = workspace() {
+        window.messenger().send(WinMsg::ReviewOtalk(key.clone()));
+        window.with(move |_| above());
+    }
+}
+
+pub(crate) fn placed_otalk(key: &BlockKey) {
+    if let Some(window) = selected_workspace(&key.host_key, Some(&key.session_id), Some(&key.block_id)) {
+        window.messenger().send(WinMsg::OtalkPlaced(key.clone()));
+    }
 }
 
 pub fn notification_event(event: olo_kit::notify::NoteEvent) {
@@ -1345,6 +1374,8 @@ pub enum WinMsg {
     Redraw,
     Screens,
     ShowTarget(Target, Option<String>),
+    ReviewOtalk(BlockKey),
+    OtalkPlaced(BlockKey),
     CreateSession(String, Option<String>),
     Created(u64, String, String),
     StartFeedback(u64),
@@ -2928,7 +2959,7 @@ impl RexWindow {
             }));
             return Some(div().w_full().flex().flex_row().items_start().gap(px(m::TIGHT)).child(alert_icon).child(col));
         }
-        self.notice.text().map(|s| div().child(StringView::new(s.clone()).size(style::SMALL_SIZE).height(m::LABEL_ROW)))
+        self.notice.text().map(|s| div().child(StringView::new(s.clone()).size(style::SMALL_SIZE).height(STATUS_ROW_H).cut(true)))
     }
 
     fn new_workspace(id: WinId, restored: Option<SavedWorkspaceState>, cx: &mut olo_kit::Cx<Self>) -> Self {
@@ -5030,6 +5061,7 @@ impl RexWindow {
             slot.selection.session.clone_from(&self.active_session);
             slot.selection.block = focused.map(str::to_owned);
             slot.selection.active = self.window_active;
+            slot.selection.terminal = self.terminals_shown.get() && can_focus_otalk(self.overlay.as_ref(), self.find_open, self.pending_focus.as_ref());
         }
         // (What it shows, for the order a connection made again attaches
         // in: the choice is kept while its host is away.)
@@ -5585,7 +5617,6 @@ impl RexWindow {
         // went with each word: the panes above it lost and regained a
         // row each time, which to a program in a terminal is the window
         // resized twice. The second design review.)
-        const STATUS_ROW_H: f32 = 18.0;
         let line = match self.feedback_line(cx) {
             Some(line) => line,
             None => div().child(StringView::new(self.where_it_is(resolved_screens_once.as_ref(), cx)).size(style::SMALL_SIZE).height(STATUS_ROW_H).dim(true).cut(true)).into_any_element(),
@@ -6898,6 +6929,21 @@ impl View for RexWindow {
             WinMsg::Said(text) => {
                 if self.problem.is_none() && self.notice.text().is_none() {
                     self.notice.say(text, Duration::from_secs(6));
+                    cx.invalidate();
+                }
+            }
+            WinMsg::ReviewOtalk(key) => {
+                // ShowTarget dismisses overlays. Keep an unfinished Rex
+                // question and its live caller together until it is answered.
+                if can_focus_otalk(self.overlay.as_ref(), self.find_open, self.pending_focus.as_ref()) {
+                    self.message(WinMsg::ShowTarget(Target::Pane(key), None), cx);
+                }
+            }
+            WinMsg::OtalkPlaced(key) => {
+                if can_focus_otalk(self.overlay.as_ref(), self.find_open, self.pending_focus.as_ref()) && self.terminals_shown.get() && self.focused_block_key().as_ref() == Some(&key) {
+                    self.focus.focus(cx);
+                    cx.activate_window();
+                    self.notice.say("Prompt placed. Press Return in the terminal to send it.", Duration::from_secs(5));
                     cx.invalidate();
                 }
             }
@@ -11486,8 +11532,19 @@ mod workspace_tests {
         assert_eq!(connection_age(Duration::from_secs(3600)), "Connection lost 1 hour ago.");
     }
     #[test]
+    fn otalk_leaves_an_unfinished_question_on_its_own_pane() {
+        let request = olo_rex_client::ClientPromptRequested { call_id: "caller".into(), action: None, prompt: Default::default(), timeout_ms: 0 };
+        let overlay = ActiveOverlay::RexPrompt { host_key: "local".into(), req: request, query: "in progress".into(), selected_idx: 0, checked_ids: Default::default() };
+        let pane = BlockKey { host_key: "local".into(), session_id: "otalk".into(), block_id: "one".into() };
+        assert!(!can_focus_otalk(Some(&overlay), false, None));
+        assert!(!can_focus_otalk(None, false, Some(&pane)));
+        assert!(!can_focus_otalk(None, true, None));
+        assert!(can_focus_otalk(None, false, None));
+    }
+
+    #[test]
     fn server_requests_match_the_workspace_host_session_and_pane() {
-        let view = WorkspaceSelection { host: "dev-box".into(), session: Some("api".into()), block: Some("shell".into()), active: true };
+        let view = WorkspaceSelection { host: "dev-box".into(), session: Some("api".into()), block: Some("shell".into()), active: true, terminal: true };
         assert!(view.matches("dev-box", Some("api"), Some("shell")));
         assert!(view.matches("dev-box", None, None));
         assert!(!view.matches("local", Some("api"), Some("shell")));

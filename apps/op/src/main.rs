@@ -16,6 +16,7 @@
 mod text;
 
 use std::{
+    collections::HashMap,
     ffi::OsString,
     io::{IsTerminal, Read, Write},
     process::ExitCode,
@@ -47,8 +48,6 @@ type Result<T> = std::result::Result<T, Fail>;
 
 fn main() -> ExitCode {
     olo_crash::install();
-    // A session or install from before the rename (Tabula) carries on.
-    olo_xdg::legacy::adopt();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(args) {
         Ok(code) => code,
@@ -70,27 +69,25 @@ fn say_error(message: &str) {
 
 /// The arguments: the command's words and its flags (`--name value`,
 /// `--name=value`, `-x value`), the global ones included.
+#[derive(Default)]
 struct Args {
     words: Vec<String>,
     flags: Vec<(String, Option<String>)>,
+    switches: HashMap<String, bool>,
     /// After `--` (`op run -- command`).
     rest: Vec<String>,
 }
 
-/// Flags that take no value.
+/// A switch is true on its own. An explicit value follows an equals sign.
 const SWITCHES: &[&str] = &[
     "reveal",
     "otp",
     "force",
-    "f",
     "no-newline",
-    "n",
     "no-masking",
     "raw",
     "help",
-    "h",
     "version",
-    "v",
     "debug",
     "no-color",
     "iso-timestamps",
@@ -101,36 +98,83 @@ const SWITCHES: &[&str] = &[
     "long",
     "dry-run",
     "archive",
-    "generate-password",
-    "ssh-generate-key",
     "no-warning",
     "strict",
 ];
 
+/// Only these options can take the next argument as their value.
+const VALUE_FLAGS: &[&str] = &[
+    "account",
+    "format",
+    "vault",
+    "current-vault",
+    "destination-vault",
+    "categories",
+    "category",
+    "fields",
+    "tags",
+    "template",
+    "title",
+    "url",
+    "env-file",
+    "file-mode",
+    "in-file",
+    "i",
+    "out-file",
+    "o",
+];
+
 impl Args {
-    fn parse(argv: Vec<String>) -> Args {
-        let mut a = Args { words: Vec::new(), flags: Vec::new(), rest: Vec::new() };
+    fn parse(argv: Vec<String>) -> Result<Args> {
+        let mut a = Args::default();
         let mut it = argv.into_iter();
         while let Some(x) = it.next() {
             if x == "--" {
                 a.rest = it.by_ref().collect();
                 break;
             }
-            let name = x.strip_prefix("--").or_else(|| x.strip_prefix('-').filter(|n| !n.is_empty()));
-            match name {
-                Some(n) => {
-                    if let Some((k, v)) = n.split_once('=') {
-                        a.flags.push((k.to_string(), Some(v.to_string())));
-                    } else if SWITCHES.contains(&n) {
-                        a.flags.push((n.to_string(), None));
-                    } else {
-                        a.flags.push((n.to_string(), it.next()));
-                    }
+            let Some(flag) = x.strip_prefix("--").or_else(|| x.strip_prefix('-').filter(|n| !n.is_empty())) else {
+                a.words.push(x);
+                continue;
+            };
+            let (name, value) = flag.split_once('=').map_or((flag, None), |(k, v)| (k, Some(v)));
+            let name = match name {
+                "f" => "force",
+                "h" => "help",
+                "n" => "no-newline",
+                "v" => "version",
+                name => name,
+            };
+            if SWITCHES.contains(&name) {
+                let enabled = match value {
+                    None => true,
+                    Some(v) if v.eq_ignore_ascii_case("true") => true,
+                    Some(v) if v.eq_ignore_ascii_case("false") => false,
+                    Some(v) if name == "include-archive" && (v == "1" || v.eq_ignore_ascii_case("yes")) => true,
+                    Some(v) if name == "include-archive" && (v == "0" || v.eq_ignore_ascii_case("no")) => false,
+                    Some(_) => return Err(Fail::Says(format!("--{name} needs true or false"))),
+                };
+                a.switches.insert(name.to_owned(), enabled);
+            } else if matches!(name, "generate-password" | "ssh-generate-key") {
+                // A recipe or key type is optional. The next word can be an assignment.
+                a.flags.push((name.to_owned(), value.map(str::to_owned)));
+            } else if VALUE_FLAGS.contains(&name) {
+                let value = value.map(str::to_owned).or_else(|| it.next());
+                // A missing format can swallow --reveal=false and leave --reveal on.
+                if name == "format" && !value.as_deref().is_some_and(|v| v.eq_ignore_ascii_case("human") || v.eq_ignore_ascii_case("json")) {
+                    return Err(Fail::Says("--format needs human or json".into()));
                 }
-                None => a.words.push(x),
+                a.flags.push((name.to_owned(), value));
+            } else {
+                let option = x.split('=').next().unwrap();
+                return Err(Fail::Says(format!("unknown option {option}")));
             }
         }
-        a
+        Ok(a)
+    }
+
+    fn enabled(&self, name: &str) -> bool {
+        self.switches.get(name).copied().unwrap_or(false)
     }
 
     fn has(&self, names: &[&str]) -> bool {
@@ -152,7 +196,7 @@ impl Args {
 }
 
 fn run(argv: Vec<String>) -> Result<ExitCode> {
-    let a = Args::parse(argv);
+    let a = Args::parse(argv)?;
     let words: Vec<&str> = a.words.iter().map(String::as_str).collect();
     // A host's `op`, run here by Rex's bridge (which says so): never a
     // command run here (`op run`), and no file but those the bridge
@@ -160,19 +204,17 @@ fn run(argv: Vec<String>) -> Result<ExitCode> {
     if std::env::var_os("OLO_REX_REMOTE_HOST").is_some() && words.first() == Some(&"run") {
         return Err(Fail::Says("op run isn’t done on the Olo desktop for a host: its command would run there.".into()));
     }
-    if a.has(&["version", "v"]) && words.is_empty() || words.first() == Some(&"--version") {
+    if a.enabled("version") && words.is_empty() {
         put(format!("{VERSION}\n"))?;
         return Ok(ExitCode::SUCCESS);
     }
+    if a.enabled("help") || matches!(words[..], [] | ["help"]) {
+        put(HELP)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    // Help and version work without moving an older installation's settings.
+    olo_xdg::legacy::adopt();
     match words[..] {
-        [] | ["help"] => {
-            put(HELP)?;
-            Ok(ExitCode::SUCCESS)
-        }
-        _ if a.has(&["help", "h"]) => {
-            put(HELP)?;
-            Ok(ExitCode::SUCCESS)
-        }
         ["whoami"] => whoami(&a),
         ["account", "list"] | ["account", "ls"] => account_list(&a),
         ["signin"] | ["account", "add"] => {
@@ -396,8 +438,8 @@ fn vault_get(a: &Args, key: &str) -> Result<ExitCode> {
 }
 
 fn include_archive(a: &Args) -> bool {
-    if let Some((_, val)) = a.flags.iter().rev().find(|(k, _)| k == "include-archive") {
-        return !matches!(val.as_deref().map(str::to_ascii_lowercase).as_deref(), Some("false" | "0" | "no"));
+    if let Some(&include) = a.switches.get("include-archive") {
+        return include;
     }
     env("OP_INCLUDE_ARCHIVE").is_some_and(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "false" | "0" | "no"))
 }
@@ -464,10 +506,19 @@ fn concealed(f: &Value) -> bool {
     !matches!(f["type"].as_str(), Some("STRING" | "CREDIT_CARD_TYPE" | "PHONE" | "URL" | "EMAIL" | "REFERENCE" | "MENU" | "MONTH_YEAR" | "ADDRESS" | "DATE"))
 }
 
+fn field_value(field: &Value, reveal: bool, saved_id: Option<&str>) -> String {
+    if reveal || !concealed(field) {
+        s(field, "value")
+    } else if let Some(id) = saved_id.filter(|id| !id.is_empty()) {
+        format!("[use 'op item get {id} --reveal' to reveal]")
+    } else {
+        "[concealed]".into()
+    }
+}
+
 fn item_get(a: &Args, key: &str) -> Result<ExitCode> {
     let item = ask(CliQuery::Item { vault: a.get(&["vault"]).map(str::to_string), item: key.to_string(), include_archive: include_archive(a) })?;
-    let reveal = a.has(&["reveal"]);
-    if a.has(&["otp"]) {
+    if a.enabled("otp") {
         let code = item["fields"].as_array().into_iter().flatten().find_map(|f| f["totp"].as_str().map(str::to_string));
         put(code.ok_or_else(|| Fail::Says(format!("\"{}\" has no one-time password", s(&item, "title"))))? + "\n")?;
         return Ok(ExitCode::SUCCESS);
@@ -480,17 +531,17 @@ fn item_get(a: &Args, key: &str) -> Result<ExitCode> {
                 many => Value::Array(many.iter().map(|f| (*f).clone()).collect()),
             });
         }
-        let values: Vec<String> = fields.iter().map(|f| if concealed(f) && !reveal { format!("[use 'op item get {} --reveal' to reveal]", s(&item, "id")) } else { s(f, "value") }).collect();
+        let reveal = a.enabled("reveal");
+        let values: Vec<String> = fields.iter().map(|f| field_value(f, reveal, item["id"].as_str())).collect();
         put(values.join(",") + "\n")?;
         return Ok(ExitCode::SUCCESS);
     }
-    print_item(a, &item)
+    print_item(a, &item, false)
 }
 
 /// An item as `op item get` prints it (`op item create`, `edit` and
 /// `move` print what they made so too).
-fn print_item(a: &Args, item: &Value) -> Result<ExitCode> {
-    let reveal = a.has(&["reveal"]);
+fn print_item(a: &Args, item: &Value, preview: bool) -> Result<ExitCode> {
     if a.json() {
         return print_json(item);
     }
@@ -506,7 +557,11 @@ fn print_item(a: &Args, item: &Value) -> Result<ExitCode> {
         s(item, "category"),
     );
     let fields: Vec<&Value> = item["fields"].as_array().into_iter().flatten().collect();
-    let show = |f: &Value| if concealed(f) && !reveal { format!("[use 'op item get {} --reveal' to reveal]", s(item, "id")) } else { s(f, "value") };
+    // A preview of an edit still has the saved item's ID. Looking it up
+    // would show the old fields.
+    let saved_id = item["id"].as_str().filter(|_| !preview);
+    let reveal = a.enabled("reveal");
+    let show = |f: &Value| field_value(f, reveal, saved_id);
     let loose: Vec<&&Value> = fields.iter().filter(|f| f["section"].is_null() && !s(f, "value").is_empty()).collect();
     if !loose.is_empty() {
         out.push_str("Fields:\n");
@@ -581,7 +636,7 @@ fn change(a: &Args, words: &[&str], template: Option<Value>) -> Result<ItemChang
         title: a.get(&["title"]).map(str::to_owned),
         url: a.get(&["url"]).map(str::to_owned),
         tags: last("tags").map(|v| v.unwrap_or_default().split(',').map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).collect()),
-        favorite: last("favorite").map(|v| v.is_none_or(|v| v.eq_ignore_ascii_case("true"))),
+        favorite: a.switches.get("favorite").copied(),
         generate_password: last("generate-password").map(Option::unwrap_or_default),
         ssh_generate_key: last("ssh-generate-key").map(Option::unwrap_or_default),
         assignments,
@@ -594,14 +649,16 @@ fn item_create(a: &Args, words: &[&str]) -> Result<ExitCode> {
         _ => (false, words),
     };
     let change = change(a, words, template_given(a, piped)?)?;
-    let item = ask(CliQuery::Create { vault: a.get(&["vault"]).map(str::to_string), change, dry_run: a.has(&["dry-run"]) })?;
-    print_item(a, &item)
+    let dry_run = a.enabled("dry-run");
+    let item = ask(CliQuery::Create { vault: a.get(&["vault"]).map(str::to_string), change, dry_run })?;
+    print_item(a, &item, dry_run)
 }
 
 fn item_edit(a: &Args, key: &str, words: &[&str]) -> Result<ExitCode> {
     let change = change(a, words, template_given(a, a.get(&["template"]).is_none() && piped_in())?)?;
-    let item = ask(CliQuery::Edit { vault: a.get(&["vault"]).map(str::to_string), item: key.to_string(), change, dry_run: a.has(&["dry-run"]), include_archive: include_archive(a) })?;
-    print_item(a, &item)
+    let dry_run = a.enabled("dry-run");
+    let item = ask(CliQuery::Edit { vault: a.get(&["vault"]).map(str::to_string), item: key.to_string(), change, dry_run, include_archive: include_archive(a) })?;
+    print_item(a, &item, dry_run)
 }
 
 /// `op item delete` (and `op document delete`): the item, or (`-`) each
@@ -616,14 +673,14 @@ fn item_delete(a: &Args, key: &str) -> Result<ExitCode> {
     };
     let inc = include_archive(a);
     for item in keys {
-        ask(CliQuery::Delete { vault: a.get(&["vault"]).map(str::to_string), item, archive: a.has(&["archive"]), include_archive: inc })?;
+        ask(CliQuery::Delete { vault: a.get(&["vault"]).map(str::to_string), item, archive: a.enabled("archive"), include_archive: inc })?;
     }
     Ok(ExitCode::SUCCESS)
 }
 
 fn item_unarchive(a: &Args, key: &str) -> Result<ExitCode> {
     let item = ask(CliQuery::Unarchive { vault: a.get(&["vault"]).map(str::to_string), item: key.to_string() })?;
-    print_item(a, &item)
+    print_item(a, &item, false)
 }
 
 /// The items standard input names, as 1Password's `op` reads them: JSON
@@ -648,7 +705,7 @@ fn items_named(text: &str) -> Vec<String> {
 fn item_move(a: &Args, key: &str) -> Result<ExitCode> {
     let to = a.get(&["destination-vault"]).ok_or_else(|| Fail::Says("Give the vault to move it to: --destination-vault VAULT".into()))?;
     let item = ask(CliQuery::Move { vault: a.get(&["current-vault", "vault"]).map(str::to_string), item: key.to_string(), to: to.to_string(), include_archive: include_archive(a) })?;
-    print_item(a, &item)
+    print_item(a, &item, false)
 }
 
 fn template_list(a: &Args) -> Result<ExitCode> {
@@ -689,7 +746,7 @@ fn document_get(a: &Args, key: &str) -> Result<ExitCode> {
     let output = Output::claim(a, Unforced::Empty)?;
     let v = ask(CliQuery::DocumentGet { vault: a.get(&["vault"]).map(str::to_string), item: key.to_string(), include_archive: include_archive(a) })?;
     let bytes = base64::engine::general_purpose::STANDARD.decode(s(&v, "content")).map_err(|e| Fail::Says(format!("Passwords sent the document oddly: {e}")))?;
-    let force = a.has(&["force", "f"]);
+    let force = a.enabled("force");
     match output {
         Some(output) => output.write(&bytes)?,
         None => {
@@ -844,7 +901,7 @@ impl Output {
         // (The draft is made in the file's folder, then takes its name.)
         let folder = std::path::Path::new(path).parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
         may_write(folder, libc::W_OK | libc::X_OK).map_err(|e| Fail::Says(format!("{path}: {e}")))?;
-        if a.has(&["force", "f"]) {
+        if a.enabled("force") {
             return output(Over::Anything);
         }
         let Some(found) = found else { return output(Over::Nothing) };
@@ -1108,7 +1165,7 @@ fn read(a: &Args, reference: &str) -> Result<ExitCode> {
                     }
                 }
                 None => {
-                    if std::io::stdout().is_terminal() && !a.has(&["force", "f"]) && std::str::from_utf8(&bytes).is_err() {
+                    if std::io::stdout().is_terminal() && !a.enabled("force") && std::str::from_utf8(&bytes).is_err() {
                         return Err(Fail::Says("The file isn’t text: save it with --out-file FILE, or print it anyway with --force".into()));
                     }
                     put(&bytes)?;
@@ -1117,7 +1174,7 @@ fn read(a: &Args, reference: &str) -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
     };
-    let newline = if a.has(&["no-newline", "n"]) { "" } else { "\n" };
+    let newline = if a.enabled("no-newline") { "" } else { "\n" };
     match output {
         Some(output) => {
             output.write(value.as_bytes())?;
@@ -1133,7 +1190,7 @@ fn read(a: &Args, reference: &str) -> Result<ExitCode> {
 fn inject(a: &Args) -> Result<ExitCode> {
     // Olo's op doesn't yet check each value as 1Password's --strict does,
     // so it refuses the flag before it reads, asks or writes anything.
-    if a.has(&["strict"]) {
+    if a.enabled("strict") {
         return Err(Fail::Says("op inject: --strict is not supported yet.".into()));
     }
     let source = match a.get(&["in-file", "i"]).filter(|path| !path.is_empty()) {
@@ -1212,7 +1269,7 @@ fn op_run(a: &Args) -> Result<ExitCode> {
     for (i, value) in filled {
         vars[i].1 = value;
     }
-    let mask = !a.has(&["no-masking"]) && !values.is_empty();
+    let mask = !a.enabled("no-masking") && !values.is_empty();
     let mut cmd = std::process::Command::new(program);
     cmd.args(args).env_clear().envs(other).envs(vars);
     if mask {
@@ -1345,7 +1402,32 @@ mod tests {
     use super::*;
 
     fn args(line: &[&str]) -> Args {
-        Args::parse(line.iter().map(|x| x.to_string()).collect())
+        Args::parse(line.iter().map(|x| x.to_string()).collect()).ok().expect("valid arguments")
+    }
+
+    #[test]
+    fn switches_take_booleans_and_leave_the_next_word_alone() {
+        for name in SWITCHES {
+            let flag = format!("--{name}");
+            let off = format!("{flag}=false");
+            assert!(args(&[&flag]).enabled(name));
+            let a = args(&[&flag, &off, "field=value"]);
+            assert_eq!(a.switches.get(*name), Some(&false), "{name}");
+            assert_eq!(a.words, ["field=value"]);
+            assert!(args(&[&off, &format!("{flag}=true")]).enabled(name));
+            for value in ["", "maybe"] {
+                assert!(Args::parse(vec![format!("{flag}={value}"), off.clone()]).is_err(), "{name}");
+            }
+        }
+        for (short, name) in [("-h", "help"), ("-v", "version"), ("-n", "no-newline"), ("-f", "force")] {
+            assert!(!args(&[short, &format!("--{name}=false")]).enabled(name));
+            assert!(!args(&[&format!("--{name}"), &format!("{short}=false")]).enabled(name));
+            assert!(args(&[&format!("--{name}=false"), short]).enabled(name));
+        }
+        let a = args(&["--out-file=false", "--ssh-generate-key=ed25519", "label=text"]);
+        assert_eq!(a.get(&["out-file"]), Some("false"));
+        assert_eq!(a.get(&["ssh-generate-key"]), Some("ed25519"));
+        assert_eq!(a.words, ["label=text"]);
     }
 
     /// `op item create` as 1Password's docs write it: the switches that
@@ -1377,7 +1459,7 @@ mod tests {
         assert_eq!(c.tags, Some(vec!["tutorial".to_string(), "entertainment".to_string()]));
         assert_eq!(c.assignments.len(), 2);
         assert_eq!(c.assignments[1].section.as_deref(), Some("Subscription Info"));
-        assert!(a.has(&["dry-run"]) && a.get(&["vault"]) == Some("Tutorial"));
+        assert!(a.enabled("dry-run") && a.get(&["vault"]) == Some("Tutorial"));
         // A recipe after `=`; tags emptied; a favourite said false.
         let a = args(&["item", "edit", "x", "--generate-password=letters,digits,symbols,32", "--tags=", "--favorite=false"]);
         let c = change(&a, &[], None).ok().unwrap();
@@ -1417,14 +1499,14 @@ mod tests {
 
     #[test]
     fn arguments() {
-        let a = Args::parse(["item", "get", "My Item", "--vault=Dev", "--fields", "label=password,username", "--reveal", "--format", "json", "-o", "x"].map(String::from).to_vec());
+        let a = args(&["item", "get", "My Item", "--vault=Dev", "--fields", "label=password,username", "--reveal", "--format", "json", "-o", "x"]);
         assert_eq!(a.words, ["item", "get", "My Item"]);
         assert_eq!(a.get(&["vault"]), Some("Dev"));
         assert_eq!(a.get(&["fields"]), Some("label=password,username"));
-        assert!(a.has(&["reveal"]));
+        assert!(a.enabled("reveal"));
         assert!(a.json());
         assert_eq!(a.get(&["out-file", "o"]), Some("x"));
-        let r = Args::parse(["run", "--env-file", ".env", "--", "printenv", "--", "X"].map(String::from).to_vec());
+        let r = args(&["run", "--env-file", ".env", "--", "printenv", "--", "X"]);
         assert_eq!(r.words, ["run"]);
         assert_eq!(r.all(&["env-file"]), [".env"]);
         assert_eq!(r.rest, ["printenv", "--", "X"]);
@@ -1452,7 +1534,7 @@ mod tests {
         let off = args(&["item", "list", "--include-archive=false"]);
         assert!(!include_archive(&off));
         let default = args(&["item", "list"]);
-        assert!(!include_archive(&default));
+        assert!(!default.switches.contains_key("include-archive"));
     }
 
     /// Whether the folder's file system swaps two names in one step

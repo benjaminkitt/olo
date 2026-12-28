@@ -29,6 +29,7 @@ fn main() -> ExitCode {
     }
     let here = std::env::current_dir().unwrap_or_default();
     let mut status = 0;
+    let mut checked_apps = false;
     for a in &args {
         let target = match Target::parse(a) {
             Target::Path(p) if p.is_relative() => Target::Path(here.join(p)),
@@ -40,6 +41,10 @@ fn main() -> ExitCode {
             eprintln!("xdg-open: file '{}' does not exist", p.display());
             status = status.max(MISSING);
             continue;
+        }
+        if !checked_apps && matches!(&target, Target::Path(_)) {
+            olo_kit_base::settings::refresh_app_visibility();
+            checked_apps = true;
         }
         if let Err(e) = olo_protocol::launch::open(&target) {
             eprintln!("xdg-open: {a}: {e}");

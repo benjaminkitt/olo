@@ -1,8 +1,9 @@
-//! The sound of what's shown, on the TV only, as macOS does it: an output
-//! of the showing's own ("Den (AirPlay)", a PipeWire sink made in process
-//! by a stream of class `Audio/Sink`), and the sound that goes with what
-//! is shown moved to it, so it plays on the TV and not on the computer's
-//! speakers too (a moment ahead of the TV's: an echo).
+//! The sound of what's shown, on the TV only, as macOS does it: an
+//! output of the showing's own ("Den (AirPlay)", "Den (Chromecast)", a
+//! PipeWire sink made in process by a stream of class `Audio/Sink`), and
+//! the sound that goes with what is shown moved to it, so it plays on
+//! the TV and not on the computer's speakers too (a moment ahead of the
+//! TV's: an echo).
 //!
 //! What goes: for a window, its app's streams (its process's, and its
 //! children's: a browser plays from a helper), whatever output they were
@@ -21,17 +22,18 @@
 //! nothing is left playing nowhere.
 //!
 //! The volume keys set the receiver's own volume (AirPlay's, as macOS
-//! does): it is told the default output's volume as it changes, and the
-//! samples go as they are, never made quieter here (which would lose
-//! their low bits). The TV's output made the default by the person has a
-//! volume of its own, which PipeWire applies; the receiver's is left as
-//! it was then.
+//! does; a Chromecast's moves by as much, from where it is): it is told
+//! the default output's volume as it changes, and the samples go as they
+//! are, never made quieter here (which would lose their low bits). The
+//! TV's output made the default by the person has a volume of its own,
+//! which PipeWire applies; the receiver's is left as it was then.
 //!
-//! The output's samples come to the process callback at 44.1 kHz stereo
-//! (PipeWire converts), a cycle at a time (21 ms at most), on the loop's
-//! own thread, never the real-time one: they go to the receiver
-//! (`Mirror::sound`, which seals and sends them). It runs while showing even with nothing playing
-//! (`node.always-process`), so the receiver's sound never has a gap.
+//! The output's samples come to the process callback at the rate the
+//! receiver takes, stereo (PipeWire converts), a cycle at a time (21 ms
+//! at most), on the loop's own thread, never the real-time one: they go
+//! to the receiver (`Shows::sound`, which seals and sends them). It runs
+//! while showing even with nothing playing (`node.always-process`), so
+//! the receiver's sound never has a gap.
 //! When PipeWire goes (an upgrade of it), the output is made again once
 //! it's back, and the streams found again.
 
@@ -51,9 +53,6 @@ use std::{
 use olo_system::audio::Streams;
 use pipewire as pw;
 use pw::{properties::properties, spa};
-
-/// The receiver's rate (PipeWire converts to it).
-pub(crate) const RATE: u32 = 44_100;
 
 /// Whose sound goes to the TV.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +79,8 @@ struct Shared {
     whose: Mutex<Whose>,
     /// The output's node name ("olo-airplay.PID").
     sink: String,
+    /// The rate the receiver takes (PipeWire converts to it).
+    rate: u32,
     moved: Mutex<Moved>,
     /// The volume the receiver was last told (0 to 1, as the default
     /// output's slider has it; 0 muted), and how to tell it another.
@@ -107,14 +108,16 @@ pub(crate) struct TvSound {
 }
 
 impl TvSound {
-    /// The output made, named for the receiver, its samples handed to
-    /// `got` (stereo, interleaved, and when the first was played); the
+    /// The output made, called `description`, its samples handed to `got`
+    /// (stereo, interleaved, `rate` a second, and when the first was
+    /// played); the
     /// sound of `whose` moved to it; the default output's volume, when
     /// it isn't `volume` (what the receiver was told at the start), told
     /// with `tell_volume`. An error: no PipeWire.
     pub(crate) fn start(
-        receiver: &str,
+        description: String,
         whose: Whose,
+        rate: u32,
         trace: bool,
         volume: f32,
         tell_volume: impl Fn(f32) + Send + Sync + 'static,
@@ -124,6 +127,7 @@ impl TvSound {
         let shared = Arc::new(Shared {
             whose: Mutex::new(whose),
             sink,
+            rate,
             moved: Mutex::new(Moved { on: true, ..Moved::default() }),
             volume: Mutex::new(volume),
             tell_volume: Box::new(tell_volume),
@@ -132,7 +136,6 @@ impl TvSound {
         });
         let (quit, quit_rx) = pw::channel::channel::<()>();
         let (ready, made) = mpsc::channel();
-        let description = format!("{receiver} (AirPlay)");
         let output = {
             let shared = shared.clone();
             std::thread::Builder::new().name("airplay sound".into()).spawn(move || output(&shared, &description, quit_rx, Box::new(got), ready)).map_err(|e| e.to_string())?
@@ -425,7 +428,7 @@ fn round(shared: &Shared, description: &str, quit: Quit, got: Rc<RefCell<Got>>, 
     };
     let (tx, made) = (ready.take(), Rc::new(RefCell::new(None::<Result<(), String>>)));
     let weak = mainloop.downgrade();
-    let said = made.clone();
+    let (said, rate) = (made.clone(), shared.rate);
     let listener = stream
         .add_local_listener_with_user_data(Vec::<f32>::with_capacity(4096))
         .state_changed(move |_, _, _, new| match new {
@@ -451,7 +454,7 @@ fn round(shared: &Shared, description: &str, quit: Quit, got: Rc<RefCell<Got>>, 
             if samples.is_empty() {
                 return;
             }
-            let at = Instant::now() - Duration::from_secs_f64(samples.len() as f64 / 2.0 / f64::from(RATE));
+            let at = Instant::now() - Duration::from_secs_f64(samples.len() as f64 / 2.0 / f64::from(rate));
             (got.borrow_mut())(samples, at);
         })
         .register();
@@ -459,7 +462,7 @@ fn round(shared: &Shared, description: &str, quit: Quit, got: Rc<RefCell<Got>>, 
         Ok(l) => l,
         Err(e) => return Err((quit, e.to_string())),
     };
-    let format = match pod(RATE) {
+    let format = match pod(shared.rate) {
         Ok(f) => f,
         Err(why) => return Err((quit, why)),
     };

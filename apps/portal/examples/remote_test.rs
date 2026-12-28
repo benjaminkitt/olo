@@ -4,7 +4,7 @@
 //! pointer moved 100 points right, then a libei connection
 //! (ConnectToEIS) that types "x" and moves the pointer 50 points down.
 //!
-//! `cargo run -p olo-portal --example remote_test -- unix:path=BUS [HOLD-SECS]`
+//! `jato dev run -p olo-portal --example remote_test -- unix:path=BUS [HOLD-SECS]`
 
 use std::{collections::HashMap, os::unix::net::UnixStream, time::Duration};
 

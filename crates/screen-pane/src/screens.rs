@@ -789,7 +789,7 @@ fn read_session_process(pid: i32, expected_start_ticks: Option<u64>) -> std::io:
         if flags & PF_KTHREAD != 0 {
             return Ok(None);
         }
-        return Err(std::io::ErrorKind::InvalidData.into());
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
     }
     if cmdline.first() == Some(&0) || !cmdline.contains(&0) {
         return Err(std::io::ErrorKind::InvalidData.into());
@@ -1158,6 +1158,8 @@ pub(crate) fn request_unix_deadline(socket: &Path, request: &Request, limit: Dur
 }
 
 pub(crate) fn request_unix_until(socket: &Path, request: &Request, deadline: Instant) -> Result<Reply, String> {
+    #[cfg(test)]
+    let deadline = if crate::record::LIMITS_CLOCK.get().is_some() { Instant::now() + crate::test_wait::HANG_GUARD } else { deadline };
     match CompositorClient::connect_until(socket, deadline)?.request(request)? {
         Reply::Error { message } => Err(message),
         other => Ok(other),
@@ -1878,15 +1880,34 @@ fn legacy_settings_claim(owner: &str, file: &Path, pid: i32, ticks: Option<u64>)
     if pid <= 0 {
         return Ok(false);
     }
-    let process = match read_session_process(pid, ticks) {
-        Ok(Some(process)) => process,
-        Ok(None) => return Ok(false),
-        Err(_) if process_exited(pid) => return Ok(false),
-        Err(error) => return Err(error),
+    // During exec or exit, procfs can briefly return an empty command
+    // line or only part of the environment before the pidfd signals exit.
+    // Recheck this PID alone. A live process with incomplete data still
+    // blocks the change after at most 63 ms of waits.
+    let mut delays = [1, 2, 4, 8, 16, 32].into_iter();
+    let mut pinned = None;
+    let process = loop {
+        match read_session_process(pid, ticks) {
+            Ok(Some(process)) if process.environ_complete => break process,
+            Ok(None) => return Ok(false),
+            Err(error) if error.kind() != std::io::ErrorKind::UnexpectedEof => {
+                return if process_exited(pid) { Ok(false) } else { Err(error) };
+            }
+            _ => {}
+        }
+        let Some(ms) = delays.next() else {
+            return if process_exited(pid) { Ok(false) } else { Err(std::io::ErrorKind::InvalidData.into()) };
+        };
+        let delay = Duration::from_millis(ms);
+        #[cfg(test)]
+        let delay = if tests::overriding_process_reads() { Duration::ZERO } else { delay };
+        match pinned.get_or_insert_with(|| open_pidfd(pid)) {
+            PidfdOpen::Exited => return Ok(false),
+            PidfdOpen::Opened(fd) if wait_pidfd_exit(fd, delay) => return Ok(false),
+            PidfdOpen::Opened(_) => {}
+            PidfdOpen::Unavailable => std::thread::sleep(delay),
+        }
     };
-    if !process.environ_complete {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
     if !is_session_of(&process.cmdline, &process.environ, owner) {
         return Ok(false);
     }
@@ -2034,6 +2055,9 @@ pub fn start(name: &str, opts: &Options) -> Result<Screen, String> {
     let until = Instant::now() + Duration::from_secs(20);
     #[cfg(test)]
     let until = tests::start_fixture_deadline(until);
+    let ipc_limit = Duration::from_secs(2);
+    #[cfg(test)]
+    let ipc_limit = if tests::start_fixture_program().is_some() { crate::test_wait::HANG_GUARD } else { ipc_limit };
     let (display, socket) = loop {
         let text = read_startup_log(&log).unwrap_or_default();
         if let Some(found) = text.lines().find_map(sockets) {
@@ -2066,7 +2090,7 @@ pub fn start(name: &str, opts: &Options) -> Result<Screen, String> {
         if rem.is_zero() || child.exited() {
             return Err(format!("the screen started but its app_server doesn't answer; see {}", log_path.display()));
         }
-        if matches!(screen.request_timeout(&Request::Ping, rem.min(Duration::from_secs(2))), Ok(Reply::Pong { .. })) {
+        if matches!(screen.request_timeout(&Request::Ping, rem.min(ipc_limit)), Ok(Reply::Pong { .. })) {
             break;
         }
         if Instant::now() >= until {
@@ -2074,7 +2098,7 @@ pub fn start(name: &str, opts: &Options) -> Result<Screen, String> {
         }
         std::thread::sleep(Duration::from_millis(100).min(until.saturating_duration_since(Instant::now())));
     }
-    fastest(&screen, until.saturating_duration_since(Instant::now()).min(Duration::from_secs(2)));
+    fastest(&screen, until.saturating_duration_since(Instant::now()).min(ipc_limit));
     if child.exited() {
         return Err("the screen session ended during startup".into());
     }
@@ -2478,17 +2502,16 @@ fn remove_unlocked_control_marker(rt_dir: &Path, name: &str) {
     }
 }
 
-/// Outcome of opening a Linux pidfd for a session PID so `ESRCH` (already exited)
-/// is distinguished from `EMFILE`/`ENOSYS` (`Unavailable`).
-enum PidfdOpen {
+/// A watcher should rescan immediately only on a confirmed exit.
+pub enum PidfdOpen {
     Opened(std::os::fd::OwnedFd),
     Exited,
     Unavailable,
 }
 
-/// Open a Linux pidfd pinning `pid` so subsequent signals reach ONLY that
-/// exact process instance (never a recycled PID — Final pass B.5 / Agy-review R1 #5).
-fn open_pidfd(pid: i32) -> PidfdOpen {
+/// Pin a screen process for signalling or watching. Verify the session
+/// identity after opening, since the number may have been reused.
+pub fn open_pidfd(pid: i32) -> PidfdOpen {
     use std::os::fd::FromRawFd as _;
     if pid <= 0 {
         return PidfdOpen::Exited;
@@ -2498,10 +2521,18 @@ fn open_pidfd(pid: i32) -> PidfdOpen {
     if fd >= 0 {
         // SAFETY: `fd >= 0` is a freshly opened pidfd.
         PidfdOpen::Opened(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
-    } else if std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
-        PidfdOpen::Exited
     } else {
-        PidfdOpen::Unavailable
+        pidfd_error(pid, std::io::Error::last_os_error())
+    }
+}
+
+fn pidfd_error(pid: i32, error: std::io::Error) -> PidfdOpen {
+    match error.raw_os_error() {
+        Some(libc::ESRCH) => PidfdOpen::Exited,
+        // A recorder can keep its reaped leader's number in use as a
+        // process group. Older kernels give EINVAL for a live thread too.
+        Some(libc::EINVAL) if read_process_field(pid, "stat").is_err_and(|e| matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH))) => PidfdOpen::Exited,
+        _ => PidfdOpen::Unavailable,
     }
 }
 
@@ -2516,10 +2547,14 @@ fn pidfd_is_exited(pidfd: &std::os::fd::OwnedFd) -> bool {
 /// Signal the pinned process through its `pidfd` (`SYS_pidfd_send_signal`) and
 /// wait up to `wait` via `poll` for it to exit. Returns `true` once exited.
 fn signal_and_wait_pidfd(pidfd: &std::os::fd::OwnedFd, sig: i32, wait: Duration) -> bool {
-    use std::os::fd::AsRawFd as _;
     if signal_pidfd(pidfd, sig, 0).is_err_and(|error| error.raw_os_error() == Some(libc::ESRCH)) {
         return true;
     }
+    wait_pidfd_exit(pidfd, wait)
+}
+
+fn wait_pidfd_exit(pidfd: &std::os::fd::OwnedFd, wait: Duration) -> bool {
+    use std::os::fd::AsRawFd as _;
     let deadline = Instant::now() + wait;
     loop {
         let rem = deadline.saturating_duration_since(Instant::now());
@@ -2527,7 +2562,7 @@ fn signal_and_wait_pidfd(pidfd: &std::os::fd::OwnedFd, sig: i32, wait: Duration)
             return false;
         }
         let mut pfd = libc::pollfd { fd: pidfd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        let ms = rem.as_millis().min(i32::MAX as u128) as i32;
+        let ms = rem.as_millis().clamp(1, i32::MAX as u128) as i32;
         // SAFETY: valid single pollfd pointer.
         let r = unsafe { libc::poll(&mut pfd, 1, ms) };
         if r > 0 {
@@ -2910,6 +2945,46 @@ pub fn type_text(text: &str) -> Result<Vec<SyntheticEvent>, String> {
     Ok(events)
 }
 
+/// A short deadline can check that the listener stays quiet. Once a worker
+/// connects, allow it to finish its request or close the stream under load.
+#[cfg(test)]
+pub(crate) fn fixture_request(listener: &std::os::unix::net::UnixListener, deadline: Instant) -> Option<(std::io::BufReader<std::os::unix::net::UnixStream>, Request)> {
+    use std::{
+        io::{BufRead as _, BufReader, ErrorKind},
+        os::fd::AsRawFd as _,
+    };
+
+    listener.set_nonblocking(true).unwrap();
+    loop {
+        match listener.accept() {
+            Ok((peer, _)) => {
+                peer.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+                let mut peer = BufReader::new(peer);
+                let mut line = String::new();
+                match peer.read_line(&mut line) {
+                    Ok(0) => {}
+                    Ok(_) => return Some((peer, serde_json::from_str(&line).unwrap())),
+                    Err(error) if error.kind() == ErrorKind::ConnectionReset => {}
+                    Err(error) => panic!("fixture read: {error}"),
+                }
+                if Instant::now() >= deadline {
+                    return None;
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                let remaining = deadline.checked_duration_since(Instant::now())?;
+                let mut poll = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                // SAFETY: the listener stays open and poll holds one writable entry.
+                if unsafe { libc::poll(&mut poll, 1, remaining.as_millis().clamp(1, i32::MAX as u128) as i32) } < 0 {
+                    let error = std::io::Error::last_os_error();
+                    assert_eq!(error.kind(), ErrorKind::Interrupted, "waiting for a fixture request: {error}");
+                }
+            }
+            Err(error) => panic!("fixture accept: {error}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
@@ -2943,7 +3018,10 @@ mod tests {
     }
 
     fn safety_fixture(test: &str) -> bool {
-        if crate::private_test_process(test, "screen-safety-") {
+        if crate::private_test_process_with(test, "screen-safety-", |cmd| {
+            // Keep the Trash under the fixture's private HOME as well.
+            cmd.env_remove("XDG_DATA_HOME");
+        }) {
             return true;
         }
         // An absolute folder, with a name no other test's has. `start` looks for a
@@ -3312,16 +3390,25 @@ mod tests {
         assert_eq!(std::fs::read(backup).unwrap(), b"unrelated file");
     }
 
+    fn wait_for_saved_frames(name: &str, count: usize) {
+        let until = Instant::now() + crate::test_wait::HANG_GUARD;
+        while crate::record::index(name).iter().map(|segment| segment.frames.len()).sum::<usize>() < count {
+            assert!(Instant::now() < until, "the recorder saved fewer than {count} frames for {name}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn recorder_fix1_unknown_limits_keep_saved_history() {
-        use std::io::{BufRead as _, BufReader, Write as _};
+        use crate::record::{LIMITS_CLOCK, LimitsClock};
+        use crate::test_wait::HANG_GUARD;
+        use std::io::Write as _;
         use std::os::unix::net::UnixListener;
-        use std::os::unix::process::CommandExt as _;
         use std::sync::mpsc;
         if safety_fixture(concat!(module_path!(), "::recorder_fix1_unknown_limits_keep_saved_history")) {
             return;
         }
-        let session = SafetySession(Command::new("/usr/bin/sleep").arg0("olo-session").arg("70").env("OLO_SCREEN", "qa").env("XDG_RUNTIME_DIR", runtime_dir()).spawn().unwrap());
+        let session = SafetySession::new("qa");
         session.publish("qa");
         let now = crate::history::now_ms();
         let history = crate::history::dir("qa");
@@ -3337,68 +3424,56 @@ mod tests {
         let file = std::fs::File::create(&retained).unwrap();
         file.set_len(513 * 1024 * 1024).unwrap();
         let listener = UnixListener::bind("test.sock").unwrap();
-        let (finished, recorded) = mpsc::channel();
-        let (confirmed, verified) = mpsc::channel();
-        let (release, wait) = mpsc::channel();
-        let server = std::thread::spawn(move || {
-            let next = || {
-                let (peer, _) = listener.accept().unwrap();
-                let mut line = String::new();
-                BufReader::new(&peer).read_line(&mut line).unwrap();
-                (peer, serde_json::from_str::<Request>(&line).unwrap())
-            };
-            let (_settings, request) = next();
-            assert_eq!(request, Request::GetSettings);
-            let (mut subscription, request) = next();
-            assert!(matches!(request, Request::SubscribeTo { .. }));
-            writeln!(subscription, "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
-            let (mut picture, request) = next();
+        let start = Instant::now();
+        let clock = LIMITS_CLOCK.get_or_init(|| std::sync::Mutex::new(LimitsClock { now: start, advance_on_wait: false }));
+        let (done, result) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let _ = done.send(crate::record::run("qa"));
+        });
+        let next = || fixture_request(&listener, Instant::now() + HANG_GUARD).expect("no recorder request");
+        let (settings, request) = next();
+        assert_eq!(request, Request::GetSettings);
+        drop(settings);
+        let (mut subscription, request) = next();
+        assert!(matches!(request, Request::SubscribeTo { .. }));
+        writeln!(subscription.get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+        let paint = Reply::Event { event: olo_protocol::Event::Painted { output: "fixture".into() } };
+        let mut paint = || writeln!(subscription.get_mut(), "{}", serde_json::to_string(&paint).unwrap()).unwrap();
+        let picture = |mut peer: std::io::BufReader<std::os::unix::net::UnixStream>, request, pixel| {
             let Request::Screenshot { path, .. } = request else { panic!("expected screenshot") };
             let parent = Path::new(&path).parent().unwrap().file_name().unwrap();
             assert_eq!(olo_screen_codec::history_files::recorder_capture_screen(parent), Some("qa"));
-            std::fs::write(path, [1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 3, 255]).unwrap();
-            writeln!(picture, "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
-            finished.send(()).unwrap();
-            std::thread::sleep(Duration::from_secs(24));
-            writeln!(subscription, "{}", serde_json::to_string(&Reply::Event { event: olo_protocol::Event::Painted { output: "fixture".into() } }).unwrap()).unwrap();
-            let (mut picture, request) = next();
-            let Request::Screenshot { path, .. } = request else { panic!("expected screenshot of the late paint") };
-            std::fs::write(path, [1, 0, 0, 0, 1, 0, 0, 0, 2, 3, 4, 255]).unwrap();
-            writeln!(picture, "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
-            let (mut retry, request) = next();
-            assert_eq!(request, Request::GetSettings);
-            let mut settings = Settings::default();
-            settings.ai.screen_history_days = 0;
-            settings.ai.screen_history_mb = 2048;
-            writeln!(retry, "{}", serde_json::to_string(&Reply::Settings { settings }).unwrap()).unwrap();
-            writeln!(subscription, "{}", serde_json::to_string(&Reply::Event { event: olo_protocol::Event::Painted { output: "fixture".into() } }).unwrap()).unwrap();
-            let (mut picture, request) = next();
-            let Request::Screenshot { path, .. } = request else { panic!("expected picture after settings retry") };
-            std::fs::write(path, [1, 0, 0, 0, 1, 0, 0, 0, 4, 5, 6, 255]).unwrap();
-            writeln!(picture, "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
-            confirmed.send(()).unwrap();
-            wait.recv_timeout(Duration::from_secs(12)).unwrap();
-        });
-        let worker = std::thread::spawn(|| crate::record::run("qa"));
-        recorded.recv_timeout(Duration::from_secs(6)).unwrap();
-        let until = Instant::now() + Duration::from_secs(3);
-        while crate::record::index("qa").iter().all(|segment| segment.frames.is_empty()) {
-            assert!(Instant::now() < until, "no new frame was saved");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+            std::fs::write(path, [1, 0, 0, 0, 1, 0, 0, 0, pixel, 2, 3, 255]).unwrap();
+            writeln!(peer.get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+        };
+        let (peer, request) = next();
+        picture(peer, request, 1);
+        wait_for_saved_frames("qa", 1);
         let kept = || (std::fs::read_to_string(&old_actions).ok().as_deref() == Some(original.as_str()), retained.is_file());
         assert_eq!(kept(), (true, true), "unavailable settings discarded saved history");
-        verified.recv_timeout(Duration::from_secs(40)).expect("a late paint delayed the settings retry");
-        let until = Instant::now() + Duration::from_secs(3);
-        while crate::record::index("qa").iter().map(|segment| segment.frames.len()).sum::<usize>() < 3 {
-            assert!(Instant::now() < until, "no frame was saved after the settings retry");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+
+        // A paint at 24 seconds must leave six seconds until the retry.
+        clock.lock().unwrap().now = start + Duration::from_secs(24);
+        paint();
+        let (peer, request) = next();
+        clock.lock().unwrap().advance_on_wait = true;
+        picture(peer, request, 2);
+        let (mut retry, request) = next();
+        assert_eq!(request, Request::GetSettings);
+        assert_eq!(clock.lock().unwrap().now, start + Duration::from_secs(30));
+        let mut settings = Settings::default();
+        settings.ai.screen_history_days = 0;
+        settings.ai.screen_history_mb = 2048;
+        writeln!(retry.get_mut(), "{}", serde_json::to_string(&Reply::Settings { settings }).unwrap()).unwrap();
+        paint();
+        let (peer, request) = next();
+        picture(peer, request, 255);
+        wait_for_saved_frames("qa", 3);
         assert_eq!(kept(), (true, true), "the verified 2 GiB and unlimited-age policy must preserve this history");
         drop(session);
-        release.send(()).unwrap();
-        server.join().unwrap();
-        worker.join().unwrap().unwrap();
+        drop(subscription);
+        result.recv_timeout(HANG_GUARD).expect("the recorder did not exit").unwrap();
+        worker.join().unwrap();
     }
 
     #[test]
@@ -3498,59 +3573,63 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_connection_does_not_extend_the_fixture_deadline() {
+        use std::io::Write as _;
+        use std::os::unix::net::{UnixListener, UnixStream};
+        let dir = crate::test_dir::new("screen-requests-");
+        let socket = dir.path().join("test.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        drop(UnixStream::connect(&socket).unwrap());
+        let mut client = UnixStream::connect(&socket).unwrap();
+        writeln!(client, "{}", serde_json::to_string(&Request::Ping).unwrap()).unwrap();
+        assert!(fixture_request(&listener, Instant::now()).is_none());
+        let (_, request) = fixture_request(&listener, Instant::now() + crate::test_wait::HANG_GUARD).unwrap();
+        assert_eq!(request, Request::Ping);
+    }
+
+    #[test]
     fn recorder_cluster_ipc_returns_to_liveness_checks() {
-        use std::io::{BufRead as _, BufReader, Write as _};
+        use crate::test_wait::HANG_GUARD;
+        use std::io::Write as _;
         use std::os::unix::net::UnixListener;
         use std::sync::mpsc;
 
         if safety_fixture(concat!(module_path!(), "::recorder_cluster_ipc_returns_to_liveness_checks")) {
             return;
         }
-        let mut observations = Vec::new();
         for stalled in ["settings", "subscription", "screenshot"] {
             let session = SafetySession::new("qa");
             session.publish("qa");
             std::fs::create_dir_all(crate::history::dir("qa")).unwrap();
             let listener = UnixListener::bind("test.sock").unwrap();
-            let (request_tx, request_rx) = mpsc::channel();
-            let (release_tx, release_rx) = mpsc::channel();
-            let server = std::thread::spawn(move || {
-                let mut peers = Vec::new();
-                for step in ["settings", "subscription", "screenshot"] {
-                    let (peer, _) = listener.accept().unwrap();
-                    let mut peer = BufReader::new(peer);
-                    let mut line = String::new();
-                    peer.read_line(&mut line).unwrap();
-                    let request: Request = serde_json::from_str(&line).unwrap();
-                    assert!(matches!((step, request), ("settings", Request::GetSettings) | ("subscription", Request::SubscribeTo { .. }) | ("screenshot", Request::Screenshot { .. })));
-                    if step == stalled {
-                        peers.push(peer);
-                        break;
-                    }
-                    writeln!(peer.get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
-                    peers.push(peer);
-                }
-                request_tx.send(()).unwrap();
-                release_rx.recv_timeout(Duration::from_secs(12)).unwrap();
-                drop(peers);
-            });
             let (done_tx, done_rx) = mpsc::channel();
             let recorder = std::thread::spawn(move || {
                 let _ = done_tx.send(crate::record::run("qa"));
             });
-            request_rx.recv_timeout(Duration::from_secs(4)).unwrap();
+            let mut peers = Vec::new();
+            for step in ["settings", "subscription", "screenshot"] {
+                let (mut peer, request) = fixture_request(&listener, Instant::now() + HANG_GUARD).unwrap_or_else(|| panic!("no {step} request"));
+                assert!(matches!((step, request), ("settings", Request::GetSettings) | ("subscription", Request::SubscribeTo { .. }) | ("screenshot", Request::Screenshot { .. })));
+                if step != stalled {
+                    writeln!(peer.get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+                }
+                peers.push(peer);
+                if step == stalled {
+                    break;
+                }
+            }
+            // The recorder must notice the exit while its request still has no reply.
             drop(session);
-            observations.push(done_rx.recv_timeout(Duration::from_secs(7)).is_ok_and(|result| result.is_ok()));
-            release_tx.send(()).unwrap();
+            done_rx.recv_timeout(HANG_GUARD).unwrap_or_else(|e| panic!("recorder stalled on {stalled}: {e}")).unwrap();
+            drop(peers);
             recorder.join().unwrap();
-            server.join().unwrap();
             std::fs::remove_file("test.sock").unwrap();
         }
-        assert_eq!(observations, [true, true, true], "the recorder must check liveness even when the compositor doesn't reply");
     }
 
     #[test]
     fn recorder_cluster_retries_the_predecessors_lock() {
+        use crate::test_wait::HANG_GUARD;
         use std::io::{BufRead as _, BufReader, Write as _};
         use std::os::unix::net::UnixListener;
         use std::sync::mpsc;
@@ -3571,8 +3650,8 @@ mod tests {
         let already_left = done_rx.recv_timeout(Duration::from_millis(250)).is_ok();
         drop(predecessor);
         assert!(!already_left, "the replacement recorder left before the lock was released");
-        let until = Instant::now() + Duration::from_secs(3);
         let next_request = || {
+            let until = Instant::now() + HANG_GUARD;
             let peer = loop {
                 match listener.accept() {
                     Ok((peer, _)) => break peer,
@@ -3580,7 +3659,7 @@ mod tests {
                     Err(error) => panic!("the replacement recorder did not take over: {error}"),
                 }
             };
-            peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+            peer.set_read_timeout(Some(HANG_GUARD)).unwrap();
             let mut line = String::new();
             BufReader::new(&peer).read_line(&mut line).unwrap();
             (peer, serde_json::from_str::<Request>(&line).unwrap())
@@ -3598,10 +3677,7 @@ mod tests {
         let Request::Screenshot { path, .. } = request else { panic!("expected a picture, got {request:?}") };
         std::fs::write(path, [1, 0, 0, 0, 1, 0, 0, 0, 5, 6, 7, 255]).unwrap();
         reply_ok(&screenshot);
-        while crate::record::index("qa").iter().all(|segment| segment.frames.is_empty()) {
-            assert!(Instant::now() < until, "the replacement recorder did not save a picture");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for_saved_frames("qa", 1);
         drop(session);
         drop(subscription);
         assert!(done_rx.recv_timeout(Duration::from_secs(2)).unwrap().is_ok());
@@ -3674,12 +3750,14 @@ mod tests {
         let commands = dir().join("qa-settings.commands.json");
         std::fs::write(&legacy, br#"{"appearance":{"look":"light"}}"#).unwrap();
         std::fs::write(&commands, b"[]").unwrap();
-        assert!(start("qa-settings", &Options::default()).is_err());
+        let begin = || with_own_sessions(|_, _| None, || start("qa-settings", &Options::default())).unwrap_err();
+        let error = begin();
+        assert!(error.contains("still uses settings"), "{error}");
         assert!(legacy.is_file(), "start removed a live legacy settings file");
         assert!(!settings_path(&dir(), "qa-settings").exists());
         drop(old_owner);
-        assert!(start("qa-settings", &Options::default()).is_err());
-        assert!(settings_path(&dir(), "qa-settings").is_file());
+        let error = begin();
+        assert!(settings_path(&dir(), "qa-settings").is_file(), "{error}");
         assert!(!legacy.exists(), "an abandoned legacy file blocked the name");
         assert_eq!(std::fs::read(commands).unwrap(), b"[]");
     }
@@ -4074,6 +4152,75 @@ mod tests {
     }
 
     #[test]
+    fn pidfd_open_errors_need_evidence_of_exit() {
+        let pid = std::process::id() as i32;
+        let failed = |pid, code| pidfd_error(pid, std::io::Error::from_raw_os_error(code));
+        for invalid in [-1, 0] {
+            assert!(matches!(open_pidfd(invalid), PidfdOpen::Exited));
+        }
+        for code in [libc::EPERM, libc::ENOSYS, libc::EMFILE, libc::EINVAL] {
+            assert!(matches!(failed(pid, code), PidfdOpen::Unavailable), "errno {code}");
+        }
+        assert!(matches!(failed(pid, libc::ESRCH), PidfdOpen::Exited));
+        let missing = i32::MAX;
+        UNREADABLE_PROCESS.with(|slot| slot.replace(Some(missing)));
+        let denied = failed(missing, libc::EINVAL);
+        UNREADABLE_PROCESS.with(|slot| slot.replace(None));
+        assert!(matches!(denied, PidfdOpen::Unavailable));
+        assert!(matches!(failed(missing, libc::EINVAL), PidfdOpen::Exited));
+    }
+
+    #[test]
+    fn a_session_has_ended_while_its_recorder_is_still_in_its_group() {
+        if safety_fixture(concat!(module_path!(), "::a_session_has_ended_while_its_recorder_is_still_in_its_group")) {
+            return;
+        }
+        use std::os::{fd::AsFd as _, unix::process::CommandExt as _};
+        let in_group = |arg0: &str, group: i32| {
+            let mut command = Command::new("/usr/bin/tail");
+            SafetySession::while_testing(command.arg0(arg0)).env_clear().env("OLO_SCREEN", "qa").env("XDG_RUNTIME_DIR", runtime_dir()).process_group(group);
+            SafetySession(command.spawn().unwrap())
+        };
+        let session = in_group("olo-session", 0);
+        session.wait_running(&dir(), "qa");
+        let descriptor = session.publish("qa");
+        let pid = session.pid();
+        let mut recorder = in_group("olo-screen", pid);
+        let binding = RecorderBinding::open("qa").unwrap();
+        let state = crate::history::root_dir();
+        let delete = || delete_if_stopped_expected_in(&dir(), &state, "qa", Some(0), None);
+        for name in ["qa", "other"] {
+            std::fs::create_dir_all(state.join(name)).unwrap();
+            std::fs::write(state.join(name).join("screen.json"), "{}").unwrap();
+        }
+        assert_eq!(binding.presence(), SessionPresence::Running);
+        assert!(delete().is_err());
+        UNREADABLE_PROCESS.with(|slot| slot.replace(Some(pid)));
+        assert_eq!(binding.presence(), SessionPresence::Unverified);
+        assert!(delete().is_err());
+        UNREADABLE_PROCESS.with(|slot| slot.replace(None));
+
+        let screen = crate::history::open_screen_dir_fd(&state, "qa").unwrap();
+        let lock = olo_screen_codec::history_files::lock_recorder(screen.as_fd()).unwrap();
+        drop(session);
+        assert_eq!(binding.presence(), SessionPresence::Gone, "the recorder would wait for itself");
+        assert!(matches!(pidfd_error(pid, std::io::Error::from_raw_os_error(libc::EINVAL)), PidfdOpen::Exited));
+        assert!(matches!(inspect_screen_in(&dir(), "qa"), InspectScreen::Stopped));
+        assert!(delete().is_err(), "the recorder still holds the history lock");
+        drop(lock);
+        let replacement = SafetySession::new("qa");
+        replacement.publish("qa");
+        assert!(delete().is_err());
+        drop(replacement);
+        std::fs::write(dir().join("qa.json"), descriptor).unwrap();
+        assert!(state.join("qa/screen.json").is_file());
+        delete().unwrap();
+        assert!(!state.join("qa").exists());
+        assert!(state.join("other/screen.json").is_file());
+        assert!(recorder.0.try_wait().unwrap().is_none());
+    }
+
+    #[test]
     fn safety_fix1_start_fixture_rejects_a_foreign_child_marker() {
         let test = "screens::tests::safety_fix1_start_fixture_rejects_a_foreign_child_marker";
         let scratch = crate::test_dir::new("screen-foreign-marker-");
@@ -4127,6 +4274,27 @@ mod tests {
         let presence = session_presence(&runtime, pid, "qa", Some(ticks));
         let claim = legacy_settings_claim("qa", &runtime.join("qa-settings.json"), pid, Some(ticks));
         assert_eq!((presence, claim.ok()), (SessionPresence::Gone, Some(false)));
+    }
+
+    #[test]
+    fn legacy_settings_wait_for_a_complete_observation_during_exec() {
+        let folder = crate::test_dir::new("screen-settings-exec-");
+        let file = folder.path().canonicalize().unwrap().join("qa-settings.json");
+        let pid = std::process::id() as i32;
+        for name in ["qa", "other"] {
+            let complete = format!("OLO_SCREEN={name}\0OLO_APP_SERVER_SETTINGS={}\0", file.display()).into_bytes();
+            let mut commands = [Vec::new()].into_iter();
+            let mut environments = [(Vec::new(), false), (b"OLO_SCREEN=qa\0".to_vec(), true), (complete, false)].into_iter();
+            let claim = with_process_read_override(
+                move |candidate, field| match field {
+                    "cmdline" if candidate == pid => Some((commands.next().unwrap_or_else(|| b"olo-session\0--headless\0".to_vec()), false)),
+                    "environ" if candidate == pid => Some(environments.next().unwrap()),
+                    _ => None,
+                },
+                || legacy_settings_claim("qa", &file, pid, None),
+            );
+            assert_eq!(claim.unwrap(), name == "qa");
+        }
     }
 
     #[test]
@@ -4409,6 +4577,10 @@ mod tests {
         PROCESS_READ_OVERRIDE.with(|slot| slot.borrow_mut().as_mut().and_then(|read| read(pid, field)))
     }
 
+    pub(super) fn overriding_process_reads() -> bool {
+        PROCESS_READ_OVERRIDE.with(|slot| slot.borrow().is_some())
+    }
+
     fn with_process_read_override<T>(read: impl FnMut(i32, &str) -> Option<(Vec<u8>, bool)> + 'static, run: impl FnOnce() -> T) -> T {
         struct Reset;
         impl Drop for Reset {
@@ -4556,8 +4728,9 @@ mod tests {
 
     #[test]
     fn deadlines_failed_start_does_not_leave_its_child_running() {
+        use crate::test_wait::HANG_GUARD;
         use std::{
-            io::{BufRead as _, BufReader, Write as _},
+            io::Write as _,
             os::unix::{fs::PermissionsExt as _, net::UnixListener},
         };
         if crate::private_test_process(concat!(module_path!(), "::deadlines_failed_start_does_not_leave_its_child_running"), "start-rollback-") {
@@ -4569,27 +4742,17 @@ mod tests {
         for publish in [false, true] {
             let script = PathBuf::from("./session-fixture");
             let announce = if publish { "printf '%s\n' 'session: WAYLAND_DISPLAY=test OLO_SOCKET=ready.sock'\n" } else { "" };
-            std::fs::write(&script, format!("#!/bin/sh\n{announce}exec /usr/bin/sleep 30\n")).unwrap();
+            std::fs::write(&script, format!("#!/bin/sh\n{announce}exec /usr/bin/tail --pid=$PPID -f /dev/null\n")).unwrap();
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
             START_FIXTURE.with(|fixture| fixture.replace(Some(script)));
+            // With no announcement, force the timeout as soon as we own the child.
+            START_LIMIT.set(if publish { HANG_GUARD } else { Duration::ZERO });
             let server = publish.then(|| {
                 let listener = UnixListener::bind("ready.sock").unwrap();
-                listener.set_nonblocking(true).unwrap();
                 std::thread::spawn(move || {
-                    let until = Instant::now() + Duration::from_secs(5);
+                    let until = Instant::now() + HANG_GUARD;
                     for ready in [true, false] {
-                        let peer = loop {
-                            if let Ok((peer, _)) = listener.accept() {
-                                break peer;
-                            }
-                            assert!(Instant::now() < until, "the startup fixture got no request");
-                            std::thread::sleep(Duration::from_millis(10));
-                        };
-                        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-                        let mut peer = BufReader::new(peer);
-                        let mut line = String::new();
-                        peer.read_line(&mut line).unwrap();
-                        let request: Request = serde_json::from_str(&line).unwrap();
+                        let (mut peer, request) = fixture_request(&listener, until).expect("the startup fixture got no request");
                         let reply = match request {
                             Request::Ping if ready => Reply::Pong { version: "fixture".into() },
                             Request::Outputs if !ready => {
@@ -4602,17 +4765,23 @@ mod tests {
                     }
                 })
             });
-            let result = start(if publish { "unpublished" } else { "no-announcement" }, &Options::default());
-            let Some(PidfdOpen::Opened(child)) = START_CHILD.with(|child| child.take()) else { panic!("no fixture child") };
-            let ended = pidfd_is_exited(&child);
+            let name = if publish { "unpublished" } else { "no-announcement" };
+            let result = with_own_sessions(|_, _| None, || start(name, &Options::default()));
+            let Some(PidfdOpen::Opened(child)) = START_CHILD.with(|child| child.take()) else { panic!("no fixture child for {name}: {result:?}") };
+            let ended = wait_pidfd_exit(&child, HANG_GUARD / 2);
             if !ended {
-                signal_and_wait_pidfd(&child, libc::SIGKILL, Duration::from_secs(2));
+                signal_and_wait_pidfd(&child, libc::SIGKILL, HANG_GUARD / 2);
             }
             if let Some(server) = server {
                 server.join().unwrap();
             }
             let error = result.unwrap_err();
-            assert_eq!(error.contains("didn't start"), !publish, "{error}");
+            if publish {
+                // The directory at unpublished.json must be what stopped publication.
+                assert_eq!(error, std::io::Error::from_raw_os_error(libc::EISDIR).to_string());
+            } else {
+                assert!(error.contains("didn't start"), "{error}");
+            }
             outcomes.push(ended);
         }
         assert_eq!(outcomes, [true, true], "startup left its unpublished child running");

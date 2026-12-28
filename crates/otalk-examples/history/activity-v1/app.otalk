@@ -1,0 +1,49 @@
+app Activity {
+    title "Activity (otalk)"
+    icon "activity"
+    width 900
+    height 620
+
+    state page = "Overview"
+    state back: List<Text> = []
+    state forward: List<Text> = []
+
+    fn sections() -> List<Text> for line activity.pages {
+        [
+            "Overview", "Processes", "Supervisor",
+            "CPU", "Memory", "Disks", "Network", "GPU",
+            "Displays", "Inputs", "AI", "Sensors",
+            "System", "Graphs"
+        ]
+    }
+
+    action choose(next: Text) for lines activity.pages, activity.history {
+        if next == page || !sections().contains(next) { return }
+        if back.count >= 64 { back.remove(at: 0) }
+        back.add(page)
+        forward = []
+        page = next
+    }
+
+    on key(k) for line activity.history {
+        if !k.alt || k.ctrl || k.shift || k.super { return }
+        if k.name == "Left" {
+            if let previous = back.last {
+                forward.add(page)
+                page = previous
+                back.remove(at: back.count - 1)
+            }
+        } else if k.name == "Right" {
+            if let next = forward.last {
+                back.add(page)
+                page = next
+                forward.remove(at: forward.count - 1)
+            }
+        }
+    }
+
+    view for lines activity.pages, activity.history, activity.monitor {
+        ActivityBrowser(page, sections(), name: "Activity", value: page, id: "browser",
+            change: selected => choose(selected))
+    }
+}

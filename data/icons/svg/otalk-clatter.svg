@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Clatter's drum has step pads around the shell. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round}</style>
+<defs>
+<radialGradient id="shadow"><stop stop-opacity=".43"/><stop offset=".64" stop-opacity=".26"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<linearGradient id="shell"><stop stop-color="#606777"/><stop offset=".21" stop-color="#767e8c"/><stop offset=".53" stop-color="#434756"/><stop offset=".88" stop-color="#303442"/><stop offset="1" stop-color="#535a68"/></linearGradient>
+<linearGradient id="rim"><stop stop-color="#bec6d3"/><stop offset=".19" stop-color="#edf3fc"/><stop offset=".45" stop-color="#d0d8e4"/><stop offset=".91" stop-color="#868fa1"/><stop offset="1" stop-color="#b1b8c7"/></linearGradient>
+<linearGradient id="skin" x2=".6" y2="1"><stop stop-color="#fffff7"/><stop offset="1" stop-color="#e6d9be"/></linearGradient>
+<linearGradient id="front" x2="0" y2="1"><stop stop-color="#fff1ae"/><stop offset=".4" stop-color="#f6c476"/><stop offset="1" stop-color="#b97336"/></linearGradient>
+<linearGradient id="back" x2="0" y1="1" y2="0"><stop stop-color="#fff1ae"/><stop offset=".4" stop-color="#f6c476"/><stop offset="1" stop-color="#b97336"/></linearGradient>
+<linearGradient id="beat" x2=".4" y2="1"><stop stop-color="#ffe865"/><stop offset="1" stop-color="#ffac0d"/></linearGradient>
+<linearGradient id="play" x2=".4" y2="1"><stop stop-color="#ff7253"/><stop offset="1" stop-color="#ed2019"/></linearGradient>
+<linearGradient id="off" x2=".4" y2="1"><stop stop-color="#9ca5b3"/><stop offset="1" stop-color="#656e7c"/></linearGradient>
+</defs>
+<ellipse class="from48" cx="32" cy="54" rx="30" ry="9" fill="url(#shadow)"/>
+<path class="o" fill="url(#shell)" d="M6 29A26 9.36 0 0 1 58 29V51A26 9.36 0 0 1 6 51Z"/>
+<path fill="url(#rim)" d="M6 29A26 9.36 0 0 0 58 29V33A26 9.36 0 0 1 6 33ZM6 48A26 9.36 0 0 0 58 48V51A26 9.36 0 0 1 6 51Z"/>
+<ellipse fill="#f2f5fb" cx="32" cy="29" rx="26" ry="9.36"/>
+<ellipse class="from48" fill="#8c8b83" cx="32" cy="28.6" rx="23" ry="8"/>
+<ellipse fill="url(#skin)" cx="32" cy="29.2" rx="23" ry="7.9"/>
+<path class="h from48" stroke-width="1.1" stroke-opacity=".75" d="M9 33.6Q15 38 29 38.8M10 53Q16 56.6 27 57.6M56.8 36V49"/>
+<g class="upto32">
+<path fill="url(#beat)" d="M12 43Q12 42 13 42.3L20 44.2Q21 44.5 21 45.5V52.5Q21 53.5 20 53.2L13 51.2Q12 51 12 50Z"/>
+<rect fill="url(#beat)" x="26" y="45.2" width="12" height="9" rx="1"/>
+<path fill="url(#play)" d="M52 43Q52 42 51 42.3L44 44.2Q43 44.5 43 45.5V52.5Q43 53.5 44 53.2L51 51.2Q52 51 52 50Z"/>
+</g>
+<g class="from48">
+<path fill="url(#beat)" d="M9.7 39.3L16.4 42V47.5L9.7 44.8ZM20.2 49.9L29.7 50.9V56.4L20.2 55.4ZM47.6 42L54.3 39.3V44.8L47.6 47.5Z"/>
+<path fill="url(#off)" d="M9.7 46.3L16.4 49V54.5L9.7 51.8ZM20.2 42.9L29.7 43.9V49.4L20.2 48.4ZM47.6 49L54.3 46.3V51.8L47.6 54.5Z"/>
+<path fill="url(#play)" d="M34.3 43.9L43.8 42.9V48.4L34.3 49.4ZM34.3 50.9L43.8 49.9V55.4L34.3 56.4Z"/>
+<path class="h from96" stroke-opacity=".48" stroke-width=".72" d="M10.2 40L16 42.4M20.7 43.4L29.2 44.3M34.8 44.3L43.3 43.4M48 42.4L53.8 40M10.2 47L16 49.4M20.7 50.4L29.2 51.3M34.8 51.3L43.3 50.4M48 49.4L53.8 47"/>
+</g>
+<g class="from96"><ellipse fill="url(#shadow)" cx="24" cy="29.2" rx="5" ry="1.8"/><ellipse fill="url(#shadow)" cx="42" cy="30.3" rx="5" ry="1.8"/></g>
+<path class="o" fill="url(#back)" transform="translate(43 28) rotate(-141)" d="M-1 0C-1-1.8 1-2.4 2.5-2.2C4-2 4.6-1.4 5.5-1.4L12-2L34-2.4Q36-2.4 36 0Q36 2.4 34 2.4L12 2L5.5 1.4C4.6 1.4 4 2 2.5 2.2C1 2.4-1 1.8-1 0Z"/>
+<path class="o" fill="url(#front)" transform="translate(22 27) rotate(-31)" d="M-1 0C-1-1.8 1-2.4 2.5-2.2C4-2 4.6-1.4 5.5-1.4L12-2L37-2.4Q39-2.4 39 0Q39 2.4 37 2.4L12 2L5.5 1.4C4.6 1.4 4 2 2.5 2.2C1 2.4-1 1.8-1 0Z"/>
+</svg>

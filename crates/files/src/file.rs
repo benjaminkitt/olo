@@ -37,6 +37,54 @@ pub fn read_bounded(mut file: File, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Withdraw a generated file that still carries its ownership marker.
+/// Copies identical to the bundle can be reinstalled. Keep any other
+/// marked version beside the original, under an unused hidden name.
+pub fn withdraw_marked(path: &Path, marker: &str, bundled: &str) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    const MAX: u64 = 1 << 20;
+    let before = match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() && meta.len() <= MAX && meta.nlink() == 1 => meta,
+        Ok(_) => return Ok(false),
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let file = File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    let same =
+        |m: &fs::Metadata| m.dev() == before.dev() && m.ino() == before.ino() && m.nlink() == 1 && m.len() == before.len() && m.mtime() == before.mtime() && m.mtime_nsec() == before.mtime_nsec();
+    if !same(&file.metadata()?) {
+        return Ok(false);
+    }
+    let bytes = read_bounded(file.try_clone()?, MAX)?;
+    let Ok(text) = std::str::from_utf8(&bytes) else { return Ok(false) };
+    if marker.is_empty() || !text.lines().any(|line| line.starts_with(marker)) {
+        return Ok(false);
+    }
+    let mut name = std::ffi::OsString::from(".");
+    name.push(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+    name.push(".olo-disabled");
+    let first = path.with_file_name(name);
+    for aside in std::iter::once(first.clone()).chain(numbered(&first)).take(16) {
+        match rename_new(path, &aside) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+            Ok(()) => {}
+        }
+        // A writer may have replaced the file since we checked the marker.
+        if !same(&aside.symlink_metadata()?) {
+            rename_new(&aside, path)?;
+            return Ok(false);
+        }
+        if text == bundled {
+            fs::remove_file(&aside)?;
+        }
+        return Ok(true);
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
 /// A folder of the person's own, held by a descriptor that needs no
 /// permission on it: what removes, empties or moves a folder whose mode
 /// keeps even its owner out (`0555`: nothing in it can be removed, and it

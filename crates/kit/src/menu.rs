@@ -157,7 +157,7 @@ pub enum MenuItem {
 /// grouped (HACKING, "Menus in groups"), a line each: in a submenu named
 /// for a verb, an item or a submenu that says the verb again before
 /// where it goes or what with ("Move ▸ Move to Workspace 2", "Show ▸
-/// Show on AirPlay": the verb is the menu's). The verb itself, or the
+/// Show on TV": the verb is the menu's). The verb itself, or the
 /// verb and how ("Zoom ▸ Zoom Vertically"), is as it should be. By the
 /// words as the app wrote them, in English: in another language a
 /// submenu's title is that language's, and nothing is found.
@@ -396,11 +396,13 @@ impl Menu {
         m.item("New Agent Screen", format!("{prefix}{}", olo_kit_base::moving::NEW_SCREEN_COMMAND))
     }
 
-    /// Show on AirPlay ▸ or Play On ▸ (titled `title`): each AirPlay
-    /// receiver paired with, by name (`olo_protocol::airplay::paired`: a
-    /// small file, no network asked), then Pair a Receiver… for another
-    /// (greyed "No Receivers Paired" above it when there are none): what
-    /// one goes to AirPlay's panel from here to do, said as that. (It
+    /// Show on TV ▸ or Play On ▸ (titled `title`): each AirPlay receiver
+    /// paired with and Chromecast added, by name
+    /// (`olo_protocol::airplay::paired`: a small file, no network asked;
+    /// `Paired::label` tells those of one name apart), then Add a
+    /// Receiver… for another (greyed "No Receivers Added" above it when
+    /// there are none): what one goes to the receivers' panel from here
+    /// to do, said as that. (It
     /// said "AirPlay Settings…": a second settings item in the bars of
     /// the apps that have this menu, whose one way to settings is their
     /// Preferences…, `Menu::app_items`.) Commands are `prefix` and
@@ -412,12 +414,12 @@ impl Menu {
         use olo_protocol::airplay::{MENU_COMMAND, SETTINGS_COMMAND};
         let mut m = Menu::new(title);
         if paired.is_empty() {
-            m = m.item("No Receivers Paired", "none").enabled(false);
+            m = m.item("No Receivers Added", "none").enabled(false);
         }
         for p in paired {
-            m = m.item(p.name.clone(), format!("{prefix}{MENU_COMMAND}{}", p.key()));
+            m = m.item(p.label(paired), format!("{prefix}{MENU_COMMAND}{}", p.key()));
         }
-        m.separator().item("Pair a Receiver…", format!("{prefix}{SETTINGS_COMMAND}"))
+        m.separator().item("Add a Receiver…", format!("{prefix}{SETTINGS_COMMAND}"))
     }
 
     /// Move to Window ▸ (titled `title`): every tabbed app's tab, and tab
@@ -2229,7 +2231,7 @@ fn menu_disabled_text(p: &olo_theme::Palette, ground: olo_theme::Rgba) -> Hsla {
 /// outline a darker line is no edge at all (1.2 to 1 against a dark
 /// panel), and a menu's right side and foot ran into what was under them
 /// (Opus 5.5 on Token Manager, 2026-11-25). The near lines own the corners.
-fn paint_frame(g: &mut Painter, b: Bounds<Pixels>, p: &olo_theme::Palette, ground: olo_theme::Rgba) {
+pub(crate) fn paint_frame(g: &mut Painter, b: Bounds<Pixels>, p: &olo_theme::Palette, ground: olo_theme::Rgba) {
     style::fill_rect(g, b, style::c(ground));
     style::frame_rect(g, b, style::c(p.frame_focused[0]));
     let lined = style::inset(g, b, 1.0);
@@ -2342,10 +2344,11 @@ pub fn diamond(g: &mut Painter, r: Bounds<Pixels>, color: Hsla) {
 pub const BAR_HEIGHT: f32 = crate::metrics::MENU_BAR_HEIGHT;
 const BAR_PAD: f32 = 8.0;
 
-/// What a bar's drawing and the bar's state share: which menu is open.
+/// The open title and the room the window gave its menu bar.
 #[derive(Default)]
 struct BarShared {
     open: Cell<Option<usize>>,
+    bounds: Cell<Option<Bounds<Pixels>>>,
 }
 
 /// A window's menu bar, as the kit keeps it with the window: its menus
@@ -2370,6 +2373,8 @@ struct Bar {
     /// The menus as things are now, asked of the window's view
     /// ([`MenuBar::of`]).
     now: Option<MenusNow>,
+    /// Extra commands for the palette and agents ([`offer_context`]).
+    context: Option<Box<ContextMenus>>,
     /// The titles the frame last drew pinned (`pinned_bar`): menus said
     /// again with other titles, however they came (its view's body, or
     /// asked for as they're used, `menus_now`), are told it.
@@ -2414,6 +2419,7 @@ impl Default for Bar {
             node: None,
             raw: false,
             now: None,
+            context: None,
             drawn: Vec::new(),
             made: Rc::default(),
             said_for: None,
@@ -2604,6 +2610,9 @@ impl MenuBar {
         let held = BarHeld { made, looper, window };
         bar.raw = raw;
         bar.now = None;
+        if let Some(context) = &mut bar.context {
+            context.now = None;
+        }
         // (The kit's own first: About, Keyboard Shortcuts, settings.)
         bar.on_command = Rc::new(move |command: &str, cx: &mut WindowCx| {
             if !crate::app_menu::run(command, cx) {
@@ -2846,15 +2855,22 @@ pub(crate) fn bar_menus(cx: &mut WindowCx) -> Vec<Menu> {
     cx.window_state::<Bar>().menus.clone()
 }
 
-/// The window's menus, for the command palette and agents: its bar's,
-/// else what it offers without one ([`set_menus`]).
+/// The palette and agents see the bar and its context commands.
+/// A window without a bar uses [`set_menus`] or [`offer`].
 pub(crate) fn window_menus(cx: &mut WindowCx) -> Vec<Menu> {
-    menus_now(cx);
-    let bar = cx.window_state::<Bar>().menus.clone();
-    if !bar.is_empty() {
-        return bar;
+    let current = menus_now(cx);
+    let bar = cx.window_state::<Bar>();
+    if bar.menus.is_empty() {
+        return cx.window_state::<Offered>().0.clone();
     }
-    cx.window_state::<Offered>().0.clone()
+    let mut menus = bar.menus.clone();
+    if current.bar
+        && bar.context.is_some()
+        && let Some(extra) = context_now(cx)
+    {
+        menus.extend(extra);
+    }
+    menus
 }
 
 /// Refresh the menu before choosing an item through the commands socket.
@@ -2862,8 +2878,9 @@ pub(crate) fn invocation_refusal(cx: &mut WindowCx, command: &str) -> Option<olo
     use olo_kit_base::commands::InvocationResult;
 
     let current = menus_now(cx);
-    let bar = &cx.window_state::<Bar>().menus;
-    let (menus, current) = if bar.is_empty() { (&cx.window_state::<Offered>().0, current.offered) } else { (bar, current.bar) };
+    let bar = cx.window_state::<Bar>();
+    let has_context = bar.context.is_some();
+    let (menus, current) = if bar.menus.is_empty() { (&cx.window_state::<Offered>().0, current.offered) } else { (&bar.menus, current.bar) };
     let mut found = false;
     for m in menus {
         if let Some(enabled) = m.command_enabled(command, true) {
@@ -2876,7 +2893,77 @@ pub(crate) fn invocation_refusal(cx: &mut WindowCx, command: &str) -> Option<olo
             found = true;
         }
     }
-    found.then_some(InvocationResult::Disabled)
+    if found || !has_context {
+        return found.then_some(InvocationResult::Disabled);
+    }
+    let extra = if current { context_now(cx) } else { None };
+    if let Some(menus) = &extra
+        && menus.iter().any(|m| m.command_enabled(command, true) == Some(true))
+    {
+        return None;
+    }
+    let context = cx.window_state::<Bar>().context.as_ref()?;
+    context.known.contains(command).then_some(if extra.is_some() { InvocationResult::Disabled } else { InvocationResult::MenusUnavailable })
+}
+
+/// Call after making the window's [`MenuBar`] in [`View::body`]. The
+/// palette and agents can choose these commands through [`View::command`].
+/// Their titles and shortcuts stay out of the bar.
+///
+/// Use command names distinct from the bar's. The window asks for the
+/// menus again before listing or choosing an item. Return an empty list
+/// when none apply. The window remembers the names until it closes so a
+/// choice from an earlier list can no longer run once its item disappears.
+pub fn offer_context<V: View>(view: &mut V, cx: &mut Cx<V>, menus: impl Fn(&mut V, &mut Cx<V>) -> Vec<Menu> + 'static) {
+    let said = menus(view, cx);
+    let ask = cx.asks(move |v: &mut V, _: &(), cx: &mut Cx<V>| menus(v, cx));
+    let context = cx.window_state::<Bar>().context.get_or_insert_default();
+    context.remember(&said);
+    context.now = Some(Rc::new(move |cx| ask(&(), cx)));
+}
+
+#[derive(Default)]
+struct ContextMenus {
+    now: Option<MenusNow>,
+    // The kit still passes unlisted commands to the app. Keep the
+    // names so a removed item can't become an unlisted command.
+    known: std::collections::HashSet<SharedString>,
+}
+
+impl ContextMenus {
+    fn remember(&mut self, menus: &[Menu]) {
+        for menu in menus {
+            for item in &menu.items {
+                match item {
+                    MenuItem::Action(a) if !a.informational => {
+                        self.known.insert(a.command.clone());
+                    }
+                    MenuItem::Submenu(m) => {
+                        if let Some(opener) = &m.opener {
+                            self.known.insert(opener.command.into());
+                        }
+                        self.remember(std::slice::from_ref(m));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+fn context_now(cx: &mut WindowCx) -> Option<Vec<Menu>> {
+    if cx.view_in_use() {
+        return None;
+    }
+    let bar = cx.window_state::<Bar>();
+    if !bar.here() {
+        return None;
+    }
+    let now = bar.context.as_ref()?.now.clone()?;
+    let menus = now(cx)?;
+    let context = cx.window_state::<Bar>().context.as_mut()?;
+    context.remember(&menus);
+    Some(menus)
 }
 
 /// The menus a window with no menu bar offers the command palette and
@@ -2978,6 +3065,12 @@ enum BarKey<'a> {
     Choice(&'a str),
 }
 
+// A window can put a status and a button beside the bar. Use the same
+// title positions and overflow menu for clicks, keys and agent requests.
+fn bar_bounds(cx: &mut WindowCx) -> Bounds<Pixels> {
+    cx.window_state::<Bar>().shared.bounds.get().unwrap_or_else(|| Bounds { origin: point(px(0.), px(0.)), size: size(cx.viewport_size().width, px(BAR_HEIGHT)) })
+}
+
 fn open_from_key(cx: &mut WindowCx, key: BarKey<'_>) -> bool {
     menus_now(cx);
     let menus = &cx.window_state::<Bar>().menus;
@@ -2988,8 +3081,7 @@ fn open_from_key(cx: &mut WindowCx, key: BarKey<'_>) -> bool {
         _ => Some(0),
     };
     let Some(owner) = owner else { return false };
-    let bounds = Bounds { origin: point(px(0.0), px(0.0)), size: size(cx.viewport_size().width, px(BAR_HEIGHT)) };
-    let (rects, more) = title_rects(&titles, bounds);
+    let (rects, more) = title_rects(&titles, bar_bounds(cx));
     if rects.is_empty() {
         return false;
     }
@@ -3025,8 +3117,7 @@ fn open_from_key(cx: &mut WindowCx, key: BarKey<'_>) -> bool {
 pub fn open_bar_menu_titled(cx: &mut WindowCx, title: &str) -> bool {
     menus_now(cx);
     let titles = bar_titles(&cx.window_state::<Bar>().menus);
-    let bar = Bounds { origin: point(px(0.0), px(0.0)), size: size(cx.viewport_size().width, px(BAR_HEIGHT)) };
-    let (rects, more) = title_rects(&titles, bar);
+    let (rects, more) = title_rects(&titles, bar_bounds(cx));
     let shown = more.unwrap_or(rects.len());
     let Some(i) = titles.iter().position(|(t, _)| t.as_ref() == title).filter(|&i| i < shown && i < rects.len()) else { return false };
     open_bar_menu(cx, i, rects[i], false, more);
@@ -3086,6 +3177,7 @@ impl IntoElement for MenuBar {
         canvas(move |g, b| {
             // (Held while it's shown: the window's bar is its view's.)
             let _ = &made;
+            shared.bounds.set(Some(b));
             // Its titles sit where their own widths put them, not on a
             // column of what lies below the bar (as Toolbar and TabStrip
             // mark their own grid); titles inside the bar still share it.
@@ -3258,6 +3350,79 @@ mod tests {
     }
 
     #[test]
+    fn context_commands_follow_the_window_without_adding_bar_titles() {
+        use olo_kit_base::commands::InvocationResult::{self, Disabled, Handled, MenusUnavailable};
+
+        struct Document {
+            enabled: bool,
+            selection: bool,
+            calls: usize,
+        }
+
+        impl View for Document {
+            type Message = ();
+
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                let bar = MenuBar::of(self, cx, |_, _| vec![Menu::new("File").item("Save", "save")]);
+                offer(self, cx, |_, _| vec![Menu::new("Fallback").item("Paste", "paste")]);
+                offer_context(self, cx, |v, _| {
+                    if !v.selection {
+                        return Vec::new();
+                    }
+                    let selection = Menu::new("Selection").item("Inspect Selection", "inspect-selection").key("k");
+                    vec![Menu::new("Document Tools").submenu(selection).enabled(v.enabled)]
+                });
+                bar.into_element()
+            }
+
+            fn command(&mut self, command: &str, _: &mut Cx<Self>) -> bool {
+                assert_eq!(command, "inspect-selection");
+                self.calls += 1;
+                true
+            }
+        }
+
+        fn invoke(cx: &mut WindowCx) -> InvocationResult {
+            invocation_refusal(cx, "inspect-selection").unwrap_or_else(|| Handled(cx.command("inspect-selection")))
+        }
+
+        let _lint = crate::lint::Lint::new();
+        let open = |title: &'static str, enabled| crate::open_window(crate::WindowOptions::new(title, 420., 220.), move |_| Document { enabled, selection: true, calls: 0 });
+        let first = open("First", true);
+        let second = open("Second", false);
+        crate::lint::drawn(&second, |cx| cx.headless_active(true));
+        let titles = crate::lint::drawn(&first, |cx| agent::tree(cx).nodes.into_iter().filter(|n| n.role == "MenuBarItem").filter_map(|n| n.name).collect::<Vec<_>>());
+        assert_eq!(titles, [crate::words::tr("File")]);
+        asked(&first, |cx| {
+            assert!(!open_bar_menu_titled(cx, "Document Tools"));
+            assert!(shortcut_command(cx, &key("ctrl-k").keystroke).is_none());
+            let entries = window_menus(cx).iter().flat_map(|m| m.entries("test").entries).collect::<Vec<_>>();
+            assert_eq!(entries.iter().map(|e| e.command.as_str()).collect::<Vec<_>>(), ["save", "inspect-selection"]);
+            assert!(entries[1].enabled);
+            assert_eq!(entries[1].path, [crate::words::tr("Document Tools"), crate::words::tr("Selection")]);
+        });
+        assert_eq!(asked(&first, invoke), Handled(true));
+        assert_eq!(asked(&second, invoke), Disabled);
+        assert_eq!(seen(&second, |doc| doc.calls), 0);
+
+        // The view changes without drawing again. A choice from the
+        // previous list must respect both dimmed and removed items.
+        seen(&first, |doc| doc.enabled = false);
+        assert_eq!(asked(&first, invoke), Disabled);
+        assert!(!asked(&first, |cx| window_menus(cx)[1].entries("test").entries[0].enabled));
+        seen(&first, |doc| doc.selection = false);
+        assert_eq!(asked(&first, |cx| window_menus(cx).len()), 1);
+        assert_eq!(asked(&first, invoke), Disabled);
+        asked(&first, |cx| {
+            assert_eq!(cx.update_main_view(|_: &mut Document, cx| invoke(cx)), Some(MenusUnavailable));
+            assert_eq!(invocation_refusal(cx, "unlisted"), None);
+        });
+        assert_eq!(seen(&first, |doc| doc.calls), 1);
+        first.close();
+        second.close();
+    }
+
+    #[test]
     fn deep_tree_rows_keep_the_sixth_indent_and_five_visible_guides() {
         let row = || Menu::new("Agents").item("Check the release on both displays", "check");
         for scale in [1.0, 1.5, 2.0] {
@@ -3413,12 +3578,13 @@ mod tests {
         assert!(matches!(&none.items[..], [MenuItem::Action(a)] if a.label.to_string() == "No Other Windows" && !a.enabled));
     }
 
-    /// Show on AirPlay ▸: each receiver paired with, its command the
+    /// Show on TV ▸: each receiver paired with or added, its command the
     /// receiver's key (its id, or its name without one), then the way to
-    /// pair another; none, a greyed line above it.
+    /// add another; none, a greyed line above it. A television there as
+    /// an AirPlay receiver and as a Chromecast says which each is.
     #[test]
     fn airplay_lists_the_receivers_paired_with() {
-        use olo_protocol::airplay::{Paired, menu_command};
+        use olo_protocol::airplay::{Paired, Speaks, menu_command};
         let said = |m: &Menu| -> Vec<(String, String, bool)> {
             m.items
                 .iter()
@@ -3428,15 +3594,21 @@ mod tests {
                 })
                 .collect()
         };
-        let paired = [Paired { device_id: "AA:BB:CC:DD:EE:FF".into(), name: "Front Room".into() }, Paired { device_id: String::new(), name: "Den".into() }];
-        let m = Menu::airplay("Show on AirPlay", &paired, "w:");
+        let of = |device_id: &str, name: &str, speaks| Paired { device_id: device_id.into(), name: name.into(), speaks };
+        let paired = [of("AA:BB:CC:DD:EE:FF", "Front Room", Speaks::AirPlay), of("", "Den", Speaks::AirPlay), of("0123abcd", "Den", Speaks::Cast)];
+        let m = Menu::airplay("Show on TV", &paired, "w:");
         assert_eq!(
             said(&m),
-            [("Front Room".into(), "w:airplay-on:AA:BB:CC:DD:EE:FF".into(), true), ("Den".into(), "w:airplay-on:Den".into(), true), ("Pair a Receiver…".into(), "w:airplay-settings".into(), true)]
+            [
+                ("Front Room".into(), "w:airplay-on:AA:BB:CC:DD:EE:FF".into(), true),
+                ("Den (AirPlay)".into(), "w:airplay-on:Den".into(), true),
+                ("Den (Chromecast)".into(), "w:airplay-on:0123abcd".into(), true),
+                ("Add a Receiver…".into(), "w:airplay-settings".into(), true)
+            ]
         );
         assert_eq!(menu_command(&said(&m)[0].1["w:".len()..]), Some(Some("AA:BB:CC:DD:EE:FF")));
         let none = said(&Menu::airplay("Play On", &[], ""));
-        assert_eq!(none, [("No Receivers Paired".into(), "none".into(), false), ("Pair a Receiver…".into(), "airplay-settings".into(), true)]);
+        assert_eq!(none, [("No Receivers Added".into(), "none".into(), false), ("Add a Receiver…".into(), "airplay-settings".into(), true)]);
     }
 
     #[test]

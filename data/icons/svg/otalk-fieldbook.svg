@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- A yellow songbird beside a field notebook. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round}</style>
+<defs>
+<radialGradient id="shadow"><stop offset="0" stop-opacity=".44"/><stop offset=".56" stop-opacity=".28"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<linearGradient id="cover" x2=".52" y2="1"><stop offset="0" stop-color="#7ae963"/><stop offset=".44" stop-color="#36bf46"/><stop offset="1" stop-color="#0a8640"/></linearGradient>
+<linearGradient id="spine"><stop offset="0" stop-color="#228848"/><stop offset=".34" stop-color="#187340"/><stop offset=".72" stop-color="#115331"/><stop offset="1" stop-color="#32ad54"/></linearGradient>
+<linearGradient id="paper" x2=".34" y2=".8"><stop offset="0" stop-color="#c0cebc"/><stop offset=".6" stop-color="#fffce0"/><stop offset="1" stop-color="#fff"/></linearGradient>
+<radialGradient id="yellow" cx=".53" cy=".15" r=".9"><stop offset="0" stop-color="#ffffab"/><stop offset=".43" stop-color="#ffe139"/><stop offset=".78" stop-color="#ffbc00"/><stop offset="1" stop-color="#eb7900"/></radialGradient>
+<linearGradient id="wing" x2=".35" y2="1"><stop offset="0" stop-color="#ffea67"/><stop offset=".6" stop-color="#fba600"/><stop offset="1" stop-color="#d46900"/></linearGradient>
+</defs>
+<ellipse class="from48" cx="30" cy="54" rx="28" ry="7.8" fill="url(#shadow)"/>
+<ellipse class="from48" cx="44" cy="59" rx="17" ry="4.4" fill="url(#shadow)"/>
+<path class="o" fill="#187a34" d="M4 15Q4 12 7 11.25L37 3.75Q39 3.25 41 4.25L47 7.25Q49 8.25 49 10.5V47Q49 49 47 49.5L15 57.5Q13 58 11 57L6 54.5Q4 53.5 4 51Z"/>
+<path fill="url(#paper)" d="M7 13L39 5L46 8.5L14 16.5Z"/>
+<path fill="url(#spine)" d="M4 15Q4 12 7 11.25L15 15.25V57.5Q13 58 11 57L6 54.5Q4 53.5 4 51Z"/>
+<g transform="matrix(1 -.25 0 1 12 16)">
+<path fill="url(#cover)" d="M0 3Q0 0 3 0H35Q37 1.5 37 3.75V40Q37 42 35 42H3Q0 42 0 39Z"/>
+<path class="h from48" stroke-width="1" stroke-opacity=".8" d="M1 36V3Q1 1 3 1H34"/>
+<path class="from48" fill="#125d39" d="M27 0H30V42H27Z"/>
+</g>
+<path class="o" fill="#ef8711" d="M50 35L61 38L50 43Z"/>
+<path class="o" fill="url(#yellow)" d="M36 39C36 25 55 25 55 38V46C55 54 49 60 41 60C34 60 29 56 26 51L18 42Q17 40 20 40L32 42Q36 42 36 39Z"/>
+<path class="from48" fill="url(#wing)" d="M27 45C35 48 39 38 45 43C51 51 36 60 27 45Z"/>
+<circle class="from48" fill="#231d26" cx="48.8" cy="36.7" r="2.35"/>
+<circle class="from48" fill="#fff" cx="48.2" cy="36" r=".8"/>
+<path class="h from48" stroke-width="1.15" stroke-opacity=".87" d="M38.3 36.5Q40.6 29.8 47.2 30.8M32 46Q38 45 41 43"/>
+</svg>

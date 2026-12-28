@@ -3,10 +3,12 @@
 //! Bluetooth headset's buttons): each reaches the player on the session
 //! bus as its MPRIS command, and the window with the keyboard gets
 //! neither its press nor its release. Where no players are followed, the
-//! window gets both.
-use std::sync::mpsc;
+//! window gets both. And when Bluetooth headphones' own play and pause go
+//! to those players.
+use std::{collections::HashMap, sync::mpsc};
 
 use olo_protocol::SyntheticEvent as Input;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 use super::touch_input_tests::Window;
 use crate::{
@@ -49,6 +51,33 @@ impl Player {
     }
 }
 
+/// A stand-in for a Bluetooth adapter of BlueZ's, saying which connection
+/// registers a player with it.
+struct Adapter(mpsc::Sender<String>);
+
+#[zbus::interface(name = "org.bluez.Media1")]
+impl Adapter {
+    fn register_player(&self, #[zbus(header)] header: zbus::message::Header<'_>, _player: OwnedObjectPath, _properties: HashMap<String, OwnedValue>) {
+        let _ = self.0.send(header.sender().unwrap().to_string());
+    }
+}
+
+/// The address of a bus of the test's own, for the rest of its process.
+fn own_bus() -> String {
+    let address = format!("unix:path={}", std::env::temp_dir().join("bus").display());
+    let (listening, ready) = mpsc::channel();
+    let socket = address.clone();
+    std::thread::spawn(move || {
+        async_io::block_on(async {
+            let mut bus = olo_bus::bus::Bus::for_address(Some(&socket)).await.unwrap();
+            listening.send(()).unwrap();
+            bus.run().await.unwrap();
+        })
+    });
+    ready.recv_timeout(HANG_GUARD).expect("private bus startup");
+    address
+}
+
 fn tap(rig: &mut Rig, key: u32) {
     for pressed in [true, false] {
         assert!(rig.state.synthetic_input(Input::Key { key, pressed }));
@@ -64,18 +93,7 @@ fn tap(rig: &mut Rig, key: u32) {
 #[test]
 fn the_playback_keys_reach_the_player_and_not_the_window() {
     isolated("input_handler::playback_key_tests::the_playback_keys_reach_the_player_and_not_the_window", || {
-        // A bus of the test's own, for the rest of its process.
-        let address = format!("unix:path={}", std::env::temp_dir().join("bus").display());
-        let (listening, ready) = mpsc::channel();
-        let socket = address.clone();
-        std::thread::spawn(move || {
-            async_io::block_on(async {
-                let mut bus = olo_bus::bus::Bus::for_address(Some(&socket)).await.unwrap();
-                listening.send(()).unwrap();
-                bus.run().await.unwrap();
-            })
-        });
-        ready.recv_timeout(HANG_GUARD).expect("private bus startup");
+        let address = own_bus();
         let (asked, heard) = mpsc::channel();
         let _player = zbus::blocking::connection::Builder::address(address.as_str())
             .unwrap()
@@ -115,5 +133,46 @@ fn the_playback_keys_reach_the_player_and_not_the_window() {
         rig.state.lock_screen();
         tap(&mut rig, keys::PLAY_PAUSE);
         assert_eq!(heard.recv_timeout(HANG_GUARD), Ok("PlayPause"), "over the lock screen");
+    });
+}
+
+/// BlueZ gives headphones the first player registered. A session left in
+/// the background (another person's, on another virtual terminal) kept
+/// its own there, so headphones taken off went on playing the music of
+/// the session in front, and their play button started music in the other.
+#[test]
+fn headphones_leave_a_session_that_loses_the_seat() {
+    isolated("input_handler::playback_key_tests::headphones_leave_a_session_that_loses_the_seat", || {
+        let address = own_bus();
+        let (tell, registered) = mpsc::channel();
+        let bluez = zbus::blocking::connection::Builder::address(address.as_str())
+            .unwrap()
+            .name("org.bluez")
+            .unwrap()
+            .serve_at("/", zbus::fdo::ObjectManager)
+            .unwrap()
+            .serve_at("/org/bluez/hci0", Adapter(tell))
+            .unwrap()
+            .build()
+            .unwrap();
+
+        let mut rig = Rig::start();
+        rig.state.power.media = olo_system::media::Remote::start(move || zbus::blocking::connection::Builder::address(address.as_str())?.build());
+        let seat = |rig: &mut Rig, has: bool| {
+            rig.state.backend_data.has_the_seat = has;
+            rig.state.headphones_settings();
+        };
+        seat(&mut rig, true);
+        let player = registered.recv_timeout(HANG_GUARD).expect("a player registered in front");
+
+        let bus = zbus::blocking::fdo::DBusProxy::new(&bluez).unwrap();
+        let mut left = bus.receive_name_owner_changed_with_args(&[(0, player.as_str()), (2, "")]).unwrap();
+        let (gone, heard) = mpsc::channel();
+        std::thread::spawn(move || gone.send(left.next().is_some()));
+        seat(&mut rig, false);
+        assert_eq!(heard.recv_timeout(HANG_GUARD), Ok(true), "the player gone in the background");
+
+        seat(&mut rig, true);
+        registered.recv_timeout(HANG_GUARD).expect("a player registered in front again");
     });
 }

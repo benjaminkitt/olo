@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "activity",
+  "publisher": "olo",
+  "version": 1,
+  "host": [1, 1],
+  "entry": "app.otalk",
+  "name": "Activity (otalk)",
+  "icon": "activity",
+  "operations": [],
+  "access": []
+}

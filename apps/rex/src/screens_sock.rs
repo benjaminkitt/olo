@@ -389,6 +389,25 @@ fn c_name(name: &str) -> io::Result<CString> {
     CString::new(name).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL byte in filename"))
 }
 
+/// In a user namespace that leaves root unmapped, only these system
+/// folders can stand in for root-owned ancestors. Match Rex Link's list.
+fn root_unmapped_owner(path: &Path, owner: u32) -> bool {
+    const SYSTEM_FOLDERS: [&str; 7] = ["/run", "/run/user", "/var", "/var/tmp", "/tmp", "/home", "/var/home"];
+    if !SYSTEM_FOLDERS.iter().any(|f| path == Path::new(f)) {
+        return false;
+    }
+    static UNMAPPED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let unmapped = UNMAPPED.get_or_init(|| {
+        // Each row starts with the first UID mapped inside the namespace.
+        let map = std::fs::read_to_string("/proc/self/uid_map").ok()?;
+        if map.lines().any(|l| l.split_whitespace().next() == Some("0")) {
+            return None;
+        }
+        Some(std::fs::read_to_string("/proc/sys/kernel/overflowuid").ok().and_then(|n| n.trim().parse().ok()).unwrap_or(65534))
+    });
+    *unmapped == Some(owner)
+}
+
 /// Verify that every existing ancestor directory of `dir` is either root-owned
 /// without world/group write (unless sticky) or owned by our UID without world
 /// write. Prevents trusting a symlinked or other-user-writable directory tree.
@@ -401,7 +420,7 @@ fn verify_safe_ancestors(dir: &Path, uid: u32) -> io::Result<()> {
         if let Ok(m) = std::fs::metadata(p) {
             let mode = m.mode();
             let auid = m.uid();
-            let safe_root = auid == 0 && ((mode & 0o022) == 0 || (mode & libc::S_ISVTX) != 0);
+            let safe_root = (auid == 0 || root_unmapped_owner(p, auid)) && ((mode & 0o022) == 0 || (mode & libc::S_ISVTX) != 0);
             let safe_self = auid == uid && (mode & 0o002) == 0;
             if !safe_root && !safe_self {
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("unsafe ancestor directory {}", p.display())));
@@ -1668,31 +1687,55 @@ async fn wait_direct_cancelled(cancelled: &AtomicBool, notify: &Notify) {
     }
 }
 
-/// Outcome of opening a Linux `pidfd` for a live screen PID, distinguishing a
-/// dead/reaped process (`ESRCH`) from permanent kernel/policy unavailability
-/// (`ENOSYS`, `EPERM`, etc.) so we re-scan on `ESRCH` without spinning on
-/// unavailable kernels (Astra #17 / Neon #6).
+/// Only a confirmed exit should wake the scanner again.
 enum PidfdOpen {
     Opened(tokio::io::unix::AsyncFd<OwnedFd>),
     Exited,
     Unavailable,
 }
 
+fn nonblocking_pidfd(pid: i32) -> io::Result<OwnedFd> {
+    #[cfg(test)]
+    if let Some(error) = tests::pidfd_failure() {
+        return Err(error);
+    }
+    // SAFETY: pidfd_open takes a positive PID and flags and returns a new descriptor or -1.
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, libc::PIDFD_NONBLOCK as libc::c_uint) };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the successful syscall transferred ownership to us.
+    Ok(unsafe { OwnedFd::from_raw_fd(raw as libc::c_int) })
+}
+
 fn open_screen_pidfd(pid: i32) -> PidfdOpen {
     if pid <= 0 {
         return PidfdOpen::Exited;
     }
-    // SAFETY: `pidfd_open` syscall takes a valid pid and flags; returns new fd or -1.
-    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, libc::PIDFD_NONBLOCK as libc::c_uint) };
-    if raw < 0 {
-        return match io::Error::last_os_error().raw_os_error() {
-            Some(libc::ESRCH) => PidfdOpen::Exited,
-            _ => PidfdOpen::Unavailable,
-        };
-    }
-    // SAFETY: `owned` is a freshly created nonblocking pidfd exclusively owned by
-    // this `AsyncFd` for its entire lifetime (deregistered before close on drop).
-    let owned = unsafe { OwnedFd::from_raw_fd(raw as libc::c_int) };
+    let owned = match nonblocking_pidfd(pid) {
+        Ok(fd) => fd,
+        Err(e) if e.raw_os_error() == Some(libc::ESRCH) => return PidfdOpen::Exited,
+        // Linux 5.3 through 5.9 reject PIDFD_NONBLOCK even for a live
+        // session. Retry without flags before deciding the session ended.
+        Err(e) if e.raw_os_error() == Some(libc::EINVAL) => {
+            use olo_screen_pane::screens::{PidfdOpen as Pin, open_pidfd};
+            let fd = match open_pidfd(pid) {
+                Pin::Opened(fd) => fd,
+                Pin::Exited => return PidfdOpen::Exited,
+                Pin::Unavailable => return PidfdOpen::Unavailable,
+            };
+            // SAFETY: we own this descriptor and preserve its other status flags.
+            unsafe {
+                let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+                if flags < 0 || libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
+                    return PidfdOpen::Unavailable;
+                }
+            }
+            fd
+        }
+        Err(_) => return PidfdOpen::Unavailable,
+    };
+    // SAFETY: AsyncFd takes exclusive ownership of the nonblocking pidfd.
     match unsafe { tokio::io::unix::AsyncFd::register_with_interest(owned, tokio::io::Interest::READABLE) } {
         Ok(afd) => PidfdOpen::Opened(afd),
         Err(_) => PidfdOpen::Unavailable,
@@ -2061,7 +2104,7 @@ pub struct DesktopOwnersWatch {
     watch: Arc<Mutex<Option<olo_kit::watch::Watch>>>,
     shutdown_tx: watch::Sender<bool>,
     #[cfg(test)]
-    init_done: watch::Receiver<bool>,
+    scans: watch::Receiver<usize>,
     #[cfg(test)]
     task_done: Arc<Notify>,
 }
@@ -2276,7 +2319,7 @@ pub(crate) fn watch_desktop_screen_owners_in(
     let wake = Arc::new(Notify::new());
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     #[cfg(test)]
-    let (init_done_tx, init_done) = watch::channel(false);
+    let (scans_tx, scans) = watch::channel(0);
     #[cfg(test)]
     let task_done = Arc::new(Notify::new());
     #[cfg(test)]
@@ -2318,7 +2361,7 @@ pub(crate) fn watch_desktop_screen_owners_in(
     // Single serialized background refresher (0 wakeups/s at rest; exits cleanly on drop).
     // Uses incremental single-screen updates when only specific screen names changed
     // (Astra #24), and tracks live desktop screen PIDs keyed by `(pid, name)` with
-    // post-open liveness verification and ESRCH invalidation (Astra #17 / Neon #6).
+    // a second liveness check after opening each pidfd.
     let rt_scan = rt_dir;
     let state_scan = state_root;
     rt.spawn(async move {
@@ -2429,7 +2472,7 @@ pub(crate) fn watch_desktop_screen_owners_in(
 
                 // Sync pidfd exit observers keyed by `(pid, name)` and prune finished
                 // handles so reused PIDs always install a fresh observer. Validate
-                // liveness AFTER opening pidfd and invalidate/re-arm on `ESRCH` or
+                // liveness AFTER opening pidfd and invalidate/re-arm on exit or
                 // post-open mismatch BEFORE publishing `Running` (Astra #17 / Neon #6).
                 let live_entries: Vec<(i32, String, Option<u64>)> = cur_screens
                     .values()
@@ -2534,7 +2577,7 @@ pub(crate) fn watch_desktop_screen_owners_in(
                     notify(HubNotice::ScreensChanged);
                 }
                 #[cfg(test)]
-                let _ = init_done_tx.send_replace(true);
+                scans_tx.send_modify(|count| *count += 1);
             }
             if *shutdown_rx.borrow() {
                 break;
@@ -2555,7 +2598,7 @@ pub(crate) fn watch_desktop_screen_owners_in(
         watch,
         shutdown_tx,
         #[cfg(test)]
-        init_done,
+        scans,
         #[cfg(test)]
         task_done,
     }
@@ -5538,15 +5581,34 @@ mod tests {
     use olo_screen_pane::ScreenSource;
     use std::{collections::VecDeque, sync::atomic::AtomicUsize};
 
+    #[test]
+    fn only_system_ancestors_can_stand_in_for_unmapped_root() {
+        // In a namespace with only our UID mapped, /home belongs to the
+        // overflow user. Other people's directories have that same owner.
+        let home = Path::new("/home");
+        let owner = std::fs::metadata(home).unwrap().uid();
+        verify_safe_ancestors(&home.join("screen-test"), my_euid()).unwrap();
+        assert!(!root_unmapped_owner(&home.join("someone"), owner));
+        assert!(!root_unmapped_owner(home, owner.wrapping_add(1)));
+    }
+
     fn scratch_dir() -> tempfile::TempDir {
         crate::test_dir::with_limit("screen-", 107 - "/created-by-server/rex-test.sock".len())
     }
 
     type OwnerTestHook = Box<dyn FnOnce() + Send>;
     thread_local! {
+        static BEFORE_PIDFD: std::cell::RefCell<Option<OwnerTestHook>> = const { std::cell::RefCell::new(None) };
         static BEFORE_OWNER_UNLINK: std::cell::RefCell<Option<OwnerTestHook>> = const { std::cell::RefCell::new(None) };
         static BEFORE_OWNER_CACHE_EVICT: std::cell::RefCell<Option<OwnerTestHook>> = const { std::cell::RefCell::new(None) };
         static LIFECYCLE_CONTENDED: std::cell::RefCell<Option<OwnerTestHook>> = const { std::cell::RefCell::new(None) };
+    }
+
+    // These Tokio tests and the watcher run on the same test thread.
+    pub(super) fn pidfd_failure() -> Option<io::Error> {
+        let hook = BEFORE_PIDFD.with(|slot| slot.take())?;
+        hook();
+        Some(io::Error::from_raw_os_error(libc::EINVAL))
     }
 
     pub(super) fn before_desktop_owner_unlink() {
@@ -5601,6 +5663,64 @@ mod tests {
         fn pid(&self) -> i32 {
             self.0.id() as i32
         }
+    }
+
+    fn held_process(group: i32, runtime: &Path) -> FixtureChild {
+        use std::{os::unix::process::CommandExt as _, process::Stdio};
+        let mut cmd = std::process::Command::new("/usr/bin/cat");
+        cmd.arg0("olo-session").env_clear().env("OLO_SCREEN", "qa").env("XDG_RUNTIME_DIR", runtime).process_group(group);
+        FixtureChild(cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap())
+    }
+
+    #[tokio::test]
+    async fn pidfd_retry_keeps_a_live_session_and_wakes_on_exit() {
+        let scratch = scratch_dir();
+        let session = held_process(0, scratch.path());
+        BEFORE_PIDFD.with(|slot| slot.replace(Some(Box::new(|| {}))));
+        let PidfdOpen::Opened(fd) = open_screen_pidfd(session.pid()) else { panic!("the session is still running") };
+        // SAFETY: the descriptor is open for the lifetime of fd.
+        let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
+        assert!(flags >= 0 && flags & libc::O_NONBLOCK != 0);
+        drop(session);
+        let _ready = tokio::time::timeout(Duration::from_secs(75), fd.readable()).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn pidfd_exit_during_scan_publishes_stopped_and_refreshes_once() {
+        let scratch = scratch_dir();
+        let rt = scratch.path().join("olo-screens");
+        let root = scratch.path().join("state");
+        std::fs::create_dir(&rt).unwrap();
+        std::fs::create_dir_all(root.join("qa")).unwrap();
+        std::fs::write(root.join("qa/screen.json"), "{}").unwrap();
+        let session = held_process(0, scratch.path());
+        let mut recorder = held_process(session.pid(), scratch.path());
+        let record = serde_json::json!({"name":"qa", "pid":session.pid(), "started":1000});
+        std::fs::write(rt.join("qa.json"), record.to_string()).unwrap();
+        assert!(olo_screen_pane::screens::is_screen_session_alive_in(&rt, session.pid(), "qa", None));
+        BEFORE_PIDFD.with(|slot| slot.replace(Some(Box::new(move || drop(session)))));
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        let published = Arc::new(Mutex::new(Vec::new()));
+        let seen = published.clone();
+        let observed = state.clone();
+        let watch = watch_desktop_screen_owners_in(
+            tokio::runtime::Handle::current(),
+            rt,
+            root,
+            state,
+            Arc::new(move |_| {
+                let state = observed.lock().unwrap();
+                let screen = state.desktop_screens.iter().find(|s| s.name == "qa").unwrap();
+                seen.lock().unwrap().push((screen.state, screen.pid));
+            }),
+        );
+        let mut scans = watch.scans.clone();
+        tokio::time::timeout(Duration::from_secs(75), scans.wait_for(|n| *n > 0)).await.unwrap().unwrap();
+        assert_eq!(published.lock().unwrap().first(), Some(&(HostScreenState::Stopped, None)));
+        let count = tokio::time::timeout(Duration::from_secs(75), scans.wait_for(|n| *n >= 2)).await.unwrap().unwrap();
+        assert_eq!(*count, 2);
+        assert!(published.lock().unwrap().iter().all(|s| *s == (HostScreenState::Stopped, None)));
+        assert!(recorder.0.try_wait().unwrap().is_none());
     }
 
     #[test]
@@ -8692,13 +8812,13 @@ mod tests {
         let notified = Arc::new(Notify::new());
         let n_cb = notified.clone();
         let watch = watch_desktop_screen_owners_in(tokio::runtime::Handle::current(), rt_dir.clone(), state_root.clone(), hub_state.clone(), Arc::new(move |_| n_cb.notify_waiters()));
-        let mut init_done = watch.init_done.clone();
+        let mut scans = watch.scans.clone();
         let task_done = watch.task_done.clone();
 
         // Wait deterministically for the initial background scan & `Watch::set`
         // to complete (no wall-clock sleep, Round 2 Finding 4), then write
         // `owner.json` inside the PRE-EXISTING `state_root/qa/` directory!
-        tokio::time::timeout(Duration::from_secs(3), wait_true(&mut init_done)).await.expect("initial desktop owner watch scan never completed");
+        tokio::time::timeout(Duration::from_secs(3), scans.wait_for(|n| *n > 0)).await.expect("initial desktop owner watch scan never completed").unwrap();
         let owner = ScreenOwner {
             host_key: Some("dev".into()),
             session_id: "s1".into(),

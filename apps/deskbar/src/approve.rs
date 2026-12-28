@@ -211,7 +211,9 @@ impl Ask {
                 if e.split('\n').next() == Some(REFUSAL) {
                     e.replace_range(..REFUSAL.len(), olo_kit::words::tr(REFUSAL));
                 }
-                if e == "Passwords isn’t connected. Reopen Passwords and try again." {
+                if let Some(question) = olo_system::auth::also_asked(&e) {
+                    e = olo_kit::tr!("Your password can’t be checked here, because this computer also asks “{}”.", question);
+                } else if e == "Passwords isn’t connected. Reopen Passwords and try again." {
                     e = olo_kit::words::tr("Passwords isn’t connected. Reopen Passwords and try again.").into();
                 } else if e == "Update Passwords and try again." {
                     e = olo_kit::words::tr("Update Passwords and try again.").into();
@@ -328,6 +330,10 @@ mod tests {
                 ("That password isn’t right.", "Dieses Passwort stimmt nicht."),
                 ("That password isn’t right.\nRetry in 8 minutes.", "Dieses Passwort stimmt nicht.\nRetry in 8 minutes."),
                 ("That password isn’t right. Try later.", "That password isn’t right. Try later."),
+                (
+                    "Your password can’t be checked here, because this computer also asks “Verification code”.",
+                    "Ihr Passwort kann hier nicht geprüft werden, weil dieser Computer auch nach „Verification code“ fragt.",
+                ),
             ] {
                 let nodes = lint.tree_after(&approval_window(), |cx| Ask::new(15, cx), move |ask, cx| ask.answer(Answer(Err(reply.into())), cx));
                 assert!(nodes.iter().any(|n| n.name.as_deref() == Some(shown)), "missing {shown:?}");

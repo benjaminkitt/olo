@@ -152,7 +152,10 @@ impl Downloads {
             };
             let done = match key.as_str() {
                 "reveal" => olo_kit_base::tracker::open(&file),
-                _ => olo_xdg::open::open(&olo_xdg::open::Target::Path(file)),
+                _ => {
+                    olo_kit_base::settings::refresh_app_visibility();
+                    olo_xdg::open::open(&olo_xdg::open::Target::Path(file))
+                }
             };
             if let Err(e) = done {
                 eprintln!("olo-chrome: {e}");

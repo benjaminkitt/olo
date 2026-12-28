@@ -27,11 +27,12 @@ Right key was never touched: that's a press, with a serial of its own.
 import json, os, shutil, socket, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 TS = [sys.executable, os.path.join(ROOT, "tools/dev/tsession")]
 N = "menukeys"
 SCRATCH = f"/var/tmp/olo-menu-keys-{os.getpid()}"
 HOME = os.path.join(SCRATCH, "home")
-BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "target/release/olo-terminal")
+BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.join(TARGET, "release/olo-terminal")
 ESCAPE, ENTER = "1", "28"
 
 
@@ -82,7 +83,7 @@ def popups(n, within=3.0):
 
 def main():
     if not os.path.exists(BIN):
-        sys.exit("build first: cargo build --release -p olo-terminal")
+        sys.exit("build first: jato dev build --release -p olo-terminal")
     os.makedirs(HOME, exist_ok=True)
     failures = []
     pid = None

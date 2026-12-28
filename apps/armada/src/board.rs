@@ -35,7 +35,8 @@ use olo_kit::{
 use olo_armada_proto::{BoardViewShown, SentAbout};
 
 use super::*;
-use crate::message_row::MessageTo;
+use crate::message_row::{MessageFrom, MessageTo};
+use crate::messages::Over;
 
 /// The tab's views, in the order the saved state keeps them by.
 pub(super) const VIEWS: [&str; 5] = ["List", "Board", "Fleet", "Jobs", "Ports"];
@@ -388,7 +389,7 @@ impl ArmadaApp {
         let selected = entries.len() + jobs.len() + slots.len();
         let about = SentAbout::Board { view: shown, entries, jobs, slots };
         let owner = owners.first().cloned().flatten().filter(|o| !o.is_empty() && owners.iter().all(|other| other.as_deref() == Some(o.as_str())));
-        let to = |a: &AgentView| MessageTo { host: host.clone(), tree_id: a.tree_id.clone(), handle: a.handle.clone(), cli: a.cli, about: Some(about.clone()) };
+        let to = |a: &AgentView| MessageTo { host: host.clone(), tree_id: a.tree_id.clone(), handle: a.handle.clone(), agent_id: a.agent_id.clone(), cli: a.cli, about: Some(about.clone()) };
         match owner.as_deref().and_then(agent) {
             Some(a) => StatusTo { to: Some(to(a)), not_here: None, command: false, selected },
             None => {
@@ -627,9 +628,17 @@ impl ArmadaApp {
         let reading = reading_view(view);
         let short = avail_h < 280.0;
         self.status_bar_drawn = reading || !short;
-        let bar = self.status_bar_drawn.then(|| self.build_message_row(cx, crate::message_row::MessageFrom::Status, page_w, (avail_h * 0.2).max(m::CONTROL_HEIGHT), short));
+        let bar = self.status_bar_drawn.then(|| self.build_message_row(cx, MessageFrom::Status, page_w, (avail_h * 0.2).max(m::CONTROL_HEIGHT), short));
         let footer = (reading && !one_row).then(|| self.build_board_footer(cx, page_w));
-        let room = |gap| avail_h - m::CONTROL_HEIGHT - gap - bar.as_ref().map_or(0.0, |(_, h)| h + gap) - if footer.is_some() { m::CONTROL_HEIGHT + gap } else { 0.0 };
+        // (The messages of the agent the bar writes to, over it: the view gives up height to
+        // them, and its place where there isn't enough for both.)
+        let footer_h = |gap| if footer.is_some() { m::CONTROL_HEIGHT + gap } else { 0.0 };
+        let over = match &bar {
+            Some((_, h)) => self.messages_over(MessageFrom::Status, avail_h - m::CONTROL_HEIGHT - m::STACK - h, crate::messages::PAGE_KEEPS + footer_h(m::STACK)),
+            None => Over::Bare,
+        };
+        let over_bar = |gap| if over == Over::Bare { gap } else { over.height() };
+        let room = |gap| avail_h - m::CONTROL_HEIGHT - gap - bar.as_ref().map_or(0.0, |(_, h)| h + over_bar(gap)) - footer_h(gap);
         // Tighten both gaps only if two rows would still not fit without either heading.
         let gap = if view == BoardView::List && one_row && room(m::STACK) < olo_kit::widgets::list_height(2, m::LIST_ROW, false) { m::TIGHT } else { m::STACK };
         let middle_h = room(gap).max(0.0);
@@ -659,7 +668,12 @@ impl ArmadaApp {
         } else {
             div().flex_1().min_h_0().w_full().flex().flex_col().child(div().flex_1().min_h_0().w_full().child(body)).into_element()
         };
-        let mut page = div().relative().size_full().flex().flex_col().gap(px(gap)).child(head).child(middle).children(footer).children(bar.map(|(bar, _)| bar));
+        let mut rest = div().flex_1().min_h_0().w_full().flex().flex_col();
+        if over != Over::Instead {
+            rest = rest.child(middle).children(footer.map(|footer| div().flex_shrink_0().w_full().pt(px(gap)).child(footer)));
+        }
+        let bar = bar.map(|(bar, _)| self.messages_and_bar(MessageFrom::Status, over, bar, gap, page_w, cx));
+        let mut page = div().relative().size_full().flex().flex_col().gap(px(gap)).child(head).child(rest.children(bar));
         if let Some(confirm) = self.build_confirm_alert_for_tab(MainTab::Board, cx) {
             page = page.child(confirm);
         }

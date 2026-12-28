@@ -217,7 +217,7 @@ pub struct PaneCapabilities {
     /// Whether `Move Windows To…` can move windows from this screen onto the
     /// person's desktop (local screens only).
     pub can_move_windows: bool,
-    /// Whether this screen can be cast via AirPlay (local screens only).
+    /// Whether this screen can be shown on a television (local screens only).
     pub can_airplay: bool,
     /// Whether Take Control is supported and honoured by the screen's Olo
     /// installation (`false` on version skew where host agents would ignore

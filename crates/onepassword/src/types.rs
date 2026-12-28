@@ -227,6 +227,28 @@ pub struct ItemField {
     pub details: Option<ItemFieldDetails>,
 }
 
+/// Clears an address's text from memory.
+impl zeroize::Zeroize for AddressFieldDetails {
+    fn zeroize(&mut self) {
+        let AddressFieldDetails { street, city, country, zip, state } = self;
+        for part in [street, city, country, zip, state] {
+            part.zeroize();
+        }
+    }
+}
+
+/// Clears its value from memory, and what 1Password worked out from it.
+impl zeroize::Zeroize for ItemField {
+    fn zeroize(&mut self) {
+        self.value.zeroize();
+        match &mut self.details {
+            Some(ItemFieldDetails::Otp(otp)) => otp.code.zeroize(),
+            Some(ItemFieldDetails::Address(address)) => address.zeroize(),
+            Some(ItemFieldDetails::SshKey(_)) | None => {}
+        }
+    }
+}
+
 impl ItemField {
     pub fn new(id: impl Into<String>, title: impl Into<String>, field_type: ItemFieldType, value: impl Into<String>) -> Self {
         ItemField { id: id.into(), title: title.into(), section_id: None, field_type, value: value.into(), details: None }
@@ -286,6 +308,16 @@ pub struct ItemFile {
     pub section_id: String,
     #[serde(rename = "fieldId")]
     pub field_id: String,
+}
+
+/// Clears an item's secrets from memory: its fields' values and its notes.
+impl zeroize::Zeroize for Item {
+    fn zeroize(&mut self) {
+        for field in &mut self.fields {
+            field.zeroize();
+        }
+        self.notes.zeroize();
+    }
 }
 
 /// An active 1Password item, decrypted.

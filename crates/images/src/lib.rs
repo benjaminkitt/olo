@@ -860,24 +860,42 @@ pub mod hevc {
         /// One sample (length-prefixed NAL units): the pictures ready
         /// join `out`, in display order.
         pub fn decode(&mut self, sample: &[u8], out: &mut Vec<Frame>) -> Result<(), String> {
+            self.decode_timed(sample, None, |_, f| out.push(f))
+        }
+
+        /// Each picture carries the presentation time and duration of
+        /// the sample that started it, in the caller's units. A packet
+        /// can release earlier pictures, even ones with no timing.
+        pub fn decode_timed(&mut self, sample: &[u8], timing: Option<(i64, i64)>, mut emit: impl FnMut(Option<(i64, i64)>, Frame)) -> Result<(), String> {
             let mut failed = None;
             for nal in rust_h265::parse_hvcc(sample, self.config.nal_len) {
-                match self.dec.decode_nal(&nal) {
-                    Ok(Some(f)) => out.extend(frame(&f, self.colour)),
+                match self.dec.decode_nal_timed(&nal, timing) {
+                    Ok(Some(f)) => self.output(f, &mut emit),
                     Ok(None) => {}
                     Err(e) => failed = Some(format!("HEVC: {e:?}")),
                 }
                 while let Some(f) = self.dec.next_output() {
-                    out.extend(frame(&f, self.colour));
+                    self.output(f, &mut emit);
                 }
             }
             failed.map_or(Ok(()), Err)
         }
 
-        /// At the end of the stream: the pictures still inside.
+        /// Return the pictures still pending at the end of the stream.
         pub fn flush(&mut self, out: &mut Vec<Frame>) {
+            self.flush_timed(|_, f| out.push(f));
+        }
+
+        /// Finish the stream in display order with each picture's timing.
+        pub fn flush_timed(&mut self, mut emit: impl FnMut(Option<(i64, i64)>, Frame)) {
             while let Some(f) = self.dec.flush() {
-                out.extend(frame(&f, self.colour));
+                self.output(f, &mut emit);
+            }
+        }
+
+        fn output(&self, f: rust_h265::Frame, emit: &mut impl FnMut(Option<(i64, i64)>, Frame)) {
+            if let Some(image) = frame(&f, self.colour) {
+                emit(f.timing, image);
             }
         }
 

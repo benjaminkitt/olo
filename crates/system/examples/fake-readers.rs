@@ -4,7 +4,7 @@
 //! on its command line and prints what it's asked, so a run says which of
 //! them answered.
 //!
-//! `cargo run -p olo-system --example fake-readers -- --bus ADDRESS
+//! `jato dev run -p olo-system --example fake-readers -- --bus ADDRESS
 //! [--finger match|no-match|none] [--face match|no-face|none] [--after MS]`,
 //! then the program with `OLO_FPRINT_BUS=ADDRESS` (a debug build) and
 //! `OLO_FACE_BUS=ADDRESS`. `none`: nothing enrolled. `--after`: how long a

@@ -129,7 +129,7 @@ settings were chosen.
       all of them.
 
 Needs qemu-system-x86_64 with /dev/kvm, and kbench
-(`cargo build --release -p olo-system --example kbench`).
+(`jato dev build --release -p olo-system --example kbench`).
 
 In the environment: OLO_KBENCH=FILE, another build of kbench (a file
 of that name, wherever), so that two can be measured in turn;
@@ -146,9 +146,10 @@ import sys
 import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 # (OLO_KBENCH: another build of it, to measure one keeper against another in turn. A file named kbench,
 # in whatever folder: the guest has it by its name.)
-KBENCH = os.environ.get("OLO_KBENCH") or os.path.join(ROOT, "target/release/examples/kbench")
+KBENCH = os.environ.get("OLO_KBENCH") or os.path.join(TARGET, "release/examples/kbench")
 GUEST = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/kvm-guest")]
 # (OLO_GUEST_KERNEL: another kernel's lib/modules/RELEASE, its vmlinuz in it (as tools/dev/kernel-next
 # --keep leaves one, or its packages unpacked by hand and indexed with depmod -b): the guests run that
@@ -1248,7 +1249,7 @@ def main():
         print(__doc__)
         return
     if not os.path.exists(KBENCH):
-        sys.exit("kernel-check: no kbench: cargo build --release -p olo-system --example kbench")
+        sys.exit("kernel-check: no kbench: jato dev build --release -p olo-system --example kbench")
     ttl = int(args[args.index("--ttl") + 1]) if "--ttl" in args else None
     reps = int(args[args.index("--reps") + 1]) if "--reps" in args else (3 if ttl is None else 20)
     which = [a for a in args if not a.startswith("--") and not a.isdigit()] or ["preemption", "turns", "slow-disks", "swap", "thrashing", "left-alone"]

@@ -127,7 +127,7 @@ fn name_plate(p: &Palette, title: &str, mark: &crate::window_name::Mark, source:
     mark.draw(&mut pm, pad, line as f32 / 2., s, p.tooltip_text);
     for (i, (value, bold)) in lines.iter().enumerate() {
         let top = text::top_for_centre(line as f32 / 2., size, *bold).round();
-        text::draw(&mut pm, value, (pad + gap) as f32, top + (i as i32 * line) as f32, size, *bold, p.tooltip_text);
+        text::draw(&mut pm, value, (pad + gap) as f32, top + (i as i32 * line) as f32, (size, s), *bold, p.tooltip_text);
     }
     Some(pm)
 }

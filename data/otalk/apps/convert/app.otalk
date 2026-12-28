@@ -1,0 +1,77 @@
+app Convert {
+    title "Convert"
+    icon "ruler"
+
+    state amount = "10"
+    state category = 0
+    state metricFirst = true
+
+    view for lines convert.amount, convert.units, convert.swap {
+        let source = unit(metricFirst)
+        let target = unit(!metricFirst)
+        Panel(density: .compact) {
+            Section() {
+                Choices(["Distance", "Mass", "Temperature"], category, subjects: [.length, .mass, .temperature], name: "Measurement", id: "measurement",
+                    change: index => category = index)
+                Form(labels: .beside) {
+                    Labeled(source.label) {
+                        Field(amount, id: "amount", name: "Amount", hint: "Amount", focus: true, change: text => amount = text)
+                        Button("Swap", id: "swap", tip: "Swap the units and keep the amount.", press: () => metricFirst = !metricFirst)
+                    }
+                    if let value = amount.num {
+                        if abs(value) <= 1000000.0 {
+                            Property(target.label, converted(value, source, target), id: "result", name: "Result", result: true)
+                        } else {
+                            Problem("Enter a value within ±1 million.", id: "range-error", name: "Input error")
+                        }
+                    } else {
+                        Problem("Enter a number.", id: "number-error", name: "Input error")
+                    }
+                }
+            }
+            examples(source, target)
+        }
+    }
+}
+
+record Unit {
+    label: Text
+    symbol: Text
+    scale: Num = 1.0
+    zero: Num = 0.0
+}
+
+// @id units
+fn unit(metric: Bool) -> Unit for line convert.units {
+    if category == 1 {
+        if metric { Unit(label: "Kilograms", symbol: "kg") }
+        else { Unit(label: "Pounds", symbol: "lb", scale: 0.45359237) }
+    } else if category == 2 {
+        if metric { Unit(label: "Celsius", symbol: "°C") }
+        else { Unit(label: "Fahrenheit", symbol: "°F", scale: 5.0 / 9.0, zero: 32.0) }
+    } else {
+        if metric { Unit(label: "Kilometers", symbol: "km") }
+        else { Unit(label: "Miles", symbol: "mi", scale: 1.609344) }
+    }
+}
+// @end
+
+fn converted(value: Num, source: Unit, target: Unit) -> Text for lines convert.units, convert.swap {
+    let metric = (value - source.zero) * source.scale
+    let result = metric / target.scale + target.zero
+    let places = if category == 2 { 1 } else { 3 }
+    "{result.fixed(places)} {target.symbol}"
+}
+
+view examples(source: Unit, target: Unit) for lines convert.units, convert.amount {
+    let values = if category == 2 { [-40, -10, 0, 10, 20, 32, 68, 100, 212] } else { [1, 2, 5, 10, 20, 25, 50, 100, 250, 500] }
+    ItemList(id: "examples", name: "Quick conversions") {
+        Text("Choose an amount", id: "choose", style: .heading)
+        for n in values {
+            ListItem(id: "use-{source.symbol}-{n}", name: "Use {n} {source.symbol}", press: () => amount = "{n}") {
+                Text("{n} {source.symbol}")
+                Text(converted(n, source, target), digits: true)
+            }
+        }
+    }
+}

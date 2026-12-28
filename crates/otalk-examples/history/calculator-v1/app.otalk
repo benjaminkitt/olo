@@ -1,0 +1,151 @@
+app Calculator {
+    title "DeskCalc (otalk)"
+    icon "calculator"
+    width 266
+    height 254
+    min_width 216
+    min_height 84
+
+    keep keypad: Mode = .basic "The last keypad you chose"
+    keep degrees = false "Whether angles use degrees"
+    keep history: List<Text> limit 50 "Your 50 most recent distinct calculations"
+    keep saved = Display() "The last expression or answer on the display"
+
+    state expression = ""
+    state worked = ""
+    state problem = ""
+    state result = false
+    state recall = -1
+
+    on open for line calculator.display {
+        expression = saved.text
+        worked = saved.worked
+        result = !expression.is_empty
+    }
+    on close for line calculator.display { remember() }
+
+    on key(k) for lines calculator.keys, calculator.history, calculator.errors {
+        if k.ctrl || k.alt || k.super || k.shift { return }
+        match k.name {
+            "Up" => browse(true)
+            "Down" => browse(false)
+            "Escape" => hit("C")
+            "Enter" => evaluate()
+            "Left" => problem = ""
+            "Right" => problem = ""
+            "Home" => problem = ""
+            "End" => problem = ""
+            _ => {}
+        }
+    }
+
+    view for lines calculator.modes, calculator.angles, calculator.display {
+        Commands("DeskCalc", id: "options") {
+            Button("Basic Keypad", id: "keypad-basic", selected: keypad == .basic, press: () => choose(.basic))
+            Button("Scientific Keypad", id: "keypad-scientific", selected: keypad == .scientific, press: () => choose(.scientific))
+            Button("No Keypad", id: "keypad-compact", selected: keypad == .compact, press: () => choose(.compact))
+            Line()
+            Button("Radians", id: "radians", selected: !degrees, press: () => angle(false))
+            Button("Degrees", id: "degrees", selected: degrees, press: () => angle(true))
+        }
+        Panel {
+            let previous = if !problem.is_empty { expression } else if result && !worked.is_empty { "{worked} =" } else { "" }
+            Readout(previous: previous, problem: problem, name: "Display", id: "display", selected: result,
+                    value: if problem.is_empty { previous } else { problem }, press: () => problem = "") {
+                Field(expression, id: "entry", name: "Expression", focus: true, at_end: true,
+                    change: text => edit(text), enter: () => evaluate())
+            }
+            if keypad != .compact { keys() }
+        }
+    }
+}
+
+enum Mode { basic, scientific, compact }
+record Display { text: Text = "", worked: Text = "" }
+
+view keys() for lines calculator.keys, calculator.modes {
+    Keypad(columns: 5, id: "keys", name: "Keypad") {
+        if keypad == .scientific {
+            row(["ln", "sin", "cos", "tan", "π"])
+            row(["log", "asin", "acos", "atan", "sqrt"])
+            row(["exp", "sinh", "cosh", "tanh", "cbrt"])
+            row(["!", "ceil", "floor", "E", "^"])
+        }
+        row(["7", "8", "9", "(", ")"])
+        row(["4", "5", "6", "×", "÷"])
+        row(["1", "2", "3", "+", "−"])
+        row(["0", ".", "⌫", "=", "C"])
+    }
+}
+
+view row(labels: List<Text>) for line calculator.keys {
+    for key in labels {
+        Button(key, id: "key-{key}", press: () => hit(key))
+    }
+}
+
+action remember() for line calculator.display {
+    saved = Display(text: expression, worked: if result { worked } else { "" })
+}
+
+action choose(mode: Mode) for line calculator.modes {
+    keypad = mode
+    remember()
+}
+
+action angle(useDegrees: Bool) for line calculator.angles {
+    degrees = useDegrees
+    remember()
+}
+
+action edit(text: Text) for lines calculator.display, calculator.errors {
+    worked = ""
+    problem = ""
+    result = false
+    recall = -1
+    if text.ends_with("=") {
+        expression = text.take(text.count - 1)
+        evaluate()
+    } else { expression = text }
+}
+
+action hit(key: Text) for line calculator.keys {
+    if key == "=" { evaluate(); return }
+    if key == "C" { edit(""); return }
+    if key == "⌫" {
+        edit(expression.take(max(0, expression.count - 1)))
+        return
+    }
+    let function = key.count > 1
+    let fresh = result && (function || "0123456789.π(".contains(key))
+    let start = if fresh { "" } else { expression }
+    edit(start + key + if function { "(" } else { "" })
+}
+
+action evaluate() for lines calculator.math, calculator.precision, calculator.angles, calculator.history, calculator.errors {
+    let text = expression.trim()
+    if text.is_empty { return }
+    let answer = calculate_expression(text, degrees)
+    recall = -1
+    result = !answer.is_empty
+    if result {
+        history.remove_all(where: prior => prior == text)
+        history.insert(text, at: 0)
+        worked = text
+        expression = answer
+        problem = ""
+    } else {
+        worked = ""
+        problem = expression_error(text, degrees)
+    }
+    remember()
+}
+
+action browse(older: Bool) for line calculator.history {
+    if history.is_empty { return }
+    recall = if older { min(recall + 1, history.count - 1) } else { max(recall - 1, -1) }
+    expression = if recall < 0 { "" } else { history[recall] }
+    worked = ""
+    problem = ""
+    result = false
+}

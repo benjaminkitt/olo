@@ -71,6 +71,9 @@ pub enum FileAsk {
     Put {
         tree_id: String,
         handle: String,
+        /// Refused where the agent of that name is another by now. (An older app says none.)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_id: Option<String>,
         name: String,
         size: u64,
         /// The app says [`TAKEN`] on a line once it has the file's path ([`FileAnswer::confirm`]):

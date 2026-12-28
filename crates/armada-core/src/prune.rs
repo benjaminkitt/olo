@@ -1,7 +1,7 @@
 //! An agent pruned: its record and all the host keeps of it removed, for good, and what goes
 //! said first (`oa prune`, D4). What another program keeps of it (its working folder, its
-//! harness's records in the account's home) is never touched, nor the project's events of
-//! it, which the project's retention takes.
+//! harness's records in the account's home) is never touched, nor its history in Activity,
+//! its messages and replies with it, which the project's retention takes.
 
 use std::path::{Component, Path};
 use std::time::{Duration, Instant};
@@ -27,16 +27,16 @@ fn not_ended(job: &JobRecord) -> bool {
 /// What a name in an agent's folder of the daemon's is, in a person's words.
 fn part_said(name: &str, ssh_keys: usize) -> String {
     match name {
-        files::AGENT_FILES => "the files put for it to read (files)".into(),
-        files::AGENT_PINS => "the pictures of pins drawn for it (pins)".into(),
-        runs::RULES => "its rules, as its harness is given them (rules)".into(),
+        files::AGENT_FILES => /* words */ "the files put for it to read (files)".into(),
+        files::AGENT_PINS => /* words */ "the pictures of pins drawn for it (pins)".into(),
+        runs::RULES => /* words */ "its rules, as its harness is given them (rules)".into(),
         runs::OLD_SSH => match ssh_keys {
-            0 => "the ~/.ssh of its own an older build gave it (ssh)".into(),
-            1 => "the ~/.ssh of its own an older build gave it, with 1 private key (ssh)".into(),
-            n => format!("the ~/.ssh of its own an older build gave it, with {n} private keys (ssh)"),
+            0 => /* words */ "the ~/.ssh of its own an older build gave it (ssh)".into(),
+            1 => /* words */ "the ~/.ssh of its own an older build gave it, with 1 private key (ssh)".into(),
+            n => format!(/* words */ "the ~/.ssh of its own an older build gave it, with {n} private keys (ssh)"),
         },
-        "xdg-state" => "its screens\u{2019} state: their browsers\u{2019} profiles, sign-ins among them (xdg-state)".into(),
-        "jobs" => "its jobs\u{2019} logs (jobs)".into(),
+        "xdg-state" => /* words */ "its screens\u{2019} state: their browsers\u{2019} profiles, sign-ins among them (xdg-state)".into(),
+        "jobs" => /* words */ "its jobs\u{2019} logs (jobs)".into(),
         other => format!("`{other}`"),
     }
 }
@@ -79,18 +79,18 @@ impl ArmadaEngine {
         self.require_lead_or_operator(Some(tree_id), caller, "agent_prune")?;
         let agent = self.db.get_agent(tree_id, handle).map_err(|_| ("no_agent".to_owned(), format!("there is no agent `{handle}` in `{tree_id}`")))?;
         let until = Instant::now() + SIZED_FOR;
-        let mut goes = vec![PrunePart { what: "its record: its settings, the messages waiting for it, and what was shared with it".into(), ..Default::default() }];
+        let mut goes = vec![PrunePart { what: /* words */ "its record: its settings and what was shared with it".into(), ..Default::default() }];
         let jobs = self.db.jobs_of(tree_id, handle).map_err(|e| e.refusal())?;
         match jobs.iter().filter(|j| !not_ended(j)).count() {
             0 => {}
-            1 => goes.push(PrunePart { what: "1 ended job it asked for: its record and its log".into(), ..Default::default() }),
-            n => goes.push(PrunePart { what: format!("{n} ended jobs it asked for: their records and their logs"), ..Default::default() }),
+            1 => goes.push(PrunePart { what: /* words */ "1 ended job it asked for: its record and its log".into(), ..Default::default() }),
+            n => goes.push(PrunePart { what: format!(/* words */ "{n} ended jobs it asked for: their records and their logs"), ..Default::default() }),
         }
         let agents = self.state_dir.join(AGENTS);
         if let Some((whole, parts)) = temp::usage_by_part(&agents, &agent.agent_id, until) {
             let folder = agents.join(&agent.agent_id);
             goes.push(PrunePart {
-                what: "its folder of the daemon\u{2019}s".into(),
+                what: /* words */ "its folder of the daemon\u{2019}s".into(),
                 path: Some(folder.to_string_lossy().into_owned()),
                 bytes: Some(whole.bytes),
                 at_least: whole.at_least,
@@ -109,7 +109,7 @@ impl ArmadaEngine {
         }
         if let Some((folder, usage)) = self.temp.agent_usage(&agent.agent_id, until) {
             goes.push(PrunePart {
-                what: "its temporary folder".into(),
+                what: /* words */ "its temporary folder".into(),
                 path: Some(folder.to_string_lossy().into_owned()),
                 bytes: Some(usage.bytes),
                 at_least: usage.at_least,
@@ -119,12 +119,17 @@ impl ArmadaEngine {
         goes.extend(self.sources_in_prune(tree_id, handle));
         goes.extend(files::pin_files::in_prune(self, tree_id, handle));
         let mut stays = vec![
-            format!("its working folder, {}, and all in it", self.said_path(Path::new(&agent.manifest.cwd))),
-            "the project\u{2019}s events of it (its history in Activity), for the project\u{2019}s retention to take".into(),
+            format!(/* words */ "its working folder, {}, and all in it", self.said_path(Path::new(&agent.manifest.cwd))),
+            /* words */ "its history in Activity, with its messages and replies, until the project\u{2019}s retention deletes them".into(),
         ];
+        match self.db.messages_not_given(tree_id, handle).map_err(|e| e.refusal())? {
+            0 => {}
+            1 => stays.push(/* words */ "1 message it was never given, shown in Activity as not delivered".into()),
+            n => stays.push(format!(/* words */ "{n} messages it was never given, shown in Activity as not delivered")),
+        }
         // (A command has no harness: nothing of its own in the account's home.)
         if agent.manifest.cli != CliKind::Command {
-            stays.push(format!("what {} keeps of its own in the account\u{2019}s home (its conversations among it)", agent.manifest.cli.display_name()));
+            stays.push(format!(/* words */ "what {} keeps of its own in the account\u{2019}s home (its conversations among it)", agent.manifest.cli.display_name()));
         }
         let refused = self.prune_refused(tree_id, handle, &jobs).map(|(_, why)| why);
         Ok(ResponseData::PruneWhat(PruneList { goes, stays, refused, agent_id: Some(agent.agent_id) }))
@@ -243,6 +248,7 @@ impl ArmadaEngine {
         if agent_id.is_empty() || agent_id.contains(['/', '.']) {
             return Vec::new();
         }
+        self.stood_in.lock().unwrap_or_else(|e| e.into_inner()).remove(agent_id);
         let mut left = temp::remove_from(&self.state_dir.join(AGENTS), agent_id);
         left.extend(self.temp.forget_agent(agent_id));
         left
@@ -339,7 +345,7 @@ mod tests {
         assert_eq!(
             whats,
             [
-                ("its record: its settings, the messages waiting for it, and what was shared with it", false),
+                ("its record: its settings and what was shared with it", false),
                 ("2 ended jobs it asked for: their records and their logs", false),
                 ("its folder of the daemon’s", false),
                 ("`a-link`", true),
@@ -357,7 +363,7 @@ mod tests {
         assert_eq!(at("its temporary").path.as_deref(), temp.to_str());
         assert!(at("its folder").bytes.is_some_and(|b| b > 0) && at("its temporary").bytes.is_some_and(|b| b > 0));
         assert!(at("`a-link`").bytes.is_some_and(|b| b < 64 << 10), "the folder a link names was counted as the agent's: {:?}", at("`a-link`").bytes);
-        assert_eq!(said.stays[0], "its working folder, ~/work, and all in it");
+        assert_eq!(said.stays[..2], ["its working folder, ~/work, and all in it", "its history in Activity, with its messages and replies, until the project’s retention deletes them"]);
         // (What its harness keeps stays, said; a command has none, and nothing is said of one.)
         let harness = "what Claude Code keeps of its own in the account’s home (its conversations among it)";
         assert_eq!(said.stays.last().map(String::as_str), Some(harness), "{:?}", said.stays);

@@ -463,7 +463,13 @@ where
         run_mode: RunMode,
         layout_output: LayoutOutput,
     ) {
-        self.taffy.nodes[node_id.into()].cache.store_in(self.context, known_dimensions, available_space, run_mode, layout_output)
+        self.taffy.nodes[node_id.into()].cache.insert_after_miss(
+            self.context,
+            known_dimensions,
+            available_space,
+            run_mode,
+            layout_output,
+        )
     }
 
     fn cache_clear(&mut self, node_id: NodeId) {

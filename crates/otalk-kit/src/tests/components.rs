@@ -1,0 +1,328 @@
+use super::*;
+use olo_kit::{MouseButton, WindowOptions, commands::UiNode};
+
+fn node<V: View>(window: &WindowHandle<V>, role: &str, name: &str) -> UiNode {
+    let nodes = lint::nodes(window);
+    nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name) && !n.offscreen).unwrap_or_else(|| panic!("Missing {role} {name} in {nodes:?}")).clone()
+}
+
+fn click<V: View>(window: &WindowHandle<V>, role: &str, name: &str) {
+    let target = node(window, role, name);
+    assert!(target.enabled && target.clickable, "{target:?}");
+    let at = olo_kit::point(px(target.x + target.width / 2.), px(target.y + target.height / 2.));
+    for down in [true, false] {
+        lint::drawn(window, move |cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+}
+
+fn choose<V: View>(window: &WindowHandle<V>, label: &'static str) {
+    let selected = lint::drawn(window, move |cx| {
+        let popup = menu::shown(cx).expect("The popup should be open");
+        let entry = popup.entries("").entries.into_iter().find(|entry| entry.label == label).unwrap_or_else(|| panic!("Missing {label}"));
+        menu::choose_shown(cx, &entry.command)
+    });
+    assert!(selected, "Could not select {label}");
+}
+
+fn resize(window: &WindowHandle<Window>, width: f32) {
+    lint::drawn(window, move |cx| cx.resize_window(olo_kit::size(px(width), px(440.))));
+    lint::until_drawn(window, "the resized control", move |w, cx| !cx.resize_pending() && f32::from(cx.viewport_size().width) == width && w.running.is_none() && w.queue.is_empty());
+    wait(window);
+}
+
+#[test]
+fn choices_keep_the_selection_across_presentations_and_reject_a_reordered_popup() {
+    let _lint = Lint::new();
+    let hub = sample(
+        r#"app Routes {
+        state place = 0
+        state reverse = false
+        view {
+            Panel() {
+                Choices(["North warehouse", "South warehouse", "Delivery depot"], place,
+                    name: "Location", presentation: .segments, change: i => place = i)
+                Choices(if reverse { ["C", "B", "A"] } else { ["A", "B", "C"] }, place,
+                    name: "Route", presentation: .menu, change: i => place = i)
+                Choices(["One", "Two", "Three", "Four", "Five"], 0,
+                    disabled: true, change: i => place = i)
+                Button("Reverse", id: "reverse", press: () => reverse = true)
+                Text("{place}", name: "Index")
+            }
+        }
+    }"#,
+    );
+    let w = &hub.windows[&1];
+    resize(w, 840.);
+    assert!(!node(w, "ComboBox", "Choices").enabled);
+    assert_eq!(node(w, "Segment", "North warehouse").selected, Some(true));
+    click(w, "Segment", "South warehouse");
+    wait(w);
+    assert_eq!(read(w, "Route"), "B");
+    resize(w, 320.);
+    assert_eq!(read(w, "Location"), "South warehouse");
+    click(w, "ComboBox", "Location");
+    choose(w, "Delivery depot");
+    wait(w);
+    assert_eq!(read(w, "Index"), "2");
+    click(w, "ComboBox", "Route");
+    press(w, "otalk:reverse");
+    wait(w);
+    choose(w, "A");
+    wait(w);
+    assert_eq!(read(w, "Index"), "2");
+    resize(w, 840.);
+    assert_eq!(node(w, "Segment", "Delivery depot").selected, Some(true));
+    w.close();
+}
+
+const ACTIONS: &str = r#"app Planner {
+    state version = 1
+    state total = 0
+    view {
+        Panel() {
+            CommandMenu("Unavailable") {
+                Button("Erase", disabled: true, press: () => total = -1)
+            }
+            CommandMenu("More", id: "more") {
+                Button("Archive", id: "archive", disabled: true, press: () => total = -1)
+                Button("Hidden", id: "hidden", away: true, press: () => total = -2)
+                Row() { Button("Nested", id: "nested", press: () => total = -3) }
+                Text("Label", id: "label", press: () => total = -4)
+                Button("Add {version}", id: "add", press: () => total += version)
+                Button("Details", id: "details", double_press: () => total += 10)
+            }
+            Button("Next", id: "next", press: () => version += 1)
+            Text("{total}", name: "Total")
+        }
+    }
+}"#;
+
+#[test]
+fn command_menu_opens_from_the_keyboard_and_only_runs_a_current_direct_button() {
+    let _lint = Lint::new();
+    let hub = sample(ACTIONS);
+    let w = &hub.windows[&1];
+    assert!(!node(w, "Button", "Unavailable").enabled);
+    type_key(w, "tab");
+    assert!(node(w, "Button", "More").focused);
+    type_key(w, "space");
+    let entries = lint::drawn(w, |cx| menu::shown(cx).unwrap().entries("").entries);
+    assert_eq!(
+        entries.iter().map(|e| (e.label.as_str(), e.command.as_str(), e.enabled)).collect::<Vec<_>>(),
+        [("Archive", "otalk:archive", false), ("Add 1", "otalk:add", true), ("Details", "otalk:details", true)]
+    );
+    assert!(!lint::drawn(w, |cx| menu::choose_shown(cx, "otalk:archive")));
+    press(w, "otalk:next");
+    wait(w);
+    choose(w, "Add 1");
+    wait(w);
+    assert_eq!(read(w, "Total"), "0");
+    click(w, "Button", "More");
+    choose(w, "Add 2");
+    wait(w);
+    assert_eq!(read(w, "Total"), "2");
+    click(w, "Button", "More");
+    choose(w, "Details");
+    wait(w);
+    assert_eq!(read(w, "Total"), "12");
+    w.close();
+}
+
+#[test]
+fn a_folded_tab_bar_keeps_close_separate_and_can_select_the_last_document() {
+    let _lint = Lint::new();
+    let hub = sample(
+        r#"app Journal {
+        state page = 1
+        state count = 72
+        view {
+            Panel() {
+                TabBar() {
+                    for i in 0..<count {
+                        Button("Journal {i}", id: "tab-{i}", selected: page == i, disabled: i == 1, press: () => page = i)
+                    }
+                    Button("Close", id: "close", press: () => { count = 2; page = 0 })
+                }
+                Text("{page}", name: "Page")
+            }
+        }
+    }"#,
+    );
+    let w = &hub.windows[&1];
+    resize(w, 320.);
+    let field = node(w, "ComboBox", "Tabs");
+    assert_eq!(field.value.as_deref(), Some("Journal 1"));
+    assert!(field.x + field.width <= node(w, "Button", "Close").x);
+    click(w, "ComboBox", "Tabs");
+    let entries = lint::drawn(w, |cx| menu::shown(cx).unwrap().entries("").entries);
+    assert_eq!(entries.len(), 71);
+    assert!(entries.iter().all(|e| e.label != "Journal 1" && e.label != "Close"));
+    choose(w, "Journal 71");
+    wait(w);
+    assert_eq!(read(w, "Page"), "71");
+    assert_eq!(node(w, "ComboBox", "Tabs").value.as_deref(), Some("Journal 71"));
+    click(w, "Button", "Close");
+    wait(w);
+    resize(w, 840.);
+    assert_eq!(node(w, "Button", "Journal 0").selected, Some(true));
+    assert!(!node(w, "Button", "Journal 1").enabled);
+    w.close();
+}
+
+const QUEUED: &str = r#"app Planner {
+    state version = 1
+    state reverse = false
+    state moved = false
+    state marked = false
+    state page = 0
+    state total = 0
+    view {
+        Panel() {
+            CommandMenu("More", id: if moved { "other" } else { "more" }) {
+                Button("Add {version}", id: "add", selected: marked, press: () => total += version)
+            }
+            Choices(if reverse { ["C", "B", "A"] } else { ["A", "B", "C"] }, page,
+                name: "Route", presentation: .menu, change: i => total += i)
+            TabBar(name: "Pages") {
+                for i in 0..<8 {
+                    Button("Page {i}", id: "page-{i}", selected: page == i, press: () => total += i)
+                }
+            }
+            Toolbar() {
+                Button("Next", id: "next", press: () => version += 1)
+                Button("Reverse", id: "reverse", press: () => reverse = true)
+                Button("Move", id: "move", press: () => moved = true)
+                Button("Mark", id: "mark", press: () => marked = true)
+                Button("Turn", id: "turn", press: () => page = 1)
+            }
+            Text("{total}", name: "Total")
+        }
+    }
+}"#;
+
+#[test]
+fn the_worker_rechecks_popup_selections_after_an_earlier_command_renders() {
+    use std::sync::{Mutex, atomic::AtomicBool};
+    struct Hold {
+        pause: Arc<AtomicBool>,
+        started: mpsc::Sender<()>,
+        resume: Arc<Mutex<mpsc::Receiver<()>>>,
+    }
+    impl otalk_runtime::Host for Hold {
+        fn rendering(&mut self, active: bool) {
+            if active && self.pause.swap(false, Ordering::SeqCst) {
+                self.started.send(()).unwrap();
+                self.resume.lock().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+        }
+    }
+
+    let _lint = Lint::new();
+    let program = Arc::new(compile(Inputs { app: QUEUED, ..Default::default() }).unwrap_or_else(|e| panic!("{}", e.show())));
+    for (role, name, command, entry, expected) in [
+        ("Button", "More", "otalk:next", "Add 1", "0"),
+        ("Button", "More", "otalk:move", "Add 1", "0"),
+        ("Button", "More", "otalk:mark", "Add 1", "0"),
+        ("ComboBox", "Route", "otalk:reverse", "C", "0"),
+        ("ComboBox", "Route", "otalk:turn", "C", "0"),
+        ("ComboBox", "Pages", "otalk:turn", "Page 7", "0"),
+        ("Button", "More", "otalk:reverse", "Add 1", "1"),
+        ("ComboBox", "Route", "otalk:mark", "C", "2"),
+        ("ComboBox", "Pages", "otalk:next", "Page 7", "7"),
+    ] {
+        let pause = Arc::new(AtomicBool::new(false));
+        let hold = pause.clone();
+        let (started, busy) = mpsc::channel();
+        let (release, proceed) = mpsc::channel();
+        let resume = Arc::new(Mutex::new(proceed));
+        let app = program.clone();
+        let desktop = Desktop::new("olo.otalk-queued", "Planner", move || {
+            let host = Hold { pause: hold.clone(), started: started.clone(), resume: resume.clone() };
+            Ok(otalk_runtime::Runtime::with_host(app.clone(), Box::new(host))?)
+        });
+        let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+        hub.open(None);
+        let w = &hub.windows[&1];
+        wait(w);
+        click(w, role, name);
+        // The UI still shows the original popup while the worker builds
+        // the frame for the command ahead of the selection.
+        pause.store(true, Ordering::SeqCst);
+        press(w, command);
+        busy.recv_timeout(Duration::from_secs(5)).unwrap();
+        choose(w, entry);
+        let queued = on(w, |w, _| w.running.is_some() && w.queue.iter().any(|q| matches!(q.task, Task::Action { .. })));
+        release.send(()).unwrap();
+        assert!(queued, "{entry} was not queued behind {command}");
+        lint::until_drawn(w, "the queued menu selection", |w, _| w.running.is_none() && w.queue.is_empty());
+        assert_eq!(read(w, "Total"), expected, "{entry} after {command}");
+        let refused = (expected == "0").then_some("This control is no longer available.");
+        assert_eq!(on(w, |w, _| w.error.clone()).as_deref(), refused, "{entry} after {command}");
+        w.close();
+    }
+}
+
+struct Host {
+    preview: crate::EmbeddedPreview,
+    shown: bool,
+}
+
+impl View for Host {
+    type Message = ();
+
+    fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        let pane = if self.shown {
+            self.preview.body()
+        } else {
+            if self.preview.ready(cx) {
+                let to = cx.messenger();
+                cx.after_flush(move |_| {
+                    to.send(());
+                });
+            }
+            self.preview.preparing(None)
+        };
+        div().size_full().flex().child(pane)
+    }
+
+    fn message(&mut self, _: (), cx: &mut Cx<Self>) {
+        if let Some(result) = self.preview.present(cx) {
+            result.unwrap();
+            self.shown = true;
+            cx.invalidate();
+        }
+    }
+
+    fn command(&mut self, command: &str, _: &mut Cx<Self>) -> bool {
+        assert!(!command.starts_with("otalk:"), "Preview command escaped to the parent");
+        false
+    }
+}
+
+#[test]
+fn an_embedded_menu_targets_the_preview_which_opened_it() {
+    let _lint = Lint::new();
+    let host = olo_kit::open_window(WindowOptions::new("Preview", 480., 320.), |cx| {
+        let app = Desktop::new("olo.otalk-preview", "Planner", || {
+            let program = compile(Inputs { app: ACTIONS, ..Default::default() }).map_err(|e| anyhow::anyhow!(e.show()))?;
+            Ok(otalk_runtime::Runtime::new(Arc::new(program))?)
+        });
+        let preview = app.embed(
+            |_: &mut Host, result, cx| {
+                assert!(result.is_ok(), "{result:?}");
+                cx.invalidate();
+            },
+            cx,
+        );
+        Host { preview, shown: false }
+    });
+    lint::until_drawn(&host, "the interactive preview", |v, _| v.shown);
+    click(&host, "Button", "More");
+    choose(&host, "Add 1");
+    lint::until_drawn(&host, "the preview command", |v, cx| {
+        let child = v.preview.0.read(cx);
+        child.running.is_none() && child.queue.is_empty()
+    });
+    assert_eq!(node(&host, "Label", "Total").value.as_deref(), Some("1"));
+    host.close();
+}

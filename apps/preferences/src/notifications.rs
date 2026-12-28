@@ -4,6 +4,7 @@
 //! from Deskbar and the notifications service.
 
 use std::{
+    collections::BTreeMap,
     rc::Rc,
     sync::{
         Arc,
@@ -31,13 +32,19 @@ const PAGE: f32 = crate::windows::page_width(WIDTH);
 
 /// What the watcher hands over: the settings and the apps known to have
 /// sent notifications.
-type Loaded = (NotificationSettings, Vec<String>);
+type Loaded = (NotificationSettings, Senders);
+
+#[derive(Default)]
+struct Senders {
+    // Settings use the exact sender name. Different apps can share it.
+    otalk_only: BTreeMap<String, bool>,
+}
 
 pub struct State {
     settings: Option<NotificationSettings>,
     pub telegram: bool,
     opened: Option<NotificationSettings>,
-    apps: Vec<String>,
+    apps: Senders,
     rx: Receiver<Loaded>,
     /// Our own last change: the watcher's echoes of older files are
     /// ignored for a moment after it.
@@ -57,7 +64,8 @@ impl State {
         // not this account's files.
         if cfg!(test) {
             drop(tx);
-            let apps = ["Telegram", "Google Chrome", "Olo Passwords", "Microsoft Teams (work or school)", "Visual Studio Code - Insiders"].map(str::to_owned).to_vec();
+            let apps = ["Telegram", "Google Chrome", "Olo Passwords", "Microsoft Teams (work or school)", "Visual Studio Code - Insiders"];
+            let apps = Senders { otalk_only: apps.into_iter().map(|name| (name.to_owned(), false)).collect() };
             return State { telegram: false, opened: None, settings: Some(NotificationSettings::default()), apps, rx, edited: None, _watch: None, tab: 0, ticking: false };
         }
         let proxy = olo_kit::proxy();
@@ -70,7 +78,7 @@ impl State {
         std::thread::Builder::new().name("notifications-read".into()).spawn(move || now()).expect("thread");
         let history = olo_kit::state_dir().join("notifications").join("history.json");
         let watch = olo_kit::watch::watch([NotificationSettings::path(), history], move |_| read());
-        State { telegram: false, opened: None, settings: None, apps: Vec::new(), rx, edited: None, _watch: watch, tab: 0, ticking: false }
+        State { telegram: false, opened: None, settings: None, apps: Senders::default(), rx, edited: None, _watch: watch, tab: 0, ticking: false }
     }
 }
 
@@ -113,13 +121,33 @@ fn check(ui: &mut Ui, label: impl Into<SharedString>, on: bool, f: impl Fn(&mut 
 }
 
 /// Apps that have sent notifications (from the history), by name.
-fn known_apps() -> Vec<String> {
+fn known_apps() -> Senders {
     let path = olo_kit::state_dir().join("notifications").join("history.json");
     let v: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    let mut apps: Vec<String> = v.as_array().into_iter().flatten().filter_map(|e| e["app"].as_str()).filter(|a| !a.is_empty()).map(str::to_owned).collect();
-    apps.sort_by_key(|a| a.to_lowercase());
-    apps.dedup();
-    apps
+    Senders::from_history(&v)
+}
+
+impl Senders {
+    fn from_history(history: &serde_json::Value) -> Self {
+        let mut result = Self::default();
+        for note in history.as_array().into_iter().flatten() {
+            let Some(name) = note["app"].as_str().filter(|s| !s.is_empty()) else { continue };
+            // The pilot sends its package ID as the name and “otalk” as
+            // the desktop entry. An unknown or mixed sender stays visible.
+            let otalk = note["via"].is_null() && note["desktop_entry"].as_str().is_some_and(|id| matches!(id, "otalk" | "otalk.desktop") || olo_xdg::experimental::is_otalk_id(id));
+            *result.otalk_only.entry(name.to_owned()).or_insert(true) &= otalk;
+        }
+        result
+    }
+
+    fn names(&self, settings: &NotificationSettings, otalk: bool) -> Vec<String> {
+        // Saved overrides can outlive the last notification. Without a
+        // desktop entry, the name alone cannot identify an OTalk app.
+        let saved = settings.apps.keys().filter(|name| !self.otalk_only.contains_key(*name));
+        let mut names: Vec<_> = self.otalk_only.iter().filter_map(|(name, only)| (otalk || !*only).then_some(name)).chain(saved).cloned().collect();
+        names.sort_by_cached_key(|name| (shown_sender(name).to_lowercase(), name.clone()));
+        names
+    }
 }
 
 /// "10:30 PM" or "22:30", as the clock shows times.
@@ -359,10 +387,7 @@ fn apps_ui(ui: &mut Ui, st: &State, s: &NotificationSettings) {
     // Each app by the name its notifications are filed under, which its
     // settings are kept by. A row reads the name shown, is sorted by it, and
     // is found by either (Token Manager's notes are filed as "Token Pool").
-    let mut apps: Vec<String> = st.apps.iter().chain(s.apps.keys()).cloned().collect();
-    apps.sort();
-    apps.dedup();
-    apps.sort_by_cached_key(|a| (shown_sender(a).to_lowercase(), a.clone()));
+    let apps = st.apps.names(s, ui.s.otalk_enabled());
     let visible: Vec<_> = apps.iter().filter(|app| shown_sender(app).to_lowercase().contains(&query) || app.to_lowercase().contains(&query)).cloned().collect();
     let labels = ["Banners", "Sounds", "History"];
     let switches = labels.map(|s| Column::new(s, 88.0).center().no_sort().fits_title());
@@ -414,6 +439,34 @@ fn apps_ui(ui: &mut Ui, st: &State, s: &NotificationSettings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disabling_otalk_keeps_shared_and_unknown_senders_and_preserves_hidden_choices() {
+        let senders = Senders::from_history(&serde_json::json!([
+            {"app":"hours","desktop_entry":"otalk"},
+            {"app":"calendar","desktop_entry":"olo.otalk.abc.desktop"},
+            {"app":"shared","desktop_entry":"otalk"},
+            {"app":"shared","desktop_entry":"other"},
+            {"app":"unknown"},
+            {"app":"unknown","desktop_entry":"otalk.desktop"},
+            {"app":"OTalk","desktop_entry":"unrelated"},
+            {"app":"site","desktop_entry":"otalk","via":"Browser"}
+        ]));
+        let mut settings = NotificationSettings::default();
+        set_column(&mut settings, "hours", 0, false);
+        set_column(&mut settings, "older", 1, false);
+        let saved = settings.app("hours");
+        let names = senders.names(&settings, false);
+        assert_eq!(names, ["older", "OTalk", "shared", "site", "unknown"]);
+        // All Apps changes the listed set before a search narrows the rows.
+        for name in names {
+            set_column(&mut settings, &name, 2, false);
+        }
+        assert_eq!(settings.app("hours"), saved);
+        assert!(!settings.app("shared").history);
+        assert_eq!(senders.names(&settings, true), ["calendar", "hours", "older", "OTalk", "shared", "site", "unknown"]);
+        assert_eq!(Senders::default().names(&settings, false), ["hours", "older", "OTalk", "shared", "site", "unknown"]);
+    }
 
     #[test]
     fn durations() {

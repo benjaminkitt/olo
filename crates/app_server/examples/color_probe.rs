@@ -5,7 +5,7 @@
 //! 255). Drawn as the tag says, SDR's white being 203 cd/m², it's a grey
 //! of about 185 in sRGB; untagged it would be 130.
 //!
-//!   cargo run --release -p app_server --example color_probe [--untagged]
+//!   jato dev run --release -p app_server --example color_probe [--untagged]
 //!
 //! Run in a test session (`tsession run NAME …`), never on the person's.
 

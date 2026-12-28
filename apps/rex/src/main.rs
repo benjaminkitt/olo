@@ -34,6 +34,9 @@ mod keymap;
 mod link;
 mod manage;
 mod moving;
+mod otalk;
+mod otalk_delivery;
+mod otalk_tabs;
 mod overlays;
 mod panels;
 mod pool;
@@ -194,6 +197,8 @@ fn main() {
             // jump to a pane.)
             if let Some(req) = msg.downcast_ref::<ui::OpenHostOnApp>() {
                 ui::open_host_on_app(&req.host_key, req.tab);
+            } else if let Some(target) = msg.downcast_ref::<otalk::Focus>() {
+                target.show();
             } else if let Some(asked) = msg.downcast_ref::<manage::Asked>() {
                 // (What the manage socket was asked: done here, as a
                 // window's button does it.)

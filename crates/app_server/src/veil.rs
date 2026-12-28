@@ -329,7 +329,7 @@ pub(crate) fn drawn_as(why: Why, scale: f64, stage: usize, line: Option<&str>, p
     let line = line.map(str::to_owned).unwrap_or_else(|| if stage < 4 { format!("{said}…") } else { said.to_owned() });
     let tw = crate::text::measure(&line, text_size, false);
     let ty = top + icon_slot + px(20);
-    crate::text::draw(&mut pm, &line, ((width as f32 - tw) / 2.0).round(), ty as f32, text_size, false, LINE);
+    crate::text::draw(&mut pm, &line, ((width as f32 - tw) / 2.0).round(), ty as f32, (text_size, scale), false, LINE);
     drawn(pm)
 }
 

@@ -13,7 +13,8 @@
 use std::{
     cell::{Cell, RefCell},
     ffi::CString,
-    io::{BufRead, Write},
+    io::Write,
+    os::fd::AsFd,
     os::unix::process::ExitStatusExt as _,
     path::PathBuf,
     process::ExitStatus,
@@ -61,35 +62,25 @@ fn say(m: &FromWorker) {
     let _ = out.flush();
 }
 
-fn hear() -> Option<ToWorker> {
-    let mut line = String::new();
-    loop {
-        line.clear();
-        if std::io::stdin().lock().read_line(&mut line).ok()? == 0 {
-            return None;
-        }
-        if let Ok(m) = serde_json::from_str(line.trim()) {
-            return Some(m);
-        }
-    }
-}
-
 /// What this login's PAM conversation has come to.
 #[derive(Default)]
 struct Talk {
     /// A hidden question has been asked (the password's, mostly).
     asked: Cell<bool>,
-    /// That the account is locked, in pam_faillock's words and what followed
-    /// them (when to try again), said before a hidden question. Whatever is
-    /// answered then is refused.
+    /// That the account is locked and when to try again, in pam_faillock's
+    /// words, said before a hidden question. Whatever is answered then is
+    /// refused.
     lockout: RefCell<String>,
     /// Nobody is there to answer: this login is the login screen's own, or
     /// the session is opening and the greeter has quit for it.
     unattended: Cell<bool>,
+    /// The person gave up at a question (or the daemon that would answer has
+    /// gone).
+    gave_up: Cell<bool>,
 }
 
 impl Talk {
-    fn hear(&self, kind: PromptKind, text: &str) -> pam::Answer {
+    fn hear(&self, kind: PromptKind, text: &str, input: &mut impl Iterator<Item = ToWorker>) -> pam::Answer {
         let question = matches!(kind, PromptKind::Secret | PromptKind::Visible);
         if question && self.unattended.get() {
             // (Not `eprintln!`, which ends the program where its output
@@ -97,14 +88,18 @@ impl Talk {
             let _ = writeln!(std::io::stderr(), "olo-login: PAM asked {:?} when nobody can answer", text.trim());
             return pam::Answer::GiveUp;
         }
+        // (PAM goes on to the modules after the one they gave up at.)
+        if question && self.gave_up.get() {
+            return pam::Answer::GiveUp;
+        }
         if kind == PromptKind::Secret {
             self.asked.set(true);
         } else if !question && !self.asked.get() {
             let mut lockout = self.lockout.borrow_mut();
-            if !lockout.is_empty() {
-                lockout.push(' ');
+            if lockout.is_empty() && olo_system::auth::says_locked(text) {
                 lockout.push_str(text.trim());
-            } else if olo_system::auth::says_locked(text) {
+            } else if !lockout.is_empty() && olo_system::auth::says_when_unlocked(text) {
+                lockout.push(' ');
                 lockout.push_str(text.trim());
             }
         }
@@ -115,31 +110,35 @@ impl Talk {
         if !question {
             return pam::Answer::Said(None);
         }
-        match hear() {
+        match input.next() {
             Some(ToWorker::Answer { text: Some(t) }) => pam::Answer::Said(Some(t)),
-            _ => pam::Answer::GiveUp,
+            _ => {
+                self.gave_up.set(true);
+                pam::Answer::GiveUp
+            }
         }
     }
 }
 
-/// PAM's words come in the computer's language, which the daemon's unit has
-/// from `/etc/locale.conf`: its modules translate nothing until the program
-/// they run in has set its locale. (With none set or installed they stay in
-/// English. Numbers are written as they were.)
-fn speak_the_computers_language() {
-    for category in [libc::LC_CTYPE, libc::LC_MESSAGES] {
-        // SAFETY: a terminated string, and one thread (the worker never
-        // starts another).
-        unsafe { libc::setlocale(category, c"".as_ptr()) };
-    }
-}
-
 pub fn run(setup: Setup) -> i32 {
-    speak_the_computers_language();
+    // (The daemon's unit has the language from `/etc/locale.conf`.)
+    // SAFETY: one thread (the worker never starts another).
+    unsafe { olo_system::auth::speak_the_computers_language() };
     let talk = Rc::new(Talk { unattended: Cell::new(setup.class == "greeter"), ..Talk::default() });
+    // Read the pipe directly. Stdin's own buffer would keep the password
+    // for the lifetime of the session.
+    let pipe = match std::io::stdin().as_fd().try_clone_to_owned() {
+        Ok(pipe) => pipe,
+        Err(e) => {
+            say(&FromWorker::Failed { reason: olo_greet::without_code(&e.to_string()).to_owned(), wrong: false, cause: None });
+            return 1;
+        }
+    };
+    let input = Rc::new(RefCell::new(olo_greet::messages(std::fs::File::from(pipe))));
     let converse: pam::Converse = Box::new({
         let talk = talk.clone();
-        move |kind, text: &str| talk.hear(kind, text)
+        let input = input.clone();
+        move |kind, text: &str| talk.hear(kind, text, &mut *input.borrow_mut())
     });
     let confdir = setup.test.as_ref().map(|t| t.join("pam"));
     let mut p = match pam::Pam::start(&setup.service, &setup.user, confdir.as_deref(), converse) {
@@ -149,7 +148,14 @@ pub fn run(setup: Setup) -> i32 {
             return 1;
         }
     };
-    if let Err(reason) = p.authenticate() {
+    let came = p.authenticate();
+    // (Whatever PAM makes of it. An optional module lets them in all the same,
+    // and another takes the answer that didn't come for a wrong one.)
+    if talk.gave_up.get() {
+        say(&FromWorker::Failed { reason: came.err().unwrap_or_else(|| "the login was given up".to_owned()), wrong: false, cause: None });
+        return 1;
+    }
+    if let Err(reason) = came {
         // (A locked account refuses the right password too, in the words of
         // a wrong one.)
         let lockout = talk.lockout.take();
@@ -159,7 +165,7 @@ pub fn run(setup: Setup) -> i32 {
     }
     say(&FromWorker::Authenticated);
     // Told to start (or the daemon gone: nothing to do).
-    let Some(ToWorker::Start { command, env }) = std::iter::from_fn(hear).find(|m| matches!(m, ToWorker::Start { .. })) else { return 0 };
+    let Some(ToWorker::Start { command, env }) = input.borrow_mut().find(|m| matches!(m, ToWorker::Start { .. })) else { return 0 };
     let tty = format!("tty{}", setup.vt);
     for (k, v) in [("XDG_SESSION_TYPE", "wayland"), ("XDG_SESSION_CLASS", setup.class), ("XDG_SEAT", "seat0")] {
         let _ = p.putenv(k, v);

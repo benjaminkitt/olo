@@ -3,7 +3,7 @@
 //! forwarded launch.
 
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     time::{Duration, Instant},
 };
@@ -25,6 +25,7 @@ fn cleanup_private(dir: &Path, target: &Path) -> Result<(), String> {
         .env("HOME", dir.join("home"))
         .env("TMPDIR", dir)
         .env("TSESSION_DIR", dir)
+        .env("TSESSION_PROFILE", "debug")
         .env("CARGO_TARGET_DIR", target)
         .spawn()
         .map_err(|e| format!("couldn't run tsession stop: {e}"))?;
@@ -127,13 +128,15 @@ m.stop_session(True)
 
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[path = "../../../tools/dev/test_live.rs"]
+mod test_live;
 
 #[test]
 #[ignore = "live: Tracker's desktop Quit paths on a private desktop, before and after an upgrade"]
 fn desktop_quit_paths_before_and_after_upgrade() {
-    let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target")));
+    let target = test_live::desktop_target();
     for name in ["olo-app-server", "olo-session", "olo-bus"] {
-        assert!(target.join("debug").join(name).is_file(), "missing {name}, run jato build -p app_server -p olo-session -p olo-bus");
+        assert!(target.join("debug").join(name).is_file(), "missing {name}, run tools/dev/test-changed for this module");
     }
     let scratch = test_dir::new("tr-desktop-quit");
     let dir = scratch.path();
@@ -144,6 +147,7 @@ fn desktop_quit_paths_before_and_after_upgrade() {
         .env("HOME", dir.join("home"))
         .env("TMPDIR", dir)
         .env("TSESSION_DIR", dir)
+        .env("TSESSION_PROFILE", "debug")
         .env("CARGO_TARGET_DIR", &target)
         .env("DBUS_SYSTEM_BUS_ADDRESS", format!("unix:path={}/no-bus", dir.display()))
         .env("PULSE_SERVER", format!("unix:{}/no-sound", dir.display()))

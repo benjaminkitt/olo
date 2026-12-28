@@ -471,6 +471,15 @@ pub(super) struct ReportRun {
     pub(super) since: Instant,
 }
 
+/// What the run held open at its first turn's end. The watcher saves
+/// a proof with the turn and reports missing proof only after the save.
+pub(super) struct TurnResume {
+    pub(super) run: ReportRun,
+    pub(super) asked: String,
+    pub(super) since: Option<i64>,
+    pub(super) proven: bool,
+}
+
 /// A turn observed by the terminal watcher belongs to the PTY that produced it.
 #[derive(Clone, Copy)]
 struct FollowOrigin<'a> {
@@ -708,10 +717,11 @@ impl ArmadaEngine {
     /// nothing else running the watch slept until another terminal joined: its end was never
     /// told, and the agent stood "Starting", 1 suite in 36 at a load of 90.)
     pub(super) fn start_saved(&self, tree_id: &str, handle: &str) {
-        self.ptys.wake_watchers();
         let key = (tree_id.to_owned(), handle.to_owned());
         self.with_run(&key, |m| m.saved = true);
         self.heard_now(&key);
+        self.with_run(&key, |m| m.launching = None);
+        self.ptys.wake_watchers();
     }
 
     /// [`Self::heard_taken`], again once a timer is out where the record can't be read or
@@ -1810,6 +1820,26 @@ impl ArmadaEngine {
         Ok(ResponseData::Agent(view))
     }
 
+    pub(super) fn tell_unproven(&self, stored: &StoredAgent, resume: &TurnResume) {
+        #[cfg(test)]
+        reached(&BEFORE_UNPROVEN_TOLD);
+        let _starts = self.lock_conversation_starts();
+        let Ok(now) = self.db.get_agent(&stored.manifest.tree_id, &stored.manifest.handle) else { return };
+        if !self.of_this_run(stored, &resume.run, &now) || self.reporting(stored, &resume.run).is_none() {
+            return;
+        }
+        let asked = &resume.asked;
+        let _ = self.emit(
+            &stored.manifest.tree_id,
+            Some(&stored.agent_id),
+            Some(&stored.manifest.handle),
+            EventKind::DaemonNotice,
+            format!("{}'s resume of {asked} couldn't be proven: none of its folder's conversations is held open by its run at its first turn's end", stored.manifest.handle),
+            json!({ "resume_unproven": true, "conversation_id": asked }),
+            None,
+        );
+    }
+
     /// At a turn's end of a Codex or Antigravity agent whose conversation is recorded: the
     /// one its run's processes hold open now (`held`, [`crate::conversations::held_now`]).
     /// Codex keeps the one it left open beside the one its `/new` began (on its mock,
@@ -1817,11 +1847,11 @@ impl ArmadaEngine {
     /// last, where none other was written at that moment. Its harness began another where
     /// the one held isn't the recorded: followed (by `/new` where it was made after the
     /// recorded, as another change where before), where no other agent is in it. A resume
-    /// (`asked`, its start's) is proven where the one asked for is the one held, and a
+    /// (`check`, its start's) is proven where the one asked for is the one held, and a
     /// mismatch where another is. None held changes nothing; several told apart by nothing,
     /// unsure. `run`: the one they were held by, taken before they were looked for. What it
     /// found, for the watch's own copy.
-    pub(super) fn held_at_turn_end(&self, stored: &StoredAgent, held: &[HeldConversation], asked: Option<&str>, run: &ReportRun) -> Option<crate::db::StoredAgent> {
+    pub(super) fn held_at_turn_end(&self, stored: &StoredAgent, held: &[HeldConversation], check: Option<(&str, &mut super::LookRead)>, run: &ReportRun) -> Option<crate::db::StoredAgent> {
         let codex = stored.manifest.cli == CliKind::Codex;
         let recorded = stored.lineage.conversation_id.as_deref()?;
         let since = stored.lineage.conversation_since_ms;
@@ -1842,34 +1872,21 @@ impl ArmadaEngine {
         }
         match *ids {
             [] => {
-                if let Some(asked) = asked {
-                    #[cfg(test)]
-                    reached(&BEFORE_UNPROVEN_TOLD);
-                    // (Of this run and this choice still, said before another is made. A run
-                    // that has ended holds none open, whatever it had resumed.)
-                    let _starts = self.lock_conversation_starts();
-                    if !as_seen() || self.reporting(stored, run).is_none() {
-                        return None;
-                    }
-                    let _ = self.emit(
-                        &stored.manifest.tree_id,
-                        Some(&stored.agent_id),
-                        Some(&stored.manifest.handle),
-                        EventKind::DaemonNotice,
-                        format!("{}'s resume of {asked} couldn't be proven: none of its folder's conversations is held open by its run at its first turn's end", stored.manifest.handle),
-                        json!({ "resume_unproven": true, "conversation_id": asked }),
-                        None,
-                    );
+                if let Some((asked, read)) = check {
+                    read.resume = Some(TurnResume { run: run.clone(), asked: asked.to_owned(), since, proven: false });
                 }
                 None
             }
             [only] if only == recorded => {
-                if asked == Some(recorded) {
-                    let _ = self.resume_proven(origin, recorded, since);
+                if let Some((asked, read)) = check
+                    && asked == recorded
+                {
+                    read.resume = Some(TurnResume { run: run.clone(), asked: asked.to_owned(), since, proven: true });
                 }
                 current()
             }
             [only] => {
+                let asked = check.map(|(asked, _)| asked);
                 if let Some(other) = self.in_it_now(stored, only) {
                     let _ = self.unsure_from(origin, Some(only), &format!("it is {other}'s conversation now"));
                 } else {

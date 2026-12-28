@@ -26,6 +26,9 @@ pub enum ToHelper {
     Run { id: u64, steps: Vec<Step> },
 }
 
+// Doctor numbers its requests from zero. Reserve this reply for a line with no readable ID.
+const NO_ID: u64 = u64::MAX;
+
 #[derive(Debug, Serialize, Deserialize)]
 pub enum FromHelper {
     Ready,
@@ -150,7 +153,7 @@ fn run_through(way: Way, steps: &[Step], progress: &mut dyn FnMut(String)) -> Re
         return Err("this is set in the person's own session, where the administrator's password is asked.".into());
     }
     let (tx, rx) = std::sync::mpsc::channel();
-    let mut helper = Helper::start(way, move |m| _ = tx.send(m)).map_err(|e| format!("can't run as the administrator: {e}"))?;
+    let helper = Helper::start(way, move |m| _ = tx.send(m)).map_err(|e| format!("can't run as the administrator: {e}"))?;
     // Ready once the password is given.
     match rx.recv() {
         Ok(Some(FromHelper::Ready)) => {}
@@ -161,8 +164,8 @@ fn run_through(way: Way, steps: &[Step], progress: &mut dyn FnMut(String)) -> Re
     loop {
         match rx.recv() {
             Ok(Some(FromHelper::Done { id: 1, results, undo, kept })) => return Ok(Ran { results, undo, kept }),
-            Ok(Some(FromHelper::Progress { text, .. })) => progress(text),
-            Ok(Some(_)) => continue,
+            Ok(Some(FromHelper::Progress { id: 1, text })) => progress(text),
+            Ok(Some(_)) => return Err(olo_kit::en!("the request failed").to_owned()),
             _ => return Err("the administrator's helper stopped.".into()),
         }
     }
@@ -200,13 +203,17 @@ fn serve_on(input: impl BufRead, out: impl Write, closed: &dyn Fn() -> bool) {
     if !say(&FromHelper::Ready) {
         return;
     }
-    for line in input.lines() {
+    for line in input.split(b'\n') {
         let Ok(line) = line else { break };
-        let Ok(msg) = serde_json::from_str::<ToHelper>(&line) else { continue };
-        let answer = match msg {
-            ToHelper::Run { id, steps } => {
+        let answer = match serde_json::from_slice::<ToHelper>(&line) {
+            Ok(ToHelper::Run { id, steps }) => {
                 let ran = run_until_closed(&steps, &mut |text| _ = say(&FromHelper::Progress { id, text }), closed);
                 FromHelper::Done { id, results: ran.results, undo: ran.undo, kept: ran.kept }
+            }
+            Err(_) => {
+                // A newer Doctor may ask for a step this helper doesn't know.
+                let id = serde_json::from_slice::<serde_json::Value>(&line).ok().and_then(|v| v["Run"]["id"].as_u64()).unwrap_or(NO_ID);
+                FromHelper::Done { id, results: vec![Err(olo_kit::en!("the request failed").to_owned())], undo: vec![], kept: vec![] }
             }
         };
         // The app went: nothing to do but go too.
@@ -218,15 +225,34 @@ fn serve_on(input: impl BufRead, out: impl Write, closed: &dyn Fn() -> bool) {
 
 /// The app's end of a running helper.
 pub struct Helper {
-    child: Option<Child>,
+    // The reader also waits for the child. Dropping this handle detaches
+    // the thread. Only the command line needs its exit status.
+    reader: Option<std::thread::JoinHandle<Option<std::process::ExitStatus>>>,
     input: Arc<Mutex<ChildStdin>>,
+    heard: Arc<dyn Fn(Option<FromHelper>) + Send + Sync>,
+}
+
+fn submission_error(error: impl std::fmt::Display) -> String {
+    tracing::warn!("doctor: couldn't send the helper request: {error}");
+    olo_kit::en!("the request failed").to_owned()
+}
+
+fn failed(id: u64, why: String) -> FromHelper {
+    FromHelper::Done { id, results: vec![Err(why)], undo: vec![], kept: vec![] }
 }
 
 impl Helper {
+    #[cfg(test)]
+    pub(crate) fn broken_pipe(heard: impl Fn(Option<FromHelper>) + Send + Sync + 'static) -> Self {
+        let (_, writer) = std::io::pipe().unwrap();
+        let input = ChildStdin::from(std::os::fd::OwnedFd::from(writer));
+        Self { reader: None, input: Arc::new(Mutex::new(input)), heard: Arc::new(heard) }
+    }
+
     /// Start it (pkexec asks for the password on polkit's schedule while
     /// this returns at once); `heard` gets what it says, then None once
     /// it has gone (refused, or quit).
-    pub fn start(way: Way, heard: impl Fn(Option<FromHelper>) + Send + 'static) -> std::io::Result<Helper> {
+    pub fn start(way: Way, heard: impl Fn(Option<FromHelper>) + Send + Sync + 'static) -> std::io::Result<Helper> {
         let exe = std::env::current_exe()?;
         // An upgrade replaced the program under us: its new self is at
         // the same path.
@@ -258,19 +284,39 @@ impl Helper {
                 return Err(std::io::Error::other(why));
             }
         };
-        let mut child = cmd.arg("--helper").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-        let stdout = child.stdout.take().expect("piped");
-        let input = Arc::new(Mutex::new(child.stdin.take().expect("piped")));
-        std::thread::Builder::new().name("doctor-helper".into()).spawn(move || {
+        Self::launch(|| cmd.arg("--helper").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn(), heard)
+    }
+
+    fn launch(start: impl FnOnce() -> std::io::Result<Child>, heard: impl Fn(Option<FromHelper>) + Send + Sync + 'static) -> std::io::Result<Helper> {
+        // Reserve the reader before starting a process. If no thread
+        // can start, there is no child to reap on the window looper.
+        let (give, take) = std::sync::mpsc::channel::<Child>();
+        let heard = Arc::new(heard);
+        let reply = heard.clone();
+        #[cfg(test)]
+        if tests::REFUSE_READER.get() {
+            return Err(std::io::Error::from_raw_os_error(libc::EAGAIN));
+        }
+        let reader = std::thread::Builder::new().name("doctor-helper".into()).spawn(move || {
+            let mut child = take.recv().ok()?;
+            let stdout = child.stdout.take().expect("piped");
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
-                if let Ok(m) = serde_json::from_str::<FromHelper>(&line) {
-                    heard(Some(m));
+                let Ok(m) = serde_json::from_str::<FromHelper>(&line) else { break };
+                // Without an ID we can't tell which caller to wake. Fail all pending requests.
+                if matches!(m, FromHelper::Done { id: NO_ID, .. }) {
+                    break;
                 }
+                reply(Some(m));
             }
-            heard(None);
+            // The caller may need this notice to close the input.
+            reply(None);
+            child.wait().ok()
         })?;
-        Ok(Helper { child: Some(child), input })
+        let mut child = start()?;
+        let input = Arc::new(Mutex::new(child.stdin.take().expect("piped")));
+        give.send(child).expect("the reader waits for this child");
+        Ok(Helper { reader: Some(reader), input, heard })
     }
 
     /// Why a helper that ended before it was ready ended, once it has:
@@ -278,9 +324,11 @@ impl Helper {
     /// (126). Anything else is no choice of the person's and is said as it
     /// is: a helper that couldn't start (pkexec's 127: not authorized, or
     /// an error) was taken for a cancelled password, and Preferences said
-    /// nothing. Waits for it, which its output's closing has begun.
-    fn why_gone(&mut self, way: Way) -> String {
-        let status = self.child.take().and_then(|mut c| c.wait().ok());
+    /// nothing.
+    fn why_gone(self, way: Way) -> String {
+        // A helper whose first reply we couldn't read may still be waiting for input.
+        drop(self.input);
+        let status = self.reader.and_then(|reader| reader.join().ok().flatten());
         match status {
             Some(s) if way == Way::Pkexec && s.code() == Some(126) => PASSWORD_NOT_GIVEN.into(),
             Some(s) => format!("the administrator's helper didn't start ({s})."),
@@ -288,32 +336,109 @@ impl Helper {
         }
     }
 
+    /// Callers waiting for a reply also need one if submission itself fails.
     pub fn send(&self, m: &ToHelper) {
-        let Ok(mut line) = serde_json::to_string(m) else { return };
-        line.push('\n');
-        let input = self.input.clone();
-        // Off the UI thread: a pipe can be full.
-        std::thread::spawn(move || {
-            let mut i = input.lock().unwrap();
-            let _ = i.write_all(line.as_bytes()).and_then(|_| i.flush());
-        });
-    }
-}
-
-impl Drop for Helper {
-    fn drop(&mut self) {
-        // Closing its input ends it; reap it off the UI thread.
-        if let Some(mut child) = self.child.take() {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
+        if let Err(why) = self.submit(m) {
+            let ToHelper::Run { id, .. } = m;
+            (self.heard)(Some(failed(*id, why)));
         }
+    }
+
+    /// The windows only mark accepted requests as running. If writing
+    /// to the pipe fails later, answer that run even if stdout stays open.
+    pub(crate) fn submit(&self, m: &ToHelper) -> Result<(), String> {
+        let ToHelper::Run { id, .. } = *m;
+        let mut line = serde_json::to_vec(m).map_err(submission_error)?;
+        line.push(b'\n');
+        let input = self.input.clone();
+        let heard = self.heard.clone();
+        std::thread::Builder::new()
+            .name("doctor-send".into())
+            .spawn(move || {
+                let result = {
+                    let mut pipe = input.lock().unwrap();
+                    pipe.write_all(&line).and_then(|_| pipe.flush())
+                };
+                if let Err(e) = result {
+                    heard(Some(failed(id, submission_error(e))));
+                }
+            })
+            .map_err(submission_error)?;
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static REFUSE_READER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    fn waiting_child() -> std::io::Result<Child> {
+        Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()
+    }
+
+    #[test]
+    fn a_missing_reader_slot_leaves_no_helper_or_pending_fix() {
+        use crate::applied::{Pending, tests as history};
+        use olo_kit::{WindowOptions, lint, widgets::TextField};
+        if lint::own_program("helper::tests::a_missing_reader_slot_leaves_no_helper_or_pending_fix").is_some() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("Doctor", 240.0, 80.0), |_| TextField::new());
+        let (done, closed) = std::sync::mpsc::channel();
+        window.looper().on_end(move || _ = done.send(()));
+        let (error, started) = lint::drawn(&window, |cx| {
+            let mut pending = Pending::default();
+            assert!(pending.dispatch("test"));
+            history::request_upgrade();
+            assert!(!pending.close_requested());
+            let mut started = false;
+            REFUSE_READER.set(true);
+            let result = Helper::launch(
+                || {
+                    let child = waiting_child()?;
+                    started = true;
+                    Ok(child)
+                },
+                |_| {},
+            );
+            REFUSE_READER.set(false);
+            let error = result.err().expect("the reader was refused");
+            pending.end("test", cx);
+            history::check_upgrade_resumes();
+            (error.raw_os_error(), started)
+        });
+        closed.recv_timeout(lint::HANG_GUARD).expect("Close after the failed fix");
+        assert_eq!(error, Some(libc::EAGAIN));
+        assert!(!started, "the helper started before its reader had a thread");
+    }
+
+    #[test]
+    fn the_reader_reaps_a_waiting_child_on_drop() {
+        use olo_kit::lint::HANG_GUARD;
+        let (sent, replies) = std::sync::mpsc::channel();
+        let mut pid = 0;
+        let helper = Helper::launch(
+            || {
+                let child = waiting_child()?;
+                pid = child.id();
+                Ok(child)
+            },
+            move |m| _ = sent.send(m),
+        )
+        .unwrap();
+        writeln!(helper.input.lock().unwrap(), "\"Ready\"").unwrap();
+        assert!(matches!(replies.recv_timeout(HANG_GUARD), Ok(Some(FromHelper::Ready))));
+        drop(helper);
+        assert!(matches!(replies.recv_timeout(HANG_GUARD), Ok(None)));
+        // The reader owns the last sender. A zombie also has a /proc entry.
+        assert!(matches!(replies.recv_timeout(HANG_GUARD), Err(std::sync::mpsc::RecvTimeoutError::Disconnected)));
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).try_exists().unwrap(), "the reader left a child to reap");
+    }
 
     /// What `way` is in the environment this is run in (to find out why
     /// a session says root can't be asked for): `… way_here --ignored
@@ -416,13 +541,21 @@ mod tests {
             Step::WriteSysfs { path: dir.join("missing/b"), value: "x".into() },
             Step::RemoveFile { path: file.clone() },
         ];
-        let input = format!("not json\n{}\n", serde_json::to_string(&ToHelper::Run { id: 7, steps }).unwrap());
+        let unknown = r#"{"Run":{"id":6,"steps":[{"Unknown":{}}]}}"#;
+        let mut input = b"not json\n\xff\n".to_vec();
+        writeln!(input, "{unknown}").unwrap();
+        writeln!(input, "{}", serde_json::to_string(&ToHelper::Run { id: 7, steps }).unwrap()).unwrap();
         let mut out = Vec::new();
-        serve_on(input.as_bytes(), &mut out, &|| false);
+        serve_on(&input[..], &mut out, &|| false);
         let said: Vec<FromHelper> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert!(matches!(said[0], FromHelper::Ready));
+        for (reply, expected) in said[1..4].iter().zip([NO_ID, NO_ID, 6]) {
+            let FromHelper::Done { id, results, undo, kept } = reply else { panic!("{reply:?}") };
+            assert_eq!(*id, expected);
+            assert!(matches!(results.as_slice(), [Err(_)]) && undo.is_empty() && kept.is_empty());
+        }
         // Each step said as it begins, then the outcomes.
-        let begun: Vec<&str> = said[1..said.len() - 1]
+        let begun: Vec<&str> = said[4..said.len() - 1]
             .iter()
             .map(|m| match m {
                 FromHelper::Progress { id: 7, text } => text.as_str(),

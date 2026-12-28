@@ -7,6 +7,9 @@ use std::collections::{HashMap, VecDeque};
 
 pub const HELM_PREVIEW_HEADER: &str = "HELM_PREVIEW";
 pub const VERSION: u8 = 3;
+/// A fresh operator stream can carry one scoped attach instead of a watch.
+pub const LIVE_VERSION: u8 = 4;
+pub const BLOCK: usize = 256 * 1024;
 pub const WHOLE_VERSION: u8 = 2;
 pub const CREDIT: usize = 2;
 pub const FRAME_LIMIT: usize = 8 * 1024;
@@ -76,8 +79,62 @@ pub fn unpack(encoded: &str, limit: usize) -> Option<Vec<u8>> {
     (lz4_flex::block::decompress_into(block, &mut out).ok()? == size).then_some(out)
 }
 
+/// An attach uses the authenticated stream's identity. The PTY ID binds
+/// the preview, live copy and history to one run. Jobs use the RPC path.
+#[derive(Serialize, Deserialize)]
+pub struct Attach {
+    pub target: Terminal,
+    pub present: u64,
+    pub view_seq: u64,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// One JSON line precedes two sections of the same capture. Each section
+/// consists of independent LZ4 blocks of BLOCK bytes except its final
+/// block. The client sends Received before each block of history.
+#[derive(Serialize, Deserialize)]
+pub struct Base {
+    pub pty_id: String,
+    pub seq: u64,
+    pub ended: bool,
+    pub cols: u16,
+    pub rows: u16,
+    pub ready: usize,
+    pub total: usize,
+}
+
+pub type Start = Result<Base, (String, String)>;
+
+pub fn write_block(out: &mut impl std::io::Write, raw: &[u8]) -> std::io::Result<()> {
+    if raw.is_empty() || raw.len() > BLOCK {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let compressed = lz4_flex::block::compress(raw);
+    out.write_all(&(compressed.len() as u32).to_le_bytes())?;
+    out.write_all(&compressed)
+}
+
+pub fn read_block(input: &mut impl std::io::Read, size: usize) -> std::io::Result<Vec<u8>> {
+    use std::io::ErrorKind::InvalidData;
+    let mut header = [0; 4];
+    input.read_exact(&mut header)?;
+    let len = u32::from_le_bytes(header) as usize;
+    if size == 0 || size > BLOCK || len > lz4_flex::block::get_maximum_output_size(size) || size > len * 255 {
+        return Err(InvalidData.into());
+    }
+    let mut compressed = vec![0; len];
+    input.read_exact(&mut compressed)?;
+    let mut bytes = vec![0; size];
+    if lz4_flex::block::decompress_into(&compressed, &mut bytes).ok() != Some(size) {
+        return Err(InvalidData.into());
+    }
+    Ok(bytes)
+}
+
 #[derive(Serialize, Deserialize)]
 pub enum Request {
+    Attach(Attach),
     /// Replace the whole set. A watch starts at one and increases on this connection.
     Watch { watch: u64, tiles: Vec<Tile> },
     /// v3 binds a PTY by project, agent ID and PTY ID. No lead or spawn is required.
@@ -481,6 +538,21 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_blocks_are_independent_and_must_fit_the_remaining_bytes() {
+        let mut out = Vec::new();
+        let page = vec![42; BLOCK];
+        write_block(&mut out, &page).unwrap();
+        let split = out.len();
+        write_block(&mut out, b"last").unwrap();
+        assert_eq!(read_block(&mut &out[split..], 4).unwrap(), b"last");
+        assert_eq!(read_block(&mut &out[..], BLOCK).unwrap(), page);
+        assert!(read_block(&mut &out[..], BLOCK + 1).is_err());
+        assert!(read_block(&mut &out[..split - 1], BLOCK).is_err());
+        assert!(read_block(&mut &out[split..], 3).is_err());
+        assert!(read_block(&mut &u32::MAX.to_le_bytes()[..], 5).is_err());
+    }
 
     #[test]
     fn a_full_size_screen_of_random_ascii_round_trips() {

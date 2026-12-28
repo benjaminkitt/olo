@@ -1,0 +1,653 @@
+#!/usr/bin/python3
+"""Review restored DiskUsage collections on a disposable OTalk test desktop."""
+
+import argparse
+from functools import cache
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import tempfile
+import time
+
+driver = runpy.run_path(str(Path(__file__).with_name("otalk-layouts")))
+ROOT = driver["otalk"]["ROOT"]
+visible, save = driver["visible"], driver["save"]
+SIZES = ("840x560", "360x560", "346x220", "360x220", "408x220")
+CASES = ("legacy", "changed", "mixed", "many", "ready", "grouped")
+LONG = "Field recordings from both sides of the northern shore"
+SHORT_HINT = "Add again or remove from Collector."
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def isolated(scratch, profile, env):
+    require(scratch == scratch.resolve() and scratch.stat().st_mode & 0o077 == 0,
+            "Choose a new private desktop folder.")
+    require(profile == scratch / "diskusage" and profile.resolve() == profile, "Use the disposable DiskUsage profile.")
+    for name, part in (("HOME", "home"), ("XDG_DATA_HOME", "data"), ("XDG_CONFIG_HOME", "config"),
+                       ("XDG_RUNTIME_DIR", "run"), ("TSESSION_DIR", "")):
+        expected = scratch / part
+        require(Path(env[name]) == expected and expected.resolve() == expected, f"Check the private {name}.")
+    require(env["TSESSION_TREE_ONLY"] == "1", "Only the test build can run in this session.")
+
+
+def fixture(scratch, case):
+    root = scratch / "home" / "Island"
+    require(root.resolve() == root and root.is_dir(), "Missing private Island fixture.")
+    music, photos = root / "Music", root / "Photos"
+    require(all(p.is_dir() and not p.is_symlink() for p in [music, photos]), "Use the two test folders.")
+    saved = dict(root=str(root), folder=str(root))
+    ready = []
+    if case == "legacy":
+        items = [music, photos / "Earlier" / "Missing"]
+    elif case == "many":
+        items = [root / LONG, music, photos] + [root / f"Sighting {i}" for i in range(4, 13)]
+    elif case in ("changed", "mixed"):
+        # The saved identity is synthetic. The current folder must go to review.
+        items = [music]
+        saved["identities"] = [dict(device=0, inode=0, directory=True)]
+        if case == "mixed":
+            saved["review"] = [dict(path=str(root / LONG), changed=False)]
+            ready = [photos]
+    elif case == "ready":
+        items, ready = [], [music, photos]
+    elif case == "grouped":
+        items = []
+        for i in range(1, 24):
+            path = root / f"Track {i:02}.txt"
+            with path.open("xb") as stream:
+                stream.write(f"Track {i}\n".encode() * 256)
+            ready.append(path)
+    else:
+        raise ValueError(case)
+    # Only the restore handoff needs identities from this temporary Island.
+    for path in ready:
+        entry = path.lstat()
+        saved.setdefault("identities", []).append(dict(device=entry.st_dev, inode=entry.st_ino, directory=path.is_dir()))
+    saved["collected"] = list(map(str, [*items, *ready]))
+    return saved
+
+
+def window_state(desktop, revision, disk):
+    require(re.fullmatch(r"olo\.otalk\.[a-f0-9]{24}", desktop), "DiskUsage needs its own host instance.")
+    # Restore the original three ordinary window values. The native data
+    # travels beside them in the host's private window snapshot.
+    window = dict(version=1, app=desktop, window=1, revision=revision, size=[840, 560],
+                  state=dict(stage="ready", pending="", collector=True), inputs={}, scroll={}, native=dict(disk=disk))
+    return json.dumps([json.dumps(window, ensure_ascii=False)], ensure_ascii=False)
+
+
+@cache
+def captions(language):
+    rows = [] if language == "en" else (ROOT / "data/words" / (language + ".txt")).read_text().splitlines()
+
+    @cache
+    def text(label, n=None):
+        if language == "en":
+            if n is None:
+                return label
+            if n == 1:
+                return {"{n} items": "1 item", "{n} bytes": "1 byte"}[label]
+            return label.format(n=n)
+        require(label in rows, f"Missing {language} caption for {label}.")
+        index = rows.index(label) + 1
+        if n is None:
+            return rows[index]
+        form, _, caption = rows[index + int(n != 1)].partition(": ")
+        require(form == ("one" if n == 1 else "other"), f"Missing count for {label}.")
+        return caption.format(n=n)
+
+    return text
+
+
+def allocated(path):
+    # The two disposable directories have exactly one child each.
+    child = {"Music": "Concert notes.txt", "Photos": "Album.txt"}.get(path.name)
+    file = path / child if child else path
+    require(file.resolve() == file and file.is_file(), "Expected a private Island file.")
+    with file.open("rb") as stream:
+        os.fsync(stream.fileno())
+    return 512 * (file.stat().st_blocks + (path.stat().st_blocks if child else 0))
+
+
+def amount(language, size):
+    if size < 1024:
+        return captions(language)("{n} bytes", size)
+    label = driver["disk_size"](size)
+    return label.replace(".", ",") if language in ("de", "nl") else label
+
+
+def shown(tree, content, role, label):
+    matches = [n for n in tree if n["role"] == role and n.get("name") == label and visible(n, content)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def pending_text(text, count, case):
+    pattern = {"mixed": "{} to review", "changed": "{} changed"}.get(case, "{} unverified")
+    return text(pattern).format(count)
+
+
+def heading(tree, area, text, count, case):
+    summary = pending_text(text, count, case)
+    roles = [n for n in tree if n["role"] == "Button" and re.search(r"(?<![0-9])" + re.escape(summary) + r"(?![0-9])", n.get("name") or "")
+             and visible(n, area) and n["enabled"] and n.get("clickable")]
+    return roles[0] if len(roles) == 1 else None
+
+
+def action_errors(tree, area, text, blocked):
+    trash = shown(tree, area, "Button", text("Move to Trash"))
+    if not trash:
+        trash = shown(tree, area, "Button", text("Trash"))
+        if trash and trash.get("value") != text("Move to Trash"):
+            yield "The abbreviated button lost its full command."
+    delete = shown(tree, area, "Button", text("Delete…"))
+    for name, button in (("Trash", trash), ("Delete", delete)):
+        if not button or button.get("enabled") == blocked or bool(button.get("clickable")) == blocked:
+            yield f"{name} should be {'disabled' if blocked else 'available'}."
+
+
+def ready_button(tree, area, text, count, total):
+    items = text("{n} items", count)
+    full = text("Collector: {} — {}").format(items, total)
+    button = shown(tree, area, "Button", full)
+    captions = (full, f"{items} · {total}", f"{count} · {total}")
+    if button and button["enabled"] and button.get("clickable") and button.get("value") in captions:
+        return button
+
+
+def groups(labels):
+    if len(labels) <= 20:
+        return []
+    return [f"{i + 1}…{min(i + 20, len(labels))}" for i in range(0, len(labels), 20)]
+
+
+def entry_errors(entries, labels, pending, text):
+    """Both commands must name the same item and open from its numbered group."""
+    actions = [e for e in entries if e["command"].startswith(("collector-show:", "collector-remove:",
+                                                             "collector-view:", "collector-drop:"))]
+    if len(actions) != 2 * len(labels) or len({e["command"] for e in actions}) != len(actions):
+        yield "Every Collector item needs a distinct Show and Remove from Collector command."
+        return
+    ranges = groups(labels)
+    for i, label in enumerate(labels):
+        path = [text("Collector"), label]
+        if ranges:
+            path.insert(1, ranges[i // 20])
+        prefixes = ("collector-show:", "collector-remove:") if i < pending else ("collector-view:", "collector-drop:")
+        for entry, prefix, title in zip(actions[2 * i:2 * i + 2], prefixes, ("Show", "Remove from Collector")):
+            if (not entry["command"].startswith(prefix) or not entry["enabled"]
+                    or entry["path"] != path or entry["label"] != text(title)):
+                yield f"Expected {text(title)} for {label}."
+
+
+def more_button(tree, area, text, names):
+    visible_chips = sum(bool(shown(tree, area, "Button", text("Remove {} from the Collector").format(name))) for name in names)
+    label = f"+{len(names) - visible_chips}"
+    button = shown(tree, area, "Button", label)
+    if visible_chips < len(names) and button and button.get("value") == label and button["enabled"] and button.get("clickable"):
+        return button
+
+
+def chip_errors(tree, area, text, pending, ready):
+    names = [*pending, *ready]
+    buttons = [n for n in tree if n["role"] == "Button" and visible(n, area)]
+    closes = {text("Remove {} from the Collector").format(name) for name in names}
+    chips = sorted((n for n in buttons if n.get("name") in closes), key=lambda n: n["x"])
+    more = [n for n in buttons if (n.get("name") or "").startswith("+")]
+    if area["height"] <= 220:
+        if chips or more:
+            yield "Short windows should fold the Collector into its summary."
+        return
+    if not chips and area["height"] < 540:
+        return
+    if not chips or len(chips) > len(names):
+        yield "The expanded Collector needs its item shortcuts."
+        return
+    for i, name in enumerate(names):
+        show = shown(tree, area, "Button", text("Show {}").format(name))
+        if i < len(chips):
+            close = chips[i]
+            if close["name"] != text("Remove {} from the Collector").format(name) or not close.get("clickable") or not close["enabled"]:
+                yield f"Missing Remove shortcut for {name}."
+        if bool(show) != (name in pending and i < len(chips)) or (show and not (show["enabled"] and show.get("clickable"))):
+            yield f"Only visible entries awaiting review should have Show buttons. Check {name}."
+    if (len(chips) < len(names) and (len(more) != 1 or not more_button(tree, area, text, names))
+            or len(chips) == len(names) and more):
+        yield "The +N menu button should count only the hidden entries."
+
+
+def only_selected(tree, name):
+    rows = [n for n in tree if n["role"] == "Row" and driver["pressed"](n)]
+    return rows == [driver["disk_row"](tree, name)]
+
+
+def added_photos(tree, area):
+    return (only_selected(tree, "Photos") and shown(tree, area, "Button", "Show Music")
+            and shown(tree, area, "Button", "Remove Photos from the Collector")
+            and not shown(tree, area, "Button", "Show Photos"))
+
+
+def allowed_point(window, tree, text, which, count, case, *, names=(), total=None):
+    area = window["content"]
+    require(window.get("focused") and not window.get("settling"), "DiskUsage lost focus.")
+    if count:
+        header = heading(tree, area, text, count, case)
+    else:
+        require(which in ("menu", "more") and names and total, "Only Collector menus may open for ready items.")
+        header = ready_button(tree, area, text, len(names), total)
+    require(header and not list(action_errors(tree, area, text, bool(count))), "Collector state changed.")
+    if which == "more":
+        item = more_button(tree, area, text, names)
+    elif which == "menu":
+        item = header
+    elif which in ("Music", "Photos"):
+        item = driver["disk_row"](tree, which)
+        require(item in driver["disk_file_rows"](tree, area, text), "Expected a complete fixture row.")
+    elif which == "Item":
+        require(only_selected(tree, "Photos"), "Select Photos before opening Item.")
+        item = shown(tree, area, "MenuBarItem", "Item")
+    else:
+        controls = {"show": text("Show {}").format("Music"),
+                    "missing": text("Remove {} from the Collector").format("Missing")}
+        require(which in controls, "Unsupported test action.")
+        item = shown(tree, area, "Button", controls[which])
+    require(item and item["enabled"] and item.get("clickable"), f"Missing {which} control.")
+    x, y = driver["disk_point"](window, item)
+    for other in tree:
+        if other["role"] == "Button" and other is not item and not other.get("offscreen"):
+            left, top = (area[a] + other[a] for a in ("x", "y"))
+            require(not (left <= x < left + other["width"] and top <= y < top + other["height"]),
+                    "The review control overlaps another button.")
+    return x, y
+
+
+def popup_match(trees, labels):
+    choices = []
+    for tree in trees:
+        items = [n for n in tree["nodes"] if n["role"] == "MenuItem"]
+        if [i.get("name") for i in items] == labels and all(i.get("enabled") for i in items):
+            choices.append((tree, items))
+    return choices[0] if len(choices) == 1 else None
+
+
+def safe_to_add(entries):
+    keys = [entry for entry in entries if entry.get("keys") in ("⌘D", "Ctrl+D")]
+    blocked = {e["command"]: e["enabled"] for e in entries}
+    return (len(keys) == 1 and keys[0]["command"] == "collect" and keys[0]["enabled"]
+            and all(blocked.get(key) is False for key in ("trash", "delete", "collector-trash", "collector-delete")))
+
+
+class Collector(driver["Layouts"]):
+    def guard(self):
+        isolated(self.scratch, self.profile, self.env)
+        e = self.desktop()
+        require(e.get("OLO_TEST_DESKTOP") == self.name and e.get("OLO_TEST_DESKTOP_ID")
+                and Path(e["HOME"]).resolve() == self.scratch / "home"
+                and Path(e["XDG_CONFIG_HOME"]).resolve() == self.scratch / "desks" / self.name / "config"
+                and Path(e["XDG_RUNTIME_DIR"]).resolve() == self.scratch / "run"
+                and Path(e["OLO_SOCKET"]).parent.resolve() == self.scratch / "run",
+                "This test requires the private layout desktop.")
+
+    def start_demo(self, case, *, standalone=False):
+        self.guard()
+        disk = fixture(self.scratch, case)
+        self.pending = {Path(item["path"]).name: "unverified" for item in disk.get("review", [])}
+        self.ready = []
+        paths = disk["collected"]
+        for name, identity in zip(paths, disk.get("identities", [None] * len(paths))):
+            if identity and identity["inode"]:
+                self.ready.append(Path(name).name)
+            else:
+                self.pending[Path(name).name] = "changed" if identity else "unverified"
+        # The changed case can also add a folder after the window opens.
+        needed = ("Music", "Photos") if case == "changed" else self.ready
+        self.sizes = {name: allocated(Path(disk["root"]) / name) for name in needed}
+        if standalone:
+            return self.restore(json.dumps(disk), "olo-disk-usage")
+        applications = self.scratch / "data" / "applications"
+        require(applications.resolve() == applications and not applications.is_symlink(),
+                "Register launchers only in the private data directory.")
+        require(not self.profile.exists(), "The Collector test needs a new profile.")
+        installed = self.cli("demo", "diskusage", "--no-open")["installed"]
+        require([x["id"] for x in installed] == ["diskusage"], "Unexpected installed app.")
+        # Register only inside Session.env's fresh XDG_DATA_HOME. This is
+        # the CLI's public source of the profile-specific window app ID.
+        app = self.cli("register", "diskusage")
+        key = app["desktop"]
+        require(Path(app["path"]) == self.scratch / "data" / "applications" / (key + ".desktop"),
+                "Unexpected test launcher location.")
+        state = window_state(key, installed[0]["revision"], disk)
+        self.restore(state, "otalk", "--profile", self.profile, "open", "diskusage")
+
+    def restore(self, state, *program):
+        handoff = self.scratch / "run" / "collector-window.json"
+        with handoff.open("x") as file:
+            file.write(state)
+        self.pid = int(self.kit("run", f"OLO_RESTORE={handoff}", "OLO_RESTARTED=1", *program).split()[-1])
+
+    def total(self):
+        return amount(self.env["OLO_LANGUAGE"], sum(self.sizes[name] for name in self.ready))
+
+    def labels(self):
+        rows = [(name, self.tr(status)) for name, status in self.pending.items()]
+        rows.extend((name, amount(self.env["OLO_LANGUAGE"], self.sizes[name])) for name in self.ready)
+        return [f"{i}. {name} · {detail}" for i, (name, detail) in enumerate(rows, 1)]
+
+    def capture(self, name, layout, mode, count):
+        active = not count and bool(self.ready)
+        self.out = self.report / name
+        self.out.mkdir(exist_ok=True)
+        window, tree = self.record("collector", layout, mode, self.scale, True)
+        area = next((n for n in tree if n["role"] == "Window"), window["content"])
+        menus = self.menu(menus_window=window["surface"])["entries"]
+        actions = [item for item in menus if item["command"].startswith("collector-")
+                   or item["command"] in ("collect", "trash", "delete")]
+        save(self.out / f"{mode}-{self.scale:g}-{layout}.commands.json", actions)
+        errors = self.summary[-1]["errors"]
+        errors.extend(action_errors(tree, area, self.tr, not active))
+        rows = list(driver["disk_file_rows"](tree, area, self.tr))
+        if not rows:
+            errors.append("DiskUsage needs at least one complete row with the name and size on one line.")
+        if name in ("review", "ready") and layout.endswith("x220") and len(rows) < 2:
+            errors.append("Keep Music and Photos fully visible in the shortest window.")
+        if active and not ready_button(tree, area, self.tr, len(self.ready), self.total()):
+            errors.append("The Collector menu button must show its item count and total size.")
+        if count or active:
+            errors.extend(chip_errors(tree, area, self.tr, self.pending, self.ready))
+        errors.extend(entry_errors(actions, self.labels(), count, self.tr))
+        commands = {e["command"]: e["enabled"] for e in menus}
+        for key in ("collector-trash", "collector-delete"):
+            if commands.get(key) != active:
+                errors.append(f"Check {key} eligibility.")
+        if count:
+            header = heading(tree, area, self.tr, count, self.case)
+            items = self.tr("{n} items", count + len(self.ready))
+            expected = self.tr("Collector: {}, {}").format(items, pending_text(self.tr, count, self.case))
+            if not header or header["name"] != expected:
+                errors.append("Missing pending count or menu button.")
+            elif self.ready:
+                both = self.tr("{} of {}").format(count, count + len(self.ready))
+                if header.get("value") not in (expected, pending_text(self.tr, both, self.case), both):
+                    errors.append("The mixed summary needs the pending count and total.")
+            if area["height"] <= 220 and not shown(tree, area, "Label", self.tr(SHORT_HINT)):
+                errors.append("The short status needs the recovery directions.")
+            if layout == "840x560":
+                hint = ("Some items changed. Add them again or remove them (×)." if self.case in ("changed", "mixed")
+                        else "From an older save. Add them again or remove them (×).")
+                if not shown(tree, area, "Label", self.tr(hint)):
+                    errors.append("Explain why the Collector needs a review.")
+        if name in ("remaining", "one"):
+            button = heading(tree, area, self.tr, count, self.case) if count else ready_button(tree, area, self.tr, len(self.ready), self.total())
+            if not button or not button.get("focused"):
+                errors.append("Remove from Collector should return focus to the summary.")
+        if name in ("selected", "returned") and not (only_selected(tree, self.ready[-1]) and driver["disk_row"](tree, self.ready[-1]) in rows):
+            errors.append("Show should select the last item and bring its whole row into view.")
+        if name == "added" and not added_photos(tree, area):
+            errors.append("Item should collect the selected Photos folder and leave Music awaiting review.")
+        if name == "shown":
+            if not driver["pressed"](driver["disk_row"](tree, "Music")) or any(
+                    commands.get(cmd) is not False for cmd in ("trash", "delete")):
+                errors.append("Show must highlight Music without authorizing removal.")
+        if name == "nearest" and any(n.get("selected") for n in tree if n["role"] == "Row"):
+            errors.append("Showing a missing entry must leave the folder without a selection.")
+        if name == "review" and layout == "840x560" and self.case in ("mixed", "many") and not shown(
+                tree, area, "Button", self.tr("Show {}").format(LONG)):
+            errors.append("The long name lost its Show action.")
+        if name == "empty" and not shown(tree, area, "Label", self.tr("Collector: drag files and folders here")):
+            errors.append("The Collector should be empty.")
+        self.summary[-1]["phase"] = name
+        if errors:
+            print(name, layout, errors, flush=True)
+        return window, tree
+
+    def click_review(self, which, count):
+        self.guard()
+        window, tree = self.inspect()
+        require(window and window["id"] == self.owner, "Expected the restored window.")
+        point = allowed_point(window, tree, self.tr, which, count, self.case,
+                              names=[*self.pending, *self.ready], total=self.total() if self.ready else None)
+        self.kit("click", *point, *(["right"] if which == "Music" else []))
+
+    def popup(self, labels, selected=None):
+        until = time.monotonic() + 6
+        while time.monotonic() < until:
+            found = popup_match(self.menu(tree=True), labels)
+            if found:
+                tree, items = found
+                if (selected is None or items[selected].get("selected")) and self.menu(window_picture=tree["surface"]).get("ready"):
+                    return tree, items
+            time.sleep(.04)
+        raise TimeoutError(f"Cannot confirm the review popup for {labels}.")
+
+    def menu_picture(self, name, tree):
+        save(self.out / f"{name}.json", tree)
+        reviews = [r for r in self.menu(review_menus=True) if r.get("surface") == tree["surface"]]
+        save(self.out / f"{name}.review.json", reviews)
+        if any(not visible(row, tree) for row in tree["nodes"] if row["role"] == "MenuItem"):
+            self.summary[-1]["errors"].append(f"The {name} menu clips one or more choices.")
+        if not reviews or any(f["level"] == "error" for review in reviews for f in review["findings"]):
+            self.summary[-1]["errors"].append(f"Check the {name} menu review.")
+        self.ipc("screenshot", path=str(self.out / f"{name}.png"), as_shown=True)
+
+    def enter_submenu(self, labels, index):
+        for _ in range(len(labels) + 1):
+            tree, rows = self.popup(labels)
+            if rows[index].get("selected"):
+                require(visible(rows[index], tree), "The selected menu row is clipped.")
+                self.kit("key", 106)  # Right opens the selected submenu.
+                return
+            self.kit("key", 108)
+        raise RuntimeError(f"Cannot select {labels[index]}.")
+
+    def folded_menu(self, name, choice=None, *, index=0, more=False):
+        labels = self.labels()
+        ranges = groups(labels)
+        self.click_review("more" if more else "menu", len(self.pending))
+        self.menu_picture(name + "-menu", self.popup(ranges or labels)[0])
+        if ranges:
+            page, index = divmod(index, 20)
+            self.enter_submenu(ranges, page)
+            labels = labels[20 * page:20 * page + 20]
+            self.menu_picture(name + "-group", self.popup(labels)[0])
+        if choice is None:
+            self.popup(labels)
+            self.kit("key", 1)
+            if ranges:
+                self.popup(ranges)
+                self.kit("key", 1)
+            self.wait_for("the closed Collector menu", lambda w, n: len(self.menu(tree=True)) == 1)
+            return
+        options = [self.tr("Show"), self.tr("Remove from Collector")]
+        require(choice in options, "Unexpected Collector choice.")
+        self.enter_submenu(labels, index)
+        child, items = self.popup(options)
+        if not any(n.get("selected") for n in items):
+            self.kit("key", 108)
+            self.popup(options, 0)
+        target = options.index(choice)
+        if not self.popup(options)[1][target].get("selected"):
+            self.kit("key", 108 if target else 103)
+        self.menu_picture(name + "-choice", self.popup(options, target)[0])
+        self.guard()
+        active, rows = self.popup(options, target)
+        menus = self.menu(tree=True)
+        parent = popup_match(menus, labels)
+        group = popup_match(menus, ranges) if ranges else None
+        require(active["surface"] == child["surface"] and parent and parent[1][index].get("selected")
+                and [n["name"] for n in rows if n.get("selected")] == [choice]
+                and (not ranges or group and group[1][page].get("selected")), "The Collector submenu changed.")
+        self.kit("key", 57)  # Space activates only the highlighted Show or Remove from Collector.
+
+    def entries(self, mode):
+        # Test both ways to reach items whose chips no longer fit.
+        self.settled("360x560", mode, self.scale)
+        self.folded_menu("hidden", more=True)
+        self.settled("346x220", mode, self.scale)
+        if not self.ready:
+            return self.folded_menu("compact")
+        last = self.ready[-1]
+        i = len(self.pending) + len(self.ready) - 1
+        self.folded_menu("compact", self.tr("Show"), index=i)
+        self.wait_for("the last item selected", lambda w, n: only_selected(n, last))
+        self.capture("selected", "346x220", mode, len(self.pending))
+        self.capture("selected", "840x560", mode, len(self.pending))
+        self.capture("returned", "346x220", mode, len(self.pending))
+        if self.pending:
+            return
+        self.folded_menu("remove", self.tr("Remove from Collector"), index=i)
+        self.ready.pop()
+        self.wait_for("the updated Collector total", lambda w, n:
+                      ready_button(n, w["content"], self.tr, len(self.ready), self.total()))
+        self.capture("remaining", "346x220", mode, 0)
+
+    def dismissed_menu(self, mode):
+        self.appearance(mode)
+        self.capture("review", "840x560", mode, 1)
+        labels = ["Open", "Open in Tracker", "Copy Path", "Add to Collector", "Move to Trash", "Delete…"]
+        context = ["Open Folder", *labels[1:]]
+        self.click_review("Music", 1)
+        self.menu_picture("music-menu", self.popup(context)[0])
+        self.popup(context)
+        self.kit("key", 1)  # Escape dismisses the row menu.
+        self.wait_for("the dismissed menu", lambda w, n: only_selected(n, "Music") and len(self.menu(tree=True)) == 1)
+        self.click_review("Photos", 1)
+        self.wait_for("Photos selected", lambda w, n: only_selected(n, "Photos"))
+        window, _ = self.capture("photos", "840x560", mode, 1)
+        entries = self.menu(menus_window=window["surface"])["entries"]
+        items = [e for e in entries if e["path"] == ["Item"]]
+        index = labels.index("Add to Collector")
+        require([e["label"] for e in items] == labels and items[index]["command"] == "collect" and items[index]["enabled"],
+                "Item must offer Add to Collector for Photos.")
+        self.click_review("Item", 1)
+        menu, rows = self.popup(labels)
+        for _ in range(len(rows)):
+            if rows[index].get("selected"):
+                break
+            self.kit("key", 108)  # Down changes the highlight.
+            _, rows = self.popup(labels)
+        self.menu_picture("item-add", self.popup(labels, index)[0])
+        self.guard()
+        active, rows = self.popup(labels, index)
+        require(active["surface"] == menu["surface"] and len(self.menu(tree=True)) == 2
+                and [n["name"] for n in rows if n.get("selected")] == ["Add to Collector"],
+                "Only Add to Collector may be selected.")
+        self.kit("key", 57)  # Space chooses the highlighted command.
+        self.wait_for("the Collector update", lambda w, n: len(self.menu(tree=True)) == 1 and (
+            added_photos(n, w["content"]) or not heading(n, w["content"], str, 1, "changed")))
+        self.ready.append("Photos")
+        self.capture("added", "840x560", mode, 1)
+
+    def wait_count(self, count):
+        return self.wait_for("a blocked Collector", lambda w, n:
+            heading(n, w["content"], self.tr, count, self.case)
+            and not list(action_errors(n, w["content"], self.tr, True)), seconds=25)
+
+    def sweep(self, app, args):
+        self.report = self.out
+        self.tr = captions(args.language)
+        self.words = {}
+        context = args.case in ("standalone", "otalk")
+        self.case = "changed" if context else args.case
+        self.start_demo(self.case, standalone=args.case == "standalone")
+        count = len(self.pending)
+        if count:
+            first = self.wait_count(count)
+        else:
+            first = self.wait_for("ready items", lambda w, n:
+                not list(action_errors(n, w["content"], self.tr, False)), seconds=25)
+        self.owner = first[0]["id"]
+        if context:
+            return self.dismissed_menu(args.theme)
+        sizes = [*SIZES, *(driver["TILES"] if args.tiles else [])]
+        for scale in driver["SCALES"] if args.matrix else [self.scale]:
+            if self.scale != scale:
+                self.kit("scale", scale)
+                self.scale = scale
+            for mode in driver["THEMES"] if args.matrix else [args.theme]:
+                self.appearance(mode)
+                for size in sizes:
+                    self.capture("review" if count else "ready", size, mode, count)
+        if self.case in ("mixed", "many", "ready", "grouped"):
+            return self.entries(mode)
+
+        self.settled("840x560", mode, self.scale)
+        self.click_review("show", count)
+        self.wait_for("the Music selection", lambda w, n: driver["pressed"](driver["disk_row"](n, "Music")))
+        self.capture("shown", "840x560", mode, count)
+        if self.case == "changed":
+            # Confirm only this freshly highlighted test folder. Check the
+            # private window and its command before using Add to Collector.
+            self.guard()
+            window, tree = self.inspect()
+            require(window and window["id"] == self.owner and window["focused"]
+                    and driver["pressed"](driver["disk_row"](tree, "Music")), "Music needs a new choice.")
+            commands = self.menu(menus_window=window["surface"])["entries"]
+            require(safe_to_add(commands), "Expected only Add to Collector on the shortcut.")
+            self.kit("key", 97, 32)  # Right Ctrl+D
+            self.wait_for("Music in the Collector", lambda w, n: shown(n, w["content"], "Button",
+                          self.tr("Remove {} from the Collector").format("Music")) and not list(action_errors(n, w["content"], self.tr, False)))
+            self.pending.clear()
+            self.ready.append("Music")
+            for size in sizes:
+                self.capture("ready", size, mode, 0)
+            return
+        self.settled("360x220", mode, self.scale)
+        self.folded_menu("music", self.tr("Remove from Collector"))
+        del self.pending["Music"]
+        self.wait_count(1)
+        self.capture("one", "360x220", mode, 1)
+        self.folded_menu("missing", self.tr("Show"))
+
+        self.wait_for("the nearest existing folder", lambda w, n: driver["disk_label"](n, "~/Island/Photos"))
+        self.capture("nearest", "840x560", mode, 1)
+        self.click_review("missing", 1)
+        self.wait_for("the empty Collector", lambda w, n: driver["disk_label"](n, self.tr("Collector: drag files and folders here")))
+        self.pending.clear()
+        self.capture("empty", "840x560", mode, 0)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--case", choices=(*CASES, "all", "context"), default="all",
+                        help="context checks the Item menu in both English DiskUsage programs")
+    parser.add_argument("--language", choices=("en", "de", "nl"), default="en")
+    parser.add_argument("--theme", choices=driver["THEMES"], default="light")
+    parser.add_argument("--scale", type=float, choices=driver["SCALES"], default=1)
+    parser.add_argument("--matrix", action="store_true")
+    parser.add_argument("--tiles", action="store_true")
+    parser.add_argument("--out", type=Path, help="new directory for reports and pictures")
+    args = parser.parse_args()
+    program = driver["otalk"]["PROGRAM"]
+    require(program.is_file(), "Build otalk before running the layout checks.")
+    cases = CASES if args.case == "all" else [args.case]
+    if args.case == "context":
+        if args.language != "en" or args.matrix or args.tiles:
+            parser.error("--case context runs in English at one theme and scale.")
+        require(program.with_name("olo-disk-usage").is_file(), "Build olo-disk-usage to check its Item menu.")
+        cases = ("standalone", "otalk")
+    args.screen, args.apps = (2560, 1600), ["diskusage"]
+    os.umask(0o077)
+    base = Path(os.environ.get("TMPDIR", "/var/tmp")).resolve()
+    if args.out:
+        report = args.out.resolve()
+        report.mkdir(mode=0o700)
+    else:
+        report = Path(tempfile.mkdtemp(dir=base, prefix=f"collector-{args.language}-"))
+    print("Collector reports", report, flush=True)
+    failed = False
+    for case in cases:
+        args.case = case
+        folder = report / case
+        folder.mkdir()
+        with tempfile.TemporaryDirectory(dir=base, prefix="du-") as scratch:
+            failed |= Collector(Path(scratch), folder).exercise(args)
+    return int(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -217,6 +217,7 @@ struct State {
     control: VecDeque<(Arc<WirePush>, usize)>,
     /// Of `control`, the lists told whole apart from the rest.
     control_bytes: usize,
+    previous_agent: bool,
     list_bytes: usize,
     terminals: Vec<Terminal>,
     /// Of every terminal's `queued`.
@@ -271,6 +272,25 @@ impl State {
 
     /// `push` in the control lane, or false where that has all the pushes it may.
     fn control(&mut self, push: &Arc<WirePush>, scoped: bool) -> bool {
+        // Only adjacent samples of the same saved view can replace
+        // one another. Even a numbered change in the other lane is a
+        // boundary. Preserve transitions and older, unordered views.
+        let sample = scoped && matches!(push.push, ServerPush::AgentUpdated(_));
+        if sample && self.previous_agent
+            && let Some((last, _)) = self.control.back()
+            && let (ServerPush::AgentUpdated(old), ServerPush::AgentUpdated(new)) = (&last.push, &push.push)
+            && old.agent_id == new.agent_id && old.view_order > 0 && old.view_order <= new.view_order
+            && old.updated_at == new.updated_at
+        {
+            let mut comparable = old.clone();
+            comparable.view_order = new.view_order;
+            comparable.resources = new.resources.clone();
+            if comparable == *new {
+                let (_, counted) = self.control.pop_back().unwrap();
+                self.control_bytes -= counted;
+            }
+        }
+        self.previous_agent = sample;
         let list = whole_list(&push.push).filter(|_| scoped);
         if list.is_some()
             && let Some(at) = self.control.iter().rposition(|(old, _)| whole_list(&old.push) == list)
@@ -300,6 +320,7 @@ impl State {
 
     /// Whether the writer is to look again.
     fn output(&mut self, push: &Arc<WirePush>, (tree_id, handle, run, cost): (&str, &str, &str, usize), now: Instant) -> bool {
+        self.previous_agent = false;
         let full = self.frames > 0 && (self.frames >= OUTPUT_FRAMES || self.frame_bytes + cost > OUTPUT_BYTES);
         // (One the app left, or of another run than it asked for, was on its way here.)
         let Some(terminal) = self.terminals.iter_mut().find(|t| t.tree_id == tree_id && t.handle == handle && t.run == run) else { return false };
@@ -806,6 +827,38 @@ mod tests {
             }
             assert_eq!(woken.load(Ordering::Relaxed), 1, "leaves {leaves}: the preview still waits, and nothing is to be written");
         }
+    }
+
+    #[test]
+    fn samples_share_one_slot_only_until_a_transition_or_terminal_change() {
+        use olo_armada_proto::{AgentState, CliKind};
+        let sample = |n, state| {
+            let view = serde_json::from_value(serde_json::json!({
+                "agent_id": "a", "tree_id": "t", "handle": "lead", "cli": CliKind::Codex,
+                "state": state, "updated_at": 42, "view_order": n, "resources": {"rss_bytes": n},
+                "last_message": "x".repeat(4096), "cwd": ".",
+            })).unwrap();
+            Arc::new(WirePush::new(ServerPush::AgentUpdated(view)))
+        };
+        let queue = Queue::new(WIRE_LEVEL, true);
+        let now = Instant::now();
+        let first = sample(1, AgentState::Idle);
+        queue.push(&first, now).unwrap();
+        for n in 2..=2048 {
+            send(&queue, &sample(n, AgentState::Idle), now).unwrap();
+        }
+        queue.weigh(&first).unwrap();
+        assert_eq!(queue.state().control.len(), 1);
+        send(&queue, &sample(2049, AgentState::Working), now).unwrap();
+        send(&queue, &wrote("lead", "run", 1, 5), now).unwrap();
+        send(&queue, &sample(2050, AgentState::Working), now).unwrap();
+        send(&queue, &sample(2048, AgentState::Working), now).unwrap();
+        let seen: Vec<_> = std::iter::from_fn(|| queue.take(now)).filter_map(|p| match &p.push {
+            ServerPush::AgentUpdated(a) => Some(a.view_order),
+            _ => None,
+        }).collect();
+        assert_eq!(seen, [2048, 2049, 2050, 2048]);
+        assert_eq!(queue.state().control_bytes, 0);
     }
 
     fn pins(tree: &str, bytes: usize) -> Arc<WirePush> {

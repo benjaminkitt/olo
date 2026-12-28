@@ -29,7 +29,7 @@ as they were without them).
 
 Run it again when a record changes shape (Preferences' test
 `the_made_up_pages_of_a_host_are_read` fails then), or the demo's hosts
-change. Needs the dev builds: jato build -p olo-rex -p app_server.
+change. Needs the dev builds: tools/dev/dev-build -p olo-rex -p app_server.
 
 Nothing of the person's is touched: the test desktop has a home, a Rex
 server socket and a manage socket of its own (`tsession`).

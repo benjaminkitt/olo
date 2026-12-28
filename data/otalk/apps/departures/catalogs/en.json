@@ -1,0 +1,14 @@
+{
+  "board.empty": "No matching trains",
+  "board.headings.0": "Time",
+  "board.headings.1": "To",
+  "board.headings.2": "Status",
+  "board.headings.3": "Track",
+  "board.headings.4": "Train",
+  "board.headings.5": "Via",
+  "board.headings.6": "Arrives",
+  "board.headings.7": "Cars",
+  "board.name": "Departures",
+  "search.hint": "Station, time or train",
+  "search.name": "Search"
+}

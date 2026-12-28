@@ -1,0 +1,48 @@
+// @layer {"id":"section-counts","name":"Section word counts","app":"notebook","origin":"olo","version":1,"host":[1,1],"base":[3,3]}
+// @add section-counts
+state counts: Map<Int, Int> = [:]
+// @after reset-search
+counts = [:]
+// @after scanned-paragraph
+if !heading { counts[section] = (counts[section] ?? 0) + wordCount(line) }
+// @add word-count
+fn wordCount(line: Text) -> Int for line notebook.sections {
+    line.replace("\t", with: " ").split(by: " ").count(where: w => !w.trim().is_empty)
+}
+// @extend result-links
+fn resultLinks(hit: Hit) -> List<ResultLink> for lines notebook.search, notebook.sections {
+    let detail = if let n = counts[hit.heading] {
+        if n == 1 { "1 word" } else { "{n} words" }
+    } else { "" }
+    base(hit).with(ResultLink(kind: "heading", target: hit.heading, label: "Go to {hit.title}",
+        caption: hit.title, detail: detail))
+}
+// @spec
+- Each result links to its heading. The count includes the words under the heading up to the next heading. {notebook.sections}
+// @checks
+check notebook.sections "Count this section and link to its heading." {
+    fill("Document", with: "# Sound\nFive eiders on the rocks.\nLow tide.\n# Bay\nNo birds.")
+    click("Search")
+    fill("Find", with: "eiders")
+    wait(250ms)
+    expect screen.has("Go to Sound")
+    expect screen.text("Detail at 2") == "7 words"
+    click("Go to Sound")
+    expect screen.text("Document") == "# Sound\nFive eiders on the rocks.\nLow tide.\n# Bay\nNo birds."
+}
+
+check notebook.sections "Stop midway without reporting a partial section as complete." {
+    fill("Document", with: "# Cove\n" + "Eiders feeding.\n".repeated(256))
+    click("Search")
+    fill("Find", with: "eiders")
+    wait(80ms)
+    expect screen.text("Matches") == "127 matches"
+    click("Stop")
+    wait(250ms)
+    expect screen.text("Matches") == "127 matches"
+    expect screen.has("Go to Cove")
+    expect !screen.has("Detail at 2")
+    fill("Find", with: "feeding")
+    wait(250ms)
+    expect screen.text("Detail at 2") == "512 words"
+}

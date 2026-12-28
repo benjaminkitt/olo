@@ -43,7 +43,11 @@ use std::{
     time::Instant,
 };
 
-use olo_protocol::{AccentsInfo, Event, EventKind, Reply, Request, SyntheticEvent, screen_fill::SecretText};
+use olo_protocol::{
+    AccentsInfo, Event, EventKind, Reply, Request, SyntheticEvent,
+    screen_fill::SecretText,
+    shortcuts::{Hyper, HyperKey, HyperTap},
+};
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
     protocol::{wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface},
@@ -66,6 +70,7 @@ const KEY_S: u32 = 31;
 const KEY_SHIFT: u32 = 42;
 const KEY_NUMLOCK: u32 = 69;
 const KEY_KP1: u32 = 79;
+const KEY_CAPS: u32 = 58;
 const RIGHT: u32 = 106;
 const BTN_LEFT: u32 = 0x110;
 
@@ -185,8 +190,9 @@ struct Client {
     deleted: Option<(u32, u32)>,
     committed: Option<String>,
     done: usize,
-    /// As an input method: how many times a field was turned on for it.
+    /// How often the input method heard a field turn on or off.
     activated: usize,
+    deactivated: usize,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -263,8 +269,10 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for Client {
 
 impl Dispatch<zwp_input_method_v2::ZwpInputMethodV2, ()> for Client {
     fn event(c: &mut Self, _: &zwp_input_method_v2::ZwpInputMethodV2, event: zwp_input_method_v2::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if let zwp_input_method_v2::Event::Activate = event {
-            c.activated += 1;
+        match event {
+            zwp_input_method_v2::Event::Activate => c.activated += 1,
+            zwp_input_method_v2::Event::Deactivate => c.deactivated += 1,
+            _ => {}
         }
     }
 }
@@ -504,6 +512,23 @@ fn keys_that_are_no_pick_close_the_accents_and_reach_the_program() {
     assert_eq!(changes.next("a click to pick"), None);
     app.until("ê in the e's place", |c| c.done > 0);
     assert_eq!((app.client.deleted, app.client.committed.as_deref()), (Some((1, 0)), Some("ê")));
+    // Picked with the Hyper key held, whose tap types Escape: the field
+    // isn't given an Escape as well.
+    let Reply::Settings { mut settings } = server.request(&Request::GetSettings) else { panic!("no settings") };
+    settings.keyboard.profile.hyper = Hyper { key: HyperKey::CapsLock, tap: HyperTap::Escape, ..Default::default() };
+    server.ask(Request::SetSettings { settings });
+    app.field(ContentPurpose::Normal, "e");
+    app.forget();
+    let strip = held(&server, &mut changes, KEY_E);
+    server.key(KEY_E, false);
+    let (x, y) = cell(&strip, 2);
+    let caps = |pressed| SyntheticEvent::Key { key: KEY_CAPS, pressed };
+    let left = |pressed| SyntheticEvent::Button { button: BTN_LEFT, pressed };
+    server.ask(Request::Synthetic { events: vec![SyntheticEvent::Move { x: x.into(), y: y.into() }, caps(true), left(true), left(false), caps(false)] });
+    assert_eq!(changes.next("a click to pick with the Hyper key held"), None);
+    app.until("ê in the e's place again", |c| c.done > 0);
+    app.sync();
+    assert!(!app.client.keys.contains(&Heard::Pressed(KEY_ESC)), "the click with the Hyper key held was a tap of it: {:?}", app.client.keys);
     app.field(ContentPurpose::Normal, "e");
     app.forget();
     let strip = held(&server, &mut changes, KEY_E);
@@ -636,12 +661,33 @@ fn an_input_method_of_the_persons_own_takes_the_fields_over_and_hands_them_back(
     app.sync();
     assert_eq!((app.client.entered, app.client.leaves), (true, leaves + 1), "the field kept through a change of settings");
 
+    // A single window can have several text inputs. Closing a spare
+    // leaves the field active. Destroying the owner releases it even
+    // when the client never disabled it or moved the keyboard.
+    let inputs = app.client.text_inputs.as_ref().unwrap();
+    let seat = app.client.seat.as_ref().unwrap();
+    let spare = inputs.get_text_input(seat, &app.queue.handle(), ());
+    let next = inputs.get_text_input(seat, &app.queue.handle(), ());
+    spare.destroy();
+    app.sync();
+    let counts = (im.activated, im.deactivated);
+    let _removed = im_conn.display().sync(&im_qh, ());
+    pump_until(server.deadline, &mut im_queue, &mut im, "the spare input gone", |c| c.synced == 3);
+    assert_eq!((im.activated, im.deactivated), counts);
+    app.field.destroy();
+    app.field = next;
+    app.field(ContentPurpose::Normal, "a");
+    let _replaced = im_conn.display().sync(&im_qh, ());
+    pump_until(server.deadline, &mut im_queue, &mut im, "the replacement input active", |c| c.synced == 4);
+    assert_eq!((im.activated, im.deactivated), (counts.0 + 1, counts.1 + 1));
+    let enters = app.client.enters;
+
     // It goes: the field is handed back to app_server, and a held letter
     // shows its accents again.
     method.destroy();
     let _gone = im_conn.display().sync(&im_qh, ());
-    pump_until(server.deadline, &mut im_queue, &mut im, "the input method gone", |c| c.synced == 3);
-    app.until("the field handed back", |c| c.leaves == leaves + 2 && c.enters == enters + 2);
+    pump_until(server.deadline, &mut im_queue, &mut im, "the input method gone", |c| c.synced == 5);
+    app.until("the field handed back", |c| c.leaves == leaves + 2 && c.enters == enters + 1);
     app.field(ContentPurpose::Normal, "e");
     let mut changes = server.accents_changes();
     assert_eq!(held(&server, &mut changes, KEY_E).letter, "e");

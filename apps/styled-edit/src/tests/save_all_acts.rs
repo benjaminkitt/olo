@@ -14,12 +14,13 @@ use olo_kit::{WindowHandle, notify::NoteEvent, widgets::SaveAllQuestion};
 use super::*;
 use crate::{Panel, file_name, lock, save_all::tests_seam};
 
-/// Runs the calling test as a program of its own, with a state folder of
-/// its own (where the receipts of saved files are kept), in English, the
-/// words its tests look for. True in the child, where the test goes on.
+/// Run each test in English. The child keeps save receipts and the file
+/// panel's recent folders in private state and settings directories.
 fn own_program(test: &str) -> bool {
+    let mut config = None;
     olo_kit::lint::own_program_in_own_state(&format!("tests::save_all_acts::{test}"), |child| {
-        child.env("OLO_LANGUAGE", "en");
+        let dir = config.insert(crate::test_dir::new("se-places-"));
+        child.env("OLO_LANGUAGE", "en").env("XDG_CONFIG_HOME", dir.path());
     })
 }
 
@@ -582,6 +583,31 @@ fn quit_still_closes_a_clean_window_that_starts_an_export_after_the_count() {
 }
 
 #[test]
+fn quit_keeps_the_read_error_when_its_last_document_closes() {
+    if !own_program("quit_keeps_the_read_error_when_its_last_document_closes") {
+        return;
+    }
+    let app = App::start();
+    let name = "Notes.md";
+    let path = app.file(name, "Notes");
+    let window = opened(&path);
+    let release = hold_next(&window);
+    let read = path.clone();
+    on(&window, move |d, cx| d.load(read, cx));
+    hub(|hub| hub.quit());
+    assert!(on(&window, |d, _| d.pending_count.is_some()));
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    release.send(()).unwrap();
+
+    assert_eq!(app.act_ended(), "closed");
+    ended(&window, "the unreadable document closing");
+    assert!(says(name), "Quit closed the read error alert");
+    press_in_alert_saying(name.to_owned(), "OK");
+    app.quit_done();
+}
+
+#[test]
 fn quit_keeps_a_failed_export_alert_from_a_window_it_already_counted() {
     if !own_program("quit_keeps_a_failed_export_alert_from_a_window_it_already_counted") {
         return;
@@ -613,6 +639,101 @@ fn quit_keeps_a_failed_export_alert_from_a_window_it_already_counted() {
     assert_eq!(text_in(&copy), "Plans");
     assert!(says(name), "Quit closed the export failure alert");
     press_in_alert_saying(name.to_owned(), "OK");
+    app.quit_done();
+}
+
+#[test]
+fn quit_holds_a_save_as_answer_after_the_read_failed() {
+    if !own_program("quit_holds_a_save_as_answer_after_the_read_failed") {
+        return;
+    }
+    let app = App::start();
+    let window = opened(&app.file("Notes.md", "Notes"));
+    reading(&window);
+    hub(|hub| hub.quit());
+    let to = app.dir.join("Unread.md");
+    on(&window, move |d, cx| {
+        assert!(d.pending_count.is_some());
+        d.work = Work::Closing;
+        d.chosen(Purpose::SaveAs(After::Nothing), Some(to), cx);
+        cx.close_window();
+    });
+    assert_eq!(app.act_ended(), "closed");
+    assert!(says("Unread.md"), "{:?}", said());
+    press_in_alert_saying("Unread.md".into(), "OK");
+    app.quit_done();
+}
+
+#[test]
+fn quit_holds_import_and_forwarded_folder_errors_until_ok() {
+    if !own_program("quit_holds_import_and_forwarded_folder_errors_until_ok") {
+        return;
+    }
+    let app = App::start();
+    let window = opened(&app.file("Notes.md", "Notes"));
+    let release = hold_next(&window);
+    let copy = app.dir.join("Export.md");
+    on(&window, move |d, cx| d.chosen(Purpose::Export(Format::Markdown), Some(copy), cx));
+    let (go, answered) = hold_import();
+    to_hub(ToHub::Import(app.file("Broken.docx", "not a Word document")));
+    let cwd = app.dir.clone();
+    std::fs::create_dir(cwd.join("Plans")).unwrap();
+    hub(move |hub| {
+        hub.quit();
+        hub.handle_args(&["Plans".into()], Some(&cwd));
+    });
+    assert!(on(&window, |d, _| d.pending_count.is_some()));
+    imported(go, answered);
+    assert!(says("Broken.docx") && says("Plans"), "{:?}", said());
+    release.send(()).unwrap();
+
+    assert_eq!(app.act_ended(), "closed");
+    ended(&window, "Quit closing Notes");
+    assert_eq!((says("Broken.docx"), says("Plans")), (true, true), "{:?}", said());
+    press_in_alert_saying("Broken.docx".into(), "OK");
+    press_in_alert_saying("Plans".into(), "OK");
+    app.quit_done();
+}
+
+#[test]
+fn quit_holds_save_as_errors_from_clean_documents_until_ok() {
+    if !own_program("quit_holds_save_as_errors_from_clean_documents_until_ok") {
+        return;
+    }
+    use crate::{entry::Refused, saving::Outcome};
+
+    let app = App::start();
+    // Hold each writer's reply until Quit has asked for the count.
+    let failures = [
+        ("Copy.md", Outcome::Failed(std::io::ErrorKind::PermissionDenied.into())),
+        ("Pictures.rtf", Outcome::Unreadable(vec!["Photo.png".into()])),
+        ("Draft.md", Outcome::Refused(Refused::Failed { error: std::io::ErrorKind::ReadOnlyFilesystem.into(), kept: None, put: None }, None, Default::default())),
+        ("Exchange.md", Outcome::Refused(Refused::Unfinished { displaced: ".displaced".into(), back: false, kept: None }, None, Default::default())),
+    ];
+    let mut replies = Vec::new();
+    for (name, outcome) in failures {
+        let window = opened(&app.file(&format!("Original {name}.txt"), "Notes"));
+        let path = app.dir.join(name);
+        let to = path.clone();
+        let generation = on(&window, move |d, _| {
+            assert!(!d.doc.edited());
+            let generation = d.doc.generation;
+            d.work = Work::Writing { to, generation, after: After::Nothing };
+            generation
+        });
+        replies.push((window, DocMsg::Saved(generation, path, Box::new(outcome))));
+    }
+    hub(|hub| hub.quit());
+    for (window, reply) in replies {
+        assert!(on(&window, |d, _| d.pending_count.is_some()));
+        window.messenger().send(reply);
+    }
+    assert_eq!(app.act_ended(), "closed");
+    let names = ["Copy.md", "Pictures.rtf", "Draft.md", ".displaced"];
+    assert_eq!(names.map(says), [true; 4], "{:?}", said());
+    for name in names {
+        press_in_alert_saying(name.to_owned(), "OK");
+    }
     app.quit_done();
 }
 

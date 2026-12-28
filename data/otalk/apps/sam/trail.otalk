@@ -1,0 +1,172 @@
+// @id score
+view score(course: Stage) for lines sam.levels, sam.pickups, sam.hearts, sam.choose {
+    Toolbar(density: .compact) {
+        CommandMenu(course.title, id: "level", name: "Level", tip: "Start fresh on another level (1 to 9)") {
+            for index, route in courses {
+                Button("{index + 1}  {route.title}", selected: index == level, id: "stage-{index}", press: () => chooseLevel(index))
+            }
+        }
+        if window.narrow {
+            if soundOn { Button("♪", id: "mute", name: "Mute", tip: "Sound (M)", press: () => toggleSound()) }
+            else { Button("♪×", id: "unmute", name: "Unmute", tip: "Sound (M)", press: () => toggleSound()) }
+        } else if soundOn {
+            Button("Sound On", id: "sound-on", tip: "Sound (M)", press: () => toggleSound())
+        } else {
+            Button("Sound Off", id: "sound-off", tip: "Sound (M)", press: () => toggleSound())
+        }
+        if window.wide {
+            if goal.time > 0 || mode == .lost || mode == .won || mode == .cleared { Space() }
+            else if reward > 0 && bonus == .saved { Text("Pizza! 1UP saved.", id: "banked", align: .center) }
+            else if reward > 0 && bonus == .full { Text("Pizza! Hearts full.", id: "healed", align: .center) }
+            else if reward > 0 && bonus == .used { Text("1UP used. Back to checkpoint.", id: "saved", align: .center) }
+            else if reward > 0 && bonus == .water { Text("Splash! Half a heart.", id: "splash", align: .center) }
+            else if trails[level].cats && (course.scene == 1 || !trails[level].squirrels) { Text("Cats crouch before they pounce.", id: "hint-cat", align: .center) }
+            else if trails[level].squirrels && (course.scene == 2 || !trails[level].cats || course.toast.is_empty) { Text("Squirrels lift an acorn before a toss.", id: "hint-nut", align: .center) }
+            else if !course.critters.is_empty { Text("Bark at cats and squirrels. Toast heals Sam.", id: "hint-bark", align: .center) }
+            else if !course.patrols.is_empty && !course.toast.is_empty { Text("Bounce on toasters. Toast heals Sam.", id: "hint", align: .center) }
+            else if !course.patrols.is_empty { Text("Bounce on toasters.", id: "hint-toaster", align: .center) }
+            else if !course.toast.is_empty { Text("Toast heals Sam.", id: "hint-toast", align: .center) }
+            else { Text("Run to the flag.", id: "hint-flag", align: .center) }
+        }
+        if !window.narrow { Text("O Rings", id: "ring-label", align: .end) }
+        Text("{rings.count}/{course.rings.count}", name: "Rings", id: "rings", digits: true, value: "{rings.count}")
+        lives(health(), oneUp)
+    }
+}
+
+// @end
+
+// @id trail
+view trail(course: Stage) for lines sam.levels, sam.pickups, sam.toasters {
+    let start = camera(course)
+    Playfield(world_width: 640, world_height: 360, camera: start, landscape: false,
+        name: "Olo dunes", id: "trail", value: "{round(start)}") {
+        horizon(start, course.scene)
+        for i, p in course.land {
+            if visible(p.x, p.width, start) { sand(i, p, course.scene) }
+        }
+        if visible(152, 34, start) && let ground = trails[level].crabTop {
+            if !bowls.any(point => abs(point.x - 169) < 36 && abs(point.y - ground) < 24) {
+                crab(152, ground)
+            }
+        }
+        if visible(course.finish, 46, start) && let last = course.land.find(p => !p.floating && p.x <= course.finish && p.x + p.width >= course.finish) {
+            finishPole(course.finish + 8, last.top, goal.lift, floor(tick / 14) % 2)
+        }
+        for i, point in course.rings {
+            if visible(point.x - 13, 26, start) && !rings.contains(i) {
+                oRing(i, point, (floor(tick / 9) + i) % 4)
+            }
+        }
+        for i, point in course.toast {
+            if visible(point.x - 16, 32, start) && !toast.contains(i) {
+                healingToast(i, point, tick)
+            }
+        }
+        if !atePizza && let slice = course.pizza && visible(slice.x - 16, 32, start) {
+            pizza(at(slice.x, slice.y + sin(tick * 0.09)), 32, false)
+        }
+        for i, bird in course.patrols {
+            let pos = patrol(bird, tick)
+            if visible(pos.x - 26, 52, start) {
+                toaster(i, pos, floor(tick / 6) % 2, cos(tick * 0.037 + bird.x) < 0)
+            }
+        }
+        for i, c in course.critters {
+            let range = c.reach + 244
+            if visible(c.x - range, range * 2, start) { wildlife(i, c) }
+        }
+        // @anchor scenery
+        player(dog, tick, mode)
+        spray()
+        if reward > 0 { rewardArt(prize, reward, bonus) }
+        if wave.age > 0 { barkWave(wave.x, wave.y, wave.facing < 0, wave.age) }
+        if safe > 0 { spark(dog.x, dog.y - 55 + sin(tick * 0.15) * 3, true) }
+        if glint > 0 { spark(star.x, star.y - (14 - glint) * 2, false) }
+        if goal.time > 0 && goal.time >= goal.landing && goal.time < goal.landing + 7 {
+            puff(dog.x, dog.y, goal.time - goal.landing)
+        }
+    }
+}
+// @end
+
+// @id crab
+view crab(x: Num, ground: Num) for line sam.levels {
+    Sprite(image: "crab", x: x, y: ground - 18, w: 34, h: 18,
+        pixels: [
+            ".0.0.........0.0.",
+            "0010..0...0..0100",
+            ".00..020.020..00.",
+            "..0000000000000..",
+            "....011111110....",
+            "..0001122211000..",
+            ".0..000000000..0.",
+            "...00.......00...",
+            "..0...........0.."
+        ],
+        palette: [#ba2917, #ff6636, #ffed9c],
+        id: "crab", hidden: true)
+}
+// @end
+
+// @id player
+view player(pup: Dog, clock: Int, phase: Mode) for lines sam.move, sam.jump {
+    let after = goal.time - goal.landing
+    let runFrame = 1 + floor(distance / 16.0) % 4
+    let pose = if phase == .cleared || phase == .won { 12 }
+        else if goal.time > 0 {
+            if goal.time < 8 { 5 }
+            else if after < 0 { 10 + floor(clock / 5.0) % 2 }
+            else if after <= 6 { 7 }
+            else if after <= 18 { runFrame }
+            else { 12 + floor(after / 5.0) % 2 }
+        } else if phase == .lost || flinch > 0 { 9 }
+        else if cooldown > barkTicks() - 2 && cooldown > 0 { 8 }
+        else if !pup.grounded { if pup.vy < 0 { 5 } else { 6 } }
+        else if splashing > 0 { if splashing % 12 >= 6 { 14 } else { 15 } }
+        else if pup.crouch > 0 { 7 }
+        else if abs(pup.vx) > 0.4 { runFrame }
+        else { 0 }
+    lab(pup, pose)
+}
+// @end
+
+// @id controls
+view controls() for lines sam.keys, sam.pause, sam.levels {
+    ActionBar(density: .compact) {
+        if mode == .won {
+            Text("You won!", id: "won", style: .heading)
+            if !window.narrow { Text("O Rings", id: "total-label") }
+            Text("{total + rings.count}", name: "Total rings", id: "total", digits: true)
+        } else if mode == .lost {
+            Text("Out of hearts", id: "lost", style: .heading)
+        } else if mode == .cleared {
+            Text("Level clear", id: "cleared", style: .heading)
+        } else if mode == .paused {
+            Text("Paused", id: "paused", style: .heading)
+        } else if goal.time > 0 {
+            Text("Good dog!", id: "good-dog", style: .heading)
+        } else if window.narrow {
+            Text("← →  Space  B", id: "short-keys")
+        } else if !window.roomy {
+            Text("← → Move   Space Jump   B Bark", id: "move-keys")
+        } else {
+            Text("← → Move   Space Jump   B Bark   P Pause", id: "keys")
+        }
+        if mode == .running || mode == .paused {
+            Button("Restart", id: "restart", tip: "Start over from the first level (R)", press: () => restartRun())
+        }
+        if mode == .ready {
+            Button("Start", id: "play", kind: .main, press: () => play())
+        } else if mode == .running {
+            Button("Pause", id: "pause", press: () => play())
+        } else if mode == .paused {
+            Button("Resume", id: "resume", kind: .main, press: () => play())
+        } else if mode == .cleared {
+            Button("Next Level", id: "next", kind: .main, press: () => play())
+        } else {
+            Button("Play Again", id: "again", kind: .main, press: () => play())
+        }
+    }
+}
+// @end

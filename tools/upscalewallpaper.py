@@ -18,7 +18,7 @@ redraws a 4K one for dark mode. Each candidate has a .json sidecar (the
 model, the prompt, its source). --promote makes the pack's files from
 one, as genwallpaper.py's does: 4k/NAME.webp, the 3840x1648 ultrawide band
 (from --crop-y, default the middle) and the 320x180 thumbnail. Then give
-it its HDR map (`cargo run --release -p olo-images --bin wallpaper-hdr`)
+it its HDR map (`jato dev run --release -p olo-images --bin wallpaper-hdr`)
 and a line in pack.txt.
 
 Reads OPENAI_API_KEY from the environment or ~ben/.env. Never print it.

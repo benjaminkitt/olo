@@ -318,9 +318,11 @@ the Get Info pictures').
   width it draws (`image-set`, by density, and by width past 1920):
   2.6 MB on a 2× screen (at 1440 × 900 the band is drawn 1,700 points
   wide), 0.7 MB at 1×, 0.3 MB on a phone.
-- **The icon sets**: `SVGICON=…` or `target/debug/examples/svgicon`
-  (`jato build -p olo-xdg --example svgicon`) draws each icon as Olo
-  does, in each set's colours, one strip a set at 64 points, 1× and 2×.
+- **The icon sets.** Build the renderer with `jato dev build --cargo-profile
+  --message-format=json-render-diagnostics -p olo-xdg --example svgicon`.
+  Set `SVGICON` to the [executable path Jato reports](../docs/HACKING.md#finding-the-dev-programs-for-tsession).
+  It draws each icon as Olo does, in each set's colours, one strip
+  per set at 64 points, 1× and 2×.
 - **Each app's Get Info picture**: `OLO_SHOTS_OUT=DIR tools/dev/readme-shots
   website-apps` (`OLO_SHOTS_APPS=rex,todo` for some) pictures each app
   alone, on its demo data, its window below its tab, light and dark; then
@@ -401,10 +403,10 @@ host`) taught (2026-11-27):
   some four seconds after `--start-fullscreen`: wait it out.
 - **A host's screens stop when its release is replaced** (a
   `host-upgrade`): start yours again.
-- **The release with a few apps of the tree's**: a folder of links to
-  every program in `~/.local/share/olo/desktop/bin`, the tree's
-  `target/debug/olo-NAME` linked over the ones changed, given to
-  readme-shots as `OLO_SHOTS_BUILD`.
+- **Trying a few changed apps alongside a release.** In a scratch
+  folder, link to each program in `~/.local/share/olo/desktop/bin`.
+  For each changed app, point its link at the executable Jato reported.
+  Give `readme-shots` that folder as `OLO_SHOTS_BUILD`.
 - **Olo's wallpapers are dithered; keep them lossless** (above): a
   contrast-stretched crop of the sky shows a lossy encoder's bands at once.
 - **A `<dialog>` opened with `showModal()` is above everything**, the

@@ -218,6 +218,9 @@ mod tests {
         let files = Files::new();
         let has = |lines: &[Vec<(Tok, String)>], tok: Tok, text: &str| lines.iter().flatten().any(|(t, s)| *t == tok && s == text);
         for (name, text, kind, tok, coloured) in [
+            ("calendar.ply", "app Calendar { state day = 1 }", "Ply", Tok::Keyword, "app"),
+            ("entry.otalk", "action advance() { day += 1 }", "otalk", Tok::Keyword, "action"),
+            ("calendar.crum", "fn next(day: int) -> int => day + 1", "Crumpet", Tok::Function, "next"),
             ("login.feature", "Feature: Login\n  Scenario: Ok\n    Given a user\n", "Gherkin", Tok::Keyword, "Feature:"),
             // (As Visual Studio writes it: its lines end `\r\n`.)
             ("Olo.slnx", "<Solution>\r\n  <Project Path=\"a.fsproj\" />\r\n</Solution>\r\n", "XML", Tok::Tag, "Project"),
@@ -249,6 +252,10 @@ mod tests {
     /// where the word names nothing Olo colours.
     #[test]
     fn a_fenced_block_is_coloured_by_its_word() {
+        for name in ["ply", "ply3", "otalk", "crum", "Crumpet"] {
+            let (_, tokens) = fenced(name, "\t// café");
+            assert_eq!(tokens, [vec![(4, 12, Tok::Comment)]], "{name}");
+        }
         let (lines, tokens) = fenced("py", "def f():\n\treturn 1");
         assert_eq!(lines, ["def f():", "    return 1"]);
         assert_eq!(tokens[0][0], (0, 3, Tok::Keyword));

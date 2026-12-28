@@ -19,6 +19,9 @@
 //! ([`MonthGrid::on_pick`]) and of the month turned
 //! ([`MonthGrid::on_turn`]).
 
+mod picker;
+pub use picker::{MonthAction, MonthPicker, MonthPopup};
+
 use std::rc::Rc;
 
 use olo_interface::{
@@ -100,11 +103,7 @@ impl Day {
 
     /// A short date in a sentence or a list, with a comma in English.
     pub fn brief(self, year: bool) -> String {
-        if words::current().code == "en" {
-            format!("{}, {}", self.weekday_name(true), self.written(true, year))
-        } else {
-            self.named(true, year)
-        }
+        if words::current().code == "en" { format!("{}, {}", self.weekday_name(true), self.written(true, year)) } else { self.named(true, year) }
     }
 
     /// A calendar heading. Show a shared month or year only once.
@@ -153,7 +152,9 @@ impl Day {
         let normal = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
         let text = normal(text);
         let unsigned = text.trim_start_matches(['-', '+']);
-        if unsigned.len() == 10 && unsigned.as_bytes()[4] == b'-' && unsigned.as_bytes()[7] == b'-'
+        if unsigned.len() == 10
+            && unsigned.as_bytes()[4] == b'-'
+            && unsigned.as_bytes()[7] == b'-'
             && let Ok(date) = text.parse::<NaiveDate>()
         {
             return Some(Self::new(date.year(), date.month() as u8, date.day() as u8));
@@ -162,8 +163,7 @@ impl Day {
             for short in [true, false] {
                 let name = normal(Self::new(2000, month, 1).month_name(short || words::current().code == "ru"));
                 for (at, _) in text.match_indices(&name) {
-                    let mut parts = [&text[..at], &text[at + name.len()..]].into_iter()
-                        .flat_map(|part| part.split(|c: char| !c.is_ascii_digit() && c != '-').filter(|part| !part.is_empty()));
+                    let mut parts = [&text[..at], &text[at + name.len()..]].into_iter().flat_map(|part| part.split(|c: char| !c.is_ascii_digit() && c != '-').filter(|part| !part.is_empty()));
                     if let (Some(day), Some(year), None) = (parts.next(), parts.next(), parts.next())
                         && year.trim_start_matches('-').len() >= 4
                         && let (Ok(day), Ok(year)) = (day.parse::<u8>(), year.parse::<i32>())
@@ -296,6 +296,13 @@ impl Marks {
     }
 }
 
+// MonthPicker shows six weeks including the adjacent months' days.
+// One baseline per row keeps marked and unmarked numbers aligned.
+fn dots_in_view(days: &[Day], start: Day) -> bool {
+    let next = days.partition_point(|d| *d < start);
+    days.get(next).is_some_and(|&d| d <= start.plus((WEEKS * 7 - 1) as i64))
+}
+
 pub struct MonthGrid {
     name: SharedString,
     year: i32,
@@ -308,12 +315,25 @@ pub struct MonthGrid {
     on_turn: Option<TurnFn>,
     /// Its weeks [`COMPACT_ROW`] apart (`compact`).
     compact: bool,
+    picker: Option<picker::Details>,
 }
 
 impl MonthGrid {
     /// `year`'s `month` (1 to 12), with `today` marked.
     pub fn new(name: impl Into<SharedString>, year: i32, month: u8, today: Day) -> MonthGrid {
-        MonthGrid { name: name.into(), year, month: month.clamp(1, 12), today, chosen: None, marked: Rc::from([]), week_start: week_start(), on_pick: None, on_turn: None, compact: false }
+        MonthGrid {
+            name: name.into(),
+            year,
+            month: month.clamp(1, 12),
+            today,
+            chosen: None,
+            marked: Rc::from([]),
+            week_start: week_start(),
+            on_pick: None,
+            on_turn: None,
+            compact: false,
+            picker: None,
+        }
     }
 
     /// The days chosen: from the first to the last, both included.
@@ -393,14 +413,15 @@ fn part_at(parts: &[(Bounds<Pixels>, Part)], corner: Point<Pixels>, position: Po
 
 impl IntoElement for MonthGrid {
     fn into_element(self) -> Element {
-        let MonthGrid { name, year, month, today, chosen, marked, week_start, on_pick, on_turn, compact } = self;
+        let MonthGrid { name, year, month, today, chosen, marked, week_start, on_pick, on_turn, compact, picker } = self;
         let (pitch, height) = if compact { (COMPACT_ROW, COMPACT_HEIGHT) } else { (ROW, HEIGHT) };
         let first = Day::new(year, month, 1);
         // The grid starts on the week holding the 1st.
         let start = first.plus(-(((first.weekday() + 7 - week_start) % 7) as i64));
         let language = words::current().code;
-        let key = style::key((year, month, today, chosen, &marked[..], week_start, compact, language));
         let (pickable, turnable) = (on_pick.is_some(), on_turn.is_some());
+        let labelled = picker.as_ref().is_none_or(|p| !p.unlabelled);
+        let key = style::key((year, month, today, chosen, &marked[..], week_start, compact, language, &name, pickable, turnable, &picker));
         let mut element = canvas(move |g, b| {
             let p = theme::palette();
             // (Three steps: the month's days, the weekdays' letters over
@@ -415,6 +436,9 @@ impl IntoElement for MonthGrid {
             let (chosen_ground, on_chosen) = (style::c(p.menu_selected_background), style::c(p.menu_selected_item_text));
             let accent = if p.is_dark() { style::c(olo_theme::readable(p.hue(olo_theme::Hue::Blue), p.panel_background, 4.5)) } else { style::c(p.control_highlight) };
             let marks = Marks::of(pitch);
+            // The calendar keeps a band for incoming events. A date
+            // picker knows its marks and can center a month without dots.
+            let reserve_dots = picker.is_none() || dots_in_view(&marked, start);
             let hover = g.node_state::<State>().hover;
             let mut parts: Vec<(Bounds<Pixels>, Part)> = Vec::with_capacity(WEEKS * 7 + 2);
             let corner = b.origin;
@@ -429,17 +453,38 @@ impl IntoElement for MonthGrid {
             // Opus's look, 2026-11-29.)
             let available = WIDTH - if turnable { 2.0 * ARROW + m::TIGHT } else { 0.0 };
             let t = style::label_fit(g, b.left(), mid, style::Align::Left, title.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), text, px(available));
-            g.agent(agent::Node { role: "Heading", name: Some(title.into()), bounds: t, enabled: true, ..Default::default() });
+            if labelled {
+                g.agent(agent::Node { role: "Heading", name: Some(title.into()), bounds: t, enabled: true, ..Default::default() });
+            }
             if turnable {
                 for (i, (part, said)) in [(Part::Back, "Previous Month"), (Part::On, "Next Month")].into_iter().enumerate() {
                     let r = style::snap(g, Bounds { origin: point(b.right() - px(ARROW * (2 - i) as f32), b.top() + px((TITLE - ARROW) / 2.0)), size: size(px(ARROW), px(ARROW)) });
-                    if hover == Some(part) {
+                    let enabled = picker.as_ref().is_none_or(|p| p.can_turn(first, part == Part::Back));
+                    if enabled && hover == Some(part) {
                         style::fill_rect(g, r, style::shade(&p, p.list_background, 0.9));
                     }
-                    style::arrow(g, r, part == Part::Back, if hover == Some(part) { text } else { style::secondary_text(&p) });
-                    g.agent(agent::Node::button(format!("{said} ({name})"), r));
-                    g.note_pointer_edge(r);
-                    parts.push((r, part));
+                    style::arrow(
+                        g,
+                        r,
+                        part == Part::Back,
+                        if !enabled {
+                            dim
+                        } else if hover == Some(part) {
+                            text
+                        } else {
+                            quiet
+                        },
+                    );
+                    if labelled {
+                        let mut button = agent::Node::button(format!("{} ({name})", words::tr(said)), r);
+                        button.enabled = enabled;
+                        button.clickable = enabled;
+                        g.agent(button);
+                    }
+                    if enabled {
+                        g.note_pointer_edge(r);
+                        parts.push((r, part));
+                    }
                 }
             }
             // The weekdays' letters.
@@ -452,7 +497,9 @@ impl IntoElement for MonthGrid {
                 let font = style::ui_font(FontWeight::NORMAL);
                 let caption = if language == "en" || style::text_width(short, style::SMALL_SIZE, font.clone()) > px(COLUMN - 2.0) { initial } else { short };
                 let bounds = style::label(g, x, top + px(NAMES_MIDDLE), style::Align::Center, caption, style::SMALL_SIZE, font, quiet);
-                g.agent(agent::Node::label(day.weekday_name(false), bounds));
+                if labelled {
+                    g.agent(agent::Node::label(day.weekday_name(false), bounds));
+                }
             }
             let top = top + px(NAMES);
             for i in 0..WEEKS * 7 {
@@ -462,6 +509,8 @@ impl IntoElement for MonthGrid {
                 let inside = day.month == month && day.year == year;
                 let picked = chosen.is_some_and(|(a, z)| a <= day && day <= z);
                 let is_today = day == today;
+                let enabled = picker.as_ref().is_none_or(|p| pickable && p.range.contains(&day));
+                let focused = picker.as_ref().is_some_and(|p| p.cursor == Some(day));
                 // Today's outline: a point wide in whole device pixels.
                 let s = g.scale_factor();
                 let line = px(s.round().max(1.0) / s);
@@ -469,7 +518,7 @@ impl IntoElement for MonthGrid {
                 let mark = style::snap(g, Bounds { origin: point(cell.left() + px(BOX_IN), cell.top() + px(marks.top)), size: size(cell.size.width - px(2.0 * BOX_IN), px(marks.box_h)) });
                 if picked {
                     style::fill_rect(g, mark, chosen_ground);
-                } else if hover == Some(Part::Day(day)) && pickable {
+                } else if hover == Some(Part::Day(day)) && pickable && enabled {
                     style::fill_rect(g, mark, style::shade(&p, p.list_background, 0.93));
                 }
                 if is_today {
@@ -482,10 +531,17 @@ impl IntoElement for MonthGrid {
                         g.paint_quad(olo_interface::outline(gap, style::c(p.list_background), Default::default()).border_widths(style::hairline(g)));
                     }
                 }
+                if focused {
+                    style::frame_rect(g, cell, style::c(p.keyboard_navigation));
+                }
                 let ink = if picked {
                     on_chosen
+                } else if !enabled {
+                    dim
                 } else if inside || is_today {
                     text
+                } else if picker.is_some() {
+                    quiet
                 } else {
                     dim
                 };
@@ -493,29 +549,43 @@ impl IntoElement for MonthGrid {
                 // (With its dot, in the middle of its box as it's drawn:
                 // `Marks::in_box`.)
                 let (number_at, dot_at) = marks.in_box(f32::from(mark.size.height));
-                let mid = mark.top() + px(number_at);
+                let mid = if reserve_dots { mark.top() + px(number_at) } else { mark.center().y };
                 style::label(g, mark.center().x, mid, style::Align::Center, day.day.to_string(), style::DETAIL_SIZE, style::ui_font(weight), ink);
                 // Something's on it: a dot under its number, inside its
                 // box, in the box's own ink where it's boxed (white on the
                 // chosen fill, the accent inside today's outline), dim
                 // where its day is (Opus 5.5: "dim the dots under
                 // out-of-month dates along with their numbers").
-                if marked.binary_search(&day).is_ok() {
+                let is_marked = marked.binary_search(&day).is_ok();
+                if is_marked {
                     let dot = style::snap_centred(g, point(mark.center().x, mark.top() + px(dot_at)), DOT, DOT);
                     let dot_ink = if picked {
                         on_chosen
-                    } else if inside || is_today {
+                    } else if enabled && (inside || is_today) {
                         accent
                     } else {
                         dim
                     };
                     g.paint_quad(olo_interface::fill(dot, dot_ink).corner_radii(dot.size.width / 2.0));
                 }
-                g.agent(agent::Node { role: "Button", name: Some(day.said().into()), bounds: cell, enabled: true, clickable: pickable, selected: Some(picked), ..Default::default() });
-                if pickable {
-                    g.note_pointer_edge(cell);
+                if labelled {
+                    let value = picker.as_ref().and_then(|p| p.status(is_today, is_marked, enabled));
+                    g.agent(agent::Node {
+                        role: "Button",
+                        name: Some(day.said().into()),
+                        value,
+                        bounds: cell,
+                        enabled,
+                        clickable: enabled && pickable,
+                        focused,
+                        selected: Some(picked),
+                        ..Default::default()
+                    });
                 }
-                parts.push((cell, Part::Day(day)));
+                if enabled && pickable {
+                    g.note_pointer_edge(cell);
+                    parts.push((cell, Part::Day(day)));
+                }
             }
             // (Kept from its own corner: `part_at`.)
             for (r, _) in &mut parts {
@@ -569,6 +639,18 @@ impl IntoElement for MonthGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn date_picker_reserves_room_only_for_dots_in_the_six_visible_weeks() {
+        let start = Day::new(2026, 11, 29);
+        let before = start.plus(-1);
+        let after = start.plus(42);
+        assert!(!dots_in_view(&[], start));
+        assert!(!dots_in_view(&[before, after], start));
+        for offset in [0, 15, 41] {
+            assert!(dots_in_view(&[before, start.plus(offset), after], start));
+        }
+    }
 
     /// A click goes to the day under it wherever the month's column has
     /// scrolled it to: by its parts from its own corner, not by where they

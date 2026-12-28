@@ -1,8 +1,7 @@
 //! A headless app_server of the test's own, drawing in software, for
 //! Camera's window: app_server says whether a person would see it
 //! (olo-surface-sight-v1), as on the person's desktop. The tests that use
-//! it are live: they need `olo-app-server` (and, for sound,
-//! `olo-fakesound`) built beside `olo-camera`.
+//! it need `olo-app-server` and, for sound, `olo-fakesound`.
 
 #![allow(dead_code)]
 
@@ -17,10 +16,10 @@ use std::{
 
 use olo_protocol::{Client, Event, EventKind, Reply, Request, SyntheticEvent, WindowInfo};
 
-/// A program built beside `olo-camera`, in the same profile.
+/// Find a live helper in the selected build or beside Camera.
 pub fn built(name: &str) -> PathBuf {
-    let path = Path::new(env!("CARGO_BIN_EXE_olo-camera")).with_file_name(name);
-    assert!(path.is_file(), "build {name} beside olo-camera before running the live tests");
+    let path = super::test_live::sibling(Path::new(env!("CARGO_BIN_EXE_olo-camera")), name);
+    assert!(path.is_file(), "missing {}", path.display());
     path
 }
 

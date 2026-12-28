@@ -431,6 +431,32 @@ mod tests {
         assert_eq!(kept().len(), 3, "the theme's old keeping went");
     }
 
+    /// Each page in the Flat set has an edge on a white list row at 16, 24 and
+    /// 32 pixels: in more than half of its rows the first pixel drawn reads at
+    /// 2.5 to 1 on white. (Fault: a rim a quarter of a pixel wide at 16, 1.1 to
+    /// 1, so Tracker's text files and spreadsheets had no outline.)
+    #[test]
+    fn a_flat_page_has_an_edge_on_a_white_row() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/themes/flat/icons/svg");
+        let pages = "document page-view text spreadsheet word-document presentation pdf executable logs styled-edit query new-document save-document copy spelling \
+                     align-left align-center align-right align-justify indent-more indent-less list-bullets list-numbers wrap-lines header-footer";
+        let mut faults = Vec::new();
+        for name in pages.split_whitespace() {
+            let bytes = std::fs::read(folder.join(format!("{name}.svg"))).unwrap();
+            for px in [16, 24, 32] {
+                let img = render(&bytes, px, true).unwrap();
+                let firsts: Vec<_> = (0..px).filter_map(|y| (0..px).map(|x| pixel(&img, x, y)).find(|p| p[3] > 0)).collect();
+                // (Its pixels are premultiplied.)
+                let on_white = |[r, g, b, a]: [u8; 4]| [r, g, b, a].map(|v| v.saturating_add(255 - a));
+                let seen = firsts.iter().filter(|p| olo_theme::contrast(on_white(**p), [255; 4]) >= 2.5).count();
+                if seen * 2 <= firsts.len() {
+                    faults.push(format!("{name} at {px}: an edge in {seen} of {} rows", firsts.len()));
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
     /// Every drawing in Olo's sets is on the 64 grid, has its outlines'
     /// style, and renders to something at 16 and at 256 pixels.
     #[test]

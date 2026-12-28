@@ -543,7 +543,7 @@ mod tests {
     /// Writes an M1 MacBook's model, Olo's own MacBook model trained on
     /// the M1 Pro capture and on still fingertips made for what it doesn't
     /// show ([`still_fingertips`]), into `kind/macbook_spi_model.rs` with
-    /// how it did on the capture: `jato test --release -p olo-palm
+    /// how it did on the capture: `jato dev test --release -p olo-palm
     /// make_macbook_spi_model -- --ignored --nocapture`.
     #[test]
     #[ignore]

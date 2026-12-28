@@ -299,17 +299,19 @@ fn ask_password_for(why: Why, sealed: Option<&[u8]>, open: &[u8; 32]) -> Result<
     // (What can't be helped by typing again: said once the prompt is gone.)
     let mut stuck: Option<String> = None;
     let _asking = Asking::new();
-    let given = olo_system::keyring_prompt::ask_password(&props, "That isn’t your login password.", |password| {
+    let given = olo_system::keyring_prompt::ask_password(&props, |password| {
+        let wrong = "That isn’t your login password.";
         found = match why {
             Why::Open { .. } => sealed.and_then(|b| login_key::open(&olo_login_key::login_key(password.as_bytes(), uid(), &machine), b)),
             // (Checked by PAM: what seals the key must be the password the
             // next login gives, or that login can't open it.)
             Why::New | Why::Seal | Why::Move => match password_check(&user, password) {
-                Err(olo_system::auth::AuthError::Denied(_) | olo_system::auth::AuthError::Told(..)) => None,
                 Err(olo_system::auth::AuthError::Unavailable(e)) => {
                     stuck = Some(format!("the password couldn't be checked: {e}"));
-                    return true;
+                    return Ok(());
                 }
+                Err(e @ olo_system::auth::AuthError::Asks(_)) => return Err(e.to_string()),
+                Err(e) => return Err(e.shown(wrong)),
                 Ok(()) => match why {
                     Why::New => Some(new.clone()),
                     Why::Seal => Some(Zeroizing::new(*open)),
@@ -317,13 +319,13 @@ fn ask_password_for(why: Why, sealed: Option<&[u8]>, open: &[u8; 32]) -> Result<
                         Ok(k) => Some(k),
                         Err(e) => {
                             stuck = Some(e);
-                            return true;
+                            return Ok(());
                         }
                     },
                 },
             },
         };
-        found.is_some()
+        if found.is_some() { Ok(()) } else { Err(wrong.into()) }
     })
     .map_err(|e| {
         tracing::warn!("secrets: couldn't ask for the login password: {e}");

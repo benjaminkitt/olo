@@ -227,7 +227,7 @@ pub fn render_setup_panel(setup: &crate::setup::Setup, phase: f32, on_do: impl F
                 // (What to be afraid of, in the warning's colour and no
                 // other words in it, before what is run.)
                 if let Some(warning) = step.warning() {
-                    said = said.child(StringView::new(warning).size(style::SMALL_SIZE).color(style::c(p.warning)).wrap(true));
+                    said = said.child(StringView::new(warning).size(style::SMALL_SIZE).color(style::warning_text(&p)).wrap(true));
                 }
                 said = said.child(well(mono_lines(shown)));
                 list = list.child(div().flex().flex_row().items_start().w_full().child(div().w(px(number)).flex_shrink_0().child(body(format!("{}.", n + 1)))).child(said));

@@ -1,0 +1,39 @@
+app Tracker {
+    title "Tracker (otalk)"
+    icon "tracker"
+    width 560
+    height 380
+
+    setting initialView: Text in ["columns", "list", "icons", "mini"] = "columns" {
+        for line tracker.view
+        effect "New windows use the {n} view."
+    }
+
+    state layout = Layout(mode: initialView)
+
+    view for lines tracker.view, tracker.navigator {
+        FolderView(mode: layout.mode, navigator: layout.navigator, id: "folder",
+            name: "Folder", value: description(layout), change: event => layout = changed(layout, event))
+    }
+}
+
+record Layout { mode: Text, navigator: Bool = true }
+
+fn changed(current: Layout, event: Text) -> Layout for lines tracker.view, tracker.navigator {
+    match event {
+        "navigator-on" => Layout(mode: current.mode)
+        "navigator-off" => Layout(mode: current.mode, navigator: false)
+        "list", "icons", "mini", "columns" => Layout(mode: event, navigator: current.navigator)
+        _ => current
+    }
+}
+
+fn description(layout: Layout) -> Text for lines tracker.view, tracker.navigator {
+    let label = match layout.mode {
+        "list" => "List View"
+        "icons" => "Icon View"
+        "mini" => "Mini Icon View"
+        _ => "Column View"
+    }
+    if layout.navigator { "{label} with Navigator" } else { label }
+}

@@ -16,13 +16,23 @@ use std::{
     time::Instant,
 };
 
-use olo_protocol::{Event, EventKind, Frame, ImageFormat, OutputConfig, Reply, Request, SyntheticEvent, WindowId};
+use olo_protocol::{Event, EventKind, Frame, ImageFormat, OutputConfig, Reply, Request, SyntheticEvent, WindowId, recording::CONTROLS_NAMESPACE};
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
-    protocol::{wl_buffer, wl_callback, wl_compositor, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface},
+    protocol::{wl_buffer, wl_callback, wl_compositor, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface},
+};
+use wayland_protocols::wp::color_management::v1::client::{
+    wp_color_management_surface_v1::WpColorManagementSurfaceV1,
+    wp_color_manager_v1::{Primaries, RenderIntent, TransferFunction, WpColorManagerV1},
+    wp_image_description_creator_params_v1::WpImageDescriptionCreatorParamsV1,
+    wp_image_description_v1::WpImageDescriptionV1,
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols::xdg::toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1, xdg_toplevel_icon_v1::XdgToplevelIconV1};
+use wayland_protocols_wlr::layer_shell::v1::client::{
+    zwlr_layer_shell_v1::{Layer, ZwlrLayerShellV1},
+    zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
+};
 
 use wayland_protocols::ext::{
     foreign_toplevel_list::v1::client::{ext_foreign_toplevel_handle_v1 as handle, ext_foreign_toplevel_list_v1 as list},
@@ -64,6 +74,19 @@ impl Server {
         windows.into_iter().find(|w| w.app_id == app_id).unwrap_or_else(|| panic!("no window {app_id}")).id
     }
 
+    /// Put window `id` in the middle of the display.
+    fn centre_window(&self, id: WindowId) {
+        let Reply::Windows { windows } = self.request(&Request::ListWindows) else { panic!("no windows") };
+        let frame = windows.into_iter().find(|w| w.id == id).and_then(|w| w.frame).expect("the window's frame");
+        self.ask(Request::Place { id, frame: Frame { x: (1280 / self.scale() - frame.width) / 2, y: (800 / self.scale() - frame.height) / 2, ..frame } });
+    }
+
+    /// How many pictures app_server has drawn since the last call.
+    fn draws(&self) -> u32 {
+        let Reply::Timings { timings } = self.request(&Request::Timings { quiet: true }) else { panic!("no timings") };
+        timings.phases.iter().find(|p| p.name == "draws").map_or(0, |p| p.count)
+    }
+
     fn scale(&self) -> i32 {
         let Reply::Outputs { outputs } = self.request(&Request::Outputs) else { panic!("no outputs") };
         let scale = outputs.first().expect("a display").scale;
@@ -95,6 +118,10 @@ struct Client {
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
     icons: Option<XdgToplevelIconManagerV1>,
+    layers: Option<ZwlrLayerShellV1>,
+    layer_configured: bool,
+    colors: Option<WpColorManagerV1>,
+    subsurfaces: Option<wl_subcompositor::WlSubcompositor>,
     wm: Option<xdg_wm_base::XdgWmBase>,
     /// Each window's states as its last configure said them: whether it
     /// is out of sight.
@@ -120,7 +147,10 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "xdg_toplevel_icon_manager_v1" => c.icons = Some(registry.bind(name, 1, qh, ())),
                 "ext_output_image_capture_source_manager_v1" => c.displays = Some(registry.bind(name, 1, qh, ())),
                 "wl_seat" => c.seat = Some(registry.bind(name, 1, qh, ())),
+                "zwlr_layer_shell_v1" => c.layers = Some(registry.bind(name, 1, qh, ())),
                 "wl_shm" => c.shm = Some(registry.bind(name, 1, qh, ())),
+                "wl_subcompositor" => c.subsurfaces = Some(registry.bind(name, 1, qh, ())),
+                "wp_color_manager_v1" => c.colors = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => {
                     assert!(version >= 6, "app_server offers xdg_wm_base version {version}, without `suspended`");
                     c.wm = Some(registry.bind(name, c.version, qh, ()));
@@ -210,6 +240,15 @@ impl Dispatch<xdg_surface::XdgSurface, usize> for Client {
     }
 }
 
+impl Dispatch<ZwlrLayerSurfaceV1, ()> for Client {
+    fn event(c: &mut Self, layer: &ZwlrLayerSurfaceV1, event: zwlr_layer_surface_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
+            layer.ack_configure(serial);
+            c.layer_configured = true;
+        }
+    }
+}
+
 struct NextFrame;
 impl Dispatch<wl_callback::WlCallback, NextFrame> for Client {
     fn event(c: &mut Self, _: &wl_callback::WlCallback, _: wl_callback::Event, _: &NextFrame, _: &Connection, _: &QueueHandle<Self>) {
@@ -227,11 +266,18 @@ impl Dispatch<wl_callback::WlCallback, ()> for Client {
 
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore wl_shm::WlShm);
+delegate_noop!(Client: ignore ZwlrLayerShellV1);
 delegate_noop!(Client: ignore XdgToplevelIconManagerV1);
 delegate_noop!(Client: ignore XdgToplevelIconV1);
 delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Client: ignore wl_buffer::WlBuffer);
 delegate_noop!(Client: ignore wl_surface::WlSurface);
+delegate_noop!(Client: ignore wl_subcompositor::WlSubcompositor);
+delegate_noop!(Client: ignore wl_subsurface::WlSubsurface);
+delegate_noop!(Client: ignore WpColorManagerV1);
+delegate_noop!(Client: ignore WpColorManagementSurfaceV1);
+delegate_noop!(Client: ignore WpImageDescriptionCreatorParamsV1);
+delegate_noop!(Client: ignore WpImageDescriptionV1);
 
 struct Window {
     surface: wl_surface::WlSurface,
@@ -252,6 +298,9 @@ struct App {
 
 /// Each window's size, in points.
 const SIZE: (i32, i32) = (320, 240);
+
+/// A red (blue, green, red) for the tests of colours.
+const RED: [u8; 3] = [60, 60, 200];
 
 fn centre(file: &File, (w, h): (i32, i32)) -> [u8; 3] {
     let mut bgr = [0; 3];
@@ -305,11 +354,61 @@ impl App {
         n
     }
 
+    /// Show a recording's controls, grey, in the middle of the display.
+    fn recording_controls(&mut self, server: &Server) -> (wl_surface::WlSurface, ZwlrLayerSurfaceV1) {
+        let qh = self.queue.handle();
+        let (w, h) = (SIZE.0 / 2, SIZE.1 / 2);
+        let surface = self.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let layer = self.client.layers.as_ref().unwrap().get_layer_surface(&surface, None, Layer::Overlay, CONTROLS_NAMESPACE.into(), &qh, ());
+        layer.set_size(w as u32, h as u32);
+        surface.set_buffer_scale(self.scale);
+        surface.commit();
+        self.client.layer_configured = false;
+        self.pump_until("the controls' configure", |c| c.layer_configured);
+        let (w, h) = (w * self.scale, h * self.scale);
+        let (buffer, file) = self.buffer(server, w, h);
+        file.write_all_at(&vec![0x80; (w * h * 4) as usize], 0).unwrap();
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        buffer.destroy();
+        self.sync();
+        (surface, layer)
+    }
+
     fn share(&mut self, source: Source) -> session::ExtImageCopyCaptureSessionV1 {
         let session = self.client.copier.as_ref().unwrap().create_session(&source, copy::Options::empty(), &self.queue.handle(), ());
         source.destroy();
         self.pump_until("the share's buffer size", |c| c.size.is_some());
         session
+    }
+
+    /// A window's worth of `RED`.
+    fn red(&self, server: &Server) -> wl_buffer::WlBuffer {
+        let (w, h) = (SIZE.0 * self.scale, SIZE.1 * self.scale);
+        let (buffer, file) = self.buffer(server, w, h);
+        file.write_all_at(&[RED[0], RED[1], RED[2], 255].repeat((w * h) as usize), 0).unwrap();
+        buffer
+    }
+
+    /// Draw a whole window from `buffer`.
+    fn show(&self, surface: &wl_surface::WlSurface, buffer: &wl_buffer::WlBuffer) {
+        surface.attach(Some(buffer), 0, 0);
+        surface.damage_buffer(0, 0, SIZE.0 * self.scale, SIZE.1 * self.scale);
+        surface.commit();
+    }
+
+    fn describe(&self, transfer: TransferFunction, primaries: Primaries) -> WpImageDescriptionV1 {
+        let qh = self.queue.handle();
+        let creator = self.client.colors.as_ref().unwrap().create_parametric_creator(&qh, ());
+        creator.set_tf_named(transfer);
+        creator.set_primaries_named(primaries);
+        creator.create(&qh, ())
+    }
+
+    fn share_display(&mut self) -> session::ExtImageCopyCaptureSessionV1 {
+        let source = self.client.displays.as_ref().unwrap().create_source(self.client.output.as_ref().unwrap(), &self.queue.handle(), ());
+        self.client.size = None;
+        self.share(source)
     }
 
     fn share_window(&mut self, server: &Server, app_id: &str) -> session::ExtImageCopyCaptureSessionV1 {
@@ -362,9 +461,11 @@ impl App {
 
     /// A buffer for a frame of a share, and its pixels' file.
     fn buffer(&self, server: &Server, w: i32, h: i32) -> (wl_buffer::WlBuffer, File) {
+        self.buffer_in(pixels(server, w * h * 4, false), w, h)
+    }
+
+    fn buffer_in(&self, file: File, w: i32, h: i32) -> (wl_buffer::WlBuffer, File) {
         let qh = self.queue.handle();
-        let file = tempfile::tempfile_in(server.dir.path()).unwrap();
-        file.set_len((w * h * 4) as u64).unwrap();
         let pool = self.client.shm.as_ref().unwrap().create_pool(file.as_fd(), w * h * 4, &qh, ());
         let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, &qh, ());
         pool.destroy();
@@ -500,9 +601,7 @@ fn a_workspace_share_keeps_to_its_workspace_while_the_display_slides() {
     let mut app = App::connect(&server, 6);
     app.open("olo.test.next");
     let id = server.id("olo.test.next");
-    let Reply::Windows { windows } = server.request(&Request::ListWindows) else { panic!("no windows") };
-    let frame = windows.into_iter().find(|w| w.id == id).and_then(|w| w.frame).expect("the window's frame");
-    server.ask(Request::Place { id, frame: Frame { x: (1280 / server.scale() - frame.width) / 2, y: (800 / server.scale() - frame.height) / 2, ..frame } });
+    server.centre_window(id);
     server.move_to(id, 1);
     app.sync();
 
@@ -552,14 +651,280 @@ fn sharing_a_minimized_window_keeps_its_picture_live() {
     app.told(a, true, "the direct share to end");
 }
 
+/// A file for a buffer's pixels. The software renderer reads frames
+/// straight into a sealed one. app_server copies them into an ordinary one.
+fn pixels(server: &Server, len: i32, sealed: bool) -> File {
+    use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
+    let file = if sealed { File::from(memfd_create(c"capture", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING).unwrap()) } else { tempfile::tempfile_in(server.dir.path()).unwrap() };
+    file.set_len(len as u64).unwrap();
+    if sealed {
+        fcntl_add_seals(&file, SealFlags::SHRINK).unwrap();
+    }
+    file
+}
+
+/// The share can read the display's finished picture. A later commit
+/// must reach it even if the screen has yet to draw that commit.
+#[test]
+fn a_screen_share_follows_the_latest_commit() {
+    let server = Server::start();
+    let mut app = App::connect(&server, 6);
+    let window = app.open("olo.test.output");
+    let source = app.client.displays.as_ref().unwrap().create_source(app.client.output.as_ref().unwrap(), &app.queue.handle(), ());
+    let share = app.share(source);
+    let (w, h) = app.client.size.unwrap();
+    let (buffer, file) = app.buffer(&server, w, h);
+    let picture = server.display_picture("HEADLESS-1");
+    app.capture_into(&share, &buffer, None);
+    let mut pixels = vec![0; (w * h * 4) as usize];
+    file.read_exact_at(&mut pixels, 0).unwrap();
+    for (got, shown) in pixels.as_chunks::<4>().0.iter().zip(picture[8..].as_chunks::<4>().0) {
+        assert_eq!([got[2], got[1], got[0]], shown[..3]);
+    }
+    app.paint(window, true);
+    app.capture_into(&share, &buffer, None);
+    let mut changed = vec![0; pixels.len()];
+    file.read_exact_at(&mut changed, 0).unwrap();
+    let white = pixels.as_chunks::<4>().0.iter().zip(changed.as_chunks::<4>().0).filter(|(old, new)| old[..3] == [0; 3] && new[..3] == [255; 3]).count();
+    assert!(white >= (SIZE.0 * SIZE.1 / 2) as usize);
+    share.destroy();
+    buffer.destroy();
+}
+
+/// A recording's controls show on the screen and never in a share of it.
+/// Here they come and go over a window while one share keeps filling the
+/// same buffer. Without them the share reads what the display has drawn
+/// and draws nothing. With them it draws a picture of its own, over one
+/// from before the frames it read from the display.
+#[test]
+fn a_screen_share_leaves_out_a_recordings_controls_as_they_come_and_go() {
+    // (On an agent's screen nothing changes by itself. The others change
+    // a pixel every second, to keep the GPU's memory.)
+    let server = Server::start_with(&[("OLO_SCREEN", "test")]);
+    let mut app = App::connect(&server, 6);
+    let window = app.open("olo.test.output");
+    server.centre_window(server.id("olo.test.output"));
+    let share = app.share_display();
+    let (w, h) = app.client.size.unwrap();
+    let (buffer, file) = app.buffer(&server, w, h);
+    let paint = |app: &mut App, white| {
+        app.paint(window, white);
+        app.sync();
+        server.display_picture("HEADLESS-1")
+    };
+    let [black, white] = [false, true].map(|white| paint(&mut app, white));
+    let mut pixels = vec![0; (w * h * 4) as usize];
+    for (turn, (is_white, controls)) in [(false, false), (true, true), (false, false), (true, false), (false, true), (true, false)].into_iter().enumerate() {
+        let shown = controls.then(|| app.recording_controls(&server));
+        let display = paint(&mut app, is_white);
+        let wanted = if is_white { &white } else { &black };
+        assert_eq!(display != *wanted, controls, "turn {turn}: the controls on the display");
+        server.draws();
+        app.capture_into(&share, &buffer, None);
+        let drawn = server.draws();
+        file.read_exact_at(&mut pixels, 0).unwrap();
+        let same = pixels.as_chunks::<4>().0.iter().zip(wanted[8..].as_chunks::<4>().0).all(|(got, want)| [got[2], got[1], got[0]] == want[..3]);
+        assert!(same, "turn {turn}: the share shows something else");
+        assert_eq!(drawn, u32::from(controls), "turn {turn}: what the share drew");
+        if let Some((surface, layer)) = shown {
+            layer.destroy();
+            surface.destroy();
+        }
+    }
+}
+
+/// What a program says of its colours counts from its next commit, also
+/// one with no new buffer. For a synchronized subsurface that is its
+/// parent's. The display must draw the surface again, a share that waits
+/// for a change must get it, and a new share must not show the old colours.
+#[test]
+fn new_colours_for_the_same_buffer_reach_the_display_and_its_shares() {
+    let server = Server::start_with(&[("OLO_SCREEN", "test")]);
+    let mut app = App::connect(&server, 6);
+    let window = app.open("olo.test.output");
+    server.centre_window(server.id("olo.test.output"));
+    let qh = app.queue.handle();
+    let toplevel = app.windows[window].surface.clone();
+    let child = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+    child.set_buffer_scale(app.scale);
+    let red = app.red(&server);
+    app.show(&toplevel, &red);
+    let colors = app.client.colors.clone().unwrap();
+    let [hdr, wide] = [TransferFunction::St2084Pq, TransferFunction::Gamma22].map(|transfer| app.describe(transfer, Primaries::Bt2020));
+
+    let share = app.share_display();
+    let (sw, sh) = app.client.size.unwrap();
+    let (buffer, pixels) = app.buffer(&server, sw, sh);
+    let mut viewer = App::connect(&server, 6);
+    for surface in [&toplevel, &child] {
+        let _subsurface = (surface == &child).then(|| {
+            let sub = app.client.subsurfaces.as_ref().unwrap().get_subsurface(&child, &toplevel, &qh, ());
+            app.show(&child, &red);
+            toplevel.commit();
+            sub
+        });
+        app.sync();
+        server.display_picture("HEADLESS-1");
+        app.capture_into(&share, &buffer, None);
+        let mut before = centre(&pixels, (sw, sh));
+        assert_eq!(before, RED);
+        let color = colors.get_surface(surface, &qh, ());
+        for (says, description) in [("HDR", Some(&hdr)), ("a wide gamut", Some(&wide)), ("nothing", None)] {
+            let what = format!("the {} says {says}", if surface == &child { "subsurface" } else { "window" });
+            let waiting = share.create_frame(&qh, ());
+            waiting.attach_buffer(&buffer);
+            (app.client.ready, app.client.failed) = (false, None);
+            waiting.capture();
+            app.sync();
+            assert!(!app.client.ready, "{what}: nothing has changed yet");
+
+            match description {
+                Some(description) => color.set_image_description(description, RenderIntent::Perceptual),
+                None => color.unset_image_description(),
+            }
+            surface.commit();
+            if surface == &child {
+                toplevel.commit();
+            }
+            app.sync();
+            // (A new share of the window alone always draws it.)
+            let alone = viewer.share_window(&server, "olo.test.output");
+            let now = viewer.centre_pixel(&server, &alone);
+            alone.destroy();
+            assert_ne!(now, before, "{what}: its colours");
+
+            app.captured().unwrap();
+            waiting.destroy();
+            assert_eq!(centre(&pixels, (sw, sh)), now, "{what}: the share that waited");
+
+            server.display_picture("HEADLESS-1");
+            let new = viewer.share_display();
+            server.draws();
+            let shown = viewer.centre_pixel(&server, &new);
+            let drawn = server.draws();
+            new.destroy();
+            assert_eq!((shown, drawn), (now, 0), "{what}: a new share, read from the display");
+            before = now;
+        }
+        color.destroy();
+    }
+}
+
+/// What a program does with a synchronized subsurface's colours.
+#[derive(Clone, Copy)]
+enum Does {
+    SaysHdr,
+    Unsets,
+    Destroys,
+    CommitsChild,
+    CommitsParent,
+}
+use Does::*;
+
+/// `RED`'s numbers taken as HDR (PQ in BT.2020), on an sRGB display: more
+/// red than it has, and less than none of the others.
+const HDR_RED: [u8; 3] = [0, 0, 255];
+
+/// After each step the display, a fresh drawing of the window and a share
+/// that waits for a change must show its colour. If that is the colour
+/// from before, the share must still wait.
+fn check_subsurface_colours(steps: &[(&[Does], [u8; 3])]) {
+    let server = Server::start_with(&[("OLO_SCREEN", "test")]);
+    let mut app = App::connect(&server, 6);
+    let window = app.open("olo.test.output");
+    server.centre_window(server.id("olo.test.output"));
+    let qh = app.queue.handle();
+    let parent = app.windows[window].surface.clone();
+    let child = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+    child.set_buffer_scale(app.scale);
+    let _subsurface = app.client.subsurfaces.as_ref().unwrap().get_subsurface(&child, &parent, &qh, ());
+    app.show(&child, &app.red(&server));
+    parent.commit();
+    app.sync();
+    server.display_picture("HEADLESS-1");
+    let hdr = app.describe(TransferFunction::St2084Pq, Primaries::Bt2020);
+    let color = app.client.colors.as_ref().unwrap().get_surface(&child, &qh, ());
+
+    let share = app.share_display();
+    let (w, h) = app.client.size.unwrap();
+    let (buffer, pixels) = app.buffer(&server, w, h);
+    app.capture_into(&share, &buffer, None);
+    let mut before = centre(&pixels, (w, h));
+    assert_eq!(before, RED);
+    let mut viewer = App::connect(&server, 6);
+    let mut waiting = None;
+    for (n, &(does, wanted)) in steps.iter().enumerate() {
+        let frame = waiting.take().unwrap_or_else(|| {
+            let frame = share.create_frame(&qh, ());
+            app.capture(&frame, &buffer);
+            frame
+        });
+        app.sync();
+        assert!(!app.client.ready, "step {n}: nothing has changed yet");
+        for step in does {
+            match step {
+                SaysHdr => color.set_image_description(&hdr, RenderIntent::Perceptual),
+                Unsets => color.unset_image_description(),
+                Destroys => color.destroy(),
+                CommitsChild => child.commit(),
+                CommitsParent => parent.commit(),
+            }
+        }
+        app.sync();
+        let picture = server.display_picture("HEADLESS-1");
+        let at = 8 + ((h / 2 * w + w / 2) * 4) as usize;
+        let display = [picture[at + 2], picture[at + 1], picture[at]];
+        let alone = viewer.share_window(&server, "olo.test.output");
+        let drawn = viewer.centre_pixel(&server, &alone);
+        alone.destroy();
+        assert_eq!([display, drawn], [wanted; 2], "step {n}: the display and a fresh drawing");
+        if wanted == before {
+            app.sync();
+            assert!(!app.client.ready, "step {n}: the share heard of a change");
+            waiting = Some(frame);
+        } else {
+            app.captured().unwrap();
+            frame.destroy();
+            assert_eq!(centre(&pixels, (w, h)), wanted, "step {n}: the share that waited");
+            before = wanted;
+        }
+    }
+}
+
+/// A subsurface's program is still changing it when its parent commits.
+#[test]
+fn a_subsurfaces_new_colours_wait_for_its_own_commit() {
+    check_subsurface_colours(&[(&[SaysHdr, CommitsParent], RED), (&[CommitsChild, CommitsParent], HDR_RED)]);
+}
+
+/// What a subsurface has committed shows with its parent's commit, also
+/// if its program has asked for something else since.
+#[test]
+fn a_subsurfaces_committed_colours_outlast_a_later_change_of_mind() {
+    check_subsurface_colours(&[
+        (&[SaysHdr, CommitsChild, Unsets, CommitsParent], HDR_RED),
+        (&[CommitsChild, CommitsParent], RED),
+        (&[SaysHdr, CommitsChild, Destroys, CommitsParent], HDR_RED),
+        (&[CommitsChild, CommitsParent], RED),
+    ]);
+}
+
 /// The viewer keeps a padded buffer. A small update near the top
 /// and a repair requested elsewhere must both land in the right row.
+/// The renderer reads straight into a sealed pool. The ordinary one comes
+/// after it on the same server, so its copy also shows that the direct
+/// read left the renderer's settings as they were.
 #[test]
 fn a_shared_window_repairs_the_viewers_buffer_alongside_its_own_changes() {
     let server = Server::start();
-    let mut app = App::connect(&server, 6);
-    let a = app.open("olo.test.share");
-    let name = format!("olo-{}", server.id("olo.test.share"));
+    check_padded_capture(&server, true, "olo.test.share.sealed");
+    check_padded_capture(&server, false, "olo.test.share.ordinary");
+}
+
+fn check_padded_capture(server: &Server, sealed: bool, app_id: &str) {
+    let mut app = App::connect(server, 6);
+    let a = app.open(app_id);
+    let name = format!("olo-{}", server.id(app_id));
     app.pump_until("the window's share handle", |c| c.handles.contains_key(&name));
     let qh = app.queue.handle();
     let source = app.client.windows.as_ref().unwrap().create_source(&app.client.handles[&name], &qh, ());
@@ -568,7 +933,7 @@ fn a_shared_window_repairs_the_viewers_buffer_alongside_its_own_changes() {
     assert_eq!((w, h), (SIZE.0 * app.scale, SIZE.1 * app.scale));
     let stride = w * 4 + 16;
     let len = 32 + h * stride;
-    let file = tempfile::tempfile_in(server.dir.path()).unwrap();
+    let file = pixels(server, len, sealed);
     file.write_all_at(&vec![0xaa; len as usize], 0).unwrap();
     let pool = app.client.shm.as_ref().unwrap().create_pool(file.as_fd(), len, &qh, ());
     let buffer = pool.create_buffer(32, w, h, stride, wl_shm::Format::Xrgb8888, &qh, ());
@@ -584,11 +949,11 @@ fn a_shared_window_repairs_the_viewers_buffer_alongside_its_own_changes() {
     // (Written over without a word to app_server, to see what it copies.)
     file.write_all_at(&[0x55; 4], at(w - 1, h - 1)).unwrap();
 
-    // Two otherwise black frames differ in a small square.
+    // Different red and blue values catch a swap on either read path.
     let mut next = vec![0; POOL];
     for y in 16..32 {
         let start = ((y * w + 20) * 4) as usize;
-        next[start..start + 16 * 4].fill(255);
+        next[start..start + 16 * 4].as_chunks_mut().0.fill([0x21, 0x54, 0xb7, 0xff]);
     }
     app.file.write_all_at(&next, POOL as u64).unwrap();
     let paint = |app: &App, offset| {
@@ -601,10 +966,13 @@ fn a_shared_window_repairs_the_viewers_buffer_alongside_its_own_changes() {
     };
     paint(&app, POOL as i32);
     app.capture_into(&share, &buffer, Some((63, 45, 1, 1)));
-    assert_eq!(pixel(24, 18), [255; 3]);
+    assert_eq!(pixel(24, 18), [0x21, 0x54, 0xb7]);
     assert_eq!(pixel(63, 45), [0; 3]);
     assert_eq!(pixel(24, h - 19), [0; 3]);
     assert_eq!(pixel(w, 18), [0xaa; 3], "row padding");
+    let mut prefix = [0; 32];
+    file.read_exact_at(&mut prefix, 0).unwrap();
+    assert_eq!(prefix, [0xaa; 32], "pool offset");
     assert_eq!(pixel(w - 1, h - 1), [0x55; 3], "only the bounds of the damage are copied");
     paint(&app, 0);
     app.capture_into(&share, &buffer, None);
@@ -616,12 +984,89 @@ fn a_shared_window_repairs_the_viewers_buffer_alongside_its_own_changes() {
     let fresh = pool.create_buffer(32, w, h, stride, wl_shm::Format::Argb8888, &qh, ());
     file.write_all_at(&vec![0xaa; len as usize], 0).unwrap();
     app.capture_into(&share, &fresh, None);
-    assert_eq!(pixel(24, 18), [255; 3]);
+    assert_eq!(pixel(24, 18), [0x21, 0x54, 0xb7]);
     assert_eq!(pixel(w - 1, h - 1), [0; 3]);
     fresh.destroy();
     buffer.destroy();
     pool.destroy();
     share.destroy();
+}
+
+/// Three rotating buffers each need the changes since their own last
+/// frame. A repair the viewer requested for one belongs to that one alone.
+/// Sealed and ordinary buffers alternate, so a direct read must pass the
+/// changes on to a copy and the other way round. They then swap places.
+#[test]
+fn returning_an_older_buffer_catches_up_on_the_changes_it_missed() {
+    let server = Server::start();
+    check_rotation(&server, 0, "olo.test.rotate.even");
+    check_rotation(&server, 1, "olo.test.rotate.odd");
+}
+
+/// Every second buffer from `first_sealed` on is sealed.
+fn check_rotation(server: &Server, first_sealed: usize, app_id: &str) {
+    let mut app = App::connect(server, 6);
+    let id = app.open(app_id);
+    let share = app.share_window(server, app_id);
+    let (w, h) = app.client.size.unwrap();
+    let buffers = (0..4).map(|i| app.buffer_in(pixels(server, w * h * 4, i % 2 == first_sealed), w, h)).collect::<Vec<_>>();
+    let at = |x, y| ((y * w + x) * 4) as u64;
+    let pixel = |i: usize, x, y| {
+        let mut bgr = [0; 3];
+        buffers[i].1.read_exact_at(&mut bgr, at(x, y)).unwrap();
+        bgr
+    };
+    let paint = |app: &App, x| {
+        // Each commit adds a white square to the previous picture.
+        let file = tempfile::tempfile_in(server.dir.path()).unwrap();
+        file.set_len((w * h * 4) as u64).unwrap();
+        for left in (16..=x).step_by(32) {
+            for y in 16..24 {
+                file.write_all_at(&[255; 32], at(left, y)).unwrap();
+            }
+        }
+        let qh = app.queue.handle();
+        let pool = app.client.shm.as_ref().unwrap().create_pool(file.as_fd(), w * h * 4, &qh, ());
+        let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, &qh, ());
+        let surface = &app.windows[id].surface;
+        surface.attach(Some(&buf), 0, 0);
+        surface.damage_buffer(x, 16, 8, 8);
+        surface.commit();
+        buf.destroy();
+        pool.destroy();
+    };
+    app.capture_into(&share, &buffers[0].0, None);
+    paint(&app, 16);
+    app.capture_into(&share, &buffers[1].0, None);
+    paint(&app, 48);
+    app.capture_into(&share, &buffers[2].0, None);
+
+    // Sentinels outside the updates reveal a full copy.
+    for (_, file) in &buffers[..2] {
+        file.write_all_at(&[0x55; 4], at(w - 1, h - 1)).unwrap();
+    }
+    paint(&app, 80);
+    app.capture_into(&share, &buffers[0].0, Some((w - 1, h - 1, 1, 1)));
+    assert_eq!(pixel(0, w - 1, h - 1), [0; 3]);
+    paint(&app, 112);
+    app.capture_into(&share, &buffers[1].0, None);
+    for x in [16, 48, 80, 112] {
+        assert_eq!(pixel(1, x, 16), [255; 3]);
+    }
+    assert_eq!(pixel(1, w - 1, h - 1), [0x55; 3]);
+
+    // A fourth buffer evicts the least recently returned one.
+    buffers[2].1.write_all_at(&[0x55; 4], at(w - 1, h - 1)).unwrap();
+    paint(&app, 144);
+    app.capture_into(&share, &buffers[3].0, None);
+    paint(&app, 176);
+    app.capture_into(&share, &buffers[2].0, None);
+    assert_eq!(pixel(2, w - 1, h - 1), [0; 3]);
+    assert_eq!(pixel(2, 176, 16), [255; 3]);
+    share.destroy();
+    for (buffer, _) in buffers {
+        buffer.destroy();
+    }
 }
 
 /// A viewer can use one buffer for two shares, and take back a request
@@ -681,6 +1126,16 @@ fn two_shares_of_one_buffer_keep_their_pictures_apart() {
     paint(&app, b, 0, (8, 8));
     app.capture_into(&shares[b], &one, None);
     assert_eq!(corner(), [0; 3], "B's share left A's picture in the buffer");
+
+    // Repeat while B remembers one as an older buffer.
+    paint(&app, b, 0, (8, 8));
+    app.capture_into(&shares[b], &two, None);
+    paint(&app, a, POOL, (8, 8));
+    app.capture_into(&shares[a], &one, all);
+    assert_eq!(corner(), [255; 3]);
+    paint(&app, b, 0, (8, 8));
+    app.capture_into(&shares[b], &one, None);
+    assert_eq!(corner(), [0; 3], "B reused an older buffer after A wrote it");
 }
 
 /// A frame that fails must not use up the change it was for: the viewer
@@ -864,6 +1319,42 @@ fn asking_twice_for_a_cursors_share_ends_only_that_client() {
     let error = app.conn.protocol_error().expect("a protocol error");
     assert_eq!((error.object_interface.as_str(), error.code), ("ext_image_copy_capture_cursor_session_v1", cursor::Error::DuplicateSession as u32));
     other.sync();
+}
+
+fn rejected_pool_resize(size: i32) {
+    let server = Server::start();
+    let mut other = App::connect(&server, 6);
+    let mut app = App::connect(&server, 6);
+    app.pool.resize(size);
+    assert!(app.queue.roundtrip(&mut app.client).is_err());
+    other.queue.roundtrip(&mut other.client).unwrap_or_else(|e| {
+        let log = std::fs::read_to_string(server.dir.path().join("app_server.log")).unwrap_or_default();
+        panic!("another client lost app_server after a pool resize to {size}: {e}\n{log}");
+    });
+    let error = app.conn.protocol_error().expect("a protocol error for the pool");
+    assert_eq!((error.object_interface.as_str(), error.code), ("wl_shm_pool", wl_shm::Error::InvalidFd as u32));
+}
+
+#[test]
+fn a_zero_shm_pool_size_ends_only_that_client() {
+    rejected_pool_resize(0);
+}
+
+#[test]
+fn a_negative_shm_pool_size_ends_only_that_client() {
+    rejected_pool_resize(-1);
+}
+
+#[test]
+fn a_growing_shm_pool_can_hold_a_buffer_in_the_added_space() {
+    let server = Server::start();
+    let mut app = App::connect(&server, 6);
+    let end = (POOL * 2) as i32;
+    app.file.set_len((end + 4) as u64).unwrap();
+    app.pool.resize(end + 4);
+    let buffer = app.pool.create_buffer(end, 1, 1, 4, wl_shm::Format::Xrgb8888, &app.queue.handle(), ());
+    app.sync();
+    buffer.destroy();
 }
 
 /// Nothing is drawn on a hidden, bare workspace, so only its colour can

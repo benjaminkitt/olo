@@ -1,0 +1,19 @@
+{
+  "again.label": "Again",
+  "again.tip": "Move this card to the back.",
+  "answer.name": "Answer",
+  "cards.name": "Study cards",
+  "complete.content": "All {words} remembered",
+  "complete.name": "Completion",
+  "deck.name": "Spanish phrases",
+  "hint.content": "How do you say this in Spanish?",
+  "progress.content": "{n} of {m} remembered",
+  "progress.name": "Progress",
+  "prompt.name": "Prompt",
+  "remembered.label": "Remembered",
+  "repeat.content": "Choose Restart to practice again.",
+  "restart.label": "Restart",
+  "reveal.label": "Reveal",
+  "reviewed.content": "Reviewed",
+  "up-next.content": "Up next"
+}

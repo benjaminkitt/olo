@@ -415,12 +415,31 @@ impl Identity {
         Self { dev: md.dev(), ino: md.ino(), created: md.created().ok(), changed: (md.ctime(), md.ctime_nsec()) }
     }
 
-    fn at(&self, path: &Path) -> io::Result<bool> {
+    fn at(&self, path: &Path, linked: Option<&LinkedFile>) -> io::Result<bool> {
         match fs::symlink_metadata(path) {
-            Ok(md) => Ok(*self == Self::of(&md)),
+            Ok(md) => Ok(match linked {
+                Some(original) => self.dev == md.dev() && self.ino == md.ino() && self.created.is_some() && self.created == md.created().ok() && *original == LinkedFile::of(&md),
+                None => *self == Self::of(&md),
+            }),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(e),
         }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct LinkedFile {
+    mode: u32,
+    uid: u32,
+    gid: u32,
+    links: u64,
+    size: u64,
+    modified: (i64, i64),
+}
+
+impl LinkedFile {
+    fn of(md: &fs::Metadata) -> Self {
+        Self { mode: md.mode(), uid: md.uid(), gid: md.gid(), links: md.nlink(), size: md.size(), modified: (md.mtime(), md.mtime_nsec()) }
     }
 }
 
@@ -433,17 +452,29 @@ pub struct Receipt {
     info: PathBuf,
     item: Identity,
     record: Identity,
+    linked: Option<Box<LinkedFile>>,
 }
 
 impl Receipt {
     /// Claim only the pair we moved. A missing or replaced entry ends
     /// this Undo step. A busy lock or an I/O error can be tried again.
     pub fn claim(&self) -> io::Result<Option<Claim>> {
-        if !self.item.at(&self.at)? || !self.record.at(&self.info)? {
+        self.claim_with(None)
+    }
+
+    /// Moving another hard link in DiskUsage changes ctime for every name.
+    /// For a multiply linked regular file with a known birth time, check
+    /// the other file attributes instead. The record must still match exactly.
+    pub fn claim_after_link_rename(&self) -> io::Result<Option<Claim>> {
+        self.claim_with(self.linked.as_deref())
+    }
+
+    fn claim_with(&self, linked: Option<&LinkedFile>) -> io::Result<Option<Claim>> {
+        if !self.item.at(&self.at, linked)? || !self.record.at(&self.info, None)? {
             return Ok(None);
         }
         let held = claim(&self.at)?;
-        if held.origin().as_os_str() != self.origin.as_os_str() || Identity::of(&held.record.metadata()?) != self.record || !self.item.at(&self.at)? {
+        if held.origin().as_os_str() != self.origin.as_os_str() || Identity::of(&held.record.metadata()?) != self.record || !self.item.at(&self.at, linked)? {
             return Ok(None);
         }
         Ok(Some(held))
@@ -464,11 +495,13 @@ pub fn move_to_trash_recorded(trash: &Path, from: &Path, origin: &Path, mut chec
     fs::create_dir_all(trash.join("info"))?;
     let _held = hold_folders(&File::open(trash)?, Folders::Stay, &mut check)?;
     let (slot, there, published) = place(trash, from, name, &origin, check, move_into)?;
-    let item = Identity::of(&published.metadata()?);
+    let metadata = published.metadata()?;
+    let item = Identity::of(&metadata);
     if item != Identity::of(&there) {
         return Err(io::Error::new(io::ErrorKind::NotFound, "the item moved to the Trash is gone"));
     }
-    Ok(Receipt { origin, at: slot.target, info: slot.info, item, record: Identity::of(&slot.record.metadata()?) })
+    let linked = (metadata.is_file() && metadata.nlink() > 1 && item.created.is_some()).then(|| Box::new(LinkedFile::of(&metadata)));
+    Ok(Receipt { origin, at: slot.target, info: slot.info, item, record: Identity::of(&slot.record.metadata()?), linked })
 }
 
 fn place<T>(

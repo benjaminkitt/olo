@@ -1,0 +1,876 @@
+//! A checked otalk view in a native Olo window. The looper owns the
+//! children and the event queue. It lends the VM to one worker at a time.
+
+#![forbid(unsafe_code)]
+
+mod access;
+pub mod agent;
+mod assets;
+mod author;
+mod bridge;
+mod catalog;
+mod controls;
+mod drafts;
+mod editor;
+mod files;
+mod inputs;
+mod opening;
+mod permissions;
+mod table;
+mod timing;
+mod tones;
+mod worker;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicBool, mpsc},
+};
+
+pub use access::AccessRequest;
+pub use author::preview_controls;
+use bridge::{Message, Snapshot, Window};
+use olo_kit::{Proxy, WindowHandle, WindowOptions, instance};
+pub use opening::opening_size;
+use otalk_sandbox::{PendingWindow, Runtime};
+use serde_json::Value;
+
+/// The host can use an empty worker that started while the publisher
+/// saved the decision. This value is consumed on a build thread.
+#[derive(Default)]
+pub struct WindowStart {
+    pub cancel: Arc<AtomicBool>,
+    pub pending: Option<PendingWindow>,
+    pub display: Option<otalk_runtime::WindowDisplay>,
+}
+
+type Build = Arc<dyn Fn(WindowStart) -> anyhow::Result<Runtime> + Send + Sync>;
+type Import = Arc<dyn Fn(u64, &mut Runtime) -> anyhow::Result<()> + Send + Sync>;
+type Rendered = Arc<dyn Fn(&str, bool) + Send + Sync>;
+
+/// A local request contains only the author's words, the selected rule
+/// and the revision against which an answer must be checked.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ChangeRequest {
+    pub id: String,
+    pub base: String,
+    pub rule: Option<String>,
+    pub text: String,
+}
+
+/// The host resolves the opaque operation again at confirmation time.
+#[derive(Clone, Debug)]
+pub struct Permission {
+    pub label: String,
+    pub operation: String,
+}
+
+/// The trusted desktop owns the preview and confirmation windows.
+/// The kit runs these calls outside the editor and app loopers.
+pub trait TrustedHost: Send + Sync {
+    fn compare(&self, draft: &str) -> anyhow::Result<String>;
+    /// Use the same example records as Compare, even when someone has
+    /// edited their local copy of those records.
+    fn review_example(&self) -> anyhow::Result<otalk_check::Fixture> {
+        Ok(otalk_check::Fixture::default())
+    }
+    fn stop_preview(&self, screen: &str) -> anyhow::Result<()>;
+    fn permissions(&self) -> anyhow::Result<Vec<Permission>>;
+    /// Open a separate protected confirmation for either decision.
+    fn review(&self, operation: &str, revoke: bool) -> anyhow::Result<()>;
+    /// Post a new request, or get the checked draft ID for a prior one.
+    fn ask(&self, request: &ChangeRequest) -> anyhow::Result<Option<String>>;
+    fn choose_agent(&self, _request: &ChangeRequest, _cancel: &AtomicBool) -> anyhow::Result<()> {
+        anyhow::bail!("This host can only save requests here.")
+    }
+    /// Prepare the agent folder and editable prompt on a worker. Hosts
+    /// with a separate agent picker can handle the request themselves.
+    fn agent_request(&self, request: &ChangeRequest, cancel: &AtomicBool) -> anyhow::Result<Option<agent::Request>> {
+        self.choose_agent(request, cancel)?;
+        Ok(None)
+    }
+    fn new_app(&self) -> anyhow::Result<()> {
+        anyhow::bail!("This host can’t open New App.")
+    }
+}
+
+/// A request for an operation in one revision. The window checks its
+/// current declaration before asking the host to consume a grant. Without
+/// a selector, the first open window receives the request.
+pub struct Offer {
+    pub caller: String,
+    pub window: Option<u64>,
+    pub revision: String,
+    pub acts: bool,
+    pub action: String,
+    pub args: Vec<Value>,
+    pub authorize: Box<dyn FnOnce() -> Result<(), String> + Send>,
+    pub reply: mpsc::Sender<Result<Value, String>>,
+}
+
+/// One request from the package broker. After every window drains its
+/// current turn, the broker may publish the receipt. A closed channel
+/// abandons this request. `complete` reports the result of staging the
+/// published revision in all the windows. `resume` releases the queues
+/// once every other host has reported its result too.
+pub struct Barrier {
+    pub ready: mpsc::Sender<Result<(), String>>,
+    pub published: mpsc::Receiver<Result<(), String>>,
+    pub complete: mpsc::Sender<Result<(), String>>,
+    pub resume: mpsc::Receiver<Result<(), String>>,
+}
+
+/// Configuration for one registered app and its windows.
+pub struct Desktop {
+    options: Options,
+    offers: Option<mpsc::Receiver<Offer>>,
+    barriers: Option<mpsc::Receiver<Barrier>>,
+    files: Vec<PathBuf>,
+}
+
+/// A live sample with its own controls and sandbox worker. The parent
+/// keeps the previous child until the replacement has opened.
+pub struct EmbeddedPreview(olo_kit::Child<Window>);
+
+impl EmbeddedPreview {
+    /// Lay out the replacement at its final size. The empty child measures
+    /// the available space behind the previous, still interactive sample.
+    pub fn preparing(&self, previous: Option<&Self>) -> olo_kit::Element {
+        Self::surface(previous, Some(self))
+    }
+
+    /// A result for the current layout is available. It can be a build error.
+    pub fn ready<V: olo_kit::View>(&self, cx: &olo_kit::Cx<V>) -> bool {
+        self.0.read(cx).sample_ready()
+    }
+
+    /// Call after layout, while the pane is visible. None means the pane
+    /// changed size in the meantime and its next result is still pending.
+    pub fn present<V: olo_kit::View>(&self, cx: &mut olo_kit::Cx<V>) -> Option<Result<(), String>> {
+        self.0.update(cx, Window::show_sample)
+    }
+
+    pub fn body(&self) -> olo_kit::Element {
+        Self::surface(Some(self), None)
+    }
+
+    fn surface(current: Option<&Self>, pending: Option<&Self>) -> olo_kit::Element {
+        use olo_kit::{InteractiveElement as _, ParentElement as _, Styled as _, canvas, div, metrics as m, px, style, theme};
+        let frame = canvas(|g, b| style::sunken(g, style::snap(g, b), &theme::palette(), false)).absolute().inset_0();
+        let slot = || div().absolute().inset(px(m::TIGHT)).overflow_hidden();
+        let mut panel = div().relative().flex_1().min_w_0().min_h_0().overflow_hidden().bg(style::c(theme::palette().panel_background)).child(frame);
+        if let Some(next) = pending {
+            panel = panel.child(slot().id("preview-measure").child(&next.0));
+        }
+        if let Some(shown) = current {
+            panel = panel.child(slot().id("preview-app").child(&shown.0));
+        }
+        panel
+    }
+}
+
+/// The desktop picks a native foundation after checking the installed
+/// base. A package cannot request one by naming a control or app.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Foundation {
+    #[default]
+    None,
+    Files,
+    Storage,
+    Activity,
+    Capture,
+    Calculator,
+}
+
+pub fn prepare_folder_previews() {
+    olo_tracker::HostedFolders::prepare_previews();
+}
+
+struct Options {
+    foundation: Foundation,
+    native_base: Option<otalk_package::Package>,
+    assets: Option<Arc<assets::Files>>,
+    app_id: String,
+    title: String,
+    size: (f32, f32),
+    build: Build,
+    clock: Option<(i64, std::time::Instant)>,
+    drafts: Option<PathBuf>,
+    protection: drafts::Protection,
+    revisions: Option<(PathBuf, Build)>,
+    installation: Option<(otalk_package::Registry, String)>,
+    refresh: Option<PathBuf>,
+    subscription: Option<(PathBuf, String)>,
+    inspection: Option<PathBuf>,
+    authoring: Option<(PathBuf, String)>,
+    trusted: Option<Arc<dyn TrustedHost>>,
+    access: Option<Arc<access::Hooks>>,
+    import: Option<Import>,
+    rendered: Option<Rendered>,
+    private: bool,
+    preview: bool,
+    embedded: bool,
+    timings: Option<PathBuf>,
+}
+
+impl Desktop {
+    /// Supply a fresh VM with its host attached. The desktop calls open
+    /// once for a new window and restores a saved window without replaying it.
+    pub fn new<R: Into<Runtime>>(app_id: &str, title: &str, build: impl Fn() -> anyhow::Result<R> + Send + Sync + 'static) -> Self {
+        Self::cancellable(app_id, title, move |_| build())
+    }
+
+    /// Pass the window's cancellation flag to the VM before it evaluates
+    /// initializers or waits for a provider.
+    pub fn cancellable<R: Into<Runtime>>(app_id: &str, title: &str, build: impl Fn(Arc<AtomicBool>) -> anyhow::Result<R> + Send + Sync + 'static) -> Self {
+        Self::with_start(app_id, title, move |start| build(start.cancel))
+    }
+
+    /// Supply the measured size and palette when building the first window.
+    pub fn with_start<R: Into<Runtime>>(app_id: &str, title: &str, build: impl Fn(WindowStart) -> anyhow::Result<R> + Send + Sync + 'static) -> Self {
+        Self {
+            options: Options {
+                foundation: Foundation::None,
+                native_base: None,
+                assets: None,
+                app_id: app_id.into(),
+                title: title.into(),
+                size: (700.0, 520.0),
+                build: Arc::new(move |start| build(start).map(Into::into)),
+                clock: None,
+                drafts: None,
+                protection: drafts::Protection::default(),
+                revisions: None,
+                installation: None,
+                refresh: None,
+                subscription: None,
+                inspection: None,
+                authoring: None,
+                trusted: None,
+                access: None,
+                import: None,
+                rendered: None,
+                private: false,
+                preview: false,
+                embedded: false,
+                timings: None,
+            },
+            offers: None,
+            barriers: None,
+            files: vec![],
+        }
+    }
+
+    pub fn foundation(mut self, foundation: Foundation, base: otalk_package::Package) -> Self {
+        self.options.foundation = foundation;
+        self.options.native_base = Some(base);
+        self
+    }
+
+    /// Supply the effective package assets for a standalone preview or a
+    /// safe launch. Installed windows use the assets of their own revision.
+    pub fn assets(mut self, files: BTreeMap<String, Vec<u8>>) -> Self {
+        self.options.assets = Some(Arc::new(files));
+        self
+    }
+
+    pub fn size(mut self, width: f32, height: f32) -> Self {
+        self.options.size = (width, height);
+        self
+    }
+
+    pub fn drafts(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.options.drafts = Some(dir.into());
+        self
+    }
+
+    /// A host can recover legacy app data for a fresh ordinary window.
+    /// The callback runs on the worker after the access check. A saved
+    /// window, a live revision transfer or a revoked grant skips it.
+    pub fn import_window(mut self, import: impl Fn(u64, &mut Runtime) -> anyhow::Result<()> + Send + Sync + 'static) -> Self {
+        self.options.import = Some(Arc::new(import));
+        self
+    }
+
+    /// Watch the registry's active revision file. Each window builds a
+    /// candidate in parallel with input and transfers its latest state.
+    pub fn revisions<R: Into<Runtime>>(self, path: impl Into<PathBuf>, build: impl Fn() -> anyhow::Result<R> + Send + Sync + 'static) -> Self {
+        self.cancellable_revisions(path, move |_| build())
+    }
+
+    /// A candidate can prepare while the current window is still editing.
+    /// Cancelling its build leaves that window's VM running.
+    pub fn cancellable_revisions<R: Into<Runtime>>(mut self, path: impl Into<PathBuf>, build: impl Fn(Arc<AtomicBool>) -> anyhow::Result<R> + Send + Sync + 'static) -> Self {
+        self.options.revisions = Some((path.into(), Arc::new(move |start| build(start.cancel).map(Into::into))));
+        self.options.installation = None;
+        self
+    }
+
+    /// Every installed window follows its receipt, including settings
+    /// changes in a private window with no authoring controls. Ordinary
+    /// windows can start an empty process while the publisher saves.
+    pub fn sandboxed_revisions(mut self, registry: &otalk_package::Registry, app: &str, build: impl Fn(WindowStart) -> anyhow::Result<Runtime> + Send + Sync + 'static) -> anyhow::Result<Self> {
+        self.options.revisions = Some((registry.active_path(app)?, Arc::new(build)));
+        self.options.installation = Some((registry.clone(), app.into()));
+        Ok(self)
+    }
+
+    pub fn rendered(mut self, callback: impl Fn(&str, bool) + Send + Sync + 'static) -> Self {
+        self.options.rendered = Some(Arc::new(callback));
+        self
+    }
+
+    /// Open the caller's selected files in the first new window. The
+    /// process receiving a forwarded launch gets the same selection.
+    pub fn open_files(mut self, paths: Vec<PathBuf>) -> Self {
+        self.files = paths;
+        self
+    }
+
+    pub fn offers(mut self, requests: mpsc::Receiver<Offer>) -> Self {
+        self.offers = Some(requests);
+        self
+    }
+
+    pub fn barriers(mut self, requests: mpsc::Receiver<Barrier>) -> Self {
+        self.barriers = Some(requests);
+        self
+    }
+
+    pub fn refresh_on(mut self, path: impl Into<PathBuf>) -> Self {
+        self.options.refresh = Some(path.into());
+        self
+    }
+
+    pub fn subscribe(mut self, socket_path: impl Into<PathBuf>, app_id: &str) -> Self {
+        self.options.subscription = Some((socket_path.into(), app_id.into()));
+        self
+    }
+
+    pub fn clock(mut self, millis: i64) -> Self {
+        self.options.clock = Some((millis, std::time::Instant::now()));
+        self
+    }
+
+    pub fn authoring(mut self, profile: impl Into<PathBuf>, app_id: &str) -> Self {
+        self.options.authoring = Some((profile.into(), app_id.into()));
+        self
+    }
+
+    pub fn trusted_host(mut self, host: impl TrustedHost + 'static) -> Self {
+        self.options.trusted = Some(Arc::new(host));
+        self
+    }
+
+    /// Ask the host which records this window needs. The host opens a
+    /// protected review when the user chooses Review Access. Both calls
+    /// run outside the window looper and the app's script.
+    pub fn access(mut self, check: impl Fn() -> anyhow::Result<Option<AccessRequest>> + Send + Sync + 'static, review: impl Fn(&AccessRequest) -> anyhow::Result<()> + Send + Sync + 'static) -> Self {
+        self.options.access = Some(Arc::new(access::Hooks { check: Box::new(check), review: Some(Box::new(review)) }));
+        self
+    }
+
+    /// Private and safe windows can retry without asking for new grants.
+    pub fn access_check(mut self, check: impl Fn() -> anyhow::Result<Option<AccessRequest>> + Send + Sync + 'static) -> Self {
+        self.options.access = Some(Arc::new(access::Hooks { check: Box::new(check), review: None }));
+        self
+    }
+
+    /// Capture one compositor sight mark per activated revision. Each
+    /// window keeps its last measurement in window-<id>.json and up to
+    /// 100,000 worker turn timings in jobs-<id>.jsonl.
+    pub fn timings(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.options.timings = Some(dir.into());
+        self
+    }
+
+    pub fn inspection(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.options.inspection = Some(dir.into());
+        self
+    }
+
+    /// Suppress tree inspection, authoring, private draft files and state
+    /// transfer to a replacement process.
+    pub fn private(mut self, private: bool) -> Self {
+        self.options.private = private;
+        self
+    }
+
+    /// Keep the fixture's simulated file panels and data. The ordinary
+    /// Olo tree stays available for driving the example on an Agent Screen.
+    pub fn preview(mut self) -> Self {
+        self.options.preview = true;
+        self
+    }
+
+    /// Prepare a synthetic preview for a trusted parent. Use
+    /// [`EmbeddedPreview::preparing`] until [`EmbeddedPreview::present`]
+    /// succeeds, then show [`EmbeddedPreview::body`]. A hidden pane waits
+    /// for layout without starting a worker or taking the keyboard.
+    pub fn embed<V: olo_kit::View>(mut self, on_frame: impl Fn(&mut V, &Result<(), String>, &mut olo_kit::Cx<V>) + 'static, cx: &mut olo_kit::Cx<V>) -> EmbeddedPreview {
+        self.isolate_preview();
+        self.options.preview = true;
+        self.options.embedded = true;
+        let options = Arc::new(self.options);
+        let child = cx.new_view(move |cx| Window::new(1, options, olo_kit::proxy(), None, cx));
+        cx.subscribe(&child, on_frame);
+        EmbeddedPreview(child)
+    }
+
+    fn isolate_preview(&mut self) {
+        self.files.clear();
+        self.offers = None;
+        self.barriers = None;
+        let options = &mut self.options;
+        options.foundation = Foundation::None;
+        options.native_base = None;
+        options.drafts = None;
+        options.revisions = None;
+        options.installation = None;
+        options.refresh = None;
+        options.subscription = None;
+        options.authoring = None;
+        options.trusted = None;
+        options.access = None;
+        options.import = None;
+        options.inspection = None;
+        options.timings = None;
+        options.rendered = None;
+    }
+
+    pub fn run(self) {
+        let args: Vec<_> = self.files.iter().filter_map(|path| path.to_str().map(str::to_owned)).collect();
+        if !self.options.preview && instance::forward(&self.options.app_id, &args) {
+            return;
+        }
+        self.run_local();
+    }
+
+    /// The host has already tried forwarding this launch and holds the
+    /// app's exclusive registration for live changes.
+    pub fn run_local(mut self) {
+        let preview = self.options.preview;
+        if preview {
+            self.isolate_preview();
+        }
+        if self.options.private || self.options.installation.is_none() {
+            self.options.foundation = Foundation::None;
+            self.options.native_base = None;
+        }
+        let options = Arc::new(self.options);
+        let id = options.app_id.clone();
+        match options.foundation {
+            Foundation::Storage => olo_kit::keys::use_command_profile("olo.disk-usage"),
+            Foundation::Files => olo_kit::keys::use_command_profile("olo.tracker"),
+            Foundation::Activity => olo_kit::keys::use_command_profile("olo.activity"),
+            Foundation::Calculator => olo_kit::keys::use_command_profile("olo.deskcalc"),
+            _ => {}
+        }
+        olo_kit::app_menu::set_app_name(options.title.clone());
+        olo_kit::run(&id, |app| {
+            let proxy = olo_kit::proxy();
+            let mut folders = (options.foundation == Foundation::Files).then(olo_tracker::HostedFolders::new);
+            if folders.is_some() {
+                olo_kit::upgrade_waits_while(olo_tracker::HostedFolders::busy);
+            }
+            let mut activity = (options.foundation == Foundation::Activity).then(olo_activity::HostedActivity::new);
+            let mut hub = Hub::new(options, proxy.clone());
+            if let Some(barriers) = self.barriers {
+                let to = proxy.clone();
+                std::thread::spawn(move || {
+                    for request in barriers {
+                        to.send(HubEvent::Barrier(request));
+                    }
+                });
+            }
+            if let Some(offers) = self.offers {
+                std::thread::spawn(move || {
+                    for offer in offers {
+                        proxy.send(offer);
+                    }
+                });
+            }
+            let saved = if preview {
+                vec![]
+            } else {
+                let options = Arc::downgrade(&hub.options);
+                olo_kit::on_upgrade(move |windows| options.upgrade()?.handoff(windows));
+                olo_kit::restored_state().and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()).unwrap_or_default()
+            };
+            for data in saved {
+                if let Ok(snapshot) = serde_json::from_str::<Snapshot>(&data)
+                    && snapshot.app == id
+                    && snapshot.version == 1
+                    && !hub.options.private
+                {
+                    hub.open(Some(snapshot));
+                } else if let Ok(work) = serde_json::from_str::<author::Work>(&data)
+                    && hub.options.authoring.as_ref().is_some_and(|(_, id)| id == &work.app)
+                {
+                    hub.author("otalk-source", Some(work));
+                }
+            }
+            if hub.windows.is_empty() {
+                hub.launch(self.files);
+            }
+            olo_kit::message_handler(app, move |message, _| {
+                if let Some(launch) = message.downcast_ref::<instance::Launch>() {
+                    hub.launch(launch.args.iter().map(PathBuf::from).filter(|path| path.is_absolute()).collect());
+                } else if message.is::<HubEvent>() {
+                    hub.event(*message.downcast::<HubEvent>().unwrap());
+                } else if message.is::<Offer>() {
+                    hub.offer(*message.downcast::<Offer>().unwrap());
+                } else if let Some(folders) = &mut folders {
+                    folders.message(message);
+                } else if let Some(activity) = &mut activity {
+                    activity.message(message);
+                }
+            });
+            if !preview {
+                instance::listen(&id, olo_kit::proxy());
+            }
+        });
+    }
+}
+
+enum HubEvent {
+    OpenFolder(String),
+    New,
+    Author(String),
+    Closed(u64),
+    Refresh,
+    Changed,
+    Barrier(Barrier),
+    Ready { window: u64, turn: u64 },
+    Published(u64, Result<(), String>),
+    Resume(u64, Result<(), String>),
+    Staged { window: u64, turn: u64, revision: Result<String, String> },
+    Cancel(u64),
+}
+
+// No looper waits for another. Once a window votes, later actions queue
+// behind the decision. If a window goes away, the rest can still vote.
+struct Decision {
+    waiting: BTreeSet<u64>,
+    revision: Option<String>,
+    broker: Option<Broker>,
+}
+
+struct Broker {
+    ready: Option<mpsc::Sender<Result<(), String>>>,
+    complete: Option<mpsc::Sender<Result<(), String>>>,
+    published: bool,
+    restoring: bool,
+    failed: Option<String>,
+}
+
+struct Hub {
+    options: Arc<Options>,
+    proxy: Proxy,
+    windows: BTreeMap<u64, WindowHandle<Window>>,
+    author: Option<WindowHandle<author::Author>>,
+    access: Option<WindowHandle<permissions::Access>>,
+    next: u64,
+    turn: u64,
+    decision: Option<Decision>,
+    launches: Vec<(Vec<PathBuf>, Option<String>)>,
+    _watches: Vec<olo_kit::watch::Watch>,
+}
+
+impl Hub {
+    fn new(options: Arc<Options>, proxy: Proxy) -> Self {
+        let mut watches = Vec::new();
+        for (path, active) in [(options.refresh.as_ref(), false), (options.revisions.as_ref().map(|r| &r.0), true)] {
+            if let Some(path) = path {
+                let to = proxy.clone();
+                if let Some(watch) = olo_kit::watch::watch([path.clone()], move |_| {
+                    to.send(if active { HubEvent::Changed } else { HubEvent::Refresh });
+                }) {
+                    watches.push(watch);
+                }
+            }
+        }
+        Self { options, proxy, windows: BTreeMap::new(), author: None, access: None, next: 1, turn: 0, decision: None, launches: Vec::new(), _watches: watches }
+    }
+
+    fn launch(&mut self, paths: Vec<PathBuf>) {
+        self.launch_window(paths, None)
+    }
+
+    fn launch_window(&mut self, paths: Vec<PathBuf>, folder: Option<String>) {
+        if self.broker().is_some() {
+            self.launches.push((paths, folder));
+            return;
+        }
+        let id = self.next;
+        self.open_folder(None, folder);
+        if !paths.is_empty()
+            && let Some(window) = self.windows.get(&id)
+        {
+            window.messenger().send(Message::OpenFiles(paths));
+        }
+    }
+
+    fn open(&mut self, state: Option<Snapshot>) {
+        self.open_folder(state, None)
+    }
+
+    fn open_folder(&mut self, state: Option<Snapshot>, folder: Option<String>) {
+        // Activity has one sampler and set of inspectors per app.
+        // Both a restored window and a second launch use this path.
+        if self.options.foundation == Foundation::Activity
+            && let Some(w) = self.windows.values().find(|w| w.is_open())
+        {
+            w.with(|cx| cx.activate_window());
+            return;
+        }
+        let id = state.as_ref().map_or(self.next, |s| s.window);
+        if self.windows.contains_key(&id) {
+            return;
+        }
+        self.next = self.next.max(id.saturating_add(1));
+        let options = self.options.clone();
+        let (w, h) = state.as_ref().map_or(options.size, |s| s.size);
+        let spec = WindowOptions::new(options.title.clone(), w, h).restore_key(id.to_string());
+        let spec = match options.foundation {
+            Foundation::Calculator => spec.min_size(216., 84.).floating(),
+            Foundation::Files => spec.min_size(240., 160.),
+            Foundation::Activity | Foundation::Storage => spec.min_size(346., 220.),
+            _ => spec.min_size(320., 176.),
+        };
+        let to = self.proxy.clone();
+        let handle = olo_kit::open_window(spec, move |cx| {
+            let mut window = Window::new(id, options, to, state, cx);
+            if let Some(state) = folder {
+                window.controls.platform.new_folder(state);
+            }
+            window
+        });
+        self.windows.insert(id, handle);
+        if let Some(choice) = &mut self.decision {
+            choice.waiting.insert(id);
+            self.windows[&id].messenger().send(Message::Prepare(self.turn));
+        }
+    }
+
+    fn author(&mut self, command: &str, restore: Option<author::Work>) {
+        let Some((profile, app)) = &self.options.authoring else { return };
+        if self.options.private {
+            return;
+        }
+        if command == "otalk-access" {
+            if let Some(window) = self.access.as_ref().filter(|w| w.is_open()) {
+                window.with(|cx| cx.activate_window());
+            } else if let Some(host) = self.options.trusted.clone() {
+                self.access = Some(permissions::open(&self.options.title, host));
+            }
+            return;
+        }
+        if let Some(window) = &self.author
+            && window.is_open()
+        {
+            window.messenger().send(match command {
+                "otalk-ask" => author::Msg::Command("ask-change"),
+                "otalk-rules" => author::Msg::Tab(1),
+                "otalk-layers" => author::Msg::Tab(2),
+                _ => author::Msg::Tab(0),
+            });
+            window.with(|cx| cx.activate_window());
+        } else {
+            let actions = self.options.trusted.clone().map(|host| author::Actions { host, hub: self.proxy.clone() });
+            self.author = Some(author::open(profile, app, &self.options.title, command, restore, actions));
+        }
+        if let Some(rule) = command.strip_prefix("otalk-rule:")
+            && let Some(window) = &self.author
+        {
+            window.messenger().send(author::Msg::Rule(rule.into()));
+        }
+    }
+
+    fn offer(&self, request: Offer) {
+        let target = match request.window {
+            Some(id) => self.windows.get(&id),
+            None => self.windows.values().next(),
+        };
+        if let Some(window) = target {
+            window.messenger().send(Message::Offer(request));
+        } else {
+            let _ = request.reply.send(Err("That window has closed.".into()));
+        }
+    }
+
+    fn broker(&self) -> Option<&Broker> {
+        self.decision.as_ref()?.broker.as_ref()
+    }
+
+    fn send_all(&mut self, request: fn(u64) -> Message) -> BTreeSet<u64> {
+        self.windows.retain(|_, w| w.is_open());
+        self.windows.iter().filter_map(|(&id, w)| w.messenger().send(request(self.turn)).then_some(id)).collect()
+    }
+
+    fn pause(&mut self, request: Barrier) {
+        let Barrier { ready, published, complete, resume } = request;
+        if self.broker().is_some() || self.options.revisions.is_none() {
+            let result = Err("This app can’t start another update right now.".to_owned());
+            let _ = ready.send(result.clone());
+            let _ = complete.send(result);
+            return;
+        }
+        // Pause replaces any pending watch in every window. A partial
+        // watch vote must never make just one window switch revisions.
+        self.decision = None;
+        self.turn += 1;
+        let turn = self.turn;
+        let waiting = self.send_all(Message::Pause);
+        let broker = Broker { ready: Some(ready), complete: Some(complete), published: false, restoring: false, failed: None };
+        self.decision = Some(Decision { waiting, revision: None, broker: Some(broker) });
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let result = published.recv().unwrap_or_else(|_| Err("The update was disconnected.".into()));
+            let committed = result.is_ok();
+            proxy.send(HubEvent::Published(turn, result));
+            if committed {
+                let resume = resume.recv().unwrap_or_else(|_| Err("The update was disconnected.".into()));
+                proxy.send(HubEvent::Resume(turn, resume));
+            }
+        });
+    }
+
+    fn recover(&mut self) {
+        // The registry has restored the old receipt. Reopen the matching
+        // host before replaying input, even when its source is unchanged.
+        self.turn += 1;
+        let waiting = self.send_all(Message::Restore);
+        if let Some(d) = &mut self.decision {
+            d.waiting = waiting;
+            d.revision = None;
+            d.broker.as_mut().unwrap().restoring = true;
+        }
+    }
+
+    fn event(&mut self, event: HubEvent) {
+        match event {
+            HubEvent::New => self.launch(Vec::new()),
+            HubEvent::OpenFolder(state) if self.options.foundation == Foundation::Files => self.launch_window(Vec::new(), Some(state)),
+            HubEvent::Author(command) => self.author(&command, None),
+            HubEvent::Closed(window) => {
+                self.windows.remove(&window);
+                if let Some(choice) = &mut self.decision {
+                    choice.waiting.remove(&window);
+                }
+            }
+            HubEvent::Refresh => {
+                for window in self.windows.values() {
+                    window.messenger().send(Message::Refresh);
+                }
+            }
+            HubEvent::Barrier(request) => self.pause(request),
+            HubEvent::Ready { window, turn } if turn == self.turn => {
+                if let Some(d) = &mut self.decision
+                    && d.broker.as_ref().is_some_and(|b| b.ready.is_some())
+                {
+                    d.waiting.remove(&window);
+                }
+            }
+            HubEvent::Published(turn, result) if turn == self.turn => {
+                let Some(broker) = self.broker() else { return };
+                if let Err(why) = result {
+                    self.finish(Err(why));
+                } else if broker.ready.is_some() {
+                    self.finish(Err("The update arrived before all windows were ready.".into()));
+                } else {
+                    let waiting = self.send_all(Message::Prepare);
+                    if let Some(d) = &mut self.decision {
+                        d.waiting = waiting;
+                        d.broker.as_mut().unwrap().published = true;
+                    }
+                }
+            }
+            HubEvent::Resume(turn, result) if turn == self.turn => {
+                let Some(broker) = self.broker() else { return };
+                if result.is_ok() && broker.complete.is_none() && broker.failed.is_none() {
+                    self.finish(Ok(()));
+                } else {
+                    self.recover();
+                }
+            }
+            // The receipt watch can fire before the broker sends Published.
+            // Its notification and the broker's refer to the same revision.
+            HubEvent::Changed if self.broker().is_some() => {}
+            HubEvent::Changed => {
+                if self.decision.is_some() {
+                    self.finish(Err("A newer revision arrived.".into()));
+                }
+                self.turn += 1;
+                let waiting = self.send_all(Message::Prepare);
+                self.decision = Some(Decision { waiting, revision: None, broker: None });
+            }
+            HubEvent::Staged { window, turn, revision } if turn == self.turn => {
+                let Some(choice) = &mut self.decision else { return };
+                if !choice.waiting.remove(&window) {
+                    return;
+                }
+                let failure = match revision {
+                    Err(why) => Some(why),
+                    Ok(revision) if choice.revision.as_ref().is_some_and(|v| v != &revision) => Some("Another revision arrived while these windows were updating.".into()),
+                    Ok(revision) => {
+                        choice.revision = Some(revision);
+                        None
+                    }
+                };
+                if let Some(why) = failure {
+                    if let Some(broker) = &mut choice.broker
+                        && broker.published
+                        && !broker.restoring
+                    {
+                        broker.failed = Some(why);
+                    } else {
+                        self.finish(Err(why));
+                    }
+                }
+            }
+            HubEvent::Cancel(turn) if turn == self.turn && !self.broker().is_some_and(|b| b.ready.is_none()) => self.finish(Err("The update was cancelled.".into())),
+            _ => {}
+        }
+        if let Some(choice) = &mut self.decision
+            && choice.waiting.is_empty()
+        {
+            if let Some(broker) = &mut choice.broker
+                && !broker.restoring
+            {
+                if !broker.published {
+                    if let Some(reply) = broker.ready.take()
+                        && reply.send(Ok(())).is_err()
+                    {
+                        self.finish(Err("The update was disconnected.".into()));
+                    }
+                } else if let Some(reply) = broker.complete.take()
+                    && reply.send(broker.failed.clone().map_or(Ok(()), Err)).is_err()
+                {
+                    self.recover();
+                }
+            } else {
+                self.finish(Ok(()));
+            }
+        }
+    }
+
+    fn finish(&mut self, result: Result<(), String>) {
+        if let Some(choice) = self.decision.take() {
+            for window in self.windows.values() {
+                window.messenger().send(Message::Decision(self.turn, result.clone()));
+            }
+            if let Some(broker) = choice.broker {
+                if let Some(ready) = broker.ready {
+                    let _ = ready.send(result.clone());
+                }
+                if let Some(complete) = broker.complete {
+                    let _ = complete.send(result);
+                }
+            }
+            for (paths, folder) in std::mem::take(&mut self.launches) {
+                self.launch_window(paths, folder);
+            }
+        }
+    }
+}

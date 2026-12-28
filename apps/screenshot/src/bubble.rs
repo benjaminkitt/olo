@@ -334,9 +334,9 @@ mod tests {
             assert_eq!(std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap(), format!("unix:path={}/desks/bubble/bus", root.display()));
             return clicks_in_the_session();
         }
-        let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target")));
+        let target = crate::test_live::desktop_target();
         for name in ["olo-app-server", "olo-bus"] {
-            assert!(target.join("debug").join(name).is_file(), "missing {name}, run jato build -p app_server -p olo-bus");
+            assert!(target.join("debug").join(name).is_file(), "missing {name}, run tools/dev/test-changed for this module");
         }
         let scratch = crate::test_dir::new("bb");
         let dir = scratch.path();
@@ -349,6 +349,7 @@ mod tests {
             .env("HOME", dir.join("home"))
             .env("TMPDIR", dir)
             .env("TSESSION_DIR", dir)
+            .env("TSESSION_PROFILE", "debug")
             .env("CARGO_TARGET_DIR", target)
             .env("DBUS_SYSTEM_BUS_ADDRESS", format!("unix:path={}/no-bus", dir.display()))
             .env("PULSE_SERVER", format!("unix:{}/no-sound", dir.display()))

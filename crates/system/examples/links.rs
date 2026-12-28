@@ -1,6 +1,6 @@
 //! Prints the links Deskbar's tray shows (`olo_system::network::Links`)
 //! now and whenever they change, as NetworkManager's signals say:
-//! `OLO_NM_BUS=ADDRESS cargo run --example links` against `nm-fake`.
+//! `OLO_NM_BUS=ADDRESS jato dev run --example links` against `nm-fake`.
 //! `--time`: how long a read of the first Wi-Fi adapter alone takes, and
 //! one of the links (what the watch does on a signal), and nothing else.
 

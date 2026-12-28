@@ -157,7 +157,7 @@ enum Output {
     /// Its terminal, live: attached on presence channel `present` through `conn` (which
     /// terminal the pane holds is `JobsPane::sync`'s to say); the job's name, for what the
     /// pane says.
-    Live { job_id: String, tree_id: String, name: String, present: u64, conn: Arc<transport::ArmadaConn> },
+    Live { job_id: String, tree_id: String, name: String, present: u64, view_seq: Option<u64>, conn: Arc<transport::ArmadaConn> },
 }
 
 impl Output {
@@ -173,12 +173,20 @@ impl Output {
             Output::Loading { stop, .. } | Output::Shown { following: Some(stop), .. } => stop.stop(),
             // (Its output no longer sent to this window. A connection gone took the channel
             // with it, and its attachment.)
-            Output::Live { job_id, tree_id, present, conn, .. } => {
+            Output::Live { job_id, tree_id, present, view_seq, conn, .. } => {
                 let (conn, tree_id, handle, present) = (conn.clone(), tree_id.clone(), olo_armada_proto::job_handle(job_id), *present);
-                olo_kit::app_kit::pool::run(move || {
-                    let _ = conn.call(Request::PtyDetach { tree_id, handle, present, view_seq: None });
-                })
-                .detach();
+                let view_seq = view_seq.map(|_| conn.calls().job_visit());
+                let lane = conn.calls().legacy_jobs.clone();
+                let detach = move || {
+                    if !conn.calls().retired() {
+                        let _ = conn.call(Request::PtyDetach { tree_id, handle, present, view_seq });
+                    }
+                };
+                if view_seq.is_some() {
+                    std::thread::spawn(detach);
+                } else {
+                    lane.submit(None, detach);
+                }
             }
             _ => {}
         }
@@ -343,6 +351,7 @@ pub(crate) struct JobsPane {
     /// Where the copy of the terminal shown live stands with its host, as an agent's
     /// ([`term_sync`]): what is pushed of it applied in the host's order, after its snapshot.
     sync: TermSync,
+    reads: crate::terminal_work::Reads,
     /// The size asked of the host and waited for (one at a time, by number), and the one
     /// the view wants after it.
     resize_asks: u64,
@@ -416,6 +425,7 @@ impl JobsPane {
             reveal: false,
             refused: None,
             sync: TermSync::default(),
+            reads: Default::default(),
             resize_asks: 0,
             resizing: None,
             resize_wanted: None,
@@ -506,6 +516,7 @@ impl JobsPane {
             self.shown = Output::None;
         }
         // (Nothing asked or pushed of the terminal shown before holds for what is shown next.)
+        self.reads.cancel();
         self.sync.show(None);
         (self.resizing, self.resize_wanted) = (None, None);
     }
@@ -527,6 +538,7 @@ impl JobsPane {
         }
         // (The old channel went with its connection: nothing to let go there.)
         self.shown = Output::None;
+        self.reads.cancel();
         self.sync.show(None);
         (self.resizing, self.resize_wanted) = (None, None);
     }
@@ -546,7 +558,7 @@ impl JobsPane {
     /// Ask `n` for the terminal shown live (attach), on a worker: its answer comes as
     /// [`JobsMsg::Attached`]. Decodes the snapshot off the UI thread via `self.sync.decoder()`.
     fn attach(&mut self, n: u64, cx: &mut Cx<ArmadaApp>) {
-        let Output::Live { job_id, tree_id, present, conn, .. } = &self.shown else {
+        let Output::Live { job_id, tree_id, present, view_seq, conn, .. } = &mut self.shown else {
             let _ = self.sync.answered(n, term_sync::Answer::Failed, false);
             return;
         };
@@ -557,28 +569,42 @@ impl JobsPane {
         // 50,000 lines would hold the window.)
         let decode = self.sync.decoder();
         let grid = self.output.read(cx).copy_size();
-        cx.work(
-            move || {
-                let attach = match conn.call_reply(Request::PtyAttach { tree_id, handle, cols, rows, present: Some(present), view_seq: None }) {
-                    Ok(reply) if reply.ok => match reply.data {
-                        Some(ResponseData::PtyAttached { pty_id, snapshot, seq, ended, .. }) => match decode.answer(pty_id, seq, snapshot, grid) {
-                            crate::AttachAnswer::Snapshot { pty_id, seq, bytes } => Attach::Snapshot { pty_id, seq, bytes, ended },
-                            crate::AttachAnswer::Refused => Attach::Refused,
-                            // (Another asked since, or the job let go: passed over as late.)
-                            _ => Attach::Not(String::new()),
-                        },
-                        _ => Attach::Not(olo_kit::words::tr("The host didn’t show its terminal.").to_owned()),
+        let to = cx.messenger();
+        *view_seq = view_seq.map(|_| conn.calls().job_visit());
+        let view_seq = *view_seq;
+        let legacy = conn.calls().legacy_jobs.clone();
+        let read = move |stop: crate::terminal_work::Stop, _| {
+            if conn.calls().retired() { return }
+            let request = Request::PtyAttach { tree_id, handle, cols, rows, present: Some(present), view_seq };
+            let reply = if view_seq.is_some() { conn.read_terminal(request, &stop) } else { conn.call_reply(request) };
+            if stop.cancelled() { return }
+            let attach = match reply {
+                Ok(reply) if reply.ok => match reply.data {
+                    Some(ResponseData::PtyAttached { pty_id, snapshot, seq, ended, .. }) => match decode.answer(pty_id, seq, snapshot, grid) {
+                        crate::AttachAnswer::Snapshot { pty_id, seq, bytes } => Attach::Snapshot { pty_id, seq, bytes, ended },
+                        crate::AttachAnswer::Refused => Attach::Refused,
+                        // (Another asked since, or the job let go: passed over as late.)
+                        _ => Attach::Not(String::new()),
                     },
-                    // (Its program in the middle of drawing past the host's wait: shown when
-                    // it next writes, said quietly over the pane.)
-                    Ok(reply) if reply.error_code.as_deref() == Some("snapshot_err") => Attach::Refused,
-                    Ok(reply) => Attach::Not(reply.error.unwrap_or_default()),
-                    Err(trouble) => Attach::Not(trouble),
-                };
-                JobsMsg::Attached(id, n, attach)
-            },
-            Msg::Jobs,
-        );
+                    _ => Attach::Not(olo_kit::words::tr("The host didn’t show its terminal.").to_owned()),
+                },
+                // (Its program in the middle of drawing past the host's wait: shown when
+                // it next writes, said quietly over the pane.)
+                Ok(reply) if reply.error_code.as_deref() == Some("snapshot_err") => Attach::Refused,
+                Ok(reply) => Attach::Not(reply.error.unwrap_or_default()),
+                Err(trouble) => Attach::Not(trouble),
+            };
+            if !stop.cancelled() {
+                to.send(Msg::Jobs(JobsMsg::Attached(id, n, attach)));
+            }
+        };
+        if view_seq.is_some() {
+            self.reads.start(None, read);
+        } else {
+            // Older daemons ignore job visit numbers. Keep a detach and
+            // the next attach in order even if a worker is still busy.
+            self.reads.start_on(legacy, None, None, read);
+        }
     }
 
     /// What the copy of the terminal shown live is to do ([`term_sync`]), done.
@@ -617,16 +643,23 @@ impl JobsPane {
 
     /// The size the terminal shown live wants asked of its host, one at a time.
     fn ask_resize(&mut self, cols: u16, rows: u16, cx: &mut Cx<ArmadaApp>) {
-        let Output::Live { job_id, tree_id, conn, .. } = &self.shown else {
+        let Output::Live { job_id, tree_id, present, view_seq, conn, .. } = &self.shown else {
             self.output.update(cx, |t, cx| t.resize_answered(cx));
             return;
         };
         let (conn, tree_id, handle) = (conn.clone(), tree_id.clone(), olo_armada_proto::job_handle(job_id));
+        let view = view_seq.zip(self.sync.screen_pty()).map(|(seq, id)| olo_armada_proto::PtyView {
+            present: *present, view_seq: seq, pty_id: id.into(),
+        });
         self.resize_asks += 1;
         let n = self.resize_asks;
         self.resizing = Some(n);
         let (cell_w, cell_h) = self.output.read(cx).cell_px();
-        cx.work(move || conn.call_reply(Request::PtyResize { tree_id, handle, cols, rows, cell_w, cell_h }).is_ok_and(|reply| reply.ok), move |set| Msg::Jobs(JobsMsg::ResizeAnswered(n, set)));
+        let to = cx.messenger();
+        std::thread::spawn(move || {
+            let set = !conn.calls().retired() && conn.call_reply(Request::PtyResize { tree_id, handle, view, cols, rows, cell_w, cell_h }).is_ok_and(|reply| reply.ok);
+            to.send(Msg::Jobs(JobsMsg::ResizeAnswered(n, set)));
+        });
     }
 
     /// The terminal shown live, where it is `tree_id`'s job `job_id`'s terminal `pty_id`:
@@ -1475,7 +1508,8 @@ impl ArmadaApp {
                 t.set_waiting(None, cx);
                 t.empty(cx);
             });
-            self.jobs_pane.shown = Output::Live { job_id: job.job_id.clone(), tree_id: job.tree_id.clone(), name: job.name.clone(), present, conn };
+            let numbered = self.status.as_ref().is_some_and(|s| s.helm_preview >= olo_armada_proto::helm_preview::LIVE_VERSION);
+            self.jobs_pane.shown = Output::Live { job_id: job.job_id.clone(), tree_id: job.tree_id.clone(), name: job.name.clone(), present, view_seq: numbered.then_some(0), conn };
             self.jobs_pane.sync.show(Some((job.tree_id.clone(), olo_armada_proto::job_handle(&job.job_id))));
             if let Some(n) = self.jobs_pane.sync.ask() {
                 self.jobs_pane.attach(n, cx);

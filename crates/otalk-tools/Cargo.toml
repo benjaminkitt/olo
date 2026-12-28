@@ -1,0 +1,24 @@
+[package]
+name = "otalk-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+olo-files.workspace = true
+getrandom = "0.4"
+otalk-check = { path = "../otalk-check" }
+otalk-lang = { path = "../otalk-lang" }
+otalk-package = { path = "../otalk-package" }
+otalk-spec = { path = "../otalk-spec" }
+schemars = "1.2"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+hex = "0.4"
+tempfile = "3"
+
+[dev-dependencies]
+otalk-examples = { path = "../otalk-examples" }

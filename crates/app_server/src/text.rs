@@ -1,5 +1,5 @@
-//! Text for app_server's own drawing (window tab titles), via cosmic-text
-//! onto tiny-skia pixmaps.
+//! Window tabs, overlays and badges. Cosmic-text shapes each line and
+//! Swash draws its glyphs onto tiny-skia pixmaps.
 //!
 //! Each thread that draws or measures text has a font system of its own
 //! (made the first time from one database of the fonts, found once), so
@@ -7,14 +7,20 @@
 //! title once waited on the tab worker drawing five others (a held lock,
 //! the loop stalled up to 13 ms as windows opened).
 
-use std::{cell::RefCell, sync::OnceLock};
+use std::{cell::RefCell, collections::HashMap, sync::OnceLock};
 
-use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
+use cosmic_text::{Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, SwashContent, SwashImage, Weight};
+use swash::{
+    scale::{Render, ScaleContext, Source, StrikeWith},
+    zeno::Vector,
+};
 use tiny_skia::Pixmap;
 
 struct Fonts {
     system: FontSystem,
-    cache: SwashCache,
+    context: ScaleContext,
+    images: HashMap<(CacheKey, u32), Option<SwashImage>>,
+    tables: HashMap<[u8; 4], [u8; 256]>,
     ui_family: String,
 }
 
@@ -55,7 +61,13 @@ fn with_fonts<R>(f: impl FnOnce(&mut Fonts) -> R) -> R {
         let mut slot = cell.borrow_mut();
         let fonts = slot.get_or_insert_with(|| {
             let b = base();
-            Fonts { system: FontSystem::new_with_locale_and_db(b.locale.clone(), b.db.clone()), cache: SwashCache::new(), ui_family: b.ui_family.clone() }
+            Fonts {
+                system: FontSystem::new_with_locale_and_db(b.locale.clone(), b.db.clone()),
+                context: ScaleContext::new(),
+                images: HashMap::new(),
+                tables: HashMap::new(),
+                ui_family: b.ui_family.clone(),
+            }
         });
         f(fonts)
     })
@@ -212,42 +224,108 @@ pub fn ellipsize(text: &str, size: f32, bold: bool, max_width: f32) -> String {
     chars[..lo].iter().collect::<String>() + "…"
 }
 
-/// Draw `text` with its top-left at (x, y); vertically, `y` is the top of
-/// the line box. Colour is straight-alpha RGBA.
-pub fn draw(pixmap: &mut Pixmap, text: &str, x: f32, y: f32, size: f32, bold: bool, rgba: [u8; 4]) {
-    with_fonts(|fonts| draw_with(fonts, pixmap, text, x, y, size, bold, rgba));
+/// The kit's stem darkening, in device pixels. A 24-pixel glyph might
+/// be 12 pt on a 2× display or 24 pt on a 1× display.
+fn darkening(size: f32, scale: f32) -> f32 {
+    static AT_12: OnceLock<f32> = OnceLock::new();
+    let at_12 = *AT_12.get_or_init(|| std::env::var("OLO_TEXT_DARKEN").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(0.1));
+    at_12.max(0.) * ((24. - size / scale) / 12.).clamp(0., 1.) * scale
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_with(fonts: &mut Fonts, pixmap: &mut Pixmap, text: &str, x: f32, y: f32, size: f32, bold: bool, rgba: [u8; 4]) {
-    let mut buffer = shaped(fonts, text, size, bold);
-    let Fonts { system, cache, .. } = fonts;
+/// Map mask coverage to alpha once per ink. These are the DirectWrite
+/// ratios for gamma 1.8 in blade_renderer.rs and the contrast and alpha
+/// corrections in shaders.wgsl. Contrast compensates for thin dark ink.
+fn coverage_table([r, g, b, opacity]: [u8; 4]) -> [u8; 256] {
+    let brightness = (0.30 * f32::from(r) + 0.59 * f32::from(g) + 0.11 * f32::from(b)) / 255.;
+    let contrast = (4. * (0.75 - brightness)).clamp(0., 1.);
+    const N13: f32 = 65536. / (255. * 255.);
+    const N24: f32 = 256. / 255.;
+    let slope = 0.1469 * N13 * brightness - 0.8911 * N24;
+    let intercept = 1.4644 * N13 * brightness - 0.3234 * N24;
+    std::array::from_fn(|i| {
+        let sample = i as f32 / 255.;
+        let a = sample * (contrast + 1.) / (sample * contrast + 1.);
+        let corrected = a + a * (1. - a) * (slope * a + intercept);
+        (corrected * f32::from(opacity) + 0.5) as u8
+    })
+}
+
+/// Keep cosmic-text's hinted weight, fractional position and colour
+/// sources. Only a monochrome outline gets a wider stroke.
+fn rasterize(system: &mut FontSystem, context: &mut ScaleContext, key: CacheKey, stroke: f32) -> Option<SwashImage> {
+    let font = system.get_font(key.font_id, key.font_weight)?;
+    // Replace every coordinate. The previous face's weight can occupy
+    // the same slot as this face's width in the shared scale context.
+    let face = font.as_swash();
+    let coords = face.variations().normalized_coords([("wght", f32::from(key.font_weight.0))]);
+    let mut scaler = context.builder(face).size(f32::from_bits(key.font_size_bits)).hint(true).normalized_coords(coords).build();
+    let offset = Vector::new(key.x_bin.as_float(), key.y_bin.as_float());
+    if let Some(color) = Render::new(&[Source::ColorOutline(0), Source::ColorBitmap(StrikeWith::BestFit)]).offset(offset).render(&mut scaler, key.glyph_id) {
+        return Some(color);
+    }
+    // Swash expands each edge by its strength and shifts the whole
+    // outline up and right by that much. Keep the stroke centred.
+    let reach = stroke / 2.;
+    Render::new(&[Source::Outline]).embolden(reach).offset(offset - Vector::new(reach, reach)).render(&mut scaler, key.glyph_id)
+}
+
+/// Draw at the top left of the line box. The size is in device pixels
+/// at this display's scale. Colour is straight-alpha RGBA.
+pub fn draw(pixmap: &mut Pixmap, text: &str, x: f32, y: f32, (size, scale): (f32, f64), bold: bool, rgba: [u8; 4]) {
+    with_fonts(|fonts| {
+        let buffer = shaped(fonts, text, size, bold);
+        draw_with(fonts, pixmap, &buffer, x, y, Some(darkening(size, scale as f32)), rgba);
+    });
+}
+
+fn draw_with(fonts: &mut Fonts, pixmap: &mut Pixmap, buffer: &Buffer, x: f32, y: f32, stroke: Option<f32>, rgba: [u8; 4]) {
+    let Fonts { system, context, images, tables, .. } = fonts;
+    // Window marks keep their original coverage, even for an outline fallback.
+    let table = stroke.map(|_| tables.entry(rgba).or_insert_with(|| coverage_table(rgba)));
+    let stroke = stroke.unwrap_or_default();
+    for run in buffer.layout_runs() {
+        for glyph in run.glyphs {
+            let physical = glyph.physical((0., run.line_y), 1.);
+            let key = physical.cache_key;
+            let image = images.entry((key, stroke.to_bits())).or_insert_with(|| rasterize(system, context, key, stroke));
+            let Some(image) = image else { continue };
+            paint_glyph(pixmap, image, (x as i32 + physical.x, y as i32 + physical.y), rgba, table.as_deref());
+        }
+    }
+}
+
+fn paint_glyph(pixmap: &mut Pixmap, image: &SwashImage, (x, y): (i32, i32), rgba: [u8; 4], table: Option<&[u8; 256]>) {
     let (pw, ph) = (pixmap.width() as i32, pixmap.height() as i32);
     let data = pixmap.data_mut();
-    let color = Color::rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
-    buffer.draw(system, cache, color, |gx, gy, w, h, c| {
-        let a = c.a() as u32;
-        if a == 0 {
-            return;
-        }
-        for dy in 0..h as i32 {
-            for dx in 0..w as i32 {
-                let px = x as i32 + gx + dx;
-                let py = y as i32 + gy + dy;
-                if px < 0 || py < 0 || px >= pw || py >= ph {
-                    continue;
+    let p = image.placement;
+    let left = x + p.left;
+    let top = y - p.top;
+    for py in top.max(0)..(top + p.height as i32).min(ph) {
+        for px in left.max(0)..(left + p.width as i32).min(pw) {
+            let i = (py - top) as usize * p.width as usize + (px - left) as usize;
+            let [r, g, b, a] = match image.content {
+                SwashContent::Mask => {
+                    let coverage = image.data[i];
+                    let alpha = table.map_or(coverage, |t| t[coverage as usize]);
+                    [rgba[0], rgba[1], rgba[2], alpha]
                 }
-                // tiny-skia stores premultiplied RGBA.
-                let i = ((py * pw + px) * 4) as usize;
-                let inv = 255 - a;
-                let blend = |src: u8, dst: u8| ((src as u32 * a + dst as u32 * inv) / 255) as u8;
-                data[i] = blend(c.r(), data[i]);
-                data[i + 1] = blend(c.g(), data[i + 1]);
-                data[i + 2] = blend(c.b(), data[i + 2]);
-                data[i + 3] = (a + data[i + 3] as u32 * inv / 255).min(255) as u8;
+                SwashContent::Color => image.data[4 * i..4 * i + 4].try_into().unwrap(),
+                SwashContent::SubpixelMask => continue,
+            };
+            if a == 0 {
+                continue;
             }
+            // tiny-skia stores premultiplied RGBA.
+            let j = (py as usize * pw as usize + px as usize) * 4;
+            let a = u32::from(a);
+            let inv = 255 - a;
+            let blend = |src: u8, dst: u8| ((u32::from(src) * a + u32::from(dst) * inv) / 255) as u8;
+            data[j] = blend(r, data[j]);
+            data[j + 1] = blend(g, data[j + 1]);
+            data[j + 2] = blend(b, data[j + 2]);
+            data[j + 3] = blend(255, data[j + 3]);
         }
-    });
+    }
 }
 
 /// A bitmap or outline fallback must draw the whole sequence as one mark.
@@ -262,7 +340,7 @@ pub(crate) fn window_glyph(sequence: &str, side: u32, ink: u8) -> Option<Pixmap>
                 return None;
             }
             let mut canvas = Pixmap::new(3 * side, 3 * side)?;
-            draw_with(fonts, &mut canvas, sequence, side as f32, side as f32, size, false, [ink, ink, ink, 255]);
+            draw_with(fonts, &mut canvas, &buffer, side as f32, side as f32, None, [ink, ink, ink, 255]);
             let (mut x, mut y, mut r, mut b) = (canvas.width(), canvas.height(), 0, 0);
             for (i, pixel) in canvas.pixels().iter().enumerate() {
                 if pixel.alpha() > 0 {
@@ -287,6 +365,101 @@ pub(crate) fn window_glyph(sequence: &str, side: u32, ink: u8) -> Option<Pixmap>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_glyph_keeps_its_own_axes_after_bold_text() {
+        use cosmic_text::fontdb::{Database, Source};
+
+        // Give the fallback a different first axis in memory. Its arrow
+        // still has real outline deltas, so a stale coordinate changes it.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/fonts");
+        let mut symbols = std::fs::read(dir.join("NotoSansSymbols[wght].ttf")).unwrap();
+        for tag in symbols.as_chunks_mut::<4>().0 {
+            if tag == b"wght" {
+                *tag = *b"wdth";
+            }
+        }
+        let mut db = Database::new();
+        let mut key = |bytes: Vec<u8>, ch: char, weight| {
+            let glyph = swash::FontRef::from_index(&bytes, 0).unwrap().charmap().map(ch);
+            assert_ne!(glyph, 0);
+            let id = db.load_font_source(Source::Binary(std::sync::Arc::new(bytes)))[0];
+            CacheKey::new(id, glyph, 24., (0., 0.), weight, cosmic_text::CacheKeyFlags::empty()).0
+        };
+        let bold = key(std::fs::read(dir.join("NotoSans[wght].ttf")).unwrap(), 'A', Weight::BOLD);
+        let arrow = key(symbols, '↗', Weight::NORMAL);
+        let mut system = FontSystem::new_with_locale_and_db("en".into(), db);
+        let cold = rasterize(&mut system, &mut ScaleContext::new(), arrow, 0.).unwrap();
+        let mut context = ScaleContext::new();
+        rasterize(&mut system, &mut context, bold, 0.).unwrap();
+        let warm = rasterize(&mut system, &mut context, arrow, 0.).unwrap();
+        let bounds = |p: swash::zeno::Placement| (p.left, p.top, p.width, p.height);
+        assert_eq!(bounds(warm.placement), bounds(cold.placement));
+        assert_eq!(warm.data, cold.data);
+    }
+
+    // Keep the hinted outline at 24 device pixels. Only the point size
+    // changes. The H has two straight stems above its crossbar.
+    #[cfg(feature = "udev")]
+    fn stem_width(scale: f64) -> f32 {
+        let mut pm = Pixmap::new(48, 40).unwrap();
+        draw(&mut pm, "H", 4., 0., (24., scale), false, [0, 0, 0, 255]);
+        let mut rows = pm.pixels().as_chunks::<48>().0.iter().filter(|row| row.iter().any(|p| p.alpha() > 128));
+        let row = rows.nth(3).unwrap();
+        row.iter().map(|p| f32::from(p.alpha())).sum::<f32>() / (2. * 255.)
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn chrome_darkening_follows_point_size_and_scale() {
+        crate::test_panels::isolated("text::tests::chrome_darkening_follows_point_size_and_scale", || {
+            let plain = stem_width(1.);
+            // Allow for rounding and the contrast curve at the two edges.
+            for (scale, expected) in [(1.25, 0.05), (1.5, 0.10), (1.75, 0.15), (2., 0.20), (3., 0.30)] {
+                let gain = stem_width(scale) - plain;
+                assert!((gain - expected).abs() < 0.035, "{scale}× grew by {gain} pixels, expected {expected}");
+            }
+            assert_eq!(stem_width(1.), plain);
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn chrome_darkening_honours_the_environment() {
+        crate::test_panels::isolated_with_env("text::tests::chrome_darkening_honours_the_environment", &[("OLO_TEXT_DARKEN", "0.2")], || {
+            let gain = stem_width(2.) - stem_width(1.);
+            assert!((gain - 0.4).abs() < 0.05, "12 pt at 2× grew by {gain} pixels");
+        });
+    }
+
+    #[test]
+    fn chrome_edges_match_the_kits_gamma_and_contrast() {
+        // Find a half-covered pixel in an outline large enough to have
+        // no stem darkening. Use the kit shader's results at 50% coverage.
+        let (size, i) = with_fonts(|fonts| {
+            let mut cache = cosmic_text::SwashCache::new();
+            for size in 24..=48 {
+                let mut edge = None;
+                shaped(fonts, "O", size as f32, false).draw(&mut fonts.system, &mut cache, cosmic_text::Color::rgb(0, 0, 0), |x, y, _, _, c| {
+                    if c.a().abs_diff(128) <= 1 && (0..64).contains(&x) && (0..72).contains(&y) {
+                        edge = Some((y * 64 + x) as usize);
+                    }
+                });
+                if let Some(i) = edge {
+                    return (size as f32, i);
+                }
+            }
+            panic!("no half-covered edge");
+        });
+        for (ink, ground, expected) in [([0, 0, 0, 255], 255, 137), ([255; 4], 0, 177), ([0, 255, 0, 128], 0, 81)] {
+            let mut pm = Pixmap::new(64, 72).unwrap();
+            pm.fill(tiny_skia::Color::from_rgba8(ground, ground, ground, 255));
+            draw(&mut pm, "O", 0., 0., (size, 1.), false, ink);
+            let pixel = pm.pixels()[i];
+            assert!(pixel.green().abs_diff(expected) <= 2, "{ink:?} on {ground}, got {pixel:?}");
+            assert_eq!(pixel.alpha(), 255);
+        }
+    }
 
     #[test]
     fn overview_shortens_titles_without_splitting_accents_or_joined_emoji() {
@@ -322,7 +495,7 @@ mod tests {
                     sheet.fill_rect(row, &paint, tiny_skia::Transform::identity(), None);
                     for (j, bold) in [true, false].into_iter().enumerate() {
                         let top = top_for_centre(y as f32 + line as f32 / 2.0, size, bold);
-                        draw(&mut sheet, title, (j as u32 * half) as f32 + (6.0 * s).round(), top, size, bold, ink);
+                        draw(&mut sheet, title, (j as u32 * half) as f32 + (6.0 * s).round(), top, (size, f64::from(s)), bold, ink);
                     }
                 }
             }
@@ -339,7 +512,7 @@ mod tests {
             let (w, h) = (40u32, (21.0 * s).round() as u32);
             let centre = h as f32 / 2.0;
             let mut pm = Pixmap::new(w, h).unwrap();
-            draw(&mut pm, "H", 2.0, top_for_centre(centre, size, true), size, true, [0, 0, 0, 255]);
+            draw(&mut pm, "H", 2.0, top_for_centre(centre, size, true), (size, f64::from(s)), true, [0, 0, 0, 255]);
             // The stem: the column with the most ink, weighed by coverage.
             let alpha = |x: u32, y: u32| f32::from(pm.data()[((y * w + x) * 4 + 3) as usize]) / 255.0;
             let stem = (0..w).max_by(|&a, &b| {

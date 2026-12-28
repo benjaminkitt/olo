@@ -1,0 +1,127 @@
+enum Unit { cup, tbsp, tsp, clove, round }
+record Ingredient { key: Text, name: Text, unit: Unit }
+record Amount { food: Ingredient, eighths: Int }
+record Recipe {
+    key: Text
+    name: Text
+    serves: Int
+    minutes: Int
+    ingredients: List<Amount>
+    method: Text
+}
+
+// Each recipe lists amounts for one serving. Keep the same keys when renaming
+// a dish or ingredient so its serving count and checked amounts still apply.
+// @id cookbook
+fn cookbook() -> List<Recipe> for line pantry.recipes {
+    let couscous = Ingredient(key: "couscous", name: "Instant couscous", unit: .cup)
+    let broth = Ingredient(key: "broth", name: "Vegetable broth", unit: .cup)
+    let oil = Ingredient(key: "oil", name: "Olive oil", unit: .tbsp)
+    let lemon = Ingredient(key: "lemon", name: "Lemon juice", unit: .tbsp)
+    let parsley = Ingredient(key: "parsley", name: "Chopped parsley", unit: .tbsp)
+    let almonds = Ingredient(key: "almonds", name: "Toasted almonds", unit: .tbsp)
+    let chickpeas = Ingredient(key: "chickpeas", name: "Cooked chickpeas", unit: .cup)
+    let cucumber = Ingredient(key: "cucumber", name: "Diced cucumber", unit: .cup)
+    let tomatoes = Ingredient(key: "tomatoes", name: "Cherry tomatoes", unit: .cup)
+    let salt = Ingredient(key: "salt", name: "Fine salt", unit: .tsp)
+    let yogurt = Ingredient(key: "yogurt", name: "Greek yogurt", unit: .cup)
+    let mint = Ingredient(key: "mint", name: "Chopped mint", unit: .tsp)
+    let garlic = Ingredient(key: "garlic", name: "Garlic", unit: .clove)
+    let pita = Ingredient(key: "pita", name: "Pita bread", unit: .round)
+    let paprika = Ingredient(key: "paprika", name: "Smoked paprika", unit: .tsp)
+    let tahini = Ingredient(key: "tahini", name: "Tahini", unit: .tbsp)
+    let berries = Ingredient(key: "berries", name: "Blueberries", unit: .cup)
+    let honey = Ingredient(key: "honey", name: "Honey", unit: .tbsp)
+
+    let whole = 8
+    let half = 4
+    let quarter = 2
+    let eighth = 1
+    [
+        Recipe(key: "couscous", name: "Lemon couscous", serves: 4, minutes: 10,
+            ingredients: [measure(couscous, quarter), measure(broth, quarter), measure(oil, half),
+                measure(lemon, half), measure(parsley, whole), measure(almonds, 2 * whole)],
+            method: "Bring the broth to a boil. Take it off the heat, stir in the couscous and cover for 5 minutes. Fluff with a fork and fold in the oil, lemon juice, parsley and almonds."),
+        Recipe(key: "salad", name: "Chickpea salad", serves: 2, minutes: 10,
+            ingredients: [measure(chickpeas, 3 * quarter), measure(cucumber, half), measure(tomatoes, half),
+                measure(oil, whole), measure(lemon, half), measure(parsley, whole), measure(salt, eighth)],
+            method: "Whisk the oil, lemon juice and salt in a bowl. Halve the tomatoes and drain the chickpeas. Toss both with the dressing, cucumber and parsley."),
+        Recipe(key: "dip", name: "Mint yogurt dip", serves: 4, minutes: 5,
+            ingredients: [measure(yogurt, quarter), measure(cucumber, eighth), measure(mint, whole),
+                measure(garlic, quarter), measure(lemon, quarter)],
+            method: "Pat the cucumber dry and grate the garlic. Stir both into the yogurt with the mint and lemon juice."),
+        Recipe(key: "chips", name: "Spiced pita chips", serves: 4, minutes: 15,
+            ingredients: [measure(pita, half), measure(oil, half), measure(paprika, quarter), measure(salt, eighth)],
+            method: "Heat the oven to 375°F. Cut the pita into wedges and toss with the oil, paprika and salt. Spread in one layer and bake for 8 to 10 minutes, until crisp."),
+        Recipe(key: "hummus", name: "Garlic hummus", serves: 4, minutes: 5,
+            // The first measure of oil goes into the hummus and the second goes on top.
+            ingredients: [measure(chickpeas, 3 * eighth), measure(tahini, whole), measure(lemon, half),
+                measure(garlic, quarter), measure(salt, eighth), measure(oil, quarter),
+                measure(oil, quarter), measure(paprika, eighth)],
+            method: "Blend the drained chickpeas, tahini, lemon juice, garlic, salt and half the oil. Thin with cold water as needed. Top with the remaining oil and paprika."),
+        Recipe(key: "yogurt", name: "Honey yogurt", serves: 2, minutes: 5,
+            ingredients: [measure(yogurt, 3 * quarter), measure(berries, half), measure(almonds, 2 * whole),
+                measure(honey, half), measure(mint, whole)],
+            method: "Spoon the yogurt into bowls and top with the berries and almonds. Drizzle with honey and scatter the mint on top.")
+    ]
+}
+// @end
+
+fn measure(food: Ingredient, eighths: Int) -> Amount for line pantry.scale {
+    Amount(food: food, eighths: eighths)
+}
+
+fn itemKey(food: Ingredient) -> Text for line pantry.shopping {
+    "{food.key}-{food.unit}"
+}
+
+fn quantity(food: Ingredient, eighths: Int) -> Text for line pantry.scale {
+    let whole = eighths / 8
+    let part = fractions[eighths % 8]
+    let amount = if part.is_empty { "{whole}" } else if whole == 0 { part } else { "{whole} {part}" }
+    let unit = match food.unit {
+        .cup => if eighths > 8 { "cups" } else { "cup" }
+        .clove => if eighths > 8 { "cloves" } else { "clove" }
+        .round => if eighths > 8 { "rounds" } else { "round" }
+        .tbsp => "tbsp"
+        .tsp => "tsp"
+    }
+    "{amount} {unit}"
+}
+
+fn servings(recipe: Recipe) -> Int for line pantry.scale {
+    sizes[recipe.key] ?? recipe.serves
+}
+
+fn scaled(dishes: List<Recipe>) -> List<Amount> for lines pantry.scale, pantry.shopping {
+    var totals: Map<Text, Amount> = [:]
+    for recipe in dishes {
+        let count = servings(recipe)
+        for item in recipe.ingredients {
+            let key = itemKey(item.food)
+            let previous = totals[key]?.eighths ?? 0
+            totals[key] = measure(item.food, previous + item.eighths * count)
+        }
+    }
+    totals.values
+}
+
+fn plannedRecipes() -> List<Recipe> for line pantry.shopping {
+    recipes.filter(recipe => chosen.contains(recipe.key))
+}
+
+fn shoppingList() -> List<Amount> for line pantry.shopping {
+    scaled(plannedRecipes()).sorted(by: item => item.food.name)
+}
+
+fn stock(item: Amount) -> Int for line pantry.check {
+    onHand[itemKey(item.food)] ?? 0
+}
+
+fn shoppingAmount(item: Amount, have: Int) -> Text for line pantry.check {
+    if have > 0 && have < item.eighths {
+        let more = quantity(item.food, item.eighths - have)
+        return "{more} more, have {quantity(item.food, have)}"
+    }
+    quantity(item.food, item.eighths)
+}

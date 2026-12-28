@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "notebook",
+  "publisher": "olo",
+  "version": 3,
+  "host": [1, 1],
+  "entry": "app.otalk",
+  "name": "Research Notebook",
+  "icon": "styled-edit",
+  "operations": ["open"],
+  "access": ["Read and write chosen files"]
+}

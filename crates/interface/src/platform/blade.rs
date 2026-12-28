@@ -1,3 +1,5 @@
+#[cfg(all(test, target_os = "linux"))]
+mod alone;
 mod blade_atlas;
 mod blade_context;
 mod blade_renderer;

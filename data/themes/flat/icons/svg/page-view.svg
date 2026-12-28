@@ -1,12 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <!-- Page view (Flat: seen straight on, plain faces). -->
 <style>.o{paint-order:stroke;stroke:none}</style>
-<path fill="none" stroke="#c3ccd9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M7 10H31L31 10V51Q31 54 28 54H7Q4 54 4 51V13Q4 10 7 10Z"/>
-<path fill="#f8fafc" d="M7 10H31L31 10V51Q31 54 28 54H7Q4 54 4 51V13Q4 10 7 10Z"/>
-<path fill="#cbd5e1" d="M31 10V8Q31 10 33 10H31Z"/>
-<path fill="none" stroke="#c3ccd9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M36 10H60L60 10V51Q60 54 57 54H36Q33 54 33 51V13Q33 10 36 10Z"/>
-<path fill="#f8fafc" d="M36 10H60L60 10V51Q60 54 57 54H36Q33 54 33 51V13Q33 10 36 10Z"/>
-<path fill="#cbd5e1" d="M60 10V8Q60 10 62 10H60Z"/>
+<path class="upto16" fill="#94a3b8" d="M7 12H57L60 15V49Q60 52 57 52H7Q4 52 4 49V15Q4 12 7 12Z"/>
+<rect class="upto16" x="8" y="16" width="22" height="32" fill="#f8fafc"/>
+<rect class="upto16" x="34" y="16" width="22" height="32" fill="#f8fafc"/>
+<path class="from24 upto24" fill="#94a3b8" d="M5.67 10.67H58.33L61.33 13.67V50.33Q61.33 53.33 58.33 53.33H5.67Q2.67 53.33 2.67 50.33V13.67Q2.67 10.67 5.67 10.67Z"/>
+<rect class="from24 upto24" x="5.33" y="13.33" width="25.33" height="37.33" fill="#f8fafc"/>
+<rect class="from24 upto24" x="33.33" y="13.33" width="25.33" height="37.33" fill="#f8fafc"/>
+<path class="from32 upto32" fill="#94a3b8" d="M7 10H57L60 13V51Q60 54 57 54H7Q4 54 4 51V13Q4 10 7 10Z"/>
+<rect class="from32 upto32" x="6" y="12" width="25" height="40" fill="#f8fafc"/>
+<rect class="from32 upto32" x="33" y="12" width="25" height="40" fill="#f8fafc"/>
+<path class="from48" fill="none" stroke="#c3ccd9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M7 10H31L31 10V51Q31 54 28 54H7Q4 54 4 51V13Q4 10 7 10Z"/>
+<path class="from48" fill="#f8fafc" d="M7 10H31L31 10V51Q31 54 28 54H7Q4 54 4 51V13Q4 10 7 10Z"/>
+<path class="from48" fill="#cbd5e1" d="M31 10V8Q31 10 33 10H31Z"/>
+<path class="from48" fill="none" stroke="#c3ccd9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M36 10H60L60 10V51Q60 54 57 54H36Q33 54 33 51V13Q33 10 36 10Z"/>
+<path class="from48" fill="#f8fafc" d="M36 10H60L60 10V51Q60 54 57 54H36Q33 54 33 51V13Q33 10 36 10Z"/>
+<path class="from48" fill="#cbd5e1" d="M60 10V8Q60 10 62 10H60Z"/>
 <path class="from24" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M9 19L26 19"/>
 <path class="from24" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M9 26.5L26 26.5"/>
 <path class="from24" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M9 34L26 34"/>

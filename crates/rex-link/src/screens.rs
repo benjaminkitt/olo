@@ -1313,16 +1313,28 @@ pub(crate) fn screen_pid_running(name: &str, pid: i32) -> bool {
     screen_presence(name, pid) == ScreenPresence::Running
 }
 
-/// Raw `pidfd_open(pid, 0)` returning the OS error so callers can distinguish
-/// `ESRCH` (already exited) from invalid PIDs (`EINVAL`, Item 1) and
-/// resource/kernel failures (`EMFILE`, `ENOSYS`).
+/// Pin a session or one of its processes. Report a reaped leader as
+/// gone even while its process group still holds the number.
 pub(crate) fn pidfd_open_result(pid: i32) -> io::Result<OwnedFd> {
     if pid <= 0 {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
     // SAFETY: Linux `pidfd_open(pid, 0)` returns a new fd or -1.
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0 as libc::c_uint) as i32 };
-    if fd >= 0 { Ok(OwnedFd::new(fd)) } else { Err(io::Error::last_os_error()) }
+    if fd >= 0 {
+        return Ok(OwnedFd::new(fd));
+    }
+    Err(pidfd_error(pid, io::Error::last_os_error()))
+}
+
+fn pidfd_error(pid: i32, error: io::Error) -> io::Error {
+    // Older kernels also return EINVAL for a live thread other than the
+    // leader. Only a missing task confirms that the leader was reaped.
+    if error.raw_os_error() == Some(libc::EINVAL) && read_proc_stat(pid).is_err_and(|e| matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH))) {
+        io::Error::from_raw_os_error(libc::ESRCH)
+    } else {
+        error
+    }
 }
 
 /// Open a `pidfd` for `pid`, or `None` if it has already exited.
@@ -4433,6 +4445,58 @@ mod tests {
             assert!(Instant::now() < until, "fixture didn't report its PIDs at {path:?}");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn pidfd_errors_preserve_invalid_ids_and_live_threads() {
+        for pid in [-1, 0] {
+            assert_eq!(pidfd_open_result(pid).err().unwrap().raw_os_error(), Some(libc::EINVAL));
+        }
+        std::thread::spawn(|| {
+            let tid = std::fs::read_link("/proc/thread-self").unwrap();
+            let tid = tid.file_name().unwrap().to_str().unwrap().parse().unwrap();
+            assert_ne!(tid, std::process::id() as i32);
+            assert_eq!(pidfd_error(tid, io::Error::from_raw_os_error(libc::EINVAL)).raw_os_error(), Some(libc::EINVAL));
+            assert!(matches!(pin_live_pid(tid, |_| true), PinResult::Failed(_)));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn a_process_that_left_its_group_behind_has_exited() {
+        use std::process::Stdio;
+        let folder = tempfile::tempdir().unwrap();
+        let rt = folder.path().join("runtime");
+        let root = folder.path().join("state");
+        let trash = folder.path().join("trash");
+        let paths = GuardedPaths { rt_dirs: std::slice::from_ref(&rt), state_root: &root, trash_root: &trash };
+        let expected = ExpectedScreen { expected_started: Some(0), expected_last_used: None };
+        let delete = || run_guarded_action_with_hook(&paths, GuardedVerb::Delete, "qa", expected, || {});
+        let marker = root.join("qa/screen.json");
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&marker, "{}").unwrap();
+
+        // The parent holds each input pipe open until the guard reaps the child.
+        let child = |program: &str, group| {
+            let mut cmd = Command::new("/usr/bin/cat");
+            cmd.arg0(program).env_clear().env("OLO_SCREEN", "qa").process_group(group);
+            StandIn(cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap())
+        };
+        let mut leader = child("olo-session", 0);
+        let pid = leader.pid();
+        past_exec(&mut leader.0, "qa");
+        record(&rt, "qa", pid);
+        let mut member = child("olo-screen", pid);
+        assert!(matches!(delete(), Err(GuardedError::Stale(_))));
+        assert!(marker.exists());
+        drop(leader);
+        assert!(matches!(pin_live_pid(pid, |_| true), PinResult::Exited));
+        // New kernels already return ESRCH here. Exercise the older result too.
+        assert_eq!(pidfd_error(pid, io::Error::from_raw_os_error(libc::EINVAL)).raw_os_error(), Some(libc::ESRCH));
+        assert_eq!(delete(), Ok(None));
+        assert!(!marker.exists());
+        assert!(member.0.try_wait().unwrap().is_none());
     }
 
     #[test]

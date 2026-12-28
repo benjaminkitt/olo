@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- The silver thermometer from Sensors, lifted off its stand. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round}</style>
+<defs>
+<radialGradient id="shadow" cx="32" cy="60" r="17" gradientUnits="userSpaceOnUse" gradientTransform="translate(0 48) scale(1 .2)"><stop offset="0" stop-opacity=".32"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<linearGradient id="tube" x1="18" y1="0" x2="46" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#9a9ea9"/><stop offset=".2" stop-color="#dae0e9"/><stop offset=".33" stop-color="#ffffff"/><stop offset=".58" stop-color="#f1f4fa"/><stop offset=".78" stop-color="#b5bcc9"/><stop offset="1" stop-color="#757c88"/></linearGradient>
+<linearGradient id="glass" x1="28" y1="0" x2="36" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#8d99ad"/><stop offset=".24" stop-color="#bac8db"/><stop offset="1" stop-color="#f5f9ff"/></linearGradient>
+<linearGradient id="column" x1="28" y1="0" x2="36" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ef3b30"/><stop offset=".28" stop-color="#ff7665"/><stop offset=".65" stop-color="#fa3426"/><stop offset="1" stop-color="#bb1717"/></linearGradient>
+<radialGradient id="bulb" cx="28" cy="43" r="14.5" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ff9a8c"/><stop offset=".48" stop-color="#f8372d"/><stop offset=".8" stop-color="#d71b17"/><stop offset="1" stop-color="#a51415"/></radialGradient>
+</defs>
+<ellipse class="from48" cx="32" cy="60" rx="17" ry="3.4" fill="url(#shadow)"/>
+<path class="o" fill="url(#tube)" d="M24 12A8 8 0 0 1 40 12V36.13A13.5 13.5 0 1 1 24 36.13Z"/>
+<path fill="url(#glass)" d="M28 13A4 4 0 0 1 36 13V27H28Z"/>
+<path fill="url(#column)" d="M28 22A4 4 0 0 1 36 22V44H28Z"/>
+<circle cx="32" cy="47" r="10.4" fill="url(#bulb)"/>
+<path class="from24" fill="none" stroke="#3d4551" stroke-width="1.4" stroke-linecap="round" d="M36.5 13H39M36.5 23H39M36.5 33H39"/>
+<path class="from48" fill="none" stroke="#59616d" stroke-width=".9" stroke-linecap="round" d="M37.5 18H39M37.5 28H39"/>
+<path class="h from32" stroke-opacity=".92" stroke-width="1.8" d="M24.8 45.5A7.1 7.1 0 0 1 29 40.5"/>
+<path class="h from48" stroke-opacity=".79" stroke-width=".8" d="M30.2 21.5V35M25.6 11.8A6.4 6.4 0 0 1 32 5.4"/>
+</svg>

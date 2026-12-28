@@ -30,6 +30,7 @@ use olo_kit::{
     file_panel::{self, FilePanel, PanelResult},
     metrics as m, point, px, size, style,
     widgets::{Button, CheckBox, Column, ColumnListView, EmptyState, LinkButton, ListModel, MenuField, StringView, TextControl, TextField, TextFieldEvent, separator},
+    words::tr,
 };
 use olo_system::{
     hosts::{Host, HostsFile},
@@ -228,9 +229,9 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                     };
                     let r = match req {
                         Request::EndAdmin => Ok(()),
-                        Request::VpnUp(p) => nm::vpn_up(&p).map_err(|e| (e, "The VPN couldn't be connected.")),
-                        Request::Deactivate(a) => nm::deactivate(&a).map_err(|e| (e, "It couldn't be disconnected.")),
-                        Request::Delete(p) => nm::delete_profile(&p).map_err(|e| (e, "The VPN couldn't be removed.")),
+                        Request::VpnUp(p) => nm::vpn_up(&p).map_err(|e| (e, tr("The VPN couldn't be connected."))),
+                        Request::Deactivate(a) => nm::deactivate(&a).map_err(|e| (e, tr("It couldn't be disconnected."))),
+                        Request::Delete(p) => nm::delete_profile(&p).map_err(|e| (e, tr("The VPN couldn't be removed."))),
                         Request::ImportWireguard(path) => {
                             let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                             done = Some(olo_kit::tr!("“{}” is imported.", name));
@@ -242,11 +243,11 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                                     });
                                     (e, "")
                                 }),
-                                Err(e) => Err((olo_system::Error::Failure(e.to_string()), "The file couldn't be read.")),
+                                Err(e) => Err((olo_system::Error::Failure(e.to_string()), tr("The file couldn't be read."))),
                             }
                         }
-                        Request::StartHotspot { device, ssid, password } => nm::start_hotspot(&device, &ssid, &password).map_err(|e| (e, "The hotspot couldn't be started.")),
-                        Request::Connect(dev) => nm::connect(&dev).map_err(|e| (e, "The link couldn't be connected.")),
+                        Request::StartHotspot { device, ssid, password } => nm::start_hotspot(&device, &ssid, &password).map_err(|e| (e, tr("The hotspot couldn't be started."))),
+                        Request::Connect(dev) => nm::connect(&dev).map_err(|e| (e, tr("The link couldn't be connected."))),
                         Request::Addressing { device, profile, ipv4 } => {
                             // As this account, as NetworkManager lets it; else
                             // as root.
@@ -255,11 +256,11 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                                 Err(olo_system::Error::MethodError(name, ..)) if name.as_str().ends_with("PermissionDenied") => {
                                     ask(serde_json::json!({ "profile": { "profile": profile, "ipv4": ipv4, "device": device } }))
                                 }
-                                r => r.map_err(|e| (e, "The connection couldn't be changed.")),
+                                r => r.map_err(|e| (e, tr("The connection couldn't be changed."))),
                             }
                         }
                         Request::Conf(c) => {
-                            done = Some("Applied.".to_owned());
+                            done = Some(tr("Applied.").to_owned());
                             ask(serde_json::json!({ "conf": c }))
                         }
                         Request::Hosts { text, was } => {
@@ -267,12 +268,12 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                             ask(serde_json::json!({ "hosts": { "text": text, "was": was } }))
                         }
                         Request::Shape { interface, shaping } => {
-                            done = Some(if shaping.is_on() { format!("Shaping {interface}.") } else { olo_kit::tr!("{} isn't shaped.", interface) });
+                            done = Some(if shaping.is_on() { olo_kit::tr!("Shaping {}.", interface) } else { olo_kit::tr!("{} isn't shaped.", interface) });
                             ask(serde_json::json!({ "shape": { "interface": interface, "shaping": shaping } }))
                         }
-                        Request::Wireless(on) => nm::set_wireless_enabled(on).map_err(|e| (e, "Wi-Fi couldn't be turned on or off.")),
+                        Request::Wireless(on) => nm::set_wireless_enabled(on).map_err(|e| (e, tr("Wi-Fi couldn't be turned on or off."))),
                         Request::Join(dev, net, mut pw) => {
-                            let r = nm::join(&dev, &net, pw.as_deref()).map_err(|e| (e, "The network couldn't be joined."));
+                            let r = nm::join(&dev, &net, pw.as_deref()).map_err(|e| (e, tr("The network couldn't be joined.")));
                             if let Some(pw) = pw.as_mut() {
                                 // SAFETY: zero bytes keep the string valid UTF-8.
                                 unsafe { pw.as_bytes_mut().fill(0) };
@@ -280,15 +281,15 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                             r
                         }
                         Request::JoinEnterprise(dev, net, mut e) => {
-                            let r = nm::join_enterprise(&dev, &net, &e).map_err(|e| (e, "The network couldn't be joined."));
+                            let r = nm::join_enterprise(&dev, &net, &e).map_err(|e| (e, tr("The network couldn't be joined.")));
                             for secret in [&mut e.password, &mut e.key_password] {
                                 // SAFETY: zero bytes keep the string valid UTF-8.
                                 unsafe { secret.as_bytes_mut().fill(0) };
                             }
                             r
                         }
-                        Request::Disconnect(dev) => nm::disconnect(&dev).map_err(|e| (e, "The network couldn't be left.")),
-                        Request::Forget(ssid) => nm::forget(&ssid).map_err(|e| (e, "The network couldn't be forgotten.")),
+                        Request::Disconnect(dev) => nm::disconnect(&dev).map_err(|e| (e, tr("The network couldn't be left."))),
+                        Request::Forget(ssid) => nm::forget(&ssid).map_err(|e| (e, tr("The network couldn't be forgotten."))),
                     };
                     let ok = r.is_ok();
                     let error = r.err().map(|(e, what)| {
@@ -317,9 +318,12 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
 /// `OLO_FAKE_NETWORKS=1` (debug builds): made-up Wi-Fi networks, so
 /// the panel and the enterprise sheet can be tried headless without
 /// touching NetworkManager or showing the networks around the machine.
-/// Tests always have them.
+/// Tests have them unless they name a bus of their own in `OLO_NM_BUS`. An
+/// empty value, or one that isn't text, names none: `olo_system` would go to
+/// this computer's NetworkManager with it.
 fn fake_networks() -> bool {
-    cfg!(test) || (cfg!(debug_assertions) && std::env::var_os("OLO_FAKE_NETWORKS").is_some())
+    let own_bus = std::env::var("OLO_NM_BUS").is_ok_and(|address| !address.is_empty());
+    (cfg!(test) && !own_bus) || (cfg!(debug_assertions) && std::env::var_os("OLO_FAKE_NETWORKS").is_some())
 }
 
 fn fake_status() -> Status {
@@ -1074,4 +1078,73 @@ fn details(ui: &mut Ui, st: &mut State, status: &Status) {
         ("Speed:", d.speed.map_or_else(|| olo_kit::words::tr("Unknown").to_owned(), nm::speed_text)),
     ];
     rows(ui, DIVIDER, &rows_of);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use olo_kit::lint::{HANG_GUARD, own_program_with};
+
+    /// A test run with an `OLO_NM_BUS` that names no bus still has the
+    /// made-up networks: it never reads this computer's, nor has its Wi-Fi
+    /// scan. (Programs of their own, which only ask which they have.)
+    #[test]
+    fn tests_never_reach_this_computers_networks() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        for bus in [OsStr::new(""), OsStr::from_bytes(b"\xff")] {
+            let ran = own_program_with("network::tests::tests_never_reach_this_computers_networks", |command| {
+                command.env("OLO_NM_BUS", bus).env_remove("OLO_FAKE_NETWORKS");
+            });
+            if ran.is_none() {
+                assert!(fake_networks());
+                return;
+            }
+        }
+    }
+
+    /// What NetworkManager wouldn't do is told in the person's language.
+    /// (A program of its own, on a bus that isn't there: every request
+    /// fails, and none reaches this computer's NetworkManager.)
+    #[test]
+    fn a_refused_request_is_told_in_the_persons_language() {
+        const NO_BUS: &str = "unix:path=/nonexistent/olo-test-bus";
+        let ran = own_program_with("network::tests::a_refused_request_is_told_in_the_persons_language", |command| {
+            command.env("OLO_NM_BUS", NO_BUS).env_remove("OLO_FAKE_NETWORKS").env("OLO_LANGUAGE", "de");
+        });
+        if ran.is_some() {
+            return;
+        }
+        assert_eq!(std::env::var("OLO_NM_BUS").as_deref(), Ok(NO_BUS));
+        olo_kit::words::set("de");
+        let (tx, woken) = channel();
+        let link = link(olo_kit::Proxy::new(move |_| {
+            let _ = tx.send(());
+        }));
+        let path = || "/org/freedesktop/NetworkManager/Devices/1".to_owned();
+        let net = || Network { ssid: "Studio".into(), strength: 80, secure: true, enterprise: false, key_mgmt: "wpa-psk", ap: "/ap/1".into(), active: false, known: false };
+        for (request, said) in [
+            (Request::Wireless(true), "Das WLAN konnte nicht ein- oder ausgeschaltet werden."),
+            (Request::Join(path(), net(), None), "Dem Netzwerk konnte nicht beigetreten werden."),
+            (Request::JoinEnterprise(path(), net(), Box::default()), "Dem Netzwerk konnte nicht beigetreten werden."),
+            (Request::Disconnect(path()), "Das Netzwerk konnte nicht getrennt werden."),
+            (Request::Forget("Studio".into()), "Das Netzwerk konnte nicht vergessen werden."),
+            (Request::VpnUp(path()), "Das VPN konnte nicht verbunden werden."),
+            (Request::Deactivate(path()), "Die Verbindung konnte nicht getrennt werden."),
+            (Request::Delete(path()), "Das VPN konnte nicht entfernt werden."),
+            (Request::ImportWireguard("/nonexistent/office.conf".into()), "Die Datei konnte nicht gelesen werden."),
+            (Request::StartHotspot { device: path(), ssid: "Studio".into(), password: "correct horse".into() }, "Der Hotspot konnte nicht gestartet werden."),
+            (Request::Connect(path()), "Die Leitung konnte nicht verbunden werden."),
+            (Request::Addressing { device: path(), profile: path(), ipv4: Default::default() }, "Die Verbindung konnte nicht geändert werden."),
+        ] {
+            link.shared.lock().unwrap().error = None;
+            link.tx.send(request).unwrap();
+            let error = loop {
+                woken.recv_timeout(HANG_GUARD).expect("the worker never answered");
+                if let Some(error) = link.shared.lock().unwrap().error.take() {
+                    break error;
+                }
+            };
+            assert_eq!(error, said);
+        }
+    }
 }

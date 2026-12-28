@@ -610,11 +610,10 @@ impl std::fmt::Display for NoAnswer {
 /// Ask the person for a password through the session's prompter (Olo's
 /// window, the one gnome-keyring asks through), as gnome-keyring does:
 /// the client side of the protocol above, for a program keeping secrets
-/// of its own (olo-secrets). `check` says whether an answer is right; a
-/// wrong one is asked for again with `wrong` as the warning. The password,
-/// or None if the person cancelled. Blocks until answered: call it from a
-/// worker thread.
-pub fn ask_password(props: &Props, wrong: &str, mut check: impl FnMut(&str) -> bool) -> std::result::Result<Option<zeroize::Zeroizing<String>>, NoAnswer> {
+/// of its own (olo-secrets). `check` says whether an answer is right, or
+/// gives the warning to ask again with. The password, or None if the person
+/// cancelled. Blocks until answered: call it from a worker thread.
+pub fn ask_password(props: &Props, mut check: impl FnMut(&str) -> std::result::Result<(), String>) -> std::result::Result<Option<zeroize::Zeroizing<String>>, NoAnswer> {
     use zbus::proxy::MethodFlags;
     let path = format!("{OLO_CALLBACK_PREFIX}p{}", std::process::id());
     let callback = zvariant::ObjectPath::try_from(path.as_str()).map_err(zbus::Error::from)?;
@@ -666,10 +665,10 @@ pub fn ask_password(props: &Props, wrong: &str, mut check: impl FnMut(&str) -> b
             }
             let Some(bytes) = exchange.open(&answer) else { return Err(zbus::Error::Failure("the prompter's answer couldn't be read".into()).into()) };
             let password = zeroize::Zeroizing::new(String::from_utf8_lossy(&bytes).into_owned());
-            if check(&password) {
-                return Ok(Some(password));
+            match check(&password) {
+                Ok(()) => return Ok(Some(password)),
+                Err(why) => props.warning = why,
             }
-            props.warning = wrong.to_owned();
         }
     })();
     let _ = prompter.call_with_flags::<_, _, ()>("StopPrompting", MethodFlags::NoAutoStart | MethodFlags::NoReplyExpected, &(&callback,));

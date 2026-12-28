@@ -12,8 +12,10 @@ use calloop::{LoopSignal, channel::Channel};
 use xkbcommon::xkb::{self, Keycode, Keysym, State};
 
 use crate::{
-    BackgroundExecutor, ClipboardItem, CursorStyle, DisplayId, ForegroundExecutor, LinuxDispatcher, Pixels, PlatformDisplay, PlatformTextSystem, PlatformWindow, Point, Result, WindowAppearance,
-    WindowId, WindowParams, px,
+    BackgroundExecutor, CursorStyle, DisplayId, ForegroundExecutor, LinuxDispatcher, Pixels, PlatformDisplay, PlatformTextSystem, PlatformWindow, Point, Result, WindowAppearance, WindowId,
+    WindowParams,
+    clipboard::{Withdrawal, Written},
+    px,
 };
 
 pub(crate) const SCROLL_LINES: f32 = 3.0;
@@ -31,9 +33,12 @@ pub trait LinuxClient {
 
     fn open_window(&self, handle: WindowId, options: WindowParams) -> anyhow::Result<Box<dyn PlatformWindow>>;
     fn set_cursor_style(&self, style: CursorStyle);
-    fn write_to_clipboard(&self, item: ClipboardItem);
-    /// takes `item` off the clipboard if it's still ours.
-    fn withdraw_clipboard(&self, _item: &ClipboardItem) {}
+    /// asks the compositor to put `copy` on the clipboard, which it does
+    /// while the keyboard is in a window of ours: `then` is told, later,
+    /// whether it did.
+    fn write_to_clipboard(&self, copy: Written, then: Box<dyn FnOnce(bool)>);
+    /// Removes a matching selection if this client still owns it.
+    fn withdraw_clipboard(&self, _which: &Withdrawal) {}
     /// quitting: whether what's on the clipboard is ours, in which
     /// case it runs on until that's gone (`withdraw_clipboard`, or
     /// something else copied) so what was copied can still be pasted.
@@ -43,18 +48,6 @@ pub trait LinuxClient {
     /// as `crate::external_layouts`.
     fn external_layouts(&self, _fourcc: u32) -> crate::ExternalLayouts {
         crate::ExternalLayouts::default()
-    }
-    /// what's on the clipboard if it's ours.
-    fn own_clipboard(&self) -> Option<ClipboardItem> {
-        None
-    }
-    /// the types on the clipboard now.
-    fn clipboard_types(&self) -> Vec<String> {
-        Vec::new()
-    }
-    /// asks for the clipboard as `mime`.
-    fn receive_clipboard(&self, _mime: &str, _max_bytes: usize) -> Option<crate::ClipboardReceipt> {
-        None
     }
     fn run(&self);
 }
@@ -166,7 +159,7 @@ pub(crate) fn util_floor() {
 }
 
 #[allow(unused)]
-pub(super) fn is_within_click_distance(a: Point<Pixels>, b: Point<Pixels>) -> bool {
+pub(crate) fn is_within_click_distance(a: Point<Pixels>, b: Point<Pixels>) -> bool {
     let diff = a - b;
     diff.x.abs() <= DOUBLE_CLICK_DISTANCE && diff.y.abs() <= DOUBLE_CLICK_DISTANCE
 }

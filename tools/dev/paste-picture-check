@@ -33,11 +33,12 @@ calls made while it waits share. A call made once (Tracker's Copy) has a
 guard of its own and isn't repeated.
 
 Needs olo-app-server, olo-styled-edit, olo-screenshot, olo-tracker,
-olo-pb and olo-pb's `offer` example built in the dev profile (`jato
-build -p app_server -p olo-styled-edit -p olo-screenshot -p olo-tracker
--p olo-pb`, then `jato build -p olo-pb --example offer`). Run it with
+olo-pb and olo-pb's `offer` example built in the dev profile (`tools/dev/dev-build
+-p app_server -p olo-styled-edit -p olo-screenshot -p olo-tracker
+-p olo-pb`, then `tools/dev/dev-build -p olo-pb --example offer`). Run it with
 `/usr/bin/python3 -I`.
 """
+import runpy
 import json
 import os
 from pathlib import Path
@@ -53,7 +54,7 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-BUILT = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / os.environ.get("TSESSION_PROFILE", "debug")
+BUILT = runpy.run_path(HERE / "dev-build")["bin_dir"]()
 NAME = f"paste-picture-{os.getpid()}"
 # How long any one wait may take before the check calls it hung.
 HANG_GUARD = 75

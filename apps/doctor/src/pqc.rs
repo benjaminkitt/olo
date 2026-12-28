@@ -19,11 +19,12 @@ use std::{
 };
 
 use base64::Engine as _;
+use olo_kit::en;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::{
-    checks::{Finding, Fine, Fix, Report, Roots, Severity},
+    checks::{Detail, Finding, Fine, Fix, Join, Report, Roots, Severity},
     fix::{Step, UnitAction},
 };
 
@@ -153,24 +154,24 @@ impl PqcAudit {
 pub fn olo_builtin_layers() -> Vec<ProtectedLayer> {
     vec![
         ProtectedLayer {
-            name: "HTTPS, Mail, Calendar & Updates (TLS 1.3)".into(),
-            detail: "Hybrid X25519MLKEM768 key exchange preferred first with 256-bit AES-256-GCM / ChaCha20-Poly1305 (aws-lc-rs; ring removed).".into(),
+            name: en!("HTTPS, Mail, Calendar & Updates (TLS 1.3)").into(),
+            detail: en!("Hybrid X25519MLKEM768 key exchange preferred first with 256-bit AES-256-GCM / ChaCha20-Poly1305.").into(),
         },
         ProtectedLayer {
-            name: "Olo Rex QUIC Host Link".into(),
-            detail: "Strict CNSA 2.0: ML-KEM-1024 key exchange, NIST FIPS 204 ML-DSA-87 certificates, AES-256-GCM-SHA384, and SHA-384 pinning.".into(),
+            name: en!("Olo Rex QUIC Host Link").into(),
+            detail: en!("Strict CNSA 2.0: ML-KEM-1024 key exchange, NIST FIPS 204 ML-DSA-87 certificates, AES-256-GCM-SHA384, and SHA-384 pinning.").into(),
         },
         ProtectedLayer {
-            name: "Olo Rex SSH Transport".into(),
-            detail: "Hybrid mlkem768x25519-sha256 and 256-bit AEAD ciphers preferred first, with non-blocking fallback and warning notifications for older hosts or keys.".into(),
+            name: en!("Olo Rex SSH Transport").into(),
+            detail: en!("Hybrid mlkem768x25519-sha256 and 256-bit AEAD ciphers preferred first, with non-blocking fallback and warning notifications for older hosts or keys.").into(),
         },
         ProtectedLayer {
-            name: "Secret Service & Keyring Prompts".into(),
-            detail: "Pure-Rust FIPS 203 ML-KEM-1024 + HKDF-SHA-384 + 256-bit XChaCha20-Poly1305 on D-Bus (seamless fallback for external apps).".into(),
+            name: en!("Secret Service & Keyring Prompts").into(),
+            detail: en!("FIPS 203 ML-KEM-1024 + HKDF-SHA-384 + 256-bit XChaCha20-Poly1305 on D-Bus between Olo’s own programs. Other apps use the Secret Service’s older encryption, or none if they ask for none.").into(),
         },
         ProtectedLayer {
-            name: "Vaults, Backups & Releases".into(),
-            detail: "256-bit XChaCha20-Poly1305 + Argon2id across Passwords, Secrets, Token Manager, Preferences, and DiskBackup; SHA-512 release checksums.".into(),
+            name: en!("Vaults, Backups & Releases").into(),
+            detail: en!("256-bit XChaCha20-Poly1305 + Argon2id across Passwords, Secrets, Token Manager, Preferences, and DiskBackup; SHA-512 release checksums.").into(),
         },
     ]
 }
@@ -178,13 +179,20 @@ pub fn olo_builtin_layers() -> Vec<ProtectedLayer> {
 /// Third-party / hardware-fixed standards documented transparently in the audit.
 pub fn external_standard_notes() -> Vec<ProtectedLayer> {
     vec![
-        ProtectedLayer { name: "Apple AirPlay & AirPods BLE".into(), detail: "Fixed by Apple hardware protocols (HomeKit HAP X25519/Ed25519 and AES-128 RPA).".into() },
         ProtectedLayer {
-            name: "FIDO2 / WebAuthn Passkeys".into(),
-            detail: "Fixed by CTAP2 hardware keys and WebAuthn ES256 relying parties (local Olo FIDO seal uses 256-bit XChaCha20-Poly1305).".into(),
+            name: en!("Apple AirPlay & AirPods BLE").into(),
+            detail: en!("Fixed by Apple hardware protocols (HomeKit HAP X25519/Ed25519 and AES-128 RPA, no encryption for a film file). A receiver from before AirPlay 2 has no encryption for a live screen either: others on the network could see what is played or shown on it.").into(),
         },
-        ProtectedLayer { name: "Chrome Extensions (CRX3) & Telegram".into(), detail: "Fixed by Chromium's CRX3 P-256 manifest format and Telegram's MTProto 2.0 servers.".into() },
-        ProtectedLayer { name: "External libsecret Apps (Chrome, Slack)".into(), detail: "Olo Secrets accepts legacy DH sessions only when third-party clients cannot negotiate ML-KEM-1024.".into() },
+        ProtectedLayer {
+            name: en!("Google Cast (Chromecast)").into(),
+            detail: en!("Fixed by Google's Cast protocol (TLS with a certificate the receiver signs itself, AES-128-CTR for a live screen, no encryption for a film file). Use a Chromecast only on a network you trust. Another device there could answer in its place and get what you play or show.").into(),
+        },
+        ProtectedLayer {
+            name: en!("FIDO2 / WebAuthn Passkeys").into(),
+            detail: en!("Fixed by CTAP2 hardware keys and WebAuthn ES256 relying parties (local Olo FIDO seal uses 256-bit XChaCha20-Poly1305).").into(),
+        },
+        ProtectedLayer { name: en!("Chrome Extensions (CRX3) & Telegram").into(), detail: en!("Fixed by Chromium's CRX3 P-256 manifest format and Telegram's MTProto 2.0 servers.").into() },
+        ProtectedLayer { name: en!("External libsecret Apps (Chrome, Slack)").into(), detail: en!("These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.").into() },
     ]
 }
 
@@ -208,49 +216,25 @@ pub fn audit(roots: &Roots) -> PqcAudit {
 pub fn demo_audit() -> PqcAudit {
     PqcAudit {
         olo_protected: olo_builtin_layers(),
-        os_protected: vec![
-            ProtectedLayer {
-                name: "System crypto policy is DEFAULT (post-quantum preferred)".into(),
-                detail: "Prefers ML-KEM, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled while staying compatible with 2048-bit public web certificates.".into(),
-            },
-        ],
+        os_protected: vec![ProtectedLayer {
+            name: en!("System crypto policy is {} (post-quantum preferred)", "DEFAULT"),
+            detail: en!("Prefers ML-KEM, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled while staying compatible with 2048-bit public web certificates.").into(),
+        }],
         os_upgrades: vec![
             OsUpgrade {
                 id: "pqc:openssh-client-unsupported".into(),
                 severity: Severity::Problem,
-                title: "OpenSSH client".into(),
+                title: en!("OpenSSH client").into(),
                 summary: ssh::REPAIR.into(),
                 detail: ssh::REPAIR.into(),
-                fix: Fix { label: "Update".into(), root: true, steps: Vec::new() },
+                fix: Fix { label: en!("Update").into(), root: true, steps: Vec::new() },
             },
-            OsUpgrade {
-                id: "pqc:dns-tls".into(),
-                severity: Severity::Suggestion,
-                title: "System DNS queries are sent unencrypted".into(),
-                summary: "Enable opportunistic DNS-over-TLS in systemd-resolved (optional).".into(),
-                detail: "systemd-resolved is running without DNS-over-TLS, leaving DNS lookups visible in plaintext on the network. Opportunistic DNS-over-TLS encrypts lookups whenever your DNS resolver supports TLS and falls back on local networks or captive portals.".into(),
-                fix: Fix {
-                    label: "Enable DNS-over-TLS".into(),
-                    root: true,
-                    steps: vec![
-                        Step::WriteFile { path: PathBuf::from(RESOLVED_DNS_TLS_PATH), content: RESOLVED_DNS_TLS_CONF.into(), mode: 0o644 },
-                        Step::Unit { name: "systemd-resolved.service".into(), action: UnitAction::Restart },
-                    ],
-                },
-            },
+            dns_tls_upgrade(),
         ],
-        weak_ssh_keys: vec![WeakSshKey {
-            path: "~/.ssh/id_rsa.pub".into(),
-            algorithm: "RSA 2048-bit".into(),
-            reason: "RSA-2048 still works (Olo warns rather than blocking), but falls below post-quantum transition guidance. Generate an Ed25519 replacement when ready.".into(),
-        }],
-        ssh_manual: vec![SshReview { id: "pqc:openssh-server-review".into(), name: "OpenSSH server".into(), detail: ssh::ADMIN.into() }],
+        weak_ssh_keys: vec![WeakSshKey { path: "~/.ssh/id_rsa.pub".into(), algorithm: "RSA 2048-bit".into(), reason: weak_rsa_reason() }],
+        ssh_manual: vec![SshReview { id: "pqc:openssh-server-review".into(), name: en!("OpenSSH server").into(), detail: ssh::ADMIN.into() }],
         user_ssh_kex_override: None,
-        weak_wireguard: vec![WeakWireGuard {
-            name: "wg0".into(),
-            path: "/etc/wireguard/wg0.conf".into(),
-            peers_missing_psk: 1,
-        }],
+        weak_wireguard: vec![WeakWireGuard { name: "wg0".into(), path: "/etc/wireguard/wg0.conf".into(), peers_missing_psk: 1 }],
         weak_luks: Vec::new(),
         external_standards: external_standard_notes(),
     }
@@ -262,8 +246,8 @@ pub fn check(roots: &Roots, report: &mut Report) {
     let has_os_surface = !a.os_protected.is_empty() || !a.os_upgrades.is_empty() || a.has_manual_items() || roots.fs.join("etc/crypto-policies/config").exists() || roots.fs.join("etc/ssh").is_dir();
     if has_os_surface {
         report.fine.push(Fine {
-            title: "Olo uses post-quantum encryption".into(),
-            detail: "TLS 1.3 X25519MLKEM768 + 256-bit AEAD, Rex QUIC ML-KEM-1024 + ML-DSA-87, SSH mlkem768x25519-sha256, Secret Service & prompts ML-KEM-1024 + XChaCha20-Poly1305, and 256-bit vaults and backups.".into(),
+            title: en!("Olo uses post-quantum encryption").into(),
+            detail: en!("TLS 1.3 X25519MLKEM768 + 256-bit AEAD, Rex QUIC ML-KEM-1024 + ML-DSA-87, SSH mlkem768x25519-sha256, Secret Service & prompts ML-KEM-1024 + XChaCha20-Poly1305, and 256-bit vaults and backups.").into(),
         });
     }
     for layer in &a.os_protected {
@@ -281,24 +265,24 @@ pub fn check(roots: &Roots, report: &mut Report) {
             id: "pqc:ssh-keys".into(),
             severity: Severity::Problem,
             title: if a.weak_ssh_keys.len() == 1 {
-                "An SSH key uses a weak legacy algorithm".into()
+                en!("An SSH key uses a weak legacy algorithm").into()
             } else {
-                format!("{} SSH keys use weak legacy algorithms", a.weak_ssh_keys.len())
+                en!("{n} SSH keys use weak legacy algorithms").replace("{n}", &a.weak_ssh_keys.len().to_string())
             },
-            detail: format!(
+            detail: en!(
                 "Found {}. Rotating an SSH key requires adding the new public key to GitHub and your servers before retiring the old one. Open the Post-Quantum Transition Wizard to generate a replacement Ed25519 key.",
                 names.join(", ")
             ),
-            fix: Some(Fix { label: "Open Transition Wizard…".into(), root: false, steps: vec![Step::OpenPqcWizard] }),
+            fix: Some(Fix { label: en!("Open Transition Wizard…").into(), root: false, steps: vec![Step::OpenPqcWizard] }),
         });
     }
     if let Some(line) = &a.user_ssh_kex_override {
         report.findings.push(Finding {
             id: "pqc:ssh-user-kex".into(),
             severity: Severity::Problem,
-            title: "Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms".into(),
-            detail: format!("~/.ssh/config sets `{line}`, which blocks OpenSSH from negotiating mlkem768x25519-sha256. Remove that line or place mlkem768x25519-sha256 first."),
-            fix: Some(Fix { label: "Open Transition Wizard…".into(), root: false, steps: vec![Step::OpenPqcWizard] }),
+            title: en!("Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms").into(),
+            detail: en!("~/.ssh/config sets `{}`, which blocks OpenSSH from negotiating mlkem768x25519-sha256. Remove that line or place mlkem768x25519-sha256 first.", line),
+            fix: Some(Fix { label: en!("Open Transition Wizard…").into(), root: false, steps: vec![Step::OpenPqcWizard] }),
         });
     }
     if !a.weak_wireguard.is_empty() {
@@ -306,25 +290,28 @@ pub fn check(roots: &Roots, report: &mut Report) {
         report.findings.push(Finding {
             id: "pqc:wireguard-psk".into(),
             severity: Severity::Problem,
-            title: "WireGuard tunnel has no quantum-resistant pre-shared key".into(),
-            detail: format!(
+            title: en!("WireGuard tunnel has no quantum-resistant pre-shared key").into(),
+            detail: en!(
                 "WireGuard ({}) relies on Curve25519 alone without a 256-bit PresharedKey, leaving recorded traffic vulnerable to quantum decryption. Adding a matching PresharedKey on both ends makes the tunnel post-quantum safe.",
                 names.join(", ")
             ),
-            fix: Some(Fix { label: "Open Transition Wizard…".into(), root: false, steps: vec![Step::OpenPqcWizard] }),
+            fix: Some(Fix { label: en!("Open Transition Wizard…").into(), root: false, steps: vec![Step::OpenPqcWizard] }),
         });
     }
     if !a.weak_luks.is_empty() {
-        let names: Vec<String> = a.weak_luks.iter().map(|l| format!("{} ({})", l.name, l.detail)).collect();
+        // (Each volume with its facts, which are words too: told in the window's language as
+        // the sentence round them is.)
+        let volumes = a.weak_luks.iter().map(|l| Detail::Phrase(en!("{} ({})"), vec![Detail::Data(l.name.clone()), Detail::Said(l.detail.clone())])).collect();
+        let explanation = en!(
+            "Encrypted volume {} uses 128-bit effective symmetric strength (64-bit post-quantum Grover security). Back up with Olo DiskBackup first, then follow the Transition Wizard's offline AES-256-XTS re-encryption guide."
+        );
+        let detail = report.describe("pqc:luks", Detail::Phrase(explanation, vec![Detail::List(Join::Names, volumes)]));
         report.findings.push(Finding {
             id: "pqc:luks".into(),
             severity: Severity::Problem,
-            title: "Disk encryption uses a 128-bit cipher".into(),
-            detail: format!(
-                "Encrypted volume {} uses 128-bit effective symmetric strength (64-bit post-quantum Grover security). Back up with Olo DiskBackup first, then follow the Transition Wizard's offline AES-256-XTS re-encryption guide.",
-                names.join(", ")
-            ),
-            fix: Some(Fix { label: "Open Transition Wizard…".into(), root: false, steps: vec![Step::OpenPqcWizard] }),
+            title: en!("Disk encryption uses a 128-bit cipher").into(),
+            detail,
+            fix: Some(Fix { label: en!("Open Transition Wizard…").into(), root: false, steps: vec![Step::OpenPqcWizard] }),
         });
     }
 }
@@ -348,12 +335,13 @@ fn check_crypto_policy(roots: &Roots, out: &mut PqcAudit) {
         out.os_upgrades.push(OsUpgrade {
             id: "pqc:crypto-policy".into(),
             severity: Severity::Critical,
-            title: format!("System crypto policy ({policy}) disables post-quantum or strong encryption"),
-            summary: format!("Switch system crypto policy from {policy} to DEFAULT."),
-            detail: format!(
-                "The system crypto policy in /etc/crypto-policies/config is set to {policy}. This weakens or disables ML-KEM post-quantum key exchange and modern cipher preferences across OpenSSL, GnuTLS, NSS, and OpenSSH. Switching to DEFAULT restores post-quantum ML-KEM / ML-DSA and 256-bit AEAD priority system-wide without breaking 2048-bit web certificates, and can be undone from Olo Doctor."
+            title: en!("System crypto policy ({}) disables post-quantum or strong encryption", policy),
+            summary: en!("Switch system crypto policy from {} to DEFAULT.", policy),
+            detail: en!(
+                "The system crypto policy in /etc/crypto-policies/config is set to {}. This weakens or disables ML-KEM post-quantum key exchange and modern cipher preferences across OpenSSL, GnuTLS, NSS, and OpenSSH. Switching to DEFAULT restores post-quantum ML-KEM / ML-DSA and 256-bit AEAD priority system-wide without breaking 2048-bit web certificates, and can be undone from Olo Doctor.",
+                policy
             ),
-            fix: Fix { label: "Set Policy to DEFAULT".into(), root: true, steps: vec![Step::SetCryptoPolicy { policy: "DEFAULT".into() }] },
+            fix: Fix { label: en!("Set Policy to DEFAULT").into(), root: true, steps: vec![Step::SetCryptoPolicy { policy: "DEFAULT".into() }] },
         });
     } else if base == "FUTURE" {
         // Fix forward: earlier builds recommended FUTURE, which enforces
@@ -362,20 +350,24 @@ fn check_crypto_policy(roots: &Roots, out: &mut PqcAudit) {
         out.os_upgrades.push(OsUpgrade {
             id: "pqc:crypto-policy-future".into(),
             severity: Severity::Problem,
-            title: "System crypto policy (FUTURE) blocks 2048-bit web certificates".into(),
-            summary: "Switch Fedora crypto policy from FUTURE back to DEFAULT (keeps ML-KEM & ML-DSA first without breaking developer tools).".into(),
-            detail: "This computer uses Fedora's FUTURE crypto policy, which enforces OpenSSL @SECLEVEL=3 (3072-bit RSA minimum) and breaks everyday sites and tools that still serve 2048-bit TLS certificates (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).\n\nFedora's DEFAULT policy already puts X25519MLKEM768, mlkem768x25519-sha256, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled, without breaking web compatibility. Click Ignore if you intentionally want FUTURE.".into(),
-            fix: Fix { label: "Switch to DEFAULT".into(), root: true, steps: vec![Step::SetCryptoPolicy { policy: "DEFAULT".into() }] },
+            title: en!("System crypto policy (FUTURE) blocks 2048-bit web certificates").into(),
+            summary: en!("Switch Fedora crypto policy from FUTURE back to DEFAULT (keeps ML-KEM & ML-DSA first without breaking developer tools).").into(),
+            detail: [
+                en!("This computer uses Fedora's FUTURE crypto policy, which enforces OpenSSL @SECLEVEL=3 (3072-bit RSA minimum) and breaks everyday sites and tools that still serve 2048-bit TLS certificates (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git)."),
+                en!("Fedora's DEFAULT policy already puts X25519MLKEM768, mlkem768x25519-sha256, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled, without breaking web compatibility. Click Ignore if you intentionally want FUTURE."),
+            ]
+            .join("\n\n"),
+            fix: Fix { label: en!("Switch to DEFAULT").into(), root: true, steps: vec![Step::SetCryptoPolicy { policy: "DEFAULT".into() }] },
         });
     } else if base == "DEFAULT" {
         out.os_protected.push(ProtectedLayer {
-            name: format!("System crypto policy is {policy} (post-quantum preferred)"),
-            detail: "Prefers ML-KEM, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled while staying compatible with 2048-bit public web certificates.".into(),
+            name: en!("System crypto policy is {} (post-quantum preferred)", policy),
+            detail: en!("Prefers ML-KEM, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled while staying compatible with 2048-bit public web certificates.").into(),
         });
     } else if matches!(base, "FIPS" | "BSI") {
         out.os_protected.push(ProtectedLayer {
-            name: format!("System crypto policy is {policy}"),
-            detail: "Enforces strong ciphers and post-quantum ML-KEM / ML-DSA across OpenSSL, GnuTLS, NSS, and OpenSSH.".into(),
+            name: en!("System crypto policy is {}", policy),
+            detail: en!("Enforces strong ciphers and post-quantum ML-KEM / ML-DSA across OpenSSL, GnuTLS, NSS, and OpenSSH.").into(),
         });
     }
 }
@@ -465,23 +457,28 @@ fn check_dns_tls(roots: &Roots, out: &mut PqcAudit) {
         }
     }
     if enabled {
-        out.os_protected.push(ProtectedLayer { name: "System DNS-over-TLS is enabled".into(), detail: "systemd-resolved encrypts DNS queries over TLS when supported by your resolver.".into() });
+        out.os_protected
+            .push(ProtectedLayer { name: en!("System DNS-over-TLS is enabled").into(), detail: en!("systemd-resolved encrypts DNS queries over TLS when supported by your resolver.").into() });
     } else {
-        out.os_upgrades.push(OsUpgrade {
-            id: "pqc:dns-tls".into(),
-            severity: Severity::Suggestion,
-            title: "System DNS queries are sent unencrypted".into(),
-            summary: "Enable opportunistic DNS-over-TLS in systemd-resolved (optional).".into(),
-            detail: "systemd-resolved currently sends DNS lookups in plaintext UDP/53. Opportunistic DNS-over-TLS upgrades queries to TLS whenever your resolver supports it and falls back on captive portals and LAN DNS (note: a few routers that silently drop port 853 can add a brief initial delay before fallback).".into(),
-            fix: Fix {
-                label: "Enable DNS-over-TLS".into(),
-                root: true,
-                steps: vec![
-                    Step::WriteFile { path: PathBuf::from(RESOLVED_DNS_TLS_PATH), content: RESOLVED_DNS_TLS_CONF.into(), mode: 0o644 },
-                    Step::Unit { name: "systemd-resolved.service".into(), action: UnitAction::Restart },
-                ],
-            },
-        });
+        out.os_upgrades.push(dns_tls_upgrade());
+    }
+}
+
+fn dns_tls_upgrade() -> OsUpgrade {
+    OsUpgrade {
+        id: "pqc:dns-tls".into(),
+        severity: Severity::Suggestion,
+        title: en!("System DNS queries are sent unencrypted").into(),
+        summary: en!("Enable opportunistic DNS-over-TLS in systemd-resolved (optional).").into(),
+        detail: en!("systemd-resolved currently sends DNS lookups in plaintext UDP/53. Opportunistic DNS-over-TLS upgrades queries to TLS whenever your resolver supports it and falls back on captive portals and LAN DNS (note: a few routers that silently drop port 853 can add a brief initial delay before fallback).").into(),
+        fix: Fix {
+            label: en!("Enable DNS-over-TLS").into(),
+            root: true,
+            steps: vec![
+                Step::WriteFile { path: PathBuf::from(RESOLVED_DNS_TLS_PATH), content: RESOLVED_DNS_TLS_CONF.into(), mode: 0o644 },
+                Step::Unit { name: "systemd-resolved.service".into(), action: UnitAction::Restart },
+            ],
+        },
     }
 }
 
@@ -527,26 +524,31 @@ fn check_browser_policy(roots: &Roots, out: &mut PqcAudit) {
         out.os_upgrades.push(OsUpgrade {
             id: "pqc:browser".into(),
             severity: Severity::Critical,
-            title: "Browser policy disables post-quantum TLS key exchange".into(),
-            summary: "Re-enable PostQuantumKeyAgreementEnabled in Chrome/Chromium managed policies.".into(),
-            detail: "A browser policy explicitly sets PostQuantumKeyAgreementEnabled to false, downgrading HTTPS connections in Chrome/Chromium to classical X25519. Writing Olo's managed policy restores ML-KEM hybrid TLS key exchange.".into(),
-            fix: Fix { label: "Enable Browser PQC".into(), root: true, steps },
+            title: en!("Browser policy disables post-quantum TLS key exchange").into(),
+            summary: en!("Re-enable PostQuantumKeyAgreementEnabled in Chrome/Chromium managed policies.").into(),
+            detail: en!("A browser policy explicitly sets PostQuantumKeyAgreementEnabled to false, downgrading HTTPS connections in Chrome/Chromium to classical X25519. Writing Olo's managed policy restores ML-KEM hybrid TLS key exchange.").into(),
+            fix: Fix { label: en!("Enable Browser PQC").into(), root: true, steps },
         });
     } else if enforced {
-        out.os_protected
-            .push(ProtectedLayer { name: "Browser enforces post-quantum TLS key exchange".into(), detail: "Managed policy keeps PostQuantumKeyAgreementEnabled on for Chrome/Chromium.".into() });
+        out.os_protected.push(ProtectedLayer {
+            name: en!("Browser enforces post-quantum TLS key exchange").into(),
+            detail: en!("Managed policy keeps PostQuantumKeyAgreementEnabled on for Chrome/Chromium.").into(),
+        });
     } else {
         let steps: Vec<Step> = policy_dirs.iter().map(|(p, _)| Step::WriteFile { path: PathBuf::from(p), content: CHROME_PQC_POLICY_JSON.into(), mode: 0o644 }).collect();
         out.os_upgrades.push(OsUpgrade {
             id: "pqc:browser".into(),
             severity: Severity::Suggestion,
-            title: "Chrome/Chromium post-quantum TLS policy isn't locked on".into(),
-            summary: "Lock PostQuantumKeyAgreementEnabled on via managed browser policy (optional).".into(),
-            detail: "Chrome/Chromium already negotiates ML-KEM hybrid TLS by default; installing Olo's managed policy locks PostQuantumKeyAgreementEnabled on so it cannot silently turn off if an experiment flag resets."
-                .into(),
-            fix: Fix { label: "Lock On Browser PQC".into(), root: true, steps },
+            title: en!("Chrome/Chromium post-quantum TLS policy isn't locked on").into(),
+            summary: en!("Lock PostQuantumKeyAgreementEnabled on via managed browser policy (optional).").into(),
+            detail: en!("Chrome/Chromium already negotiates ML-KEM hybrid TLS by default; installing Olo's managed policy locks PostQuantumKeyAgreementEnabled on so it cannot silently turn off if an experiment flag resets.").into(),
+            fix: Fix { label: en!("Lock On Browser PQC").into(), root: true, steps },
         });
     }
+}
+
+fn weak_rsa_reason() -> String {
+    en!("RSA keys smaller than 3072 bits still work (Olo warns rather than blocking), but fall short of transition guidance. Replace with Ed25519 when ready.").into()
 }
 
 fn check_ssh_keys(home: &Path, out: &mut PqcAudit) {
@@ -563,17 +565,13 @@ fn check_ssh_keys(home: &Path, out: &mut PqcAudit) {
                 out.weak_ssh_keys.push(WeakSshKey {
                     path: display,
                     algorithm: "DSA (1024-bit)".into(),
-                    reason: "DSA is cryptographically broken and disabled in modern OpenSSH. Generate a replacement Ed25519 key.".into(),
+                    reason: en!("DSA is cryptographically broken and disabled in modern OpenSSH. Generate a replacement Ed25519 key.").into(),
                 });
             }
             ssh_key::public::KeyData::Rsa(rsa) => {
                 let bits = olo_pqc::rsa_modulus_bits(rsa.n().as_bytes());
                 if let Some(alg) = olo_pqc::weak_rsa_label(bits) {
-                    out.weak_ssh_keys.push(WeakSshKey {
-                        path: display,
-                        algorithm: alg,
-                        reason: "RSA keys smaller than 3072 bits still work (Olo warns rather than blocking), but fall short of transition guidance. Replace with Ed25519 when ready.".into(),
-                    });
+                    out.weak_ssh_keys.push(WeakSshKey { path: display, algorithm: alg, reason: weak_rsa_reason() });
                 }
             }
             _ => {}
@@ -710,10 +708,10 @@ fn parse_single_luks_status(name: &str, text: &str, out: &mut PqcAudit) {
         None => return,
     };
     if effective_bits < 256 || luks_type.eq_ignore_ascii_case("LUKS1") {
-        out.weak_luks.push(WeakLuks { name: name.to_owned(), detail: format!("{luks_type}, {cipher}, {effective_bits}-bit effective cipher") });
+        out.weak_luks.push(WeakLuks { name: name.to_owned(), detail: en!("{}, {}, {}-bit effective cipher", luks_type, cipher, effective_bits) });
     } else {
         out.os_protected
-            .push(ProtectedLayer { name: format!("Disk volume {name} uses {effective_bits}-bit encryption"), detail: format!("{luks_type} with {cipher} ({}-bit key).", keysize.unwrap_or(0)) });
+            .push(ProtectedLayer { name: en!("Disk volume {} uses {}-bit encryption", name, effective_bits), detail: en!("{} with {} ({}-bit key).", luks_type, cipher, keysize.unwrap_or(0)) });
     }
 }
 
@@ -738,25 +736,25 @@ pub fn generate_ed25519_ssh_key(ssh_dir: &Path, filename: &str, comment: &str, p
         || filename.starts_with('.')
         || !filename.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
     {
-        return Err("Key filename must use letters, digits, '-', '_' or '.' with no path separators.".into());
+        return Err(en!("Key filename must use letters, digits, '-', '_' or '.' with no path separators.").into());
     }
     std::fs::create_dir_all(ssh_dir).map_err(|e| format!("{}: {e}", ssh_dir.display()))?;
     let _ = std::fs::set_permissions(ssh_dir, std::fs::Permissions::from_mode(0o700));
     let private_path = ssh_dir.join(filename);
     let public_path = ssh_dir.join(format!("{filename}.pub"));
     if private_path.exists() || public_path.exists() {
-        return Err(format!("{} already exists; choose a new filename so existing keys are untouched.", private_path.display()));
+        return Err(en!("{} already exists; choose a new filename so existing keys are untouched.", private_path.display()));
     }
 
     let mut seed = Zeroizing::new([0u8; 32]);
-    getrandom::fill(seed.as_mut()).map_err(|e| format!("system randomness failed: {e}"))?;
+    getrandom::fill(seed.as_mut()).map_err(|e| en!("system randomness failed: {}", e))?;
     let kp = ssh_key::private::Ed25519Keypair::from_seed(&seed);
-    let mut priv_key = ssh_key::PrivateKey::new(ssh_key::private::KeypairData::Ed25519(kp), comment.trim()).map_err(|e| format!("creating SSH key: {e}"))?;
+    let mut priv_key = ssh_key::PrivateKey::new(ssh_key::private::KeypairData::Ed25519(kp), comment.trim()).map_err(|e| en!("creating SSH key: {}", e))?;
     if !passphrase.is_empty() {
-        priv_key = priv_key.encrypt_with_cipher(&mut SystemRandom, ssh_key::Cipher::Aes256Ctr, passphrase).map_err(|e| format!("encrypting SSH key with passphrase: {e}"))?;
+        priv_key = priv_key.encrypt_with_cipher(&mut SystemRandom, ssh_key::Cipher::Aes256Ctr, passphrase).map_err(|e| en!("encrypting SSH key with passphrase: {}", e))?;
     }
-    let priv_pem = priv_key.to_openssh(ssh_key::LineEnding::LF).map_err(|e| format!("encoding private key: {e}"))?;
-    let pub_openssh = priv_key.public_key().to_openssh().map_err(|e| format!("encoding public key: {e}"))?;
+    let priv_pem = priv_key.to_openssh(ssh_key::LineEnding::LF).map_err(|e| en!("encoding private key: {}", e))?;
+    let pub_openssh = priv_key.public_key().to_openssh().map_err(|e| en!("encoding public key: {}", e))?;
     let fingerprint = priv_key.fingerprint(ssh_key::HashAlg::Sha256).to_string();
 
     {
@@ -799,7 +797,7 @@ impl ssh_key::rand_core::TryCryptoRng for SystemRandom {}
 /// Generate a cryptographically random 256-bit WireGuard `PresharedKey` (44-char base64).
 pub fn generate_wireguard_psk() -> Result<Zeroizing<String>, String> {
     let mut raw = Zeroizing::new([0u8; 32]);
-    getrandom::fill(raw.as_mut()).map_err(|e| format!("system randomness failed: {e}"))?;
+    getrandom::fill(raw.as_mut()).map_err(|e| en!("system randomness failed: {}", e))?;
     Ok(Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(raw.as_ref())))
 }
 
@@ -883,8 +881,8 @@ mod tests {
         // 05-olo-pqc.conf (RequiredRSASize 3072), Doctor detects both Problems
         // and offers to switch back to DEFAULT + remove the blocking drop-ins.
         std::fs::write(dir.join("etc/crypto-policies/config"), "FUTURE\n").unwrap();
-        std::fs::write(dir.join("etc/ssh/ssh_config.d/05-olo-pqc.conf"), ssh::legacy(false)).unwrap();
-        std::fs::write(dir.join("etc/ssh/sshd_config.d/05-olo-pqc.conf"), ssh::legacy(true)).unwrap();
+        ssh::tests::settings(&dir.join("etc/ssh/ssh_config.d/05-olo-pqc.conf"), ssh::legacy(false));
+        ssh::tests::settings(&dir.join("etc/ssh/sshd_config.d/05-olo-pqc.conf"), ssh::legacy(true));
         let strict = audit(&roots);
         let fut = strict.os_upgrades.iter().find(|u| u.id == "pqc:crypto-policy-future").expect("FUTURE flagged for fix-forward");
         assert_eq!(fut.severity, Severity::Problem);
@@ -895,6 +893,84 @@ mod tests {
         let ssh_s = strict.os_upgrades.iter().find(|u| u.id == "pqc:openssh-server-strict").expect("strict SSH server flagged");
         assert_eq!(ssh_s.severity, Severity::Problem);
         assert!(matches!(&ssh_s.fix.steps[..], [Step::OpenSsh { server: true, after: None, .. }]));
+    }
+
+    /// Whatever these checks find on a computer, and why a key couldn't
+    /// be made, is shown in the person's language.
+    #[test]
+    fn what_the_checks_find_is_shown_in_the_persons_language() {
+        crate::test_language::in_language("de", || {
+            let scratch = crate::test_dir::new("doctor-pqc-words-");
+            // An SSH public key as its file has it.
+            let public = |kind: &str, numbers: &[usize]| {
+                let mut blob = Vec::new();
+                for part in std::iter::once(kind.as_bytes().to_vec()).chain(numbers.iter().map(|len| vec![0x7f; *len])) {
+                    blob.extend((part.len() as u32).to_be_bytes());
+                    blob.extend(part);
+                }
+                format!("{kind} {} sample@studio\n", base64::engine::general_purpose::STANDARD.encode(blob))
+            };
+            let (rsa, dsa) = (public("ssh-rsa", &[3, 256]), public("ssh-dss", &[128, 20, 128, 128]));
+            let off = r#"{"PostQuantumKeyAgreementEnabled": false}"#;
+            let on = r#"{"PostQuantumKeyAgreementEnabled": true}"#;
+            let volume = |bits| format!("VOLUME luks-root\n  type: LUKS2\n  cipher: aes-xts-plain64\n  keysize: {bits} bits\n");
+            let (weak, strong) = (volume(256), volume(512));
+            let computers: [&[(&str, &str)]; 4] = [
+                &[
+                    ("etc/crypto-policies/config", "DEFAULT:NO-PQ\n"),
+                    ("home/u/.ssh/config", "KexAlgorithms curve25519-sha256\n"),
+                    ("home/u/.ssh/id_rsa.pub", &rsa),
+                    ("home/u/.ssh/id_dsa.pub", &dsa),
+                    ("etc/wireguard/wg0.conf", "[Peer]\nPublicKey = y\n"),
+                    ("etc/olo-doctor-luks-status", &weak),
+                    ("etc/chromium/policies/managed/work.json", off),
+                ],
+                &[("etc/crypto-policies/config", "FUTURE\n"), ("home/u/.ssh/id_rsa.pub", &rsa)],
+                &[
+                    ("etc/crypto-policies/config", "DEFAULT\n"),
+                    ("etc/systemd/resolved.conf", "DNSOverTLS=yes\n"),
+                    ("etc/olo-doctor-luks-status", &strong),
+                    ("etc/chromium/policies/managed/work.json", on),
+                ],
+                &[("etc/crypto-policies/config", "FIPS\n")],
+            ];
+            let mut said: Vec<String> = Vec::new();
+            let mut found = std::collections::BTreeSet::new();
+            for (i, files) in computers.iter().enumerate() {
+                let dir = scratch.path().join(i.to_string());
+                for (file, text) in files.iter().chain(&[("usr/bin/chromium", "")]) {
+                    let path = dir.join(file);
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(path, text).unwrap();
+                }
+                let roots = test_roots(&dir, false, true);
+                let mut report = Report::default();
+                check(&roots, &mut report);
+                if let Some(luks) = report.find("pqc:luks") {
+                    let shown = report.shown_detail(&luks.id).unwrap();
+                    assert!(shown.starts_with("Das verschlüsselte Volume luks-root (LUKS2, aes-xts-plain64, effektiv 128-Bit-Chiffre) "), "{shown}");
+                    assert!(luks.detail.starts_with("Encrypted volume luks-root (LUKS2, aes-xts-plain64, 128-bit effective cipher) uses "), "{}", luks.detail);
+                }
+                said.extend(report.fine.into_iter().flat_map(|f| [f.title, f.detail]));
+                found.extend(report.findings.iter().map(|f| f.id.clone()));
+                said.extend(report.findings.into_iter().flat_map(|f| [f.title, f.detail, f.fix.map(|fix| fix.label).unwrap_or_default()]));
+                let a = audit(&roots);
+                said.extend(a.os_upgrades.into_iter().map(|u| u.summary));
+                said.extend(a.olo_protected.into_iter().chain(a.external_standards).flat_map(|l| [l.name, l.detail]));
+                said.extend(a.weak_ssh_keys.into_iter().map(|k| k.reason));
+                said.extend(a.weak_luks.into_iter().map(|l| l.detail));
+            }
+            let ssh = scratch.path().join("keys");
+            generate_ed25519_ssh_key(&ssh, "id", "", "").unwrap();
+            said.extend(["id", "../id"].map(|name| generate_ed25519_ssh_key(&ssh, name, "", "").unwrap_err()));
+
+            // (A check that found nothing here would leave its words untried.)
+            let every = ["browser", "crypto-policy", "crypto-policy-future", "dns-tls", "luks", "ssh-keys", "ssh-user-kex", "wireguard-psk"].map(|id| format!("pqc:{id}"));
+            assert_eq!(found.into_iter().collect::<Vec<_>>(), every);
+            let english: Vec<&str> =
+                said.iter().flat_map(|text| text.split("\n\n")).filter(|text| !text.is_empty() && olo_kit::words::lookup(text).is_none() && olo_kit::words::of_said(text) == *text).collect();
+            assert!(english.is_empty(), "shown in English: {english:#?}");
+        });
     }
 
     #[test]

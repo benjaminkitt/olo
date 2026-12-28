@@ -1,7 +1,7 @@
 //! Real-host integration tests and release-build benchmarks for
 //! [`StreamScreenSource`] (Steps 3b & 3c).
 //!
-//! All tests here are `#[ignore]` so `jato test -p olo-screen-pane` stays fast
+//! All tests here are `#[ignore]` so `jato dev test -p olo-screen-pane` stays fast
 //! and self-contained; `/var/tmp/olo-agents/screens/verify_3b.py` and
 //! `/var/tmp/olo-agents/screens/verify_3c.py` run them on release builds
 //! against real headless screens and `olo-rex-link screen`.

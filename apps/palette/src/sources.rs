@@ -14,6 +14,7 @@ use olo_protocol::{Client, Reply, Request, WindowInfo, shortcuts};
 use olo_xdg::{
     apps::{OUR_APPS, our_app, preference_panes},
     desktop_entry,
+    experimental::{generation, is_otalk_id, otalk_enabled},
 };
 
 /// What a result is (shown at its right, and how it ranks among equals).
@@ -88,6 +89,7 @@ pub enum Action {
     Menu {
         pid: u32,
         command: String,
+        target: Option<Arc<WindowCommand>>,
     },
     Open(PathBuf),
     /// A folder, or a file in its folder, shown in Tracker.
@@ -108,6 +110,20 @@ pub enum Action {
 }
 
 impl Action {
+    /// The setting can change while a result is on screen or waiting for
+    /// the Palette to release the keyboard. Existing windows can still
+    /// come forward.
+    pub fn available(&self, otalk: bool) -> bool {
+        otalk
+            || match self {
+                Action::Launch(_, entry) => !entry.is_otalk(),
+                Action::Spawn(args) => !matches!(args.as_slice(), [bin, panel, .., show, name]
+                    if bin == "olo-preferences" && panel == "experimental" && show == "--show" && name == "Enable OTalk"),
+                Action::Menu { target, command, .. } => target.is_none() && !otalk_command(command),
+                _ => true,
+            }
+    }
+
     /// Names it among the recently chosen (stable across runs).
     pub fn key(&self) -> Option<String> {
         Some(match self {
@@ -166,16 +182,16 @@ impl Item {
 
 /// What a worker found, for the UI thread.
 pub enum Found {
-    /// Applications, preference panels and settings (on start), and the
-    /// language Olo's names among them are in.
-    Fixed(Vec<Item>, &'static str),
+    /// Applications, preference panels and settings, with the language
+    /// and OTalk setting used to list them.
+    Fixed(Vec<Item>, &'static str, u64),
     /// The windows and the window in front (before opening).
     Context {
         front: Option<Arc<WindowInfo>>,
         items: Vec<Item>,
     },
     /// The front app's menu commands.
-    Menus(Vec<Item>),
+    Menus(Arc<WindowInfo>, Vec<Item>, u64),
     /// Files for query number `.0`.
     Files(u64, Vec<Item>),
     /// Passwords for query number `.0`.
@@ -235,6 +251,7 @@ const KNOWN_AS: &[(&str, &str, &str)] = &[
     ("keyboard", "Key Repeat", "key repeat typematic"),
     ("keyboard", "Keyboard layout", "keymap language input source qwerty dvorak"),
     ("keyboard", "Caps Lock is another Control key", "remap caps ctrl"),
+    ("keyboard", "Hyper key", "hyper raycast karabiner caps lock control option command all modifiers ✦"),
     ("keyboard", "Press Control twice for keyboard hints", "ctrl ctrl hints"),
     ("keyboard", "Profile", "mac windows beos shortcuts keys"),
     ("network", "Wi-Fi", "wifi wireless wlan internet"),
@@ -262,6 +279,7 @@ const KNOWN_AS: &[(&str, &str, &str)] = &[
     ("touchpad", "Palms and Hovering Fingers", "palm rejection"),
     ("touchpad", "Ignore the touchpad while typing", "palm rejection disable while typing dwt"),
     ("windows", "Default mode", "tiling floating stacking"),
+    ("windows", "Opacity", "transparency transparent translucent see-through"),
     ("windows", "Cascaded from the top left", "new windows in standard mode window placement position center centre middle cascade"),
     ("windows", "In the middle of the screen", "new windows in standard mode window placement position center centre middle cascade"),
 ];
@@ -276,14 +294,17 @@ pub fn other_app(item: &Item) -> bool {
 /// settings in them, and the desktop's appearance, as `Found::Fixed`.
 pub fn found_fixed() -> Found {
     let language = olo_kit::words::current().code;
-    Found::Fixed(fixed(), language)
+    let version = generation();
+    let otalk = otalk_enabled();
+    let ours: Vec<&str> = OUR_APPS.iter().map(|(bin, _, _)| *bin).filter(|bin| olo_xdg::apps::offered(bin)).collect();
+    let mut items = applications(desktop_entry::all_with_otalk(otalk), &ours);
+    preferences(&mut items, otalk);
+    items.push(Item::new(Kind::Setting, "Dark appearance", Action::Theme(true)).icon("appearance").keywords("dark mode theme night"));
+    items.push(Item::new(Kind::Setting, "Light appearance", Action::Theme(false)).icon("appearance").keywords("light mode theme day"));
+    Found::Fixed(items, language, version)
 }
 
-/// Installed applications, our own first, the preference panels and the
-/// settings in them, and the desktop's appearance.
-fn fixed() -> Vec<Item> {
-    let ours: Vec<&str> = OUR_APPS.iter().map(|(bin, _, _)| *bin).filter(|bin| olo_xdg::apps::offered(bin)).collect();
-    let mut items = applications(desktop_entry::all(), &ours);
+fn preferences(items: &mut Vec<Item>, otalk: bool) {
     // The desktop's panels, then the apps' panes (an app's by its name,
     // as the app itself is listed: told apart by what it is, Preferences).
     for (arg, name, icon) in preference_panes() {
@@ -301,18 +322,18 @@ fn fixed() -> Vec<Item> {
         let of = s.group.rsplit(": ").next().unwrap_or(s.group);
         let title = if !of.is_empty() && (s.role == "RadioButton" || s.name.chars().count() < 12) { format!("{of}: {}", s.name) } else { s.name.to_owned() };
         let place = [*panel, s.tab, s.group].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join(" ▸ ");
-        let args = vec!["olo-preferences".into(), s.panel.into(), "--tab".into(), s.tab.into(), "--group".into(), s.group.into(), "--show".into(), s.name.into()];
+        let action = Action::Spawn(vec!["olo-preferences".into(), s.panel.into(), "--tab".into(), s.tab.into(), "--group".into(), s.group.into(), "--show".into(), s.name.into()]);
+        if !action.available(otalk) {
+            continue;
+        }
         let known_as = KNOWN_AS.iter().filter(|(p, n, _)| *p == s.panel && (*n == s.name || *n == s.group)).map(|k| k.2).collect::<Vec<_>>().join(" ");
         items.push(
-            Item::new(Kind::Preference, title, Action::Spawn(args))
+            Item::new(Kind::Preference, title, action)
                 .icon(*icon)
                 .subtitle(format!("Preferences ▸ {place}"))
                 .keywords(format!("settings preferences {} {} {} {} {known_as}", s.panel, panel, s.tab, s.group)),
         );
     }
-    items.push(Item::new(Kind::Setting, "Dark appearance", Action::Theme(true)).icon("appearance").keywords("dark mode theme night"));
-    items.push(Item::new(Kind::Setting, "Light appearance", Action::Theme(false)).icon("appearance").keywords("light mode theme day"));
-    items
 }
 
 /// The applications: Olo's apps that are installed (`ours`) in the
@@ -328,12 +349,8 @@ fn applications(entries: Vec<desktop_entry::DesktopEntry>, ours: &[&str]) -> Vec
     }
     items.push(Item::new(Kind::Application, tr("Preferences"), Action::Spawn(vec!["olo-preferences".into()])).icon("preferences").keywords("preferences settings"));
     // Our own apps' entries are listed already.
-    let others: Vec<_> = entries
-        .into_iter()
-        .filter(|e| {
-            !e.no_display && e.exec_words().first().and_then(|exe| Path::new(exe).file_name()).is_some_and(|file| !ours.iter().any(|bin| file == *bin))
-        })
-        .collect();
+    let others: Vec<_> =
+        entries.into_iter().filter(|e| !e.no_display && e.exec_words().first().and_then(|exe| Path::new(exe).file_name()).is_some_and(|file| !ours.iter().any(|bin| file == *bin))).collect();
     let names = {
         let shown: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
         olo_kit::app_names::others_named(&others.iter().collect::<Vec<_>>(), &shown)
@@ -369,6 +386,7 @@ fn window_item(w: &WindowInfo, entries: &[desktop_entry::DesktopEntry]) -> Item 
         }
         None => match desktop_entry::find_among(entries, &w.app_id) {
             Some(e) => (e.name.clone(), e.icon.clone(), "", Some(format!("desktop:{}", e.id))),
+            None if is_otalk_id(&w.app_id) => (olo_kit::window_actions::Authoring::display_name(&w.title), None, "", Some(format!("wayland:{}", w.app_id))),
             None => (w.app_id.clone(), None, "", (!w.app_id.is_empty()).then(|| format!("wayland:{}", w.app_id))),
         },
     };
@@ -453,7 +471,7 @@ pub fn context() -> (Option<WindowInfo>, Vec<Item>) {
                 _ => "",
             }
         ));
-        item.keys = keys.first().map(|c| c.label(profile.platform));
+        item.keys = keys.first().map(|c| c.label_in(&profile));
         // On an older server keep focus commands available as before.
         // Swap Main needs a known target or it could change another display.
         let needs_window = info.acts_on_window() || (info.action == olo_protocol::Shortcut::SwapMain && output.is_none());
@@ -530,18 +548,92 @@ fn shortcut_icon(group: &str) -> &'static str {
     }
 }
 
+/// Keep an otalk command tied to the public window that offered it.
+/// A different document can share both its process and its list of rules.
+#[derive(Clone, PartialEq, Debug)]
+pub struct WindowCommand {
+    window: u64,
+    surface: u32,
+    app: String,
+    entry: commands::Entry,
+}
+
+impl WindowCommand {
+    fn present(&self, pid: u32, windows: &[WindowInfo]) -> bool {
+        windows.iter().any(|w| w.id == self.window && w.surface == Some(self.surface) && w.pid.and_then(|p| u32::try_from(p).ok()) == Some(pid) && w.app_id == self.app && !w.unplaced)
+    }
+
+    fn invoke(&self, pid: u32, version: u64) -> bool {
+        let Ok(mut client) = Client::connect() else { return false };
+        let Ok(Reply::Windows { windows }) = client.request(&Request::ListWindows) else { return false };
+        if !self.present(pid, &windows) || !current_otalk(version) || !matches!(client.request(&Request::Activate { id: self.window }), Ok(Reply::Ok)) {
+            return false;
+        }
+        let commands::InWindow::Done(menus) = commands::menus_window(pid, self.surface) else { return false };
+        menus.app_id == self.app
+            && self.entry.enabled
+            && menus.entries.contains(&self.entry)
+            && current_otalk(version)
+            && matches!(commands::invoke_window(pid, self.surface, &self.entry.command), commands::InWindow::Done(true))
+    }
+}
+
+fn otalk_command(command: &str) -> bool {
+    command.starts_with("otalk-") || command.starts_with("otalk:") || command.starts_with("authoring:")
+}
+
+/// Turning OTalk back on does not reactivate an old search result.
+pub fn current_otalk(version: u64) -> bool {
+    otalk_enabled() && generation() == version
+}
+
+pub fn remove_otalk_commands(menus: &mut commands::Menus) -> bool {
+    let before = menus.entries.len();
+    let app = is_otalk_id(&menus.app_id);
+    menus.entries.retain(|e| !app && !otalk_command(&e.command));
+    before != menus.entries.len()
+}
+
+/// Search and Keyboard Shortcuts must see the same window. OTalk apps
+/// and their panels can share a process with another document.
+pub fn app_menus(front: &WindowInfo) -> Option<(u32, Option<u32>, commands::Menus)> {
+    let pid = u32::try_from(front.pid?).ok()?;
+    if is_otalk_id(&front.app_id) {
+        if !otalk_enabled() {
+            return None;
+        }
+        let surface = front.surface.filter(|s| *s != 0)?;
+        let commands::InWindow::Done(m) = commands::menus_window(pid, surface) else { return None };
+        return (m.app_id == front.app_id && otalk_enabled()).then_some((pid, Some(surface), m));
+    }
+    let mut m = commands::menus(pid)?;
+    if is_otalk_id(&m.app_id) {
+        return None;
+    }
+    if !otalk_enabled() {
+        remove_otalk_commands(&mut m);
+    }
+    Some((pid, None, m))
+}
+
+pub fn found_menus(front: Arc<WindowInfo>) -> Found {
+    let version = generation();
+    let items = menus(&front);
+    Found::Menus(front, items, version)
+}
+
 /// The commands in the menus of the app in front (as its menu bar has
 /// them now).
 pub fn menus(front: &WindowInfo) -> Vec<Item> {
-    let Some(pid) = front.pid.and_then(|p| u32::try_from(p).ok()) else { return Vec::new() };
-    let Some(m) = commands::menus(pid) else { return Vec::new() };
-    let app = our_app(&m.app_id).map(|(n, _)| n.to_owned()).unwrap_or_else(|| m.app_id.clone());
+    let Some((pid, scoped, m)) = app_menus(front) else { return Vec::new() };
+    let app = if scoped.is_some() { olo_kit::window_actions::Authoring::display_name(&front.title) } else { our_app(&m.app_id).map(|(n, _)| n.to_owned()).unwrap_or_else(|| m.app_id.clone()) };
     let icon = our_app(&m.app_id).map(|(_, i)| i.to_owned());
     m.entries
         .into_iter()
         .map(|e| {
             let path = e.path.join(" ▸ ");
-            let mut item = Item::new(Kind::Command, e.label.trim_end_matches('…').to_owned(), Action::Menu { pid, command: e.command }).subtitle(format!("{app} ▸ {path}")).keywords(format!(
+            let target = scoped.map(|surface| Arc::new(WindowCommand { window: front.id, surface, app: front.app_id.clone(), entry: e.clone() }));
+            let mut item = Item::new(Kind::Command, e.label.trim_end_matches('…').to_owned(), Action::Menu { pid, command: e.command, target }).subtitle(format!("{app} ▸ {path}")).keywords(format!(
                 "{} {}",
                 e.path.join(" "),
                 app
@@ -910,10 +1002,13 @@ const GONE_GUARD: Duration = Duration::from_secs(2);
 /// the layer has gone: the guide of places comes up only where the
 /// keyboard is, and app_server refuses it under a layer that keeps it.
 /// `front` is the window that was in front when the palette opened.
-pub fn perform(action: Action, front: Option<u64>, gone: std::sync::mpsc::Receiver<()>) {
+pub fn perform(action: Action, front: Option<u64>, version: u64, gone: std::sync::mpsc::Receiver<()>) {
     let _ = std::thread::Builder::new().name("palette-action".into()).spawn(move || {
         // (Heard, or its sender dropped: the window has gone either way.)
         let _ = gone.recv_timeout(GONE_GUARD);
+        if !action.available(current_otalk(version)) {
+            return;
+        }
         let ipc = |req: Request| {
             if let Ok(mut c) = Client::connect() {
                 let _ = c.request(&req);
@@ -944,11 +1039,21 @@ pub fn perform(action: Action, front: Option<u64>, gone: std::sync::mpsc::Receiv
                 ipc(Request::PressKeys { keys });
                 Ok(())
             }
-            Action::Menu { pid, command } => {
+            Action::Menu { pid, target: Some(target), .. } => {
+                if front == Some(target.window) && target.invoke(pid, version) {
+                    Ok(())
+                } else {
+                    Err(olo_kit::words::tr("This window no longer offers that command.").to_owned())
+                }
+            }
+            Action::Menu { pid, command, target: None } => {
                 // Its window comes forward as well, as after choosing from
                 // its menu.
                 if let Some(id) = front {
                     ipc(Request::Activate { id });
+                }
+                if otalk_command(&command) && !current_otalk(version) {
+                    return;
                 }
                 if commands::invoke(pid, &command) { Ok(()) } else { Err(format!("the app didn’t do “{command}”")) }
             }
@@ -1134,6 +1239,10 @@ pub fn workers(proxy: Proxy) -> Workers {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+
+#[cfg(test)]
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
 
@@ -1149,6 +1258,48 @@ fn localized_palette_shows_the_due_time_before_adding_a_task() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn closing_the_target_never_sends_a_command_to_its_sibling() {
+        let app = "olo.otalk.0123456789abcdef01234567";
+        let entry = commands::Entry { path: vec![], label: "Edit Source…".into(), command: "otalk-source".into(), keys: None, enabled: true, checked: false };
+        let target = WindowCommand { window: 1, surface: 7, app: app.into(), entry };
+        let window = |id: u64, surface: u32| {
+            serde_json::from_value(serde_json::json!({
+                "id":id, "app_id":app, "pid":42, "surface":surface, "title":"Hours",
+                "workspace":0, "minimized":false, "focused":false
+            }))
+            .unwrap()
+        };
+        assert!(target.present(42, &[window(1, 7), window(2, 8)]));
+        assert!(!target.present(42, &[window(2, 8)]));
+        assert!(!target.present(42, &[window(2, 7)]));
+        assert!(!target.present(42, &[window(1, 8)]));
+        assert!(!target.present(43, &[window(1, 7)]));
+    }
+
+    #[test]
+    fn disabled_otalk_drops_cached_launchers_and_commands_but_keeps_open_windows() {
+        let app = "olo.otalk.0123456789abcdef01234567";
+        let entry = commands::Entry { path: vec![], label: "New Window".into(), command: "new-window".into(), keys: None, enabled: true, checked: false };
+        let target = WindowCommand { window: 1, surface: 7, app: app.into(), entry };
+        let launcher = |id: &str, class: Option<&str>| {
+            let e = desktop_entry::DesktopEntry { id: id.into(), startup_wm_class: class.map(String::from), ..Default::default() };
+            Action::Launch("hours".into(), Arc::new(e))
+        };
+        for action in [
+            launcher(app, None),
+            launcher("hours", Some(app)),
+            Action::Menu { pid: 42, command: "new-window".into(), target: Some(Arc::new(target)) },
+            Action::Menu { pid: 42, command: "otalk-new-app".into(), target: None },
+        ] {
+            assert!(action.available(true));
+            assert!(!action.available(false));
+        }
+        assert!(launcher("org.hours", None).available(false));
+        assert!(Action::Menu { pid: 42, command: "new-window".into(), target: None }.available(false));
+        assert!(Action::Activate(1).available(false));
+    }
+
     #[test]
     fn switching_managers_cancels_queued_and_in_flight_password_searches() {
         use olo_protocol::PasswordManager::{Olo, OnePassword};
@@ -1199,6 +1350,28 @@ mod tests {
     /// too, it still answers to what was typed.
     #[test]
     fn events_as_results() {
+        // The clock remembers the region on first use. Give each date
+        // order its own process with the same English words.
+        const DATE: &str = "OLO_PALETTE_TEST_CONFERENCE_DATE";
+        let Ok(conference) = std::env::var(DATE) else {
+            let deadline = std::time::Instant::now() + Duration::from_secs(75);
+            for (locale, date) in [("en_US.UTF-8", "Mon, Mar 1, 2027"), ("nl_NL.UTF-8", "Mon, 1 Mar 2027")] {
+                let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                    .env_remove("LC_ALL")
+                    .env("LC_TIME", locale)
+                    .env(DATE, date)
+                    .stdout(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let status = test_child::wait(&mut child, deadline);
+                let report = std::io::read_to_string(child.stdout.unwrap()).unwrap();
+                assert!(status.success() && report.contains("1 passed"), "{locale}\n{report}");
+            }
+            return;
+        };
+        olo_kit::words::set("en");
+
         let mut kept = olo_calendar::store::Kept { account: "a".into(), href: "https://x/work/".into(), name: "Work".into(), ..Default::default() };
         let events = [
             "DTSTART;TZID=Europe/Amsterdam:20261118T140000\nDTEND;TZID=Europe/Amsterdam:20261118T153000\nSUMMARY:Design review\nLOCATION:Room 2\nDESCRIPTION:The month view",
@@ -1213,7 +1386,7 @@ mod tests {
         let now = jiff::civil::date(2026, 11, 18).at(10, 30, 0, 0).to_zoned(jiff::tz::TimeZone::get("Europe/Amsterdam").unwrap()).unwrap();
         let none = |_: &str| false;
         let said = |query: &str, h24: bool| -> Vec<(String, String)> { event_items(&cals, &none, query, &now, h24).into_iter().map(|i| (i.title, i.subtitle)).collect() };
-        assert_eq!(said("review", false), [("Design review".to_owned(), "Today, 2 PM – 3:30 PM · Room 2 · Work".to_owned()), ("Review conference".to_owned(), "Mon, Mar 1, 2027 · Work".to_owned())]);
+        assert_eq!(said("review", false), [("Design review".to_owned(), "Today, 2 PM – 3:30 PM · Room 2 · Work".to_owned()), ("Review conference".to_owned(), format!("{conference} · Work"))]);
         assert_eq!(said("standup", true), [("Standup".to_owned(), "Tomorrow, 09:30 – 10:00 · Work".to_owned())]);
         let found = event_items(&cals, &none, "month view", &now, false);
         assert_eq!(found[0].action, Action::Spawn(vec!["olo-calendar".into(), "--show".into(), "https://x/work/0.ics".into(), "2026-11-18T14:00:00".into()]));
@@ -1234,10 +1407,13 @@ mod tests {
             ],
             &["olo-terminal", "olo-chrome"],
         );
-        let launches: Vec<_> = items.iter().filter_map(|i| match &i.action {
-            Action::Launch(_, entry) => Some((i.title.as_str(), entry.id.as_str())),
-            _ => None,
-        }).collect();
+        let launches: Vec<_> = items
+            .iter()
+            .filter_map(|i| match &i.action {
+                Action::Launch(_, entry) => Some((i.title.as_str(), entry.id.as_str())),
+                _ => None,
+            })
+            .collect();
         assert_eq!(launches, [("Terminal (demo-olo-terminal)", "demo"), ("Google Chrome (google-chrome-stable)", "google-chrome")]);
     }
 
@@ -1245,18 +1421,14 @@ mod tests {
     fn launcher_names_keep_the_two_open_agendas_apart() {
         use crate::{Scope, model, rank};
         super::test_language::in_language("nl", || {
-            let desktop = desktop_entry::DesktopEntry {
-                id: "org.gnome.Calendar".into(),
-                name: "Agenda".into(),
-                exec: Some("gnome-calendar".into()),
-                ..Default::default()
-            };
+            let desktop = desktop_entry::DesktopEntry { id: "org.gnome.Calendar".into(), name: "Agenda".into(), exec: Some("gnome-calendar".into()), ..Default::default() };
             let apps = applications(vec![desktop.clone()], &["olo-calendar"]);
             let window = |id: u64, app: &str| {
                 let w = serde_json::from_value(serde_json::json!({
                     "id": id, "app_id": app, "name": "Garden", "title": "Workshop",
                     "workspace": 1, "minimized": false, "focused": false
-                })).unwrap();
+                }))
+                .unwrap();
                 let mut item = window_item(&w, std::slice::from_ref(&desktop));
                 let fixed = applications(vec![desktop.clone()], &["olo-calendar"]);
                 label_windows(std::slice::from_mut(&mut item), &fixed);
@@ -1410,7 +1582,7 @@ mod tests {
             Item::new(Kind::Application, "StyledEdit", Action::Launch("olo-styled-edit".into(), Default::default())).subtitle("Application"),
             Item::new(Kind::Preference, "Keyboard", Action::Shortcut("prefs-keyboard".into(), None)).subtitle("Preferences"),
             Item::new(Kind::Window, "notes.txt", Action::Activate(3)).subtitle("StyledEdit"),
-            Item::new(Kind::Command, "Save As…", Action::Menu { pid: 9, command: "Save As…".into() }).subtitle("File"),
+            Item::new(Kind::Command, "Save As…", Action::Menu { pid: 9, command: "Save As…".into(), target: None }).subtitle("File"),
         ];
         let items: Vec<&Item> = text.iter().chain(apps.iter()).collect();
         for q in ["end", "styled", "StyledEdit", "save", "key", "word", "line", "sel"] {
@@ -1465,20 +1637,40 @@ mod tests {
     }
 
     #[test]
+    fn experimental_pane_stays_searchable_when_otalk_is_off() {
+        for otalk in [false, true] {
+            let mut items = Vec::new();
+            preferences(&mut items, otalk);
+            let search = |q: &str| ranked(&crate::rank::words(q), items.iter(), |_| 0);
+            assert_eq!(search("experimental")[0].1.action, Action::Spawn(vec!["olo-preferences".into(), "experimental".into()]));
+            let hits = search("Enable OTalk");
+            assert_eq!(hits.len(), usize::from(otalk));
+            if let Some((_, hit)) = hits.first() {
+                assert_eq!(hit.title, "Enable OTalk");
+                assert!(!hit.action.available(false));
+            }
+        }
+    }
+
+    #[test]
     fn settings_by_their_names_and_other_names() {
         for (panel, name, _) in KNOWN_AS {
             assert!(olo_xdg::settings::PREFERENCE_SETTINGS.iter().any(|s| s.panel == *panel && (s.name == *name || s.group == *name)), "no setting or box called {name:?} in {panel}");
         }
-        let items: Vec<Item> = fixed().into_iter().filter(|i| i.kind == Kind::Preference).collect();
+        let mut items = Vec::new();
+        preferences(&mut items, false);
         let first = |q: &str| ranked(&crate::rank::words(q), items.iter(), |_| 0).first().map(|(_, i)| (i.title.clone(), i.subtitle.clone()));
         for corner in ["Top left corner", "Top right corner", "Bottom left corner", "Bottom right corner"] {
             assert_eq!(first(&format!("{corner} app overview")), Some((corner.into(), "Preferences ▸ Hot Corners".into())));
+        }
+        for query in ["opacity", "transparency"] {
+            assert_eq!(first(query).map(|t| t.1), Some("Preferences ▸ Windows ▸ App Rules ▸ Opacity".into()), "{query}");
         }
         for query in ["dnd", "do not disturb"] {
             assert_eq!(first(query), Some(("Silence banners and sounds".into(), "Preferences ▸ Notifications ▸ Alerts".into())));
         }
         for (query, name) in [("window placement cascade", "Cascaded from the top left"), ("window placement middle", "In the middle of the screen")] {
-            assert_eq!(first(query), Some((name.into(), "Preferences ▸ Windows ▸ Placement & Dragging".into())));
+            assert_eq!(first(query), Some((format!("New windows: {name}"), "Preferences ▸ Windows ▸ Placement & Dragging ▸ New windows".into())));
         }
         assert_eq!(first("pinch"), Some(("Pinch to zoom".into(), "Preferences ▸ Touchpad & Mouse ▸ Gestures ▸ Scrolling".into())));
         assert_eq!(first("night shift").map(|t| t.1), Some("Preferences ▸ Appearance ▸ Night Mode".into()));

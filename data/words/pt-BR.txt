@@ -133,8 +133,14 @@ Não foi possível ler /etc/hosts: {}
 1 extent
 1 extensão
 
+1 ended job it asked for: its record and its log
+1 job encerrado que ele pediu: o registro e o log
+
 1 failed
 1 falhou
+
+1 file on its pins: it goes (the pins stay)
+1 arquivo nos pins dele: é excluído (os pins ficam)
 
 1 hour
 1 hora
@@ -142,11 +148,17 @@ Não foi possível ler /etc/hosts: {}
 1 hour before
 1 hora antes
 
+1 message it was never given, shown in Activity as not delivered
+1 mensagem que ele nunca recebeu, mostrada em Atividade como não entregue
+
 1 minute
 1 minuto
 
 1 needs you
 1 precisa de você
+
+1 of its pins stops updating itself: its source goes (the pin stays, as it is)
+1 dos pins dele deixa de se atualizar sozinho: a origem é excluída (o pin fica como está)
 
 1 request running
 1 solicitação em andamento
@@ -291,6 +303,9 @@ Relógio de 24 horas
 
 256 MB a screen
 256 MB por tela
+
+256-bit XChaCha20-Poly1305 + Argon2id across Passwords, Secrets, Token Manager, Preferences, and DiskBackup; SHA-512 release checksums.
+XChaCha20-Poly1305 de 256 bits e Argon2id no Passwords, Secrets, Token Manager, Preferências e DiskBackup; somas de verificação SHA-512 nas versões.
 
 26 weeks
 26 semanas
@@ -465,6 +480,9 @@ Manter a bateria sempre cheia acelera o desgaste. Use esta opção se o computad
 
 A board's lanes are the list's sections, one for each stage of the work, and last what's done. Drag to-dos between them.
 Cada seção da lista é uma coluna do quadro para uma etapa do trabalho. A última reúne as tarefas concluídas. Arraste as tarefas entre as colunas.
+
+A browser policy explicitly sets PostQuantumKeyAgreementEnabled to false, downgrading HTTPS connections in Chrome/Chromium to classical X25519. Writing Olo's managed policy restores ML-KEM hybrid TLS key exchange.
+Uma política do navegador define PostQuantumKeyAgreementEnabled como false, e as conexões HTTPS do Chrome/Chromium passam a usar só o X25519 clássico. A política gerenciada do Olo restaura a troca de chaves TLS híbrida com ML-KEM.
 
 A build of Olo is running. Olo upgrades once it finishes. Click to open Software Update.
 Há uma compilação do Olo em andamento. O Olo atualiza assim que ela terminar. Clique para abrir Atualização de software.
@@ -648,6 +666,9 @@ Um programa que pedir mais pode ter tantos quanto as configurações próprias d
 
 A project needs a folder on the host.
 Um projeto precisa de uma pasta no host.
+
+A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
+Já há uma gravação em andamento.\n\nO Olo faz uma gravação por vez. Para iniciar outra, primeiro abra o menu Gravar… e escolha Parar gravação.
 
 A red dot beside a window’s or a tab’s name says something there is unread.
 Um ponto vermelho ao lado do nome de uma janela ou de uma aba indica que há algo não lido ali.
@@ -963,6 +984,9 @@ Adicionar conta do Google…
 Add a Kind
 Adicionar tipo
 
+Add a Receiver…
+Adicionar um receptor…
+
 Add a Second Key
 Adicionar uma segunda tecla
 
@@ -1026,8 +1050,14 @@ Adicionado por
 Added by a busy line
 Atraso com a conexão ocupada
 
+Added to menus
+Nos menus
+
 Added turned off.
 Adicionado e desativado.
+
+Added {}.
+{} foi adicionado.
 
 Added “{}” to the Vault.
 “{}” adicionado ao Cofre.
@@ -1226,11 +1256,11 @@ Os agentes deixam de poder lê-lo no cofre, e uma chave SSH nele deixa de assina
 Agree
 Concordar
 
-AirPlay
-AirPlay
+AirPlay & Chromecast
+AirPlay e Chromecast
 
-AirPlay Preferences…
-Preferências do AirPlay…
+AirPlay & Chromecast Preferences…
+Preferências do AirPlay e Chromecast…
 
 AirPlay Settings…
 Configurações do AirPlay…
@@ -1396,6 +1426,9 @@ Permitir que {} adicione “{}” a {}?
 
 Allow {} to change “{}” in {}?
 Permitir que {} altere “{}” em {}?
+
+Allow {} to control this computer?
+Permitir que {} controle este computador?
 
 Allow {} to delete “{}” from {}?
 Permitir que {} apague “{}” de {}?
@@ -1570,6 +1603,9 @@ Sempre claro
 
 Always on Top
 Sempre no topo
+
+An SSH key uses a weak legacy algorithm
+Uma chave SSH usa um algoritmo antigo e fraco
 
 An account can answer again.
 Uma conta já pode responder de novo.
@@ -1856,6 +1892,9 @@ AppImages
 
 Appearance
 Aparência
+
+Apple AirPlay & AirPods BLE
+AirPlay e AirPods (BLE) da Apple
 
 Apple {} GPU
 GPU Apple {}
@@ -3138,6 +3177,9 @@ Não consegue entrar
 Cap unwritten data in memory
 Limitar dados não gravados na memória
 
+Caps Lock
+Caps Lock
+
 Caps Lock is another Control key
 Usar Caps Lock como outra tecla Control
 
@@ -3239,6 +3281,12 @@ O item mudou aqui e no 1Password. A versão do 1Password substitui a local, e a 
 
 Changed by {} {}
 Alterado por {} {}
+
+Changed elsewhere to “{}”.
+Alterado em outro lugar para “{}”.
+
+Changed elsewhere while you were editing.
+Alterado em outro lugar enquanto você editava.
 
 Changed elsewhere: Cancel to see it.
 Alterado em outro lugar: Cancelar para ver.
@@ -3533,6 +3581,9 @@ Selecionado fora do dnf
 Chosen: {} takes it up at its next start.
 Escolhida: {} a retoma no próximo início.
 
+Chrome Extensions (CRX3) & Telegram
+Extensões do Chrome (CRX3) e Telegram
+
 Chrome Olo Starts
 Chrome que o Olo abre
 
@@ -3554,6 +3605,12 @@ Não foi possível colocar o Chrome no host. As telas funcionam sem ele.
 Chrome holds it, as it may be harmful: keep it or delete it in Chrome’s Downloads.
 O Chrome reteve o arquivo por considerá-lo perigoso. Em Downloads do Chrome, você pode mantê-lo ou excluí-lo.
 
+Chrome/Chromium already negotiates ML-KEM hybrid TLS by default; installing Olo's managed policy locks PostQuantumKeyAgreementEnabled on so it cannot silently turn off if an experiment flag resets.
+O Chrome/Chromium já negocia TLS híbrido com ML-KEM por padrão. A política gerenciada do Olo trava PostQuantumKeyAgreementEnabled como ativado, mesmo que uma opção experimental seja redefinida.
+
+Chrome/Chromium post-quantum TLS policy isn't locked on
+O TLS pós-quântico não está travado no Chrome/Chromium
+
 Chrome: Bookmarks and History
 Chrome: favoritos e histórico
 
@@ -3568,6 +3625,9 @@ Chrome: abas e janelas
 
 Chrome: View
 Chrome: visualização
+
+Chromecast
+Chromecast
 
 City or region
 Cidade ou região
@@ -3615,7 +3675,10 @@ Claude Code and Codex use their own sign-ins while it’s off. Nothing is resta
 O Claude Code e o Codex usam seus próprios logins enquanto ele está desligado. Nada é reiniciado.
 
 Clean Up
-Limpar
+Organizar
+
+Clean Up All
+Organizar tudo
 
 Clean Up Microphone Sound
 Limpar áudio do microfone
@@ -4487,6 +4550,9 @@ Não foi possível colar a imagem
 Couldn’t Read Project
 Não foi possível ler o projeto
 
+Couldn’t Read the Messages
+Não foi possível ler as mensagens
+
 Couldn’t Sign In to {}@{}
 Não foi possível entrar em {}@{}
 
@@ -5114,6 +5180,9 @@ Excluir “{}” de vez? Os anexos não poderão ser recuperados.
 Delete “{}”? Edit ▸ Undo makes it again until Passwords locks.
 Excluir “{}”? Até que o Passwords seja bloqueado, você pode recuperar o item em Editar ▸ Desfazer.
 
+Deleted elsewhere. Add saves it as a new item.
+Excluído em outro lugar. “Adicionar” salva como um novo item.
+
 Deleted in 1Password
 Excluído no 1Password
 
@@ -5343,8 +5412,11 @@ Descartar
 Discard Recording
 Descartar gravação
 
-Discard the changes to this item?
-Descartar as alterações neste item?
+Discard the changes to “{}”?
+Descartar as alterações em “{}”?
+
+Discard the new item?
+Descartar o novo item?
 
 Disconnect
 Desconectar
@@ -5531,6 +5603,9 @@ Documentação
 Documents
 Documentos
 
+Does nothing
+Não faz nada
+
 Does “{}” show this number?
 “{}” mostra este número?
 
@@ -5564,11 +5639,17 @@ Concluído.
 Done: {}
 Concluída: {}
 
+Don’t Allow
+Não permitir
+
 Don’t Cancel
 Não cancelar
 
 Don’t Make It
 Não criar
+
+Don’t Reply to {}
+Não responder a {}
 
 Don’t Save
 Não salvar
@@ -5993,6 +6074,9 @@ Esvaziando a lixeira
 Enable Screen Saver
 Ativar protetor de tela
 
+Enable opportunistic DNS-over-TLS in systemd-resolved (optional).
+Ativar DNS sobre TLS oportunista no systemd-resolved (opcional).
+
 Enable systemd lingering for {}
 Ativar o lingering do systemd para {}
 
@@ -6007,6 +6091,9 @@ Codificar em:
 
 Encrypt it with a passphrase
 Criptografar com uma frase secreta
+
+Encrypted volume {} uses 128-bit effective symmetric strength (64-bit post-quantum Grover security). Back up with Olo DiskBackup first, then follow the Transition Wizard's offline AES-256-XTS re-encryption guide.
+O volume criptografado {} tem força simétrica efetiva de 128 bits (64 bits contra o algoritmo quântico de Grover). Faça primeiro um backup com o Olo DiskBackup e depois siga o guia do assistente de transição para criptografá-lo de novo, offline, com AES-256-XTS.
 
 End
 Encerrar
@@ -6052,6 +6139,9 @@ Encerra a interação em andamento. As janelas do Codex se reconectam.
 
 Ends:
 Término:
+
+Enforces strong ciphers and post-quantum ML-KEM / ML-DSA across OpenSSL, GnuTLS, NSS, and OpenSSH.
+Exige cifras fortes e os algoritmos pós-quânticos ML-KEM e ML-DSA no OpenSSL, GnuTLS, NSS e OpenSSH.
 
 English (Australia)
 Inglês (Austrália)
@@ -6172,6 +6262,9 @@ Esc limpa a pesquisa
 
 Esc closes
 Esc fecha
+
+Escape
+Esc
 
 Ethernet
 Ethernet
@@ -6359,6 +6452,12 @@ Todo o resto
 Everything else's brightness
 Brilho do restante da tela
 
+Everything in the one you choose is shown until you stop sharing.
+Tudo o que estiver no item escolhido será mostrado até você parar de compartilhar.
+
+Everything in the one you choose is shown.
+Tudo o que estiver no item escolhido será mostrado.
+
 Everything it needs looked for, in {}.
 Verificada a presença de todos os dados necessários em {}.
 
@@ -6425,6 +6524,9 @@ Extensões
 Extensions:
 Extensões:
 
+External libsecret Apps (Chrome, Slack)
+Apps externos com libsecret (Chrome, Slack)
+
 Extra High
 Muito alta
 
@@ -6448,6 +6550,12 @@ Extremo
 
 FD
 FD
+
+FIDO2 / WebAuthn Passkeys
+Chaves de acesso FIDO2 / WebAuthn
+
+FIPS 203 ML-KEM-1024 + HKDF-SHA-384 + 256-bit XChaCha20-Poly1305 on D-Bus between Olo’s own programs. Other apps use the Secret Service’s older encryption, or none if they ask for none.
+ML-KEM-1024 (FIPS 203), HKDF-SHA-384 e XChaCha20-Poly1305 de 256 bits por D-Bus entre os programas do Olo. Os outros apps usam a criptografia mais antiga do Secret Service, ou nenhuma, se assim pedirem.
 
 FOLDER
 PASTA
@@ -6587,6 +6695,9 @@ O Fedora {} também está disponível. Instale-o após esta atualização.
 Fedora {} is out.
 O Fedora {} está disponível.
 
+Fedora's DEFAULT policy already puts X25519MLKEM768, mlkem768x25519-sha256, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled, without breaking web compatibility. Click Ignore if you intentionally want FUTURE.
+A política DEFAULT do Fedora já dá preferência a X25519MLKEM768, mlkem768x25519-sha256, ML-DSA e AEAD de 256 bits, com as assinaturas SHA-1 desativadas e sem problemas na web. Clique em “Ignorar” se você usa FUTURE de propósito.
+
 Fedora’s list of releases couldn’t be read: {}
 Não foi possível ler a lista de versões do Fedora: {}
 
@@ -6670,6 +6781,9 @@ O Olo identifica os arquivos com estas extensões como sendo deste tipo e os abr
 
 Files your agents send, pins they make, and what they need from you appear here.
 Os arquivos que seus agentes enviam, os pins que eles criam e o que precisam de você aparecem aqui.
+
+Files: {}
+Arquivos: {}
 
 File…
 Arquivo…
@@ -6824,6 +6938,21 @@ Corrigir no Olo Doctor…
 Fixed ({})
 Corrigidos ({})
 
+Fixed by Apple hardware protocols (HomeKit HAP X25519/Ed25519 and AES-128 RPA, no encryption for a film file).
+Definido pelos protocolos de hardware da Apple (HomeKit HAP com X25519/Ed25519 e RPA com AES-128, sem criptografia para um arquivo de filme).
+
+Fixed by Apple hardware protocols (HomeKit HAP X25519/Ed25519 and AES-128 RPA, no encryption for a film file). A receiver from before AirPlay 2 has no encryption for a live screen either: others on the network could see what is played or shown on it.
+Definido pelos protocolos de hardware da Apple (HomeKit HAP com X25519/Ed25519 e RPA com AES-128, sem criptografia para um arquivo de filme). Um receptor anterior ao AirPlay 2 também não tem criptografia para uma tela ao vivo: outros na rede poderiam ver o que é reproduzido ou mostrado nele.
+
+Fixed by CTAP2 hardware keys and WebAuthn ES256 relying parties (local Olo FIDO seal uses 256-bit XChaCha20-Poly1305).
+Definido pelas chaves físicas CTAP2 e pelos serviços WebAuthn com ES256 (o selo FIDO local do Olo usa XChaCha20-Poly1305 de 256 bits).
+
+Fixed by Chromium's CRX3 P-256 manifest format and Telegram's MTProto 2.0 servers.
+Definido pelo formato de manifesto CRX3 com P-256 do Chromium e pelos servidores MTProto 2.0 do Telegram.
+
+Fixed by Google's Cast protocol (TLS with a certificate the receiver signs itself, AES-128-CTR for a live screen, no encryption for a film file). Use a Chromecast only on a network you trust. Another device there could answer in its place and get what you play or show.
+Definido pelo protocolo Cast do Google (TLS com um certificado que o próprio receptor assina, AES-128-CTR para uma tela ao vivo, sem criptografia para um arquivo de filme). Use um Chromecast apenas em uma rede de confiança. Outro dispositivo nessa rede pode responder no lugar dele e receber o que você reproduz ou mostra.
+
 Fleet
 Frota
 
@@ -6962,6 +7091,9 @@ Por 4 horas
 For 5 Minutes
 Por 5 minutos
 
+For AirPods, set this in Preferences ▸ AirPods.
+Para os AirPods, ajuste isso em Preferências ▸ AirPods.
+
 For Every Link
 Para cada link
 
@@ -6973,6 +7105,9 @@ Para sempre
 
 For finding out why
 Para investigar a causa
+
+For headphones that sense when you wear them. Music plays again when you put them back on.
+Para fones que detectam quando estão em uso. A música volta a tocar quando você os coloca de novo.
 
 For one agent, turn it on in Olo Rex Client’s Agents menu, or in a pane’s, a tab’s or an Activity row’s menu.
 Para um só agente, ative no menu Agentes do Olo Rex Client ou no menu de um painel, de uma aba ou de uma linha de Atividade.
@@ -7025,8 +7160,14 @@ Esquecer modelo
 Forget Saved Group
 Esquecer grupo salvo
 
+Forgetting…
+Esquecendo…
+
 Forget…
 Esquecer…
+
+Forgot {}: add it again to use it.
+{} foi esquecido. Adicione-o novamente para usá-lo.
 
 Forgot {}: pair with it again to use it.
 {} foi esquecido. Emparelhe-o novamente para usá-lo.
@@ -7406,6 +7547,9 @@ Google
 Google (8.8.8.8)
 Google (8.8.8.8)
 
+Google Cast (Chromecast)
+Google Cast (Chromecast)
+
 Google Chrome
 Google Chrome
 
@@ -7682,6 +7826,9 @@ Ocultar detalhes
 Hide List
 Ocultar lista
 
+Hide Messages
+Ocultar mensagens
+
 Hide Others
 Ocultar outras
 
@@ -7850,6 +7997,15 @@ Umidade
 Humidity and pressure ({})
 Umidade e pressão ({})
 
+Hybrid X25519MLKEM768 key exchange preferred first with 256-bit AES-256-GCM / ChaCha20-Poly1305.
+A troca de chaves híbrida X25519MLKEM768 tem preferência, com criptografia de 256 bits AES-256-GCM ou ChaCha20-Poly1305.
+
+Hybrid mlkem768x25519-sha256 and 256-bit AEAD ciphers preferred first, with non-blocking fallback and warning notifications for older hosts or keys.
+O híbrido mlkem768x25519-sha256 e as cifras AEAD de 256 bits têm preferência. Hosts e chaves mais antigos continuam funcionando, com um aviso.
+
+Hyper key:
+Tecla Hyper:
+
 I/O Pressure
 Pressão de E/S
 
@@ -7871,8 +8027,14 @@ Importado de
 Imported “{}” into the Vault without its {}.
 “{}” importado para o Cofre sem seus {}.
 
+Its attached files can’t come back.
+Os anexos não poderão ser recuperados.
+
 Its menu needs you: slow response
 O menu precisa de você: resposta lenta
+
+Keep Mine
+Manter o meu
 
 Keep less scrollback on this computer?
 Manter menos histórico de rolagem neste computador?
@@ -7982,6 +8144,9 @@ Ignorados ({})
 
 Image
 Imagem
+
+Immediately
+Imediatamente
 
 Immediately needs a small helper that only the administrator can install. Until it's installed, Immediately restarts or shuts down as Restart and Shut Down do.
 A opção Imediatamente exige um componente que só o administrador pode instalar. Até lá, ela reinicia ou desliga o computador pelos procedimentos normais.
@@ -8444,6 +8609,27 @@ O backup começa quando o computador estiver conectado por cabo. {}. {}.
 It backs up once the computer is plugged in. {}. {}.
 O backup começa quando o computador estiver na tomada. {}. {}.
 
+It can move the pointer and click as you do, until you stop it.
+Ele pode mover o ponteiro e clicar como você, até que você o pare.
+
+It can move the pointer, click and touch the screen as you do, until you stop it.
+Ele pode mover o ponteiro, clicar e tocar na tela como você, até que você o pare.
+
+It can touch the screen as you do, until you stop it.
+Ele pode tocar na tela como você, até que você o pare.
+
+It can type and touch the screen as you do, until you stop it.
+Ele pode digitar e tocar na tela como você, até que você o pare.
+
+It can type as you do, until you stop it.
+Ele pode digitar como você, até que você o pare.
+
+It can type, move the pointer and click as you do, until you stop it.
+Ele pode digitar, mover o ponteiro e clicar como você, até que você o pare.
+
+It can type, move the pointer, click and touch the screen as you do, until you stop it.
+Ele pode digitar, mover o ponteiro, clicar e tocar na tela como você, até que você o pare.
+
 It can’t be stopped once it has started.
 Não é possível interromper depois que começar.
 
@@ -8702,6 +8888,15 @@ O Mail será encerrado assim que a mensagem em envio sair.
 Main display only
 Só a tela principal
 
+Message Menu
+Menu da mensagem
+
+Message to {}
+Mensagem para {}
+
+Menu key
+Tecla Menu
+
 Mirror Preview
 Espelhar pré-visualização
 
@@ -8716,6 +8911,9 @@ Próxima câmera
 
 Next New Comment
 Próximo comentário novo
+
+Next New Reply
+Próxima resposta nova
 
 Next Pin That Asks
 Próximo pin que pergunta
@@ -8756,6 +8954,9 @@ Não entregue: {} saíram do projeto
 Not delivered: {} is a command and takes no messages
 Não entregue: {} é um comando e não recebe mensagens
 
+Not saved: choose which “{}” to keep.
+Não salvo: escolha qual “{}” manter.
+
 Not shown. Agents can sign in through SSH with it once it is shared.
 Não exibida. Os agentes poderão usá-la para entrar por SSH quando for compartilhada.
 
@@ -8767,6 +8968,18 @@ Não exibida. Nada a usa enquanto “Uso da chave” estiver como “Desativada�
 
 Not shown. Only release signing uses it.
 Não exibida. Só a assinatura de versões a usa.
+
+Not used: the item is no longer being edited.
+Não usado: o item não está mais sendo editado.
+
+Not used: “{}” is no longer a password field.
+Não usado: “{}” não é mais um campo de senha.
+
+Not used: “{}” is no longer an SSH key field.
+Não usado: “{}” não é mais um campo de chave SSH.
+
+Not used: “{}” was removed elsewhere.
+Não usado: “{}” foi removido em outro lugar.
 
 Olo Doctor sets up this key
 O Olo Doctor configura esta tecla
@@ -8837,6 +9050,9 @@ Chave pública
 Reading fields…
 Lendo campos…
 
+Reading the messages…
+Lendo as mensagens…
+
 Recorded Conversation · {}
 Conversa registrada · {}
 
@@ -8876,6 +9092,12 @@ Resposta retida
 Reply withheld by the provider
 Resposta retida pelo provedor
 
+Replying to
+Resposta a
+
+Replying to {}: {}
+Resposta a {}: {}
+
 Reported Conversation · {}
 Conversa informada · {}
 
@@ -8896,6 +9118,30 @@ Enter edita essas teclas. Elas retomam o teclado de um app que o capturou.
 
 Reveal
 Mostrar
+
+Right Alt
+Alt direita
+
+Right Control
+Controle direita
+
+Right Ctrl
+Ctrl direita
+
+Right Option (the Super key)
+Option direita (a tecla Super)
+
+Right Windows key
+Tecla Windows direita
+
+Right ⌃ Control
+⌃ Control direita
+
+Right ⌘ Command
+⌘ Command direita
+
+Right ⌥ Option
+⌥ Option direita
 
 Rotate automatically in tablet mode
 Girar automaticamente no modo tablet
@@ -8926,6 +9172,12 @@ Configurando o serviço do cofre…
 Share For
 Compartilhar por
 
+Share Screen
+Compartilhar tela
+
+Share Screen and Control
+Compartilhar tela e controle
+
 Share with project’s agents
 Compartilhar com os agentes do projeto
 
@@ -8935,8 +9187,17 @@ Mostrar comentários
 Show Fewer
 Mostrar menos
 
+Show Messages
+Mostrar mensagens
+
 Show Pins
 Mostrar pins
+
+Show in Activity
+Mostrar em Atividade
+
+Show in {}
+Mostrar em {}
 
 Show the pin
 Mostrar o pin
@@ -8945,14 +9206,30 @@ Show {n} More
 one: Mostrar mais {n}
 other: Mostrar mais {n}
 
+Show {n} More Lines
+one: Mostrar mais {n} linha
+other: Mostrar mais {n} linhas
+
 Start Recording
 Iniciar gravação
 
 Take Photo
 Tirar foto
 
+Tapped alone:
+Tocada sozinha:
+
 That camera isn’t connected.
 Essa câmera não está conectada.
+
+That message is archived, or the host no longer has it.
+Essa mensagem está arquivada, ou o host não a tem mais.
+
+The Hyper key (✦) includes Shift
+A tecla Hyper (✦) inclui Shift
+
+The Hyper key (✦) includes ⇧ Shift
+A tecla Hyper (✦) inclui ⇧ Shift
 
 The Vault service and its passwords and keys stay on this host.
 O serviço do cofre, suas senhas e chaves permanecem neste host.
@@ -9059,6 +9336,9 @@ Atualize o Olo neste computador para ver aqui os outros campos deste item.
 Update Olo on {} to see this item’s other fields here.
 Atualize o Olo em {} para ver aqui os outros campos deste item.
 
+Use Saved
+Usar o salvo
+
 Vault Details
 Detalhes do Cofre
 
@@ -9090,6 +9370,9 @@ Escreva um comentário…
 Your account can’t read {}.
 Sua conta não consegue ler {}.
 
+another app was in use
+outro app estava em uso
+
 attachments
 anexos
 
@@ -9111,8 +9394,17 @@ não é possível gravar
 couldn’t read its attachment “{}”: {}
 não foi possível ler o anexo “{}”: {}
 
+last words in its terminal
+últimas palavras no terminal dele
+
+new
+novo
+
 no windows open
 nenhuma janela aberta
+
+reply to {}
+resposta a {}
 
 sections
 seções
@@ -9191,6 +9483,10 @@ other: {n} downloads interrompidos
 one: {n} resultado
 other: {n} resultados
 
+{n} messages in this thread
+one: {n} mensagem nesta conversa
+other: {n} mensagens nesta conversa
+
 {n} new
 one: {n} novo
 other: {n} novos
@@ -9199,9 +9495,21 @@ other: {n} novos
 one: {n} comentário novo
 other: {n} comentários novos
 
+{n} new replies
+one: {n} resposta nova
+other: {n} respostas novas
+
+{n} new replies out of sight
+one: {n} resposta nova fora de vista
+other: {n} respostas novas fora de vista
+
 {n} pins changed since you last looked
 one: {n} pin alterado desde a última vez que você olhou
 other: {n} pins alterados desde a última vez que você olhou
+
+{n} playing and shown on TVs. Click to pause or stop them.
+one: {n} transmissão na TV. Clique para pausar ou parar.
+other: {n} transmissões na TV. Clique para pausar ou parar.
 
 {n} updating
 one: {n} atualizando
@@ -9979,6 +10287,43 @@ other: {n} disposições
 one: {n} disposição. A busca também encontra as raras.
 other: {n} disposições. A busca também encontra as raras.
 
+{} ended jobs it asked for: their records and their logs
+{} jobs encerrados que ele pediu: os registros e os logs
+
+{} files on its pins: they go (the pins stay)
+{} arquivos nos pins dele: são excluídos (os pins ficam)
+
+{} is in the middle of a step
+{} está no meio de uma etapa
+
+{} messages it was never given, shown in Activity as not delivered
+{} mensagens que ele nunca recebeu, mostradas em Atividade como não entregues
+
+{} of its pins stop updating themselves: their sources go (the pins stay, as they are)
+{} dos pins dele deixam de se atualizar sozinhos: as origens são excluídas (os pins ficam como estão)
+
+{} replied
+{} respondeu
+
+{} replied to {}: {}
+{} respondeu a {}: {}
+
+{} sent a message
+{} enviou uma mensagem
+
+{} sent {n} replies
+one: {} enviou {n} resposta
+other: {} enviou {n} respostas
+
+{} to {}
+{} para {}
+
+{} wrote to {}: {}
+{} escreveu a {}: {}
+
+{} → you: message
+{} → você: mensagem
+
 {} is kept for Olo Rescue. Choose other keys.
 {} é reservado para o Olo Rescue. Escolha outras teclas.
 
@@ -10026,6 +10371,9 @@ O Olo está configurado para Inglês (EUA).
 
 Keep English (US)
 Manter Inglês (EUA)
+
+{}’s replies show here.
+As respostas de {} aparecem aqui.
 
 “Release keyboard capture” always needs keys. It still has {}.
 “Liberar o teclado” sempre precisa de teclas. Continua com {}.
@@ -10366,17 +10714,23 @@ Bloqueio e presença
 Lock After
 Bloquear após
 
+Lock On Browser PQC
+Travar PQC no navegador
+
+Lock PostQuantumKeyAgreementEnabled on via managed browser policy (optional).
+Travar PostQuantumKeyAgreementEnabled como ativado com uma política gerenciada do navegador (opcional).
+
 Lock Screen
 Tela de bloqueio
 
 Lock Terminal
 Bloquear terminal
 
-Lock after
-Bloquear após
-
 Lock after idle for:
 Bloquear após inatividade de:
+
+Lock after the screen saver starts
+Bloquear após o início do protetor de tela
 
 Lock the Screen
 Bloquear tela
@@ -10413,6 +10767,9 @@ Bloqueado: escreva na barra de mensagens abaixo ou escolha “Desbloquear termin
 
 Locks
 Travas
+
+Locks after {} without use.
+Bloqueia após {} sem uso.
 
 Log Out
 Encerrar sessão
@@ -10509,6 +10866,9 @@ Procurando dispositivos de rede…
 
 Looking for phones nearby…
 Procurando celulares por perto…
+
+Looking for receivers…
+Procurando receptores…
 
 Looking for releases in {}…
 Buscando versões em {}…
@@ -10759,8 +11119,14 @@ Gerenciar servidor Rex…
 Open Token Manager…
 Abrir Token Manager…
 
+Open Transition Wizard…
+Abrir o assistente de transição…
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Gerencie as contas e o serviço dele na janela dele. Sincronizar do desktop… lá leva as suas.
+
+Managed policy keeps PostQuantumKeyAgreementEnabled on for Chrome/Chromium.
+Uma política gerenciada mantém PostQuantumKeyAgreementEnabled ativado no Chrome/Chromium.
 
 Manage…
 Gerenciar…
@@ -11175,6 +11541,12 @@ Mover grupo para janela
 
 Move Here
 Mover aqui
+
+Move Icon
+Mover ícone
+
+Move Icons
+Mover ícones
 
 Move Tab Left
 Mover aba para a esquerda
@@ -11710,6 +12082,9 @@ Próxima janela à direita do bloco
 Next workspace
 Próximo espaço de trabalho
 
+Next {}
+Próximo backup {}
+
 Next {}.
 Próximo {}.
 
@@ -11739,6 +12114,9 @@ Nenhum agente selecionado
 
 No Agent of {} Has a Screen
 Nenhum agente de {} tem uma tela
+
+No AirPlay receivers or Chromecasts answered on this network.
+Nenhum receptor AirPlay ou Chromecast respondeu nesta rede.
 
 No Conversation Yet
 Nenhuma conversa ainda
@@ -11842,8 +12220,8 @@ Ainda não há projetos
 No Pull Request
 Sem pull request
 
-No Receivers Paired
-Nenhum receptor emparelhado
+No Receivers Added
+Nenhum receptor adicionado
 
 No Reminders
 Nenhum lembrete
@@ -11920,8 +12298,11 @@ Nenhum agente
 No agents in this project.
 Nenhum agente neste projeto.
 
-No answer came for the message to {} ({}): it may not have been sent, and what you wrote is back in its draft.
-Não veio resposta para a mensagem a {} ({}): talvez ela não tenha sido enviada, e o que você escreveu está de volta no rascunho.
+The host didn’t confirm the message to {} ({}): it may not have been sent, and what you wrote is back in its draft.
+O host não confirmou a mensagem a {} ({}): talvez ela não tenha sido enviada, e o que você escreveu está de volta no rascunho.
+
+The host didn’t confirm the message to {} ({}): it may not have been sent.
+O host não confirmou a mensagem a {} ({}): talvez ela não tenha sido enviada.
 
 No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back.
 Cada app precisa pedir permissão para acessar um item. Escolha Aprovar sempre para autorizar o acesso permanente. Você pode revogá-lo aqui.
@@ -12274,6 +12655,9 @@ Não é um prazo: manter as palavras no título
 Not a number
 Não é um número
 
+Not added
+Não adicionado
+
 Not all of it applied: {}.
 Algumas alterações não foram aplicadas: {}.
 
@@ -12432,6 +12816,9 @@ Não foi possível salvar: {}
 
 Not sent to {} at {}: {}
 Não enviado para {} às {}: {}
+
+Not sent. {}
+Não enviado. {}
 
 Not sent: {}
 Não enviado: {}
@@ -13009,6 +13396,12 @@ O Olo Rex Client entra como {}@{}, do mesmo modo que fará para conectar.
 Olo Rex Client: Agents & Sessions
 Olo Rex Client: Agentes e sessões
 
+Olo Rex QUIC Host Link
+Conexão QUIC do Olo Rex com o host
+
+Olo Rex SSH Transport
+Transporte SSH do Olo Rex
+
 Olo Rex:
 Olo Rex:
 
@@ -13053,6 +13446,9 @@ O Olo é colocado na pasta pessoal da conta no host, e em nenhum outro lugar. Ce
 
 Olo is put under the account’s home on the host, and nowhere else.
 O Olo é colocado na pasta pessoal da conta no host, e em nenhum outro lugar.
+
+Olo is set to never lock by itself. You can change that in Screen Lock.
+O Olo está configurado para nunca bloquear automaticamente. Você pode mudar isso em “Bloqueio de tela”.
 
 Olo is up to date (looked {}).
 O Olo está atualizado (verificado {}).
@@ -13119,6 +13515,9 @@ O Olo atualiza suas habilidades para agentes a cada início de um agente, ou ago
 
 Olo upgrades once the build finishes. Your windows stay open.
 O Olo atualiza assim que a compilação terminar. Suas janelas continuarão abertas.
+
+Olo uses post-quantum encryption
+O Olo usa criptografia pós-quântica
 
 Olo will download it (about {} MB), install it and reload in place.
 O Olo vai baixá-la (cerca de {} MB), instalar e reiniciar no mesmo estado.
@@ -13243,9 +13642,6 @@ As janelas do Olo mudam na hora. Os outros programas usam o idioma na próxima v
 On
 Ativado
 
-On AirPlay
-No AirPlay
-
 On All Workspaces
 Em todos os espaços de trabalho
 
@@ -13254,6 +13650,9 @@ Na bateria
 
 On Custom {}
 No modo personalizado {}
+
+On TV
+Na TV
 
 On This Computer
 Neste computador
@@ -13795,9 +14194,6 @@ Emparelhar
 Pair a Device
 Emparelhar um dispositivo
 
-Pair a Receiver…
-Emparelhar um receptor…
-
 Paired
 Emparelhado
 
@@ -14116,6 +14512,9 @@ Pausar gravação
 Pause Updates
 Pausar atualizações
 
+Pause music when you take your headphones off
+Pausar a música ao tirar os fones de ouvido
+
 Paused
 Pausado
 
@@ -14259,6 +14658,9 @@ Reprodução
 Playback Speed
 Velocidade de reprodução
 
+Playing
+Reproduzindo
+
 Playing the original at {} s.
 Reproduzindo o original em {} s.
 
@@ -14387,6 +14789,9 @@ Preferências
 
 Preferences…
 Preferências…
+
+Prefers ML-KEM, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled while staying compatible with 2048-bit public web certificates.
+Dá preferência a ML-KEM, ML-DSA e AEAD de 256 bits. As assinaturas SHA-1 ficam desativadas e os certificados web públicos de 2048 bits continuam funcionando.
 
 Preparing Upload…
 Preparando envio…
@@ -14772,6 +15177,9 @@ Intervalo
 
 Rate limited
 Muitas solicitações
+
+Re-enable PostQuantumKeyAgreementEnabled in Chrome/Chromium managed policies.
+Reativar PostQuantumKeyAgreementEnabled nas políticas gerenciadas do Chrome/Chromium.
 
 Reach its local servers
 Acessar seus servidores locais
@@ -15812,9 +16220,6 @@ Executar de novo
 Run again
 Executado de novo
 
-Run module
-Executar módulo
-
 Run on it with “olo-screen run”
 Executar nessa tela com “olo-screen run”
 
@@ -16308,6 +16713,9 @@ Segunda:
 Secondary click (three: middle)
 Clique secundário (três dedos: meio)
 
+Secret Service & Keyring Prompts
+Secret Service e pedidos do chaveiro
+
 Section
 Seção
 
@@ -16561,6 +16969,9 @@ Definir plano de fundo
 Set Model
 Definir modelo
 
+Set Policy to DEFAULT
+Definir a política como DEFAULT
+
 Set Rex up there if it needs it
 Configurar o Rex lá se necessário
 
@@ -16795,6 +17206,9 @@ Gravidade
 Shaping
 Controle de tráfego
 
+Shaping {}.
+{} tem limite de tráfego.
+
 Share
 Compartilhar
 
@@ -16969,9 +17383,6 @@ Mostrar parados
 Show Toolbars
 Mostrar barras de ferramentas
 
-Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on AirPlay. Play a film from Viewer or Tracker: Play On.
-Para exibir uma janela, clique com o botão direito no título ou use sua linha na Deskbar e escolha Mostrar no AirPlay. Para reproduzir um filme pelo Viewer ou Tracker, escolha Reproduzir em.
-
 Show banners for:
 Mostrar banners por:
 
@@ -17011,14 +17422,14 @@ Mostrar nome
 Show its value
 Mostrar valor
 
-Show on AirPlay
-Mostrar no AirPlay
-
 Show on All Workspaces
 Mostrar em todos os espaços de trabalho
 
 Show on Status
 Mostrar em Status
+
+Show on TV
+Mostrar na TV
 
 Show on all workspaces
 Mostrar em todos os espaços de trabalho
@@ -17064,6 +17475,9 @@ Mostrar a quantidade usada em vez da restante
 
 Show:
 Mostrar:
+
+Showing
+Mostrando
 
 Showing its code
 Mostrando o código
@@ -17536,6 +17950,9 @@ Abrir terminal aqui
 Start Test
 Iniciar teste
 
+Start after
+Iniciar após
+
 Start and Stop
 Início e parada
 
@@ -17706,6 +18123,9 @@ Parar tudo
 Stop Controlling
 Liberar controle
 
+Stop Deleting
+Parar a exclusão
+
 Stop Ignoring
 Voltar a monitorar
 
@@ -17714,6 +18134,9 @@ Parar processo
 
 Stop Recording
 Parar gravação
+
+Stop Remote Control
+Parar controle remoto
 
 Stop Saving
 Parar de salvar
@@ -17730,6 +18153,9 @@ Parar tela…
 Stop Sharing
 Parar compartilhamento
 
+Stop Tidying
+Parar a limpeza
+
 Stop Updating
 Parar de atualizar
 
@@ -17738,6 +18164,9 @@ Parar de atualizar…
 
 Stop Upload
 Parar envio
+
+Stop Validating
+Parar a validação
 
 Stop and remove system olo-armadad.service
 Parar e remover o olo-armadad.service do sistema
@@ -17869,6 +18298,9 @@ Estender a carga mantendo ágil o trabalho do dia a dia.
 
 Stretch the remaining charge while keeping everyday work responsive.
 Fazer a carga restante durar mais, mantendo as tarefas do dia a dia rápidas.
+
+Strict CNSA 2.0: ML-KEM-1024 key exchange, NIST FIPS 204 ML-DSA-87 certificates, AES-256-GCM-SHA384, and SHA-384 pinning.
+CNSA 2.0 estrito: troca de chaves ML-KEM-1024, certificados ML-DSA-87 (NIST FIPS 204), AES-256-GCM-SHA384 e fixação com SHA-384.
 
 Strikeout
 Tachado
@@ -18002,6 +18434,9 @@ Passar o daemon em execução para a nova versão
 Switch to Battery Saver:
 Mudar para Economia de bateria:
 
+Switch to DEFAULT
+Mudar para DEFAULT
+
 Switch to a woken program at once
 Executar de imediato um programa que desperta
 
@@ -18059,8 +18494,26 @@ Sincronizando…
 System
 Sistema
 
+System DNS queries are sent unencrypted
+As consultas DNS do sistema são enviadas sem criptografia
+
+System DNS-over-TLS is enabled
+DNS sobre TLS está ativado no sistema
+
 System Font
 Fonte do sistema
+
+System crypto policy (FUTURE) blocks 2048-bit web certificates
+A política criptográfica do sistema (FUTURE) bloqueia certificados web de 2048 bits
+
+System crypto policy ({}) disables post-quantum or strong encryption
+A política criptográfica do sistema ({}) desativa a criptografia pós-quântica ou forte
+
+System crypto policy is {}
+A política criptográfica do sistema é {}
+
+System crypto policy is {} (post-quantum preferred)
+A política criptográfica do sistema é {} (preferência pós-quântica)
 
 Systemd Linger:
 Lingering do systemd:
@@ -18684,6 +19137,9 @@ O dispositivo não se conectou.
 The disk is full.
 O disco está cheio.
 
+The displays turn off after {}, before the screen saver can lock the screen.
+As telas desligam após {}, antes que o protetor de tela possa bloquear a tela.
+
 The displays' settings are Olo's own again, from when you leave Rescue.
 Ao sair do modo de recuperação, as telas voltarão a usar os ajustes padrão do Olo.
 
@@ -18933,6 +19389,12 @@ O menu, os apps em execução, a bandeja e o relógio.
 The message to {} wasn’t sent ({}): what you wrote is back in its draft.
 A mensagem para {} não foi enviada ({}): o que você escreveu está de volta no rascunho.
 
+The message to {} wasn’t sent ({}).
+A mensagem para {} não foi enviada ({}).
+
+What you wrote now goes to {}.
+O que você escreveu agora vai para {}.
+
 The message wasn’t given to {} ({}): what you wrote is back in its draft.
 A mensagem não foi entregue a {} ({}): o que você escreveu está de volta no rascunho.
 
@@ -18962,6 +19424,15 @@ A mudança foi abandonada
 
 The network couldn't be asked for receivers.
 Não foi possível procurar receptores na rede.
+
+The network couldn't be forgotten.
+Não foi possível esquecer a rede.
+
+The network couldn't be joined.
+Não foi possível ingressar na rede.
+
+The network couldn't be left.
+Não foi possível sair da rede.
 
 The network failed.
 A rede falhou.
@@ -19020,9 +19491,6 @@ Não foi possível ler os pacotes
 
 The pad clicks at {}/{} (all contacts together); with a palm on it, Olo counts the click only if the fingers press that hard alone.
 O touchpad registra um clique em {}/{} somando todos os pontos de contato. Se houver uma palma apoiada, o Olo só aceita o clique quando os dedos, sozinhos, atingem essa pressão.
-
-The pairing with {} couldn't be forgotten: {}.
-Não foi possível esquecer o emparelhamento com {}: {}.
 
 The password couldn’t be kept in the keyring ({}).
 Não foi possível guardar a senha no chaveiro ({}).
@@ -19336,6 +19804,9 @@ Não há conexões para controlar.
 There are no network interfaces.
 Não há interfaces de rede.
 
+There is no active window to record.\n\nOpen or click the window you want to record, then choose Record Active Window again.
+Não há nenhuma janela ativa para gravar.\n\nAbra a janela que você quer gravar ou clique nela e escolha Gravar janela ativa novamente.
+
 There is no journal for this user to read (in /var/log/journal or /run/log/journal).
 Não há um diário que este usuário possa ler em /var/log/journal ou /run/log/journal.
 
@@ -19522,14 +19993,17 @@ Este computador não tem Bluetooth.
 This computer has no battery.
 Este computador não tem bateria.
 
-This computer is “{}” to AirPlay receivers.
-Os receptores AirPlay veem este computador como “{}”.
+This computer is “{}” to receivers.
+Os receptores veem este computador como “{}”.
 
 This computer is “{}”.
 Este computador se chama “{}”.
 
 This computer runs Fedora {}.
 Este computador usa o Fedora {}.
+
+This computer uses Fedora's FUTURE crypto policy, which enforces OpenSSL @SECLEVEL=3 (3072-bit RSA minimum) and breaks everyday sites and tools that still serve 2048-bit TLS certificates (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
+Este computador usa a política criptográfica FUTURE do Fedora. Ela exige OpenSSL @SECLEVEL=3 (RSA de no mínimo 3072 bits) e bloqueia sites e ferramentas do dia a dia que ainda têm certificados TLS de 2048 bits (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
 
 This computer's sensor sees when someone is in front of it.
 O sensor deste computador detecta quando há alguém à sua frente.
@@ -19691,6 +20165,9 @@ O Olo Agent Armada deste host é mais antigo: só os arquivos são mostrados. Pa
 
 This host’s Olo Agent Armada is older: to send files with a message, update it with {}.
 O Olo Agent Armada deste host é mais antigo: para enviar arquivos com uma mensagem, atualize-o com {}.
+
+This host’s Olo Agent Armada is older: to send this as a reply, update it with {}. To send it as a message, close the reply.
+O Olo Agent Armada deste host é mais antigo: para enviar isto como resposta, atualize-o com {}. Para enviar como mensagem, feche a resposta.
 
 This host’s Olo Agent Armada is older: update it to see its files.
 O Olo Agent Armada deste host é mais antigo: atualize-o para ver os arquivos dele.
@@ -19857,9 +20334,6 @@ Três dedos
 
 Three months
 Três meses
-
-Three touches type a code
-Digitar um código com três toques
 
 Throttled
 Limitado
@@ -21355,6 +21829,9 @@ Cofre:
 Vaults
 Cofres
 
+Vaults, Backups & Releases
+Cofres, backups e versões
+
 Verify Olo Agent Armada is completely removed
 Verificar se o Olo Agent Armada foi totalmente removido
 
@@ -21943,6 +22420,9 @@ Motivos das falhas de cache
 Wi-Fi
 Wi-Fi
 
+Wi-Fi couldn't be turned on or off.
+Não foi possível ativar ou desativar o Wi-Fi.
+
 Wi-Fi networks
 Redes Wi-Fi
 
@@ -22376,6 +22856,9 @@ Apoie a palma sobre a borda esquerda
 Your palm over the right edge
 Apoie a palma sobre a borda direita
 
+Your password can’t be checked here, because this computer also asks “{}”.
+Não é possível verificar sua senha aqui, porque este computador também pede “{}”.
+
 Your password couldn’t be checked ({}).
 Não foi possível verificar sua senha ({}).
 
@@ -22774,6 +23257,9 @@ não pôde ser aberto
 couldn’t start: {}
 não pôde iniciar: {}
 
+creating SSH key: {}
+não foi possível criar a chave SSH: {}
+
 daemon error
 erro do daemon
 
@@ -22825,6 +23311,15 @@ linhas anteriores não mostradas
 
 empty
 sem conteúdo
+
+encoding private key: {}
+não foi possível codificar a chave privada: {}
+
+encoding public key: {}
+não foi possível codificar a chave pública: {}
+
+encrypting SSH key with passphrase: {}
+não foi possível criptografar a chave SSH com a frase secreta: {}
 
 ended by signal {}
 encerrado pelo sinal {}
@@ -23076,8 +23571,17 @@ frequência de até {} MHz
 its disk has {}
 o disco tem {}
 
+its folder of the daemon’s
+a pasta dele no daemon
+
+its history in Activity, with its messages and replies, until the project’s retention deletes them
+o histórico dele em Atividade, com as mensagens e respostas, até serem excluídos ao fim do prazo de retenção do projeto
+
 its host answered something else
 o host respondeu outra coisa
+
+its jobs’ logs (jobs)
+os logs dos jobs dele (jobs)
 
 its key couldn’t be read
 não foi possível ler a chave dele
@@ -23085,8 +23589,17 @@ não foi possível ler a chave dele
 its ports: {}
 portas: {}
 
+its record: its settings and what was shared with it
+o registro dele: as configurações e o que foi compartilhado com ele
+
 its record isn’t there
 o registro não está lá
+
+its rules, as its harness is given them (rules)
+as regras dele, como o programa as recebe (rules)
+
+its screens’ state: their browsers’ profiles, sign-ins among them (xdg-state)
+o estado das telas dele: os perfis dos navegadores, incluindo logins (xdg-state)
 
 its session has ended.
 sua sessão foi encerrada.
@@ -23094,11 +23607,17 @@ sua sessão foi encerrada.
 its shells have all ended
 todos os shells foram encerrados
 
+its temporary folder
+a pasta temporária dele
+
 its turn
 a vez dele
 
 its updates are failing
 as atualizações estão falhando
+
+its working folder, {}, and all in it
+a pasta de trabalho dele, {}, e tudo o que há nela
 
 it’s a link, and its name comes from the launcher it leads to
 é um link, e o nome vem do lançador para o qual ele aponta
@@ -23680,6 +24199,12 @@ sudo sem senha · {} min restantes · termina às {}
 systemd is required on the target host
 O systemd é necessário no host de destino
 
+systemd-resolved currently sends DNS lookups in plaintext UDP/53. Opportunistic DNS-over-TLS upgrades queries to TLS whenever your resolver supports it and falls back on captive portals and LAN DNS (note: a few routers that silently drop port 853 can add a brief initial delay before fallback).
+O systemd-resolved envia as consultas DNS em texto puro por UDP/53. O DNS sobre TLS oportunista passa para TLS quando seu servidor DNS oferece suporte e volta ao texto puro em portais de login e com o DNS da rede local. (Alguns roteadores descartam a porta 853 sem avisar. Nesse caso, pode haver uma breve espera no início.)
+
+systemd-resolved encrypts DNS queries over TLS when supported by your resolver.
+O systemd-resolved criptografa as consultas DNS com TLS quando seu servidor DNS oferece suporte.
+
 tags
 etiquetas
 
@@ -23751,6 +24276,9 @@ a área de trabalho permanece na sua tela
 
 the fans {}{}
 as ventoinhas {}{}
+
+the files put for it to read (files)
+os arquivos deixados para ele ler (files)
 
 the host answered something else than the item
 o host respondeu algo diferente do item
@@ -23848,6 +24376,9 @@ o pacote {}
 the phone didn't take it: {}
 o celular recusou: {}
 
+the pictures of pins drawn for it (pins)
+as imagens de pins desenhadas para ele (pins)
+
 the power profiles daemon, through {}
 o serviço de perfis de energia, via {}
 
@@ -23895,6 +24426,15 @@ o backup incompleto
 
 the window server
 o servidor de janelas
+
+the ~/.ssh of its own an older build gave it (ssh)
+o ~/.ssh próprio que uma versão anterior deu a ele (ssh)
+
+the ~/.ssh of its own an older build gave it, with 1 private key (ssh)
+o ~/.ssh próprio que uma versão anterior deu a ele, com 1 chave privada (ssh)
+
+the ~/.ssh of its own an older build gave it, with {} private keys (ssh)
+o ~/.ssh próprio que uma versão anterior deu a ele, com {} chaves privadas (ssh)
 
 the {} didn't get going: {}
 não foi possível iniciar {}: {}
@@ -24105,6 +24645,9 @@ o que chegou não é o que foi enviado (o SHA-256 difere)
 what holds it back
 o que limita o desempenho
 
+what {} keeps of its own in the account’s home (its conversations among it)
+o que {} guarda por conta própria na pasta pessoal da conta (incluindo as conversas dele)
+
 when it yields
 quando cede a vez
 
@@ -24194,6 +24737,10 @@ other: Mais {n} no Calendário…
 {n} SSH keys
 one: {n} chave SSH
 other: {n} chaves SSH
+
+{n} SSH keys use weak legacy algorithms
+one: {n} chave SSH usa um algoritmo antigo e fraco
+other: {n} chaves SSH usam algoritmos antigos e fracos
 
 {n} Screens Selected
 one: {n} tela selecionada
@@ -24354,9 +24901,9 @@ other: {n} arquivos removidos da pasta de {}.
 one: {n} arquivo para copiar
 other: {n} arquivos para copiar
 
-{n} films playing on AirPlay receivers. Click to pause or stop them.
-one: {n} filme em reprodução no AirPlay. Clique para pausar ou parar.
-other: {n} filmes em reprodução no AirPlay. Clique para pausar ou parar.
+{n} films playing on TVs. Click to pause or stop them.
+one: {n} filme em reprodução na TV. Clique para pausar ou parar.
+other: {n} filmes em reprodução na TV. Clique para pausar ou parar.
 
 {n} folder programs
 one: {n} programa da pasta
@@ -24553,10 +25100,6 @@ other: {n} pins esperam por você
 one: {n} pin espera sua resposta
 other: {n} pins esperam sua resposta
 
-{n} playing and shown on AirPlay receivers. Click to pause or stop them.
-one: {n} transmissão no AirPlay. Clique para pausar ou parar.
-other: {n} transmissões no AirPlay. Clique para pausar ou parar.
-
 {n} ports forwarded here.
 one: {n} porta encaminhada aqui.
 other: {n} portas encaminhadas aqui.
@@ -24625,9 +25168,9 @@ other: {n} telas em outros projetos
 one: {n} tela recarregada.
 other: {n} telas recarregadas.
 
-{n} screens shown on AirPlay receivers. Click to pause or stop them.
-one: {n} tela exibida no AirPlay. Clique para pausar ou parar.
-other: {n} telas exibidas no AirPlay. Clique para pausar ou parar.
+{n} screens shown on TVs. Click to pause or stop them.
+one: {n} tela exibida na TV. Clique para pausar ou parar.
+other: {n} telas exibidas na TV. Clique para pausar ou parar.
 
 {n} seconds
 one: {n} segundo
@@ -24896,6 +25439,9 @@ há {}
 {} ago · click a graph for another moment
 há {} · clique em um gráfico para ver outro momento
 
+{} already exists; choose a new filename so existing keys are untouched.
+{} já existe. Escolha outro nome de arquivo para não mexer nas chaves existentes.
+
 {} and {}
 {} e {}
 
@@ -24907,6 +25453,9 @@ há {} · clique em um gráfico para ver outro momento
 
 {} and {} more couldn’t be put back in the Trash. Look in “{}”.
 Não foram devolvidos à lixeira: {} e mais {}. Veja em “{}”.
+
+{} and {} of time
+{} e {}
 
 {} and {} more stayed in the Trash.
 Ficaram na lixeira: {} e mais {}.
@@ -24925,6 +25474,9 @@ Ficaram na lixeira: {} e mais {}.
 
 {} answering now
 {} respondendo agora
+
+{} answers.
+{} responde.
 
 {} applications are keeping the display awake.
 {} aplicativos estão mantendo a tela ligada.
@@ -25039,6 +25591,12 @@ até {} cd/m², {} na tela inteira
 
 {} copied: 1Password doesn’t let other apps read its archive.
 {}. O 1Password não permite que outros apps leiam os itens arquivados.
+
+{} couldn't be added: {}.
+Não foi possível adicionar {}: {}.
+
+{} couldn't be forgotten: {}.
+Não foi possível esquecer {}: {}.
 
 {} couldn't be found: {}
 Não foi possível encontrar {}: {}
@@ -25384,6 +25942,12 @@ Instalando {} ({}, {}%). O Olo passa a usá-lo ao terminar. Suas janelas continu
 
 {} is no longer in this project: nothing can be sent to it.
 {} não está mais neste projeto: nada pode ser enviado a ele.
+
+This answers an earlier {}, which has left the project. To send it to the new one, close the reply.
+Isto responde a um {} anterior, que saiu do projeto. Para enviar ao novo, feche a resposta.
+
+{} has left the project. To send this to {} instead, close the reply.
+{} saiu do projeto. Para enviar isto a {} em vez disso, feche a resposta.
 
 {} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
 {} ficou sem cota, e o Token Manager não tem outra conta desse tipo para atender no lugar dela: adicione uma (“{}”).
@@ -26031,6 +26595,24 @@ Ficou na lixeira: {}.
 {} wants to run this with sudo{}:
 {} quer executar este comando com sudo{}:
 
+{} wants to see a window and control this computer.
+{} quer ver uma janela e controlar este computador.
+
+{} wants to see your screen and control this computer.
+{} quer ver sua tela e controlar este computador.
+
+{} wants to see your screen or a window and control this computer.
+{} quer ver sua tela ou uma janela e controlar este computador.
+
+{} wants to share a window.
+{} quer compartilhar uma janela.
+
+{} wants to share your screen or a window.
+{} quer compartilhar sua tela ou uma janela.
+
+{} wants to share your screen.
+{} quer compartilhar sua tela.
+
 {} wants your attention
 {} requer sua atenção
 
@@ -26298,6 +26880,9 @@ cota de {1} de {0}
 {}, {}% of its life used
 {}, {}% da vida útil consumida
 
+{}, {}, {}-bit effective cipher
+{}, {}, cifra efetiva de {} bits
+
 {}. Click to pause or stop.
 {}. Clique para pausar ou parar.
 
@@ -26507,6 +27092,9 @@ Terminal de {}, desbloqueado
 
 ~/.ssh/authorized_keys of olo-agent-armada is longer than {} MiB, or not a file, so Set Up neither reads it nor adds your key to it. Make it a file of keys as olo-agent-armada, or take it away.
 O ~/.ssh/authorized_keys de olo-agent-armada tem mais de {} MiB ou não é um arquivo, então a configuração não o lê nem adiciona sua chave a ele. Transforme-o em um arquivo de chaves como olo-agent-armada, ou remova-o.
+
+~/.ssh/config sets `{}`, which blocks OpenSSH from negotiating mlkem768x25519-sha256. Remove that line or place mlkem768x25519-sha256 first.
+~/.ssh/config contém `{}`, o que impede o OpenSSH de negociar mlkem768x25519-sha256. Remova essa linha ou coloque mlkem768x25519-sha256 em primeiro lugar.
 
 ~/Videos/raw, **/*.iso
 ~/Videos/raw, **/*.iso
@@ -26815,6 +27403,9 @@ Endereço de convidado “{}” inválido. Use nome@example.org e separe vários
 “{}” may have closed: Olo Rex Client couldn’t confirm it.
 “{}” pode ter fechado: o Olo Rex Client não conseguiu confirmar.
 
+“{}” may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
+“{}” pode ainda estar na pasta de {}. Para remover todos os arquivos colados ali, abra {} e escolha {}.
+
 “{}” needs you
 “{}” precisa de você
 
@@ -26842,8 +27433,14 @@ Endereço de convidado “{}” inválido. Use nome@example.org e separe vários
 “{}” wants you to sign in before it lets anything through. Click to open its sign-in page.
 Entre em “{}” para poder navegar. Clique para abrir a página de login da rede.
 
+“{}” was changed elsewhere. Your edits are kept.
+“{}” foi alterado em outro lugar. Suas edições foram mantidas.
+
 “{}” was copied to “{}”, but what it came from, “{}”, couldn’t all be removed: {}
 “{}” foi copiado para “{}”, mas de onde veio, “{}”, não pôde ser todo removido: {}
+
+“{}” was deleted elsewhere. Your draft is still open.
+“{}” foi excluído em outro lugar. Seu rascunho ainda está aberto.
 
 “{}” was not imported: {}
 “{}” não foi importado: {}
@@ -26893,6 +27490,9 @@ Verificando o campo em foco…
 
 The field “{}” in “{}” (window {}).
 O campo “{}” em “{}” (janela {}).
+
+The file couldn't be read.
+Não foi possível ler o arquivo.
 
 Focus the field on the screen, then check it here.
 Coloque o foco no campo da tela e confira-o aqui.
@@ -27187,6 +27787,9 @@ nuvens {}%
 
 sun {}–{}
 sol de {} a {}
+
+system randomness failed: {}
+o gerador aleatório do sistema falhou: {}
 
 {} {}
 {} {}
@@ -27970,9 +28573,6 @@ Protetor de tela…
 Power…
 Energia…
 
-The screen saver starts after {} of inactivity. It can only lock the screen while it’s running. Both timers start together.
-O protetor de tela inicia após {} de inatividade. Ele só pode bloquear a tela enquanto estiver ativo. Os dois prazos começam juntos.
-
 Turn on the screen saver to use its password lock.
 Ative o protetor de tela para usar o bloqueio por senha.
 
@@ -28313,6 +28913,9 @@ Arquivo de configuração
 Disk space
 Espaço em disco
 
+Disk volume {} uses {}-bit encryption
+O volume {} usa criptografia de {} bits
+
 Versions
 Versões
 
@@ -28441,6 +29044,9 @@ nada encontrado
 
 Found on this computer
 Neste computador
+
+Found {}. Rotating an SSH key requires adding the new public key to GitHub and your servers before retiring the old one. Open the Post-Quantum Transition Wizard to generate a replacement Ed25519 key.
+Encontrado: {}. Para trocar uma chave SSH, adicione primeiro a nova chave pública ao GitHub e aos seus servidores e depois retire a antiga. O assistente de transição pós-quântica gera uma nova chave Ed25519.
 
 Search on Server
 Buscar no servidor
@@ -29349,6 +29955,9 @@ Verifique a conexão de rede. Se o sistema estiver sendo atualizado, aguarde a c
 RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
 Os servidores do RPM Fusion podem estar ocupados. Tente mais tarde ou continue sem o RPM Fusion. O Olo funciona sem ele.
 
+RSA keys smaller than 3072 bits still work (Olo warns rather than blocking), but fall short of transition guidance. Replace with Ed25519 when ready.
+Chaves RSA com menos de 3072 bits ainda funcionam (o Olo avisa, sem bloquear), mas não atendem às recomendações de transição. Troque-as por Ed25519 quando puder.
+
 Finding Olo
 Procurando o Olo
 
@@ -29375,6 +29984,9 @@ Tente novamente.
 
 The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
 Não foi possível aumentar o limite de arquivos abertos ({}). Você pode aumentá-lo com o Olo Doctor.
+
+The link couldn't be connected.
+Não foi possível conectar o link.
 
 Try again: this computer has no other login screen, so Olo needs its own.
 Tente novamente. Este computador não tem outra tela de login, então o Olo precisa da sua própria tela.
@@ -29636,6 +30248,9 @@ Leitura
 
 Disk Written
 Gravação
+
+Disk encryption uses a 128-bit cipher
+A criptografia do disco usa uma cifra de 128 bits
 
 Electrical Power
 Potência
@@ -31023,6 +31638,24 @@ A correção permite que a placa entre em suspensão até a próxima reinicializ
 An app or display using the second card wakes it.
 A segunda placa é reativada quando um aplicativo ou monitor a utiliza.
 
+An app wants to see a window and control this computer.
+Um app quer ver uma janela e controlar este computador.
+
+An app wants to see your screen and control this computer.
+Um app quer ver sua tela e controlar este computador.
+
+An app wants to see your screen or a window and control this computer.
+Um app quer ver sua tela ou uma janela e controlar este computador.
+
+An app wants to share a window.
+Um app quer compartilhar uma janela.
+
+An app wants to share your screen or a window.
+Um app quer compartilhar sua tela ou uma janela.
+
+An app wants to share your screen.
+Um app quer compartilhar sua tela.
+
 The {} graphics card's sleep isn't kept at boot
 A configuração de suspensão da placa de vídeo {} se perde ao iniciar
 
@@ -31118,6 +31751,12 @@ O processador gráfico da Intel não consegue decodificar H.264 e HEVC
 
 Windows' graphics memory stays in memory
 A memória gráfica das janelas fica na RAM
+
+WireGuard ({}) relies on Curve25519 alone without a 256-bit PresharedKey, leaving recorded traffic vulnerable to quantum decryption. Adding a matching PresharedKey on both ends makes the tunnel post-quantum safe.
+O WireGuard ({}) depende só do Curve25519, sem uma PresharedKey de 256 bits. Um computador quântico poderia decifrar o tráfego gravado. Com a mesma PresharedKey nas duas pontas, o túnel fica protegido.
+
+WireGuard tunnel has no quantum-resistant pre-shared key
+O túnel WireGuard não tem uma chave pré-compartilhada resistente à computação quântica
 
 Swap is off, so Intel's graphics driver (xe) has nowhere to move windows' buffers out to.
 A swap está desativada. O driver gráfico da Intel (xe) não pode mover os buffers das janelas para lá.
@@ -31354,6 +31993,9 @@ Iniciar “{}”?
 To resume paused or draining agents, choose “{}”.
 Para retomar os agentes pausados ou que estão concluindo suas tarefas, escolha “{}”.
 
+To stop it, click the sharing icon in Deskbar and choose Stop Remote Control.
+Para pará-lo, clique no ícone de compartilhamento na Deskbar e escolha “Parar controle remoto”.
+
 The list of stopped agents changed. Choose “{}” again.
 A lista de agentes parados mudou. Escolha “{}” novamente.
 
@@ -31405,6 +32047,9 @@ Adicione uma conta do Google, Fastmail ou IMAP para ler os e-mails dela aqui.
 
 TLS
 TLS
+
+TLS 1.3 X25519MLKEM768 + 256-bit AEAD, Rex QUIC ML-KEM-1024 + ML-DSA-87, SSH mlkem768x25519-sha256, Secret Service & prompts ML-KEM-1024 + XChaCha20-Poly1305, and 256-bit vaults and backups.
+TLS 1.3 com X25519MLKEM768 e AEAD de 256 bits, Rex por QUIC com ML-KEM-1024 e ML-DSA-87, SSH com mlkem768x25519-sha256, Secret Service e pedidos com ML-KEM-1024 e XChaCha20-Poly1305, e cofres e backups de 256 bits.
 
 STARTTLS
 STARTTLS
@@ -31691,6 +32336,9 @@ O Browser não conseguiu verificar o certificado do site.
 Browser doesn’t trust the issuer of this certificate.
 O Browser não confia no emissor deste certificado.
 
+Browser enforces post-quantum TLS key exchange
+O navegador exige a troca de chaves TLS pós-quântica
+
 Browser is using the camera and microphone. Click to stop both.
 O Browser está usando a câmera e o microfone. Clique para desligar os dois.
 
@@ -31702,6 +32350,9 @@ O Browser está usando o microfone. Clique para desligá-lo.
 
 Browser opens only HTML files from this computer.
 O Browser abre apenas arquivos HTML deste computador.
+
+Browser policy disables post-quantum TLS key exchange
+Uma política do navegador desativa a troca de chaves TLS pós-quântica
 
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 O Browser recarrega estas páginas quando você volta a elas. Se faltar memória, ele poderá liberar as abas suspensas mais cedo.
@@ -31859,6 +32510,9 @@ DNS {} · Conexão {} · Espera {} · Recebimento {} ms
 DOM
 DOM
 
+DSA is cryptographically broken and disabled in modern OpenSSH. Generate a replacement Ed25519 key.
+DSA foi quebrado criptograficamente e está desativado nas versões atuais do OpenSSH. Gere uma nova chave Ed25519.
+
 Dark Pages
 Páginas escuras
 
@@ -31954,6 +32608,9 @@ Obter código
 
 HTTPS connection
 Conexão HTTPS
+
+HTTPS, Mail, Calendar & Updates (TLS 1.3)
+HTTPS, Mail, Calendário e atualizações (TLS 1.3)
 
 Handles
 Identificadores
@@ -32713,6 +33370,12 @@ Desativar
 Enable
 Ativar
 
+Enable Browser PQC
+Ativar PQC no navegador
+
+Enable DNS-over-TLS
+Ativar DNS sobre TLS
+
 Needs Sign-In
 Requer login
 
@@ -33114,6 +33777,9 @@ Alterar como {} faz login?
 
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
 {} usará {} em todos os projetos deste host. Os agentes em execução vão pausar e iniciar novas sessões.
+
+{} with {} ({}-bit key).
+{} com {} (chave de {} bits).
 
 Change the account for {}?
 Trocar a conta de {}?
@@ -33672,6 +34338,9 @@ Algumas execuções estão indisponíveis.
 Switch project
 Trocar de projeto
 
+Switch system crypto policy from {} to DEFAULT.
+Mudar a política criptográfica do sistema de {} para DEFAULT.
+
 Unknown result
 Resultado desconhecido
 
@@ -33699,6 +34368,12 @@ other: {n} execuções carregadas
 
 {} on {}
 {} em {}
+
+{} on {} (loading)
+{} em {} (carregando)
+
+{} on {} (paused)
+{} em {} (pausado)
 
 {} passed
 {} passaram
@@ -33908,6 +34583,24 @@ Entre janelas
 Choose Current workspace to remove only the workspace rule.
 Escolha “Espaço de trabalho atual” para remover só a regra do espaço de trabalho.
 
+Opacity
+Opacidade
+
+When active
+Quando ativa
+
+When not active
+Quando não ativa
+
+For {}. Full-screen windows, and screenshots and recordings of a single window, don’t use this setting.
+Para {}. Este ajuste não se aplica a janelas em tela cheia nem a capturas de tela e gravações de uma única janela.
+
+Add or select an app to choose how opaque its windows are.
+Adicione ou selecione um aplicativo para escolher a opacidade das janelas dele.
+
+Update Olo to choose how opaque an app’s windows are.
+Atualize o Olo para escolher a opacidade das janelas de um aplicativo.
+
 Current workspace
 Espaço de trabalho atual
 
@@ -34004,6 +34697,9 @@ Remover o espaço para uma só janela em mosaico automático
 Snap at screen edges
 Encaixar nas bordas da tela
 
+Snap to Grid
+Encaixar na grade
+
 Spacing
 Espaçamento
 
@@ -34079,8 +34775,8 @@ Histórico…
 Keep for:
 Manter por:
 
-Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
-Após o login, as chaves funcionam em apps e pedidos de administrador. Elas não permitem entrar nem desbloquear a tela.
+A touch of a key you set up stands for your password in apps and administrator prompts. It can’t sign you in or unlock the screen.
+Um toque em uma chave configurada substitui sua senha em apps e pedidos de administrador. Ele não permite entrar nem desbloquear a tela.
 
 Look for one-time codes in
 Buscar códigos de uso único em
@@ -34127,8 +34823,23 @@ Login, bloqueio de tela e pedidos de senha
 Sync, clipboard and the op command
 Sincronização, área de transferência e comando op
 
-Three touches type the key’s one-time code into the active app.
-Três toques inserem o código de uso único da chave no app ativo.
+Type the key’s code:
+Digitar o código da chave:
+
+After one touch
+Após um toque
+
+After two touches in a row
+Após dois toques seguidos
+
+After three touches in a row
+Após três toques seguidos
+
+The key types its code like a keyboard, into the active app or on the lock screen. Don’t keep a whole password on the key: anyone who finds the key could type it.
+A chave digita o código como um teclado, no app ativo ou na tela de bloqueio. Não guarde uma senha inteira na chave: quem encontrar a chave poderá digitá-la.
+
+With one touch, an accidental touch types the code too. On the lock screen, that can count as a wrong password.
+Com esta opção, um toque acidental também digita o código. Na tela de bloqueio, isso pode contar como senha incorreta.
 
 Use for
 Uso
@@ -34192,6 +34903,9 @@ Pasta do agente: {}
 
 Allow account MCP servers and connectors
 Permitir servidores MCP e conectores da conta
+
+Allow an app to control this computer?
+Permitir que um app controle este computador?
 
 Already installed
 Já instalado
@@ -34532,6 +35246,9 @@ Configurações para “{}”
 
 Show a red dot for unread items
 Mostrar um ponto vermelho para itens não lidos
+
+Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
+Para exibir uma janela, clique com o botão direito no título ou use sua linha na Deskbar e escolha Mostrar na TV. Para reproduzir um filme pelo Viewer ou Tracker, escolha Reproduzir em.
 
 System tools
 Ferramentas do sistema
@@ -35302,12 +36019,6 @@ Conectado sem roteador
 sign-in needed
 é preciso entrar
 
-Looking for AirPlay receivers…
-Procurando receptores AirPlay…
-
-No AirPlay receivers answered on this network.
-Nenhum receptor AirPlay respondeu nesta rede.
-
 Above Normal
 Acima do normal
 
@@ -35635,6 +36346,9 @@ O supervisor não encontrou problemas neste processo nem mudou sua prioridade.
 The supervisor is off
 O supervisor está desativado
 
+The system crypto policy in /etc/crypto-policies/config is set to {}. This weakens or disables ML-KEM post-quantum key exchange and modern cipher preferences across OpenSSL, GnuTLS, NSS, and OpenSSH. Switching to DEFAULT restores post-quantum ML-KEM / ML-DSA and 256-bit AEAD priority system-wide without breaking 2048-bit web certificates, and can be undone from Olo Doctor.
+A política criptográfica em /etc/crypto-policies/config é {}. Ela enfraquece ou desativa a troca de chaves pós-quântica ML-KEM e a preferência por cifras modernas no OpenSSL, GnuTLS, NSS e OpenSSH. DEFAULT devolve a preferência a ML-KEM, ML-DSA e AEAD de 256 bits em todo o sistema sem bloquear certificados web de 2048 bits, e você pode desfazer isso no Olo Doctor.
+
 Touch the pad to see how quickly its reports arrive
 Toque no touchpad para ver a latência
 
@@ -35843,6 +36557,9 @@ Uso da chave
 
 Key Use:
 Uso da chave:
+
+Key filename must use letters, digits, '-', '_' or '.' with no path separators.
+O nome do arquivo só pode ter letras, números, “-”, “_” ou “.”, sem separadores de caminho.
 
 Key fingerprint (SHA-256)
 Impressão digital da chave (SHA-256)
@@ -36138,6 +36855,9 @@ Mostrar ou ocultar execuções
 Stop Auto Answer
 Parar resposta automática
 
+Stop Backing Up
+Parar o backup
+
 Switch Project
 Alternar projeto
 
@@ -36341,6 +37061,12 @@ Compartilhar até amanhã
 
 Share Until…
 Compartilhar até…
+
+Share Your Screen
+Compartilhar sua tela
+
+Share and Control Your Screen
+Compartilhar e controlar sua tela
 
 Share for 1 Hour
 Compartilhar por 1 hora
@@ -37081,6 +37807,12 @@ A cor de destaque de “{}” não foi alterada: {}
 {} on {}, {}
 {} em {}, {}
 
+{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.
+{} tem um AirPlay mais antigo: uma tela mostrada nele fica alguns segundos atrasada, e outros na rede poderiam ver o que é enviado a ele.
+
+Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
+Use “{}” apenas em uma rede de confiança. Outro dispositivo nessa rede pode responder no lugar dele e receber o que você reproduz ou mostra.
+
 {} changed the accent colour of the project “{}” to {}
 {} mudou a cor de destaque do projeto “{}” para {}
 
@@ -37274,8 +38006,14 @@ other: Os {n} vídeos editados são exportados ao lado dos originais como os MP4
 It closes once it’s sent.
 Fecha assim que a mensagem sair.
 
+It couldn't be disconnected.
+Não foi possível desconectar.
+
 {} · Recorder
 {} · Gravador de tela
+
+{} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
+{} podem ainda estar na pasta de {}. Para remover todos os arquivos colados ali, abra {} e escolha {}.
 
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
 {} podem ainda estar na pasta de {}: Agente ▸ Remover arquivos colados… os remove.
@@ -37406,6 +38144,9 @@ Neste computador, só a área de trabalho remota de uma pessoa pode responder an
 Switch
 Trocar
 
+Switch Fedora crypto policy from FUTURE back to DEFAULT (keeps ML-KEM & ML-DSA first without breaking developer tools).
+Voltar a política criptográfica do Fedora de FUTURE para DEFAULT (ML-KEM e ML-DSA mantêm a preferência e as ferramentas de desenvolvimento funcionam).
+
 Needs Olo’s login screen on this computer.
 Requer a tela de login do Olo neste computador.
 
@@ -37417,6 +38158,9 @@ Reproduzir o som no outro dispositivo
 
 The connected device didn’t ask for sound when it connected.
 O dispositivo conectado não pediu som ao se conectar.
+
+The connection couldn't be changed.
+Não foi possível alterar a conexão.
 
 Share the clipboard’s text
 Compartilhar o texto da área de transferência
@@ -37789,6 +38533,12 @@ A lixeira neste host leva para fora da sua pasta pessoal, então nada é movido 
 The Trash’s own folders can’t be changed from here.
 As pastas da própria lixeira não podem ser alteradas daqui.
 
+The VPN couldn't be connected.
+Não foi possível conectar a VPN.
+
+The VPN couldn't be removed.
+Não foi possível remover a VPN.
+
 The folder couldn’t be made: {}.
 Não foi possível criar a pasta: {}.
 
@@ -37801,8 +38551,14 @@ O host não conseguiu ler o pedido. Inicie o download novamente.
 The host’s list of the items to download is damaged, so nothing was downloaded.
 A lista do host com os itens a baixar está danificada, então nada foi baixado.
 
+The hotspot couldn't be started.
+Não foi possível iniciar o ponto de acesso.
+
 The record of where “{}” came from is damaged.
 O registro de onde “{}” estava está danificado.
+
+The screen saver starts after {} without use.
+O protetor de tela inicia após {} sem uso.
 
 There’s already an item named “{}” in this folder.
 Já existe um item chamado “{}” nesta pasta.
@@ -37821,6 +38577,9 @@ Não há registro de onde “{}” estava, então não é possível devolvê-lo 
 
 There’s nothing at {}.
 Não há nada em {}.
+
+These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
+Estes apps escolhem a troca de chaves Diffie-Hellman de 1024 bits do Secret Service ou nenhuma criptografia. O Olo Secrets aceita as duas opções para que eles continuem funcionando.
 
 This download has more than 100,000 items. Download fewer at a time.
 Este download tem mais de 100.000 itens. Baixe menos de cada vez.
@@ -37851,6 +38610,9 @@ A sua pasta pessoal em si não pode ser alterada daqui.
 
 Your whole home can’t be downloaded at once. Choose the items in it.
 Não é possível baixar toda a sua pasta pessoal de uma vez. Escolha os itens dentro dela.
+
+Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
+Seu ~/.ssh/config define a troca de chaves SSH sem algoritmos pós-quânticos
 
 {} isn’t in a folder: part of the way there is a file.
 {} não está em uma pasta: parte do caminho é um arquivo.
@@ -37961,3 +38723,122 @@ other: Não foi possível ler os itens lá.
 They changed while they were read.
 one: O item mudou durante a leitura.
 other: Os itens mudaram durante a leitura.
+
+Decrease {}
+Diminuir {}
+
+Increase {}
+Aumentar {}
+
+Enter a valid date.
+Digite uma data válida.
+
+Use {} or a later date.
+Escolha {} ou uma data posterior.
+
+Use {} or an earlier date.
+Escolha {} ou uma data anterior.
+
+Press Enter to use this date.
+Pressione Enter para usar esta data.
+
+Marked
+Data marcada
+
+{n} rows
+one: {n} linha
+other: {n} linhas
+
+{n} columns
+one: {n} coluna
+other: {n} colunas
+
+Some unsaved text was lost
+Parte do texto não salvo foi perdida
+
+OTalk couldn’t keep every draft while the app was changing.
+O OTalk não conseguiu manter todos os rascunhos durante a alteração do aplicativo.
+
+unverified
+sem verificação
+
+changed
+alterado
+
+{} unverified
+{} sem verificar
+
+{} changed
+{} com alterações
+
+{} to review
+{} para revisar
+
+Remove from Collector
+Remover do coletor
+
+Show {}
+Mostrar {}
+
+Collector: {}, {}
+Coletor: {}, {}
+
+Add again or remove from Collector.
+Adicione de novo ou remova do coletor.
+
+Some items changed. Add them again or remove them (×).
+Alguns itens mudaram. Adicione-os de novo ou remova-os (×).
+
+From an older save. Add them again or remove them (×).
+Os itens foram salvos em uma versão anterior. Adicione-os de novo ou remova-os (×).
+
+it changed since the scan
+o item mudou desde a verificação
+
+Experimental
+Experimental
+
+Enable OTalk
+Ativar OTalk
+
+New App…
+Novo aplicativo…
+
+With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
+Com a versão piloto do OTalk instalada, você pode abrir seus aplicativos e escolher “Novo aplicativo…” no menu da Deskbar.
+
+Close all OTalk windows before turning off OTalk.
+Feche todas as janelas do OTalk antes de desativá-lo.
+
+Copied to the clipboard
+Copiado para a área de transferência
+
+Couldn’t read recording settings.
+Não foi possível ler os ajustes de gravação.
+
+Couldn’t start the recorder.
+Não foi possível iniciar a gravação.
+
+No screenshot yet
+Nenhuma captura de tela ainda
+
+Reading recording settings…
+Lendo os ajustes de gravação…
+
+Recording finished
+Gravação concluída
+
+Recording…
+Gravando…
+
+Saved and copied to the clipboard
+Salvo e copiado para a área de transferência
+
+Saved. Couldn’t copy to the clipboard.
+Salvo. Não foi possível copiar para a área de transferência.
+
+Take a screenshot first.
+Faça uma captura de tela primeiro.
+
+Taking a screenshot…
+Capturando a tela…

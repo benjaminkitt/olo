@@ -17,7 +17,7 @@ pub mod test_dir;
 // here run in processes of their own.)
 #[allow(dead_code)]
 mod headless;
-use headless::Server;
+use headless::{Server, test_live};
 
 /// The Wayland client type headless's pump is written for: this test has
 /// none in process.
@@ -1365,9 +1365,35 @@ fn a_late_quit_never_ends_another_program_of_the_same_app() {
 #[test]
 #[ignore = "live: olo-lock on a headless app_server"]
 fn a_program_app_server_started_itself_is_never_offered_to_quit() {
-    let lock = std::path::Path::new(env!("CARGO_BIN_EXE_olo-app-server")).with_file_name("olo-lock");
-    assert!(lock.is_file(), "missing olo-lock, run jato build -p olo-lock");
-    let server = Server::start();
+    let beside = headless::app_server().canonicalize().unwrap().with_file_name("olo-lock");
+    let (lock, server) = if let Some(helper) = test_live::helper("olo-lock") {
+        assert!(helper.is_file(), "missing {}", helper.display());
+        let mut lock = helper.canonicalize().unwrap();
+        // app_server checks its own directory first. When Jato falls back
+        // to Cargo, the original program can still be beside app_server.
+        if beside.is_file() {
+            let sibling = beside.canonicalize().unwrap();
+            if sibling != lock {
+                let mut expected = BufReader::new(std::fs::File::open(&lock).unwrap());
+                let mut actual = BufReader::new(std::fs::File::open(&sibling).unwrap());
+                loop {
+                    let (a, b) = (expected.fill_buf().unwrap(), actual.fill_buf().unwrap());
+                    let n = a.len().min(b.len());
+                    assert!(a.is_empty() == b.is_empty() && a[..n] == b[..n], "another olo-lock would run");
+                    if n == 0 {
+                        break;
+                    }
+                    expected.consume(n);
+                    actual.consume(n);
+                }
+                lock = sibling;
+            }
+        }
+        (lock, Server::start_with_path(helper.parent().unwrap()))
+    } else {
+        assert!(beside.is_file(), "missing olo-lock, run tools/dev/test-changed for this module");
+        (beside.canonicalize().unwrap(), Server::start())
+    };
     let mut acts = Acts::follow(&server);
     server.ask(Request::Lock);
     // (Its process, by the folder this app_server gave it: started by the

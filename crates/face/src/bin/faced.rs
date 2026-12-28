@@ -268,9 +268,10 @@ impl Service {
         .await)
     }
 
-    /// Enrol `user`'s face (their password first): "enrolled",
-    /// "wrong-password", "no-face", "no-camera". `Progress` says how many
-    /// looks so far.
+    /// Enrol `user`'s face (their password first): "enrolled", "no-face",
+    /// "no-camera", or why the password didn't do
+    /// ([`olo_system::face::refusal`]). `Progress` says how many looks so
+    /// far.
     async fn enroll(
         &self,
         user: String,
@@ -284,8 +285,8 @@ impl Service {
         let user_name = user.clone();
         let (tx, rx) = async_channel::unbounded::<usize>();
         let work = blocking(move || {
-            if olo_system::auth::check_password(&user, &password).is_err() {
-                return "wrong-password".to_owned();
+            if let Err(e) = olo_system::auth::check_password(&user, &password) {
+                return olo_system::face::refusal(&e);
             }
             drop(password);
             let _one = face.camera.lock().unwrap();
@@ -327,8 +328,8 @@ impl Service {
         let uid = allowed(conn, &hdr, &user).await?;
         let face = self.face.clone();
         Ok(blocking(move || {
-            if olo_system::auth::check_password(&user, &password).is_err() {
-                return "wrong-password".to_owned();
+            if let Err(e) = olo_system::auth::check_password(&user, &password) {
+                return olo_system::face::refusal(&e);
             }
             match std::fs::remove_file(face.file(uid)) {
                 Ok(()) => "forgotten".to_owned(),

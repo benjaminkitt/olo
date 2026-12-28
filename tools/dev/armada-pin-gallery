@@ -28,8 +28,8 @@ of its has files, an answer or an ask: it puts them on its pins (`oa pin file`, 
 as it does for an agent that takes files (a program's pin takes none), and the fixture names
 no other owner and gives its agent nothing to do.
 
-The programs are ARMADA_BIN's (a build's folder), else the tree's target/debug:
-`jato build -p olo-armada -p olo-armadad` first. Sheets go to DIR (by default
+The programs are ARMADA_BIN's (a build's folder), else the tree's dev build:
+`tools/dev/dev-build -p olo-armada -p olo-armadad` first. Sheets go to DIR (by default
 /var/tmp/olo-pin-gallery-sheets): BLOCK-SCALEx.png, and BLOCK.txt with what the app said
 of each picture (what it cut or moved to fit, what its layout check found).
 
@@ -39,12 +39,13 @@ only from its agent's own run, and gallery-pins never runs. `self-test` checks e
 fixture and the key that is wrong; a kind's data is the daemon's to check, and the cargo
 lint's: `ui_lint_every_pin_of_the_gallery_fits_in_one_two_and_three_columns`), then draws
 the callout's at 1× and checks its sheet: PASS or FAIL."""
+import runpy
 import ctypes, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 FIXTURES = os.path.join(ROOT, "apps/armada/pin-gallery")
 KINDS = os.path.join(ROOT, "crates/armada-proto/kinds")
-BIN = os.environ.get("ARMADA_BIN", os.path.join(ROOT, "target/debug"))
+BIN = os.environ.get("ARMADA_BIN", str(runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]()))
 TS = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
 TREE = "gallery"
 OWNER = "gallery-pins"
@@ -248,7 +249,7 @@ class Run:
     def start(self):
         for program in ("olo-armada", "olo-armadad", "oa"):
             if not os.access(os.path.join(BIN, program), os.X_OK):
-                raise SystemExit(f"armada-pin-gallery: no {program} in {BIN}: jato build -p olo-armada -p olo-armadad")
+                raise SystemExit(f"armada-pin-gallery: no {program} in {BIN}: tools/dev/dev-build -p olo-armada -p olo-armadad")
         started = self.ts("start", self.session, "2560x1600", "--light", "--scale", "1", "--home", self.home, "--owner", str(os.getpid()))
         if started.returncode:
             raise SystemExit(f"armada-pin-gallery: tsession start: {started.stderr.strip()[-400:]}")

@@ -5,7 +5,7 @@ use super::{Effect, Msg, Power, PowerRequest};
 use std::{
     io::{BufRead, BufReader, Read},
     os::{fd::OwnedFd, unix::net::UnixStream},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
@@ -37,7 +37,7 @@ pub fn in_sandbox(name: &str, vars: &[(&str, &str)]) -> bool {
     }
     let deadline = Instant::now() + HANG_GUARD;
     let dir = crate::test_dir::new(name);
-    let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target")));
+    let target = crate::test_live::desktop_target();
     // The PID namespace takes both brokers down even if the guard fires.
     let mut child = Command::new("bwrap")
         .env_clear()

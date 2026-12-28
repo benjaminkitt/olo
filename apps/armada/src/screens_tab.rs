@@ -1839,7 +1839,7 @@ impl ArmadaApp {
         }
         let profile = olo_kit_base::keys::profile();
         match olo_protocol::shortcuts::working_keys("screen.control", &profile).into_iter().find(|k| k.single().is_some()) {
-            Some(key) => menu.keys(key.label(profile.platform)),
+            Some(key) => menu.keys(key.label_in(&profile)),
             None => menu,
         }
     }
@@ -4204,7 +4204,7 @@ mod tests {
 
     #[test]
     fn a_screen_is_told_the_pages_width_folded_or_not() {
-        use crate::projects::test_host::{ask, drawn_at};
+        use crate::projects::test_host::{PAGE_EDGES, ask, drawn_at};
         let _lint = olo_kit::lint::Lint::new();
         let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
         let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 640.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
@@ -4233,10 +4233,10 @@ mod tests {
             let middle = |role: &str, name: &str| nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name)).map(|n| n.y + n.height / 2.0).unwrap();
             (folded, middle("Button", "Start Screen") - middle("Heading", "web"))
         };
-        // Keep the workspace 490 points wide with or without the sidebar.
-        let side = ask(&window, |app, _| app.side_pane.width());
-        let ((open, unfolded), (shut, folded)) = (start_under(490.0 + side), start_under(490.0));
-        assert!(shut && !open, "Section should show at 490 ({shut}) and give way to the sidebar at {} ({open})", 490. + side);
+        // Keep the page 466 points wide with or without the sidebar.
+        let beside = 490.0 + ask(&window, |app, _| app.side_pane.width()) + PAGE_EDGES;
+        let ((open, unfolded), (shut, folded)) = (start_under(beside), start_under(490.0));
+        assert!(shut && !open, "Section should show at 490 ({shut}) and give way to the sidebar at {beside} ({open})");
         assert!((folded - unfolded).abs() < 1.0, "Start Screen stands {folded} points under the screen's name folded, {unfolded} unfolded");
         window.close();
     }

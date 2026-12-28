@@ -73,6 +73,7 @@ struct Toplevel {
 #[derive(Default)]
 struct State {
     outputs: Vec<(wl_output::WlOutput, String)>,
+    window_list: Option<ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1>,
     toplevels: Vec<Toplevel>,
     size: Option<(u32, u32)>,
     formats: Vec<wl_shm::Format>,
@@ -87,6 +88,23 @@ struct State {
     /// The session whose events count (another's, one just replaced by
     /// `Capture::fit`, are let go).
     session: Option<wayland_client::backend::ObjectId>,
+}
+
+impl State {
+    fn window(&self, id: u64, app_id: &str, title: &str) -> Option<&Toplevel> {
+        if id != 0 {
+            let wanted = format!("olo-{id}");
+            if let Some(window) = self.toplevels.iter().find(|t| t.identifier == wanted) {
+                return Some(window);
+            }
+        }
+        if app_id.is_empty() && title.is_empty() {
+            return None;
+        }
+        let mut matches = self.toplevels.iter().filter(|t| t.app_id == app_id && t.title == title);
+        let window = matches.next()?;
+        matches.next().is_none().then_some(window)
+    }
 }
 
 /// The cursor session's (`Capture::follow_cursor`): where the pointer is
@@ -213,8 +231,7 @@ pub struct Capture {
     buffer: Option<(wl_buffer::WlBuffer, Target, (u32, u32, u32, wl_shm::Format))>,
     /// The buffer is new: what it holds is unknown to app_server.
     fresh: bool,
-    /// The buffer holds a whole frame (not while a new one, allocated for
-    /// another size, waits for its first).
+    /// The buffer holds a complete frame and app_server has finished writing it.
     filled: bool,
     /// The frame asked for, until it comes.
     frame: Option<frame_v1::ExtImageCopyCaptureFrameV1>,
@@ -248,10 +265,9 @@ pub struct Capture {
 pub enum Source {
     /// The output with this name (the first one if None).
     Output(Option<String>),
-    /// A window, by its id in Olo (its handle's identifier in the
-    /// foreign-toplevel list is `olo-ID`); if it is gone, one with the
-    /// same app id and title (after an app_server reload, as windows are
-    /// put back with new ids).
+    /// A window by its Olo id (`olo-ID` in the foreign-toplevel list).
+    /// If the id is missing, the app id and title together must identify
+    /// exactly one window. Leave both empty to require the exact id.
     Window { id: u64, app_id: String, title: String },
     /// Another display's app_server's first screen, by its Wayland
     /// display (an agent screen's `wayland-9`): shared into a call from
@@ -278,6 +294,11 @@ impl Capture {
             let mut c = Self::on(Some(other), &Source::Output(None), cursor)?;
             c.asked = source.clone();
             return Ok(c);
+        }
+        // A retry can't distinguish windows that shared a title before
+        // reload. Don't open a Wayland connection on every attempt.
+        if matches!(source, Source::Window { id: 0, app_id, title } if app_id.is_empty() && title.is_empty()) {
+            return Err("the shared window could not be identified".into());
         }
         let conn = connect(display).map_err(|e| format!("can't reach app_server: {e}"))?;
         Self::on_connection(conn, source, cursor)
@@ -330,26 +351,15 @@ impl Capture {
                 let list: ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1 = globals.bind(&qh, 1..=1, ()).map_err(|_| "app_server lists no windows (ext-foreign-toplevel-list)".to_owned())?;
                 let sources: ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1 =
                     globals.bind(&qh, 1..=1, ()).map_err(|_| "app_server offers no window capture".to_owned())?;
+                // Keep the list current. Another window can acquire the
+                // same title while this one is being shared.
+                state.window_list = Some(list);
                 // The windows come at once, each finished by `done`.
                 queue.roundtrip(&mut state).map_err(|e| e.to_string())?;
                 queue.roundtrip(&mut state).map_err(|e| e.to_string())?;
-                let wanted = format!("olo-{id}");
-                let found = state
-                    .toplevels
-                    .iter()
-                    .find(|t| t.identifier == wanted)
-                    .or_else(|| state.toplevels.iter().find(|t| t.app_id == *app_id && t.title == *title))
-                    .ok_or_else(|| format!("no window {id}"))?;
+                let found = state.window(*id, app_id, title).ok_or_else(|| format!("no window {id}"))?;
                 let made = sources.create_source(&found.handle, &qh, ());
-                let (name, chosen) = (found.identifier.clone(), found.handle.clone());
-                list.stop();
-                // Its handle kept, to follow its title (`again`); the
-                // others' let go, their changes nothing to this.
-                for t in state.toplevels.iter().filter(|t| t.handle != chosen) {
-                    t.handle.destroy();
-                }
-                state.toplevels.retain(|t| t.handle == chosen);
-                (made, name)
+                (made, found.identifier.clone())
             }
         };
         let session = copier.create_session(&image_source, options(cursor), &qh, ());
@@ -359,6 +369,11 @@ impl Capture {
         }
         if state.stopped {
             return Err("app_server stopped the capture".into());
+        }
+        // A window can publish its title before it draws its first frame.
+        // Let the portal retry instead of offering PipeWire a 0 by 0 frame.
+        if matches!(source, Source::Window { .. }) && state.size.is_none() {
+            return Err("the shared window has no size yet".into());
         }
         let gbm = if std::env::var_os("OLO_PORTAL_SHM").is_some() || dmabuf.is_none() {
             None
@@ -404,13 +419,17 @@ impl Capture {
     /// an upgrade): the display or workspace by its display's name; a
     /// window by its app and its title as it is now (it comes back with
     /// another id, and its old one may be another window's then).
+    /// An ambiguous window gets no id or name. It must be chosen again.
     pub fn again(&self) -> Source {
         match &self.asked {
             Source::Output(_) => Source::Output(Some(self.name.clone())),
             Source::Workspace { index, .. } => Source::Workspace { output: Some(self.name.clone()), index: *index },
-            Source::Window { app_id, title, .. } => {
-                let (app_id, title) = self.state.toplevels.first().map_or((app_id.clone(), title.clone()), |t| (t.app_id.clone(), t.title.clone()));
-                // (No window is numbered 0: found by its app and title.)
+            Source::Window { .. } => {
+                // Windows can return one at a time. A title shared before
+                // reload is unsafe even if only one window has returned.
+                let chosen = self.state.toplevels.iter().find(|t| t.identifier == self.name);
+                let unique = chosen.and_then(|t| self.state.window(0, &t.app_id, &t.title));
+                let (app_id, title) = unique.map(|t| (t.app_id.clone(), t.title.clone())).unwrap_or_default();
                 Source::Window { id: 0, app_id, title }
             }
             display => display.clone(),
@@ -552,7 +571,7 @@ impl Capture {
         let format = [wl_shm::Format::Argb8888, wl_shm::Format::Xrgb8888].into_iter().find(|f| self.state.cursor.formats.contains(f)).ok_or("no BGRA format for the cursor")?;
         let fresh = self.following.as_ref().is_some_and(|f| f.buffer.as_ref().is_none_or(|b| b.2 != (w, h)));
         if fresh {
-            let (buffer, map) = shm(&self.shm, &self.queue.handle(), w, h, format)?;
+            let (buffer, map) = shm(&self.shm, &self.queue.handle(), w, h, format, c"olo-portal-cursor")?;
             let f = self.following.as_mut().unwrap();
             if let Some((old, _, _)) = f.buffer.replace((buffer, map, (w, h))) {
                 old.destroy();
@@ -581,7 +600,7 @@ impl Capture {
             && let Some((_, map, size)) = f.buffer.as_ref()
         {
             f.image.clear();
-            f.image.extend_from_slice(&map[..(size.0 * size.1 * 4) as usize]);
+            f.image.extend_from_slice(map);
             f.image_size = *size;
             f.serial += 1;
             self.state.cursor.changed = true;
@@ -758,24 +777,7 @@ impl Capture {
     /// A shared-memory buffer for frames of `w`×`h`.
     fn shm_buffer(&self, w: u32, h: u32) -> Result<(wl_buffer::WlBuffer, memmap2::MmapMut, wl_shm::Format), String> {
         let format = [wl_shm::Format::Xrgb8888, wl_shm::Format::Argb8888].into_iter().find(|f| self.state.formats.contains(f)).ok_or("no BGRx/BGRA format offered")?;
-        let stride = w * 4;
-        let len = (stride * h) as usize;
-        // SAFETY: a fresh memfd, owned from here on.
-        let fd = unsafe {
-            let raw = libc::memfd_create(c"olo-portal-frame".as_ptr(), libc::MFD_CLOEXEC);
-            if raw < 0 {
-                return Err(std::io::Error::last_os_error().to_string());
-            }
-            OwnedFd::from_raw_fd(raw)
-        };
-        let file = std::fs::File::from(fd);
-        file.set_len(len as u64).map_err(|e| e.to_string())?;
-        // SAFETY: the file is ours and stays this size.
-        let map = unsafe { memmap2::MmapMut::map_mut(&file) }.map_err(|e| e.to_string())?;
-        let qh = self.queue.handle();
-        let pool = self.shm.create_pool(file.as_fd(), len as i32, &qh, ());
-        let buffer = pool.create_buffer(0, w as i32, h as i32, stride as i32, format, &qh, ());
-        pool.destroy();
+        let (buffer, map) = shm(&self.shm, &self.queue.handle(), w, h, format, c"olo-portal-frame")?;
         Ok((buffer, map, format))
     }
 
@@ -837,8 +839,10 @@ impl Capture {
                 }
             });
             self.fresh = true;
-            self.filled = false;
         }
+        // Even a reused buffer can contain parts of two pictures until
+        // app_server reports a complete frame.
+        self.filled = false;
         let qh = self.queue.handle();
         let (buffer, _, _) = self.buffer.as_ref().unwrap();
         self.state.frame = None;
@@ -900,9 +904,9 @@ impl Capture {
         self.frame.is_some()
     }
 
-    /// The size of the last frame that came (which `copy_into` copies):
-    /// None before one has, or while a buffer of another size waits for
-    /// its first. (`size` is the size the next will be.)
+    /// The size of the complete frame available to `copy_into`. None
+    /// before the first frame or while its buffer is being refilled.
+    /// `size` is the size the next frame will be.
     pub fn frame_size(&self) -> Option<(u32, u32)> {
         if let Some(b) = self.lend_last.and_then(|i| self.lending.as_ref()?.get(i)) {
             return Some((b.width, b.height));
@@ -964,23 +968,34 @@ fn options(cursor: bool) -> ext_image_copy_capture_manager_v1::Options {
 }
 
 /// A shared-memory buffer of `w`×`h` in `format`, and its memory.
-fn shm(shm: &wl_shm::WlShm, qh: &QueueHandle<State>, w: u32, h: u32, format: wl_shm::Format) -> Result<(wl_buffer::WlBuffer, memmap2::MmapMut), String> {
-    let stride = w * 4;
-    let len = (stride * h) as usize;
+fn shm(shm: &wl_shm::WlShm, qh: &QueueHandle<State>, w: u32, h: u32, format: wl_shm::Format, name: &std::ffi::CStr) -> Result<(wl_buffer::WlBuffer, memmap2::MmapMut), String> {
+    // Wayland takes signed dimensions, stride and pool length.
+    let invalid = "invalid capture buffer size";
+    let w = i32::try_from(w).map_err(|_| invalid)?;
+    let h = i32::try_from(h).map_err(|_| invalid)?;
+    let stride = w.checked_mul(4).ok_or(invalid)?;
+    let len = stride.checked_mul(h).filter(|&n| n > 0).ok_or(invalid)?;
+    let bytes = usize::try_from(len).map_err(|_| invalid)?;
     // SAFETY: a fresh memfd, owned from here on.
     let fd = unsafe {
-        let raw = libc::memfd_create(c"olo-portal-cursor".as_ptr(), libc::MFD_CLOEXEC);
+        let raw = libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING);
         if raw < 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
         OwnedFd::from_raw_fd(raw)
     };
     let file = std::fs::File::from(fd);
-    file.set_len(len as u64).map_err(|e| e.to_string())?;
+    file.set_len(bytes as u64).map_err(|e| e.to_string())?;
+    // A fixed-size pool lets app_server read straight into the frame.
+    // If sealing is unavailable it can still copy the rows as before.
+    // SAFETY: the file is a fresh, writable memfd.
+    unsafe {
+        libc::fcntl(file.as_raw_fd(), libc::F_ADD_SEALS, libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL);
+    }
     // SAFETY: the file is ours and stays this size.
     let map = unsafe { memmap2::MmapMut::map_mut(&file) }.map_err(|e| e.to_string())?;
-    let pool = shm.create_pool(file.as_fd(), len as i32, qh, ());
-    let buffer = pool.create_buffer(0, w as i32, h as i32, stride as i32, format, qh, ());
+    let pool = shm.create_pool(file.as_fd(), len, qh, ());
+    let buffer = pool.create_buffer(0, w, h, stride, format, qh, ());
     pool.destroy();
     Ok((buffer, map))
 }
@@ -1043,7 +1058,11 @@ impl Dispatch<wl_output::WlOutput, ()> for State {
 impl Dispatch<ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1, ()> for State {
     fn event(state: &mut Self, _: &ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1, event: ext_foreign_toplevel_list_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         if let ext_foreign_toplevel_list_v1::Event::Toplevel { toplevel } = event {
-            state.toplevels.push(Toplevel { handle: toplevel, identifier: String::new(), app_id: String::new(), title: String::new() });
+            if state.window_list.is_some() {
+                state.toplevels.push(Toplevel { handle: toplevel, identifier: String::new(), app_id: String::new(), title: String::new() });
+            } else {
+                toplevel.destroy();
+            }
         }
     }
 
@@ -1059,7 +1078,10 @@ impl Dispatch<ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1, ()> fo
             ext_foreign_toplevel_handle_v1::Event::Identifier { identifier } => t.identifier = identifier,
             ext_foreign_toplevel_handle_v1::Event::AppId { app_id } => t.app_id = app_id,
             ext_foreign_toplevel_handle_v1::Event::Title { title } => t.title = title,
-            ext_foreign_toplevel_handle_v1::Event::Closed => state.toplevels.retain(|t| t.handle != *handle),
+            ext_foreign_toplevel_handle_v1::Event::Closed => {
+                state.toplevels.retain(|t| t.handle != *handle);
+                handle.destroy();
+            }
             _ => {}
         }
     }
@@ -1073,7 +1095,7 @@ impl Dispatch<session_v1::ExtImageCopyCaptureSessionV1, ()> for State {
         match event {
             // (A new set of constraints starts with the size.)
             session_v1::Event::BufferSize { width, height } => {
-                state.size = Some((width, height));
+                state.size = (width > 0 && height > 0).then_some((width, height));
                 state.formats.clear();
                 state.dma_formats.clear();
             }
@@ -1179,9 +1201,160 @@ mod test_dir;
 
 #[cfg(test)]
 mod tests {
-    use std::{io::ErrorKind, os::unix::net::UnixListener, path::Path, process::Command};
+    use std::{
+        io::ErrorKind,
+        os::unix::net::{UnixListener, UnixStream},
+        path::Path,
+        process::Command,
+    };
 
-    use super::test_dir;
+    use super::{Capture, Connection, Dispatch, Following, OfCursor, QueueHandle, Source, State, Toplevel, test_dir, wl_registry, wl_shm};
+
+    ignore!(wl_registry::WlRegistry);
+
+    /// Keep the other end of the socket quiet. Tests decide when a frame
+    /// finishes, while the client allocates and reuses real SHM buffers.
+    pub(super) fn capture() -> (Capture, UnixStream) {
+        let (client, server) = UnixStream::pair().unwrap();
+        client.set_nonblocking(true).unwrap();
+        let conn = Connection::from_socket(client).unwrap();
+        let queue = conn.new_event_queue();
+        let qh = queue.handle();
+        let registry = conn.display().get_registry(&qh, ());
+        let capture = Capture {
+            queue,
+            state: State { size: Some((4, 4)), formats: vec![wl_shm::Format::Xrgb8888], ..Default::default() },
+            shm: registry.bind(1, 1, &qh, ()),
+            dmabuf: None,
+            gbm: None,
+            conn,
+            name: "olo-2".into(),
+            session: registry.bind(2, 1, &qh, ()),
+            buffer: None,
+            fresh: true,
+            filled: false,
+            frame: None,
+            into_own: false,
+            lend_layouts: |_| true,
+            lending: None,
+            lend_drawing: None,
+            lend_last: None,
+            source: registry.bind(3, 1, &qh, ()),
+            copier: registry.bind(4, 1, &qh, ()),
+            paint_cursors: false,
+            olo_sources: None,
+            fitted: None,
+            asked: Source::Window { id: 2, app_id: "notes".into(), title: "Draft".into() },
+            seat: None,
+            following: None,
+        };
+        (capture, server)
+    }
+
+    fn draft(cap: &Capture, id: u64) -> Toplevel {
+        Toplevel { handle: wayland_client::Proxy::inert(cap.conn.backend().downgrade()), identifier: format!("olo-{id}"), app_id: "notes".into(), title: "Draft".into() }
+    }
+
+    #[test]
+    fn a_reload_never_picks_the_first_of_two_identically_named_windows() {
+        let (mut cap, _server) = capture();
+        cap.state.toplevels = vec![draft(&cap, 2)];
+        let Source::Window { id, app_id, title } = cap.again() else { unreachable!() };
+        let mut back = State { toplevels: vec![draft(&cap, 3), draft(&cap, 4)], ..Default::default() };
+        assert_eq!(back.window(4, &app_id, &title).unwrap().identifier, "olo-4");
+        assert!(back.window(id, &app_id, &title).is_none(), "two windows match after reload");
+        assert!(back.window(2, &app_id, &title).is_none());
+        back.toplevels.pop();
+        assert_eq!(back.window(id, &app_id, &title).unwrap().identifier, "olo-3");
+    }
+
+    #[test]
+    fn a_reload_never_shares_the_other_window_while_the_chosen_one_is_returning() {
+        let (mut cap, _server) = capture();
+        cap.state.toplevels = vec![draft(&cap, 1), draft(&cap, 2)];
+        let Source::Window { id, app_id, title } = cap.again() else { unreachable!() };
+        let back = State { toplevels: vec![draft(&cap, 3)], ..Default::default() };
+        assert!(back.window(id, &app_id, &title).is_none(), "only the other window has come back");
+
+        cap.state.toplevels[1].title = "Revised".into();
+        let Source::Window { id, app_id, title } = cap.again() else { unreachable!() };
+        assert_eq!((id, app_id.as_str(), title.as_str()), (0, "notes", "Revised"));
+    }
+
+    #[test]
+    fn a_returning_window_needs_a_size_before_the_portal_can_offer_it() {
+        use super::session_v1::Event;
+
+        let (mut cap, _server) = capture();
+        let qh = cap.queue.handle();
+        for (width, height) in [(0, 0), (640, 0), (0, 400), (640, 400)] {
+            for event in [Event::BufferSize { width, height }, Event::Done] {
+                State::event(&mut cap.state, &cap.session, event, &(), &cap.conn, &qh);
+            }
+            if width == 0 || height == 0 {
+                assert_eq!(cap.size(), None, "PipeWire cannot use {width} by {height}");
+            } else {
+                assert_eq!(cap.size(), Some((640, 400)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_must_fit_in_one_wayland_shm_pool() {
+        let (mut cap, _server) = capture();
+        for size in [(32768, 16384), (32768, 32768), (u32::MAX, 1), (1, u32::MAX), (0, 2), (2, 0)] {
+            cap.state.size = Some(size);
+            assert!(cap.request().is_err(), "asked for a frame of {size:?}");
+            assert!(!cap.waiting());
+        }
+        cap.state.size = Some((3, 2));
+        cap.request().unwrap();
+        assert!(cap.waiting());
+    }
+
+    #[test]
+    fn a_cursor_must_fit_in_one_wayland_shm_pool() {
+        let (mut cap, _server) = capture();
+        let qh = cap.queue.handle();
+        let registry = cap.conn.display().get_registry(&qh, ());
+        cap.following = Some(Following {
+            _session: registry.bind(5, 1, &qh, ()),
+            pictures: registry.bind(6, 1, &qh, OfCursor),
+            buffer: None,
+            frame: None,
+            image: Vec::new(),
+            image_size: (0, 0),
+            serial: 0,
+            _pointer: registry.bind(7, 1, &qh, ()),
+        });
+        cap.state.cursor.formats.push(wl_shm::Format::Argb8888);
+        for size in [(32768, 32768), (32768, 16384), (u32::MAX, 1), (1, u32::MAX), (0, 2), (2, 0)] {
+            cap.state.cursor.size = Some(size);
+            assert!(cap.request_cursor().is_err(), "asked for a cursor of {size:?}");
+        }
+        cap.state.cursor.size = Some((3, 2));
+        cap.request_cursor().unwrap();
+        cap.state.cursor.frame = Some(Ok(()));
+        cap.cursor_came().unwrap();
+        assert_eq!(cap.cursor_image().unwrap().len(), 24);
+    }
+
+    #[test]
+    fn a_missing_window_id_never_captures_an_unnamed_window() {
+        let (client, _server) = UnixStream::pair().unwrap();
+        let conn = Connection::from_socket(client).unwrap();
+        let window =
+            |id, app_id: &str, title: &str| Toplevel { handle: wayland_client::Proxy::inert(conn.backend().downgrade()), identifier: format!("olo-{id}"), app_id: app_id.into(), title: title.into() };
+        let state = State { toplevels: vec![window(1, "", ""), window(2, "notes", "Draft"), window(3, "clock", ""), window(4, "", "Inbox")], ..Default::default() };
+        let found = |id, app_id: &str, title: &str| state.window(id, app_id, title).map(|t| t.identifier.as_str());
+        assert_eq!(found(5, "", ""), None);
+        assert_eq!(found(1, "", ""), Some("olo-1"));
+        assert_eq!(found(1, "notes", "Draft"), Some("olo-1"));
+        assert_eq!(found(0, "notes", "Draft"), Some("olo-2"));
+        assert_eq!(found(0, "clock", ""), Some("olo-3"));
+        assert_eq!(found(0, "", "Inbox"), Some("olo-4"));
+        assert_eq!(found(0, "notes", ""), None);
+    }
 
     /// The display [`asks_for_a_display`] asks for.
     const ASKED: &str = "OLO_CAPTURE_TEST_DISPLAY";

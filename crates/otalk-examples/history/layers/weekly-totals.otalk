@@ -1,0 +1,34 @@
+// @layer {"id":"weekly-totals","name":"Weekly totals","app":"hours","origin":"olo","version":1,"host":[1,1],"base":[1,3]}
+// @add grouping
+setting grouping: Text in ["Day", "Project"] = "Project" {
+    for line hours.week.totals
+    effect "Show a subtotal for each {n.lower}."
+}
+// @extend week
+fn week(rows: List<Portion>) -> List<Group> for lines hours.week, hours.week.totals {
+    if grouping == "Day" { return base(rows) }
+    var groups: List<Group> = []
+    for project in rows.map(r => r.project).unique() {
+        let items = rows.filter(r => r.project == project)
+        groups.add(Group(title: items[0].name, rows: items))
+    }
+    groups.sorted(by: g => g.title)
+}
+// @spec
+- Group this week by [Project](grouping) and show each subtotal. {hours.week.totals}
+// @checks
+check hours.week.totals "Changing groups keeps the weekly total." {
+    logTime("Harbor", "2026-12-21 09:00", "2026-12-21 11:00")
+    logTime("Garden", "2026-12-22 09:00", "2026-12-22 10:15")
+    logTime("Harbor", "2026-12-23 09:00", "2026-12-23 10:30")
+    logTime("Garden", "2026-12-24 09:00", "2026-12-24 11:00")
+    expect screen.text("Week total") == "6 h 45"
+    if grouping == "Project" {
+        expect screen.has("Harbor total")
+        expect screen.text("Harbor total") == "3 h 30"
+        expect screen.text("Garden total") == "3 h 15"
+    } else {
+        expect screen.text("Monday total") == "2 h 00"
+        expect screen.text("Wednesday total") == "1 h 30"
+    }
+}

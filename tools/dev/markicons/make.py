@@ -10,11 +10,12 @@ A mark faces whoever looks at it, in every set: a logo is never sheared or turne
 badge or tile standing, its edge showing to the left and above (classic, and the
 sets after it: Platinum's ink and lilac greys, BeOS's and AmigaOS's flat faces in
 their palettes, Aqua's gel); in Flat, the mark alone on its plain disc or tile.
-Build `svgicon` first (cargo build --release -p olo-xdg --example svgicon).
+Build `svgicon` first (jato dev build --release -p olo-xdg --example svgicon).
 """
 import colorsys, math, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 
 def n(v):
     s = ("%.2f" % v).rstrip("0").rstrip(".")
@@ -284,7 +285,7 @@ def sheet(out, only=None):
     from PIL import Image
     tmp = os.path.join(os.path.dirname(os.path.abspath(out)), "marks-sheet")
     write(tmp)
-    svgicon = os.path.join(ROOT, "target", "release", "examples", "svgicon")
+    svgicon = os.path.join(TARGET, "release", "examples", "svgicon")
     sizes = [(128, 1), (48, 1), (40, 2), (32, 2), (20, 3), (16, 3)]
     sets = [s for s in NAMES if not only or s in only]
     names = ["google-chrome", "slack", "telegram", "github"]

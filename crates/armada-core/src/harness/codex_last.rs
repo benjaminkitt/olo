@@ -238,7 +238,9 @@ enum End {
     #[default]
     Open,
     Holding(Instant),
-    Screen,
+    // A pause can let the watcher save the screen answer without
+    // announcing it. Only an announced answer has an event to correct.
+    Screen(Option<u64>),
     Answered,
     Cancelled,
 }
@@ -260,7 +262,7 @@ pub(super) struct Last {
 pub(crate) enum Decision {
     Wait,
     End(Option<ExtractedMessage>),
-    Correct(String),
+    Correct(String, Option<u64>),
     None,
 }
 
@@ -324,7 +326,7 @@ impl TurnRecord {
                 if self.told.as_deref() == Some("") {
                     self.told = None;
                 }
-                if matches!(self.last.end, End::Answered | End::Screen | End::Cancelled) {
+                if matches!(self.last.end, End::Answered | End::Screen(_) | End::Cancelled) {
                     self.last.exclude.clear();
                     self.last.uncertain = false;
                 }
@@ -397,43 +399,58 @@ impl TurnRecord {
         Some(ExtractedMessage { text, is_final_turn: true, from_record: true })
     }
 
+    /// The watcher alone advances this reader. A saved screen answer
+    /// still accepts a correction when Codex writes the final words.
+    pub(crate) fn end_saved(&mut self, from_record: bool) {
+        self.mark_told();
+        if !self.agy {
+            self.last.end = match self.last.end {
+                End::Cancelled => End::Open,
+                _ if from_record => End::Answered,
+                _ => End::Screen(None),
+            };
+        }
+    }
+
+    pub(crate) fn screen_announced(&mut self, seq: u64) {
+        if let End::Screen(event) = &mut self.last.end {
+            *event = Some(seq);
+        }
+    }
+
+    /// End and Correct remain pending until the watcher calls [`Self::end_saved`].
     pub(crate) fn codex_end(&mut self, prev: &AgentState, next: &AgentState, bottom: &str, previous: Option<&str>, now: Instant, wait: Duration) -> Decision {
         if !matches!(next, AgentState::Idle) {
             if matches!(self.last.end, End::Holding(_)) && matches!(next, AgentState::Working) {
                 self.last.end = End::Open;
-            } else if matches!(self.last.end, End::Screen | End::Answered | End::Holding(_)) {
+            } else if matches!(self.last.end, End::Screen(_) | End::Answered | End::Holding(_)) {
                 self.boundary(self.last.needs_input || !matches!(next, AgentState::Working));
             }
             return Decision::None;
         }
-        if self.catching_up() || self.under_way_now() {
+        if self.catching_up() || self.under_way_now() || matches!(self.last.end, End::Answered) {
             return Decision::None;
         }
 
-        let completion = self.untold_end();
+        let completion = self.pending_end();
         let working = matches!(prev, AgentState::Working);
         let last = &mut self.last;
         if matches!(last.end, End::Cancelled) {
+            if working {
+                return Decision::End(None);
+            }
             last.end = End::Open;
-            return if working { Decision::End(None) } else { Decision::None };
+            return Decision::None;
         }
         if !working && completion.is_none() && matches!(last.end, End::Open) {
             return Decision::None;
         }
         let completed = completion.is_some();
-        if matches!(last.end, End::Answered) {
-            return Decision::None;
-        }
         let answer = completion.flatten().or_else(|| last.answer.clone());
-        if matches!(last.end, End::Screen) {
-            if let Some(text) = answer {
-                last.end = End::Answered;
-                return Decision::Correct(text);
-            }
-            return Decision::None;
+        if let End::Screen(event) = last.end {
+            return answer.map_or(Decision::None, |words| Decision::Correct(words, event));
         }
         if let Some(text) = answer {
-            last.end = End::Answered;
             return Decision::End(Some(ExtractedMessage { text, is_final_turn: true, from_record: true }));
         }
         if !completed && self.file_id.is_some() && !self.missing {
@@ -449,7 +466,6 @@ impl TurnRecord {
                 return Decision::Wait;
             }
         }
-        last.end = End::Screen;
         Decision::End(last.screen_words(bottom, previous))
     }
 }

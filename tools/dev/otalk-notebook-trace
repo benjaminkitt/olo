@@ -1,0 +1,171 @@
+#!/usr/bin/python3
+"""Measure Notebook's paragraph scan, native text shaping and painting.
+
+Run with /usr/bin/python3 on the same release host as otalk-workload.
+Task slices include any synchronous host calls inside the interpreter.
+The scan includes matching, collecting hits and any section counts.
+Uncached shaping can occur inside layout or paint. Do not add the times.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import tempfile
+
+
+workload = runpy.run_path(str(Path(__file__).with_name("otalk-workload")))
+program, root = workload["program"], workload["ROOT"]
+
+
+def task_id(name):
+    """Match otalk_lang::facts::fingerprint on a single declared name."""
+    value = 0xcbf29ce484222325
+    for byte in name.encode() + b"\xff":
+        value = ((value ^ byte) * 0x100000001b3) & ((1 << 64) - 1)
+    return str(value)
+
+
+def native(log):
+    # The interface kit reports these numbers per process. Run one window.
+    pattern = re.compile(
+        rb"^flush [\d.]+ ms: bodies [\d.]+ \(\d+\), layout ([\d.]+), paint ([\d.]+) "
+        rb".*?; shaped (\d+) lines in ([\d.]+) ms,"
+    )
+    flushes = [line for line in log.splitlines() if line.startswith(b"flush ")]
+    rows = [pattern.match(line) for line in flushes]
+    if not rows or not all(rows):
+        raise RuntimeError("Missing or malformed OLO_FRAME_PHASES output for Notebook.")
+    return dict(
+        flushes=len(rows),
+        layout_us=sum(round(float(m[1]) * 1000) for m in rows),
+        paint_us=sum(round(float(m[2]) * 1000) for m in rows),
+        shaped_lines=sum(int(m[3]) for m in rows),
+        shaping_us=sum(round(float(m[4]) * 1000) for m in rows),
+    )
+
+
+class Notebook(workload["Probe"]):
+    def kit(self, command, *args):
+        if command == "run" and args[0] == "otalk":
+            args = ("OLO_FRAME_PHASES=1", *args)
+        return super().kit(command, *args)
+
+    def stamp(self, label):
+        super().stamp(label)
+        log = self.scratch / "desks" / self.name / "otalk.log"
+        self.events[-1]["log_offset"] = log.stat().st_size
+
+    def complete(self, text, term, counts=False):
+        # The agent tree trims outer whitespace. Appending to the document
+        # below puts its trailing newline inside the text we can verify.
+        visible = text.strip()
+
+        def ready(nodes):
+            return (self.value(nodes, "Find", "TextInput") == term
+                    and not self.find(nodes, "Stop")
+                    and self.value(nodes, "Matches") == f"{self.args.lines} matches"
+                    and self.value(nodes, "Document", "TextInput") == visible
+                    and (self.value(nodes, "Detail at 2") == f"{5 * self.args.lines} words"
+                         if counts else not self.find(nodes, "Detail at 2")))
+
+        self.observe(ready)
+
+    def notebook(self):
+        text = (self.scratch / "Tidebook.md").read_text()
+        # Notebook splits at every newline. The edit below fills the final
+        # empty paragraph, so all five scans have the same size.
+        self.results["paragraphs"] = len(text.split("\n"))
+        self.command("search")
+        self.click("Find")
+        for label, term in (("initial", "sandpipers"), ("warm", "three")):
+            self.key(29, 30)  # Ctrl+A
+            self.begin(label)
+            self.ipc("insert_text", text=term)
+            self.observe(lambda n: self.find(n, "Stop"))
+            self.complete(text, term)
+            self.finish(label)
+
+        self.click("Document")
+        self.key(29, 107)  # Ctrl+End
+        self.begin("one-paragraph")
+        self.ipc("insert_text", text="Evening tide.")
+        text += "Evening tide."
+        self.observe(lambda n: self.find(n, "Stop"))
+        self.complete(text, term)
+        self.finish("one-paragraph")
+
+        self.begin("apply")
+        layer = root / "data/otalk/layers/section-counts.otalk"
+        reply = self.cli("measure", "notebook", layer)
+        self.save("apply.json", reply)
+        self.complete(text, term, counts=True)
+        self.finish("apply")
+
+        self.begin("undo")
+        request = dict(op="undo", id="undo", app="notebook", version=1, base=reply["receipt"]["revision"])
+        undo = self.cli("client", data=json.dumps(request) + "\n")
+        self.save("undo.json", undo)
+        if not undo["ok"]:
+            raise RuntimeError(undo["error"])
+        self.complete(text, term)
+        self.finish("undo")
+
+
+def report(folder):
+    # scan starts by waiting, waits again after each batch of 128, then
+    # finishes in one last slice, even if the last batch was exactly full.
+    paragraphs = json.loads((folder / "summary.json").read_text())["paragraphs"]
+    expected = 2 + paragraphs // 128
+    events = {r["name"]: r for r in json.loads((folder / "events.json").read_text())}
+    log = (folder / "otalk.log").read_bytes()
+    jobs = [json.loads(line) for line in (folder / "timings/jobs-1.jsonl").read_text().splitlines()]
+    if any(j["sequence"] != i or not j["success"] for i, j in enumerate(jobs, 1)):
+        raise RuntimeError("The worker trace has gaps or failed operations.")
+    result = {}
+    scan = task_id("scan")
+    for name in ("initial", "warm", "one-paragraph", "apply", "undo"):
+        a, b = events["begin:" + name], events["end:" + name]
+        phase = native(log[a["log_offset"]:b["log_offset"]])
+        turns = [j for j in jobs if a["at_us"] <= j["dispatched_us"] < b["at_us"]]
+        samples = [j["tasks"][scan] for j in turns if scan in (j.get("tasks") or {})]
+        phase.update(
+            turns=len(turns),
+            scan_slices=sum(sample["slices"] for sample in samples),
+            scan_us=round(sum(sample["active_ns"] for sample in samples) / 1000),
+        )
+        if not samples or any(j["advance_us"] is not None and j.get("tasks") is None for j in turns):
+            raise RuntimeError(f"Missing task timings during {name}.")
+        if phase["scan_slices"] != expected:
+            raise RuntimeError(f"{name} recorded {phase['scan_slices']} scan slices. Expected {expected}.")
+        for key in ("advance_us", "operation_us", "render_us", "bridge_us", "total_us"):
+            phase[key] = sum(j[key] or 0 for j in turns)
+        result[name] = phase
+        print(name, json.dumps(phase))
+    (folder / "phases.json").write_text(json.dumps(result, indent=2))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lines", type=int, default=8192, help="matching paragraphs in the generated document")
+    parser.set_defaults(sample="notebook", repeats=10, settle=0, idle=1)
+    args = parser.parse_args()
+    if not 128 <= args.lines <= 32768:
+        parser.error("Use 128 to 32,768 matching paragraphs.")
+    if program.parent.name != "release" or not program.is_file():
+        parser.error("Build the release host and the headless session first.")
+    os.umask(0o077)
+    folder = Path(tempfile.mkdtemp(prefix="otalk-notebook-", dir="/var/tmp"))
+    print(f"Recording in {folder}", flush=True)
+    with program.open("rb") as binary:
+        (folder / "host.sha256").write_text(hashlib.file_digest(binary, "sha256").hexdigest() + "\n")
+    with tempfile.TemporaryDirectory(prefix="on-", dir="/var/tmp") as scratch:
+        Notebook(Path(scratch), folder).record(args)
+    report(folder)
+
+
+if __name__ == "__main__":
+    main()

@@ -1352,6 +1352,12 @@ impl Predictor {
         self.sent.iter().any(|s| matches!(s, Sent::Key(_)))
     }
 
+    /// A stable input position only after the host answered every
+    /// write, including Return and keys typed with prediction off.
+    pub fn settled_input(&self) -> Option<u64> {
+        (self.writes == self.answered && !self.waits()).then_some(self.writes)
+    }
+
     /// Whether frames are to be shown to it ([`Self::frame`]): keys wait
     /// to be seen echoed, or what is typed next would be shown at once
     /// (a trust the next frame may take away). A terminal nothing is

@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "upkeep",
+  "publisher": "olo",
+  "version": 1,
+  "host": [1, 1],
+  "entry": "app.otalk",
+  "name": "Upkeep",
+  "icon": "otalk-upkeep",
+  "operations": [],
+  "access": []
+}

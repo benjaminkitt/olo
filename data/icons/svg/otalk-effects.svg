@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Eight rays cut from a thick gold plate. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round;stroke-linejoin:round}</style>
+<defs>
+<radialGradient id="shadow" cx="27" cy="59.7" r="24" gradientUnits="userSpaceOnUse" gradientTransform="translate(0 50.745) scale(1 .15)"><stop offset="0" stop-opacity=".32"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<linearGradient id="side" x1="18" y1="7" x2="25" y2="57" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#e99a07"/><stop offset=".52" stop-color="#bc6203"/><stop offset="1" stop-color="#9d4602"/></linearGradient>
+<linearGradient id="top" x1="17" y1="14" x2="46" y2="37" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff6ae"/><stop offset="1" stop-color="#ffdb4e"/></linearGradient>
+<linearGradient id="front" x1="-14" y1="-18" x2="12" y2="20" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffef72"/><stop offset=".45" stop-color="#ffd025"/><stop offset="1" stop-color="#f4a006"/></linearGradient>
+</defs>
+<ellipse class="from48" cx="27" cy="59.7" rx="24" ry="3.6" fill="url(#shadow)"/>
+<path class="o" fill="url(#side)" d="M29 4L35 7L38.35 13.99L47 7.5L53 10.5L49.4 23.1L55 24.5L61 27.5L48 36.75L53 48.5L41 45.5L35 60L29 57L25.81 50.89L17 57.5L11 54.5L14.6 41.9L9 40.5L3 37.5L16 28.25L11 16.5L23 19.5Z"/>
+<path fill="url(#top)" d="M38.35 13.99L47 7.5L53 10.5L41 19.5ZM49.4 23.1L55 24.5L61 27.5L49 24.5ZM3 37.5L16 28.25L22 31.25L9 40.5ZM11 16.5L23 19.5L29 22.5L17 19.5Z"/>
+<g transform="matrix(1 -.25 0 1 35 34)">
+<path fill="url(#front)" d="M0 -27L6 -13L18 -19L14 -6L26 0L13 6L18 19L6 13L0 26L-6 13L-18 19L-14 6L-26 0L-13 -6L-18 -19L-6 -13Z"/>
+<path class="from32" fill="#fff8bd" fill-opacity=".56" d="M0 -27L0 -7L-6 -13ZM-18 -19L-5 -5L-13 -6ZM-26 0L-13 -6L-7 0ZM6 -13L18 -19L5 -5Z"/>
+<path class="from32" fill="#e78900" fill-opacity=".46" d="M26 0L13 6L7 0ZM18 19L6 13L5 5ZM0 26L-6 13L0 7ZM-18 19L-14 6L-5 5Z"/>
+<path class="h from48" stroke-width=".8" stroke-opacity=".72" d="M-23 0L-12.1 -5.5L-16.5 -17.4L-5.5 -11.9L0 -24.5M6.6 -12.5L16.2 -17.3"/>
+</g>
+</svg>

@@ -8,6 +8,14 @@
 //! fallback keeping the keyboard; shown, it takes it then (Astra's
 //! review, 2026-11-29: it took the keyboard unseen).
 //!
+//! Of two that ask before either is shown, the last to ask has the
+//! keyboard once they are, whether each asked as a view or by its focus
+//! handle. (The view had it whichever came last: the messages Armada opens
+//! at one from its Activity page left it with the field under them,
+//! 2026-12-26.) What asks by its handle before it is there waits behind
+//! the fallback as a view does. (Forgotten as the fallback took the
+//! keyboard, it never had it.)
+//!
 //! Every step is on the window's looper, in order: what changes, a flush
 //! made there (`flush_now`), then what came of it read there. The first
 //! build, the ask, five flushes apart from each other, and each turn, so
@@ -45,12 +53,13 @@ impl View for Field {
 
 /// A window: a fallback that has the keys while nothing else asks for
 /// them, the field on a page that may be hidden (as a tab's page not
-/// chosen is: laid out, not shown), and a line that changes (other
-/// flushes).
+/// chosen is: laid out, not shown), a well that is there or not, and a
+/// line that changes (other flushes).
 struct Holder {
     fallback: FocusHandle,
     field: Child<Field>,
     hidden: bool,
+    well: Option<FocusHandle>,
     line: u32,
 }
 
@@ -60,7 +69,8 @@ impl View for Holder {
     fn body(&mut self, _: &mut Cx<Self>) -> Element {
         let page = div().child(&self.field);
         let page = if self.hidden { page.invisible() } else { page };
-        div().size_full().flex().flex_col().child(div().w(px(80.0)).h(px(24.0)).track_focus(&self.fallback)).child(page).child(format!("Line {}", self.line)).into_element()
+        let well = self.well.as_ref().map(|well| div().w(px(80.0)).h(px(24.0)).track_focus(well));
+        div().size_full().flex().flex_col().child(div().w(px(80.0)).h(px(24.0)).track_focus(&self.fallback)).child(page).children(well).child(format!("Line {}", self.line)).into_element()
     }
 }
 
@@ -105,7 +115,7 @@ fn a_view_turned_off_waits_for_the_keyboard_without_being_made_again() {
     let window: WindowHandle<Holder> = olo_interface::open_window(WindowSpec::new("Focus waits", 240.0, 120.0), move |cx| {
         let fallback = FocusHandle::new();
         fallback.focus_if_none(cx);
-        Holder { fallback, field: cx.new_view(|_| Field { on: false, bodies: counted }), hidden: false, line: 0 }
+        Holder { fallback, field: cx.new_view(|_| Field { on: false, bodies: counted }), hidden: false, well: None, line: 0 }
     });
     // Built: the fallback has the keys.
     let built = step(&window, &bodies, |_, _| {});
@@ -141,5 +151,43 @@ fn a_view_turned_off_waits_for_the_keyboard_without_being_made_again() {
         cx.invalidate();
     });
     assert!(shown.field && !shown.fallback, "shown, it has the keyboard it asked for: {shown:?}");
+    // The field and a new well both ask before they are shown: the last has it.
+    for well_last in [true, false] {
+        step(&window, &bodies, |holder, cx| {
+            (holder.hidden, holder.well) = (true, None);
+            holder.fallback.focus(cx);
+            cx.invalidate();
+        });
+        let both = step(&window, &bodies, move |holder, cx| {
+            let well = FocusHandle::new();
+            if well_last {
+                holder.field.focus(cx);
+                well.focus(cx);
+            } else {
+                well.focus(cx);
+                holder.field.focus(cx);
+            }
+            (holder.hidden, holder.well) = (false, Some(well));
+            cx.invalidate();
+        });
+        assert!(!both.fallback && both.field != well_last, "asked for by both, the well last: {well_last}: {both:?}");
+    }
+    window.close();
+    // A window opened whose well asks before it is there: the fallback has
+    // the keyboard till it is, then the well.
+    let (counted, well) = (bodies.clone(), FocusHandle::new());
+    let asks = well.clone();
+    let window: WindowHandle<Holder> = olo_interface::open_window(WindowSpec::new("Focus waits", 240.0, 120.0), move |cx| {
+        let fallback = FocusHandle::new();
+        fallback.focus_if_none(cx);
+        asks.focus(cx);
+        Holder { fallback, field: cx.new_view(|_| Field { on: false, bodies: counted }), hidden: false, well: None, line: 0 }
+    });
+    assert!(step(&window, &bodies, |_, _| {}).fallback, "nothing has the keyboard while the well isn't there");
+    let there = step(&window, &bodies, move |holder, cx| {
+        holder.well = Some(well);
+        cx.invalidate();
+    });
+    assert!(!there.fallback, "the fallback kept the keyboard the well had asked for: {there:?}");
     window.close();
 }

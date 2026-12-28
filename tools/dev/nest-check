@@ -3,7 +3,7 @@
 
   nest-check [--shots DIR] [PATH-TO-olo-rex]
 
-(PATH-TO-olo-rex defaults to target/debug/olo-rex: `jato build -p olo-rex
+(PATH-TO-olo-rex defaults to the dev build of olo-rex: `tools/dev/dev-build -p olo-rex
 -p app_server`. /usr/bin/python3.)
 
 Ben, 2026-12-02: "often when an agent in rex launches a shell or another
@@ -34,6 +34,7 @@ never this host's). Then, reading Activity's rows as an agent reads them
 `--shots DIR` keeps pictures of the window at each step, light and dark, at
 1×, 1.5× and 2×. Exits 1 when a step shows otherwise.
 """
+import runpy
 import importlib.machinery
 import importlib.util
 import json
@@ -53,9 +54,9 @@ if "--shots" in args:
     shots = Path(args[at + 1]).resolve()
     del args[at:at + 2]
     shots.mkdir(parents=True, exist_ok=True)
-program = Path(args[0] if args else repo / "target/debug/olo-rex").resolve()
+program = Path(args[0] if args else runpy.run_path(repo / "tools/dev/dev-build")["bin_dir"]() / "olo-rex").resolve()
 if not program.is_file():
-    sys.exit(f"nest-check: no Rex binary at {program} (jato build -p olo-rex -p app_server, or name one)")
+    sys.exit(f"nest-check: no Rex binary at {program} (tools/dev/dev-build -p olo-rex -p app_server, or name one)")
 name = f"nest-{os.getpid()}"
 tsession = repo / "tools/dev/tsession"
 shell = "com.superlogical.terminal.shell"

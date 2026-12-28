@@ -24,6 +24,7 @@ use std::{
     time::Duration,
 };
 
+use olo_kit::words::tr;
 use olo_protocol::{Request, SyntheticEvent as S, TouchPhase, remote};
 use olo_sync::Mutex;
 use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue};
@@ -35,9 +36,21 @@ const FAILED: u32 = 2;
 /// Every device Olo can be controlled with.
 const ALL: u32 = remote::KEYBOARD | remote::POINTER | remote::TOUCHSCREEN;
 
-/// What `devices` are, said ("keyboard and pointer").
-pub fn devices_said(devices: u32) -> String {
-    olo_protocol::sharing::and_list(&devices_named(devices))
+/// What a program can do with `devices`, for the person it asks. (Each
+/// set of them has a sentence of its own: other languages can't build
+/// one from a list of names.)
+pub fn what_it_can_do(devices: u32) -> &'static str {
+    let has = |device| devices & device != 0;
+    match (has(remote::KEYBOARD), has(remote::POINTER), has(remote::TOUCHSCREEN)) {
+        (true, false, false) => tr("It can type as you do, until you stop it."),
+        (false, true, false) => tr("It can move the pointer and click as you do, until you stop it."),
+        (false, false, true) => tr("It can touch the screen as you do, until you stop it."),
+        (true, true, false) => tr("It can type, move the pointer and click as you do, until you stop it."),
+        (true, false, true) => tr("It can type and touch the screen as you do, until you stop it."),
+        (false, true, true) => tr("It can move the pointer, click and touch the screen as you do, until you stop it."),
+        // (Nobody is asked about no device at all.)
+        (true, true, true) | (false, false, false) => tr("It can type, move the pointer, click and touch the screen as you do, until you stop it."),
+    }
 }
 
 /// What `devices` are, each named.
@@ -346,17 +359,5 @@ impl RemoteDesktop {
         if let Some((window, x, y)) = self.on_stream(session, stream, x, y) {
             self.send(vec![S::Touch { slot, phase, x, y, window }]);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn devices_are_said() {
-        assert_eq!(devices_said(remote::KEYBOARD | remote::POINTER), "keyboard and pointer");
-        assert_eq!(devices_said(ALL), "keyboard, pointer and touch screen");
-        assert_eq!(devices_said(remote::POINTER), "pointer");
     }
 }

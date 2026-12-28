@@ -432,7 +432,7 @@ impl ArmadaEngine {
             .map_err(stopped)?;
         self.heard_over(&(tree.clone(), handle.clone()));
         drop(starts);
-        self.keep_long_text(&tree, &handle, &handover);
+        self.keep_long_text(&handover);
         self.mark_kept(&tree, &handle);
         self.told(&new);
         Ok((new, handover))
@@ -684,7 +684,7 @@ impl ArmadaEngine {
                 },
             )
             .map_err(|e| e.refusal())?;
-        self.keep_long_text(tree, handle, &item);
+        self.keep_long_text(&item);
         self.mark_kept(tree, handle);
         self.told(&next);
         Ok(item.id)

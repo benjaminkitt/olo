@@ -1,0 +1,233 @@
+#!/usr/bin/python3
+"""Build and check the windows affected by a push in its detached checkout."""
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+import time
+
+
+HERE = Path(__file__).resolve().parent
+BUILD = runpy.run_path(HERE / "dev-build")
+LINT = runpy.run_path(HERE / "ui-lint")
+REST = {"olo-session", "olo-app-server", "olo-bus", "olo-wlproxy", "olo-tracker",
+        "olo-deskbar", "olo-calendar", "olo-notifications", "olo-terminal", "olo-termd"}
+SHARED = ("crates/kit/", "crates/kit-base/", "crates/interface/", "crates/preview/", "crates/theme/", "vendor/")
+
+
+def catalog(text):
+    """Compare whole translations, including the plural forms under a single key."""
+    words = {}
+    for block in re.split(r"\n\s*\n", text):
+        lines = [s for s in block.splitlines() if s and not s.startswith("#")]
+        if len(lines) >= 2:
+            # kit-base's words::plain decodes only the catalog's newline escape.
+            words[lines[0].replace(r"\n", "\n")] = lines[1:]
+    return words
+
+
+def translated(since, tip):
+    """Find the code that displays each changed key. Search both ends for deletions."""
+    path = "data/words/de.txt"
+
+    def read(ref):
+        if not subprocess.check_output(["git", "ls-tree", ref, "--", path]):
+            return {}
+        return catalog(subprocess.check_output(["git", "show", f"{ref}:{path}"], text=True))
+
+    before, after = read(since), read(tip)
+    keys = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
+    if not keys:
+        return set(), False
+    missing = {json.dumps(key, ensure_ascii=False) for key in keys}
+    patterns = "\n".join(sorted(missing)) + "\n"
+    paths = set()
+    for ref in (since, tip):
+        run = subprocess.run(["git", "grep", "-zoF", "-f", "-", ref, "--", "apps/**/*.rs", "crates/**/*.rs"],
+                             input=patterns, text=True, stdout=subprocess.PIPE)
+        if run.returncode not in (0, 1):
+            run.check_returncode()
+        for path, literal in re.findall(r"([^\0]+)\0([^\n]+)\n", run.stdout):
+            paths.add(path.partition(":")[2])
+            missing.discard(literal)
+    return paths, bool(missing)
+
+
+SMOKE = {"Deskbar", "Terminal", "Tracker", "StyledEdit", "Armada", "prefs:display", "DeskCalc"}
+
+
+def helper_users(since, tip, shared):
+    """Narrow a change inside one public helper when only apps call it."""
+    if len(shared) != 1 or not shared[0].endswith(".rs") or shared[0].startswith("vendor/"):
+        return set()
+    path = shared[0]
+    diff = subprocess.check_output(["git", "diff", "--no-color", "-U0", since, tip, "--", path], text=True)
+    hunks = re.findall(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", diff, re.M)
+    if not hunks or "new file mode" in diff or "deleted file mode" in diff:
+        return set()
+    # Limit this shortcut to edits between a signature and its closing
+    # brace. A rename or edits spanning several functions get the smoke run.
+    name = None
+    for offset, ref in [(0, since), (2, tip)]:
+        lines = subprocess.check_output(["git", "show", f"{ref}:{path}"], text=True).splitlines()
+        first = min(int(h[offset]) for h in hunks)
+        last = max(int(h[offset]) + int(h[offset + 1] or 1) - 1 for h in hunks)
+        for i in range(first - 2, -1, -1):
+            line = lines[i]
+            match = re.match(r"^( *)pub fn (\w+)\b.*\{\s*$", line)
+            if not match:
+                continue
+            if (name and name != match[2]) or match[1] + "}" in lines[i + 1:last]:
+                return set()
+            name = match[2]
+            break
+        else:
+            return set()
+    matches = subprocess.check_output(["git", "grep", "-zwl", name, tip, "--", "apps/**/*.rs", "crates/**/*.rs"], text=True)
+    users = {row.partition(":")[2] for row in matches.split("\0") if row} - {path}
+    return users if all(p.startswith("apps/") for p in users) else set()
+
+
+# Panel::sections in apps/preferences/src/panel.rs embeds desktop settings
+# in app panes. Use a pane's name for all its sections or name one section.
+PANE_USERS = {
+    "ai": ("ai", "mail:assistant", "calendar:assistant", "weather", "pool", "screens"),
+    "airplay": ("viewer:airplay-&-chromecast", "screens:airplay-&-chromecast"),
+    "airpods": ("sound",),
+    "appearance": ("appearance", "styled-edit:appearance"),
+    "backup": ("backup", "power", "gpus", "doctor:power"),
+    "complete": ("terminal",),
+    "default_apps": ("default-apps", "tracker:default-apps", "chrome:default-apps", "viewer", "styled-edit:default-apps"),
+    "deskbar": ("deskbar", "pool:deskbar"),
+    "display": ("display", "windows"),
+    "integrations": ("integrations", "mail", "calendar", "telegram", "terminal:github", "security", "touchid"),
+    "keyboard_layouts": ("keyboard", "backup"),
+    "network": ("network", "backup"),
+    "notifications": ("notifications", "telegram:notifications"),
+    "performance": ("performance", "doctor"),
+    "power": ("power", "gpus", "doctor:power", "screensaver", "security", "touchid"),
+    "screensaver": ("screensaver", "security"),
+    "security_keys": ("security", "touchid"),
+    "shortcuts": ("keyboard",),
+    "term_look": ("rex:appearance", "terminal:appearance"),
+    "terminal": ("terminal", "screens:coding-agents", "backup"),
+    "voice_try": ("sound",),
+    "workspaces": ("workspaces", "backgrounds"),
+}
+
+
+def preferences(path, names):
+    panes = {n for n in names if n.startswith("prefs:")}
+    if not path.startswith("apps/preferences/src/"):
+        return panes
+    module = Path(path.removeprefix("apps/preferences/src/").split("/")[0]).stem
+    if module in ("security", "windows"):
+        # form.rs and many panels use these modules' section and tab controls.
+        return panes
+    if module in ("face_unlock", "touchid"):
+        module = "security_keys"
+    elif module in ("caldav", "fastmail", "google", "imap", "imap_dialog", "telegram"):
+        module = "integrations"
+    elif module in ("rex_hosts", "rex_live", "rex_server", "rex_windows"):
+        module = "rex"
+    users = PANE_USERS.get(module, (module.replace("_", "-"),))
+    return {n for n in panes if n.removeprefix("prefs:") in users or n.split(":")[1] in users} or panes
+
+
+def windows(paths, specs, owners):
+    """On pushes, sample shared code and include each changed program."""
+    names = {s[0] for s in specs}
+    picked = SMOKE & names if any(p.startswith(SHARED) for p in paths) else set()
+    folders = {"/".join(path.split("/")[:2]) for path in paths}
+    for name, argv, *_ in specs:
+        if argv[0] in owners and str(owners[argv[0]][1]) in folders and not name.startswith("prefs:"):
+            picked.add(name)
+    for path in paths:
+        if path.startswith("apps/preferences/"):
+            picked.update(preferences(path, names))
+    if any(p.startswith("crates/screen-pane/") for p in paths):
+        picked.update(("Agent Screens' Passwords", "Armada's Screens", "Rex"))
+    return picked
+
+
+def main(since, tip):
+    changed = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", since, tip], text=True).split("\0")
+    rest = any(re.match(r"^(crates/(kit|interface|kit-base)/|apps/(terminal|deskbar|calendar|notifications|todo|weather)/|tools/dev/rest-check$)", p) for p in changed)
+    specs = LINT["apps"]("")
+    owners = BUILD["owners"]()
+    shared = [p for p in changed if p.startswith(SHARED)]
+    callers = windows(helper_users(since, tip, shared), specs, owners)
+    picked = windows([p for p in changed if not callers or p not in shared], specs, owners) | callers
+    german = set(picked)
+    if "data/words/de.txt" in changed:
+        paths, missing = translated(since, tip)
+        german.update(windows(paths, specs, owners))
+        if missing or not german:
+            # A changed key may have no literal caller beside others that do.
+            german.update(SMOKE & {s[0] for s in specs})
+    programs = {b for spec in specs if spec[0] in german for b in LINT["programs_for"](spec)}
+    if programs:
+        programs.add("olo-bus")
+    if rest:
+        programs.update(REST)
+    if not programs:
+        return
+    packages = sorted({owners[b][0] for b in programs})
+    args = ["build"]
+    for package in packages:
+        args.extend(["-p", package])
+    for name in sorted(programs):
+        args.extend(["--bin", name])
+    print(f"pre-push: {len(picked)} English and {len(german)} German entries, {len(packages)} packages", flush=True)
+    start = time.monotonic()
+    # The live lint uses local programs. The carried build check runs separately.
+    clean = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "OLO_SOCKET", "OLO_SESSION", "OLO_SESSION_PID", "OLO_REAL_SESSION")}
+    build_env = dict(clean, OLO_ARMADAD_SKIP="1", OLO_DISKBACKUP_HOST_SKIP="1", OLO_POOL_HOST_SKIP="1", OLO_REX_LINK_SKIP="1")
+    artifacts = BUILD["artifacts"](args, env=build_env)
+    bins = {m["target"]["name"]: Path(m["executable"]) for m in artifacts if "bin" in m["target"]["kind"]}
+    missing = [p for p in programs if p not in bins or not bins[p].is_file()]
+    if missing:
+        sys.exit("pre-push: missing programs " + ", ".join(sorted(missing)))
+    folders = {bins[p].parent for p in programs}
+    if len(folders) != 1:
+        sys.exit(f"pre-push: the programs are in different folders {folders}")
+    folder = folders.pop()
+    env = dict(clean, TSESSION_TARGET=str(folder.parent), TSESSION_PROFILE=folder.name,
+               TSESSION_TREE_ONLY="1", OLO_DATA=str(HERE.parents[1] / "data"))
+    print(f"pre-push: build took {time.monotonic() - start:.2f} s", flush=True)
+    print(f"pre-push: running programs from {folder}", flush=True)
+    start = time.monotonic()
+    jobs = max(1, min(12, len(os.sched_getaffinity(0)) // 4))
+
+    def lint(names, *options):
+        if names:
+            subprocess.run([sys.executable, HERE / "ui-lint", "--dev", "--exact", "--no-room-wait", "--jobs", str(jobs),
+                            *options, *sorted(names)], env=env, check=True)
+
+    if picked:
+        screens = "2560x1600@2"
+        other = subprocess.run([sys.executable, HERE / "ui-lint", "--person-screens"], stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, text=True).stdout.strip()
+        if other:
+            screens += "," + other
+        lint(picked)
+        lint(picked, "--tiles", "--screens", screens)
+        lint(picked, "--tiles", "--layouts", "a vertical half,a quarter,a vertical third", "--screens", "1920x1200@1.5")
+    lint(german, "--language", "de", "--check-words", "--tiles", "--screens", "1920x1200@1.5")
+    print(f"pre-push: layout lint took {time.monotonic() - start:.2f} s", flush=True)
+    if rest:
+        start = time.monotonic()
+        result = subprocess.run([sys.executable, HERE / "rest-check"], env=env)
+        if result.returncode:
+            sys.exit("pre-push: the rest check could not run" if result.returncode == 2 else "pre-push: the desktop did not stay at rest")
+        print(f"pre-push: rest check took {time.monotonic() - start:.2f} s", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main(*sys.argv[1:])
+    except subprocess.CalledProcessError as e:
+        sys.exit(f"pre-push: {e.cmd[0]} failed (exit {e.returncode}). See the diagnostics above.")

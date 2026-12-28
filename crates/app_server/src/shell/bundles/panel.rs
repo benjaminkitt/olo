@@ -254,7 +254,7 @@ impl Layout {
     }
 }
 
-fn label(image: &mut Pixmap, area: Area, value: &str, ink: Rgba, size: f32, bold: bool, centre: bool) -> bool {
+fn label(image: &mut Pixmap, area: Area, value: &str, ink: Rgba, (size, scale): (f32, f64), bold: bool, centre: bool) -> bool {
     if area.w <= 0 || area.h < size.ceil() as i32 || value.is_empty() {
         return !value.is_empty();
     }
@@ -268,7 +268,7 @@ fn label(image: &mut Pixmap, area: Area, value: &str, ink: Rgba, size: f32, bold
     };
     let said = text::middle(value, size, bold, area.w);
     let x = if centre { area.x + (area.w - width(&said, size, bold)) / 2 } else { area.x };
-    text::draw(image, &said, x as f32, text::top_for_centre(area.y as f32 + area.h as f32 / 2., size, bold), size, bold, ink);
+    text::draw(image, &said, x as f32, text::top_for_centre(area.y as f32 + area.h as f32 / 2., size, bold), (size, scale), bold, ink);
     said != value
 }
 
@@ -294,7 +294,7 @@ impl Layout {
         if let Some(edit) = &data.edit {
             edit.paint(self, image, p);
         } else {
-            cuts.heading = label(image, self.heading, &data.name, p.panel_text, 1.25 * font, true, false);
+            cuts.heading = label(image, self.heading, &data.name, p.panel_text, (1.25 * font, self.scale), true, false);
         }
         if self.filter.w > 0 {
             let focused = data.focus == Some(Hit::Filter);
@@ -303,10 +303,10 @@ impl Layout {
             let field = self.filter.inset(inset, 0);
             if data.filter.is_empty() && !focused {
                 let hint = mix(p.panel_text, bg, if p.is_dark() { 0.6 } else { 0.5 });
-                label(image, field, &self.placeholder, hint, font, false, false);
+                label(image, field, &self.placeholder, hint, (font, self.scale), false, false);
             } else {
                 let value = text::middle(&data.filter, font, false, field.w - line);
-                label(image, field, &value, p.document_text, font, false, false);
+                label(image, field, &value, p.document_text, (font, self.scale), false, false);
                 if focused {
                     fill(image, field.x + width(&value, font, false), field.y + line * 3, line, field.h - line * 6, p.document_text);
                 }
@@ -328,8 +328,8 @@ impl Layout {
         if self.columns.h > 0 {
             self.header(image, p, split);
             let h = Area { h: self.columns.h - line, ..self.columns };
-            label(image, first(h), one, p.panel_text, font, false, false);
-            label(image, second(h), two, p.panel_text, font, false, false);
+            label(image, first(h), one, p.panel_text, (font, self.scale), false, false);
+            label(image, second(h), two, p.panel_text, (font, self.scale), false, false);
         }
         let minimized = data.rows.iter().any(|row| row.minimized);
         for (&(id, at, check), row) in self.rows.iter().zip(data.rows.iter().skip(self.first)) {
@@ -373,8 +373,8 @@ impl Layout {
                 caption.x += gap;
                 caption.w -= gap;
             }
-            let cut = label(image, caption, &row.name, ink, font, false, false);
-            if label(image, who, &row.app, if self.narrow { faint(ink, bg) } else { ink }, font, false, false) || cut {
+            let cut = label(image, caption, &row.name, ink, (font, self.scale), false, false);
+            if label(image, who, &row.app, if self.narrow { faint(ink, bg) } else { ink }, (font, self.scale), false, false) || cut {
                 cuts.rows.push(id);
             }
         }
@@ -384,13 +384,13 @@ impl Layout {
         if let Some((_, clear, _)) = self.buttons.iter().find(|(hit, _, _)| *hit == Hit::Clear) {
             let msg = Area::new(content.x + inset, clear.y - gap - px(metrics::LABEL_ROW), content.w - inset * 2, px(metrics::LABEL_ROW));
             if msg.y >= content.y + self.columns.h {
-                label(image, msg, tr!("No matching tabs"), p.list_item_text, font, false, true);
+                label(image, msg, tr!("No matching tabs"), p.list_item_text, (font, self.scale), false, true);
             }
         }
         for (hit, button, word) in &self.buttons {
             button.face(image, line, p.button_face(false, false), false);
             let words = button.inset(inset, 0);
-            label(image, words, word, p.control_text, font, false, true);
+            label(image, words, word, p.control_text, (font, self.scale), false, true);
             if data.focus == Some(*hit) {
                 let w = width(word, font, false).min(words.w);
                 fill(image, words.x + (words.w - w) / 2, words.bottom() - 2 * line - px(2.), w, line, p.keyboard_navigation);
@@ -413,7 +413,7 @@ impl Layout {
             String::new()
         };
         if width(&hint, font, false) <= self.hint.w {
-            label(image, self.hint, &hint, faint(p.panel_text, p.panel_background), font, false, false);
+            label(image, self.hint, &hint, faint(p.panel_text, p.panel_background), (font, self.scale), false, false);
         }
         cuts
     }
@@ -500,9 +500,9 @@ impl Strip<'_> {
             icon(&mut image, Area::new(left, (h - size) / 2, size, size), picture);
             left += px(20);
         }
-        label(&mut image, Area::new(left, 0, right - left - attention, h), &title, ink, TAB_SIZE * scale as f32, true, false);
+        label(&mut image, Area::new(left, 0, right - left - attention, h), &title, ink, (TAB_SIZE * scale as f32, scale), true, false);
         if self.attention {
-            label(&mut image, Area::new(right - attention, 0, attention, h), "!", ink, TAB_SIZE * scale as f32, true, true);
+            label(&mut image, Area::new(right - attention, 0, attention, h), "!", ink, (TAB_SIZE * scale as f32, scale), true, true);
         }
         image
     }

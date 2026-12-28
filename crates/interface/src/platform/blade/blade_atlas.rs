@@ -22,9 +22,45 @@ struct BladeAtlasState {
     tiles_by_key: FxHashMap<AtlasKey, AtlasTile>,
     initializations: Vec<AtlasTextureId>,
     uploads: Vec<PendingUpload>,
+    /// The last frame drawn from it. Until the GPU is done with that one,
+    /// it may be reading any texture or upload here.
+    last_frame: Option<gpu::SyncPoint>,
+    /// A frame that copies into it and draws from it is being recorded.
+    recording: bool,
+    /// Textures nothing shows any more, each with the last frame that may
+    /// still draw it (none: the one being recorded).
+    unused: Vec<(BladeAtlasTexture, Option<gpu::SyncPoint>)>,
     /// Textures made so far (each a buffer of the GPU's: 4 MB for one of
     /// pictures): for tests, and to say what a change here costs.
     textures_made: u64,
+}
+
+/// The program ends (or its GPU goes): what the atlas took of the GPU's
+/// memory is given back first, as each window gives back its own, once the
+/// last frame drawn from it is done. The GPU went with it still taken, and
+/// said so on stderr for each block of it ("Memory block wasn't
+/// deallocated") after the last window of any app.
+impl Drop for BladeAtlasState {
+    fn drop(&mut self) {
+        // (Panicking, the GPU isn't waited for or taken down either.)
+        if std::thread::panicking() {
+            return;
+        }
+        let BladeAtlasStorage { monochrome_textures, polychrome_textures, subpixel_textures, deep_textures } = std::mem::take(&mut self.storage);
+        let unused = std::mem::take(&mut self.unused);
+        let mut upload_belt = self.upload_belt.take();
+        super::once_drawn(&self.gpu, self.last_frame.take(), move |gpu| {
+            for mut textures in [monochrome_textures, polychrome_textures, subpixel_textures, deep_textures] {
+                for mut texture in textures.drain().flatten() {
+                    texture.destroy(gpu);
+                }
+            }
+            for (mut texture, _) in unused {
+                texture.destroy(gpu);
+            }
+            upload_belt.destroy(gpu);
+        });
+    }
 }
 
 #[cfg(gles)]
@@ -47,17 +83,34 @@ impl BladeAtlas {
             tiles_by_key: Default::default(),
             initializations: Vec::new(),
             uploads: Vec::new(),
+            last_frame: None,
+            recording: false,
+            unused: Vec::new(),
             textures_made: 0,
         }))
     }
 
     pub fn before_frame(&self, gpu_encoder: &mut gpu::CommandEncoder) {
         let mut lock = self.0.lock();
+        let BladeAtlasState { gpu, unused, recording, .. } = &mut *lock;
+        *recording = true;
+        unused.retain_mut(|(texture, last)| {
+            let done = last.as_ref().is_some_and(|last| gpu.wait(last, 0).is_over());
+            if done {
+                texture.destroy(gpu);
+            }
+            !done
+        });
         lock.flush(gpu_encoder);
     }
 
     pub fn after_frame(&self, sync_point: &gpu::SyncPoint) {
         let mut lock = self.0.lock();
+        lock.last_frame = Some(sync_point.clone());
+        lock.recording = false;
+        for (_, last) in &mut lock.unused {
+            last.get_or_insert_with(|| sync_point.clone());
+        }
         // Olo: a window's looper puts glyphs in the atlas while the
         // display thread draws. What it put in since this frame took its
         // uploads (`before_frame`) is still to be copied, from the very
@@ -120,7 +173,15 @@ impl PlatformAtlas for BladeAtlas {
                 lock.initializations.retain(|i| *i != id);
                 lock.uploads.retain(|u| u.id != id);
                 lock.storage[id.kind].free_list.push(texture.id.index as usize);
-                texture.destroy(&lock.gpu);
+                // (A window lets a frame's pictures go as it begins the
+                // next, and the GPU may still be drawing that frame. A
+                // looper may let one go that a frame being recorded copies.)
+                let last = lock.last_frame.clone().filter(|_| !lock.recording);
+                if lock.recording || last.as_ref().is_some_and(|last| !lock.gpu.wait(last, 0).is_over()) {
+                    lock.unused.push((texture, last));
+                } else {
+                    texture.destroy(&lock.gpu);
+                }
             } else {
                 // Olo: its place is the next picture's. Upstream left a
                 // tile's place taken until its whole texture went, so
@@ -313,8 +374,8 @@ impl BladeAtlasTexture {
     }
 
     fn destroy(&mut self, gpu: &gpu::Context) {
-        gpu.destroy_texture(self.raw);
         gpu.destroy_texture_view(self.raw_view);
+        gpu.destroy_texture(self.raw);
     }
 
     fn bytes_per_pixel(&self) -> u8 {
@@ -357,6 +418,8 @@ impl From<etagere::Rectangle> for Bounds<DevicePixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    use crate::platform::blade::alone::{alone, count, destroyed, made, only_one};
     use crate::{ImageId, RenderImageParams};
 
     /// A picture's texture made and let go before a frame (as a video
@@ -387,7 +450,7 @@ mod tests {
             encoder.start();
             atlas.before_frame(&mut encoder);
             let sync = gpu.submit(&mut encoder);
-            let _ = gpu.wait_for(&sync, 2000);
+            assert!(gpu.wait_for(&sync, 75_000), "the hang guard expired: the GPU never drew the frame");
         };
         // Made and let go: its slot empty at the frame.
         atlas.get_or_insert_with(&key(1), &mut || Ok(Some((big, Cow::Borrowed(&bytes[..]))))).unwrap();
@@ -435,7 +498,7 @@ mod tests {
             encoder.start();
             atlas.before_frame(&mut encoder);
             let sync = gpu.submit(&mut encoder);
-            let _ = gpu.wait_for(&sync, 2000);
+            assert!(gpu.wait_for(&sync, 75_000), "the hang guard expired: the GPU never drew the frame");
             atlas.after_frame(&sync);
         };
         let put = |n: usize| atlas.get_or_insert_with(&key(n), &mut || Ok(Some((size, Cow::Borrowed(&bytes[..]))))).unwrap().unwrap();
@@ -486,5 +549,143 @@ mod tests {
         assert_eq!(atlas.0.lock().textures_made, 1);
         frame(&atlas);
         gpu.destroy_command_encoder(&mut encoder);
+    }
+
+    /// Puts a square of `side` pixels in the atlas, as `key`.
+    #[cfg(target_os = "linux")]
+    fn put(atlas: &BladeAtlas, key: AtlasKey, side: i32) {
+        let pixel = match key.texture_kind() {
+            AtlasTextureKind::Monochrome => 1,
+            AtlasTextureKind::Polychrome | AtlasTextureKind::Subpixel => 4,
+            AtlasTextureKind::Deep => 8,
+        };
+        let size = Size { width: DevicePixels(side), height: DevicePixels(side) };
+        atlas.get_or_insert_with(&key, &mut || Ok(Some((size, Cow::Owned(vec![255; (side * side * pixel) as usize]))))).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn picture(n: usize) -> AtlasKey {
+        AtlasKey::Image(RenderImageParams { image_id: ImageId(n), frame_index: 0, deep: false })
+    }
+
+    /// A program that ends gives back all of the GPU's memory its atlas
+    /// took: each kind of glyph and picture, drawn, and what they were
+    /// copied from, one of them not copied yet. What isn't is told on
+    /// stderr by the GPU's allocator, which is where a person sees it.
+    /// Needs a GPU (says so without one).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_ends_leaves_no_gpu_memory_taken() {
+        use crate::{FontId, GlyphId, RenderGlyphParams, SubpixelLayout, TextRendering, px};
+
+        alone("platform::blade::blade_atlas::tests::a_program_that_ends_leaves_no_gpu_memory_taken", |gpu| {
+            let atlas = BladeAtlas::new(gpu);
+            let glyph = |rendering| {
+                AtlasKey::Glyph(RenderGlyphParams {
+                    font_id: FontId(0),
+                    glyph_id: GlyphId(1),
+                    font_size: px(12.0),
+                    subpixel_variant: Default::default(),
+                    scale_factor: 1.0,
+                    is_emoji: false,
+                    rendering,
+                })
+            };
+            put(&atlas, glyph(TextRendering::Hinted), 16);
+            put(&atlas, glyph(TextRendering::Subpixel(SubpixelLayout::Rgb)), 16);
+            put(&atlas, picture(1), 16);
+            put(&atlas, AtlasKey::Image(RenderImageParams { image_id: ImageId(2), frame_index: 0, deep: true }), 16);
+            assert_eq!(atlas.0.lock().textures_made, 4, "a texture for each kind");
+            let mut encoder = gpu.create_command_encoder(gpu::CommandEncoderDesc { name: "test", buffer_count: 1 });
+            encoder.start();
+            atlas.before_frame(&mut encoder);
+            let frame = gpu.submit(&mut encoder);
+            atlas.after_frame(&frame);
+            assert!(gpu.wait_for(&frame, 75_000), "the hang guard expired: the GPU never drew the frame");
+            gpu.destroy_command_encoder(&mut encoder);
+            put(&atlas, picture(3), 2048);
+        });
+    }
+
+    /// What the GPU may still be drawing is never given back: a picture let
+    /// go as a frame is recorded or once it's submitted, or the whole atlas
+    /// (its last window gone, not waited for), while that frame is late.
+    /// All of it is, once, when the frame is done. Needs a GPU (says so
+    /// without one).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_a_late_frame_draws_is_kept_until_it_is_done() {
+        alone("platform::blade::blade_atlas::tests::what_a_late_frame_draws_is_kept_until_it_is_done", |gpu| {
+            count();
+            let atlas = BladeAtlas::new(gpu);
+            let mut encoder = gpu.create_command_encoder(gpu::CommandEncoderDesc { name: "test", buffer_count: 2 });
+            // (What a window's looper does as the frame is recorded.)
+            let mut frame = |meanwhile: &dyn Fn()| {
+                encoder.start();
+                atlas.before_frame(&mut encoder);
+                meanwhile();
+                atlas.after_frame(&gpu.submit(&mut encoder));
+            };
+            put(&atlas, picture(1), 2048);
+            put(&atlas, picture(2), 2048);
+            let late = gpu.hold_queue();
+            frame(&|| atlas.remove(&picture(1)));
+            atlas.remove(&picture(2));
+            assert_eq!(destroyed(), 0, "pictures the GPU may be drawing");
+            gpu.release_queue(late);
+
+            let late = gpu.hold_queue();
+            frame(&|| put(&atlas, picture(3), 2048));
+            assert_eq!(destroyed(), 2, "the pictures let go, at the next frame");
+            drop(atlas);
+            assert_eq!(destroyed(), 2, "an atlas the GPU may be drawing from");
+            gpu.release_queue(late);
+            only_one(gpu);
+            assert_eq!(destroyed(), made(), "all it made");
+            gpu.destroy_command_encoder(&mut encoder);
+        });
+    }
+
+    /// A program about to start anew (one window's trouble with the GPU is
+    /// enough) doesn't take a late frame for a finished one. It destroys
+    /// nothing that frame draws, and doesn't write over what it copies from.
+    /// Needs a GPU (says so without one).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_to_start_anew_keeps_what_a_late_frame_draws() {
+        alone("platform::blade::blade_atlas::tests::a_program_to_start_anew_keeps_what_a_late_frame_draws", |gpu| {
+            count();
+            let atlas = BladeAtlas::new(gpu);
+            let mut encoder = gpu.create_command_encoder(gpu::CommandEncoderDesc { name: "test", buffer_count: 2 });
+            let mut frame = || {
+                encoder.start();
+                atlas.before_frame(&mut encoder);
+                let frame = gpu.submit(&mut encoder);
+                atlas.after_frame(&frame);
+                frame
+            };
+            put(&atlas, picture(1), 2048);
+            let late = gpu.hold_queue();
+            let first = frame();
+            gpu::lose_device();
+            let done = gpu.wait_for(&first, 0);
+            let had = made();
+            put(&atlas, picture(2), 2048);
+            let new = made() - had;
+            atlas.remove(&picture(1));
+            frame();
+            let let_go = destroyed();
+            drop(atlas);
+            assert_eq!(
+                (done, new, let_go, destroyed()),
+                (false, 2, 0, 0),
+                "the late frame done; made for a second picture (its texture, and a buffer to copy it from); destroyed with the first picture, and with the atlas"
+            );
+            gpu.release_queue(late);
+            only_one(gpu);
+            assert!(gpu.wait_for(&first, 0), "done once the GPU goes on");
+            assert_eq!(destroyed(), made(), "all it made");
+            gpu.destroy_command_encoder(&mut encoder);
+        });
     }
 }

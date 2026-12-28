@@ -430,13 +430,13 @@ impl ArmadaEngine {
         let Ok(Some(text)) = self.db.get_meta(&key(m.cli)) else { return };
         let Ok(intent) = serde_json::from_str::<Intent>(&text) else { return };
         let Some(notice) = intent.notices.get(&agent.agent_id) else { return };
-        if notice.run.spawn == spawn && notice.run.tree == m.tree_id
+        if notice.run.spawn == spawn
+            && notice.run.tree == m.tree_id
             && notice.receipt(self, &m.handle).is_ok_and(|i| i.is_some())
             && confirmed_notice(&self.db, &notice.id).unwrap_or(false)
+            && self.db.set_meta(&notice.id, Some("ack")).is_ok()
         {
-            if self.db.set_meta(&notice.id, Some("ack")).is_ok() {
-                self.ownership.controls.wake(m.cli);
-            }
+            self.ownership.controls.wake(m.cli);
         }
     }
 

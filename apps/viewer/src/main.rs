@@ -226,12 +226,24 @@ struct Shared {
     signatures: Mutex<Vec<Signature>>,
     video: Arc<Mutex<olo_protocol::VideoSettings>>,
     save_video: std::sync::mpsc::Sender<olo_protocol::VideoSettings>,
-    /// Each window's "unsaved changes, or a save under way" (an upgrade
-    /// waits while any says so).
+    /// An upgrade waits for unsaved windows and for workers that can
+    /// outlive their windows.
     busy: Mutex<Vec<Weak<AtomicBool>>>,
 }
 
 impl Shared {
+    fn busy_flag(&self, initial: bool) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(initial));
+        let mut busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        busy.retain(|b| b.strong_count() > 0);
+        busy.push(Arc::downgrade(&flag));
+        flag
+    }
+
+    fn upgrade_waits(&self) -> bool {
+        self.busy.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|b| b.upgrade().is_some_and(|b| b.load(Ordering::Relaxed)))
+    }
+
     fn signatures(&self) -> std::sync::MutexGuard<'_, Vec<Signature>> {
         self.signatures.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -354,7 +366,7 @@ struct Doc {
     fullscreen: bool,
     /// Presentation: still a window, with nothing in it but what it
     /// shows (no menu bar, no tool bar), for sharing the window as it is
-    /// (in a call, over AirPlay). A PDF is then a page at a time, as
+    /// (in a call, on a television). A PDF is then a page at a time, as
     /// full screen.
     presenting: bool,
     /// The window's size before Presentation took it to its page's shape.
@@ -539,9 +551,9 @@ fn stamp_of_saved(file: files::Identity) -> Stamp {
 /// The file at `path` for a load, on its thread: a disk may be long in
 /// saying, or never say.
 fn look_at(path: &Path) -> Option<(std::fs::Metadata, Item)> {
+    let meta = std::fs::metadata(path).ok()?;
     #[cfg(test)]
     key_tests::answers(path);
-    let meta = std::fs::metadata(path).ok()?;
     let item = Item::of(path, &meta);
     Some((meta, item))
 }
@@ -795,12 +807,7 @@ impl Hub {
 
 impl Doc {
     fn new(id: u64, shared: Arc<Shared>, path: PathBuf, edit: bool, speed: f64, shown: Shown, cx: &mut Cx<Self>) -> Doc {
-        let busy_said = Arc::new(AtomicBool::new(false));
-        {
-            let mut busy = shared.busy.lock().unwrap_or_else(|e| e.into_inner());
-            busy.retain(|b| b.strong_count() > 0);
-            busy.push(Arc::downgrade(&busy_said));
-        }
+        let busy_said = shared.busy_flag(false);
         let mut doc = Doc {
             id,
             shared,
@@ -1715,7 +1722,8 @@ impl Doc {
         if let Content::Other(prev) = &self.content
             && prev.read(cx).is_video()
         {
-            let trimming = prev.read(cx).trimming().is_some();
+            let selection = prev.read(cx).trimming();
+            let ready = !self.opening_video && self.trimming.is_none();
             let menu = match &self.video_edit {
                 // Editing: its steps, undone and done again, and its tools.
                 Some(e) => {
@@ -1747,15 +1755,15 @@ impl Doc {
                 None => Menu::new("Edit")
                     .item("Edit Video…", "edit-video")
                     .key("e")
-                    .enabled(!trimming && self.trimming.is_none())
+                    .enabled(ready && selection.is_none())
                     .separator()
                     .item("Trim…", "trim")
                     .key("t")
-                    .enabled(!trimming && self.trimming.is_none())
+                    .enabled(ready && selection.is_none())
                     .item("Trim to Selection", "trim-save")
-                    .enabled(trimming)
+                    .enabled(ready && selection.is_some_and(Self::can_save_trim))
                     .item("Cancel Trimming", "trim-cancel")
-                    .enabled(trimming || self.trimming.is_some()),
+                    .enabled(selection.is_some() || self.trimming.is_some()),
             };
             menus.push(menu);
         }
@@ -2670,6 +2678,10 @@ impl Doc {
         }
     }
 
+    fn can_save_trim((from, to): (f64, f64)) -> bool {
+        to - from >= 0.1
+    }
+
     /// Trim… puts handles on the timeline. A worker copies the selected
     /// stretch without encoding it again and returns the name it saved.
     fn trim_command(&mut self, command: &str, cx: &mut Cx<Self>) {
@@ -2687,7 +2699,7 @@ impl Doc {
             "trim" => prev.update(cx, |p, cx| p.set_trimming(true, cx)),
             "trim-cancel" => prev.update(cx, |p, cx| p.set_trimming(false, cx)),
             _ => {
-                let Some((from, to)) = prev.read(cx).trimming() else { return };
+                let Some((from, to)) = prev.read(cx).trimming().filter(|&range| Self::can_save_trim(range)) else { return };
                 prev.update(cx, |p, cx| {
                     // Keep the player for Cancel Trimming and for a retry if the save fails.
                     if p.playing_video() {
@@ -2700,9 +2712,14 @@ impl Doc {
                 let (src, source, done, load) = (self.path.clone(), self.shown_file(cx), cx.messenger(), self.load_id);
                 // If the last window closes, let the worker remove its draft before Viewer exits.
                 let hold = olo_kit::expect_window();
+                // A file switch or close can clear the window's flag while
+                // this worker is still syncing or removing its draft.
+                let saving = self.shared.busy_flag(true);
                 std::thread::spawn(move || {
                     let result = video_edit::trim_new(&src, source, from, to, &cancel);
                     done.send(DocMsg::Trimmed(load, result));
+                    drop(saving);
+                    olo_kit::upgrade_may_be_free();
                     drop(hold);
                 });
             }
@@ -2735,7 +2752,13 @@ impl Doc {
                         .bg(style::c(p.scrim))
                         .child(olo_kit::widgets::StringView::new(kept).color(style::c(p.desktop_text)))
                         .child(Button::new("Cancel").min_width(bw).on_click(cx.listener(|d: &mut Doc, _: &ClickEvent, cx| d.trim_command("trim-cancel", cx))))
-                        .child(Button::new("Trim").default(true).min_width(bw).enabled(to - from >= 0.1).on_click(cx.listener(|d: &mut Doc, _: &ClickEvent, cx| d.trim_command("trim-save", cx)))),
+                        .child(
+                            Button::new("Trim")
+                                .default(true)
+                                .min_width(bw)
+                                .enabled(Self::can_save_trim((from, to)))
+                                .on_click(cx.listener(|d: &mut Doc, _: &ClickEvent, cx| d.trim_command("trim-save", cx))),
+                        ),
                 )
                 .into_any_element(),
         )
@@ -2884,11 +2907,11 @@ impl View for Doc {
                 }
             }
             DocMsg::Trimmed(load, result) if load == self.load_id => {
-                let cancelled = self.trimming.take().is_some_and(|cancel| cancel.load(Ordering::Relaxed));
+                self.trimming = None;
                 match result {
                     // The trimmed copy shown in this window.
                     Ok(path) => self.leave(After::Open(path), cx),
-                    Err(_) if cancelled => {}
+                    Err(e) if e == "cancelled" => {}
                     Err(e) => self.error(format!("The video couldn’t be trimmed.\n\n{e}"), cx),
                 }
                 self.settled(cx);
@@ -3314,7 +3337,7 @@ fn main() {
         });
         // Unsaved changes, or a save under way: the new version waits.
         let busy = shared.clone();
-        olo_kit::upgrade_waits_while(move || busy.busy.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|b| b.upgrade().is_some_and(|b| b.load(Ordering::Relaxed))));
+        olo_kit::upgrade_waits_while(move || busy.upgrade_waits());
         let restored = olo_kit::restored_state().filter(|_| !look).and_then(|s| serde_json::from_str::<Saved>(&s).ok());
         match restored {
             Some(saved) if !saved.files.is_empty() => {
@@ -3627,6 +3650,36 @@ mod key_tests {
             })
             .collect();
         assert_eq!(restored, [true, true], "stepping and closing both wait to ask about the Undo");
+    }
+
+    #[test]
+    fn save_as_can_return_to_the_first_name() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("A.png");
+        let b = dir.path().join("B.png");
+        let moved = dir.path().join("moved.png");
+        picture_fixture(&a);
+        let window = open(a.clone(), false);
+        loaded(&window, "A.png");
+        let (events, deliver) = hold_picture_replies(&window);
+        window.update(|d, cx| d.run("rotate-right", cx));
+        for path in [&b, &a] {
+            let to = path.clone();
+            window.update(move |d, cx| d.chosen(Purpose::SaveAs, to, After::Nothing, cx));
+            let answer = picture_save_reply(&events);
+            expect_picture_write(&answer, path, Some(1));
+            deliver(answer);
+            assert_eq!(shown_document(&window), (file_name(path), false));
+            if path == &b {
+                std::fs::rename(&a, &moved).unwrap();
+            }
+        }
+        window.close();
+        assert_eq!(image::image_dimensions(moved).unwrap(), (30, 10));
+        for path in [a, b] {
+            assert_eq!(image::image_dimensions(path).unwrap(), (10, 30));
+        }
     }
 
     #[test]
@@ -4305,6 +4358,178 @@ mod key_tests {
         assert_eq!(mode, 0o600);
         assert_eq!(std::fs::read_link(draft).unwrap(), moved);
         assert!(!dir.path().join("Trip (trimmed).mp4").exists());
+    }
+
+    #[test]
+    fn mp4_regression_editor_refuses_a_replacement_with_the_same_size_and_mtime() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("Trip.mp4");
+        let replacement = dir.path().join("replacement");
+        video_fixture(&src);
+        std::fs::copy(&src, &replacement).unwrap();
+        let old = src.metadata().unwrap();
+        std::fs::File::open(&replacement).unwrap().set_modified(old.modified().unwrap()).unwrap();
+        assert_eq!(stamp_of(&old), stamp_of(&replacement.metadata().unwrap()));
+        assert_ne!(files::Identity::at(&src).unwrap(), files::Identity::at(&replacement).unwrap());
+        let window = open(src.clone(), false);
+        loaded(&window, "Trip.mp4");
+        olo_kit::lint::until_drawn(&window, "video duration", |d, cx| matches!(&d.content, Content::Other(p) if p.read(cx).duration().is_some_and(|n| n > 1.0)));
+        window.update(move |d, cx| {
+            std::fs::rename(replacement, src).unwrap();
+            d.run("edit-video", cx);
+        });
+        olo_kit::lint::until_drawn(&window, "Edit Video to finish opening", |d, _| !d.opening_video);
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, _| tx.send(d.video_edit.is_some()).unwrap());
+        let editing = rx.recv_timeout(HANG_GUARD).unwrap();
+        let alerts = answer_alert("“Trip.mp4” changed outside this window.", "OK");
+        window.close();
+        assert!(!editing);
+        assert_eq!(alerts, 1);
+    }
+
+    #[test]
+    fn mp4_regression_late_cancel_keeps_the_published_copy_error_visible() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("Trip.mp4");
+        video_fixture(&src);
+        let window = open(src, false);
+        loaded(&window, "Trip.mp4");
+        for (error, alerts) in [("cancelled", 0), ("Trip (trimmed) (2).mp4: Input/output error", 1)] {
+            window.update(move |d, cx| {
+                d.trimming = Some(Arc::new(AtomicBool::new(true)));
+                cx.send(DocMsg::Trimmed(d.load_id, Err(error.into())));
+            });
+            olo_kit::lint::until_drawn(&window, "Trim to finish", |d, _| d.trimming.is_none());
+            olo_kit::lint::settle(&window);
+            assert_eq!(answer_alert("The video couldn’t be trimmed.", "OK"), alerts);
+        }
+        window.close();
+    }
+
+    #[test]
+    fn trim_regression_uses_the_video_the_player_opened() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("Trip.mp4");
+        let replacement = dir.path().join("replacement");
+        video_fixture(&src);
+        std::fs::copy(&src, &replacement).unwrap();
+        let old = src.metadata().unwrap();
+        std::fs::File::open(&replacement).unwrap().set_modified(old.modified().unwrap()).unwrap();
+        assert_eq!(stamp_of(&old), stamp_of(&replacement.metadata().unwrap()));
+        let (asked, answer) = stall(&src);
+        let window = open(src.clone(), false);
+        asked();
+        std::fs::rename(&replacement, &src).unwrap();
+        drop(answer);
+        olo_kit::lint::until_drawn(&window, "the replacement video", |d, cx| matches!(&d.content, Content::Other(p) if p.read(cx).is_video()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, cx| tx.send((d.loaded_as, d.shown_file(cx))).unwrap());
+        let (initial, shown) = rx.recv_timeout(HANG_GUARD).unwrap();
+        window.close();
+        assert_eq!(initial, Some(files::Identity::of(&old)));
+        assert_ne!(initial, shown);
+        assert_eq!(shown, files::Identity::at(&src).unwrap());
+        video_edit::trim_new(&src, shown, 0.0, 1.0, &AtomicBool::new(false)).unwrap();
+        std::fs::rename(dir.path().join("Trip (trimmed).mp4"), &src).unwrap();
+        assert!(video_edit::trim_new(&src, shown, 0.0, 1.0, &AtomicBool::new(false)).is_err());
+    }
+
+    #[test]
+    fn trim_regression_upgrade_waits_for_cleanup_after_close_or_switch() {
+        let _lint = olo_kit::lint::Lint::new();
+        let mut waited = Vec::new();
+        for close in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let (window, resume) = trim_until_sealed(dir.path());
+            let (tx, rx) = std::sync::mpsc::channel();
+            window.update(move |d, _| tx.send((d.shared.clone(), d.busy_said.clone(), d.trimming.clone().unwrap())).unwrap());
+            let (shared, busy, cancel) = rx.recv_timeout(HANG_GUARD).unwrap();
+            olo_kit::lint::until_drawn(&window, "the window to report the trim", |d, _| d.busy_said.load(Ordering::Relaxed));
+            if close {
+                window.close();
+            } else {
+                let next = dir.path().join("next.png");
+                picture_fixture(&next);
+                window.update(move |d, cx| d.load(next, cx));
+                loaded(&window, "next.png");
+            }
+            let deadline = std::time::Instant::now() + HANG_GUARD;
+            while busy.load(Ordering::Relaxed) || !cancel.load(Ordering::Relaxed) {
+                assert!(std::time::Instant::now() < deadline, "the window didn't retire the trim");
+                std::thread::park_timeout(std::time::Duration::from_millis(5));
+            }
+            waited.push(shared.upgrade_waits());
+            resume.send(()).unwrap();
+            while shared.upgrade_waits() || Arc::strong_count(&cancel) > 1 {
+                assert!(std::time::Instant::now() < deadline, "the trim didn't finish");
+                std::thread::park_timeout(std::time::Duration::from_millis(5));
+            }
+            if !close {
+                window.close();
+            }
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), if close { 1 } else { 2 });
+        }
+        assert_eq!(waited, [true, true], "upgrade should wait for each retiring worker");
+    }
+
+    fn menu_enabled(d: &Doc, cx: &WindowCx, command: &str) -> bool {
+        d.menus(cx)
+            .iter()
+            .flat_map(|m| &m.items)
+            .find_map(|item| match item {
+                olo_kit::MenuItem::Action(a) if a.command.as_ref() == command => Some(a.enabled),
+                _ => None,
+            })
+            .expect("missing menu item")
+    }
+
+    #[test]
+    fn trim_regression_menu_waits_while_the_editor_opens() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("Trip.mp4");
+        video_fixture(&src);
+        let window = open(src, false);
+        loaded(&window, "Trip.mp4");
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, cx| {
+            d.run("edit-video", cx);
+            let enabled = menu_enabled(d, cx, "trim");
+            d.run("trim", cx);
+            let began = matches!(&d.content, Content::Other(p) if p.read(cx).trimming().is_some());
+            tx.send((d.opening_video, enabled, began)).unwrap();
+        });
+        let state = rx.recv_timeout(HANG_GUARD).unwrap();
+        window.close();
+        assert_eq!(state, (true, false, false));
+    }
+
+    #[test]
+    fn trim_regression_short_selection_disables_menu_button_and_command() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("Trip.mp4");
+        let short = dir.path().join("Short.mp4");
+        video_fixture(&src);
+        olo_video::trim::trim(&src, &short, 0.0, 0.05).unwrap();
+        let window = open(short, false);
+        loaded(&window, "Short.mp4");
+        window.update(|d, cx| d.run("trim", cx));
+        let button = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Trim")).map(|n| n.enabled));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, cx| {
+            let enabled = menu_enabled(d, cx, "trim-save");
+            d.run("trim-save", cx);
+            tx.send((enabled, d.trimming.is_some())).unwrap();
+        });
+        let (enabled, began) = rx.recv_timeout(HANG_GUARD).unwrap();
+        olo_kit::lint::until_drawn(&window, "no trim running", |d, _| d.trimming.is_none());
+        window.close();
+        assert_eq!((button, enabled, began), (Some(false), false, false));
     }
 
     #[test]

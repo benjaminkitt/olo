@@ -1,0 +1,19 @@
+[package]
+name = "otalk-sandbox"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+otalk-lang = { path = "../otalk-lang" }
+otalk-runtime = { path = "../otalk-runtime" }
+serde = { workspace = true, features = ["rc"] }
+serde_json = { workspace = true, features = ["raw_value", "unbounded_depth"] }
+anyhow.workspace = true
+libc = "0.2"
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
+
+[[test]]
+name = "boundary"
+harness = false

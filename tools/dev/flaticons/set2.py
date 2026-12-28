@@ -8,34 +8,48 @@ def icon(name, title):
 RIMMED = ' stroke="%s" stroke-width="2"' % RIM
 
 # --- pages with a mark -----------------------------------------------------
+def marks(draw):
+    """What is drawn on a page near its rim. `draw(c, i)` gives it in the class
+    `c`, `i` units further in: at 16 pixels the rim is a whole pixel wide, and
+    what would touch it is drawn a pixel (4 units) further in."""
+    return draw("upto16", 4) + draw("from24", 0)
 def bars(align):
-    out = page(11, 5, 42, 54, 0)
-    widths = [30, 20, 30, 16, 26]
-    for i, w in enumerate(widths):
-        y = 14 + i * 8.6
-        if align == "justify": x0, w = 17, 30
-        elif align == "left": x0 = 17
-        elif align == "right": x0 = 47 - w
-        else: x0 = 32 - w / 2
-        out.append(L(x0, y, x0 + w, y, BLUE if i == 0 else G500, 3.6))
-    return out
+    def draw(c, i):
+        out = []
+        for k, w in enumerate([30, 20, 30, 16, 26]):
+            y = 14 + k * 8.6
+            if align == "justify": x0, w = 17, 30
+            elif align == "left": x0 = 17
+            elif align == "right": x0 = 47 - w
+            else: x0 = 32 - w / 2
+            out.append(L(max(x0, 17 + i), y, min(x0 + w, 47 - i), y, BLUE if k == 0 else G500, 3.6, c))
+        return out
+    return page(11, 5, 42, 54, 0) + marks(draw)
 for a in ("left", "center", "right", "justify"):
     icon("align-" + a, "Align " + a)(lambda a=a: bars(a))
 
+def indented(x1, x2):
+    "Lines, the middle three set in, and an arrow beside those from x1 to x2."
+    def draw(c, i):
+        rows = [(17, 14), (30, 23), (30, 32), (30, 41), (17, 50)]
+        return [L(x + i, y, 47 - i, y, G500, 3.6, c) for x, y in rows] + arrow(x1 + i, 32, x2 + i, 32, BLUE, 3.4, 5, c)
+    return page(11, 5, 42, 54, 0) + marks(draw)
 @icon("indent-more", "Indent more")
-def _(): return page(11, 5, 42, 54, 0) + [L(17, 14, 47, 14, G500, 3.6), L(30, 23, 47, 23, G500, 3.6), L(30, 32, 47, 32, G500, 3.6), L(30, 41, 47, 41, G500, 3.6), L(17, 50, 47, 50, G500, 3.6)] + arrow(15, 32, 24, 32, BLUE, 3.4, 5)
+def _(): return indented(15, 24)
 @icon("indent-less", "Indent less")
-def _(): return page(11, 5, 42, 54, 0) + [L(17, 14, 47, 14, G500, 3.6), L(30, 23, 47, 23, G500, 3.6), L(30, 32, 47, 32, G500, 3.6), L(30, 41, 47, 41, G500, 3.6), L(17, 50, 47, 50, G500, 3.6)] + arrow(26, 32, 17, 32, BLUE, 3.4, 5)
+def _(): return indented(26, 17)
 @icon("list-bullets", "Bulleted list")
-def _(): return page(11, 5, 42, 54, 0) + sum(([C(19.5, y, 2.8, BLUE), L(27, y, 46, y, G500, 3.6)] for y in (16, 27, 38, 49)), [])
+def _(): return page(11, 5, 42, 54, 0) + marks(lambda c, i: sum(([C(19.5 + i, y, 2.8, BLUE, c), L(27 + i, y, 46 - i, y, G500, 3.6, c)] for y in (16, 27, 38, 49)), []))
 @icon("list-numbers", "Numbered list")
-def _(): return page(11, 5, 42, 54, 0) + sum(([R(17, y - 3.2, 2.6 + i * 1.6, 6.4, 1.2, BLUE), L(28, y, 46, y, G500, 3.6)] for i, y in enumerate((16, 27, 38, 49))), [])
+def _(): return page(11, 5, 42, 54, 0) + marks(lambda c, i: sum(([R(17 + i, y - 3.2, 2.6 + k * 1.6, 6.4, 1.2, BLUE, c), L(28 + i, y, 46 - i, y, G500, 3.6, c)] for k, y in enumerate((16, 27, 38, 49))), []))
 @icon("wrap-lines", "Wrap lines")
-def _(): return page(11, 5, 42, 54, 0) + [L(17, 15, 47, 15, G500, 3.6), S("M17 27H42Q47 27 47 32.5Q47 38 42 38H30", BLUE, 3.6), S("M34 33.5L29.5 38L34 42.5", BLUE, 3.6), L(17, 38, 22, 38, G500, 3.6), L(17, 49, 38, 49, G500, 3.6)]
+def _(): return page(11, 5, 42, 54, 0) + marks(lambda c, i: [L(17 + i, 15, 47 - i, 15, G500, 3.6, c), S("M%s 27H%sQ%s 27 %s 32.5Q%s 38 %s 38H30" % (17 + i, 42 - i, 47 - i, 47 - i, 47 - i, 42 - i), BLUE, 3.6, c), S("M34 33.5L29.5 38L34 42.5", BLUE, 3.6, c), L(17 + i, 38, 22, 38, G500, 3.6, c), L(17 + i, 49, 38, 49, G500, 3.6, c)])
 @icon("header-footer", "Header and footer")
 def _(): return page(11, 5, 42, 54, 0) + [R(11, 5, 42, 11, 3, BLUE_L), R(11, 48, 42, 11, 3, BLUE_L), L(17, 10.5, 34, 10.5, BLUE_D, 3), L(17, 53.5, 28, 53.5, BLUE_D, 3)] + lines(17, 24, 30, 3, 7.5, G400, 3)
 @icon("page-view", "Page view")
-def _(): return page(4, 10, 27, 44, 0) + page(33, 10, 27, 44, 0) + lines(9, 19, 17, 4, 7.5, G400, 3) + lines(38, 19, 17, 4, 7.5, G400, 3)
+def _():
+    small = edged(4, 12, 60, 52, 4, "upto16", spread=True) + edged(2.667, 10.667, 61.333, 53.333, 2.667, "from24 upto24", spread=True) + edged(4, 10, 60, 54, 2, "from32 upto32", spread=True)
+    return small + page(4, 10, 27, 44, 0, c="from48") + page(33, 10, 27, 44, 0, c="from48") + lines(9, 19, 17, 4, 7.5, G400, 3) + lines(38, 19, 17, 4, 7.5, G400, 3)
 @icon("insert-table", "Insert table")
 def _():
     out = [R(5, 9, 54, 46, 4, PAPER, extra=RIMMED), R(5, 9, 54, 12, 4, BLUE), R(5, 15, 54, 6, 0, BLUE)]
@@ -68,7 +82,7 @@ def _():
     out = page(11, 5, 42, 54, 0)
     for i, col in enumerate((GREEN, G400, AMBER, G400, RED, G400)):
         y = 14 + i * 7.3
-        out += [C(18.5, y, 2.4, col), L(25, y, 46 - (i % 3) * 5, y, G500, 3, "from24")]
+        out += marks(lambda c, n: [C(18.5 + n, y, 2.4, col, c)]) + [L(25, y, 46 - (i % 3) * 5, y, G500, 3, "from24")]
     return out
 @icon("font", "Font")
 def _(): return tile(PAPER) + [R(6, 6, 52, 52, 13, "none", extra=RIMMED), S("M17 46L27 16H29L39 46M20.5 37H35.5", G800, 4.6, join="miter"), S("M43 46V32Q43 28 47.5 28Q51 28 51 32M43 36Q43 33 47 33Q51 33 51 37V46M51 41Q51 46 47 46Q43 46 43 42", BLUE, 3, "from32")]

@@ -22,6 +22,7 @@ look (found by the olo-debug-help investigator, with this relay).
 import argparse, json, os, shutil, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 N = "first-frame"
 SCRATCH = f"/var/tmp/olo-first-frame-check-{os.getpid()}"
 ENV = dict(os.environ, TSESSION_PROFILE="release")
@@ -164,7 +165,7 @@ def stop(pid):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--app", default=os.path.join(ROOT, "target/release/olo-disk-usage"))
+    ap.add_argument("--app", default=os.path.join(TARGET, "release/olo-disk-usage"))
     ap.add_argument("--hold", type=float, default=1.5)
     ap.add_argument("--keep", action="store_true", help="leave the session running (stop it with tsession stop first-frame)")
     a = ap.parse_args()

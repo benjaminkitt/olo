@@ -86,9 +86,10 @@ pub fn nice_ceiling(v: f64) -> f64 {
 }
 
 /// How long ago `seconds` was, as a readout says it.
-fn ago(seconds: f64) -> String {
+fn ago(seconds: f64, newer: bool) -> String {
     match seconds {
-        s if s < 1.5 => crate::tr!("now").into(),
+        s if s <= 0.0 || (s < 1.5 && !newer) => crate::tr!("now").into(),
+        s if s < 1.0 => crate::tr!("{} s ago", "<1"),
         s if s < 90.0 => crate::tr!("{} s ago", format_args!("{s:.0}")),
         s if s < 5400.0 => crate::tr!("{} min ago", format_args!("{:.0}", s / 60.0)),
         s => crate::tr!("{} h ago", format_args!("{:.1}", s / 3600.0)),
@@ -100,6 +101,9 @@ fn ago(seconds: f64) -> String {
 #[derive(Default)]
 struct GraphState {
     hover: Option<Point<Pixels>>,
+    drawn_at: Point<Pixels>,
+    shown: Bounds<Pixels>,
+    places: bool,
     /// Where its samples are drawn.
     inner: Bounds<Pixels>,
     /// The time at its newest sample's place ([`LINE_END`] in from its
@@ -111,9 +115,16 @@ struct GraphState {
 }
 
 impl GraphState {
-    /// The time at `x` (in the window).
+    fn hit(&self, position: Point<Pixels>, window: Point<Pixels>) -> Option<Point<Pixels>> {
+        // The listener follows a scrolled card. The plot keeps its
+        // drawing coordinates until the graph is laid out again.
+        let pos = point(position.x - (window.x - self.drawn_at.x), position.y - (window.y - self.drawn_at.y));
+        self.inner.contains(&pos).then_some(pos)
+    }
+
     fn time_at(&self, x: Pixels) -> f64 {
-        time_at(self.inner, self.end, self.now, self.span, x)
+        let time = time_at(self.inner, self.end, self.now, self.span, x);
+        if self.places { time.round() } else { time }
     }
 }
 
@@ -396,7 +407,9 @@ impl IntoElement for Graph {
             let hover = {
                 let state = g.node_state::<GraphState>();
                 (state.inner, state.now, state.span, state.end) = (plot, now, span, end);
-                state.hover
+                state.drawn_at = b.origin;
+                state.places = places;
+                state.hover.filter(|pos| plot.contains(pos)).map(|pos| (pos, state.time_at(pos.x), plot.intersect(&state.shown)))
             };
             // The next drawing when the samples have moved a device
             // pixel.
@@ -405,7 +418,6 @@ impl IntoElement for Graph {
             }
             let width = (f32::from(plot.size.width) - end).max(1.0);
             let x_of = move |t: f64| plot.right() - px(end) - px(((now - t) / span) as f32 * width);
-            let time_at = move |x: Pixels| time_at(plot, end, now, span, x);
             let say = |series: &Series, v: f64| match (&series.format, &unit) {
                 (Some(f), _) | (None, Some(f)) => f(v),
                 (None, None) => format!("{v:.1}"),
@@ -435,6 +447,7 @@ impl IntoElement for Graph {
                     style::label(g, plot.left() - px(4.0), y, style::Align::Right, bare_num(val), label_size, label_font.clone(), axis_ink);
                 }
             }
+            let y_of = |v: f64, top: f64| plot.bottom() - px(bot_pad + (v / top).clamp(0.0, 1.0) as f32 * usable_h);
             let mut grid_times: Vec<(f64, Pixels)> = Vec::new();
             g.with_content_mask(Some(olo_interface::ContentMask { bounds: plot }), |g| {
                 // The grid, the fills and the lines in one layer: one
@@ -479,7 +492,6 @@ impl IntoElement for Graph {
                     }
                     for line in series.iter() {
                         let top = line.top.unwrap_or(top);
-                        let y_of = |v: f64| plot.bottom() - px(bot_pad + (v / top).clamp(0.0, 1.0) as f32 * usable_h);
                         // At most a point a device pixel: past that a line
                         // only frays.
                         let mut runs: Vec<Vec<Point<Pixels>>> = vec![Vec::new()];
@@ -492,7 +504,7 @@ impl IntoElement for Graph {
                             }
                             let x = x_of(t);
                             let col = (f32::from(x) * s) as i64;
-                            let pt = point(x, y_of(v));
+                            let pt = point(x, y_of(v, top));
                             let run = runs.last_mut().expect("a run");
                             if col == last_col && !run.is_empty() {
                                 // Keep the highest of a column (peaks show).
@@ -523,16 +535,27 @@ impl IntoElement for Graph {
                 });
                 // Hovering: the time under the pointer and each value
                 // then.
-                if let Some(pos) = hover.filter(|pos| plot.contains(pos)) {
-                    let t = time_at(pos.x);
+                if let Some((pos, t, visible)) = hover.filter(|(_, _, visible)| !visible.is_empty()) {
                     style::vline(g, pos.x, plot.top(), plot.bottom(), style::c(olo_theme::mix(p.document_text, p.document_background, 0.5)));
-                    let lines: Vec<(Hsla, String)> = series.iter().map(|line| (line.color, format!("{}: {}", line.name, line.at(t).map(|v| say(line, v)).unwrap_or_else(|| "–".into())))).collect();
-                    // (Over places: the nearest one's name.)
-                    let when = match &x_labels {
-                        Some(name) if places => name(t.round()),
-                        _ => ago(now - t),
+                    let lines: Vec<_> = series
+                        .iter()
+                        .map(|line| {
+                            let sample = line.at(t);
+                            Reading {
+                                color: line.color,
+                                y: sample.map_or(px(f32::INFINITY), |v| y_of(v, line.top.unwrap_or(top))),
+                                name: line.name.clone(),
+                                value: sample.map_or_else(|| "–".into(), |v| say(line, v).into()),
+                            }
+                        })
+                        .collect();
+                    let when = if places {
+                        x_labels.as_ref().map_or_else(|| t.to_string(), |name| name(t))
+                    } else {
+                        let newer = series.iter().any(|line| line.samples.back().is_some_and(|(time, _)| *time > t));
+                        ago(now - t, newer)
                     };
-                    readout(g, plot, pos, &lines, when);
+                    readout(g, visible, pos, &lines, when);
                 }
             });
             // Aligned X-axis clock band INSIDE the sunken well so the chart is one framed object!
@@ -582,11 +605,13 @@ impl IntoElement for Graph {
         // The pointer over it: the time line and the readout follow it
         // (only the graph is drawn again), and are gone when it leaves.
         .on_mouse_move(move |e: &MouseMoveEvent, cx| {
+            let (window, shown) = (cx.listener_bounds().origin, cx.listener_shown());
             let state = cx.node_state::<GraphState>();
-            let at = state.inner.contains(&e.position).then_some(e.position);
+            let at = state.hit(e.position, window);
             let time = at.map(|pos| state.time_at(pos.x));
-            if state.hover != at {
+            if state.hover != at || (at.is_some() && state.shown != shown) {
                 state.hover = at;
+                state.shown = shown;
                 cx.repaint();
             }
             if let (Some(time), Some(f)) = (time, &on_hover) {
@@ -601,9 +626,10 @@ impl IntoElement for Graph {
         .size_full();
         if let Some(f) = on_click {
             element = element.on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, cx| {
+                let window = cx.listener_bounds().origin;
                 let state = cx.node_state::<GraphState>();
-                if state.inner.contains(&e.position) {
-                    let time = state.time_at(e.position.x);
+                if let Some(pos) = state.hit(e.position, window) {
+                    let time = state.time_at(pos.x);
                     f(&time, cx);
                     // (Its own: not the card's it's on too.)
                     cx.stop_propagation();
@@ -733,36 +759,134 @@ impl IntoElement for Spectrum {
     }
 }
 
-/// The values under the pointer, in a tip-coloured box beside it (kept
-/// inside the graph).
-pub(crate) fn readout(g: &mut Painter, inside: Bounds<Pixels>, at: Point<Pixels>, lines: &[(Hsla, String)], when: String) {
+pub(super) struct Reading {
+    pub color: Hsla,
+    pub y: Pixels,
+    pub name: SharedString,
+    pub value: SharedString,
+}
+
+// Prefer the far side of the pointer, then the near side. If neither
+// fits, keep the box against the edge instead of losing the swatches.
+fn beside(at: Pixels, extent: Pixels, lo: Pixels, hi: Pixels) -> Pixels {
+    let last = (hi - extent).max(lo);
+    let after = at + px(10.0);
+    let before = at - px(10.0) - extent;
+    if after <= last {
+        after.max(lo)
+    } else if before >= lo {
+        before.min(last)
+    } else {
+        last
+    }
+}
+
+// A 13.5 pt pitch can round down to 16 device pixels at 1.25×.
+// Keep at least the kit’s tight gap between successive readings.
+const READOUT_ROW: f32 = 14.0;
+
+struct Readout {
+    bounds: Bounds<Pixels>,
+    pad: f32,
+    rows: Vec<(Option<Hsla>, SharedString)>,
+}
+
+fn readout_layout(inside: Bounds<Pixels>, at: Point<Pixels>, lines: &[Reading], when: SharedString, scale: f32) -> Option<Readout> {
+    // Round the plot edges inward so snapping the box cannot clip a pixel.
+    let inside = Bounds::from_corners(inside.origin.map(|v| (v * scale).ceil() / scale), inside.bottom_right().map(|v| (v * scale).floor() / scale));
+    let font_size = style::SMALL_SIZE;
+    let capacity = ((f32::from(inside.size.height) - 2.0) / READOUT_ROW) as usize;
+    // The value starts 17 points in, with five after it. The time
+    // uses the swatch's 12 points as well.
+    let room = inside.size.width - px(22.0);
+    if capacity == 0 || room <= px(0.0) {
+        return None;
+    }
+    let font = style::ui_font(FontWeight::NORMAL);
+    let ts = olo_interface::thread_text_system();
+    let width = |s: &SharedString| style::text_width(s, font_size, font.clone());
+    let fit = |s, w| style::fit_with(&ts, s, font_size, &font, w);
+    let ellipsis = width(&"…".into());
+
+    // On a short plot let the pointer choose the nearest values, but
+    // keep their order in the legend. A gap has no visible sample.
+    let keep = capacity.saturating_sub(1).max(1);
+    let mut indices: Vec<_> = (0..lines.len()).collect();
+    if keep < indices.len() {
+        let distance = |i: usize| f32::from(lines[i].y - at.y).abs();
+        indices.select_nth_unstable_by(keep, |&a, &b| distance(a).total_cmp(&distance(b)).then(a.cmp(&b)));
+        indices.truncate(keep);
+        indices.sort_unstable();
+    }
+
+    if room < ellipsis && indices.iter().any(|&i| width(&lines[i].value) > room) {
+        return None;
+    }
+    let single = capacity == 1 && !indices.is_empty();
+    let mut rows = Vec::with_capacity(indices.len() + 1);
+    if !single {
+        let hidden = lines.len() - indices.len();
+        let time_room = room + px(12.0);
+        let time = if hidden == 0 {
+            fit(when.clone(), time_room)
+        } else {
+            let mut more: SharedString = crate::words::count(hidden as u64, "+1 more", "+{n} more").into();
+            if width(&more) > time_room {
+                more = crate::words::count(hidden as u64, "+1", "+{n}").into();
+            }
+            let left = time_room - width(&format!("  {more}").into());
+            if left >= ellipsis {
+                fit(format!("{}  {more}", fit(when.clone(), left)).into(), time_room)
+            } else if width(&more) <= time_room {
+                more
+            } else {
+                fit(when.clone(), time_room)
+            }
+        };
+        rows.push((None, time));
+    }
+    for i in indices {
+        let line = &lines[i];
+        let text = if single {
+            let value = style::fit_middle_with(&ts, line.value.clone(), font_size, &font, room);
+            let left = room - width(&format!("{value}  ").into());
+            if left >= ellipsis { fit(format!("{value}  {}", fit(when.clone(), left)).into(), room) } else { value }
+        } else {
+            let left = room - width(&format!(": {}", line.value).into());
+            if left <= px(0.0) {
+                style::fit_middle_with(&ts, line.value.clone(), font_size, &font, room)
+            } else {
+                let name = fit(line.name.clone(), left.min(px(20.0 * font_size)));
+                let label: SharedString = format!("{name}: {}", line.value).into();
+                if (name == line.name || name.trim_end_matches('…').chars().count() >= 3) && width(&label) <= room { label } else { line.value.clone() }
+            }
+        };
+        rows.push((Some(line.color), text));
+    }
+    let w = (rows.iter().map(|(_, text)| width(text)).fold(px(0.0), Pixels::max) + px(22.0)).min(inside.size.width);
+    let height = READOUT_ROW * rows.len() as f32;
+    let pad = ((f32::from(inside.size.height) - height) / 2.0).min(3.0);
+    let h = px(height + pad * 2.0);
+    let origin = point(beside(at.x, w, inside.left(), inside.right()), beside(at.y, h, inside.top(), inside.bottom()));
+    Some(Readout { bounds: Bounds { origin, size: size(w, h) }, pad, rows })
+}
+
+/// The values under the pointer, in a tip-coloured box inside the plot.
+pub(super) fn readout(g: &mut Painter, inside: Bounds<Pixels>, at: Point<Pixels>, lines: &[Reading], when: String) {
+    let Some(tip) = readout_layout(inside, at, lines, when.into(), g.scale_factor()) else { return };
     let p = theme::palette();
     let font = style::ui_font(FontWeight::NORMAL);
-    let texts: Vec<String> = std::iter::once(when).chain(lines.iter().map(|(_, t)| t.clone())).collect();
-    let row = style::SMALL_SIZE + 3.0;
-    let w = texts.iter().map(|t| f32::from(style::text_width(t.clone(), style::SMALL_SIZE, font.clone()))).fold(0.0, f32::max) + 22.0;
-    let h = texts.len() as f32 * row + 6.0;
-    let mut r = Bounds { origin: point(at.x + px(10.0), at.y + px(10.0)), size: size(px(w), px(h)) };
-    if r.right() > inside.right() {
-        r.origin.x -= px(w + 20.0);
-    }
-    if r.bottom() > inside.bottom() {
-        r.origin.y -= r.bottom() - inside.bottom();
-    }
-    if r.top() < inside.top() {
-        r.origin.y = inside.top();
-    }
-    let r = style::snap(g, r);
+    let r = style::snap(g, tip.bounds);
     g.paint_quad(olo_interface::fill(r, style::c(p.tooltip_background)).corner_radii(px(2.0)));
     style::frame_rect(g, r, style::c(p.control_border));
-    for (i, text) in texts.into_iter().enumerate() {
-        let y = r.top() + px(3.0 + i as f32 * row);
-        if i > 0 {
-            let swatch = style::snap_centred(g, point(r.left() + px(9.0), y + px(row / 2.0 - 1.0)), 7.0, 7.0);
-            style::fill_rect(g, swatch, lines[i - 1].0);
+    for (i, (color, text)) in tip.rows.into_iter().enumerate() {
+        let y = r.top() + px(tip.pad + i as f32 * READOUT_ROW);
+        if let Some(color) = color {
+            let swatch = style::snap_centred(g, point(r.left() + px(9.0), y + px(READOUT_ROW / 2.0 - 1.0)), 7.0, 7.0);
+            style::fill_rect(g, swatch, color);
         }
-        let x = r.left() + px(if i > 0 { 17.0 } else { 5.0 });
-        style::label(g, x, y + px(row / 2.0), style::Align::Left, text, style::SMALL_SIZE, font.clone(), style::c(p.tooltip_text));
+        let x = r.left() + px(if color.is_some() { 17.0 } else { 5.0 });
+        style::label(g, x, y + px(READOUT_ROW / 2.0), style::Align::Left, text, style::SMALL_SIZE, font.clone(), style::c(p.tooltip_text));
     }
 }
 
@@ -1059,6 +1183,113 @@ pub fn legend(g: &mut Painter, r: Bounds<Pixels>, items: &[LegendItem]) {
 mod tests {
     use super::*;
 
+    fn reading(name: &str, value: &str, y: f32) -> Reading {
+        Reading { name: name.to_owned().into(), value: value.to_owned().into(), color: olo_interface::red(), y: px(y) }
+    }
+
+    #[test]
+    fn a_scrolled_graph_reads_the_visible_point_in_plot_coordinates() {
+        let plot = Bounds::new(point(px(38.), px(237.)), size(px(270.), px(48.)));
+        let state = GraphState { inner: plot, drawn_at: plot.origin, now: 60., span: 60., ..Default::default() };
+        let window = point(px(18.), px(141.));
+        let at = state.hit(point(px(153.), px(165.)), window).unwrap();
+        assert_eq!(at, plot.center());
+        assert_eq!(state.time_at(at.x), 30.);
+        assert!(state.hit(point(px(153.), px(190.)), window).is_none());
+    }
+
+    #[test]
+    fn numbered_places_use_the_same_sample_as_the_label() {
+        let plot = Bounds::new(point(px(0.), px(0.)), size(px(100.), px(48.)));
+        let mut state = GraphState { inner: plot, now: 1., span: 1., places: true, ..Default::default() };
+        let series = Series::new("Runs", olo_interface::red(), Rc::new([(0., 10.), (1., 90.)].into()));
+        assert_eq!(series.at(state.time_at(px(75.))), Some(90.));
+        state.places = false;
+        assert_eq!(series.at(state.time_at(px(75.))), Some(10.));
+    }
+
+    #[test]
+    fn readout_fits_on_both_axes_across_the_tile_and_the_wide_graph() {
+        let lines = [reading("Graphics memory", "241 MB", 162.0), reading("Memory", "4.5 GB", 144.0)];
+        for (w, h) in [(270, 48), (636, 482)] {
+            let plot = Bounds::new(point(px(43.0), px(138.0)), size(px(w as f32), px(h as f32)));
+            for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                let tip = readout_layout(plot, plot.center(), &lines, "30 s ago".into(), scale).unwrap();
+                assert_eq!(tip.rows[1].1.as_str(), "Graphics memory: 241 MB");
+                assert_eq!(tip.rows[2].1.as_str(), "Memory: 4.5 GB");
+                if w == 636 {
+                    assert_eq!(tip.bounds.origin, plot.center() + point(px(10.0), px(10.0)));
+                    assert_eq!(tip.pad, 3.0);
+                }
+                for (lo, hi, extent) in [(plot.left(), plot.right(), tip.bounds.size.width), (plot.top(), plot.bottom(), tip.bounds.size.height)] {
+                    let first = (lo * scale).ceil() / scale;
+                    let last = (hi * scale).floor() / scale;
+                    for i in 0..(f32::from(last - first) * scale) as usize {
+                        let origin = beside(first + px(i as f32 / scale), extent, first, last);
+                        assert!((origin * scale).round() / scale >= lo);
+                        assert!(((origin + extent) * scale).round() / scale <= hi);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn readout_keeps_the_value_and_unit_before_the_name() {
+        let name = "W".repeat(200);
+        let value = format!("7{} MB", "4".repeat(59));
+        let lines = [reading(&name, "241 MB", 10.0)];
+        let width = |text: &str| style::text_width(text.to_owned(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL));
+        for w in [width("WW…: 241 MB"), px(900.0)] {
+            let plot = Bounds::new(point(px(0.0), px(0.0)), size(w + px(22.0), px(60.0)));
+            let tip = readout_layout(plot, plot.center(), &lines, "now".into(), 1.0).unwrap();
+            let text = tip.rows[1].1.as_str();
+            if w == px(900.0) {
+                assert!(width(text.strip_suffix(": 241 MB").unwrap()) <= px(20.0 * style::SMALL_SIZE));
+            } else {
+                assert_eq!(text, "241 MB");
+            }
+        }
+        for (name, value) in [(name.as_str(), "241 MB"), ("Disk", value.as_str()), (name.as_str(), value.as_str())] {
+            let plot = Bounds::new(point(px(0.0), px(0.0)), size(px(160.0), px(60.0)));
+            let tip = readout_layout(plot, plot.center(), &[reading(name, value, 10.0)], "Wednesday".repeat(10).into(), 1.0).unwrap();
+            let text = &tip.rows[1].1;
+            assert!(tip.rows[0].1.ends_with('…'));
+            assert!(text.contains('…') && text.ends_with(" MB"), "{text}");
+            assert!(if value == "241 MB" { text.ends_with("…: 241 MB") } else { text.starts_with('7') });
+            assert!(style::text_width(text, style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL)) + px(22.0) <= plot.size.width);
+            assert!(tip.bounds.left() >= plot.left() && tip.bounds.right() <= plot.right());
+        }
+    }
+
+    #[test]
+    fn readout_keeps_the_nearest_values_in_series_order_on_a_short_plot() {
+        let lines: Vec<_> = (0..12).map(|i| reading("Disk", &i.to_string(), 1.0 + i as f32 * 3.0)).collect();
+        let tip = |w, h, y, count| {
+            let plot = Bounds::new(point(px(0.0), px(0.0)), size(px(w), px(h)));
+            readout_layout(plot, point(px(w / 2.0), px(y)), &lines[..count], "now".into(), 1.0)
+        };
+        for n in [1, 2, 12] {
+            assert!(tip(200.0, 15.0, 1.0, n).is_none());
+            assert!(tip(22.0, 100.0, 1.0, n).is_none());
+            let one = tip(200.0, 16.0, 1.0, n).unwrap();
+            assert_eq!(one.rows.len(), 1);
+            assert_eq!(one.rows[0].1.as_str(), "0  now");
+            assert!(one.rows[0].0.is_some());
+            assert_eq!(tip(200.0, 43.0, 1.0, n).unwrap().rows.len(), 2);
+            assert_eq!(tip(200.0, 44.0, 1.0, n).unwrap().rows.len(), (n + 1).min(3));
+            assert_eq!(tip(200.0, 184.0, 1.0, n).unwrap().rows.len(), n + 1);
+        }
+        let compact = tip(36.0, 44.0, 18.0, 12).unwrap();
+        assert_eq!(compact.rows[0].1.as_str(), crate::words::count(10, "+1", "+{n}"));
+        let middle = tip(200.0, 44.0, 18.0, 12).unwrap();
+        assert!(middle.bounds.bottom() <= px(44.0) && middle.pad < 3.0);
+        assert!(middle.rows[0].1.ends_with(&crate::words::count(10, "+1 more", "+{n} more")));
+        assert_eq!(middle.rows[1].1.as_str(), "Disk: 5");
+        assert_eq!(middle.rows[2].1.as_str(), "Disk: 6");
+        assert_eq!(tip(200.0, 44.0, 42.0, 12).unwrap().rows[2].1.as_str(), "Disk: 11");
+    }
+
     /// A legend in one row where it fits; else in columns lined up, the
     /// rows filled evenly: four that would go three and one go two and
     /// two, each under the one above.
@@ -1144,8 +1375,10 @@ mod tests {
         assert_eq!(s.at(2.5), None);
         assert_eq!(s.at(9.0), Some(30.0));
         assert_eq!(s.latest(), Some(30.0));
-        assert_eq!(ago(0.4), "now");
-        assert_eq!(ago(30.0), "30 s ago");
+        assert_eq!(ago(0.4, false), "now");
+        assert_eq!(ago(0.4, true), "<1 s ago");
+        assert_eq!(ago(1.2, true), "1 s ago");
+        assert_eq!(ago(30.0, false), "30 s ago");
     }
 
     /// Wells and their gaps are whole device pixels: as they were at

@@ -180,6 +180,29 @@ impl Pool {
         self.inner.as_ref().unwrap().resize(newsize)
     }
 
+    // A graphics driver can use worker threads outside our thread-local
+    // SIGBUS guard. Check the length *after* observing the irreversible seal.
+    //
+    // F_SEAL_SHRINK stops a client from cutting the file short, but not from
+    // punching a hole in it (FALLOC_FL_PUNCH_HOLE). The next access to a hole
+    // in ordinary shared memory gets a new page. In a memfd of huge pages it
+    // raises SIGBUS if none is free, so only ordinary shared memory passes.
+    // Under strict overcommit (vm.overcommit_memory=2) the kernel can refuse
+    // a new page of ordinary memory too. We don't check for that.
+    #[cfg(all(target_os = "linux", feature = "renderer_gl"))]
+    pub(crate) fn sealed_len(&self) -> Option<usize> {
+        use rustix::fs::{FsWord, SealFlags, fcntl_get_seals, fstat, fstatfs};
+
+        // linux/magic.h: what a memfd is on, unless it has huge pages.
+        const TMPFS_MAGIC: FsWord = 0x0102_1994;
+
+        let fd = &self.inner.as_ref()?.fd;
+        if !fcntl_get_seals(fd).ok()?.contains(SealFlags::SHRINK) || fstatfs(fd).ok()?.f_type != TMPFS_MAGIC {
+            return None;
+        }
+        fstat(fd).ok()?.st_size.try_into().ok()
+    }
+
     pub fn size(&self) -> usize {
         self.inner.as_ref().unwrap().size()
     }

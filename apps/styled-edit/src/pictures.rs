@@ -184,9 +184,7 @@ fn fetch(url: &str, to: &Path) -> Result<(), String> {
         return Err(olo_kit::tr!("{} is too big a picture", url));
     }
     let dir = to.parent().ok_or("no folder")?;
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let part = to.with_extension("part");
-    std::fs::write(&part, &bytes).and_then(|_| std::fs::rename(&part, to)).map_err(|e| e.to_string())?;
+    olo_xdg::replace_file(to, &bytes).map_err(|e| e.to_string())?;
     // The directory also holds pictures that open documents need to save.
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = e.path();
@@ -808,8 +806,6 @@ pub(crate) mod tests {
     fn a_web_download_keeps_aged_document_pictures() {
         use std::{
             ffi::CString,
-            io::{BufRead as _, Read as _, Write as _},
-            net::{Ipv4Addr, TcpListener},
             os::unix::ffi::OsStrExt as _,
             time::{Duration, SystemTime},
         };
@@ -836,22 +832,8 @@ pub(crate) mod tests {
         let aged = unsafe { libc::utimensat(libc::AT_FDCWD, link_name.as_ptr(), [time, time].as_ptr(), libc::AT_SYMLINK_NOFOLLOW) };
         assert_eq!(aged, 0, "could not age the symlink: {}", std::io::Error::last_os_error());
 
-        const LOAD_GUARD: Duration = Duration::from_secs(10);
-        let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let new = pictures.web(&format!("http://{}/new.png", server.local_addr().unwrap()));
-        let served = std::thread::spawn(move || {
-            let (mut stream, _) = server.accept().unwrap();
-            stream.set_read_timeout(Some(LOAD_GUARD)).unwrap();
-            stream.set_write_timeout(Some(LOAD_GUARD)).unwrap();
-            let mut request = std::io::BufReader::new((&mut stream).take(8192));
-            let mut line = String::new();
-            while line != "\r\n" {
-                line.clear();
-                assert_ne!(request.read_line(&mut line).unwrap(), 0, "incomplete HTTP request");
-            }
-            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png.len()).unwrap();
-            stream.write_all(png).unwrap();
-        });
+        let (url, served) = serve_png(png);
+        let new = pictures.web(&url);
         let (send, loaded) = std::sync::mpsc::channel();
         pictures.set_sender(move |image| {
             let _ = send.send(image);
@@ -867,6 +849,58 @@ pub(crate) mod tests {
             assert_eq!(export_bytes(path, false).as_deref(), Some(png.as_slice()), "an aged held picture could no longer be exported: {}", path.display());
         }
         assert_eq!(std::fs::read_link(link).expect("the sweep removed an aged symlink"), held);
+    }
+
+    const LOAD_GUARD: std::time::Duration = std::time::Duration::from_secs(10);
+
+    fn serve_png(png: &'static [u8]) -> (String, std::thread::JoinHandle<()>) {
+        use std::{
+            io::{BufRead as _, Write as _},
+            net::{Ipv4Addr, TcpListener},
+        };
+        let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let url = format!("http://{}/new.png", server.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            stream.set_read_timeout(Some(LOAD_GUARD)).unwrap();
+            stream.set_write_timeout(Some(LOAD_GUARD)).unwrap();
+            let mut request = std::io::BufReader::new((&mut stream).take(8192));
+            let mut line = String::new();
+            while line != "\r\n" {
+                line.clear();
+                assert_ne!(request.read_line(&mut line).unwrap(), 0, "incomplete HTTP request");
+            }
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png.len()).unwrap();
+            stream.write_all(png).unwrap();
+        });
+        (url, served)
+    }
+
+    #[test]
+    fn a_web_download_leaves_another_writers_file_alone() {
+        use std::io::Write as _;
+
+        let dir = crate::test_dir::new("se-download-");
+        let png = include_bytes!("../../../crates/richtext/testdata/printer.png");
+        let (url, served) = serve_png(png);
+        let path = dir.path().join(format!("{}.png", sha256_hex(url.as_bytes())));
+        // A window using the old shared name pauses halfway through its write.
+        let part = path.with_extension("part");
+        let mut other = std::fs::File::create_new(&part).unwrap();
+        other.write_all(b"first").unwrap();
+        fetch(&url, &path).unwrap();
+        served.join().unwrap();
+        other.write_all(b"last").unwrap();
+        assert!(std::fs::read(&path).unwrap() == png.as_slice(), "the other window wrote into the published picture");
+        assert_eq!(std::fs::read(&part).unwrap().as_slice(), b"firstlast");
+
+        // A failed rename must leave only the two files and the folder.
+        let refused = dir.path().join("folder");
+        std::fs::create_dir(&refused).unwrap();
+        let (url, served) = serve_png(png);
+        assert!(fetch(&url, &refused).is_err());
+        served.join().unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
     }
 
     #[test]

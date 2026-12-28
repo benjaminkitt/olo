@@ -11,11 +11,12 @@ The set is Olo's icons seen straight on, in plain flat faces (docs/ICONS.md,
 screen, a cloud, a gear, a padlock…), `set1.py` to `set5.py` each drawing,
 a few lines of those forms (a later set's drawing replaces an earlier one's).
 A drawing changed by hand is kept by changing it here: `write` writes them
-all. Build `svgicon` first (cargo build --release -p olo-xdg --example svgicon).
+all. Build `svgicon` first (jato dev build --release -p olo-xdg --example svgicon).
 """
 import importlib, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 sys.path.insert(0, HERE)
 from forms import svg
 
@@ -39,7 +40,7 @@ def sheet(out, names):
     folder = os.path.join(os.path.dirname(os.path.abspath(out)), "flat-sheet", "icons", "svg")
     made = write(folder)
     names = names or sorted(made)
-    svgicon = os.path.join(ROOT, "target", "release", "examples", "svgicon")
+    svgicon = os.path.join(TARGET, "release", "examples", "svgicon")
     sizes, cell, per = [64, 32, 16], 74, 12
     rows = (len(names) + per - 1) // per
     rowh = 64 + 8 + 64 + 8 + 48 + 14 + 12

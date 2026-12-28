@@ -857,11 +857,16 @@ impl PromptObj {
                 // (Tests check against a password of their own, never the
                 // account's.)
                 let test = std::env::var("OLO_SECRETS_TEST_PASSWORD").ok();
+                let wrong = "The password was wrong";
                 let right = |p: &str| match &test {
-                    Some(t) => p == t,
-                    None => olo_system::auth::check_password(&user, p).is_ok(),
+                    Some(t) if p == t => Ok(()),
+                    Some(_) => Err(wrong.to_owned()),
+                    None => olo_system::auth::check_password(&user, p).map_err(|e| match e {
+                        olo_system::auth::AuthError::Asks(_) | olo_system::auth::AuthError::Unavailable(_) => e.to_string(),
+                        e => e.shown(wrong),
+                    }),
                 };
-                let asked = olo_system::keyring_prompt::ask_password(&props, "The password was wrong", right);
+                let asked = olo_system::keyring_prompt::ask_password(&props, right);
                 // (Dismissed meanwhile: that was its end.)
                 if ended.swap(true, std::sync::atomic::Ordering::SeqCst) {
                     return;

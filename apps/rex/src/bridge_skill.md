@@ -1,6 +1,6 @@
 ---
 name: olo-rex-bridge
-description: Every `olo` command on this Rex host. (1) MESSAGE ANOTHER AGENT: `olo agent tell 'rex-agent://…' "TEXT"` delivers to any agent on this host, yours or not, and says whether it arrived (the reference is what the person pastes to you; never type into another agent's pane). (2) SUBAGENTS as child tabs of your own: `olo agent start|run|watch|send|approve|stop` (Claude Code, Codex, Antigravity or a command; needs no desktop; the way to run any subagent, reviewer or helper here). (3) THE PERSON'S OLO DESKTOP: a link or a local server's page in their browser (`olo open`), files both ways (`olo send`, `olo get`, `rex://local/…`), a secret from Olo Passwords (`olo op read`), a notification, the clipboard, and graphical apps or Chrome on a screen of your own (`olo screen`). Read it before using any `olo` command, when given a `rex-agent://`, `rex-screen://` or `rex://` reference, and when a task needs another agent, a browser, a GUI, a password or the person's eyes.
+description: Read this before using any `olo` command on a Rex host or handling a `rex-agent://`, `rex-screen://` or `rex://` reference. Send a message with `olo agent tell` and check whether it arrived. Never type into another agent's pane. Use `olo agent` to manage named Rex child tabs running Claude Code, Codex, Antigravity or a command. If the project calls for native subagents, use the current harness even in a Rex terminal. This skill also covers opening links or local pages in the person's browser (`olo open`), file transfers (`olo send`, `olo get`), Olo Passwords (`olo op read`), notifications, the clipboard and graphical apps (`olo screen`).
 ---
 
 # The Olo desktop, from this host
@@ -30,8 +30,8 @@ stopped by this host, whether or not an Olo desktop is connected.
 | You need to… | Use | Where |
 |---|---|---|
 | **Tell another agent something** (the person gave you a `rex-agent://…` reference, or a message you were sent carries one) | `olo agent tell 'REFERENCE' "TEXT"` | Messages between agents |
-| Run a subagent, a reviewer or a helper | `olo agent start`, `olo agent run` | Subagents in Rex |
-| Watch, answer, approve or stop your subagents | `olo agent watch`, `send`, `approve`, `stop` | Subagents in Rex |
+| Start a named agent in a Rex tab or run a single prompt there | `olo agent start`, `olo agent run` | Subagents in Rex |
+| Watch, answer, approve or stop agents in your Rex child tabs | `olo agent watch`, `send`, `approve`, `stop` | Subagents in Rex |
 | Show the person a link, or a page of a server you run here | `olo open URL` | Desktop integration commands |
 | Use a graphical app or a browser yourself | `olo screen …` | Desktop integration commands |
 | Read a secret from the person's Olo Passwords | `olo op read op://…` | Desktop integration commands |
@@ -88,54 +88,45 @@ stopped by this host, whether or not an Olo desktop is connected.
   that host; no agent in the pane), tell the person what you would have
   said, and that it has to be passed on by them.
 
-For your own children there are two more ways, by the child's id
-rather than a reference: `olo agent send ID "TEXT" --enter --paste
---verify` (with `--wait`, it prints the child's answer), and a child
-tells its parent with `olo agent escalate "TEXT"`, which is an event on
-the parent's watch. Both are under Subagents in Rex.
+To message your own Rex child tab by ID, use
+`olo agent send ID "TEXT" --enter --paste --verify`. Add `--wait` to print
+the child's answer. A child can send an event to its parent's watch
+with `olo agent escalate "TEXT"`. See Subagents in Rex.
 
-## Subagents in Rex (`olo agent`) — PREFERRED
+## Subagents in Rex (`olo agent`)
 
-**Always use `olo agent` to launch subagents when running inside Rex.**
-Because you are in an Olo Rex environment, the user strongly prefers
-this native Rex child-tab mechanism over any other subagent, background
-shell, or tmux mechanism: each subagent gets a real interactive Rex
-terminal tab nested cleanly under your current tab (visible in the tab's
-tree popover and the Activity sidebar, without cluttering the top tab
-bar, and allowing the person to click straight in and interact at any
-time).
+Follow the project's rules for delegation. If the project calls for
+native subagents, use the current harness's subagent tools even in a
+Rex terminal.
 
-**A tab you make with plain `rex` is shown under your tab too**
-(`rex run`, `rex window new`): Olo's service on this host reads who
-made it as it is made, and the person sees it nested under you in
-Activity, not at the top level. It is only a place in their tree: it
-is not a child of yours (`list`, `watch` and `send` know nothing of
-it, nothing tells you when it ends, and you close it as you made it,
-with `rex`). For anything you want to watch, answer or stop, start it
-with `olo agent start` (an agent, or `--command` for a program of
-your own).
+For a persistent named agent in Rex, use `olo agent start` with `--name`.
+Rex puts the agent in a child tab under yours. The person can open it
+from your tab's tree or the Activity sidebar and answer the agent
+directly. The child tab stays off the top tab bar.
 
-**While any child of yours runs, keep a watch going on them.** One
-`olo agent watch --all --since CURSOR --on question,approval,escalation,idle,done,error,exit --timeout 90 --json`
-as a background command of your harness (so its return wakes you),
-from the moment you start the first child until the last has ended:
+Tabs opened with `rex run` or `rex window new` also appear under your
+tab in Activity. Close them with `rex`. The agents service leaves them
+out of `list`, `watch` and `send`, so you get no event when they exit.
+To manage a program of your own through the service, start it with
+`olo agent start --command -- COMMAND [ARGUMENT…]`.
 
-- it returns at once when a child asks leave, asks a question, comes
-  to rest, fails or exits (exit code 0: read the event, act on it with
-  `status`, `read`, `approve` or `send`, then watch again from the
-  `cursor` it gave); with nothing to say it returns 124 when its time is
-  up: watch again from the same cursor. Nothing is polled meanwhile.
-- `CURSOR` is the `cursor` of your `start` (or of `list`): from there,
-  nothing that happened while you looked away is missed, and nothing is
-  said twice.
-- Never start children and go on with other work without one: a child
-  that asks waits on you unseen, for as long as you don't look. Never
-  wait with `sleep` and `read` in a loop instead.
-- Where a tool of the project starts the children for you (Olo's
-  `tools/dev/agents` and its front doors), its own `watch` is this watch
-  (it waits on `olo agent watch`): keep that one going instead.
+**Keep a watch running for your Rex child tabs.** Run the watch in the
+background so the harness wakes you when it returns. Start watching
+with the first Rex child and continue until the last one exits.
 
-**Give a child a minder when you will be busy** (`--minder`). A child
+    olo agent watch --all --since CURSOR --on question,approval,escalation,idle,done,error,exit --timeout 90 --json
+
+- Use the `cursor` from `start` or `list` for the first watch. After that,
+  advance `CURSOR` only from the result of `watch`.
+- The watch returns 0 as soon as a child asks permission, asks a
+  question, goes idle, finishes, fails or exits. Read the event, use
+  `status`, `read`, `approve` or `send` as needed, then resume the watch.
+- If the timeout expires without an event, the watch returns 124.
+  Resume from the same cursor. Avoid polling with `sleep` and `read`.
+- If a project tool already runs `olo agent watch` for these tabs, keep
+  that watch running.
+
+**A minder can answer for Rex child tabs** (`--minder`). A child
 that asks leave or asks a question waits for as long as you are in the
 middle of something else. A minder is a shared agent of its own that
 watches over all the children you assign to it (up to 12 live children

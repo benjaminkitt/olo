@@ -1,0 +1,415 @@
+// @id stop-moving
+action stopMoving() {
+    generation += 1
+    collected.stopped = generation
+    queuedBark = 0
+    switchedAway = false
+    left = false
+    right = false
+    jump = 0
+}
+// @end
+
+// @id pause
+action pause() for line sam.pause {
+    stopMoving()
+    quiet()
+    mode = .paused
+}
+// @end
+
+// @id ground-at
+fn groundAt(course: Stage, x: Num) -> Ledge? for line sam.levels {
+    course.land.find(p => !p.floating && p.x <= x && x <= p.x + p.width)
+}
+// @end
+
+// @id start-spot
+fn startSpot(course: Stage) -> Spot for line sam.levels {
+    at(62, groundAt(course, 62)?.top ?? course.land[0].top)
+}
+// @end
+
+// @id settle
+action settle(course: Stage) for lines sam.levels, sam.hearts {
+    let atHome = dog.x == home.x && dog.y == home.y
+    if let dune = groundAt(course, home.x) { home.y = dune.top }
+    else { home = startSpot(course) }
+    if !dog.grounded || goal.time > 0 { return }
+    if !atHome && course.land.any(p => p.top == dog.y && dog.x >= p.x - 10 && dog.x <= p.x + p.width + 10) { return }
+    // Use the same paw clearance as land() at the edge of a dune.
+    if let dune = groundAt(course, dog.x) { dog.y = dune.top }
+    else if let edge = course.land.find(p => !p.floating && dog.x >= p.x - 10 && dog.x <= p.x + p.width + 10) { dog.y = edge.top }
+    else { dog = Dog(x: home.x, y: home.y) }
+}
+// @end
+
+// @id reset
+action reset(index: Int) for line sam.levels {
+    enterCourse(index)
+    if index == 0 { setHealth(3); total = 0; oneUp = false }
+}
+// @end
+
+// @id enter-course
+action enterCourse(index: Int) for line sam.levels {
+    stopMoving()
+    level = index
+    fillBowls(courses[index])
+    atePizza = false
+    reward = 0
+    quiet()
+    goal = Goal()
+    wave = Bark()
+    cooldown = 0
+    fled.clear()
+    distance = 0
+    flinch = 0
+    look = 224
+    facingFor = 0
+    home = startSpot(courses[index])
+    dog = Dog(y: home.y)
+    safe = 0
+    tick = 0
+    rings.clear()
+    toast.clear()
+    collected = Collected(slot: index, course: courseKeys[index], stopped: generation)
+    glint = 0
+}
+// @end
+
+// @id choose-level
+action chooseLevel(index: Int) for line sam.choose {
+    if index < 0 || index >= courses.count { return }
+    reset(index)
+    setHealth(3)
+    oneUp = false
+    total = 0
+    mode = .ready
+}
+// @end
+
+// @id restart-run
+action restartRun() for line sam.pause {
+    reset(0)
+    mode = .ready
+    play()
+}
+// @end
+
+// @id play
+action play() for lines sam.levels, sam.pause {
+    if mode == .running { pause(); return }
+    if mode == .lost || mode == .won { reset(0) }
+    if mode == .cleared { total += rings.count; reset(level + 1) }
+    generation += 1
+    // Pausing a running game on update advances generation once more.
+    collected.stopped = generation + 1
+    switchedAway = false
+    mode = .running
+    start run(generation)
+}
+// @end
+
+// @id run
+task run(turn: Int) for line sam.pause {
+    while generation == turn && mode == .running {
+        wait(16ms)
+        if generation != turn || mode != .running { return }
+        step(courses[level])
+    }
+}
+// @end
+
+// @id stride
+fn stride(speed: Num, target: Num) -> Num for line sam.move {
+    let change = if target * speed < 0 { 1.6 } else { 0.8 }
+    speed + clamp(target - speed, -change, change)
+}
+// @end
+
+// @id leap
+fn leap(course: Stage, pup: Dog) -> Num for line sam.jump { -11.5 }
+// @end
+
+// @id gravity
+fn gravity() -> Num for line sam.jump { 0.5 }
+// @end
+
+// @id turn
+action turn(west: Bool) for line sam.move {
+    if dog.flipped != west {
+        dog.flipped = west
+        facingFor = 0
+    }
+}
+// @end
+
+// @id step
+action step(course: Stage) for lines sam.move, sam.jump, sam.levels, sam.bark, sam.finish {
+    tick += 1
+    if safe > 0 { safe -= 1 }
+    if reward > 0 { reward -= 1 }
+    if dropClock > 0 { dropClock -= 1 }
+    if glint > 0 { glint -= 1 }
+    if dog.crouch > 0 { dog.crouch -= 1 }
+    if goal.time > 0 { parade(course); return }
+    if flinch > 0 { flinch -= 1 }
+    let oldY = dog.y
+    let oldX = dog.x
+    let moving = left || right
+    if moving { turn(if left && right { newestLeft } else { left }) }
+    if facingFor < 12 { facingFor += 1 }
+    else { look += clamp((if dog.flipped { 416.0 } else { 224.0 }) - look, -4.0, 4.0) }
+    let desired = if !moving { 0.0 } else if dog.flipped { -4.0 } else { 4.0 }
+    dog.vx = stride(dog.vx, desired)
+    dog.x = clamp(dog.x + dog.vx, 24.0, course.finish + 8)
+    distance += abs(dog.x - oldX)
+    if jump > 0 && dog.grace > 0 {
+        dog.vy = leap(course, dog)
+        if soundOn { spring(true) }
+        dog.grace = 0
+        jump = 0
+    }
+    if jump > 0 { jump -= 1 }
+    dog.vy = min(13.0, dog.vy + gravity())
+    dog.y += dog.vy
+    if dog.y < 44 { dog.y = 44; dog.vy = 0 }
+    land(course, oldY)
+    if dog.y > 398 {
+        hurt(true, dog.x)
+        return
+    }
+    speak(course)
+    // A 1UP moves Sam home. End the step before testing oldY there.
+    let hadLife = oneUp
+    for i, c in course.critters {
+        if abs(dog.x - c.x) < c.reach + 136 {
+            encounter(i, c, oldY)
+            if mode == .lost || (hadLife && !oneUp) { return }
+        }
+    }
+    for i, bird in course.patrols {
+        if abs(dog.x - bird.x) <= bird.reach + 42 {
+            contact(bird, oldY)
+            if mode == .lost || (hadLife && !oneUp) { return }
+        }
+    }
+    gather(course)
+    findPizza(course)
+    splash()
+    if dog.x >= course.finish - 20 { catchPole(course) }
+}
+// @end
+
+// @id checkpoint
+fn checkpoint(course: Stage, point: Spot) -> Spot for line sam.hearts {
+    let pole = course.finish - 20
+    if point.x < pole { return point }
+    if let last = course.land.find(p => !p.floating && p.x < pole && p.x + p.width >= pole) {
+        return at(min(last.x + 52, (last.x + pole) / 2), last.top)
+    }
+    startSpot(course)
+}
+// @end
+
+// @id land
+action land(course: Stage, oldY: Num) for line sam.jump {
+    var floorY = 999.0
+    if dog.vy >= 0 {
+        for p in course.land {
+            if dog.x >= p.x - 10 && dog.x <= p.x + p.width + 10 && oldY <= p.top && dog.y >= p.top {
+                if p.top < floorY {
+                    floorY = p.top
+                    if !dog.grounded && !p.floating && p.width >= 96 {
+                        let edge = if dog.vx < 0 { p.x + p.width - 52 } else { p.x + 52 }
+                        home = checkpoint(course, at(edge, p.top))
+                    }
+                }
+            }
+        }
+    }
+    if floorY < 999 {
+        if !dog.grounded && dog.vy > 4 { dog.crouch = 4 }
+        dog.y = floorY
+        dog.vy = 0
+        dog.grounded = true
+        dog.grace = 6
+    } else {
+        dog.grounded = false
+        if dog.grace > 0 { dog.grace -= 1 }
+    }
+}
+// @end
+
+// @id patrol
+fn patrol(bird: Patrol, time: Int) -> Spot for line sam.toasters {
+    let phase = time * 0.037 + bird.x
+    at(bird.x + sin(phase) * bird.reach, bird.y + sin(phase * 2) * 10)
+}
+// @end
+
+// @id contact
+action contact(bird: Patrol, oldY: Num) for line sam.toasters {
+    let pos = patrol(bird, tick)
+    if abs(dog.x - pos.x) > 33 || dog.y < pos.y - 15 || dog.y > pos.y + 49 { return }
+    if dog.vy >= 0 && oldY <= pos.y - 9 {
+        bounce(pos.x, pos.y - 16)
+    } else if safe == 0 { hurt(false, pos.x) }
+}
+// @end
+
+// @id bounce
+action bounce(x: Num, y: Num) for lines sam.toasters, sam.cats, sam.squirrels {
+    dog.y = y
+    dog.vy = -10
+    dog.grounded = false
+    dog.grace = 0
+    sparkle(at(x, y + 16))
+    if soundOn { spring(false) }
+}
+// @end
+
+// @id hurt
+action hurt(fall: Bool, fromX: Num) for line sam.hearts {
+    flinch = 12
+    wave = Bark()
+    queuedBark = 0
+    setHealth(health() - 1)
+    // Older runs can have a checkpoint beyond the flag.
+    home = checkpoint(courses[level], home)
+    if health() == 0 && oneUp {
+        oneUp = false
+        setHealth(3)
+        safe = 90
+        flinch = 0
+        nearBowl = -1
+        splashing = 0
+        jump = 0
+        left = false
+        right = false
+        dog = Dog(x: home.x, y: home.y)
+        celebrate(.used, home)
+        return
+    }
+    reward = 0
+    if soundOn { yelp() }
+    if health() == 0 {
+        stopMoving()
+        safe = 0
+        glint = 0
+        dropClock = 0
+        splashing = 0
+        if fall { dog = Dog(x: home.x, y: home.y) }
+        dog.crouch = 4
+        mode = .lost
+        return
+    }
+    safe = 90
+    if fall {
+        dog = Dog(x: home.x, y: home.y)
+        left = false
+        right = false
+        jump = 0
+    } else {
+        dog.vy = -5
+        dog.vx = if dog.x > fromX { 3.0 } else { -3.0 }
+        dog.grounded = false
+        dog.grace = 0
+    }
+}
+
+// @end
+
+// Keep the positions Sam reached, even if a layer hides them. Undo
+// can bring a ring or toast back without letting Sam collect it twice.
+record Collected {
+    slot: Int = -1
+    course: Text = ""
+    stopped: Int = -1
+    ringIndices: List<Int> = []
+    toastIndices: List<Int> = []
+    rings: List<Spot> = []
+    toast: List<Spot> = []
+}
+
+// @id pickup-indices
+fn pickupIndices(points: List<Spot>, picked: List<Spot>) -> List<Int> for line sam.pickups {
+    var remaining = picked
+    var indices: List<Int> = []
+    for i, point in points {
+        if let hit = remaining.index_of(point) {
+            remaining.remove(at: hit)
+            indices.add(i)
+        }
+    }
+    indices
+}
+// @end
+
+// @id restore-pickups
+action restorePickups(course: Stage) for line sam.pickups {
+    // Older games only saved indices. They can change during a rollback.
+    if collected.slot != level || collected.ringIndices != rings || collected.toastIndices != toast {
+        collected.rings = rings.filter(i => i >= 0 && i < course.rings.count).map(i => course.rings[i])
+        collected.toast = toast.filter(i => i >= 0 && i < course.toast.count).map(i => course.toast[i])
+    } else if collected.course != courseKeys[level] {
+        collected = Collected(stopped: generation)
+    }
+    collected.slot = level
+    collected.course = courseKeys[level]
+    rings = pickupIndices(course.rings, collected.rings)
+    toast = pickupIndices(course.toast, collected.toast)
+    collected.ringIndices = rings
+    collected.toastIndices = toast
+}
+// @end
+
+// @id reach
+fn reaches(pup: Dog, point: Spot) -> Bool for line sam.pickups {
+    abs(pup.x - point.x) < 30 && abs(pup.y - 21 - point.y) < 31
+}
+// @end
+
+// @id sparkle
+action sparkle(point: Spot) {
+    star = point
+    glint = 14
+}
+// @end
+
+// @id prizes
+action gather(course: Stage) for line sam.pickups {
+    for i, point in course.rings {
+        if abs(dog.x - point.x) < 96 && !rings.contains(i) && reaches(dog, point) {
+            rings.add(i)
+            collected.rings.add(point)
+            collected.ringIndices = rings
+            if soundOn { chime() }
+            sparkle(point)
+        }
+    }
+    for i, point in course.toast {
+        if abs(dog.x - point.x) < 96 && !toast.contains(i) && reaches(dog, point) {
+            toast.add(i)
+            collected.toast.add(point)
+            collected.toastIndices = toast
+            if soundOn { restored() }
+            setHealth(health() + 1)
+            sparkle(point)
+        }
+    }
+}
+// @end
+
+// @id camera
+fn camera(course: Stage) -> Num for line sam.move {
+    clamp(dog.x - look, 0.0, max(0.0, course.finish - 520.0))
+}
+// @end
+
+// @id visible
+fn visible(x: Num, width: Num, start: Num) -> Bool {
+    x + width >= start && x <= start + 640
+}
+// @end

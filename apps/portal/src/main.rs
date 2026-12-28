@@ -53,10 +53,66 @@ mod settings;
 mod shortcuts;
 mod shot;
 mod stream;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
 mod ui;
 mod wallpaper;
 
 const APP_ID: &str = "olo.portal";
+
+/// The kit gives the next portal one state, before it connects to
+/// app_server. Earlier versions left only the wake locks.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Left<W, S> {
+    wake_locks: W,
+    #[serde(default)]
+    shortcuts: S,
+}
+
+#[derive(Clone, Default)]
+struct Grants {
+    holds: inhibit::Holds,
+    shortcuts: shortcuts::Sessions,
+}
+
+impl Grants {
+    fn hand_over(&self, within: std::time::Duration) -> Option<String> {
+        let started = std::time::Instant::now();
+        let holds = self.holds.hand_over(within);
+        let (shortcuts, sending) = self.shortcuts.hand_over();
+        let state = serde_json::to_string(&Left { wake_locks: &*holds, shortcuts: &*shortcuts });
+        drop((holds, shortcuts));
+        // Give the last key releases what remains of the cookie budget.
+        // A stalled write to the bus mustn't stop the upgrade.
+        let left = within.saturating_sub(started.elapsed());
+        if let Some(done) = sending
+            && !left.is_zero()
+            && !done.is_closed()
+        {
+            let sent = async { _ = done.recv().await };
+            let late = async { _ = async_io::Timer::after(left).await };
+            zbus::block_on(futures_lite::future::or(sent, late));
+        }
+        state.map_err(|e| tracing::warn!("portal: couldn't hand over the grants: {e}")).ok()
+    }
+
+    fn carry_on(&self) {
+        self.holds.carry_on();
+        self.shortcuts.carry_on();
+    }
+
+    fn taken_over(left: Option<String>) -> Self {
+        let Some(left) = left else { return Self::default() };
+        match serde_json::from_str::<Left<inhibit::Table, shortcuts::Table>>(&left) {
+            Ok(left) => Self { holds: left.wake_locks.into(), shortcuts: left.shortcuts.into() },
+            Err(e) => {
+                tracing::warn!("portal: couldn't take over the grants: {e}");
+                Self::default()
+            }
+        }
+    }
+}
 
 /// A screen that can be shared, as app_server describes it.
 pub struct ScreenInfo {
@@ -155,6 +211,28 @@ pub fn app_name(app_id: &str) -> String {
 /// it): pickers, permission questions, file and print panels, choosers.
 /// Shared with the upgrade's thread, which waits while any is up.
 type Open = std::sync::Arc<olo_sync::Mutex<Vec<(String, ui::Shown)>>>;
+
+/// The way from the bus to the app. What comes before the app is up waits
+/// for it.
+enum ToApp {
+    Waiting(Vec<portal::ToUi>),
+    Up(olo_kit::Proxy),
+}
+
+impl ToApp {
+    fn send(&mut self, message: portal::ToUi) {
+        match self {
+            ToApp::Waiting(messages) => messages.push(message),
+            ToApp::Up(proxy) => proxy.send(message),
+        }
+    }
+
+    fn up(&mut self, proxy: olo_kit::Proxy) {
+        if let ToApp::Waiting(messages) = std::mem::replace(self, ToApp::Up(proxy)) {
+            messages.into_iter().for_each(|message| self.send(message));
+        }
+    }
+}
 
 /// What the portal keeps, on the app's looper.
 struct Portal {
@@ -405,37 +483,47 @@ fn main() -> std::process::ExitCode {
     if address.is_none() && instance::forward(APP_ID, &args) {
         return std::process::ExitCode::SUCCESS;
     }
+    let to_app = std::sync::Arc::new(olo_sync::Mutex::new(ToApp::Waiting(Vec::new())));
+    let bus = std::sync::Arc::new(olo_sync::Mutex::new(None));
+    let (to_ui, slot) = (to_app.clone(), bus.clone());
+    // On the bus before the app is up: the kit waits for app_server first,
+    // for seconds while it restarts, and callers can't let go of anything
+    // meanwhile.
+    olo_kit::before_connecting(move || {
+        let grants = Grants::taken_over(olo_kit::restored_state());
+        let (left, stayed) = (grants.clone(), grants.clone());
+        olo_kit::on_upgrade(move |_| left.hand_over(inhibit::COOKIES_OUT));
+        olo_kit::on_upgrade_failed(move || stayed.carry_on());
+        std::thread::Builder::new()
+            .name("portal-bus".into())
+            .spawn(move || match portal::serve(address.as_deref(), move |m| to_ui.lock().unwrap().send(m), grants) {
+                // Serve until the app exits.
+                Ok(conn) => {
+                    *slot.lock().unwrap() = Some(conn);
+                    loop {
+                        std::thread::park();
+                    }
+                }
+                Err(e) => {
+                    eprintln!("olo-portal: can't serve {}: {e}", portal::NAME);
+                    std::process::exit(1);
+                }
+            })
+            .expect("thread");
+    });
     olo_kit::run(APP_ID, move |app| {
         olo_kit::background_app();
         // (`--stop` comes this way, in a test's session too.)
         let proxy = olo_kit::proxy();
         instance::listen(APP_ID, proxy.clone());
-        let bus = std::sync::Arc::new(olo_sync::Mutex::new(None));
-        let slot = bus.clone();
-        std::thread::Builder::new()
-            .name("portal-bus".into())
-            .spawn(move || {
-                let to_ui = proxy.clone();
-                match portal::serve(address.as_deref(), move |m| to_ui.send(m)) {
-                    // Serve until the app exits.
-                    Ok(conn) => {
-                        *slot.lock().unwrap() = Some(conn);
-                        loop {
-                            std::thread::park();
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!("olo-portal: can't serve {}: {e}", portal::NAME);
-                        std::process::exit(1);
-                    }
-                }
-            })
-            .expect("thread");
         let open: Open = Default::default();
         let mut portal = Portal { open: open.clone(), choosers: Vec::new(), bus };
         olo_kit::message_handler(app, move |message, _| portal.message(message));
+        to_app.lock().unwrap().up(proxy);
         // Sharing (or asking to): an upgrade would cut it off, so it waits.
-        olo_kit::upgrade_waits_while(move || stream::live() > 0 || open.lock().unwrap().iter().any(|(_, w)| w.is_open()));
+        // A share finds app_server again when that restarts, but a dialog
+        // is gone for good and nobody can answer it.
+        olo_kit::upgrade_waits_while(move || stream::live() > 0 || (!olo_kit::compositor_lost() && open.lock().unwrap().iter().any(|(_, w)| w.is_open())));
     });
     std::process::ExitCode::SUCCESS
 }

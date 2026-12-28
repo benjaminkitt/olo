@@ -1,0 +1,11 @@
+{
+  "collector.label": "Sammler",
+  "picker.name": "Volumes",
+  "rescan.label": "Neu untersuchen",
+  "start.label": "Ordner untersuchen …",
+  "stop.label": "Stoppen",
+  "up.label": "Nach oben",
+  "usage.name": "Ordnergrößen",
+  "volumes.label": "Volumes",
+  "welcome.content": "Wählen Sie, was untersucht wird"
+}

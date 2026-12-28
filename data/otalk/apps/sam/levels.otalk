@@ -1,0 +1,141 @@
+record Spot { x: Num, y: Num }
+record Ledge { x: Num, top: Num, width: Num, floating: Bool = false }
+record Patrol { x: Num, y: Num, reach: Num }
+record Stage {
+    title: Text
+    finish: Num
+    land: List<Ledge>
+    rings: List<Spot> = []
+    toast: List<Spot> = []
+    patrols: List<Patrol> = []
+    critters: List<Critter> = []
+    scene: Int = 0
+    water: List<Spot> = []
+    pizza: Spot? = none
+    id: Text = ""
+}
+
+let courses = levels()
+// To rename a course without starting over, give it its old title as its id.
+let courseIds = courses.map(c => if c.id == "" { c.title } else { c.id })
+let courseKeys = resumeKeys(courseIds)
+
+fn resumeKeys(keys: List<Text>) -> List<Text> for line sam.levels {
+    let groups = keys.group(by: key => key)
+    // An empty key keeps a shared ID from carrying a win to another course.
+    keys.map(key => if groups[key]?.count == 1 { key } else { "" })
+}
+
+// Decide what belongs on a course once, including after a layer changes it.
+record TrailDetails { cats: Bool, squirrels: Bool, crabTop: Num? }
+let trails = courses.map(course => trailDetails(course))
+
+// @id trail-details
+fn trailDetails(course: Stage) -> TrailDetails for line sam.levels {
+    let cats = course.critters.any(c => c.kind == .cat)
+    let squirrels = course.critters.any(c => c.kind == .squirrel)
+    var crabTop: Num? = none
+    if (!course.critters.is_empty || !course.patrols.is_empty) && let ground = course.land.find(p => !p.floating && p.x <= 152 && p.x + p.width >= 186) {
+        if !course.rings.any(point => abs(point.x - 169) < 30 && abs(point.y - ground.top + 9) < 22) {
+            crabTop = ground.top
+        }
+    }
+    TrailDetails(cats: cats, squirrels: squirrels, crabTop: crabTop)
+}
+// @end
+
+// @id dune
+fn dune(x: Num, top: Num, width: Num) -> Ledge { Ledge(x: x, top: top, width: width) }
+// @end
+// @id shelf
+fn shelf(x: Num, top: Num, width: Num) -> Ledge { Ledge(x: x, top: top, width: width, floating: true) }
+// @end
+// @id at
+fn at(x: Num, y: Num) -> Spot { Spot(x: x, y: y) }
+// @end
+// @id flyer
+fn flyer(x: Num, y: Num, reach: Num) -> Patrol { Patrol(x: x, y: y, reach: reach) }
+// @end
+
+// @id levels
+fn levels() -> List<Stage> for line sam.levels {
+    [biscuitBay(), windmillPass(), sunsetRun()]
+}
+// @end
+
+// Ledges use their top left corner. Sam stands at the center of his paws.
+// Put the first dune under the start at x 62 and the last dune under the flag.
+// @id biscuit-bay
+fn biscuitBay() -> Stage for line sam.levels {
+    Stage(title: "Biscuit Bay", finish: 2150,
+        land: [
+            dune(-20, 298, 430), dune(498, 274, 368), dune(960, 302, 404),
+            dune(1454, 252, 306), dune(1856, 286, 420),
+            shelf(204, 211, 128), shelf(743, 178, 120), shelf(1070, 222, 128),
+            shelf(1230, 142, 114), shelf(1628, 162, 106), shelf(1915, 202, 136)
+        ],
+        rings: [
+            at(128, 273), at(186, 220), at(234, 169), at(301, 169), at(378, 239),
+            at(450, 195), at(584, 249), at(655, 249), at(804, 146), at(915, 202),
+            at(1020, 276), at(1120, 190), at(1290, 111), at(1410, 188), at(1530, 225),
+            at(1674, 132), at(1807, 184), at(1960, 170), at(2060, 258)
+        ],
+        toast: [at(271, 271), at(1180, 273), at(2022, 168)],
+        water: [at(338, 298), at(364, 298), at(987, 302), at(1310, 302), at(1492, 252), at(1900, 286)],
+        critters: [prowler(750, 274, 50), scout(2080, 286, 28)],
+        patrols: [flyer(525, 190, 35), flyer(1150, 262, 54), flyer(1632, 211, 62)])
+}
+// @end
+
+// @id windmill-pass
+fn windmillPass() -> Stage for line sam.levels {
+    Stage(title: "Windmill Pass", finish: 2350,
+        land: [
+            dune(-20, 298, 315), dune(385, 244, 220), dune(704, 192, 205),
+            dune(1015, 266, 300), dune(1420, 302, 285), dune(1800, 256, 185),
+            dune(2080, 200, 390), shelf(117, 208, 112), shelf(508, 146, 116),
+            shelf(903, 107, 100), shelf(1246, 180, 124), shelf(1508, 210, 126),
+            shelf(1716, 140, 116), shelf(2010, 112, 136)
+        ],
+        rings: [
+            at(130, 267), at(178, 168), at(330, 166), at(439, 212), at(566, 116),
+            at(652, 140), at(762, 165), at(848, 165), at(932, 79), at(1085, 238),
+            at(1158, 238), at(1290, 149), at(1394, 170), at(1498, 247), at(1580, 178),
+            at(1674, 132), at(1782, 107), at(1900, 224), at(2040, 83), at(2200, 169), at(2265, 169)
+        ],
+        toast: [at(480, 210), at(980, 74), at(1456, 277)],
+        scene: 1,
+        water: [at(238, 298), at(721, 192), at(1036, 266), at(1842, 256), at(2314, 200)],
+        pizza: at(1345, 150),
+        critters: [prowler(555, 244, 36), prowler(1249, 266, 24), scout(1656, 302, 17)],
+        patrols: [flyer(446, 160, 48), flyer(806, 145, 58), flyer(1172, 209, 74),
+            flyer(1558, 248, 38), flyer(2187, 127, 56)])
+}
+// @end
+
+// @id sunset-run
+fn sunsetRun() -> Stage for line sam.levels {
+    Stage(title: "Sunset Run", finish: 2600,
+        land: [
+            dune(-20, 298, 360), dune(450, 278, 205), dune(762, 226, 232),
+            dune(1110, 273, 185), dune(1404, 225, 208), dune(1730, 278, 262),
+            dune(2100, 232, 180), dune(2400, 292, 330),
+            shelf(172, 206, 106), shelf(387, 144, 134), shelf(592, 187, 100),
+            shelf(883, 128, 119), shelf(1185, 180, 102), shelf(1585, 138, 117),
+            shelf(1835, 192, 116), shelf(2050, 110, 112), shelf(2340, 202, 126)
+        ],
+        rings: [
+            at(135, 264), at(224, 174), at(350, 113), at(496, 112), at(532, 246),
+            at(630, 154), at(721, 154), at(852, 197), at(960, 97), at(1052, 158),
+            at(1160, 242), at(1232, 150), at(1350, 165), at(1477, 193), at(1638, 109),
+            at(1768, 247), at(1875, 158), at(1984, 122), at(2098, 79), at(2188, 203),
+            at(2339, 144), at(2440, 169), at(2518, 260)
+        ],
+        toast: [at(441, 112), at(916, 97), at(1540, 193), at(1896, 247)],
+        scene: 2,
+        water: [at(211, 298), at(481, 278), at(942, 226), at(1131, 273), at(1814, 278)],
+        critters: [scout(1508, 225, 24), prowler(2238, 232, 24)],
+        patrols: [flyer(273, 256, 35), flyer(570, 222, 48), flyer(865, 172, 65),
+            flyer(1210, 224, 37), flyer(1535, 167, 44), flyer(1880, 140, 61), flyer(2488, 229, 40)])
+}
+// @end

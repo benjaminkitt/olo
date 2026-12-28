@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Reply (Flat: seen straight on, plain faces). -->
+<style>.o{paint-order:stroke;stroke:none}</style>
+<path fill="#3b82f6" d="M11 8H53Q60 8 60 15V41Q60 48 53 48H28L15 59V48H11Q4 48 4 41V15Q4 8 11 8Z"/>
+<path fill="#f8fafc" d="M12 28L29 14V23.5H52V32.5H29V42Z"/>
+</svg>

@@ -1674,9 +1674,17 @@ mod tests {
             self.told("start")
         }
 
-        /// The one it started last ends.
-        fn end_last(&mut self) {
+        /// The child replies after joining the worker. Linux can still
+        /// list it in /proc when the parent gets that reply.
+        fn end_last(&mut self, worker: i32) {
+            use std::time::{Duration, Instant};
+
             self.told("end");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !thread_gone(self.pid(), worker) {
+                assert!(Instant::now() < deadline, "joined thread {worker} still listed for process {}", self.pid());
+                std::thread::yield_now();
+            }
         }
 
         fn told(&mut self, what: &str) -> i32 {
@@ -1931,7 +1939,7 @@ mod tests {
             let worker = program.start_another();
             while_on(&PLAYING, program.tids[0], || limit.release(pid, &mut held));
             assert!(held.back.contains(&worker) && held.any());
-            program.end_last();
+            program.end_last(worker);
         }
         while_on(&PLAYING, program.tids[0], || limit.release(pid, &mut held));
         let there = threads(pid).0;
@@ -1974,7 +1982,7 @@ mod tests {
         set_affinity(worker, &online[2..5]).unwrap();
         let mut held = Held::default();
         limit.hold(program.pid(), &mut held);
-        program.end_last();
+        program.end_last(worker);
         limit.hold(program.pid(), &mut held);
         assert!(!held.own.contains_key(&worker));
         let wider = limit.then(Some(online[4..5].to_vec()), &[], online.clone(), online.clone());

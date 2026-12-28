@@ -1,8 +1,8 @@
 // Doing `if let` gives you nice scoping with passes/encoders
 #![allow(irrefutable_let_patterns)]
 
-use super::{BladeAtlas, BladeContext, blade_context::PipelineCache};
 use super::pictures::{Pictures, Target};
+use super::{BladeAtlas, BladeContext, blade_context::PipelineCache, keep, once_drawn};
 use crate::{
     Background, Bounds, DevicePixels, GpuSpecs, ImageTriangle, MonochromeSprite, Path, Point, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Sector, Segment, Shadow, Size, Underline,
 };
@@ -11,7 +11,8 @@ use blade_util::{BufferBelt, BufferBeltDescriptor};
 use bytemuck::{Pod, Zeroable};
 use std::sync::{Arc, Mutex};
 
-const MAX_FRAME_TIME_MS: u32 = 10000;
+// (Shorter in tests: one whose GPU stays late waits it out.)
+const MAX_FRAME_TIME_MS: u32 = if cfg!(test) { 500 } else { 10000 };
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -620,7 +621,11 @@ impl BladeRenderer {
         };
         let surface = context.gpu.create_surface_configured(window, surface_config).map_err(|err| anyhow::anyhow!("Failed to create surface: {err:?}"))?;
         let handles = window.window_handle().ok().zip(window.display_handle().ok()).map(|(w, d)| RawHandles { window: w.as_raw(), display: d.as_raw() });
+        Ok(Self::with_surface(context, surface, surface_config, handles))
+    }
 
+    /// `new`, its surface made and configured.
+    fn with_surface(context: &BladeContext, surface: gpu::Surface, surface_config: gpu::SurfaceConfig, window: Option<RawHandles>) -> Self {
         let command_encoder = context.gpu.create_command_encoder(gpu::CommandEncoderDesc { name: "main", buffer_count: 2 });
         let rendering_parameters = RenderingParameters::from_env(context);
         let pipelines = shared_pipelines(&context.gpu, &context.pipelines, surface.info(), rendering_parameters.path_sample_count);
@@ -633,7 +638,7 @@ impl BladeRenderer {
         let atlas_sampler =
             context.gpu.create_sampler(gpu::SamplerDesc { name: "path rasterization sampler", mag_filter: gpu::FilterMode::Linear, min_filter: gpu::FilterMode::Linear, ..Default::default() });
 
-        Ok(Self {
+        Self {
             gpu: Arc::clone(&context.gpu),
             surface,
             surface_config,
@@ -654,14 +659,14 @@ impl BladeRenderer {
             subpixel_sprites: None,
             rendering_parameters,
             gamut: crate::Gamut::Srgb,
-            window: handles,
+            window,
             pictures: Pictures::default(),
             yuv: std::collections::HashMap::new(),
             yuv_belt: BufferBelt::new(BufferBeltDescriptor { memory: gpu::Memory::Upload, min_chunk_size: 0x100000, alignment: 0x40 }),
             yuv_retired: Vec::new(),
             yuv_importing: Vec::new(),
             yuv_imported: Vec::new(),
-        })
+        }
     }
 
     /// Olo: each video picture painted this frame (`paint_yuv`) whose
@@ -777,6 +782,9 @@ impl BladeRenderer {
         if !self.recovery.remake(std::time::Instant::now()) {
             return;
         }
+        if !self.wait_for_gpu() {
+            return;
+        }
         let Some(window) = &self.window else { return };
         let mut surface = match self.gpu.create_surface(window) {
             Ok(s) => s,
@@ -786,7 +794,6 @@ impl BladeRenderer {
                 return;
             }
         };
-        self.wait_for_gpu();
         let before = self.surface.info();
         self.gpu.destroy_surface(&mut self.surface);
         self.resting = false;
@@ -811,19 +818,35 @@ impl BladeRenderer {
         };
     }
 
-    fn wait_for_gpu(&mut self) {
-        if let Some(last_sp) = self.last_sync_point.take()
-            && !self.gpu.wait_for(&last_sp, MAX_FRAME_TIME_MS)
-        {
-            log::error!("GPU hung");
-            #[cfg(target_os = "linux")]
-            if self.gpu.device_information().driver_name == "radv" {
-                log::error!("there's a known bug with amdgpu/radv, try setting ZED_PATH_SAMPLE_COUNT=0 as a workaround");
-                log::error!("if that helps you're running into https://github.com/zed-industries/zed/issues/26143");
+    /// Waits for the last frame, however late it is. False: the program is
+    /// to start anew (`gpu::device_lost`) and the GPU may still be drawing
+    /// that frame, so nothing it is drawn with can be let go.
+    #[must_use]
+    fn wait_for_gpu(&mut self) -> bool {
+        let Some(last_sp) = &self.last_sync_point else { return true };
+        let mut told = false;
+        loop {
+            match self.gpu.wait(last_sp, MAX_FRAME_TIME_MS) {
+                gpu::WaitStatus::Done | gpu::WaitStatus::Lost => break,
+                // (As when a swapchain can't be waited for.)
+                gpu::WaitStatus::Failed => gpu::lose_device(),
+                gpu::WaitStatus::Pending => {}
             }
-            log::error!("your device information is: {:?}", self.gpu.device_information());
-            while !self.gpu.wait_for(&last_sp, MAX_FRAME_TIME_MS) && !gpu::device_lost() {}
+            if !std::mem::replace(&mut told, true) {
+                log::error!("GPU hung");
+                #[cfg(target_os = "linux")]
+                if self.gpu.device_information().driver_name == "radv" {
+                    log::error!("there's a known bug with amdgpu/radv, try setting ZED_PATH_SAMPLE_COUNT=0 as a workaround");
+                    log::error!("if that helps you're running into https://github.com/zed-industries/zed/issues/26143");
+                }
+                log::error!("your device information is: {:?}", self.gpu.device_information());
+            }
+            if gpu::device_lost() {
+                return false;
+            }
         }
+        self.last_sync_point = None;
+        true
     }
 
     pub fn update_drawable_size(&mut self, size: Size<DevicePixels>) {
@@ -859,10 +882,9 @@ impl BladeRenderer {
     /// held three or four images of 50 MiB each whether or not it drew;
     /// twelve such windows, 2.1 GiB (2026-11-16).
     pub fn rest(&mut self) {
-        if self.resting || self.begun.is_some() {
+        if self.resting || self.begun.is_some() || !self.wait_for_gpu() {
             return;
         }
-        self.wait_for_gpu();
         self.gpu.release_surface(&mut self.surface);
         self.images.clear();
         self.recovery.reconfigure = false;
@@ -912,9 +934,12 @@ impl BladeRenderer {
     fn update_drawable_size_impl(&mut self, size: Size<DevicePixels>, always_resize: bool) {
         let gpu_size = gpu::Extent { width: size.width.0.max(0) as u32, height: size.height.0.max(0) as u32, depth: 1 };
 
+        self.drawn = gpu_size;
         if always_resize || gpu_size != self.surface_config.size {
-            self.wait_for_gpu();
             self.surface_config.size = gpu_size;
+            if !self.wait_for_gpu() {
+                return;
+            }
             // (A resting one stays so, at its new size: made as it wakes.)
             if !self.resting {
                 let before = self.surface.info();
@@ -924,7 +949,6 @@ impl BladeRenderer {
             self.images.clear();
             self.destroy_path_targets();
         }
-        self.drawn = gpu_size;
     }
 
     pub fn sprite_atlas(&self) -> &Arc<BladeAtlas> {
@@ -966,7 +990,14 @@ impl BladeRenderer {
     }
 
     pub fn destroy(&mut self) {
-        self.wait_for_gpu();
+        if !self.wait_for_gpu() {
+            keep(&self.gpu);
+            // (The GPU may still be copying a video's pictures from their
+            // decoder's memory, which would be given back with these.)
+            std::mem::forget(std::mem::take(&mut self.yuv_imported));
+            std::mem::forget(std::mem::take(&mut self.yuv_importing));
+            return;
+        }
         self.pictures.destroy(&self.gpu);
         {
             let pairs: Vec<YuvPair> = self.yuv.drain().flat_map(|(_, mut t)| t.pairs.iter_mut().filter_map(Option::take).collect::<Vec<_>>()).chain(self.yuv_retired.drain(..)).collect();
@@ -1060,7 +1091,9 @@ impl BladeRenderer {
     /// Olo: recreates the swapchain in place on the existing `VkSurfaceKHR`
     /// when the compositor invalidates it without changing the window's size.
     fn reconfigure_swapchain(&mut self) {
-        self.wait_for_gpu();
+        if !self.wait_for_gpu() {
+            return;
+        }
         let before = self.surface.info();
         self.gpu.reconfigure_surface(&mut self.surface, self.surface_config);
         self.surface_changed(before);
@@ -1444,9 +1477,10 @@ impl BladeRenderer {
         self.instance_belt.flush(&sync_point);
         self.atlas.after_frame(&sync_point);
 
-        self.wait_for_gpu();
-        self.after_yuv(&sync_point);
-        self.pictures.release(&self.gpu);
+        if self.wait_for_gpu() {
+            self.after_yuv(&sync_point);
+            self.pictures.release(&self.gpu);
+        }
         self.last_sync_point = Some(sync_point);
         let present_status = self.command_encoder.take_present_status();
         // Olo: the first frame after a rest, from its swapchain's making
@@ -1577,6 +1611,8 @@ impl RenderingParameters {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    use crate::platform::blade::alone::{alone, buffers_destroyed, count, destroyed, end_kept, made, only_one, with_no_more_threads};
 
     /// Rectangles a frame draws apart: those over one another joined,
     /// never more than `MOST_APART`, the two joined each time the ones
@@ -1688,6 +1724,214 @@ mod tests {
         let image = image::load_from_memory(&picture.png).expect("a PNG").to_rgba8();
         assert_eq!((image.get_pixel(1, 4).0, image.get_pixel(6, 4).0), ([0xdb, 0xe3, 0xee, 0xff], [0x13, 0x1a, 0x26, 0xff]));
     }
+
+    #[cfg(target_os = "linux")]
+    fn context(gpu: &Arc<gpu::Context>) -> BladeContext {
+        BladeContext { gpu: Arc::clone(gpu), pipelines: Arc::default(), atlas: Arc::new(BladeAtlas::new(gpu)) }
+    }
+
+    /// Draws a red picture from the atlas beside a small scene of its own
+    /// (`ShadePicture`), eight pixels square. What comes back is received.
+    #[cfg(target_os = "linux")]
+    fn start(renderer: &mut OffscreenRenderer) -> std::sync::mpsc::Receiver<Result<crate::OffscreenPicture, String>> {
+        use crate::{AtlasKey, ContentMask, ImageId, PaintSurface, PlatformAtlas as _, RenderImageParams, ShadeBlend, ShadeDraw, ShadePicture, SurfaceFrame, point, size};
+
+        const SHADER: &str = r#"
+            var<storage, read> b_scene: array<vec4f>;
+            @vertex fn all(@builtin(vertex_index) n: u32) -> @builtin(position) vec4f {
+                return vec4f(4.0 * vec2f(f32(n & 1u), f32(n >> 1u)) - 1.0, 0.5, 1.0);
+            }
+            @fragment fn paint() -> @location(0) vec4f { return b_scene[0]; }
+        "#;
+        let red = AtlasKey::Image(RenderImageParams { image_id: ImageId(1), frame_index: 0, deep: false });
+        let pixels = || Ok(Some((size(DevicePixels(4), DevicePixels(8)), [0, 0, 255, 255].repeat(32).into())));
+        let tile = renderer.atlas.get_or_insert_with(&red, &mut || pixels()).unwrap().unwrap();
+        let half = |x| Bounds { origin: point(ScaledPixels(x), ScaledPixels(0.0)), size: size(ScaledPixels(4.0), ScaledPixels(8.0)) };
+        let mut scene = Scene::default();
+        let (bounds, content_mask) = (half(0.0), ContentMask { bounds: half(0.0) });
+        scene.insert_primitive(PolychromeSprite { order: 0, nearest: 1, grayscale: false, opacity: 1.0, bounds, content_mask, corner_radii: Default::default(), tile });
+        let draws = Box::new([ShadeDraw { vertex: "all", fragment: "paint", count: 3, blend: ShadeBlend::Opaque }]);
+        let green = ShadePicture { shader: SHADER, data: Box::new([[0.0, 1.0, 0.0, 1.0]]), draws };
+        scene.insert_primitive(PaintSurface { order: 0, bounds: half(4.0), content_mask: ContentMask { bounds: half(4.0) }, frame: SurfaceFrame::Paint(Arc::new(green), 1.0) });
+        scene.finish();
+        let (tx, rx) = std::sync::mpsc::channel();
+        renderer.draw(&scene, size(DevicePixels(8), DevicePixels(8)), Box::new(move |got| drop(tx.send(got))));
+        rx
+    }
+
+    #[cfg(target_os = "linux")]
+    fn draw(renderer: &mut OffscreenRenderer) -> Result<crate::OffscreenPicture, String> {
+        start(renderer).recv().expect("told how it went")
+    }
+
+    /// A program's last frame, one the GPU is late with, is told as that.
+    /// Then its window goes, and the program's last hold on the atlas with
+    /// it, while the GPU may still be drawing it: all it is drawn with is
+    /// kept until it's done, and given back then, once.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
+    fn a_late_offscreen_frame_keeps_what_it_is_drawn_with() {
+        alone("platform::blade::blade_renderer::tests::a_late_offscreen_frame_keeps_what_it_is_drawn_with", |gpu| {
+            count();
+            let mut renderer = OffscreenRenderer::new(&context(gpu));
+            let late = gpu.hold_queue();
+            assert_eq!(draw(&mut renderer).unwrap_err(), "the GPU didn't finish drawing it within 1.5 s");
+            drop(renderer);
+            assert_eq!(destroyed(), 0, "memory the GPU may be drawing with");
+            gpu.release_queue(late);
+            only_one(gpu);
+            assert_eq!(destroyed(), made(), "all it made");
+        });
+    }
+
+    /// The same as the program is about to start anew: the late frame isn't
+    /// read, half drawn, as if it were done.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
+    fn a_late_offscreen_frame_is_not_read_by_a_program_to_start_anew() {
+        alone("platform::blade::blade_renderer::tests::a_late_offscreen_frame_is_not_read_by_a_program_to_start_anew", |gpu| {
+            count();
+            let mut renderer = OffscreenRenderer::new(&context(gpu));
+            let late = gpu.hold_queue();
+            let told = start(&mut renderer);
+            gpu::lose_device();
+            let read = told.recv().unwrap().map(|picture| picture.png.len());
+            drop(renderer);
+            assert_eq!((read, destroyed()), (Err("the GPU didn't finish drawing it within 1.5 s".into()), 0), "what was read, and what was destroyed");
+            gpu.release_queue(late);
+            only_one(gpu);
+            assert_eq!(destroyed(), made(), "all it made");
+        });
+    }
+
+    /// A decoder's memory. As it is given back, it adds how many of the
+    /// GPU's buffers were destroyed by then.
+    #[cfg(target_os = "linux")]
+    struct Decoded(#[allow(dead_code)] Vec<u8>, Arc<Mutex<Vec<usize>>>);
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Decoded {
+        fn drop(&mut self) {
+            self.1.lock().unwrap().push(buffers_destroyed());
+        }
+    }
+
+    /// A window's renderer after three pictures of a video, each copied
+    /// straight from its decoder's memory. The GPU is held before the
+    /// second, and the program is to start anew before the third. None if
+    /// this GPU can't copy from there (it says so).
+    #[cfg(target_os = "linux")]
+    fn late_video(gpu: &Arc<gpu::Context>) -> Option<(BladeRenderer, gpu::QueueHold, Arc<Mutex<Vec<usize>>>)> {
+        use crate::{ContentMask, PaintSurface, SurfaceFrame, YuvFrame, YuvMemory};
+
+        let Some(page) = gpu.host_alignment().map(|align| align.max(4096) as usize) else {
+            eprintln!("this GPU can't copy from a decoder's memory: nothing to try");
+            return None;
+        };
+        let given_back = Arc::<Mutex<Vec<usize>>>::default();
+        let config = gpu::SurfaceConfig {
+            size: gpu::Extent { width: 64, height: 16, depth: 1 },
+            usage: gpu::TextureUsage::TARGET,
+            display_sync: gpu::DisplaySync::Recent,
+            color_space: gpu::ColorSpace::Srgb,
+            allow_exclusive_full_screen: false,
+            transparent: false,
+        };
+        let mut renderer = BladeRenderer::with_surface(&context(gpu), gpu.surface_of_no_window(), config, None);
+        let stream = YuvFrame::new_stream();
+        let mut frame = || {
+            let memory = vec![0; 2 * page];
+            let at = memory.as_ptr().wrapping_add(memory.as_ptr().align_offset(page));
+            let owner = Box::new(Decoded(memory, Arc::clone(&given_back)));
+            // SAFETY: the owner has the page at `at`, nothing writes to it,
+            // and both planes fit in it.
+            let memory = Some(unsafe { YuvMemory::new(at, page, (0, 64), (1024, 64), owner) });
+            let picture = YuvFrame { stream, width: 64, height: 16, deep: false, y: Vec::new(), uv: Vec::new(), matrix: Default::default(), full_range: false, memory };
+            let bounds = Bounds::default();
+            let mut scene = Scene::default();
+            scene.surfaces.push(PaintSurface { order: 0, bounds, content_mask: ContentMask { bounds }, frame: SurfaceFrame::Video(Arc::new(picture)) });
+            renderer.command_encoder.start();
+            renderer.upload_yuv(&scene);
+            let sync = gpu.submit(&mut renderer.command_encoder);
+            // (As `draw` ends.)
+            if renderer.wait_for_gpu() {
+                renderer.after_yuv(&sync);
+            }
+            renderer.last_sync_point = Some(sync);
+        };
+        frame();
+        let late = gpu.hold_queue();
+        frame();
+        gpu::lose_device();
+        frame();
+        assert_eq!((renderer.yuv_imported.len(), renderer.yuv_importing.len()), (1, 1), "pictures the GPU is late with, of the frame before and the last one");
+        assert_eq!(*given_back.lock().unwrap(), [1], "the first picture's memory, given back once its buffer was destroyed");
+        Some((renderer, late, given_back))
+    }
+
+    /// A window that closes while the GPU may still be copying its video
+    /// keeps the decoder's memory. (Given back, the decoder writes its next
+    /// pictures there, or it is freed.)
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
+    fn a_window_closed_on_a_late_video_keeps_its_decoders_memory() {
+        alone("platform::blade::blade_renderer::tests::a_window_closed_on_a_late_video_keeps_its_decoders_memory", |gpu| {
+            count();
+            let Some((mut renderer, late, given_back)) = late_video(gpu) else { return };
+            renderer.destroy();
+            drop(renderer);
+            let given_back = given_back.lock().unwrap().clone();
+            gpu.release_queue(late);
+            assert_eq!(given_back, [1], "the first picture's memory alone was given back");
+            end_kept(gpu);
+        });
+    }
+
+    /// Once the GPU is done with them, a closing window gives that memory
+    /// back, each piece after the GPU's buffer on it is destroyed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
+    fn a_window_closed_after_its_video_gives_back_its_decoders_memory() {
+        alone("platform::blade::blade_renderer::tests::a_window_closed_after_its_video_gives_back_its_decoders_memory", |gpu| {
+            count();
+            let Some((mut renderer, late, given_back)) = late_video(gpu) else { return };
+            gpu.release_queue(late);
+            renderer.destroy();
+            assert_eq!(*given_back.lock().unwrap(), [1, 2, 3], "buffers destroyed as each picture's memory was given back");
+        });
+    }
+
+    /// An offscreen frame refused its memory, and one refused a thread to
+    /// read it, each say so. Neither spoils anything: the next is drawn, and
+    /// the program ends giving all of the GPU's memory back.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
+    fn a_refused_offscreen_frame_spoils_nothing() {
+        alone("platform::blade::blade_renderer::tests::a_refused_offscreen_frame_spoils_nothing", |gpu| {
+            let mut renderer = OffscreenRenderer::new(&context(gpu));
+            draw(&mut renderer).expect("drawn, its picture in the atlas");
+
+            gpu.refuse_memory(true);
+            assert_eq!(draw(&mut renderer).unwrap_err(), "the GPU refused to draw it");
+            gpu.refuse_memory(false);
+
+            // (Root is refused no thread.)
+            // SAFETY: only reads who runs this.
+            if unsafe { libc::geteuid() } != 0 {
+                let refused = with_no_more_threads(|| draw(&mut renderer));
+                assert!(refused.unwrap_err().starts_with("no thread could be started"));
+            }
+
+            let drawn = draw(&mut renderer).expect("drawn after both");
+            let image = image::load_from_memory(&drawn.png).unwrap().to_rgba8();
+            assert_eq!((image.get_pixel(1, 4).0, image.get_pixel(6, 4).0), ([255, 0, 0, 255], [0, 255, 0, 255]));
+        });
+    }
 }
 
 /// Olo: the format an offscreen window draws in: eight bits a channel,
@@ -1720,8 +1964,11 @@ pub struct OffscreenRenderer {
     atlas: Arc<BladeAtlas>,
     atlas_sampler: gpu::Sampler,
     rendering_parameters: RenderingParameters,
-    /// The last frame submitted: waited for before this is let go.
+    /// The last frame submitted: what it's drawn with is given back once
+    /// it's done.
     last: Option<gpu::SyncPoint>,
+    /// Frames no thread could be started to read, given back with it.
+    unread: Vec<OffscreenFrame>,
 }
 
 /// A frame recorded and submitted, for a worker to read back.
@@ -1735,6 +1982,27 @@ struct OffscreenFrame {
     width: u32,
     height: u32,
     row: u32,
+}
+
+impl OffscreenFrame {
+    /// Gives its memory back, once the GPU is done with it.
+    fn destroy(mut self, gpu: &gpu::Context) {
+        gpu.destroy_buffer(self.buffer);
+        for target in self.retired {
+            target.destroy(gpu);
+        }
+        gpu.destroy_texture_view(self.target.1);
+        gpu.destroy_texture(self.target.0);
+        if let Some(paths) = self.paths {
+            gpu.destroy_texture_view(paths.view);
+            gpu.destroy_texture(paths.texture);
+            if let Some((texture, view)) = paths.msaa {
+                gpu.destroy_texture_view(view);
+                gpu.destroy_texture(texture);
+            }
+        }
+        gpu.destroy_command_encoder(&mut self.encoder);
+    }
 }
 
 impl OffscreenRenderer {
@@ -1752,6 +2020,7 @@ impl OffscreenRenderer {
             atlas_sampler,
             rendering_parameters,
             last: None,
+            unread: Vec::new(),
         }
     }
 
@@ -1774,13 +2043,22 @@ impl OffscreenRenderer {
             }
         };
         self.last = Some(frame.sync.clone());
+        // (The reader is handed the frame and `done` once it runs: one that
+        // couldn't be started would have dropped both.)
         let gpu = Arc::clone(&self.gpu);
-        let read = move || {
-            let read = read_back(&gpu, frame);
-            done(read);
-        };
-        if let Err(e) = std::thread::Builder::new().name("olo-offscreen".into()).spawn(read) {
-            log::warn!("an offscreen frame's reader couldn't start: {e}");
+        let (hand, handed) = std::sync::mpsc::channel::<(OffscreenFrame, Box<dyn FnOnce(_) + Send>)>();
+        let reader = std::thread::Builder::new().name("olo-offscreen".into()).spawn(move || {
+            if let Ok((frame, done)) = handed.recv() {
+                done(read_back(&gpu, frame));
+            }
+        });
+        match reader {
+            Ok(_) => drop(hand.send((frame, done))),
+            Err(e) => {
+                log::warn!("an offscreen frame's reader couldn't start: {e}");
+                self.unread.push(frame);
+                done(Err(format!("no thread could be started to read it back: {e}")));
+            }
         }
     }
 
@@ -1978,11 +2256,18 @@ fn rasterize_paths(
 }
 
 /// On a worker: waits for an offscreen frame, makes its PNG and lets its
-/// textures go. A frame the GPU never finishes keeps them (letting them
-/// go while it may still draw into them is worse than the memory).
-fn read_back(gpu: &gpu::Context, mut frame: OffscreenFrame) -> Result<crate::OffscreenPicture, String> {
-    if !gpu.wait_for(&frame.sync, OFFSCREEN_GPU_WAIT_MS) {
-        return Err(format!("the GPU didn't finish drawing it within {:.1} s", OFFSCREEN_GPU_WAIT_MS as f32 / 1000.0));
+/// textures go. A frame the GPU takes too long over keeps them until it's
+/// done. Only a frame that is done is read, and none once the GPU is lost.
+fn read_back(gpu: &Arc<gpu::Context>, frame: OffscreenFrame) -> Result<crate::OffscreenPicture, String> {
+    let refused = match gpu.wait(&frame.sync, OFFSCREEN_GPU_WAIT_MS) {
+        gpu::WaitStatus::Done if !gpu::device_lost() => None,
+        gpu::WaitStatus::Done | gpu::WaitStatus::Lost => Some("the GPU was lost".to_owned()),
+        gpu::WaitStatus::Pending => Some(format!("the GPU didn't finish drawing it within {:.1} s", OFFSCREEN_GPU_WAIT_MS as f32 / 1000.0)),
+        gpu::WaitStatus::Failed => Some("the GPU couldn't be waited for".to_owned()),
+    };
+    if let Some(why) = refused {
+        once_drawn(gpu, Some(frame.sync.clone()), move |gpu| frame.destroy(gpu));
+        return Err(why);
     }
     let (width, height, row) = (frame.width as usize, frame.height as usize, frame.row as usize);
     let mut rgba = Vec::with_capacity(width * height * 4);
@@ -1992,36 +2277,25 @@ fn read_back(gpu: &gpu::Context, mut frame: OffscreenFrame) -> Result<crate::Off
     for line in bytes.chunks_exact(row) {
         rgba.extend_from_slice(&line[..width * 4]);
     }
-    gpu.destroy_buffer(frame.buffer);
-    for target in frame.retired {
-        target.destroy(gpu);
-    }
-    gpu.destroy_texture_view(frame.target.1);
-    gpu.destroy_texture(frame.target.0);
-    if let Some(paths) = frame.paths {
-        gpu.destroy_texture_view(paths.view);
-        gpu.destroy_texture(paths.texture);
-        if let Some((texture, view)) = paths.msaa {
-            gpu.destroy_texture_view(view);
-            gpu.destroy_texture(texture);
-        }
-    }
-    gpu.destroy_command_encoder(&mut frame.encoder);
+    let (width, height) = (frame.width, frame.height);
+    frame.destroy(gpu);
     let mut png = Vec::new();
-    image::ImageEncoder::write_image(image::codecs::png::PngEncoder::new(&mut png), &rgba, frame.width, frame.height, image::ExtendedColorType::Rgba8)
-        .map_err(|e| format!("its PNG couldn't be made: {e}"))?;
-    Ok(crate::OffscreenPicture { width: frame.width, height: frame.height, png })
+    image::ImageEncoder::write_image(image::codecs::png::PngEncoder::new(&mut png), &rgba, width, height, image::ExtendedColorType::Rgba8).map_err(|e| format!("its PNG couldn't be made: {e}"))?;
+    Ok(crate::OffscreenPicture { width, height, png })
 }
 
 impl Drop for OffscreenRenderer {
     fn drop(&mut self) {
-        // (Its last frame was read back before its window closed: a
-        // wait for nothing, but its belt's chunks may be in that frame.)
-        if let Some(sync) = self.last.take() {
-            let _ = self.gpu.wait_for(&sync, OFFSCREEN_GPU_WAIT_MS);
-        }
-        self.pictures.destroy(&self.gpu);
-        self.instance_belt.destroy(&self.gpu);
-        self.gpu.destroy_sampler(self.atlas_sampler);
+        // (Its last frame was most often read back before its window
+        // closed. One the GPU is late with is drawn with all of these.)
+        let (mut pictures, mut belt, sampler, unread) = (std::mem::take(&mut self.pictures), self.instance_belt.take(), self.atlas_sampler, std::mem::take(&mut self.unread));
+        once_drawn(&self.gpu, self.last.take(), move |gpu| {
+            for frame in unread {
+                frame.destroy(gpu);
+            }
+            pictures.destroy(gpu);
+            belt.destroy(gpu);
+            gpu.destroy_sampler(sampler);
+        });
     }
 }

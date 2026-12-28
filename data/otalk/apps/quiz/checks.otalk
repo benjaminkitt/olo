@@ -1,0 +1,55 @@
+fn rememberCard() {
+    click("Reveal")
+    click("Remembered")
+}
+
+check quiz.reveal "Reveal the answer and keep it visible through a resize." {
+    resize(360, 480)
+    expect screen.text("Prompt") == "Good morning"
+    expect !screen.has("Buenos días")
+    expect !screen.has("Remembered")
+    click("Reveal")
+    resize(408, 204)
+    expect screen.text("Answer") == "Buenos días"
+    expect screen.has("Again")
+    resize(840, 540)
+    expect screen.has("Remembered")
+    expect !screen.has("Reveal")
+}
+
+check quiz.review "Return a missed card to the back of the deck." {
+    click("Reveal")
+    click("Again")
+    expect screen.text("Prompt") == "Please"
+    expect !screen.has("Answer")
+    expect screen.text("Progress") == "0 of 6 remembered"
+    for i in 0..<5 { rememberCard() }
+    expect screen.text("Prompt") == "Good morning"
+    expect screen.text("Progress") == "5 of 6 remembered"
+    expect screen.has("Por favor")
+    click("Reveal")
+    click("Again")
+    expect screen.text("Prompt") == "Good morning"
+    expect !screen.has("Answer")
+    rememberCard()
+    expect screen.text("Progress") == "6 of 6 remembered"
+    expect screen.text("Completion") == "All six remembered"
+    expect !screen.has("Reveal")
+}
+
+check quiz.restart "Restart midway through a card and after the last card." {
+    rememberCard()
+    expect screen.text("Progress") == "1 of 6 remembered"
+    click("Reveal")
+    click("Restart")
+    expect screen.text("Prompt") == "Good morning"
+    expect !screen.has("Answer")
+    expect !screen.has("Reviewed")
+    for i in 0..<6 { rememberCard() }
+    resize(1260, 204)
+    expect screen.has("All six remembered")
+    click("Restart")
+    expect screen.text("Progress") == "0 of 6 remembered"
+    expect screen.has("Reveal")
+    expect !screen.has("Completion")
+}

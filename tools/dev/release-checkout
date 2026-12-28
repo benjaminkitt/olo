@@ -1,0 +1,35 @@
+#!/bin/bash
+# The publisher builds one immutable release candidate while work continues.
+# Only tools/publish-release.sh supplies this dedicated release directory.
+# Ordinary commits, pushes and development use the existing checkout.
+set -euo pipefail
+unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
+commit=${1:?usage: release-checkout COMMIT DIR}
+dir=${2:?usage: release-checkout COMMIT DIR}
+cd "$(git rev-parse --show-toplevel)"
+sha=$(git rev-parse --verify "$commit^{commit}")
+if [ ! -e "$dir/.git" ]; then
+    mkdir -p "$(dirname "$dir")"
+    git worktree add --detach --quiet "$dir" "$sha"
+else
+    # Reuse only this repository's detached release snapshot.
+    common=$(git rev-parse --path-format=absolute --git-common-dir)
+    own=$(git -C "$dir" rev-parse --absolute-git-dir)
+    if [[ ! -f "$dir/.git" || -L "$dir/.git" || ! -f "$own/gitdir" ||
+          ! "$dir/.git" -ef "$(cat "$own/gitdir")" ||
+          ! "$common" -ef "$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir)" ]] ||
+       git -C "$dir" symbolic-ref -q HEAD >/dev/null; then
+        echo "release-checkout: expected this project's detached release snapshot at $dir" >&2
+        exit 1
+    fi
+    git -C "$dir" checkout --detach --quiet --force "$sha"
+    # (Nothing of a run before left in it: files it made that Git keeps
+    # are reset, and untracked ones but the build's own removed.)
+    git -C "$dir" reset --quiet --hard "$sha"
+    git -C "$dir" clean -fdq -e target/ -e '/.jato*'
+fi
+if command -v git-lfs > /dev/null 2>&1; then
+    git -C "$dir" lfs checkout > /dev/null 2>&1 || git -C "$dir" lfs pull > /dev/null
+fi
+[ "$(git -C "$dir" rev-parse HEAD)" = "$sha" ] || { echo "release-checkout: $dir isn't at $sha" >&2; exit 1; }
+echo "$dir"

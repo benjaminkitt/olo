@@ -3,11 +3,12 @@
 //! greeter runs on a headless app_server of the test's own with two
 //! displays of different widths, so the width of the window holding the
 //! password field says which display it is on. A stand-in for the login
-//! daemon asks for a password and hears what was typed. Live: it needs
-//! `olo-app-server` built beside `olo-greeter`.
+//! daemon asks for a password and hears what was typed.
 
 #[path = "../../../tools/dev/test_child.rs"]
 mod test_child;
+#[path = "../../../tools/dev/test_live.rs"]
+mod test_live;
 
 use std::{
     io::{BufRead as _, BufReader, Read as _, Write as _},
@@ -32,9 +33,9 @@ const SECOND: (&str, u64) = ("HEADLESS-2", 1440);
 #[test]
 #[ignore = "live: the greeter on two headless displays, with app_server built"]
 fn the_password_box_and_the_keyboard_go_to_the_main_display() {
-    let app_server = Path::new(env!("CARGO_BIN_EXE_olo-greeter")).with_file_name("olo-app-server");
+    let app_server = test_live::sibling(Path::new(env!("CARGO_BIN_EXE_olo-greeter")), "olo-app-server");
     if !app_server.is_file() {
-        println!("not tried: olo-app-server is missing beside olo-greeter. Run jato build -p app_server");
+        println!("not tried: {} is missing. Run tools/dev/test-changed with a base that includes this test.", app_server.display());
         return;
     }
     let deadline = Instant::now() + HANG;
@@ -87,7 +88,7 @@ fn the_password_box_and_the_keyboard_go_to_the_main_display() {
 enum Heard {
     /// The greeter began logging someone in.
     Begun,
-    Answer(String),
+    Answer(olo_greet::AnswerText),
 }
 
 /// The login daemon's part: one person, one session, and a password asked
@@ -103,9 +104,9 @@ fn stand_in(listener: UnixListener) -> mpsc::Receiver<Heard> {
                 Ok(Login::Sessions) => Event::Sessions { sessions: vec![Session { id: "olo".into(), name: "Olo".into(), command: vec!["true".into()], desktop_names: vec!["Olo".into()] }] },
                 Ok(Login::Begin { .. }) => {
                     let _ = tx.send(Heard::Begun);
-                    Event::Prompt { by: Way::Password, kind: PromptKind::Secret, text: "Password:".into() }
+                    Event::Prompt { login: None, by: Way::Password, kind: PromptKind::Secret, text: "Password:".into() }
                 }
-                Ok(Login::Answer { text: Some(text) }) => {
+                Ok(Login::Answer { text: Some(text), .. }) => {
                     let _ = tx.send(Heard::Answer(text));
                     continue;
                 }

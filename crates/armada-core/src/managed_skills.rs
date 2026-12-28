@@ -248,10 +248,14 @@ impl ArmadaEngine {
             Skill::List => return view(rows, vec![], None),
             Skill::Import { name, .. } | Skill::Update { name, .. } | Skill::Remove { name } | Skill::Show { name } | Skill::Assign { name, .. } | Skill::Reload { name } => name.clone(),
         };
-        if !valid_name(&name) || crate::skills::carried(true).iter().any(|s| s.name == name) {
+        if !valid_name(&name) {
             return Err(error("Choose a short skill name without path separators."));
         }
         let previous = rows.into_iter().find(|r| r.name == name);
+        // A project or host may have imported this name before Olo bundled it.
+        if crate::skills::carried(true).iter().any(|s| s.name == name) && !previous.as_ref().is_some_and(|row| matches!(row.origin, Origin::Imported { .. })) {
+            return Err(error("Olo already provides a skill with this name."));
+        }
         if previous.as_ref().is_some_and(|r| r.projects.len() > 1) && (agent || (selection.is_none() && !matches!(change, Skill::Show { .. } | Skill::Reload { .. }))) {
             return Err(error("Select the projects for this shared entry."));
         }

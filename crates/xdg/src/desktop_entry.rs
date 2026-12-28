@@ -6,6 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::experimental;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DesktopEntry {
     /// File stem, e.g. `org.gnome.Nautilus`.
@@ -20,6 +22,8 @@ pub struct DesktopEntry {
     pub terminal: bool,
     pub no_display: bool,
     pub startup_wm_class: Option<String>,
+    /// The X-Olo-Otalk marker survives a copy under another name.
+    pub otalk_launcher: bool,
     /// MIME types it opens (`MimeType=`).
     pub mime_types: Vec<String>,
     /// A program that must be there for it to run (`TryExec=`).
@@ -107,9 +111,17 @@ pub(crate) fn read_regular(path: &Path, follow: bool, limit: u64) -> std::io::Re
 }
 
 pub(crate) fn parse(path: &Path) -> Option<DesktopEntry> {
+    parse_with_otalk(path, experimental::otalk_enabled())
+}
+
+fn parse_with_otalk(path: &Path, enabled: bool) -> Option<DesktopEntry> {
+    let id = path.file_stem()?.to_string_lossy();
+    if !enabled && experimental::is_otalk_id(&id) {
+        return None;
+    }
     let (_, text) = read_regular(path, true, LARGEST).ok()?;
     let lang = std::env::var("LANG").ok().and_then(|l| l.split(['.', '_']).next().map(str::to_owned));
-    let mut e = DesktopEntry { id: path.file_stem()?.to_string_lossy().into_owned(), path: path.to_owned(), ..Default::default() };
+    let mut e = DesktopEntry { id: id.into_owned(), path: path.to_owned(), ..Default::default() };
     // The group a line is in: the entry's own, an action's (its index in
     // `actions`), or another's.
     enum Group {
@@ -168,12 +180,16 @@ pub(crate) fn parse(path: &Path) -> Option<DesktopEntry> {
                 "NoDisplay" => e.no_display = v == "true",
                 "Hidden" => hidden = v == "true",
                 "StartupWMClass" => e.startup_wm_class = Some(v),
+                "X-Olo-Otalk" => e.otalk_launcher = experimental::is_otalk_id(&v),
                 "MimeType" => e.mime_types = v.split(';').filter(|s| !s.is_empty()).map(str::to_owned).collect(),
                 "Actions" => listed = v.split(';').filter(|s| !s.is_empty()).map(str::to_owned).collect(),
                 _ if localized(k) => localized_name = Some(v),
                 _ => {}
             },
         }
+    }
+    if !enabled && e.is_otalk() {
+        return None;
     }
     if let Some(n) = localized_name {
         e.name = n;
@@ -202,10 +218,7 @@ pub(crate) fn parse(path: &Path) -> Option<DesktopEntry> {
     (is_app && !hidden && !e.name.is_empty()).then_some(e)
 }
 
-/// Every installed application, first definition of each id winning
-/// (user entries override system ones).
-/// [`all`], kept: read again only when an applications folder changed
-/// (one installed or removed); a look costs a few `stat`s.
+/// [`all`], refreshed when an applications folder or visibility changes.
 pub fn all_cached() -> std::sync::Arc<Vec<DesktopEntry>> {
     type Kept = olo_sync::Mutex<Option<(Vec<Option<std::time::SystemTime>>, std::sync::Arc<Vec<DesktopEntry>>)>>;
     static KEPT: std::sync::OnceLock<Kept> = std::sync::OnceLock::new();
@@ -221,13 +234,20 @@ pub fn all_cached() -> std::sync::Arc<Vec<DesktopEntry>> {
     fresh
 }
 
-/// When each applications folder last changed (an entry added, removed
-/// or replaced): what was read of them is good while these are the same.
+/// Folder modification times and a final stamp for changes in visibility.
+/// Enabling OTalk leaves the installed launcher files untouched.
 pub fn stamps() -> Vec<Option<std::time::SystemTime>> {
-    app_dirs().iter().map(|d| std::fs::metadata(d).and_then(|m| m.modified()).ok()).collect()
+    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_nanos(experimental::generation());
+    app_dirs().iter().map(|d| std::fs::metadata(d).and_then(|m| m.modified()).ok()).chain([Some(stamp)]).collect()
 }
 
 pub fn all() -> Vec<DesktopEntry> {
+    all_with_otalk(experimental::otalk_enabled())
+}
+
+/// Read installed apps for a settings snapshot supplied by the caller.
+/// The user's entries take precedence over system entries.
+pub fn all_with_otalk(enabled: bool) -> Vec<DesktopEntry> {
     let mut seen: HashMap<String, DesktopEntry> = HashMap::new();
     for dir in app_dirs() {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
@@ -238,7 +258,7 @@ pub fn all() -> Vec<DesktopEntry> {
                 if seen.contains_key(&id) {
                     continue;
                 }
-                if let Some(e) = parse(&p) {
+                if let Some(e) = parse_with_otalk(&p, enabled) {
                     seen.insert(id, e);
                 }
             }
@@ -252,7 +272,7 @@ pub fn all() -> Vec<DesktopEntry> {
 /// The entry for a Wayland app id: by file name, then by StartupWMClass,
 /// then case-insensitively by the id's last component.
 pub fn find(app_id: &str) -> Option<DesktopEntry> {
-    if app_id.is_empty() {
+    if app_id.is_empty() || !experimental::visible(app_id) {
         return None;
     }
     for dir in app_dirs() {
@@ -260,31 +280,45 @@ pub fn find(app_id: &str) -> Option<DesktopEntry> {
             return Some(e);
         }
     }
-    find_by_class(&all(), app_id).cloned()
+    find_by_class(&all(), app_id, experimental::otalk_enabled()).cloned()
 }
 
 /// As [`find`], among `entries` (from [`all`], kept: reading them all
 /// takes milliseconds) rather than on disk.
 pub fn find_among<'a>(entries: &'a [DesktopEntry], app_id: &str) -> Option<&'a DesktopEntry> {
-    if app_id.is_empty() {
+    find_among_with_otalk(entries, app_id, experimental::otalk_enabled())
+}
+
+/// Search a menu using the same setting it supplied to [`all_with_otalk`].
+pub fn find_among_with_otalk<'a>(entries: &'a [DesktopEntry], app_id: &str, enabled: bool) -> Option<&'a DesktopEntry> {
+    if app_id.is_empty() || !enabled && experimental::is_otalk_id(app_id) {
         return None;
     }
-    entries.iter().find(|e| e.id == app_id).or_else(|| find_by_class(entries, app_id))
+    entries.iter().find(|e| e.id == app_id && (enabled || !e.is_otalk())).or_else(|| find_by_class(entries, app_id, enabled))
 }
 
 /// The entry for `app_id` by StartupWMClass, then case-insensitively by
 /// the id's last component.
-fn find_by_class<'a>(entries: &'a [DesktopEntry], app_id: &str) -> Option<&'a DesktopEntry> {
+fn find_by_class<'a>(entries: &'a [DesktopEntry], app_id: &str, enabled: bool) -> Option<&'a DesktopEntry> {
     let lower = app_id.to_lowercase();
     let last = lower.rsplit('.').next().unwrap_or(&lower).to_owned();
+    let visible = |e: &DesktopEntry| enabled || !e.is_otalk();
     entries
         .iter()
-        .find(|e| e.startup_wm_class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(app_id)))
-        .or_else(|| entries.iter().find(|e| e.id.to_lowercase() == lower))
-        .or_else(|| entries.iter().find(|e| e.id.to_lowercase().rsplit('.').next() == Some(last.as_str())))
+        .find(|e| e.startup_wm_class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(app_id)) && visible(e))
+        .or_else(|| entries.iter().find(|e| e.id.to_lowercase() == lower && visible(e)))
+        .or_else(|| entries.iter().find(|e| e.id.to_lowercase().rsplit('.').next() == Some(last.as_str()) && visible(e)))
 }
 
 impl DesktopEntry {
+    pub fn is_otalk(&self) -> bool {
+        self.otalk_launcher || experimental::is_otalk_id(&self.id) || self.startup_wm_class.as_deref().is_some_and(experimental::is_otalk_id)
+    }
+
+    pub(crate) fn visible(&self) -> bool {
+        !self.is_otalk() || experimental::otalk_enabled()
+    }
+
     /// Its command line takes files or links (`%f`, `%F`, `%u`, `%U`): it
     /// can open one.
     pub fn takes_files(&self) -> bool {
@@ -300,6 +334,9 @@ impl DesktopEntry {
 
     /// The command line with field codes removed.
     pub fn command(&self) -> Option<String> {
+        if !self.visible() {
+            return None;
+        }
         let exec = self.exec.as_ref()?;
         let mut out = Vec::new();
         for part in exec.split_whitespace() {

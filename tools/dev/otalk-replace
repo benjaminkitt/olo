@@ -1,0 +1,248 @@
+#!/usr/bin/python3
+"""Interrupt Hours across a desktop reload in a disposable Olo session.
+
+Use the same debug build as tools/dev/otalk. The driver verifies the
+pending note, the installed grouping layer and the unedited records.
+Only the Hours process launched by this driver can receive a signal.
+"""
+
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import select
+import signal
+import tempfile
+import time
+
+
+dev = runpy.run_path(str(Path(__file__).with_name("otalk")))
+PROGRAM, ROOT = dev["PROGRAM"], dev["ROOT"]
+CASES = ("reload", "no-handoff", "truncated", "before-claim", "after-claim", "after-frame", "disk-fallback", "disk-error")
+
+
+def check(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def until(predicate, what, delay=.02):
+    end = time.monotonic() + 35
+    while time.monotonic() < end:
+        if predicate():
+            return
+        time.sleep(delay)
+    raise TimeoutError(f"Timed out waiting for {what}.")
+
+
+def note(nodes):
+    return next((n for n in nodes if n["role"] == "TextInput" and n.get("name") == "Note"), None)
+
+
+def check_snapshot(snapshot, revision):
+    state = snapshot["state"]
+    check(snapshot["window"] == 1 and snapshot["version"] == 1 and snapshot["revision"] == revision,
+          "The saved window has a different identity or revision.")
+    check(state["selected"] == "thursday" and state["grouping"] == "Project"
+          and state["monday"] == "2026-12-21" and state["draft"]["project"] == "Ferry",
+          "The note no longer belongs to Thursday’s entry in the grouped week.")
+    return state["draft"]["note"]
+
+
+class Replacement(dev["Session"]):
+    def saved(self):
+        check(self.draft.stat().st_mode & 0o777 == 0o600, "The window draft is not private.")
+        return check_snapshot(json.loads(self.draft.read_text()), self.revision)
+
+    def records(self, label):
+        path = self.scratch / f"{label}.json"
+        self.cli("backup", path)
+        return json.loads(path.read_text())["records"]
+
+    def app(self):
+        # Open the pidfd first. The numeric PID can be reused after exit.
+        fd = os.pidfd_open(self.pid)
+        try:
+            proc = Path(f"/proc/{self.pid}")
+            command = (proc / "cmdline").read_bytes().split(b"\0")
+            check((proc / "exe").samefile(PROGRAM)
+                  and command[1:] == [b"--profile", os.fsencode(self.profile), b"open", b"hours", b""],
+                  "The process does not belong to this disposable Hours profile.")
+            return os.fdopen(fd, "rb")
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def stop_app(self, handle, *, crash):
+        end = select.poll()
+        end.register(handle, select.POLLIN)
+        if crash:
+            signal.pidfd_send_signal(handle.fileno(), signal.SIGKILL)
+        else:
+            check(self.menu(invoke="close")["ok"], "Hours declined the close command.")
+        check(end.poll(25_000), "Hours did not exit.")
+
+    def close(self):
+        with self.app() as handle:
+            self.stop_app(handle, crash=False)
+
+    def open(self):
+        started = self.kit("run", "otalk", "--profile", self.profile, "open", "hours")
+        self.pid = int(started.split()[-1])
+        return self.ready()
+
+    def ready(self, previous=None):
+        def grouped(nodes):
+            totals = {n.get("name"): n.get("value") for n in nodes}
+            return (note(nodes) and totals.get("Atlas total") == "3 h 30"
+                    and totals.get("Ferry total") == "3 h 15" and totals.get("Week total") == "6 h 45")
+        window, nodes = self.wait(grouped, previous_server=previous)
+        until(lambda: not self.starting.exists(), "the first frame to clear the startup marker")
+        return window, note(nodes)
+
+    def type_note(self, window, field, text):
+        bounds = window["content"]
+        self.kit("click", round(bounds["x"] + field["x"] + field["width"] / 2),
+                 round(bounds["y"] + field["y"] + field["height"] / 2))
+        self.wait(lambda nodes: note(nodes) and note(nodes).get("focused"))
+        self.kit("key", 29, 30)
+        self.ipc("insert_text", text=text)
+        self.wait(lambda nodes: note(nodes) and note(nodes).get("value") == text)
+
+        # Queue another action behind the edit. Once both commands finish
+        # the worker has accepted the new note and the window has drawn it.
+        for command, label in [("choose", "Done"), ("done", "Choose…")]:
+            check(self.menu(invoke=f"otalk:{command}")["ok"], f"Hours declined {command}.")
+            self.wait(lambda nodes: any(n.get("name") == label and n["role"] == "Button" for n in nodes))
+        self.wait(lambda nodes: note(nodes) and note(nodes).get("value") == text)
+
+    @contextlib.contextmanager
+    def blocked(self, case, path):
+        # Hold the new process before the kit claims and removes its file.
+        with (self.profile / ".run/launch-hours").open("rb") as launch, contextlib.ExitStack() as cleanup:
+            fcntl.flock(launch, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if case == "no-handoff":
+                path.mkdir()
+                cleanup.callback(path.rmdir)
+            if case in ("disk-error", "disk-fallback"):
+                folder = self.draft.parent
+                mode = folder.stat().st_mode & 0o777
+                folder.chmod(0o500)
+                cleanup.callback(folder.chmod, mode)
+                check(not os.access(folder, os.W_OK), "Run this probe as an ordinary user.")
+            # The old image holds the host lock until exec. The next image
+            # needs launch-hours before it can register as the new host.
+            with (self.profile / ".run/host-0-hours").open("rb") as host:
+                def released():
+                    try:
+                        fcntl.flock(host, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        return False
+                    return True
+
+                check(not released(), "Hours did not own the host lock before reload.")
+                self.kit("reload")
+                until(released, "Hours to release the old host lock")
+            yield
+
+    def exercise(self, number, case):
+        old = self.saved()
+        previous = self.draft.read_bytes()
+        window, field = self.open()
+        check(field["value"] == old, "The pre-existing window draft did not reopen.")
+        latest = f"Pier {number}, {case}"
+        self.type_note(window, field, latest)
+        runtime = self.scratch / "run"
+        check(Path(self.desktop()["XDG_RUNTIME_DIR"]) == runtime, "Expected a private runtime directory.")
+        handoff = runtime / f"olo-restore-{self.pid}.json"
+        server = self.server_pid()
+        check(server and not handoff.exists(), "The desktop or handoff path is stale.")
+        with self.app() as handle:
+            with self.blocked(case, handoff):
+                disk = self.saved()
+                check(disk in (old, latest), "A partial draft replaced the old note.")
+                if case in ("disk-error", "disk-fallback"):
+                    check(self.draft.read_bytes() == previous, "A failed save changed the prior snapshot.")
+                if case != "no-handoff":
+                    [encoded] = json.loads(handoff.read_text())
+                    captured = check_snapshot(json.loads(encoded), self.revision)
+                    check(captured == latest, f"The handoff captured {captured!r} instead of {latest!r}.")
+                if case == "truncated":
+                    handoff.write_bytes(handoff.read_bytes()[:10])
+                if case in ("before-claim", "disk-error"):
+                    self.stop_app(handle, crash=True)
+            if case == "after-claim":
+                until(lambda: not handoff.exists(), "the kit to claim the handoff", delay=.001)
+                self.stop_app(handle, crash=True)
+                check(self.starting.is_file(), "Hours had already acknowledged its first frame.")
+            elif case in ("reload", "no-handoff", "truncated", "after-frame", "disk-fallback"):
+                _, shown = self.ready(server)
+                check(not handoff.exists(), "Hours left a claimed handoff in the runtime directory.")
+                if case == "after-frame":
+                    check(shown["value"] == latest, "The replacement did not show the new note.")
+                    self.stop_app(handle, crash=True)
+        if case in ("before-claim", "after-claim", "after-frame", "disk-error"):
+            until(lambda: self.server_pid() not in (None, server), "the new compositor")
+            _, shown = self.open()
+        recovered = shown["value"]
+        check(recovered in (old, latest), "A partial note reached the new window.")
+        self.close()
+        check(self.saved() == recovered, "A normal close lost the recovered note.")
+        status = self.cli("status", "hours")
+        check(status["revision"] == self.revision and status["layers"] == ["weekly-totals"] and not status["disabled"],
+              "The active Hours revision or its layer changed.")
+        check(self.records(case) == self.before, "The draft wrote through to a shared record.")
+        expected = old if case == "disk-error" else latest
+        checkpoint = old if case in ("disk-error", "disk-fallback") else latest
+        return dict(case=case, prior=old, typed=latest, disk_at_replacement=disk, reopened=recovered,
+                    expected=expected, passed=recovered == expected and disk == checkpoint)
+
+    def run_cases(self, cases):
+        self.env.pop("OLO_RESTORE", None)
+        self.env.pop("OLO_RESTARTED", None)
+        self.env["OLO_DATA"] = str(ROOT / "data")
+        self.cli("init", "atlas")
+        self.cli("layer", "hours", "add", ROOT / "data/otalk/layers/weekly-totals.otalk")
+        self.revision = self.cli("status", "hours")["revision"]
+        self.hours = self.profile / "hours"
+        self.draft = self.hours / "window-drafts/window-1.json"
+        self.starting = self.hours / "starting.json"
+        self.before = self.records("original")
+        results = []
+        with PROGRAM.open("rb") as binary:
+            report = dict(host=hashlib.file_digest(binary, "sha256").hexdigest(), revision=self.revision, results=results)
+        try:
+            self.kit("start", "2560x1600", "--session", "--owner", os.getpid())
+            self.type_note(*self.open(), "Last ordinary close")
+            self.close()
+            check(self.saved() == "Last ordinary close", "The baseline draft was not saved.")
+            for number, case in enumerate(cases, 1):
+                row = self.exercise(number, case)
+                results.append(row)
+                print(json.dumps(row), flush=True)
+                (self.out / "results.json").write_text(json.dumps(report, indent=2))
+        finally:
+            self.kit("stop")
+        check(all(row["passed"] for row in results), "A replacement did not preserve its checkpoint or note. See results.json.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", action="append", choices=CASES)
+    args = parser.parse_args()
+    if args.case and len(set(args.case)) != len(args.case):
+        parser.error("Choose each case at most once.")
+    os.umask(0o077)
+    root = os.environ.get("OTWORK", "/var/tmp")
+    out = Path(tempfile.mkdtemp(prefix="otalk-replace-", dir=root))
+    print(f"Recording in {out}", flush=True)
+    with tempfile.TemporaryDirectory(prefix="rp", dir=root) as scratch:
+        Replacement(Path(scratch), out).run_cases(args.case or CASES)
+
+
+if __name__ == "__main__":
+    main()

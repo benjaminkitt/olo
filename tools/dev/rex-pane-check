@@ -11,7 +11,7 @@ app's own test of its socket has no pane: what the two programs do
 together shows only here. (It is how the Rex server's window was found
 standing at "Asking Olo Rex Client…": the pane never asked for the page.)
 Run it when the pane's Hosts, `rex_live`, the manage socket or the app's
-side of it change. Needs the dev builds: jato build -p olo-rex
+side of it change. Needs the dev builds: tools/dev/dev-build -p olo-rex
 -p olo-preferences -p app_server. About a minute.
 
   1. the app's own command (Manage Host…, at a tab) opens Preferences at

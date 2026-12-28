@@ -1,0 +1,168 @@
+check pantry.recipes "Read a recipe in a tile without adding it to the shopping list." {
+    resize(330, 207)
+    expect screen.has("View Recipe")
+    expect !screen.has("shopping")
+    click("View Recipe")
+    expect screen.checked("Lemon couscous")
+    expect screen.text("Time") == "10 min"
+    expect screen.text("Instant couscous for Lemon couscous") == "1 cup"
+    click("Spiced pita chips")
+    expect screen.text("Method").contains("375°F")
+    expect screen.text("Pita bread for Spiced pita chips") == "2 rounds"
+    resize(1280, 800)
+    expect !screen.checked("recipe-chips")
+    expect screen.has("Directions")
+    click("Shopping List")
+    expect screen.has("Choose a recipe to start your list.")
+    resize(408, 204)
+    click("Recipes")
+    click("View Recipe")
+    expect screen.checked("Spiced pita chips")
+}
+
+check pantry.recipes "Keep the newly chosen recipe when the window shrinks." {
+    resize(1280, 800)
+    click("View Recipe")
+    click("servings-couscous/increase")
+    click("Spiced pita chips", at: 2)
+    expect screen.text("Method").contains("375°F")
+    resize(330, 207)
+    expect screen.text("Method").contains("375°F")
+}
+
+check pantry.scale "Scale a recipe from one serving to twelve and reopen it." {
+    click("recipe-hummus")
+    for i in 0..<3 { click("servings-hummus/decrease") }
+    expect screen.text("servings-hummus") == "1"
+    expect screen.text("Cooked chickpeas amount") == "3/8 cup"
+    expect screen.text("Olive oil amount") == "1/2 tbsp"
+    click("View Recipe")
+    expect screen.text("yield") == "1 serving"
+    expect screen.text("Olive oil for Garlic hummus") == "1/2 tbsp"
+    expect screen.text("Fine salt for Garlic hummus") == "1/8 tsp"
+    expect screen.text("Garlic for Garlic hummus") == "1/4 clove"
+    for i in 0..<2 { click("servings-hummus/increase") }
+    expect screen.text("Cooked chickpeas for Garlic hummus") == "1 1/8 cups"
+    for i in 0..<9 { click("servings-hummus/increase") }
+    expect screen.text("Garlic for Garlic hummus") == "3 cloves"
+    restart()
+    expect screen.text("servings-hummus") == "12"
+    expect screen.text("Cooked chickpeas amount") == "4 1/2 cups"
+    expect screen.text("servings-salad") == "2"
+}
+
+check pantry.shopping "Combine common ingredients and drop the ones no recipe needs." {
+    click("Chickpea salad")
+    click("Garlic hummus")
+    expect screen.text("Progress") == "0 of 10 checked"
+    expect screen.count("Cooked chickpeas") == 1
+    expect screen.text("Cooked chickpeas amount") == "3 cups"
+    expect screen.text("Lemon juice amount") == "3 tbsp"
+    expect screen.text("Fine salt amount") == "3/4 tsp"
+    click("Chickpea salad")
+    expect screen.text("Progress") == "0 of 7 checked"
+    expect screen.text("Cooked chickpeas amount") == "1 1/2 cups"
+    expect !screen.has("Cherry tomatoes")
+    click("Garlic hummus")
+    expect screen.has("empty")
+    expect !screen.has("Cooked chickpeas")
+    click("Honey yogurt")
+    click("Mint yogurt dip")
+    expect screen.text("Greek yogurt amount") == "2 1/2 cups"
+    expect screen.text("Chopped mint amount") == "6 tsp"
+}
+
+check pantry.check "Keep the amounts on hand as the list grows and shrinks." {
+    click("Lemon couscous")
+    click("Vegetable broth")
+    click("Olive oil")
+    expect screen.text("Progress") == "2 of 6 checked"
+    click("Chickpea salad")
+    expect screen.checked("Vegetable broth")
+    expect !screen.checked("Olive oil")
+    expect screen.text("Olive oil amount") == "2 tbsp more, have 2 tbsp"
+    click("Olive oil")
+    click("Chickpea salad")
+    expect screen.checked("Olive oil")
+    click("Chickpea salad")
+    expect screen.checked("Olive oil")
+    click("servings-couscous/increase")
+    resize(330, 207)
+    click("Shopping List")
+    expect screen.text("Olive oil amount") == "1/2 tbsp more, have 4 tbsp"
+    restart()
+    expect screen.text("Vegetable broth amount") == "1/4 cup more, have 1 cup"
+    expect screen.text("Progress") == "0 of 10 checked"
+    click("Vegetable broth")
+    expect screen.text("Vegetable broth amount") == "1 1/4 cups"
+    click("Vegetable broth")
+    click("Recipes")
+    expect screen.checked("Chickpea salad")
+    click("servings-couscous/decrease")
+    click("Shopping List")
+    expect !screen.checked("Vegetable broth")
+    expect screen.checked("Olive oil")
+}
+
+check pantry.check "Finish shopping, reopen the list and undo a checkmark." {
+    click("Spiced pita chips")
+    for item in ["Pita bread", "Fine salt", "Smoked paprika", "Olive oil"] { click(item) }
+    expect screen.has("Nothing left to buy")
+    restart()
+    expect screen.text("Progress") == "4 of 4 checked"
+    click("Spiced pita chips")
+    expect screen.has("empty")
+    click("Spiced pita chips")
+    expect screen.checked("Pita bread")
+    click("Pita bread")
+    expect !screen.has("Nothing left to buy")
+    expect screen.text("Progress") == "3 of 4 checked"
+    expect screen.text("Pita bread amount") == "2 rounds"
+}
+
+check pantry.check "Keep checked amounts with an empty list and apply them to the next list." {
+    click("Lemon couscous")
+    click("Olive oil")
+    click("Chickpea salad")
+    click("servings-couscous/increase")
+    restart()
+    expect screen.text("Olive oil amount") == "2 1/2 tbsp more, have 2 tbsp"
+    click("Olive oil")
+    click("Lemon couscous")
+    click("Chickpea salad")
+    restart()
+    expect screen.has("empty")
+    click("View Recipe")
+    expect screen.text("Method").contains("Halve the tomatoes")
+    click("back-to-list")
+    click("Lemon couscous")
+    click("Chickpea salad")
+    expect screen.checked("Olive oil")
+    click("servings-salad/increase")
+    expect screen.text("Olive oil amount") == "1 tbsp more, have 4 1/2 tbsp"
+    click("Olive oil")
+    click("Olive oil")
+    restart()
+    expect !screen.checked("Olive oil")
+    expect screen.text("Olive oil amount") == "5 1/2 tbsp"
+}
+
+check pantry.reset "Cancel a reset and confirm it on the second try." {
+    click("servings-yogurt/increase")
+    click("Mint yogurt dip")
+    click("Greek yogurt")
+    resize(330, 207)
+    click("Reset")
+    expect screen.has("Reset Pantry?")
+    click("Cancel")
+    expect screen.checked("Greek yogurt")
+    click("Reset")
+    click("confirm-reset/accept")
+    resize(1280, 800)
+    restart()
+    expect screen.has("empty")
+    expect !screen.checked("Mint yogurt dip")
+    expect screen.text("servings-yogurt") == "2"
+    click("Mint yogurt dip")
+    expect !screen.checked("Greek yogurt")
+}

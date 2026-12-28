@@ -20,6 +20,12 @@ pub struct Node {
     pub focused: bool,
     pub checked: Option<bool>,
     pub selected: Option<bool>,
+    /// Zero-based position in the full list. On the focused list itself
+    /// this is the active row, independent of the selection.
+    pub row: Option<usize>,
+    pub rows: Option<usize>,
+    /// The list is still waiting for the requested row.
+    pub busy: bool,
     /// A menu item standing for a minimized window.
     pub minimized: bool,
     /// What it was painted in: what shows of it.

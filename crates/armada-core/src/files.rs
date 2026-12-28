@@ -25,6 +25,7 @@ use sha2::Digest as _;
 use super::ArmadaEngine;
 use super::access::Who;
 use super::runs::HeldDir;
+use crate::db::StoredAgent;
 
 #[path = "pin_files.rs"]
 pub(crate) mod pin_files;
@@ -207,7 +208,7 @@ pub fn serve(engine: &ArmadaEngine, said: &str, mut reader: BufReader<UnixStream
     let last = match serde_json::from_str::<FileHeader>(said) {
         Err(e) => Some(FileAnswer::refused("bad_header", format!("not a file's header: {e}"))),
         Ok(header) => match (header.ask, principal) {
-            (FileAsk::Put { tree_id, handle, name, size, confirms }, Principal::Operator) if people => put(engine, &tree_id, &handle, &name, size, confirms, header.user.as_ref(), &mut reader, &mut out),
+            (FileAsk::Put { tree_id, handle, agent_id, name, size, confirms }, Principal::Operator) if people => put(engine, &tree_id, &handle, agent_id.as_deref(), &name, size, confirms, header.user.as_ref(), &mut reader, &mut out),
             (FileAsk::Get { tree_id, item_id }, Principal::Operator) if people => get(engine, &tree_id, &item_id, &mut out),
             // (An agent's: a file on a pin of its own, or its project's where it is the lead.)
             (FileAsk::Get { tree_id, item_id }, Principal::Agent { .. }) => pin_files::get(engine, principal, &tree_id, &item_id, &mut out),
@@ -249,13 +250,17 @@ fn say(out: &mut UnixStream, answer: &FileAnswer) {
     }
 }
 
-/// A person's file put in agent `handle`'s own folder: the last answer; none where the app,
-/// which `confirms`, ended the stream before saying it had the path (the file taken away).
+/// A person's file put in agent `handle`'s own folder (`agent_id`: that one's alone, not one
+/// made in its name since): the last answer; none where the app, which `confirms`, ended the
+/// stream before saying it had the path (the file taken away).
 #[allow(clippy::too_many_arguments)]
-fn put(engine: &ArmadaEngine, tree_id: &str, handle: &str, name: &str, size: u64, confirms: bool, user: Option<&UserIdentity>, reader: &mut BufReader<UnixStream>, out: &mut UnixStream) -> Option<FileAnswer> {
+fn put(engine: &ArmadaEngine, tree_id: &str, handle: &str, agent_id: Option<&str>, name: &str, size: u64, confirms: bool, user: Option<&UserIdentity>, reader: &mut BufReader<UnixStream>, out: &mut UnixStream) -> Option<FileAnswer> {
     let Ok(agent) = engine.db.get_agent(tree_id, handle) else {
         return Some(FileAnswer::refused("no_agent", format!("`{handle}` isn’t an agent of `{tree_id}`")));
     };
+    if let Err((code, why)) = still_it(&agent, agent_id) {
+        return Some(FileAnswer::refused(&code, why));
+    }
     if agent.lineage.read_only_fork {
         return Some(FileAnswer::refused("fork_read_only", format!("{handle} is a read-only fork: nothing is pasted into it")));
     }
@@ -635,12 +640,12 @@ pub(crate) fn request(engine: &ArmadaEngine, caller: &CallerContext, req: Reques
         }
         Request::PastedList { tree_id, handle } => {
             person(&who)?;
-            let folder = pasted_folder(engine, &tree_id, &handle)?;
+            let folder = pasted_folder(engine, &tree_id, &handle, None)?;
             Ok(pasted_list(engine, &tree_id, folder.as_ref()))
         }
-        Request::PastedRemove { tree_id, handle, names, all } => {
+        Request::PastedRemove { tree_id, handle, agent_id, names, all } => {
             person(&who)?;
-            let folder = pasted_folder(engine, &tree_id, &handle)?;
+            let folder = pasted_folder(engine, &tree_id, &handle, agent_id.as_deref())?;
             let going: Vec<String> = match &folder {
                 None if all || names.is_empty() => Vec::new(),
                 None => return Err(("no_file".into(), format!("nothing was pasted into {handle}"))),
@@ -656,13 +661,19 @@ pub(crate) fn request(engine: &ArmadaEngine, caller: &CallerContext, req: Reques
                     names
                 }
             };
-            if let Some(folder) = &folder {
-                for name in &going {
-                    unlink(folder, name);
+            let (mut gone, mut stay) = (Vec::new(), Vec::new());
+            for name in going {
+                match folder.as_ref().map_or(Ok(()), |folder| remove_at(folder, &name, 0)) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => stay.push((name, e)),
+                    _ => gone.push(name),
                 }
             }
-            if !going.is_empty() {
-                let _ = engine.db.record_audit(caller.user.as_ref(), "pasted_remove", &format!("{tree_id}/{handle}"), serde_json::json!({ "names": going }));
+            if !gone.is_empty() {
+                let _ = engine.db.record_audit(caller.user.as_ref(), "pasted_remove", &format!("{tree_id}/{handle}"), serde_json::json!({ "names": gone }));
+            }
+            if let [(name, why), more @ ..] = &stay[..] {
+                let more = if more.is_empty() { String::new() } else { format!(" and {} more", more.len()) };
+                return Err(("not_removed".into(), format!("couldn’t remove “{}”{more} from {handle}’s folder of files: {why}", f::shown_name(name))));
             }
             Ok(pasted_list(engine, &tree_id, folder.as_ref()))
         }
@@ -678,10 +689,19 @@ fn person(who: &Who) -> Result<(), (String, String)> {
     }
 }
 
-/// Agent `handle`'s folder of what people pasted, held (none where nothing was ever pasted,
-/// or its run began before the daemon took files); or why not.
-fn pasted_folder(engine: &ArmadaEngine, tree_id: &str, handle: &str) -> Result<Option<HeldDir>, (String, String)> {
-    let agent = engine.db.get_agent(tree_id, handle).map_err(|_| ("no_agent".to_owned(), format!("`{handle}` isn’t an agent of `{tree_id}`")))?;
+/// Refused where `agent_id` is given and `agent`, which has the name now, is another.
+fn still_it(agent: &StoredAgent, agent_id: Option<&str>) -> Result<(), (String, String)> {
+    if agent_id.is_some_and(|id| id != agent.agent_id) { Err(crate::db::DbError::AgentLeft.refusal()) } else { Ok(()) }
+}
+
+/// Agent `handle`'s folder of what people pasted (`agent_id`: that one's alone, not one made
+/// in its name since), held (none where nothing was ever pasted, or its run began before the
+/// daemon took files); or why not.
+fn pasted_folder(engine: &ArmadaEngine, tree_id: &str, handle: &str, agent_id: Option<&str>) -> Result<Option<HeldDir>, (String, String)> {
+    // (`no_agent` where there is none, never where it can't be read: whoever asked for a file to
+    // be taken away has it as gone with its agent.)
+    let agent = engine.db.agent_there(tree_id, handle).map_err(|e| e.refusal())?.ok_or_else(|| ("no_agent".to_owned(), format!("`{handle}` isn’t an agent of `{tree_id}`")))?;
+    still_it(&agent, agent_id)?;
     match agent_files_dir(engine, &agent.agent_id).filter(|d| d.is_dir()) {
         None => Ok(None),
         Some(dir) => HeldDir::open(&dir).map(Some).map_err(|e| ("files_folder".to_owned(), format!("{handle}’s folder of files: {e}"))),
@@ -1156,7 +1176,7 @@ pub(super) mod tests {
 
     /// `bytes` put in agent `handle`'s folder as `name`, by a person: the last answer.
     fn put(eng: &Arc<ArmadaEngine>, handle: &str, name: &str, bytes: &[u8]) -> FileAnswer {
-        let (mut out, mut answers, first) = ask(eng, Principal::Operator, FileAsk::Put { tree_id: "t".into(), handle: handle.into(), name: name.into(), size: bytes.len() as u64, confirms: false });
+        let (mut out, mut answers, first) = ask(eng, Principal::Operator, FileAsk::Put { tree_id: "t".into(), handle: handle.into(), agent_id: None, name: name.into(), size: bytes.len() as u64, confirms: false });
         if !first.ok {
             return first;
         }
@@ -1193,7 +1213,7 @@ pub(super) mod tests {
         assert_eq!(put(&eng, "w", persian, b"x").path, Some(folder.join(persian).to_string_lossy().into_owned()));
 
         // (One that ends early: refused, and nothing of it left.)
-        let (mut out, mut answers, first) = ask(&eng, Principal::Operator, FileAsk::Put { tree_id: "t".into(), handle: "w".into(), name: "cut.bin".into(), size: 10, confirms: false });
+        let (mut out, mut answers, first) = ask(&eng, Principal::Operator, FileAsk::Put { tree_id: "t".into(), handle: "w".into(), agent_id: None, name: "cut.bin".into(), size: 10, confirms: false });
         assert!(first.ok, "{first:?}");
         out.write_all(b"abc").unwrap();
         out.shutdown(std::net::Shutdown::Write).unwrap();
@@ -1206,7 +1226,8 @@ pub(super) mod tests {
 
     /// Nothing is put for a read-only fork, nor for a run that can't see its folder (one
     /// started before the daemon took files: it says to restart it), nor by an agent, nor
-    /// past the folder's room; nor sent by a read-only fork. Each says why, before a byte.
+    /// past the folder's room, nor for another agent of the name than the one it is meant for;
+    /// nor sent by a read-only fork. Each says why, before a byte.
     /// An agent never started is put its file, in a folder made for its first run (it was
     /// told to restart, so a message with files to it was never sent).
     #[test]
@@ -1231,9 +1252,12 @@ pub(super) mod tests {
         refused(put(&eng, "w-fork", "a.txt", b"x"), "fork_read_only");
         assert!(refused(put(&eng, "old", "a.txt", b"x"), "restart_to_paste").contains("restart it"));
         assert!(super::agent_files_dir(&eng, &old).is_some_and(|d| !d.exists()), "the folder of a run that can't see it was made");
-        let by_agent = ask(&eng, agent(&eng, "w"), FileAsk::Put { tree_id: "t".into(), handle: "w".into(), name: "a.txt".into(), size: 1, confirms: false }).2;
+        let by_agent = ask(&eng, agent(&eng, "w"), FileAsk::Put { tree_id: "t".into(), handle: "w".into(), agent_id: None, name: "a.txt".into(), size: 1, confirms: false }).2;
         refused(by_agent, "forbidden");
-        let past = ask(&eng, Principal::Operator, FileAsk::Put { tree_id: "t".into(), handle: "w".into(), name: "big".into(), size: f::AGENT_FILES_MAX + 1, confirms: false }).2;
+        // (Meant for the agent that had the name before.)
+        let meant = ask(&eng, Principal::Operator, FileAsk::Put { tree_id: "t".into(), handle: "w".into(), agent_id: Some("removed".into()), name: "a.txt".into(), size: 1, confirms: false }).2;
+        refused(meant, "agent_left");
+        let past = ask(&eng, Principal::Operator, FileAsk::Put { tree_id: "t".into(), handle: "w".into(), agent_id: Some(id.clone()), name: "big".into(), size: f::AGENT_FILES_MAX + 1, confirms: false }).2;
         assert!(refused(past, "full").contains("doesn’t fit"));
         let fork_send = ask(&eng, agent(&eng, "w-fork"), FileAsk::Send { name: "a.txt".into(), size: 1, note: String::new(), pin: None, file: false }).2;
         refused(fork_send, "fork_read_only");
@@ -1345,7 +1369,7 @@ pub(super) mod tests {
                 let _ = ended.send(());
             });
             let mut out = ours.try_clone().unwrap();
-            let put = FileAsk::Put { tree_id: "t".into(), handle: "w".into(), name: name.into(), size: 3, confirms: true };
+            let put = FileAsk::Put { tree_id: "t".into(), handle: "w".into(), agent_id: None, name: name.into(), size: 3, confirms: true };
             let header = serde_json::to_string(&FileHeader { ask: put, user: None }).unwrap();
             out.write_all(format!("{} {header}\n", f::FILES_HEADER).as_bytes()).unwrap();
             let mut answers = BufReader::new(ours);
@@ -1482,7 +1506,7 @@ pub(super) mod tests {
         let mut got = listed(asked(Principal::Operator, list()));
         got.sort();
         assert_eq!(got, [("a.txt".to_owned(), 3), ("b.txt".to_owned(), 2)]);
-        let rm = |names: &[&str], all: bool| Request::PastedRemove { tree_id: "t".into(), handle: "b".into(), names: names.iter().map(|n| n.to_string()).collect(), all };
+        let rm = |names: &[&str], all: bool| Request::PastedRemove { tree_id: "t".into(), handle: "b".into(), agent_id: None, names: names.iter().map(|n| n.to_string()).collect(), all };
         for who in [agent(&eng, "b"), agent(&eng, "lead")] {
             assert_eq!(asked(who.clone(), list()).error_code.as_deref(), Some("forbidden"));
             assert_eq!(asked(who, rm(&[], true)).error_code.as_deref(), Some("forbidden"));
@@ -1494,6 +1518,58 @@ pub(super) mod tests {
         assert!(listed(asked(Principal::Operator, rm(&[], true))).is_empty());
         assert!(names(&folder).is_empty());
         assert!(folder.parent().unwrap().join("beside.txt").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A pasted file that can't be removed is said to be there still, and what couldn't be asked
+    /// is never said to be an agent that isn't there: whoever is told that has the file as gone.
+    /// (Fault: files left on the host, the person told that nothing of theirs is.)
+    #[test]
+    fn a_pasted_file_that_stays_is_said_to() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (eng, dir) = test_engine();
+        add(&eng, "lead", None);
+        let id = add(&eng, "b", Some("lead"));
+        assert!(put(&eng, "b", "a.txt", b"aaa").ok && put(&eng, "b", "b.txt", b"bb").ok);
+        let folder = super::agent_files_dir(&eng, &id).unwrap();
+        let remove = |names: &[&str]| {
+            let request = Request::PastedRemove { tree_id: "t".into(), handle: "b".into(), agent_id: Some(id.clone()), names: names.iter().map(|n| n.to_string()).collect(), all: names.is_empty() };
+            eng.handle(RpcEnvelope { id: 5, caller: CallerContext::operator(), request })
+        };
+        let mode = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o500);
+        for (asked, said) in [(&["a.txt"][..], "“a.txt” from b’s"), (&[], " and 1 more from b’s")] {
+            let reply = remove(asked);
+            assert!(!reply.ok && reply.error_code.as_deref() == Some("not_removed") && reply.error.as_deref().is_some_and(|why| why.contains(said)), "{reply:?}");
+        }
+        mode(0o700);
+        assert_eq!(names(&folder), ["a.txt", "b.txt"]);
+        crate::db::AGENT_READS_FAIL.set(1);
+        let reply = remove(&["a.txt"]);
+        crate::db::AGENT_READS_FAIL.set(0);
+        assert_eq!(reply.error_code.as_deref(), Some("busy"), "{reply:?}");
+        assert!(remove(&["a.txt"]).ok && names(&folder) == ["b.txt"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A file taken away from an agent by its id is never one of another made in its name,
+    /// which can have one of the same name: that one's goes by its own. (Fault: a person's file
+    /// for the new agent deleted as a message to the old one is given up.)
+    #[test]
+    fn an_agents_file_is_never_taken_from_the_next_of_its_name() {
+        let (eng, dir) = test_engine();
+        add(&eng, "lead", None);
+        let was = add(&eng, "b", Some("lead"));
+        assert!(put(&eng, "b", "report.txt", b"the old one's").ok);
+        let asked = |request: Request| eng.handle(RpcEnvelope { id: 5, caller: CallerContext::operator(), request });
+        assert!(asked(Request::AgentPrune { tree_id: "t".into(), handle: "b".into(), agent_id: None }).ok);
+        let now = add(&eng, "b", Some("lead"));
+        assert!(put(&eng, "b", "report.txt", b"the new one's").ok);
+        let folder = super::agent_files_dir(&eng, &now).unwrap();
+        let take = |id: &str| asked(Request::PastedRemove { tree_id: "t".into(), handle: "b".into(), agent_id: Some(id.into()), names: vec!["report.txt".into()], all: false });
+        assert_eq!(take(&was).error_code.as_deref(), Some("agent_left"));
+        assert_eq!(std::fs::read(folder.join("report.txt")).unwrap(), b"the new one's");
+        assert!(take(&now).ok && names(&folder).is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 

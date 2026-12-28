@@ -3,8 +3,13 @@
 //! nowhere reaches the journal's socket (a stand-in's here).
 
 use std::{
+    fs::Permissions,
     io::Read as _,
-    os::unix::{net::UnixListener, process::CommandExt as _, process::ExitStatusExt as _},
+    os::unix::{
+        fs::{PermissionsExt as _, symlink},
+        net::UnixListener,
+        process::{CommandExt as _, ExitStatusExt as _},
+    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -41,6 +46,7 @@ fn child() {
             std::ptr::write_volatile(std::ptr::null_mut::<u8>().wrapping_add(16), 1);
         },
         "abort" => std::process::abort(),
+        "where" => println!("reports go to {}", olo_crash::dir().display()),
         "wait" => {
             println!("waiting");
             std::thread::sleep(std::time::Duration::from_secs(30));
@@ -99,6 +105,201 @@ fn reports(state: &Path) -> Vec<String> {
 
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+
+/// What says where reports go.
+const PLACES: [&str; 4] = ["XDG_STATE_HOME", "HOME", "XDG_RUNTIME_DIR", "OLO_CRASH_SHARED"];
+
+/// The child told `how`, with only `env` to say where its reports go.
+fn child_in(how: &str, env: &[(&str, &Path)]) -> Command {
+    let mut c = Command::new(std::env::current_exe().unwrap());
+    c.args(["--exact", "child", "--nocapture", "--test-threads", "1"]).env("OLO_CRASH_CHILD", how).stderr(Stdio::null());
+    for name in PLACES {
+        c.env_remove(name);
+    }
+    c.envs(env.iter().copied());
+    c
+}
+
+/// The child crashed in each of the two ways a report is written: by the
+/// panic hook ("panic") and by the signal handler ("segv"). Each has a
+/// scratch folder of its own for `env`'s names, with a private `run` in
+/// it and what `before` makes there. `after` says what the crash left.
+/// `shared` in it stands for /var/tmp, which no test writes to.
+fn both_ways<T>(env: &[(&str, String)], before: impl Fn(&Path), after: impl Fn(&Path) -> T) -> [(&'static str, T); 2] {
+    ["panic", "segv"].map(|how| {
+        let scratch = test_dir::new("olo-crash-place-");
+        let root = scratch.path();
+        folder(&root.join("run"), 0o700);
+        before(root);
+        // (An absolute name stays as it is: HOME=/.)
+        let mut env: Vec<(&str, PathBuf)> = env.iter().map(|(name, at)| (*name, root.join(at))).collect();
+        env.push(("OLO_CRASH_SHARED", root.join("shared")));
+        let env: Vec<(&str, &Path)> = env.iter().map(|(name, at)| (*name, at.as_path())).collect();
+        let mut c = child_in(how, &env);
+        c.stdout(Stdio::null());
+        // SAFETY: setrlimit and umask are async-signal-safe. (A login's
+        // umask, whatever the tests were started with.)
+        unsafe {
+            c.pre_exec(|| {
+                libc::setrlimit(libc::RLIMIT_CORE, &libc::rlimit { rlim_cur: 0, rlim_max: 0 });
+                libc::umask(0o022);
+                Ok(())
+            });
+        }
+        let status = c.status().unwrap();
+        // Whatever became of its report, it ended as it would have.
+        assert_eq!((status.code(), status.signal()), if how == "panic" { (Some(101), None) } else { (None, Some(libc::SIGSEGV)) });
+        (how, after(root))
+    })
+}
+
+/// `path` made, with each folder above it, its own mode `mode`.
+fn folder(path: &Path, mode: u32) {
+    std::fs::create_dir_all(path).unwrap();
+    std::fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+}
+
+/// The mode of the reports' folder `dir`, and of each report in it (what
+/// else is there is named).
+fn modes(dir: &Path) -> String {
+    let mode = |path: &Path| std::fs::symlink_metadata(path).map_or(0, |m| m.permissions().mode() & 0o7777);
+    let files: Vec<String> = names(dir).iter().map(|n| if n.starts_with("crashes-") && n.ends_with(".json") { format!("{:o}", mode(&dir.join(n))) } else { n.clone() }).collect();
+    format!("{:o} with {files:?}", mode(dir))
+}
+
+/// The names in `dir`: none if it isn't there.
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir).map(|r| r.flatten().map(|e| e.file_name().into_string().unwrap()).collect()).unwrap_or_default();
+    names.sort();
+    names
+}
+
+fn uid() -> u32 {
+    // SAFETY: getuid has no preconditions.
+    unsafe { libc::getuid() }
+}
+
+/// Each place reports go to, under a scratch folder: what says so, and
+/// the reports' folder. (Root's with no home is /var/lib/olo/crashes,
+/// which no test writes to.)
+fn places() -> Vec<(Vec<(&'static str, String)>, String)> {
+    let mut places = vec![(vec![("XDG_STATE_HOME", "state".into())], "state/olo/crashes".into()), (vec![("HOME", "home".into())], "home/.local/state/olo/crashes".into())];
+    if uid() != 0 {
+        places.push((vec![("HOME", "/".into()), ("XDG_RUNTIME_DIR", "run".into())], "run/olo/crashes".into()));
+        places.push((vec![("HOME", "/".into())], format!("shared/olo-crashes-{}", uid())));
+    }
+    places
+}
+
+/// Where a report goes, in order. A program with no home used /var/tmp
+/// though its account had a private folder of its own, and a runtime
+/// folder others can write in is no better than /var/tmp.
+#[test]
+fn without_a_home_reports_go_to_a_private_runtime_folder_before_var_tmp() {
+    let scratch = test_dir::new("olo-crash-where-");
+    let at = |name: &str| scratch.path().join(name);
+    folder(&at("run"), 0o700);
+    folder(&at("open"), 0o755);
+    symlink(at("run"), at("link")).unwrap();
+    let (root, state, home, run, open, link) = (PathBuf::from("/"), at("state"), at("home"), at("run"), at("open"), at("link"));
+    let last = PathBuf::from(if uid() == 0 { "/var/lib/olo/crashes".to_owned() } else { format!("/var/tmp/olo-crashes-{}", uid()) });
+    let runtime = if uid() == 0 { last.clone() } else { run.join("olo/crashes") };
+    let cases: [(&[(&str, &Path)], &Path); 8] = [
+        (&[("XDG_STATE_HOME", &state), ("HOME", &home), ("XDG_RUNTIME_DIR", &run)], &state.join("olo/crashes")),
+        (&[("HOME", &home), ("XDG_RUNTIME_DIR", &run)], &home.join(".local/state/olo/crashes")),
+        (&[("HOME", &root), ("XDG_RUNTIME_DIR", &run)], &runtime),
+        (&[("XDG_RUNTIME_DIR", &run)], &runtime),
+        (&[("XDG_RUNTIME_DIR", &open)], &last),
+        (&[("XDG_RUNTIME_DIR", &link)], &last),
+        (&[("XDG_RUNTIME_DIR", Path::new("run"))], &last),
+        (&[], &last),
+    ];
+    for (env, want) in cases {
+        // (Asked, not crashed: nothing is written, so the real folders' names can be.)
+        let out = child_in("where-plain", env).output().unwrap();
+        let said = String::from_utf8(out.stdout).unwrap();
+        assert!(said.lines().any(|l| l.ends_with(&format!("reports go to {}", want.display()))), "{env:?}: {want:?} in {said}");
+    }
+}
+
+/// A report has a program's paths, messages and backtrace in it: it and
+/// a folder made for it are for the account alone, wherever they are.
+#[test]
+fn a_report_and_its_folder_are_private() {
+    // (And in a path longer than the signal handler once had room for.)
+    let long = format!("{0}/{0}", "a".repeat(200));
+    let long = (vec![("XDG_STATE_HOME", long.clone())], format!("{long}/olo/crashes"));
+    let mut wrong = Vec::new();
+    for (env, dir) in places().into_iter().chain([long]) {
+        for (how, left) in both_ways(&env, |_| {}, |root| modes(&root.join(&dir))) {
+            if left != r#"700 with ["600"]"# {
+                wrong.push(format!("{how}, {dir}: {left}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Where the reports' folder should be, a link to another: nothing is
+/// written where it leads.
+#[test]
+fn a_link_for_the_reports_folder_is_not_followed() {
+    let mut wrong = Vec::new();
+    for (env, dir) in places() {
+        let before = |root: &Path| {
+            folder(&root.join("elsewhere"), 0o700);
+            let dir = root.join(&dir);
+            std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+            symlink(root.join("elsewhere"), dir).unwrap();
+        };
+        for (how, there) in both_ways(&env, before, |root| names(&root.join("elsewhere"))) {
+            if !there.is_empty() {
+                wrong.push(format!("{how}, {dir}: {there:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Earlier releases made the folder with a login's umask, so others could
+/// read what is in it: an upgrade's first report makes it private and
+/// goes in it. In /var/tmp one that others can write to takes no report,
+/// and stays as it is.
+#[test]
+fn a_folder_others_can_read_is_made_private_and_one_they_can_write_to_is_refused_in_var_tmp() {
+    let mut wrong = Vec::new();
+    for mode in [0o755, 0o775, 0o777] {
+        for (env, dir) in places() {
+            let refused = dir.starts_with("shared") && mode != 0o755;
+            let want = if refused { format!("{mode:o} with []") } else { r#"700 with ["600"]"#.to_owned() };
+            for (how, left) in both_ways(&env, |root| folder(&root.join(&dir), mode), |root| modes(&root.join(&dir))) {
+                if left != want {
+                    wrong.push(format!("{how}, {dir} at {mode:o}: {left}, not {want}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The oldest of a program's reports go as it leaves another, and no
+/// other program's.
+#[test]
+fn only_the_newest_reports_are_kept() {
+    let scratch = test_dir::new("olo-crash-kept-");
+    let dir = scratch.path().join("olo/crashes");
+    folder(&dir, 0o700);
+    let program = std::env::current_exe().unwrap().file_name().unwrap().to_str().unwrap().to_owned();
+    let old = |at: usize| format!("{program}-77-{}.json", 1000 + at);
+    for name in (0..olo_crash::KEPT + 3).map(old).chain(["olo-tracker-5-1.json".to_owned()]) {
+        std::fs::write(dir.join(name), "{}").unwrap();
+    }
+    run("panic", scratch.path(), Stdio::null(), None);
+    let left = names(&dir);
+    assert_eq!(left.len(), olo_crash::KEPT + 1, "{left:?}");
+    assert!(left.contains(&"olo-tracker-5-1.json".to_owned()), "another program's went: {left:?}");
+    assert!((0..4).all(|at| !left.contains(&old(at))) && left.contains(&old(4)), "the oldest went: {left:?}");
+}
 
 #[test]
 fn a_panic_is_reported_with_its_backtrace() {

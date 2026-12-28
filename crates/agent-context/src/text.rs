@@ -43,7 +43,8 @@ There is no screen, browser or keyring of your own here. One command, `olo`, ask
 - A secret from the person's Olo Passwords, once they approve it: `olo op read op://VAULT/ITEM/FIELD`.
 - Files between here and the desktop, a notification, the clipboard: `olo send`, `olo get`, `olo notify`, `olo clipboard`.
 - A message to another agent on this host: `olo agent tell 'rex-agent://HOST/block:ID?name=NAME' \"TEXT\"` (or `--file PATH`). The reference is what the person pastes to you, or what a message sent to you names as its sender. It says whether it arrived. Never type into another agent's pane, and nothing else is needed.
-- Subagents: `olo agent` (start, run, watch, send, approve, stop). Each is a tab under yours that the person sees and can answer, and it needs no desktop. The person prefers this here to a background shell, tmux or any other way of running one.
+- Follow the project's rules for delegation. If the project calls for native subagents, use the current harness's subagent tools even in a Rex terminal.
+- For a persistent named agent in Rex, use `olo agent start` with `--name`. Use `olo agent run` for a single prompt in a Rex tab. The person can open the tab and answer the agent. You can manage these tabs with `olo agent watch`, `send`, `approve` and `stop` without a desktop.
 
 Each works only for what the person has allowed this host, and only while their desktop is connected (`olo agent`, and screens on this host, excepted). A command that isn't allowed fails and says why: tell the person, and don't look for a way round it.
 

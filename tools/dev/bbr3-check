@@ -65,7 +65,7 @@ kernel/README.md, "A new kernel".
 
 Needs: this kernel's headers, make and the compiler (as the module's
 service does), qemu-system-x86_64 with /dev/kvm, and tcp-flow
-(`jato build --release -p olo-net --example tcp-flow`).
+(`tools/dev/dev-build --profile release -p olo-net --example tcp-flow`).
 """
 
 import glob
@@ -82,7 +82,8 @@ import tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SOURCE = os.path.join(ROOT, "kernel/bbr3")
 SOURCES = [os.path.join(SOURCE, n) for n in ("tcp_bbr3.c", "bbr3_olo.h", "bbr3_selfcheck.h", "Kbuild")]
-FLOW = os.path.join(ROOT, "target/release/examples/tcp-flow")
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR") or os.path.join(ROOT, "target"))
+FLOW = os.path.join(TARGET, "dev-opt/examples/tcp-flow")
 GUEST = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/kvm-guest")]
 ARMADA_VM = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/armada-vm")]
 MODULES = ["veth", "sch_netem", "sch_tbf", "sch_fq", "tcp_bbr"]
@@ -554,7 +555,7 @@ def main():
         print(__doc__)
         return 0
     if not os.path.isfile(FLOW):
-        sys.exit("bbr3-check: build tcp-flow first (jato build --release -p olo-net --example tcp-flow)")
+        sys.exit("bbr3-check: build tcp-flow first (tools/dev/dev-build --profile release -p olo-net --example tcp-flow)")
     opt = lambda flag, default: args[args.index(flag) + 1] if flag in args else default
     vm = opt("--armada-vm", None)
     allocations_only = "--allocations-only" in args

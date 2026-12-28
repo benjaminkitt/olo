@@ -1004,7 +1004,7 @@ impl ArmadaEngine {
     pub(super) fn sources_in_prune(&self, tree: &str, handle: &str) -> Option<olo_armada_proto::PrunePart> {
         let n = self.db.list_pins(tree).unwrap_or_default().iter().filter(|p| p.source.as_ref().is_some_and(|s| s.set_by == handle)).count();
         (n > 0).then(|| olo_armada_proto::PrunePart {
-            what: if n == 1 { "1 of its pins stops updating itself: its source goes (the pin stays, as it is)".into() } else { format!("{n} of its pins stop updating themselves: their sources go (the pins stay, as they are)") },
+            what: if n == 1 { /* words */ "1 of its pins stops updating itself: its source goes (the pin stays, as it is)".into() } else { format!(/* words */ "{n} of its pins stop updating themselves: their sources go (the pins stay, as they are)") },
             ..Default::default()
         })
     }

@@ -1,0 +1,37 @@
+{"version":1,"id":"guide","op":"guide","topic":"start"}
+{"version":1,"id":"moor","op":"create","name":"Mooring","publisher":"local"}
+{"version":1,"id":"trace","op":"discover","app":"$app"}
+{"version":1,"id":"why","op":"rule","app":"$app","rule":"countUp"}
+{"version":1,"id":"initial","op":"check","app":"$app","rules":["countUp"]}
+{"version":1,"id":"body","op":"read","app":"$app","path":"app.otalk"}
+{"version":1,"id":"spec","op":"read","app":"$app","path":"spec.md"}
+{"version":1,"id":"action","op":"definition","app":"$app","definition":"increment"}
+{"version":1,"id":"catalog","op":"read","app":"$app","path":"catalogs/en.json"}
+{"version":1,"id":"checks","op":"read","app":"$app","path":"checks.otalk"}
+{"version":1,"id":"five","app":"$app","op":"batch","base":"$base","edits":[{"edit":"replace","path":"app.otalk","old":"count += 1","new":"count += 5"},{"edit":"replace","path":"app.otalk","old":"Button(\"Add one\",","new":"Button(\"Add five\", id: \"add\","},{"edit":"replace","path":"spec.md","old":"Add one increases the count by one.","new":"Add five increases the count by five."},{"edit":"replace","path":"catalogs/en.json","old":"Add one","new":"Add five"},{"edit":"replace","path":"checks.otalk","old":"\"Add one\" {\n    click(\"Add one\")\n    expect screen.number(\"total\") == 1","new":"\"Add five\" {\n    if screen.has(\"Add five\") { click(\"Add five\") } else { click(\"Add one\") }\n    expect screen.number(\"total\") == 5"}],"expect":[{"rule":"countUp","name":"Add five","assertion":"screen.number(\"total\") == 5"}]}
+{"version":1,"app":"$app","id":"show-five","op":"preview","base":"$base","draft":"$draft","steps":[]}
+{"version":1,"app":"$app","id":"keep-five","op":"apply","base":"$base","draft":"$draft"}
+{"version":1,"app":"$app","id":"reopen","op":"check","rules":["countUp"]}
+{"version":1,"app":"$app","id":"try-five","op":"preview","steps":[{"op":"click","key":"add"}]}
+{"version":1,"app":"$app","id":"labels","op":"batch","base":"$base","edits":[{"edit":"write","path":"layers/labels.otalk","text":"// @layer {\"id\":\"labels\",\"name\":\"Dock labels\",\"app\":\"$app\",\"origin\":\"local\",\"version\":1,\"host\":[1,1],\"base\":[1,1]}\n// @after buttons\nText(\"Count five moorings per press.\", id: \"counter-hint\") for line countHint\n// @spec\n- Explain what Add five counts. {countHint}\n// @checks\ncheck countHint \"Read the dock hint\" {\n    expect screen.has(\"Count five moorings per press.\")\n}\n"}],"expect":[{"rule":"countHint","name":"Read the dock hint","assertion":"screen.has(\"Count five moorings per press.\")"}]}
+{"version":1,"app":"$app","id":"show-hint","op":"preview","base":"$base","draft":"$draft","steps":[]}
+{"version":1,"app":"$app","id":"keep-hint","op":"apply","base":"$base","draft":"$draft"}
+{"version":1,"app":"$app","id":"find-hint","op":"locate","control":"counter-hint"}
+{"version":1,"app":"$app","id":"hint-example","op":"rule","rule":"countHint"}
+{"version":1,"app":"$app","id":"unfinished","op":"batch","base":"$base","edits":[{"edit":"write","path":"layers/limits.otalk","text":"// @layer {\"id\":\"limits\",\"name\":\"Café limits\",\"app\":\"$app\",\"origin\":\"local\",\"version\":1,\"host\":[1,1],\"base\":[1,1]}\n\n// @add limit\nfn limit() -> Int {\n"}]}
+{"version":1,"app":"$app","id":"reopen-bad","op":"read","path":"layers/limits.otalk","draft":"$draft"}
+{"version":1,"app":"$app","id":"old-still-works","op":"check","rules":["countUp","countHint"]}
+{"version":1,"app":"$app","id":"repair","op":"repair","base":"$base","draft":"$draft","edits":[{"edit":"replace","path":"layers/limits.otalk","old":"fn limit() -> Int {","new":"fn limit() -> Int { 20 }"}]}
+{"version":1,"app":"$app","id":"keep-limits","op":"apply","base":"$base","draft":"$draft"}
+{"version":1,"app":"$app","id":"old-preview","op":"preview","base":"$base","draft":"$draft","steps":[]}
+{"version":1,"app":"$app","id":"undo","op":"undo","base":"$base"}
+{"version":1,"app":"$app","id":"redo","op":"redo","base":"$base"}
+{"version":1,"app":"$app","id":"lookup-repaired","op":"definition","definition":"limit"}
+{"version":1,"id":"hours-schema","app":"hours","op":"discover"}
+{"version":1,"id":"new-kind","app":"$app","op":"batch","base":"$base","edits":[{"edit":"dependency","app":"hours","version":1},{"edit":"write","path":"jobs.otalk","text":"kind Job { label: Text }\n"}]}
+{"version":1,"app":"$app","id":"keep-kind","op":"apply","base":"$base","draft":"$draft"}
+{"version":1,"app":"$app","id":"map","op":"propose_mapping","base":"$base","lens":"lens Job from Project { label = name }"}
+{"version":1,"app":"$app","id":"preview-map","op":"preview","base":"$base","draft":"$draft","fixture":{"rows":{"Project":[{"id":"wharf","name":"Wharf"}]}},"steps":[]}
+{"version":1,"app":"$app","id":"discard-map","op":"discard","base":"$base","draft":"$draft"}
+{"version":1,"app":"$app","id":"reopen-final","op":"discover"}
+{"version":1,"app":"$app","id":"recheck-final","op":"check","rules":["countHint","countUp"]}

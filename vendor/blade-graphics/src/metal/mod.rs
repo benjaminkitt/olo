@@ -607,18 +607,25 @@ impl crate::traits::CommandDevice for Context {
         SyncPoint { cmd_buf }
     }
 
-    fn wait_for(&self, sp: &SyncPoint, timeout_ms: u32) -> bool {
+    fn wait(&self, sp: &SyncPoint, timeout_ms: u32) -> crate::WaitStatus {
         use metal::MTLCommandBuffer as _;
         let start = time::Instant::now();
         loop {
-            if let metal::MTLCommandBufferStatus::Completed = sp.cmd_buf.status() {
-                return true;
+            match sp.cmd_buf.status() {
+                metal::MTLCommandBufferStatus::Completed => return crate::WaitStatus::Done,
+                // (It ended with an error, and is never completed.)
+                metal::MTLCommandBufferStatus::Error => return crate::WaitStatus::Lost,
+                _ => {}
             }
             if start.elapsed().as_millis() >= timeout_ms as u128 {
-                return false;
+                return crate::WaitStatus::Pending;
             }
             thread::sleep(time::Duration::from_millis(1));
         }
+    }
+
+    fn wait_for(&self, sp: &SyncPoint, timeout_ms: u32) -> bool {
+        self.wait(sp, timeout_ms) == crate::WaitStatus::Done
     }
 }
 

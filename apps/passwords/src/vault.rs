@@ -30,6 +30,7 @@
 //! that, 2026-11-03, over sharing only while theirs is unlocked).
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
 };
@@ -303,6 +304,11 @@ pub struct Vault {
     key: Zeroizing<[u8; 32]>,
     file: PathBuf,
     pub data: Data,
+    /// The last write failed: `data` has what isn't in the file.
+    unwritten: Cell<bool>,
+    /// The ids 1Password has given vaults and items made here, since this
+    /// was opened: the new one by the one it had.
+    pub renamed: HashMap<String, String>,
 }
 
 fn fail(message: impl Into<String>) -> Error {
@@ -466,7 +472,7 @@ impl Vault {
         let own = shared::copy_path_in(dir, Some(screen));
         let file = if own.exists() { own } else { shared::copy_path_in(dir, None) };
         if !file.exists() {
-            return Ok(Vault { sync_lost: false, protected: None, key: Zeroizing::new(random::<32>()), file: PathBuf::new(), data: Data::default() });
+            return Ok(Vault::over(None, Zeroizing::new(random::<32>()), PathBuf::new(), Data::default()));
         }
         let keyfile = shared::key_path(&file);
         Self::open_at(file, Some(&keyfile))
@@ -538,6 +544,10 @@ impl Vault {
         Ok(())
     }
 
+    fn over(protected: Option<sealed::Store>, key: Zeroizing<[u8; 32]>, file: PathBuf, data: Data) -> Vault {
+        Vault { protected, sync_lost: false, key, file, data, unwritten: Cell::new(false), renamed: HashMap::new() }
+    }
+
     /// Open a version 1 copy. Only the legacy tests omit the key file.
     pub fn open_at(file: PathBuf, keyfile: Option<&Path>) -> Result<Vault> {
         let existing = match std::fs::read(&file) {
@@ -555,7 +565,7 @@ impl Vault {
         };
         let mut data = data;
         data.attribute_vaults();
-        let v = Vault { sync_lost: false, protected: None, key, file, data };
+        let v = Vault::over(None, key, file, data);
         if !v.file.exists() {
             v.save()?;
         }
@@ -566,6 +576,45 @@ impl Vault {
         if self.is_shared() {
             return Err(fail("These are shared from your Passwords: change them there."));
         }
+        let written = self.write();
+        self.unwritten.set(written.is_err());
+        written
+    }
+
+    /// Whether the last write failed, and the file hasn't been read since.
+    pub fn unwritten(&self) -> bool {
+        self.unwritten.get()
+    }
+
+    /// After a write that failed, what is in the file again, in place of
+    /// what was to be written: a change said not to be saved is in none
+    /// made after it. `sending`: a send has yet to say what it did, which
+    /// is recorded then. Whether it was read again.
+    pub fn recover(&mut self, sending: bool) -> Result<bool> {
+        if !self.unwritten.get() {
+            return Ok(false);
+        }
+        let mut data = match &self.protected {
+            Some(store) => migrate::reread(&self.file, store, &self.key).map_err(|e| fail(e.to_string()))?,
+            None => {
+                let plain = open(&self.key, &std::fs::read(&self.file).map_err(|e| fail(e.to_string()))?)?;
+                Zeroizing::new(serde_json::from_slice(&plain).map_err(|e| fail(olo_kit::tr!("The passwords file is damaged: {}", e)))?)
+            }
+        };
+        data.attribute_vaults();
+        self.data.zeroize();
+        self.data = std::mem::take(&mut *data);
+        self.unwritten.set(false);
+        if !sending {
+            self.record_send();
+        }
+        if self.unwritten.get() {
+            self.save()?;
+        }
+        Ok(true)
+    }
+
+    fn write(&self) -> Result<()> {
         let plain = Zeroizing::new(serde_json::to_vec(&self.data).map_err(|e| fail(e.to_string()))?);
         if let Some(store) = &self.protected {
             return migrate::save(&self.file, &store.header.encode(&self.key, &plain)).map_err(|e| fail(olo_kit::tr!("Couldn’t save your passwords: {}", e)));
@@ -600,6 +649,11 @@ impl Vault {
 
     pub fn get(&self, _vault: &str, id: &str) -> Result<Item> {
         self.entry(id).map(|e| e.item.clone()).ok_or_else(|| fail("The item isn’t there any more."))
+    }
+
+    /// Whether an item is in the Archive.
+    pub fn state(&self, id: &str) -> ItemState {
+        self.entry(id).map_or(ItemState::Active, |e| e.state)
     }
 
     pub fn create(&mut self, params: &ItemCreateParams) -> Result<Item> {
@@ -1219,8 +1273,10 @@ impl Vault {
     pub fn reset(&mut self) -> Result<()> {
         self.data.zeroize();
         self.data = Data { vaults: vec![local_vault()], ..Default::default() };
+        // (Its files go once nothing kept has them.)
+        self.save()?;
         self.prune_files();
-        self.save()
+        Ok(())
     }
 
     /// Apply what a sync learned. Returns the ids that changed
@@ -1264,6 +1320,7 @@ impl Vault {
                     let remote = Remote { version: item.version, updated_at: item.updated_at, state };
                     if local_id != item.id {
                         renamed.push((local_id.clone(), item.id.clone()));
+                        self.renamed.insert(local_id.clone(), item.id.clone());
                     }
                     match self.entry_mut(&local_id) {
                         Some(e) if e.rev == rev => {
@@ -1355,6 +1412,7 @@ impl Vault {
     /// name is still to send; deleted meanwhile, it's to be deleted there.
     fn apply_made(&mut self, account: String, local: &str, vault: VaultOverview, title: String, description: String) {
         let id = vault.id.clone();
+        self.renamed.insert(local.to_owned(), id.clone());
         let pending = self.data.vault_changes.iter().position(|c| matches!(c, VaultChange::Create { id, .. } if id == local));
         let Some(at) = pending else {
             // Deleted here while it was being made.
@@ -1412,13 +1470,7 @@ impl Zeroize for Data {
     fn zeroize(&mut self) {
         // Best effort: the secrets' strings go when the entries do.
         for e in &mut self.entries {
-            for f in &mut e.item.fields {
-                f.value.zeroize();
-                if let Some(onepassword::ItemFieldDetails::Otp(otp)) = &mut f.details {
-                    otp.code.zeroize();
-                }
-            }
-            e.item.notes.zeroize();
+            e.item.zeroize();
         }
     }
 }

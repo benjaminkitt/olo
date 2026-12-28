@@ -149,6 +149,8 @@ pub enum MessageEnvelope {
 pub const OPENS_PERSON: &str = "[Message from ";
 /// Before an agent's: "[Peer message from TREE/HANDLE id=…]".
 pub const OPENS_PEER: &str = "[Peer message from ";
+/// Before a reply from an agent: "[Reply from the agent TREE/HANDLE to your message ID, …]".
+pub const OPENS_REPLY: &str = "[Reply from ";
 /// Before a person's words an agent passes on: "[Relayed from person … via agent …]".
 pub const OPENS_RELAYED: &str = "[Relayed from person ";
 /// Before what an older daemon gave again after a compaction (still quoted in a body: an
@@ -203,7 +205,8 @@ pub const OPENS_WAKE: &str = "[Messages for you";
 /// nothing else begins a line that way: each line of a body that does is quoted
 /// ([`quote_daemon_lines`]). Each place that writes such a line takes its opening from
 /// here.
-pub const DAEMON_LINE_OPENINGS: &[&str] = &[OPENS_PERSON, OPENS_PEER, OPENS_RELAYED, OPENS_COMPACTION, OPENS_REMINDER, OPENS_KEEP_GOING, OPENS_ARMADA, OPENS_TYPED, OPENS_WAKE, OPENS_RULES];
+pub const DAEMON_LINE_OPENINGS: &[&str] =
+    &[OPENS_PERSON, OPENS_PEER, OPENS_REPLY, OPENS_RELAYED, OPENS_COMPACTION, OPENS_REMINDER, OPENS_KEEP_GOING, OPENS_ARMADA, OPENS_TYPED, OPENS_WAKE, OPENS_RULES];
 
 /// What can end a line in what an agent is given, as a terminal or a reader takes it.
 fn ends_line(c: char) -> bool {
@@ -331,6 +334,15 @@ pub struct InboxItem {
     /// every road. None where nothing was, or from an older daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<String>,
+    /// The message it answers (`oa reply`, a reply from the app).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    /// The message its conversation began with. None: it began one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    /// Its sender expects an answer: the agent is told how to give one, in a line under it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks_reply: bool,
 }
 
 /// A file sent with a message: where it is, and how big; with a press of a pin of more than
@@ -394,6 +406,10 @@ pub enum InboxKind {
     AgentQuestion,
     /// The daemon reports a grant, a change of its deadline or its end.
     Elevation,
+    /// People's messages the agent was given and had not replied to when its turn ended: the
+    /// daemon's own words, who wrote each and how to reply. Once a message. (A build before it
+    /// keeps one as a kind it doesn't know, as above.)
+    ReplyUnanswered,
     /// A kind this build doesn't know, from a newer daemon.
     #[serde(other)]
     Unknown,
@@ -658,6 +674,10 @@ pub enum EventKind {
     /// bring, told to each project's people once for each Codex home and again on a change. (`payload`: `whose`: `folder` or `account`,
     /// `brings`: [`crate::FolderBrings`], `line`.)
     FolderBringsChanged,
+    /// An agent replied to a person (`oa reply`). The words are kept for that person's apps
+    /// and typed nowhere. (`payload`: `msg_id`, `reply_to`, `thread`, `to_person`, `text`.)
+    /// An item of Activity's Messages, and new for the person answered.
+    MessageReplied,
     /// A kind this build doesn't know, from a newer daemon: read as this, never raised
     /// (2026-12-07: without it, one new kind made an older app's whole watch fail).
     #[serde(other)]
@@ -1754,8 +1774,12 @@ pub struct AgyLoginSession {
 pub enum QuotaIssue {
     Off,
     Version,
-    Older { version: [u32; 3] },
-    Output { version: [u32; 3] },
+    Older {
+        version: [u32; 3],
+    },
+    Output {
+        version: [u32; 3],
+    },
     Timeout,
     #[serde(other)]
     Unavailable,
@@ -1784,8 +1808,7 @@ pub struct ProviderConfigInfo {
     pub program: Option<crate::programs::Status>,
 }
 
-/// How Olo's skills (Armada's, and Agent Screens' where they are set up) stand in a
-/// harness's skills folder: Claude Code's, or the one Codex, Antigravity and Pi share.
+/// Installation status of the host's bundled skills in a harness's skills folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillsStand {
@@ -2244,7 +2267,12 @@ pub struct VaultSecretValue {
 /// (As a field's: its value never printed.)
 impl std::fmt::Debug for VaultSecretValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("VaultSecretValue").field("item_id", &self.item_id).field("title", &self.title).field("field", &self.field).field("value", &format_args!("<{} characters>", self.value.chars().count())).finish()
+        f.debug_struct("VaultSecretValue")
+            .field("item_id", &self.item_id)
+            .field("title", &self.title)
+            .field("field", &self.field)
+            .field("value", &format_args!("<{} characters>", self.value.chars().count()))
+            .finish()
     }
 }
 

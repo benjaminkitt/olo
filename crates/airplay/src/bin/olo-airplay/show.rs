@@ -1,6 +1,7 @@
 //! `olo-airplay show`: a window, a display, a workspace or an agent
 //! screen shown live
-//! on a receiver, with what the computer plays ([`olo_airplay::mirror`]).
+//! on a receiver, with what the computer plays ([`olo_airplay::mirror`],
+//! or a Chromecast's, [`olo_airplay::cast::mirror`]).
 //!
 //! Frames come from app_server's capture (`olo_capture`, as the screen
 //! recorder's do), asked for at most `--fps` times a second and given
@@ -37,24 +38,56 @@
 use std::{
     os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd, RawFd},
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst},
     },
     time::{Duration, Instant},
 };
 
 use olo_airplay::{
-    kept,
-    mirror::{Mirror, Options, Screen},
-    our_name,
+    Speaks, cast,
+    kept::{self, Proof},
+    mirror::{End, Mirror, Options, Screen, Shows},
+    older, our_name,
 };
 use olo_capture::{Capture, Source};
 use olo_protocol::airplay::{self, Playing};
 
-use super::{find, option, sound, tell, words_in};
+use super::{Target, USAGE, arguments, called, find, flag, option, sound, tracer};
 
 static STOP: AtomicBool = AtomicBool::new(false);
+/// The last frame came to nothing (the encoder couldn't take it from the
+/// GPU): the screen is captured afresh, as its next frame comes only
+/// once something on it changes.
+static AFRESH: AtomicBool = AtomicBool::new(false);
+/// As [`told`] last had it.
 static PAUSED: AtomicBool = AtomicBool::new(false);
+/// Where the signals sent to this come (`signalfd`).
+static SIGNALS: OnceLock<OwnedFd> = OnceLock::new();
+
+/// How many times it was told to pause or to go on by now, in turn: an
+/// odd number, and it's paused. Every signal sent before this is asked is
+/// counted, though the thread that waits for them hasn't got to it.
+fn told() -> u32 {
+    static TIMES: Mutex<u32> = Mutex::new(0);
+    let mut times = TIMES.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(signals) = SIGNALS.get() else { return *times };
+    loop {
+        // SAFETY: a signal read into one of ours, whole or not at all.
+        let mut signal: libc::signalfd_siginfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of_val(&signal);
+        if unsafe { libc::read(signals.as_raw_fd(), (&raw mut signal).cast(), size) } != size as isize {
+            break;
+        }
+        match signal.ssi_signo as i32 {
+            libc::SIGUSR1 => *times += u32::from(times.is_multiple_of(2)),
+            libc::SIGUSR2 => *times += u32::from(!times.is_multiple_of(2)),
+            _ => STOP.store(true, SeqCst),
+        }
+    }
+    PAUSED.store(!times.is_multiple_of(2), SeqCst);
+    *times
+}
 
 /// What is shown, and how it's named to the person.
 pub(crate) struct What {
@@ -79,29 +112,45 @@ fn agent_screen(name: &str) -> Option<(String, bool)> {
 }
 
 pub(crate) fn what_of(args: &[String]) -> Result<What, String> {
-    let titled = option(args, "--title").map(str::to_owned);
-    if let Some(id) = option(args, "--window") {
-        let id = id.parse::<u64>().map_err(|_| format!("{id} isn't a window's number"))?;
-        return Ok(What {
-            display: None,
-            source: Source::Window { id, app_id: String::new(), title: String::new() },
-            title: titled.unwrap_or_else(|| format!("Window {id}")),
-            sound: true,
-            screen: None,
-        });
+    // Only an omitted source means the first display. A misspelled or
+    // incomplete option must never turn a window into a whole display.
+    let mut source = None;
+    let mut display = None;
+    let mut titled = None;
+    for (word, value) in arguments(args) {
+        let required = || value.filter(|v| !v.trim().is_empty() && !v.starts_with("--")).ok_or(USAGE);
+        match word {
+            "--window" | "--screen" | "--workspace" if source.is_none() => source = Some((word, required()?)),
+            "--display" if display.is_none() => display = Some(required()?.to_owned()),
+            "--title" if titled.is_none() => titled = Some(value.ok_or(USAGE)?.to_owned()),
+            "--fps" | "--encoder" | "--lead" => {
+                required()?;
+            }
+            "--on" | "--at" | "--id" | "--json" | "--trace" | "--notify" | "--no-sound" => {}
+            _ if !word.starts_with("--") => {}
+            _ => return Err(USAGE.into()),
+        }
     }
-    if let Some(name) = option(args, "--screen") {
-        let (display, sound) = agent_screen(name).ok_or_else(|| format!("no agent screen {name} is running (olo-screen list says which are)"))?;
-        return Ok(What { display: Some(display), source: Source::Output(None), title: titled.unwrap_or_else(|| format!("Agent screen {name}")), sound, screen: Some(name.to_owned()) });
+    match source {
+        Some(("--window", id)) if display.is_none() => {
+            let id = id.parse::<u64>().map_err(|_| format!("{id} isn't a window's number"))?;
+            Ok(What { display: None, source: Source::Window { id, app_id: String::new(), title: String::new() }, title: titled.unwrap_or_else(|| format!("Window {id}")), sound: true, screen: None })
+        }
+        Some(("--screen", name)) if display.is_none() => {
+            let (display, sound) = agent_screen(name).ok_or_else(|| format!("no agent screen {name} is running (olo-screen list says which are)"))?;
+            Ok(What { display: Some(display), source: Source::Output(None), title: titled.unwrap_or_else(|| format!("Agent screen {name}")), sound, screen: Some(name.to_owned()) })
+        }
+        Some(("--workspace", n)) => {
+            let n = n.parse::<u32>().ok().filter(|n| *n >= 1).ok_or("--workspace is a number from 1")?;
+            let title = titled.unwrap_or_else(|| format!("Workspace {n}"));
+            Ok(What { display: None, source: Source::Workspace { output: display, index: n - 1 }, title, sound: true, screen: None })
+        }
+        None => {
+            let title = titled.unwrap_or_else(|| display.as_ref().map_or_else(|| "The screen".to_owned(), |d| format!("Display {d}")));
+            Ok(What { display: None, source: Source::Output(display), title, sound: true, screen: None })
+        }
+        _ => Err(USAGE.into()),
     }
-    let display = option(args, "--display").map(str::to_owned);
-    if let Some(n) = option(args, "--workspace") {
-        let n = n.parse::<u32>().ok().filter(|n| *n >= 1).ok_or("--workspace is a number from 1")?;
-        let title = titled.unwrap_or_else(|| format!("Workspace {n}"));
-        return Ok(What { display: None, source: Source::Workspace { output: display, index: n - 1 }, title, sound: true, screen: None });
-    }
-    let title = titled.unwrap_or_else(|| display.as_ref().map_or_else(|| "The screen".to_owned(), |d| format!("Display {d}")));
-    Ok(What { display: None, source: Source::Output(display), title, sound: true, screen: None })
 }
 
 /// Whose sound goes with what's shown: a window's app's, an agent
@@ -135,7 +184,7 @@ enum Heard {
 }
 
 /// Samples as the receiver takes them, sent (silence while paused).
-fn feed(mirror: Arc<Mirror>) -> impl FnMut(&[f32], Instant) + Send + 'static {
+fn feed(mirror: Arc<dyn Shows>) -> impl FnMut(&[f32], Instant) + Send + 'static {
     let mut pcm: Vec<i16> = Vec::with_capacity(1024);
     move |samples: &[f32], at: Instant| {
         pcm.clear();
@@ -210,7 +259,7 @@ fn reconnect(old: &Capture, display: Option<&str>, screen: Screen, wake: &Wake) 
         };
         match opened {
             Ok(mut c) => {
-                let _ = c.fit(screen.width, screen.height);
+                let _ = c.fit(screen.most().0, screen.most().1);
                 return Ok(c);
             }
             Err(e) => why = e,
@@ -238,38 +287,72 @@ struct Held {
 
 type Slot = Arc<(Mutex<Held>, Condvar)>;
 
-pub fn show(args: &[String]) -> Result<(), String> {
-    let notify = args.iter().any(|a| a == "--notify");
-    let shown = shown(args);
-    if notify && let Err(why) = &shown {
-        let receiver = option(args, "--on").map(|on| kept::all().into_iter().find(|k| k.device_id.eq_ignore_ascii_case(on)).map_or_else(|| on.to_owned(), |k| k.name));
-        let title = what_of(args).map(|w| w.title).unwrap_or_else(|_| "it".into());
-        tell(receiver.as_deref().unwrap_or("AirPlay"), &title, why);
+/// Keep the words of a receiver name together. In particular, if
+/// --title takes "--window" as its text, a following 42 cannot be
+/// part of the name. That would share the first display.
+fn receiver(args: &[String]) -> Result<(Target<'_>, String), String> {
+    let target = super::target(args)?;
+    let mut words = Vec::new();
+    let mut finished = false;
+    for (word, value) in arguments(args) {
+        if word.starts_with("--") {
+            finished |= !words.is_empty() || (word == "--title" && value.is_some_and(|title| title.starts_with("--")));
+        } else if finished || word.trim().is_empty() {
+            return Err(USAGE.into());
+        } else {
+            words.push(word);
+        }
     }
-    shown
+    let name = match (target.on, words.is_empty()) {
+        (Some(key), true) => key.to_owned(),
+        (None, false) => words.join(" "),
+        _ => return Err(USAGE.into()),
+    };
+    Ok((target, name))
 }
 
-fn shown(args: &[String]) -> Result<(), String> {
-    let (trace, json) = (args.iter().any(|a| a == "--trace"), args.iter().any(|a| a == "--json"));
+pub fn show(args: &[String], tell: impl FnOnce(&str, &str, &str)) -> Result<(), String> {
+    let (result, on) = match receiver(args) {
+        Ok((target, name)) => (shown(args, &name, &target), target.on),
+        Err(why) => (Err(why), None),
+    };
+    report(args, on, result, tell)
+}
+
+fn report(args: &[String], on: Option<&str>, result: Result<(), String>, tell: impl FnOnce(&str, &str, &str)) -> Result<(), String> {
+    if flag(args, "--notify")
+        && let Err(why) = &result
+    {
+        let receiver = on.map(|key| called(&kept::all(), key));
+        let title = what_of(args).map(|w| w.title).unwrap_or_else(|_| "it".into());
+        tell(receiver.as_deref().unwrap_or("The receiver"), &title, why);
+    }
+    result
+}
+
+fn shown(args: &[String], receiver: &str, target: &Target<'_>) -> Result<(), String> {
+    let (trace, json) = (flag(args, "--trace"), flag(args, "--json"));
     let what = what_of(args)?;
-    let with_sound = what.sound && !args.iter().any(|a| a == "--no-sound");
+    let with_sound = what.sound && !flag(args, "--no-sound");
     let fps_asked = option(args, "--fps").map(|f| f.parse::<u32>().map_err(|_| format!("{f} isn't a number of frames a second"))).transpose()?.map(|f| f.clamp(1, 120));
     let choice = match option(args, "--encoder") {
         Some(e) => olo_video::Choice::parse(e).ok_or("--encoder is auto, vaapi, nvidia or cpu")?,
         None => olo_video::Choice::Auto,
     };
     let lead = option(args, "--lead").map(|ms| ms.parse::<u64>().map(Duration::from_millis).map_err(|_| format!("{ms} isn't milliseconds"))).transpose()?;
-    let words = words_in(args);
-    let receiver = option(args, "--on").map(str::to_owned).or_else(|| (!words.is_empty()).then(|| words.join(" "))).ok_or(super::USAGE)?;
-    let found = find(&receiver, args)?;
+    let found = find(receiver, target, false)?;
     let name = found.name.clone();
-    let kept = kept::of(&found.device_id, &name).ok_or_else(|| format!("{name} isn't paired with (olo-airplay pair)"))?;
-    let credentials = kept.credentials().ok_or("its pairing here can't be read: pair with it again")?;
+    let proof = super::proof(&found)?;
+    if found.blind {
+        return Err(format!("{name} has no screen: it plays sound only"));
+    }
 
-    // Signals, waited for by a thread of their own (blocked in every other,
-    // made after this): stop, pause, go on, each waking the capture's wait.
+    // Signals, blocked in every thread (made after this) and read from a
+    // file ([`told`]). A thread of their own waits for them: stop, pause,
+    // go on, each waking the capture's wait.
     let wake = Wake::new()?;
     let poke = wake.poker();
+    // SAFETY: a set of ours, and the file made for it, which is ours.
     let signals = unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut set);
@@ -277,19 +360,19 @@ fn shown(args: &[String]) -> Result<(), String> {
             libc::sigaddset(&mut set, signal);
         }
         libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
-        set
+        let fd = libc::signalfd(-1, &set, libc::SFD_CLOEXEC | libc::SFD_NONBLOCK);
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        OwnedFd::from_raw_fd(fd)
     };
+    let signals = SIGNALS.get_or_init(|| signals).as_raw_fd();
     {
         let poke = poke.clone();
         std::thread::spawn(move || {
             loop {
-                let mut signal = 0;
-                unsafe { libc::sigwait(&signals, &mut signal) };
-                match signal {
-                    libc::SIGUSR1 => PAUSED.store(true, SeqCst),
-                    libc::SIGUSR2 => PAUSED.store(false, SeqCst),
-                    _ => STOP.store(true, SeqCst),
-                }
+                wait(signals, -1, None);
+                told();
                 poke();
             }
         });
@@ -302,7 +385,6 @@ fn shown(args: &[String]) -> Result<(), String> {
         Some(display) => Capture::on(Some(display), &what.source, true)?,
         None => Capture::new(&what.source, true)?,
     };
-    let tracer: Option<olo_airplay::play::Trace> = trace.then(|| Arc::new(|line: &str| eprintln!("  {line}")) as olo_airplay::play::Trace);
     let ended = {
         let poke = poke.clone();
         Arc::new(poke) as Arc<dyn Fn() + Send + Sync>
@@ -310,13 +392,34 @@ fn shown(args: &[String]) -> Result<(), String> {
     // The receiver's volume: the computer's (followed as it changes:
     // `sound`).
     let volume = if with_sound { olo_system::audio::volume().map_or(1.0, |v| if v.muted { 0.0 } else { v.level }) } else { 1.0 };
-    let options = Options { name: our_name(), sound: with_sound, lead, ended: Some(ended), trace: tracer, volume, ..Options::default() };
-    let mirror = Arc::new(Mirror::begin(found.at, &credentials, found.features, &found.version, &options).map_err(|e| e.to_string())?);
-    let (screen, lead_ms, sounds) = (mirror.screen(), mirror.lead().as_millis() as u64, mirror.sounds());
+    // (The encoder's worker, waiting for room at the receiver, is woken
+    // when there is.)
+    let slot: Slot = Arc::default();
+    let ready = {
+        let slot = slot.clone();
+        Arc::new(move || {
+            let _held = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+            slot.1.notify_one();
+        }) as Arc<dyn Fn() + Send + Sync>
+    };
+    let options = Options { name: our_name(), sound: with_sound, lead, ended: Some(ended), ready: Some(ready), trace: trace.then(tracer), volume, ..Options::default() };
+    let mirror: Arc<dyn Shows> = match &proof {
+        Some(Proof::Older(credentials)) => {
+            let live = older::live::Live::begin(found.at, credentials, &options).map_err(|e| e.to_string())?;
+            if let Some(why) = live.silent() {
+                eprintln!("olo-airplay: showing without sound: {why}");
+            }
+            Arc::new(live)
+        }
+        Some(Proof::HomeKit(credentials)) => Arc::new(Mirror::begin(found.at, credentials, found.features, &found.version, &options).map_err(|e| e.to_string())?),
+        None => Arc::new(cast::mirror::Mirror::begin(found.at, &options).map_err(|e| e.to_string())?),
+    };
+    let (screen, lead_ms, sounds) = (mirror.screen(), mirror.lead().as_millis() as u64, mirror.sounds().is_some());
     // Frames the receiver's size, made so by app_server as it draws them
     // (on the GPU), not shrunk here each frame (an older app_server: here).
-    match capture.fit(screen.width, screen.height) {
-        Ok(true) if trace => eprintln!("  frames fitted to {}×{} by app_server", screen.width, screen.height),
+    let (most_wide, most_high) = screen.most();
+    match capture.fit(most_wide, most_high) {
+        Ok(true) if trace => eprintln!("  frames fitted to {most_wide}×{most_high} by app_server"),
         Ok(_) => {}
         Err(e) => eprintln!("olo-airplay: frames made smaller here: {e}"),
     }
@@ -342,12 +445,13 @@ fn shown(args: &[String]) -> Result<(), String> {
             }
         }
     };
-    say("showing", None);
     let (pid, started) = (std::process::id(), airplay::now_ms() / 1000);
     let publish = |paused: bool| {
         let p = Playing {
             pid,
             receiver: name.clone(),
+            speaks: found.speaks,
+            receiver_id: found.says(target),
             title: what.title.clone(),
             path: None,
             state: if paused { "paused" } else { "showing" }.into(),
@@ -360,11 +464,10 @@ fn shown(args: &[String]) -> Result<(), String> {
         };
         let _ = p.write();
     };
-    publish(false);
+    let mut conn = capture.fd()?;
 
     // The encoder's worker, on the GPU that draws the frames if it can
     // (they're lent to it then, never copied).
-    let slot: Slot = Arc::default();
     let fps = Arc::new(AtomicU32::new(fps_asked.unwrap_or(30).min(screen.fps)));
     let drawn_on = capture.render_device();
     let prime = Arc::new(AtomicU64::new(0));
@@ -373,23 +476,33 @@ fn shown(args: &[String]) -> Result<(), String> {
         std::thread::Builder::new()
             .name("airplay encoder".into())
             .spawn(move || {
-                let why = encode(&slot, &mirror, screen, (choice, drawn_on), fps_asked, &fps, &prime, trace);
-                if let Err(why) = &why {
-                    eprintln!("olo-airplay: {why}");
+                // Wake capture even if the encoder unwinds. The caller
+                // collects its result after it stops feeding the worker.
+                struct Done<'a>(&'a dyn Fn());
+                impl Drop for Done<'_> {
+                    fn drop(&mut self) {
+                        STOP.store(true, SeqCst);
+                        (self.0)();
+                    }
                 }
-                STOP.store(true, SeqCst);
-                poke();
+                let _done = Done(&poke);
+                encode(&slot, &*mirror, screen, (choice, drawn_on), fps_asked, &fps, &prime, &poke, trace)
             })
             .map_err(|e| e.to_string())?
     };
 
+    // Anyone acting on the first line must be able to stop this showing.
+    publish(false);
+    say("showing", None);
+
     // The sound, as it comes: on the TV only, else the computer's as it
     // plays (silence while paused).
-    let sound = if mirror.sounds() {
+    let sound = if let Some(rate) = mirror.sounds() {
         let tv = match whose(&what, &capture) {
             Some(w) => {
                 let told = mirror.clone();
-                sound::TvSound::start(&name, w, trace, volume, move |level| told.set_volume(level), feed(mirror.clone()))
+                let called = format!("{name} ({})", if found.speaks == Speaks::Cast { "Chromecast" } else { "AirPlay" });
+                sound::TvSound::start(called, w, rate, trace, volume, move |level| told.set_volume(level), feed(mirror.clone()))
                     .map_err(|e| eprintln!("olo-airplay: the computer's sound as it plays, here and on the TV: {e}"))
                     .ok()
             }
@@ -399,8 +512,8 @@ fn shown(args: &[String]) -> Result<(), String> {
             Some(tv) => Some(Heard::Tv(tv)),
             None => {
                 let mut fed = feed(mirror.clone());
-                let got = move |samples: &[f32]| fed(samples, Instant::now() - Duration::from_secs_f64(samples.len() as f64 / 2.0 / f64::from(sound::RATE)));
-                match olo_system::recording::Capture::start_as(Some(olo_system::recording::COMPUTER), 2, sound::RATE, 10, "AirPlay", got) {
+                let got = move |samples: &[f32]| fed(samples, Instant::now() - Duration::from_secs_f64(samples.len() as f64 / 2.0 / f64::from(rate)));
+                match olo_system::recording::Capture::start_as(Some(olo_system::recording::COMPUTER), 2, rate, 10, "AirPlay", got) {
                     Ok(c) => Some(Heard::Both(c)),
                     Err(e) => {
                         eprintln!("olo-airplay: showing without sound: {e}");
@@ -414,9 +527,9 @@ fn shown(args: &[String]) -> Result<(), String> {
     };
 
     // Frames, as they come.
-    let mut conn = capture.fd()?;
     let mut asked_at: Option<Instant> = None;
-    let mut paused = false;
+    // Whether it's paused, by how often it was told.
+    let (mut paused, mut times) = (false, 0);
     // app_server went (a reload, an upgrade: it comes back), and when it
     // ended the capture (what was shown went, or app_server is going,
     // which the connection soon says).
@@ -427,19 +540,20 @@ fn shown(args: &[String]) -> Result<(), String> {
     let result: Result<Option<String>, String> = (|| {
         loop {
             wake.drain();
-            if STOP.load(SeqCst) {
+            let now = told();
+            if STOP.load(SeqCst) || mirror.end_reason().is_some() {
                 return Ok(None);
             }
-            if let Some(why) = mirror.ended() {
-                return Ok(Some(why));
-            }
-            if lost {
+            let afresh = AFRESH.swap(false, SeqCst);
+            if lost || afresh {
                 // The receiver keeps the last picture meanwhile.
-                eprintln!("olo-airplay: app_server went away; showing again once it's back");
+                if lost {
+                    eprintln!("olo-airplay: app_server went away; showing again once it's back");
+                }
                 let again = match reconnect(&capture, what.display.as_deref(), screen, &wake) {
                     Ok(again) => again,
                     Err(_) if STOP.load(SeqCst) => return Ok(None),
-                    Err(why) => return Ok(Some(format!("app_server didn't come back ({why})"))),
+                    Err(why) => return Err(format!("app_server didn't come back ({why})")),
                 };
                 capture = again;
                 conn = capture.fd()?;
@@ -463,16 +577,27 @@ fn shown(args: &[String]) -> Result<(), String> {
                 lost = capture.poll().is_err();
                 continue;
             }
-            let now_paused = PAUSED.load(SeqCst);
-            if now_paused != paused {
-                paused = now_paused;
-                if let Some(Heard::Tv(tv)) = &sound {
-                    tv.pause(paused);
+            if now != times {
+                times = now;
+                let was = std::mem::replace(&mut paused, !now.is_multiple_of(2));
+                if paused != was {
+                    if let Some(Heard::Tv(tv)) = &sound {
+                        tv.pause(paused);
+                    }
+                    publish(paused);
+                    say(if paused { "paused" } else { "showing" }, None);
                 }
-                publish(paused);
-                say(if paused { "paused" } else { "showing" }, None);
-                // (The screen as it is now, at once.)
+                // (What waits for the encoder is from before.)
+                slot.0.lock().unwrap_or_else(|e| e.into_inner()).waiting = None;
                 asked_at = None;
+                if !paused {
+                    // Begun again: the screen as it is now, at once. (The
+                    // next frame of the same capture comes only once
+                    // something changes, and one asked for before may be
+                    // of what the person paused to do.)
+                    lost = capture.anew().is_err();
+                    continue;
+                }
             }
             if paused {
                 wait(conn.as_raw_fd(), wake.read.as_raw_fd(), None);
@@ -506,12 +631,16 @@ fn shown(args: &[String]) -> Result<(), String> {
             wait(conn.as_raw_fd(), wake.read.as_raw_fd(), None);
             match capture.poll() {
                 Err(_) => lost = true,
+                // (Told to pause while this was on its way: it may show
+                // what came after, so it's let go, though it was told to
+                // go on again since.)
+                Ok(Some(Ok(()))) if told() != times => {}
                 Ok(Some(Ok(()))) => {
                     let at = Instant::now();
                     let Some((w, h)) = capture.frame_size() else { continue };
                     // Lent as it is when it's the receiver's size (app_server
-                    // fitted it), else copied.
-                    let lent = if lending && screen.fit(w, h) == (w, h) { capture.lend() } else { None };
+                    // fitted it) and shape, else copied.
+                    let lent = if lending && screen.fit(w, h) == (w, h) && screen.canvas(w, h) == (w, h) { capture.lend() } else { None };
                     let (m, cv) = &*slot;
                     let mut held = m.lock().unwrap_or_else(|e| e.into_inner());
                     // (A buffer used again: one the encoder didn't get to,
@@ -530,42 +659,83 @@ fn shown(args: &[String]) -> Result<(), String> {
             }
         }
     })();
-    STOP.store(true, SeqCst);
-    slot.1.notify_all();
+    {
+        // (With the slot held: the encoder's thread looks whether to stop
+        // and then waits, and told in between it would wait for ever.)
+        let _held = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+        STOP.store(true, SeqCst);
+        slot.1.notify_all();
+    }
     drop(sound);
-    let _ = worker.join();
+    let encoded = worker.join();
     let _ = std::fs::remove_file(airplay::path_of(pid));
-    let ended = match &result {
-        Ok(Some(why)) => Some(why.clone()),
-        _ => None,
-    };
+    let reason = mirror.end_reason();
     drop(mirror);
-    match result {
+    match outcome(result, reason, encoded) {
         Ok(None) => {
             say("stopped", None);
             Ok(())
         }
         Ok(Some(why)) => {
-            say("ended", ended.as_deref());
-            if why.contains("can't be reached") { Err(why) } else { Ok(()) }
+            say("ended", Some(&why));
+            Ok(())
         }
-        Err(e) => Err(e),
+        Err(why) => {
+            if json {
+                say("failed", Some(&why));
+            }
+            Err(why)
+        }
+    }
+}
+
+// A final write can fail because the receiver already stopped. Use its
+// reason in that case. Otherwise the encoder's own error must reach --notify.
+fn outcome(capture: Result<Option<String>, String>, reason: Option<End>, encoded: std::thread::Result<Result<(), String>>) -> Result<Option<String>, String> {
+    let source = capture?;
+    match reason {
+        Some(End::Failed(why)) => Err(why),
+        Some(End::Stopped(why)) => Ok(Some(why)),
+        None => {
+            encoded.map_err(|_| "the video encoder stopped unexpectedly")??;
+            Ok(source)
+        }
     }
 }
 
 /// The encoder: as asked (`choice`); asked for none, VA-API's where it
 /// encodes on the GPU frames are drawn on (`drawn_on`, a render node's
-/// device number), else `Auto`'s.
-fn encoder_for(vw: u32, vh: u32, fps: u32, (choice, drawn_on): (olo_video::Choice, Option<u64>)) -> Result<olo_video::Encoder, String> {
+/// device number), else `Auto`'s. As fine as the bits the receiver takes
+/// allow (`bits` a second).
+fn encoder_for((vw, vh): (u32, u32), fps: u32, bits: Option<u32>, (choice, drawn_on): (olo_video::Choice, Option<u64>)) -> Result<olo_video::Encoder, String> {
     use olo_video::{Choice, Codec, Encoder};
+    let open = |choice| match bits {
+        Some(most) => Encoder::at_most(vw, vh, fps, choice, most),
+        None => Encoder::new(vw, vh, fps, choice, Codec::H264),
+    };
     if choice == Choice::Auto
         && let Some(gpu) = drawn_on
-        && let Ok(e) = Encoder::new(vw, vh, fps, Choice::Vaapi, Codec::H264)
+        && let Ok(e) = open(Choice::Vaapi)
         && e.prime_device() == Some(gpu)
     {
         return Ok(e);
     }
-    Encoder::new(vw, vh, fps, choice, Codec::H264)
+    open(choice)
+}
+
+/// A picture of `size` put in the middle of a black one of `canvas`
+/// (four bytes a pixel, packed), kept in `out` from one to the next.
+fn centred(out: &mut Vec<u8>, last: &mut (u32, u32), data: &[u8], stride: usize, size: (u32, u32), canvas: (u32, u32)) {
+    let (row, wide) = (size.0 as usize * 4, canvas.0 as usize * 4);
+    if out.len() != wide * canvas.1 as usize || *last != size {
+        out.clear();
+        out.resize(wide * canvas.1 as usize, 0);
+        *last = size;
+    }
+    let (left, top) = ((canvas.0 - size.0) as usize / 2 * 4, (canvas.1 - size.1) as usize / 2);
+    for (to, from) in out.chunks_exact_mut(wide).skip(top).zip(data.chunks(stride)).take(size.1 as usize) {
+        to[left..left + row].copy_from_slice(&from[..row]);
+    }
 }
 
 /// With --trace: 120 frames' times (resize, encode, captured to sent),
@@ -582,50 +752,94 @@ fn say_timings(t: &mut Vec<[f64; 3]>) {
 }
 
 /// The encoder's worker: each frame made the receiver's size, encoded
-/// and sent, until stopped; `prime` set to the GPU it encodes frames in
-/// that GPU's memory on (0: none, or it took none). An error: no
-/// encoder, or the receiver gone.
+/// and sent, until stopped (the last one again where the receiver wants
+/// that: [`Shows::again`], [`Shows::wants_key`]); `prime` set to the GPU
+/// it encodes frames in that GPU's memory on (0: none, or it took none:
+/// `poke` wakes who captures then, for one to copy).
+/// An error: no encoder, or the receiver gone.
 #[allow(clippy::too_many_arguments)]
-fn encode(slot: &Slot, mirror: &Mirror, screen: Screen, choice: (olo_video::Choice, Option<u64>), fps_asked: Option<u32>, fps: &AtomicU32, prime: &AtomicU64, trace: bool) -> Result<(), String> {
+fn encode(
+    slot: &Slot,
+    mirror: &dyn Shows,
+    screen: Screen,
+    choice: (olo_video::Choice, Option<u64>),
+    fps_asked: Option<u32>,
+    fps: &AtomicU32,
+    prime: &AtomicU64,
+    poke: &dyn Fn(),
+    trace: bool,
+) -> Result<(), String> {
     use fast_image_resize::{
         PixelType, ResizeAlg, ResizeOptions, Resizer,
         images::{Image, ImageRef},
     };
     let mut encoder: Option<olo_video::Encoder> = None;
+    let mut coded = false;
     let mut resizer = Resizer::new();
     let mut small: Option<Image<'static>> = None;
     // (With --trace: how long each frame takes, every 120.)
     let mut timings: Option<Vec<[f64; 3]>> = trace.then(Vec::new);
+    // (Where the receiver wants every picture in one shape.)
+    let (mut canvas, mut placed) = (Vec::new(), (0, 0));
+    let mut last = Instant::now();
     loop {
-        let mut frame = {
+        let next = {
             let (m, cv) = &**slot;
             let mut held = m.lock().unwrap_or_else(|e| e.into_inner());
             loop {
                 if STOP.load(SeqCst) {
                     return Ok(());
                 }
-                if let Some(frame) = held.waiting.take() {
-                    break frame;
+                // (No room at the receiver: the newest frame waits, and
+                // the receiver's news wakes this.)
+                let mut wait = None;
+                if mirror.room(Instant::now()) {
+                    if let Some(frame) = held.waiting.take() {
+                        break Some(frame);
+                    }
+                    // (An encoder that has made none has none to repeat.)
+                    if coded {
+                        wait = mirror.again().map(|every| every.saturating_sub(last.elapsed()));
+                        if mirror.wants_key() || wait.is_some_and(|w| w.is_zero()) {
+                            break None;
+                        }
+                    }
                 }
-                held = cv.wait(held).unwrap_or_else(|e| e.into_inner());
+                held = match wait {
+                    Some(wait) => cv.wait_timeout(held, wait).unwrap_or_else(|e| e.into_inner()).0,
+                    None => cv.wait(held).unwrap_or_else(|e| e.into_inner()),
+                };
             }
         };
         let started = Instant::now();
+        last = started;
+        if let Some(e) = encoder.as_mut().filter(|_| mirror.wants_key()) {
+            e.key_next();
+        }
+        let Some(mut frame) = next else {
+            // The last picture, again.
+            if let Some(e) = &mut encoder {
+                let (annex_b, key) = e.again()?;
+                mirror.show(&annex_b, key, e.size(), started)?;
+            }
+            continue;
+        };
         let (vw, vh) = screen.fit(frame.width, frame.height);
-        if encoder.as_ref().is_none_or(|e| e.size() != (vw, vh)) {
+        let size = screen.canvas(vw, vh);
+        if encoder.as_ref().is_none_or(|e| e.size() != size) {
             // (A window that changed size: an encoder for its new size, its
             // first picture a key frame, the receiver told the new sets.)
             let wanted = fps_asked.unwrap_or(60).min(screen.fps);
             // (The one before let go first: a GPU's encoder is one at a time.)
             drop(encoder.take());
-            let e = encoder_for(vw, vh, wanted, choice)?;
+            let e = encoder_for(size, wanted, screen.bits, choice)?;
             // (The processor keeps up with fewer.)
             let rate = if e.choice() == olo_video::Choice::Cpu { fps_asked.unwrap_or(30).min(wanted) } else { wanted };
             fps.store(rate, SeqCst);
             prime.store(e.prime_device().unwrap_or(0), SeqCst);
             let lent = if e.prime_device().is_some_and(|d| Some(d) == choice.1) { ", frames lent from the GPU" } else { "" };
-            eprintln!("olo-airplay: {vw}×{vh} at up to {rate} a second, encoded on {}{lent}", e.name());
-            encoder = Some(e);
+            eprintln!("olo-airplay: {}×{} at up to {rate} a second, encoded on {}{lent}", size.0, size.1, e.name());
+            (encoder, coded) = (Some(e), false);
         }
         let e = encoder.as_mut().expect("made above");
         // A frame lent: encoded where it is (made NV12 by the GPU), given
@@ -634,12 +848,13 @@ fn encode(slot: &Slot, mirror: &Mirror, screen: Screen, choice: (olo_video::Choi
         if let Some(lent) = frame.lent.take() {
             let picture =
                 olo_video::vaapi::Prime { key: lent.key, fd: lent.fd(), modifier: lent.modifier, offset: lent.offset, pitch: lent.pitch, size: lent.size, width: lent.width, height: lent.height };
-            let coded = e.encode_prime(&picture);
+            let made = e.encode_prime(&picture);
             drop(lent);
             let encoded = Instant::now();
-            match coded {
-                Ok((annex_b, _)) => {
-                    mirror.show(&annex_b, (vw, vh), frame.at)?;
+            match made {
+                Ok((annex_b, key)) => {
+                    coded = true;
+                    mirror.show(&annex_b, key, size, frame.at)?;
                     if let Some(t) = timings.as_mut() {
                         t.push([0.0, (encoded - started).as_secs_f64(), (encoded - frame.at).as_secs_f64()]);
                     }
@@ -647,6 +862,8 @@ fn encode(slot: &Slot, mirror: &Mirror, screen: Screen, choice: (olo_video::Choi
                 Err(why) => {
                     eprintln!("olo-airplay: the encoder took no frame from the GPU ({why}): copying them");
                     prime.store(0, SeqCst);
+                    AFRESH.store(true, SeqCst);
+                    poke();
                 }
             }
             if let Some(t) = timings.as_mut().filter(|t| t.len() == 120) {
@@ -671,10 +888,17 @@ fn encode(slot: &Slot, mirror: &Mirror, screen: Screen, choice: (olo_video::Choi
             resizer.resize(&src, dst, &how).map_err(|e| e.to_string())?;
             (dst.buffer(), vw as usize * 4)
         };
+        let (data, stride) = if size == (vw, vh) {
+            (data, stride)
+        } else {
+            centred(&mut canvas, &mut placed, data, stride, (vw, vh), size);
+            (&canvas[..], size.0 as usize * 4)
+        };
         let resized = Instant::now();
-        let (annex_b, _) = e.encode(data, stride, olo_video::Order::Bgra)?;
+        let (annex_b, key) = e.encode(data, stride, olo_video::Order::Bgra)?;
+        coded = true;
         let encoded = Instant::now();
-        mirror.show(&annex_b, (vw, vh), frame.at)?;
+        mirror.show(&annex_b, key, size, frame.at)?;
         if let Some(t) = timings.as_mut() {
             t.push([(resized - started).as_secs_f64(), (encoded - resized).as_secs_f64(), (encoded - frame.at).as_secs_f64()]);
             if t.len() == 120 {
@@ -683,5 +907,70 @@ fn encode(slot: &Slot, mirror: &Mirror, screen: Screen, choice: (olo_video::Choi
         }
         // (Its buffer back, for the next frame.)
         slot.0.lock().unwrap_or_else(|e| e.into_inner()).spare = Some(frame.data);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn show_keeps_the_receiver_name_and_literal_title() {
+        for title in ["--at", "--id", "--window"] {
+            let args = ["--json", "Living", "Room", "--at", "cast:127.0.0.1:8009", "--title", title].map(String::from);
+            let (target, name) = receiver(&args).unwrap();
+            assert_eq!(name, "Living Room");
+            assert_eq!(target.at, Some("cast:127.0.0.1:8009"));
+            assert_eq!(what_of(&args).unwrap().title, title);
+        }
+    }
+
+    #[test]
+    fn show_notifies_once_for_failures_and_stays_quiet_on_stop() {
+        let args = ["--notify", "--no-sound"].map(String::from);
+        for (reason, encoded, expected) in [
+            (None, Ok(()), None),
+            (Some(End::Stopped("another film".into())), Err("last write".into()), None),
+            (Some(End::Failed("no playlist request".into())), Ok(()), Some("no playlist request")),
+            (Some(End::Failed("sound stopped".into())), Err("last write".into()), Some("sound stopped")),
+            (None, Err("late key frame".into()), Some("late key frame")),
+            (None, Err("storage full".into()), Some("storage full")),
+        ] {
+            let result = outcome(Ok(None), reason, Ok(encoded)).map(|_| ());
+            let mut told = None;
+            let result = report(&args, None, result, |_, _, why| told = Some(why.to_owned()));
+            assert_eq!(result.err().as_deref(), expected);
+            assert_eq!(told.as_deref(), expected);
+        }
+    }
+
+    #[test]
+    fn show_notifies_on_bad_receiver_arguments() {
+        for last in ["--at", "extra"] {
+            let args = ["--notify", "--on", "cast:Den", last].map(String::from);
+            let mut notified = false;
+            let result = show(&args, |receiver, _, why| {
+                assert_eq!(receiver, "The receiver");
+                assert_eq!(why, USAGE);
+                notified = true;
+            });
+            assert_eq!(result.unwrap_err(), USAGE);
+            assert!(notified, "{args:?}");
+        }
+        let args = ["--on", "cast:Den", "--title", "--notify", "--at"].map(String::from);
+        assert_eq!(show(&args, |_, _, _| panic!("--notify is the title")).unwrap_err(), USAGE);
+    }
+
+    #[test]
+    fn a_picture_in_the_middle_of_a_black_one() {
+        let (mut out, mut last) = (vec![7; 8], (0, 0));
+        // 2 × 2, its rows twelve bytes apart, in 6 × 2; then a 4 × 1 one
+        // in 4 × 4, none of the last one left around it.
+        let px = |n: u8| [n; 4];
+        let data = [px(1), px(2), px(9), px(3), px(4), px(9)].concat();
+        centred(&mut out, &mut last, &data, 12, (2, 2), (6, 2));
+        assert_eq!(out, [px(0), px(0), px(1), px(2), px(0), px(0), px(0), px(0), px(3), px(4), px(0), px(0)].concat());
+        centred(&mut out, &mut last, &[px(5); 4].concat(), 16, (4, 1), (4, 4));
+        assert_eq!(out, [[px(0); 4].concat(), [px(5); 4].concat(), [px(0); 8].concat()].concat());
     }
 }

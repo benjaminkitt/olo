@@ -11,6 +11,44 @@ UPGRADE = TOOLS / "dev/release-upgrade"
 
 
 class UpgradeTest(unittest.TestCase):
+    def test_release_snapshot_keeps_the_leads_index_and_refuses_an_attached_branch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            repo, snapshot = folder / "source", folder / "release"
+            repo.mkdir()
+            env = dict(HOME=tmp, PATH=os.environ["PATH"], GIT_CONFIG_NOSYSTEM="1")
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=repo, env=env, text=True).strip()
+
+            git("init", "-q", "-b", "main")
+            git("config", "user.name", "Developer")
+            git("config", "user.email", "dev@example.invalid")
+            version = repo / "version"
+            for label in ("old", "new"):
+                version.write_text(label)
+                git("add", "version")
+                git("commit", "-qm", label)
+            version.write_text("unfinished")
+            git("add", "version")
+            index = repo / ".git/index"
+            staged = index.read_bytes()
+
+            def prepare(rev, directory):
+                return subprocess.run([TOOLS / "dev/release-checkout", rev, directory],
+                                      cwd=repo, env=dict(env, GIT_INDEX_FILE=str(index)),
+                                      text=True, capture_output=True, timeout=15)
+
+            for rev, label in (("HEAD", "new"), ("HEAD^", "old")):
+                result = prepare(rev, snapshot)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((snapshot / "version").read_text(), label)
+                self.assertEqual(index.read_bytes(), staged)
+            self.assertNotEqual(prepare("HEAD^", repo).returncode, 0)
+            self.assertEqual(git("branch", "--show-current"), "main")
+            self.assertEqual(version.read_text(), "unfinished")
+            self.assertEqual(git("show", ":version"), "unfinished")
+
     def test_the_tenth_older_tag_includes_same_day_updates_in_numeric_order(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -11,7 +11,12 @@
 //! go.
 
 use olo_sync::Mutex;
-use std::{collections::HashMap, os::unix::net::UnixStream, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    os::unix::net::UnixStream,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use olo_kit::{
     Bounds, ClickEvent, Cx, Element, FontWeight, InteractiveElement as _, KeyDownEvent, ParentElement as _, Styled as _, View, WindowHandle, WindowOptions, canvas, div, metrics as m, point, px, size,
@@ -22,15 +27,17 @@ use olo_kit::{
         alert::{ALERT_TEXT_X, alert_title, button_row, paragraph, paragraph_height},
     },
 };
-use olo_protocol::shortcuts::Chord;
+use olo_protocol::{Client, ClientError, Event, Reply, Request, shortcuts::Chord};
 use serde::{Deserialize, Serialize};
 use zbus::{
+    names::OwnedUniqueName,
     object_server::SignalEmitter,
     zvariant::{OwnedObjectPath, OwnedValue, Value},
 };
 
 use crate::{
     portal::ToUi,
+    session::{Lifetime, Registry},
     ui::{self, Answer},
 };
 
@@ -89,43 +96,120 @@ fn allowed_path() -> Option<std::path::PathBuf> {
     Some(config.join("olo").join("global-shortcuts.json"))
 }
 
-fn load_allowed() -> Allowed {
-    allowed_path().and_then(|p| olo_kit::store::load(&p)).unwrap_or_default()
-}
+// Keep each read and update of the shared file together on a worker.
+// A different question can finish while the person decides.
+static PERMISSIONS: Mutex<()> = Mutex::new(());
 
-fn save_allowed(a: &Allowed) {
-    if let Some(p) = allowed_path() {
-        olo_kit::store::save(p, a);
-    }
+fn load_allowed() -> Allowed {
+    let _reading = PERMISSIONS.lock().unwrap();
+    allowed_path().and_then(|p| olo_kit::store::load(&p)).unwrap_or_default()
 }
 
 /// The app_server connection holding a session's keys: made again when
 /// app_server restarts (an upgrade), until the session closes.
+#[derive(Default)]
 struct Grab {
-    closed: std::sync::atomic::AtomicBool,
+    // A new bind cancels this bind's question without ending the session.
+    question: Lifetime,
     stream: Mutex<Option<UnixStream>>,
 }
 
 impl Grab {
-    /// Let the keys go, for good.
-    fn close(&self) {
-        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+    /// Let Close or a new binding interrupt even a pending GrabKeys.
+    fn take(&self, sessions: &Mutex<Table>, bound: &mut [Wanted]) -> Result<Client, ClientError> {
+        if self.closed() {
+            return Err(ClientError::Closed);
+        }
+        let keys = bound.iter().filter_map(|w| Some((w.id.clone(), w.keys.clone()?))).collect();
+        let mut client = Client::connect_until(Instant::now() + Duration::from_secs(10))?;
+        {
+            // A reconnect may have started before handover. Install
+            // the socket while the handover can still interrupt it.
+            let table = sessions.lock().unwrap();
+            if table.handed_over.is_some() || self.closed() {
+                return Err(ClientError::Closed);
+            }
+            *self.stream.lock().unwrap() = Some(client.closer()?);
+        }
+        let Reply::KeysGrabbed { refused } = client.request(&Request::GrabKeys { keys })? else { return Err(ClientError::Closed) };
+        client.clear_deadline()?;
+        for w in bound.iter_mut().filter(|w| refused.contains(&w.id)) {
+            w.keys = None;
+        }
+        Ok(client)
+    }
+
+    /// Send the releases for any keys still down when the connection
+    /// ends. The next app_server may refuse those keys.
+    fn forward(&self, conn: &zbus::Connection, path: &OwnedObjectPath, mut client: Client) {
+        let Ok(emitter) = SignalEmitter::new(conn, PATH) else { return };
+        let signal = |id: &str, pressed| {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            let options = HashMap::new();
+            let r = if pressed {
+                zbus::block_on(GlobalShortcuts::activated(&emitter, path.clone(), id, now, options))
+            } else {
+                zbus::block_on(GlobalShortcuts::deactivated(&emitter, path.clone(), id, now, options))
+            };
+            if let Err(e) = r {
+                tracing::debug!("portal: shortcut {id}: {e}");
+            }
+        };
+        let mut down = HashSet::new();
+        while let Ok(reply) = client.read() {
+            if self.closed() {
+                break;
+            }
+            let Reply::Event { event: Event::KeyGrab { id, pressed } } = reply else { continue };
+            let changed = if pressed { down.insert(id.clone()) } else { down.remove(&id) };
+            if changed {
+                signal(&id, pressed);
+            }
+        }
+        for id in down {
+            signal(&id, false);
+        }
+    }
+
+    fn interrupt(&self) {
         if let Some(s) = self.stream.lock().unwrap().take() {
             let _ = s.shutdown(std::net::Shutdown::Both);
         }
     }
 
+    fn close(&self) {
+        self.question.cancel();
+        self.interrupt();
+    }
+
     fn closed(&self) -> bool {
-        self.closed.load(std::sync::atomic::Ordering::SeqCst)
+        self.question.closed()
     }
 }
 
+// Dropping the last sender wakes everyone waiting on the receiver.
+type Wait = (async_channel::Sender<()>, async_channel::Receiver<()>);
+
 /// A session: its app, its shortcuts as bound, and the keys it holds.
+#[derive(Serialize, Deserialize)]
 struct Session {
-    lifetime: crate::session::Lifetime,
+    owner: OwnedUniqueName,
     app: String,
     bound: Vec<Wanted>,
+    #[serde(skip)]
+    lifetime: Lifetime,
+    /// The sender goes away on validation or removal. Waiters check the
+    /// lifetime again, since the name may already have a new owner.
+    #[serde(skip)]
+    checking: Option<Wait>,
+    #[serde(skip)]
     grab: Option<Arc<Grab>>,
+}
+
+impl Session {
+    fn current(&self, grab: &Arc<Grab>) -> bool {
+        self.grab.as_ref().is_some_and(|g| Arc::ptr_eq(g, grab)) && !self.lifetime.closed()
+    }
 }
 
 impl Drop for Session {
@@ -136,7 +220,172 @@ impl Drop for Session {
     }
 }
 
-type Sessions = Arc<Mutex<HashMap<String, Session>>>;
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct Table {
+    bus: String,
+    sessions: HashMap<OwnedObjectPath, Session>,
+    #[serde(skip)]
+    handed_over: Option<Wait>,
+    // Only the listeners hold senders. A timed-out handover can stop
+    // waiting without forgetting a listener that is still writing.
+    #[serde(skip)]
+    forwarding: Option<(async_channel::WeakSender<()>, async_channel::Receiver<()>)>,
+}
+
+impl Table {
+    fn track_listener(&mut self) -> async_channel::Sender<()> {
+        if let Some((listeners, _)) = &self.forwarding
+            && let Some(listener) = listeners.upgrade()
+        {
+            return listener;
+        }
+        let (listener, done) = async_channel::bounded(1);
+        self.forwarding = Some((listener.downgrade(), done));
+        listener
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Sessions(Arc<Mutex<Table>>);
+
+impl From<Table> for Sessions {
+    fn from(table: Table) -> Self {
+        Self(Arc::new(Mutex::new(table)))
+    }
+}
+
+impl Sessions {
+    pub fn hand_over(&self) -> (olo_sync::MutexGuard<'_, Table>, Option<async_channel::Receiver<()>>) {
+        let mut table = self.0.lock().unwrap();
+        let (stayed, wait) = async_channel::bounded(1);
+        table.handed_over = Some((stayed, wait.clone()));
+        for session in table.sessions.values() {
+            session.lifetime.handed_over(wait.clone());
+            if let Some(grab) = &session.grab {
+                if session.bound.is_empty() {
+                    // The next process won't know about an unfinished bind.
+                    grab.close();
+                } else {
+                    grab.interrupt();
+                }
+            }
+        }
+        let done = table.forwarding.as_ref().map(|(_, done)| done.clone());
+        (table, done)
+    }
+
+    pub fn carry_on(&self) {
+        self.0.lock().unwrap().handed_over = None;
+    }
+
+    /// Only the original frontend can use the result. The registry
+    /// handles Close separately, even while Introspect is outstanding.
+    async fn verified(&self, path: &OwnedObjectPath, header: zbus::message::Header<'_>) -> Option<Lifetime> {
+        let owner = header.sender()?;
+        let (lifetime, checking) = {
+            let table = self.0.lock().unwrap();
+            let session = table.sessions.get(path).filter(|s| s.owner.as_str() == owner.as_str())?;
+            (session.lifetime.clone(), session.checking.as_ref().map(|(_, wait)| wait.clone()))
+        };
+        if let Some(checking) = checking {
+            _ = checking.recv().await;
+        }
+        Some(lifetime)
+    }
+
+    fn remember(&self, path: OwnedObjectPath, grab: Arc<Grab>, app: String, wanted: Vec<Wanted>) {
+        let _writing = PERMISSIONS.lock().unwrap();
+        let Some(file) = allowed_path() else { return };
+        let mut allowed: Allowed = olo_kit::store::load(&file).unwrap_or_default();
+        allowed.insert(app, wanted);
+        let Ok(bytes) = serde_json::to_vec_pretty(&allowed) else { return };
+        // Check and queue together. A rebind can cancel us even during
+        // the read above. Keep disk I/O outside the table lock.
+        let table = self.0.lock().unwrap();
+        if table.handed_over.is_some() || grab.closed() || !table.sessions.get(&path).is_some_and(|s| s.current(&grab)) {
+            return;
+        }
+        olo_kit::store::save_bytes(file, bytes);
+        drop(table);
+        olo_kit::store::flush();
+    }
+
+    fn release(&self, path: OwnedObjectPath) -> Box<dyn FnOnce() + Send + Sync> {
+        let sessions = self.clone();
+        Box::new(move || {
+            sessions.0.lock().unwrap().sessions.remove(&path);
+        })
+    }
+
+    /// After a bind we have a connection. After exec the listener must
+    /// take the keys first, even if app_server isn't up yet.
+    fn listen(&self, conn: zbus::Connection, path: OwnedObjectPath, grab: Arc<Grab>, first: Option<Client>) -> std::io::Result<()> {
+        let sessions = Arc::downgrade(&self.0);
+        let listen = move || {
+            let mut client = first;
+            let mut wait = false;
+            loop {
+                if let Some(c) = client.take() {
+                    let sending = {
+                        let Some(sessions) = sessions.upgrade() else { return };
+                        let mut table = sessions.lock().unwrap();
+                        let Some(s) = table.sessions.get(&path).filter(|s| s.current(&grab)) else { return };
+                        if table.handed_over.is_some() {
+                            None
+                        } else {
+                            let sending = s.lifetime.forwarding();
+                            Some((sending, table.track_listener()))
+                        }
+                    };
+                    if let Some(_sending) = sending {
+                        grab.forward(&conn, &path, c);
+                    }
+                    wait = true;
+                }
+                grab.stream.lock().unwrap().take();
+                if wait && !grab.closed() {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+                if grab.closed() {
+                    return;
+                }
+                wait = true;
+                let Some(sessions) = sessions.upgrade() else { return };
+                let mut bound = {
+                    let table = sessions.lock().unwrap();
+                    if let Some((_, wait)) = &table.handed_over {
+                        let wait = wait.clone();
+                        drop(table);
+                        _ = wait.recv_blocking();
+                        continue;
+                    }
+                    let Some(s) = table.sessions.get(&path).filter(|s| s.current(&grab)) else { return };
+                    s.bound.clone()
+                };
+                match grab.take(&sessions, &mut bound) {
+                    Ok(c) => client = Some(c),
+                    Err(ClientError::Server(_)) => bound.iter_mut().for_each(|w| w.keys = None),
+                    Err(_) => continue,
+                }
+                // Don't restore refused keys on a later restart. Close
+                // or a new bind may have overtaken this reply.
+                let mut table = sessions.lock().unwrap();
+                if table.handed_over.is_some() {
+                    client = None;
+                    continue;
+                }
+                let Some(s) = table.sessions.get_mut(&path).filter(|s| s.current(&grab)) else { return };
+                s.bound = bound;
+                if !s.bound.iter().any(|w| w.keys.is_some()) {
+                    grab.close();
+                    return;
+                }
+            }
+        };
+        std::thread::Builder::new().name("portal-shortcuts".into()).spawn(listen)?;
+        Ok(())
+    }
+}
 
 /// What the dialog was asked.
 pub struct Ask {
@@ -148,15 +397,75 @@ pub struct Ask {
     pub reply: async_channel::Sender<bool>,
 }
 
+#[derive(Clone)]
 pub struct GlobalShortcuts {
-    registry: crate::session::Registry,
+    registry: Registry,
     pub to_ui: Arc<dyn Fn(ToUi) + Send + Sync>,
     sessions: Sessions,
 }
 
 impl GlobalShortcuts {
-    pub fn new(to_ui: Arc<dyn Fn(ToUi) + Send + Sync>, registry: crate::session::Registry) -> Self {
-        GlobalShortcuts { to_ui, registry, sessions: Arc::default() }
+    pub fn new(to_ui: Arc<dyn Fn(ToUi) + Send + Sync>, registry: Registry, sessions: Sessions) -> Self {
+        GlobalShortcuts { to_ui, registry, sessions }
+    }
+
+    /// Restore the backend objects before taking the bus name. Checking
+    /// the frontend and taking keys can wait until callers can reach us.
+    pub async fn restore(&self, conn: &zbus::Connection) -> Vec<(OwnedObjectPath, Lifetime)> {
+        let saved: Vec<_> = {
+            let mut table = self.sessions.0.lock().unwrap();
+            // A unique name can belong to someone else on another bus.
+            let bus = conn.server_guid().as_str();
+            if table.bus != bus {
+                table.sessions.clear();
+                table.bus = bus.to_owned();
+            }
+            table
+                .sessions
+                .iter_mut()
+                .map(|(path, s)| {
+                    s.checking = Some(async_channel::bounded(1));
+                    (path.clone(), s.owner.clone(), s.lifetime.clone())
+                })
+                .collect()
+        };
+        let mut restored = Vec::new();
+        for (path, owner, lifetime) in saved {
+            if self.registry.restore(conn, &owner, &path, lifetime.clone(), self.sessions.release(path.clone())).await {
+                restored.push((path, lifetime));
+            } else {
+                self.sessions.0.lock().unwrap().sessions.remove(&path);
+            }
+        }
+        restored
+    }
+
+    pub fn resume(&self, conn: &zbus::Connection, restored: Vec<(OwnedObjectPath, Lifetime)>) {
+        for (path, lifetime) in restored {
+            let (keys, bus) = (self.clone(), conn.clone());
+            let resume = async move {
+                if !keys.registry.still_open(&bus, &path, &lifetime).await {
+                    return;
+                }
+                let grab = {
+                    let mut table = keys.sessions.0.lock().unwrap();
+                    let Some(s) = table.sessions.get_mut(&path) else { return };
+                    if !s.lifetime.same(&lifetime) {
+                        return;
+                    }
+                    s.checking = None;
+                    if !s.bound.iter().any(|w| w.keys.is_some()) {
+                        return;
+                    }
+                    s.grab.get_or_insert_default().clone()
+                };
+                if let Err(e) = keys.sessions.listen(bus.clone(), path.clone(), grab, None) {
+                    tracing::warn!("portal: couldn't listen for shortcuts: {e}");
+                    keys.registry.stop(&bus, &path, &lifetime).await;
+                }
+            };
+            conn.executor().spawn(resume, "portal-restore-shortcuts").detach();
+        }
     }
 }
 
@@ -180,75 +489,6 @@ fn results(bound: &[Wanted]) -> HashMap<String, OwnedValue> {
     HashMap::from([("shortcuts".to_owned(), OwnedValue::try_from(Value::from(listed(bound))).expect("no file descriptors"))])
 }
 
-/// Take `bound`'s keys from app_server for `session`, passing their
-/// presses on as signals over `conn`; the keys refused lose them. If
-/// app_server goes (an upgrade), they are taken again from the next one.
-fn grab(conn: zbus::Connection, session: String, bound: &mut [Wanted]) -> Option<Arc<Grab>> {
-    use olo_protocol::{Client, Event, Reply, Request};
-    let keys: Vec<(String, String)> = bound.iter().filter_map(|w| Some((w.id.clone(), w.keys.clone()?))).collect();
-    let take = |keys: &[(String, String)]| -> Option<(Client, Vec<String>)> {
-        let mut client = Client::connect().ok()?;
-        match client.request(&Request::GrabKeys { keys: keys.to_vec() }) {
-            Ok(Reply::KeysGrabbed { refused }) => Some((client, refused)),
-            _ => None,
-        }
-    };
-    let (mut client, refused) = take(&keys)?;
-    for w in bound.iter_mut().filter(|w| refused.contains(&w.id)) {
-        w.keys = None;
-    }
-    let keys: Vec<(String, String)> = keys.into_iter().filter(|(id, _)| !refused.contains(id)).collect();
-    let held = Arc::new(Grab { closed: Default::default(), stream: Mutex::new(Some(client.closer().ok()?)) });
-    let grab = held.clone();
-    let _ = std::thread::Builder::new().name("portal-shortcuts".into()).spawn(move || {
-        let Ok(path) = zbus::zvariant::ObjectPath::try_from(session.as_str()) else { return };
-        loop {
-            let reply = match client.read() {
-                Ok(r) => r,
-                Err(_) if grab.closed() => return,
-                Err(_) => {
-                    // app_server went: take them again from the next one.
-                    loop {
-                        std::thread::sleep(std::time::Duration::from_secs(1));
-                        if grab.closed() {
-                            return;
-                        }
-                        if let Some((c, _)) = take(&keys) {
-                            // Close may have run during GrabKeys.
-                            let mut stream = grab.stream.lock().unwrap();
-                            if grab.closed() {
-                                return;
-                            }
-                            let Ok(closer) = c.closer() else { return };
-                            *stream = Some(closer);
-                            client = c;
-                            tracing::info!("portal: shortcuts taken again for {session}");
-                            break;
-                        }
-                    }
-                    continue;
-                }
-            };
-            if grab.closed() {
-                return;
-            }
-            let Reply::Event { event: Event::KeyGrab { id, pressed } } = reply else { continue };
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-            let Ok(emitter) = SignalEmitter::new(&conn, PATH) else { continue };
-            let options: HashMap<String, OwnedValue> = HashMap::new();
-            let r = if pressed {
-                zbus::block_on(GlobalShortcuts::activated(&emitter, path.clone().into(), &id, now, options))
-            } else {
-                zbus::block_on(GlobalShortcuts::deactivated(&emitter, path.clone().into(), &id, now, options))
-            };
-            if let Err(e) = r {
-                tracing::debug!("portal: shortcut {id}: {e}");
-            }
-        }
-    });
-    Some(held)
-}
-
 #[zbus::interface(name = "org.freedesktop.impl.portal.GlobalShortcuts")]
 impl GlobalShortcuts {
     async fn create_session(
@@ -260,21 +500,22 @@ impl GlobalShortcuts {
         #[zbus(connection)] conn: &zbus::Connection,
         #[zbus(header)] header: zbus::message::Header<'_>,
     ) -> (u32, HashMap<String, OwnedValue>) {
-        let key = session_handle.to_string();
-        let (sessions, path) = (self.sessions.clone(), key.clone());
+        let Some(owner) = header.sender().map(|owner| owner.to_owned().into()) else { return (2, HashMap::new()) };
         let created = self
             .registry
-            .create(conn, header, &session_handle, move |lifetime| {
-                sessions.lock().unwrap().insert(path.clone(), Session { lifetime, app: app_id, bound: Vec::new(), grab: None });
-                Some(Box::new(move || {
-                    sessions.lock().unwrap().remove(&path);
-                }))
+            .create(conn, header, &session_handle, |lifetime| {
+                let mut table = self.sessions.0.lock().unwrap();
+                if table.handed_over.is_some() {
+                    return None;
+                }
+                table.sessions.insert(session_handle.clone(), Session { owner, lifetime, app: app_id, bound: Vec::new(), checking: None, grab: None });
+                Some(self.sessions.release(session_handle.clone()))
             })
             .await;
         if !created {
             return (2, HashMap::new());
         }
-        (0, HashMap::from([("session_handle".to_owned(), OwnedValue::try_from(Value::from(key)).expect("a string"))]))
+        (0, HashMap::from([("session_handle".to_owned(), OwnedValue::try_from(Value::from(session_handle.to_string())).expect("a string"))]))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -287,75 +528,98 @@ impl GlobalShortcuts {
         _options: HashMap<String, OwnedValue>,
         #[zbus(object_server)] server: &zbus::ObjectServer,
         #[zbus(connection)] conn: &zbus::Connection,
+        #[zbus(header)] header: zbus::message::Header<'_>,
     ) -> (u32, HashMap<String, OwnedValue>) {
-        let key = session_handle.to_string();
-        // Bound again: the old keys go first (or they'd be "in use").
-        let (app, old, lifetime) = match self.sessions.lock().unwrap().get_mut(&key) {
-            Some(s) => (s.app.clone(), s.grab.take(), s.lifetime.clone()),
-            None => return (2, HashMap::new()),
+        let Some(lifetime) = self.sessions.verified(&session_handle, header).await else { return (2, HashMap::new()) };
+        // A new binding releases the old one before probing the keys.
+        // Nothing from an unfinished question belongs in a snapshot.
+        let grab = Arc::new(Grab::default());
+        let (app, sending) = {
+            let mut table = self.sessions.0.lock().unwrap();
+            if table.handed_over.is_some() {
+                return (2, HashMap::new());
+            }
+            let Some(s) = table.sessions.get_mut(&session_handle).filter(|s| s.lifetime.same(&lifetime) && !lifetime.closed()) else { return (2, HashMap::new()) };
+            if let Some(old) = s.grab.replace(grab.clone()) {
+                old.close();
+            }
+            s.bound.clear();
+            (s.app.clone(), s.lifetime.forwarded())
         };
-        if let Some(old) = old {
-            old.close();
+        if let Some(done) = sending {
+            _ = done.recv().await;
         }
         let get = |props: &HashMap<String, OwnedValue>, k: &str| props.get(k).and_then(|v| String::try_from(v.try_clone().ok()?).ok()).unwrap_or_default();
         let wanted: Vec<Wanted> = shortcuts.iter().map(|(id, props)| Wanted { id: id.clone(), description: get(props, "description"), keys: trigger(&get(props, "preferred_trigger")) }).collect();
-        // Allowed before, as they are now: no need to ask again.
-        let mut allowed = blocking::unblock(load_allowed).await;
-        let known = !app.is_empty() && allowed.get(&app).is_some_and(|a| *a == wanted);
+        let known = !app.is_empty() && blocking::unblock(load_allowed).await.get(&app) == Some(&wanted);
         if !known {
-            // Which keys are free: those app_server and other apps don't
-            // have (asked by trying them on a connection of our own).
-            let probe = wanted.clone();
-            let free: Vec<bool> = blocking::unblock(move || {
-                use olo_protocol::{Client, Reply, Request};
-                let keys: Vec<(String, String)> = probe.iter().filter_map(|w| Some((w.id.clone(), w.keys.clone()?))).collect();
-                let refused = match Client::connect().and_then(|mut c| c.request(&Request::GrabKeys { keys })) {
-                    Ok(Reply::KeysGrabbed { refused }) => refused,
-                    _ => probe.iter().map(|w| w.id.clone()).collect(),
-                };
-                probe.iter().map(|w| w.keys.is_some() && !refused.contains(&w.id)).collect()
+            // Probe on a connection Close or rebind can interrupt, and
+            // let the keys go before asking the person.
+            let (probing, mut probe) = (grab.clone(), wanted.clone());
+            let (table, name) = (self.sessions.0.clone(), app.clone());
+            let (name, free) = blocking::unblock(move || {
+                let ok = probing.take(&table, &mut probe).is_ok();
+                probing.interrupt();
+                (crate::app_name(&name), probe.iter().map(|w| ok && w.keys.is_some()).collect::<Vec<_>>())
             })
             .await;
-            let yes = lifetime
+            if grab.closed() {
+                return (2, HashMap::new());
+            }
+            let yes = grab
+                .question
                 .ask(server, &handle, &self.to_ui, |reply| {
-                    ToUi::Shortcuts(Ask { request: handle.to_string(), parent: parent_window, app: crate::app_name(&app), rows: wanted.iter().cloned().zip(free).collect(), reply })
+                    ToUi::Shortcuts(Ask { request: handle.to_string(), parent: parent_window, app: name, rows: wanted.iter().cloned().zip(free).collect(), reply })
                 })
-                .await
-                .unwrap_or(false);
-            if !yes {
+                .await;
+            if grab.closed() {
+                return (2, HashMap::new());
+            }
+            if yes != Some(true) {
                 return (1, HashMap::new());
             }
             if !app.is_empty() {
-                allowed.insert(app.clone(), wanted.clone());
-                blocking::unblock(move || save_allowed(&allowed)).await;
+                let (approved, binding) = (wanted.clone(), grab.clone());
+                let (sessions, path) = (self.sessions.clone(), session_handle.clone());
+                blocking::unblock(move || sessions.remember(path, binding, app, approved)).await;
             }
         }
-        if lifetime.closed() {
+        if lifetime.closed() || grab.closed() {
             return (2, HashMap::new());
         }
-        let (conn, session) = (conn.clone(), key.clone());
-        let mut bound = wanted;
-        let (bound, stream) = blocking::unblock(move || {
-            let stream = grab(conn, session, &mut bound);
-            (bound, stream)
+        let (table, taking) = (self.sessions.0.clone(), grab.clone());
+        let (bound, client) = blocking::unblock(move || {
+            let mut bound = wanted;
+            let client = taking.take(&table, &mut bound);
+            (bound, client)
         })
         .await;
-        let mut sessions = self.sessions.lock().unwrap();
-        let Some(s) = sessions.get_mut(&key).filter(|s| s.lifetime.same(&lifetime)) else {
-            if let Some(grab) = stream {
-                grab.close();
-            }
+        let mut table = self.sessions.0.lock().unwrap();
+        if grab.closed() || table.handed_over.is_some() {
+            grab.close();
+            return (2, HashMap::new());
+        }
+        let session = table.sessions.get_mut(&session_handle).filter(|s| s.current(&grab));
+        let (Some(s), Ok(client)) = (session, client) else {
+            grab.close();
             return (2, HashMap::new());
         };
-        if let Some(old) = std::mem::replace(&mut s.grab, stream) {
-            old.close();
+        if bound.iter().any(|w| w.keys.is_some()) {
+            if let Err(e) = self.sessions.listen(conn.clone(), session_handle, grab.clone(), Some(client)) {
+                tracing::warn!("portal: couldn't listen for shortcuts: {e}");
+                grab.close();
+                return (2, HashMap::new());
+            }
+        } else {
+            grab.close();
         }
         s.bound = bound;
         (0, results(&s.bound))
     }
 
-    async fn list_shortcuts(&self, _handle: OwnedObjectPath, session_handle: OwnedObjectPath) -> (u32, HashMap<String, OwnedValue>) {
-        match self.sessions.lock().unwrap().get(session_handle.as_str()) {
+    async fn list_shortcuts(&self, _handle: OwnedObjectPath, session_handle: OwnedObjectPath, #[zbus(header)] header: zbus::message::Header<'_>) -> (u32, HashMap<String, OwnedValue>) {
+        let Some(lifetime) = self.sessions.verified(&session_handle, header).await else { return (2, HashMap::new()) };
+        match self.sessions.0.lock().unwrap().sessions.get(&session_handle).filter(|s| s.lifetime.same(&lifetime) && !lifetime.closed()) {
             Some(s) => (0, results(&s.bound)),
             None => (2, HashMap::new()),
         }
@@ -409,12 +673,13 @@ impl View for Dialog {
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         // Each shortcut: what it does, and its keys at the right (as
         // menus show them; or why it has none).
+        let profile = olo_kit_base::keys::profile();
         let rows: Vec<(String, String, bool)> = self
             .rows
             .iter()
             .map(|(w, free)| {
                 let keys = match (&w.keys, free) {
-                    (Some(k), true) => k.parse::<Chord>().map(|c| c.symbols()).unwrap_or_default(),
+                    (Some(k), true) => k.parse::<Chord>().map(|c| c.label_in(&profile)).unwrap_or_default(),
                     (Some(_), false) => "Keys in use".to_owned(),
                     (None, _) => "No keys".to_owned(),
                 };

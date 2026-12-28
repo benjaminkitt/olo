@@ -267,8 +267,8 @@ pub(crate) fn in_prune(engine: &ArmadaEngine, tree_id: &str, handle: &str) -> Op
     let bytes: u64 = files.iter().map(|f| f.size).sum();
     match files.len() {
         0 => None,
-        1 => Some(PrunePart { what: "1 file on its pins: it goes (the pins stay)".into(), bytes: Some(bytes), ..PrunePart::default() }),
-        n => Some(PrunePart { what: format!("{n} files on its pins: they go (the pins stay)"), bytes: Some(bytes), ..PrunePart::default() }),
+        1 => Some(PrunePart { what: /* words */ "1 file on its pins: it goes (the pins stay)".into(), bytes: Some(bytes), ..PrunePart::default() }),
+        n => Some(PrunePart { what: format!(/* words */ "{n} files on its pins: they go (the pins stay)"), bytes: Some(bytes), ..PrunePart::default() }),
     }
 }
 

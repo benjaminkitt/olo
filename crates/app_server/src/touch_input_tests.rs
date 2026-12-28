@@ -83,8 +83,11 @@ impl Rig {
         let stream = UnixStream::connect(olo_protocol::socket_path().unwrap()).unwrap();
         stream.set_nonblocking(true).unwrap();
         let mut listener = BufReader::new(stream);
-        serde_json::to_writer(listener.get_mut(), request).unwrap();
-        listener.get_mut().write_all(b"\n").unwrap();
+        // (In one write: whole settings, a few bytes at a time, fill the
+        // socket before anything reads it.)
+        let mut line = serde_json::to_vec(request).unwrap();
+        line.push(b'\n');
+        listener.get_mut().write_all(&line).unwrap();
         let reply = self.read_reply(&mut listener);
         (reply, listener)
     }
@@ -138,6 +141,7 @@ struct Client {
     locker: Option<ExtSessionLockManagerV1>,
     lock_size: Option<(u32, u32)>,
     compositor: Option<wl_compositor::WlCompositor>,
+    subcompositor: Option<wayland_client::protocol::wl_subcompositor::WlSubcompositor>,
     shm: Option<wl_shm::WlShm>,
     icons: Option<XdgToplevelIconManagerV1>,
     shell: Option<xdg_wm_base::XdgWmBase>,
@@ -226,6 +230,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "zxdg_output_manager_v1" => c.xdg_outputs = Some(registry.bind(name, 3, qh, ())),
                 "wl_compositor" => c.compositor = Some(registry.bind(name, version.min(4), qh, ())),
                 "xdg_toplevel_icon_manager_v1" => c.icons = Some(registry.bind(name, 1, qh, ())),
+                "wl_subcompositor" => c.subcompositor = Some(registry.bind(name, 1, qh, ())),
                 "wl_shm" => c.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => c.shell = Some(registry.bind(name, 1, qh, ())),
                 "zwlr_layer_shell_v1" => c.layers = Some(registry.bind(name, version.min(4), qh, ())),
@@ -423,6 +428,9 @@ impl Dispatch<ZwpKeyboardShortcutsInhibitorV1, ()> for Client {
 }
 
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
+delegate_noop!(Client: ignore wayland_client::protocol::wl_region::WlRegion);
+delegate_noop!(Client: ignore wayland_client::protocol::wl_subcompositor::WlSubcompositor);
+delegate_noop!(Client: ignore wayland_client::protocol::wl_subsurface::WlSubsurface);
 delegate_noop!(Client: ignore ExtSessionLockManagerV1);
 delegate_noop!(Client: ignore ExtSessionLockV1);
 impl Dispatch<ExtSessionLockSurfaceV1, ()> for Client {
@@ -666,6 +674,55 @@ impl Window {
             queue.dispatch_pending(client).unwrap();
             assert!(Instant::now() < deadline, "hit the Wayland round-trip hang guard");
         }
+    }
+
+    /// An opaque black page over the window's black background, like Browser's
+    /// page surface. Odd edges exercise rounding at fractional scales.
+    pub(super) fn add_page(&mut self, rig: &mut Rig) -> wl_surface::WlSurface {
+        let qh = self.queue.handle();
+        let surface = self.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let sub = self.client.subcompositor.as_ref().unwrap().get_subsurface(&surface, &self._surface, &qh, ());
+        sub.set_position(61, 53);
+        let (w, h) = (121, 107);
+        let file = tempfile::tempfile().unwrap();
+        file.set_len((w * h * 4) as u64).unwrap();
+        let pool = self.client.shm.as_ref().unwrap().create_pool(file.as_fd(), w * h * 4, &qh, ());
+        let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, &qh, ());
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        self._surface.commit();
+        self.sync(rig);
+        surface
+    }
+
+    /// An ARGB page can change one corner pixel and its opaque region
+    /// together, or update the region alone while keeping the same buffer.
+    pub(super) fn update_page(&mut self, rig: &mut Rig, page: &wl_surface::WlSurface, opaque: bool, attach: bool) {
+        let qh = self.queue.handle();
+        let (w, h) = (121, 107);
+        if attach {
+            let mut file = tempfile::tempfile().unwrap();
+            let mut pixels = 0xff000000u32.to_ne_bytes().repeat((w * h) as usize);
+            if !opaque {
+                pixels[..4].fill(0);
+            }
+            file.write_all(&pixels).unwrap();
+            let pool = self.client.shm.as_ref().unwrap().create_pool(file.as_fd(), w * h * 4, &qh, ());
+            let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
+            page.attach(Some(&buffer), 0, 0);
+            page.damage(0, 0, 1, 1);
+        }
+        if opaque {
+            let region = self.client.compositor.as_ref().unwrap().create_region(&qh, ());
+            region.add(0, 0, w, h);
+            page.set_opaque_region(Some(&region));
+            region.destroy();
+        } else {
+            page.set_opaque_region(None);
+        }
+        page.commit();
+        self._surface.commit();
+        self.sync(rig);
     }
 
     pub(super) fn sync(&mut self, rig: &mut Rig) {
@@ -1063,6 +1120,12 @@ impl KeyboardLayer {
         Self { connection, queue, client, _surface: surface, layer }
     }
 
+    fn set_keyboard(&mut self, rig: &mut Rig, mode: zwlr_layer_surface_v1::KeyboardInteractivity) {
+        self.layer.set_keyboard_interactivity(mode);
+        self._surface.commit();
+        self.sync(rig);
+    }
+
     fn sync(&mut self, rig: &mut Rig) {
         Window::roundtrip(rig, &self.connection, &mut self.queue, &mut self.client);
     }
@@ -1126,6 +1189,53 @@ fn the_locker_gets_the_display_size_after_a_resize_and_after_rescue() {
     });
 }
 
+#[test]
+fn leaving_saver_after_a_failed_rescue_restore_keeps_the_live_mode() {
+    use olo_protocol::power_mode::{Mode, Modes, State};
+
+    isolated("input_handler::touch_input_tests::leaving_saver_after_a_failed_rescue_restore_keeps_the_live_mode", || {
+        let mut rig = Rig::start();
+        rig.state.backend_data.allow_resolution_change = true;
+        let panel = &rig.panels[0];
+        let preferred = panel.preferred_mode().unwrap();
+        let fast = smithay::output::Mode { size: (1744, 972).into(), refresh: 120_000 };
+        let capped = smithay::output::Mode { refresh: 60_000, ..fast };
+        panel.add_mode(fast);
+        panel.add_mode(capped);
+        let mode = olo_protocol::Mode { width: 1744, height: 972, refresh: fast.refresh };
+        rig.state.configure_output("DSI-1", olo_protocol::OutputConfig { mode: Some(mode), scale: Some(1.0), ..Default::default() }).unwrap();
+        assert_eq!(panel.current_mode(), Some(fast));
+        let modes = Modes { active: Mode::PowerSaver, available: Mode::ALL.to_vec(), degraded: None, drivers: vec![] };
+        rig.state.apply_power_policy(State { modes: Some(modes), ..Default::default() });
+
+        let connection = Connection::from_socket(rig.locker()).unwrap();
+        let mut queue = connection.new_event_queue();
+        let qh = queue.handle();
+        let mut client = Client::default();
+        let _registry = connection.display().get_registry(&qh, ());
+        Window::roundtrip(&mut rig, &connection, &mut queue, &mut client);
+        Window::roundtrip(&mut rig, &connection, &mut queue, &mut client);
+        let lock = client.locker.as_ref().unwrap().lock(&qh, ());
+        let surface = client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let output = &client.outputs.values().find(|o| o.name == "DSI-1").unwrap().wl;
+        let _role = lock.get_lock_surface(&surface, output, &qh, ());
+        let mut layout = |rig: &mut Rig| {
+            Window::roundtrip(rig, &connection, &mut queue, &mut client);
+            let next = rig.state.space.output_geometry(&rig.panels[1]).unwrap().loc;
+            (rig.panels[0].current_mode().unwrap(), (next.x, next.y), client.lock_size.unwrap())
+        };
+        assert_eq!(layout(&mut rig), (capped, (1744, 0), (1744, 972)));
+        rig.state.enter_rescue();
+        let safe = (preferred, (640, 0), (640, 480));
+        assert_eq!(layout(&mut rig), safe);
+        rig.state.backend_data.refused_refresh = Some(fast.refresh);
+        rig.state.leave_rescue();
+        assert_eq!(layout(&mut rig), safe);
+        rig.state.backend_data.refused_refresh = None;
+        rig.state.apply_power_policy(State::default());
+        assert_eq!(layout(&mut rig), safe);
+    });
+}
 // Bind the private lock protocol on a socket pair. Exercise the keyboard
 // before the locker draws its first buffer, then unlock through the protocol.
 pub(super) fn lock_cycle(rig: &mut Rig, start: impl FnOnce(&mut Rig), locked: impl FnOnce(&mut Rig)) {
@@ -1164,6 +1274,150 @@ pub(super) fn lock_cycle_last(rig: &mut Rig, start: impl FnOnce(&mut Rig), locke
     Window::roundtrip(rig, &connection, &mut queue, &mut client);
     assert!(!rig.state.lock.locked());
     assert!(rig.state.overview.is_none() && !rig.state.hints.active(), "an overlay survived unlock");
+}
+
+#[test]
+fn a_layer_that_gave_up_the_keyboard_while_locked_leaves_the_first_key_to_the_app() {
+    isolated("input_handler::touch_input_tests::a_layer_that_gave_up_the_keyboard_while_locked_leaves_the_first_key_to_the_app", || {
+        use zwlr_layer_surface_v1::KeyboardInteractivity as Keyboard;
+        let mut rig = Rig::start();
+        let mut app = Window::framed(&mut rig, 0);
+        let mut bar = KeyboardLayer::open_with_keyboard(&mut rig, "deskbar", Keyboard::None);
+        bar.client.keyboard = Some(bar.client.seat.as_ref().unwrap().get_keyboard(&bar.queue.handle(), ()));
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        let bar_focused = || matches!(keyboard.current_focus(), Some(crate::focus::KeyboardFocusTarget::LayerSurface(_)));
+        for mode in [Keyboard::Exclusive, Keyboard::None, Keyboard::OnDemand] {
+            // The next drag must take the keyboard on its first commit, before Escape.
+            bar.set_keyboard(&mut rig, Keyboard::Exclusive);
+            assert!(bar_focused(), "Deskbar did not get the keyboard at the start of the drag");
+            lock_cycle(
+                &mut rig,
+                |r| r.state.lock_screen(),
+                |r| {
+                    bar.set_keyboard(r, mode);
+                    assert!(matches!(keyboard.current_focus(), Some(crate::focus::KeyboardFocusTarget::Surface(_))));
+                },
+            );
+            let focused = bar_focused();
+            rig.state.press_physical(&[30]);
+            bar.sync(&mut rig);
+            let first = (focused, app.take_keys(&mut rig), std::mem::take(&mut bar.client.keys));
+            if mode == Keyboard::None {
+                assert_eq!(first, (false, vec![30, 30], vec![]), "the app should get both the press and release of A");
+            } else {
+                assert_eq!(first, (true, vec![], vec![30, 30]), "the layer still wants the keyboard in {mode:?}");
+            }
+        }
+    });
+}
+
+#[test]
+fn unlock_skips_a_layer_whose_display_left() {
+    isolated("input_handler::touch_input_tests::unlock_skips_a_layer_whose_display_left", || {
+        let mut rig = Rig::start();
+        // Use separate clients so we can tell which one got the key.
+        let mut bar = Window::framed(&mut rig, 1);
+        let id = rig.state.focused_window().unwrap().id();
+        rig.request_ok(Request::Minimize { id });
+        let mut app = Window::framed(&mut rig, 0);
+        let front = rig.state.focused_window().unwrap();
+        let (surface, layer) = bar.open_deskbar(&mut rig, "DSI-2");
+        layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+        surface.commit();
+        bar.sync(&mut rig);
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        assert!(matches!(keyboard.current_focus(), Some(crate::focus::KeyboardFocusTarget::LayerSurface(_))));
+        let gone = rig.panels[1].clone();
+        lock_cycle_last(
+            &mut rig,
+            |r| r.state.lock_screen(),
+            |_| {},
+            |r| {
+                r.state.test_display_gone(&gone);
+                bar.sync(r);
+                // The client heard Closed but hasn't destroyed its layer yet.
+                assert_eq!(bar.client.layer_closes, 1);
+                assert!(!layer_shows(r, "deskbar"));
+            },
+        );
+        let focused = rig.state.has_keyboard(&front);
+        rig.state.press_physical(&[30]);
+        assert_eq!((focused, app.take_keys(&mut rig), bar.take_keys(&mut rig)), (true, vec![30, 30], vec![]));
+    });
+}
+
+#[test]
+fn unlock_skips_windows_that_withdrew_their_buffers() {
+    isolated("input_handler::touch_input_tests::unlock_skips_windows_that_withdrew_their_buffers", || {
+        use zwlr_layer_surface_v1::KeyboardInteractivity as Keyboard;
+        let mut rig = Rig::start();
+        let mut back = Window::framed(&mut rig, 0);
+        let back_id = rig.state.focused_window().unwrap().id();
+        let mut front = Window::framed(&mut rig, 2);
+        let id = rig.state.focused_window().unwrap().id();
+        rig.request_ok(Request::Activate { id });
+        assert_eq!(rig.state.space.elements().next_back().unwrap().id(), id);
+        let mut bar = KeyboardLayer::open_with_keyboard(&mut rig, "deskbar", Keyboard::None);
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        let mut results = Vec::new();
+        for last in [false, true] {
+            bar.set_keyboard(&mut rig, Keyboard::Exclusive);
+            assert!(matches!(keyboard.current_focus(), Some(crate::focus::KeyboardFocusTarget::LayerSurface(_))));
+            lock_cycle(
+                &mut rig,
+                |r| r.state.lock_screen(),
+                |r| {
+                    let leaving = if last { &mut back } else { &mut front };
+                    leaving.unmap_for_good(r);
+                    bar.set_keyboard(r, Keyboard::None);
+                },
+            );
+            let focused = rig.state.focused_window().map(|w| w.id());
+            let cleared = keyboard.current_focus().is_none();
+            rig.state.press_physical(&[30]);
+            results.push((focused, cleared, back.take_keys(&mut rig), front.take_keys(&mut rig)));
+        }
+        assert_eq!(results, [(Some(back_id), false, vec![30, 30], vec![]), (None, true, vec![], vec![])]);
+    });
+}
+
+#[test]
+fn unlock_leaves_a_new_exclusive_request_for_the_next_commit() {
+    isolated("input_handler::touch_input_tests::unlock_leaves_a_new_exclusive_request_for_the_next_commit", || {
+        use zwlr_layer_surface_v1::KeyboardInteractivity as Keyboard;
+        let mut rig = Rig::start();
+        let _app = Window::framed(&mut rig, 0);
+        let front = rig.state.focused_window().unwrap();
+        let mut bar = KeyboardLayer::open_with_keyboard(&mut rig, "deskbar", Keyboard::None);
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        let bar_focused = || matches!(keyboard.current_focus(), Some(crate::focus::KeyboardFocusTarget::LayerSurface(_)));
+        lock_cycle(&mut rig, |r| r.state.lock_screen(), |r| bar.set_keyboard(r, Keyboard::Exclusive));
+        assert!(rig.state.has_keyboard(&front));
+        bar._surface.commit();
+        bar.sync(&mut rig);
+        assert!(bar_focused(), "the first commit after unlock should take the keyboard before the first key");
+
+        // A layer that got focus back at unlock has no request left to serve.
+        for release in [false, true] {
+            lock_cycle(
+                &mut rig,
+                |r| r.state.lock_screen(),
+                |r| {
+                    if release {
+                        bar.set_keyboard(r, Keyboard::None);
+                    }
+                    bar.set_keyboard(r, Keyboard::Exclusive);
+                },
+            );
+            assert!(bar_focused());
+            rig.state.focus_window(&front);
+            bar._surface.commit();
+            bar.sync(&mut rig);
+            assert!(rig.state.has_keyboard(&front), "an ordinary commit took focus twice");
+            rig.state.press_physical(&[30]);
+            assert!(bar_focused());
+        }
+    });
 }
 
 /// A locker can replace a window as soon as either its lock role or
@@ -1774,6 +2028,9 @@ mod lid_tests;
 
 #[path = "remote_desktop_tests.rs"]
 mod remote_desktop_tests;
+
+#[path = "security_key_tests.rs"]
+mod security_key_tests;
 
 #[path = "roster_tests.rs"]
 mod roster_tests;

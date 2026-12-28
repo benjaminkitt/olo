@@ -494,7 +494,7 @@ pub fn find_test_helper_with(exe: &std::path::Path, explicit: Option<&std::path:
         "OLO_REX_LINK_REQUIRED is set but no quic+screens `olo-rex-link` exists in {}",
         cargo_profile_dir(exe).map_or_else(|| "<unknown profile>".to_owned(), |d| d.display().to_string())
     );
-    eprintln!("SKIP: olo-rex-link (quic,screens) not built in current Cargo profile (run `jato build -p olo-rex-link --features quic,screens` or set OLO_REX_LINK_BIN)");
+    eprintln!("SKIP: olo-rex-link (quic,screens) not built in current Cargo profile (run `jato dev build --cargo-profile -p olo-rex-link --features quic,screens` or set OLO_REX_LINK_BIN)");
     None
 }
 

@@ -57,6 +57,7 @@ its own for what it makes (only that one is ever removed: when every check
 passes; kept when one fails, for looking at). Its programs keep their state,
 caches and data in its own home there, whatever the environment says.
 """
+import runpy
 import glob, json, os, secrets, shlex, shutil, socket, subprocess, sys, tempfile, time
 from PIL import Image, ImageChops
 
@@ -70,8 +71,7 @@ os.makedirs(BASE, exist_ok=True)
 SCRATCH = tempfile.mkdtemp(prefix="olo-shot-note-", dir=BASE)
 HOME = os.path.join(SCRATCH, "home")
 OUT = os.path.join(SCRATCH, "out")
-PROFILE = "release" if os.environ.get("TSESSION_PROFILE") == "release" else "debug"
-BUILT = os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(TREE, "target")), PROFILE)
+BUILT = str(runpy.run_path(os.path.join(TREE, "tools/dev/dev-build"))["bin_dir"]())
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 SCREEN = (1280, 800)
 # The notifications' banners stand this far from the screen's right and bottom (`GAP`).
@@ -406,7 +406,7 @@ def drag(frm, to, steps=10):
 def main():
     missing = [p for p in ("olo-app-server", "olo-bus", "olo-notifications", "olo-screenshot", "olo-tracker", "olo-deskbar", "olo-pbcopy", "olo-pbpaste") if not os.path.exists(os.path.join(BUILT, p))]
     if missing:
-        sys.exit(f"shot-note-check: not built in {BUILT}: {', '.join(missing)} (jato build -p app_server -p olo-bus -p olo-notifications -p olo-screenshot -p olo-tracker -p olo-deskbar -p olo-pb)")
+        sys.exit(f"shot-note-check: not built in {BUILT}: {', '.join(missing)} (tools/dev/dev-build -p app_server -p olo-bus -p olo-notifications -p olo-screenshot -p olo-tracker -p olo-deskbar -p olo-pb)")
     if not shutil.which("gdbus"):
         sys.exit("shot-note-check: needs gdbus (glib2)")
     os.makedirs(HOME)

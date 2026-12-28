@@ -246,7 +246,7 @@ pub fn render_move_panel(mv: &crate::moving::Move, phase: f32, on_do: impl Fn(&M
             if !plan.from.machine.is_empty() && !plan.to.machine.is_empty() && plan.from.machine != plan.to.machine {
                 hosts.push(
                     StringView::new(olo_kit::tr!("{} is {}, {} is {}: programs built for one don’t run on the other.", from, plan.from.machine, to, plan.to.machine).to_string())
-                        .color(style::c(theme::palette().warning))
+                        .color(style::warning_text(&theme::palette()))
                         .wrap(true)
                         .into_element(),
                 );

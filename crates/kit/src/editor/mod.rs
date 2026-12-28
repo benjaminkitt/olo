@@ -587,6 +587,7 @@ pub struct Editor {
     /// Scroll this far this frame (Page Up and Down).
     scroll_by: (f32, f32),
     gesture: Gesture,
+    outgoing: std::sync::Weak<()>,
     /// Where the pointer is while a press selects (to scroll on past an
     /// edge).
     pointer: Option<Point<Pixels>>,
@@ -639,6 +640,7 @@ pub struct Editor {
     /// The text as agents read it, kept until it changes (a long
     /// document's copy each frame cost a share of the frame).
     agent_text: Option<SharedString>,
+    agent_name: Option<SharedString>,
     /// Paragraphs about to show were left to measure (the frame's budget
     /// ran out): another frame does more.
     more: bool,
@@ -762,6 +764,7 @@ impl Editor {
             reveal: false,
             scroll_by: (0.0, 0.0),
             gesture: Gesture::None,
+            outgoing: std::sync::Weak::new(),
             pointer: None,
             top: (0, 0.0),
             set_top: None,
@@ -785,6 +788,7 @@ impl Editor {
             shown: Shown::default(),
             marked: None,
             agent_text: None,
+            agent_name: None,
             more: false,
             elastic: olo_interface::Elastic::default(),
             springing: false,
@@ -810,6 +814,30 @@ impl Editor {
 
     pub fn is_focused(&self, cx: &WindowCx) -> bool {
         self.focus.is_focused(cx)
+    }
+
+    /// Wait for the input method to finish before replacing this editor.
+    pub fn is_composing(&self) -> bool {
+        self.marked.is_some()
+    }
+
+    /// Wait for the pointer and any pending result from the display
+    /// before replacing the editor. A move can still change its text.
+    pub fn is_dragging(&self) -> bool {
+        self.gesture != Gesture::None || self.column_drag.is_some() || self.outgoing.strong_count() != 0
+    }
+
+    /// Stop a local drag without placing text or resizing a column.
+    /// A drag already handed to the display will report its own result.
+    pub fn cancel_drag(&mut self) {
+        self.pointer = None;
+        self.column_drag = None;
+        self.gesture = Gesture::None;
+    }
+
+    /// Give agents and screen readers a label independent of the document text.
+    pub fn set_name(&mut self, name: impl Into<SharedString>) {
+        self.agent_name = Some(name.into());
     }
 
     /// Check the spelling again (a word was learnt or ignored).
@@ -2306,7 +2334,10 @@ impl Editor {
             }
         }
         // For agents (and screen readers): the whole text, where it shows.
-        agent::record(window, agent::Node { role: "TextInput", name: None, value: self.agent_text.clone(), bounds: view, enabled: o.editable, clickable: true, focused, ..Default::default() });
+        agent::record(
+            window,
+            agent::Node { role: "TextInput", name: self.agent_name.clone(), value: self.agent_text.clone(), bounds: view, enabled: o.editable, clickable: true, focused, ..Default::default() },
+        );
     }
 }
 
@@ -2841,7 +2872,7 @@ fn press<V: EditorHost>(host: &mut V, key: usize, e: &MouseDownEvent, cx: &mut C
 fn drag<V: EditorHost>(host: &mut V, key: usize, e: &MouseMoveEvent, cx: &mut Cx<V>) {
     let pos = e.position;
     let pressed = e.pressed_button == Some(MouseButton::Left);
-    let mut out: Option<(String, Range<usize>)> = None;
+    let mut out = None;
     with(host, key, cx, |ed, doc, sh, cx| {
         if let Some(d) = &mut ed.column_drag {
             d.by = f32::from(pos.x) - d.press;
@@ -2881,15 +2912,17 @@ fn drag<V: EditorHost>(host: &mut V, key: usize, e: &MouseMoveEvent, cx: &mut Cx
                     // Out of the view: the text goes as a drag, to
                     // wherever it's dropped.
                     let sel = ed.selection();
-                    ed.gesture = Gesture::None;
-                    out = Some((doc.text()[sel.clone()].to_owned(), sel));
+                    ed.cancel_drag();
+                    let hold = ed.outgoing.upgrade().unwrap_or_else(|| Arc::new(()));
+                    ed.outgoing = Arc::downgrade(&hold);
+                    out = Some((doc.text()[sel.clone()].to_owned(), sel, hold));
                 }
                 cx.invalidate();
             }
             Gesture::None => {}
         }
     });
-    if let Some((text, range)) = out {
+    if let Some((text, range, hold)) = out {
         let bytes: Arc<[u8]> = Arc::from(text.into_bytes());
         let drag = olo_interface::OutgoingDrag {
             types: vec![("text/plain;charset=utf-8".into(), bytes.clone()), ("UTF8_STRING".into(), bytes.clone()), ("text/plain".into(), bytes)],
@@ -2903,6 +2936,7 @@ fn drag<V: EditorHost>(host: &mut V, key: usize, e: &MouseMoveEvent, cx: &mut Cx
             // Moved out: it goes from here.
             if over.await.unwrap_or(None) == Some(olo_interface::DragAction::Move) {
                 doer.run(move |host, cx| {
+                    let _hold = hold;
                     let mut changed = false;
                     host.editor(key, cx, &mut |ed, doc, cx| {
                         if ed.shown.o.editable && range.end <= doc.text().len() {

@@ -1,0 +1,131 @@
+#!/bin/sh
+# Run the ui-lint alias from .cargo/config.toml through jato dev when
+# available. The lead invokes it for affected windows.
+# Extra arguments are passed through: cargo's (such as --no-fail-fast) go
+# before the alias's own `--`, and what follows a `--` of the caller's goes
+# to the test binaries, after the alias's.
+#
+# The lint's tests are live ones (rendering, headless windows: `#[ignore =
+# "live: …"]`, out of a package's default run), and this is the run that is
+# for them: the alias ends `-- --include-ignored`. Without it every panel
+# of Preferences was skipped ("0 passed; 10 ignored") from the day they
+# were marked, 2026-11-30, to 2026-12-02: the commits between were linted
+# for the kit's forms and DiskBackup's window alone, a panel taller than the
+# smallest screen got through, and the settings index wasn't checked.
+set -eu
+trap 'exit 130' INT
+trap 'exit 143' TERM
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+CFG="$PWD/.cargo/config.toml"
+[ -f "$CFG" ] || CFG="$ROOT/.cargo/config.toml"
+alias=$(sed -n 's/^ui-lint[[:space:]]*=[[:space:]]*"\(.*\)"$/\1/p' "$CFG")
+if [ -z "$alias" ]; then
+    # Cargo handles aliases that the script cannot expand.
+    exec cargo ui-lint "$@"
+fi
+cargo_args=${alias%% -- *}
+test_args=
+case "$alias" in *" -- "*) test_args=${alias#* -- } ;; esac
+# The caller's arguments again, with the alias's test arguments at their
+# `--` (or after them all, where they have none).
+first=1
+split=0
+for a in "$@"; do
+    if [ "$first" = 1 ]; then
+        set --
+        first=0
+    fi
+    if [ "$split" = 0 ] && [ "$a" = "--" ]; then
+        split=1
+        # shellcheck disable=SC2086
+        set -- "$@" -- $test_args
+        continue
+    fi
+    set -- "$@" "$a"
+done
+if [ "$split" = 0 ]; then
+    # shellcheck disable=SC2086
+    set -- "$@" -- $test_args
+fi
+# The panels run locally and need no binaries for remote hosts.
+export OLO_ARMADAD_SKIP=1 OLO_DISKBACKUP_HOST_SKIP=1 OLO_POOL_HOST_SKIP=1 OLO_REX_LINK_SKIP=1
+# Jato can key test results by language without changing compiler inputs.
+test_env=false
+if command -v jato >/dev/null 2>&1; then
+    case "$(jato --help 2>/dev/null)" in *--test-env*) test_env=true ;; esac
+fi
+# A caller who selects another runner must keep it.
+for arg in "$@"; do
+    case "$arg" in
+        --) break ;;
+        --config|--config=*|--target|--target=*|--no-run) test_env=false ;;
+    esac
+done
+if [ -n "${CARGO_BUILD_TARGET:-}" ]; then
+    test_env=false
+fi
+run_lint() (
+    if ! command -v jato >/dev/null 2>&1; then
+        exec cargo "$@"
+    fi
+    action=$1
+    shift
+    if "$test_env"; then
+        if [ -n "${OLO_LINT_WORDS:-}" ]; then
+            set -- --test-env "OLO_LINT_WORDS=$OLO_LINT_WORDS" "$@"
+        fi
+        if [ -n "${OLO_LANGUAGE:-}" ]; then
+            set -- --test-env "OLO_LANGUAGE=$OLO_LANGUAGE" "$@"
+        fi
+        unset OLO_LANGUAGE OLO_LINT_WORDS
+    fi
+    # File output needs a live run. Older Jato versions can also reuse
+    # a pass across changes to a language inherited from the shell.
+    if [ "${OLO_WRITE_SETTINGS+x}" ] || [ -n "${OLO_WORDS_SEEN:-}" ] ||
+       [ -n "${OLO_LANGUAGE:-}" ] || [ -n "${OLO_LINT_WORDS:-}" ]; then
+        case " $* " in
+            *" --nocapture "*|*" --no-capture "*) ;;
+            *) set -- "$@" --nocapture ;;
+        esac
+    fi
+    exec jato dev "$action" "$@"
+)
+# With the default language and no test filter, also draw every
+# Preferences panel in German. An explicit language runs the suite in
+# that language, which is how the catalogs are checked one at a time.
+if [ "${OLO_LANGUAGE:-en}" = en ] && [ "$split" = 0 ] && [ -z "${OLO_WORDS_SEEN:-}" ]; then
+    result=0
+    # shellcheck disable=SC2086
+    run_lint $cargo_args "$@" || result=$?
+    # An interrupted build cancels both language passes.
+    if [ "$result" -ge 128 ]; then
+        exit "$result"
+    fi
+    # Keep Cargo's NUM_JOBS stable for native build scripts. The
+    # second pass must also respect the caller's limit on busy hosts.
+    jobs=
+    while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
+        case "$1" in
+            -j|--jobs) shift; jobs=${1-} ;;
+            -j*) jobs=${1#-j} ;;
+            --jobs=*) jobs=${1#--jobs=} ;;
+        esac
+        shift
+    done
+    # Use Cargo's runner for Jato versions without --test-env.
+    if ! "$test_env" && command -v jato >/dev/null 2>&1; then
+        set -- --config 'target."cfg(unix)".runner=["/usr/bin/env","OLO_LANGUAGE=de","OLO_LINT_WORDS=1"]'
+    else
+        set --
+        export OLO_LANGUAGE=de OLO_LINT_WORDS=1
+    fi
+    if [ -n "$jobs" ]; then
+        set -- "$@" -j "$jobs"
+    fi
+    run_lint test "$@" -p olo-kit -p olo-preferences -p olo-weather --features olo-kit/lint --lib --bins \
+        -- --exact --include-ignored lint::ui_lint_every_panel lint::ui_lint_display_automatic_choices_are_localized \
+        review::tests::ui_lint_words_checks_shown_copy_and_leaves_field_data_alone view::tests::ui_lint_narrow_forecast_shows_whole_titles_and_localized_days || result=$?
+    exit "$result"
+fi
+# shellcheck disable=SC2086
+run_lint $cargo_args "$@"

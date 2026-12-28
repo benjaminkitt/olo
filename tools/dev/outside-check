@@ -30,6 +30,7 @@ a tablet's cursor surface made again after it was destroyed.
 import argparse, json, os, shutil, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 N = "outside"
 SCRATCH = f"/var/tmp/olo-outside-check-{os.getpid()}"
 HOME = os.path.join(SCRATCH, "home")
@@ -132,7 +133,7 @@ def main():
             os.makedirs(os.path.join(HOME, ".local/share/olo"), exist_ok=True)
             os.symlink(chrome_install, os.path.join(HOME, ".local/share/olo/chrome"))
             profile = os.path.join(SCRATCH, "chrome-profile")
-            ts("run", N, *quiet, *os.environ.get("OLO_CHECK_CHROME_ENV", "").split(), f"CHROME_CONFIG_HOME={SCRATCH}", os.path.join(ROOT, "target/release/olo-chrome"), f"--user-data-dir={profile}", "--no-first-run", "--password-store=basic", "about:blank")
+            ts("run", N, *quiet, *os.environ.get("OLO_CHECK_CHROME_ENV", "").split(), f"CHROME_CONFIG_HOME={SCRATCH}", os.path.join(TARGET, "release/olo-chrome"), f"--user-data-dir={profile}", "--no-first-run", "--password-store=basic", "about:blank")
             programs.append(("Chrome", f"--user-data-dir={profile}", "about:blank"))
         if "qt" in want and os.environ.get("OLO_QT_PYTHON"):
             script = os.path.join(SCRATCH, "qt_window.py")

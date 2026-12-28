@@ -128,5 +128,9 @@ mod tests {
     fn nothing_there() {
         let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         assert!(matches!(Http::connect(gone, Duration::from_millis(500)), Err(Error::Io(_))));
+        // One that takes the question and never answers it.
+        let deaf = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut http = Http::connect(deaf.local_addr().unwrap(), Duration::from_millis(200)).unwrap();
+        assert_eq!(Setup::begin(&mut http).err(), Some(Error::Silent));
     }
 }

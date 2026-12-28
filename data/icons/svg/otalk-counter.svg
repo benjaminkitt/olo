@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Counter. Four wheels sit behind a dark window in the silver case. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round}</style>
+<defs>
+<radialGradient id="shadow"><stop offset="0" stop-opacity=".34"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<linearGradient id="case" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d2d5de"/><stop offset=".12" stop-color="#ffffff"/><stop offset=".33" stop-color="#e6e9f0"/><stop offset=".67" stop-color="#b9bdc9"/><stop offset=".87" stop-color="#9196a4"/><stop offset="1" stop-color="#c8cbd2"/></linearGradient>
+<linearGradient id="side" x1="0" y1="0" x2=".4" y2="1"><stop offset="0" stop-color="#d4d7df"/><stop offset=".56" stop-color="#9196a4"/><stop offset="1" stop-color="#656b78"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2=".3" y2="1"><stop offset="0" stop-color="#666b78"/><stop offset=".55" stop-color="#a7abb7"/><stop offset="1" stop-color="#f6f8fc"/></linearGradient>
+<linearGradient id="wheel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#17181d"/><stop offset=".34" stop-color="#545963"/><stop offset=".67" stop-color="#343740"/><stop offset="1" stop-color="#1c1e24"/></linearGradient>
+<linearGradient id="knob" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8e929f"/><stop offset=".4" stop-color="#525764"/><stop offset="1" stop-color="#24272f"/></linearGradient>
+<linearGradient id="cap" x1="0" y1="0" x2=".65" y2="1"><stop offset="0" stop-color="#767b89"/><stop offset="1" stop-color="#343740"/></linearGradient>
+<linearGradient id="post" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6b707c"/><stop offset=".32" stop-color="#f4f6fc"/><stop offset=".78" stop-color="#a0a5b0"/><stop offset="1" stop-color="#626671"/></linearGradient>
+<linearGradient id="button" x1="0" y1="0" x2=".88" y2=".35"><stop offset="0" stop-color="#c3201a"/><stop offset=".38" stop-color="#f93b2e"/><stop offset="1" stop-color="#b01d17"/></linearGradient>
+<linearGradient id="top" x1="0" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="#ff9081"/><stop offset=".5" stop-color="#ff5747"/><stop offset="1" stop-color="#f6382a"/></linearGradient>
+<clipPath id="shell"><path d="M17.61 20.48L48.61 12.73C52.83 11.68 57.31 19.56 58.64 30.34C59.96 41.12 57.61 50.72 53.39 51.77L22.39 59.52C18.17 60.57 13.68 52.69 12.36 41.91C11.04 31.13 13.39 21.53 17.61 20.48Z"/></clipPath>
+</defs>
+<ellipse class="from48" cx="32" cy="59.5" rx="27" ry="3.6" fill="url(#shadow)"/>
+<path class="o" fill="url(#side)" d="M17.61 20.48L48.61 12.73C52.83 11.68 57.31 19.56 58.64 30.34C59.96 41.12 57.61 50.72 53.39 51.77L22.39 59.52C18.17 60.57 13.68 52.69 12.36 41.91C11.04 31.13 13.39 21.53 17.61 20.48Z"/>
+<g clip-path="url(#shell)">
+<path transform="matrix(1 -.25 0 1 0 45)" fill="url(#case)" d="M16-21H62V21H16Z"/>
+<ellipse transform="matrix(1 .5 0 1 20 40)" rx="8" ry="19.2" fill="url(#side)"/>
+<g class="from48" transform="matrix(1 .5 0 1 20 40)">
+<ellipse rx="7" ry="17.5" fill="url(#rim)"/>
+<ellipse rx="6.3" ry="16" fill="url(#side)"/>
+<path class="h" stroke-opacity=".7" stroke-width=".55" d="M-6.9-5.8C-5.8-17.3-2.1-20.3 1.4-18.3"/>
+</g>
+<path class="h from48" stroke-opacity=".8" stroke-width=".55" d="M19.3 20.8L48.8 13.4M29 35Q27.5 22.2 21.1 20.6"/>
+<path class="from96" fill="none" stroke="#646978" stroke-opacity=".6" stroke-width=".4" d="M51.3 52.4C56.45 51.12 58.8 41.52 57.48 30.74C56.15 19.96 51.67 12.08 47.45 13.13"/>
+</g>
+<!-- The reset knob and its flutes. -->
+<path class="o" fill="url(#knob)" d="M7 33.33L16 31.08C18.72 30.4 21.93 34.03 23.15 39.22C24.37 44.41 23.16 49.15 20.44 49.83L11.44 52.08C8.72 52.76 5.51 49.13 4.29 43.94C3.07 38.75 4.28 34.01 7 33.33Z"/>
+<g class="from48" fill="none">
+<path stroke="#1c1d23" stroke-width="1.1" d="M10.2 34.7L19.1 32.48M12.5 37.1L21.4 34.88M14.2 40.3L23 38.1M14.6 44L23.3 41.83M14.6 47.5L23 45.4M13.6 50.35L22 48.25"/>
+<path class="h" stroke-opacity=".47" stroke-width=".52" d="M10.1 33.85L18.1 31.85M12.1 36.2L20.2 34.18M13.85 39.22L22 37.18M14.3 42.9L22.7 40.8M14.4 46.5L22.6 44.45"/>
+</g>
+<path class="upto32" fill="none" stroke="#b2b5c0" stroke-width="1.25" d="M11.6 36L20 33.9M14 41.1L22.2 39.05"/>
+<g transform="matrix(1 .5 0 1 9.22 42.705)">
+<ellipse rx="5.4" ry="9" fill="url(#cap)"/>
+<ellipse class="from48" rx="4" ry="7" fill="#282b33"/>
+<ellipse class="from48" rx="3.65" ry="6.25" fill="url(#cap)"/>
+</g>
+<!-- The recess follows the front plane of the case. -->
+<g transform="matrix(1 -.25 0 1 28 31)">
+<rect x="0" y="0" width="29" height="18.5" rx="2.3" fill="url(#rim)"/>
+<rect x="1.1" y="1.2" width="26.8" height="15.9" rx="1.6" fill="#101116"/>
+<g class="from32" fill="url(#wheel)">
+<rect x="2.25" y="2.7" width="5.25" height="12.8" rx=".5"/>
+<rect x="8.65" y="2.7" width="5.25" height="12.8" rx=".5"/>
+<rect x="15.05" y="2.7" width="5.25" height="12.8" rx=".5"/>
+<rect x="21.45" y="2.7" width="5.25" height="12.8" rx=".5"/>
+</g>
+<path class="upto24" fill="#454852" d="M3 4H7V13H3ZM9.4 4H13.4V13H9.4ZM15.8 4H19.8V13H15.8ZM22.2 4H26.2V13H22.2Z"/>
+<path class="h from48" stroke-width=".55" stroke-opacity=".32" d="M3 6H6.6M9.4 6H13M15.8 6H19.4M22.2 6H25.8"/>
+<path class="h from48" stroke-width=".6" stroke-opacity=".85" d="M1.7 18H27.1"/>
+<g class="from96" fill="url(#rim)">
+<circle cx="2" cy="21.5" r="1.25"/><circle cx="24" cy="21.5" r="1.25"/>
+<path fill="none" stroke="#60646f" stroke-width=".47" d="M1.4 22.1L2.6 20.9M23.4 20.9L24.6 22.1"/>
+</g>
+</g>
+<!-- The plunger. -->
+<ellipse cx="32" cy="19.2" rx="9.7" ry="3.5" fill="#474b56"/>
+<ellipse class="from48" cx="32" cy="18.7" rx="9" ry="3.2" fill="url(#post)"/>
+<path fill="url(#post)" d="M25.4 10H38.6V18.8A6.6 2.4 0 0 1 25.4 18.8Z"/>
+<path class="o" fill="url(#button)" d="M20 8.25A12 4.25 0 0 1 44 8.25V13.25A12 4.25 0 0 1 20 13.25Z"/>
+<ellipse cx="32" cy="8.25" rx="12" ry="4.25" fill="url(#top)"/>
+<path class="h from48" stroke-opacity=".68" stroke-width=".6" d="M21.8 7.3Q24.2 4.6 32.4 4.8M21 9.4Q24.4 12.2 32.1 11.95"/>
+</svg>

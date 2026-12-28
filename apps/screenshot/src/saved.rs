@@ -46,6 +46,8 @@ use olo_kit::{
 use olo_protocol::notifications::FileId;
 use serde::{Deserialize, Serialize};
 
+use crate::recording::Place;
+
 /// Screenshot's desktop entry: its notifications are its own (its name
 /// and icon, its choices in Preferences ▸ Notifications).
 pub const ENTRY: &str = "olo-screenshot";
@@ -113,7 +115,7 @@ pub enum Identity {
 /// the picture), nor where whoever runs this says so (`--no-card`, a
 /// script's own picture; `--no-notification`).
 pub fn shown_here() -> bool {
-    std::env::var_os("OLO_SCREEN").is_none() && !std::env::args().any(|a| a == "--for-app" || a == "--no-card" || a == "--no-notification")
+    std::env::var_os("OLO_SCREEN").is_none() && !std::env::args_os().any(|a| a == "--for-app" || a == "--no-card" || a == "--no-notification")
 }
 
 /// Screenshot's banners off the screen, and this returns once they are
@@ -211,7 +213,7 @@ pub(crate) fn to_trash(path: &Path) -> std::io::Result<PathBuf> {
 }
 
 /// `from` renamed `to`, never over a file there (`RENAME_NOREPLACE`).
-pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt as _;
     let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
     let (from, to) = (c(from)?, c(to)?);
@@ -577,53 +579,17 @@ fn poster(file: &std::sync::Arc<std::fs::File>, path: &Path, kind: Kind, id: Fil
     // the same poster at once, a recorder and an old helper's note, never
     // shares it; put in place over nothing, and if another put it there
     // first, that one is the poster. Removed however it fails.)
-    let (part, file) = poster_part(&dir, id)?;
-    let part = Part(part, false);
+    let place = Place::new(&out, false).ok()?;
+    let (mut part, file) = place.part().ok()?;
     let mut w = std::io::BufWriter::new(file);
     small.write_to(&mut w, image::ImageFormat::Png).ok()?;
-    let file = w.into_inner().ok()?;
-    file.sync_all().ok()?;
-    match rename_new(&part.0, &out) {
-        Ok(()) => part.done(),
-        // (Made by another meanwhile: that one.)
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(_) => return None,
+    w.into_inner().ok()?.sync_all().ok()?;
+    match part.put_at(out.file_name()?, libc::RENAME_NOREPLACE) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => None,
+        // (Its own, or one made by another meanwhile: where that folder is
+        // now, should it have been moved.)
+        _ => Some(place.folder_now().ok()?.join(out.file_name()?)),
     }
-    Some(out)
-}
-
-/// A poster being written, removed however its writing ends but in its
-/// place (`done`): one that failed leaves nothing.
-struct Part(PathBuf, bool);
-
-impl Part {
-    /// Put where it goes: kept.
-    fn done(mut self) {
-        self.1 = true;
-    }
-}
-
-impl Drop for Part {
-    fn drop(&mut self) {
-        if !self.1 {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-}
-
-/// A file of its own in `dir` to write recording `id`'s poster into, made
-/// exclusively (`.ID.PID-N.png.part`).
-fn poster_part(dir: &Path, id: FileId) -> Option<(PathBuf, std::fs::File)> {
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    for _ in 0..100 {
-        let part = dir.join(format!(".{id}.{}-{}.png.part", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&part) {
-            Ok(file) => return Some((part, file)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return None,
-        }
-    }
-    None
 }
 
 /// Posters past `POSTERS_KEPT` go, but those of recordings still kept

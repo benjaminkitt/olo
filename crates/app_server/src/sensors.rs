@@ -90,8 +90,10 @@ impl Sensors {
         let folder = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute() && path.is_dir());
         let samples = folder("OLO_SENSORS");
         let tablet = samples.is_some();
-        let either = samples.or_else(|| std::env::var_os("OLO_SENSORS").filter(|v| !v.is_empty()).map(|_| PathBuf::new()));
-        Sensors { light: folder("OLO_LIGHT_SENSOR").or_else(|| either.clone()), tilt: either, tablet, ..Default::default() }
+        let tilt = samples.or_else(|| std::env::var_os("OLO_SENSORS").filter(|v| !v.is_empty()).map(|_| PathBuf::new()));
+        // A tablet's test folder can supply light samples too.
+        let light = folder("OLO_LIGHT_SENSOR").or_else(|| tilt.clone().filter(|p| p.as_os_str().is_empty() || p.join("in_illuminance_raw").is_file()));
+        Sensors { light, tilt, tablet, ..Default::default() }
     }
 
     pub(crate) fn reads(&self) -> bool {
@@ -202,7 +204,7 @@ impl<B: Backend> AnvilState<B> {
         if !follows {
             self.sensors.chosen_unread = None;
         }
-        let want_light = follows && self.power.lit() && self.sensors.lights.is_some();
+        let want_light = follows && self.power.lit() && self.sensors.lights.is_some() && self.sensors.light.as_ref().is_some_and(|p| !p.as_os_str().is_empty());
         match (&self.sensors.light, want_light, self.sensors.light_stop.is_some()) {
             (Some(sensor), true, false) => {
                 let stop = Arc::new(AtomicBool::new(false));
@@ -406,6 +408,30 @@ mod tests {
         let px13 = "I: Bus=0019 Vendor=0000 Product=0005 Version=0000\nN: Name=\"Lid Switch\"\nB: EV=21\nB: SW=1\n\nN: Name=\"AMD SFH tablet mode switch\"\nB: EV=21\nB: SW=2\n";
         assert!(super::tablet_switch(px13));
         assert!(!super::tablet_switch("N: Name=\"Lid Switch\"\nB: EV=21\nB: SW=1\n"));
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_tablet_folder_without_light_samples_starts_only_the_tilt_reader() {
+        let dir = crate::test_panels::test_dir::new("tilt.");
+        for axis in ["x", "y", "z"] {
+            std::fs::write(dir.path().join(format!("in_accel_{axis}_raw")), "0").unwrap();
+        }
+        crate::test_panels::isolated_with_env("sensors::tests::a_tablet_folder_without_light_samples_starts_only_the_tilt_reader", &[("OLO_SENSORS", dir.path())], || {
+            let mut rig = crate::test_panels::Rig::start();
+            let state = &mut rig.state;
+            state.plug_display("DSI-2", false).unwrap();
+            state.sensors = super::Sensors::stand_in();
+            state.listen_to_sensors();
+            state.configure_output("DSI-1", olo_protocol::OutputConfig { auto_brightness: Some(true), ..Default::default() }).unwrap();
+            assert!(state.sensors.tilt_stop.is_some());
+            assert!(state.sensors.light_stop.is_none());
+            state.stop_tilt();
+
+            let tablet = state.sensors.tilt.as_ref().unwrap();
+            std::fs::write(tablet.join("in_illuminance_raw"), "40").unwrap();
+            assert_eq!(super::Sensors::stand_in().light.as_ref(), Some(tablet));
+        });
     }
 
     #[cfg(feature = "udev")]

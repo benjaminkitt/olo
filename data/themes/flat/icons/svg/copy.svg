@@ -1,12 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <!-- Copy (Flat: seen straight on, plain faces). -->
 <style>.o{paint-order:stroke;stroke:none}</style>
-<path fill="none" stroke="#c3ccd9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M11 4H31L40 13V45Q40 48 37 48H11Q8 48 8 45V7Q8 4 11 4Z"/>
-<path fill="#f8fafc" d="M11 4H31L40 13V45Q40 48 37 48H11Q8 48 8 45V7Q8 4 11 4Z"/>
-<path fill="#cbd5e1" d="M31 4V11Q31 13 33 13H40Z"/>
-<path fill="none" stroke="#c3ccd9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M27 16H47L56 25V57Q56 60 53 60H27Q24 60 24 57V19Q24 16 27 16Z"/>
-<path fill="#f8fafc" d="M27 16H47L56 25V57Q56 60 53 60H27Q24 60 24 57V19Q24 16 27 16Z"/>
-<path fill="#cbd5e1" d="M47 16V23Q47 25 49 25H56Z"/>
+<path class="upto16" fill="#94a3b8" d="M11 4H32L40 12V45Q40 48 37 48H11Q8 48 8 45V7Q8 4 11 4Z"/>
+<path class="upto16" fill="#f8fafc" d="M12 8H32V12H36V44H12Z"/>
+<path class="from24 upto24" fill="#94a3b8" d="M11 2.67H29.33L40 13.33V45Q40 48 37 48H11Q8 48 8 45V5.67Q8 2.67 11 2.67Z"/>
+<path class="from24 upto24" fill="#f8fafc" d="M10.67 5.33H29.33V13.33H37.33V45.33H10.67Z"/>
+<path class="from32 upto32" fill="#94a3b8" d="M11 4H30L40 14V45Q40 48 37 48H11Q8 48 8 45V7Q8 4 11 4Z"/>
+<path class="from32 upto32" fill="#f8fafc" d="M10 6H30V14H38V46H10Z"/>
+<path class="from48" fill="none" stroke="#c3ccd9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M11 4H31L40 13V45Q40 48 37 48H11Q8 48 8 45V7Q8 4 11 4Z"/>
+<path class="from48" fill="#f8fafc" d="M11 4H31L40 13V45Q40 48 37 48H11Q8 48 8 45V7Q8 4 11 4Z"/>
+<path class="from48" fill="#cbd5e1" d="M31 4V11Q31 13 33 13H40Z"/>
+<path class="upto16" fill="#94a3b8" d="M27 16H48L56 24V57Q56 60 53 60H27Q24 60 24 57V19Q24 16 27 16Z"/>
+<path class="upto16" fill="#f8fafc" d="M28 20H48V24H52V56H28Z"/>
+<path class="from24 upto24" fill="#94a3b8" d="M27 16H45.33L56 26.67V58.33Q56 61.33 53 61.33H27Q24 61.33 24 58.33V19Q24 16 27 16Z"/>
+<path class="from24 upto24" fill="#f8fafc" d="M26.67 18.67H45.33V26.67H53.33V58.67H26.67Z"/>
+<path class="from32 upto32" fill="#94a3b8" d="M27 16H46L56 26V57Q56 60 53 60H27Q24 60 24 57V19Q24 16 27 16Z"/>
+<path class="from32 upto32" fill="#f8fafc" d="M26 18H46V26H54V58H26Z"/>
+<path class="from48" fill="none" stroke="#c3ccd9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M27 16H47L56 25V57Q56 60 53 60H27Q24 60 24 57V19Q24 16 27 16Z"/>
+<path class="from48" fill="#f8fafc" d="M27 16H47L56 25V57Q56 60 53 60H27Q24 60 24 57V19Q24 16 27 16Z"/>
+<path class="from48" fill="#cbd5e1" d="M47 16V23Q47 25 49 25H56Z"/>
 <path class="from24" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M30 32L50 32"/>
 <path class="from24" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M30 38.5L50 38.5"/>
 <path class="from24" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M30 45L42.4 45"/>

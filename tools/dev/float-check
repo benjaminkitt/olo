@@ -7,7 +7,7 @@ it automatically"), tried in a headless session.
 
   float-check [--keep]
 
-Dev builds (`jato build -p app_server -p olo-tracker -p olo-preferences`).
+Dev builds (`tools/dev/dev-build -p app_server -p olo-tracker -p olo-preferences`).
 In a session of its own (a new name each run, a scratch home under
 /var/tmp, removed after; --keep leaves both for a look): Tracker, which
 tiles, and Preferences, which floats (a window of a fixed size), with
@@ -30,6 +30,7 @@ auto-tiling on. After each step the windows are read back, front first:
 
 Exits 1 on a mismatch.
 """
+import runpy
 import importlib.machinery
 import importlib.util
 import json
@@ -41,6 +42,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+DEV_BIN = runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]()
 spec = importlib.util.spec_from_loader("tsession", importlib.machinery.SourceFileLoader("tsession", os.path.join(HERE, "tsession")))
 ts = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ts)
@@ -121,9 +123,9 @@ def main():
     os.makedirs(f"{HOME}/Stuff")
     print(run("start", NAME, "1600x1000", "--light", "--scale", "1", "--home", HOME).strip(), flush=True)
     try:
-        run("run", NAME, f"{ROOT}/target/debug/olo-tracker", f"{HOME}/Stuff")
+        run("run", NAME, f"{DEV_BIN}/olo-tracker", f"{HOME}/Stuff")
         tile = wait(lambda: window("olo.tracker"))
-        run("run", NAME, f"{ROOT}/target/debug/olo-preferences", "about")
+        run("run", NAME, f"{DEV_BIN}/olo-preferences", "about")
         floating = wait(lambda: window("olo.preferences"))
         if not (tile and floating):
             check("Tracker and Preferences open", False)
@@ -188,7 +190,7 @@ def main():
             # And over another tile brought forward: a question under a
             # tile would leave its app answering nothing.
             os.makedirs(f"{HOME}/Other", exist_ok=True)
-            run("run", NAME, f"{ROOT}/target/debug/olo-tracker", f"{HOME}/Other")
+            run("run", NAME, f"{DEV_BIN}/olo-tracker", f"{HOME}/Other")
             other = wait(lambda: window("olo.tracker", "Other"))
             check("a second tile opens", other is not None)
             if other:

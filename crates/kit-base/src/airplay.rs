@@ -1,9 +1,9 @@
-//! AirPlay in an app's menus: the receivers paired with, for Play On ▸
-//! and Show on AirPlay ▸ (`Menu::airplay`), as the pairings file says
-//! them. Read once, then followed (inotify, the app's one watcher): a
-//! menu built each time the window draws costs nothing more, and a
-//! receiver paired with in Preferences shows in every app's menus the
-//! next time they're drawn.
+//! AirPlay receivers and Chromecasts in an app's menus: those paired
+//! with or added, for Play On ▸ and Show on TV ▸ (`Menu::airplay`), as
+//! the pairings file says them. Read once, then followed (inotify, the
+//! app's one watcher): a menu built each time the window draws costs
+//! nothing more, and a receiver paired with in Preferences shows in
+//! every app's menus the next time they're drawn.
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -29,13 +29,13 @@ pub fn paired() -> Vec<Paired> {
 
 /// Do what a menu's AirPlay item says (`Menu::airplay`'s commands, with
 /// any prefix taken off): play `what` (a file, or an address on the web)
-/// on the receiver it names, or open AirPlay's preferences. False if
-/// `command` isn't one of these.
+/// on the receiver it names, or open the receivers' preferences. False
+/// if `command` isn't one of these.
 pub fn play_from_menu(command: &str, what: &str) -> bool {
     match ap::menu_command(command) {
         Some(Some(receiver)) => {
             if let Err(e) = ap::play_on(receiver, what) {
-                tracing::warn!("couldn't play {what} on AirPlay: {e}");
+                tracing::warn!("couldn't play {what} on the receiver: {e}");
             }
             true
         }
@@ -52,7 +52,7 @@ pub fn show_from_menu(command: &str, what: &ap::Shown) -> bool {
     match ap::menu_command(command) {
         Some(Some(receiver)) => {
             if let Err(e) = ap::show_on(receiver, what) {
-                tracing::warn!("couldn't show it on AirPlay: {e}");
+                tracing::warn!("couldn't show it on the receiver: {e}");
             }
             true
         }

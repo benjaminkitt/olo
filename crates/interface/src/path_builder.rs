@@ -193,6 +193,17 @@ impl PathBuilder {
     /// Builds into a [`Path`].
     #[inline]
     pub fn build(self) -> Result<Path<Pixels>, Error> {
+        self.finish(true)
+    }
+
+    /// Tessellate moving artwork directly. A path in a game can land
+    /// on a different fraction of a pixel every frame. Keeping a mask
+    /// for each placement fills the atlas with images it won't use again.
+    pub fn build_for_frame(self) -> Result<Path<Pixels>, Error> {
+        self.finish(false)
+    }
+
+    fn finish(self, cache_outline: bool) -> Result<Path<Pixels>, Error> {
         let path = if let Some(transform) = self.transform { self.raw.build().transformed(&transform) } else { self.raw.build() };
 
         // Olo: each keeps its outline, for drawing with exact coverage
@@ -204,10 +215,15 @@ impl PathBuilder {
                     None => path,
                 };
                 let mut built = Self::tessellate_stroke(None, &path, &options)?;
-                built.outline = Some(std::sync::Arc::new(crate::outline::PathOutline { path, stroke: Some(options), fill_rule: lyon::tessellation::FillRule::NonZero, unmade: None }));
+                if cache_outline {
+                    built.outline = Some(std::sync::Arc::new(crate::outline::PathOutline { path, stroke: Some(options), fill_rule: lyon::tessellation::FillRule::NonZero, unmade: None }));
+                }
                 Ok(built)
             }
             PathStyle::Fill(options) => {
+                if !cache_outline {
+                    return Self::tessellate_fill(&path, &options);
+                }
                 // Olo: a polygon's triangles are made only if it comes to
                 // be drawn by them (a large one, or one not in a plain
                 // colour). A small shape in a plain colour, which is
@@ -375,6 +391,22 @@ mod tests {
         }
         b.close();
         b
+    }
+
+    #[test]
+    fn moving_paths_need_no_atlas_entries() {
+        let shape = &[(1.25, 7.5), (10., 20.), (6., 3.)];
+        let fixed = polygon(shape).build().unwrap();
+        let moving = polygon(shape).build_for_frame().unwrap();
+        assert_eq!(moving.bounds, fixed.bounds);
+        assert!(!moving.vertices.is_empty());
+        assert!(moving.outline.is_none());
+        let mut arc = PathBuilder::stroke(px(2.));
+        arc.move_to(point(px(0.), px(0.)));
+        arc.curve_to(point(px(10.), px(10.)), point(px(0.), px(10.)));
+        let moving = arc.build_for_frame().unwrap();
+        assert!(!moving.vertices.is_empty());
+        assert!(moving.outline.is_none());
     }
 
     /// A polygon built without its triangles spans what they would:

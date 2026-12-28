@@ -529,6 +529,34 @@ pub enum Kind {
     Unspecified,
 }
 
+/// One layer of a window drawn at reduced opacity. A layer can hide
+/// earlier content in the window while still showing the desktop behind it.
+#[derive(Debug)]
+pub struct OpacityGroup {
+    tree: Arc<()>,
+    opaque: bool,
+}
+
+impl OpacityGroup {
+    // Walk the adjacent layers above this one. Their final geometry
+    // includes the same rounding, placement and cropping as their draw.
+    pub(super) fn clip<'a, E: Element + 'a>(
+        &self,
+        damage: Vec<Rectangle<i32, Physical>>,
+        above: impl Iterator<Item = &'a E>,
+        scale: Scale<f64>,
+    ) -> Vec<Rectangle<i32, Physical>> {
+        let covers = above
+            .map_while(|layer| {
+                let group = layer.opacity_group()?;
+                Arc::ptr_eq(&self.tree, &group.tree).then_some((layer, group))
+            })
+            .filter(|(_, group)| group.opaque)
+            .map(|(layer, _)| layer.geometry(scale));
+        Rectangle::subtract_rects_many_in_place(damage, covers)
+    }
+}
+
 /// A single element
 pub trait Element {
     /// Get the unique id of this element
@@ -558,6 +586,16 @@ pub trait Element {
     /// Get the opaque regions of the element relative to the element
     fn opaque_regions(&self, _scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
         OpaqueRegions::default()
+    }
+    /// Layers of the same fading window in front-to-back order stay
+    /// together through relocation, scaling and cropping.
+    fn opacity_group(&self) -> Option<&OpacityGroup> {
+        None
+    }
+    /// Whether this layer hides the window content underneath it before
+    /// the window fades. A change to the opaque hint alone can change this.
+    fn covers_group(&self) -> bool {
+        self.opacity_group().is_some_and(|group| group.opaque)
     }
     /// Returns an alpha value the element should be drawn with regardless of any
     /// already encoded alpha in it's underlying representation.
@@ -682,6 +720,10 @@ where
         (*self).kind()
     }
 
+    fn opacity_group(&self) -> Option<&OpacityGroup> {
+        (*self).opacity_group()
+    }
+
     fn is_framebuffer_effect(&self) -> bool {
         (*self).is_framebuffer_effect()
     }
@@ -797,6 +839,10 @@ impl<E: Element> Element for NamespacedElement<E> {
 
     fn kind(&self) -> Kind {
         self.inner.kind()
+    }
+
+    fn opacity_group(&self) -> Option<&OpacityGroup> {
+        self.inner.opacity_group()
     }
 
     fn is_framebuffer_effect(&self) -> bool {
@@ -1109,6 +1155,19 @@ macro_rules! render_elements_internal {
                         #[$meta]
                     )*
                     Self::$body(x) => $crate::render_elements_internal!(@call kind; x)
+                ),*,
+                Self::_GenericCatcher(_) => unreachable!(),
+            }
+        }
+
+        fn opacity_group(&self) -> Option<&$crate::backend::renderer::element::OpacityGroup> {
+            match self {
+                $(
+                    #[allow(unused_doc_comments)]
+                    $(
+                        #[$meta]
+                    )*
+                    Self::$body(x) => $crate::render_elements_internal!(@call opacity_group; x)
                 ),*,
                 Self::_GenericCatcher(_) => unreachable!(),
             }
@@ -1810,6 +1869,10 @@ where
 
     fn kind(&self) -> Kind {
         self.0.kind()
+    }
+
+    fn opacity_group(&self) -> Option<&OpacityGroup> {
+        self.0.opacity_group()
     }
 
     fn is_framebuffer_effect(&self) -> bool {

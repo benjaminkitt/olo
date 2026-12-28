@@ -28,7 +28,7 @@ reviews and left for the person to turn on: **background work kept to
 the memory that is to be had for nothing** (its own section below).
 
 Everything here can be measured again: `tools/dev/kernel-check` (it
-needs `cargo build --release -p olo-system --example kbench`). The
+needs `jato dev build --release -p olo-system --example kbench`). The
 figures below are its, from a guest with 4 processors on a ThinkPad P1
 Gen 9 (Core Ultra 7 356H); a guest's numbers are noisier than the bare
 computer's, so each comparison was run both ways in turn and the

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="olo_copy_answers_v1">
+  <copyright>
+    Copyright (c) 2026 the authors of Olo. MIT License (the LICENSE file
+    at the root of Olo's repository).
+  </copyright>
+
+  <description summary="a copy that is refused is answered">
+    Olo's own protocol. A Wayland compositor may pass over a client's
+    wl_data_device.set_selection, as it does while the keyboard is in
+    another client's window, and Wayland gives the client no way to hear
+    of it. A program that says what it copied, or runs on after its Quit
+    so what it copied can still be pasted, needs to know.
+
+    The global is offered only on app_server's direct socket, to Olo's
+    own programs. An app_server from before it says nothing of a copy it
+    refuses.
+  </description>
+
+  <interface name="olo_copy_answers_v1" version="1">
+    <description summary="says that refused copies are cancelled">
+      While the compositor offers this global, it sends
+      wl_data_source.cancelled for the source of each
+      wl_data_device.set_selection it refuses, before it answers any
+      request the client sends later. So once a wl_display.sync sent after
+      the set_selection is done, a source that hasn't been cancelled is on
+      the clipboard. That it is offered says all this: a client need not
+      bind it.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the object">
+        Changes nothing about how copies are answered.
+      </description>
+    </request>
+  </interface>
+</protocol>

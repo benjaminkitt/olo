@@ -1,0 +1,44 @@
+[package]
+name = "otalk-kit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+blake3 = "1"
+getrandom = "0.4"
+image = { version = "0.25", default-features = false, features = ["png"] }
+libc = "0.2"
+olo-agent-screen.workspace = true
+olo-activity = { path = "../../apps/activity" }
+olo-disk-usage = { path = "../../apps/disk-usage" }
+olo-tracker = { path = "../../apps/tracker" }
+olo-screenshot = { path = "../../apps/screenshot" }
+olo-kit.workspace = true
+olo-protocol.workspace = true
+olo-rex-client.workspace = true
+olo-rex-link.workspace = true
+olo-rex-manage.workspace = true
+olo-rex-term.workspace = true
+olo-rex-vt.workspace = true
+olo-watch.workspace = true
+olo-xdg.workspace = true
+otalk-check = { path = "../otalk-check" }
+otalk-data = { path = "../otalk-data" }
+otalk-lang = { path = "../otalk-lang" }
+otalk-package = { path = "../otalk-package" }
+otalk-runtime = { path = "../otalk-runtime" }
+otalk-sandbox = { path = "../otalk-sandbox" }
+otalk-tools = { path = "../otalk-tools" }
+pulseaudio = "0.3"
+rustix = { version = "1.1", features = ["time", "process", "param", "fs"] }
+serde = { workspace = true, features = ["rc"] }
+serde_json.workspace = true
+stacker = "0.1.25"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "io-util", "macros", "process"] }
+
+[dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }

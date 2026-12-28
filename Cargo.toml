@@ -1,3 +1,6 @@
+# Enable the rustflags settings in [profile.dev] below.
+cargo-features = ["profile-rustflags"]
+
 [workspace.metadata.jato]
 # (Tests in a binary, one at a time each; and jato's own 32 test binaries at
 # once. Left at the default, each binary ran a test per core — 32 × 64 =
@@ -119,12 +122,13 @@ path = "smithay/smithay-drm-extras"
 
 # See vendor/README.md.
 [patch.crates-io]
-# rav1d: 1.1.0 as published, plus the src/arm/asm-offsets.h its arm64
-# assembly includes and its package left out (memorysafety/rav1d#1449).
+# We supply the arm64 header missing from rav1d 1.1.0 and sort the
+# NASM objects so parallel builds produce the same librav1dasm.a.
 rav1d = { path = "vendor/rav1d" }
 blade-graphics = { path = "vendor/blade-graphics" }
 matroska-demuxer = { path = "vendor/matroska-demuxer" }
 blocking = { path = "vendor/blocking" }
+grammers-tl-gen = { path = "vendor/grammers-tl-gen" }
 russh = { path = "vendor/russh" }
 hayro = { path = "vendor/hayro" }
 brush-interactive = { path = "vendor/brush-interactive" }
@@ -156,6 +160,9 @@ debug = false
 
 [profile.dev]
 opt-level = 1
+# With local ThinLTO, rustc can rebuild every codegen unit that imported
+# a changed function. Turn it off for faster edits to workspace crates.
+rustflags = ["-Clto=off"]
 # File and line in backtraces, without full debuginfo: it made debug
 # binaries 600-850 MB each and linking them took gigabytes apiece.
 debug = "line-tables-only"
@@ -163,3 +170,5 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+# Keep rustc's default for dependencies.
+rustflags = []

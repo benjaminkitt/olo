@@ -197,7 +197,7 @@ impl ArmadaApp {
                 Group::Resolved(_) => Some((RESOLVED_BAND.to_owned(), olo_kit::words::tr("Resolved").to_owned(), resolved_folded(&bands, person.as_deref()))),
             };
             let heading = heading.map(|(name, label, folded)| {
-                let folded = folded && !self.pins_pane.holds_band(&name);
+                let folded = self.pins_pane.edits.band(&name).unwrap_or(folded) && !self.pins_pane.holds_band(&name);
                 (name, label, folded)
             });
             let mut part = div().flex().flex_col().w_full();
@@ -356,42 +356,19 @@ impl ArmadaApp {
 
     /// Whether the person has band `name` (Resolved: `""`) folded.
     pub(super) fn band_folded(&self, name: &str) -> bool {
-        self.pin_bands.iter().find(|b| b.name == name).map_or(name == RESOLVED_BAND, |b| b.is_folded_for(Some(&self.config.user.handle)))
+        self.pins_pane.edits.band(name).unwrap_or_else(|| self.pin_bands.iter().find(|b| b.name == name).map_or(name == RESOLVED_BAND, |b| b.is_folded_for(Some(&self.config.user.handle))))
     }
 
     /// Whether the person has folded or opened band `name` (Resolved: `""`) themselves.
     pub(super) fn band_folded_by_me(&self, name: &str) -> bool {
-        self.pin_bands.iter().any(|b| b.name == name && b.folded_by.contains_key(&self.config.user.handle))
+        self.pins_pane.edits.band(name).is_some() || self.pin_bands.iter().any(|b| b.name == name && b.folded_by.contains_key(&self.config.user.handle))
     }
 
     /// Band `name` (Resolved: `""`) folded or opened for the person: at once here, and kept
     /// for them by the host.
     pub(super) fn fold_band(&mut self, name: String, fold: bool, cx: &mut Cx<Self>) {
-        let Some(tree_id) = self.active_tree.clone() else { return };
-        let me = self.config.user.handle.clone();
-        match self.pin_bands.iter_mut().find(|b| b.name == name) {
-            Some(band) => {
-                band.folded_by.insert(me, fold);
-            }
-            None if name == RESOLVED_BAND => {
-                self.pin_bands.push(PinBand { name: name.clone(), folded: true, folded_by: [(me, fold)].into_iter().collect() });
-            }
-            None => return,
+        if name == RESOLVED_BAND || self.pin_bands.iter().any(|b| b.name == name) {
+            self.edit_board(vec![name], folds::Choice::Band(fold), cx);
         }
-        cx.invalidate();
-        let Some(conn) = self.conn.clone() else { return };
-        let (messenger, from) = (cx.messenger(), Arc::downgrade(&conn));
-        let request = Request::PinFold { tree_id, names: Vec::new(), fold: Some(fold), ids: Vec::new(), mine: true, bands: vec![name] };
-        cx.work(
-            move || match conn.call_reply(request) {
-                Ok(reply) if reply.ok => None,
-                Ok(reply) => Some(reply.error.unwrap_or_else(|| olo_kit::words::tr("daemon error").into())),
-                Err(trouble) => {
-                    messenger.send(Msg::CallTrouble(from, trouble));
-                    None
-                }
-            },
-            |refused| Msg::Pins(PinsMsg::Refused(refused)),
-        );
     }
 }

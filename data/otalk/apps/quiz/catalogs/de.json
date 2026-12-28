@@ -1,0 +1,19 @@
+{
+  "again.label": "Noch mal",
+  "again.tip": "Diese Karte nach hinten legen.",
+  "answer.name": "Antwort",
+  "cards.name": "Lernkarten",
+  "complete.content": "Alle {words} gewusst",
+  "complete.name": "Abschluss",
+  "deck.name": "Spanische Sätze",
+  "hint.content": "Wie sagt man das auf Spanisch?",
+  "progress.content": "{n} von {m} gewusst",
+  "progress.name": "Fortschritt",
+  "prompt.name": "Aufgabe",
+  "remembered.label": "Gewusst",
+  "repeat.content": "Wähle „Neu starten“, um noch einmal zu üben.",
+  "restart.label": "Neu starten",
+  "reveal.label": "Aufdecken",
+  "reviewed.content": "Geübt",
+  "up-next.content": "Als Nächstes"
+}

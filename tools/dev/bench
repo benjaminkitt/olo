@@ -21,8 +21,13 @@ load. `--no-realtime` measures it at its nice, to compare.
 without a rebuild (`--env OLO_FRAME_PHASES=1`: where each frame went,
 in the app's log under /var/tmp/olo-dev/bench with `--keep`).
 
-Build first: `cargo build --release --workspace` (the apps), then
-`cargo build --release -p olo-kit --examples` (the kit's gallery). A
+Build the session, the gallery and the apps you want to measure.
+For `--apps tracker`, run both commands.
+
+  jato dev build --release -p app_server -p olo-session -p olo-bus -p olo-wlproxy -p olo-deskbar -p olo-tracker
+  jato dev build --release -p olo-kit --example gallery
+
+Add the other selected packages to the first command. A
 launch with no frames marked fails, saying so (nothing it did would be
 measured). A build older than the sources is named before anything runs.
 It starts a session of its own ("bench", the shell's Deskbar and
@@ -67,11 +72,12 @@ Tile, Chrome).
 import importlib.machinery, json, os, random, socket, statistics, subprocess, sys, time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 TSESSION = os.path.join(ROOT, "tools", "dev", "tsession")
 SCRATCH = "/var/tmp/olo-bench"
 HOME = os.path.join(SCRATCH, "home")
 NAME = "bench"
-RELEASE = os.path.join(ROOT, "target", "release")
+RELEASE = os.path.join(TARGET, "release")
 DOWN, UP, ESC, CTRL, KEY_A, BKSP = 108, 103, 1, 29, 30, 14
 LEFT, RIGHT = 105, 106
 BTN = 0x110
@@ -960,10 +966,10 @@ def main():
     only = set(only.split(",")) if only else None
     for exe in ("olo-app-server", "olo-session", "olo-deskbar", os.path.join("examples", "gallery")):
         if not os.path.exists(os.path.join(RELEASE, exe)):
-            sys.exit(f"no target/release/{exe}: cargo build --release --workspace, then cargo build --release -p olo-kit --examples")
+            sys.exit(f"Missing {RELEASE}/{exe}. See tools/dev/bench --help for the session and gallery build commands.")
     stale = stale_builds()
     if stale:
-        print(f"warning: older than the sources (cargo build --release --workspace, then -p olo-kit --examples): {', '.join(stale)}", flush=True)
+        print(f"warning: older than the sources (rebuild affected packages with jato dev build --release -p PACKAGE): {', '.join(stale)}", flush=True)
     os.makedirs(SCRATCH, exist_ok=True)
     print("fixtures…", flush=True)
     fixtures()

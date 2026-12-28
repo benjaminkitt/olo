@@ -26,7 +26,7 @@ Writes:
   docs/img/olo-social.png                GitHub's social preview
 
 Run with /usr/bin/python3 (it has PIL), after
-`cargo build --release -p olo-xdg --example svgicon` (what renders the
+`jato dev build --release -p olo-xdg --example svgicon` (what renders the
 drawing).
 """
 import argparse, os, subprocess, sys
@@ -36,7 +36,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 FONT = os.path.join(ROOT, "data", "fonts", "Sora[wght].ttf")
 DRAWING = os.path.join(ROOT, "data", "icons", "svg", "olo.svg")
-SVGICON = os.path.join(ROOT, "target", "release", "examples", "svgicon")
+SVGICON = os.environ.get("SVGICON") or os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")), "release", "examples", "svgicon")
 SCRATCH = os.path.join("/var/tmp", f"mkbrand-{os.getuid()}")
 KIT = os.path.join(ROOT, "website", "static", "brand")
 
@@ -280,7 +280,7 @@ def main():
     ap.add_argument("--sheet", help="also draw a contact sheet of it all here")
     a = ap.parse_args()
     if not os.path.exists(SVGICON):
-        sys.exit("build what renders the drawing first: cargo build --release -p olo-xdg --example svgicon")
+        sys.exit("build what renders the drawing first: jato dev build --release -p olo-xdg --example svgicon")
 
     brand = os.path.join(ROOT, "data", "brand")
     # Olo's UI wordmark: "Olo" alone (DESKTOP can't be read at the

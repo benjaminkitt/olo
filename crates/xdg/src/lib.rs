@@ -23,6 +23,7 @@ pub mod cursors;
 pub mod dbus_service;
 pub mod desktop_entry;
 pub mod electron;
+pub mod experimental;
 pub mod gvdb;
 pub mod launcher;
 /// The rename that never replaces and the Trash: `olo-files`' (the file
@@ -715,6 +716,7 @@ pub fn spawn_detached_app(cmd: &str, app_id: &str) -> std::io::Result<()> {
 
 /// [`spawn_detached_app`] with `env` set for it (`NEW_INSTANCE`).
 pub fn spawn_detached_app_with(cmd: &str, app_id: &str, env: &[(&str, &str)]) -> std::io::Result<()> {
+    experimental::check_enabled(experimental::is_otalk_id(app_id))?;
     let pid = spawn_detached_pid(cmd, env)?;
     if cmd.split_whitespace().next().is_some_and(|p| !scope::ours(p.as_ref())) {
         scope::place(pid, app_id);

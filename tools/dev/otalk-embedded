@@ -1,0 +1,1165 @@
+#!/usr/bin/python3
+"""Exercise an embedded Rex terminal in both otalk request windows.
+
+The desktop runs inside Bubblewrap with a private Rex server and fake
+agents. The default sandbox omits olo-rex. Use --rex-client PATH for a
+separate Open in Rex and Resume scenario on that same private desktop.
+Use --fixture-only to test the second client without a desktop build.
+"""
+
+import argparse
+import base64
+import contextlib
+import json
+import os
+from pathlib import Path
+import runpy
+import select
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+from types import SimpleNamespace
+
+
+ROOT = Path(__file__).resolve().parents[2]
+rex = SimpleNamespace(**runpy.run_path(str(ROOT / "tools/dev/otalk-rex")))
+WORK, OUT = rex.WORK, rex.OUT
+check, wait_for, report = rex.check, rex.wait_for, rex.save_report
+SOURCE, NEW = rex.SOURCE, rex.NEW
+SAM = "Sam and the O Rings"
+GAME_SOURCE = SAM + " · Source"
+MANAGE = WORK / "management.sock"
+LAYOUTS = ("360x320", "480x432", "719x480", "720x480", "1280x800")
+
+
+# Let the private Pi stand-in hand its terminal to a different foreground
+# program. The replacement records any input without interpreting it.
+REPLACE = r'''
+import signal, subprocess
+
+def change_program(*_):
+    subprocess.run(["/usr/bin/python3", "-IB", "-c", """
+import os, signal
+signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+os.setpgid(0, 0)
+os.tcsetpgrp(0, os.getpgrp())
+with open("/work/other.input", "xb", buffering=0) as trace:
+    while data := os.read(0, 65536):
+        trace.write(data)
+"""], check=True)
+
+signal.signal(signal.SIGUSR1, change_program)
+'''
+
+
+def replace_foreground(sid, block, pid):
+    with contextlib.closing(os.fdopen(os.pidfd_open(pid), "rb", buffering=0)) as handle:
+        check(rex.harness(sid, block, "pi") == pid, "The replacement probe needs the disposable Pi process.")
+        signal.pidfd_send_signal(handle.fileno(), signal.SIGUSR1)
+
+    def replaced():
+        fg = rex.rpc("com.superlogical.terminal.process", session_id=sid, block_id=block).get("foreground")
+        return fg and fg["pid"] != pid and (WORK / "other.input").exists() and fg
+    foreground = wait_for("the replacement program", replaced)
+    check(Path(f"/proc/{foreground['pid']}/exe").samefile("/usr/bin/python3"), "Unexpected foreground process.")
+    report("replacement", foreground)
+
+
+@contextlib.contextmanager
+def no_management():
+    # Keep a real listener open for the entire run, including shutdown.
+    # A connect followed immediately by close is still in its accept queue.
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(MANAGE))
+        listener.listen()
+        try:
+            yield
+        finally:
+            called = bool(select.select([listener], [], [], 0)[0])
+            report("management", {"connected": called})
+            check(not called, "otalk contacted the desktop Rex management socket.")
+
+
+class OtherClient:
+    """A second rex.control.v1 connection, held open across a window resize."""
+
+    def __init__(self, connection, stream):
+        self.socket = connection
+        self.stream = stream
+        self.serial = 0
+        key = base64.b64encode(os.urandom(16))
+        self.socket.sendall(b"GET /api/control HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\n"
+                            b"Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+                            b"Sec-WebSocket-Protocol: rex.control.v1\r\nSec-WebSocket-Key: " + key + b"\r\n\r\n")
+        check(b" 101 " in stream.readline(), "Rex refused the second client.")
+        while (line := stream.readline()) != b"\r\n":
+            check(line, "Rex closed during the handshake.")
+        self.send(dict(type="hello", api_revision=19, api_min_revision=1,
+                       client=dict(kind="service", platform="linux", name="otalk test", version="1")))
+        self.id = self.receive()["client"]["id"]
+
+    def send(self, message, opcode=1):
+        data = json.dumps(message).encode() if opcode == 1 else message
+        size = len(data)
+        mask = os.urandom(4)
+        length = bytes([128 | size]) if size < 126 else b"\xfe" + size.to_bytes(2, "big")
+        self.socket.sendall(bytes([128 | opcode]) + length + mask +
+                            bytes(x ^ mask[i % 4] for i, x in enumerate(data)))
+
+    def receive(self):
+        data = bytearray()
+        while True:
+            flags, length = self.stream.read(2)
+            check(not (length & 128), "Unexpected masked frame from Rex.")
+            if length >= 126:
+                length = int.from_bytes(self.stream.read(2 if length == 126 else 8), "big")
+            check(length + len(data) <= 1 << 20, "Unexpectedly large Rex control message.")
+            payload = self.stream.read(length)
+            kind = flags & 15
+            if kind == 9:
+                self.send(payload, 10)
+            elif kind != 10:
+                check(kind in (0, 1) and len(payload) == length, "Rex closed the second connection.")
+                data.extend(payload)
+                if flags & 128:
+                    return json.loads(data)
+
+    def call(self, method, **payload):
+        self.serial += 1
+        self.send(dict(type="request", id=str(self.serial), method=method, payload=payload))
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            result = self.receive()
+            if result["type"] == "response" and result.get("id") == str(self.serial):
+                check(not result.get("error"), f"Rex declined {method}. {result}")
+                return result.get("payload")
+        raise TimeoutError(f"No answer to {method}.")
+
+
+def size(sid, block):
+    result = rex.rpc("com.superlogical.terminal.size", session_id=sid, block_id=block, args={})
+    return {key: result.get(key) for key in ("owner", "columns", "rows")}
+
+
+def owner_pid(owner):
+    clients = rex.rpc("client.list")["clients"]
+    return next((c["principal"].get("pid") for c in clients if c["client_id"] == owner), None)
+
+
+@contextlib.contextmanager
+def claim(sid, block):
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(5)
+        sock.connect(str(WORK / "rex.sock"))
+        with sock.makefile("rb") as stream:
+            client = OtherClient(sock, stream)
+            client.call("session.attach", session_id=sid)
+            client.call("session.own_block", session_id=sid, block_ids=[block])
+            client.call("com.superlogical.terminal.resize", session_id=sid, block_id=block,
+                        args=dict(columns=99, rows=37))
+            expected = dict(owner=client.id, columns=99, rows=37)
+            check(size(sid, block) == expected, "The other client could not size the pane.")
+            try:
+                yield expected
+            finally:
+                client.call("session.detach", session_id=sid)
+                client.send(b"", 8)
+
+
+def fixture():
+    options = dict(shell="none", command=["/work/bin/pi"], cwd="/work", exit={"on_completion": False})
+    layout = dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+    opened = rex.rpc("session.create", label="otalk", initial_windows=[dict(layout=layout)])
+    sid = opened["session_id"]
+    block = opened["initial_windows"][0]["block_ids"][0]
+    pid = rex.harness(sid, block, "pi")
+    with contextlib.ExitStack() as second:
+        with claim(sid, block) as first:
+            expected = second.enter_context(claim(sid, block))
+            check(first["owner"] != expected["owner"], "The second client did not take ownership.")
+            check(owner_pid(expected["owner"]) == os.getpid(), "The owning client does not match the process.")
+        check(size(sid, block) == expected, "Detaching the first client disturbed the other client.")
+        report("second-client", expected)
+    check(not size(sid, block)["owner"], "Detaching the last client did not release the pane.")
+    check(rex.harness(sid, block, "pi") == pid and not rex.received(pid),
+          "Detaching changed the foreground agent or sent input.")
+    replace_foreground(sid, block, pid)
+    print("The second client sized and released its pane.")
+
+
+class Tab:
+    def __init__(self, name):
+        self.name = name
+        self.label = rex.AGENTS[name]
+        self.sid, self.wid, self.block = rex.tab(self.label)
+        self.pid = rex.harness(self.sid, self.block, self.name)
+        self.expected = b""
+        self.unchanged()
+
+    def unchanged(self):
+        check(rex.tab(self.label) == (self.sid, self.wid, self.block), f"The {self.label} tab changed.")
+        check(rex.harness(self.sid, self.block, self.name) == self.pid, f"{self.label} restarted.")
+        check(rex.received(self.pid) == self.expected, f"Unexpected bytes reached {self.label}.")
+
+    def expect(self, extra):
+        self.expected += extra
+        wait_for(f"input in {self.label}", lambda: len(rex.received(self.pid)) >= len(self.expected))
+        self.unchanged()
+
+    def grid(self):
+        return size(self.sid, self.block)
+
+    def released(self, label):
+        grid = wait_for("the owner to release " + self.label, lambda: (g := self.grid()) and not g["owner"] and g)
+        self.unchanged()
+        report(label, dict(session=self.sid, window=self.wid, block=self.block, pid=self.pid, grid=grid))
+
+
+class Embedded(rex.Desktop):
+    def button(self, name, title, enabled=True):
+        return self.find(name, title, role="Button", enabled=enabled)
+
+    def terminal(self, title, focused=True):
+        return self.find("Agent terminal", title, role="Terminal", enabled=True, focused=focused)
+
+    def place(self, title, layout):
+        # app_server takes the window frame. The breakpoint belongs to the
+        # content inside the frame, including at fractional scales.
+        width, height = map(int, layout.split("x"))
+        w = self.front(title)
+        frame = dict(w["frame"])
+        frame.update(x=47, y=47, width=width + frame["width"] - w["content"]["width"],
+                     height=height + frame["height"] - w["content"]["height"])
+        self.ipc("place", id=w["id"], frame=frame)
+
+        def resized():
+            for window in self.screen():
+                if window["id"] == w["id"] and not window.get("settling"):
+                    content = window["content"]
+                    if (content["width"], content["height"]) == (width, height):
+                        return window
+        return wait_for(f"{title} at {layout}", resized)
+
+    def companion(self, title):
+        if self.front(title)["content"]["width"] < 720:
+            self.click("Review" if title == SOURCE else "Preview", title, "Segment")
+
+    def choose(self, title):
+        original = self.front(title)
+        self.click("Choose Agent…", title)
+        for name in rex.AGENTS.values():
+            window, _ = self.button(name, title)
+            check(window["id"] == original["id"], "The agent picker opened in a different window.")
+        check(not any(w["title"] == "Choose an Agent" for w in self.screen()), "An external picker opened.")
+        return window
+
+    def attach(self, title, tab):
+        window, _ = self.terminal(title)
+        tab.unchanged()
+        view = rex.view(tab.sid)
+        # The embedded view owns the selected pane. Rex keeps the tab
+        # another client was viewing when the new pane was created.
+        check(view["active_window_id"] == self.original, "The embedded pane switched another Rex client's tab.")
+        def owned():
+            grid = tab.grid()
+            if grid["owner"] and owner_pid(grid["owner"]) == window["pid"]:
+                return grid
+        return wait_for("the terminal grid", owned)
+
+    def takeover(self, tab):
+        before = self.attach(SOURCE, tab)
+        self.place(SOURCE, "720x480" if self.front(SOURCE)["content"]["width"] != 720 else "840x560")
+        resized = wait_for("a new grid after resizing", lambda: (g := tab.grid()) and g != before and g)
+        check(before["owner"] == resized["owner"], "The resize changed terminal owners.")
+        with claim(tab.sid, tab.block) as expected:
+            self.find(lambda n: "Another Rex client" in (n.get("name") or ""), SOURCE)
+            self.place(SOURCE, "719x480")
+            self.snapshot("other-client", SOURCE)
+            check(tab.grid() == expected, "The embedded terminal resized another client's pane.")
+            check(not self.locate("Insert Prompt", SOURCE, enabled=True), "The old owner can still insert a prompt.")
+            tab.unchanged()
+        if not self.locate("Resume", SOURCE, role="Button", enabled=True):
+            self.click("Switch…", SOURCE)
+        self.click("Resume", SOURCE)
+        resumed = self.attach(SOURCE, tab)
+        check(resumed["owner"] != expected["owner"], "Resume did not reclaim the pane.")
+        report("ownership", dict(initial=before, resized=resized, other=expected, resumed=resumed))
+
+    def insert(self, title, tab, expected):
+        self.button("Insert Prompt", title)
+        self.click("Prompt…", title)
+        _, field = self.find("Prompt", title, role="TextInput")
+        text = field["value"]
+        folder = rex.check_prompt(text, tab.pid, expected)
+        check("tide chart" not in text, "A note from Hours reached the prompt.")
+        if title in (SOURCE, GAME_SOURCE):
+            check(folder.parent == self.profile / "rex", "The agent opened outside the request folder.")
+            if title == SOURCE:
+                text = text.replace(rex.ASK, rex.ASK + " Keep the week total.")
+                self.fill("Prompt", title, text)
+        else:
+            check(str(self.profile) not in text, "The new app prompt points to the live profile.")
+        self.snapshot(tab.name + "-prompt", title)
+        self.click("Hide Prompt", title)
+        tab.unchanged()
+        self.click("Insert Prompt", title)
+        tab.expect(b"\x1b[200~" + text.encode() + b"\x1b[201~")
+        self.button("Copy Prompt", title)
+        check(not self.locate("Insert Prompt", title, enabled=True), "Input with an unsent prompt is still writable.")
+        self.snapshot(tab.name + "-inserted", title)
+        tab.unchanged()
+        self.terminal(title)
+        self.kit("key", 28)  # Return in the focused fake agent.
+        tab.expect(b"\r")
+        report(tab.name + "-input", dict(session=tab.sid, window=tab.wid, block=tab.block, pid=tab.pid,
+                                         paste_bytes=len(tab.expected) - 1, returns=1))
+        if title == SOURCE:
+            # These keys belong to the agent while its terminal has focus.
+            self.ipc("insert_text", text="café")
+            tab.expect("café".encode())
+            for keys, value in (((15,), b"\t"), ((1,), b"\x1b"), ((29, 46), b"\x03")):
+                self.kit("key", *keys)
+                tab.expect(value)
+                self.terminal(title)
+        return folder
+
+    def answer(self, saved):
+        requests = ROOT / "crates/otalk-tools/tests/hours.jsonl"
+        fixture = {r["op"]: r for r in map(json.loads, requests.read_text().splitlines())}
+        layer = (ROOT / "data/otalk/layers/weekly-totals.otalk").read_text()
+        base = saved["base"]
+        change = self.client("batch", base=base, expect=fixture["batch"]["expect"],
+                             edits=[dict(edit="write", path="layers/weekly-totals.otalk", text=layer)])
+        failed = [e for e in change["before"]["evidence"] if e["status"] == "failed"]
+        expected = fixture["batch"]["expect"][0]
+        check(change["valid"] and len(failed) == 1 and all(failed[0][k] == v for k, v in expected.items()),
+              "Expected only the installed app to lack project subtotals.")
+        draft = change["draft"]
+        preview = self.client("preview", base=base, draft=draft, fixture=fixture["preview"]["fixture"])
+        for side, expected in (("before", rex.DAYS), ("after", rex.PROJECTS)):
+            actual = rex.totals(rex.preview_controls(preview[side]["view"]["nodes"]))
+            check(actual == expected and not preview[side]["effects"], f"Unexpected {side} example.")
+        reply = self.client("reply", base=base, request=saved["id"], draft=draft)
+        check(not reply["applied"] and reply["draft"] == draft, "The reply did not wait for approval.")
+        return draft
+
+    def stale_review(self, draft):
+        # An editor saves while the comparison is on screen. The previous
+        # approval must retire as soon as the saved answer changes.
+        path = self.profile / "hours" / "drafts" / f"{draft}.json"
+        check(path.resolve() == path and path.parent == self.profile / "hours/drafts", "Unexpected draft path.")
+        contents = path.read_bytes()
+        try:
+            path.write_bytes(b'{"incomplete":true}\n')
+            self.button("Refresh Review", SOURCE)
+            check(not self.locate("Accept", SOURCE, enabled=True), "A stale comparison still allows Accept.")
+            self.snapshot("stale", SOURCE)
+        finally:
+            path.write_bytes(contents)
+        self.click("Refresh Review", SOURCE)
+        self.button("Accept", SOURCE)
+        self.snapshot("refreshed", SOURCE)
+
+    def game(self):
+        def client(operation, **values):
+            request = dict(op=operation, version=1, app="sam", id="game-" + operation, **values)
+            response = self.cli("client", data=json.dumps(request) + "\n")
+            report("game-" + operation, response)
+            check(response["ok"], f"Sam refused {operation}. {response.get('error')}")
+            return response["result"]
+
+        self.launch("open", "sam")
+        initial, _ = self.find("Start", SAM, role="Button")
+        menu = self.menu(menus_window=initial["surface"])["entries"]
+        check(any(e["path"] == ["Game"] and e["command"] == "otalk-ask" and e["enabled"] for e in menu),
+              "Sam did not offer Ask for a Change in Change Game.")
+        check(self.menu(invoke_window=dict(surface=initial["surface"], command="otalk-ask"))["ok"],
+              "Sam declined Ask for a Change.")
+        ask = "Add a fourth course called Kite Hollow. Draw lift kites and let Sam jump higher beside them."
+        self.fill("Requested change", GAME_SOURCE, ask)
+        self.choose(GAME_SOURCE)
+        [saved] = client("requests")["requests"]
+        check(saved["text"] == ask, "The saved request changed.")
+        self.click("Codex", GAME_SOURCE)
+        tab = Tab("codex")
+        self.original = tab.wid
+        self.attach(GAME_SOURCE, tab)
+        base = saved["base"]
+        self.insert(GAME_SOURCE, tab, (ask, "app sam", "guide games", str(self.profile), saved["id"], base))
+
+        # Build a reply through the client named in the prompt. The fake
+        # terminal records keystrokes and never contacts an agent provider.
+        layer = (ROOT / "data/otalk/layers/sam-trails.otalk").read_text()
+        expected = dict(rule="sam.kites", name="Both kites carry Sam across the wide gaps.",
+                        assertion='screen.has("Kite Hollow")')
+        change = client("batch", base=base, expect=[expected],
+                        edits=[dict(edit="write", path="layers/sam-trails.otalk", text=layer)])
+        check(change["valid"], "The fourth course failed its checks.")
+        draft = change["draft"]
+        preview = client("preview", base=base, draft=draft, steps=[dict(op="press", key="4")])
+
+        def walk(nodes):
+            for node in nodes:
+                yield node
+                yield from walk(node["children"])
+
+        for side, course in (("before", "Biscuit Bay"), ("after", "Kite Hollow")):
+            controls = {n["key"]: n["props"] for n in walk(preview[side]["view"]["nodes"])}
+            check(controls["level"]["label"] == course, f"Missing {course} in {side}.")
+            check(("kite-295" in controls) == (side == "after"), "Unexpected lift kite in the preview.")
+        reply = client("reply", base=base, request=saved["id"], draft=draft)
+        check(not reply["applied"] and reply["draft"] == draft, "The game changed before approval.")
+        self.button("Accept", GAME_SOURCE)
+        _, details = self.find("Details", GAME_SOURCE)
+        check("Kite Hollow" in details["value"] and "O ring × " in details["value"],
+              "The proposed course or the sprite count is missing from the review.")
+        self.snapshot("sam-offer", GAME_SOURCE)
+        check(self.cli("status", "sam")["revision"] == base, "Sam changed during review.")
+        self.click("Accept", GAME_SOURCE)
+        self.find("Installed source", GAME_SOURCE, role="Label")
+        installed = self.cli("status", "sam")
+        check(installed["previous"] == base and "sam-trails" in installed["layers"],
+              "The approved course is missing from the installed game.")
+        report("sam-installed", installed)
+        self.front(SAM)
+        self.kit("key", 5)  # 4 selects the new course.
+        window, _ = self.find("Lift kite", SAM, role="Image")
+        check(all(initial[k] == window[k] for k in ("id", "surface", "pid")), "Accept replaced the game window.")
+        self.find("Kite Hollow", SAM, role="Button")
+        self.snapshot("sam-accepted", SAM)
+        tab.unchanged()
+        check(not self.failures, f"Review the game layouts in {self.failures}.")
+        print("Checked Change Game, Rex prompt, course preview, approval and live play.")
+
+    def ask(self):
+        self.launch("open", "hours")
+        self.find("Note", "Hours", role="TextInput", value="Review the tide chart")
+        self.fill("Note", "Hours", rex.NOTE)
+        self.command("Source", "Ask for a Change…", "otalk-ask")
+        self.fill("Requested change", SOURCE, rex.ASK)
+        self.snapshot("ask", SOURCE)
+        self.choose(SOURCE)
+        self.snapshot("ask-picker", SOURCE)
+        check(not rex.sessions(), "Opening the picker started an agent.")
+        [saved] = self.client("requests")["requests"]
+        check(saved["text"] == rex.ASK, "The saved question changed.")
+        self.click("Codex", SOURCE)
+        tab = Tab("codex")
+        self.original = tab.wid
+        self.attach(SOURCE, tab)
+        self.button("Insert Prompt", SOURCE)
+        self.snapshot("codex", SOURCE)
+        # This desktop starts with an empty clipboard. A refused paste
+        # should leave the confirmed editor ready for the real prompt.
+        self.kit("key", 29, 42, 47)  # Ctrl+Shift+V
+        self.find(lambda n: "64 KiB" in (n.get("name") or ""), SOURCE)
+        check(self.locate("Insert Prompt", SOURCE, enabled=True), "An empty clipboard disabled Insert Prompt.")
+        tab.unchanged()
+        self.takeover(tab)
+        self.place(SOURCE, self.args.layout or "840x560")
+        self.insert(SOURCE, tab, (rex.ASK, "app hours", str(self.profile), saved["id"], saved["base"]))
+        draft = self.answer(saved)
+        # Wait for a background reply without focusing the window or its
+        # preview. A reply must never take the keyboard from the terminal.
+        if self.args.layout and int(self.args.layout.split("x")[0]) < 720:
+            self.button("Accept", SOURCE, enabled=False)
+            self.terminal(SOURCE)
+            self.companion(SOURCE)
+        else:
+            self.button("Accept", SOURCE)
+            self.terminal(SOURCE)
+        window, _ = self.button("Accept", SOURCE)
+        _, details = self.find("Details", SOURCE)
+        for label in ("Installed", "Proposed", "Changed files"):
+            self.find(lambda n: (n.get("name") or "").startswith(label), SOURCE)
+        check("Changing groups keeps the weekly total." in details["value"], "The review omitted the new example.")
+        check(all(s in details["value"] for s in ("6 h 45", "Atlas total", "3 h 30", "Ferry total", "3 h 15"))
+              and rex.NOTE not in details["value"], "The review must use the bundled example and omit the live note.")
+        check("Ferry total" in details["value"].split("\nBefore\n")[0], "The totals should precede unchanged controls.")
+        self.snapshot("reply", SOURCE)
+        refused = self.menu(invoke_window=dict(surface=window["surface"], command="accept-change"))
+        report("refused-accept", refused)
+        check(not refused["ok"], "The command socket accepted a change.")
+        if self.args.stale_review:
+            self.stale_review(draft)
+            # A finished reply must not strand the author outside the
+            # conversation when the source window closes.
+            self.ipc("close", id=self.front(SOURCE)["id"])
+            self.gone(SOURCE)
+            tab.released("after-review-close")
+            self.command("Source", "Ask for a Change…", "otalk-ask")
+            self.button("Accept", SOURCE)
+            self.snapshot("saved-reply", SOURCE)
+            self.choose(SOURCE)
+            self.click("Resume", SOURCE)
+            self.attach(SOURCE, tab)
+            self.companion(SOURCE)
+            self.button("Accept", SOURCE)
+            self.snapshot("resumed-reply", SOURCE)
+            _, details = self.find("Details", SOURCE)
+            check("Changing groups keeps the weekly total." in details["value"], "Resume lost the reviewed draft.")
+        check(self.cli("status", "hours")["revision"] == saved["base"], "The reply changed Hours before acceptance.")
+        self.click("Accept", SOURCE)
+        self.find("Atlas total", "Hours", value=rex.PROJECTS["Atlas total"])
+        self.front("Hours")
+        self.wait(lambda nodes: rex.totals(nodes) == rex.PROJECTS and
+                  any(n.get("name") == "Note" and n.get("value") == rex.NOTE for n in nodes))
+        installed = self.cli("status", "hours")
+        report("accepted", installed)
+        check(installed["previous"] == saved["base"] and "weekly-totals" in installed["layers"],
+              "Hours installed a different change.")
+        self.snapshot("accepted-hours", "Hours")
+        tab.unchanged()
+        return tab
+
+    def existing(self, tab):
+        def row(node):
+            return (node.get("name") or "").startswith("Codex  otalk / Codex")
+        with claim(tab.sid, tab.block) as owner:
+            self.choose(NEW)
+            self.find(row, NEW, role="Row")
+            self.click("Refresh", NEW)
+            self.button("Refresh", NEW)
+            self.find(row, NEW, role="Row")
+            self.snapshot("running", NEW)
+            check(tab.grid() == owner and rex.view(tab.sid)["active_window_id"] == tab.wid,
+                  "Refreshing the picker changed another client's size, ownership or active tab.")
+            tab.unchanged()
+        self.click(row, NEW, "Row")
+        self.click("Use Tab", NEW)
+        self.attach(NEW, tab)
+        check(len(rex.view(tab.sid)["windows"]) == 1, "Use Tab started another agent.")
+        self.button("Copy Prompt", NEW)
+        self.snapshot("reused", NEW)
+        self.click("Detach", NEW)
+        self.button("Choose Agent…", NEW)
+        self.snapshot("detached", NEW)
+        tab.released("after-detach")
+        self.choose(NEW)
+        self.click("Resume", NEW)
+        self.attach(NEW, tab)
+        self.click("Switch…", NEW)
+
+    def lost_foreground(self, sid):
+        self.click("Pi", NEW)
+        tab = Tab("pi")
+        check(tab.sid == sid, "Pi did not join the otalk session.")
+        self.attach(NEW, tab)
+        self.button("Insert Prompt", NEW)
+        replace_foreground(tab.sid, tab.block, tab.pid)
+        # Rex may not publish a process event when the replacement has
+        # written nothing. The next key or click must recheck the PID.
+        action = "process event"
+        if self.args.replacement_key:
+            self.terminal(NEW)
+            self.kit("key", 15)  # Tab in the disposable terminal.
+            action = "Tab"
+        elif self.locate("Insert Prompt", NEW, role="Button", enabled=True):
+            self.click("Insert Prompt", NEW)
+            action = "Insert Prompt"
+        self.find(lambda n: "program in this tab changed" in (n.get("name") or ""), NEW)
+        self.button("Copy Prompt", NEW)
+        check(not self.locate("Insert Prompt", NEW, enabled=True), "The replacement could receive the prompt.")
+        self.snapshot("foreground", NEW)
+        self.click("Switch…", NEW)
+        original = rex.received(tab.pid)
+        replacement = (WORK / "other.input").read_bytes()
+        report("foreground-input", dict(action=action, original_bytes=len(original), replacement_bytes=len(replacement)))
+        check(not original and not replacement, "Pi or the replacement program received unexpected input.")
+        rex.close_tab(sid, tab.wid)
+
+    def resize_terminal(self, tab):
+        self.kit("key", 29, 42, 64)  # Ctrl+Shift+F6 leaves the terminal.
+        self.find(lambda n: n.get("focused") and n["role"] != "Terminal", NEW)
+        tab.unchanged()
+        self.click("Agent terminal", NEW, "Terminal")
+        _, terminal = self.terminal(NEW)
+        window, grip = self.find("Terminal width", NEW, role="Splitter")
+        x, y = [round(window["content"][k] + grip[k] + grip[d] / 2)
+                for k, d in (("x", "width"), ("y", "height"))]
+        self.kit("drag", x, y, x + 40, y)
+        wait_for("the saved split", lambda: (self.profile / "agent-tabs/new-width").exists())
+        _, resized = self.find("Agent terminal", NEW, role="Terminal")
+        _, grip = self.find("Terminal width", NEW, role="Splitter")
+        report("drag", dict(before=terminal["width"], after=resized["width"], reported=grip["value"]))
+        check(abs(resized["width"] - terminal["width"] - 40) <= 1, "The divider moved farther than the pointer.")
+        check(abs(float(grip["value"]) - resized["width"]) <= 1, "The splitter reports the wrong width.")
+        tab.unchanged()
+        return resized["width"]
+
+    def reopen(self, app, tab):
+        width = self.resize_terminal(tab)
+        self.ipc("close", id=self.front(NEW)["id"])
+        self.gone(NEW)
+        tab.released("after-close")
+        self.launch("new-app", app)
+        self.find("Name", NEW, role="TextInput", value=rex.APP)
+        self.find("What should it do?", NEW, role="TextInput", value=rex.BRIEF)
+        self.choose(NEW)
+        self.button("Resume", NEW)
+        self.snapshot("reopened", NEW)
+        self.click("Resume", NEW)
+        self.attach(NEW, tab)
+        _, terminal = self.terminal(NEW)
+        check(abs(terminal["width"] - width) <= 1, "Resume changed the terminal width.")
+
+    def alternate_agents(self, sid):
+        for name in ("agy", "droid"):
+            self.click(rex.AGENTS[name], NEW)
+            tab = Tab(name)
+            check(tab.sid == sid, "Switching agents opened another session.")
+            self.attach(NEW, tab)
+            if name == "agy":
+                self.button("Insert Prompt", NEW)
+            else:
+                self.find("Copy the request and paste it in Droid.", NEW)
+                check(not self.locate("Insert Prompt", NEW, enabled=True), "Droid should use Copy Prompt.")
+                self.click("Copy Prompt", NEW)
+                self.find(lambda n: (n.get("name") or "").startswith("Copied."), NEW)
+            self.snapshot(name, NEW)
+            self.click("Switch…", NEW)
+            tab.released("after-" + name)
+            rex.close_tab(sid, tab.wid)
+
+    def build(self, stage, app, operation):
+        command = [rex.DEV["PROGRAM"], "--profile", stage, operation, app]
+        return json.loads(self.run(*command))
+
+    def live_preview(self, stage, app, tab):
+        narrow = self.front(NEW)["content"]["width"] < 720
+        self.companion(NEW)
+        self.button("Add one", NEW)
+        self.button("Create App", NEW, enabled=False)
+        self.click("Add one", NEW)
+        self.find("total", NEW, value="1")
+        self.snapshot("interactive", NEW)
+        self.click("Restart", NEW)
+        self.find("total", NEW, value="0")
+        starter = self.build(stage, app, "submit-app")
+        check(starter["submitted"] and not starter["installed"] and starter["synthetic"], "The starter was installed.")
+        self.button("Create App", NEW)
+        self.click("Add one", NEW)
+        self.find("total", NEW, value="1")
+        source = stage / "source"
+        if self.args.stale_review:
+            # A large fixture can pass while the real preview has no controls.
+            # The preceding, interactive example must keep its edited count.
+            original = (source / "app.otalk").read_text()
+            prefix, code = original.split("view {", 1)
+            width_limited = prefix + "view { if window.width >= 760 {" + code.rstrip() + "\n}\n"
+            (source / "app.otalk").write_text(width_limited)
+            self.build(stage, app, "preview-app")
+            self.find("Outdated", NEW)
+            self.find(lambda n: "empty window" in (n.get("value") or ""), NEW)
+            self.button("Create App", NEW, enabled=False)
+            self.find("total", NEW, value="1")
+            self.snapshot("empty-at-panel-width", NEW)
+            (source / "app.otalk").write_text(original)
+            self.button("Create App", NEW)
+            self.find("total", NEW, value="1")
+        rex.edit(source / "app.otalk", "count += 1", "count += 5")
+        self.find("Outdated", NEW)
+        self.find(lambda n: any("Add one" in t and "failed" in t for t in (n.get("name") or "", n.get("value") or "")), NEW)
+        self.button("Create App", NEW, enabled=False)
+        self.click("Add one", NEW)
+        self.find("total", NEW, value="2")
+        self.snapshot("outdated", NEW)
+        bad = subprocess.run([rex.DEV["PROGRAM"], "--profile", stage, "submit-app", app],
+                             cwd=WORK, env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        (OUT / "failed-check.txt").write_text(bad.stderr)
+        check(bad.returncode and "Check “Add one” failed." in bad.stderr
+              and "The left side was 5.0 and the right side was 1.0." in bad.stderr,
+              f"Expected the changed counter to fail its old example. {bad.stderr}")
+        if narrow:
+            self.click("Terminal", NEW, "Segment")
+        else:
+            self.click("Agent terminal", NEW, "Terminal")
+        self.terminal(NEW)
+        rex.edit(source / "checks.otalk", "== 1", "== 5")
+        for path in ("app.otalk", "checks.otalk", "catalogs/en.json"):
+            rex.edit(source / path, "Add one", "Add five")
+        rex.edit(source / "spec.md", "Add one increases the count by one", "Add five increases the count by five")
+        preview = self.build(stage, app, "preview-app")
+        expected = rex.review_report("preview", preview, app)
+        check(not preview["submitted"] and expected != starter["sha256"], "Expected an unsubmitted repair.")
+        answer = self.build(stage, app, "submit-app")
+        check(answer["submitted"] and rex.review_report("submission", answer, app) == expected,
+              "The submitted archive differs from the preview.")
+        review = self.cli("review-app", app)
+        check(review["digest"] and rex.review_report("review-app", review, app) == expected,
+              "The review differs from the submission.")
+        if narrow:
+            self.button("Create App", NEW, enabled=False)
+            self.terminal(NEW)
+            self.companion(NEW)
+        else:
+            self.button("Create App", NEW)
+            self.terminal(NEW)
+        self.click("Add five", NEW)
+        self.find("total", NEW, value="5")
+        self.snapshot("repaired", NEW)
+        window, _ = self.button("Create App", NEW)
+        refused = self.menu(invoke_window=dict(surface=window["surface"], command="create-app"))
+        report("refused", refused)
+        check(not refused["ok"] and not any(r["id"] == app for r in self.cli("list")),
+              "The command socket installed the app without a physical click.")
+        tab.unchanged()
+        self.click("Create App", NEW)
+        self.button("Open App", NEW)
+        installed = self.cli("status", app)
+        check(installed["installed"] and installed["base_sha256"] == expected and not self.cli("new-apps"),
+              "The installed app differs from the approved preview.")
+        report("installed", installed)
+        self.snapshot("created", NEW)
+        self.click("Open App", NEW)
+        self.find("total", rex.APP, value="0")
+        self.click("Add five", rex.APP)
+        self.find("total", rex.APP, value="5")
+        self.snapshot("booklets", rex.APP)
+
+    def new_app(self, codex):
+        self.command("File", "New App…", "otalk-new-app")
+        self.fill("Name", NEW, rex.APP)
+        self.fill("What should it do?", NEW, rex.BRIEF)
+        self.snapshot("new-request", NEW)
+        self.existing(codex)
+        [stage] = self.cli("new-apps")
+        app, root = stage["id"], Path(stage["root"])
+        check(root.resolve() == root and root.name == app and root.parent.parent == self.profile.parent
+              and root.parent.name.startswith(".otalk-new-"), "Expected a private sibling of the live profile.")
+        self.lost_foreground(codex.sid)
+        self.alternate_agents(codex.sid)
+        self.click("Claude", NEW)
+        tab = Tab("claude")
+        check(tab.sid == codex.sid and len(rex.view(tab.sid)["windows"]) == 2,
+              "The agent did not open in a new tab of the otalk session.")
+        self.attach(NEW, tab)
+        folder = self.insert(NEW, tab, (rex.BRIEF, str(root), "preview-app " + app, "submit-app " + app))
+        check(folder == root, "The agent opened outside the staged project.")
+        self.reopen(app, tab)
+        if self.args.layout:
+            self.place(NEW, self.args.layout)
+        self.live_preview(root, app, tab)
+        tab.unchanged()
+        codex.unchanged()
+        check(len(rex.sessions()) == 1 and len(rex.view(tab.sid)["windows"]) == 2, "Unexpected Rex session or tab.")
+        if self.args.stale_review:
+            self.launch("new-app")
+            self.fill("Name", NEW, "Shelves")
+            self.fill("What should it do?", NEW, "Count shelves.")
+            self.choose(NEW)
+            [retired] = self.cli("new-apps")
+            self.cli("discard-app", retired["id"])
+            self.click("Droid", NEW)
+            self.find(lambda n: "Reopen the current New App request" in (n.get("name") or ""), NEW)
+            check(len(rex.view(tab.sid)["windows"]) == 2, "An agent opened in a retired folder.")
+            self.snapshot("discarded", NEW)
+
+    def transfer(self):
+        # Select a different pane from the server's active one. Opening the
+        # client's default tab would otherwise look like a successful handoff.
+        self.launch("new-app")
+        self.fill("Name", NEW, rex.APP)
+        self.fill("What should it do?", NEW, rex.BRIEF)
+        self.choose(NEW)
+        self.click("Codex", NEW)
+        first = Tab("codex")
+        self.original = first.wid
+        self.attach(NEW, first)
+        self.click("Switch…", NEW)
+        self.click("Claude", NEW)
+        selected = Tab("claude")
+        before = self.attach(NEW, selected)
+        check(first.sid == selected.sid and first.wid != selected.wid, "Expected two different tabs of otalk.")
+        if self.args.layout:
+            self.place(NEW, self.args.layout)
+        self.button("Open in Rex", NEW)
+        self.snapshot("before-transfer", NEW)
+        self.click("Open in Rex", NEW)
+
+        def focused_client():
+            for w in self.screen():
+                if not w["focused"] or w.get("settling") or not w.get("pid"):
+                    continue
+                if Path(f"/proc/{w['pid']}/exe").samefile("/target/debug/olo-rex"):
+                    return w
+        # Observe focus before taking a picture. snapshot() itself can raise
+        # a window and would mask a failed transfer.
+        client = wait_for("Olo Rex Client to take focus", focused_client)
+        pid = client["pid"]
+        argv = Path(f"/proc/{pid}/cmdline").read_bytes().decode().rstrip("\0").split("\0")
+        check(argv[1:] == ["--focus-block", "local", selected.sid, selected.block],
+              "Open in Rex passed something other than the selected local pane.")
+        expected = dict(session=selected.sid, window=selected.wid, block=selected.block,
+                        tab=selected.label, desktop_pid=pid, previous=before)
+        observations = []
+
+        def transferred():
+            grid = selected.grid()
+            clients = rex.rpc("client.list")["clients"]
+            owners = {c["client_id"]: c["principal"].get("pid") for c in clients}
+            view = rex.view(selected.sid)
+            front = view.get("active_window_id")
+            block = next((w.get("focused_block_id") for w in view["windows"] if w["window_id"] == front), None)
+            tab = self.locate(lambda n: n.get("selected"), client["title"], role="Tab")
+            label = tab[1].get("name") if tab else None
+            terminal = self.locate(lambda n: True, client["title"], role="Terminal", focused=True)
+            current = dict(grid=grid, owner_pid=owners.get(grid["owner"]), active_window=front, focused_block=block,
+                           selected_tab=label, terminal_focused=bool(terminal),
+                           desktop_clients=[k for k, v in owners.items() if v == pid])
+            if not observations or current != observations[-1]:
+                observations.append(current)
+                report("transfer-progress", dict(expected=expected, observations=observations))
+            if (grid["owner"] and grid["owner"] != before["owner"] and current["owner_pid"] == pid
+                    and front == selected.wid and block == selected.block and label == selected.label and terminal):
+                return grid
+            time.sleep(.15)
+        during = wait_for("the desktop client to own the selected pane", transferred)
+        first.unchanged()
+        selected.unchanged()
+        self.snapshot("in-rex", client["title"])
+        self.choose(NEW)
+        self.click("Resume", NEW)
+        self.original = selected.wid
+        after = self.attach(NEW, selected)
+        check(after["owner"] != during["owner"], "Resume left the desktop client in control.")
+        self.find("Check Keep It Going and Auto Approve in Rex before pasting.", NEW)
+        self.button("Copy Prompt", NEW)
+        check(not self.locate("Insert Prompt", NEW, enabled=True), "The desktop can still automate this tab.")
+        self.snapshot("after-transfer", NEW)
+        first.unchanged()
+        selected.unchanged()
+        check(len(rex.sessions()) == 1 and len(rex.view(selected.sid)["windows"]) == 2,
+              "Open in Rex or Resume changed the session or tab count.")
+        report("transfer", dict(session=selected.sid, window=selected.wid, block=selected.block, client=pid,
+                                before=before, desktop=during, resumed=after))
+
+
+def desktop_menus(s):
+    """Use the visible File menu, title tab, Deskbar app button and O menu."""
+    ask, create = "Ask for a Change…", "New App…"
+    group = [ask, "Edit Source…", "Show Rules…", "Rule for Control", "Manage Layers…", "Review Access…"]
+    settings = s.ipc("get_settings")["settings"]
+    settings["deskbar"]["place"] = "top"
+    s.ipc("set_settings", settings=settings)
+    bar = int(s.kit("run", "olo-deskbar").split()[-1])
+    s.launch("open", "hours")
+    s.find("Note", "Hours", role="TextInput")
+    hours, entries = s.hours_menu()
+    for label, command, path in ((ask, "otalk-ask", "Source"), (create, "otalk-new-app", "File")):
+        check(any(e["label"] == label and e["command"] == command and e["path"] == [path] and e["enabled"] for e in entries),
+              f"Hours omitted the scoped command for {label}.")
+
+    def middle(rect):
+        return round(rect["x"] + rect["width"] / 2), round(rect["y"] + rect["height"] / 2)
+
+    def node(pid, role, names, selected=False):
+        s.pid = pid
+        for tree in s.menu(tree=True):
+            for n in tree["nodes"]:
+                if (n["role"] == role and n.get("name") in names and n["enabled"] and not n.get("offscreen")
+                        and (not selected or n.get("selected")) and s.menu(window_picture=tree["surface"]).get("ready")):
+                    return tree, n
+
+    def capture(filename, tree):
+        report(filename, tree)
+        reviews = s.menu(review_menus=True)
+        report(filename + ".review", reviews)
+        check(any(r.get("surface") == tree["surface"] and not r.get("resizing") for r in reviews),
+              f"No settled review for {filename}.")
+        for review in reviews:
+            for finding in review["findings"]:
+                print(f"{filename}, {review['title']} ({finding['level']}): {finding['text']}", flush=True)
+                # The parent popup was checked when it opened. Highlighting
+                # its submenu exposes the kit's optical label lift at some scales.
+                # Keep those advisories in the report. Fail any error and
+                # every finding on the surface under test.
+                if finding["level"] == "error" or review["surface"] == tree["surface"]:
+                    s.failures.append(filename)
+        s.kit("shot", OUT / (filename + ".png"))
+        if "night" in s.modes:
+            # The regular screenshot preserves the source colours. Capture
+            # the headless display signal too, including Night Light.
+            s.ipc("screenshot", path=str(OUT / (filename + "-display.png")), as_shown=True)
+
+    def popup(pid, label, filename):
+        tree, item = wait_for(filename, lambda: node(pid, "MenuItem", [label]))
+        capture(filename, tree)
+        names = [n.get("name") for n in tree["nodes"] if n["role"] == "MenuItem"]
+        if label == ask:
+            start = names.index(ask)
+            check(names[start:start + len(group)] == group and create not in names,
+                  f"Unexpected authoring group in {filename}. {names}")
+        return names, item
+
+    def pick(pid, item, x, top):
+        y = top + middle(item)[1]
+        s.kit("move", x, y)
+        # Confirm the highlight before clicking. Menus can move to fit
+        # the screen, and several other commands here close windows.
+        wait_for(item["name"], lambda: node(pid, "MenuItem", [item["name"]], selected=True))
+        s.kit("click", x, y)
+
+    def change_app(pid, filename, x, top):
+        labels, parent = popup(pid, "Change App", filename + "-parent")
+        check(labels.count("Change App") == 1 and not set(group + [create]).intersection(labels),
+              f"Authoring items leaked into the top level of {filename}. {labels}")
+        pointer_x = x if filename == "deskbar-app" else x + middle(parent)[0]
+        s.kit("move", pointer_x, top + middle(parent)[1])
+        wait_for("Change App", lambda: node(pid, "MenuItem", ["Change App"], selected=True))
+        s.kit("key", 106)  # Right opens the highlighted submenu.
+        contents, _ = popup(pid, ask, filename)
+        check(contents == group, f"Unexpected Change App commands in {filename}. {contents}")
+        if not node(pid, "MenuItem", [ask], selected=True):
+            s.kit("key", 108)  # Down selects the first command in a popup.
+        wait_for(ask, lambda: node(pid, "MenuItem", [ask], selected=True))
+        s.kit("key", 28)  # Return invokes only the confirmed selection.
+        return labels
+
+    def deskbar(name, filename):
+        tree, button = wait_for(filename, lambda: node(bar, "Button", [name]))
+        x, y = middle(button)
+        s.kit("click", x, y, *(["right"] if name == "Hours" else []))
+        if name == "Hours":
+            change_app(bar, filename, x, tree["height"])
+            return
+        labels, item = popup(bar, create, filename)
+        check(labels[-1] == create and labels.count(create) == 1, "New App should appear once at the bottom of the O menu.")
+        pick(bar, item, x, tree["height"])
+
+    def dismiss_request():
+        window, _ = s.find("Requested change", SOURCE, role="TextInput")
+        check(window["pid"] == hours["pid"], "The request opened in a different app.")
+        s.click("Cancel", SOURCE)
+        s.ipc("close", id=window["id"])
+        s.gone(SOURCE)
+
+    def new_app(filename, expected):
+        deskbar("Olo", filename)
+        window, _ = s.find("Name", NEW, role="TextInput")
+        process = Path(f"/proc/{window['pid']}")
+        argv = (process / "cmdline").read_bytes().decode().rstrip("\0").split("\0")
+        check((process / "exe").samefile(rex.DEV["PROGRAM"]) and argv[1:] == expected,
+              f"Wrong New App launch from {filename}. {argv}")
+        report(filename + ".launch", argv)
+        s.click("Cancel", NEW)
+        s.gone(NEW)
+
+    def layer(name):
+        pid = wait_for(name, lambda: next((pid for pid, ns in s.ipc("layer_clients")["clients"] if ns == name), None))
+        check(Path(f"/proc/{pid}/exe").samefile("/target/debug/olo-palette"), f"Unexpected {name} process.")
+        return pid
+
+    s.click("File", "Hours", "MenuBarItem")
+    labels, _ = popup(hours["pid"], "New Window", "file-menu")
+    check(create not in labels, "New App is still visible in the File menu.")
+    s.kit("key", 1)  # Escape closes the open File menu.
+    wait_for("the File menu to close", lambda: not s.front("Hours").get("popups"))
+    # Click Hours while Billing has the keyboard. Neither tab should
+    # cover the other on the smallest screen.
+    s.ipc("place", id=hours["id"], frame=dict(hours["frame"], x=47, y=62))
+    s.launch("open", "billing")
+    billing = s.front("Billing")
+    s.ipc("place", id=billing["id"], frame=dict(billing["frame"], x=491, y=149))
+    s.front("Billing")
+    windows = s.screen()
+    report("before-title-click", windows)
+    target = next(w for w in windows if w["id"] == hours["id"])
+    check(not target["focused"] and any(w["id"] == billing["id"] and w["focused"] for w in windows),
+          "Billing must have focus before the click on Hours.")
+    x, y = middle(target["tab_frame"])
+    s.kit("click", x, y, "right")
+    palette = layer("window-menu")
+    labels = change_app(palette, "title-tab", x, y)
+    suffix = hours["app_id"].rsplit(".", 1)[-1].lower()
+    check(any(label.startswith("Quit") for label in labels) and not any(suffix in label.lower() for label in labels),
+          f"The Hours menu must name the app without a generated ID. {labels}")
+    dismiss_request()
+    s.ipc("close", id=billing["id"])
+    s.gone("Billing")
+    s.front("Hours")
+    deskbar("Hours", "deskbar-app")
+    dismiss_request()
+
+    # Search still finds the command without opening either submenu.
+    s.front("Hours")
+    s.kit("run", "olo-palette", "--toggle")
+    palette = layer("palette")
+    wait_for("Command Palette search", lambda: node(palette, "TextInput", ["Search"]))
+    s.ipc("insert_text", text=ask.rstrip("…"))
+    tree, command = wait_for("Ask in Command Palette", lambda: node(palette, "Row", [ask.rstrip("…")]))
+    check("Source" in command.get("value", ""), "The palette lost the Source command path.")
+    capture("command-palette", tree)
+    s.kit("click", *middle(command))
+    dismiss_request()
+
+    s.front("Hours")
+    new_app("o-menu", ["--profile", str(s.profile), "new-app"])
+    s.ipc("close", id=hours["id"])
+    s.gone("Hours")
+    check(not any(w["app_id"].startswith("olo.otalk.") for w in s.screen()), "Expected no open otalk windows.")
+    new_app("o-menu-idle", ["new-app"])
+    check(not s.failures, f"Review the layout findings in {', '.join(s.failures)}.")
+    print("Checked Hours commands in File, the title tab, Deskbar and Command Palette, plus both New App launches.")
+
+
+def desktop(args):
+    scratch = WORK / "desk"
+    scratch.mkdir()
+    s = Embedded(scratch, args)
+    s.env.update(REX_SERVER_SOCKET=rex.ENDPOINT, OLO_REX_MANAGE_SOCK=str(MANAGE))
+    if args.game:
+        s.cli("demo", "sam", "--no-open")
+    else:
+        s.cli("init", "atlas")
+    try:
+        screen = "2800x1800" if args.layout == "1280x800" else "2560x1600"
+        s.kit("start", screen, "--owner", os.getpid(), "--scale", args.scale)
+        s.modes[args.theme] = s.appearance(args.theme)
+        if args.game:
+            s.game()
+        elif args.desktop_menus:
+            desktop_menus(s)
+        elif args.rex_client:
+            s.transfer()
+        else:
+            s.new_app(s.ask())
+    except Exception:
+        with contextlib.suppress(Exception):
+            windows = s.screen()
+            report("windows", windows)
+            for s.pid in {w["pid"] for w in windows if w.get("pid")}:
+                with contextlib.suppress(Exception):
+                    report(f"last-{s.pid}", s.menu(tree=True))
+            s.kit("shot", OUT / "failure.png")
+        raise
+    finally:
+        report("modes", s.modes)
+        report("review-findings", s.failures)
+        with contextlib.suppress(Exception):
+            s.kit("stop")
+        for path in (scratch / "desks" / s.name).glob("*.log"):
+            shutil.copyfile(path, OUT / ("desktop-" + path.name))
+    if s.failures:
+        print("Review the layout findings listed in review-findings.json.")
+    if args.rex_client:
+        print("Checked Open in Rex and Resume without sending input.")
+    elif not args.desktop_menus and not args.game:
+        print("Checked embedded terminals, a saved Hours reply and an interactive New App preview.")
+
+def exercise():
+    args = argparse.Namespace(**json.loads(os.environ.pop("OT_EMBEDDED_OPTIONS")))
+    args.compact = False
+    check(bool(shutil.which("olo-rex")) == args.rex_client, "Unexpected desktop Rex installation.")
+    if args.desktop_menus:
+        return desktop(args)
+    rex.install_fakes()
+    (WORK / "bin/pi").write_text("#!/work/libexec/pi -I\n" + REPLACE + rex.HARNESS)
+    with (contextlib.nullcontext() if args.rex_client else no_management()), rex.server():
+        if args.fixture_only:
+            fixture()
+        else:
+            desktop(args)
+        if not args.rex_client and not args.game:
+            check(not (WORK / "other.input").read_bytes(), "Input reached the replacement program.")
+
+
+def sandbox(scratch, out, args):
+    # Expose only the named tools, examples and desktop helpers. Keep the
+    # server, both clients and the fake agents in one private PID namespace.
+    uid, gid = os.getuid(), os.getgid()
+    passwd = scratch / "passwd"
+    passwd.write_text(f"tester:x:{uid}:{gid}:Tester:/work/home:/bin/bash\n")
+    work = scratch / "work"
+    work.mkdir()
+    for name in ("home", "run", "state", "tmp"):
+        (work / name).mkdir()
+    cmd = ["/usr/bin/bwrap", "--die-with-parent", "--unshare-all", "--new-session",
+           "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--dir", "/var/tmp",
+           "--dir", f"/run/user/{uid}", "--bind", work, WORK, "--bind", out, OUT,
+           "--ro-bind", passwd, "/etc/passwd", "--symlink", "usr/bin", "/bin"]
+    for path in ("/usr/lib", "/usr/lib64", "/usr/share", "/etc/ld.so.cache",
+                 "/etc/fonts", "/etc/localtime", "/etc/vulkan", "/etc/os-release"):
+        cmd += ["--ro-bind-try", path, path]
+    for lib in ("lib", "lib64"):
+        if Path("/usr", lib).is_dir():
+            cmd += ["--symlink", f"usr/{lib}", "/" + lib]
+    for name in ("python3", "env", "bash", "sh", "false", "sleep") + (() if args.desktop_menus else ("rex",)):
+        path = Path("/usr/bin") / name
+        cmd += ["--ro-bind", path.resolve(), path]
+    for name in ("otalk-embedded", "otalk-rex", "otalk", "tsession", "tsession-paths"):
+        cmd += ["--ro-bind", ROOT / "tools/dev" / name, "/src/tools/dev/" + name]
+    if not args.fixture_only:
+        directory = rex.DEV["PROGRAM"].parent
+        binaries = {name: (args.desktop_dir or directory) / name for name in ("olo-app-server", "olo-bus", "olo-fakesound")}
+        binaries["otalk"] = directory / "otalk"
+        if args.desktop_menus:
+            for name in ("olo-deskbar", "olo-palette"):
+                binaries[name] = (args.desktop_dir or directory) / name
+        if args.rex_client:
+            binaries["olo-rex"] = args.rex_client
+        for name, binary in binaries.items():
+            check(binary.is_file(), f"Missing {binary}")
+            try:
+                os.link(binary.resolve(), scratch / name)
+            except OSError:
+                shutil.copy2(binary, scratch / name)
+            cmd += ["--ro-bind", scratch / name, "/target/debug/" + name]
+        for path in ("data", "crates/otalk-tools/tests/hours.jsonl", ".claude/skills/otalk"):
+            cmd += ["--ro-bind", ROOT / path, "/src/" + path]
+    env = dict(HOME="/work/home", LANG="C.UTF-8", PATH="/work/bin:/target/debug:/usr/bin:/bin",
+               TMPDIR="/work/tmp", XDG_RUNTIME_DIR="/work/run", XDG_STATE_HOME="/work/state",
+               XDG_CONFIG_HOME="/work/config", XDG_CACHE_HOME="/work/cache", XDG_DATA_HOME="/work/data",
+               OLO_REX_AGENTS_DIR="/work/agents", OLO_REX_LINK_LOCAL="/usr/bin/false",
+               OLO_KEYCHAIN_SOCKET="/work/no-keychain", OLO_DATA="/src/data",
+               OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0", REX_SERVER_SOCKET=rex.ENDPOINT,
+               OLO_REX_MANAGE_SOCK=str(MANAGE), CARGO_TARGET_DIR="/target", TSESSION_TREE_ONLY="1")
+    env["OT_EMBEDDED_OPTIONS"] = json.dumps({k: v for k, v in vars(args).items()
+                                            if k not in ("out", "desktop_dir", "rex_client")} |
+                                           {"rex_client": bool(args.rex_client)})
+    cmd += ["--chdir", WORK, "--", "/usr/bin/python3", "-IB", "-c",
+            'import runpy; runpy.run_path("/src/tools/dev/otalk-embedded")["exercise"]()']
+    subprocess.run(cmd, check=True, env=env, stdin=subprocess.DEVNULL, timeout=1800 if args.pictures else 480)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--game", action="store_true", help="request, review and play a fourth course in Sam")
+    parser.add_argument("--fixture-only", action="store_true", help="check the private server and second control client")
+    parser.add_argument("--desktop-menus", action="store_true", help="exercise the Hours title tab and Deskbar on the private desktop")
+    parser.add_argument("--rex-client", type=Path, help="test Open in Rex and Resume with this olo-rex executable")
+    parser.add_argument("--desktop-dir", type=Path, help="directory containing olo-app-server, olo-bus and olo-fakesound")
+    parser.add_argument("--out", type=Path, help="new folder for reports and pictures")
+    parser.add_argument("--theme", choices=rex.THEMES, default="light")
+    parser.add_argument("--scale", type=float, choices=rex.SCALES, default=2)
+    parser.add_argument("--pictures", action="store_true", help="capture light, dark and night at 1×, 1.5× and 2×")
+    parser.add_argument("--fractional", action="store_true", help="add 1.25× and 1.75× to --pictures")
+    parser.add_argument("--layout", choices=LAYOUTS, help="resize each embedded window after starting the agent")
+    parser.add_argument("--stale-review", action="store_true", help="interrupt a saved Hours reply while reviewing it")
+    parser.add_argument("--replacement-key", action="store_true", help="press Tab after Pi changes foreground programs")
+    args = parser.parse_args()
+    if args.game and (args.desktop_menus or args.fixture_only or args.rex_client or args.stale_review or args.replacement_key or args.layout):
+        parser.error("Run --game separately from other scenarios.")
+    if args.desktop_menus and (args.fixture_only or args.rex_client or args.stale_review or args.replacement_key or args.layout or args.pictures):
+        parser.error("Use --desktop-menus with --theme and --scale for one private screen.")
+    if args.fractional and not args.pictures:
+        parser.error("--fractional requires --pictures")
+    if args.rex_client and args.fixture_only:
+        parser.error("--rex-client runs separately from --fixture-only")
+    if (args.fixture_only or args.rex_client) and (args.stale_review or args.replacement_key):
+        parser.error("--stale-review and --replacement-key need the embedded workflow")
+    check(os.getuid() != 0, "Run as a normal user.")
+    os.umask(0o077)
+    out = args.out.resolve() if args.out else Path(tempfile.mkdtemp(prefix="otalk-embedded-", dir="/var/tmp"))
+    if args.out:
+        out.mkdir(mode=0o700)
+    print(f"Recording in {out}", flush=True)
+    with tempfile.TemporaryDirectory(prefix="otemb-", dir="/var/tmp") as scratch:
+        sandbox(Path(scratch), out, args)
+
+
+if __name__ == "__main__":
+    main()

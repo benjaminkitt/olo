@@ -4,7 +4,7 @@ signed in to, which is nobody's to copy): the terminal's cursor as tmux has it (
 screen), and for the rows about it and at the pane's foot, each cell by its class: '.' blank, 'x' text, 'R' in
 reverse video, 'B' on a background. What typing ahead has to find (apps/rex/src/predict/pane.rs, `screen_of`).
 
-    caret.py SOCKET PANE      e.g. caret.py olo-agents opus-look1 (tools/dev/agents' tmux server and a session)"""
+    caret.py SOCKET PANE      e.g. caret.py demo work:0.0"""
 import re, subprocess, sys
 sock, target = sys.argv[1], sys.argv[2]
 def tm(*a):

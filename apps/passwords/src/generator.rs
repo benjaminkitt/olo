@@ -90,12 +90,13 @@ pub fn meter_color(p: &olo_theme::Palette, bits: f64) -> Hsla {
 pub struct Generator {
     pub recipe: Recipe,
     pub password: String,
-    /// The editor field it was opened for (item id, field id).
-    pub target: Option<(String, String)>,
+    /// The editor's field it was opened for (the editor's number, the
+    /// field's id).
+    pub target: Option<(u64, String)>,
 }
 
 impl Generator {
-    pub fn new(recipe: Recipe, target: Option<(String, String)>) -> Generator {
+    pub fn new(recipe: Recipe, target: Option<(u64, String)>) -> Generator {
         let password = recipe.generate();
         Generator { recipe, password, target }
     }
@@ -104,7 +105,7 @@ impl Generator {
 /// What the generator's window is told by the app.
 pub enum GeneratorMsg {
     /// Opened again, for this field of the editor (or none).
-    Target(Option<(String, String)>),
+    Target(Option<(u64, String)>),
     Close,
 }
 
@@ -237,9 +238,12 @@ impl View for GeneratorView {
         if self.generator.target.is_some() {
             row = row.child(Button::new("Copy").on_click(cx.listener(|g: &mut GeneratorView, _: &ClickEvent, _| g.copy()))).child(Button::new("Use").default(true).on_click(cx.listener(
                 |g: &mut GeneratorView, _: &ClickEvent, cx| {
-                    let (pw, target) = (g.generator.password.clone(), g.generator.target.clone());
-                    app().use_generated(pw, target);
-                    cx.close_window();
+                    let Some(target) = g.generator.target.take() else { return };
+                    // (Not used, it is there still, to copy.)
+                    if app().use_generated(&g.generator.password, &target) {
+                        cx.close_window();
+                    }
+                    cx.invalidate();
                 },
             )));
         } else {

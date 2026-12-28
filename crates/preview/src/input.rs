@@ -17,6 +17,8 @@ type Opener = dyn Fn() -> io::Result<(Box<dyn ReadSeek>, u64)> + Send + Sync;
 #[derive(Clone)]
 pub struct Input {
     open: Arc<Opener>,
+    /// The file at the time the preview worker opened it for the player.
+    pub(crate) identity: Option<olo_kit_base::files::Identity>,
     /// The format, as a file extension ("mp4", "webm", "mp3"…), a hint.
     pub ext: String,
     /// What to call it in warnings.
@@ -35,14 +37,16 @@ impl Input {
     /// `path`'s bytes, of `entry`, the file at `path` that
     /// `load::regular_entry` found and is held: the one a film's facts
     /// and poster were read from.
-    pub(crate) fn held(path: &Path, entry: File) -> Input {
-        Input::of_entry(path, Some(entry))
+    pub(crate) fn held(path: &Path, entry: File, metadata: &std::fs::Metadata) -> Input {
+        Input::of_entry(path, Some((entry, olo_kit_base::files::Identity::of(metadata))))
     }
 
-    fn of_entry(path: &Path, entry: Option<File>) -> Input {
+    fn of_entry(path: &Path, entry: Option<(File, olo_kit_base::files::Identity)>) -> Input {
         let p = path.to_owned();
+        let (entry, identity) = entry.unzip();
         let held: Mutex<Option<File>> = Mutex::new(entry);
         Input {
+            identity,
             open: Arc::new(move || {
                 let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
                 let entry = match held.as_ref() {
@@ -61,7 +65,7 @@ impl Input {
 
     /// `open` gives a fresh reader at the start, and the size in bytes.
     pub fn new(ext: &str, name: &str, open: impl Fn() -> io::Result<(Box<dyn ReadSeek>, u64)> + Send + Sync + 'static) -> Input {
-        Input { open: Arc::new(open), ext: ext.to_lowercase(), name: name.into() }
+        Input { open: Arc::new(open), identity: None, ext: ext.to_lowercase(), name: name.into() }
     }
 
     pub fn open(&self) -> Result<(Box<dyn ReadSeek>, u64), String> {

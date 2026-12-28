@@ -5,7 +5,9 @@
 
 use olo_sync::{Mutex, RwLock};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
+    ffi::{OsStr, OsString},
+    ops::Range,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
@@ -20,6 +22,24 @@ use crate::volumes::Mounts;
 pub type NodeId = u32;
 pub const ROOT: NodeId = 0;
 
+/// The scan and the last check on the worker both look at the entry itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Identity {
+    device: u64,
+    inode: u64,
+    pub directory: bool,
+}
+
+impl Identity {
+    pub(super) fn of(meta: &std::fs::Metadata) -> Self {
+        Self { device: meta.dev(), inode: meta.ino(), directory: meta.is_dir() }
+    }
+
+    pub fn verify(self, path: &Path) -> std::io::Result<()> {
+        if self == Self::of(&std::fs::symlink_metadata(path)?) { Ok(()) } else { Err(std::io::Error::from_raw_os_error(libc::ESTALE)) }
+    }
+}
+
 #[derive(Debug)]
 pub struct Node {
     pub name: Box<str>,
@@ -29,15 +49,36 @@ pub struct Node {
     pub dir: bool,
     /// Files inside (a folder), or 1.
     pub files: u64,
-    pub children: Vec<NodeId>,
+    // One range of child IDs per folder leaves room for the scan identity.
+    children: Range<NodeId>,
+    device: u64,
+    inode: u64,
     /// A folder the scan couldn't read (its size is a floor).
     pub unreadable: bool,
     /// Moved to the Trash or deleted since: left out everywhere.
     pub gone: bool,
 }
 
+impl Node {
+    pub fn identity(&self) -> Identity {
+        Identity { device: self.device, inode: self.inode, directory: self.dir }
+    }
+
+    fn range(&self) -> Range<usize> {
+        self.children.start as usize..self.children.end as usize
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Tree {
+    // The scanner appends each folder in one batch. Sorting changes only
+    // the order within its range. Undo reuses the original node IDs.
+    order: Vec<NodeId>,
+    // Only names that lost bytes in the display label need a second copy.
+    raw_names: HashMap<NodeId, Box<OsStr>>,
+    // Only files with more than one name inside this scan.
+    links: HashMap<Identity, Vec<NodeId>>,
+    linked_children: HashMap<NodeId, Vec<NodeId>>,
     pub nodes: Vec<Node>,
     pub root: PathBuf,
     /// Bumped by every change, so views know to sort again.
@@ -49,14 +90,59 @@ pub struct Tree {
 impl Tree {
     pub fn new(root: &Path) -> Tree {
         let name = root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
-        let node = Node { name: name.into(), size: 0, parent: ROOT, dir: true, files: 0, children: Vec::new(), unreadable: false, gone: false };
-        Tree { nodes: vec![node], root: root.to_path_buf(), generation: 0, sorted: false }
+        let node = Node { name: name.into(), size: 0, parent: ROOT, dir: true, files: 0, children: 0..0, device: 0, inode: 0, unreadable: false, gone: false };
+        Tree { nodes: vec![node], root: root.to_path_buf(), ..Default::default() }
+    }
+
+    fn set_children(&mut self, parent: NodeId, children: impl IntoIterator<Item = NodeId>) {
+        let first = self.order.len() as NodeId;
+        self.order.extend(children);
+        self.nodes[parent as usize].children = first..self.order.len() as NodeId;
+    }
+
+    fn direct(&self, id: NodeId) -> &[NodeId] {
+        &self.order[self.nodes[id as usize].range()]
+    }
+
+    fn sort_children(&mut self, id: NodeId) {
+        self.order[self.nodes[id as usize].range()].sort_by(|&a, &b| self.nodes[b as usize].size.cmp(&self.nodes[a as usize].size));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sample(root: &Path, entries: impl IntoIterator<Item = (String, u64, bool, NodeId)>) -> Self {
+        let mut tree = Self::new(root);
+        let mut folders = vec![Vec::new()];
+        for (name, size, dir, parent) in entries {
+            let id = tree.nodes.len() as NodeId;
+            folders[parent as usize].push(id);
+            folders.push(Vec::new());
+            tree.nodes.push(Node { name: name.into(), size, parent, dir, files: 1, children: 0..0, device: 1, inode: id as u64, unreadable: false, gone: false });
+        }
+        for (id, children) in folders.into_iter().enumerate() {
+            tree.set_children(id as NodeId, children);
+        }
+        tree.nodes[ROOT as usize].size = tree.direct(ROOT).iter().map(|&c| tree.nodes[c as usize].size).sum();
+        tree
+    }
+
+    fn file_name(&self, id: NodeId) -> &OsStr {
+        self.raw_names.get(&id).map(Box::as_ref).unwrap_or_else(|| OsStr::new(&*self.nodes[id as usize].name))
+    }
+
+    pub fn set_name(&mut self, id: NodeId, name: &OsStr) {
+        let (label, raw) = split_name(name.to_owned());
+        self.nodes[id as usize].name = label;
+        if let Some(raw) = raw {
+            self.raw_names.insert(id, raw);
+        } else {
+            self.raw_names.remove(&id);
+        }
     }
 
     pub fn path(&self, mut id: NodeId) -> PathBuf {
         let mut parts = Vec::new();
         while id != ROOT {
-            parts.push(&*self.nodes[id as usize].name);
+            parts.push(self.file_name(id));
             id = self.nodes[id as usize].parent;
         }
         let mut p = self.root.clone();
@@ -71,21 +157,22 @@ impl Tree {
         let rest = path.strip_prefix(&self.root).ok()?;
         let mut id = ROOT;
         for part in rest.components() {
-            let name = part.as_os_str().to_string_lossy();
-            id = *self.nodes[id as usize].children.iter().find(|&&c| *self.nodes[c as usize].name == *name && !self.nodes[c as usize].gone)?;
+            id = *self.direct(id).iter().find(|&&c| !self.nodes[c as usize].gone && self.file_name(c) == part.as_os_str())?;
         }
         Some(id)
     }
 
-    /// `id`'s folders from the scan's root down to it.
-    pub fn ancestry(&self, mut id: NodeId) -> Vec<NodeId> {
-        let mut out = vec![id];
-        while id != ROOT {
-            id = self.nodes[id as usize].parent;
-            out.push(id);
+    pub fn present(&self, mut id: NodeId) -> bool {
+        loop {
+            let Some(node) = self.nodes.get(id as usize) else { return false };
+            if node.gone {
+                return false;
+            }
+            if id == ROOT {
+                return true;
+            }
+            id = node.parent;
         }
-        out.reverse();
-        out
     }
 
     pub fn is_inside(&self, id: NodeId, folder: NodeId) -> bool {
@@ -104,79 +191,127 @@ impl Tree {
     /// What's in `id`, largest first, leaving out anything smaller than
     /// `min` bytes.
     pub fn children(&self, id: NodeId, min: u64) -> Vec<NodeId> {
-        let node = &self.nodes[id as usize];
-        let mut out: Vec<NodeId> = node.children.iter().copied().filter(|&c| !self.nodes[c as usize].gone && self.nodes[c as usize].size >= min).collect();
+        let mut out: Vec<NodeId> = self.direct(id).iter().copied().filter(|&c| !self.nodes[c as usize].gone && self.nodes[c as usize].size >= min).collect();
         if !self.sorted {
             out.sort_by(|&a, &b| self.nodes[b as usize].size.cmp(&self.nodes[a as usize].size));
         }
         out
     }
 
-    /// Take `id` out: it was moved to the Trash or deleted.
-    pub fn remove(&mut self, id: NodeId) {
-        if id == ROOT || self.nodes[id as usize].gone {
-            return;
-        }
-        let (size, files) = (self.nodes[id as usize].size, self.nodes[id as usize].files);
-        self.nodes[id as usize].gone = true;
-        let mut at = self.nodes[id as usize].parent;
-        let mut above = Vec::new();
-        loop {
-            let n = &mut self.nodes[at as usize];
-            n.size = n.size.saturating_sub(size);
-            n.files = n.files.saturating_sub(files);
-            above.push(at);
-            if at == ROOT {
+    // Index the branches that contain hard links. Removing a folder then
+    // visits only those branches, stopping where the path is already indexed.
+    fn link_path(&mut self, mut id: NodeId) {
+        while self.nodes[id as usize].parent != ROOT {
+            let folder = self.nodes[id as usize].parent;
+            let children = self.linked_children.entry(folder).or_default();
+            children.push(id);
+            if children.len() > 1 {
                 break;
             }
-            at = n.parent;
+            id = folder;
         }
-        // Smaller now, so in a new place among their neighbours.
-        if self.sorted {
-            for a in above {
-                let mut children = std::mem::take(&mut self.nodes[a as usize].children);
-                children.sort_by(|&x, &y| self.nodes[y as usize].size.cmp(&self.nodes[x as usize].size));
-                self.nodes[a as usize].children = children;
+    }
+
+    fn adjust(&mut self, file: NodeId, bytes: u64, files: u64, add: bool, changed: &mut HashSet<NodeId>) {
+        let mut at = self.nodes[file as usize].parent;
+        loop {
+            let node = &mut self.nodes[at as usize];
+            if add {
+                node.size += bytes;
+                node.files += files;
+            } else {
+                node.size = node.size.saturating_sub(bytes);
+                node.files = node.files.saturating_sub(files);
             }
+            if self.sorted {
+                changed.insert(at);
+            }
+            if at == ROOT || node.gone {
+                break;
+            }
+            at = node.parent;
+        }
+    }
+
+    // The first name still present in scan order accounts for all blocks.
+    // When every name is gone, keep the size on one entry for Undo.
+    fn reassign(&mut self, key: Identity, changed: &mut HashSet<NodeId>) {
+        let Some(names) = self.links.get(&key) else { return };
+        let Some(&to) = names.iter().find(|&&id| self.present(id)) else { return };
+        if self.nodes[to as usize].size != 0 {
+            return;
+        }
+        let Some(&from) = names.iter().find(|&&id| self.nodes[id as usize].size != 0) else { return };
+        let bytes = std::mem::take(&mut self.nodes[from as usize].size);
+        if !self.nodes[from as usize].gone {
+            self.adjust(from, bytes, 0, false, changed);
+        }
+        self.nodes[to as usize].size = bytes;
+        self.adjust(to, bytes, 0, true, changed);
+    }
+
+    fn set_gone(&mut self, ids: &[NodeId], gone: bool) {
+        let mut changed = HashSet::new();
+        let mut affected = HashSet::new();
+        let mut stack = Vec::new();
+        let mut edited = false;
+        for &id in ids {
+            let node = &mut self.nodes[id as usize];
+            if id == ROOT || node.gone == gone {
+                continue;
+            }
+            edited = true;
+            node.gone = gone;
+            if node.dir {
+                if self.linked_children.contains_key(&id) {
+                    stack.push(id);
+                }
+            } else if self.links.contains_key(&node.identity()) {
+                affected.insert(node.identity());
+            }
+            let (size, files) = (node.size, node.files);
+            self.adjust(id, size, files, !gone, &mut changed);
+        }
+        if !edited {
+            return;
+        }
+
+        // Another name for the same file may be in the same reply. Wait
+        // until every row is in its final state before assigning the blocks.
+        let mut visited = HashSet::new();
+        while let Some(id) = stack.pop() {
+            if let Some(children) = self.linked_children.get(&id) {
+                if visited.insert(id) {
+                    stack.extend_from_slice(children);
+                }
+            } else {
+                affected.insert(self.nodes[id as usize].identity());
+            }
+        }
+        for key in affected {
+            self.reassign(key, &mut changed);
+        }
+        for folder in changed {
+            self.sort_children(folder);
         }
         self.generation += 1;
     }
 
-    /// Put `id` back in (taken out by `remove`, then put back from the
-    /// Trash where it was).
-    pub fn put_back(&mut self, id: NodeId) {
-        if id == ROOT || !self.nodes[id as usize].gone {
-            return;
-        }
-        let (size, files) = (self.nodes[id as usize].size, self.nodes[id as usize].files);
-        self.nodes[id as usize].gone = false;
-        let mut at = self.nodes[id as usize].parent;
-        let mut above = Vec::new();
-        loop {
-            let n = &mut self.nodes[at as usize];
-            n.size += size;
-            n.files += files;
-            above.push(at);
-            if at == ROOT {
-                break;
-            }
-            at = n.parent;
-        }
-        if self.sorted {
-            for a in above {
-                let mut children = std::mem::take(&mut self.nodes[a as usize].children);
-                children.sort_by(|&x, &y| self.nodes[y as usize].size.cmp(&self.nodes[x as usize].size));
-                self.nodes[a as usize].children = children;
-            }
-        }
-        self.generation += 1;
+    /// Hide the entries removed in one operation.
+    pub fn remove(&mut self, ids: &[NodeId]) {
+        self.set_gone(ids, true);
+    }
+
+    /// Show the entries the worker put back in their folders.
+    pub fn put_back(&mut self, ids: &[NodeId]) {
+        self.set_gone(ids, false);
     }
 
     fn sort_all(&mut self) {
         for i in 0..self.nodes.len() {
-            let mut children = std::mem::take(&mut self.nodes[i].children);
-            children.sort_by(|&a, &b| self.nodes[b as usize].size.cmp(&self.nodes[a as usize].size));
-            self.nodes[i].children = children;
+            if self.nodes[i].dir {
+                self.sort_children(i as NodeId);
+            }
         }
         self.sorted = true;
         self.generation += 1;
@@ -234,12 +369,20 @@ pub fn start(root: PathBuf, tick: impl Fn() + Send + 'static) -> Scan {
 struct Found {
     name: Box<str>,
     size: u64,
-    dir: bool,
+    identity: Identity,
+    linked: bool,
+}
+
+fn split_name(name: OsString) -> (Box<str>, Option<Box<OsStr>>) {
+    match name.into_string() {
+        Ok(text) => (text.into_boxed_str(), None),
+        Err(raw) => (raw.to_string_lossy().into(), Some(raw.into_boxed_os_str())),
+    }
 }
 
 fn walk(root: &Path, tree: &RwLock<Tree>, p: &Progress, tick: &dyn Fn()) {
     let mut mounts = Mounts::for_scan(root);
-    let mut linked: HashSet<(u64, u64)> = HashSet::new();
+    let mut linked = HashMap::new();
     let mut stack: Vec<(NodeId, PathBuf)> = vec![(ROOT, root.to_path_buf())];
     if let Ok(meta) = std::fs::symlink_metadata(root) {
         add_size(&mut tree.write().unwrap(), ROOT, meta.blocks() * 512, 0);
@@ -263,7 +406,11 @@ fn walk(root: &Path, tree: &RwLock<Tree>, p: &Progress, tick: &dyn Fn()) {
             }
         };
         let mut found = Vec::new();
+        let mut raw_names = Vec::new();
         for e in entries.flatten() {
+            if p.cancel.load(Ordering::Relaxed) {
+                return;
+            }
             // DirEntry::metadata doesn't follow symlinks: a link is its own
             // few bytes, never what it points to.
             let Ok(meta) = e.metadata() else { continue };
@@ -271,30 +418,51 @@ fn walk(root: &Path, tree: &RwLock<Tree>, p: &Progress, tick: &dyn Fn()) {
             if dir && !mounts.enter(&e.path()) {
                 continue;
             }
-            let mut size = meta.blocks() * 512;
-            if !dir && meta.nlink() > 1 && !linked.insert((meta.dev(), meta.ino())) {
-                size = 0;
+            let size = meta.blocks() * 512;
+            let linked = !dir && size > 0 && meta.nlink() > 1;
+            let (name, raw) = split_name(e.file_name());
+            if let Some(raw) = raw {
+                raw_names.push((found.len() as NodeId, raw));
             }
-            found.push(Found { name: e.file_name().to_string_lossy().into(), size, dir });
+            found.push(Found { name, size, linked, identity: Identity::of(&meta) });
         }
         // Into the tree in one go, so the window waits at most a folder.
         let mut t = tree.write().unwrap();
         let (mut bytes, mut files) = (0, 0);
         let mut dirs = Vec::new();
+        let first = t.nodes.len() as NodeId;
+        t.raw_names.extend(raw_names.into_iter().map(|(offset, raw)| (first + offset, raw)));
         for f in found {
+            let Identity { device, inode, directory: dir } = f.identity;
             let child = t.nodes.len() as NodeId;
+            files += u64::from(!dir);
+            t.nodes.push(Node { name: f.name, size: f.size, parent: id, dir, files: u64::from(!dir), children: 0..0, device, inode, unreadable: false, gone: false });
+            if f.linked {
+                let first = *linked.entry(f.identity).or_insert(child);
+                if first != child {
+                    t.nodes[child as usize].size = 0;
+                    if !t.links.contains_key(&f.identity) {
+                        t.link_path(first);
+                    }
+                    t.link_path(child);
+                    t.links.entry(f.identity).or_insert_with(|| vec![first]).push(child);
+                    // The user may have moved the first name during the scan.
+                    if !t.present(first) && t.present(child) {
+                        t.reassign(f.identity, &mut HashSet::new());
+                    }
+                    continue;
+                }
+            }
             bytes += f.size;
-            files += u64::from(!f.dir);
-            t.nodes.push(Node { name: f.name, size: f.size, parent: id, dir: f.dir, files: u64::from(!f.dir), children: Vec::new(), unreadable: false, gone: false });
-            t.nodes[id as usize].children.push(child);
-            if f.dir {
+            if dir {
                 dirs.push(child);
             }
         }
+        let end = t.nodes.len() as NodeId;
+        t.set_children(id, first..end);
         add_size(&mut t, id, bytes, files);
         for child in dirs.into_iter().rev() {
-            let name = t.nodes[child as usize].name.to_string();
-            stack.push((child, dir.join(name)));
+            stack.push((child, dir.join(t.file_name(child))));
         }
         drop(t);
         p.files.fetch_add(files, Ordering::Relaxed);
@@ -308,7 +476,7 @@ fn add_size(t: &mut Tree, mut id: NodeId, bytes: u64, files: u64) {
         let n = &mut t.nodes[id as usize];
         n.size += bytes;
         n.files += files;
-        if id == ROOT {
+        if id == ROOT || n.gone {
             break;
         }
         id = n.parent;
@@ -317,52 +485,4 @@ fn add_size(t: &mut Tree, mut id: NodeId, bytes: u64, files: u64) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn wait(scan: &Scan) {
-        while scan.running() {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
-    #[test]
-    fn sizes_add_up_and_hard_links_count_once() {
-        let scratch = crate::test_dir::new("disk-usage-");
-        let dir = scratch.path().to_owned();
-        std::fs::create_dir_all(dir.join("a/b")).unwrap();
-        std::fs::write(dir.join("a/b/big"), vec![1u8; 256 * 1024]).unwrap();
-        std::fs::write(dir.join("a/small"), b"hi").unwrap();
-        std::fs::hard_link(dir.join("a/b/big"), dir.join("twin")).unwrap();
-        std::os::unix::fs::symlink("/usr", dir.join("link")).unwrap();
-        let scan = start(dir.clone(), || {});
-        wait(&scan);
-        let t = scan.tree.read().unwrap();
-        assert!(t.sorted);
-        let a = t.find(&dir.join("a")).unwrap();
-        let big = t.find(&dir.join("a/b/big")).unwrap();
-        let twin = t.find(&dir.join("twin")).unwrap();
-        let (b, w) = (t.nodes[big as usize].size, t.nodes[twin as usize].size);
-        assert!(b.max(w) >= 256 * 1024 && b.min(w) == 0, "one of the links counts: {b} {w}");
-        assert_eq!(t.nodes[ROOT as usize].files, 4);
-        let sum: u64 = t.nodes[ROOT as usize].children.iter().map(|&c| t.nodes[c as usize].size).sum();
-        assert!(t.nodes[ROOT as usize].size >= sum && t.nodes[ROOT as usize].size - sum <= 64 * 1024, "the root's own blocks only");
-        assert_eq!(t.children(ROOT, 0)[0], if t.nodes[big as usize].size > 0 { a } else { twin });
-        assert_eq!(t.path(big), dir.join("a/b/big"));
-        assert!(t.is_inside(big, a) && !t.is_inside(a, big));
-        drop(t);
-        let mut t = scan.tree.write().unwrap();
-        let before = t.nodes[ROOT as usize].size;
-        let a_size = t.nodes[a as usize].size;
-        t.remove(a);
-        assert_eq!(t.nodes[ROOT as usize].size, before - a_size);
-        assert_eq!(t.find(&dir.join("a")), None);
-        assert!(t.nodes[ROOT as usize].children.windows(2).all(|w| t.nodes[w[0] as usize].size >= t.nodes[w[1] as usize].size));
-        // Put back (Undo of Move to Trash): as it was.
-        t.put_back(a);
-        assert_eq!(t.nodes[ROOT as usize].size, before);
-        assert_eq!(t.nodes[ROOT as usize].files, 4);
-        assert_eq!(t.find(&dir.join("a")), Some(a));
-        assert_eq!(t.children(ROOT, 0)[0], if t.nodes[big as usize].size > 0 { a } else { twin });
-    }
-}
+mod tests;

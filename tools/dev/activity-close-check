@@ -31,7 +31,7 @@ cache) — and the check proves it end to end: it starts a child on the
 private service with that helper, and waits for the child's row in the
 real Activity sidebar, which only a follow that reached the service, and a
 service that reached this Rex server, can draw. It needs
-`target/{debug,release}/olo-rex-link` (`jato build -p olo-rex-link`), and
+`olo-rex-link` (`tools/dev/dev-build -p olo-rex-link`), and
 says so and exits when it is missing.
 
 Before the close it opens the menu once while a replacement snapshot is
@@ -44,8 +44,9 @@ popup latency and idle CPU/wakeups (tools/dev/cost) instead of closing.
 but the UI asks the agents service to stop the window and leaves it open;
 the check exits 0 when it sees that (and fails on a fixed build).
 
-PATH-TO-olo-rex defaults to target/debug/olo-rex.
+PATH-TO-olo-rex defaults to the dev build of olo-rex.
 """
+import runpy
 import importlib.machinery
 import importlib.util
 import json
@@ -59,7 +60,8 @@ import tempfile
 import time
 
 repo = Path(__file__).resolve().parent.parent.parent
-program = Path(next((a for a in sys.argv[1:] if not a.startswith("--")), repo / "target/debug/olo-rex")).resolve()
+dev = runpy.run_path(repo / "tools/dev/dev-build")["bin_dir"]()
+program = Path(next((a for a in sys.argv[1:] if not a.startswith("--")), dev / "olo-rex")).resolve()
 measure = "--measure" in sys.argv
 layout = "--release-layout" in sys.argv
 if not program.is_file():
@@ -70,13 +72,13 @@ if sum((measure, layout, not expect)) > 1:
 # (What a workspace builds: the plain helper, with no agents service.)
 plain = None
 if layout:
-    for profile in ("debug", "release"):
-        candidate = repo / f"target/{profile}/olo-rex-link"
+    for profile in dict.fromkeys((dev.name, "jato-dev", "debug", "release")):
+        candidate = dev.parent / profile / "olo-rex-link"
         if candidate.is_file():
             plain = candidate
             break
     if plain is None:
-        sys.exit("activity-close-check: --release-layout needs the plain helper a workspace builds: run `jato build -p olo-rex-link` (target/debug/olo-rex-link)")
+        sys.exit(f"activity-close-check: --release-layout needs the plain helper under {dev.parent}. Run `tools/dev/dev-build -p olo-rex-link`.")
 mode = "measure" if measure else ("layout" if layout else "close")
 name = f"bug1-cut-{mode}-{os.getpid()}"
 tsession = repo / "tools/dev/tsession"

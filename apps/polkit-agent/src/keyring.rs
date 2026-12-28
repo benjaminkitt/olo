@@ -218,16 +218,20 @@ impl View for Ask {
             form = form.child(CheckBox::new(self.props.choice_label.clone(), self.choice).enabled(!self.checking).on_toggle(cx.msg_with(|on: &bool| AskMsg::Choice(*on))));
         }
         let note = if self.checking {
-            Some(("Checking…".to_owned(), style::disabled_text(&p)))
+            Some((olo_kit::tr!("Checking…").to_owned(), style::disabled_text(&p)))
         } else if !self.error.is_empty() {
             Some((self.error.clone(), style::c(p.failure)))
         } else if !self.props.warning.is_empty() {
-            Some((self.props.warning.clone(), style::c(p.failure)))
+            let warning = match olo_system::auth::also_asked(&self.props.warning) {
+                Some(question) => olo_kit::tr!("Your password can’t be checked here, because this computer also asks “{}”.", question),
+                None => self.props.warning.clone(),
+            };
+            Some((warning, style::c(p.failure)))
         } else {
             None
         };
         if let Some((note, color)) = note {
-            form = form.child(StringView::new(note).color(color).height(m::LABEL_ROW));
+            form = form.child(StringView::new(note).color(color).wrap(true));
         }
         let go = if self.props.continue_label.is_empty() { "Continue".to_owned() } else { self.props.continue_label.clone() };
         let stop = if self.props.cancel_label.is_empty() { "Cancel".to_owned() } else { self.props.cancel_label.clone() };
@@ -242,7 +246,7 @@ impl View for Ask {
                 }
             }))
             .child(
-                frame.child(form).child(div().flex_1()).child(
+                frame.child(form).child(div().flex_1().min_h(px(m::SPACING))).child(
                     button_row()
                         .child(Button::new(stop).on_click(cx.listener(|a: &mut Self, _, cx| a.cancel_ask(cx))))
                         .child(Button::new(go).default(true).enabled(can).on_click(cx.listener(|a: &mut Self, _, cx| a.submit(cx)))),
@@ -250,4 +254,30 @@ impl View for Ask {
             )
             .into_element()
     }
+}
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+/// Where PAM also asks for a code, the prompt has to say so whole, and in the
+/// person's language. It had one row for a warning, and cut the rest off.
+#[cfg(test)]
+#[test]
+fn the_warning_is_there_whole() {
+    use olo_kit::lint::{Lint, assert_clean};
+    test_language::in_language("de", || {
+        let warning = olo_system::auth::AuthError::Asks("Verification code".into()).to_string();
+        let props = Props { title: "Programs’ Secrets".into(), message: "Unlock the secrets programs keep".into(), description: "Type your login password.".into(), warning, ..Props::default() };
+        let options = WindowOptions::alert(title(&props), WIDTH, height(Kind::Password, &props));
+        let mut lint = Lint::new();
+        let ask = move |cx: &mut Cx<Ask>| Ask::new(1, Kind::Password, props.clone(), cx);
+        assert_clean("the login password's prompt", &lint.window(&options, ask.clone()));
+        let nodes = lint.tree_after(&options, ask, |_, _| ());
+        let says = "Ihr Passwort kann hier nicht geprüft werden, weil dieser Computer auch nach „Verification code“ fragt.";
+        let label = nodes.iter().find(|n| n.name.as_deref() == Some(says)).expect("the warning in German");
+        assert!(label.height > m::LABEL_ROW, "cut to one row");
+        let button = nodes.iter().find(|n| n.name.as_deref() == Some("Cancel")).expect("its button");
+        assert!(button.y - (label.y + label.height) >= m::SPACING, "right on the buttons");
+    });
 }

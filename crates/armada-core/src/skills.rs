@@ -1,8 +1,5 @@
-//! Olo's skills for the agents a host runs (ARMADA-HOST-1, Ben's requests 1 and 2: "shouldn't
-//! agent armada come with claude/codex/agy skills explaining how to use it?"). The daemon
-//! carries them: Armada's own (`olo-agent-armada`, the repository's
-//! `.claude/skills/olo-agent-armada/SKILL.md`) and, where Agent Screens are set up on the
-//! host, theirs (`olo-screens`, `apps/screen/SKILL.md`, which Armada's sends agents to).
+//! Armada installs `olo-agent-armada` for the agents a host runs. Hosts with
+//! Agent Screens add `olo-screens`. A desktop with OTalk enabled adds `otalk`.
 //!
 //! - **Where.** Claude Code reads `CLAUDE_CONFIG_DIR/skills`, else `~/.claude/skills`;
 //!   Codex, Antigravity and Pi read `~/.agents/skills`, one folder for the three (AGENT-NOTES,
@@ -25,10 +22,8 @@
 //!   link an agent puts in a skills folder wins it nothing it couldn't write itself. What is
 //!   kept of the care: a new name made with `create_new` and `O_NOFOLLOW`, renamed over; only
 //!   a missing file or one of ours replaced; reads bounded ([`crate::agy_auth`]'s).
-//! - **Two writers of `olo-screens`.** On an Olo desktop that is also a host, its session
-//!   writes it too (`crates/session/src/skills.rs`). Each writes only where the text differs
-//!   from its own: of one release, neither writes; across an upgrade, the session at its own
-//!   start and the daemon at an agent's start, at most once a start each, never a loop.
+//! - The desktop session also installs skills at startup
+//!   (`crates/session/src/skills.rs`). Both installers skip identical files.
 
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
@@ -53,19 +48,56 @@ pub struct Skill {
 /// Armada's own: how an agent uses `oa`.
 pub const ARMADA: Skill = Skill { name: "olo-agent-armada", text: include_str!("../../../.claude/skills/olo-agent-armada/SKILL.md") };
 
+/// How an agent inspects or changes an app in a named otalk profile.
+pub const OTALK: Skill = Skill { name: "otalk", text: include_str!("../../../.claude/skills/otalk/SKILL.md") };
+
 /// Agent Screens': how an agent drives a screen of its own (`olo-screen`).
 pub const SCREENS: Skill = Skill { name: "olo-screens", text: include_str!("../../../apps/screen/SKILL.md") };
 
-/// The skills a host's agents are given: Armada's, and Agent Screens' where they are set up
-/// on the host (`screens`).
+/// Bundled skills for explicit requests and reserved names. Use
+/// [`selected`] for automatic installation and status.
 pub fn carried(screens: bool) -> Vec<Skill> {
-    if screens { vec![ARMADA, SCREENS] } else { vec![ARMADA] }
+    if screens { vec![ARMADA, SCREENS, OTALK] } else { vec![ARMADA, OTALK] }
 }
 
-/// [`carried`] for the account of home `home`, Agent Screens' where they are set up for it
-/// ([`crate::screens::set_up`]): what `oa skill` gives with no daemon.
+// The daemon can run without a desktop. Read the account's saved choice,
+// never the environment in an agent's manifest or a screen's settings.
+fn otalk_enabled(home: &Path) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Settings {
+        otalk_enabled: bool,
+    }
+    if !home.is_absolute() {
+        return false;
+    }
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute() && std::env::var_os("HOME").as_deref().map(Path::new) == Some(home))
+        .unwrap_or_else(|| home.join(".config"));
+    let olo = config.join("olo");
+    if config.is_symlink() || olo.is_symlink() {
+        return false;
+    }
+    // Serde can also read a struct from an array. Only an explicit field
+    // in a settings object counts as the user's choice.
+    crate::agy_auth::read_regular_bounded(&olo.join("app_server.json"), 1 << 20)
+        .filter(|bytes| bytes.trim_ascii_start().starts_with(b"{"))
+        .and_then(|bytes| serde_json::from_slice::<Settings>(&bytes).ok())
+        .is_some_and(|settings| settings.otalk_enabled)
+}
+
+/// The skills offered to agents launched by this account.
+pub fn selected(home: &Path, screens: bool) -> Vec<Skill> {
+    let mut skills = carried(screens);
+    if !otalk_enabled(home) {
+        skills.retain(|skill| skill.name != OTALK.name);
+    }
+    skills
+}
+
+/// The account's selection when Agent Screens are detected on disk.
 pub fn carried_for(home: &Path) -> Vec<Skill> {
-    carried(crate::screens::set_up(home))
+    selected(home, crate::screens::set_up(home))
 }
 
 /// The folder harness `cli` reads its skills from in the account's home `home`, as the tab
@@ -102,6 +134,23 @@ pub fn folders(cli: CliKind, home: &Path, given: impl Fn(&str) -> Option<PathBuf
         }
     }
     (all, skipped)
+}
+
+/// Apply the account's full selection. An install of an arbitrary subset
+/// must never withdraw a different skill. Return the files written and
+/// whether a previously installed OTalk skill was withdrawn.
+pub fn install_selected(folder: &Path, skills: &[Skill]) -> Result<(Vec<&'static str>, bool), String> {
+    let dir = folder.join(OTALK.name);
+    let withdraw = skills.iter().any(|s| s.name == ARMADA.name) && !skills.iter().any(|s| s.name == OTALK.name);
+    let withdrawn = if !withdraw || dir.ancestors().take(3).any(Path::is_symlink) {
+        false
+    } else {
+        olo_files::file::withdraw_marked(&dir.join("SKILL.md"), MARKER, OTALK.text).unwrap_or_else(|why| {
+            tracing::warn!("Could not withdraw the OTalk skill in {}: {why}", dir.display());
+            false
+        })
+    };
+    install(folder, skills).map(|written| (written, withdrawn))
 }
 
 /// How one skill stands in a folder.
@@ -188,10 +237,63 @@ mod tests {
     use super::*;
     use std::os::unix::fs::FileTypeExt as _;
 
-    /// The carried skills are written where missing and where ours are older; the person's own
-    /// (its marker deleted, a link of theirs) is left as it is, and a pipe where the file
-    /// goes is neither waited on nor written through; a skills folder that is a link of the
-    /// person's (their dotfiles) is written through, as theirs.
+    #[test]
+    fn only_a_desktop_that_enables_otalk_installs_or_refreshes_its_skill() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join(".agents/skills");
+        let config = home.path().join(".config/olo/app_server.json");
+        let path = folder.join("otalk/SKILL.md");
+        assert_eq!(install(&folder, &selected(home.path(), false)).unwrap(), ["olo-agent-armada"]);
+        assert!(!path.exists());
+        assert!(!ARMADA.text.contains("otalk"));
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(&config, r#"{"otalk_enabled":true,"language":"de"}"#).unwrap();
+        let skills = selected(home.path(), false);
+        assert_eq!(stand(&folder, &skills), SkillsStand::Older);
+        assert_eq!(install(&folder, &skills).unwrap(), ["otalk"]);
+        let old = format!("{MARKER} old -->\n");
+        std::fs::write(&path, &old).unwrap();
+        std::fs::write(&config, r#"{"otalk_enabled":false}"#).unwrap();
+        let off = selected(home.path(), false);
+        assert!(!due(&folder, &off));
+        // A partial install has no authority to hide other skills.
+        assert!(install(&folder, &off).unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        assert_eq!(install_selected(&folder, &off).unwrap(), (Vec::<&str>::new(), true));
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_to_string(folder.join("otalk/.SKILL.md.olo-disabled")).unwrap(), old);
+        std::fs::write(&config, r#"{"otalk_enabled":true}"#).unwrap();
+        assert_eq!(install(&folder, &selected(home.path(), false)).unwrap(), ["otalk"]);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), OTALK.text);
+        assert_eq!(stand(&folder, &skills), SkillsStand::Current);
+        assert!(!folder.join("olo-screens").exists());
+    }
+
+    #[test]
+    fn screens_alone_and_invalid_or_linked_settings_do_not_enable_otalk() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join(".config/olo/app_server.json");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        let names = || selected(home.path(), true).into_iter().map(|s| s.name).collect::<Vec<_>>();
+        for text in ["{}", "{", "[true]", r#"{"otalk_enabled":"true"}"#, r#"{"otalk_enabled":1}"#, r#"{"otalk_enabled":null}"#, r#"{"otalk_enabled":false,"otalk_enabled":true}"#] {
+            std::fs::write(&config, text).unwrap();
+            assert_eq!(names(), ["olo-agent-armada", "olo-screens"]);
+        }
+        let enabled = r#"{"otalk_enabled":true}"#;
+        std::fs::write(&config, format!("{enabled}{}", " ".repeat(1 << 20))).unwrap();
+        assert!(!otalk_enabled(home.path()));
+        std::fs::remove_file(&config).unwrap();
+        let other = home.path().join("other");
+        std::fs::write(&other, enabled).unwrap();
+        std::os::unix::fs::symlink(other, &config).unwrap();
+        assert!(!otalk_enabled(home.path()));
+        std::fs::remove_file(&config).unwrap();
+        std::fs::write(&config, enabled).unwrap();
+        assert_eq!(names(), ["olo-agent-armada", "olo-screens", "otalk"]);
+    }
+
+    /// Install missing skills and refresh older Olo copies. Leave personal
+    /// files, linked folders and pipes untouched.
     #[test]
     fn ours_are_written_and_the_persons_left_alone() {
         let dir = crate::engine::tests::short_test_dir("skills");
@@ -203,29 +305,33 @@ mod tests {
         // (None there: installed, then current.)
         let fresh = root.join("fresh/skills");
         assert_eq!(stand(&fresh, &skills), SkillsStand::NotInstalled);
-        assert_eq!(install(&fresh, &skills).unwrap(), ["olo-agent-armada", "olo-screens"]);
+        assert_eq!(install(&fresh, &skills).unwrap(), ["olo-agent-armada", "olo-screens", "otalk"]);
         assert_eq!(std::fs::read_to_string(fresh.join("olo-agent-armada/SKILL.md")).unwrap(), ARMADA.text);
+        assert_eq!(std::fs::read_to_string(fresh.join("otalk/SKILL.md")).unwrap(), OTALK.text);
         assert_eq!(stand(&fresh, &skills), SkillsStand::Current);
         assert!(install(&fresh, &skills).unwrap().is_empty());
 
-        // (An older one of ours, the other missing: both written.)
+        // An older Olo copy and two missing skills.
         let older = root.join("older/skills");
         std::fs::create_dir_all(older.join("olo-agent-armada")).unwrap();
         std::fs::write(older.join("olo-agent-armada/SKILL.md"), format!("---\nname: olo-agent-armada\n---\n{MARKER} … -->\nolder words\n")).unwrap();
         assert_eq!(stand(&older, &skills), SkillsStand::Older);
-        assert_eq!(install(&older, &skills).unwrap(), ["olo-agent-armada", "olo-screens"]);
+        assert_eq!(install(&older, &skills).unwrap(), ["olo-agent-armada", "olo-screens", "otalk"]);
         assert_eq!(stand(&older, &skills), SkillsStand::Current);
 
-        // (The person's own: its marker deleted; and a link of theirs. Neither touched.)
+        // The person has two skills and a link to a third.
         let own = root.join("own/skills");
         std::fs::create_dir_all(own.join("olo-agent-armada")).unwrap();
         std::fs::write(own.join("olo-agent-armada/SKILL.md"), "---\nname: olo-agent-armada\n---\nmy own words\n").unwrap();
+        std::fs::create_dir_all(own.join("otalk")).unwrap();
+        std::fs::write(own.join("otalk/SKILL.md"), "My otalk instructions").unwrap();
         std::fs::create_dir_all(own.join("olo-screens")).unwrap();
         std::fs::write(root.join("mine.md"), "mine").unwrap();
         std::os::unix::fs::symlink(root.join("mine.md"), own.join("olo-screens/SKILL.md")).unwrap();
         assert_eq!(stand(&own, &skills), SkillsStand::Own);
         assert!(install(&own, &skills).unwrap().is_empty());
         assert_eq!(std::fs::read_to_string(own.join("olo-agent-armada/SKILL.md")).unwrap(), "---\nname: olo-agent-armada\n---\nmy own words\n");
+        assert_eq!(std::fs::read_to_string(own.join("otalk/SKILL.md")).unwrap(), "My otalk instructions");
         assert_eq!(std::fs::read_to_string(root.join("mine.md")).unwrap(), "mine");
 
         // Keep a reader so the bytes stay queued after the writer closes. Both
@@ -249,9 +355,9 @@ mod tests {
         assert!(done.unwrap().is_empty());
         assert_eq!(std::io::read_to_string(reader).unwrap(), "for the reader");
 
-        // Installing the missing skill beside the pipe can wait for disk sync.
+        // Installing the missing skills beside the pipe can wait for disk sync.
         assert_eq!(stand(&piped, &skills), SkillsStand::Older);
-        assert_eq!(install(&piped, &skills).unwrap(), ["olo-screens"]);
+        assert_eq!(install(&piped, &skills).unwrap(), ["olo-screens", "otalk"]);
         assert!(std::fs::symlink_metadata(path).unwrap().file_type().is_fifo());
 
         // The service must not write into a linked dotfiles checkout.
@@ -260,6 +366,7 @@ mod tests {
         std::os::unix::fs::symlink(root.join("dotfiles/skills"), root.join("linked/skills")).unwrap();
         install(&root.join("linked/skills"), &skills).unwrap();
         assert!(!root.join("dotfiles/skills/olo-agent-armada").exists());
+        assert!(!root.join("dotfiles/skills/otalk").exists());
     }
 }
 
@@ -279,6 +386,7 @@ fn a_linked_personal_skill_folder_stays_untouched() {
     let mount = home.path().join("home");
     std::os::unix::fs::symlink(&own, &mount).unwrap();
     let account = mount.join("dana/.agents/skills");
-    assert_eq!(install(&account, &carried(false)).unwrap(), ["olo-agent-armada"]);
+    assert_eq!(install(&account, &carried(false)).unwrap(), ["olo-agent-armada", "otalk"]);
     assert!(own.join("dana/.agents/skills/olo-agent-armada/SKILL.md").is_file());
+    assert_eq!(std::fs::read_to_string(own.join("dana/.agents/skills/otalk/SKILL.md")).unwrap(), OTALK.text);
 }

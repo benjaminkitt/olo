@@ -200,7 +200,7 @@ fn caption_panel(text: &str, scale: f64, max_w: f32) -> Pixmap {
     }
     for (i, l) in lines.iter().enumerate() {
         let lw = text::measure(l, size, false);
-        text::draw(&mut pm, l, ((w as f32 - lw) / 2.0).round(), pad_y + i as f32 * (line_h + gap), size, false, [255, 255, 255, 255]);
+        text::draw(&mut pm, l, ((w as f32 - lw) / 2.0).round(), pad_y + i as f32 * (line_h + gap), (size, scale), false, [255, 255, 255, 255]);
     }
     pm
 }
@@ -512,7 +512,7 @@ fn keycap_sized(label: &str, scale: f64, points: f32, square: Option<f32>, ink: 
         paint.set_color_rgba8(face[0], face[1], face[2], 235);
         pm.fill_path(&inner, &paint, FillRule::Winding, id, None);
     }
-    text::draw(&mut pm, label, pad_x, pad_y, size, true, ink);
+    text::draw(&mut pm, label, pad_x, pad_y, (size, scale), true, ink);
     pm
 }
 

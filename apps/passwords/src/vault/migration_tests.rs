@@ -216,7 +216,11 @@ thread_local! {
     static STOP: std::cell::Cell<Option<(&'static str, bool)>> = const { std::cell::Cell::new(None) };
 }
 
+/// A migration in this thread has come to `point`: it stops here where [`STOP`]
+/// says so. (Each is a step for the hang guard: a case has some 30 fsyncs, and
+/// one case took 69 s on a busy disk.)
 pub(super) fn checkpoint(point: &str, path: &Path) -> std::io::Result<()> {
+    begin(format!("{point} of {}", path.display()));
     let Some((at, corrupt)) = STOP.get() else { return Ok(()) };
     if at != point {
         return Ok(());
@@ -350,6 +354,7 @@ fn a_sealed_vault_opens_while_cleanup_waits() {
         let blob = olo_login_key::vault_key(b"kim", [3; 16]);
         let next = olo_login_key::vault_key(b"ana", [3; 16]);
         for case in ["missing", "offline", "refused", "unverified", "saving"] {
+            begin(format!("a cleanup that waits: {case}"));
             let file = old_store(&dir.join(case), state);
             let old = file.with_file_name("passwords-files/ana");
             let original = fs::read(&old).unwrap();
@@ -466,6 +471,7 @@ fn a_save_waiting_for_rename_needs_confirmation() {
         use super::migrate::Problem;
         let blob = olo_login_key::vault_key(b"kim", [6; 16]);
         for case in ["complete", "cut", "older", "interrupted", "rename"] {
+            begin(format!("a save waiting for its rename: {case}"));
             let file = old_store(&dir.join(case), state);
             let mut older = Vault::open_at(file.clone(), None).unwrap();
             let committed = fs::read(&file).unwrap();
@@ -723,7 +729,7 @@ fn a_lock_protects_a_changed_editor_until_the_next_verified_open() {
     with_service("vault::migration_tests::a_lock_protects_a_changed_editor_until_the_next_verified_open", |_, _, _| {
         use crate::edit::Editor;
         let blob = olo_login_key::vault_key(b"ana", [3; 16]);
-        let mut editor = Editor::new_item(onepassword::ItemCategory::Login, 0, None);
+        let mut editor = Editor::new_item(onepassword::ItemCategory::Login, String::new(), None);
         editor.title = "Maps".to_owned();
         editor.fields[1].value = "unfinished".to_owned();
         editor.fields[1].reveal = true;
@@ -764,6 +770,70 @@ fn a_lock_protects_a_changed_editor_until_the_next_verified_open() {
     });
 }
 
+/// (An upgrade with an editor open: its draft was written by an older
+/// Passwords, which had the vault by its place in the list and its id beside
+/// the edit, each website as three values, and nothing of what came since.)
+#[test]
+fn a_draft_an_older_passwords_wrote_still_opens() {
+    with_service("vault::migration_tests::a_draft_an_older_passwords_wrote_still_opens", |_, _, _| {
+        use onepassword::{ItemCategory, ItemField, ItemFieldType, Website};
+        let blob = olo_login_key::vault_key(b"ana", [6; 16]);
+        let v = Vault::verified(super::path(), &blob, None).unwrap();
+        let base = onepassword::Item {
+            websites: vec![Website { url: "https://bank.example".into(), label: "website".into(), autofill_behavior: onepassword::AutofillBehavior::ExactDomain }],
+            ..crate::test_app::item("bank", ItemCategory::Login, vec![ItemField::new("password", "password", ItemFieldType::Concealed, "first")])
+        };
+        // (Its vault chosen in the editor: not the one it is saved in.)
+        let older = serde_json::json!(["chosen", {
+            "base": base, "base_vault": 0, "category": "Login", "vault": 1, "title": "typed",
+            "fields": [{"id": "password", "section": null, "label": "password", "kind": "Concealed", "value": "second", "address": {"street": "", "city": "", "country": "", "zip": "", "state": ""}}],
+            "sections": [], "websites": [["https://bank.example", "website", "ExactDomain"]], "notes": "", "tags": "", "key_import": null,
+        }]);
+        let ciphertext = sealed::encrypt(&v.key, &super::draft::Draft::purpose(&v.id(), 1), older.to_string().as_bytes());
+        let editor = super::draft::Draft { id: v.id(), generation: 1, ciphertext }.restore(&v, 2).expect("the older draft");
+        let mut typed = onepassword::Item { title: "typed".into(), vault_id: "chosen".into(), ..base };
+        typed.fields[0].value = "second".into();
+        assert_eq!(editor.to_item(), typed);
+    });
+}
+
+/// (Fault: a send that ended while Passwords was locked gave a vault made
+/// here its id in 1Password, and the draft in it, opened again, knew only
+/// the one before: it was added to another vault.)
+#[test]
+fn a_draft_kept_over_a_lock_is_in_its_vault_by_the_id_1password_gave_it() {
+    with_service("vault::migration_tests::a_draft_kept_over_a_lock_is_in_its_vault_by_the_id_1password_gave_it", |_, _, _| {
+        let blob = olo_login_key::vault_key(b"ana", [7; 16]);
+        let work = Vault::verified(super::path(), &blob, None).unwrap().create_vault("Work", "").unwrap();
+        let (mut store, next) = worker();
+        let open = |store: &mut Store| {
+            store.open(Open::Verified(blob.clone(), OpenSource::Prompt));
+            let mut draft = None;
+            loop {
+                match next(store) {
+                    Reply::Draft(editor) => draft = Some(editor),
+                    Reply::Loaded => return draft,
+                    Reply::Locked(..) => panic!("the verified open failed"),
+                    _ => (),
+                }
+            }
+        };
+        assert!(open(&mut store).is_none());
+        let editor = crate::edit::Editor::new_item(onepassword::ItemCategory::Login, work.id.clone(), Some("typed".into()));
+        store.close_with_draft(true, Some(Box::new(editor)));
+        store.open(Open::Cached);
+        assert!(matches!(next(&store), Reply::Locked(OpenSource::Biometric, Need::Password)));
+        let receipt = Vault::verified(super::path(), &blob, None).unwrap().prepare_send().unwrap().unwrap();
+        let made = onepassword::VaultOverview { id: "made".into(), ..work.clone() };
+        receipt.write(&[Change::VaultMade { account: "account".into(), local: work.id, vault: made, title: "Work".into(), description: String::new() }]).unwrap();
+        // (Locked again before the app has taken it: the same the next time.)
+        for _ in 0..2 {
+            assert_eq!(open(&mut store).expect("the draft").vault_id, "made");
+            store.close(false);
+        }
+    });
+}
+
 #[test]
 fn a_reload_preserves_only_a_verified_open_and_its_draft() {
     with_service("vault::migration_tests::a_reload_preserves_only_a_verified_open_and_its_draft", |_, _, _| {
@@ -777,7 +847,7 @@ fn a_reload_preserves_only_a_verified_open_and_its_draft() {
                 _ => (),
             }
         }
-        let mut editor = crate::edit::Editor::new_item(onepassword::ItemCategory::Login, 0, None);
+        let mut editor = crate::edit::Editor::new_item(onepassword::ItemCategory::Login, String::new(), None);
         editor.title = "Maps".to_owned();
         editor.fields[1].value = "unfinished".to_owned();
         let carry = |mut store: Store, draft| {

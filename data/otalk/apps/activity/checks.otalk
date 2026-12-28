@@ -1,0 +1,47 @@
+check activity.pages "Open the overview and keep the current section in a tile." {
+    expect screen.text("Activity") == "Overview"
+    expect screen.checked("Overview")
+    expect screen.has("GPU")
+    expect screen.has("AI")
+    click("Memory")
+    resize(346, 220)
+    expect screen.text("Activity") == "Memory"
+    resize(900, 620)
+    expect screen.checked("Memory")
+    expect !screen.checked("Overview")
+}
+
+check activity.history "Go back and forward through the sections visited in this window." {
+    click("Network")
+    click("Processes")
+    click("Graphs")
+    press("Alt+Left")
+    expect screen.text("Activity") == "Processes"
+    resize(346, 220)
+    press("Alt+Left")
+    expect screen.text("Activity") == "Network"
+    press("Left")
+    expect screen.text("Activity") == "Network"
+    press("Alt+Right")
+    expect screen.text("Activity") == "Processes"
+    press("Alt+Right")
+    press("Alt+Right")
+    expect screen.text("Activity") == "Graphs"
+    press("Alt+Left")
+    click("System")
+    press("Alt+Right")
+    expect screen.text("Activity") == "System"
+}
+
+check activity.monitor "Checks can navigate without reading the computer." {
+    click("Supervisor")
+    click("CPU")
+    press("Alt+Left")
+    expect screen.text("Activity") == "Supervisor"
+    wait(2s)
+    expect screen.text("Activity") == "Supervisor"
+    restart()
+    expect screen.text("Activity") == "Overview"
+    press("Alt+Right")
+    expect screen.text("Activity") == "Overview"
+}

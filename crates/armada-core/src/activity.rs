@@ -11,12 +11,14 @@ use olo_armada_proto::activity::{
     ActivitySort, ActivitySortBy, ActivityState, ActivityTarget, ActivityWording, DetailAnswer, DetailAnsweredBy, DetailAttachedFile, DetailNote, DetailPinPress, DetailTool, DetailUnknownScreen,
     FIND_MOST, NEWS_MAX, PersonNamed, PinCounted, SHOW_MOST, act,
 };
+use olo_armada_proto::replies::REPLIES_WIRE;
 use olo_armada_proto::{AgentState, ArmadaEvent, AuthLevel, CallerContext, EventKind, KnownBy, PEOPLE_ITEMS_WIRE, PinInfo, PinUpdate, Request, ResponseData, ServerPush, WaitState, now_ms};
 use olo_sync::{Condvar, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use super::ArmadaEngine;
 use super::access::Who;
-use crate::db::{ActRow, AgentNow, PinEvent, PinMark};
+use super::replies::{MayRead, words_in_line};
+use crate::db::{ActRow, AgentNow, FindIn, PinEvent, PinMark};
 
 /// A pin's changes are written as one event at most this often: the first at once, the rest
 /// counted and written when this has passed since the last.
@@ -849,6 +851,11 @@ impl Actor {
         (&self.handle, &self.person) == (&other.handle, &other.person)
     }
 
+    /// An inbox entry of theirs: it says who wrote it, by the agent's id or the person's name.
+    pub(crate) fn entry(&self) -> crate::db::EntryOf {
+        crate::db::EntryOf { writer: self.agent_id.clone(), person: self.person.clone(), ..Default::default() }
+    }
+
     /// `payload` (an object) with who did it, where a person did: their name and how the
     /// host knew them (`by_person`, `by_known`). Nothing where an agent did.
     pub(crate) fn said_in(&self, mut payload: serde_json::Value) -> serde_json::Value {
@@ -1646,7 +1653,8 @@ impl ArmadaEngine {
         let began = self.pin_changes.pending.lock().unwrap_or_else(|e| e.into_inner()).begun(&self.db, None);
         #[cfg(test)]
         self.pin_changes.numbers_hold.here(&(tree.to_owned(), "giving".into()));
-        let (as_of, pins) = self.db.confirm_given(ids).unwrap_or_default();
+        let (as_of, pins) =
+            self.db.confirm_given(ids).inspect_err(|e| tracing::warn!("messages given to an agent of {tree} weren't kept as given: {e}; the next start puts them back")).unwrap_or_default();
         #[cfg(test)]
         if !pins.is_empty() {
             self.pin_changes.numbers_hold.here(&(tree.to_owned(), "given".into()));
@@ -2010,14 +2018,44 @@ struct Row {
     kept_unread: bool,
     /// They have looked at all of it since: its pin is not new to them, though the row is.
     looked: bool,
+    /// It is a message ([`olo_armada_proto::replies`]), and between whom.
+    message: Option<Between>,
     of: Of,
 }
 
+/// Who a message is between, as far as a list needs to know it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Between {
+    /// A person's, to an agent.
+    Asked,
+    /// An agent's reply to person `to`: to whoever asks for the list, where `mine`.
+    Answered { to: String, mine: bool },
+    /// An agent's, to another.
+    Agents,
+}
+
 impl Row {
-    /// Whether it is listed only for the record, no news: what people did, and a finished
-    /// update of the host's Olo.
+    /// Whether it is listed only for the record, no news: what people did, a finished update
+    /// of the host's Olo, and a message that is no reply to the person who asks.
     fn quiet(&self) -> bool {
-        self.kind == ActivityKind::People || self.key.as_deref().is_some_and(|k| k.starts_with("host_update:updated:"))
+        match self.kind {
+            ActivityKind::People => true,
+            ActivityKind::Message => !self.is_reply_to_asker(),
+            _ => self.key.as_deref().is_some_and(|k| k.starts_with("host_update:updated:")),
+        }
+    }
+
+    fn is_reply_to_asker(&self) -> bool {
+        matches!(self.message, Some(Between::Answered { mine: true, .. }))
+    }
+
+    /// Whether a list of `kinds` (none: every kind) has it. Messages has every message,
+    /// people's too; a list of every kind leaves out those between agents.
+    fn is_of(&self, kinds: &[ActivityKind]) -> bool {
+        match kinds {
+            [] => !matches!(self.message, Some(Between::Agents)),
+            _ => kinds.contains(&self.kind) || (self.message.is_some() && kinds.contains(&ActivityKind::Message)),
+        }
     }
 
     /// Whether the tab's count has it while it isn't seen, being listed. What the person keeps
@@ -2130,12 +2168,15 @@ impl ArmadaEngine {
     /// written before a build that stores them with each, newest first
     /// ([`crate::db::Db::fill_activity_text_step`]): a search by words or who meanwhile finds
     /// what has them and says how far the rest has come, and the apps are told once, as it
-    /// ends, to ask again. Nothing where there is none to read. A step that
-    /// fails stops it, said in the journal: the next start goes on from the last step done.
+    /// ends, to ask again. Last, the messages an earlier build wrote
+    /// ([`crate::db::Db::fill_messages_step`]), the apps told once more where there were any.
+    /// Nothing where there is none to read. A step that fails stops it, said in the journal:
+    /// the next start goes on from the last step done.
     pub fn start_activity_read(self: &std::sync::Arc<Self>) {
         let reading = self.db.activity_filling();
         let words = self.db.activity_text_reading();
-        if reading.is_none() && words.is_none() {
+        let messages = self.db.messages_to_read().unwrap_or(0) > 0;
+        if reading.is_none() && words.is_none() && !messages {
             return;
         }
         let me = std::sync::Arc::downgrade(self);
@@ -2170,19 +2211,47 @@ impl ArmadaEngine {
                     std::thread::sleep(Duration::from_millis(1));
                 }
             }
-            let Some((_, of)) = words else { return };
             let started = Instant::now();
-            loop {
+            while let Some((_, of)) = words {
                 let Some(eng) = me.upgrade() else { return };
                 match eng.db.fill_activity_text_step(crate::db::FILL_BATCH) {
                     Ok(true) => {}
                     Ok(false) => {
                         eng.broadcast(ServerPush::ActivityRead { read: of, of });
                         tracing::info!(secs = started.elapsed().as_secs_f64(), "stored the words a search of Activity reads");
-                        return;
+                        break;
                     }
                     Err(e) => {
                         tracing::warn!("storing the words a search of Activity reads stopped: {e}; the next start goes on from where it stopped");
+                        return;
+                    }
+                }
+                drop(eng);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            // (An earlier build's messages, last: a search finds them by the words stored here.)
+            if !messages {
+                return;
+            }
+            let started = Instant::now();
+            let mut found = 0;
+            loop {
+                let Some(eng) = me.upgrade() else { return };
+                match eng.db.fill_messages_step(crate::db::FILL_BATCH) {
+                    Ok((left, changed)) => {
+                        found += changed;
+                        // (What this build wrote since its last start is as it should be: the
+                        // apps have nothing to ask again for.)
+                        if !left && found > 0 {
+                            eng.broadcast(ServerPush::ActivityRead { read: 1, of: 1 });
+                            tracing::info!(messages = found, secs = started.elapsed().as_secs_f64(), "read the history for its messages");
+                        }
+                        if !left {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("reading the history for its messages stopped: {e}; the next start goes on from where it stopped");
                         return;
                     }
                 }
@@ -2351,8 +2420,41 @@ impl ArmadaEngine {
         jobs_archived: &mut Option<HashSet<String>>,
         rows: &mut Vec<Row>,
     ) -> Result<(), crate::db::DbError> {
+        #[cfg(test)]
+        if let Some(before) = self.before_rows_seen.lock().unwrap().as_mut() {
+            before();
+        }
         let lead = matches!(who, Who::Agent(_)).then(|| self.tree_owner(tree)).flatten();
-        rows.retain(|r| sees(who, caller, lead.as_deref(), agents, r.kind, r.by.as_deref()));
+        let may = messages_read_by(who, lead.as_deref(), agents);
+        // (A message from before replies, not read as one when these rows were, is among what
+        // people did by its agent's name, which another agent can have by now: known by its
+        // event.)
+        let (older, ends) = match &may {
+            MayRead::All => Default::default(),
+            MayRead::Of(_) => {
+                let of = |which: &dyn Fn(&&Row) -> bool| rows.iter().filter(which).map(|r| r.seq).collect::<Vec<_>>();
+                let older = self.db.messages_among(&of(&|r| r.message.is_none() && r.kind == ActivityKind::People))?;
+                let ends = self.db.message_ends(&of(&|r| r.message.is_some() || older.contains(&r.seq)))?;
+                (older, ends)
+            }
+        };
+        rows.retain(|r| {
+            if r.message.is_some() || older.contains(&r.seq) {
+                reaches(caller, r.kind) && (matches!(may, MayRead::All) || ends.get(&r.seq).is_some_and(|ends| may.message(ends)))
+            } else {
+                sees(who, caller, lead.as_deref(), agents, r.kind, r.by.as_deref())
+            }
+        });
+        let person = matches!(who, Who::Person).then(|| self.person_of(caller));
+        for r in rows.iter_mut() {
+            if let Some(Between::Answered { to, mine }) = &mut r.message {
+                *mine = person.as_ref() == Some(to);
+            }
+            // (Only a reply to the person is new to them.)
+            if r.kind == ActivityKind::Message && !r.is_reply_to_asker() {
+                r.seen = true;
+            }
+        }
         if !marked {
             for r in rows.iter_mut() {
                 (r.seen, r.archived, r.kept_unread) = (false, false, false);
@@ -2457,6 +2559,7 @@ impl ArmadaEngine {
                 kept_unread: r.kept_unread,
                 looked: r.looked,
                 counted_to: None,
+                message: None,
                 of: Of::Waiting,
             });
         }
@@ -2498,6 +2601,22 @@ impl ArmadaEngine {
             let numbers = self.pin_numbers(tree, pins_new.iter().map(|p| p.name.clone()).collect())?;
             pins_new.iter_mut().for_each(|p| p.counted_to = numbers.get(&p.name).copied());
         }
+        // (The replies to the person they haven't seen, by the agent that wrote them, for the
+        // sidebar's counts: the agent there now, not one of its name removed since.)
+        let mut replies_new: Vec<olo_armada_proto::replies::RepliesNew> = Vec::new();
+        let unseen_replies: Vec<&Row> = rows.iter().filter(|r| marked && r.is_reply_to_asker() && !r.seen && !r.archived).collect();
+        let ends = self.db.message_ends(&unseen_replies.iter().map(|r| r.seq).collect::<Vec<_>>())?;
+        for r in unseen_replies {
+            let Some(handle) = r.by.as_deref() else { continue };
+            let wrote = ends.get(&r.seq).and_then(|ends| ends[0].as_ref());
+            if wrote.is_none() || wrote != agents.get(handle).map(|a| &a.agent_id) {
+                continue;
+            }
+            match replies_new.iter_mut().find(|n| n.handle == handle) {
+                Some(n) => n.seqs.push(r.seq),
+                None => replies_new.push(olo_armada_proto::replies::RepliesNew { handle: handle.to_owned(), seqs: vec![r.seq] }),
+            }
+        }
         // (What people did is listed, not counted, nor told as news: the tab's count and its
         // notes are what concerns the person, and a person's doings are said to them as they
         // look.)
@@ -2517,9 +2636,21 @@ impl ArmadaEngine {
         // (The items asked for: the list's, or what a search finds in the whole history the
         // tree keeps.)
         let found_rows: Vec<Row>;
+        let mut messages: Vec<Row> = Vec::new();
         let mut found = None;
         let mut here: Vec<&Row> = match asked.find {
-            None => rows.iter().filter(|r| r.archived == asked.archived && (asked.kinds.is_empty() || asked.kinds.contains(&r.kind))).collect(),
+            // (Every message, as far back as a list reaches of them alone: those between
+            // agents aren't in the list of every kind.)
+            None if asked.kinds.contains(&ActivityKind::Message) => {
+                for r in self.db.messages_listed(tree, marks_of, ACTIVITY_REACH)? {
+                    take(&mut messages, &mut keys, r);
+                }
+                self.rows_seen_by(who, caller, tree, &now.agents, marked, &mut jobs_archived, &mut messages)?;
+                let mut here: Vec<&Row> = rows.iter().filter(|r| r.message.is_none() && r.is_of(asked.kinds)).chain(&messages).filter(|r| r.archived == asked.archived).collect();
+                here.sort_by_key(|r| std::cmp::Reverse(r.seq));
+                here
+            }
+            None => rows.iter().filter(|r| r.archived == asked.archived && r.is_of(asked.kinds)).collect(),
             Some(find) => {
                 // (How far the words are stored, read before they are searched: what is stored
                 // while it searches may be missed, and is said to be. A search that reads no
@@ -2577,7 +2708,7 @@ impl ArmadaEngine {
         if let Some(answer) = answer {
             answer.given(items.iter().map(|i| i.seq).chain(pins_new.iter().flat_map(|p| p.seqs.iter().copied())));
         }
-        Ok(ActivityPage { items, unseen, unseen_here, total, more, marked, news, newest, reading: None, pins_new, found, counts })
+        Ok(ActivityPage { items, unseen, unseen_here, total, more, marked, news, newest, reading: None, pins_new, replies_new, found, counts })
     }
 
     /// How many items `tree` keeps, however far back, as its asker may see them, not archived,
@@ -2598,8 +2729,12 @@ impl ArmadaEngine {
         rows: &[Row],
         floor: u64,
     ) -> Result<Option<ActivityCounts>, crate::db::DbError> {
+        let lead = matches!(who, Who::Agent(_)).then(|| self.tree_owner(tree)).flatten();
+        let may = messages_read_by(who, lead.as_deref(), agents);
         let older = match floor {
             0 => Default::default(),
+            // (Nor for an agent, while messages from before replies are counted by name alone.)
+            _ if matches!(may, MayRead::Of(_)) && self.db.messages_to_read()? > 0 => return Ok(None),
             _ => match self.older_counts(tree, person, floor)? {
                 Some(older) => older,
                 None => return Ok(None),
@@ -2611,12 +2746,16 @@ impl ArmadaEngine {
         let mut kinds: Vec<(ActivityKind, u32)> = Vec::new();
         let mut by: std::collections::BTreeMap<String, u32> = Default::default();
         let mut whose = Vec::new();
+        let messages = reaches(caller, ActivityKind::Message);
         let mut of_kind = |kind: ActivityKind, n: u32| match kinds.iter_mut().find(|(k, _)| *k == kind) {
             Some((_, all)) => *all += n,
             None => kinds.push((kind, n)),
         };
         for r in &listed {
             of_kind(r.kind, 1);
+            if messages && r.message == Some(Between::Asked) {
+                of_kind(ActivityKind::Message, 1);
+            }
             match r.by.as_ref().filter(|_| r.kind != ActivityKind::People) {
                 Some(handle) => *by.entry(handle.clone()).or_default() += 1,
                 // (A pin's changes have no words stored: the row says who made the newest.)
@@ -2629,12 +2768,15 @@ impl ArmadaEngine {
         for who in self.db.activity_whos(&whose)?.into_values() {
             *by.entry(who).or_default() += 1;
         }
-        let lead = matches!(who, Who::Agent(_)).then(|| self.tree_owner(tree)).flatten();
         let (kept, gone) = older;
         for (key, n) in &kept {
             let (act, handle, named) = key;
             let Some(kind) = kind_of_act(act) else { continue };
             let handle = handle.as_deref().filter(|h| !h.starts_with('@'));
+            // (Counted by name: an agent's own are counted by its id, below.)
+            if matches!(may, MayRead::Of(_)) && [crate::db::COUNT_WROTE, crate::db::COUNT_REPLIED].contains(&act.as_str()) {
+                continue;
+            }
             if !sees(who, caller, lead.as_deref(), agents, kind, handle) {
                 continue;
             }
@@ -2646,11 +2788,40 @@ impl ArmadaEngine {
             }
             all += n;
             of_kind(kind, n);
+            if messages && act == crate::db::COUNT_WROTE {
+                of_kind(ActivityKind::Message, n);
+            }
             let name = handle.filter(|_| kind != ActivityKind::People).unwrap_or(named);
             if !name.is_empty() {
                 *by.entry(name.to_owned()).or_default() += n;
             }
         }
+        // (Those between agents, which only Messages lists, are in no other count.)
+        match &may {
+            MayRead::All if messages => of_kind(ActivityKind::Message, self.db.agents_messages_counted(tree, person)?),
+            MayRead::All => {}
+            MayRead::Of(ids) => {
+                let (between, older) = self.db.messages_counted_of(tree, &ids.iter().map(String::as_str).collect::<Vec<_>>(), floor)?;
+                for (wrote, name, n) in older {
+                    let kind = if wrote { ActivityKind::People } else { ActivityKind::Message };
+                    if !reaches(caller, kind) {
+                        continue;
+                    }
+                    all += n;
+                    of_kind(kind, n);
+                    if messages && wrote {
+                        of_kind(ActivityKind::Message, n);
+                    }
+                    if !name.is_empty() {
+                        *by.entry(name).or_default() += n;
+                    }
+                }
+                if messages {
+                    of_kind(ActivityKind::Message, between);
+                }
+            }
+        }
+        kinds.retain(|(_, n)| *n > 0);
         let mut by: Vec<(String, u32)> = by.into_iter().collect();
         by.sort_by(|a, b| olo_armada_proto::activity::natural_cmp(&a.0, &b.0));
         Ok(Some(ActivityCounts { all, kinds, by, archived }))
@@ -2711,15 +2882,26 @@ impl ArmadaEngine {
         events: &mut HashMap<u64, ArmadaEvent>,
     ) -> Result<(Vec<Row>, bool), crate::db::DbError> {
         let seen = |r: &Row| !olo_armada_proto::activity::is_new(r.seen, r.archived, asked.fresh.contains(&r.seq));
-        let kept = |r: &Row| r.archived == asked.archived && (asked.kinds.is_empty() || asked.kinds.contains(&r.kind)) && find.matches_seen(seen(r));
-        let acts: Vec<&str> = asked.kinds.iter().filter_map(|k| act_of_kind(*k)).collect();
-        let mut out: Vec<Row> = Vec::new();
+        let kept = |r: &Row| r.archived == asked.archived && r.is_of(asked.kinds) && find.matches_seen(seen(r));
+        // (A person's messages and the replies to them are among what people did.)
+        let mut acts: Vec<&str> = asked.kinds.iter().filter_map(|k| act_of_kind(*k)).collect();
+        acts.dedup();
+        let mut within = Vec::new();
         // (Asked for kinds none of which is an event's: nothing of history.)
         if asked.kinds.is_empty() || !acts.is_empty() {
+            within.push(FindIn::Listed);
+        }
+        if asked.kinds.contains(&ActivityKind::Message) {
+            within.push(FindIn::AgentsMessages);
+        }
+        let mut found: Vec<Row> = Vec::new();
+        for within in within {
+            let acts = if within == FindIn::Listed { acts.as_slice() } else { &[] };
+            let mut out: Vec<Row> = Vec::new();
             let mut keys: HashSet<(String, String)> = HashSet::new();
             let mut below = u64::MAX;
             loop {
-                let (step, next) = self.db.activity_find_step(tree, marks_of, find, &acts, asked.archived, below, FIND_STEP)?;
+                let (step, next) = self.db.activity_find_step(tree, marks_of, find, acts, within, asked.archived, below, FIND_STEP)?;
                 let mut got = Vec::with_capacity(step.len());
                 for r in step {
                     take(&mut got, &mut keys, r);
@@ -2731,7 +2913,9 @@ impl ArmadaEngine {
                     _ => break,
                 }
             }
+            found.append(&mut out);
         }
+        let mut out = found;
         // (A pin's run and an agent waiting, as the list has them: said to be matched.)
         let made: Vec<&Row> = listed.iter().filter(|r| !matches!(r.of, Of::Event) && kept(r)).collect();
         if !made.is_empty() {
@@ -2752,6 +2936,7 @@ impl ArmadaEngine {
                         kept_unread: r.kept_unread,
                         looked: r.looked,
                         counted_to: r.counted_to,
+                        message: r.message.clone(),
                         of: r.of.clone(),
                     });
                 }
@@ -2937,7 +3122,19 @@ impl ArmadaEngine {
                             let count = said("count").and_then(|v| v.as_u64()).unwrap_or(1).max(1);
                             let alone = ev.as_ref().map(actor).filter(|_| said("by_others_too").and_then(|v| v.as_bool()) != Some(true));
                             let of = Of::Run { count, since: seq, pending_ms: None, alone, person: None, last: None };
-                            Row { seq, kind: ActivityKind::Pin, by: r.handle, key: Some(name), seen: r.seen, archived: r.archived, kept_unread: r.kept_unread, looked: r.looked, counted_to: None, of }
+                            Row {
+                                seq,
+                                kind: ActivityKind::Pin,
+                                by: r.handle,
+                                key: Some(name),
+                                seen: r.seen,
+                                archived: r.archived,
+                                kept_unread: r.kept_unread,
+                                looked: r.looked,
+                                counted_to: None,
+                                message: None,
+                                of,
+                            }
                         }
                     });
                 }
@@ -2948,7 +3145,19 @@ impl ArmadaEngine {
                     let waits = agents.get(&handle).is_some_and(waits_for_person)
                         && self.db.activity_by_keys(tree, marks_of, act::IDLE, &[handle.as_str()]).map_err(dbe)?.first().is_some_and(|newest| newest.seq == seq);
                     let of = if waits { Of::Waiting } else { Of::Event };
-                    rows.push(Row { seq, kind: ActivityKind::Agent, by: r.handle, key: None, seen: r.seen, archived: r.archived, kept_unread: r.kept_unread, looked: r.looked, counted_to: None, of });
+                    rows.push(Row {
+                        seq,
+                        kind: ActivityKind::Agent,
+                        by: r.handle,
+                        key: None,
+                        seen: r.seen,
+                        archived: r.archived,
+                        kept_unread: r.kept_unread,
+                        looked: r.looked,
+                        counted_to: None,
+                        message: None,
+                        of,
+                    });
                 }
                 _ => take(&mut rows, &mut HashSet::new(), r),
             }
@@ -2999,7 +3208,9 @@ impl ArmadaEngine {
             return Err(("not_found".into(), format!("event `{seq}` is not an activity item of `{tree}`")));
         }
         let is_people = matches!(act_info, Some((act::PEOPLE, _)));
-        if is_people && caller.wire.unwrap_or(0) < PEOPLE_ITEMS_WIRE {
+        let is_message = matches!(act_info, Some((act::MESSAGE, _))) || ev.kind == EventKind::MessageReplied;
+        let has_thread = is_message || (is_people && olo_armada_proto::activity::says_message(ev.kind, &ev.payload));
+        if (is_message && !reaches(caller, ActivityKind::Message)) || (is_people && !reaches(caller, ActivityKind::People)) {
             return Err(("not_found".into(), format!("no activity item `{seq}` in `{tree}`")));
         }
         if let Who::Agent(me) = who
@@ -3007,11 +3218,17 @@ impl ArmadaEngine {
         {
             let agents: HashMap<String, AgentNow> = self.db.agents_now(tree).map_err(dbe)?.into_iter().map(|a| (a.handle.clone(), a)).collect();
             let mine = &me.manifest.handle;
-            let by = ev.handle.as_deref().filter(|h| !h.starts_with('@'));
-            if !by.is_some_and(|h| h == mine || is_below(&agents, h, mine)) {
+            let may = if has_thread {
+                let ends = self.db.message_ends(&[seq]).map_err(dbe)?;
+                ends.get(&seq).is_some_and(|ends| super::replies::may_read_below(me, &agents).message(ends))
+            } else {
+                ev.handle.as_deref().is_some_and(|h| !h.starts_with('@') && (h == mine || is_below(&agents, h, mine)))
+            };
+            if !may {
                 return Err(("forbidden".into(), format!("`{mine}` may read only its own activity and that of agents below it")));
             }
         }
+        let (_, ev) = self.seen_as(who, ev);
 
         // Look up the newest People event about `key` written after `ev.seq`.
         let person_answer = |key: &str| -> Result<Option<ArmadaEvent>, (String, String)> {
@@ -3027,6 +3244,16 @@ impl ArmadaEngine {
         };
 
         let mut detail = ActivityDetail::default();
+        // (A message's whole conversation, what of it is new to the person said.)
+        let message = text(&ev, "msg_id");
+        if has_thread {
+            let person = matches!(who, Who::Person).then(|| self.person_of(caller));
+            (detail.thread, detail.thread_of) = self.conversation_of(tree, &message, person.as_deref()).map_err(dbe)?;
+        }
+        if is_message {
+            detail.body = detail.thread.iter().find(|m| m.id == message).map_or_else(|| text(&ev, "text"), |m| m.text.clone());
+            return Ok(detail);
+        }
         if is_people {
             self.fill_people_detail(tree, &ev, &mut detail).map_err(dbe)?;
             return Ok(detail);
@@ -3343,7 +3570,7 @@ fn act_of_kind(kind: ActivityKind) -> Option<&'static str> {
         ActivityKind::WantsYou => act::WANTS,
         ActivityKind::Agent => act::AGENT,
         ActivityKind::Job => act::JOB,
-        ActivityKind::People => act::PEOPLE,
+        ActivityKind::People | ActivityKind::Message => act::PEOPLE,
         #[allow(unreachable_patterns)]
         _ => return None,
     })
@@ -3398,6 +3625,7 @@ fn pin_row(name: &str, run: crate::db::PinRun, counted: Option<&Counting>, marke
         kept_unread,
         looked,
         counted_to: marked.then(|| pending.map_or(run.to, |p| p.to).unwrap_or(0)),
+        message: None,
         of: Of::Run { count, since, pending_ms, alone, person, last },
     }
 }
@@ -3427,7 +3655,7 @@ pub(crate) fn search_text(ev: &ArmadaEvent, act: &str, key: &str, sent: Option<&
     take(
         &mut rows,
         &mut HashSet::new(),
-        ActRow { seq: ev.seq, ts: ev.ts, handle: ev.handle.clone(), act: act.to_owned(), key: key.to_owned(), seen: false, archived: false, kept_unread: false, looked: false },
+        ActRow { seq: ev.seq, ts: ev.ts, handle: ev.handle.clone(), act: act.to_owned(), key: key.to_owned(), seen: false, archived: false, kept_unread: false, looked: false, sender: None },
     );
     let events = HashMap::from([(ev.seq, ev.clone())]);
     let mut now = Now::default();
@@ -3462,10 +3690,20 @@ fn take(rows: &mut Vec<Row>, keys: &mut HashSet<(String, String)>, r: ActRow) {
         return;
     }
     let Some(kind) = kind_of_act(&r.act) else { return };
-    let by = r.handle.filter(|h| !h.starts_with('@'));
+    let mut by = r.handle.filter(|h| !h.starts_with('@'));
+    let message = match (r.act.as_str(), r.key.as_str()) {
+        (act::PEOPLE, act::PERSONS_MESSAGE) => Some(Between::Asked),
+        (act::PEOPLE, key) => key.strip_prefix(act::REPLY_TO).map(|to| Between::Answered { to: to.to_owned(), mine: false }),
+        (act::MESSAGE, _) => {
+            by = r.sender;
+            Some(Between::Agents)
+        }
+        _ => None,
+    };
+    let kind = if matches!(message, Some(Between::Answered { .. })) { ActivityKind::Message } else { kind };
     // (What it asks, where it asks; the pin it is of, where it is one's; the job; host updates.)
     let key = (matches!(kind, ActivityKind::WantsYou | ActivityKind::Pin | ActivityKind::Job) || r.key.starts_with("host_update:")).then_some(r.key);
-    rows.push(Row { seq: r.seq, kind, by, key, seen: r.seen, archived: r.archived, kept_unread: r.kept_unread, looked: r.looked, counted_to: None, of: Of::Event });
+    rows.push(Row { seq: r.seq, kind, by, key, seen: r.seen, archived: r.archived, kept_unread: r.kept_unread, looked: r.looked, counted_to: None, message, of: Of::Event });
 }
 
 /// The kind of a listed event by its act ([`crate::db::LISTED`]); none for the rest.
@@ -3476,26 +3714,44 @@ fn kind_of_act(act: &str) -> Option<ActivityKind> {
         act::WANTS => ActivityKind::WantsYou,
         act::AGENT => ActivityKind::Agent,
         act::JOB => ActivityKind::Job,
-        act::PEOPLE => ActivityKind::People,
+        act::PEOPLE | crate::db::COUNT_WROTE => ActivityKind::People,
+        act::MESSAGE | crate::db::COUNT_REPLIED => ActivityKind::Message,
         _ => return None,
     })
 }
 
-/// Whether `who` may be shown an item of `kind` that is agent `by`'s, in a tree whose lead is
-/// `lead`: none of what people did for an app below the wire's level 3, which can't say it;
-/// for an agent not the lead, what it and the agents below it did.
-fn sees(who: &Who, caller: &CallerContext, lead: Option<&str>, agents: &HashMap<String, AgentNow>, kind: ActivityKind, by: Option<&str>) -> bool {
-    if kind == ActivityKind::People && caller.wire.unwrap_or(0) < PEOPLE_ITEMS_WIRE {
-        return false;
-    }
-    match who {
-        Who::Agent(me) if lead != Some(me.manifest.handle.as_str()) => by.is_some_and(|by| by == me.manifest.handle || is_below(agents, by, &me.manifest.handle)),
+/// Whether whoever asks can be told of items of `kind`: none of what people did for an app
+/// below the wire's level 3, which can't say it, nor of messages below its level 7.
+fn reaches(caller: &CallerContext, kind: ActivityKind) -> bool {
+    let wire = caller.wire.unwrap_or(0);
+    match kind {
+        ActivityKind::People => wire >= PEOPLE_ITEMS_WIRE,
+        ActivityKind::Message => wire >= REPLIES_WIRE,
         _ => true,
     }
 }
 
+/// Whether `who` may be shown an item of `kind` that is agent `by`'s and no message
+/// ([`messages_read_by`]), in a tree whose lead is `lead`: for an agent not the lead, what it
+/// and the agents below it did.
+fn sees(who: &Who, caller: &CallerContext, lead: Option<&str>, agents: &HashMap<String, AgentNow>, kind: ActivityKind, by: Option<&str>) -> bool {
+    reaches(caller, kind)
+        && match who {
+            Who::Agent(me) if lead != Some(me.manifest.handle.as_str()) => by.is_some_and(|by| by == me.manifest.handle || is_below(agents, by, &me.manifest.handle)),
+            _ => true,
+        }
+}
+
+/// Which messages of a tree whose lead is `lead` `who` may be shown.
+fn messages_read_by(who: &Who, lead: Option<&str>, agents: &HashMap<String, AgentNow>) -> MayRead {
+    match who {
+        Who::Agent(me) if lead != Some(me.manifest.handle.as_str()) => super::replies::may_read_below(me, agents),
+        _ => MayRead::All,
+    }
+}
+
 /// Whether `handle` is below `ancestor` in the tree, by the agents' leads.
-fn is_below(agents: &HashMap<String, AgentNow>, handle: &str, ancestor: &str) -> bool {
+pub(super) fn is_below(agents: &HashMap<String, AgentNow>, handle: &str, ancestor: &str) -> bool {
     let mut at = handle;
     for _ in 0..64 {
         match agents.get(at).and_then(|a| a.parent.as_deref()) {
@@ -3597,6 +3853,7 @@ fn as_it_stood(ev: &ArmadaEvent, r: &Row, now: &Now, words: bool) -> ActivityIte
             ActivityKind::Agent => format!("{who} stopped"),
             ActivityKind::Job => "A job ended".to_owned(),
             ActivityKind::People => format!("{} did something", text(ev, "by_person")),
+            ActivityKind::Message => format!("{who} sent a message"),
             ActivityKind::Unknown => who,
         }
     } else {
@@ -3682,6 +3939,8 @@ fn base(ev: &ArmadaEvent, kind: ActivityKind) -> ActivityItem {
         counted_to: None,
         kept_unread: false,
         uncounted: false,
+        message: None,
+        between_agents: false,
         file: None,
     }
 }
@@ -3710,7 +3969,8 @@ fn people_words(ev: &ArmadaEvent, line: &str) -> Option<ActivityWording> {
     Some(match ev.kind {
         EventKind::PeerMessage if p.get("pin").is_some() => W::Pressed { action: said("action"), title: said("title") },
         EventKind::PeerMessage if flag("as_command") => W::Command { handle, text: said("text") },
-        EventKind::PeerMessage => W::Message { handle, text: said("text") },
+        EventKind::PeerMessage if is_reply(ev) => W::Replied { to: handle, text: words_in_line(&text(ev, "text")) },
+        EventKind::PeerMessage => W::Message { handle, text: words_in_line(&text(ev, "text")) },
         EventKind::AgentStarted => W::Started { handle },
         EventKind::DrainRequested if flag("pause_only") => W::Paused { handle },
         EventKind::DrainRequested => W::WindDown { handle },
@@ -3808,10 +4068,7 @@ fn people_item(ev: &ArmadaEvent, now: &Now) -> ActivityItem {
     let line = match ev.kind {
         EventKind::PeerMessage if ev.payload.get("pin").is_some() => format!("{person} pressed “{}” on the pin “{}”", said("action"), said("title")),
         EventKind::PeerMessage if flag("as_command") => format!("{person} gave {handle} its own command: {}", said("text")),
-        EventKind::PeerMessage => match said("text") {
-            t if t.is_empty() => format!("{person} sent {handle} a message"),
-            t => format!("{person} told {handle}: {t}"),
-        },
+        EventKind::PeerMessage => message_line(&person, &handle, is_reply(ev), &words_in_line(&text(ev, "text"))),
         EventKind::AgentStarted => format!("{person} started {handle}"),
         EventKind::DrainRequested if flag("pause_only") => format!("{person} paused {handle}"),
         EventKind::DrainRequested => format!("{person} asked {handle} to wind down and save its work"),
@@ -3833,7 +4090,47 @@ fn people_item(ev: &ArmadaEvent, now: &Now) -> ActivityItem {
         _ if now.agents.contains_key(&handle) => ActivityTarget::Agent { handle },
         _ => ActivityTarget::Unknown,
     };
-    ActivityItem { line, target, ..base(ev, ActivityKind::People) }
+    let message = olo_armada_proto::activity::says_message(ev.kind, &ev.payload).then(|| text(ev, "msg_id")).filter(|id| !id.is_empty());
+    ActivityItem { line, target, message, ..base(ev, ActivityKind::People) }
+}
+
+/// Whether message `ev` answers another.
+fn is_reply(ev: &ArmadaEvent) -> bool {
+    ev.payload.get("reply_to").is_some_and(|v| v.is_string())
+}
+
+/// A message's row: who wrote or replied to whom, and its first words.
+fn message_line(from: &str, to: &str, reply: bool, said: &str) -> String {
+    match (reply, said.is_empty()) {
+        (_, true) => format!("{from} sent {to} a message"),
+        (true, false) => format!("{from} replied to {to}: {said}"),
+        (false, false) => format!("{from} wrote to {to}: {said}"),
+    }
+}
+
+/// An agent's message, a reply to a person or one to another agent ([`ActivityKind::Message`]),
+/// in a line beginning with its writer's name. Pressed, it goes to the agent that wrote it,
+/// or to the one it was written to where that one is another project's.
+fn message_item(ev: &ArmadaEvent, now: &Now, words: bool) -> ActivityItem {
+    let handle = ev.handle.clone().unwrap_or_default();
+    let (from, to, reply) = if ev.kind == EventKind::MessageReplied {
+        (handle.clone(), text(ev, "to_person"), true)
+    } else {
+        let from = crate::db::message_sender(&ev.tree_id, &ev.payload).unwrap_or_else(|| "?".to_owned());
+        // (In the project it was sent from, its event is its writer's.)
+        let to = match text(ev, "to_project") {
+            project if project.is_empty() => handle.clone(),
+            project => format!("{project}/{}", text(ev, "to")),
+        };
+        (from, to, is_reply(ev))
+    };
+    let said = words_in_line(&text(ev, "text"));
+    let line = message_line(&from, &to, reply, &said);
+    let wording = words.then(|| Box::new(if reply { ActivityWording::Replied { to, text: said } } else { ActivityWording::Message { handle: to, text: said } }));
+    let target = [&from, &handle].into_iter().find(|h| now.agents.contains_key(h.as_str())).map_or(ActivityTarget::Unknown, |handle| ActivityTarget::Agent { handle: handle.clone() });
+    let message = Some(text(ev, "msg_id")).filter(|id| !id.is_empty());
+    let between_agents = ev.kind != EventKind::MessageReplied;
+    ActivityItem { by: Some(from), person: None, known_by: None, line, wording, target, message, between_agents, ..base(ev, ActivityKind::Message) }
 }
 
 /// Use the same excerpt and the same omissions when writing the event
@@ -3946,9 +4243,12 @@ fn account_words(ev: &ArmadaEvent) -> Option<Box<ActivityWording>> {
 fn event_item(ev: &ArmadaEvent, now: &Now, words: bool) -> Option<ActivityItem> {
     use ActivityWording as W;
     let who = actor(ev);
-    // (A person's doing, of whichever kind of event: see `activity_of`.)
-    if matches!(olo_armada_proto::activity::activity_of(ev.kind, ev.handle.as_deref(), &ev.payload), Some((act::PEOPLE, _))) {
-        return Some(people_item(ev, now));
+    // (A person's doing, or a message, of whichever kind of event: see `activity_of`.)
+    match olo_armada_proto::activity::activity_of(ev.kind, ev.handle.as_deref(), &ev.payload) {
+        Some((act::MESSAGE, _)) => return Some(message_item(ev, now, words)),
+        Some((act::PEOPLE, _)) if ev.kind == EventKind::MessageReplied => return Some(message_item(ev, now, words)),
+        Some((act::PEOPLE, _)) => return Some(people_item(ev, now)),
+        _ => {}
     }
     match ev.kind {
         EventKind::FileSent => {
@@ -5280,8 +5580,8 @@ mod tests {
             for _ in 0..most {
                 let id = self.eng.db.pin_comment_add("site", name, "kim", "person", "Which build?", 1).unwrap();
                 for &to in to {
-                    let comment = crate::db::CommentTo { comment: (id, 0), agent_id: self.eng.db.get_agent("site", to).unwrap().agent_id };
-                    let of = crate::db::EntryOf { comment: Some(comment), ..Default::default() };
+                    let for_agent = Some(self.eng.db.get_agent("site", to).unwrap().agent_id);
+                    let of = crate::db::EntryOf { comment: Some((id, 0)), for_agent, ..Default::default() };
                     self.eng.db.add_entry_of("site", to, "Which build?", from, false, olo_armada_proto::InboxKind::Message, None, &of).unwrap();
                 }
             }
@@ -9475,7 +9775,7 @@ mod tests {
             assert_eq!(page.total, 200, "{tree}");
             let searched = (step() - from, at.elapsed());
             let (from, at) = (step(), std::time::Instant::now());
-            let (rows, _) = eng.db.activity_find_step(tree, "dana", &find, &[], false, u64::MAX, FIND_STEP).unwrap();
+            let (rows, _) = eng.db.activity_find_step(tree, "dana", &find, &[], FindIn::Listed, false, u64::MAX, FIND_STEP).unwrap();
             assert_eq!(rows.len(), 200, "{tree}");
             (listed, reached, searched, (step() - from, at.elapsed()))
         };
@@ -9759,7 +10059,7 @@ mod tests {
 
     fn send(eng: &Arc<ArmadaEngine>, caller: &CallerContext, to: &str, text: &str, envelope: MessageEnvelope) {
         let selector = TargetSelector { tree_id: "site".into(), handles: vec![to.into()], ..Default::default() };
-        ask(eng, caller, Request::Send { selector, text: text.into(), envelope, pin: false, place: None, about: None, files: Vec::new() }).unwrap();
+        ask(eng, caller, Request::Send { selector, text: text.into(), envelope, pin: false, place: None, about: None, files: Vec::new(), reply_to: None }).unwrap();
     }
 
     /// What a person did is an item of People, theirs whichever agent it was done to, with
@@ -9805,7 +10105,7 @@ mod tests {
                 sams("sam added a reminder for b-1: Run the tests before you commit."),
                 sams("sam turned Auto Approve on for lead"),
                 sams("sam stopped b-2"),
-                sams("sam told b-1: Rebase on main first."),
+                sams("sam wrote to b-1: Rebase on main first."),
             ],
         );
         assert!(page.items.iter().all(|i| !i.line.contains("Done with billing")), "an agent's message was listed as a person's: {:?}", page.items);
@@ -10189,7 +10489,7 @@ mod tests {
             MessageEnvelope::Human { user: UserIdentity { handle: "jo".into(), email: String::new(), display_name: "jo".into(), auth_level: AuthLevel::LocalPeer { uid: 0 } }, place: None },
         );
         let item = list(&again, &local("jo"), &[ActivityKind::People], false).items.remove(0);
-        assert_eq!((item.line.as_str(), item.person.as_deref(), item.known_by, item.seen), ("jo told b-1: Look at the logs.", Some("jo"), Some(KnownBy::ThisComputer), true));
+        assert_eq!((item.line.as_str(), item.person.as_deref(), item.known_by, item.seen), ("jo wrote to b-1: Look at the logs.", Some("jo"), Some(KnownBy::ThisComputer), true));
         // (Two engines on one database: each ended whole before the other.)
         super::super::tests::ended(again);
         super::super::tests::ended(eng);
@@ -10385,7 +10685,7 @@ mod tests {
         ask(&eng, &sam, Request::ReminderAdd { tree_id: "site".into(), handle: "b-1".into(), text: long_rem.clone(), give_now: false, place: None }).unwrap();
 
         let people = list(&eng, &ana, &[ActivityKind::People], false).items;
-        let msg_item = people.iter().find(|i| i.line.starts_with("sam told b-1:")).unwrap();
+        let msg_item = people.iter().find(|i| i.line.starts_with("sam wrote to b-1:")).unwrap();
         assert!(msg_item.line.len() < long_msg.len(), "row line should stay compact");
         let msg_detail = detail(&ana, msg_item.seq).unwrap();
         assert_eq!(msg_detail.body, long_msg, "person message detail must return full untruncated inbox body");
@@ -10754,6 +11054,57 @@ mod tests {
         );
         assert!(detail(&c1, s3).unwrap_err().contains("forbidden"));
 
+        super::super::tests::ended(eng);
+    }
+
+    /// What a stall's notice quotes of an agent since removed is not for the agent above
+    /// another made in its name: neither the screen, the words nor who wrote them, in Watch, the
+    /// list or the preview. The project's lead reads them still, and that other agent's own
+    /// stall is read by the agent above it. (Fault: a message to one agent read by the parent of
+    /// the next of its name.)
+    #[test]
+    fn a_removed_agents_stall_is_not_read_by_the_parent_of_the_next_of_its_name() {
+        let (eng, _dir) = test_engine();
+        site(&eng);
+        let stall = |words: &str, tail: &str| {
+            let payload = serde_json::json!({
+                "unknown_screen_hold": true, "no_lead": true, "messages_kept": 1, "msg_ids": ["m-1"],
+                "oldest_sender": {"kind":"person","name":"kim"}, "first_words": words, "screen_tail": tail,
+            });
+            event(&eng, "b-2", EventKind::DaemonNotice, &format!("b-2: 1 message kept behind an unknown screen after 100 delivery tries (oldest from kim, a person: {words})"), payload)
+        };
+        // (What `of` reads of stall `seq`, all of it: the event, its row and its preview.)
+        let read = |of: &str, seq: u64| {
+            let caller = CallerContext { wire: Some(olo_armada_proto::WIRE_LEVEL), ..agent_caller(&eng, "site", of) };
+            let watch = Request::Watch {
+                tree_id: "site".into(),
+                since: Some(seq - 1),
+                role_cursor: None,
+                kinds: vec![EventKind::DaemonNotice],
+                timeout_secs: 0,
+                limit: 1,
+                ack_seq: None,
+                auto_ack: false,
+                handles: Vec::new(),
+                full: false,
+            };
+            let Ok(ResponseData::Events { events, .. }) = ask(&eng, &caller, watch) else { panic!("watch failed") };
+            let row = list(&eng, &caller, &[ActivityKind::Agent], false).items.into_iter().find(|i| i.seq == seq).expect("its row");
+            let Ok(ResponseData::ActivityDetail(detail)) = ask(&eng, &caller, Request::ActivityDetail { tree_id: "site".into(), seq }) else { panic!("no preview") };
+            [serde_json::to_string(&events), serde_json::to_string(&row), serde_json::to_string(&detail)].map(Result::unwrap)
+        };
+        let quoted = |read: &[String; 3]| ["kim", "staging", "8421"].map(|word| read.iter().any(|part| part.contains(word)));
+        let old = stall("Check the staging log", "Code: 8421");
+        assert_eq!((quoted(&read("b-1", old)), quoted(&read("lead", old))), ([true; 3], [true; 3]));
+
+        let mut next = eng.db.get_agent("site", "b-2").unwrap().manifest;
+        next.parent_handle = Some("c-1".into());
+        for request in [Request::AgentPrune { tree_id: "site".into(), handle: "b-2".into(), agent_id: None }, Request::AgentUpsert { manifest: next, start_now: false }] {
+            ask(&eng, &CallerContext::operator(), request).unwrap();
+        }
+        assert_eq!((quoted(&read("c-1", old)), quoted(&read("lead", old))), ([false; 3], [true; 3]));
+        let new = stall("Check the staging log", "Code: 8421");
+        assert_eq!(quoted(&read("c-1", new)), [true; 3], "its own agent's stall is kept from it");
         super::super::tests::ended(eng);
     }
 
@@ -11168,10 +11519,12 @@ mod tests {
         let all: Vec<u64> = sent.iter().chain(&later).copied().collect();
         assert_eq!(found(&search(&third, &kim, "plan", None).unwrap()), newest_first(&all));
         assert_eq!(found(&search(&third, &kim, "reykjavik", None).unwrap()), vec![asked]);
-        assert!(!pushes.try_iter().any(|p| matches!(p, ServerPush::ActivityRead { .. })), "told more than once");
+        // (No message is among these events. Looked at once its thread has let the engine go.)
+        super::super::tests::until("the events not read for messages", 75, &|| third.db.messages_to_read().unwrap() == 0);
         for eng in [third, eng] {
             super::super::tests::ended(eng);
         }
+        assert!(!pushes.try_iter().any(|p| matches!(p, ServerPush::ActivityRead { .. })), "told more than once");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -11259,6 +11612,7 @@ mod tests {
                 place: None,
                 about: None,
                 files: vec!["plan.txt".into()],
+                reply_to: None,
             },
         );
         assert!(sent.is_ok(), "{sent:?}");

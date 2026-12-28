@@ -1,0 +1,50 @@
+"""Keep programs from a Jato dev build together after the next build starts."""
+
+import json
+import os
+import subprocess
+from functools import cache
+from pathlib import Path
+
+
+@cache
+def supports_export():
+    help_text = subprocess.run(["jato", "--help"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, errors="replace")
+    return help_text.returncode == 0 and "--export-executables" in help_text.stdout
+
+
+def export_executables(command, destination, required, *, cwd):
+    """Build the named programs in a fresh folder owned by the caller."""
+    destination = Path(destination)
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(f"Expected a fresh export directory at {destination}")
+    destination = destination.resolve()
+    required = set(required)
+    result = subprocess.run([*command, "--export-executables", str(destination)],
+                            cwd=cwd, stdout=subprocess.PIPE, check=True)
+    report = json.loads(result.stdout)
+    try:
+        root = Path(report["directory"])
+        if root.parent != destination or root.resolve() != root:
+            raise ValueError(f"Unexpected Jato export directory {root}")
+        sources = {}
+        for item in report["executables"]:
+            name = item["name"]
+            if name not in required:
+                continue
+            path = Path(item["path"])
+            if name in sources:
+                raise ValueError(f"Jato exported more than one {name}")
+            if (path.name != name or not path.is_relative_to(root) or path.resolve() != path
+                    or not path.is_file() or not os.access(path, os.X_OK)):
+                raise ValueError(f"Invalid Jato export for {name} at {path}")
+            sources[name] = path
+    except (KeyError, TypeError) as error:
+        raise ValueError("Jato did not report its exported programs") from error
+    missing = required - sources.keys()
+    if missing:
+        raise ValueError(f"Missing exported programs: {', '.join(sorted(missing))}")
+    # Jato gives each program its own folder. Olo programs find their
+    # helpers beside the running executable.
+    return {name: path.rename(destination / name) for name, path in sources.items()}

@@ -3,8 +3,8 @@
 
   armada-turn-check [BUILD]
 
-(BUILD: the folder with olo-armada, olo-armadad and oa, target/debug if not said:
-`jato build -p olo-armada -p olo-armadad -p app_server`. Run by /usr/bin/python3, whose PIL
+(BUILD: the folder with olo-armada, olo-armadad and oa, the dev build if not said:
+`tools/dev/dev-build -p olo-armada -p olo-armadad -p app_server`. Run by /usr/bin/python3, whose PIL
 reads the pictures.)
 
 Run at any change to the window's clock (`Painter::paint_again_within`), to what the stage
@@ -36,6 +36,7 @@ And it prints the figures (of BUILD's profile: dev unless told otherwise), each 
 frames a second, the app's share of a core and its wakeups a second, and app_server's
 share: what `tools/dev/cost` says over the same seconds.
 """
+import runpy
 import json, os, shutil, socket, subprocess, sys, time
 
 from PIL import Image, ImageChops
@@ -53,7 +54,7 @@ STATE = os.path.join(HOME, ".armada-lint")
 # (Its `oa` calls and the app are the seed's made-up person's, as armada-lint's daemon is:
 # nothing shown, in a shot kept or said, carries this computer's account's name.)
 ENV = {"OLO_ARMADA_STATE_DIR": STATE, "OLO_ARMADA_SOCK": os.path.join(STATE, "armadad.sock"), "USER": "dana", "LOGNAME": "dana"}
-BUILD = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "target/debug")
+BUILD = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else str(runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]())
 TREE = "website"
 OURS = [f"t{n:02}" for n in range(1, 41)]
 TITLE = "Olo Agent Armada"
@@ -175,7 +176,7 @@ def measure(app, server, secs):
 def main():
     for program in ("olo-armada", "olo-armadad", "oa"):
         if not os.path.exists(os.path.join(BUILD, program)):
-            sys.exit(f"build first: jato build -p olo-armada -p olo-armadad -p app_server ({program} isn't in {BUILD})")
+            sys.exit(f"build first: tools/dev/dev-build -p olo-armada -p olo-armadad -p app_server ({program} isn't in {BUILD})")
     os.makedirs(HOME)
     clean = {k: v for k, v in os.environ.items() if not k.startswith("OLO_ARMADA_") and k not in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")}
     seeded = subprocess.run(

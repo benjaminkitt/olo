@@ -84,6 +84,27 @@ fn config(dir: &Path) -> PtySpawnConfig {
 }
 
 #[test]
+fn managed_programs_withdraw_only_their_own_otalk_skill() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    for cli in super::super::PROGRAMS {
+        let root = dir.path().join(cli.as_str());
+        let path = skill_folder(cli, &root).join("otalk/SKILL.md");
+        let prepare = |carried: &[skills::Skill]| {
+            let mut store = Store::of(&home, "/studio", &Default::default(), dir.path());
+            configure(cli, &root, &mut config(dir.path()), &mut store, carried, None).unwrap();
+        };
+        prepare(&[skills::ARMADA, skills::OTALK]);
+        assert_eq!(fs::read_to_string(&path).unwrap(), skills::OTALK.text);
+        prepare(&[skills::ARMADA]);
+        assert!(!path.exists());
+        fs::write(&path, "Personal").unwrap();
+        prepare(&[skills::ARMADA]);
+        assert_eq!(fs::read_to_string(path).unwrap(), "Personal");
+    }
+}
+
+#[test]
 #[ignore = "live: three stand-in programs with private settings, skills and transcripts"]
 fn each_program_uses_its_own_root_without_resuming() {
     let Some(dir) = private("each_program_uses_its_own_root_without_resuming") else { return };

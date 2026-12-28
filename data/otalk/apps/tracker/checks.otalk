@@ -1,0 +1,23 @@
+check tracker.view "Keep the chosen view when the folder or window size changes." {
+    given layout = changed(changed(Layout(mode: "columns"), "list"), "navigated")
+    expect screen.text("folder") == "List View with Navigator"
+    resize(330, 207)
+    expect screen.text("folder") == "List View with Navigator"
+    resize(840, 560)
+    expect screen.count("Folder") == 1
+}
+
+check tracker.view "Display small icons without changing the Navigator." {
+    given layout = changed(Layout(mode: "list", navigator: false), "mini")
+    expect screen.text("folder") == "Mini Icon View"
+}
+
+check tracker.navigator "Show the Navigator without changing icon view." {
+    given layout = changed(Layout(mode: "icons", navigator: false), "navigator-on")
+    expect screen.text("folder") == "Icon View with Navigator"
+}
+
+check tracker.navigator "Hide the Navigator and ignore unrecognized commands." {
+    given layout = changed(changed(Layout(mode: "columns"), "navigator-off"), "delete")
+    expect screen.text("folder") == "Column View"
+}

@@ -42,8 +42,13 @@ cd "$(dirname "$0")/.."
 as_root() {
     if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi
 }
-BUILD=cargo
-command -v jato >/dev/null 2>&1 && BUILD=jato
+build_release() {
+    if command -v jato >/dev/null 2>&1; then
+        jato cargo build --release "$@"
+    else
+        cargo build --release "$@"
+    fi
+}
 
 # Arch, or a system made from it (os-release's ID or ID_LIKE), as Olo
 # Doctor tells them apart (apps/doctor/src/distro.rs).
@@ -104,10 +109,10 @@ case "${1:-}" in
     exit 0
     ;;
 --plymouth)
-    "$BUILD" build --release -p app_server
+    built=$(tools/dev/dev-build -p app_server)
     made=$(mktemp -d /var/tmp/olo-plymouth.XXXXXX)
     trap 'rm -rf "$made"' EXIT
-    target/release/olo-app-server --plymouth-theme "$made"
+    "$built/olo-app-server" --plymouth-theme "$made"
     as_root rm -rf "$PLYMOUTH_THEME"
     as_root install -d -m 755 "$PLYMOUTH_THEME"
     as_root install -m 644 "$made"/* "$PLYMOUTH_THEME/"
@@ -135,16 +140,17 @@ case "${1:-}" in
     ;;
 esac
 
-"$BUILD" build --release -p olo-login -p olo-greeter -p olo-session -p app_server -p olo-wlproxy -p olo-pam-keyring
+build_release -p olo-login -p olo-greeter -p olo-session -p app_server -p olo-wlproxy -p olo-pam-keyring
+built=${CARGO_TARGET_DIR:-target}/release
 LIBEXEC=/usr/local/libexec/olo
 SHARE=/usr/local/share/olo
 as_root install -d -m 755 "$LIBEXEC" "$SHARE"
 # (olo-session before olo-login, which hands it a pipe: `PROGRAMS` in
 # apps/doctor/src/login_screen.rs says why.)
 for name in olo-session olo-login olo-greeter olo-app-server olo-wlproxy; do
-    [ -x "target/release/$name" ] || continue
+    [ -x "$built/$name" ] || continue
     # Under a temporary name, then renamed (a running one keeps its file).
-    as_root install -m 755 "target/release/$name" "$LIBEXEC/.$name.new"
+    as_root install -m 755 "$built/$name" "$LIBEXEC/.$name.new"
     as_root mv -f "$LIBEXEC/.$name.new" "$LIBEXEC/$name"
 done
 as_root cp -r data/brand data/fonts data/wallpapers "$SHARE/"
@@ -156,7 +162,7 @@ for theme in data/themes/*/; do
     as_root cp -r "$theme/icons" "$SHARE/themes/${theme##*/}/"
 done
 # The login password unlocks Olo's keyring (olo-login's PAM service names it).
-as_root install -D -m 755 target/release/libpam_olo_keyring.so /usr/lib64/security/pam_olo_keyring.so
+as_root install -D -m 755 "$built/libpam_olo_keyring.so" /usr/lib64/security/pam_olo_keyring.so
 for service in olo-login olo-login-greeter; do
     as_root install -D -m 644 "$PAM_DIR/$service" "/etc/pam.d/$service"
 done

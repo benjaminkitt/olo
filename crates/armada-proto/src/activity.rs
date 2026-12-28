@@ -65,6 +65,11 @@ pub enum ActivityKind {
     /// new (the tab's count is what concerns the person). Sent to a reader of wire level 3
     /// and up ([`crate::WIRE_LEVEL`]).
     People,
+    /// An agent's reply to a person, or a message between agents. (A person's message to an
+    /// agent stays [`Self::People`], and has [`ActivityItem::message`].) Asked for, it lists
+    /// every message, people's too; a list of every kind leaves out those between agents.
+    /// Sent to a reader of wire level 7 and up ([`crate::replies::REPLIES_WIRE`]).
+    Message,
     /// A kind this build doesn't know, from a newer daemon.
     #[serde(other)]
     Unknown,
@@ -184,6 +189,9 @@ pub enum ActivityWording {
     Pressed { action: String, title: String },
     Command { handle: String, text: String },
     Message { handle: String, text: String },
+    /// As [`Self::Message`], in answer to a message of `to`'s: a person's name, or an agent's
+    /// handle.
+    Replied { to: String, text: String },
     Started { handle: String },
     Paused { handle: String },
     WindDown { handle: String },
@@ -285,6 +293,13 @@ pub struct ActivityItem {
     /// counted either, and is known by its kind.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uncounted: bool,
+    /// The id of the message it is, where it is one: what the app shows it by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// That message is one agent's to another: not among those people and an agent wrote to
+    /// each other ([`crate::Request::AgentMessages`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub between_agents: bool,
     /// A file's item, while its file is on the host: what Save needs.
     #[serde(default)]
     pub file: Option<Delivery>,
@@ -338,6 +353,10 @@ pub struct ActivityPage {
     /// older daemon.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins_new: Vec<PinNew>,
+    /// The replies to the asking person they have not seen, by the agent that wrote them: the
+    /// sidebar's counts. None for an agent, nor from an older daemon.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies_new: Vec<crate::replies::RepliesNew>,
     /// Asked as a search ([`crate::Request::ActivitySearch`]): what it found, past the list's
     /// reach. None for a list, and from an older daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -483,10 +502,10 @@ pub enum DetailNote {
 
 /// Structured detail for an unled agent holding kept messages behind an unknown screen
 /// (`EventKind::DaemonNotice` with `unknown_screen_hold` and `no_lead`). `screen_tail` and
-/// `first_words` are narrowed to the tree's lead and agents above `handle` for agent callers.
+/// `first_words` are given to people, the tree's lead and the agents above the one that stalled.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DetailUnknownScreen {
-    /// Stalled agent's handle (used for access narrowing).
+    /// Stalled agent's handle.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub handle: String,
     /// Number of kept messages held behind the unknown screen.
@@ -546,6 +565,12 @@ pub struct ActivityDetail {
     /// Secondary facts as typed data (rendered by the app in the person's language).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<DetailNote>,
+    /// A message's: its conversation, in order, itself among them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thread: Vec<crate::replies::ThreadMessage>,
+    /// How many messages that conversation has, where it is too long for `thread` to have all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_of: Option<u32>,
 }
 
 /// An order a person chose for a tree's Activity ([`crate::Request::ActivityList`]'s
@@ -602,8 +627,9 @@ fn kind_place(kind: ActivityKind) -> u8 {
         ActivityKind::WantsYou => 2,
         ActivityKind::Agent => 3,
         ActivityKind::Job => 4,
-        ActivityKind::People => 5,
-        ActivityKind::Unknown => 6,
+        ActivityKind::Message => 5,
+        ActivityKind::People => 6,
+        ActivityKind::Unknown => 7,
     }
 }
 
@@ -658,7 +684,7 @@ pub const FIND_MOST: usize = ACTIVITY_REACH;
 pub const FIND_KEYS: &[&str] = &["kind", "by", "who", "when", "is"];
 
 /// The kinds `kind:` names by `word`, as the search's Kind filter says them (`files`,
-/// `pins`, `wants-you`, `agents` for agents and jobs, `people`), or as `oa --kind` does;
+/// `pins`, `wants-you`, `agents` for agents and jobs, `messages`, `people`), or as `oa --kind` does;
 /// none where it names none.
 pub fn find_kind(word: &str) -> Option<&'static [ActivityKind]> {
     Some(match word {
@@ -667,6 +693,7 @@ pub fn find_kind(word: &str) -> Option<&'static [ActivityKind]> {
         "wants-you" | "wants" => &[ActivityKind::WantsYou],
         "agents" | "agent" => &[ActivityKind::Agent, ActivityKind::Job],
         "jobs" | "job" => &[ActivityKind::Job],
+        "messages" | "message" => &[ActivityKind::Message],
         "people" => &[ActivityKind::People],
         _ => return None,
     })
@@ -1043,6 +1070,8 @@ pub fn reference(tree_id: &str, project: &str, item: &ActivityItem, host: Option
         ActivityKind::WantsYou => "request",
         ActivityKind::Agent => "agent event",
         ActivityKind::Job => "job",
+        ActivityKind::Message => "message",
+        ActivityKind::People if item.message.is_some() => "message",
         ActivityKind::People => "action",
         ActivityKind::Unknown => "item",
     };
@@ -1143,6 +1172,26 @@ pub mod act {
     /// What a person did: what it is about (the agent's handle; the approval's or the
     /// question's id, the board entry's, where it answered one).
     pub const PEOPLE: &str = "people";
+    /// A message between agents. (Its own act, listed by its key's index: the list of the
+    /// other kinds never reads past hundreds of them a day.)
+    pub const MESSAGE: &str = "message";
+    /// The `act_key` of every one of those, so that they are listed and counted by it alone.
+    pub const AGENTS_MESSAGES: &str = "agents:";
+    /// The `act_key` of a person's message to an agent ([`PEOPLE`]).
+    pub const PERSONS_MESSAGE: &str = "message:";
+    /// Before the name of the person answered, the `act_key` of an agent's reply ([`PEOPLE`]).
+    pub const REPLY_TO: &str = "reply:";
+}
+
+/// Whether event `kind` with `payload` says a message sent to an agent, one with a conversation
+/// to show: not a press on a pin, nor a reminder (`oa send --pin`).
+pub fn says_message(kind: crate::EventKind, payload: &serde_json::Value) -> bool {
+    use crate::EventKind as K;
+    matches!(kind, K::PeerMessage | K::RelayedMessage) && !press_or_reminder(payload) && payload.get("msg_id").and_then(|v| v.as_str()).is_some_and(|id| !id.is_empty())
+}
+
+fn press_or_reminder(payload: &serde_json::Value) -> bool {
+    payload.get("pin").is_some() || payload.get("reminder").is_some()
 }
 
 /// What event `kind` of `handle` with `payload` is to a tree's Activity, and what it is
@@ -1227,7 +1276,12 @@ pub fn activity_of(kind: crate::EventKind, handle: Option<&str>, payload: &serde
         K::AgentStarted if payload.get("terminal").and_then(|v| v.as_bool()) == Some(true) => None,
         // (A press on a pin that asked for the person answers its ask: `about` it.)
         K::PeerMessage if text("by_person").is_some() && text("about").is_some() => Some((act::PEOPLE, text("about")?)),
+        K::PeerMessage if text("by_person").is_some() && !press_or_reminder(payload) => Some((act::PEOPLE, act::PERSONS_MESSAGE.to_owned())),
         K::PeerMessage | K::AgentStarted | K::DrainRequested if text("by_person").is_some() => Some((act::PEOPLE, handle?.to_owned())),
+        // (An agent's reply to a person, under `people`, which lists already reach: a list of
+        // its own would have every daemon make its index again.)
+        K::MessageReplied => Some((act::PEOPLE, format!("{}{}", act::REPLY_TO, text("to_person")?))),
+        K::PeerMessage | K::RelayedMessage if says_message(kind, payload) => Some((act::MESSAGE, act::AGENTS_MESSAGES.to_owned())),
         // (A person's choice of an agent's conversation: by the key of what asked them to.)
         K::DaemonNotice if text("by_person").is_some() && payload.get("conversation_changed").and_then(|v| v.as_bool()) == Some(true) => {
             Some((act::PEOPLE, format!("conversation:{}", handle?)))

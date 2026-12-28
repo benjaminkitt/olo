@@ -2273,9 +2273,8 @@ struct Look {
     ours: Hsla,
     ours_edge: Hsla,
     dim: Hsla,
-    /// A time on what the person sent: lighter in the dark look, where
-    /// the blue under it is lighter than an incoming balloon's grey
-    /// (the same quiet grey was 3.2 : 1 there; Codex, 2026-11-19).
+    /// A time on what the person sent: at least 4.5 to 1 on its blue,
+    /// which `dim`, made for an incoming balloon, isn't.
     ours_dim: Hsla,
     lift: Hsla,
     day: Hsla,
@@ -2296,7 +2295,7 @@ impl Look {
             ours: c(ours),
             ours_edge: c(olo_kit::palette::mix(ours, p.keyboard_navigation, 0.35)),
             dim: ink.dim,
-            ours_dim: if dark { ink.text.opacity(0.72) } else { ink.dim },
+            ours_dim: c(olo_kit::palette::readable(olo_kit::palette::mix(ours, p.document_text, if dark { 0.72 } else { 0.60 }), ours, 4.5)),
             lift: hsla(0.0, 0.0, 0.0, if dark { 50.0 } else { 14.0 } / 255.0),
             day: style::day_pill(p).0,
             day_text: style::day_pill(p).1,
@@ -2345,6 +2344,34 @@ mod tel_tests {
         for not in ["tel:", "tel:12", "tel:+1650x", "mailto:a@b.org", "+16505550100", "tel:+1650555*0100#"] {
             assert_eq!(super::tel_number(not), None, "{not}");
         }
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    /// The time on one's own message reads at 4.5 to 1 on its colour, in every
+    /// look, light and dark. (Fault: 3.38 to 1 in Classic's light one.)
+    #[test]
+    fn the_time_on_ones_own_message_reads_in_every_look() {
+        use olo_kit::palette::{ThemeMode, contrast, looks, mix};
+        let rgba = |c: Hsla| {
+            let c = olo_kit::Rgba::from(c);
+            [c.r, c.g, c.b, c.a].map(|v| (v * 255.0).round() as u8)
+        };
+        let mut faults = Vec::new();
+        for theme in looks::THEMES {
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                let look = Look::of(&looks::palette(theme.id, mode));
+                let (ground, [r, g, b, a]) = (rgba(look.ours), rgba(look.ours_dim));
+                let reads = contrast(mix(ground, [r, g, b, 255], f32::from(a) / 255.0), ground);
+                if reads < 4.5 {
+                    faults.push(format!("{} {mode:?}: {reads:.2}", theme.id));
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
     }
 }
 

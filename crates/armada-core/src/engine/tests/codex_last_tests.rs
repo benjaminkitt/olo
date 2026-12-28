@@ -454,6 +454,7 @@ mod joined_reader {
         let end = |r: &mut TurnRecord, prev| r.codex_end(&prev, &AgentState::Idle, PROMPT, None, now, Duration::ZERO);
         assert!(matches!(end(&mut r, AgentState::Working), Decision::Wait));
         assert!(matches!(end(&mut r, AgentState::Working), Decision::End(_)));
+        r.end_saved(false);
         restamp(&r);
         r.read_on();
         append(&r, &message(Some("final_answer"), "Old.").to_string());
@@ -558,6 +559,7 @@ mod joined_reader {
             let end = |r: &mut TurnRecord, prev, sec| r.codex_end(&prev, &AgentState::Idle, PROMPT, previous, now + Duration::from_secs(sec), Duration::from_secs(3));
             assert!(matches!(end(&mut r, AgentState::Working, 0), Decision::Wait));
             let Decision::End(first) = end(&mut r, AgentState::Working, 3) else { panic!("no screen end") };
+            r.end_saved(false);
             assert_eq!(first.as_ref().map(|a| (a.text.as_str(), a.from_record)), previous.is_none().then_some(("B done", false)));
             if previous.is_none() {
                 append(&r, &response("msg_2_0", None));
@@ -569,7 +571,8 @@ mod joined_reader {
             assert!(matches!(end(&mut r, AgentState::Idle, 196), Decision::None));
             append(&r, &response("msg_3_0", Some("final_answer")));
             r.read_on();
-            assert!(matches!(end(&mut r, AgentState::Idle, 214), Decision::Correct(s) if s == FRUIT));
+            assert!(matches!(end(&mut r, AgentState::Idle, 214), Decision::Correct(s, None) if s == FRUIT));
+            r.end_saved(true);
             assert!(matches!(end(&mut r, AgentState::Idle, 215), Decision::None));
         }
     }

@@ -3,22 +3,19 @@
 
   tools/dev/race-tests [PACKAGE…]        (default: every package with one)
 
-A test of that kind is marked out of the default run, its name telling
-what it guards:
+Mark these tests with the race they cover.
 
     #[ignore = "race: the store's lock is given up on, by repetition"]
 
-and HACKING ("Races") says when to run them: an item that touches that
-code, and its reviewer asks. A deterministic sibling — the same race
-forced by channels, a barrier, a held callback — stays in the default
-run, and a hang is fixed, never moved here.
+See “Races” in HACKING.md for when to run them. Keep deterministic
+tests that force a race with channels or a barrier in the default run.
 
-Each marked test is run through `jato test -p PACKAGE NAME -- --ignored`,
-so a failure names its test as usual (the names are long and are what
-tells which code each guards). Nothing else ignored is
-run: the measurements stay in `docs/IGNORED-TESTS.md`.
+Group the named tests by package. Run them one at a time with
+`--nocapture` so Jato runs each test live. Without Jato, use Cargo.
 """
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -35,10 +32,17 @@ def package_of(path: Path) -> str | None:
             return name.group(1) if name else None
     return None
 
+
+def sources():
+    for folder, dirs, files in os.walk(repo):
+        dirs[:] = [d for d in dirs if d not in {".git", "target", "vendor", "node_modules"}]
+        for name in files:
+            if name.endswith(".rs"):
+                yield Path(folder) / name
+
+
 found = []
-for path in sorted(repo.glob("**/*.rs")):
-    if "target" in path.parts or "vendor" in path.parts:
-        continue
+for path in sorted(sources()):
     text = path.read_text(errors="replace")
     if "#[ignore" not in text or "race:" not in text:
         continue
@@ -54,15 +58,28 @@ if not found:
     sys.exit("race-tests: no test is marked race: here" + (f" in {', '.join(sorted(wanted))}" if wanted else ""))
 
 print(f"race-tests: {len(found)} marked", flush=True)
-failed = []
+runner = ["jato", "dev", "test"] if shutil.which("jato") else ["cargo", "test"]
+packages = {}
 for package, name, why, path in found:
-    print(f"  {package} {name}  ({why})", flush=True)
-    began = subprocess.run(["jato", "test", "-p", package, name, "--", "--ignored"], cwd=repo)
-    if began.returncode:
-        failed.append((package, name, path))
+    packages.setdefault(package, []).append((name, why, path))
+failed = []
+for package, cases in packages.items():
+    for name, why, path in cases:
+        print(f"  {package} {name}  ({why}, {path})", flush=True)
+    names = sorted({name for name, _, _ in cases})
+    command = [*runner, "-p", package, "--no-fail-fast", "--", "--ignored", "--nocapture", "--test-threads=1", *names]
+    # Libtest succeeds even if none of its filters match.
+    missing = set(names)
+    with subprocess.Popen(command, cwd=repo, stdout=subprocess.PIPE, text=True, errors="replace") as run:
+        for line in run.stdout:
+            print(line, end="", flush=True)
+            if match := re.match(r"^test (\S+)(?: - should panic)? \.\.\.", line):
+                missing.discard(match.group(1).rsplit("::", 1)[-1])
+    if missing:
+        print(f"race-tests: no result for {package} " + ", ".join(sorted(missing)), flush=True)
+    if run.returncode or missing:
+        failed.append(package)
 if failed:
-    print("\nrace-tests: failed:", flush=True)
-    for package, name, path in failed:
-        print(f"  {package} {name}  ({path})", flush=True)
+    print("race-tests: failed in " + ", ".join(failed), flush=True)
     sys.exit(1)
 print(f"race-tests: all {len(found)} passed", flush=True)

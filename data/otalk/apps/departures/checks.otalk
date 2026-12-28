@@ -1,0 +1,44 @@
+check departures.board "Show the first train, all column headings and a delayed service." {
+    resize(840, 560)
+    expect screen.text("board") == "216"
+    expect screen.has("Time")
+    expect screen.has("To")
+    expect screen.has("Status")
+    expect screen.has("Track")
+    expect screen.has("Train")
+    expect screen.has("Via")
+    expect screen.has("Arrives")
+    expect screen.has("Cars")
+    expect screen.has("Boarding")
+    expect screen.has("+5 min")
+    expect screen.has("Cancelled")
+    expect !screen.has("23:55")
+    click("Time")
+    click("Time")
+    expect screen.has("06:00")
+    expect !screen.has("23:55")
+}
+
+check departures.search "Filter by station, train or time and recover from an empty result." {
+    fill("Search", with: "  hArBoR ")
+    expect screen.text("board") == "36"
+    fill("Search", with: "a120")
+    expect screen.text("board") == "1"
+    expect screen.has("07:40")
+    fill("Search", with: "08:30")
+    expect screen.has("Harbor")
+    fill("Search", with: "No such station")
+    expect screen.text("board") == "0"
+    fill("Search", with: "")
+    expect screen.text("board") == "216"
+}
+
+check departures.selection "Choose a destination and keep the board available in a short tile." {
+    click("Pine Hill")
+    resize(408, 204)
+    expect screen.has("06:05")
+    resize(1260, 204)
+    expect screen.has("Pine Hill")
+    click("To")
+    expect screen.text("board") == "216"
+}

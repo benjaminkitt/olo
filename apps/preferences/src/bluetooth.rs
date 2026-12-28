@@ -308,7 +308,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     let devs: Vec<bt::Device> = status.devices.iter().filter(|d| d.named || d.paired).cloned().collect();
     // AirPods: their model as the kind, and each bud's level.
     let (pods, _) = crate::airpods::current(ui.cx);
-    let pods_of = |d: &bt::Device| d.modalias.as_deref().is_some_and(olo_system::airpods::is_airpods).then(|| pods.by_address(&d.address).cloned()).flatten();
+    let pods_of = |d: &bt::Device| is_airpods(d).then(|| pods.by_address(&d.address).cloned()).flatten();
     let pods_rows: Vec<Option<olo_protocol::airpods::AirPods>> = devs.iter().map(pods_of).collect();
     let at = st.selected.as_ref().and_then(|s| devs.iter().position(|d| d.path == *s));
     {
@@ -374,7 +374,11 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     })
     .on_select(move |_window, cx| pick(&(), cx))
     .on_open(open);
-    ui.add(div().flex_1().min_h(px(90.0)).child(list));
+    // (As high as the panel leaves it when no note for AirPods is below, so
+    // that the window grows for that note and the buttons stay under the
+    // pointer. That is 141.66: at 142 the window was a point too high without
+    // the note.)
+    ui.add(div().flex_1().min_h(px(141.6)).child(list));
 
     let label = if adapter.discovering { "Searching…" } else { "Search" };
     let path = adapter.path.clone();
@@ -404,7 +408,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                     act(link, p.clone(), "Removing…", "The device couldn't be removed.", move |dev| bt::remove(&adapter, dev));
                 }));
             }
-            if d.paired && d.modalias.as_deref().is_some_and(olo_system::airpods::is_airpods) {
+            if d.paired && is_airpods(&d) {
                 row = row.child(Button::new("AirPods Preferences…").on_click(move |_, _cx| {
                     crate::prefs().open("airpods");
                 }));
@@ -426,6 +430,21 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     if let Some(e) = error {
         ui.label(e);
     }
+    // app_server tells headphones whether music plays and sends their play
+    // and pause to the player (`olo_system::media::Remote::headphones`).
+    ui.check("Pause music when you take your headphones off", ui.s.headphones_pause(), |s, on| s.headphones_pause = Some(on));
+    ui.apart_last(m::SECTION, m::SPACING);
+    ui.note("For headphones that sense when you wear them. Music plays again when you put them back on.");
+    // (AirPods have a setting of their own for it, in their panel. Set in
+    // under the check box as the note above it is, and close to that.)
+    if devs.iter().any(|d| d.paired && is_airpods(d)) {
+        ui.indented(|ui| ui.note("For AirPods, set this in Preferences ▸ AirPods."));
+        ui.apart_last(m::TIGHT, m::SPACING);
+    }
+}
+
+fn is_airpods(d: &bt::Device) -> bool {
+    d.modalias.as_deref().is_some_and(olo_system::airpods::is_airpods)
 }
 
 /// BlueZ's question for a pairing in progress, with its answers.

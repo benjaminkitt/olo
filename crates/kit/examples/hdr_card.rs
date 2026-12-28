@@ -10,7 +10,7 @@
 //! two are next to black; undecoded they're all plainly grey (PQ gives
 //! dark tones high codes), the picture washed out.
 //!
-//! `cargo run --release -p olo-kit --example hdr_card`
+//! `jato dev run --release -p olo-kit --example hdr_card`
 
 use std::{sync::Arc, time::Duration};
 

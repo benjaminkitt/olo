@@ -351,6 +351,37 @@ fn windows_now() -> Option<Vec<i32>> {
     }
 }
 
+type Asked = HashSet<(Id, FindingKind)>;
+
+/// Older readers still find all of SupervisorState at the top level.
+/// An empty list means no alerts were sent. Older files omit the list.
+#[derive(Default, serde::Serialize)]
+struct Saved {
+    #[serde(flatten)]
+    state: SupervisorState,
+    asked: Option<Asked>,
+}
+
+impl Saved {
+    fn read_from(path: &std::path::Path) -> Self {
+        // Decode both parts from the same snapshot. Deserializing a
+        // flattened SupervisorState loses JSON's conversion of thread
+        // IDs to integer keys in Limited::own.
+        #[derive(serde::Deserialize)]
+        struct History {
+            asked: Option<Asked>,
+        }
+        let Ok(bytes) = std::fs::read(path) else { return Self::default() };
+        let state = serde_json::from_slice(&bytes).unwrap_or_default();
+        let asked = serde_json::from_slice::<History>(&bytes).ok().and_then(|h| h.asked);
+        Self { state, asked }
+    }
+
+    fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
+        olo_xdg::replace_file(path, &serde_json::to_vec(self)?)
+    }
+}
+
 /// The supervisor's work, on its own thread.
 struct Supervisor {
     settings: Arc<Mutex<PerformanceSettings>>,
@@ -419,16 +450,13 @@ struct Supervisor {
     /// (it may have room by then: Olo Doctor's fix gives it more).
     realtime: HashMap<(i32, u32), f64>,
     /// When each zombie was first seen.
-    zombies: HashMap<i32, f64>,
+    zombies: HashMap<(i32, u64), f64>,
     /// Findings by process and kind, and those already asked about.
     findings: HashMap<(i32, FindingKind), Finding>,
-    asked: HashSet<(i32, Option<u64>, FindingKind)>,
-    /// What the supervisor before this one already asked about: not asked
-    /// again after an upgrade.
-    asked_before: Vec<Finding>,
+    asked: Asked,
     log: VecDeque<LogEntry>,
     swapped: (u64, f64),
-    published: Option<SupervisorState>,
+    published: Option<Saved>,
     running: bool,
     /// Programs that are Olo's own (beside this one): never lowered.
     ours: Option<std::path::PathBuf>,
@@ -490,7 +518,6 @@ impl Supervisor {
             zombies: HashMap::new(),
             findings: HashMap::new(),
             asked: HashSet::new(),
-            asked_before: Vec::new(),
             log: VecDeque::new(),
             swapped: (0, 0.0),
             published: None,
@@ -1038,7 +1065,7 @@ impl Supervisor {
     /// own).
     fn look(&mut self, t: f64) -> sample::Look {
         self.looks += 1;
-        let mut look = sample::processes(self.uid, t, &mut self.looker);
+        let mut look = sample::processes(self.uid, t, &mut self.looker, self.only_under);
         #[cfg(test)]
         fixtures::miss(&mut look);
         if let Some(root) = self.only_under {
@@ -1474,6 +1501,10 @@ impl Supervisor {
         }
         let t = self.clock.elapsed().as_secs_f64();
         let look = self.look(t);
+        self.take_look(&settings, &look, t);
+    }
+
+    fn take_look(&mut self, settings: &PerformanceSettings, look: &sample::Look, t: f64) {
         // (Said once each: a process it couldn't read in time is looked
         // past, and nothing waits on it.)
         for pid in &look.passed {
@@ -1499,26 +1530,15 @@ impl Supervisor {
         self.swapped = (out, t);
         let system = sample::system(rate);
 
-        // Who's who: children by parent, the active window's app's tree.
         let by_pid: HashMap<i32, &sample::Proc> = procs.iter().map(|p| (p.pid, p)).collect();
-        let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
-        for p in procs {
-            children.entry(p.ppid).or_default().push(p.pid);
-        }
-        let focus = self.windows.lock().unwrap().front.clone().filter(|front| by_pid.get(&front.pid).is_some_and(|p| p.start == front.start));
-        let mut favoured = HashSet::new();
-        if let Some(front) = &focus {
-            let mut stack = vec![front.pid];
-            while let Some(x) = stack.pop() {
-                if favoured.insert(x) {
-                    stack.extend(children.get(&x).into_iter().flatten());
-                }
-            }
-        }
+        self.prune_asked(&by_pid);
+        let front = self.windows.lock().unwrap().front.clone();
+        let (focus, favoured) = active_tree(front, &by_pid, look.cut_short);
 
         // Follow each one (a pid used again is another process).
         let read = Read(procs.iter().map(|p| (p.pid, p.start)).collect());
-        self.followed.retain(|pid, f| read.has(*pid, f.start));
+        // History belongs to the process in this sample. Only look again for a PID the sample missed.
+        self.followed.retain(|pid, f| by_pid.get(pid).map_or_else(|| now(*pid, f.start) != Now::Ended, |p| p.start == f.start));
         {
             let mut windows = self.windows.lock().unwrap();
             windows.had.retain(|pid, start| read.has(*pid, *start));
@@ -1661,10 +1681,10 @@ impl Supervisor {
 
         // Priorities: background work lowered, as it starts.
         let (background, back) = if settings.priorities {
-            self.priorities(&settings, &look, &read, &favoured, t)
+            self.priorities(settings, look, &read, &favoured, t)
         } else {
             self.put_all_back("Priorities off");
-            self.follow_limit(&settings);
+            self.follow_limit(settings);
             self.pay();
             Default::default()
         };
@@ -1705,19 +1725,7 @@ impl Supervisor {
                     found.insert((p.pid, j.kind), self.finding(p, j));
                 }
             }
-            // Zombies, by their parents.
-            let zombies: Vec<&sample::Proc> = procs.iter().filter(|p| p.state == 'Z').collect();
-            self.zombies.retain(|pid, _| zombies.iter().any(|z| z.pid == *pid));
-            for z in &zombies {
-                self.zombies.entry(z.pid).or_insert(t);
-            }
-            let mut by_parent: HashMap<i32, (usize, f64)> = HashMap::new();
-            for z in &zombies {
-                let e = by_parent.entry(z.ppid).or_insert((0, 0.0));
-                e.0 += 1;
-                e.1 = e.1.max(t - self.zombies.get(&z.pid).copied().unwrap_or(t));
-            }
-            for (parent, (count, oldest)) in by_parent {
+            for (parent, (count, oldest)) in self.zombie_parents(look, &by_pid, t) {
                 let Some(p) = by_pid.get(&parent) else { continue };
                 if settings.ignores(&p.name, &p.runs.command) {
                     continue;
@@ -1732,26 +1740,85 @@ impl Supervisor {
             if self.findings.get(key).is_none_or(|was| was.start != f.start) {
                 self.note(format!("{}: {} ({}), {:.0}% sure", f.kind.title(), f.name, f.pid, f.confidence * 100.0));
             }
-            // (One from before findings had a start is the same process by
-            // its number and name.)
-            let before = self.asked_before.iter().any(|was| (was.pid, was.kind) == (f.pid, f.kind) && if was.start.is_some() { was.start == f.start } else { was.name == f.name });
-            if f.urgent && settings.alerts && !self.olo_pid(f.pid) && self.asked.insert((f.pid, f.start, f.kind)) && !before {
+            let process = Id { pid: f.pid, start: f.start };
+            if f.urgent && settings.alerts && !self.olo_pid(f.pid) && self.asked.insert((process, f.kind)) {
                 (self.urgent)(f.clone());
             }
         }
+        if settings.watchdog && look.cut_short {
+            // Carry missed findings after logging and alerting so only
+            // a fresh sample can do either. The start check above has
+            // already removed ended processes from self.followed.
+            found.extend(
+                self.findings.drain().filter(|((pid, _), f)| !by_pid.contains_key(pid) && self.followed.get(pid).is_some_and(|p| f.start == Some(p.start)) && !settings.ignores(&f.name, &f.command)),
+            );
+        }
         self.findings = found;
         self.publish(Some((focus.map(|front| (front.pid, front.name)), system)));
+    }
+
+    /// Judge each parent on its own turn. A zombie in a different
+    /// slice can still count if its start tick and parent check out.
+    fn zombie_parents(&mut self, look: &sample::Look, sampled: &HashMap<i32, &sample::Proc>, t: f64) -> HashMap<i32, (usize, f64)> {
+        for z in look.procs.iter().filter(|p| p.state == 'Z') {
+            self.zombies.entry((z.pid, z.start)).or_insert(t);
+        }
+        let mut by_parent = HashMap::new();
+        self.zombies.retain(|&(pid, start), since| {
+            let parent = match sampled.get(&pid) {
+                Some(p) if p.start == start && p.state == 'Z' => p.ppid,
+                None if look.cut_short && self.followed.get(&pid).is_some_and(|p| p.start == start) => match born(pid) {
+                    Ok(Some((parent, began))) if began == start => parent,
+                    // Keep the age, but don't count an unverified child.
+                    Err(_) => return true,
+                    _ => return false,
+                },
+                _ => return false,
+            };
+            if sampled.get(&parent).is_some_and(|p| p.start <= start) {
+                let (count, oldest) = by_parent.entry(parent).or_insert((0, 0.0_f64));
+                *count += 1;
+                *oldest = oldest.max(t - *since);
+            }
+            true
+        });
+        by_parent
+    }
+
+    /// A short scan can miss a live process. Keep its alerts until a
+    /// sample or a separate start time check confirms it has ended.
+    fn prune_asked(&mut self, sampled: &HashMap<i32, &sample::Proc>) {
+        self.asked.retain(|(id, _)| match sampled.get(&id.pid) {
+            Some(p) => id.start == Some(p.start) && !matches!(p.state, 'Z' | 'X'),
+            None => id.start.is_some_and(|start| now(id.pid, start) != Now::Ended),
+        });
     }
 
     /// What the supervisor before this one (the version before an
     /// upgrade, or one that crashed) did to background programs: kept if
     /// this one is to do so too, else put back.
     fn adopt(&mut self) {
-        let before = SupervisorState::read_from(&self.state);
+        let Saved { state: before, asked } = Saved::read_from(&self.state);
         let settings = self.settings.lock().unwrap().clone();
         let keep = settings.enabled && settings.priorities;
         self.log = before.log.into_iter().rev().take(LOG_KEPT).rev().collect();
-        self.asked_before = before.findings.into_iter().filter(|f| f.urgent).collect();
+        if let Some(asked) = asked {
+            self.asked = asked;
+        } else if settings.alerts {
+            // Older versions recorded only findings. Keep their upgrade
+            // behavior for urgent findings while alerts are enabled.
+            for f in before.findings.into_iter().filter(|f| f.urgent && !f.name.starts_with("olo-")) {
+                let start = match f.start {
+                    Some(start) => start,
+                    None => match called(f.pid) {
+                        Ok(Some((name, start))) if name == f.name => start,
+                        _ => continue,
+                    },
+                };
+                self.asked.insert((Id::new(f.pid, start), f.kind));
+            }
+        }
+        self.prune_asked(&HashMap::new());
         {
             let there = |seen: Vec<(i32, u64)>| seen.into_iter().filter(|&(pid, start)| now(pid, start) != Now::Ended).collect::<Vec<_>>();
             let had = there(before.had_window);
@@ -1924,22 +1991,82 @@ impl Supervisor {
             memory_available: system.available_pct(),
             memory_stall: system.stall_some,
         };
-        // (Memory moves every time: compared without it.)
-        let same = self
-            .published
-            .as_ref()
-            .is_some_and(|p| SupervisorState { memory_available: 0.0, memory_stall: 0.0, ..p.clone() } == SupervisorState { memory_available: 0.0, memory_stall: 0.0, ..state.clone() });
-        if !same || self.published.is_none() {
-            // (Not written: written at the next look, changed or not.)
-            self.published = match state.save_to(&self.state) {
-                Ok(()) => Some(state),
-                Err(e) => {
-                    tracing::warn!("supervisor: can't publish its state: {e}");
-                    None
-                }
-            };
+        if let Some(last) = &mut self.published {
+            // Memory figures change every tick. Publish them with the
+            // next change to the findings, alert history or other state.
+            last.state.memory_available = state.memory_available;
+            last.state.memory_stall = state.memory_stall;
+            if last.state == state && last.asked.as_ref() == Some(&self.asked) {
+                return;
+            }
+        }
+        let saved = Saved { state, asked: Some(self.asked.clone()) };
+        self.published = match saved.save_to(&self.state) {
+            Ok(()) => Some(saved),
+            Err(e) => {
+                tracing::warn!("supervisor: can't publish its state: {e}");
+                None
+            }
+        };
+    }
+}
+
+/// The active window and the jobs to protect from demotion. A scan
+/// can stop between a terminal, its shell and the command it runs.
+fn active_tree(front: Option<who::Front>, sampled: &HashMap<i32, &sample::Proc>, cut_short: bool) -> (Option<who::Front>, HashSet<i32>) {
+    let Some(front) = front else { return Default::default() };
+    let active = match sampled.get(&front.pid) {
+        Some(p) if p.start == front.start => Now::It,
+        None if cut_short => now(front.pid, front.start),
+        _ => Now::Ended,
+    };
+    if active == Now::Ended {
+        return Default::default();
+    }
+
+    // Walk up to the nearest sampled ancestor or the active window.
+    // Jobs with a common parent share one read of its start and parent.
+    let mut links = HashMap::new();
+    let mut ancestor = |p: &sample::Proc| {
+        if !cut_short {
+            return Some(p.ppid);
+        }
+        let (mut pid, mut latest) = (p.ppid, p.start);
+        for _ in 0..64 {
+            if pid == front.pid {
+                return (front.start <= latest).then_some(pid);
+            }
+            if let Some(parent) = sampled.get(&pid) {
+                return (parent.start <= latest).then_some(pid);
+            }
+            if pid <= 1 {
+                return Some(pid);
+            }
+            let (above, start) = (*links.entry(pid).or_insert_with(|| born(pid).ok().flatten()))?;
+            if start > latest {
+                return None;
+            }
+            (pid, latest) = (above, start);
+        }
+        None
+    };
+    let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
+    let mut stack = vec![front.pid];
+    for p in sampled.values() {
+        match ancestor(p) {
+            Some(parent) => children.entry(parent).or_default().push(p.pid),
+            // A worse nice value cannot be undone. Leave this branch
+            // alone until we can rule out the active window.
+            None => stack.push(p.pid),
         }
     }
+    let mut favoured = HashSet::new();
+    while let Some(pid) = stack.pop() {
+        if favoured.insert(pid) {
+            stack.extend(children.get(&pid).into_iter().flatten());
+        }
+    }
+    ((active == Now::It).then_some(front), favoured)
 }
 
 /// The parent of each process, and when the process itself started.
@@ -2779,7 +2906,291 @@ mod look_tests {
             Box::new(|_| {}),
         );
         sup.windows_now = Box::new(|| Some(Vec::new()));
+        sup.looker = sample::Looker::for_test(None);
         sup
+    }
+
+    #[test]
+    fn a_new_process_inherits_neither_history_nor_zombie_age() {
+        let dir = fixtures::scratch("olo-supervisor-reuse-");
+        // The supervisor opens its power budget under XDG_RUNTIME_DIR.
+        let setup = |child: &mut std::process::Command| {
+            child.env("XDG_RUNTIME_DIR", dir.path()).env_remove("OLO_REAL_SESSION");
+        };
+        if olo_kit::lint::own_program_with("look_tests::a_new_process_inherits_neither_history_nor_zombie_age", setup).is_some() {
+            return;
+        }
+        let mut sup = supervisor_under(12440, "", &dir.path().join("state.json"));
+        let mut settings = PerformanceSettings { watchdog: true, priorities: false, alerts: false, ..Default::default() };
+        settings.thresholds.zombie_minutes = 0.5;
+        settings.thresholds.zombie_least = 1;
+        let mut observed = Vec::new();
+        for (t, start) in [(0.0, 8), (61.0, 9), (122.0, 9)] {
+            let row = |pid, ppid, start, state, name: &str| sample::Proc { pid, ppid, start, state, name: name.into(), runs: Default::default(), sample: detect::Sample { t, ..Default::default() } };
+            let procs = vec![row(12440, 1, 5, 'S', "parent"), row(12441, 12440, start, 'Z', "gone"), row(12442, 12440, start, 'S', "live")];
+            // The sample tells us who has this number, even if we can't read it again.
+            fixtures::while_told(12442, None, || sup.take_look(&settings, &sample::Look { procs, ..Default::default() }, t));
+            let live = &sup.followed[&12442];
+            observed.push((live.start, live.fine.len(), live.coarse.len(), sup.findings.contains_key(&(12440, FindingKind::Zombies))));
+            // Neither the next slice nor a second read tells us whether
+            // these two processes are still there.
+            fixtures::while_told(12441, None, || fixtures::while_told(12442, None, || sup.take_look(&settings, &partial([]), t + 1.0)));
+        }
+        assert_eq!(observed, [(8, 1, 1, false), (9, 1, 1, false), (9, 2, 2, true)]);
+    }
+
+    fn partial<const N: usize>(procs: [sample::Proc; N]) -> sample::Look {
+        sample::Look { procs: procs.into(), cut_short: true, ..Default::default() }
+    }
+
+    fn foreground_job(through_shell: bool) {
+        let dir = fixtures::scratch("olo-supervisor-front-");
+        let mut terminal = Shell::start(dir.path(), "my-terminal");
+        let other = if through_shell { terminal.run(Some(&Shell::script(dir.path(), "shell"))) } else { terminal.run_beside() };
+        let job = terminal.run(Some(&Shell::script(dir.path(), "rustc")));
+        let helper = terminal.run(None);
+        let mut sup = supervisor_under(terminal.pid(), "rustc", &dir.path().join("state.json"));
+        let settings = PerformanceSettings { priorities: true, background_limit: false, background_memory: false, ..sup.settings.lock().unwrap().clone() };
+        let priorities = || (priority::scheduling(job).unwrap(), priority::nice_of(job).unwrap());
+        let before = priorities();
+        turn_to(&sup, Some(terminal.pid()));
+        let mut looker = sample::Looker::for_test(Some(2));
+        let first = sample::processes(sup.uid, 1.0, &mut looker, Some(terminal.pid()));
+        assert!(first.cut_short);
+        assert_eq!(first.procs.iter().map(|p| p.pid).collect::<Vec<_>>(), [terminal.pid(), other]);
+        sup.take_look(&settings, &first, 1.0);
+        let second = sample::processes(sup.uid, 2.0, &mut looker, Some(terminal.pid()));
+        assert!(second.cut_short);
+        assert_eq!(second.procs.iter().map(|p| p.pid).collect::<Vec<_>>(), [job, helper]);
+        sup.take_look(&settings, &second, 2.0);
+        assert_eq!(priorities(), before);
+        // A later process at the terminal's PID does not protect the job.
+        let start = sup.windows.lock().unwrap().front.as_ref().unwrap().start;
+        fixtures::while_told(terminal.pid(), Some(start + 1), || sup.take_look(&settings, &second, 3.0));
+        assert!(sup.lowered[&job].shown.is_lowered());
+    }
+
+    #[test]
+    fn partial_scan_protects_a_job_of_the_active_terminal() {
+        foreground_job(false);
+    }
+
+    #[test]
+    fn partial_scan_protects_a_job_through_an_unsampled_shell() {
+        foreground_job(true);
+    }
+
+    fn zombie_watch(state: &std::path::Path, parent: sample::Proc, split: bool) {
+        let mut child = test_pid::waiting();
+        let pid = child.id();
+        drop(child.stdin.take());
+        // SAFETY: wait for our child without reaping it. waitid writes
+        // the result to the supplied siginfo_t.
+        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::uninit();
+        assert_eq!(unsafe { libc::waitid(libc::P_PID, pid, info.as_mut_ptr(), libc::WEXITED | libc::WNOWAIT) }, 0);
+        let start = began(pid as i32).unwrap().unwrap();
+        let zombie = sample::Proc { pid: pid as i32, ppid: parent.pid, start, state: 'Z', ..parent.clone() };
+        let (mut sup, alerts) = restart(state, parent.pid);
+        let mut settings = PerformanceSettings { priorities: false, watchdog: true, alerts: true, ..Default::default() };
+        let th = &mut settings.thresholds;
+        (th.zombie_least, th.zombie_count, th.zombie_minutes) = (1, 1, 0.5);
+        let (first, second) = if split { (partial([zombie]), partial([parent.clone()])) } else { (partial([parent.clone(), zombie]), partial([])) };
+        sup.take_look(&settings, &first, 0.0);
+        sup.take_look(&settings, &second, 10.0);
+        sup.take_look(&settings, &first, 20.0);
+        assert!(alerts.try_recv().is_err());
+        sup.take_look(&settings, if split { &second } else { &first }, 30.0);
+        assert!(child.wait().unwrap().success());
+        assert_eq!(alerts.try_iter().collect::<Vec<_>>(), [Some(parent.start)]);
+        assert!(sup.findings.contains_key(&(parent.pid, FindingKind::Zombies)));
+        sup.take_look(&settings, &partial([parent]), 40.0);
+        assert!(sup.zombies.is_empty());
+        assert!(sup.findings.is_empty());
+    }
+
+    #[test]
+    fn partial_scan_keeps_the_age_of_an_unreaped_child() {
+        with_urgent_process("partial_scan_keeps_the_age_of_an_unreaped_child", |state, p| zombie_watch(state, p, false));
+    }
+
+    #[test]
+    fn partial_scan_judges_a_parent_separately_from_its_zombie() {
+        with_urgent_process("partial_scan_judges_a_parent_separately_from_its_zombie", |state, p| zombie_watch(state, p, true));
+    }
+
+    #[test]
+    fn partial_scan_keeps_findings_without_repeating_the_log_or_alert() {
+        with_urgent_process("partial_scan_keeps_findings_without_repeating_the_log_or_alert", |state, p| {
+            let (mut sup, alerts) = restart(state, p.pid);
+            let mut settings = PerformanceSettings { priorities: false, watchdog: true, alerts: false, ..Default::default() };
+            let th = &mut settings.thresholds;
+            (th.memory_share, th.memory_available, th.memory_stall) = (1.0, 100.0, 0.0);
+            let mut large = p.clone();
+            large.sample.memory = sample::system(0.0).total;
+            let children = [(); 3].map(|_| fixtures::WaitingChild::start("cat"));
+            let [other, a, b] = children.each_ref().map(|child| {
+                let pid = child.id() as i32;
+                sample::Proc { pid, ppid: p.pid, start: began(pid).unwrap().unwrap(), ..p.clone() }
+            });
+            let high = partial([large, other.clone()]);
+            let missed = partial([a, b]);
+            let key = (p.pid, FindingKind::Memory);
+            sup.take_look(&settings, &high, 1.0);
+            // Give the original finding a distinct time even on a fast run.
+            sup.findings.get_mut(&key).unwrap().since = 123;
+            settings.alerts = true;
+            sup.take_look(&settings, &missed, 2.0);
+            assert_eq!(SupervisorState::read_from(state).urgent(), 1);
+            assert!(alerts.try_recv().is_err(), "only fresh evidence can trigger an alert");
+            for (t, look) in [(3.0, &high), (4.0, &missed), (5.0, &high)] {
+                sup.take_look(&settings, look, t);
+                assert_eq!(SupervisorState::read_from(state).findings[0].since, 123);
+            }
+            assert_eq!(alerts.try_iter().collect::<Vec<_>>(), [Some(p.start)]);
+            assert_eq!(sup.log.iter().filter(|e| e.text.starts_with(key.1.title())).count(), 1);
+            sup.take_look(&settings, &partial([p.clone()]), 6.0);
+            assert!(SupervisorState::read_from(state).findings.is_empty());
+            sup.take_look(&settings, &high, 7.0);
+            fixtures::while_told(p.pid, Some(p.start + 1), || sup.take_look(&settings, &missed, 8.0));
+            assert!(SupervisorState::read_from(state).findings.is_empty());
+            let mut other = other;
+            other.sample.memory = high.procs[0].sample.memory;
+            sup.take_look(&settings, &partial([other]), 9.0);
+            assert_eq!(SupervisorState::read_from(state).urgent(), 1);
+            drop(children);
+            sup.take_look(&settings, &partial([]), 10.0);
+            assert!(SupervisorState::read_from(state).findings.is_empty());
+        });
+    }
+
+    #[test]
+    fn bounded_look_spends_the_test_budget_only_on_its_own_processes() {
+        let dir = fixtures::scratch("olo-supervisor-look-");
+        let child = test_pid::waiting();
+        let pid = child.id() as i32;
+        let mut sup = supervisor_under(pid, "", &dir.path().join("state.json"));
+        sup.looker = sample::Looker::for_test(Some(1));
+        let look = sup.look(1.0);
+        assert!(test_pid::let_go(child).success());
+        assert_eq!(look.procs.iter().map(|p| p.pid).collect::<Vec<_>>(), [pid]);
+        assert!(!look.cut_short);
+    }
+
+    fn with_urgent_process(test: &str, check: impl FnOnce(&std::path::Path, sample::Proc)) {
+        let dir = fixtures::scratch("olo-supervisor-alert-");
+        let setup = |child: &mut std::process::Command| {
+            child.env("XDG_RUNTIME_DIR", dir.path()).env_remove("OLO_REAL_SESSION");
+        };
+        if olo_kit::lint::own_program_with(&format!("look_tests::{test}"), setup).is_some() {
+            return;
+        }
+        let pid = std::process::id() as i32;
+        let (name, start) = called(pid).unwrap().unwrap();
+        let p = sample::Proc { pid, ppid: 1, start, name, state: 'S', runs: Default::default(), sample: Default::default() };
+        check(&dir.path().join("state.json"), p);
+    }
+
+    fn memory_pressure(sup: &mut Supervisor, p: &sample::Proc, alerts: bool) {
+        let mut settings = PerformanceSettings { watchdog: true, priorities: false, alerts, ..Default::default() };
+        let th = &mut settings.thresholds;
+        (th.memory_share, th.memory_available, th.memory_stall) = (0.0, 100.0, 0.0);
+        sup.take_look(&settings, &sample::Look { procs: vec![p.clone()], ..Default::default() }, 1.0);
+    }
+
+    fn restart(state: &std::path::Path, pid: i32) -> (Supervisor, std::sync::mpsc::Receiver<Option<u64>>) {
+        let mut sup = supervisor_under(pid, "", state);
+        let (send, alerts) = std::sync::mpsc::channel();
+        sup.urgent = Box::new(move |f| send.send(f.start).unwrap());
+        sup.adopt();
+        (sup, alerts)
+    }
+
+    #[test]
+    fn alert_history_excludes_findings_saved_with_alerts_off() {
+        with_urgent_process("alert_history_excludes_findings_saved_with_alerts_off", |state, p| {
+            let (mut first, alerts) = restart(state, p.pid);
+            memory_pressure(&mut first, &p, false);
+            assert_eq!(SupervisorState::read_from(state).urgent(), 1);
+            assert!(alerts.try_recv().is_err());
+            drop(first);
+
+            let (mut next, alerts) = restart(state, p.pid);
+            memory_pressure(&mut next, &p, false);
+            memory_pressure(&mut next, &p, true);
+            memory_pressure(&mut next, &p, true);
+            assert_eq!(alerts.try_iter().collect::<Vec<_>>(), [Some(p.start)]);
+            // Only the alert history changed in the published state.
+            let (mut last, alerts) = restart(state, p.pid);
+            memory_pressure(&mut last, &p, true);
+            assert!(alerts.try_recv().is_err());
+        });
+    }
+
+    #[test]
+    fn alert_history_survives_a_restart_without_findings() {
+        with_urgent_process("alert_history_survives_a_restart_without_findings", |state, p| {
+            let (mut first, alerts) = restart(state, p.pid);
+            memory_pressure(&mut first, &p, true);
+            assert_eq!(alerts.try_recv().unwrap(), Some(p.start));
+            first.stand_down();
+            assert!(SupervisorState::read_from(state).findings.is_empty());
+            drop(first);
+
+            let (mut next, alerts) = restart(state, p.pid);
+            memory_pressure(&mut next, &p, true);
+            assert!(alerts.try_recv().is_err(), "asked again about the same process");
+        });
+    }
+
+    #[test]
+    fn alert_history_drops_ended_processes_but_keeps_unreadable_ones() {
+        with_urgent_process("alert_history_drops_ended_processes_but_keeps_unreadable_ones", |state, p| {
+            let (mut sup, alerts) = restart(state, p.pid);
+            memory_pressure(&mut sup, &p, true);
+            assert_eq!(alerts.try_recv().unwrap(), Some(p.start));
+            let missed = sample::Look { cut_short: true, ..Default::default() };
+            let settings = PerformanceSettings { priorities: false, ..Default::default() };
+            fixtures::while_told(p.pid, None, || sup.take_look(&settings, &missed, 2.0));
+            assert_eq!(sup.asked.len(), 1);
+            fixtures::while_told(p.pid, Some(p.start + 1), || sup.take_look(&settings, &missed, 3.0));
+            assert!(sup.asked.is_empty());
+            assert!(restart(state, p.pid).0.asked.is_empty());
+        });
+    }
+
+    #[test]
+    fn alert_history_starts_empty_on_an_upgrade_with_alerts_off() {
+        with_urgent_process("alert_history_starts_empty_on_an_upgrade_with_alerts_off", |state, p| {
+            memory_pressure(&mut supervisor_under(p.pid, "", state), &p, false);
+            // An older version saved the finding without an alert history.
+            SupervisorState::read_from(state).save_to(state).unwrap();
+
+            let mut next = supervisor_under(p.pid, "", state);
+            next.settings.lock().unwrap().alerts = false;
+            let (send, alerts) = std::sync::mpsc::channel();
+            next.urgent = Box::new(move |f| send.send(f.start).unwrap());
+            next.adopt();
+            memory_pressure(&mut next, &p, true);
+            assert_eq!(alerts.try_iter().collect::<Vec<_>>(), [Some(p.start)]);
+        });
+    }
+
+    #[test]
+    fn a_legacy_alert_does_not_silence_the_next_process_with_the_same_name() {
+        with_urgent_process("a_legacy_alert_does_not_silence_the_next_process_with_the_same_name", |state, mut p| {
+            memory_pressure(&mut supervisor_under(p.pid, "", state), &p, true);
+            let mut legacy = SupervisorState::read_from(state);
+            legacy.findings[0].start = None;
+            legacy.save_to(state).unwrap();
+
+            let (mut sup, alerts) = restart(state, p.pid);
+            memory_pressure(&mut sup, &p, true);
+            p.start += 1;
+            fixtures::while_told(p.pid, None, || memory_pressure(&mut sup, &p, true));
+            assert_eq!(sup.asked.len(), 1);
+            memory_pressure(&mut sup, &p, true);
+            assert_eq!(alerts.try_iter().collect::<Vec<_>>(), [Some(p.start)]);
+        });
     }
 
     /// A program called `name`, this one again, that starts a thread each
@@ -5105,12 +5516,7 @@ mod look_tests {
             let (alert, alerts) = std::sync::mpsc::channel();
             sup.urgent = Box::new(move |finding| alert.send(finding).unwrap());
             sup.adopt();
-            // (A look at a busy computer may end before it comes to this one.)
-            let guard = Instant::now() + fixtures::HANG_GUARD;
-            while sup.findings.is_empty() {
-                assert!(Instant::now() < guard, "hang guard waiting for a look to find {pid}");
-                sup.tick();
-            }
+            sup.tick();
             let told = SupervisorState::read_from(&state);
             assert_eq!(told.findings.iter().map(|f| (f.pid, f.start)).collect::<Vec<_>>(), [(pid, start)]);
             (told, alerts.try_recv().ok())

@@ -12,6 +12,7 @@
 use std::{collections::HashSet, fmt};
 
 use chrono::NaiveDate;
+use zeroize::Zeroize;
 
 use crate::{AddressFieldDetails, Item, ItemCategory, ItemCreateParams, ItemField, ItemFieldDetails, ItemFieldType, ItemSection, Website};
 
@@ -71,14 +72,21 @@ pub fn date(text: &str) -> Option<String> {
 /// can't be, for the person ("isn’t a month and year …"). Empty stays
 /// empty.
 pub fn normalized(kind: ItemFieldType, value: &str) -> Result<String, &'static str> {
+    Ok(replacement(kind, value)?.unwrap_or_else(|| value.to_owned()))
+}
+
+// Leave unchanged fields in place so normalizing a vault never makes a
+// second allocation for a password and drops the original unwiped.
+fn replacement(kind: ItemFieldType, value: &str) -> Result<Option<String>, &'static str> {
     if value.trim().is_empty() {
-        return Ok(String::new());
+        return Ok(Some(String::new()));
     }
-    match kind {
-        ItemFieldType::MonthYear => month_year(value).ok_or("isn’t a month and year, such as 08/2029"),
-        ItemFieldType::Date => date(value).ok_or("isn’t a date, such as 2029-08-31"),
-        _ => Ok(value.to_string()),
-    }
+    let value = match kind {
+        ItemFieldType::MonthYear => month_year(value).ok_or("isn’t a month and year, such as 08/2029")?,
+        ItemFieldType::Date => date(value).ok_or("isn’t a date, such as 2029-08-31")?,
+        _ => return Ok(None),
+    };
+    Ok(Some(value))
 }
 
 /// How the person knows a field: its label, else its id.
@@ -91,8 +99,12 @@ fn name(f: &ItemField) -> String {
 pub fn normalize(fields: &mut [ItemField]) -> Result<(), String> {
     let mut bad = None;
     for f in fields {
-        match normalized(f.field_type, &f.value) {
-            Ok(v) => f.value = v,
+        match replacement(f.field_type, &f.value) {
+            Ok(None) => {}
+            Ok(Some(value)) => {
+                f.value.zeroize();
+                f.value = value;
+            }
             Err(why) => {
                 bad.get_or_insert_with(|| format!("The {} {why}.", name(f)));
             }
@@ -132,6 +144,7 @@ pub fn for_core(fields: &[ItemField]) -> Vec<ItemField> {
         f.details = match f.field_type {
             ItemFieldType::Address => {
                 let a = address(f);
+                f.value.zeroize();
                 f.value = address_text(&a);
                 Some(ItemFieldDetails::Address(Some(a)))
             }
@@ -318,6 +331,27 @@ mod tests {
 
     fn field(kind: ItemFieldType, value: &str) -> ItemField {
         ItemField::new("f", "expiry date", kind, value)
+    }
+
+    #[test]
+    fn normalizing_keeps_unchanged_secrets_in_their_original_buffers() {
+        for kind in [ItemFieldType::Concealed, ItemFieldType::Totp, ItemFieldType::SshKey, ItemFieldType::CreditCardNumber] {
+            let mut fields = [field(kind, "  example value  "), field(ItemFieldType::MonthYear, "202908")];
+            let buffer = fields[0].value.as_ptr();
+            normalize(&mut fields).unwrap();
+            assert_eq!(fields[0].value, "  example value  ");
+            assert!(fields[0].value.as_ptr() == buffer, "normalization replaced an unchanged {kind:?} buffer");
+            assert_eq!(fields[1].value, "08/2029");
+        }
+    }
+
+    #[test]
+    fn normalizing_still_clears_blank_secrets_and_converts_fields_after_an_error() {
+        let mut fields = [field(ItemFieldType::Date, "invalid"), field(ItemFieldType::Concealed, " \t "), field(ItemFieldType::Date, "2029/8/1")];
+        assert!(normalize(&mut fields).is_err());
+        assert_eq!(fields[0].value, "invalid");
+        assert!(fields[1].value.is_empty());
+        assert_eq!(fields[2].value, "2029-08-01");
     }
 
     #[test]

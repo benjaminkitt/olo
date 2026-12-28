@@ -114,11 +114,12 @@ pub(crate) fn tip(tree: &TreeSummary, home: &str) -> String {
 /// A host's daemon for the window's tests of projects, on a socket of its own.
 #[cfg(test)]
 pub(crate) mod test_host {
-    use std::io::{BufRead, Write};
+    use std::io::{BufRead, Read, Write};
     use std::path::Path;
     use std::sync::{Arc, mpsc};
     use std::time::Duration;
 
+    use olo_armada_proto::files::{FILES_HEADER, FileAnswer, FileAsk, FileHeader};
     use olo_armada_proto::{DaemonStatus, Request, ResponseData, RpcEnvelope, RpcReply, TreeSummary};
     use olo_kit::{Cx, View, WindowHandle};
 
@@ -128,7 +129,8 @@ pub(crate) mod test_host {
     pub(crate) type Answer = Result<ResponseData, (String, String)>;
 
     /// The daemon on `sock`: each request answered by `answer`, and told, as asked, to what
-    /// it gives back. Its line of news is kept open, with nothing on it.
+    /// it gives back. Its line of news is kept open, with nothing on it. A file put is taken,
+    /// but for one named "refused…".
     pub(crate) fn serve(sock: &Path, answer: impl Fn(&Request) -> Answer + Send + Sync + 'static) -> mpsc::Receiver<Request> {
         serve_on(std::os::unix::net::UnixListener::bind(sock).unwrap(), answer)
     }
@@ -141,8 +143,22 @@ pub(crate) mod test_host {
                 let (tx, answer) = (tx.clone(), answer.clone());
                 std::thread::spawn(move || {
                     let mut out = stream.try_clone().unwrap();
-                    for line in std::io::BufReader::new(stream).lines() {
-                        let Ok(line) = line else { return };
+                    let mut from = std::io::BufReader::new(stream);
+                    loop {
+                        let mut line = String::new();
+                        if from.read_line(&mut line).map_or(true, |n| n == 0) {
+                            return;
+                        }
+                        if let Some(FileHeader { ask: FileAsk::Put { handle, name, size, .. }, .. }) = line.strip_prefix(FILES_HEADER).and_then(|header| serde_json::from_str(header).ok()) {
+                            let refused = name.starts_with("refused");
+                            let mut say = |answer: FileAnswer| drop(out.write_all(format!("{}\n", serde_json::to_string(&answer).unwrap()).as_bytes()));
+                            say(if refused { FileAnswer::refused("io", "the disk is full") } else { FileAnswer::go_on() });
+                            let _ = std::io::copy(&mut from.by_ref().take(size), &mut std::io::sink());
+                            if !refused {
+                                say(FileAnswer { path: Some(format!("/state/agents/{handle}/files/{name}")), ..FileAnswer::go_on() });
+                            }
+                            return;
+                        }
                         let Ok(env) = serde_json::from_str::<RpcEnvelope>(&line) else { continue };
                         let reply = match answer(&env.request) {
                             Ok(data) => RpcReply::ok(env.id, data),
@@ -250,8 +266,14 @@ pub(crate) mod test_host {
         }
     }
 
+    /// How much less of the window a page other than the agent's has beside the sidebar than
+    /// folded, its two sides together: `WINDOW_INSET` in from each, and folded `SPACING`, as
+    /// Section over it is.
+    pub(crate) const PAGE_EDGES: f32 = 2.0 * (olo_kit::metrics::WINDOW_INSET - olo_kit::metrics::SPACING);
+
     /// The Section menu replaces the sidebar on narrow windows. Compare
-    /// the same page with the sidebar hidden and beside it.
+    /// the same page with the sidebar hidden and beside it, as wide in both. (Not the
+    /// agent's page: any other stands [`PAGE_EDGES`] farther in beside the sidebar.)
     pub(crate) fn folded_and_not(
         window: &WindowHandle<crate::ArmadaApp>,
         found: impl Fn(&[olo_kit_base::commands::UiNode]) -> bool + Copy,
@@ -263,7 +285,7 @@ pub(crate) mod test_host {
             app.side_pane.set_collapsed(false);
             app.side_pane.width()
         });
-        let (unfolded, isnt) = drawn_at(window, width + side, found);
+        let (unfolded, isnt) = drawn_at(window, width + side + PAGE_EDGES, found);
         assert!(is && !isnt, "expected Section only at {width} with the sidebar hidden");
         (folded, unfolded)
     }
@@ -287,8 +309,8 @@ pub(crate) mod test_host {
         // beside the page, shown or not, and the page is the window's less the list.)
         ask(window, |app, _| app.side_pane.set_collapsed(true));
         for (page, what, shows) in probes {
-            // Status and Screens have the same gutters with either navigation layout.
-            let width = page + 2.0 * olo_kit::metrics::WINDOW_INSET;
+            // (Folded, every page has the same gutters.)
+            let width = page + 2.0 * olo_kit::metrics::SPACING;
             let (nodes, folded) = drawn_sized(window, width, height, |_| true);
             assert!(folded, "the tabs aren't folded with the page {page} wide: the language's names, and the counts, fold them no wider");
             let alone = ask(window, move |app, _| !matches!(app.side_pane.panes(width, crate::REST_MIN), olo_kit::widgets::Panes::Both(_)));

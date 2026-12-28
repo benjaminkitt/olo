@@ -58,6 +58,7 @@ pub struct Launch {
     argv: Vec<OsString>,
     /// The launcher's id: the scope it runs in is named for it.
     id: String,
+    otalk: bool,
 }
 
 impl Launch {
@@ -73,7 +74,7 @@ impl Launch {
             }
         };
         crate::open::check_ours_utf8_argv(&argv).ok()?;
-        Some(Launch { launcher: entry.name.clone(), action, argv, id: entry.id.clone() })
+        Some(Launch { launcher: entry.name.clone(), action, argv, id: entry.id.clone(), otalk: entry.is_otalk() })
     }
 
     /// What it runs, as a person reads a command line and as it is kept
@@ -99,6 +100,7 @@ impl Launch {
     /// Starts it, detached, in a scope of its own named for the launcher,
     /// never through a shell.
     pub fn start(&self) -> io::Result<()> {
+        crate::experimental::check_enabled(self.otalk)?;
         crate::open::spawn_app(&self.argv, &self.id)
     }
 
@@ -115,6 +117,7 @@ impl Launch {
     /// When `start` fails nothing is kept. A launch that started but
     /// couldn't be kept is logged: it asks again next time.
     pub fn start_allowed_in(&self, kept: &Path, start: impl FnOnce(&[OsString]) -> io::Result<()>) -> io::Result<()> {
+        crate::experimental::check_enabled(self.otalk)?;
         start(&self.argv)?;
         if let Err(e) = keep(kept, &self.shown()) {
             tracing::warn!("keeping the launch of {:?} as allowed in {}: {e}", self.launcher, kept.display());
@@ -145,7 +148,7 @@ impl Permissions {
     }
 
     pub fn allows(&self, command: &Launch) -> bool {
-        self.0.contains(&command.shown())
+        (!command.otalk || crate::experimental::otalk_enabled()) && self.0.contains(&command.shown())
     }
 }
 

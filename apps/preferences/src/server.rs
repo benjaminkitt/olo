@@ -12,13 +12,15 @@ use std::{
     time::Duration,
 };
 
-use olo_kit::{Messenger, Proxy};
+use olo_kit::{Messenger, Proxy, undo::Purpose};
 use olo_protocol::{Client, ClientError, Event, EventKind, OutputConfig, Reply, Request, Settings};
 
 use crate::{Msg, PanelMsg};
 
+pub const OTALK_IN_USE: &str = "Close all OTalk windows before turning off OTalk.";
+
 enum Out {
-    Settings(Box<Settings>),
+    Settings(Box<Settings>, Purpose),
     Output(String, OutputConfig, Option<Arc<()>>),
     Caffeinated(bool),
     Mode(olo_protocol::power_mode::Mode),
@@ -109,7 +111,7 @@ impl Server {
         std::thread::spawn(move || {
             while let Ok((out, _)) = rx.recv() {
                 let _ = match out {
-                    Out::Settings(settings) => sent.send(Some(*settings)),
+                    Out::Settings(settings, _) => sent.send(Some(*settings)),
                     Out::LoadKeyboardLayout => sent.send(None),
                     _ => Ok(()),
                 };
@@ -119,7 +121,11 @@ impl Server {
     }
 
     pub fn set_settings(&self, settings: Settings) {
-        self.queue(Out::Settings(Box::new(settings)));
+        self.set_settings_for(settings, Purpose::Do);
+    }
+
+    pub fn set_settings_for(&self, settings: Settings, purpose: Purpose) {
+        self.queue(Out::Settings(Box::new(settings), purpose));
     }
 
     /// Load the keyboard's layout again, as the settings have it.
@@ -177,11 +183,12 @@ impl Server {
 /// Whether `next` makes `out` pointless to send. Settings with another
 /// keyboard layout don't: app_server hears of every layout chosen. One it
 /// couldn't load, chosen again after another, looks like no choice at all
-/// where it never heard of the other.
+/// where it never heard of the other. Preserve an OTalk switch and its
+/// Undo or Redo so a refusal can restore the right command.
 fn supersedes(next: &Out, out: &Out) -> bool {
     let layout = |s: &Settings| (s.keyboard.layout.clone(), s.keyboard.variant.clone(), s.keyboard.options.clone(), s.keyboard.layout_from_computer);
     match (out, next) {
-        (Out::Settings(a), Out::Settings(b)) => layout(a) == layout(b),
+        (Out::Settings(a, pa), Out::Settings(b, pb)) => a.otalk_enabled == b.otalk_enabled && pa == pb && layout(a) == layout(b),
         (Out::KeyboardBacklight(_), Out::KeyboardBacklight(_)) => true,
         (Out::Brightness(a, _), Out::Brightness(b, _)) => a == b,
         _ => false,
@@ -191,6 +198,7 @@ fn supersedes(next: &Out, out: &Out) -> bool {
 /// app_server's reason stays in its own words until the window shows it.
 pub struct Refusal {
     pub reason: String,
+    pub purpose: Purpose,
     pub output: Option<String>,
     pub preview: Option<Arc<()>>,
 }
@@ -199,6 +207,7 @@ impl Refusal {
     pub fn text(&self) -> String {
         let reason = self.reason.as_str();
         match reason {
+            OTALK_IN_USE => return olo_kit::words::tr(OTALK_IN_USE).into(),
             "This power mode is unavailable" => return olo_kit::words::tr("This power mode is unavailable.").into(),
             "The power service has stopped" => return olo_kit::words::tr("The power service has stopped.").into(),
             _ => {}
@@ -260,8 +269,12 @@ impl Drop for Warning {
 
 fn send(client: &mut Option<Client>, out: Out) -> Option<Refusal> {
     let mut preview = None;
+    let mut purpose = Purpose::Do;
     let req = match out {
-        Out::Settings(settings) => Request::SetSettings { settings: *settings },
+        Out::Settings(settings, action) => {
+            purpose = action;
+            Request::SetSettings { settings: *settings }
+        }
         Out::Output(name, config, token) => {
             preview = token;
             Request::ConfigureOutput { name, config }
@@ -286,7 +299,7 @@ fn send(client: &mut Option<Client>, out: Out) -> Option<Refusal> {
                     Request::ConfigureOutput { name, .. } | Request::SetOutputBrightness { name, .. } => Some(name),
                     _ => None,
                 };
-                return Some(Refusal { reason, output, preview });
+                return Some(Refusal { reason, purpose, output, preview });
             }
             Err(e) => {
                 *client = None;
@@ -350,6 +363,17 @@ mod test_dir;
 
 #[cfg(test)]
 #[test]
+fn a_settings_import_cannot_replace_a_queued_otalk_choice() {
+    let request = |otalk_enabled| Out::Settings(Box::new(Settings { otalk_enabled, ..Settings::default() }), Purpose::Do);
+    let import = request(None);
+    for enabled in [true, false] {
+        assert!(!supersedes(&import, &request(Some(enabled))));
+    }
+    assert!(supersedes(&import, &request(None)));
+}
+
+#[cfg(test)]
+#[test]
 fn only_a_closed_connection_repeats_a_change() {
     use std::{
         io::{BufRead, BufReader, Write},
@@ -367,7 +391,9 @@ fn only_a_closed_connection_repeats_a_change() {
             .env("TMPDIR", home.path())
             .env("XDG_RUNTIME_DIR", home.path())
             .env("OLO_SOCKET", home.path().join("server"))
+            .env("OLO_DATA", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"))
             .env("OLO_TEST_PREFS_WRITER", "1")
+            .envs(["OLO_DATA", "CARGO_MANIFEST_DIR"].into_iter().filter_map(|key| Some((key, std::env::var_os(key)?))))
             .output()
             .unwrap();
         let report = String::from_utf8_lossy(&output.stdout);
@@ -393,6 +419,7 @@ fn only_a_closed_connection_repeats_a_change() {
                     Request::ConfigureOutput { config, .. } if config.enabled == Some(false) => ("off", Reply::Error { message: "DP-1 couldn't be switched off, so it stays on".into() }),
                     Request::ConfigureOutput { .. } => ("display", Reply::Error { message: "no output named DP-1".into() }),
                     Request::SetPowerMode { .. } => ("power", Reply::Error { message: "This power mode is unavailable".into() }),
+                    Request::SetSettings { settings } if !settings.otalk_enabled() => ("otalk", Reply::Error { message: OTALK_IN_USE.into() }),
                     Request::IdentifyOutputs if !seen.iter().any(|(_, s)| *s == "identify") => {
                         seen.push((connection, "identify"));
                         break;
@@ -418,6 +445,9 @@ fn only_a_closed_connection_repeats_a_change() {
     let (tx, warnings) = channel();
     let proxy = Proxy::new(move |message| {
         let Msg::Refused(refusal) = *message.downcast::<Msg>().unwrap() else { panic!("expected a warning") };
+        if refusal.reason == OTALK_IN_USE {
+            assert_eq!(refusal.purpose, Purpose::Undo);
+        }
         tx.send((refusal.text(), refusal.reason)).unwrap();
     });
     // With no pane left, the application must receive each warning once.
@@ -425,17 +455,19 @@ fn only_a_closed_connection_repeats_a_change() {
     writer.configure_output("DP-1", OutputConfig::default());
     writer.configure_output("DP-1", OutputConfig { enabled: Some(false), ..Default::default() });
     writer.set_mode(olo_protocol::power_mode::Mode::Performance);
+    writer.set_settings_for(Settings::default(), Purpose::Undo);
     writer.identify_outputs();
     writer.start_screen_saver();
     writer.set_caffeinated(true);
     drop(writer);
-    assert_eq!(server.join().unwrap(), [(0, "display"), (0, "off"), (0, "power"), (0, "identify"), (1, "identify"), (1, "saver"), (2, "done")]);
+    assert_eq!(server.join().unwrap(), [(0, "display"), (0, "off"), (0, "power"), (0, "otalk"), (0, "identify"), (1, "identify"), (1, "saver"), (2, "done")]);
     assert_eq!(
         warnings.iter().collect::<Vec<_>>(),
         [
             ("Bildschirm DP-1 ist nicht mehr verfügbar.".into(), "no output named DP-1".into()),
             ("Olo konnte DP-1 nicht ausschalten. Der Bildschirm ist noch an.".into(), "DP-1 couldn't be switched off, so it stays on".into()),
             ("Dieser Energiemodus ist nicht verfügbar.".into(), "This power mode is unavailable".into()),
+            ("Schließen Sie alle OTalk-Fenster, bevor Sie OTalk deaktivieren.".into(), OTALK_IN_USE.into()),
         ]
     );
 }

@@ -250,7 +250,7 @@ mod tests {
         // A late one, said; the next late ones within five seconds
         // counted, and told with the one said after that.
         let mut at = t0 + ms(100);
-        let mut late = |felt: &mut Felt<u32>, at: Instant| {
+        let late = |felt: &mut Felt<u32>, at: Instant| {
             felt.pressed(What::Click, 7, || "tracker".into(), None, at);
             felt.drew(&7, at + ms(150));
             felt.framed("DP-2");

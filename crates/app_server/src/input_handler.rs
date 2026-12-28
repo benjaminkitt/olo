@@ -24,6 +24,7 @@ use smithay::{
         tablet::{TabletDescriptor, TabletSeatTrait},
         touch::{DownEvent, UpEvent},
     },
+    output::Output,
     reexports::{wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1, wayland_server::protocol::wl_pointer},
     utils::{Logical, Point, SERIAL_COUNTER as SCOUNTER, Serial, Transform},
     wayland::{
@@ -39,8 +40,6 @@ use smithay::backend::input::AbsolutePositionEvent;
 /// screen being the pointer presses.
 const BTN_LEFT: u32 = 0x110;
 
-#[cfg(feature = "winit")]
-use smithay::output::Output;
 use tracing::{debug, error, info};
 
 use crate::state::Backend;
@@ -120,33 +119,38 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     pub(crate) fn keyboard_key_to_action<B: InputBackend>(&mut self, evt: B::KeyboardKeyEvent) -> KeyAction {
         let key = evt.key_code().raw().saturating_sub(8);
+        let pressed = evt.state() == KeyState::Pressed;
         // The power button: the computer's own does what Preferences ▸
         // Keyboard says (power_button.rs); another keyboard's power key,
         // nothing.
         if key == crate::power_button::KEY_POWER {
+            self.key_by_hand(pressed);
             if crate::power_button::built_in(evt.device().syspath().as_deref()) {
-                self.power_button(evt.state() == KeyState::Pressed);
+                self.power_button(pressed);
             }
             return KeyAction::None;
         }
-        // A security key's typing goes to nobody, but three touches in a
-        // row (security_key.rs).
+        // A security key's typing goes to nobody until enough touches come
+        // in a row (security_key.rs).
         if !self.security_key_ids.is_empty() && evt.device().usb_id().is_some_and(|id| self.security_key_ids.contains(&id)) {
-            let pressed = evt.state() == KeyState::Pressed;
-            let typing = self.settings.security.keys.three_touches_type;
-            if let Some(keys) = self.security_key_taps.feed(key, pressed, std::time::Instant::now(), typing) {
-                let time = Event::time(&evt);
-                for (k, p) in keys {
-                    let _ = self.physical_key(k, p, time);
-                }
+            let time = Event::time(&evt);
+            if self.security_key_taps.feed(&evt.device().id(), key, pressed, time, self.settings.security.keys.touches()) {
+                let _ = self.physical_key(key, pressed, time);
             }
             return KeyAction::None;
         }
+        self.key_by_hand(pressed);
         // An ASUS laptop's own keyboard: its display, camera and ASUS keys
         // (asus_keys.rs).
-        let pressed = evt.state() == KeyState::Pressed;
         let swap = &self.settings.keyboard.swap_alt_super;
-        let key = match self.asus_rows.route(|| evt.device().id(), key, pressed, Event::time(&evt).micros(), self.settings.keyboard.asus_display_key(), |key| as_swapped(swap, || evt.device().name(), key)) {
+        let key = match self.asus_rows.route(
+            || evt.device().id(),
+            key,
+            pressed,
+            Event::time(&evt).micros(),
+            self.settings.keyboard.asus_display_key(),
+            |key| as_swapped(swap, || evt.device().name(), key),
+        ) {
             crate::asus_keys::Route::Pass => key,
             crate::asus_keys::Route::Modifier(sent) => sent,
             crate::asus_keys::Route::Swallow => return KeyAction::None,
@@ -166,12 +170,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 return KeyAction::None;
             }
             crate::asus_keys::Route::Control => {
+                self.held_keys_used();
                 if !self.lock.locked() && !self.capture_tap(crate::asus_keys::KEY_PROG1) {
                     self.spawn_program("olo-preferences", &["power"]);
                 }
                 return KeyAction::None;
             }
             crate::asus_keys::Route::Camera => {
+                self.held_keys_used();
                 self.camera_key();
                 return KeyAction::None;
             }
@@ -190,6 +196,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let key = if let Some(route) = route {
             use crate::apple_keys::RowKey;
             let pressed = evt.state() == KeyState::Pressed;
+            if pressed && !matches!(route, RowKey::Key(_)) {
+                self.held_keys_used();
+            }
             if self.globe.feed(key, pressed, std::time::Instant::now()) && self.settings.keyboard.globe_emoji && !self.capture_tap(crate::power::keys::EMOJI_PICKER) {
                 self.spawn_program("olo-emoji-picker", &["--toggle"]);
             }
@@ -258,7 +267,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if modifier || !olo_protocol::Chord::known_key(key) || !(modified || crate::showing::shown_alone(key)) {
             return;
         }
-        let label = chord.label(self.settings.keyboard.profile.platform);
+        let label = chord.label_in(&self.settings.keyboard.profile);
         let at = self.pointer.current_location();
         if let Some(o) = self.space.output_under(at).next().or_else(|| self.space.outputs().next()).cloned() {
             crate::showing::chord(&o, label);
@@ -278,9 +287,53 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         captured
     }
 
-    /// A key from a device (or a test): map it (⌘, Caps Lock, …), act on
-    /// app_server's own chords and send the rest to the focused client.
+    /// Something was done that the keymap sees no key of (a click, a
+    /// finger or a pen put down, a scroll, a swipe or a pinch, a key Olo
+    /// takes for itself): the Hyper key, Super and Control, if held, were
+    /// held for it, and letting go of them is no tap.
+    pub fn held_keys_used(&mut self) {
+        self.hyper.used();
+        self.keymap.command_used();
+        self.keymap.ctrl_used();
+    }
+
+    /// A key from a device (or a test, or `PressKeys`): through the Hyper
+    /// key first (`hyper`), whose keys then go where a keyboard's go
+    /// (`typed_key`).
     fn physical_key(&mut self, key: u32, pressed: bool, time: InputTime) -> KeyAction {
+        let setting = self.settings.keyboard.profile.hyper;
+        if pressed && !self.hyper.held() && setting.key.code() == Some(key) {
+            // The keymap hears nothing of the Hyper key alone: Super or
+            // Control held for it would be a tap. (Its own tap is still
+            // one, so not `held_keys_used`. Pressed again while down, it
+            // does nothing.)
+            self.keymap.command_used();
+            self.keymap.ctrl_used();
+        }
+        let mut action = KeyAction::None;
+        for (k, p) in self.hyper.feed(key, pressed, std::time::Instant::now(), &setting) {
+            match self.typed_key(k, p, time) {
+                KeyAction::None => {}
+                a => action = a,
+            }
+        }
+        action
+    }
+
+    /// A key of an ordinary keyboard's, or the power button, starts the
+    /// count of a security key's touches again. (Not a program's virtual
+    /// keyboard: an agent at work may type through one between the person's
+    /// touches.)
+    fn key_by_hand(&mut self, pressed: bool) {
+        if pressed && !self.virtual_keyboard_typing() {
+            self.security_key_taps.interrupted();
+        }
+    }
+
+    /// A key as the keyboard gives it, after the Hyper key: map it (⌘,
+    /// Caps Lock, …), act on app_server's own chords and send the rest to
+    /// the focused client.
+    fn typed_key(&mut self, key: u32, pressed: bool, time: InputTime) -> KeyAction {
         self.keymap_for_key();
         // (Before anything looks for the key among the shortcuts, which are
         // on other keys in another layout.)
@@ -289,6 +342,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             && let Some(letters) = self.keymap.set_layout(keyboard.modifier_state().serialized.layout_effective as usize).cloned()
         {
             self.letters_changed(letters);
+        }
+        // (Volume Up and others below never reach the keymap: with Super
+        // held for one, letting go of Super opened the palette.)
+        if pressed && !olo_protocol::shortcuts::MODIFIER_KEYS.contains(&key) {
+            self.held_keys_used();
         }
         if pressed {
             crate::contacts::note_key();
@@ -357,10 +415,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let app = focused.as_ref().map(|w| w.app_id());
         if !self.app_chords.is_empty() {
             let id = app.as_deref().unwrap_or_default();
-            let local = olo_protocol::app_keys::LOCAL_CHORDS.contains(&id) && focused.as_ref().and_then(|w| w.wl_surface()).is_some_and(|surface| {
-                use smithay::wayland::{compositor, xdg_toplevel_tag::XdgToplevelTagSurfaceData};
-                compositor::with_states(&surface, |s| s.data_map.get::<XdgToplevelTagSurfaceData>().is_some_and(|d| d.tag().is_some_and(|t| t.split_whitespace().any(|t| t == olo_protocol::app_keys::LOCAL_CHORDS_TAG))))
-            });
+            let local = olo_protocol::app_keys::LOCAL_CHORDS.contains(&id)
+                && focused.as_ref().and_then(|w| w.wl_surface()).is_some_and(|surface| {
+                    use smithay::wayland::{compositor, xdg_toplevel_tag::XdgToplevelTagSurfaceData};
+                    compositor::with_states(&surface, |s| {
+                        s.data_map.get::<XdgToplevelTagSurfaceData>().is_some_and(|d| d.tag().is_some_and(|t| t.split_whitespace().any(|t| t == olo_protocol::app_keys::LOCAL_CHORDS_TAG)))
+                    })
+                });
             self.chord_focus(id, local);
         }
         let focus = app.as_deref().map_or(crate::keymap::Focus::Olo, |id| crate::keymap::Focus::of(id, &self.settings.keyboard.terminal_apps, &self.settings.keyboard.browser_apps));
@@ -1075,6 +1136,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
 
         let captured = self.keymap.captured();
+        let command = self.keymap.chord_now(0).cmd;
         // (A key that changes nothing by itself isn't followed to the
         // display: `felt`.)
         let mut alone = false;
@@ -1098,7 +1160,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 // so that we can decide on a release if the key
                 // should be forwarded to the client or not.
                 if let KeyState::Pressed = state {
-                    let action = process_keyboard_shortcut(*modifiers, keysym, captured);
+                    let action = process_keyboard_shortcut(*modifiers, keysym, captured, command);
 
                     if action.is_some() {
                         suppressed_keys.push(keysym);
@@ -1316,6 +1378,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     fn on_pointer_button<B: InputBackend>(&mut self, evt: B::PointerButtonEvent) {
+        if evt.state() == smithay::backend::input::ButtonState::Pressed {
+            self.security_key_taps.interrupted();
+        }
         self.pointer_button(&evt.device().id(), evt.button_code(), wl_pointer::ButtonState::from(evt.state()), evt.time());
     }
 
@@ -1347,6 +1412,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.stop_glide();
         if state == wl_pointer::ButtonState::Pressed {
             self.chord_let_go();
+            // A ⌘-click: letting go of ⌘ after isn't a tap of it. (Before
+            // anything below takes the press: the Hyper key's Escape went
+            // to the window picked in the Overview.)
+            self.held_keys_used();
         }
         let serial = SCOUNTER.next_serial();
         // A press held after its move ended (`HeldPress`) takes every
@@ -1388,8 +1457,6 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 self.keyboard_capture_soon();
             }
             self.snap_put_away();
-            // A ⌘-click: letting go of ⌘ after isn't a tap of it.
-            self.keymap.command_used();
             self.update_keyboard_focus(self.pointer.current_location(), serial);
             self.begin_press_drag(button, serial, device == TOUCH_POINTER_DEVICE);
         };
@@ -1450,6 +1517,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     fn on_gesture_pinch_update<B: InputBackend>(&mut self, evt: B::GesturePinchUpdateEvent) {
+        // (With "Pinch to zoom" off too: the fingers moved all the same.)
+        self.held_keys_used();
         if !self.pinching {
             return;
         }
@@ -1755,6 +1824,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     fn on_pointer_axis<B: InputBackend>(&mut self, evt: B::PointerAxisEvent) {
         // A held letter's accents go: the field may scroll from under them.
         self.accents_dismiss();
+        // (Fingers lifting from a touchpad end a scroll and turn nothing.)
+        if [input::Axis::Horizontal, input::Axis::Vertical].iter().any(|&axis| [evt.amount(axis), evt.amount_v120(axis)].into_iter().flatten().any(|by| by != 0.0)) {
+            self.held_keys_used();
+        }
         // Nothing under the overview scrolls.
         if self.overview.as_ref().is_some_and(|o| !o.leaving()) {
             return;
@@ -1824,8 +1897,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let k = self.settings.wheel_speed.clamp(0.25, 4.0);
         let (value, d) = if v != 0.0 { (v, v120) } else { (h, h120) };
         self.last_wheel = Some((olo_protocol::WheelNotch { value, v120: d.unwrap_or(0.0) as i32, speed: k, ..Default::default() }, std::time::Instant::now()));
-        let scale = |d: Option<f64>| d.map(|d| (d * k).round());
-        ((h * k, v * k), (scale(h120), scale(v120)))
+        let [x, y] = &mut self.wheel_axes;
+        let (h, h120) = x.scale(h, h120, k);
+        let (v, v120) = y.scale(v, v120, k);
+        ((h, v), (h120, v120))
     }
 
     /// Fingers back on the touchpad, a click or another scroll: a glide
@@ -1963,6 +2038,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     fn on_touch_down<B: InputBackend>(&mut self, device: &str, evt: B::TouchDownEvent) {
+        self.security_key_taps.interrupted();
         let Some((source, Some(output))) = self.touch_screens.device(device) else { return };
         if !self.touch_on(output) {
             return;
@@ -1994,6 +2070,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if self.touch_screens.contact(source, raw).is_some() {
             return;
         }
+        // (As a press does: `pointer_button`.)
+        self.held_keys_used();
         // A finger moving or resizing a window, or held after its move
         // ended: another reaches nothing, a window that takes touch or one
         // worked by the pointer. Never begun, its motion and lift go
@@ -2137,6 +2215,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         match route {
             Route::Pointer => self.move_touch_pointer(slot, at, time),
             Route::Native => {
+                // (What it does there, a scroll or a drag, is the window's
+                // to say.)
+                self.held_keys_used();
                 if let Some(handle) = self.seat.get_touch() {
                     let under = self.surface_under(at);
                     self.touch_sent = true;
@@ -2181,6 +2262,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                         }
                     }
                     self.touch_pointer = Some(tp);
+                    // (As a touchpad's scroll and pinch do. The middle
+                    // moves with either finger.)
+                    if (moved.x, moved.y) != (0.0, 0.0) {
+                        self.held_keys_used();
+                    }
                     if let TwoFingers::Pinch { apart: from } = tp.two {
                         let scale = apart(fingers[0].1, fingers[1].1) / from;
                         let pointer = self.pointer.clone();
@@ -2246,6 +2332,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let pen = (evt.device().id(), evt.tool());
         self.pens_down.retain(|down| *down != pen);
         if evt.tip_state() == TabletToolTipState::Down {
+            self.security_key_taps.interrupted();
+            self.held_keys_used();
             self.snap_put_away();
             self.pens_down.push(pen);
         }
@@ -2367,6 +2455,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // (A button it held down lifts no more: the device has gone.)
         let gone = device.id();
         self.buttons_gone(Some(&gone));
+        for held in self.security_key_taps.unplugged(&gone) {
+            let _ = self.physical_key(held, false, InputTime::now());
+        }
         for sent in self.asus_rows.remove(|| device.id()) {
             self.keymap.command_used();
             let _ = self.physical_key(sent, false, InputTime::now());
@@ -2486,8 +2577,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.pointer_track.note(std::time::Duration::from_micros(evt.time().micros()), pos);
         self.absolute_mouse_motion(pos, evt.time());
     }
+}
 
-    /// Input injected over IPC by UI tests.
+impl<BackendData: Backend> AnvilState<BackendData> {
     /// Take the next key as a shortcut (Preferences is recording one), for
     /// up to 30 s. Not while the screen is locked: it would be the first of
     /// the password.
@@ -2720,6 +2812,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             S::Wheel { dx, dy } => {
                 if dx != 0 || dy != 0 {
                     self.accents_dismiss();
+                    self.held_keys_used();
                 }
                 // As libinput reports a wheel: 15° and 120 a notch.
                 self.repoint();
@@ -2792,6 +2885,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 } else {
                     self.repoint();
                     self.accents_dismiss();
+                    self.held_keys_used();
                     let out = self.pacer.fingers(now, dx, dy);
                     self.send_paced(out);
                 }
@@ -2815,6 +2909,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// a taken chord's release, Twitcher) goes where `physical_key` sends
     /// it; the keys themselves the seat lets go of.
     pub(crate) fn release_every_key(&mut self) {
+        self.hyper.reset();
+        self.rescue_chord.reset();
         for out in self.keymap.reset() {
             match out {
                 crate::keymap::Out::Action(a) if !self.lock.locked() => self.keymap_action(a),
@@ -3167,6 +3263,9 @@ impl AnvilState<UdevData> {
 
     fn on_tablet_tool_axis<B: InputBackend>(&mut self, evt: B::TabletToolAxisEvent) {
         let tablet_seat = self.seat.tablet_seat();
+        if evt.wheel_has_changed() && evt.wheel_delta() != 0.0 {
+            self.held_keys_used();
+        }
 
         if let Some(pointer_location) = crate::touch_screens::fallback_output(self.space.outputs()).and_then(|output| self.touch_location_transformed(output, &evt)) {
             let pointer = self.pointer.clone();
@@ -3242,6 +3341,10 @@ impl AnvilState<UdevData> {
     }
 
     fn on_tablet_button<B: InputBackend>(&mut self, evt: B::TabletToolButtonEvent) {
+        if evt.button_state() == smithay::backend::input::ButtonState::Pressed {
+            self.security_key_taps.interrupted();
+            self.held_keys_used();
+        }
         let tool = self.seat.tablet_seat().get_tool(&evt.tool());
 
         if let Some(tool) = tool {
@@ -3368,13 +3471,22 @@ fn as_swapped(swap: &[String], name: impl FnOnce() -> String, key: u32) -> u32 {
     if !swap.is_empty() && matches!(key, 56 | 100 | 125 | 126) && swap.contains(&name()) { crate::keymap::swap_alt_super(key) } else { key }
 }
 
+/// The emergency exits: Ctrl+Alt+Backspace ends the session, and
+/// Ctrl+Alt+F1 to F12 switch to a text console.
+///
 /// `captured`: the window in front has captured the keyboard. It gets
 /// Ctrl+Alt+Backspace too, which many a guest system has a use for, and
 /// Olo keeps the switch to a text console.
-fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym, captured: bool) -> Option<KeyAction> {
-    // The ⌘ chords live in `keymap`; Super never reaches here as a command
-    // key, so these are only the emergency exits.
-    if modifiers.ctrl && modifiers.alt && keysym == Keysym::BackSpace && !captured {
+///
+/// `command`: ⌘ (the Super key) is held on the keyboard, and neither is an
+/// exit then. `modifiers` alone can't tell: a Mac profile passes ⌘ on as
+/// Ctrl, so ⌥⌘⌫, a Mac's Delete Immediately, ended the session. Nor can
+/// `command`: a virtual keyboard says which modifiers there are with no key
+/// of theirs down.
+fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym, captured: bool, command: bool) -> Option<KeyAction> {
+    if command || modifiers.logo {
+        None
+    } else if modifiers.ctrl && modifiers.alt && keysym == Keysym::BackSpace && !captured {
         Some(KeyAction::Quit)
     } else if (xkb::KEY_XF86Switch_VT_1..=xkb::KEY_XF86Switch_VT_12).contains(&keysym.raw()) {
         Some(KeyAction::VtSwitch((keysym.raw() - xkb::KEY_XF86Switch_VT_1 + 1) as i32))
@@ -3486,6 +3598,10 @@ mod deliverable_tests {
 pub(crate) mod touch_input_tests;
 
 #[cfg(all(test, feature = "udev"))]
+#[path = "held_key_tests.rs"]
+mod held_key_tests;
+
+#[cfg(all(test, feature = "udev"))]
 #[path = "bundle_input_tests.rs"]
 mod bundle_input_tests;
 
@@ -3512,6 +3628,10 @@ mod places_input_tests;
 #[cfg(all(test, feature = "udev"))]
 #[path = "press_drag_tests.rs"]
 mod press_drag_tests;
+
+#[cfg(all(test, feature = "udev"))]
+#[path = "opacity_tests.rs"]
+mod opacity_tests;
 
 #[cfg(all(test, feature = "udev"))]
 #[path = "places_ask_tests.rs"]

@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use olo_armada_proto::{AgentState, InboxItem, InboxKind, MessageEnvelope, PinInfo, PinPress, now_ms};
+use olo_armada_proto::{InboxItem, InboxKind, MessageEnvelope, PinInfo, PinPress, now_ms};
 
 use super::ArmadaEngine;
 use crate::db::StoredAgent;
@@ -22,19 +22,19 @@ use crate::db::StoredAgent;
 /// The most presses named in one reminder, before "and N more".
 const NAMED: usize = 5;
 
-/// Which agents may owe an answer to a press on their pins, by tree and handle: `true` once
-/// a press of theirs was given them, `false` once their pins were read and none is owed. One
-/// not here hasn't been read since the daemon started.
+/// Which agents may owe an answer to a press on their pins, or a reply to a person's message,
+/// by tree and handle: `true` once one was given them, `false` once what is kept was read and
+/// none is owed. One not here hasn't been read since the daemon started.
 #[derive(Default)]
 pub(crate) struct Owed(Mutex<HashMap<(String, String), bool>>);
 
 impl Owed {
-    fn set(&self, tree: &str, handle: &str, owed: bool) {
+    pub(super) fn set(&self, tree: &str, handle: &str, owed: bool) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).insert((tree.to_owned(), handle.to_owned()), owed);
     }
 
-    /// Whether `tree`/`handle`'s pins must be read: unknown since the start, or owed.
-    fn may(&self, tree: &str, handle: &str) -> bool {
+    /// Whether what `tree`/`handle` owes must be read: unknown since the start, or owed.
+    pub(super) fn may(&self, tree: &str, handle: &str) -> bool {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&(tree.to_owned(), handle.to_owned())).copied().unwrap_or(true)
     }
 }
@@ -114,14 +114,26 @@ impl ArmadaEngine {
         self.presses_owed.set(tree, handle, true);
     }
 
-    /// `agent`'s turn has ended, at rest: the presses on its pins it was given and left with
-    /// no answer, no word of work and its pin not set since, each marked reminded and told it
-    /// once, in one entry of the daemon's own words ([`InboxKind::PressUnanswered`]), given by
-    /// its roads as a message is. Its person's app then says the press hasn't been answered.
-    /// Nothing where it takes no such words (a program's terminal), nor where it isn't at rest.
-    pub(super) fn presses_unanswered(&self, agent: &StoredAgent) {
+    /// The presses on `agent`'s pins that wait on it for a word now, by id: as its turn is seen
+    /// to end, what it left ([`Self::turn_end`]).
+    pub(super) fn presses_left(&self, agent: &StoredAgent) -> Vec<String> {
         let (tree, handle) = (agent.manifest.tree_id.as_str(), agent.manifest.handle.as_str());
-        if !matches!(agent.state, AgentState::Idle | AgentState::Done) || !self.presses_owed.may(tree, handle) {
+        if !self.presses_owed.may(tree, handle) {
+            return Vec::new();
+        }
+        let pins = self.db.list_pins(tree).unwrap_or_default();
+        pins.iter().filter(|p| p.owner == handle).flat_map(presses_waiting).map(|p| p.id.clone()).collect()
+    }
+
+    /// `agent`'s turn has ended, at rest: the presses on its pins it was given and left
+    /// (`left`, as the end was first seen) with no answer, no word of work and its pin not set
+    /// since, each marked reminded and told it once, in one entry of the daemon's own words
+    /// ([`InboxKind::PressUnanswered`]), given by its roads as a message is, also where it has
+    /// begun on something else by now. Its person's app then says the press hasn't been
+    /// answered. Nothing where it takes no such words (a program's terminal).
+    pub(super) fn presses_unanswered(&self, agent: &StoredAgent, left: &[String]) {
+        let (tree, handle) = (agent.manifest.tree_id.as_str(), agent.manifest.handle.as_str());
+        if !self.presses_owed.may(tree, handle) {
             return;
         }
         if !self.takes_own_words(agent) {
@@ -132,10 +144,15 @@ impl ArmadaEngine {
         let held = self.pin_writes.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(pins) = self.db.list_pins(tree) else { return };
         let mut due: Vec<(String, String, String, String)> = Vec::new();
+        let mut since = false;
         for mut pin in pins.into_iter().filter(|p| p.owner == handle) {
             let changed = pin.updated_at.max(pin.data_updated_at);
             let mut marked = false;
             for press in pin.presses.iter_mut().filter(|p| owed(p, changed)) {
+                if !left.contains(&press.id) {
+                    since = true;
+                    continue;
+                }
                 press.reminded = Some(now);
                 due.push((pin.title.clone(), pin.name.clone(), press.action.clone(), press.by.clone()));
                 marked = true;
@@ -144,15 +161,21 @@ impl ArmadaEngine {
                 let _ = self.db.save_pin(&pin);
             }
         }
+        // (Each it left is reminded now, or has ended: one given since is its next turn's.)
+        self.presses_owed.set(tree, handle, since);
         drop(held);
-        // (Each owed press is reminded now, or has ended: none is owed till another is given.)
-        self.presses_owed.set(tree, handle, false);
         if due.is_empty() {
             return;
         }
         let _ = self.pins_told(tree);
-        let _ = self.keep_own_words(tree, handle, &unanswered_words(tree, &due), InboxKind::PressUnanswered);
+        let _ = self.keep_own_words_for(agent.clone(), &unanswered_words(tree, &due), InboxKind::PressUnanswered);
     }
+}
+
+/// The presses on `pin` that wait on its agent for a word ([`owed`]).
+fn presses_waiting(pin: &PinInfo) -> impl Iterator<Item = &PinPress> {
+    let changed = pin.updated_at.max(pin.data_updated_at);
+    pin.presses.iter().filter(move |p| owed(p, changed))
 }
 
 /// The reminder's words: each press by its pin, button and presser (five, then how many

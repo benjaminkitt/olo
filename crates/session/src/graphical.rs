@@ -323,7 +323,14 @@ pub(crate) fn unreachable(path: &Path) -> Option<(&Path, &'static str, std::io::
 /// start find our display.
 pub fn start() {
     let Some((config, data)) = homes() else { return };
-    let written = match write_files(&config, &data, &crate::runtime_dir()) {
+    // Seed the file associations and login items before a program can
+    // ask to open a document. Only the real session runs this worker.
+    if let Some(settings) = olo_kit_base::settings::current() {
+        olo_xdg::experimental::set_otalk_enabled(settings.otalk_enabled());
+    }
+    let written = write_files(&config, &data, &crate::runtime_dir());
+    follow_experiments(config, data);
+    let written = match written {
         Ok(w) => w,
         Err(e) => return log(format!("could not set up the graphical session: {e}")),
     };
@@ -346,6 +353,22 @@ pub fn start() {
         name_file_manager(bin, &crate::runtime_dir());
     }
     stop_gvfs();
+}
+
+fn follow_experiments(config: PathBuf, data: PathBuf) {
+    olo_kit_base::settings::watch_with_snapshot(move |settings, snapshot| {
+        let enabled = settings.otalk_enabled();
+        let changed = olo_xdg::experimental::set_otalk_enabled(enabled);
+        if snapshot || changed {
+            crate::skills::otalk(enabled);
+        }
+        if changed
+            && let Some(bin) = crate::exe().parent()
+            && let Err(e) = open_for_others(bin, &config, &data.join("applications"), &olo_xdg::open::choices_file_in(&config))
+        {
+            log(format!("could not update file associations for other programs: {e}"));
+        }
+    });
 }
 
 /// gvfs's daemons, started before the session (at login systemd starts

@@ -229,6 +229,7 @@ impl Lock {
                 self.error = Some(match e {
                     auth::AuthError::Denied(_) => olo_kit::words::tr("That password isn’t right.").into(),
                     told @ auth::AuthError::Told(..) => told.shown(olo_kit::words::tr("That password isn’t right.")),
+                    auth::AuthError::Asks(question) => olo_kit::tr!("Your password can’t be checked here, because this computer also asks “{}”.", question),
                     other => other.to_string(),
                 });
             }

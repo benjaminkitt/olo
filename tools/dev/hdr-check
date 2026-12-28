@@ -35,9 +35,9 @@ signal, not the sRGB picture screenshots are. Then checks, within a code:
                         SDR's white (more than 148); not compared with
                         a value (what a clip holds is its own).
 
-Build first: `cargo build --release -p app_server --bin olo-app-server
---example color_probe`, `cargo build --release -p olo-kit --example
-hdr_probe` and `cargo build --release -p olo-screenshot -p olo-screen`. Exits 1 on a mismatch.
+Build first: `jato dev build --release -p app_server --bin olo-app-server
+--example color_probe`, `jato dev build --release -p olo-kit --example
+hdr_probe` and `jato dev build --release -p olo-screenshot -p olo-screen`. Exits 1 on a mismatch.
 """
 
 import json
@@ -47,9 +47,11 @@ import sys
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 TSESSION = [sys.executable, os.path.join(ROOT, "tools/dev/tsession")]
-PROBE = os.path.join(ROOT, "target/release/examples/color_probe")
-KIT_PROBE = os.path.join(ROOT, "target/release/examples/hdr_probe")
+RELEASE = os.path.join(TARGET, "release")
+PROBE = os.path.join(RELEASE, "examples/color_probe")
+KIT_PROBE = os.path.join(RELEASE, "examples/hdr_probe")
 NAME = "hdrc"
 OUT = "/var/tmp/olo-hdr-check"
 
@@ -84,7 +86,7 @@ def most(img, n=4):
 
 def main():
     if not os.path.exists(PROBE) or not os.path.exists(KIT_PROBE):
-        sys.exit("build the probes first: cargo build --release -p app_server --example color_probe; cargo build --release -p olo-kit --example hdr_probe")
+        sys.exit("build the probes first: jato dev build --release -p app_server --example color_probe; jato dev build --release -p olo-kit --example hdr_probe")
     os.makedirs(OUT, exist_ok=True)
     ts("stop", NAME)
     ts("start", NAME, "1280x800", env={"OLO_HEADLESS_COLOR": "p3-hdr"})
@@ -167,12 +169,12 @@ def main():
             for (what, want), got in zip(wants, spots(srgb_img, srgb_img.size[0] / 1280 * 2)):
                 near(got, (want,) * 3, f"a screenshot: {what}")
             rec = os.path.join(OUT, "window.mp4")
-            out = ts("run", NAME, os.path.join(ROOT, "target/release/olo-screenshot"), "--record", "--seconds", "1.5", "--encoder", "cpu", "--window", str(w["id"]), "--to", rec).stdout.strip()
+            out = ts("run", NAME, os.path.join(RELEASE, "olo-screenshot"), "--record", "--seconds", "1.5", "--encoder", "cpu", "--window", str(w["id"]), "--to", rec).stdout.strip()
             pid = int(out.split()[-1]) if out else 0
             while pid and os.path.exists(f"/proc/{pid}"):
                 time.sleep(0.3)
             frame = os.path.join(OUT, "window.png")
-            subprocess.run([os.path.join(ROOT, "target/release/olo-screen"), "video-frame", rec, frame, "--at", "1.0"], capture_output=True)
+            subprocess.run([os.path.join(RELEASE, "olo-screen"), "video-frame", rec, frame, "--at", "1.0"], capture_output=True)
             if os.path.exists(frame):
                 from PIL import Image
 

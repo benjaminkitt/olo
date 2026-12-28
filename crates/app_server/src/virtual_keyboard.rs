@@ -175,6 +175,11 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
+    /// Whether the key being handled is a program's.
+    pub(crate) fn virtual_keyboard_typing(&self) -> bool {
+        self.virtual_keymaps.typing
+    }
+
     /// Whether the keymap on the seat is the person's.
     pub(crate) fn has_own_keymap(&self) -> bool {
         self.virtual_keymaps.on_seat.is_none()

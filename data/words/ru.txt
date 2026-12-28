@@ -139,8 +139,14 @@ other: Ещё {n}
 1 extent
 1 экстент
 
+1 ended job it asked for: its record and its log
+1 завершённое задание, которое он запрашивал: запись о нём и журнал
+
 1 failed
 1 сбой
+
+1 file on its pins: it goes (the pins stay)
+1 файл на его закрепах: он удаляется (закрепы остаются)
 
 1 hour
 1 час
@@ -148,11 +154,17 @@ other: Ещё {n}
 1 hour before
 За 1 час
 
+1 message it was never given, shown in Activity as not delivered
+1 сообщение, которое он так и не получил; в активности оно отмечено как недоставленное
+
 1 minute
 1 минута
 
 1 needs you
 1 ждёт вас
+
+1 of its pins stops updating itself: its source goes (the pin stays, as it is)
+1 его закреп больше не обновляется сам: источник удаляется (закреп остаётся как есть)
 
 1 request running
 1 запрос выполняется
@@ -297,6 +309,9 @@ other: Ещё {n}
 
 256 MB a screen
 256 MB на экран
+
+256-bit XChaCha20-Poly1305 + Argon2id across Passwords, Secrets, Token Manager, Preferences, and DiskBackup; SHA-512 release checksums.
+256-битный XChaCha20-Poly1305 и Argon2id в Passwords, Secrets, Token Manager, Настройках и DiskBackup; контрольные суммы SHA-512 для выпусков.
 
 26 weeks
 26 недель
@@ -471,6 +486,9 @@ A battery kept full wears faster: for a computer that's mostly plugged in.
 
 A board's lanes are the list's sections, one for each stage of the work, and last what's done. Drag to-dos between them.
 Каждый раздел списка — это колонка на доске для одного этапа работы. В последнюю колонку попадают выполненные задачи. Перетаскивайте задачи между колонками.
+
+A browser policy explicitly sets PostQuantumKeyAgreementEnabled to false, downgrading HTTPS connections in Chrome/Chromium to classical X25519. Writing Olo's managed policy restores ML-KEM hybrid TLS key exchange.
+Политика браузера задаёт PostQuantumKeyAgreementEnabled значение false, и соединения HTTPS в Chrome/Chromium используют только классический X25519. Управляемая политика Olo восстанавливает гибридный обмен ключами TLS с ML-KEM.
 
 A build of Olo is running. Olo upgrades once it finishes. Click to open Software Update.
 Идёт сборка Olo. Olo обновится, как только она завершится. Нажмите, чтобы открыть Обновление ПО.
@@ -654,6 +672,9 @@ A program that asks for more may have as many as this host’s own settings give
 
 A project needs a folder on the host.
 Проекту нужна папка на хосте.
+
+A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
+Запись уже идёт.\n\nOlo делает только одну запись за раз. Чтобы начать другую, сначала выберите «Остановить запись» в меню «Записать…».
 
 A red dot beside a window’s or a tab’s name says something there is unread.
 Красная точка рядом с именем окна или вкладки говорит, что там есть непрочитанное.
@@ -973,6 +994,9 @@ Add a Google Account…
 Add a Kind
 Добавить тип
 
+Add a Receiver…
+Добавить приёмник…
+
 Add a Second Key
 Добавить вторую клавишу
 
@@ -1036,8 +1060,14 @@ Added By
 Added by a busy line
 Дополнительная задержка под нагрузкой
 
+Added to menus
+Есть в меню
+
 Added turned off.
 Добавлено в выключенном состоянии.
+
+Added {}.
+{}: добавлено.
 
 Added “{}” to the Vault.
 «{}» добавлен в Сейф.
@@ -1240,11 +1270,11 @@ Agents stop being able to read it from the Vault, and an SSH key in it stops sig
 Agree
 Согласиться
 
-AirPlay
-AirPlay
+AirPlay & Chromecast
+AirPlay и Chromecast
 
-AirPlay Preferences…
-Настройки AirPlay…
+AirPlay & Chromecast Preferences…
+Настройки AirPlay и Chromecast…
 
 AirPlay Settings…
 Настройки AirPlay…
@@ -1410,6 +1440,9 @@ Allow {} to add “{}” to {}?
 
 Allow {} to change “{}” in {}?
 Разрешить {} изменить «{}» в {}?
+
+Allow {} to control this computer?
+Разрешить {} управлять компьютером?
 
 Allow {} to delete “{}” from {}?
 Разрешить {} удалить «{}» из {}?
@@ -1584,6 +1617,9 @@ Always light
 
 Always on Top
 Всегда сверху
+
+An SSH key uses a weak legacy algorithm
+Ключ SSH использует слабый устаревший алгоритм
 
 An account can answer again.
 Учётная запись снова может отвечать.
@@ -1872,6 +1908,9 @@ AppImages
 
 Appearance
 Внешний вид
+
+Apple AirPlay & AirPods BLE
+Apple AirPlay и AirPods (BLE)
 
 Apple {} GPU
 Apple {} GPU
@@ -3172,6 +3211,9 @@ Can’t sign in
 Cap unwritten data in memory
 Ограничить объём незаписанных данных в памяти
 
+Caps Lock
+Caps Lock
+
 Caps Lock is another Control key
 Использовать Caps Lock как ещё одну клавишу Control
 
@@ -3273,6 +3315,12 @@ Changed both here and in 1Password: 1Password’s version replaces it here, and 
 
 Changed by {} {}
 Изменил(а) {} {}
+
+Changed elsewhere to “{}”.
+Изменено в другом месте на «{}».
+
+Changed elsewhere while you were editing.
+Изменено в другом месте, пока вы редактировали.
 
 Changed elsewhere: Cancel to see it.
 Изменено в другом месте: нажмите «Отмена», чтобы увидеть.
@@ -3571,6 +3619,9 @@ Chosen outside dnf
 Chosen: {} takes it up at its next start.
 Выбрано: {} продолжит её при следующем запуске.
 
+Chrome Extensions (CRX3) & Telegram
+Расширения Chrome (CRX3) и Telegram
+
 Chrome Olo Starts
 Какой Chrome запускает Olo
 
@@ -3592,6 +3643,12 @@ Chrome couldn’t be put on the host. Screens work without it.
 Chrome holds it, as it may be harmful: keep it or delete it in Chrome’s Downloads.
 Chrome приостановил загрузку потенциально опасного файла. Сохранить или удалить его можно в списке загрузок Chrome.
 
+Chrome/Chromium already negotiates ML-KEM hybrid TLS by default; installing Olo's managed policy locks PostQuantumKeyAgreementEnabled on so it cannot silently turn off if an experiment flag resets.
+Chrome/Chromium уже по умолчанию согласует гибридный TLS с ML-KEM. Управляемая политика Olo закрепляет PostQuantumKeyAgreementEnabled, и он останется включён, даже если сбросится экспериментальный флаг.
+
+Chrome/Chromium post-quantum TLS policy isn't locked on
+Постквантовый TLS в Chrome/Chromium не закреплён
+
 Chrome: Bookmarks and History
 Chrome: закладки и история
 
@@ -3606,6 +3663,9 @@ Chrome: вкладки и окна
 
 Chrome: View
 Chrome: вид
+
+Chromecast
+Chromecast
 
 City or region
 Город или регион
@@ -3653,7 +3713,10 @@ Claude Code and Codex use their own sign-ins while it’s off. Nothing is resta
 Пока он выключен, Claude Code и Codex используют собственные входы. Ничего не перезапускается.
 
 Clean Up
-Очистить
+Упорядочить
+
+Clean Up All
+Упорядочить все
 
 Clean Up Microphone Sound
 Очистить звук микрофона
@@ -4543,6 +4606,9 @@ Couldn’t Paste the Picture
 Couldn’t Read Project
 Не удалось прочитать проект
 
+Couldn’t Read the Messages
+Не удалось прочитать сообщения
+
 Couldn’t Sign In to {}@{}
 Не удалось войти на {}@{}
 
@@ -5176,6 +5242,9 @@ Delete “{}” for good? Its attached files can’t come back.
 Delete “{}”? Edit ▸ Undo makes it again until Passwords locks.
 Удалить «{}»? Пока Passwords не заблокирован, запись можно вернуть командой «Правка ▸ Отменить».
 
+Deleted elsewhere. Add saves it as a new item.
+Удалено в другом месте. «Добавить» сохранит черновик как новую запись.
+
 Deleted in 1Password
 Удалено в 1Password
 
@@ -5407,8 +5476,11 @@ Discard
 Discard Recording
 Отбросить запись
 
-Discard the changes to this item?
-Отбросить изменения этой записи?
+Discard the changes to “{}”?
+Отбросить изменения записи «{}»?
+
+Discard the new item?
+Отбросить новую запись?
 
 Disconnect
 Отключиться
@@ -5605,6 +5677,9 @@ Documentation
 Documents
 Документы
 
+Does nothing
+Ничего не делает
+
 Does “{}” show this number?
 На устройстве «{}» показано это число?
 
@@ -5638,11 +5713,17 @@ Done.
 Done: {}
 Выполнено: {}
 
+Don’t Allow
+Запретить
+
 Don’t Cancel
 Не отменять
 
 Don’t Make It
 Не создавать
+
+Don’t Reply to {}
+Не отвечать {}
 
 Don’t Save
 Не сохранять
@@ -6067,6 +6148,9 @@ Emptying the Trash
 Enable Screen Saver
 Включить заставку
 
+Enable opportunistic DNS-over-TLS in systemd-resolved (optional).
+Включить DNS поверх TLS по возможности в systemd-resolved (необязательно).
+
 Enable systemd lingering for {}
 Включить linger systemd для {}
 
@@ -6081,6 +6165,9 @@ Encode on:
 
 Encrypt it with a passphrase
 Зашифровать парольной фразой
+
+Encrypted volume {} uses 128-bit effective symmetric strength (64-bit post-quantum Grover security). Back up with Olo DiskBackup first, then follow the Transition Wizard's offline AES-256-XTS re-encryption guide.
+Эффективная симметричная стойкость зашифрованного тома {} составляет 128 бит (64 бита против квантового алгоритма Гровера). Сначала сделайте копию в Olo DiskBackup, затем по инструкции помощника перехода перешифруйте том в AES-256-XTS, не подключая его.
 
 End
 Конец
@@ -6126,6 +6213,9 @@ Ends a turn going on; Codex’s windows reconnect.
 
 Ends:
 Окончание:
+
+Enforces strong ciphers and post-quantum ML-KEM / ML-DSA across OpenSSL, GnuTLS, NSS, and OpenSSH.
+Требует стойких шифров и постквантовых ML-KEM и ML-DSA в OpenSSL, GnuTLS, NSS и OpenSSH.
 
 English (Australia)
 Английский (Австралия)
@@ -6246,6 +6336,9 @@ Esc очищает поиск
 
 Esc closes
 Esc закрывает
+
+Escape
+Escape
 
 Ethernet
 Ethernet
@@ -6445,6 +6538,12 @@ Everything Else
 Everything else's brightness
 Яркость остального содержимого
 
+Everything in the one you choose is shown until you stop sharing.
+Всё содержимое выбранного будет показано, пока вы не прекратите общий доступ.
+
+Everything in the one you choose is shown.
+Будет показано всё содержимое выбранного.
+
 Everything it needs looked for, in {}.
 Проверено наличие всех нужных данных в {}.
 
@@ -6511,6 +6610,9 @@ Extensions
 Extensions:
 Расширения:
 
+External libsecret Apps (Chrome, Slack)
+Сторонние приложения с libsecret (Chrome, Slack)
+
 Extra High
 Очень высокий
 
@@ -6534,6 +6636,12 @@ Extreme
 
 FD
 FD
+
+FIDO2 / WebAuthn Passkeys
+Ключи доступа FIDO2 / WebAuthn
+
+FIPS 203 ML-KEM-1024 + HKDF-SHA-384 + 256-bit XChaCha20-Poly1305 on D-Bus between Olo’s own programs. Other apps use the Secret Service’s older encryption, or none if they ask for none.
+ML-KEM-1024 (FIPS 203), HKDF-SHA-384 и 256-битный XChaCha20-Poly1305 по D-Bus между программами Olo. Другие приложения используют более старое шифрование Secret Service или обходятся без него, если сами так просят.
 
 FOLDER
 ПАПКА
@@ -6679,6 +6787,9 @@ Fedora {} is out too: after this upgrade, the next.
 Fedora {} is out.
 Вышла Fedora {}.
 
+Fedora's DEFAULT policy already puts X25519MLKEM768, mlkem768x25519-sha256, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled, without breaking web compatibility. Click Ignore if you intentionally want FUTURE.
+Политика Fedora DEFAULT уже отдаёт приоритет X25519MLKEM768, mlkem768x25519-sha256, ML-DSA и 256-битным AEAD, отключает подписи SHA-1 и не мешает работе в вебе. Нажмите «Игнорировать», если выбрали FUTURE намеренно.
+
 Fedora’s list of releases couldn’t be read: {}
 Не удалось прочитать список выпусков Fedora: {}
 
@@ -6762,6 +6873,9 @@ Olo распознаёт файлы с этими расширениями ка�
 
 Files your agents send, pins they make, and what they need from you appear here.
 Здесь появляются файлы от ваших агентов, их закрепы и то, что им от вас нужно.
+
+Files: {}
+Файлы: {}
 
 File…
 Файл…
@@ -6916,6 +7030,21 @@ Fix in Olo Doctor…
 Fixed ({})
 Исправлено ({})
 
+Fixed by Apple hardware protocols (HomeKit HAP X25519/Ed25519 and AES-128 RPA, no encryption for a film file).
+Задано аппаратными протоколами Apple (HomeKit HAP с X25519/Ed25519 и RPA с AES-128, файл фильма не шифруется).
+
+Fixed by Apple hardware protocols (HomeKit HAP X25519/Ed25519 and AES-128 RPA, no encryption for a film file). A receiver from before AirPlay 2 has no encryption for a live screen either: others on the network could see what is played or shown on it.
+Задано аппаратными протоколами Apple (HomeKit HAP с X25519/Ed25519 и RPA с AES-128, файл фильма не шифруется). Приёмник до AirPlay 2 не шифрует и трансляцию экрана: другие в сети могут увидеть, что на нём воспроизводится или показывается.
+
+Fixed by CTAP2 hardware keys and WebAuthn ES256 relying parties (local Olo FIDO seal uses 256-bit XChaCha20-Poly1305).
+Задано аппаратными ключами CTAP2 и службами WebAuthn с ES256 (локальная печать FIDO в Olo использует 256-битный XChaCha20-Poly1305).
+
+Fixed by Chromium's CRX3 P-256 manifest format and Telegram's MTProto 2.0 servers.
+Задано форматом манифеста CRX3 с P-256 в Chromium и серверами MTProto 2.0 в Telegram.
+
+Fixed by Google's Cast protocol (TLS with a certificate the receiver signs itself, AES-128-CTR for a live screen, no encryption for a film file). Use a Chromecast only on a network you trust. Another device there could answer in its place and get what you play or show.
+Задано протоколом Google Cast (TLS с сертификатом, который приёмник подписывает сам, AES-128-CTR для трансляции экрана, файл фильма не шифруется). Используйте Chromecast только в сети, которой доверяете. Другое устройство в ней может ответить вместо него и получить то, что вы воспроизводите или показываете.
+
 Fleet
 Флот
 
@@ -7054,6 +7183,9 @@ For 4 Hours
 For 5 Minutes
 На 5 минут
 
+For AirPods, set this in Preferences ▸ AirPods.
+Для AirPods это настраивается в «Настройки ▸ AirPods».
+
 For Every Link
 Для всех соединений
 
@@ -7065,6 +7197,9 @@ For ever
 
 For finding out why
 Для выяснения причины
+
+For headphones that sense when you wear them. Music plays again when you put them back on.
+Для наушников, которые определяют, надеты ли они. Музыка продолжит играть, когда вы снова их наденете.
 
 For one agent, turn it on in Olo Rex Client’s Agents menu, or in a pane’s, a tab’s or an Activity row’s menu.
 Для одного агента включите это в меню «Агенты» Olo Rex Client или в меню панели, вкладки либо строки «Активности».
@@ -7117,8 +7252,14 @@ Forget My Model
 Forget Saved Group
 Забыть сохранённую группу
 
+Forgetting…
+Удаление…
+
 Forget…
 Забыть…
+
+Forgot {}: add it again to use it.
+{}: удалено. Чтобы использовать, добавьте снова.
 
 Forgot {}: pair with it again to use it.
 Сопряжение с {} удалено. Для использования выполните его заново.
@@ -7498,6 +7639,9 @@ Google
 Google (8.8.8.8)
 Google (8.8.8.8)
 
+Google Cast (Chromecast)
+Google Cast (Chromecast)
+
 Google Chrome
 Google Chrome
 
@@ -7774,6 +7918,9 @@ Hide Details
 Hide List
 Скрыть список
 
+Hide Messages
+Скрыть сообщения
+
 Hide Others
 Скрыть остальные
 
@@ -7942,6 +8089,15 @@ Humidity
 Humidity and pressure ({})
 Влажность и давление ({})
 
+Hybrid X25519MLKEM768 key exchange preferred first with 256-bit AES-256-GCM / ChaCha20-Poly1305.
+Приоритет у гибридного обмена ключами X25519MLKEM768 с 256-битным шифрованием AES-256-GCM или ChaCha20-Poly1305.
+
+Hybrid mlkem768x25519-sha256 and 256-bit AEAD ciphers preferred first, with non-blocking fallback and warning notifications for older hosts or keys.
+Приоритет у гибридного mlkem768x25519-sha256 и 256-битных шифров AEAD. Старые узлы и ключи продолжают работать, с предупреждением.
+
+Hyper key:
+Клавиша Hyper:
+
 I/O Pressure
 Нагрузка на ввод-вывод
 
@@ -7963,8 +8119,14 @@ Imported From
 Imported “{}” into the Vault without its {}.
 «{}» импортирован в Сейф без следующего: {}.
 
+Its attached files can’t come back.
+Вложения нельзя будет восстановить.
+
 Its menu needs you: slow response
 Его меню ждёт вас: медленный ответ
+
+Keep Mine
+Оставить моё
 
 Keep less scrollback on this computer?
 Хранить меньше истории прокрутки на этом компьютере?
@@ -8076,6 +8238,9 @@ Ignored ({})
 
 Image
 Изображение
+
+Immediately
+Сразу
 
 Immediately needs a small helper that only the administrator can install. Until it's installed, Immediately restarts or shuts down as Restart and Shut Down do.
 Для немедленного выключения нужна небольшая вспомогательная программа. Установить её может только администратор. Без неё немедленный перезапуск и выключение выполняются обычным способом.
@@ -8548,6 +8713,27 @@ It backs up once the computer is connected by a cable. {}. {}.
 It backs up once the computer is plugged in. {}. {}.
 Копирование начнётся при подключении компьютера к питанию. {}. {}.
 
+It can move the pointer and click as you do, until you stop it.
+Приложение сможет двигать указатель и щёлкать, как вы, пока вы его не остановите.
+
+It can move the pointer, click and touch the screen as you do, until you stop it.
+Приложение сможет двигать указатель, щёлкать и касаться экрана, как вы, пока вы его не остановите.
+
+It can touch the screen as you do, until you stop it.
+Приложение сможет касаться экрана, как вы, пока вы его не остановите.
+
+It can type and touch the screen as you do, until you stop it.
+Приложение сможет печатать и касаться экрана, как вы, пока вы его не остановите.
+
+It can type as you do, until you stop it.
+Приложение сможет печатать, как вы, пока вы его не остановите.
+
+It can type, move the pointer and click as you do, until you stop it.
+Приложение сможет печатать, двигать указатель и щёлкать, как вы, пока вы его не остановите.
+
+It can type, move the pointer, click and touch the screen as you do, until you stop it.
+Приложение сможет печатать, двигать указатель, щёлкать и касаться экрана, как вы, пока вы его не остановите.
+
 It can’t be stopped once it has started.
 После запуска операцию нельзя остановить.
 
@@ -8806,6 +8992,15 @@ Mail завершит работу, как только отправляемое
 Main display only
 Только главный экран
 
+Message Menu
+Меню сообщения
+
+Message to {}
+Сообщение для {}
+
+Menu key
+Клавиша меню
+
 Mirror Preview
 Зеркальный просмотр
 
@@ -8820,6 +9015,9 @@ Next Camera
 
 Next New Comment
 Следующий новый комментарий
+
+Next New Reply
+Следующий новый ответ
 
 Next Pin That Asks
 Следующий закреп с вопросом
@@ -8860,6 +9058,9 @@ Not delivered: {} have left the project
 Not delivered: {} is a command and takes no messages
 Не доставлено: {} — команда и сообщений не принимает
 
+Not saved: choose which “{}” to keep.
+Не сохранено: выберите, какое значение «{}» оставить.
+
 Not shown. Agents can sign in through SSH with it once it is shared.
 Не показывается. Агенты смогут входить с ним по SSH, когда к нему откроют доступ.
 
@@ -8871,6 +9072,18 @@ Not shown. Nothing uses it while Key Use is Disabled.
 
 Not shown. Only release signing uses it.
 Не показывается. Используется только для подписи выпусков.
+
+Not used: the item is no longer being edited.
+Не использовано: запись больше не редактируется.
+
+Not used: “{}” is no longer a password field.
+Не использовано: «{}» больше не поле пароля.
+
+Not used: “{}” is no longer an SSH key field.
+Не использовано: «{}» больше не поле ключа SSH.
+
+Not used: “{}” was removed elsewhere.
+Не использовано: поле «{}» удалено в другом месте.
 
 Olo Doctor sets up this key
 Olo Doctor настраивает эту клавишу
@@ -8941,6 +9154,9 @@ Public Key
 Reading fields…
 Чтение полей…
 
+Reading the messages…
+Чтение сообщений…
+
 Recorded Conversation · {}
 Записанная беседа · {}
 
@@ -8980,6 +9196,12 @@ Reply withheld
 Reply withheld by the provider
 Провайдер задержал ответ
 
+Replying to
+Ответ для
+
+Replying to {}: {}
+Ответ для {}: {}
+
 Reported Conversation · {}
 Указанная беседа · {}
 
@@ -9000,6 +9222,30 @@ Enter изменяет эти клавиши. Они возвращают кла
 
 Reveal
 Показать
+
+Right Alt
+Правый Alt
+
+Right Control
+Правый Control
+
+Right Ctrl
+Правый Ctrl
+
+Right Option (the Super key)
+Правый Option (клавиша Super)
+
+Right Windows key
+Правая клавиша Windows
+
+Right ⌃ Control
+Правый ⌃ Control
+
+Right ⌘ Command
+Правый ⌘ Command
+
+Right ⌥ Option
+Правый ⌥ Option
 
 Rotate automatically in tablet mode
 Автоматически поворачивать в режиме планшета
@@ -9034,6 +9280,12 @@ Setting up the Vault service…
 Share For
 Открыть доступ на
 
+Share Screen
+Показ экрана
+
+Share Screen and Control
+Показ экрана и управление
+
 Share with project’s agents
 Поделиться с агентами проекта
 
@@ -9043,8 +9295,17 @@ Show Comments
 Show Fewer
 Показать меньше
 
+Show Messages
+Показать сообщения
+
 Show Pins
 Показать закрепы
+
+Show in Activity
+Показать в активности
+
+Show in {}
+Показать в {}
 
 Show the pin
 Показать закреп
@@ -9055,14 +9316,32 @@ few: Показать ещё {n}
 many: Показать ещё {n}
 other: Показать ещё {n}
 
+Show {n} More Lines
+one: Показать ещё {n} строку
+few: Показать ещё {n} строки
+many: Показать ещё {n} строк
+other: Показать ещё {n} строки
+
 Start Recording
 Начать запись
 
 Take Photo
 Сделать фото
 
+Tapped alone:
+Одиночное нажатие:
+
 That camera isn’t connected.
 Эта камера не подключена.
+
+That message is archived, or the host no longer has it.
+Это сообщение в архиве, или его больше нет на хосте.
+
+The Hyper key (✦) includes Shift
+Клавиша Hyper (✦) включает Shift
+
+The Hyper key (✦) includes ⇧ Shift
+Клавиша Hyper (✦) включает ⇧ Shift
 
 The Vault service and its passwords and keys stay on this host.
 Служба сейфа, пароли и ключи останутся на этом хосте.
@@ -9169,6 +9448,9 @@ Update Olo on this computer to see this item’s other fields here.
 Update Olo on {} to see this item’s other fields here.
 Обновите Olo на {}, чтобы увидеть здесь остальные поля этого элемента.
 
+Use Saved
+Взять сохранённое
+
 Vault Details
 Подробности Сейфа
 
@@ -9202,6 +9484,9 @@ Write a comment…
 Your account can’t read {}.
 Ваша учётная запись не может прочитать {}.
 
+another app was in use
+использовалось другое приложение
+
 attachments
 вложения
 
@@ -9223,8 +9508,17 @@ can't record
 couldn’t read its attachment “{}”: {}
 не удалось прочитать вложение «{}»: {}
 
+last words in its terminal
+последние слова в его терминале
+
+new
+новое
+
 no windows open
 нет открытых окон
+
+reply to {}
+ответ для {}
 
 sections
 разделы
@@ -9313,6 +9607,12 @@ few: {n} совпадения
 many: {n} совпадений
 other: {n} совпадения
 
+{n} messages in this thread
+one: {n} сообщение в этой беседе
+few: {n} сообщения в этой беседе
+many: {n} сообщений в этой беседе
+other: {n} сообщения в этой беседе
+
 {n} new
 one: {n} новый
 few: {n} новых
@@ -9325,11 +9625,29 @@ few: {n} новых комментария
 many: {n} новых комментариев
 other: {n} нового комментария
 
+{n} new replies
+one: {n} новый ответ
+few: {n} новых ответа
+many: {n} новых ответов
+other: {n} нового ответа
+
+{n} new replies out of sight
+one: {n} новый ответ вне поля зрения
+few: {n} новых ответа вне поля зрения
+many: {n} новых ответов вне поля зрения
+other: {n} нового ответа вне поля зрения
+
 {n} pins changed since you last looked
 one: {n} закреп изменён с вашего последнего просмотра
 few: {n} закрепа изменено с вашего последнего просмотра
 many: {n} закрепов изменено с вашего последнего просмотра
 other: {n} закрепа изменено с вашего последнего просмотра
+
+{n} playing and shown on TVs. Click to pause or stop them.
+one: Трансляций на телевизоры: {n}. Нажмите, чтобы приостановить или остановить показ.
+few: Трансляций на телевизоры: {n}. Нажмите, чтобы приостановить или остановить показ.
+many: Трансляций на телевизоры: {n}. Нажмите, чтобы приостановить или остановить показ.
+other: Трансляций на телевизоры: {n}. Нажмите, чтобы приостановить или остановить показ.
 
 {n} updating
 one: {n} обновляется
@@ -10117,6 +10435,45 @@ few: {n} раскладки. Поиск находит и редкие.
 many: {n} раскладок. Поиск находит и редкие.
 other: {n} раскладки. Поиск находит и редкие.
 
+{} ended jobs it asked for: their records and their logs
+завершённые задания, которые он запрашивал ({}): записи о них и журналы
+
+{} files on its pins: they go (the pins stay)
+файлы на его закрепах ({}): они удаляются (закрепы остаются)
+
+{} is in the middle of a step
+{} посреди шага
+
+{} messages it was never given, shown in Activity as not delivered
+сообщения, которые он так и не получил ({}); в активности они отмечены как недоставленные
+
+{} of its pins stop updating themselves: their sources go (the pins stay, as they are)
+его закрепы, которые больше не обновляются сами ({}): их источники удаляются (закрепы остаются как есть)
+
+{} replied
+{}: ответ
+
+{} replied to {}: {}
+{} → {}, ответ: {}
+
+{} sent a message
+{}: новое сообщение
+
+{} sent {n} replies
+one: {}: {n} новый ответ
+few: {}: {n} новых ответа
+many: {}: {n} новых ответов
+other: {}: {n} нового ответа
+
+{} to {}
+{} → {}
+
+{} wrote to {}: {}
+{} → {}: {}
+
+{} → you: message
+{} → вы: сообщение
+
 {} is kept for Olo Rescue. Choose other keys.
 {} — клавиши Olo Rescue. Выберите другие.
 
@@ -10164,6 +10521,9 @@ Olo is set to English (US).
 
 Keep English (US)
 Оставить «Английская (США)»
+
+{}’s replies show here.
+Здесь появляются ответы {}.
 
 “Release keyboard capture” always needs keys. It still has {}.
 Команде «Освободить клавиатуру» всегда нужны клавиши. Остаётся {}.
@@ -10504,17 +10864,23 @@ Lock & presence
 Lock After
 Задержка блокировки
 
+Lock On Browser PQC
+Закрепить PQC в браузере
+
+Lock PostQuantumKeyAgreementEnabled on via managed browser policy (optional).
+Закрепить PostQuantumKeyAgreementEnabled управляемой политикой браузера (необязательно).
+
 Lock Screen
 Заблокировать экран
 
 Lock Terminal
 Заблокировать терминал
 
-Lock after
-Задержка блокировки
-
 Lock after idle for:
 Блокировать при бездействии через:
+
+Lock after the screen saver starts
+Блокировка после включения заставки
 
 Lock the Screen
 Заблокировать экран
@@ -10551,6 +10917,9 @@ Locked: write in the message bar below, or Unlock Terminal
 
 Locks
 Блокировки
+
+Locks after {} without use.
+Блокировка при бездействии: {}.
 
 Log Out
 Выйти
@@ -10647,6 +11016,9 @@ Looking for network devices…
 
 Looking for phones nearby…
 Поиск телефонов поблизости…
+
+Looking for receivers…
+Поиск приёмников…
 
 Looking for releases in {}…
 Поиск выпусков в {}…
@@ -10897,8 +11269,14 @@ Manage Rex Server…
 Open Token Manager…
 Открыть Token Manager…
 
+Open Transition Wizard…
+Открыть помощник перехода…
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Управляйте его учётными записями и службой в его окне. «Синхронизировать с рабочего стола…» там переносит ваши.
+
+Managed policy keeps PostQuantumKeyAgreementEnabled on for Chrome/Chromium.
+Управляемая политика держит PostQuantumKeyAgreementEnabled включённым в Chrome/Chromium.
 
 Manage…
 Управление…
@@ -11313,6 +11691,12 @@ Move Group to Window
 
 Move Here
 Переместить сюда
+
+Move Icon
+Переместить значок
+
+Move Icons
+Переместить значки
 
 Move Tab Left
 Переместить вкладку влево
@@ -11848,6 +12232,9 @@ Next window to the tile's right
 Next workspace
 Следующее рабочее пространство
 
+Next {}
+Следующая копия: {}
+
 Next {}.
 Следующая: {}.
 
@@ -11877,6 +12264,9 @@ No Agent Selected
 
 No Agent of {} Has a Screen
 Ни у одного агента проекта {} нет экрана
+
+No AirPlay receivers or Chromecasts answered on this network.
+В этой сети не ответил ни один приёмник AirPlay или Chromecast.
 
 No Conversation Yet
 Беседы пока нет
@@ -11980,8 +12370,8 @@ No Projects Yet
 No Pull Request
 Нет запроса на слияние
 
-No Receivers Paired
-Нет сопряжённых приёмников
+No Receivers Added
+Нет добавленных приёмников
 
 No Reminders
 Нет напоминаний
@@ -12058,8 +12448,11 @@ No agents
 No agents in this project.
 В этом проекте нет агентов.
 
-No answer came for the message to {} ({}): it may not have been sent, and what you wrote is back in its draft.
-На сообщение для {} не пришёл ответ ({}): возможно, оно не отправлено, а написанное вами снова в его черновике.
+The host didn’t confirm the message to {} ({}): it may not have been sent, and what you wrote is back in its draft.
+Хост не подтвердил сообщение для {} ({}): возможно, оно не отправлено, а написанное вами снова в его черновике.
+
+The host didn’t confirm the message to {} ({}): it may not have been sent.
+Хост не подтвердил сообщение для {} ({}): возможно, оно не отправлено.
 
 No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back.
 Приложения должны запрашивать доступ к записям. Выберите «Разрешать всегда», чтобы выдать постоянное разрешение. Его можно будет отозвать здесь.
@@ -12412,6 +12805,9 @@ Not a due: keep the words in its title
 Not a number
 Не число
 
+Not added
+Не добавлен
+
 Not all of it applied: {}.
 Часть настроек не применилась: {}.
 
@@ -12570,6 +12966,9 @@ Not saved: {}
 
 Not sent to {} at {}: {}
 Не отправлено {} в {}: {}
+
+Not sent. {}
+Не отправлено. {}
 
 Not sent: {}
 Не отправлено: {}
@@ -13147,6 +13546,12 @@ Olo Rex Client войдёт как {}@{}, как и при обычном под
 Olo Rex Client: Agents & Sessions
 Olo Rex Client: агенты и сеансы
 
+Olo Rex QUIC Host Link
+QUIC-соединение Olo Rex с узлом
+
+Olo Rex SSH Transport
+SSH-транспорт Olo Rex
+
 Olo Rex:
 Olo Rex:
 
@@ -13191,6 +13596,9 @@ Olo помещается в домашнюю папку учётной запи�
 
 Olo is put under the account’s home on the host, and nowhere else.
 Olo помещается в домашнюю папку учётной записи на хосте, и больше никуда.
+
+Olo is set to never lock by itself. You can change that in Screen Lock.
+Olo никогда не блокируется автоматически. Это можно изменить в разделе «Блокировка экрана».
 
 Olo is up to date (looked {}).
 Установлена актуальная версия Olo (проверено {}).
@@ -13257,6 +13665,9 @@ Olo обновляет свои навыки для агентов при каж
 
 Olo upgrades once the build finishes. Your windows stay open.
 Olo обновится, как только сборка завершится. Ваши окна останутся открытыми.
+
+Olo uses post-quantum encryption
+Olo использует постквантовое шифрование
 
 Olo will download it (about {} MB), install it and reload in place.
 Olo загрузит выпуск (около {} МБ), установит его и перезапустится на месте.
@@ -13381,9 +13792,6 @@ Olo’s windows change at once. Other programs take it as they next start, in th
 On
 Включено
 
-On AirPlay
-По AirPlay
-
 On All Workspaces
 Во всех пространствах
 
@@ -13392,6 +13800,9 @@ On Battery
 
 On Custom {}
 Свой режим {}
+
+On TV
+На телевизоре
 
 On This Computer
 На этом компьютере
@@ -13933,9 +14344,6 @@ Pair
 Pair a Device
 Создать пару с устройством
 
-Pair a Receiver…
-Создать пару с приёмником…
-
 Paired
 В паре
 
@@ -14254,6 +14662,9 @@ Pause Recording
 Pause Updates
 Приостановить обновления
 
+Pause music when you take your headphones off
+Приостанавливать музыку, когда вы снимаете наушники
+
 Paused
 Приостановлено
 
@@ -14401,6 +14812,9 @@ Playback
 Playback Speed
 Скорость воспроизведения
 
+Playing
+Воспроизводится
+
 Playing the original at {} s.
 Исходная запись: {} с.
 
@@ -14529,6 +14943,9 @@ Preferences
 
 Preferences…
 Настройки…
+
+Prefers ML-KEM, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled while staying compatible with 2048-bit public web certificates.
+Отдаёт приоритет ML-KEM, ML-DSA и 256-битным AEAD. Подписи SHA-1 отключены, а публичные веб-сертификаты на 2048 бит продолжают работать.
 
 Preparing Upload…
 Подготовка к загрузке…
@@ -14916,6 +15333,9 @@ Range
 
 Rate limited
 Слишком много запросов
+
+Re-enable PostQuantumKeyAgreementEnabled in Chrome/Chromium managed policies.
+Снова включить PostQuantumKeyAgreementEnabled в управляемых политиках Chrome/Chromium.
 
 Reach its local servers
 Подключаться к его локальным серверам
@@ -15958,9 +16378,6 @@ Run Again
 Run again
 Запущено снова
 
-Run module
-Запустить модуль
-
 Run on it with “olo-screen run”
 Запускать здесь через «olo-screen run»
 
@@ -16462,6 +16879,9 @@ Second:
 Secondary click (three: middle)
 Правая кнопка (три пальца — средняя)
 
+Secret Service & Keyring Prompts
+Secret Service и запросы связки ключей
+
 Section
 Раздел
 
@@ -16717,6 +17137,9 @@ Set Background
 Set Model
 Задать модель
 
+Set Policy to DEFAULT
+Установить политику DEFAULT
+
 Set Rex up there if it needs it
 Настроить Rex там при необходимости
 
@@ -16951,6 +17374,9 @@ Severity
 Shaping
 Ограничение трафика
 
+Shaping {}.
+Для {} действует ограничение трафика.
+
 Share
 Поделиться
 
@@ -17125,9 +17551,6 @@ Show Stopped
 Show Toolbars
 Показать панели инструментов
 
-Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on AirPlay. Play a film from Viewer or Tracker: Play On.
-В меню заголовка окна (правая кнопка мыши) или в его строке в Deskbar выберите «Показать по AirPlay». Для показа фильма выберите «Воспроизвести на» в Viewer или Tracker.
-
 Show banners for:
 Показывать баннеры:
 
@@ -17167,14 +17590,14 @@ Show its name
 Show its value
 Показывать значение
 
-Show on AirPlay
-Показать по AirPlay
-
 Show on All Workspaces
 Показать во всех пространствах
 
 Show on Status
 Открыть в Состоянии
+
+Show on TV
+Показать на телевизоре
 
 Show on all workspaces
 Показать во всех пространствах
@@ -17220,6 +17643,9 @@ Show what's used, not what's left
 
 Show:
 Показать:
+
+Showing
+Показывается
 
 Showing its code
 Показывается код
@@ -17692,6 +18118,9 @@ Start Terminal Here
 Start Test
 Начать тест
 
+Start after
+Включать через
+
 Start and Stop
 Запуск и остановка
 
@@ -17866,6 +18295,9 @@ Stop All
 Stop Controlling
 Отпустить управление
 
+Stop Deleting
+Остановить удаление
+
 Stop Ignoring
 Перестать игнорировать
 
@@ -17874,6 +18306,9 @@ Stop Process
 
 Stop Recording
 Остановить запись
+
+Stop Remote Control
+Прекратить удалённое управление
 
 Stop Saving
 Остановить сохранение
@@ -17890,6 +18325,9 @@ Stop Screen…
 Stop Sharing
 Прекратить общий доступ
 
+Stop Tidying
+Остановить уборку
+
 Stop Updating
 Прекратить обновление
 
@@ -17898,6 +18336,9 @@ Stop Updating…
 
 Stop Upload
 Остановить отправку
+
+Stop Validating
+Остановить проверку
 
 Stop and remove system olo-armadad.service
 Остановить и удалить системный olo-armadad.service
@@ -18034,6 +18475,9 @@ Stretch the charge and keep everyday work responsive.
 Stretch the remaining charge while keeping everyday work responsive.
 Продлить работу от батареи, сохранив отзывчивость в обычных задачах.
 
+Strict CNSA 2.0: ML-KEM-1024 key exchange, NIST FIPS 204 ML-DSA-87 certificates, AES-256-GCM-SHA384, and SHA-384 pinning.
+Строго по CNSA 2.0: обмен ключами ML-KEM-1024, сертификаты ML-DSA-87 (NIST FIPS 204), AES-256-GCM-SHA384 и закрепление по SHA-384.
+
 Strikeout
 Зачёркнутый
 
@@ -18166,6 +18610,9 @@ Switch the running daemon to the new build
 Switch to Battery Saver:
 Переходить на экономию заряда:
 
+Switch to DEFAULT
+Перейти на DEFAULT
+
 Switch to a woken program at once
 Сразу запускать пробуждённую программу
 
@@ -18223,8 +18670,26 @@ Syncing…
 System
 Система
 
+System DNS queries are sent unencrypted
+Системные запросы DNS отправляются без шифрования
+
+System DNS-over-TLS is enabled
+DNS поверх TLS включён в системе
+
 System Font
 Системный шрифт
+
+System crypto policy (FUTURE) blocks 2048-bit web certificates
+Системная политика шифрования (FUTURE) блокирует веб-сертификаты на 2048 бит
+
+System crypto policy ({}) disables post-quantum or strong encryption
+Системная политика шифрования ({}) отключает постквантовое или стойкое шифрование
+
+System crypto policy is {}
+Системная политика шифрования: {}
+
+System crypto policy is {} (post-quantum preferred)
+Системная политика шифрования: {} (приоритет у постквантовых алгоритмов)
 
 Systemd Linger:
 Linger systemd:
@@ -18856,6 +19321,9 @@ The device didn't connect.
 The disk is full.
 Диск заполнен.
 
+The displays turn off after {}, before the screen saver can lock the screen.
+Экраны выключаются раньше ({}), и заставка не успеет заблокировать экран.
+
 The displays' settings are Olo's own again, from when you leave Rescue.
 При выходе из режима восстановления экраны вернутся к настройкам Olo.
 
@@ -19105,6 +19573,12 @@ The menu, the running apps, the tray and the clock.
 The message to {} wasn’t sent ({}): what you wrote is back in its draft.
 Сообщение для {} не отправлено ({}): написанное вами снова в его черновике.
 
+The message to {} wasn’t sent ({}).
+Сообщение для {} не отправлено ({}).
+
+What you wrote now goes to {}.
+Теперь то, что вы написали, уйдёт агенту {}.
+
 The message wasn’t given to {} ({}): what you wrote is back in its draft.
 Сообщение не передано {} ({}): написанное вами снова в его черновике.
 
@@ -19134,6 +19608,15 @@ The move was given up
 
 The network couldn't be asked for receivers.
 Не удалось найти приёмники в сети.
+
+The network couldn't be forgotten.
+Не удалось забыть сеть.
+
+The network couldn't be joined.
+Не удалось присоединиться к сети.
+
+The network couldn't be left.
+Не удалось отключиться от сети.
 
 The network failed.
 Сбой сети.
@@ -19194,9 +19677,6 @@ The packages can’t be read
 
 The pad clicks at {}/{} (all contacts together); with a palm on it, Olo counts the click only if the fingers press that hard alone.
 Панель регистрирует щелчок при суммарном давлении {}/{}. Если на ней лежит ладонь, для щелчка нужно достичь этого давления одними пальцами.
-
-The pairing with {} couldn't be forgotten: {}.
-Не удалось удалить сопряжение с {}: {}.
 
 The password couldn’t be kept in the keyring ({}).
 Не удалось сохранить пароль в связке ключей ({}).
@@ -19510,6 +19990,9 @@ There are no links to shape.
 There are no network interfaces.
 Нет сетевых интерфейсов.
 
+There is no active window to record.\n\nOpen or click the window you want to record, then choose Record Active Window again.
+Нет активного окна для записи.\n\nОткройте окно, которое хотите записать, или нажмите на него, затем снова выберите «Записать активное окно».
+
 There is no journal for this user to read (in /var/log/journal or /run/log/journal).
 В /var/log/journal и /run/log/journal нет журнала, доступного этому пользователю.
 
@@ -19696,14 +20179,17 @@ This computer has no Bluetooth.
 This computer has no battery.
 В этом компьютере нет батареи.
 
-This computer is “{}” to AirPlay receivers.
-Приёмники AirPlay видят компьютер под именем «{}».
+This computer is “{}” to receivers.
+Приёмники видят компьютер под именем «{}».
 
 This computer is “{}”.
 Имя этого компьютера — «{}».
 
 This computer runs Fedora {}.
 На этом компьютере установлена Fedora {}.
+
+This computer uses Fedora's FUTURE crypto policy, which enforces OpenSSL @SECLEVEL=3 (3072-bit RSA minimum) and breaks everyday sites and tools that still serve 2048-bit TLS certificates (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
+На этом компьютере действует политика шифрования Fedora FUTURE. Она требует OpenSSL @SECLEVEL=3 (RSA не менее 3072 бит) и блокирует привычные сайты и инструменты, у которых ещё есть TLS-сертификаты на 2048 бит (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
 
 This computer's sensor sees when someone is in front of it.
 Датчик компьютера определяет, есть ли перед ним человек.
@@ -19888,6 +20374,9 @@ Olo Agent Armada на этом хосте старее: показаны тол�
 This host’s Olo Agent Armada is older: to send files with a message, update it with {}.
 Olo Agent Armada на этом хосте старее: чтобы отправлять файлы с сообщением, обновите его через {}.
 
+This host’s Olo Agent Armada is older: to send this as a reply, update it with {}. To send it as a message, close the reply.
+Olo Agent Armada на этом хосте старее: чтобы отправить это как ответ, обновите его через {}. Чтобы отправить это как сообщение, закройте ответ.
+
 This host’s Olo Agent Armada is older: update it to see its files.
 Olo Agent Armada на этом хосте устарел: обновите его, чтобы увидеть файлы.
 
@@ -20055,9 +20544,6 @@ Three fingers
 
 Three months
 Три месяца
-
-Three touches type a code
-Три касания вводят код
 
 Throttled
 Скорость ограничена
@@ -21553,6 +22039,9 @@ Vault:
 Vaults
 Сейфы
 
+Vaults, Backups & Releases
+Хранилища, резервные копии и выпуски
+
 Verify Olo Agent Armada is completely removed
 Проверить, что Olo Agent Armada полностью удалён
 
@@ -22141,6 +22630,9 @@ Why misses missed
 Wi-Fi
 Wi-Fi
 
+Wi-Fi couldn't be turned on or off.
+Не удалось включить или выключить Wi-Fi.
+
 Wi-Fi networks
 Сети Wi-Fi
 
@@ -22576,6 +23068,9 @@ Your palm over the left edge
 Your palm over the right edge
 Ладонь над правым краем
 
+Your password can’t be checked here, because this computer also asks “{}”.
+Здесь нельзя проверить пароль, потому что компьютер запрашивает ещё и «{}».
+
 Your password couldn’t be checked ({}).
 Не удалось проверить пароль ({}).
 
@@ -22984,6 +23479,9 @@ couldn’t be opened
 couldn’t start: {}
 не удалось запустить: {}
 
+creating SSH key: {}
+не удалось создать ключ SSH: {}
+
 daemon error
 ошибка демона
 
@@ -23037,6 +23535,15 @@ earlier lines not shown
 
 empty
 пусто
+
+encoding private key: {}
+не удалось закодировать закрытый ключ: {}
+
+encoding public key: {}
+не удалось закодировать открытый ключ: {}
+
+encrypting SSH key with passphrase: {}
+не удалось зашифровать ключ SSH парольной фразой: {}
 
 ended by signal {}
 завершено сигналом {}
@@ -23296,8 +23803,17 @@ its clock up to {} MHz
 its disk has {}
 на диске {}
 
+its folder of the daemon’s
+его папка у демона
+
+its history in Activity, with its messages and replies, until the project’s retention deletes them
+его история в активности вместе с сообщениями и ответами: она удаляется по истечении срока хранения в проекте
+
 its host answered something else
 хост ответил что-то другое
+
+its jobs’ logs (jobs)
+журналы его заданий (jobs)
 
 its key couldn’t be read
 не удалось прочитать его ключ
@@ -23305,8 +23821,17 @@ its key couldn’t be read
 its ports: {}
 порты: {}
 
+its record: its settings and what was shared with it
+запись об агенте: его настройки и всё, чем с ним поделились
+
 its record isn’t there
 её записи нет
+
+its rules, as its harness is given them (rules)
+его правила в том виде, в каком их получает его программа (rules)
+
+its screens’ state: their browsers’ profiles, sign-ins among them (xdg-state)
+состояние его экранов: профили их браузеров, включая входы (xdg-state)
 
 its session has ended.
 сеанс завершён.
@@ -23314,11 +23839,17 @@ its session has ended.
 its shells have all ended
 все оболочки завершены
 
+its temporary folder
+его временная папка
+
 its turn
 своей очереди
 
 its updates are failing
 обновления не удаются
+
+its working folder, {}, and all in it
+его рабочая папка, {}, и всё, что в ней
 
 it’s a link, and its name comes from the launcher it leads to
 это ссылка, и её имя берётся из ярлыка запуска, на который она указывает
@@ -23914,6 +24445,12 @@ sudo без пароля · осталось {} мин · до {}
 systemd is required on the target host
 На целевом хосте нужен systemd
 
+systemd-resolved currently sends DNS lookups in plaintext UDP/53. Opportunistic DNS-over-TLS upgrades queries to TLS whenever your resolver supports it and falls back on captive portals and LAN DNS (note: a few routers that silently drop port 853 can add a brief initial delay before fallback).
+Сейчас systemd-resolved отправляет запросы DNS открытым текстом через UDP/53. В режиме «по возможности» он переходит на TLS, если ваш DNS-сервер это поддерживает, и возвращается к открытому тексту на страницах входа в сеть и с DNS локальной сети. (Некоторые маршрутизаторы молча отбрасывают порт 853. Тогда в начале возможна короткая задержка.)
+
+systemd-resolved encrypts DNS queries over TLS when supported by your resolver.
+systemd-resolved шифрует запросы DNS с помощью TLS, если ваш DNS-сервер это поддерживает.
+
 tags
 метки
 
@@ -23985,6 +24522,9 @@ the desktop stays with its display
 
 the fans {}{}
 вентиляторы {}{}
+
+the files put for it to read (files)
+файлы, оставленные ему для чтения (files)
 
 the host answered something else than the item
 хост ответил не элементом, а чем-то другим
@@ -24088,6 +24628,9 @@ the package {}
 the phone didn't take it: {}
 телефон не принял данные: {}
 
+the pictures of pins drawn for it (pins)
+изображения закрепов, нарисованные для него (pins)
+
 the power profiles daemon, through {}
 служба профилей питания через {}
 
@@ -24135,6 +24678,15 @@ the unfinished backup
 
 the window server
 оконный сервер
+
+the ~/.ssh of its own an older build gave it (ssh)
+его собственный ~/.ssh, созданный старой версией (ssh)
+
+the ~/.ssh of its own an older build gave it, with 1 private key (ssh)
+его собственный ~/.ssh, созданный старой версией, с 1 закрытым ключом (ssh)
+
+the ~/.ssh of its own an older build gave it, with {} private keys (ssh)
+его собственный ~/.ssh, созданный старой версией (закрытых ключей: {}) (ssh)
 
 the {} didn't get going: {}
 не удалось запустить {}: {}
@@ -24349,6 +24901,9 @@ what came isn’t what was sent (its SHA-256 differs)
 what holds it back
 что его замедляет
 
+what {} keeps of its own in the account’s home (its conversations among it)
+то, что {} сам хранит в домашней папке учётной записи (включая его беседы)
+
 when it yields
 когда уступает
 
@@ -24456,6 +25011,12 @@ one: {n} ключ SSH
 few: {n} ключа SSH
 many: {n} ключей SSH
 other: {n} ключа SSH
+
+{n} SSH keys use weak legacy algorithms
+one: {n} ключ SSH использует слабый устаревший алгоритм
+few: {n} ключа SSH используют слабые устаревшие алгоритмы
+many: {n} ключей SSH используют слабые устаревшие алгоритмы
+other: {n} ключа SSH используют слабые устаревшие алгоритмы
 
 {n} Screens Selected
 one: Выбран {n} экран
@@ -24697,11 +25258,11 @@ few: {n} файла к копированию
 many: {n} файлов к копированию
 other: {n} файла к копированию
 
-{n} films playing on AirPlay receivers. Click to pause or stop them.
-one: На приёмниках AirPlay воспроизводится видео: {n}. Нажмите, чтобы приостановить или остановить показ.
-few: На приёмниках AirPlay воспроизводится видео: {n}. Нажмите, чтобы приостановить или остановить показ.
-many: На приёмниках AirPlay воспроизводится видео: {n}. Нажмите, чтобы приостановить или остановить показ.
-other: На приёмниках AirPlay воспроизводится видео: {n}. Нажмите, чтобы приостановить или остановить показ.
+{n} films playing on TVs. Click to pause or stop them.
+one: На телевизорах воспроизводится видео: {n}. Нажмите, чтобы приостановить или остановить показ.
+few: На телевизорах воспроизводится видео: {n}. Нажмите, чтобы приостановить или остановить показ.
+many: На телевизорах воспроизводится видео: {n}. Нажмите, чтобы приостановить или остановить показ.
+other: На телевизорах воспроизводится видео: {n}. Нажмите, чтобы приостановить или остановить показ.
 
 {n} folder programs
 one: {n} программа папки
@@ -24994,12 +25555,6 @@ few: {n} закрепа ждут вашего ответа
 many: {n} закрепов ждут вашего ответа
 other: {n} закрепа ждут вашего ответа
 
-{n} playing and shown on AirPlay receivers. Click to pause or stop them.
-one: Трансляций на приёмники AirPlay: {n}. Нажмите, чтобы приостановить или остановить показ.
-few: Трансляций на приёмники AirPlay: {n}. Нажмите, чтобы приостановить или остановить показ.
-many: Трансляций на приёмники AirPlay: {n}. Нажмите, чтобы приостановить или остановить показ.
-other: Трансляций на приёмники AirPlay: {n}. Нажмите, чтобы приостановить или остановить показ.
-
 {n} ports forwarded here.
 one: Сюда перенаправлен {n} порт.
 few: Сюда перенаправлено {n} порта.
@@ -25102,11 +25657,11 @@ few: Перезагружено {n} экрана.
 many: Перезагружено {n} экранов.
 other: Перезагружено {n} экрана.
 
-{n} screens shown on AirPlay receivers. Click to pause or stop them.
-one: На приёмниках AirPlay виден {n} экран. Нажмите, чтобы приостановить или остановить показ.
-few: На приёмниках AirPlay видны {n} экрана. Нажмите, чтобы приостановить или остановить показ.
-many: На приёмниках AirPlay видно {n} экранов. Нажмите, чтобы приостановить или остановить показ.
-other: Экранов на приёмниках AirPlay: {n}. Нажмите, чтобы приостановить или остановить показ.
+{n} screens shown on TVs. Click to pause or stop them.
+one: На телевизорах виден {n} экран. Нажмите, чтобы приостановить или остановить показ.
+few: На телевизорах видны {n} экрана. Нажмите, чтобы приостановить или остановить показ.
+many: На телевизорах видно {n} экранов. Нажмите, чтобы приостановить или остановить показ.
+other: Экранов на телевизорах: {n}. Нажмите, чтобы приостановить или остановить показ.
 
 {n} seconds
 one: {n} секунда
@@ -25423,6 +25978,9 @@ Armada удалён: {}
 {} ago · click a graph for another moment
 {} назад · нажмите на график, чтобы выбрать другое время
 
+{} already exists; choose a new filename so existing keys are untouched.
+{} уже существует. Выберите другое имя файла, чтобы не затронуть имеющиеся ключи.
+
 {} and {}
 {} и {}
 
@@ -25434,6 +25992,9 @@ Armada удалён: {}
 
 {} and {} more couldn’t be put back in the Trash. Look in “{}”.
 Не удалось вернуть в корзину: {} и ещё {}. Посмотрите в «{}».
+
+{} and {} of time
+{} {}
 
 {} and {} more stayed in the Trash.
 Осталось в корзине: {} и ещё {}.
@@ -25452,6 +26013,9 @@ Armada удалён: {}
 
 {} answering now
 {} сейчас отвечает
+
+{} answers.
+{} отвечает.
 
 {} applications are keeping the display awake.
 Приложения не дают экрану погаснуть: {}.
@@ -25566,6 +26130,12 @@ Armada удалён: {}
 
 {} copied: 1Password doesn’t let other apps read its archive.
 {}: 1Password не даёт другим приложениям читать свой архив.
+
+{} couldn't be added: {}.
+Не удалось добавить {}: {}.
+
+{} couldn't be forgotten: {}.
+Не удалось удалить {}: {}.
 
 {} couldn't be found: {}
 Не удалось найти {}: {}
@@ -25911,6 +26481,12 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} is no longer in this project: nothing can be sent to it.
 {} больше нет в этом проекте: ему ничего нельзя отправить.
+
+This answers an earlier {}, which has left the project. To send it to the new one, close the reply.
+Это ответ прежнему агенту {}, которого больше нет в проекте. Чтобы отправить его новому, закройте ответ.
+
+{} has left the project. To send this to {} instead, close the reply.
+{} больше не в проекте. Чтобы отправить это агенту {}, закройте ответ.
 
 {} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
 {}: квота исчерпана, а в Token Manager нет другой учётной записи того же типа, чтобы её заменить. Добавьте ещё одну («{}»).
@@ -26560,6 +27136,24 @@ other: {}: на этом хосте теперь хранится {n} строк
 {} wants to run this with sudo{}:
 {} запрашивает запуск через sudo{}:
 
+{} wants to see a window and control this computer.
+{} запрашивает просмотр окна и управление этим компьютером.
+
+{} wants to see your screen and control this computer.
+{} запрашивает просмотр вашего экрана и управление этим компьютером.
+
+{} wants to see your screen or a window and control this computer.
+{} запрашивает просмотр вашего экрана или окна и управление этим компьютером.
+
+{} wants to share a window.
+{} запрашивает показ окна.
+
+{} wants to share your screen or a window.
+{} запрашивает показ вашего экрана или окна.
+
+{} wants to share your screen.
+{} запрашивает показ вашего экрана.
+
 {} wants your attention
 {} требует внимания
 
@@ -26827,6 +27421,9 @@ other: {}: на этом хосте теперь хранится {n} строк
 {}, {}% of its life used
 {}, израсходовано {} % ресурса
 
+{}, {}, {}-bit effective cipher
+{}, {}, эффективный шифр: {} бит
+
 {}. Click to pause or stop.
 {}. Нажмите, чтобы приостановить или остановить.
 
@@ -27036,6 +27633,9 @@ Token Manager на {} — от более старого Olo. Обновите �
 
 ~/.ssh/authorized_keys of olo-agent-armada is longer than {} MiB, or not a file, so Set Up neither reads it nor adds your key to it. Make it a file of keys as olo-agent-armada, or take it away.
 ~/.ssh/authorized_keys пользователя olo-agent-armada длиннее {} МиБ или не является файлом, поэтому настройка не читает его и не добавляет в него ваш ключ. Сделайте его файлом ключей от имени olo-agent-armada или уберите его.
+
+~/.ssh/config sets `{}`, which blocks OpenSSH from negotiating mlkem768x25519-sha256. Remove that line or place mlkem768x25519-sha256 first.
+В ~/.ssh/config указано `{}`, поэтому OpenSSH не может согласовать mlkem768x25519-sha256. Удалите эту строку или поставьте mlkem768x25519-sha256 первым.
 
 ~/Videos/raw, **/*.iso
 ~/Videos/raw, **/*.iso
@@ -27352,6 +27952,9 @@ StyledEdit не может прочитать изображение «{}».
 “{}” may have closed: Olo Rex Client couldn’t confirm it.
 «{}», возможно, закрыто: Olo Rex Client не смог это подтвердить.
 
+“{}” may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
+Файл «{}», возможно, остался в папке {}. Чтобы удалить все вставленные туда файлы, откройте {} и выберите {}.
+
 “{}” needs you
 «{}» ждёт вас
 
@@ -27379,8 +27982,14 @@ StyledEdit не может прочитать изображение «{}».
 “{}” wants you to sign in before it lets anything through. Click to open its sign-in page.
 Для доступа к сети «{}» нужно войти. Нажмите, чтобы открыть страницу входа.
 
+“{}” was changed elsewhere. Your edits are kept.
+Запись «{}» изменена в другом месте. Ваши правки остались.
+
 “{}” was copied to “{}”, but what it came from, “{}”, couldn’t all be removed: {}
 «{}» скопировано в «{}», но откуда оно пришло, «{}», удалить полностью не удалось: {}
+
+“{}” was deleted elsewhere. Your draft is still open.
+Запись «{}» удалена в другом месте. Черновик всё ещё открыт.
 
 “{}” was not imported: {}
 «{}» не импортирован: {}
@@ -27432,6 +28041,9 @@ Checking the focused field…
 
 The field “{}” in “{}” (window {}).
 Поле «{}» в «{}» (окно {}).
+
+The file couldn't be read.
+Не удалось прочитать файл.
 
 Focus the field on the screen, then check it here.
 Переведите фокус на поле на экране, затем проверьте его здесь.
@@ -27726,6 +28338,9 @@ cloud {}%
 
 sun {}–{}
 солнце с {} до {}
+
+system randomness failed: {}
+системный генератор случайных чисел не сработал: {}
 
 {} {}
 {} {}
@@ -28528,9 +29143,6 @@ Screen Saver…
 Power…
 Питание…
 
-The screen saver starts after {} of inactivity. It can only lock the screen while it’s running. Both timers start together.
-Заставка включается через {} бездействия. Она может блокировать экран только во время работы. Оба таймера запускаются одновременно.
-
 Turn on the screen saver to use its password lock.
 Включите заставку, чтобы использовать блокировку паролем.
 
@@ -28873,6 +29485,9 @@ Settings file
 Disk space
 Место на диске
 
+Disk volume {} uses {}-bit encryption
+Том {} зашифрован с ключом {} бит
+
 Versions
 Версии
 
@@ -29001,6 +29616,9 @@ nothing found
 
 Found on this computer
 На этом компьютере
+
+Found {}. Rotating an SSH key requires adding the new public key to GitHub and your servers before retiring the old one. Open the Post-Quantum Transition Wizard to generate a replacement Ed25519 key.
+Найдено: {}. Чтобы заменить ключ SSH, сначала добавьте новый открытый ключ на GitHub и свои серверы, а затем удалите старый. Помощник постквантового перехода создаст новый ключ Ed25519.
 
 Search on Server
 Искать на сервере
@@ -29923,6 +30541,9 @@ Check the network connection, then try again. If the system's software was updat
 RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
 Возможно, серверы RPM Fusion заняты. Повторите попытку позже или продолжите без RPM Fusion. Olo работает и без него.
 
+RSA keys smaller than 3072 bits still work (Olo warns rather than blocking), but fall short of transition guidance. Replace with Ed25519 when ready.
+Ключи RSA короче 3072 бит ещё работают (Olo предупреждает, но не блокирует их), однако не отвечают рекомендациям по переходу. Замените их на Ed25519, когда будет удобно.
+
 Finding Olo
 Поиск Olo
 
@@ -29949,6 +30570,9 @@ Try again.
 
 The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
 Не удалось увеличить лимит открытых файлов ({}). Его можно увеличить в Olo Doctor.
+
+The link couldn't be connected.
+Не удалось подключить соединение.
 
 Try again: this computer has no other login screen, so Olo needs its own.
 Повторите попытку. На компьютере нет другого экрана входа, поэтому Olo нужен собственный.
@@ -30216,6 +30840,9 @@ Disk Read
 
 Disk Written
 Запись
+
+Disk encryption uses a 128-bit cipher
+Диск зашифрован 128-битным шифром
 
 Electrical Power
 Мощность
@@ -31627,6 +32254,24 @@ The fix lets it sleep for this boot.
 An app or display using the second card wakes it.
 Карта выйдет из спящего режима, когда её задействует приложение или монитор.
 
+An app wants to see a window and control this computer.
+Приложение запрашивает просмотр окна и управление этим компьютером.
+
+An app wants to see your screen and control this computer.
+Приложение запрашивает просмотр вашего экрана и управление этим компьютером.
+
+An app wants to see your screen or a window and control this computer.
+Приложение запрашивает просмотр вашего экрана или окна и управление этим компьютером.
+
+An app wants to share a window.
+Приложение запрашивает показ окна.
+
+An app wants to share your screen or a window.
+Приложение запрашивает показ вашего экрана или окна.
+
+An app wants to share your screen.
+Приложение запрашивает показ вашего экрана.
+
 The {} graphics card's sleep isn't kept at boot
 Настройка спящего режима видеокарты {} не сохраняется при запуске
 
@@ -31722,6 +32367,12 @@ Intel graphics can't decode H.264 and HEVC
 
 Windows' graphics memory stays in memory
 Графические данные окон остаются в оперативной памяти
+
+WireGuard ({}) relies on Curve25519 alone without a 256-bit PresharedKey, leaving recorded traffic vulnerable to quantum decryption. Adding a matching PresharedKey on both ends makes the tunnel post-quantum safe.
+WireGuard ({}) полагается только на Curve25519, без 256-битного PresharedKey. Записанный трафик можно будет расшифровать на квантовом компьютере. С одинаковым PresharedKey на обоих концах туннель защищён.
+
+WireGuard tunnel has no quantum-resistant pre-shared key
+У туннеля WireGuard нет квантово-стойкого общего ключа
 
 Swap is off, so Intel's graphics driver (xe) has nowhere to move windows' buffers out to.
 Подкачка отключена. Графическому драйверу Intel (xe) некуда выгрузить буферы окон.
@@ -31960,6 +32611,9 @@ Start “{}”?
 To resume paused or draining agents, choose “{}”.
 Чтобы возобновить работу агентов, которые приостановлены или завершают задачи, выберите «{}».
 
+To stop it, click the sharing icon in Deskbar and choose Stop Remote Control.
+Чтобы остановить его, нажмите значок общего доступа в Deskbar и выберите «Прекратить удалённое управление».
+
 The list of stopped agents changed. Choose “{}” again.
 Список остановленных агентов изменился. Снова выберите «{}».
 
@@ -32013,6 +32667,9 @@ Add a Google, Fastmail or IMAP account to read its mail here.
 
 TLS
 TLS
+
+TLS 1.3 X25519MLKEM768 + 256-bit AEAD, Rex QUIC ML-KEM-1024 + ML-DSA-87, SSH mlkem768x25519-sha256, Secret Service & prompts ML-KEM-1024 + XChaCha20-Poly1305, and 256-bit vaults and backups.
+TLS 1.3 с X25519MLKEM768 и 256-битным AEAD, Rex по QUIC с ML-KEM-1024 и ML-DSA-87, SSH с mlkem768x25519-sha256, Secret Service и запросы с ML-KEM-1024 и XChaCha20-Poly1305, 256-битные хранилища и резервные копии.
 
 STARTTLS
 STARTTLS
@@ -32299,6 +32956,9 @@ Browser не удалось проверить сертификат сайта.
 Browser doesn’t trust the issuer of this certificate.
 Browser не доверяет издателю этого сертификата.
 
+Browser enforces post-quantum TLS key exchange
+Браузер требует постквантового обмена ключами TLS
+
 Browser is using the camera and microphone. Click to stop both.
 Browser использует камеру и микрофон. Нажмите, чтобы отключить оба устройства.
 
@@ -32310,6 +32970,9 @@ Browser использует микрофон. Нажмите, чтобы отк
 
 Browser opens only HTML files from this computer.
 Browser открывает с этого компьютера только HTML-файлы.
+
+Browser policy disables post-quantum TLS key exchange
+Политика браузера отключает постквантовый обмен ключами TLS
 
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 Когда вы вернётесь, Browser загрузит эти страницы заново. Если памяти мало, Browser может раньше выгрузить спящие вкладки.
@@ -32467,6 +33130,9 @@ DNS {} · Подключение {} · Ожидание {} · Приём {} мс
 DOM
 DOM
 
+DSA is cryptographically broken and disabled in modern OpenSSH. Generate a replacement Ed25519 key.
+DSA криптографически взломан и отключён в современных версиях OpenSSH. Создайте новый ключ Ed25519.
+
 Dark Pages
 Тёмные страницы
 
@@ -32562,6 +33228,9 @@ Get Code
 
 HTTPS connection
 Соединение HTTPS
+
+HTTPS, Mail, Calendar & Updates (TLS 1.3)
+HTTPS, Mail, Календарь и обновления (TLS 1.3)
 
 Handles
 Дескрипторы
@@ -33331,6 +34000,12 @@ Disable
 Enable
 Включить
 
+Enable Browser PQC
+Включить PQC в браузере
+
+Enable DNS-over-TLS
+Включить DNS поверх TLS
+
 Needs Sign-In
 Нужен вход
 
@@ -33732,6 +34407,9 @@ Change how {} signs in?
 
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
 {} будет использовать {} во всех проектах на этом хосте. Работающие агенты сделают паузу и начнут новые сеансы.
+
+{} with {} ({}-bit key).
+{} с {} (ключ {} бит).
 
 Change the account for {}?
 Сменить аккаунт для {}?
@@ -34294,6 +34972,9 @@ Some runs are unavailable.
 Switch project
 Сменить проект
 
+Switch system crypto policy from {} to DEFAULT.
+Сменить системную политику шифрования с {} на DEFAULT.
+
 Unknown result
 Неизвестный результат
 
@@ -34329,6 +35010,12 @@ other: Загружено {n} запуска
 
 {} on {}
 {} на {}
+
+{} on {} (loading)
+{} на {} (загрузка)
+
+{} on {} (paused)
+{} на {} (приостановлено)
 
 {} passed
 Успешно: {}
@@ -34540,6 +35227,24 @@ Between windows
 Choose Current workspace to remove only the workspace rule.
 Выберите «Текущее рабочее пространство», чтобы убрать только правило рабочего пространства.
 
+Opacity
+Непрозрачность
+
+When active
+Когда активно
+
+When not active
+Когда неактивно
+
+For {}. Full-screen windows, and screenshots and recordings of a single window, don’t use this setting.
+Для {}. Настройка не влияет на полноэкранные окна, снимки и записи отдельного окна.
+
+Add or select an app to choose how opaque its windows are.
+Добавьте или выберите приложение, чтобы настроить непрозрачность его окон.
+
+Update Olo to choose how opaque an app’s windows are.
+Обновите Olo, чтобы настроить непрозрачность окон приложения.
+
 Current workspace
 Текущее рабочее пространство
 
@@ -34636,6 +35341,9 @@ Skip spacing for a single auto-tiled window
 Snap at screen edges
 Привязывать окна к краям экрана
 
+Snap to Grid
+Привязывать к сетке
+
 Spacing
 Отступы
 
@@ -34711,8 +35419,8 @@ History…
 Keep for:
 Срок хранения:
 
-Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
-После входа ключи работают для приложений и запросов прав администратора. С их помощью нельзя войти или разблокировать экран.
+A touch of a key you set up stands for your password in apps and administrator prompts. It can’t sign you in or unlock the screen.
+Касание настроенного ключа заменяет ваш пароль в приложениях и запросах прав администратора. С его помощью нельзя войти или разблокировать экран.
 
 Look for one-time codes in
 Где искать одноразовые коды
@@ -34759,8 +35467,23 @@ Sign-in, screen lock and password prompts
 Sync, clipboard and the op command
 Синхронизация, буфер обмена и команда op
 
-Three touches type the key’s one-time code into the active app.
-Три касания вводят одноразовый код ключа в активное приложение.
+Type the key’s code:
+Вводить код ключа:
+
+After one touch
+После одного касания
+
+After two touches in a row
+После двух касаний подряд
+
+After three touches in a row
+После трёх касаний подряд
+
+The key types its code like a keyboard, into the active app or on the lock screen. Don’t keep a whole password on the key: anyone who finds the key could type it.
+Ключ вводит код, как клавиатура, в активное приложение или на экране блокировки. Не храните на ключе пароль целиком: тот, кто найдёт ключ, сможет его ввести.
+
+With one touch, an accidental touch types the code too. On the lock screen, that can count as a wrong password.
+При этом выборе код вводит и случайное касание. На экране блокировки это может считаться вводом неверного пароля.
 
 Use for
 Назначение
@@ -34824,6 +35547,9 @@ Agent folder: {}
 
 Allow account MCP servers and connectors
 Разрешить серверы MCP и коннекторы учётной записи
+
+Allow an app to control this computer?
+Разрешить приложению управлять компьютером?
 
 Already installed
 Уже установлено
@@ -35166,6 +35892,9 @@ Settings matching “{}”
 
 Show a red dot for unread items
 Отмечать непрочитанное красной точкой
+
+Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
+В меню заголовка окна (правая кнопка мыши) или в его строке в Deskbar выберите «Показать на телевизоре». Для показа фильма выберите «Воспроизвести на» в Viewer или Tracker.
 
 System tools
 Системные инструменты
@@ -35938,12 +36667,6 @@ Connected, no router
 sign-in needed
 требуется вход
 
-Looking for AirPlay receivers…
-Поиск приёмников AirPlay…
-
-No AirPlay receivers answered on this network.
-В этой сети не ответил ни один приёмник AirPlay.
-
 Above Normal
 Выше обычного
 
@@ -36271,6 +36994,9 @@ The supervisor hasn’t found anything wrong with this process, and hasn’t cha
 The supervisor is off
 Наблюдение отключено
 
+The system crypto policy in /etc/crypto-policies/config is set to {}. This weakens or disables ML-KEM post-quantum key exchange and modern cipher preferences across OpenSSL, GnuTLS, NSS, and OpenSSH. Switching to DEFAULT restores post-quantum ML-KEM / ML-DSA and 256-bit AEAD priority system-wide without breaking 2048-bit web certificates, and can be undone from Olo Doctor.
+В /etc/crypto-policies/config задана политика {}. Она ослабляет или отключает постквантовый обмен ключами ML-KEM и приоритет современных шифров в OpenSSL, GnuTLS, NSS и OpenSSH. DEFAULT возвращает приоритет ML-KEM, ML-DSA и 256-битным AEAD во всей системе, не блокируя веб-сертификаты на 2048 бит. Это можно отменить в Olo Doctor.
+
 Touch the pad to see how quickly its reports arrive
 Коснитесь тачпада, чтобы увидеть задержку
 
@@ -36483,6 +37209,9 @@ Key Use
 
 Key Use:
 Назначение ключа:
+
+Key filename must use letters, digits, '-', '_' or '.' with no path separators.
+Имя файла может содержать только буквы, цифры, «-», «_» и «.», без разделителей пути.
 
 Key fingerprint (SHA-256)
 Отпечаток ключа (SHA-256)
@@ -36784,6 +37513,9 @@ Show or Hide Runs
 Stop Auto Answer
 Остановить автоответ
 
+Stop Backing Up
+Остановить копирование
+
 Switch Project
 Сменить проект
 
@@ -36987,6 +37719,12 @@ Share Until Tomorrow
 
 Share Until…
 Поделиться до…
+
+Share Your Screen
+Показ вашего экрана
+
+Share and Control Your Screen
+Показ вашего экрана и управление им
 
 Share for 1 Hour
 Поделиться на 1 час
@@ -37783,6 +38521,12 @@ The accent colour of “{}” wasn’t changed: {}
 {} on {}, {}
 {} на {}, {}
 
+{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.
+{} поддерживает только старую версию AirPlay: экран показывается на нём с задержкой в несколько секунд, а другие в сети могут увидеть то, что ему отправляется.
+
+Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
+Используйте «{}» только в сети, которой доверяете. Другое устройство в ней может ответить вместо него и получить то, что вы воспроизводите или показываете.
+
 {} changed the accent colour of the project “{}” to {}
 {}: акцентный цвет проекта «{}» изменён на {}
 
@@ -37984,8 +38728,14 @@ other: {n} изменённого видео экспортируются ряд
 It closes once it’s sent.
 Окно закроется, как только письмо уйдёт.
 
+It couldn't be disconnected.
+Не удалось отключиться.
+
 {} · Recorder
 {} · Запись экрана
+
+{} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
+Файлы {}, возможно, остались в папке {}. Чтобы удалить все вставленные туда файлы, откройте {} и выберите {}.
 
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
 {}, возможно, остались в папке {}: Агент ▸ Удалить вставленные файлы… удалит их.
@@ -38116,6 +38866,9 @@ Only one person’s Remote Desktop can answer before sign-in on this computer. {
 Switch
 Переключить
 
+Switch Fedora crypto policy from FUTURE back to DEFAULT (keeps ML-KEM & ML-DSA first without breaking developer tools).
+Вернуть политику шифрования Fedora с FUTURE на DEFAULT (ML-KEM и ML-DSA сохранят приоритет, инструменты разработки будут работать).
+
 Needs Olo’s login screen on this computer.
 Нужен экран входа Olo на этом компьютере.
 
@@ -38127,6 +38880,9 @@ Play sound on the other device
 
 The connected device didn’t ask for sound when it connected.
 Подключённое устройство не запросило звук при подключении.
+
+The connection couldn't be changed.
+Не удалось изменить подключение.
 
 Share the clipboard’s text
 Общий текст буфера обмена
@@ -38509,6 +39265,12 @@ The Trash on this host leads out of your home, so nothing is moved to it from he
 The Trash’s own folders can’t be changed from here.
 Собственные папки корзины нельзя изменить отсюда.
 
+The VPN couldn't be connected.
+Не удалось подключить VPN.
+
+The VPN couldn't be removed.
+Не удалось удалить VPN.
+
 The folder couldn’t be made: {}.
 Не удалось создать папку: {}.
 
@@ -38521,8 +39283,14 @@ The host couldn’t read what was asked of it. Start the download again.
 The host’s list of the items to download is damaged, so nothing was downloaded.
 Список элементов для скачивания, полученный от хоста, повреждён, поэтому ничего не скачано.
 
+The hotspot couldn't be started.
+Не удалось запустить точку доступа.
+
 The record of where “{}” came from is damaged.
 Запись о том, где находился элемент «{}», повреждена.
+
+The screen saver starts after {} without use.
+Заставка включается при бездействии: {}.
 
 There’s already an item named “{}” in this folder.
 В этой папке уже есть элемент с именем «{}».
@@ -38541,6 +39309,9 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 По адресу {} ничего нет.
+
+These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
+Эти приложения выбирают 1024-битный обмен ключами Диффи-Хеллмана из Secret Service или работу без шифрования. Olo Secrets принимает и то и другое, чтобы они продолжали работать.
 
 This download has more than 100,000 items. Download fewer at a time.
 В этой загрузке больше 100 000 элементов. Скачивайте меньше за раз.
@@ -38571,6 +39342,9 @@ Your home folder itself can’t be changed from here.
 
 Your whole home can’t be downloaded at once. Choose the items in it.
 Нельзя скачать всю домашнюю папку сразу. Выберите элементы в ней.
+
+Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
+В вашем ~/.ssh/config обмен ключами SSH задан без постквантовых алгоритмов
 
 {} isn’t in a folder: part of the way there is a file.
 {} не находится в папке: часть пути является файлом.
@@ -38685,3 +39459,126 @@ one: Содержимое изменилось во время чтения.
 few: Содержимое изменилось во время чтения.
 many: Содержимое изменилось во время чтения.
 other: Содержимое изменилось во время чтения.
+
+Decrease {}
+Уменьшить {}
+
+Increase {}
+Увеличить {}
+
+Enter a valid date.
+Введите корректную дату.
+
+Use {} or a later date.
+Выберите {} или более позднюю дату.
+
+Use {} or an earlier date.
+Выберите {} или более раннюю дату.
+
+Press Enter to use this date.
+Нажмите Enter, чтобы выбрать эту дату.
+
+Marked
+Отмечено
+
+{n} rows
+one: {n} строка
+few: {n} строки
+many: {n} строк
+other: {n} строки
+
+{n} columns
+one: {n} столбец
+few: {n} столбца
+many: {n} столбцов
+other: {n} столбца
+
+Some unsaved text was lost
+Часть несохранённого текста потеряна
+
+OTalk couldn’t keep every draft while the app was changing.
+При изменении приложения OTalk не удалось сохранить все черновики.
+
+unverified
+не проверено
+
+changed
+изменено
+
+{} unverified
+Не проверено {}
+
+{} changed
+Изменено {}
+
+{} to review
+К проверке {}
+
+Remove from Collector
+Убрать из подборки
+
+Show {}
+Показать {}
+
+Collector: {}, {}
+Подборка: {}, {}
+
+Add again or remove from Collector.
+Добавьте снова или уберите из подборки.
+
+Some items changed. Add them again or remove them (×).
+Некоторые объекты изменились. Добавьте их снова или уберите (×).
+
+From an older save. Add them again or remove them (×).
+Объекты из старого сохранения. Добавьте их снова или уберите (×).
+
+it changed since the scan
+объект изменился после сканирования
+
+Experimental
+Эксперименты
+
+Enable OTalk
+Включить OTalk
+
+New App…
+Новое приложение…
+
+With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
+После установки пилотной версии OTalk доступны её приложения и пункт «Новое приложение…» в меню Deskbar.
+
+Close all OTalk windows before turning off OTalk.
+Перед отключением OTalk закройте все его окна.
+
+Copied to the clipboard
+Скопировано в буфер обмена
+
+Couldn’t read recording settings.
+Не удалось прочитать настройки записи.
+
+Couldn’t start the recorder.
+Не удалось начать запись.
+
+No screenshot yet
+Снимка экрана пока нет
+
+Reading recording settings…
+Чтение настроек записи…
+
+Recording finished
+Запись завершена
+
+Recording…
+Идёт запись…
+
+Saved and copied to the clipboard
+Сохранено и скопировано в буфер обмена
+
+Saved. Couldn’t copy to the clipboard.
+Сохранено. Не удалось скопировать в буфер обмена.
+
+Take a screenshot first.
+Сначала сделайте снимок экрана.
+
+Taking a screenshot…
+Создание снимка экрана…

@@ -68,6 +68,7 @@ use crate::{
 };
 use crate::{
     SharedString,
+    platform::WHEEL_NOTCH,
     platform::linux::{
         LinuxClient, get_xkb_compose_state, is_within_click_distance,
         layout::{self, MIN_KEYCODE},
@@ -82,9 +83,6 @@ use crate::{
 };
 
 const UNKNOWN_KEYBOARD_LAYOUT_NAME: SharedString = SharedString::new_static("unknown");
-
-/// Olo: how far a wheel's notch scrolls, in points (the egui kit's).
-const WHEEL_NOTCH: f32 = 48.0;
 
 #[derive(Clone)]
 pub struct Globals {
@@ -125,6 +123,9 @@ pub struct Globals {
     pub pointer_gestures: Option<zwp_pointer_gestures_v1::ZwpPointerGesturesV1>,
     /// Olo: each display's size in points (a fractional scale's too).
     pub xdg_output_manager: Option<zxdg_output_manager_v1::ZxdgOutputManagerV1>,
+    /// Olo: the compositor cancels a copy it refuses (olo-copy-answers-v1,
+    /// which only app_server's direct socket has).
+    pub answers_copies: bool,
     /// Olo: other programs' pictures shown over a window, in GPU memory
     /// (`Window::place_external`).
     pub subcompositor: Option<wl_subcompositor::WlSubcompositor>,
@@ -173,6 +174,7 @@ impl Globals {
             shortcuts_inhibit_manager: globals.bind(&qh, 1..=1, ()).ok(),
             pointer_gestures: globals.bind(&qh, 1..=3, ()).ok(),
             xdg_output_manager: globals.bind(&qh, 3..=3, ()).ok(),
+            answers_copies: globals.contents().with_list(|list| list.iter().any(|g| g.interface == "olo_copy_answers_v1")),
             subcompositor: globals.bind(&qh, 1..=1, ()).ok(),
             linux_dmabuf: super::dmabuf::Dmabuf::bind(&globals, &qh),
             sight: globals.bind(&qh, 1..=1, ()).ok(),
@@ -1445,6 +1447,21 @@ impl WaylandClient {
         self.0.borrow_mut().raise_group_told(at, told);
     }
 
+    pub(crate) fn clipboard(&self) -> OnClipboard<'_> {
+        OnClipboard(&self.0)
+    }
+
+    /// Whether a copy asked for has no answer yet.
+    pub(crate) fn copies_asked(&self) -> bool {
+        self.0.borrow().clipboard.copies_asked()
+    }
+
+    /// Runs `f` as the last of those asked for so far is answered: before
+    /// anything that came after the answer is heard.
+    pub(crate) fn after_copies(&self, f: Box<dyn FnOnce(OnClipboard<'_>)>) {
+        self.0.borrow_mut().clipboard.after_copies(f);
+    }
+
     /// What other threads ask of the display thread is run as it comes
     /// (`crate::display`).
     pub(crate) fn take_commands<T: 'static>(&self, commands: calloop::channel::Channel<T>, mut run: impl FnMut(T) + 'static) {
@@ -1461,12 +1478,18 @@ impl WaylandClient {
 
 impl LinuxClient for WaylandClient {
     fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
-        self.0.borrow().outputs.iter().map(|(id, output)| Rc::new(WaylandDisplay { id: id.clone(), name: output.name.clone(), bounds: output.bounds_in_points(), arrival: output.arrival }) as Rc<dyn PlatformDisplay>).collect()
+        self.0
+            .borrow()
+            .outputs
+            .iter()
+            .map(|(id, output)| Rc::new(WaylandDisplay { id: id.clone(), name: output.name.clone(), bounds: output.bounds_in_points(), arrival: output.arrival }) as Rc<dyn PlatformDisplay>)
+            .collect()
     }
 
     fn display(&self, id: DisplayId) -> Option<Rc<dyn PlatformDisplay>> {
         self.0.borrow().outputs.iter().find_map(|(object_id, output)| {
-            (object_id.protocol_id() == id.0).then(|| Rc::new(WaylandDisplay { id: object_id.clone(), name: output.name.clone(), bounds: output.bounds_in_points(), arrival: output.arrival }) as Rc<dyn PlatformDisplay>)
+            (object_id.protocol_id() == id.0)
+                .then(|| Rc::new(WaylandDisplay { id: object_id.clone(), name: output.name.clone(), bounds: output.bounds_in_points(), arrival: output.arrival }) as Rc<dyn PlatformDisplay>)
         })
     }
 
@@ -1689,36 +1712,41 @@ impl LinuxClient for WaylandClient {
         let _ = self.0.borrow().connection.flush();
     }
 
-    fn write_to_clipboard(&self, item: crate::ClipboardItem) {
+    fn write_to_clipboard(&self, copy: crate::clipboard::Written, then: Box<dyn FnOnce(bool)>) {
         let mut state = self.0.borrow_mut();
-        let (Some(data_device_manager), Some(data_device)) = (state.globals.data_device_manager.clone(), state.data_device.clone()) else {
-            return;
+        let (Some(data_device_manager), Some(data_device), false) = (state.globals.data_device_manager.clone(), state.data_device.clone(), state.lost) else {
+            drop(state);
+            return then(false);
         };
-        if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
-            // Olo: each form under its own types (text, an image's
-            // format, data's MIME type).
-            let types = item.mime_types(&TEXT_MIME_TYPES);
-            let serial = state.serial_tracker.get(SerialKind::KeyPress);
-            let data_source = data_device_manager.create_data_source(&state.globals.qh, ());
-            for mime_type in types {
-                data_source.offer(mime_type);
-            }
-            data_source.offer(state.clipboard.self_mime());
-            data_device.set_selection(Some(&data_source), serial);
-            state.clipboard.set(data_source, item);
+        // Olo: whether this program may set the clipboard is the
+        // compositor's to say, and is asked. (Not judged by the focus known
+        // here: the pointer in a window says nothing of the keyboard, and
+        // a menu that has just closed took that with it, though its Copy
+        // is still taken.)
+        // Each form under its own types (text, an image's format, data's
+        // MIME type).
+        let types = copy.item.mime_types(&TEXT_MIME_TYPES);
+        let serial = state.serial_tracker.get(SerialKind::KeyPress);
+        let data_source = data_device_manager.create_data_source(&state.globals.qh, ());
+        for mime_type in types {
+            data_source.offer(mime_type);
         }
+        let mime = state.clipboard.next_mime();
+        data_source.offer(mime.clone());
+        data_device.set_selection(Some(&data_source), serial);
+        let copy = state.clipboard.ask(data_source, copy, mime, then);
+        // (Answered after that and before anything asked later: by then a
+        // copy refused has been cancelled.)
+        state.connection.display().sync(&state.globals.qh, CopyAsked(copy));
     }
 
-    fn withdraw_clipboard(&self, item: &crate::ClipboardItem) {
+    fn withdraw_clipboard(&self, which: &crate::clipboard::Withdrawal) {
         let mut state = self.0.borrow_mut();
-        let Some(data_device) = state.data_device.clone() else {
-            return;
-        };
-        let ours = state.clipboard.holds(item) || (state.lingering && state.clipboard.contents_are(item));
-        if ours {
-            let serial = state.serial_tracker.get(SerialKind::KeyPress);
-            data_device.set_selection(None, serial);
-            state.clipboard.forget();
+        let Some(data_device) = state.data_device.clone() else { return };
+        if state.clipboard.withdraw(which) {
+            if matches!(which, crate::clipboard::Withdrawal::Item(_)) {
+                data_device.set_selection(None, state.serial_tracker.get(SerialKind::KeyPress));
+            }
             if state.lingering {
                 state.stop_once_read();
             }
@@ -1738,16 +1766,24 @@ impl LinuxClient for WaylandClient {
         };
         dmabuf.known.borrow().layouts(fourcc)
     }
+}
 
-    fn own_clipboard(&self) -> Option<crate::ClipboardItem> {
+/// Olo: what is on the clipboard now, to be read on the display thread.
+#[derive(Clone, Copy)]
+pub(crate) struct OnClipboard<'a>(&'a RefCell<WaylandClientState>);
+
+impl OnClipboard<'_> {
+    /// It, if it is ours.
+    pub(crate) fn own(self) -> Option<crate::clipboard::Written> {
         self.0.borrow().clipboard.own()
     }
 
-    fn clipboard_types(&self) -> Vec<String> {
+    pub(crate) fn types(self) -> Vec<String> {
         self.0.borrow().clipboard.types()
     }
 
-    fn receive_clipboard(&self, mime: &str, max_bytes: usize) -> Option<crate::ClipboardReceipt> {
+    /// Asks for it as `mime`.
+    pub(crate) fn receive(self, mime: &str, max_bytes: usize) -> Option<crate::ClipboardReceipt> {
         self.0.borrow().clipboard.receive(mime, max_bytes)
     }
 }
@@ -2000,6 +2036,42 @@ impl Dispatch<WlCallback, std::sync::mpsc::Sender<()>> for WaylandClientStatePtr
     fn event(_: &mut Self, _: &WlCallback, event: wl_callback::Event, reply: &std::sync::mpsc::Sender<()>, _: &Connection, _: &QueueHandle<Self>) {
         if let wl_callback::Event::Done { .. } = event {
             let _ = reply.send(());
+        }
+    }
+}
+
+/// Olo: a copy, by its number, the compositor has seen to once this is
+/// answered.
+struct CopyAsked(u64);
+
+impl Dispatch<WlCallback, CopyAsked> for WaylandClientStatePtr {
+    fn event(this: &mut Self, _: &WlCallback, event: wl_callback::Event, copy: &CopyAsked, _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_callback::Event::Done { .. } = event {
+            let client = this.get_client();
+            let mut state = client.borrow_mut();
+            // (Olo's compositor cancels a copy it refuses. Another, or an
+            // app_server from before it did, says nothing, but offers one it
+            // took back to the window with the keyboard.)
+            let says = state.globals.answers_copies;
+            let answered = state.clipboard.answered(copy.0, says);
+            if state.lingering && !state.clipboard.has_source() {
+                state.stop_once_read();
+            }
+            let over = state.clipboard.wait_over();
+            let taken = answered.as_ref().is_some_and(|(_, taken)| *taken);
+            // (It is ours that is there, which its offer didn't say.)
+            let changed = if taken { state.common.callbacks.clipboard_changed.take() } else { None };
+            drop(state);
+            if let Some(mut changed) = changed {
+                changed();
+                client.borrow_mut().common.callbacks.clipboard_changed = Some(changed);
+            }
+            if let Some((then, taken)) = answered {
+                then(taken);
+            }
+            for f in over {
+                f(OnClipboard(&client));
+            }
         }
     }
 }
@@ -2913,7 +2985,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         // Olo: a wheel's notches eased in over the frames
                         // to come, as the egui kit's (48 points a notch).
                         drop(state);
-                        window.add_wheel(point(discrete.x * WHEEL_NOTCH, discrete.y * WHEEL_NOTCH), position, modifiers);
+                        window.add_wheel(point(discrete.x * WHEEL_NOTCH, discrete.y * WHEEL_NOTCH), position, modifiers, wl_pointer.version() >= 8);
                         return;
                     }
                     // Fingers on the touchpad, then (app_server's glide,
@@ -3373,10 +3445,15 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for WaylandClientStatePtr {
                 state.clipboard.send(data_source, mime_type, fd);
             }
             wl_data_source::Event::Cancelled => {
-                // Olo: something else was copied; quit and waiting for
-                // that, the app ends.
-                if state.clipboard.cancelled(data_source) && state.lingering {
+                // Olo: something else was copied, or this copy was refused.
+                // Quit and waiting for that, the app ends.
+                let ended = state.clipboard.cancelled(data_source);
+                if ended.over && state.lingering {
                     state.stop_once_read();
+                }
+                drop(state);
+                if let Some(then) = ended.refused {
+                    then(false);
                 }
             }
             _ => {}
@@ -3529,6 +3606,15 @@ fn compositor_lost_check(state: &Rc<RefCell<WaylandClientState>>, ended: bool) {
         } else {
             log::warn!("the compositor's connection is gone");
         }
+    }
+    // (A copy it never answered is on no clipboard.)
+    let copies = state.borrow_mut().clipboard.never_answered();
+    for then in copies {
+        then(false);
+    }
+    let over = state.borrow_mut().clipboard.wait_over();
+    for f in over {
+        f(OnClipboard(state));
     }
     if let Some(mut f) = callback {
         f();

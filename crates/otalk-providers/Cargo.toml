@@ -1,0 +1,32 @@
+[package]
+name = "otalk-providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+async-io = "2"
+jiff = "0.2"
+olo-app.workspace = true
+olo-calendar.workspace = true
+olo-file-index.workspace = true
+olo-mail.workspace = true
+olo-todo.workspace = true
+olo-watch.workspace = true
+rustix = { version = "1", features = ["fs"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+tempfile = "3"
+thiserror.workspace = true
+otalk-lang = { path = "../otalk-lang" }
+otalk-runtime = { path = "../otalk-runtime" }
+
+[dev-dependencies]
+anyhow.workspace = true
+rustix = { version = "1", features = ["process", "thread"] }
+
+[[example]]
+name = "planner"
+test = true

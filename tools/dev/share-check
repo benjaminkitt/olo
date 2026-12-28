@@ -34,11 +34,12 @@ cursor's size, so the stream had no node ("PipeWire gave the stream no
 node", ten seconds on, each time). And a second reader of something still
 had no picture: a session's frames after its first wait for a change.
 
-Needs `jato build -p app_server -p olo-portal -p olo-bus -p olo-terminal`
+Needs `tools/dev/dev-build -p app_server -p olo-portal -p olo-bus -p olo-terminal`
 (dev), PipeWire, WirePlumber and xdg-desktop-portal. --keep leaves the
 session and its files in olo-share-check-PID under TMPDIR, which defaults
 to /var/tmp for this check.
 """
+import runpy
 import json, os, select, shlex, shutil, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -50,7 +51,7 @@ SCRATCH = os.path.join(_root, f"olo-share-check-{os.getpid()}")
 SCREEN = (1280, 800)
 TSESSION = [sys.executable, os.path.join(ROOT, "tools/dev/tsession")]
 PW = os.path.join(ROOT, "tools/dev/pw-sandbox")
-BIN = os.path.join(ROOT, "target", os.environ.get("TSESSION_PROFILE", "debug"))
+BIN = str(runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]())
 PORTAL = os.path.join(BIN, "olo-portal")
 FRONTEND = next((p for p in ("/usr/libexec/xdg-desktop-portal", "/usr/lib/xdg-desktop-portal") if os.path.exists(p)), None)
 BASE = dict(os.environ)
@@ -199,7 +200,7 @@ def main():
     need = [PORTAL, os.path.join(BIN, "olo-bus"), os.path.join(BIN, "olo-terminal"), os.path.join(BIN, "olo-app-server")]
     missing = [p for p in need if not os.path.exists(p)] + [n for n in ("pipewire", "wireplumber") if not shutil.which(n)]
     if missing:
-        sys.exit(f"share-check: missing {', '.join(missing)} (jato build -p app_server -p olo-portal -p olo-bus -p olo-terminal)")
+        sys.exit(f"share-check: missing {', '.join(missing)} (tools/dev/dev-build -p app_server -p olo-portal -p olo-bus -p olo-terminal)")
     os.makedirs(SCRATCH, exist_ok=True)
     try:
         tsession("stop", N, check=False)

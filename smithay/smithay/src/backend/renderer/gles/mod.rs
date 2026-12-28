@@ -1640,6 +1640,106 @@ impl ExportMem for GlesRenderer {
         }
     }
 
+    #[cfg(all(feature = "wayland_frontend", target_os = "linux"))]
+    fn copy_framebuffer_to_shm(
+        &mut self,
+        target: &GlesTarget<'_>,
+        region: Rectangle<i32, BufferCoord>,
+        buffer: &wl_buffer::WlBuffer,
+    ) -> bool {
+        use crate::wayland::shm::{ShmBufferUserData, with_buffer_contents_mut};
+        use wayland_server::{Resource, protocol::wl_shm};
+
+        // Same top-down rows as GlesMapping for an offscreen texture.
+        // Leave the asynchronous PBO path alone on hardware.
+        if !self.is_software
+            || self.gl_version < version::GLES_3_0
+            || !matches!(target.0, GlesTargetInternal::Texture { .. })
+            || target.format() != Some(Fourcc::Abgr8888)
+        {
+            return false;
+        }
+        let Some(shm) = buffer.data::<ShmBufferUserData>() else {
+            return false;
+        };
+        let Some(sealed) = shm.pool.sealed_len() else {
+            return false;
+        };
+        let data = shm.data;
+        let size = target.size();
+        let (x, y) = (region.loc.x, region.loc.y);
+        let (w, h) = (region.size.w, region.size.h);
+        if !matches!(data.format, wl_shm::Format::Argb8888 | wl_shm::Format::Xrgb8888)
+            || (data.width, data.height) != (size.w, size.h)
+            || data.offset < 0
+            || data.stride <= 0
+            || data.stride % 4 != 0
+            || size.w <= 0
+            || size.h <= 0
+            || data.stride / 4 < size.w
+            || x < 0
+            || y < 0
+            || w <= 0
+            || h <= 0
+            || x > size.w - w
+            || y > size.h - h
+        {
+            return false;
+        }
+        if target.0.make_current(&self.gl, &self.egl).is_err() {
+            return false;
+        }
+        let gl = &self.gl;
+        with_buffer_contents_mut(buffer, |ptr, len, _| {
+            let (offset, stride) = (data.offset as usize, data.stride as usize);
+            let len = len.min(sealed);
+            if offset > len || size.h as usize > (len - offset) / stride {
+                return false;
+            }
+            let start = offset + y as usize * stride + x as usize * 4;
+            // SAFETY: the region fits both the mapping and the sealed file.
+            // Use a raw pointer only during this callback. No pack buffer,
+            // skipped pixels or alignment can redirect or extend the write.
+            unsafe {
+                let get = |key| {
+                    let mut value = 0;
+                    gl.GetIntegerv(key, &mut value);
+                    value
+                };
+                let read = get(ffi::READ_BUFFER);
+                let row = get(ffi::PACK_ROW_LENGTH);
+                let alignment = get(ffi::PACK_ALIGNMENT);
+                if get(ffi::PIXEL_PACK_BUFFER_BINDING) != 0
+                    || get(ffi::PACK_SKIP_PIXELS) != 0
+                    || get(ffi::PACK_SKIP_ROWS) != 0
+                    || gl.GetError() != ffi::NO_ERROR
+                {
+                    return false;
+                }
+                gl.ReadBuffer(ffi::COLOR_ATTACHMENT0);
+                gl.PixelStorei(ffi::PACK_ALIGNMENT, 4);
+                gl.PixelStorei(ffi::PACK_ROW_LENGTH, data.stride / 4);
+                let ready = gl.GetError() == ffi::NO_ERROR;
+                if ready {
+                    gl.ReadPixels(
+                        x,
+                        y,
+                        w,
+                        h,
+                        ffi::BGRA_EXT,
+                        ffi::UNSIGNED_BYTE,
+                        ptr.add(start).cast(),
+                    );
+                }
+                gl.PixelStorei(ffi::PACK_ROW_LENGTH, row);
+                gl.PixelStorei(ffi::PACK_ALIGNMENT, alignment);
+                gl.ReadBuffer(read as u32);
+                gl.GetError() == ffi::NO_ERROR && ready
+            }
+        })
+        .unwrap_or(false)
+    }
+
     fn can_read_texture(&mut self, texture: &Self::TextureId) -> Result<bool, GlesError> {
         // if we can't bind the texture, we can't read it
         Ok(self.bind_texture(texture).is_ok())

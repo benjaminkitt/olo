@@ -63,8 +63,11 @@ pub(crate) struct Capture {
     /// The window the person was told of last, for as long as the keyboard
     /// stays with it or its menus.
     told: Option<WindowId>,
-    /// Something [`Event::KeyboardCapture`] tells changed.
+    /// An answer, or who has the keyboard, changed since
+    /// [`Event::KeyboardCapture`] told of it.
     changed: bool,
+    /// What it told last. None: nobody listens.
+    sent: Option<Vec<App>>,
     /// The number of the last dialog.
     dialogs: u64,
 }
@@ -403,7 +406,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// The keys that release the keyboard, as the profile writes them.
     fn release_label(&self) -> String {
         let profile = &self.settings.keyboard.profile;
-        shortcuts::release_keys(profile).first().map(|k| k.label(profile.platform)).unwrap_or_default()
+        shortcuts::release_keys(profile).first().map(|k| k.label_in(profile)).unwrap_or_default()
     }
 
     fn keyboard_capture_notice(&mut self, w: &WindowElement, notice: Indicator) {
@@ -636,9 +639,21 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.keyboard_capture.asked.iter().map(app).collect()
     }
 
-    fn keyboard_capture_tell(&mut self) {
-        if std::mem::take(&mut self.keyboard_capture.changed) && self.ipc.wanted(olo_protocol::EventKind::KeyboardCapture) {
-            let apps = self.keyboard_capture_apps();
+    /// Tells whoever listens what is new since they were told. A name read
+    /// late, a window's title and its tab change without the keyboard or an
+    /// answer, so the loop asks at every turn ([`AnvilState::tick`]).
+    pub(crate) fn keyboard_capture_tell(&mut self) {
+        let changed = std::mem::take(&mut self.keyboard_capture.changed);
+        if !changed && self.keyboard_capture.asked.is_empty() {
+            return;
+        }
+        if !self.ipc.wanted(olo_protocol::EventKind::KeyboardCapture) {
+            self.keyboard_capture.sent = None;
+            return;
+        }
+        let apps = self.keyboard_capture_apps();
+        if changed || self.keyboard_capture.sent.as_ref() != Some(&apps) {
+            self.keyboard_capture.sent = Some(apps.clone());
             self.ipc.broadcast(Event::KeyboardCapture { apps });
         }
     }

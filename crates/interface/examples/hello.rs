@@ -1,7 +1,7 @@
 //! The Interface Kit's first window: a view with some state, a message
 //! type, a few elements and a drawing of its own.
 //!
-//!     cargo run -p olo-interface --example hello
+//!     jato dev run -p olo-interface --example hello
 
 use olo_interface::{Bounds, ControlState, Cx, Element, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Styled as _, View, WindowSpec, control_canvas, div, fill, px, rgb};
 

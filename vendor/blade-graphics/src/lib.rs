@@ -97,7 +97,9 @@ pub const CANVAS_ID: &str = "blade";
 /// program starts anew (GPUI re-executes it with its state).
 static DEVICE_LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Olo: whether the GPU device is lost ([`DEVICE_LOST`]).
+/// Olo: whether the GPU device is lost ([`DEVICE_LOST`]) and the program
+/// is to start anew. It says nothing of what the GPU has finished: another
+/// window's trouble sets it too (`Context::wait` tells).
 pub fn device_lost() -> bool {
     DEVICE_LOST.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -107,6 +109,28 @@ pub fn device_lost() -> bool {
 pub fn lose_device() {
     if !DEVICE_LOST.swap(true, std::sync::atomic::Ordering::Relaxed) {
         log::error!("the GPU device is lost");
+    }
+}
+
+/// Olo: what a wait for work given to the GPU found (`Context::wait`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitStatus {
+    /// It's done, and what it wrote can be read.
+    Done,
+    /// It wasn't done in the time given.
+    Pending,
+    /// It was lost, with the device or by itself. The GPU uses nothing of
+    /// it any more, and what it wrote can't be read.
+    Lost,
+    /// The wait itself was refused, so nothing is known of the work.
+    Failed,
+}
+
+impl WaitStatus {
+    /// Whether the GPU is past the work: only then can what it used be
+    /// destroyed or written over.
+    pub fn is_over(self) -> bool {
+        matches!(self, Self::Done | Self::Lost)
     }
 }
 

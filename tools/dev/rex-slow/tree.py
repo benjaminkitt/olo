@@ -9,7 +9,7 @@ drawn by the window's own thread. That its tree can still be read says nothing: 
 is read as it last was.)
 
     tree.py [BIN]      BIN: another build of olo-rex to try (to compare); else this tree's dev build
-                       (REX_TREE_TARGET: where this tree's builds are, when not in its target/)
+                       (REX_TREE_TARGET overrides CARGO_TARGET_DIR, which defaults to target/)
 
 Each of these stopped the window for good until 2026-11-26: the hub was kept inside the app's locked
 state, `app().hub.select_window(…)` held that lock for the whole statement, and the hub's notice (told at
@@ -21,9 +21,8 @@ import json, os, socket, subprocess, sys, time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 NAME = os.environ.get("REX_TREE_NAME", "rex-tree")
 SCRATCH = os.environ.get("REX_TREE_DIR", "/var/tmp/olo-rex-tree")
-# (The session's own programs from the tree's builds, whatever target folder the asker has; or from
-# REX_TREE_TARGET, where the tree's builds are kept elsewhere: a worktree's, by Jato.)
-TARGET = os.environ.get("REX_TREE_TARGET", f"{ROOT}/target")
+# REX_TREE_TARGET overrides CARGO_TARGET_DIR for both Rex and the session.
+TARGET = os.path.abspath(os.environ.get("REX_TREE_TARGET", os.environ.get("CARGO_TARGET_DIR", f"{ROOT}/target")))
 BIN = sys.argv[1] if len(sys.argv) > 1 else f"{TARGET}/debug/olo-rex"
 ENV = {**os.environ, "CARGO_TARGET_DIR": TARGET}
 ok = True

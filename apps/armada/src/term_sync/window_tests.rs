@@ -41,6 +41,7 @@ struct PtyHost {
     asked: mpsc::Receiver<Request>,
     seen: Vec<Request>,
     answers: Answers,
+    stop: Arc<Mutex<Option<mpsc::Receiver<()>>>>,
     uploads: mpsc::Receiver<(String, std::os::unix::net::UnixStream)>,
 }
 
@@ -53,10 +54,13 @@ impl PtyHost {
         let answers: Answers = Arc::default();
         let counts: Arc<[AtomicUsize; 2]> = Arc::default();
         let held = answers.clone();
+        let stop: Arc<Mutex<Option<mpsc::Receiver<()>>>> = Arc::default();
+        let gate = stop.clone();
         let (put, uploads) = mpsc::channel();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let put = put.clone();
+                let gate = gate.clone();
                 let (tx, held, counts) = (tx.clone(), held.clone(), counts.clone());
                 std::thread::spawn(move || {
                     let mut stream = stream;
@@ -93,9 +97,16 @@ impl PtyHost {
                             _ => None,
                         };
                         let k = kind.map(|attach| counts[usize::from(attach)].fetch_add(1, Ordering::SeqCst));
+                        let blocked = matches!(env.request, Request::AgentStop { .. } | Request::PtyDetach { .. }).then(|| gate.lock().unwrap().take()).flatten();
+                        // (A window that has not read the host's status asks for its Activity so.)
+                        let at_once = if matches!(env.request, Request::DeliveryList { .. }) { ResponseData::Deliveries(Vec::new()) } else { ResponseData::Ok };
                         let _ = tx.send(env.request);
+                        if let Some(wait) = blocked {
+                            wait.recv_timeout(WAIT).unwrap();
+                            return;
+                        }
                         let reply = match kind.zip(k) {
-                            None => RpcReply::ok(env.id, ResponseData::Ok),
+                            None => RpcReply::ok(env.id, at_once),
                             Some(key) => {
                                 let (lock, came) = &*held;
                                 let until = Instant::now() + Duration::from_secs(30);
@@ -112,6 +123,7 @@ impl PtyHost {
                                 };
                                 match answer {
                                     Ok(data) => RpcReply::ok(env.id, data),
+                                    Err("drop_reply") => return,
                                     Err(code) => RpcReply::err(env.id, code, "its program is in the middle of writing a sequence"),
                                 }
                             }
@@ -123,7 +135,7 @@ impl PtyHost {
                 });
             }
         });
-        PtyHost { asked, seen: Vec::new(), answers, uploads }
+        PtyHost { asked, seen: Vec::new(), answers, uploads, stop }
     }
 
     fn answer(&self, attach: bool, k: usize, answer: Held) {
@@ -260,6 +272,351 @@ fn pane_says(window: &WindowHandle<ArmadaApp>) -> Vec<String> {
     let nodes = olo_kit::lint::nodes(window);
     let Some(term) = nodes.iter().find(|n| n.role == "Terminal") else { return Vec::new() };
     nodes.iter().filter(|n| n.role == "Label" && n.x >= term.x && n.y >= term.y && n.x + n.width <= term.x + term.width + 1.0 && n.y + n.height <= term.y + term.height + 1.0).filter_map(|n| n.name.clone()).collect()
+}
+
+#[test]
+fn a_lost_stop_answer_and_a_retired_session_never_replay_actions() {
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, host, _dir) = window("lost-stop", &["a"]);
+    let (release, wait) = mpsc::channel();
+    *host.stop.lock().unwrap() = Some(wait);
+    let (done, drained) = mpsc::channel();
+    ask(&window, move |app, cx| {
+        app.run_daemon_action(Request::AgentStop { tree_id: "t".into(), handle: "a".into(), tree_subtree: false }, String::new(), cx);
+        app.run_daemon_action(Request::AgentStart { tree_id: "t".into(), handle: "a".into() }, String::new(), cx);
+        app.lifecycle.values().next().unwrap().submit(None, move || done.send(()).unwrap());
+    });
+    assert!(matches!(host.asked.recv_timeout(WAIT).unwrap(), Request::AgentStop { .. }));
+    ask(&window, |app, _| app.conn.as_ref().unwrap().calls().retire());
+    release.send(()).unwrap();
+    drained.recv_timeout(WAIT).unwrap();
+    assert!(host.asked.try_iter().all(|r| !matches!(r, Request::AgentStop { .. } | Request::AgentStart { .. })));
+    window.close();
+}
+
+fn drain_commands(window: &WindowHandle<ArmadaApp>) {
+    let (done, drained) = mpsc::channel();
+    ask(window, move |app, _| app.conn.as_ref().unwrap().calls().terminal_commands.submit(None, move || done.send(()).unwrap()));
+    drained.recv_timeout(WAIT).unwrap();
+}
+
+enum Refresh {
+    Unchanged,
+    OpenFailed,
+    SnapshotRefused,
+    ReplyLost,
+    RecoveryLost,
+}
+
+fn refresh_while_resizing(outcome: Refresh) {
+    let fail_open = matches!(outcome, Refresh::OpenFailed);
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, mut host, dir) = window("resize-refresh", &["lead"]);
+    let conn = ask(&window, |app, _| {
+        app.people.present(7);
+        app.conn.clone().unwrap()
+    });
+    let _pipes = conn.open_navigation().unwrap();
+    show(&window, "lead");
+    assert_eq!(host.attaches(1), 1);
+    host.snapshot(0, "run", "live", 1);
+    let grid = host.resizes(1, WAIT)[0];
+    for i in 0..6 {
+        host.answer(false, i, Ok(ResponseData::Ok));
+    }
+    let resized = |seq, (cols, rows)| ServerPush::PtyResized {
+        tree_id: "t".into(), handle: "lead".into(), pty_id: "run".into(), seq, cols, rows,
+    };
+    push(&window, resized(2, grid));
+    drain_commands(&window);
+    assert_eq!(copy(&window).1, grid);
+    let first = host.seen.iter().find_map(|r| match r {
+        Request::PtyAttach { view_seq, .. } => *view_seq,
+        _ => None,
+    }).unwrap();
+
+    // Hold the new stream before open. The host still accepts commands
+    // for the first visit on the original pipe.
+    let (started, waiting) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    ask(&window, move |app, _| app.terminal_reads.start(None, move |_, _| {
+        started.send(()).unwrap();
+        let _ = held.recv_timeout(WAIT);
+    }));
+    waiting.recv_timeout(WAIT).unwrap();
+    ask(&window, |app, cx| {
+        app.message(Msg::ShowAgent("lead".into()), cx);
+        assert!(app.term_sync.waiting() && app.term_sync.attached_to("run"));
+        for (cols, rows, color) in [(90, 30, 17), (80, 24, 23)] {
+            app.message(Msg::PtyResized(cols, rows), cx);
+            app.message(Msg::PtyColors { foreground: [color, 11, 9], background: [0; 3], cursor: None, palette: vec![] }, cx);
+        }
+    });
+    drain_commands(&window);
+    let updates = |requests: &[Request]| requests.iter().filter_map(|req| match req {
+        Request::PtyResize { view, cols: 80 | 90, rows, .. } => Some((*rows, view.as_ref().map(|v| (v.present, v.view_seq, v.pty_id.clone())))),
+        Request::PtyColors { view, foreground: [color @ (17 | 23), 11, 9], .. } => Some((u16::from(*color), view.as_ref().map(|v| (v.present, v.view_seq, v.pty_id.clone())))),
+        _ => None,
+    }).collect::<Vec<_>>();
+    let early = updates(host.seen_until(WAIT, |_| true));
+    if fail_open {
+        // Only new connects fail. The command pipe remains open.
+        std::fs::rename(dir.join("d.sock"), dir.join("moved.sock")).unwrap();
+    }
+    release.send(()).unwrap();
+    let expected = if fail_open {
+        first
+    } else {
+        assert_eq!(host.attaches(2), 2);
+        let next = host.seen.iter().rev().find_map(|r| match r {
+            Request::PtyAttach { view_seq, .. } => *view_seq,
+            _ => None,
+        }).unwrap();
+        assert!(next > first);
+        if matches!(outcome, Refresh::ReplyLost | Refresh::RecoveryLost) {
+            // The host accepted this visit. Only the reply stream dies.
+            host.answer(true, 1, Err("drop_reply"));
+            conn.probe().unwrap();
+            let seen = host.seen_until(WAIT, |rs| {
+                !updates(rs).is_empty() || rs.iter().any(|r| matches!(r, Request::PtyAttach { view_seq: Some(v), .. } if *v > next))
+            });
+            assert!(updates(seen).is_empty(), "lost reply sent settings to an obsolete visit: {:?}", updates(seen));
+            let fresh = seen.iter().find_map(|r| match r {
+                Request::PtyAttach { present: Some(7), view_seq: Some(v), tree_id, handle, cols: 0, rows: 0 }
+                    if *v > next && tree_id == "t" && handle == "lead" => Some(*v),
+                _ => None,
+            }).expect("no fresh visit after a lost reply");
+            if matches!(outcome, Refresh::RecoveryLost) {
+                host.answer(true, 2, Err("drop_reply"));
+                let until = Instant::now() + WAIT;
+                while ask(&window, |app, _| {
+                    assert_eq!(app.term_sync.attachment(), 3, "another automatic recovery");
+                    app.term_sync.waiting()
+                }) {
+                    assert!(Instant::now() < until, "the recovery never ended");
+                }
+                drain_commands(&window);
+                assert!(updates(host.seen_until(WAIT, |_| true)).is_empty());
+                // A new request can recover without a retry loop.
+                ask(&window, |app, cx| app.message(Msg::PtyResized(80, 24), cx));
+                assert_eq!(host.attaches(4), 4);
+                let latest = host.seen.iter().find_map(|r| match r {
+                    Request::PtyAttach { view_seq: Some(v), .. } if *v > fresh => Some(*v),
+                    _ => None,
+                }).unwrap();
+                host.snapshot(3, "run", "unchanged", 2);
+                latest
+            } else {
+                host.snapshot(2, "run", "unchanged", 2);
+                fresh
+            }
+        } else if matches!(outcome, Refresh::SnapshotRefused) {
+            host.answer(true, 1, Err("snapshot_err"));
+            next
+        } else {
+            host.snapshot(1, "run", "unchanged", 2);
+            next
+        }
+    };
+    let until = Instant::now() + WAIT;
+    while ask(&window, |app, _| app.term_sync.waiting()) {
+        assert!(Instant::now() < until, "the refresh never ended");
+    }
+    drain_commands(&window);
+    let mut sent = updates(host.seen_until(WAIT, |_| true));
+    sent.sort_by_key(|(value, _)| *value);
+    let view = Some((7, expected, "run".to_owned()));
+    assert!(early.is_empty(), "commands reached the host before the refresh opened: {early:?}");
+    assert_eq!(sent, [(23, view.clone()), (24, view)]);
+    assert_eq!(copy(&window).0, "live");
+    push(&window, resized(3, (80, 24)));
+    assert_eq!(copy(&window).1, (80, 24));
+    // Later changes must use the same confirmed visit, including after
+    // a failed open. This one comes from a real window layout.
+    ask(&window, |_, cx| cx.resize_window(olo_kit::size(px(980.0), px(620.0))));
+    let until = Instant::now() + WAIT;
+    let latest = loop {
+        let next = ask(&window, |app, cx| app.terminal.read(cx).grid().unwrap());
+        if next.0 != grid.0 { break next }
+        assert!(Instant::now() < until, "the window did not resize");
+    };
+    let latest_view = |req: &Request| match req {
+        Request::PtyResize { cols, rows, view: Some(v), .. } if (*cols, *rows) == latest => Some((v.present, v.view_seq, v.pty_id.clone())),
+        _ => None,
+    };
+    let seen = host.seen_until(WAIT, |rs| rs.iter().find_map(latest_view).is_some());
+    assert_eq!(seen.iter().find_map(latest_view), Some((7, expected, "run".to_owned())));
+    push(&window, resized(4, latest));
+    assert_eq!(copy(&window).1, latest);
+    if matches!(outcome, Refresh::ReplyLost) {
+        ask(&window, |app, cx| app.message(Msg::PtyColors {
+            foreground: [31, 11, 9], background: [0; 3], cursor: None, palette: vec![],
+        }, cx));
+        drain_commands(&window);
+        let seen = host.seen_until(WAIT, |_| true);
+        assert!(seen.iter().any(|r| matches!(r, Request::PtyColors { view: Some(v), foreground: [31, 11, 9], .. }
+            if v.present == 7 && v.view_seq == expected && v.pty_id == "run")));
+        assert_eq!(host.attaches(3), 3);
+    }
+    if matches!(outcome, Refresh::Unchanged) {
+        // Drag away and back before the host answers. Only the original
+        // size should get through. The host has no resize event to send.
+        show(&window, "lead");
+        assert_eq!(host.attaches(3), 3);
+        let before = host.seen.len();
+        for (width, back) in [(900.0, false), (980.0, true)] {
+            ask(&window, move |_, cx| cx.resize_window(olo_kit::size(px(width), px(620.0))));
+            let until = Instant::now() + WAIT;
+            while (ask(&window, |app, cx| app.terminal.read(cx).grid()) == Some(latest)) != back {
+                assert!(Instant::now() < until, "the drag never reached {width}");
+            }
+        }
+        host.snapshot(2, "run", "unchanged", 4);
+        let until = Instant::now() + WAIT;
+        while ask(&window, |app, _| app.term_sync.waiting()) {
+            assert!(Instant::now() < until, "the second refresh never ended");
+        }
+        drain_commands(&window);
+        let sizes = host.seen_until(WAIT, |_| true)[before..].iter().filter_map(|r| match r {
+            Request::PtyResize { cols, rows, .. } => Some((*cols, *rows)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(sizes, [latest]);
+    }
+    // A subsequent resize by another viewer must allow a click to
+    // take the size back. A stuck pending resize suppresses that action.
+    push(&window, resized(5, (60, 12)));
+    assert!(ask(&window, |app, cx| app.terminal.read(cx).at_other_size()));
+    window.close();
+}
+
+#[test]
+fn an_unchanged_refresh_confirms_the_new_size_and_colors() {
+    refresh_while_resizing(Refresh::Unchanged);
+}
+
+#[test]
+fn a_failed_refresh_keeps_the_confirmed_visit_for_size_and_colors() {
+    refresh_while_resizing(Refresh::OpenFailed);
+}
+
+#[test]
+fn a_lost_refresh_reply_requires_a_fresh_visit_before_size_and_colors() {
+    refresh_while_resizing(Refresh::ReplyLost);
+}
+
+#[test]
+fn a_lost_recovery_waits_for_a_new_request_without_using_the_old_visit() {
+    refresh_while_resizing(Refresh::RecoveryLost);
+}
+
+#[test]
+fn a_host_still_confirms_the_visit_when_it_cannot_encode_the_snapshot() {
+    refresh_while_resizing(Refresh::SnapshotRefused);
+}
+
+#[test]
+fn a_held_detach_cannot_delay_another_hosts_resize() {
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, mut old, dir) = window("detach-elsewhere", &["lead"]);
+    let (release, held) = mpsc::channel();
+    *old.stop.lock().unwrap() = Some(held);
+    ask(&window, |app, _| app.people.present(7));
+    show(&window, "lead");
+    assert_eq!(old.attaches(1), 1);
+    old.snapshot(0, "run", "old", 1);
+    assert_eq!(copy_comes_to(&window, "old"), "old");
+    old.answer(false, 0, Ok(ResponseData::Ok));
+    ask(&window, |app, _| app.detach_agent_pty());
+    assert!(old.seen_until(WAIT, |rs| rs.iter().any(|r| matches!(r, Request::PtyDetach { .. })))
+        .iter().any(|r| matches!(r, Request::PtyDetach { .. })));
+    let sock_path = dir.join("b.sock");
+    let mut healthy = PtyHost::new(&sock_path);
+    ask(&window, move |app, _| {
+        let user = app.conn.as_ref().unwrap().user().clone();
+        app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+        app.people.present(8);
+    });
+    show(&window, "lead");
+    assert_eq!(healthy.attaches(1), 1);
+    healthy.snapshot(0, "new", "healthy", 1);
+    assert_eq!(copy_comes_to(&window, "healthy"), "healthy");
+    let seen = healthy.resizes(1, Duration::from_secs(10));
+    release.send(()).unwrap();
+    healthy.answer(false, 0, Ok(ResponseData::Ok));
+    assert_eq!(seen.len(), 1, "the second host waited for the first host's detach");
+    ask(&window, |app, _| {
+        app.conn.as_ref().unwrap().calls().retire();
+        app.detach_agent_pty();
+    });
+    drain_commands(&window);
+    assert!(!healthy.seen_until(WAIT, |_| true).iter().any(|r| matches!(r, Request::PtyDetach { .. })));
+    window.close();
+}
+
+#[test]
+fn queued_size_and_colors_cannot_reach_a_later_visit() {
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, mut host, _dir) = window("old-grid", &["a", "b"]);
+    ask(&window, |app, _| app.people.present(7));
+    show(&window, "b");
+    host.snapshot(0, "old", "first", 1);
+    assert_eq!(host.resizes(1, WAIT).len(), 1);
+    for i in 0..8 {
+        host.answer(false, i, Ok(ResponseData::Ok));
+    }
+    let guard = Instant::now() + WAIT;
+    while ask(&window, |app, _| app.resizing.is_some()) {
+        assert!(Instant::now() < guard, "initial resize did not finish");
+    }
+    let (release, held) = mpsc::channel();
+    ask(&window, move |app, cx| {
+        app.conn.as_ref().unwrap().calls().terminal_commands.submit(None, move || held.recv_timeout(WAIT).unwrap());
+        app.ask_resize(80, 24, cx);
+        assert!(app.resizing.is_some());
+        app.message(Msg::PtyColors { foreground: [19, 11, 9], background: [0; 3], cursor: None, palette: vec![] }, cx);
+    });
+    show(&window, "a");
+    assert_eq!(host.attaches(2), 2);
+    show(&window, "b");
+    let mut screen = GhosttyTerminal::new(120, 40).unwrap();
+    screen.vt_write(b"returned");
+    host.answer(true, 2, Ok(ResponseData::PtyAttached { pty_id: "new".into(), seq: Some(1), snapshot: screen.encode_snapshot().unwrap(), cols: 120, rows: 40, ended: false }));
+    assert_eq!(copy_comes_to(&window, "returned"), "returned");
+    let (end, drained) = mpsc::channel();
+    ask(&window, move |app, _| app.conn.as_ref().unwrap().calls().terminal_commands.submit(None, move || end.send(()).unwrap()));
+    release.send(()).unwrap();
+    drained.recv_timeout(WAIT).unwrap();
+    let commands = host.seen_until(WAIT, |_| true);
+    assert!(!commands.iter().any(|r| matches!(r, Request::PtyResize { cols: 80, rows: 24, .. } | Request::PtyColors { foreground: [19, 11, 9], .. })));
+    host.snapshot(1, "other", "stale", 1);
+    window.close();
+}
+
+#[test]
+fn two_held_attaches_do_not_delay_stop_and_start() {
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, mut host, _dir) = window("controls", &["a", "b", "c"]);
+    let _line = ask(&window, |app, _| app.conn.as_ref().unwrap().open_navigation().unwrap());
+    show(&window, "a");
+    assert_eq!(host.attaches(1), 1);
+    show(&window, "b");
+    assert_eq!(host.attaches(2), 2);
+    ask(&window, |app, cx| {
+        app.run_daemon_action(Request::AgentStop { tree_id: "t".into(), handle: "c".into(), tree_subtree: false }, String::new(), cx);
+        app.run_daemon_action(Request::AgentStart { tree_id: "t".into(), handle: "c".into() }, String::new(), cx);
+    });
+    let seen = host.seen_until(WAIT, |requests| requests.iter().any(|r| matches!(r, Request::AgentStart { .. })));
+    let actions = seen.iter().filter_map(|r| match r {
+        Request::AgentStop { .. } => Some("stop"),
+        Request::AgentStart { .. } => Some("start"),
+        _ => None,
+    }).collect::<Vec<_>>();
+    assert_eq!(actions, ["stop", "start"]);
+    host.snapshot(0, "a", "stale", 1);
+    host.snapshot(1, "b", "ready", 1);
+    assert_eq!(copy_comes_to(&window, "ready"), "ready");
+    window.close();
 }
 
 /// Output the host wrote after its snapshot was taken can reach the app before the
@@ -489,7 +846,7 @@ fn switching_terminals_attaches_at_the_new_panes_size() {
     };
     // Only the window resize while the shell is showing should need a resize RPC.
     host.answer(false, 0, Ok(ResponseData::Ok));
-    let mut visit = |handle: &'static str, n| {
+    let visit = |host: &mut PtyHost, handle: &'static str, n| {
         ask(&window, move |app, cx| app.message(Msg::ShowAgent(handle.into()), cx));
         assert_eq!(host.attaches(n), n);
         let (who, cols, rows) = host.seen.iter().rev().find_map(|r| match r {
@@ -504,32 +861,34 @@ fn switching_terminals_attaches_at_the_new_panes_size() {
         (cols, rows)
     };
 
-    visit("b", 1);
+    visit(&mut host, "b", 1);
     let agent = grid();
-    let peer = visit("a", 2);
-    let shell = visit("shell", 3);
+    let peer = visit(&mut host, "a", 2);
+    let shell = visit(&mut host, "shell", 3);
     let command = grid();
     assert!(command.1 > agent.1);
-    let empty = visit("a", 4);
+    let empty = visit(&mut host, "a", 4);
     draft("first\nsecond\nthird");
-    visit("shell", 5);
-    let multiline = visit("a", 6);
+    visit(&mut host, "shell", 5);
+    let multiline = visit(&mut host, "a", 6);
     assert!(grid().1 < agent.1, "the draft should borrow rows locally");
 
-    visit("shell", 7);
+    visit(&mut host, "shell", 7);
     ask(&window, |_, cx| cx.resize_window(olo_kit::size(px(980.0), px(620.0))));
     let until = Instant::now() + WAIT;
     while grid() == command {
         assert!(Instant::now() < until, "the Command pane never resized");
     }
     let smaller_command = grid();
-    let resized = visit("a", 8);
+    // Keep the shell visible until its resize reaches the host. Leaving
+    // before dispatch cancels it, as the held-command test checks.
+    assert_eq!(host.resizes(1, WAIT), [smaller_command]);
+    let resized = visit(&mut host, "a", 8);
     draft("");
     let smaller = grid();
     assert!(smaller.0 < agent.0 && smaller.1 < agent.1);
     assert_eq!([peer, empty, multiline, resized], [agent, agent, agent, smaller]);
     assert_eq!(shell, command);
-    assert_eq!(host.resizes(1, WAIT), [smaller_command]);
     assert_eq!(ask(&window, |app, _| app.resize_asks), 1);
     window.close();
 }
@@ -755,6 +1114,41 @@ fn job_copy_comes_to(window: &WindowHandle<ArmadaApp>, text: &str) -> String {
     }
 }
 
+#[test]
+fn job_visits_use_numbers_or_keep_legacy_requests_in_order() {
+    let _lint = olo_kit::lint::Lint::new();
+    for version in [0, olo_armada_proto::helm_preview::LIVE_VERSION] {
+        let (window, mut host, _dir) = window("job-visits", &[]);
+        ask(&window, move |app, _| {
+            app.status = Some(olo_armada_proto::DaemonStatus { helm_preview: version, ..crate::projects::test_host::status(true) });
+        });
+        show_jobs(&window);
+        assert_eq!(host.attaches(1), 1);
+        ask(&window, |app, cx| {
+            app.jobs_pane.let_go();
+            cx.invalidate();
+        });
+        host.snapshot(0, "run", "first", 1);
+        assert_eq!(host.attaches(2), 2);
+        let commands = host.seen_until(WAIT, |seen| seen.iter().any(|r| matches!(r, Request::PtyDetach { .. })));
+        let visits: Vec<_> = commands.iter().filter_map(|r| match r {
+            Request::PtyAttach { present: Some(7), view_seq, .. } => Some((true, *view_seq)),
+            Request::PtyDetach { present: 7, view_seq, .. } => Some((false, *view_seq)),
+            _ => None,
+        }).collect();
+        if version == 0 {
+            assert_eq!(visits, [(true, None), (false, None), (true, None)]);
+        } else {
+            let attaches: Vec<_> = visits.iter().filter_map(|(attach, n)| if *attach { *n } else { None }).collect();
+            let leave = visits.iter().find(|(attach, _)| !attach).unwrap().1.unwrap();
+            assert!(attaches[0] < leave && leave < attaches[1]);
+        }
+        host.snapshot(1, "run", "second", 2);
+        assert_eq!(job_copy_comes_to(&window, "second"), "second");
+        window.close();
+    }
+}
+
 /// A job's terminal shown live in the Jobs view is its host's as an agent's is: what its
 /// program wrote after the host's snapshot, come first, and what is already in it, shown
 /// once each in order; a size another window gave the host, the copy's; a number missing,
@@ -910,7 +1304,7 @@ fn a_refresh_cannot_publish_a_broken_snapshot_or_rewind_a_new_run() {
     assert_eq!(painted(&window), "", "the previous run was visible under the new one");
     ask(&window, move |app, cx| {
         let late = crate::AttachAnswer::Snapshot { pty_id: "p1".into(), seq: Some(5), bytes: b"old".to_vec() };
-        app.message(Msg::Attached(Arc::downgrade(app.conn.as_ref().unwrap()), old, "t".into(), "ana".into(), late, None), cx);
+        app.message(Msg::Attached(Arc::downgrade(app.conn.as_ref().unwrap()), old, "t".into(), "ana".into(), late, None, false), cx);
         assert_eq!(app.current_agent_ref().unwrap().pty_id.as_deref(), Some("p2"));
     });
     host.snapshot(1, "p1", "old", 5);
@@ -937,7 +1331,7 @@ fn a_refresh_reconnecting_in_a_redraw_keeps_only_this_runs_screen() {
     show(&window, "ana");
     host.snapshot(0, "p1", "ready", 4);
     assert_eq!(host.resizes(1, WAIT).len(), 1);
-    host.answer(false, 0, Ok(ResponseData::Ok));
+    // Keep the first resize waiting until the next snapshot is on screen.
     // (Drawn before the connection goes: only what was on screen is kept.)
     assert_eq!(painted(&window), "ready");
     ask(&window, |app, cx| {
@@ -945,8 +1339,16 @@ fn a_refresh_reconnecting_in_a_redraw_keeps_only_this_runs_screen() {
         app.sync_terminal_for_selected(cx);
     });
     host.snapshot(1, "p1", "\x1b[?2026h\x1b[?1049h\x1b[Hstage", 8);
+    answered_all(&window);
+    host.answer(false, 0, Ok(ResponseData::Ok));
     assert_eq!(host.resizes(2, WAIT).len(), 2);
     host.answer(false, 1, Ok(ResponseData::Ok));
+    host.answer(false, 2, Ok(ResponseData::Ok));
+    let until = Instant::now() + WAIT;
+    while ask(&window, |app, _| app.resizing.is_some()) {
+        assert!(Instant::now() < until, "the new grid never settled");
+    }
+    assert_eq!(host.resizes(2, WAIT).len(), 2, "the new snapshot sent the grid twice");
     assert_eq!(painted(&window), "ready");
     push(&window, output("ana", "p1", 9, b" one\x1b[?2026l"));
     assert_eq!(painted(&window), "stage one");
@@ -963,7 +1365,6 @@ fn a_refresh_reconnecting_in_a_redraw_keeps_only_this_runs_screen() {
     assert_eq!(painted(&window), "");
     host.snapshot(2, "p2", "hello", 1);
     assert_eq!(host.resizes(3, WAIT).len(), 3);
-    host.answer(false, 2, Ok(ResponseData::Ok));
     assert_eq!(painted(&window), "hello");
 
     // The same PTY ID does not authorize another viewer to see a frame.
@@ -1733,7 +2134,7 @@ mod clipboard {
         let (w, mut host, _dir) = window("paths", &["a", "b"]);
         let writer = start(&w);
         let done = |partial| ask(&w, move |app, cx| {
-            let target = Target { host: app.host_key(), tree_id: "t".into(), handle: "a".into(), pty_id: Some("a".into()), into: Dest::Terminal };
+            let target = Target { host: app.host_key(), tree_id: "t".into(), handle: "a".into(), agent_id: None, pty_id: Some("a".into()), into: Dest::Terminal };
             let mut result = Uploaded::default();
             result.paths.push("/a/picture.png".into());
             if partial { result.failed = Some("second.png.".into()); }
@@ -1849,7 +2250,7 @@ mod clipboard {
         host.snapshot(0, "a", "ready", 1);
         answered_all(&w);
         let done = |pty: &'static str| ask(&w, move |app, cx| {
-            let target = Target { host: app.host_key(), tree_id: "t".into(), handle: "a".into(), pty_id: Some(pty.into()), into: Dest::Terminal };
+            let target = Target { host: app.host_key(), tree_id: "t".into(), handle: "a".into(), agent_id: None, pty_id: Some(pty.into()), into: Dest::Terminal };
             let mut result = Uploaded::default();
             result.paths.push("/a/picture.png".into());
             app.toast = None;

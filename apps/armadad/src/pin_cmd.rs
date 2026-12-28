@@ -91,7 +91,7 @@ fn kinds_out(sock: &Path, one: Option<String>, json: bool) -> i32 {
 /// The status of the daemon at `sock`; where it doesn't say it, its refusal in its own words
 /// (its code, then why: "(forbidden) …"), never taken for a daemon older than what is asked.
 fn status_at(sock: &Path) -> Result<olo_armada_proto::DaemonStatus, String> {
-    let reply = call(sock, Request::DaemonStatus)?;
+    let reply = call(sock, Request::DaemonStatus).map_err(|why| format!("olo-armadad here didn’t say its status: {why}. Nothing was sent."))?;
     match reply.data {
         Some(ResponseData::DaemonStatus(status)) => Ok(status),
         _ => Err(format!(
@@ -486,17 +486,19 @@ pub fn press_attached(args: &[String]) -> Result<Option<PinAttached>, String> {
 /// first whether a press takes files (one older would send it alone, and nothing is put),
 /// then the pin as it is now, for its owner and its attach blocks; each file put in the
 /// owner's own folder and named by what the host answered, by the block it is for. One
-/// that can't be put: those put before it taken away again. A person's alone: an agent's
-/// `oa` puts nothing in another's folder.
-pub fn put_for_press(sock: &Path, user: Option<&olo_armada_proto::UserIdentity>, tree_id: &str, name: &str, asked: PinAttached) -> Result<PinAttached, String> {
+/// that can't be put: those put before it taken away again, and any left said. With the owner's id
+/// (`file_cmd::agent_id_of`). A person's alone: an agent's `oa` puts nothing in another's
+/// folder.
+pub fn put_for_press(sock: &Path, user: Option<&olo_armada_proto::UserIdentity>, tree_id: &str, name: &str, asked: PinAttached) -> Result<(PinAttached, Option<String>), String> {
     if std::env::var(olo_armada_proto::ENV_AGENT).is_ok_and(|a| !a.is_empty()) {
         return Err("a pin is pressed by a person, in the app or their own `oa`: an agent presses none".into());
     }
     if status_at(sock)?.pin_attach < 1 {
         return Err("olo-armadad here is older than files sent with a pin’s press (`oa status` says its version): update Olo on this host. Nothing was sent (asked, it would have sent the press without them).".into());
     }
-    let pin = match call(sock, Request::PinList { tree_id: tree_id.to_owned() })? {
-        reply if !reply.ok => return Err(reply.error.unwrap_or_default()),
+    let unread = |why: String| format!("olo-armadad here didn’t say which pins the project has: {why}. Nothing was sent.");
+    let pin = match call(sock, Request::PinList { tree_id: tree_id.to_owned() }).map_err(unread)? {
+        reply if !reply.ok => return Err(unread(reply.error.unwrap_or_else(|| "it gave no reason".into()))),
         reply => match reply.data {
             Some(ResponseData::Pins(pins)) => pins.into_iter().find(|p| p.name == name),
             _ => None,
@@ -515,22 +517,21 @@ pub fn put_for_press(sock: &Path, user: Option<&olo_armada_proto::UserIdentity>,
         };
         by_block.entry(id).or_default().extend(paths);
     }
+    let agent_id = crate::file_cmd::agent_id_of(sock, user, tree_id, &pin.owner)?;
     let mut put = PinAttached { owner: pin.owner.clone(), files: std::collections::BTreeMap::new() };
     for (block, paths) in by_block {
-        match crate::file_cmd::put_for_message(sock, user, tree_id, &pin.owner, &paths) {
+        match crate::file_cmd::put_for_message(sock, user, tree_id, &pin.owner, agent_id.as_deref(), &paths) {
             Ok(names) => {
                 put.files.insert(block, names);
             }
-            Err(why) => {
-                let names: Vec<String> = put.files.into_values().flatten().collect();
-                if !names.is_empty() {
-                    let _ = call(sock, Request::PastedRemove { tree_id: tree_id.to_owned(), handle: pin.owner.clone(), names, all: false });
-                }
-                return Err(why);
+            Err(mut not_put) => {
+                let names = put.files.into_values().flatten().collect();
+                not_put.left.extend(crate::file_cmd::take_away(sock, &crate::cli::local_caller(), tree_id, &pin.owner, agent_id.as_deref(), names));
+                return Err(not_put.said(tree_id, &pin.owner));
             }
         }
     }
-    Ok(put)
+    Ok((put, agent_id))
 }
 
 /// The words of `args` left, and its `--picture KEY=PATH`s (each KEY and PATH).
@@ -979,6 +980,7 @@ mod tests {
                     activity_search: false,
                     activity_show: false,
                     activity_unread: false,
+                    replies: false,
                     message_files: false,
                     sent_about: false,
                     message_history: false,

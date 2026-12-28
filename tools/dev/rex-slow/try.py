@@ -23,7 +23,7 @@
                                               be opened: the click arrived, with the address)
     try.py copy                               a program in the terminal copies by OSC 52, a few words and then
                                               300 kB: what the session's clipboard then holds (olo-pbpaste,
-                                              built in dev: cargo build -p olo-pb)
+                                              built in dev: tools/dev/dev-build -p olo-pb)
     try.py timed [DELAY_MS] [--helper]        letters typed a tenth of a second apart into the far side by itself
                                               (no app: the client crate's own measurement, tests/host.rs), each
                                               letter's echo timed, one write at a time and each sent as typed;
@@ -65,6 +65,7 @@
                                               was asked for that host by Rex, and with the permission taken back
                                               nothing answers there
 
+For prebuilt programs, set CARGO_TARGET_DIR to the target directory and TSESSION_PROFILE to the profile.
 PROGRAM: shell, box, box-nosync, line (tui.py's stand-ins), or a command line."""
 import contextlib, glob, os, shutil, signal, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -72,7 +73,9 @@ import rig
 from rig import *
 what, args = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
 program = next((a for a in args if not a.isdigit() and not a.startswith("--")), "shell")
-if what == "typed":
+if what in ("--help", "-h"):
+    print(__doc__)
+elif what == "typed":
     ahead = "--off" not in args
     delay = int(next((a for a in args if a.isdigit()), "600"))
     with Rig(program, delay=delay, type_ahead=ahead) as r:
@@ -155,7 +158,7 @@ elif what == "copy":
             if "=" in line:
                 k, v = line.split("=", 1); env[k] = v.strip("'\"")
         def pasted():
-            ran = subprocess.run([f"{R3}/target/debug/olo-pbpaste"], env=env, capture_output=True, text=True, timeout=20)
+            ran = subprocess.run([f"{DEV}/olo-pbpaste"], env=env, capture_output=True, text=True, timeout=20)
             if ran.returncode != 0: print("olo-pbpaste:", ran.returncode, ran.stderr.strip()[:200])
             return ran.stdout
         # (Each at a line typed: what is copied with nobody connected is nobody's to take.)
@@ -171,9 +174,12 @@ elif what == "timed":
     try:
         sock = r.host()
         env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "OLO_SOCKET")}
-        env.update(OLO_REX_TEST_HOST=f"unix://{sock}", JATO_CACHE_TESTS="0")
-        builder = "jato" if shutil.which("jato") else "cargo"
-        out = subprocess.run([builder, "test", "-q", "-p", "olo-rex-client", "--test", "host", "typing_over_the_link_is_timed", "--", "--ignored", "--nocapture"], cwd=R3, env=env, capture_output=True, text=True, timeout=900)
+        # Time the test directly so Jato's observer is outside the measurement.
+        built = BUILD["artifacts"](["test", "-p", "olo-rex-client", "--test", "host", "--no-run"], env=env)
+        test, = (m for m in built if m["profile"]["test"])
+        env.update(OLO_REX_TEST_HOST=f"unix://{sock}")
+        out = subprocess.run([test["executable"], "typing_over_the_link_is_timed", "--ignored", "--nocapture"],
+                             cwd=os.path.dirname(test["manifest_path"]), env=env, capture_output=True, text=True, timeout=900)
         print("\n".join(l for l in (out.stdout + out.stderr).splitlines() if l and not l.startswith(("warning", "package:", "workspace:", "running", "test "))))
         if out.returncode:
             sys.exit(out.returncode)
@@ -820,7 +826,7 @@ elif what == "tracker":
         ready = r.wait(lambda: os.path.exists(files_sock) and any(h.get("label") == "far" and h.get("state") == "connected" for h in rpc({"op": "hosts"}).get("hosts", [])), 30, every=0.2)
         check("rex files socket lists connected far host", ready, rpc({"op": "hosts"}) if os.path.exists(files_sock) else "no socket")
         # 1. Open Tracker directly on `rex://far/<work>` via --reveal (same path Open in Tracker uses).
-        r.ts("run", r.name, f"OLO_REX_FILES_SOCKET={files_sock}", f"{R3}/target/debug/olo-tracker", "--reveal", f"rex://far{work}")
+        r.ts("run", r.name, f"OLO_REX_FILES_SOCKET={files_sock}", f"{DEV}/olo-tracker", "--reveal", f"rex://far{work}")
         tracker_win = r.wait(lambda: next((w for w in r.windows() if "tracker-far" in w.get("title", "")), None), 25, every=0.25)
         tpid = tracker_win["pid"] if tracker_win else None
         listed_ui = r.wait(lambda: tpid and any("readme.txt" in str(n.get("name") or "") for n in app_nodes(tpid, "tracker-far")), 20, every=0.25)
@@ -1004,7 +1010,7 @@ elif what == "pool":
     # Rex carries), its line there following; its own window ("Token Manager on far": the app's, for the host)
     # opened and read; and taken away again, nothing of it left. The far host's pool listens on ports of the
     # rig's (farhost.py), the person's own pool being on this computer too, and asks a provider that isn't
-    # there. Needs: jato build -p olo-pool -p olo-rex (olo-pool's build carries the host's program).
+    # there. Needs: tools/dev/dev-build -p olo-pool -p olo-rex (olo-pool's build carries the host's program).
     with Rig("shell", delay=0, far=True) as r:
         def said(window):
             return [str(n.get("name") or n.get("value") or "") for n in r.nodes(window) if n.get("role") in ("Text", "Label", "StaticText", "Heading") and (n.get("name") or n.get("value"))]
@@ -1022,7 +1028,7 @@ elif what == "pool":
         import glob, shutil
         home = f"{D}/desk"; shutil.rmtree(home, ignore_errors=True); os.makedirs(home)
         r.ts("run", r.name, f"HOME={home}", f"XDG_CONFIG_HOME={home}/.config", f"XDG_STATE_HOME={D}/state", f"CLAUDE_CONFIG_DIR={home}/.claude", f"CODEX_HOME={home}/.codex", "PATH=/usr/bin:/bin",
-             "OLO_POOL_PORT=27991", "OLO_POOL_PROXY_PORT=27992", f"OLO_POOL_KEYFILE={home}/pool.key", "OLO_POOL_UPSTREAM=http://127.0.0.1:9", f"{R3}/target/debug/olo-pool", "--service")
+             "OLO_POOL_PORT=27991", "OLO_POOL_PROXY_PORT=27992", f"OLO_POOL_KEYFILE={home}/pool.key", "OLO_POOL_UPSTREAM=http://127.0.0.1:9", f"{DEV}/olo-pool", "--service")
         def desk(ask):
             path = r.wait(lambda: next(iter(glob.glob(f"{D}/state/**/pool.sock", recursive=True)), None), 20)
             s = socket.socket(socket.AF_UNIX); s.settimeout(15)

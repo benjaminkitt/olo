@@ -95,7 +95,7 @@ pub fn made_by_olo(path: &std::path::Path) -> bool {
         let n = std::fs::File::open(path).and_then(|mut f| std::io::Read::read(&mut f, &mut head)).unwrap_or(0);
         return head[..n].windows(OLO_SAYS.len()).any(|w| w == OLO_SAYS);
     }
-    trim::moov(path).is_some_and(|moov| trim::find(&moov, b"udta").and_then(|u| trim::find(u, OLO_MARK)).is_some())
+    trim::moov(path).is_some_and(|moov| trim::marked(&moov))
 }
 
 /// The comment marking a GIF Olo's (for `gif::from_mp4`).
@@ -190,6 +190,13 @@ fn quality(codec: Codec, bps: u32, q: Quality) -> nvenc::Rate {
     nvenc::Rate::Quality(at + more, (f64::from(bps.saturating_mul(2)) * share) as u32)
 }
 
+/// The most bits a second it may take.
+fn cap(rate: nvenc::Rate) -> u32 {
+    match rate {
+        nvenc::Rate::Quality(_, cap) | nvenc::Rate::Bitrate(cap) => cap,
+    }
+}
+
 /// How finely a video is coded: a recording's own (`High`), or smaller
 /// (an export's Medium and Low: about 60% and 35% of its bits).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -216,6 +223,12 @@ impl Quality {
             Quality::Medium => "medium",
             Quality::Low => "low",
         }
+    }
+
+    /// The finest whose H.264 never needs more than `bps` bits a second
+    /// for `width` × `height` pictures at `fps` (Low, if none does).
+    fn within(width: u32, height: u32, fps: u32, bps: u32) -> Quality {
+        [Quality::High, Quality::Medium].into_iter().find(|q| cap(quality(Codec::H264, bitrate(width, height, fps), *q)) <= bps).unwrap_or(Quality::Low)
     }
 }
 
@@ -279,18 +292,33 @@ impl Encoder {
 
     /// [`new`](Self::new), coded as finely as `q` says.
     pub fn with_quality(width: u32, height: u32, fps: u32, choice: Choice, codec: Codec, q: Quality) -> Result<Encoder, String> {
-        Self::open(width, height, fps, choice, codec, q, choice == Choice::Auto && on_battery())
+        Self::open(width, height, fps, choice, codec, q, None, choice == Choice::Auto && on_battery())
+    }
+
+    /// An H.264 one for a receiver that takes `most` bits a second: as
+    /// fine as that allows. A GPU keeps within it. The processor's only
+    /// aims at it: its pictures stay fine whatever they cost, and a
+    /// film's cost it several times that, so whoever sends them has to
+    /// count (send fewer).
+    pub fn at_most(width: u32, height: u32, fps: u32, choice: Choice, most: u32) -> Result<Encoder, String> {
+        let q = Quality::within(width, height, fps, most);
+        Self::open(width, height, fps, choice, Codec::H264, q, Some(most), choice == Choice::Auto && on_battery())
     }
 
     /// A capture normally lives on the integrated GPU. Try its media
     /// engine first on either supply, preserving explicit encoder choices.
     pub fn for_recording(width: u32, height: u32, fps: u32, choice: Choice, codec: Codec) -> Result<Encoder, String> {
-        Self::open(width, height, fps, choice, codec, Quality::High, true)
+        Self::open(width, height, fps, choice, codec, Quality::High, None, true)
     }
 
-    fn open(width: u32, height: u32, fps: u32, choice: Choice, codec: Codec, q: Quality, prefer_va: bool) -> Result<Encoder, String> {
+    #[allow(clippy::too_many_arguments)]
+    fn open(width: u32, height: u32, fps: u32, choice: Choice, codec: Codec, q: Quality, most: Option<u32>, prefer_va: bool) -> Result<Encoder, String> {
         let bps = bitrate(width, height, fps);
-        let nvidia = || nvenc::Nvenc::with_rate(width, height, fps.clamp(1, 120), quality(codec, bps, q), codec).map(|e| Encoder::Nvidia(e, Vec::new()));
+        let rate = match (quality(codec, bps, q), most) {
+            (nvenc::Rate::Quality(at, cap), Some(most)) => nvenc::Rate::Quality(at, cap.min(most)),
+            (rate, _) => rate,
+        };
+        let nvidia = || nvenc::Nvenc::with_rate(width, height, fps.clamp(1, 120), rate, codec).map(|e| Encoder::Nvidia(e, Vec::new()));
         let cpu = || {
             if choice == Choice::Cpu && codec != Codec::H264 {
                 return Err(format!("the processor encodes H.264 only, not {}", codec.name()));
@@ -300,7 +328,7 @@ impl Encoder {
                 Quality::Medium => 0.6,
                 Quality::Low => 0.35,
             };
-            H264::with_bitrate(width, height, fps, (f64::from(bps) * share) as u32).map(Encoder::Cpu)
+            H264::with_bitrate(width, height, fps, ((f64::from(bps) * share) as u32).min(most.unwrap_or(u32::MAX))).map(Encoder::Cpu)
         };
         let vaapi = || match codec {
             Codec::Av1 => {
@@ -313,13 +341,12 @@ impl Encoder {
             }
             // As NVENC's: a quality, at most twice the bitrate.
             Codec::H264 => {
-                let (nvenc::Rate::Quality(_, cap) | nvenc::Rate::Bitrate(cap)) = quality(codec, bps, q);
                 let more = match q {
                     Quality::High => 0,
                     Quality::Medium => 4,
                     Quality::Low => 8,
                 };
-                vaapi::H264::new(None, width, height, fps, vaapi::h264::Rate::Quality(vaapi::h264::QUALITY + more, cap)).map(Encoder::VaapiH264)
+                vaapi::H264::new(None, width, height, fps, vaapi::h264::Rate::Quality(vaapi::h264::QUALITY + more, cap(rate))).map(Encoder::VaapiH264)
             }
             Codec::Hevc => Err("the GPU's driver encodes AV1 and H.264 here, not HEVC".into()),
         };
@@ -436,6 +463,29 @@ impl Encoder {
         }
     }
 
+    /// The last picture encoded again, as [`encode`](Self::encode) does
+    /// one: a receiver that lost it, or wants to hear that nothing
+    /// changed, without its rows kept by whoever gave it. H.264 only.
+    pub fn again(&mut self) -> Result<(Vec<u8>, bool), String> {
+        match self {
+            Encoder::Cpu(e) => e.again(),
+            Encoder::Nvidia(e, _) => e.again(),
+            Encoder::VaapiH264(e) => e.again(),
+            Encoder::Vaapi(_) => Err("pictures are sent again as H.264 only".into()),
+        }
+    }
+
+    /// The next picture a key frame, whenever the gap would be: a
+    /// receiver that lost one asks for it. H.264 only.
+    pub fn key_next(&mut self) {
+        match self {
+            Encoder::Cpu(e) => e.key_next(),
+            Encoder::Nvidia(e, _) => e.key_next(),
+            Encoder::VaapiH264(e) => e.key_next(),
+            Encoder::Vaapi(_) => {}
+        }
+    }
+
     /// The GPU that can encode pictures in its memory as they are
     /// ([`encode_prime`](Self::encode_prime)), as its render node's
     /// device number: VA-API's (NVENC can't take another GPU's buffers,
@@ -488,6 +538,8 @@ pub struct H264 {
     height: usize,
     /// One picture's rows, packed (a capture's may be wider).
     packed: Vec<u8>,
+    /// How its bytes are laid out (None: no picture yet).
+    order: Option<Order>,
     /// Each picture flipped left to right as it is packed.
     mirrored: bool,
     /// Where pictures are made full-range BT.709 (Remote Desktop's), else
@@ -561,7 +613,7 @@ impl H264 {
             None => config,
         };
         let encoder = OpenH264Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| e.to_string())?;
-        Ok(H264 { encoder, width: w, height: h, packed: vec![0; w * h * 4], mirrored: false, full: None })
+        Ok(H264 { encoder, width: w, height: h, packed: vec![0; w * h * 4], order: None, mirrored: false, full: None })
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -598,15 +650,30 @@ impl H264 {
             };
             convert(planes, &data[..stride * (self.height - 1) + row], stride as u32, yuv::YuvRange::Full, yuv::YuvStandardMatrix::Bt709, yuv::YuvConversionMode::Balanced)
                 .map_err(|e| e.to_string())?;
-            let (w, h) = (self.width, self.height);
+            self.order = Some(order);
+            return self.again();
+        }
+        pack(&mut self.packed, data, stride, row, self.mirrored);
+        self.order = Some(order);
+        self.again()
+    }
+
+    /// The next picture a key frame, whenever the gap would be.
+    pub fn key_next(&mut self) {
+        self.encoder.force_intra_frame();
+    }
+
+    /// The last picture encoded again (its rows are still here).
+    pub fn again(&mut self) -> Result<(Vec<u8>, bool), String> {
+        let order = self.order.ok_or("no picture yet")?;
+        let size = (self.width, self.height);
+        if let Some(planes) = &self.full {
             let slices =
-                YUVSlices::new((planes.y_plane.borrow(), planes.u_plane.borrow(), planes.v_plane.borrow()), (w, h), (planes.y_stride as usize, planes.u_stride as usize, planes.v_stride as usize));
+                YUVSlices::new((planes.y_plane.borrow(), planes.u_plane.borrow(), planes.v_plane.borrow()), size, (planes.y_stride as usize, planes.u_stride as usize, planes.v_stride as usize));
             let bits = self.encoder.encode(&slices).map_err(|e| e.to_string())?;
             let key = matches!(bits.frame_type(), FrameType::IDR | FrameType::I);
             return Ok((bits.to_vec(), key));
         }
-        pack(&mut self.packed, data, stride, row, self.mirrored);
-        let size = (self.width, self.height);
         let yuv = match order {
             Order::Bgra => YUVBuffer::from_rgb_source(BgraSliceU8::new(&self.packed, size)),
             Order::Rgba => YUVBuffer::from_rgb_source(RgbaSliceU8::new(&self.packed, size)),
@@ -712,7 +779,7 @@ impl Mp4 {
     }
 }
 
-/// An MP4's sound track: AAC access units of `aac::FRAME` samples each.
+/// An MP4's AAC sound track. A cut can end partway through a packet.
 struct Audio {
     /// AudioSpecificConfig.
     config: Vec<u8>,
@@ -723,6 +790,13 @@ struct Audio {
     bitrate: u32,
     offsets: Vec<u64>,
     sizes: Vec<u32>,
+    runs: Vec<(u32, u32)>,
+}
+
+impl Audio {
+    fn duration(&self) -> u32 {
+        self.runs.iter().fold(0u32, |ticks, &(count, delta)| ticks.saturating_add(count.saturating_mul(delta)))
+    }
 }
 
 impl Mp4 {
@@ -910,13 +984,18 @@ impl Mp4 {
     /// A sound track too, of the access units of the encoder `track`
     /// describes (`add_sound`).
     pub fn with_sound(&mut self, track: &aac::Track, rate: u32, bitrate: u32) {
-        self.audio = Some(Audio { config: track.config.clone(), rate, channels: track.channels, delay: track.delay, bitrate, offsets: Vec::new(), sizes: Vec::new() });
+        self.audio = Some(Audio { config: track.config.clone(), rate, channels: track.channels, delay: track.delay, bitrate, offsets: Vec::new(), sizes: Vec::new(), runs: Vec::new() });
     }
 
     /// One AAC access unit (`aac::FRAME` samples) of the sound track.
     pub fn add_sound(&mut self, au: &[u8]) -> std::io::Result<()> {
+        self.add_sound_for(au, aac::FRAME as u32)
+    }
+
+    fn add_sound_for(&mut self, au: &[u8], ticks: u32) -> std::io::Result<()> {
         let Some(a) = self.audio.as_mut() else { return Ok(()) };
         self.file.write_all(au)?;
+        add_duration(&mut a.runs, ticks);
         a.offsets.push(self.at);
         a.sizes.push(au.len() as u32);
         self.at += au.len() as u64;
@@ -959,7 +1038,13 @@ impl Mp4 {
     /// [`Mp4::finish`], the file given back, whole and synced: what it is
     /// (its identity) read from it, never from its name, which another may
     /// have taken by then.
-    pub fn finish_file(mut self) -> std::io::Result<File> {
+    pub fn finish_file(self) -> std::io::Result<File> {
+        self.finish_with_audio_limit(u32::MAX)
+    }
+
+    // Trim can round the final picture down to an earlier movie tick.
+    // Cap the audio edit there without losing the packet's media ticks.
+    fn finish_with_audio_limit(mut self, audio_limit: u32) -> std::io::Result<File> {
         // Each sample entry from its first sample (one with none left out),
         // one the same as the one before joined to it.
         let mut entries = std::mem::take(&mut self.entries);
@@ -977,10 +1062,11 @@ impl Mp4 {
         let u32b = |v: u32| v.to_be_bytes().to_vec();
         let u16b = |v: u16| v.to_be_bytes().to_vec();
         let matrix: Vec<u8> = [0x10000u32, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000_0000].iter().flat_map(|v| v.to_be_bytes()).collect();
-        // The sound's length, its priming cut, in the movie's ticks.
+        // Cover the last partial packet even on a coarse movie clock.
+        // The audio sample table still gives a recut the exact end.
         let sound = self.audio.as_ref().filter(|a| !a.sizes.is_empty()).map(|a| {
-            let samples = (a.sizes.len() as u64 * aac::FRAME as u64).saturating_sub(u64::from(a.delay));
-            (samples * u64::from(self.timescale) / u64::from(a.rate.max(1))).min(u64::from(u32::MAX)) as u32
+            let samples = u64::from(a.duration().saturating_sub(a.delay));
+            (samples * u64::from(self.timescale)).div_ceil(u64::from(a.rate.max(1))).min(u64::from(audio_limit)) as u32
         });
         // (What's before an edit list's start isn't shown.)
         let shown = duration.saturating_sub(self.start);
@@ -998,12 +1084,9 @@ impl Mp4 {
         // Durations, run by run.
         let mut runs: Vec<(u32, u32)> = Vec::new();
         for &d in &self.durations {
-            match runs.last_mut() {
-                Some((count, delta)) if *delta == d => *count += 1,
-                _ => runs.push((1, d)),
-            }
+            add_duration(&mut runs, d);
         }
-        let stts = full(b"stts", 0, &[u32b(runs.len() as u32), runs.iter().flat_map(|(c, d)| [c.to_be_bytes(), d.to_be_bytes()].concat()).collect()].concat());
+        let stts = time_table(&runs);
         let stss = full(b"stss", 0, &[u32b(self.keys.len() as u32), self.keys.iter().flat_map(|k| k.to_be_bytes()).collect()].concat());
         // Each sample a chunk of its own, where it is in the file; each
         // entry's from its first.
@@ -1016,7 +1099,7 @@ impl Mp4 {
         let dinf = bx(b"dinf", &full(b"dref", 0, &[u32b(1), full(b"url ", 1, &[])].concat()));
         let minf = bx(b"minf", &[vmhd, dinf, stbl].concat());
         let mdia = bx(b"mdia", &[mdhd, hdlr, minf].concat());
-        let edts = if self.start > 0 { bx(b"edts", &full(b"elst", 0, &[u32b(1), u32b(shown), u32b(self.start), u16b(1), u16b(0)].concat())) } else { Vec::new() };
+        let edts = if self.start > 0 { edit_list(shown, self.start) } else { Vec::new() };
         let trak = bx(b"trak", &[tkhd, edts, mdia].concat());
         let sound_trak = match (&self.audio, sound) {
             (Some(a), Some(length)) => sound_track(a, length, &matrix),
@@ -1056,17 +1139,47 @@ impl Mp4 {
     }
 }
 
+fn add_duration(runs: &mut Vec<(u32, u32)>, ticks: u32) {
+    match runs.last_mut() {
+        Some((count, delta)) if *delta == ticks => *count += 1,
+        _ => runs.push((1, ticks)),
+    }
+}
+
+fn time_table(runs: &[(u32, u32)]) -> Vec<u8> {
+    let mut body = (runs.len() as u32).to_be_bytes().to_vec();
+    for &(count, delta) in runs {
+        body.extend(count.to_be_bytes());
+        body.extend(delta.to_be_bytes());
+    }
+    full(b"stts", 0, &body)
+}
+
+/// The media start is signed. Version 1 gives it and the segment duration 64 bits each.
+fn edit_list(length: u32, start: u32) -> Vec<u8> {
+    let wide = start > i32::MAX as u32;
+    let mut body = 1u32.to_be_bytes().to_vec();
+    if wide {
+        body.extend(u64::from(length).to_be_bytes());
+        body.extend(i64::from(start).to_be_bytes());
+    } else {
+        body.extend(length.to_be_bytes());
+        body.extend(start.to_be_bytes());
+    }
+    body.extend(0x1_0000u32.to_be_bytes()); // Normal playback rate (16.16).
+    bx(b"edts", &full(b"elst", u32::from(wide) << 24, &body))
+}
+
 /// The sound track's `trak`: AAC in `mp4a`, its priming cut by an edit
 /// list, `length` long in the movie's ticks.
 fn sound_track(a: &Audio, length: u32, matrix: &[u8]) -> Vec<u8> {
     let u32b = |v: u32| v.to_be_bytes().to_vec();
     let u16b = |v: u16| v.to_be_bytes().to_vec();
     let n = a.sizes.len() as u32;
-    let media = n.saturating_mul(aac::FRAME as u32);
+    let media = a.duration();
     let tkhd = full(b"tkhd", 3, &[u32b(0), u32b(0), u32b(2), u32b(0), u32b(length), vec![0; 8], u16b(0), u16b(1), u16b(0x0100), u16b(0), matrix.to_vec(), u32b(0), u32b(0)].concat());
     // Played from after the encoder's priming.
-    let elst = full(b"elst", 0, &[u32b(1), u32b(length), u32b(a.delay), u16b(1), u16b(0)].concat());
-    let edts = bx(b"edts", &elst);
+    let edts = edit_list(length, a.delay);
     let mdhd = full(b"mdhd", 0, &[u32b(0), u32b(0), u32b(a.rate), u32b(media), u16b(0x55c4), u16b(0)].concat());
     let hdlr = full(b"hdlr", 0, &[u32b(0), b"soun".to_vec(), vec![0; 12], b"Olo sound\0".to_vec()].concat());
     // The decoder's configuration: an ES descriptor holding a decoder
@@ -1079,7 +1192,7 @@ fn sound_track(a: &Audio, length: u32, matrix: &[u8]) -> Vec<u8> {
     let esds = full(b"esds", 0, &es);
     let mp4a = bx(b"mp4a", &[vec![0; 6], u16b(1), vec![0; 8], u16b(a.channels as u16), u16b(16), u16b(0), u16b(0), u32b(a.rate << 16), esds].concat());
     let stsd = full(b"stsd", 0, &[u32b(1), mp4a].concat());
-    let stts = full(b"stts", 0, &[u32b(1), u32b(n), u32b(aac::FRAME as u32)].concat());
+    let stts = time_table(&a.runs);
     let stsc = full(b"stsc", 0, &[u32b(1), u32b(1), u32b(1), u32b(1)].concat());
     let stsz = full(b"stsz", 0, &[u32b(0), u32b(n), a.sizes.iter().flat_map(|s| s.to_be_bytes()).collect()].concat());
     let co64 = full(b"co64", 0, &[u32b(n), a.offsets.iter().flat_map(|o| o.to_be_bytes()).collect()].concat());
@@ -1165,8 +1278,109 @@ mod tests {
         assert_eq!(nal_units(&s), vec![&[0x67, 1, 2][..], &[0x68, 3], &[0x65, 9, 9]]);
     }
 
-    /// A few pictures encoded and written, held for their durations: the
-    /// file's boxes where they should be, its samples and times as given.
+    /// The finest quality that keeps to a rate, for a receiver that takes
+    /// no more bits a second.
+    #[test]
+    fn the_finest_quality_within_a_rate() {
+        // What a Chromecast takes (10 Mbit/s), at the sizes it's shown.
+        let of = |w, h, fps| Quality::within(w, h, fps, 10_000_000);
+        assert_eq!([of(1280, 720, 30), of(1920, 1080, 60)], [Quality::High, Quality::Low]);
+        // Never one that may need more, unless none needs less.
+        for (w, h) in [(640, 360), (1280, 720), (1920, 1080), (3840, 2160)] {
+            for bps in [1_000_000, 4_000_000, 10_000_000, 40_000_000] {
+                let q = Quality::within(w, h, 30, bps);
+                let most = cap(quality(Codec::H264, bitrate(w, h, 30), q));
+                assert!(most <= bps || q == Quality::Low, "{w} × {h} at {bps}: {q:?} may need {most}");
+            }
+        }
+    }
+
+    /// An encoder's last picture encoded again, and a key frame when one
+    /// is asked for: each decoded, the same picture every time.
+    fn again_and_a_key_frame(e: &mut Encoder) {
+        let (w, h) = (320u32, 192u32);
+        let mut decoder = openh264::decoder::Decoder::new().unwrap();
+        let mut seen = |bits: &[u8]| -> Vec<u8> {
+            use openh264::formats::YUVSource as _;
+            let p = decoder.decode(bits).unwrap().expect("a picture");
+            (0..h as usize).flat_map(|y| p.y()[y * p.strides().0..][..w as usize].to_vec()).collect()
+        };
+        assert!(e.again().is_err(), "{}: no picture yet", e.name());
+        let mut last = Vec::new();
+        for shade in [40u8, 200] {
+            // (Its left half that dark, its right plain.)
+            let px: Vec<u8> = (0..w * h).flat_map(|p| if p % w < w / 2 { [shade, shade, shade, 255] } else { [128, 128, 128, 255] }).collect();
+            last = seen(&e.encode(&px, w as usize * 4, Order::Bgra).unwrap().0);
+        }
+        let near = |a: &[u8], b: &[u8]| a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) < 12);
+        assert!(last[0] > 150, "{}: the second picture", e.name());
+        let (bits, key) = e.again().unwrap();
+        assert!(!key && near(&seen(&bits), &last), "{}: the same picture again", e.name());
+        e.key_next();
+        let (bits, key) = e.again().unwrap();
+        // One a decoder can start from, with the parameters it needs.
+        let kinds: Vec<u8> = nal_units(&bits).iter().map(|u| u[0] & 0x1f).collect();
+        assert!(key && kinds.contains(&7) && kinds.contains(&8) && kinds.contains(&5), "{}: {kinds:?}", e.name());
+        assert!(near(&seen(&bits), &last), "{}: the same picture, as a key frame", e.name());
+        assert!(!e.again().unwrap().1, "{}: one key frame for one asked", e.name());
+    }
+
+    #[test]
+    fn a_picture_again_and_a_key_frame_when_asked() {
+        again_and_a_key_frame(&mut Encoder::new(320, 192, 30, Choice::Cpu, Codec::H264).unwrap());
+    }
+
+    /// The same of the GPUs' (`--ignored`: it needs them).
+    #[test]
+    #[ignore]
+    fn gpu_encoders_send_a_picture_again() {
+        for choice in [Choice::Nvidia, Choice::Vaapi] {
+            match Encoder::new(320, 192, 30, choice, Codec::H264) {
+                Ok(mut e) => {
+                    again_and_a_key_frame(&mut e);
+                    eprintln!("{}: again, and a key frame", e.name());
+                }
+                Err(why) => eprintln!("{choice:?}: not here ({why})"),
+            }
+        }
+    }
+
+    /// A film's pictures (soft shapes that move, with grain) on the GPUs,
+    /// for a receiver that takes little: no more than it takes, over two
+    /// seconds (`--ignored`: it needs them).
+    #[test]
+    #[ignore]
+    fn gpu_encoders_keep_within_a_rate() {
+        let (w, h) = (1280u32, 720u32);
+        let film: Vec<Vec<u8>> = (0..60u32)
+            .map(|n| {
+                let mut grain = n * 7919 + 1;
+                (0..w * h)
+                    .flat_map(|p| {
+                        grain = grain.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        let (x, y, t) = ((p % w) as f32, (p / w) as f32, n as f32);
+                        let v = 128.0 + 60.0 * ((x + t * 9.0) / 37.0).sin() * ((y - t * 5.0) / 23.0).cos() + ((grain >> 27) as f32 - 16.0);
+                        [v as u8, (v * 0.9) as u8, (v * 0.8) as u8, 255]
+                    })
+                    .collect()
+            })
+            .collect();
+        for choice in [Choice::Nvidia, Choice::Vaapi] {
+            for most in [1_000_000, 3_000_000] {
+                let mut e = match Encoder::at_most(w, h, 30, choice, most) {
+                    Ok(e) => e,
+                    Err(why) => {
+                        eprintln!("{choice:?}: not here ({why})");
+                        break;
+                    }
+                };
+                let bits: usize = film.iter().map(|px| e.encode(px, w as usize * 4, Order::Bgra).unwrap().0.len() * 8).sum();
+                eprintln!("{}: {:.2} Mbit/s of {:.1}", e.name(), bits as f64 / 2e6, f64::from(most) / 1e6);
+                assert!(bits as f64 / 2.0 < f64::from(most) * 1.25, "{}: {bits} bits in two seconds", e.name());
+            }
+        }
+    }
+
     /// How long opening an encoder takes (NVENC's CUDA context), run by
     /// hand: `cargo test -p olo-video encoder_opening -- --ignored --nocapture`.
     #[test]

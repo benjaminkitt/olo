@@ -229,7 +229,7 @@ fn field(scale: f64) -> Option<(Pixmap, Pixmap, Pixmap, u32)> {
     let size = olo_theme::fonts::PLAIN_SIZE * scale as f32;
     let advance = (crate::text::measure("•", size, false).round() as u32).max(1);
     let mut bullet = Pixmap::new(advance, h)?;
-    crate::text::draw(&mut bullet, "•", 0.0, crate::text::top_for_centre(h as f32 / 2.0, size, false), size, false, p.document_text);
+    crate::text::draw(&mut bullet, "•", 0.0, crate::text::top_for_centre(h as f32 / 2.0, size, false), (size, scale), false, p.document_text);
     // Two-step's first bullet is half a bullet past the cut.
     let inset = px(TEXT_INSET);
     let cut = inset.saturating_sub(advance / 2).max(2 * l);
@@ -422,7 +422,7 @@ mod tests {
                         let size = (f64::from(TEXT) * s) as f32;
                         let prompt = "Please enter passphrase for disk luks-6c8fb2b4";
                         let tw = crate::text::measure(prompt, size, false);
-                        crate::text::draw(&mut pm, prompt, ((screen.0 as f32 - tw) / 2.0).round(), (fy + i64::from(t.entry.height()) + 10) as f32, size, false, [255, 255, 255, 255]);
+                        crate::text::draw(&mut pm, prompt, ((screen.0 as f32 - tw) / 2.0).round(), (fy + i64::from(t.entry.height()) + 10) as f32, (size, s), false, [255, 255, 255, 255]);
                     }
                     _ => {}
                 }

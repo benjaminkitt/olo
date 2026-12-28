@@ -12,7 +12,12 @@ use std::{
     ffi::OsStr,
     io::{Read as _, Write as _},
     net::{Shutdown, TcpListener, TcpStream},
-    os::unix::{ffi::OsStrExt as _, fs::PermissionsExt as _, process::ExitStatusExt as _},
+    os::fd::AsRawFd as _,
+    os::unix::{
+        ffi::OsStrExt as _,
+        fs::PermissionsExt as _,
+        process::{CommandExt as _, ExitStatusExt as _},
+    },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Condvar, Mutex, mpsc},
@@ -68,7 +73,7 @@ pub struct Service {
     shown: mpsc::Receiver<String>,
     press: Arc<Mutex<Option<&'static str>>>,
     busy: Arc<(Mutex<bool>, Condvar)>,
-    came: mpsc::Receiver<String>,
+    came: std::fs::File,
     marked: mpsc::Receiver<()>,
     deadline: Instant,
     _centre: Connection,
@@ -149,15 +154,10 @@ impl Service {
             let _ = tx.send(());
         })
         .expect("inotify");
-        let (tx, came) = mpsc::channel();
-        let pipe = at("came");
-        std::thread::spawn(move || {
-            while let Ok(pid) = std::fs::read_to_string(&pipe) {
-                if tx.send(pid).is_err() {
-                    break;
-                }
-            }
-        });
+        // Opening both ends on Linux lets the stand-in announce itself before
+        // the test waits. Dropping the service closes the FIFO even if the
+        // upgrade never runs.
+        let came = std::fs::File::options().read(true).write(true).open(at("came")).unwrap();
         let program = bin.join(Path::new(built).file_name().unwrap());
         Service { folder, built, program, address, child: None, shown, press, busy, came, marked, deadline, _centre: centre, _watch: watch }
     }
@@ -175,10 +175,37 @@ impl Service {
         path
     }
 
+    // The test needs a separate executable it can replace. Copying every
+    // byte of a debug build on a busy disk can use up the whole hang guard.
+    fn copy_program(&self, path: &Path) {
+        const FICLONE: libc::c_ulong = 0x4004_9409;
+        let program = std::fs::File::open(self.built).unwrap();
+        let copy = std::fs::File::create(path).unwrap();
+        // SAFETY: both file descriptors stay open for the call.
+        if unsafe { libc::ioctl(copy.as_raw_fd(), FICLONE as _, program.as_raw_fd()) } == 0 {
+            copy.set_permissions(program.metadata().unwrap().permissions()).unwrap();
+        } else {
+            std::fs::copy(self.built, path).unwrap();
+        }
+    }
+
     pub fn start(&mut self, env: &[(&str, &OsStr)]) {
         let _files = FILES.lock().unwrap();
-        std::fs::copy(self.built, &self.program).unwrap();
-        let child = Command::new(&self.program)
+        self.copy_program(&self.program);
+        let mut command = Command::new(&self.program);
+        // The upgrade test counts every file the service hands on. Keep the
+        // runner's sockets out of that count. Rust needs its error pipe until
+        // exec succeeds, so mark the descriptors instead of closing them here.
+        // SAFETY: only a system call and an errno read between fork and exec.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let child = command
             .args(ARGS.map(OsStr::from_bytes))
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -195,7 +222,12 @@ impl Service {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .spawn()
-            .unwrap();
+            .unwrap_or_else(|e| {
+                if matches!(e.raw_os_error(), Some(libc::ENOSYS | libc::EINVAL)) {
+                    panic!("the upgrade test needs close_range with CLOSE_RANGE_CLOEXEC to isolate the service's files: {e}");
+                }
+                panic!("could not start the service: {e}");
+            });
         self.child = Some(child);
     }
 
@@ -241,10 +273,28 @@ impl Service {
         self.busy.1.notify_all();
     }
 
+    fn announced(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut poll = libc::pollfd { fd: self.came.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            // SAFETY: the FIFO stays open and poll holds one writable entry.
+            match unsafe { libc::poll(&mut poll, 1, left.as_millis() as i32) } {
+                0 => return false,
+                -1 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => continue,
+                -1 => panic!("waiting for the upgrade announcement: {}", std::io::Error::last_os_error()),
+                _ => {
+                    assert_eq!(poll.revents, libc::POLLIN);
+                    return true;
+                }
+            }
+        }
+    }
+
     /// It is still the old version while the centre is busy.
     #[allow(dead_code)]
     pub fn waits_for_the_centre(&self) {
-        assert!(self.came.recv_timeout(LONGER_THAN_IT_WAITED).is_err(), "it became the new version with notifications still to send");
+        assert!(!self.announced(LONGER_THAN_IT_WAITED), "it became the new version with notifications still to send");
     }
 
     /// A new version put in place, and the service told of it.
@@ -262,7 +312,7 @@ impl Service {
         let new = self.program.with_file_name("new");
         {
             let _files = FILES.lock().unwrap();
-            std::fs::copy(self.built, self.at("next")).unwrap();
+            self.copy_program(&self.at("next"));
             std::fs::write(&new, STAND_IN).unwrap();
         }
         std::fs::set_permissions(&new, std::fs::Permissions::from_mode(mode)).unwrap();
@@ -290,8 +340,14 @@ impl Service {
     /// no marker left. The files it was handed besides stdin, stdout and
     /// stderr.
     pub fn becomes_new(&self) -> Vec<PathBuf> {
-        let pid = self.came.recv_timeout(self.left()).expect("no new version");
-        assert_eq!(pid.trim(), self.pid().to_string(), "another process");
+        let mut pid = Vec::new();
+        while !pid.ends_with(b"\n") {
+            assert!(self.announced(self.left()), "no new version");
+            let mut bytes = [0; 32];
+            let n = (&self.came).read(&mut bytes).unwrap();
+            pid.extend_from_slice(&bytes[..n]);
+        }
+        assert_eq!(pid, format!("{}\n", self.pid()).as_bytes(), "another process");
         let args = std::fs::read(self.at("args")).unwrap();
         assert_eq!(args.strip_suffix(b"\0").unwrap().split(|b| *b == 0).collect::<Vec<_>>(), ARGS, "other arguments");
         assert!(!self.marker().exists(), "it still says that an upgrade waits for it");
@@ -334,6 +390,17 @@ impl Service {
     pub fn lets_go_at(&self, gate: &Gate) {
         gate.closed.recv_timeout(self.left()).expect("it didn't let go of its connection");
     }
+}
+
+#[test]
+fn dropping_the_service_closes_the_announcement_fifo() {
+    // Keep another service from inheriting the reader between fork and exec.
+    let _files = FILES.lock().unwrap();
+    let service = Service::new("fixture");
+    let path = service.at("came");
+    let mut writer = service.within("announcement reader", move || std::fs::File::options().write(true).open(path).unwrap());
+    drop(service);
+    assert_eq!(writer.write(b"1\n").unwrap_err().kind(), std::io::ErrorKind::BrokenPipe);
 }
 
 impl Drop for Service {

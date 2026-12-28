@@ -51,7 +51,7 @@ pub fn copied_uris<'a>(mime: &str, data: &'a [u8]) -> Option<(Vec<&'a str>, bool
     } else {
         (false, text)
     };
-    Some((list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect(), cut))
+    Some((list.lines().map(str::trim_start).filter(|l| !l.is_empty() && !l.starts_with('#')).collect(), cut))
 }
 
 /// The files in clipboard data of one of [`FILES`] (`mime`): their local

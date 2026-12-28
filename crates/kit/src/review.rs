@@ -21,6 +21,12 @@ use olo_kit_base::{
 #[derive(Default)]
 pub(crate) struct NotReviewed(pub(crate) bool);
 
+/// A worker is still laying out this window at its new size. Set the
+/// flag while the old content is visible and clear it on success or
+/// failure. This lets a reviewer wait without delaying the next frame.
+#[derive(Default)]
+pub struct LayoutPending(pub bool);
+
 /// Closer than this, two things count as lined up (a rounding).
 const SAME: f32 = 0.5;
 
@@ -300,7 +306,13 @@ pub fn band(g: &mut Painter, b: Bounds<Pixels>) {
 /// others, which the agent tree can't say (its nodes are boxes). Asked on the window's looper
 /// (`WindowHandle::with`), not in a view's update: the view an update holds isn't drawn.
 pub fn drawn_lines(cx: &mut WindowCx) -> Vec<(String, f32, f32)> {
-    drawn_parts(cx).texts.into_iter().map(|t| (t.label, t.baseline, t.size)).collect()
+    drawn_text(cx).into_iter().map(|t| (t.label, t.baseline, t.size)).collect()
+}
+
+/// The painted text and its bounds in points. Use this to compare the
+/// ends of figures in a column whose cells all have the same width.
+pub fn drawn_text(cx: &mut WindowCx) -> Vec<olo_kit_base::layout_review::Text> {
+    drawn_parts(cx).texts
 }
 
 /// Everything the window fills, in points, each with its colour: for a test that two bands
@@ -357,11 +369,11 @@ pub(crate) fn review_parts(cx: &mut WindowCx, dark: bool, parts: &mut Parts) -> 
     // to draw.)
     let size = cx.viewport_size();
     let whole = kb(Bounds { origin: Default::default(), size });
-    let nodes = cx.agent_nodes();
+    let (nodes, lineages) = cx.review_controls();
     // Keep each control with its own lineage when skipping a grip.
     // Other Splitters, such as a folder's column lines, do draw.
     parts.controls.reserve(nodes.len());
-    for (n, lineage) in nodes.iter().zip(cx.agent_lineages()) {
+    for (n, lineage) in nodes.iter().zip(lineages) {
         if n.role == "Splitter" && lineage.first().is_some_and(|id| parts.undrawn_grips.contains(id)) {
             continue;
         }
@@ -420,7 +432,8 @@ pub(crate) fn review_parts(cx: &mut WindowCx, dark: bool, parts: &mut Parts) -> 
                 kind: match audit {
                     crate::words::Audit::English => "words-english",
                     crate::words::Audit::Unchecked => "words-unchecked",
-                }.to_owned(),
+                }
+                .to_owned(),
                 text: format!("{role} {text:?}"),
                 x: rect.min.x,
                 y: rect.min.y,
@@ -454,14 +467,17 @@ pub(crate) fn review_parts(cx: &mut WindowCx, dark: bool, parts: &mut Parts) -> 
         height: 0.0,
     }));
     let fit = (checks::overflow_depth(parts, scale), checks::bottom_slack(parts, w, h));
-    let resizing = cx.commit_is_held() || (cx.resize_pending() && !cx.held_state().held() && cx.root_view::<Frame>().is_some_and(Frame::awaiting_fit));
+    let resizing = cx.window_state::<LayoutPending>().0 || cx.commit_is_held() || (cx.resize_pending() && !cx.held_state().held() && cx.root_view::<Frame>().is_some_and(Frame::awaiting_fit));
     (WindowReview { title: cx.window_title().to_string(), width: w as u32, height: h as u32, scale, dark, layer: None, surface: cx.surface_id(), resizing, menu: false, findings }, fit)
 }
 
 #[cfg(all(test, feature = "lint"))]
 mod tests {
     use super::*;
-    use crate::{Child, Cx, Element, IntoElement as _, ParentElement as _, Styled as _, View, WindowOptions, div, open_window, widgets::{Button, TextField}};
+    use crate::{
+        Child, Cx, Element, IntoElement as _, ParentElement as _, Styled as _, View, WindowOptions, div, open_window,
+        widgets::{Button, TextField},
+    };
 
     #[test]
     fn review_measures_painted_dividers_and_agents_keep_the_grips() {

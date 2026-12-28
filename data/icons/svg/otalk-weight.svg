@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Cast iron weight with a lifting ring. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round}</style>
+<defs>
+<radialGradient id="shadow" cx="32" cy="55" r="30" gradientUnits="userSpaceOnUse" gradientTransform="translate(0 38.5) scale(1 .3)"><stop offset="0" stop-opacity=".34"/><stop offset=".56" stop-opacity=".27"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<linearGradient id="iron" x1="6" y1="38" x2="58" y2="43" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#596473"/><stop offset=".19" stop-color="#b0bccb"/><stop offset=".42" stop-color="#8792a2"/><stop offset=".84" stop-color="#535e71"/><stop offset="1" stop-color="#7d8795"/></linearGradient>
+<linearGradient id="top" x1="14" y1="22" x2="50" y2="35" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#e5eef8"/><stop offset=".48" stop-color="#afb9c9"/><stop offset="1" stop-color="#8491a3"/></linearGradient>
+<linearGradient id="foot" x1="6" y1="52" x2="59" y2="54" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2c2f37"/><stop offset=".2" stop-color="#6a7684"/><stop offset=".85" stop-color="#384051"/><stop offset="1" stop-color="#596473"/></linearGradient>
+<linearGradient id="edge" x1="-8" y1="-14" x2="-15" y2="9" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#e7f0fc"/><stop offset=".5" stop-color="#9da9bb"/><stop offset="1" stop-color="#303640"/></linearGradient>
+<linearGradient id="face" x1="-8" y1="-10" x2="8" y2="10" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#c4d1e0"/><stop offset=".42" stop-color="#8896aa"/><stop offset="1" stop-color="#536175"/></linearGradient>
+<linearGradient id="inside" x1="5" y1="-6" x2="-3" y2="8" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#292f38"/><stop offset=".6" stop-color="#505661"/><stop offset="1" stop-color="#8f98a6"/></linearGradient>
+<clipPath id="drum"><path d="M10 30A22 7.92 0 0 1 54 30L58 48V51A26 9.36 0 0 1 6 51V48Z"/></clipPath>
+</defs>
+<ellipse class="from48" cx="32" cy="55" rx="30" ry="9" fill="url(#shadow)"/>
+<path class="o" fill="url(#iron)" d="M10 30A22 7.92 0 0 1 54 30L58 48V51A26 9.36 0 0 1 6 51V48Z"/>
+<g clip-path="url(#drum)">
+<path fill="url(#foot)" d="M6 48A26 9.36 0 0 0 58 48V61H6Z"/>
+<path class="h from48" stroke-width=".7" stroke-opacity=".36" d="M6.8 46.5A25.2 9.07 0 0 0 48.4 53.4"/>
+<ellipse cx="32" cy="30" rx="22" ry="7.92" fill="url(#top)"/>
+<path class="h" stroke-width="1.3" stroke-opacity=".88" d="M10.8 30.6C12 36 29 39.2 43 36.2"/>
+<ellipse class="from48" cx="33" cy="29" rx="11" ry="3.4" fill="#252a35" fill-opacity=".58"/>
+</g>
+<!-- A wider opening keeps the ring hollow below 32 pixels. -->
+<g transform="matrix(1 -.25 0 1 34 18)">
+<path class="o" fill="url(#edge)" fill-rule="evenodd" d="M7.2 -9.6A12 12 0 0 1 -7.2 9.6L-11.2 6.6A12 12 0 0 1 3.2 -12.6ZM9 -1.5A11 11 0 1 1 -13 -1.5A11 11 0 1 1 9 -1.5Z"/>
+<path fill="url(#edge)" fill-rule="evenodd" d="M7.2 -9.6A12 12 0 0 1 -7.2 9.6L-11.2 6.6A12 12 0 0 1 3.2 -12.6ZM6 -1.5A8 8 0 1 1 -10 -1.5A8 8 0 1 1 6 -1.5Z"/>
+<path class="upto24" fill="url(#face)" fill-rule="evenodd" d="M12 0A12 12 0 1 1 -12 0A12 12 0 1 1 12 0ZM6 -1.5A8 8 0 1 1 -10 -1.5A8 8 0 1 1 6 -1.5Z"/>
+<path class="l upto24" fill="none" stroke="#1b1b1f" stroke-width=".75" d="M6 -1.5A8 8 0 1 1 -10 -1.5A8 8 0 1 1 6 -1.5Z"/>
+<path class="from32" fill="url(#face)" fill-rule="evenodd" d="M12 0A12 12 0 1 1 -12 0A12 12 0 1 1 12 0ZM8 0A8 8 0 1 1 -8 0A8 8 0 1 1 8 0Z"/>
+<path class="from32" fill="url(#inside)" d="M2.56 -7.58A8 8 0 1 1 -6.56 4.58A8 8 0 0 0 2.56 -7.58Z"/>
+<path class="l from32" fill="none" stroke="#1b1b1f" stroke-width=".75" d="M2.56 -7.58A8 8 0 0 0 -6.56 4.58A8 8 0 0 0 2.56 -7.58Z"/>
+<path class="h" stroke-width="1.2" stroke-opacity=".96" d="M-11.5 0A11.5 11.5 0 0 1 4 -10.77"/>
+<path class="h from48" stroke-width=".6" stroke-opacity=".46" d="M8.3 1A8.4 8.4 0 0 1 -4 7.36"/>
+</g>
+</svg>

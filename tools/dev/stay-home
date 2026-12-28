@@ -13,14 +13,15 @@ The default mode works as follows.
 
 Each test must make and remove its own folder. Anything it writes to
 the account's home, its XDG folders (config, cache, data, state) or its
-runtime folder reaches the person's files under `jato test -p PKG`. Two of
+runtime folder reaches the person's files under `cargo test -p PKG`. Two of
 Rex's tests replaced the account's palette index with an empty one
 (found-8, 2026-12-09).
 
-So the packages' test programs are built (`jato test --no-run`), and then
-each is run alone, in its package's folder as cargo runs it, with HOME,
-XDG_CONFIG_HOME, XDG_CACHE_HOME, XDG_DATA_HOME, XDG_STATE_HOME and
-XDG_RUNTIME_DIR set to empty folders under TMPDIR (default /var/tmp).
+Build the test programs with `jato dev test --no-run` or `cargo test --no-run`
+without Jato. The workspace pass and the Passwords and Preferences tests
+use the project's profile. Each test program runs in its package folder
+with HOME, XDG_CONFIG_HOME, XDG_CACHE_HOME, XDG_DATA_HOME, XDG_STATE_HOME
+and XDG_RUNTIME_DIR set to empty folders under TMPDIR (default /var/tmp).
 Allow up to 56 bytes for TMPDIR. Linux has 107 bytes for a Unix socket
 path. The runner adds 15 for /shXXXXXXXX/run and the kit's instance
 tests need up to 36 more for /olo-test-pid-4194304-wayland-0.sock.
@@ -44,9 +45,9 @@ the build failed, or a program couldn't run or didn't end within its
 its folder.
 """
 import argparse
-import json
 import os
 import shlex
+import runpy
 import shutil
 import signal
 import stat
@@ -74,29 +75,25 @@ MAX_TMPDIR_BYTES = 107 - 15 - 36
 
 
 def programs(packages, repo, manifest=None, workspace=False):
-    """(label, package folder, executable) of each test program of `packages`."""
-    args = ["jato", "test", "--no-run", "--message-format=json"]
+    """Return each test's label, package folder, executable and optional shared library."""
+    args = []
     if manifest:
         args.extend(["--manifest-path", manifest])
     if workspace:
         args.append("--workspace")
     for p in packages:
         args += ["-p", p]
-    built = subprocess.run(args, cwd=repo, stdout=subprocess.PIPE, text=True)
-    if built.returncode:
-        print(f"stay-home: the build failed ({' '.join(args)})", file=sys.stderr)
+    try:
+        built = runpy.run_path(repo / "tools/dev/dev-build")["test_artifacts"](args)
+    except subprocess.CalledProcessError:
         sys.exit(2)
     found = []
-    for line in built.stdout.splitlines():
-        try:
-            m = json.loads(line)
-        except ValueError:
-            continue
-        if m.get("reason") != "compiler-artifact" or not m.get("executable") or not m.get("profile", {}).get("test"):
+    for m in built:
+        if not m["profile"]["test"]:
             continue
         folder = Path(m["manifest_path"]).parent
         place = os.path.relpath(folder, repo)
-        found.append((f"{place} {m['target']['kind'][0]} {m['target']['name']}", folder, m["executable"]))
+        found.append((f"{place} {m['target']['kind'][0]} {m['target']['name']}", folder, m["executable"], m["cdylib"]))
     return found
 
 
@@ -134,7 +131,7 @@ def inventory(root):
     return result
 
 
-def populated(repo, folder, exe, root):
+def populated(repo, folder, exe, root, library=None):
     home = root / "home"
     for name, contents, mode in SEED:
         path = home / name
@@ -148,7 +145,18 @@ def populated(repo, folder, exe, root):
     uid, gid = os.getuid(), os.getgid()
     (root / "passwd").write_text(f"sam:x:{uid}:{gid}:Sam:{HOME}:/bin/bash\n")
     (root / "group").write_text(f"sam:x:{gid}:sam\n")
-    target = (repo / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
+    # Managed builds can live outside the checkout. Locate Cargo's
+    # compiled-in target/tmp and the programs beside the test.
+    binary = Path(exe)
+    managed = next((p.parent for p in binary.parents if p.name in ("jato-dev", "debug") and p.parent.name == "target"), None)
+    if managed:
+        target = managed
+    elif binary.match("debug/deps/*") or binary.match("jato-dev/deps/*"):
+        target = binary.parents[2]
+    elif binary.match("debug/build/*/*/out/*") or binary.match("jato-dev/build/*/*/out/*"):
+        target = binary.parents[5]
+    else:
+        target = (repo / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     for name in ("run", "tmp", "var", "cargo", "long"):
         (root / name).mkdir(mode=0o700)
     env = dict(HOME=HOME, USER="sam", LOGNAME="sam", SHELL="/bin/bash", LANG="C.UTF-8",
@@ -162,8 +170,10 @@ def populated(repo, folder, exe, root):
                "--bind", root / "tmp", "/tmp", "--bind", root / "var", "/var/tmp",
                "--ro-bind", root / "passwd", "/etc/passwd", "--ro-bind", root / "group", "/etc/group",
                "--ro-bind", repo, repo, "--chdir", folder]
-    # Cargo puts this path in integration tests at compile time. The
-    # bus tests bind sockets there and wired.rs builds a network fixture.
+    # Cargo puts this path in integration tests at compile time.
+    # wired.rs builds a network fixture there.
+    if managed:
+        command.extend(["--ro-bind", target, target])
     if (target / "tmp").is_dir():
         command.extend(["--bind", root / "cargo", target / "tmp"])
         env["CARGO_TARGET_TMPDIR"] = str(target / "tmp")
@@ -171,20 +181,29 @@ def populated(repo, folder, exe, root):
         command.extend(["--ro-bind-try", "/" + name, "/" + name])
     for name in ("fonts", "ld.so.cache", "localtime", "os-release", "hosts", "nsswitch.conf", "ssl"):
         command.extend(["--ro-bind-try", "/etc/" + name, "/etc/" + name])
-    if not Path(exe).is_relative_to(repo):
+    if not managed and not Path(exe).is_relative_to(repo):
         command.extend(["--ro-bind", exe, exe])
+    if library:
+        # The PAM keyring module needs a machine ID to derive the test key.
+        (root / "machine-id").write_text("0123456789abcdef0123456789abcdef\n")
+        command.extend(["--ro-bind", root / "machine-id", "/etc/machine-id"])
+        command.extend(["--ro-bind", library, library])
     command.extend(["--remount-ro", "/", "--", exe])
     return command, env
 
 
-def run(folder, exe, root, log, repo=None):
+def run(folder, exe, root, log, repo=None, library=None):
     """`exe` run alone with the folders under `root`: what it left there
     (the folders' names as people have them), its status, its seconds."""
     if repo is not None:
-        command, env = populated(repo, folder, exe, root)
+        command, env = populated(repo, folder, exe, root, library)
         before = inventory(root / "home")
     else:
         command = [exe]
+        if library and Path("/usr/bin/bwrap").is_file():
+            # Keep the ordinary test environment and protect the build's copy.
+            command = ["/usr/bin/bwrap", "--die-with-parent", "--dev-bind", "/", "/",
+                       "--ro-bind", library, library, "--", exe]
         env = {k: v for k, v in os.environ.items() if k not in UNSET}
         for var, name in FOLDERS:
             (root / name).mkdir(parents=True)
@@ -192,6 +211,10 @@ def run(folder, exe, root, log, repo=None):
         (root / "run").chmod(0o700)
         env.update(PORTS)
         env["CARGO_MANIFEST_DIR"] = str(folder)
+    for key in ("OLO_TEST_CDYLIB", "OLO_TEST_BIN_DIR", "OLO_LIVE_TARGET"):
+        env.pop(key, None)
+    if library:
+        env["OLO_TEST_CDYLIB"] = library
     began = time.monotonic()
     with open(log, "wb") as out:
         try:
@@ -245,11 +268,11 @@ def scratch(fallback):
 def check(found, fallback="/var/tmp", repo=None):
     """Run each test program in its own folder and report what it wrote."""
     wrote, failed, stuck = {}, [], []
-    for label, folder, exe in found:
+    for label, folder, exe, library in found:
         with scratch(fallback) as root:
             log = root / "log"
             try:
-                written, status, took = run(folder, exe, root, log, repo)
+                written, status, took = run(folder, exe, root, log, repo, library)
             except OSError as e:
                 print(f"  could not run  {label}: {e}")
                 stuck.append(label)
@@ -275,7 +298,7 @@ def main(packages, populated=False, manifest=None, workspace=False):
     repo = Path(__file__).resolve().parents[2]
     began = time.monotonic()
     found = programs(packages, repo, manifest, workspace)
-    if not found and populated:
+    if not found:
         print("stay-home: the build returned no test programs", file=sys.stderr)
         sys.exit(2)
     built = time.monotonic()
@@ -316,13 +339,13 @@ def self_test():
             exe = t / name
             exe.write_text(f'#!/bin/sh\nOWN={shlex.quote(str(own / name))}\n{body}\n')
             exe.chmod(0o755)
-            found.append((name, t / "pkg", str(exe)))
+            found.append((name, t / "pkg", str(exe), None))
         # (As people run it: with a display, a bus and an Armada daemon of
         # theirs, none of which a test is given.)
         os.environ.update(WAYLAND_DISPLAY="wayland-9", DBUS_SESSION_BUS_ADDRESS="unix:path=/nowhere", OLO_ARMADA_SOCK="/nowhere")
         want = {name: w for name, (_, w) in SELF.items() if w}
         wrong = []
-        # 29 characters, 57 bytes. Keep Jato off PATH even if the check fails.
+        # 29 characters, 57 bytes. Keep Jato and Cargo off PATH even if the check fails.
         long_path = {"TMPDIR": "/" + "é" * 28, "PATH": str(t)}
         refused = subprocess.run([sys.executable, __file__, "olo-kit-base"], env=long_path, capture_output=True, text=True)
         if refused.returncode != 2 or "57 bytes" not in refused.stderr:
@@ -361,7 +384,7 @@ home = Path.home()
                 exe = t / name
                 exe.write_text("#!/usr/bin/python3 -I\n" + script + "\n")
                 exe.chmod(0o700)
-                programs.append((name, t / "pkg", str(exe)))
+                programs.append((name, t / "pkg", str(exe), None))
             result = check(programs, repo=t)
             if any((t / "target/tmp").iterdir()):
                 wrong.append("a test wrote through to the build folder")

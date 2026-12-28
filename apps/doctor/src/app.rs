@@ -65,6 +65,7 @@ enum Msg {
     /// A fix's steps ran (as this user): how each went, and what undoes
     /// those that did.
     Ran(String, helper::Ran),
+    Recorded(String, Outcome),
     /// How a fix run as this user is going (a download's share).
     Progress(String, String),
     Helper(Option<FromHelper>),
@@ -101,6 +102,7 @@ struct Doctor {
     rescan: bool,
     /// Fixes whose after-step (as this user) is still running.
     following: usize,
+    history: crate::applied::Pending,
     /// By finding id.
     outcomes: BTreeMap<String, Outcome>,
     /// What was fixed and has since gone from the report, by title.
@@ -431,7 +433,7 @@ impl Doctor {
                     wants_wizard = true;
                     continue;
                 }
-                if self.outcomes.get(id) == Some(&Outcome::Fixing) {
+                if !self.history.dispatch(id) {
                     continue;
                 }
                 self.outcomes.insert(id.clone(), Outcome::Fixing);
@@ -496,6 +498,7 @@ impl Doctor {
                     self.helper_ready = false;
                 }
                 Err(e) => {
+                    self.history.end(&id, cx);
                     self.outcomes.insert(id, Outcome::Failed(format!("The administrator couldn't be asked: {e}.")));
                     return cx.invalidate();
                 }
@@ -503,7 +506,7 @@ impl Doctor {
         }
         self.next_run += 1;
         self.queued.push((self.next_run, id, steps));
-        self.send_queued();
+        self.send_queued(cx);
         cx.invalidate();
     }
 
@@ -574,14 +577,21 @@ impl Doctor {
         cx.invalidate();
     }
 
-    fn send_queued(&mut self) {
+    fn send_queued(&mut self, cx: &mut Cx<Self>) {
         if !self.helper_ready {
             return;
         }
         let Some(h) = &self.helper else { return };
         for (run, id, steps) in self.queued.drain(..) {
-            h.send(&ToHelper::Run { id: run, steps });
-            self.running.insert(run, id);
+            match h.submit(&ToHelper::Run { id: run, steps }) {
+                Ok(()) => {
+                    self.running.insert(run, id);
+                }
+                Err(why) => {
+                    self.history.end(&id, cx);
+                    self.outcomes.insert(id, Outcome::Failed(why));
+                }
+            }
         }
     }
 
@@ -590,17 +600,26 @@ impl Doctor {
             Some(e) => Outcome::Failed(e.clone()),
             None => Outcome::Fixed,
         };
-        let fixed = outcome == Outcome::Fixed;
-        // What it did is kept with what undoes it (applied.rs); an undo
-        // done is forgotten.
-        if !crate::demo::on() {
-            let fix = self.report.as_ref().and_then(|r| r.action(&id).map(|fix| (r.find(&id).map(|f| f.title.clone()), fix.clone())));
-            if let Some(kept) = keep_applied(&id, fix, &ran, fixed)
-                && let Err(e) = kept
-            {
-                tracing::warn!("doctor: what undoes {id} couldn't be kept: {e}");
-            }
+        if crate::demo::on() {
+            return self.recorded(id, outcome, cx);
         }
+        // A command-line fix may hold the history lock. Leave the row
+        // busy until our update completes, before we scan the list again.
+        let fix = self.report.as_ref().and_then(|r| r.action(&id).map(|fix| (r.find(&id).map(|f| f.title.clone()), fix.clone())));
+        cx.work(
+            move || {
+                if let Some(Err(e)) = keep_applied(&id, fix, &ran, outcome == Outcome::Fixed) {
+                    tracing::warn!("doctor: what undoes {id} couldn't be kept: {e}");
+                }
+                (id, outcome)
+            },
+            |(id, outcome)| Msg::Recorded(id, outcome),
+        );
+    }
+
+    fn recorded(&mut self, id: String, outcome: Outcome, cx: &mut Cx<Self>) {
+        self.history.end(&id, cx);
+        let fixed = outcome == Outcome::Fixed;
         self.outcomes.insert(id.clone(), outcome);
         if let Some(then) = crate::checks::after_fix(&id).filter(|_| fixed) {
             // What the fix leaves to do as the person (off this thread:
@@ -617,7 +636,7 @@ impl Doctor {
         match m {
             Some(FromHelper::Ready) => {
                 self.helper_ready = true;
-                self.send_queued();
+                self.send_queued(cx);
             }
             Some(FromHelper::Progress { id, text }) => {
                 if let Some(finding) = self.running.get(&id) {
@@ -637,6 +656,7 @@ impl Doctor {
                 let why = if self.helper_ready { "The administrator's helper quit." } else { "The administrator's password wasn't given." };
                 let left: Vec<String> = self.queued.drain(..).map(|(_, id, _)| id).chain(std::mem::take(&mut self.running).into_values()).collect();
                 for id in left {
+                    self.history.end(&id, cx);
                     self.progress.remove(&id);
                     self.began.remove(&id);
                     self.outcomes.insert(id, Outcome::Failed(why.into()));
@@ -925,6 +945,7 @@ impl View for Doctor {
                     self.scan(cx);
                 }
             }
+            Msg::Recorded(id, outcome) => self.recorded(id, outcome, cx),
             Msg::Ran(id, ran) => {
                 self.progress.remove(&id);
                 self.began.remove(&id);
@@ -948,13 +969,17 @@ impl View for Doctor {
         }
     }
 
+    fn close_requested(&mut self, _: &mut Cx<Self>) -> bool {
+        self.history.close_requested()
+    }
+
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
         match command {
             "check" => self.scan(cx),
             "pqc-wizard" => self.open_wizard(cx),
             "fix-all" => self.act(cx),
             c if Choice::of_command(c).is_some() => self.choose(Choice::of_command(c).expect("just seen"), cx),
-            "close" | "quit" => olo_kit::quit(),
+            "close" | "quit" => olo_kit::close_all_and_quit(),
             _ => return false,
         }
         true
@@ -1218,6 +1243,7 @@ pub fn run() {
         }
         Some("--pqc-wizard") => {
             olo_kit::run("olo.doctor.pqc", move |_app| {
+                crate::applied::install();
                 let _ = crate::pqc_wizard::PqcWizard::open(None);
             });
             return;
@@ -1228,6 +1254,7 @@ pub fn run() {
         return;
     }
     olo_kit::run(APP_ID, move |app| {
+        crate::applied::install();
         instance::listen(APP_ID, olo_kit::proxy());
         let saved: Saved = olo_kit::restored_state().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let window = olo_kit::open_window(WindowOptions::new(TITLE, 600.0, 580.0).min_size(MIN_WIDTH, MIN_HEIGHT).keep_size(TITLE), move |cx| {
@@ -1244,6 +1271,18 @@ pub fn run() {
             }
         });
     });
+}
+
+fn fix_reply(rx: &std::sync::mpsc::Receiver<Option<FromHelper>>, expected: u64, mut progress: impl FnMut(String)) -> Result<helper::Ran, &'static str> {
+    loop {
+        match rx.recv() {
+            Ok(Some(FromHelper::Done { id, results, undo, kept })) if id == expected => return Ok(helper::Ran { results, undo, kept }),
+            Ok(Some(FromHelper::Done { .. })) => return Err("the root helper returned a result for a different fix"),
+            Ok(Some(FromHelper::Progress { id, text })) if id == expected => progress(text),
+            Ok(Some(_)) => continue,
+            _ => return Err("the root helper stopped"),
+        }
+    }
 }
 
 /// `olo-doctor --fix [all | suggestions | ID…]` (`--apply` the same):
@@ -1337,13 +1376,13 @@ fn fix_from_the_command_line(ids: &[String]) -> i32 {
                 }
             }
             let (h, rx) = helper.as_ref().unwrap();
-            h.send(&ToHelper::Run { id: n as u64, steps: fix.steps.clone() });
-            loop {
-                match rx.recv() {
-                    Ok(Some(FromHelper::Done { id, results, undo, kept })) if id == n as u64 => break helper::Ran { results, undo, kept },
-                    Ok(Some(FromHelper::Progress { text, .. })) => println!("  {text}"),
-                    Ok(Some(_)) => continue,
-                    _ => break helper::Ran { results: vec![Err("the root helper stopped".into())], ..Default::default() },
+            let request = n as u64;
+            h.send(&ToHelper::Run { id: request, steps: fix.steps.clone() });
+            match fix_reply(rx, request, |text| println!("  {text}")) {
+                Ok(ran) => ran,
+                Err(e) => {
+                    eprintln!("{program}: {e}");
+                    return 1;
                 }
             }
         };
@@ -1402,8 +1441,163 @@ fn ignore_from_the_command_line(on: bool, ids: &[String]) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn mount_menu() -> std::sync::mpsc::Receiver<()> {
+        let main = olo_kit::open_window(WindowOptions::new(TITLE, 600.0, 580.0), |_| Doctor::default());
+        let (closing, closed) = std::sync::mpsc::channel();
+        main.looper().on_end(move || {
+            let _ = closing.send(());
+        });
+        olo_kit::lint::drawn(&main, |_| assert!(olo_kit::menu::app_quits()));
+        closed
+    }
+
+    #[test]
+    fn doctor_remains_responsive_while_keeping_an_undo() {
+        use olo_kit::lint;
+        let Some(lock) = crate::applied::tests::Held::in_child("app::tests::doctor_remains_responsive_while_keeping_an_undo") else { return };
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new(TITLE, 600.0, 580.0), |_| {
+            let report = Report { findings: vec![finding("test", Severity::Advice)], ..Report::default() };
+            // A scan already in progress turns the next one into a request
+            // to rescan. No check of the host runs here.
+            Doctor { report: Some(report), scanning: true, ..Doctor::default() }
+        });
+        let looper = lint::drawn(&window, |_| std::thread::current().id());
+        window.update(|d, cx| {
+            assert!(d.history.dispatch("test"));
+            d.outcomes.insert("test".into(), Outcome::Fixing);
+            d.running.insert(1, "test".into());
+            d.heard(Some(FromHelper::Done { id: 1, results: vec![Ok(())], undo: vec![], kept: vec!["record".into()] }), cx);
+        });
+        lock.check(looper, || {
+            assert!(lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doctor, _| d.busy() && !d.rescan).unwrap()));
+        });
+        lint::until_drawn(&window, "history saved before the next check", |d, _| d.rescan && !d.busy());
+        window.close();
+        crate::applied::tests::check_upgrade_resumes();
+        let saved = crate::applied::all();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].id, "test");
+        assert_eq!(saved[0].kept, ["record"]);
+    }
+
+    #[test]
+    fn close_waits_for_a_local_fix_to_reply() {
+        close_during_batch("app::tests::close_waits_for_a_local_fix_to_reply", false);
+    }
+
+    #[test]
+    fn the_first_history_reply_cannot_abandon_the_second_fix() {
+        close_during_batch("app::tests::the_first_history_reply_cannot_abandon_the_second_fix", true);
+    }
+
+    fn close_during_batch(test: &str, pair: bool) {
+        use olo_kit::lint;
+        let Some(lock) = crate::applied::tests::Held::in_child(test) else { return };
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new(TITLE, 600.0, 580.0), |_| {
+            let report = Report { findings: vec![finding("one", Severity::Advice), finding("two", Severity::Advice)], ..Report::default() };
+            Doctor { report: Some(report), scanning: true, ..Doctor::default() }
+        });
+        let (ended, closed) = std::sync::mpsc::channel();
+        window.looper().on_end(move || _ = ended.send(()));
+        let looper = lint::drawn(&window, |_| std::thread::current().id());
+        let ran = |id: &str| Msg::Ran(id.into(), helper::Ran { results: vec![Ok(())], kept: vec![id.into()], ..Default::default() });
+        window.update(move |d, _| {
+            for id in ["one", "two"].into_iter().take(if pair { 2 } else { 1 }) {
+                assert!(d.history.dispatch(id));
+                d.outcomes.insert(id.into(), Outcome::Fixing);
+            }
+        });
+        if !pair {
+            window.with(|cx| cx.request_close());
+            lint::until_drawn(&window, "the window waiting for Ran", |d, _| d.busy());
+        }
+        window.messenger().send(ran("one"));
+        lock.check(looper, || {
+            if pair {
+                window.with(|cx| cx.request_close());
+            }
+            lint::until_drawn(&window, "the window waiting for history", |d, _| d.busy());
+        });
+        if pair {
+            lint::until_drawn(&window, "the first undo recorded", |d, _| d.outcomes.get("one") == Some(&Outcome::Fixed));
+            window.messenger().send(ran("two"));
+        }
+        closed.recv_timeout(lint::HANG_GUARD).expect("the last undo should finish Close");
+        crate::applied::tests::check_upgrade_resumes();
+        let saved = crate::applied::all();
+        assert_eq!(saved.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), if pair { &["one", "two"][..] } else { &["one"][..] });
+    }
+
+    #[test]
+    fn an_unencodable_request_never_enters_running() {
+        failed_request("app::tests::an_unencodable_request_never_enters_running", true);
+    }
+
+    #[test]
+    fn a_broken_helper_pipe_releases_the_upgrade() {
+        failed_request("app::tests::a_broken_helper_pipe_releases_the_upgrade", false);
+    }
+
+    fn failed_request(test: &str, invalid: bool) {
+        use olo_kit::lint;
+        use std::os::unix::ffi::OsStringExt;
+        if lint::own_program(test).is_some() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let window = olo_kit::open_window(WindowOptions::new(TITLE, 600.0, 580.0), move |_| {
+            let helper = Helper::broken_pipe(move |reply| _ = tx.send(reply));
+            Doctor { helper: Some(helper), helper_ready: true, scanning: true, ..Doctor::default() }
+        });
+        window.update(move |d, cx| {
+            assert!(d.history.dispatch("test"));
+            d.outcomes.insert("test".into(), Outcome::Fixing);
+            crate::applied::tests::request_upgrade();
+            let steps = if invalid { vec![Step::CopyFile { from: std::ffi::OsString::from_vec(vec![0xff]).into(), to: "unused".into(), mode: 0o600 }] } else { vec![] };
+            d.as_root("test".into(), steps, cx);
+        });
+        if invalid {
+            assert!(lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doctor, _| d.running.is_empty()).unwrap()), "the unsent request is still running");
+        } else {
+            let reply = rx.recv_timeout(lint::HANG_GUARD).expect("a write failure must answer the waiting run");
+            assert!(matches!(&reply, Some(FromHelper::Done { id: 1, results, .. }) if matches!(&results[..], [Err(_)])));
+            window.messenger().send(Msg::Helper(reply));
+        }
+        lint::until_drawn(&window, "failed request retired", |d, _| d.running.is_empty() && matches!(d.outcomes.get("test"), Some(Outcome::Failed(_))));
+        crate::applied::tests::check_upgrade_resumes();
+        window.close();
+    }
+
+    #[test]
+    fn a_fix_reports_only_its_own_progress() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Some(FromHelper::Progress { id: 7, text: "earlier".into() })).unwrap();
+        tx.send(Some(FromHelper::Progress { id: 8, text: "current".into() })).unwrap();
+        tx.send(Some(FromHelper::Done { id: 8, results: vec![Ok(())], undo: vec![], kept: vec!["saved".into()] })).unwrap();
+        drop(tx);
+        let mut shown = Vec::new();
+        let ran = fix_reply(&rx, 8, |text| shown.push(text)).unwrap();
+        assert_eq!(shown, ["current"]);
+        assert_eq!(ran.results, [Ok(())]);
+        assert_eq!(ran.kept, ["saved"]);
+    }
+
+    #[test]
+    fn a_reply_for_a_different_fix_stops_the_request() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for id in [7, 8] {
+            tx.send(Some(FromHelper::Done { id, results: vec![Ok(())], undo: vec![], kept: vec![] })).unwrap();
+        }
+        drop(tx);
+        assert!(fix_reply(&rx, 8, |_| {}).is_err());
+        assert!(matches!(rx.try_recv(), Ok(Some(FromHelper::Done { id: 8, .. }))));
+    }
 
     /// A fix under way says what it is doing; that it waits where
     /// another is ahead of it; after a while how long it has been at

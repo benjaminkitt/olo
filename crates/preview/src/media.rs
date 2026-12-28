@@ -13,11 +13,11 @@ use std::{
     },
 };
 
-use crate::Bitmap;
+use crate::{Bitmap, video::Codec};
 use lofty::prelude::*;
 use openh264::formats::YUVSource;
 
-use super::load::{Body, Image, Update, color_image, open_held_regular_file, reopen_regular_file};
+use super::load::{Body, Image, Update, color_image, open_held_regular_file};
 
 #[derive(Clone)]
 pub struct Media {
@@ -45,13 +45,13 @@ pub fn format_duration(secs: f64) -> String {
 }
 
 pub fn audio(path: &Path) -> Result<Update, String> {
-    let (file, _, entry) = open_held_regular_file(path)?;
+    let (file, metadata, entry) = open_held_regular_file(path)?;
     let mut probe = lofty::probe::Probe::new(BufReader::new(file));
     if let Some(kind) = lofty::file::FileType::from_path(path) {
         probe = probe.set_file_type(kind);
     }
     let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let source = Some(crate::input::Input::held(path, entry));
+    let source = Some(crate::input::Input::held(path, entry, &metadata));
     let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: true, video: false, note: "Audio".into(), chapters: Vec::new(), source };
     if let Ok(f) = probe.read() {
         let p = f.properties();
@@ -110,7 +110,7 @@ pub fn audio(path: &Path) -> Result<Update, String> {
 pub fn video(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Update, String> {
     let (file, metadata, entry) = open_held_regular_file(path)?;
     let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let source = Some(crate::input::Input::held(path, entry));
+    let source = Some(crate::input::Input::held(path, entry, &metadata));
     let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: false, video: true, note: "Video".into(), chapters: Vec::new(), source };
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let res = if matches!(ext.as_str(), "mkv" | "webm") { mkv(file, &mut m, cancel) } else { mp4(&file, metadata.len(), &mut m, cancel) };
@@ -125,88 +125,65 @@ pub fn video(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Update, String> {
 
 fn mp4(file: &File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), String> {
     let mut reader = file;
-    m.chapters = mp4_chapters(&mut reader, size);
+    let header = moov(&mut reader, size);
+    if let Some(bytes) = &header {
+        m.chapters = mp4_chapters(bytes);
+    }
     reader.rewind().map_err(|e| e.to_string())?;
     let mut r = mp4::Mp4Reader::read_header(BufReader::new(reader), size).map_err(|e| e.to_string())?;
-    let mut video = None;
-    let mut audio = None;
-    for (id, t) in r.tracks() {
-        match t.media_type() {
-            Ok(mp4::MediaType::H264) => video = Some((*id, "H.264")),
-            Ok(mp4::MediaType::H265) if video.is_none() => video = Some((*id, "HEVC")),
-            Ok(mp4::MediaType::VP9) if video.is_none() => video = Some((*id, "VP9")),
-            Ok(mp4::MediaType::AAC) => audio = Some("AAC"),
-            _ => {}
-        }
-    }
-    let d = r.duration().as_secs_f64();
-    if d > 0.0 {
-        m.duration = Some(d);
-    }
-    // AV1, which the mp4 crate doesn't know.
-    let av1 = if video.is_none() { reopen_regular_file(file).ok().and_then(|mut f| mp4_av1(&mut f, size)) } else { None };
-    if let Some(a) = &av1 {
-        video = Some((a.id, "AV1"));
-    }
-    // HEVC: `hvc1` the crate doesn't know, `hev1` whose `hvcC` it skips.
-    let hevc = if video.is_none_or(|v| v.1 == "HEVC") { reopen_regular_file(file).ok().and_then(|mut f| mp4_hevc(&mut f, size)) } else { None };
-    if let Some(hv) = &hevc {
-        video = Some((hv.id, "HEVC"));
-    }
-    let Some((id, codec)) = video else {
+    let audio = r.tracks().values().any(|t| t.media_type().ok() == Some(mp4::MediaType::AAC));
+    m.duration = movie_seconds(&r);
+    let Some(Mp4Video { id, codec, width: w, height: h, entries, hevc, colour, edit }) = mp4_video(&r, || header)? else {
         m.note = "MPEG-4 file".into();
         return Ok(());
     };
     let t = &r.tracks()[&id];
-    let (w, h) = match (&av1, &hevc) {
-        (Some(a), _) => (a.width, a.height),
-        (_, Some(hv)) => (hv.width, hv.height),
-        _ => (t.width(), t.height()),
+    m.duration = m.duration.or_else(|| edit.fragment_seconds(t));
+    let name = match codec {
+        Codec::H264 => "H.264",
+        Codec::Hevc => "HEVC",
+        Codec::Av1 => "AV1",
+        Codec::Vp9 => "VP9",
     };
     let fps = t.frame_rate();
     m.rows.push(("Size".into(), format!("{w} × {h}")));
-    let mut fmt = codec.to_string();
+    let mut fmt = name.to_string();
     if fps > 0.0 {
         fmt += format!(", {fps:.3}").trim_end_matches('0').trim_end_matches('.');
         fmt += " fps";
     }
-    if let Some(a) = audio {
-        fmt += &format!("; {a} audio");
+    if audio {
+        fmt += "; AAC audio";
     }
+    let display_colour = hevc.as_ref().map_or(colour, |config| olo_images::hevc::colour_of(config, colour));
     m.rows.push(("Format".into(), fmt));
-    // (HEVC's as its stream says too, where the container doesn't.)
-    let colour =
-        av1.as_ref().map(|a| a.colour).or_else(|| hevc.as_ref().map(|hv| olo_images::hevc::config(&hv.record).map_or(hv.colour, |c| olo_images::hevc::colour_of(&c, hv.colour)))).unwrap_or_default();
-    m.rows.extend(colour_row(&colour));
-    m.note = format!("{codec} video, {w} × {h}");
-    if let Some(a) = av1 {
+    m.rows.extend(colour_row(&display_colour));
+    m.note = format!("{name} video, {w} × {h}");
+    let count = t.sample_count();
+    let target = (count / 10).max(1);
+    let syncs = t.sync_samples().map_err(|e| e.to_string())?;
+    let start = syncs.as_deref().unwrap_or(&[1]).iter().copied().filter(|&s| s <= target).max().unwrap_or(1);
+    if codec == Codec::Av1 {
         m.playable = true;
         // The first picture that decodes, a tenth of the way in.
         let mut dec = olo_images::av1::Decoder::new(1, 1)?;
-        let count = t.sample_count();
-        let syncs = t.trak.mdia.minf.stbl.stss.as_ref().map(|s| s.entries.clone()).unwrap_or_else(|| vec![1]);
-        let start = syncs.iter().copied().filter(|&s| s <= (count / 10).max(1)).max().unwrap_or(1);
         let mut out = Vec::new();
         for sid in start..=(start + 120).min(count) {
             if cancel.load(Ordering::Relaxed) || !out.is_empty() {
                 break;
             }
             let Ok(Some(sample)) = r.read_sample(id, sid) else { continue };
-            let data = if sid == start { [a.obus.as_slice(), &sample.bytes].concat() } else { sample.bytes.to_vec() };
+            let data = if sample.is_sync { [entries.at(sid).sets.as_slice(), &sample.bytes].concat() } else { sample.bytes.to_vec() };
             dec.decode(&data, &mut out)?;
         }
-        if let Some(f) = out.into_iter().next().map(|f| f.with_colour(&a.colour)) {
+        if let Some(f) = out.into_iter().next().map(|f| f.with_colour(&colour)) {
             m.picture = Some(Arc::new(Bitmap::from_rgba_unmultiplied([f.width as usize, f.height as usize], &f.to_rgba())));
         }
         return Ok(());
     }
-    if let Some(config) = hevc.as_ref().and_then(|hv| olo_images::hevc::config(&hv.record)) {
+    if let Some(config) = hevc {
         m.playable = true;
         // A key frame a tenth of the way in.
-        let count = t.sample_count();
-        let syncs = t.trak.mdia.minf.stbl.stss.as_ref().map(|s| s.entries.clone()).unwrap_or_else(|| vec![1]);
-        let start = syncs.iter().copied().filter(|&s| s <= (count / 10).max(1)).max().unwrap_or(1);
-        let colour = hevc.as_ref().map(|hv| hv.colour).unwrap_or_default();
         let mut dec = olo_images::hevc::Decoder::new(config, colour, 1);
         let mut out = Vec::new();
         for sid in start..=(start + 120).min(count) {
@@ -224,12 +201,9 @@ fn mp4(file: &File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Resul
         }
         return Ok(());
     }
-    if codec == "VP9" {
+    if codec == Codec::Vp9 {
         m.playable = true;
         // A key frame a tenth of the way in, which decodes on its own.
-        let count = t.sample_count();
-        let syncs = t.trak.mdia.minf.stbl.stss.as_ref().map(|s| s.entries.clone()).unwrap_or_else(|| vec![1]);
-        let start = syncs.iter().copied().filter(|&s| s <= (count / 10).max(1)).max().unwrap_or(1);
         let mut dec = olo_images::vp9::Decoder::new(1);
         let mut out = Vec::new();
         for sid in start..=(start + 120).min(count) {
@@ -244,17 +218,7 @@ fn mp4(file: &File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Resul
         }
         return Ok(());
     }
-    if codec != "H.264" {
-        return Ok(());
-    }
     m.playable = true;
-    let sps = t.sequence_parameter_set().map_err(|e| e.to_string())?.to_vec();
-    let pps = t.picture_parameter_set().map_err(|e| e.to_string())?.to_vec();
-    let count = t.sample_count();
-    // A key frame a tenth of the way in (the first is often black).
-    let syncs = t.trak.mdia.minf.stbl.stss.as_ref().map(|s| s.entries.clone()).unwrap_or_else(|| vec![1]);
-    let target = (count / 10).max(1);
-    let start = syncs.iter().copied().filter(|&s| s <= target).max().unwrap_or(1);
     let mut dec = openh264::decoder::Decoder::new().map_err(|e| e.to_string())?;
     let mut annexb = Vec::new();
     for sid in start..=(start + 60).min(count) {
@@ -263,13 +227,11 @@ fn mp4(file: &File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Resul
         }
         let Ok(Some(sample)) = r.read_sample(id, sid) else { continue };
         annexb.clear();
-        if sid == start {
-            for ps in [&sps, &pps] {
-                annexb.extend_from_slice(&[0, 0, 0, 1]);
-                annexb.extend_from_slice(ps);
-            }
+        let entry = entries.at(sid);
+        if sample.is_sync {
+            annexb.extend_from_slice(&entry.sets);
         }
-        avcc_to_annexb(&sample.bytes, 4, &mut annexb);
+        avcc_to_annexb(&sample.bytes, entry.nal_len, &mut annexb);
         if let Ok(Some(yuv)) = dec.decode(&annexb) {
             m.picture = Some(yuv_image(&yuv));
             break;
@@ -521,19 +483,6 @@ pub(crate) fn mkv_colour(v: &matroska_demuxer::Video) -> olo_images::hevc::Colou
     olo_images::hevc::Colour { matrix, full_range: c.range() == Some(Range::Full), primaries, transfer, peak }
 }
 
-/// An MPEG-4 file's AV1 track (an `av01` sample entry, which the mp4
-/// crate passes over, though it keeps the track's sample tables): its id,
-/// picture size and the sequence header OBUs of its `av1C`.
-pub(crate) struct Av1Track {
-    pub id: u32,
-    pub width: u16,
-    pub height: u16,
-    pub obus: Vec<u8>,
-    /// What its sample entry says of its colour (the stream's sequence
-    /// header usually says it too, and is believed first).
-    pub colour: olo_images::hevc::Colour,
-}
-
 /// A visual sample entry's colour, from its boxes (`boxes`, after its 78
 /// bytes of fields): `colr` (nclx, ISO's, or nclc, QuickTime's, limited
 /// range: H.273's primaries, transfer and matrix, then nclx's range flag)
@@ -556,99 +505,211 @@ fn entry_colour(boxes: &[u8]) -> olo_images::hevc::Colour {
     colour
 }
 
-/// The AV1 track of the MPEG-4 file `r` (`len` bytes long), found by
-/// walking its boxes to each track's sample description.
-pub(crate) fn mp4_av1<R: std::io::Read + std::io::Seek>(r: &mut R, len: u64) -> Option<Av1Track> {
-    let moov = moov(r, len)?;
-    for trak in children(&moov, b"trak") {
-        // tkhd: version and flags, two times (four or eight bytes each),
-        // then the track's id.
-        let tkhd = children(trak, b"tkhd").next()?;
-        let off = if tkhd.first() == Some(&1) { 20 } else { 12 };
-        let id = u32::from_be_bytes(tkhd.get(off..off + 4)?.try_into().ok()?);
-        let Some(stsd) = within(trak, &[b"mdia", b"minf", b"stbl", b"stsd"]) else { continue };
-        // Version, flags and the entry count, then the entries.
-        for (kind, entry) in boxes(stsd.get(8..)?) {
-            if &kind != b"av01" {
-                continue;
-            }
-            // A visual sample entry's 78 bytes of fields (its width and
-            // height 24 bytes in), then its boxes; av1C's four bytes of
-            // fields, then the OBUs.
-            let width = u16::from_be_bytes(entry.get(24..26)?.try_into().ok()?);
-            let height = u16::from_be_bytes(entry.get(26..28)?.try_into().ok()?);
-            let av1c = children(entry.get(78..)?, b"av1C").next()?;
-            return Some(Av1Track { id, width, height, obus: av1c.get(4..)?.to_vec(), colour: entry_colour(entry.get(78..)?) });
-        }
-    }
-    None
+pub(crate) fn movie_seconds<R: std::io::Read + Seek>(reader: &mp4::Mp4Reader<R>) -> Option<f64> {
+    let header = &reader.moov.mvhd;
+    (header.duration > 0 && header.timescale != 0).then(|| header.duration as f64 / f64::from(header.timescale))
 }
 
-/// Track `track`'s sample entries after its first, of the MPEG-4 file
-/// `r` (`len` bytes long), each from its first sample (counted from 1,
-/// as the sample table's `stsc` maps them): the parameter sets a decoder
-/// is given before a key frame of it (H.264's SPS and PPS with start
-/// codes, AV1's sequence header OBUs). A recording whose encoder failed
-/// went on with another's stream in an entry of its own; the mp4 crate
-/// reads only the first.
-pub(crate) fn mp4_later_entries<R: std::io::Read + std::io::Seek>(r: &mut R, len: u64, track: u32) -> Vec<(u32, Vec<u8>)> {
-    let Some(moov) = moov(r, len) else { return Vec::new() };
-    let u32_at = |b: &[u8], at: usize| b.get(at..at + 4).and_then(|x| x.try_into().ok()).map(u32::from_be_bytes);
-    for trak in children(&moov, b"trak") {
-        let Some(tkhd) = children(trak, b"tkhd").next() else { continue };
-        let off = if tkhd.first() == Some(&1) { 20 } else { 12 };
-        if u32_at(tkhd, off) != Some(track) {
+/// One continuous interval of media, after any leading gap. Track
+/// ticks decide which pictures overlap it. Movie seconds give its
+/// exact length when the end falls between two track ticks.
+#[derive(Default)]
+pub(crate) struct Mp4Edit {
+    pub gap: f64,
+    pub start: u64,
+    end: Option<u64>,
+    pub limit: Option<f64>,
+}
+
+impl Mp4Edit {
+    pub(crate) fn visible(&self, tick: i64, until: i64) -> bool {
+        i128::from(until) > i128::from(self.start) && self.end.is_none_or(|end| end > self.start && i128::from(tick) < i128::from(end))
+    }
+
+    fn of(track: &mp4::Mp4Track, movie_scale: u32) -> Result<Self, &'static str> {
+        const UNSUPPORTED: &str = "Preview needs a continuous video edit at normal speed";
+        let Some(list) = track.trak.edts.as_ref().and_then(|e| e.elst.as_ref()) else { return Ok(Self::default()) };
+        let (empty, max) = match list.version {
+            0 => (u64::from(u32::MAX), i32::MAX as u64),
+            1 => (u64::MAX, i64::MAX as u64),
+            _ => return Err(UNSUPPORTED),
+        };
+        if movie_scale == 0 || track.timescale() == 0 {
+            return Err("a movie or track clock is missing");
+        }
+        let scale = u128::from(movie_scale);
+        let ticks = u128::from(track.timescale());
+        let mut gap = 0u64;
+        let mut start = None;
+        let mut duration = 0u64;
+        for e in &list.entries {
+            if e.media_rate != 1 || e.media_rate_fraction != 0 {
+                return Err(UNSUPPORTED);
+            }
+            if e.media_time == empty && start.is_none() {
+                gap = gap.checked_add(e.segment_duration).ok_or(UNSUPPORTED)?;
+                continue;
+            }
+            // Compare the two clocks before rounding. Rounding each
+            // boundary can hide a gap or a repeated picture.
+            let first = *start.get_or_insert(e.media_time);
+            if e.media_time > max || u128::from(e.media_time) * scale != u128::from(first) * scale + u128::from(duration) * ticks {
+                return Err(UNSUPPORTED);
+            }
+            duration = duration.checked_add(e.segment_duration).ok_or(UNSUPPORTED)?;
+        }
+        let start = start.ok_or(UNSUPPORTED)?;
+        let mut edit = Self { start, gap: gap as f64 / f64::from(movie_scale), ..Self::default() };
+        if !track.has_open_edit() {
+            if duration == 0 {
+                return Err("the video edit is empty");
+            }
+            edit.limit = Some(duration as f64 / f64::from(movie_scale));
+            let end = u128::from(start) + (u128::from(duration) * ticks).div_ceil(scale);
+            edit.end = Some(u64::try_from(end).map_err(|_| UNSUPPORTED)?);
+        }
+        Ok(edit)
+    }
+
+    /// Both duration headers can be zero in a fragmented movie.
+    pub(crate) fn fragment_seconds(&self, t: &mp4::Mp4Track) -> Option<f64> {
+        if t.trafs.is_empty() || t.timescale() == 0 || t.sample_durations().is_err() {
+            return None;
+        }
+        let ticks = t.duration_ticks().saturating_sub(self.start);
+        let seconds = self.gap + (ticks as f64 / f64::from(t.timescale())).min(self.limit.unwrap_or(f64::INFINITY));
+        (seconds > 0.0).then_some(seconds)
+    }
+}
+
+/// The decoder needs the active entry's parameter sets at each key frame
+/// and its NAL length width on every H.264 packet.
+#[derive(Default)]
+pub(crate) struct Parameters {
+    pub sets: Vec<u8>,
+    pub nal_len: usize,
+}
+
+pub(crate) struct Mp4Entries {
+    runs: Vec<(u32, u32)>,
+    entries: Vec<Parameters>,
+}
+
+impl Mp4Entries {
+    pub(crate) fn at(&self, sample: u32) -> &Parameters {
+        let run = self.runs.partition_point(|&(start, _)| start <= sample);
+        let index = if run == 0 { 1 } else { self.runs[run - 1].1 };
+        &self.entries[index as usize - 1]
+    }
+}
+
+pub(crate) struct Mp4Video {
+    pub edit: Mp4Edit,
+    pub id: u32,
+    pub codec: Codec,
+    pub width: u16,
+    pub height: u16,
+    pub colour: olo_images::hevc::Colour,
+    pub hevc: Option<olo_images::hevc::Config>,
+    pub entries: Mp4Entries,
+}
+
+/// The poster, probe and player all use the first description referenced
+/// by the selected track. An unused entry can name a different codec.
+pub(crate) fn mp4_video<R: std::io::Read + Seek>(reader: &mp4::Mp4Reader<R>, header: impl FnOnce() -> Option<Vec<u8>>) -> Result<Option<Mp4Video>, String> {
+    let header = std::cell::LazyCell::new(header);
+    for trak in &reader.moov.traks {
+        let id = trak.tkhd.track_id;
+        let Some(track) = reader.tracks().get(&id) else { continue };
+        if track.track_type().ok() != Some(mp4::TrackType::Video) {
             continue;
         }
-        let (Some(stsd), Some(stsc), Some(stco)) = (
-            within(trak, &[b"mdia", b"minf", b"stbl", b"stsd"]),
-            within(trak, &[b"mdia", b"minf", b"stbl", b"stsc"]),
-            within(trak, &[b"mdia", b"minf", b"stbl"]).and_then(|t| children(t, b"stco").next().or_else(|| children(t, b"co64").next())),
-        ) else {
-            return Vec::new();
-        };
-        // Each entry's sets (after the first), by its index (from 1).
-        let mut sets: Vec<Option<Vec<u8>>> = Vec::new();
-        for (kind, entry) in boxes(stsd.get(8..).unwrap_or_default()) {
-            let inner = entry.get(78..).unwrap_or_default();
-            sets.push(match &kind {
-                b"avc1" | b"avc3" => children(inner, b"avcC").next().and_then(parse_avcc).map(|(_, ps)| ps.iter().flat_map(|p| [&[0u8, 0, 0, 1][..], p].concat()).collect()),
-                b"av01" => children(inner, b"av1C").next().and_then(|c| c.get(4..)).map(<[u8]>::to_vec),
-                _ => None,
-            });
-        }
-        if sets.len() < 2 {
-            return Vec::new();
-        }
-        // stsc's runs: first chunk, samples a chunk, entry; to each run's
-        // first sample.
-        let chunks = u32_at(stco, 4).unwrap_or(0);
-        let runs: Vec<(u32, u32, u32)> = (0..u32_at(stsc, 4).unwrap_or(0) as usize).filter_map(|i| Some((u32_at(stsc, 8 + i * 12)?, u32_at(stsc, 12 + i * 12)?, u32_at(stsc, 16 + i * 12)?))).collect();
-        let (mut out, mut sample) = (Vec::new(), 1u32);
-        for (i, &(first, per, entry)) in runs.iter().enumerate() {
-            let end = runs.get(i + 1).map_or(chunks + 1, |r| r.0);
-            if entry > 1
-                && let Some(Some(s)) = sets.get(entry as usize - 1)
-                && out.last().is_none_or(|(_, last): &(u32, Vec<u8>)| last != s)
-            {
-                out.push((sample, s.clone()));
-            } else if entry == 1 && !out.is_empty() {
-                // (Back to the first entry's: the caller's own.)
-                out.push((sample, Vec::new()));
+        let runs = track.sample_description_runs().map_err(|e| e.to_string())?;
+        let Some(&(_, first)) = runs.first() else { continue };
+        // The reader already parsed entry 1 for ordinary H.264 and VP9.
+        if first == 1 && runs.len() == 1 {
+            let stsd = &track.trak.mdia.minf.stbl.stsd;
+            if stsd.avc1.is_some() || stsd.vp09.is_some() {
+                let mut params = Parameters::default();
+                let codec = if let Some(a) = &stsd.avc1 {
+                    let c = &a.avcc;
+                    params.nal_len = usize::from(c.length_size_minus_one & 3) + 1;
+                    for ps in c.sequence_parameter_sets.iter().chain(&c.picture_parameter_sets) {
+                        params.sets.extend_from_slice(&[0, 0, 0, 1]);
+                        params.sets.extend_from_slice(&ps.bytes);
+                    }
+                    Codec::H264
+                } else {
+                    Codec::Vp9
+                };
+                let entries = Mp4Entries { runs, entries: vec![params] };
+                return Ok(Some(Mp4Video { edit: Mp4Edit::of(track, reader.timescale())?, id, codec, width: track.width(), height: track.height(), colour: Default::default(), hevc: None, entries }));
             }
-            sample += end.saturating_sub(first) * per;
         }
-        return out;
+        let moov = header.as_deref().ok_or("missing movie header")?;
+        let trak = children(moov, b"trak")
+            .find(|trak| {
+                let Some(tkhd) = children(trak, b"tkhd").next() else { return false };
+                let at = if tkhd.first() == Some(&1) { 20 } else { 12 };
+                tkhd.get(at..at + 4) == Some(id.to_be_bytes().as_slice())
+            })
+            .ok_or("missing video track")?;
+        let stsd = within(trak, &[b"mdia", b"minf", b"stbl", b"stsd"]).ok_or("missing sample descriptions")?;
+        let count = u32::from_be_bytes(stsd.get(4..8).ok_or("missing description count")?.try_into().unwrap());
+        let raw: Vec<_> = boxes(&stsd[8..]).take(count as usize).collect();
+        let (kind, entry) = raw.get(first as usize - 1).ok_or("unknown sample description")?;
+        let codec = match kind {
+            b"avc1" | b"avc3" => Codec::H264,
+            b"vp09" => Codec::Vp9,
+            b"av01" => Codec::Av1,
+            b"hvc1" | b"hev1" => Codec::Hevc,
+            _ => continue,
+        };
+        let inner = entry.get(78..).ok_or("incomplete video sample entry")?;
+        let width = u16::from_be_bytes([entry[24], entry[25]]);
+        let height = u16::from_be_bytes([entry[26], entry[27]]);
+        let colour = entry_colour(inner);
+        let record = children(inner, b"hvcC").next();
+        let hevc = if codec == Codec::Hevc { Some(record.and_then(olo_images::hevc::config).ok_or("no hvcC")?) } else { None };
+        let mut needed = vec![false; raw.len()];
+        for &(_, index) in &runs {
+            *needed.get_mut(index as usize - 1).ok_or("unknown sample description")? = true;
+        }
+        let mut entries = Vec::with_capacity(raw.len());
+        for ((kind, entry), used) in raw.into_iter().zip(needed) {
+            let mut params = Parameters::default();
+            if used {
+                let inner = entry.get(78..).ok_or("incomplete video sample entry")?;
+                match (&kind, codec) {
+                    (b"avc1" | b"avc3", Codec::H264) => {
+                        let (len, sets) = children(inner, b"avcC").next().and_then(parse_avcc).ok_or("invalid avcC")?;
+                        params.nal_len = len;
+                        for set in sets {
+                            params.sets.extend_from_slice(&[0, 0, 0, 1]);
+                            params.sets.extend(set);
+                        }
+                    }
+                    (b"av01", Codec::Av1) => {
+                        params.sets = children(inner, b"av1C").next().and_then(|c| c.get(4..)).ok_or("invalid av1C")?.to_vec();
+                    }
+                    (b"vp09", Codec::Vp9) => {}
+                    (b"hvc1" | b"hev1", Codec::Hevc) if children(inner, b"hvcC").next() == record => {}
+                    _ => return Err("the video changes codec or HEVC configuration".into()),
+                }
+            }
+            entries.push(params);
+        }
+        let entries = Mp4Entries { runs, entries };
+        return Ok(Some(Mp4Video { edit: Mp4Edit::of(track, reader.timescale())?, id, codec, width, height, colour, hevc, entries }));
     }
-    Vec::new()
+    Ok(None)
 }
 
 /// An MPEG-4 file's chapters, from Nero's `chpl` in `moov`'s `udta`
 /// (version 1: four reserved bytes, a count, then each start in 100 ns
 /// units and a title of up to 255 bytes).
-pub(crate) fn mp4_chapters<R: std::io::Read + std::io::Seek>(r: &mut R, len: u64) -> Vec<(f64, String)> {
-    let Some(moov) = moov(r, len) else { return Vec::new() };
-    let Some(chpl) = within(&moov, &[b"udta", b"chpl"]) else { return Vec::new() };
+fn mp4_chapters(moov: &[u8]) -> Vec<(f64, String)> {
+    let Some(chpl) = within(moov, &[b"udta", b"chpl"]) else { return Vec::new() };
     let mut out = Vec::new();
     let (Some(&count), mut at) = (chpl.get(8), 9usize) else { return out };
     for _ in 0..count {
@@ -663,7 +724,7 @@ pub(crate) fn mp4_chapters<R: std::io::Read + std::io::Seek>(r: &mut R, len: u64
 
 /// An MPEG-4 file's `moov` box (`r`, `len` bytes long), read whole: it
 /// holds only tables, and is small next to the pictures.
-fn moov<R: std::io::Read + std::io::Seek>(r: &mut R, len: u64) -> Option<Vec<u8>> {
+pub(crate) fn moov<R: std::io::Read + std::io::Seek>(r: &mut R, len: u64) -> Option<Vec<u8>> {
     use std::io::SeekFrom;
     // The top-level boxes, as far as `moov` (read whole: it holds only
     // tables, and is small next to the pictures).
@@ -697,39 +758,6 @@ fn moov<R: std::io::Read + std::io::Seek>(r: &mut R, len: u64) -> Option<Vec<u8>
     }
 }
 
-/// An MPEG-4 file's HEVC track (an `hvc1` or `hev1` sample entry, whose
-/// `hvcC` the mp4 crate reads only the version of): its id, picture size,
-/// decoder configuration record and colour (its `colr`, when it has one).
-pub(crate) struct HevcTrack {
-    pub id: u32,
-    pub width: u16,
-    pub height: u16,
-    pub record: Vec<u8>,
-    pub colour: olo_images::hevc::Colour,
-}
-
-/// The HEVC track of the MPEG-4 file `r` (`len` bytes long).
-pub(crate) fn mp4_hevc<R: std::io::Read + std::io::Seek>(r: &mut R, len: u64) -> Option<HevcTrack> {
-    let moov = moov(r, len)?;
-    for trak in children(&moov, b"trak") {
-        let tkhd = children(trak, b"tkhd").next()?;
-        let off = if tkhd.first() == Some(&1) { 20 } else { 12 };
-        let id = u32::from_be_bytes(tkhd.get(off..off + 4)?.try_into().ok()?);
-        let Some(stsd) = within(trak, &[b"mdia", b"minf", b"stbl", b"stsd"]) else { continue };
-        for (kind, entry) in boxes(stsd.get(8..)?) {
-            if &kind != b"hvc1" && &kind != b"hev1" {
-                continue;
-            }
-            let width = u16::from_be_bytes(entry.get(24..26)?.try_into().ok()?);
-            let height = u16::from_be_bytes(entry.get(26..28)?.try_into().ok()?);
-            let inner = entry.get(78..)?;
-            let record = children(inner, b"hvcC").next()?.to_vec();
-            return Some(HevcTrack { id, width, height, record, colour: entry_colour(inner) });
-        }
-    }
-    None
-}
-
 /// The boxes laid end to end in `b`: each one's type and contents.
 fn boxes(b: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
     let mut at = 0;
@@ -742,7 +770,7 @@ fn boxes(b: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
             0 => (8, b.len() - at),
             n => (8, n),
         };
-        if size < head || at + size > b.len() {
+        if size < head || size > b.len() - at {
             return None;
         }
         let body = &b[at + head..at + size];

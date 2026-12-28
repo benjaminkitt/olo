@@ -1,0 +1,156 @@
+enum Species { cat, squirrel }
+record Critter { kind: Species, x: Num, feet: Num, reach: Num }
+record Animal { x: Num, feet: Num, facing: Int, pose: Int }
+record Flight { index: Int, start: Int, origin: Animal }
+record Bark {
+    x: Num = 0
+    y: Num = 0
+    facing: Int = 1
+    age: Int = 0
+}
+
+// @id prowler
+fn prowler(x: Num, feet: Num, reach: Num) -> Critter { Critter(kind: .cat, x: x, feet: feet, reach: reach) }
+// @end
+// @id scout
+fn scout(x: Num, feet: Num, reach: Num) -> Critter { Critter(kind: .squirrel, x: x, feet: feet, reach: reach) }
+// @end
+
+// @id cat-motion
+fn prowl(c: Critter, clock: Int) -> Animal for line sam.cats {
+    let t = clock % 168
+    let facing = if clock % 336 < 168 { 1 } else { -1 }
+    let pace = min(1.0, t / 72.0)
+    let pounce = clamp((t - 102) / 24.0, 0.0, 1.0)
+    let pose = if t < 72 { floor(t / 8.0) % 2 } else if t < 102 { 2 } else if t < 126 { 3 } else { 0 }
+    let wiggle = if pose == 2 { sin(t * 0.8) * 2 } else { 0.0 }
+    Animal(x: c.x + facing * c.reach * (pace - 1 + pounce) + wiggle,
+        feet: c.feet - 120 * pounce * (1 - pounce), facing: facing, pose: pose)
+}
+// @end
+
+// @id squirrel-motion
+fn scamper(c: Critter, clock: Int) -> Animal for line sam.squirrels {
+    let t = clock % 150
+    let facing = if clock % 300 < 150 { 1 } else { -1 }
+    let pose = if t < 40 { floor(t / 5.0) % 2 } else if t < 70 { 0 } else if t < 100 { 2 } else if t < 110 { 3 } else { 0 }
+    let skip = if t < 40 { abs(sin(t * 0.31416)) * 6 } else { 0.0 }
+    Animal(x: c.x + facing * c.reach * (min(1.0, t / 20.0 - 1)), feet: c.feet - skip, facing: facing, pose: pose)
+}
+// @end
+
+// @id acorn-toss
+fn toss(a: Animal, clock: Int) -> Spot for line sam.squirrels {
+    let t = (clock % 150 - 100) / 50.0
+    at(a.x + a.facing * (6 + 100 * t), a.feet - 42 - 200 * t * (1 - t) + 42 * t * t)
+}
+// @end
+
+// @id opponent
+fn opponent(c: Critter, clock: Int) -> Animal {
+    if c.kind == .cat { prowl(c, clock) } else { scamper(c, clock) }
+}
+// @end
+
+// @id height-of
+fn heightOf(c: Critter, a: Animal) -> Num {
+    if c.kind == .cat && a.pose == 2 { 16.0 } else { 32.0 }
+}
+// @end
+
+// @id bark-speed
+fn barkSpeed() -> Num for line sam.bark { 8.0 }
+// @end
+
+// @id bark-distance
+fn barkTicks() -> Int for line sam.bark { 22 }
+// @end
+
+// @id bark
+action speak(course: Stage) for line sam.bark {
+    if cooldown > 0 { cooldown -= 1 }
+    if queuedBark > 0 && cooldown == 0 {
+        let facing = if dog.flipped { -1 } else { 1 }
+        wave = Bark(x: dog.x + 26 * facing, y: dog.y - 24, facing: facing, age: 1)
+        queuedBark = 0
+        cooldown = barkTicks() + 6
+        if soundOn { woof() }
+    } else {
+        if queuedBark > 0 { queuedBark -= 1 }
+        if wave.age == 0 { return }
+        if wave.age >= barkTicks() { wave = Bark(); return }
+        wave.age += 1
+        wave.x += barkSpeed() * wave.facing
+    }
+    for ledge in course.land {
+        if !ledge.floating && wave.y >= ledge.top && wave.x >= ledge.x && wave.x <= ledge.x + ledge.width {
+            wave = Bark()
+            return
+        }
+    }
+    var target = -1
+    var nearest = 999.0
+    for i, c in course.critters {
+        if abs(c.x - wave.x) > c.reach + 54 || fled.any(f => f.index == i) { continue }
+        let a = opponent(c, tick)
+        let ahead = (a.x - wave.x) * wave.facing
+        if ahead < (if wave.age == 1 { -32 } else { -24 }) || ahead > 24 || ahead >= nearest { continue }
+        if abs(a.feet - heightOf(c, a) / 2 - wave.y) <= 18 {
+            target = i
+            nearest = ahead
+        }
+    }
+    if target >= 0 {
+        let a = opponent(course.critters[target], tick)
+        fled.add(Flight(index: target, start: tick, origin: Animal(x: a.x, feet: a.feet, facing: wave.facing, pose: 4)))
+        wave = Bark()
+        sparkle(at(a.x, a.feet - 36))
+        if soundOn { spring(false) }
+    }
+}
+// @end
+
+// @id encounter
+action encounter(i: Int, c: Critter, oldY: Num) for lines sam.cats, sam.squirrels {
+    if fled.any(f => f.index == i) { return }
+    let a = opponent(c, tick)
+    if c.kind == .squirrel && tick % 150 >= 100 && safe == 0 {
+        let nut = toss(a, tick)
+        if abs(dog.x - nut.x) < 19 && abs(dog.y - 20 - nut.y) < 22 {
+            hurt(false, nut.x)
+            return
+        }
+    }
+    let top = a.feet - heightOf(c, a)
+    if abs(dog.x - a.x) > 28 || dog.y < top || dog.y > a.feet + 31 { return }
+    if dog.vy >= 0 && oldY <= top + 6 {
+        bounce(a.x, top)
+    } else if safe == 0 { hurt(false, a.x) }
+}
+// @end
+
+// @id wildlife
+view wildlife(i: Int, c: Critter) for lines sam.bark, sam.cats, sam.squirrels {
+    if let flight = fled.find(f => f.index == i) {
+        let age = tick - flight.start
+        if age < 36 {
+            let t = age / 36.0
+            let x = flight.origin.x + flight.origin.facing * age * 6
+            let feet = flight.origin.feet - 240 * t * (1 - t)
+            if c.kind == .cat { cat(i, x, feet, flight.origin.facing < 0, 4) }
+            else { squirrel(i, x, feet, flight.origin.facing < 0, 4) }
+        }
+    } else {
+        let a = opponent(c, tick)
+        if c.kind == .cat {
+            cat(i, a.x, a.feet, a.facing < 0, a.pose)
+        } else {
+            squirrel(i, a.x, a.feet, a.facing < 0, a.pose)
+            if tick % 150 >= 100 {
+                let p = toss(a, tick)
+                acorn(i, p.x, p.y)
+            }
+        }
+    }
+}
+// @end

@@ -621,21 +621,17 @@ struct FrameInner {
     constraints: Option<BufferConstraints>,
     buffer: Option<WlBuffer>,
     damage: Vec<Rectangle<i32, BufferCoords>>,
-    /// Reference to parent session (stored for future use).
-    #[allow(dead_code)]
-    session_obj: Weak<ExtImageCopyCaptureSessionV1>,
     capture_requested: bool,
     failed: Option<FailureReason>,
     ready: bool,
 }
 
 impl FrameInner {
-    fn new(session_obj: ExtImageCopyCaptureSessionV1, constraints: Option<BufferConstraints>) -> Self {
+    fn new(constraints: Option<BufferConstraints>) -> Self {
         Self {
             constraints,
             buffer: None,
             damage: Vec::new(),
-            session_obj: session_obj.downgrade(),
             capture_requested: false,
             failed: None,
             ready: false,
@@ -915,11 +911,20 @@ pub struct CursorSessionData {
     user_data: Arc<UserDataMap>,
 }
 
+/// A rejected share never enters the compositor's session lists. Keep a
+/// weak link to the owner so destroying a frame frees its slot there too.
+#[derive(Debug)]
+enum FrameOwner {
+    Session(std::sync::Weak<Mutex<SessionInner>>),
+    Cursor(std::sync::Weak<Mutex<CursorSessionInner>>),
+}
+
 /// User data for frame protocol resources.
 #[doc(hidden)]
 #[derive(Debug)]
 pub struct FrameData {
     inner: Arc<Mutex<FrameInner>>,
+    owner: FrameOwner,
 }
 
 /// State of the image copy capture protocol.
@@ -975,9 +980,7 @@ impl ImageCopyCaptureState {
     }
 
     /// Forget the sessions that have ended ([`SessionRef::has_ended`]).
-    /// One that is only stopped stays: a destroyed frame is cleared from
-    /// the sessions listed here, and in any other the client's next frame
-    /// would be refused as a duplicate.
+    /// A stopped session stays until its client destroys it.
     pub fn cleanup(&mut self) {
         self.sessions.retain(|s| !s.has_ended());
         self.cursor_sessions.retain(|s| !s.has_ended());
@@ -1164,8 +1167,15 @@ where
                     return;
                 }
                 let constraints = self.inner.lock().unwrap().constraints.clone();
-                let inner = Arc::new(Mutex::new(FrameInner::new(resource.clone(), constraints)));
-                let obj = data_init.init(frame, FrameData { inner: inner.clone() });
+                let inner = Arc::new(Mutex::new(FrameInner::new(constraints)));
+                let owner = FrameOwner::Session(Arc::downgrade(&self.inner));
+                let obj = data_init.init(
+                    frame,
+                    FrameData {
+                        inner: inner.clone(),
+                        owner,
+                    },
+                );
                 self.inner.lock().unwrap().active_frame = Some(FrameRef { obj, inner });
             }
             ext_image_copy_capture_session_v1::Request::Destroy => {}
@@ -1212,8 +1222,15 @@ where
                     return;
                 }
                 let constraints = self.inner.lock().unwrap().constraints.clone();
-                let inner = Arc::new(Mutex::new(FrameInner::new(resource.clone(), constraints)));
-                let obj = data_init.init(frame, FrameData { inner: inner.clone() });
+                let inner = Arc::new(Mutex::new(FrameInner::new(constraints)));
+                let owner = FrameOwner::Cursor(Arc::downgrade(&self.inner));
+                let obj = data_init.init(
+                    frame,
+                    FrameData {
+                        inner: inner.clone(),
+                        owner,
+                    },
+                );
                 self.inner.lock().unwrap().active_frame = Some(FrameRef { obj, inner });
             }
             ext_image_copy_capture_session_v1::Request::Destroy => {}
@@ -1444,22 +1461,17 @@ where
             inner: self.inner.clone(),
         };
 
-        // Remove the frame from whichever session holds it
-        for session in &state.image_copy_capture_state().sessions {
-            session
-                .inner
-                .lock()
-                .unwrap()
-                .active_frame
-                .take_if(|f| f == &frame_ref);
-        }
-        for session in &state.image_copy_capture_state().cursor_sessions {
-            session
-                .inner
-                .lock()
-                .unwrap()
-                .active_frame
-                .take_if(|f| f == &frame_ref);
+        match &self.owner {
+            FrameOwner::Session(owner) => {
+                if let Some(session) = owner.upgrade() {
+                    session.lock().unwrap().active_frame.take_if(|f| f == &frame_ref);
+                }
+            }
+            FrameOwner::Cursor(owner) => {
+                if let Some(session) = owner.upgrade() {
+                    session.lock().unwrap().active_frame.take_if(|f| f == &frame_ref);
+                }
+            }
         }
 
         state.frame_aborted(frame_ref);

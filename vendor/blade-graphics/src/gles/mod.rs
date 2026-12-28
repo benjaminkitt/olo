@@ -555,7 +555,7 @@ impl crate::traits::CommandDevice for Context {
         SyncPoint { fence }
     }
 
-    fn wait_for(&self, sp: &SyncPoint, timeout_ms: u32) -> bool {
+    fn wait(&self, sp: &SyncPoint, timeout_ms: u32) -> crate::WaitStatus {
         use glow::HasContext as _;
 
         let gl = self.lock();
@@ -570,9 +570,14 @@ impl crate::traits::CommandDevice for Context {
         let status =
             unsafe { gl.client_wait_sync(sp.fence, glow::SYNC_FLUSH_COMMANDS_BIT, timeout_ns_i32) };
         match status {
-            glow::ALREADY_SIGNALED | glow::CONDITION_SATISFIED => true,
-            _ => false,
+            glow::ALREADY_SIGNALED | glow::CONDITION_SATISFIED => crate::WaitStatus::Done,
+            glow::TIMEOUT_EXPIRED => crate::WaitStatus::Pending,
+            _ => crate::WaitStatus::Failed,
         }
+    }
+
+    fn wait_for(&self, sp: &SyncPoint, timeout_ms: u32) -> bool {
+        self.wait(sp, timeout_ms) == crate::WaitStatus::Done
     }
 }
 

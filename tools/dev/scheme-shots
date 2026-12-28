@@ -14,6 +14,8 @@ import json, os, subprocess, sys, time
 from PIL import Image, ImageDraw
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
+RELEASE = os.path.join(TARGET, "release")
 T = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
 NAME = f"schemes-{os.getpid()}"
 ENV = dict(os.environ, TSESSION_PROFILE="release")
@@ -61,11 +63,11 @@ def main():
     t("start", NAME, f"{round(1600*s)}x{round(900*s)}", "--scale", scale, "--home", home, check=True)
     time.sleep(2)
     try:
-        t("run", NAME, "target/release/olo-tracker", home)
+        t("run", NAME, os.path.join(RELEASE, "olo-tracker"), home)
         time.sleep(2.5)
-        t("run", NAME, "target/release/olo-terminal", "-e", "/bin/sh", show)
+        t("run", NAME, os.path.join(RELEASE, "olo-terminal"), "-e", "/bin/sh", show)
         time.sleep(3)
-        t("run", NAME, "target/release/olo-preferences", "themes")
+        t("run", NAME, os.path.join(RELEASE, "olo-preferences"), "themes")
         time.sleep(3.5)
         place = {"olo.tracker": (20, 30, 420, 300), "olo.terminal": (20, 380, 660, 400), "olo.preferences": (700, 30, 0, 0)}
         windows = ipc({"type": "list_windows"})["windows"]

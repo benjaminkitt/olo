@@ -39,8 +39,9 @@ logs).
 import array, fcntl, json, os, re, signal, socket, struct, subprocess, sys, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 DIR = "/var/tmp/olo-cursor-check"
-EXE = os.path.join(ROOT, "target", "release", "olo-app-server")
+EXE = os.path.join(TARGET, "release", "olo-app-server")
 KEEP = "--keep" in sys.argv
 HOLD = int(sys.argv[sys.argv.index("--hold") + 1]) if "--hold" in sys.argv else 400
 HDR = "--hdr" in sys.argv
@@ -336,7 +337,7 @@ def measure(p, sock, log_path, log_from, planes, mouse):
 
 def main():
     if not os.path.exists(EXE):
-        sys.exit(f"no {EXE}: cargo build --release -p app_server first")
+        sys.exit(f"no {EXE}: jato dev build --release -p app_server first")
     if os.path.exists(DIR):
         subprocess.run(["rm", "-rf", DIR])
     os.makedirs(DIR)

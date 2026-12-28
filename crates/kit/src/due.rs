@@ -46,22 +46,28 @@ impl Due {
 /// as it draws ([`Notice::text`]) and wakes when it goes
 /// ([`Notice::until`], for its [`Due`]).
 #[derive(Debug, Clone, Default)]
-pub struct Notice(Option<(SharedString, Instant)>);
+pub struct Notice(Option<(SharedString, Option<Instant>)>);
 
 impl Notice {
     /// Say `text` for `long`, in place of what it said.
     pub fn say(&mut self, text: impl Into<SharedString>, long: Duration) {
-        self.0 = Some((crate::words::of(text), Instant::now() + long));
+        self.0 = Some((crate::words::of(text), Some(Instant::now() + long)));
+    }
+
+    /// Say `text` until something else is said: for what the person may
+    /// not be here to read yet.
+    pub fn keep(&mut self, text: impl Into<SharedString>) {
+        self.0 = Some((crate::words::of(text), None));
     }
 
     /// What it says now: None once its time is up.
     pub fn text(&self) -> Option<&SharedString> {
-        self.0.as_ref().filter(|(_, until)| Instant::now() < *until).map(|(t, _)| t)
+        self.0.as_ref().filter(|(_, until)| until.is_none_or(|until| Instant::now() < until)).map(|(t, _)| t)
     }
 
-    /// When what it says goes.
+    /// When what it says goes of itself (None: it says nothing, or keeps it).
     pub fn until(&self) -> Option<Instant> {
-        self.text().and(self.0.as_ref().map(|(_, until)| *until))
+        self.text().and(self.0.as_ref().and_then(|(_, until)| *until))
     }
 
     /// Whether it says `text` now.

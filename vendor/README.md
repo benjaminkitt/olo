@@ -3,16 +3,27 @@
 Crates here replace their crates.io release through `[patch.crates-io]`
 in the workspace `Cargo.toml`. Drop each one once upstream has the fix.
 
-- **rav1d 1.1.0** (BSD-2-Clause), the AV1 decoder: its package on
-  crates.io leaves out `src/arm/asm-offsets.h`, which every arm64
-  assembly file of its `asm` feature includes, so on aarch64 the build
-  stopped (`fatal error: src/arm/asm-offsets.h: No such file or
-  directory`; memorysafety/rav1d#1449). The package as published (the
-  checksum Cargo.lock had, built from commit 782dab21, the `v1.1.0`
-  tag) with that one file added from the same commit, and its CI files
-  and `rust-toolchain.toml` left out. x86_64 assembles with nasm and
-  never read it. Upstream packages it since memorysafety/rav1d#1509
-  (merged 2026-10-27): drop this once a release after 1.1.0 is out.
+- **grammers-tl-gen 0.11.0** (Apache-2.0 OR MIT) writes Telegram's
+  shared field accessors in the first constructor's field order.
+  Upstream iterates a hash set, so rebuilding the same schema changes
+  `generated_enums.rs` and rebuilds its dependents. The source and
+  generator tests come from the published crate, commit
+  `15b7afa46a9c6853aa9d8efc9d70a0f46b1781c3`. We omit the upstream
+  repository's dependency documentation test and its dev dependency.
+  Run `jato dev test --locked --lib --test lib` in
+  `vendor/grammers-tl-gen` to check the order and field selection.
+- **rav1d 1.1.0** (BSD-2-Clause), the AV1 decoder. We started with the
+  crates.io package matching the original `Cargo.lock` checksum and left
+  out its CI files and `rust-toolchain.toml`. The package omits
+  `src/arm/asm-offsets.h`, which the arm64 assembly needs when `asm` is
+  enabled (memorysafety/rav1d#1449). We added the header from the same
+  commit as the package (782dab21, tag `v1.1.0`). Upstream fixed the
+  omission in memorysafety/rav1d#1509 (merged 2026-10-27).
+
+  On x86 and x86_64, parallel `nasm-rs` jobs can return objects in
+  different orders. We sort the paths in `build.rs` before archiving
+  so the job count doesn't change the bytes of `librav1dasm.a`. Drop
+  this copy once a release includes the header and fixes the order.
 - **blocking 1.7.0** (Apache-2.0 OR MIT): an idle pool thread stopped
   only when there were more threads than the limit, and the limit is
   set to 500 when the first thread starts, so an idle thread never
@@ -185,6 +196,41 @@ in the workspace `Cargo.toml`. Drop each one once upstream has the fix.
   `avc1.rs`, `hev1.rs` and `vp09.rs`, marked "Olo:") looks through the
   entry's boxes for it. Its sample-file doc example fails as published
   (the file isn't in the crate).
+  `src/mp4box/edts.rs` scans the children of an edit box so padding
+  before the edit list no longer hides it. It checks child sizes and
+  rejects duplicate lists.
+  In `src/track.rs`, `read_sample` returns the timing error when a
+  readable packet has no `stts` entry. For flat tracks,
+  `sample_description_runs` counts the samples in all `stsc` runs in
+  64 bits and checks the total against `stsz`. `read_sample` checks
+  additions to the chunk offset for overflow. A missing chunk offset
+  or sample size inside the track is an error. Only a request past
+  the declared sample count returns end of file.
+  For fragmented files, `src/mp4box/mvex.rs` keeps every `trex` and
+  writes them back in an `mvex` box. The writer used to label that box
+  `mdia`. In `src/reader.rs`, each track gets its default duration,
+  flags and sample description by ID.
+  The reader records the start of each `moof` and the byte range of
+  each `mdat` payload.
+  `src/track.rs` uses the packet duration from `trun`, then the
+  fragment default from `tfhd`, then the track default. Sample reads
+  and Trim use the same duration runs and count ticks in 64 bits.
+  A single normal-speed edit with duration zero on a fragmented track
+  runs through the last fragment. For that edit or a missing media
+  duration, `duration_ticks` uses the validated fragment total.
+  `sample_description_runs` maps samples to codec entries from the
+  chunk table or each fragment's header and track defaults. Trim,
+  Export and Preview use that same mapping. Preview builds its seek
+  table from the duration runs and `composition_offsets`, which reads
+  `ctts` or the same `trun` offsets as the packet reader. `sync_samples`
+  uses the same fragment flags as `read_sample` to locate key frames.
+  The reader checks each packet's address against its `mdat`, including
+  the signed run offset and the sizes of earlier packets. It reads sync
+  flags and composition offsets from the fragment. It requires explicit
+  packet sizes in `trun` and rejects ambiguous base addresses and tracks
+  with both initial samples and fragments. `src/mp4box/traf.rs` checks
+  that each child fits and flags a second `trun` in a `traf`. Only
+  reads of that track fail, so Trim can still copy the other tracks.
 - **taffy 0.9.0** (MIT): layout for a tree kept from one layout to the
   next went wrong when part of it was laid out again (a tree built anew
   for every frame never meets it; olo-interface keeps its tree). Two
@@ -257,6 +303,19 @@ in the workspace `Cargo.toml`. Drop each one once upstream has the fix.
   margins is laid out differently: it is now as wide as that child's
   margin box. olo-interface's
   `a_set_width_takes_its_margins_in_what_holds_it` fails without it.
+  A sixth patch in `src/tree/cache.rs` keeps a measured dimension
+  separate from a known one even when the numbers match. A block
+  measured its child at 40 points, then gave it exactly 40 points.
+  Taffy reused the first layout and left a 50% grandchild at 40 points
+  instead of 20. The regression in olo-interface is
+  `a_percentage_resolves_when_the_measured_height_becomes_definite`.
+  Nested flex containers asked for the same measurements repeatedly.
+  The seventh patch lets a node keep several measurements with the same
+  width under different constraints. Its nine inline slots grow to 24
+  only when the first displaced key comes back before layout. In
+  `src/compute/flexbox.rs`, an explicit minimum also skips the unused
+  min-content measurement. The regression in olo-interface is
+  `nested_flex_containers_reuse_measurements_across_sizing_passes`.
 - **brush-interactive 0.4.0** (MIT): brush's line editor gives no way in
   for its hints or for the lines entered. The patch adds `src/hooks.rs`
   (`set_hooks`: a program's own hinter, given the shell's folder and last
@@ -366,7 +425,13 @@ Owned here outright (path dependencies), not tracking a release.
   has no `colr` box. The patch (`src/sps.rs`: `StreamColour`, kept as the
   VUI is read; `src/lib.rs`: `stream_colour`, for an SPS NAL unit) keeps
   it, for Olo's HDR video (`olo_images::hevc`). Its tests, benches and
-  examples are left out. Drop it if upstream reads the VUI.
+  examples are left out. Drop the colour patch if upstream reads the VUI.
+  In `src/decoder.rs`, `decode_nal_timed` keeps the first slice's optional
+  presentation time and duration with the picture through decoding and
+  reordering. Preview gets a time only when the decoder returns that
+  picture. Reference-only pictures and leading pictures skipped after a
+  seek cannot take another picture's time. The test frames in
+  `src/output.rs` have no timing.
 - **ghostty-vt/** (MIT; Ghostty `6d244209978e599277904ff3ced7b8a2ebcc528d`):
   prebuilt static C ABI library (`lib/x86_64-linux-gnu/libghostty-vt.a`,
   tracked in Git LFS) and headers (`include/ghostty/vt/...`) used by
@@ -409,14 +474,28 @@ and carries its licence:
   switch can invalidate a Vulkan swapchain without changing the window
   size. The local patch reports acquire and present outcomes separately,
   retires the old chain even if replacement fails, and locks the queue
-  during the idle wait. Metal and GLES report no Vulkan swapchain
-  status and fall back to sRGB for HDR10 requests.
-  The Interface Kit retries a missed repaint and
-  waits for new damage after a successful suboptimal frame. Check with
-  `jato test -p olo-interface --lib recovery::tests` and a fullscreen
-  transition with a static window. Drop this patch when upstream reports
-  those outcomes and handles failed replacement and teardown safely.
+  during the idle wait. Metal and GLES report no Vulkan swapchain status
+  and fall back to sRGB for HDR10 requests. The Interface Kit retries a
+  missed repaint and waits for new damage after a successful suboptimal
+  frame. Check with `jato dev test -p olo-interface --lib
+  recovery::tests` and a fullscreen transition with a static window.
+  Drop this patch when upstream reports those outcomes and handles
+  failed replacement and teardown safely.
+  Refused memory and a refused submission panic only once the
+  allocator's or the queue's lock is let go (`allocate_memory`,
+  `submit`). The renderer catches such a panic and draws on, so a
+  poisoned lock would fail every later frame and panic again as the
+  program ends. `Context::wait` tells work that is done from work that is
+  late, lost or can't be waited for (`WaitStatus`), and `wait_for` is
+  true only for work that is done. `device_lost` says that the program is
+  to start anew. A window's failed idle wait sets it as well, so it never
+  proves that the GPU is past anything. `hold_queue`, `release_queue`,
+  `refuse_memory` and `surface_of_no_window` are for tests: they make the
+  GPU late, have it refuse memory, and give a window's renderer a surface
+  without a window. Check with `jato dev test -p olo-interface --lib
+  blade_renderer -- --ignored`.
 - **blade-util 0.3.0** (MIT, same authors): its buffer belt (per-frame
   GPU buffers): chunks are made a power of two in size, so a frame that
   grows reuses them rather than making a new one every frame (none is
-  ever freed).
+  ever freed). `BufferBelt::take` moves a belt's chunks into a belt of
+  their own, for whoever destroys them once the GPU is done with them.

@@ -107,7 +107,7 @@ struct Placed {
     actions: Vec<(String, String)>,
     /// It can be answered: the hint in its reply field.
     reply: Option<String>,
-    pinned: bool,
+    pinned: Option<bool>,
     /// A click on it is its default action (else its app comes forward).
     has_default: bool,
     /// No close box, and no Pin or Snooze: its sender takes it down
@@ -330,7 +330,7 @@ fn card_close_at(rect: Bounds<Pixels>) -> Point<Pixels> {
 /// too) does: its menu, with its actions; pinning and snoozing it; and
 /// the one set apart (a Delete) last, on its own, as Tracker's Move to
 /// Trash.
-fn card_menu(cx: &Cx<Banners>, id: u32, actions: Vec<(String, String)>, apart: Option<String>, pinned: bool, fixed: bool) -> impl Fn(&MouseDownEvent, &mut WindowCx) + 'static {
+fn card_menu(cx: &Cx<Banners>, id: u32, actions: Vec<(String, String)>, apart: Option<String>, pinned: Option<bool>, fixed: bool) -> impl Fn(&MouseDownEvent, &mut WindowCx) + 'static {
     cx.listener(move |_: &mut Banners, e: &MouseDownEvent, cx| {
         let chosen = cx.msg_with(move |command: &str| Told::Command(id, command.to_owned()));
         let is_apart = |k: &String| apart.as_ref() == Some(k);
@@ -341,7 +341,7 @@ fn card_menu(cx: &Cx<Banners>, id: u32, actions: Vec<(String, String)>, apart: O
         if !fixed && actions.iter().any(|(k, _)| !is_apart(k)) {
             menu = menu.separator();
         }
-        let mut menu = if fixed { menu } else { note_menu(menu, Some(pinned)) };
+        let mut menu = if fixed { menu } else { note_menu(menu, pinned) };
         if let Some((key, label)) = actions.iter().find(|(k, _)| is_apart(k)) {
             menu = menu.separator().item(label.clone(), format!("action:{key}"));
         }
@@ -493,7 +493,7 @@ impl Banners {
                 row,
                 actions: menu_actions(card),
                 reply: card.note.reply.clone(),
-                pinned: app.history.newest(id).is_some_and(|e| e.pinned),
+                pinned: card.pin(&app.history),
                 has_default: card.note.actions.iter().any(|(k, _)| k == "default"),
                 fixed: card.note.no_close,
             });
@@ -568,7 +568,9 @@ impl Banners {
             }
             Did::Reply(text) => n.reply(id, &text),
             Did::Link(url) => {
-                n.set_read(id, true);
+                if !n.unsaved_banner(id) {
+                    n.set_read(id, true);
+                }
                 std::thread::spawn(move || {
                     if let Err(e) = olo_xdg::open::open(&olo_xdg::open::Target::parse(&url)) {
                         tracing::warn!("notifications: can't open {url}: {e}");
@@ -622,7 +624,11 @@ impl View for Banners {
             // (One of its actions, chosen from its menu: as its button.)
             Told::Command(id, command) => match command.strip_prefix("action:") {
                 Some(key) => self.did(id, Did::Action(key.to_owned()), cx),
-                None => with(&self.shared, |n| n.note_command(id, &command)),
+                None => with(&self.shared, |n| {
+                    if !n.unsaved_banner(id) {
+                        n.note_command(id, &command);
+                    }
+                }),
             },
             // Once drawn as they are now, and that drawing on the screen:
             // the second frame after it was drawn (the first may be the
@@ -722,7 +728,7 @@ impl View for Banners {
                 let mut close_room = look::CLOSE + 8.0;
                 let small_font = style::ui_font(FontWeight::NORMAL);
                 // Pinned (all of them): it says so, by the close box.
-                if group.cards.iter().all(|c| c.pinned) {
+                if group.cards.iter().all(|c| c.pinned == Some(true)) {
                     let r = style::label(g, head.right() - px(INSET + close_room), mid, Align::Right, "Pinned", style::DETAIL_SIZE, small_font.clone(), style::disabled_text(&p));
                     agent::record(g, agent::Node::label("Pinned", r));
                     close_room += f32::from(r.size.width) + 8.0;
@@ -858,7 +864,7 @@ impl View for Banners {
             // stay put; one alone goes all the same).
             let head_mid = f32::from(g.frame.top()) + HEADER / 2.0;
             let all = Bounds::centered_at(point(px(WIDTH - INSET - look::CLOSE / 2.0), px(head_mid)), size(px(18.0), px(18.0)));
-            let (first, members): (u32, Vec<(u32, bool)>) = (g.cards[0].id, g.cards.iter().map(|c| (c.id, c.pinned)).collect());
+            let (first, members): (u32, Vec<(u32, bool)>) = (g.cards[0].id, g.cards.iter().map(|c| (c.id, c.pinned == Some(true))).collect());
             let name = if g.app.is_empty() { "Notification".to_owned() } else { shown_sender(&g.app).to_owned() };
             // (None for one that only its sender takes down.)
             if !g.cards.iter().all(|c| c.fixed) {

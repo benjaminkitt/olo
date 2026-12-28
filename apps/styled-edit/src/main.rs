@@ -1989,6 +1989,12 @@ fn doc_menus(app: &Common, d: &DocView, ink: olo_kit::Hsla) -> Vec<Menu> {
     [file, edit, font, paragraph, tables, document].map(|m| as_runs(m, d)).into()
 }
 
+// Hiding a language from the menu leaves file detection and restored
+// documents alone. A command from an older menu must pass the same check.
+fn offers_language(language: &code::Language) -> bool {
+    language.id != "otalk" || olo_xdg::experimental::otalk_enabled()
+}
+
 /// Document ▸ Language: what the text is shown as (styled, Markdown, or
 /// source code in a language). A document with styles of its own stays
 /// styled (they'd be lost), and so do a Rich Text file and an old
@@ -2004,7 +2010,7 @@ fn language_menu(d: &DocView) -> Menu {
     let first = if d.rich || (d.mode.is_styled() && !d.doc.is_plain()) { "Rich Text" } else { "Plain Text" };
     let mut menu = Menu::new("Language").item(first, "language:styled").checked(current == "styled").item("Markdown", "language:markdown").checked(current == "markdown").enabled(plain).separator();
     // (By the names they show under, not the ids the table is kept by.)
-    let mut languages: Vec<_> = code::syntax::LANGUAGES.iter().collect();
+    let mut languages: Vec<_> = code::syntax::LANGUAGES.iter().filter(|l| offers_language(l)).collect();
     languages.sort_by_key(|l| l.name.to_lowercase());
     for l in languages {
         menu = menu.item(l.name, format!("language:{}", l.id)).checked(current == l.id).enabled(plain);
@@ -3148,11 +3154,6 @@ impl Drop for Opening {
     }
 }
 
-/// Says something went wrong, with no window to say it over.
-fn app_error(message: String) {
-    app_error_window(&message, || {});
-}
-
 fn app_error_window(message: &str, dismissed: impl Fn() + Send + Sync + 'static) -> olo_kit::WindowId {
     open_app_alert("StyledEdit", "warning", message, &["OK"], move |_| dismissed()).id()
 }
@@ -3238,7 +3239,7 @@ impl Hub {
         }
         // A folder (dropped, named): said so, no window opened for it.
         if path.is_dir() {
-            return app_error(olo_kit::tr!("“{}” is a folder: StyledEdit opens files.", file_name(&path)));
+            return self.report_file_error(&olo_kit::tr!("“{}” is a folder: StyledEdit opens files.", file_name(&path)));
         }
         let file = path.clone();
         self.add_window(Some(path), 0, move |d, cx| d.load(file, cx));
@@ -3367,6 +3368,13 @@ impl Hub {
         }
     }
 
+    /// Register the alert on the hub's looper before the last document
+    /// can close and finish Quit.
+    fn report_file_error(&mut self, message: &str) {
+        let alert = app_error_window(message, || {});
+        self.keep_file_alert(self.shared.quitting.load(Ordering::Relaxed), alert);
+    }
+
     fn message(&mut self, message: Box<dyn std::any::Any + Send>) {
         let message = match message.downcast::<Launch>() {
             Ok(launch) => return self.handle_args(&launch.args, launch.cwd.as_deref()),
@@ -3422,7 +3430,7 @@ impl Hub {
                             d.reset(doc, 0..0);
                         });
                     }
-                    Err(e) => app_error(olo_kit::tr!("“{}” couldn't be imported. {}", file_name(&path), e)),
+                    Err(e) => self.report_file_error(&olo_kit::tr!("“{}” couldn't be imported. {}", file_name(&path), e)),
                 }
                 // The document or the alert is asked for, and counts
                 // itself from here.
@@ -3441,7 +3449,7 @@ impl Hub {
             // A file that couldn't be read: said (first: the app stays
             // for it), and its window goes.
             ToHub::Failed(id, message) => {
-                app_error(message);
+                self.report_file_error(&message);
                 if let Some(d) = self.docs.iter().find(|d| d.id == id) {
                     d.window.messenger().send(DocMsg::Close);
                 }
@@ -3452,10 +3460,7 @@ impl Hub {
                 self.act_window_closed(id);
             }
             ToHub::ClosedPanelRefusal(message, expected) => {
-                // Open and register on the Hub's looper. Either this
-                // alert joins the current Quit, or its sweep has run.
-                let alert = app_error_window(&message, || {});
-                self.keep_file_alert(self.shared.quitting.load(Ordering::Relaxed), alert);
+                self.report_file_error(&message);
                 drop(expected);
             }
             ToHub::OnDisk(paths) => self.tell_all(|| DocMsg::OnDisk(paths.clone())),
@@ -4881,7 +4886,7 @@ impl DocView {
             // and StyledEdit says the file couldn't be read.
             Work::Closing => {
                 self.saving = None;
-                return app_error(not_saved_unread_said(&file_name(&chose.path)));
+                return self.file_work_error(not_saved_unread_said(&file_name(&chose.path)), None);
             }
             // A name chosen in Save As while the window reads or writes
             // isn't written: what it holds is about to be replaced, or
@@ -5184,12 +5189,12 @@ impl DocView {
             },
             saving::Outcome::Refused(refused, next, found) => self.refused(&path, refused, next, found, after, cx),
             saving::Outcome::Unreadable(unread) => {
+                self.file_work_error(olo_kit::tr!("“{}” couldn't be saved. {}", name, pictures_unread_said(&unread)), Some(cx));
                 self.save_ended(cx);
-                self.error(olo_kit::tr!("“{}” couldn't be saved. {}", name, pictures_unread_said(&unread)), cx);
             }
             saving::Outcome::Failed(e) => {
+                self.file_work_error(olo_kit::tr!("“{}” couldn't be saved. {}", name, e), Some(cx));
                 self.save_ended(cx);
-                self.error(olo_kit::tr!("“{}” couldn't be saved. {}", name, e), cx);
             }
         }
     }
@@ -5261,12 +5266,12 @@ impl DocView {
             // under the name; or, the undo made, theirs back under the name
             // and a file left from the save under the hidden one.)
             entry::Refused::Unfinished { displaced, back, .. } => {
-                self.save_ended(cx);
                 let mut said = unfinished_said(&name, &displaced.to_string_lossy(), back, found.elsewhere.as_deref());
                 if let Some(k) = &kept {
                     said = format!("{said} {}", kept_said(k, found.elsewhere.as_deref()));
                 }
-                app_error(format!("{}\n\n{said}", olo_kit::tr!("Couldn’t finish saving “{}”.", name)));
+                self.file_work_error(format!("{}\n\n{said}", olo_kit::tr!("Couldn’t finish saving “{}”.", name)), None);
+                self.save_ended(cx);
             }
             entry::Refused::Failed { error, put, .. } => {
                 // The new file is under the window's own name, its folder
@@ -5284,12 +5289,12 @@ impl DocView {
                     self.doc.saved_generation = 0;
                     cx.invalidate();
                 }
-                self.save_ended(cx);
                 let mut said = olo_kit::tr!("“{}” couldn't be saved. {}", name, error);
                 if let Some(k) = &kept {
                     said = format!("{said} {}", kept_said(k, found.elsewhere.as_deref()));
                 }
-                self.error(said, cx);
+                self.file_work_error(said, Some(cx));
+                self.save_ended(cx);
             }
         }
     }
@@ -5813,7 +5818,7 @@ impl DocView {
             c if c.starts_with("language:") => {
                 let plain = self.other_languages();
                 let id = &c["language:".len()..];
-                self.saving.is_none() && !self.saving() && self.editable() && (id == "styled" || plain && (id == "markdown" || code::by_name(id).is_some()))
+                self.saving.is_none() && !self.saving() && self.editable() && (id == "styled" || plain && (id == "markdown" || code::by_name(id).is_some_and(offers_language)))
             }
             "revert" => self.may_revert(),
             c if ANY_DOCUMENT.contains(&c) => true,
@@ -6281,6 +6286,47 @@ fn main() {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn ply_otalk_and_crumpet_keep_their_language_across_a_reload() {
+        use super::Mode;
+        for (file, language) in [("app.ply", "ply"), ("calendar.checks.ply", "ply"), ("entry.otalk", "otalk"), ("chart.crum", "crumpet")] {
+            let path = Path::new(file);
+            let mode = Mode::for_file(path, "// Draft", false);
+            assert_eq!(mode.id(), language);
+            assert_eq!(Mode::named(&mode.id(), "// Draft").unwrap().name(), mode.name());
+            assert!(Mode::for_file(path, "// Draft", true).is_styled());
+        }
+        assert!(Mode::for_file(Path::new("part.ply"), "ply\nformat ascii 1.0\n", false).is_styled());
+    }
+
+    #[test]
+    fn turning_off_otalk_hides_the_choice_and_refuses_stale_language_commands() {
+        use olo_xdg::experimental::{otalk_enabled, set_otalk_enabled};
+
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open(None);
+        let previous = otalk_enabled();
+        set_otalk_enabled(true);
+        let selected = on(&window, |d, cx| d.command("language:otalk", cx));
+        let checked = own_language(&window);
+        set_otalk_enabled(false);
+        let (current, offered, taken, mode) = on(&window, |d, cx| {
+            let current = d.mode.id();
+            let menu = super::language_menu(d);
+            let offered = ["language:otalk", "language:ply", "language:crumpet"].map(|cmd| menu.find_action(cmd).map(|a| a.enabled));
+            let taken = ["language:ply", "language:otalk", "language: OTalk "].map(|cmd| d.command(cmd, cx));
+            (current, offered, taken, d.mode.id())
+        });
+        set_otalk_enabled(previous);
+        window.close();
+        assert!(selected);
+        assert_eq!(checked, Some((true, true)));
+        assert_eq!(current, "otalk");
+        assert_eq!(offered, [None, Some(true), Some(true)]);
+        assert_eq!(taken, [true, false, false]);
+        assert_eq!(mode, "ply");
+    }
+
+    #[test]
     fn the_ruler_meets_the_editor_frame_at_fractional_scales() {
         use super::{Arc, Common, DocView, Mutex, Shared, WindowOptions, fonts, style};
         use std::time::{Duration, Instant};
@@ -6547,6 +6593,17 @@ mod tests {
     /// on. False in the parent, which has checked that the child passed.
     fn own_program(test: &str) -> bool {
         olo_kit::lint::own_program(&format!("tests::{test}")).is_none()
+    }
+
+    /// Go To records recent folders. Run tests that use it in a child
+    /// with private settings. The parent removes them when the child exits.
+    fn panel_lint() -> Option<olo_kit::lint::Lint> {
+        let mut config = None;
+        let ran = olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let dir = config.insert(crate::test_dir::new("se-places-"));
+            child.env("XDG_CONFIG_HOME", dir.path());
+        });
+        ran.is_none().then(olo_kit::lint::Lint::new)
     }
 
     /// Starts StyledEdit as a program of the test's own: it ends with
@@ -7010,7 +7067,13 @@ mod tests {
     /// panel.
     fn panel_settled(window: &WindowHandle<DocView>) -> Option<WindowHandle<file_panel::PanelView>> {
         settled(window, "showing");
-        let panel = on(window, |d, _| d.saving.as_ref().and_then(|s| s.window.clone()))?;
+        let panel = on(window, |d, cx| {
+            // An edit can reach the test before the next draw starts
+            // the format check. Start it here if it is still due.
+            d.note_keeps(cx);
+            d.saving.as_ref().and_then(|s| s.window.clone())
+        })?;
+        settled(window, "checking formats");
         let (tx, rest) = mpsc::channel();
         panel.update(move |v, _| {
             v.at_rest(Box::new(move || {
@@ -7309,7 +7372,7 @@ mod tests {
     /// so Old.txt was replaced with nothing kept.
     #[test]
     fn a_restored_windows_look_counts_only_for_its_own_file() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         let (old, plain, alias) = (dir.join("Old.txt"), dir.join("Plain.txt"), dir.join("Alias.txt"));
@@ -7417,7 +7480,7 @@ mod tests {
     /// could be written over with nothing kept.
     #[test]
     fn an_old_document_opened_through_a_link_keeps_its_original() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         let path = styled(dir, "Minutes.txt");
@@ -7576,7 +7639,7 @@ mod tests {
     /// name.
     #[test]
     fn an_old_document_through_a_link_to_another_folder_says_where_its_original_goes() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         let (links, archive, other) = (dir.join("links"), dir.join("Archive 2026"), dir.join("other"));
@@ -7713,7 +7776,7 @@ mod tests {
     /// its name, though in the second it had.
     #[test]
     fn a_save_that_couldnt_finish_says_what_is_under_each_name() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         let minutes = styled(dir, "Minutes.txt");
@@ -7777,7 +7840,7 @@ mod tests {
     /// styled under an open panel was replaced as any file.
     #[test]
     fn a_files_own_name_asks_to_keep_the_original_as_its_styles_change() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let bold = |window: &WindowHandle<DocView>| {
             on(window, |d, cx| {
@@ -7826,11 +7889,30 @@ mod tests {
         settled(&window, "the Save panel open");
         let panel = save_panel(&window);
         bold(&window);
-        settled(&window, "its notes worked out again");
+        panel_settled(&window);
         to_panel(&window, &panel, file_panel::PanelMsg::Choice(0, "txt".into()));
         to_panel(&window, &panel, file_panel::PanelMsg::GoTo(notes.clone()));
         to_panel(&window, &panel, file_panel::PanelMsg::Save);
         shown(&window, &olo_kit::tr!("The original file will be kept in this folder as “{}”.", second_of("Notes.txt")));
+        window.close();
+    }
+
+    #[test]
+    fn panel_settled_waits_for_styles_changed_before_the_next_draw() {
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = tempfile::tempdir().unwrap();
+        let notes = scratch.path().join("Notes.txt");
+        std::fs::write(&notes, "Agenda").unwrap();
+        let window = open(Some(&notes));
+        settled(&window, "opened");
+        on(&window, |d, cx| d.command("save-as", cx));
+        let panel = panel_settled(&window).expect("no Save panel open");
+        olo_kit::lint::drawn(&window, |_| ());
+        // The panel asks for its note after an edit, before the document
+        // draws and starts checking which formats keep the new style.
+        on(&window, |d, _| d.doc.restyle(0..1, 0..1, |s| s.bold = true));
+        to_panel(&window, &panel, file_panel::PanelMsg::Choice(0, "txt".into()));
+        shown(&window, &crate::keeps::Loss::Plain.said());
         window.close();
     }
 
@@ -8222,7 +8304,7 @@ mod tests {
     /// document.
     #[test]
     fn text_is_never_saved_under_a_name_read_as_another_kind_of_document() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path().to_owned();
         let refused = |name: &str, typed: &str| {
@@ -10090,7 +10172,7 @@ mod tests {
     /// with a question whose Replace was then refused.
     #[test]
     fn a_look_at_the_file_that_answers_under_the_save_panel_decides_its_save() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         // The look answers once the panel is open (as one still under way
@@ -10163,7 +10245,7 @@ mod tests {
     /// others, and the window stayed read-only over the file it made.
     #[test]
     fn a_failed_look_never_replaces_the_windows_own_file() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         let rtf = |text: &str| olo_richtext::write_rtf(&super::convert::to_rich(text, &[Run { len: text.len(), style: Style::default() }], &[], Align::Left)).unwrap();
@@ -10261,7 +10343,7 @@ mod tests {
     /// kept.
     #[test]
     fn a_name_with_no_room_for_a_second_name_saves_once_its_file_has_gone() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let name = format!("{}.txt", "m".repeat(246));
         let path = styled(scratch.path(), &name);
@@ -10304,7 +10386,7 @@ mod tests {
     /// replace an old document.
     #[test]
     fn an_old_document_at_a_rich_text_name_keeps_its_original() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         let rtf = |text: &str| olo_richtext::write_rtf(&super::convert::to_rich(text, &[Run { len: text.len(), style: Style::default() }], &[], Align::Left)).unwrap();
@@ -10440,7 +10522,7 @@ mod tests {
     /// found when it first opened.
     #[test]
     fn the_windows_own_file_is_asked_about_as_the_document_is_when_its_panel_opens_again() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         let (notes, other) = (dir.join("Notes.txt"), dir.join("Other.txt"));
@@ -10498,7 +10580,7 @@ mod tests {
     /// note could go out under its name and be answered.
     #[test]
     fn a_save_panels_answer_counts_only_with_the_note_for_its_folder() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let (bare, roomy) = (scratch.path().join("Bare"), scratch.path().join("Roomy"));
         std::fs::create_dir(&bare).unwrap();
@@ -10595,7 +10677,7 @@ mod tests {
     /// first answer.
     #[test]
     fn a_change_on_disk_waits_for_the_save_in_hand() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         let theirs = |path: &Path, text: &str| {
@@ -10794,7 +10876,7 @@ mod tests {
     /// check of another name.
     #[test]
     fn save_pressed_again_waits_for_the_check_under_way() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path().to_owned();
         // A window with a file of its own, its Save As panel open on
@@ -10941,7 +11023,7 @@ mod tests {
     /// program.
     #[test]
     fn a_save_that_wont_sync_leaves_the_new_file_as_the_windows() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         let rtf = |text: &str| olo_richtext::write_rtf(&super::convert::to_rich(text, &[Run { len: text.len(), style: Style::default() }], &[], Align::Left)).unwrap();
@@ -11019,7 +11101,7 @@ mod tests {
     /// old file in place.
     #[test]
     fn an_old_markdown_file_left_with_only_words_starts_on_markdown() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         let offered = |window: &WindowHandle<DocView>| {

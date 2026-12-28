@@ -32,6 +32,8 @@ pub struct Arrival {
     /// be: in front, no note is needed either (an agent's approval with that agent's
     /// terminal shown).
     pub also: Option<(MainTab, Option<String>)>,
+    /// Of the Agent tab, the agent whose messages have it: a reply. In front, that agent is.
+    pub agent: Option<String>,
     pub item_id: String,
     pub from: String,
     pub title: String,
@@ -51,6 +53,7 @@ pub struct Shows {
     pub host: String,
     pub tree_id: String,
     pub tab: MainTab,
+    pub agent: Option<String>,
     pub item_id: String,
 }
 
@@ -69,11 +72,11 @@ pub struct Arrivals {
 
 impl Arrivals {
     /// Notes still on the screen about `tab` of `tree_id` on `host` (it has come into
-    /// view): read, and they leave.
-    fn seen(&mut self, host: &str, tree_id: &str, tab: MainTab) {
+    /// view), and of the Agent tab about `agent`: read, and they leave.
+    fn seen(&mut self, host: &str, tree_id: &str, tab: MainTab, agent: Option<&str>) {
         let Some(notifier) = &self.notifier else { return };
         self.shown.retain(|id, s| {
-            let about = s.host == host && s.tree_id == tree_id && s.tab == tab;
+            let about = s.host == host && s.tree_id == tree_id && s.tab == tab && s.agent.as_deref() == agent;
             if about {
                 notifier.seen(*id);
             }
@@ -105,7 +108,7 @@ impl ArmadaApp {
             if self.looked_at(&arrival, cx) {
                 continue;
             }
-            match groups.iter_mut().find(|(g, _)| g[0].host == arrival.host && g[0].tree_id == arrival.tree_id && g[0].tab == arrival.tab) {
+            match groups.iter_mut().find(|(g, _)| g[0].host == arrival.host && g[0].tree_id == arrival.tree_id && g[0].tab == arrival.tab && g[0].agent == arrival.agent) {
                 Some((group, _)) => group.push(arrival),
                 None => groups.push((vec![arrival], many)),
             }
@@ -162,7 +165,7 @@ impl ArmadaApp {
             let (title, body) = if group.len() == 1 { (group[0].title.clone(), group[0].body.clone()) } else { many(&group) };
             // (Pressed, the first of them: the list shows the rest about it.)
             let first = &group[0];
-            let shows = Shows { host: first.host.clone(), tree_id: first.tree_id.clone(), tab: first.tab, item_id: first.item_id.clone() };
+            let shows = Shows { host: first.host.clone(), tree_id: first.tree_id.clone(), tab: first.tab, agent: first.agent.clone(), item_id: first.item_id.clone() };
             let id = notifier.show(None, olo_kit_base::notify::Note::new(title).body(body).icon("agent-armada").action("default", olo_kit::tr!("Show")));
             self.arrivals.shown.insert(id, shows);
         }
@@ -190,16 +193,27 @@ impl ArmadaApp {
     pub(crate) fn arrivals_seen(&mut self, tab: MainTab, cx: &mut Cx<Self>) {
         let (host, tree) = (self.host_key(), self.active_tree.clone().unwrap_or_default());
         if self.in_front(&host, &tree, tab, cx) {
-            self.arrivals.seen(&host, &tree, tab);
+            self.arrivals.seen(&host, &tree, tab, None);
         }
+    }
+
+    /// The messages of agent `handle` have come into view: the notes of its replies are read.
+    pub(crate) fn replies_seen(&mut self, tree: &str, handle: &str) {
+        let host = self.host_key();
+        self.arrivals.seen(&host, tree, MainTab::Agent, Some(handle));
     }
 
     /// Whether what `arrival` is about is in front: its tab of its tree, or the other tab
     /// that shows it (with its agent's terminal in front, where it must be: not behind a
     /// file manager).
     fn looked_at(&self, arrival: &Arrival, cx: &Cx<Self>) -> bool {
-        self.in_front(&arrival.host, &arrival.tree_id, arrival.tab, cx)
-            || arrival.also.as_ref().is_some_and(|(tab, agent)| self.in_front(&arrival.host, &arrival.tree_id, *tab, cx) && agent.as_deref().is_none_or(|a| self.agent_in_front() == Some(a)))
+        // (A reply is where the line over the message bar has it: on its agent's page, or on
+        // Status or Agent Pins where the bar writes to that agent.)
+        let here = match &arrival.agent {
+            Some(agent) => cx.is_window_active() && self.host_key() == arrival.host && self.messages_with().is_some_and(|to| to.tree_id == arrival.tree_id && to.handle == *agent),
+            None => self.in_front(&arrival.host, &arrival.tree_id, arrival.tab, cx),
+        };
+        here || arrival.also.as_ref().is_some_and(|(tab, agent)| self.in_front(&arrival.host, &arrival.tree_id, *tab, cx) && agent.as_deref().is_none_or(|a| self.agent_in_front() == Some(a)))
     }
 
     /// Whether `tab` of `tree_id` on `host` is what the window shows, in front.
@@ -217,6 +231,9 @@ impl ArmadaApp {
             && let Some(i) = self.trees.iter().position(|t| t.tree_id == shows.tree_id)
         {
             self.message(Msg::SelectTree(i), cx);
+        }
+        if let Some(agent) = shows.agent {
+            return self.show_message(agent, shows.item_id, cx);
         }
         self.message(Msg::SelectTab(shows.tab.index()), cx);
         if shows.tab == MainTab::Pins {

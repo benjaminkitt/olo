@@ -107,7 +107,7 @@ pub fn app_id_of(bin: &str) -> Option<String> {
 /// panes ([`APP_PANES`]) in a menu of their own.
 pub const PREFERENCE_PANELS: &[(&str, &str, &str)] = &[
     ("ai", "AI", "ai"),
-    ("airplay", "AirPlay", "airplay"),
+    ("airplay", "AirPlay & Chromecast", "airplay"),
     ("appearance", "Appearance", "appearance"),
     ("backgrounds", "Backgrounds", "backgrounds"),
     ("backup", "Backup", "backup"),
@@ -116,6 +116,7 @@ pub const PREFERENCE_PANELS: &[(&str, &str, &str)] = &[
     ("default-apps", "Default Apps", "default-apps"),
     ("deskbar", "Deskbar", "deskbar"),
     ("display", "Display", "display"),
+    ("experimental", "Experimental", "experimental"),
     ("hot-corners", "Hot Corners", "hot-corners"),
     ("integrations", "Integrations", "integrations"),
     ("keyboard", "Keyboard", "keyboard"),

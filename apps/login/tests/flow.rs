@@ -85,16 +85,16 @@ fn a_login_from_start_to_finish() {
     assert_eq!(sessions.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Test Desktop"]);
 
     // A wrong password: refused.
-    g.ask(&Request::Begin { user: user.clone() });
+    g.ask(&Request::Begin { login: None, user: user.clone() });
     assert!(matches!(g.next(), Event::Prompt { by: Way::Password, kind: PromptKind::Secret, .. }));
-    g.ask(&Request::Answer { text: Some("open sesame!".into()) });
+    g.ask(&Request::Answer { login: None, text: Some("open sesame!".into()) });
     assert!(matches!(g.next(), Event::Failed { by: Way::Password, .. }));
     // The right one: in.
-    g.ask(&Request::Begin { user: user.clone() });
+    g.ask(&Request::Begin { login: None, user: user.clone() });
     assert!(matches!(g.next(), Event::Prompt { by: Way::Password, kind: PromptKind::Secret, .. }));
-    g.ask(&Request::Answer { text: Some("open sesame".into()) });
-    assert_eq!(g.next(), Event::Authenticated { by: Way::Password });
-    g.ask(&Request::Start { session: "test".into() });
+    g.ask(&Request::Answer { login: None, text: Some("open sesame".into()) });
+    assert_eq!(g.next(), Event::Authenticated { login: None, by: Way::Password });
+    g.ask(&Request::Start { login: None, session: "test".into() });
     assert_eq!(g.next(), Event::Started);
     // The session ran (with its desktop's name) and ended.
     assert!(wait_for(&dir.join("started")), "started");

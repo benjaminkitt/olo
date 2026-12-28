@@ -1,0 +1,43 @@
+[package]
+name = "olo-otalk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+blake3 = "1"
+jiff = "0.2"
+libc = "0.2"
+olo-crash.workspace = true
+olo-kit.workspace = true
+olo-protocol.workspace = true
+olo-rex-manage.workspace = true
+olo-watch.workspace = true
+olo-screen-pane.workspace = true
+olo-sync.workspace = true
+olo-xdg.workspace = true
+otalk-check = { path = "../../crates/otalk-check" }
+otalk-data = { path = "../../crates/otalk-data" }
+otalk-examples = { path = "../../crates/otalk-examples" }
+otalk-kit = { path = "../../crates/otalk-kit" }
+otalk-inspector = { path = "../../crates/otalk-inspector" }
+otalk-lang = { path = "../../crates/otalk-lang" }
+otalk-package = { path = "../../crates/otalk-package" }
+otalk-providers = { path = "../../crates/otalk-providers" }
+otalk-runtime = { path = "../../crates/otalk-runtime" }
+otalk-sandbox = { path = "../../crates/otalk-sandbox" }
+otalk-share = { path = "../../crates/otalk-share" }
+otalk-store = { path = "../../crates/otalk-store" }
+otalk-tools = { path = "../../crates/otalk-tools" }
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+
+[dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }
+
+[[bin]]
+name = "otalk"
+path = "src/main.rs"

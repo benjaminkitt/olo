@@ -38,7 +38,7 @@ measuring it, and comparing the drawing with it.
     icontrace.py compare PICTURE DRAWING.svg OUT.png [--theme-dir DIR]
         The picture beside the drawing at 256 pixels, their difference,
         and both at 16 to 64 pixels at true size on the light and the dark
-        panel. (Renders with target/release/examples/svgicon.)
+        panel. Uses release/examples/svgicon under CARGO_TARGET_DIR or target/.
 
 A picture is any square one; coordinates are the
 drawing's: 0 to 64, x right, y down.
@@ -48,6 +48,7 @@ from collections import deque
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 # (Scratch on disk: an agent's own TMPDIR where it has one, never /tmp, which is memory.)
 _TMP = os.environ.get("TMPDIR", "")
 SCRATCH = _TMP if _TMP.startswith("/") and not _TMP.startswith("/tmp") else "/var/tmp"
@@ -289,7 +290,7 @@ def cmd_extrude(d, pts):
 
 
 def render(svg, px, tmp):
-    exe = os.path.join(ROOT, "target", "release", "examples", "svgicon")
+    exe = os.path.join(TARGET, "release", "examples", "svgicon")
     out = os.path.join(tmp, f"r{px}.png")
     subprocess.run([exe, svg, out, str(px)], check=True)
     return Image.open(out).convert("RGBA")

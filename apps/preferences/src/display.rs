@@ -159,9 +159,31 @@ fn mode_text(mode: &Mode) -> String {
     format!("{} × {}", mode.width, mode.height)
 }
 
-fn hz_text(refresh: i32) -> String {
-    let hz = refresh as f64 / 1000.0;
-    if (hz - hz.round()).abs() < 0.05 { format!("{hz:.0} Hz") } else { format!("{hz:.2} Hz") }
+/// The menu lists distinct rates in descending order. Round to whole
+/// Hz first, then hundredths, then thousandths wherever labels agree.
+/// Two groups can meet at a half Hz, so check the whole list each time.
+fn rate_labels(rates: &[i32]) -> Vec<String> {
+    let round = |rate: i64, step: i64| (rate + rate.signum() * (step / 2)) / step * step;
+    let mut labels: Vec<_> = rates.iter().map(|&rate| (i64::from(rate), round(i64::from(rate), 1000))).collect();
+    for step in [10, 1] {
+        for group in labels.chunk_by_mut(|a, b| a.1 == b.1).filter(|g| g.len() > 1) {
+            for (rate, shown) in group {
+                *shown = round(*rate, step);
+            }
+        }
+    }
+    labels
+        .into_iter()
+        .map(|(_, shown)| {
+            let places = [1000, 100, 10].into_iter().take_while(|unit| shown % unit != 0).count();
+            format!("{} Hz", style::fixed(shown as f64 / 1000.0, places))
+        })
+        .collect()
+}
+
+fn rate_distance(rate: i32, current: i32) -> (i64, i64) {
+    let rate = i64::from(rate);
+    ((rate - i64::from(current)).abs(), -rate)
 }
 
 fn scale_text(scale: f64) -> String {
@@ -310,14 +332,15 @@ fn panel(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, serve
         let [techs, stripes, texts] = panel_choices(p);
         field_width(techs.iter().chain(&stripes).chain(&texts))
     });
-    let mut field = panel_field;
-    let settings = ui.collect(|ui| ui.bbox(&title, |ui| field = display_box(ui, &o, outputs, power, server, st, label_w, panel_field)));
+    let (mut field, mut refresh) = (panel_field, None);
+    let settings = ui.collect(|ui| ui.bbox(&title, |ui| (field, refresh) = display_box(ui, &o, outputs, power, server, st, label_w, panel_field)));
+    let refresh = refresh.as_ref().map(SharedString::as_str);
     // The panel, and beside it in a tab its colours (when it says what
     // they are): the column as tall as one of them.
     let has_color = o.color.as_ref().is_some_and(|c| c.primaries().is_some());
     let facts = if has_color {
         let tab = st.side_tab.min(1);
-        let items = ui.collect(|ui| if tab == 0 { panel_box(ui, &o, label_w, server, field) } else { color_box(ui, &o, &title, label_w, server, st) });
+        let items = ui.collect(|ui| if tab == 0 { panel_box(ui, &o, label_w, server, field, refresh) } else { color_box(ui, &o, &title, label_w, server, st) });
         let pick = ui.on_view(|v, i: &usize, cx| {
             if let Some(st) = state_of(v) {
                 st.side_tab = *i;
@@ -327,7 +350,7 @@ fn panel(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, serve
         let tabs: Vec<SharedString> = ["Display Panel", "Colour"].into_iter().map(SharedString::from).collect();
         vec![TabView::new(format!("display-side-{}", o.name), tabs, tab).grows().on_select(pick).child(div().flex_1().flex().flex_col().gap(px(m::SPACING)).children(items)).into_element()]
     } else {
-        ui.collect(|ui| ui.bbox("Display Panel", |ui| panel_box(ui, &o, label_w, server, field)))
+        ui.collect(|ui| ui.bbox("Display Panel", |ui| panel_box(ui, &o, label_w, server, field, refresh)))
     };
     // (Narrower than the two need, beside Deskbar at 2×: the panel's box
     // under the display's, scrolled only down; side by side, scrolled
@@ -467,21 +490,21 @@ fn map(ui: &mut Ui, all: &[OutputInfo], server: &Server, st: &State) {
 /// panel box's (`panel_field`, the widest of theirs): that width, which
 /// the panel box's take too.
 #[allow(clippy::too_many_arguments)]
-fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Option<&PowerStatus>, server: &Server, st: &mut State, label_w: f32, panel_field: f32) -> f32 {
+fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Option<&PowerStatus>, server: &Server, st: &mut State, label_w: f32, panel_field: f32) -> (f32, Option<SharedString>) {
     // Resolutions, largest first; the refresh rate is a separate choice.
     let mut sizes: Vec<(i32, i32)> = o.modes.iter().map(|m| (m.width, m.height)).collect();
     sizes.sort_by(|a, b| (b.0 * b.1).cmp(&(a.0 * a.1)).then(b.0.cmp(&a.0)));
     sizes.dedup();
     let Some(current) = o.current_mode.clone().or_else(|| o.modes.first().cloned()) else {
         ui.note("This display reports no modes.");
-        return panel_field;
+        return (panel_field, None);
     };
     let names: Vec<String> = sizes.iter().map(|&(w, h)| mode_text(&Mode { width: w, height: h, refresh: 0 })).collect();
     let i = sizes.iter().position(|&(w, h)| (w, h) == (current.width, current.height)).unwrap_or(0);
     let mut rates: Vec<i32> = o.modes.iter().filter(|m| (m.width, m.height) == (current.width, current.height)).map(|m| m.refresh).collect();
     rates.sort_by(|a, b| b.cmp(a));
     rates.dedup();
-    let rate_texts: Vec<String> = rates.iter().map(|&r| hz_text(r)).collect();
+    let rate_texts = rate_labels(&rates);
     let scale_texts: Vec<String> = SCALES.iter().map(|&s| scale_text(s)).collect();
     let rotation_texts = vec![olo_kit::tr!("Standard").to_owned(), "90°".into(), "180°".into(), "270°".into()];
     // With other displays: extend the desktop, or show another display's
@@ -526,8 +549,8 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
         let (modes, sizes, current, change) = (o.modes.clone(), sizes.clone(), current.clone(), change.clone());
         let on = ui.on_view(move |v, i: &usize, cx| {
             let (w, h) = sizes[*i];
-            // Keep the refresh rate if the new size offers it, else the fastest.
-            let chosen = modes.iter().filter(|m| (m.width, m.height) == (w, h)).min_by_key(|m| ((m.refresh - current.refresh).abs(), -m.refresh)).cloned().unwrap_or(current.clone());
+            // Use the nearest refresh rate, preferring the faster one on a tie.
+            let chosen = modes.iter().filter(|m| (m.width, m.height) == (w, h)).min_by_key(|m| rate_distance(m.refresh, current.refresh)).cloned().unwrap_or(current.clone());
             change(v, chosen, cx);
             cx.notify();
         });
@@ -536,6 +559,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     }
     let rate_names: Vec<SharedString> = rate_texts.into_iter().map(SharedString::from).collect();
     let ri = rates.iter().position(|&r| r == current.refresh).unwrap_or(0);
+    let refresh = rate_names.get(ri).cloned();
     let several = rates.len() > 1;
     {
         let (rates, current, change) = (rates.clone(), current.clone(), change.clone());
@@ -549,7 +573,8 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     // it comes, within its range.
     if let Some(vrr) = o.vrr {
         let (name, to) = (o.name.clone(), server.clone());
-        let check = CheckBox::new("Variable refresh rate", vrr).wrap().id(format!("vrr-{}", o.name)).on_toggle(move |on, _| to.configure_output(&name, OutputConfig { vrr: Some(*on), ..Default::default() }));
+        let check =
+            CheckBox::new("Variable refresh rate", vrr).wrap().id(format!("vrr-{}", o.name)).on_toggle(move |on, _| to.configure_output(&name, OutputConfig { vrr: Some(*on), ..Default::default() }));
         ui.add(div().pl(px(label_w)).child(check));
     }
 
@@ -667,13 +692,13 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
             ui.add(div().pl(px(label_w)).child(check));
         }
     }
-    field
+    (field, refresh)
 }
 
 /// The display's panel: what it is, how Olo draws for it and why, and
 /// the person's corrections (`olo_protocol::panels`). (Its rows: in a
 /// box of their own, or a tab beside Colour's.)
-fn panel_box(ui: &mut Ui, o: &OutputInfo, label_w: f32, server: &Server, field: f32) {
+fn panel_box(ui: &mut Ui, o: &OutputInfo, label_w: f32, server: &Server, field: f32, refresh: Option<&str>) {
     use olo_protocol::panels::{Source, Subpixel, Technology, TextMode};
     let Some(panel) = o.panel.clone() else { return };
     (|ui: &mut Ui| {
@@ -704,7 +729,7 @@ fn panel_box(ui: &mut Ui, o: &OutputInfo, label_w: f32, server: &Server, field: 
             olo_kit::words::tr("Not told").into()
         };
         row(ui, "Size:", &size);
-        row(ui, "Refresh:", &format!("{:.0} Hz", panel.refresh_hz));
+        row(ui, "Refresh:", refresh.unwrap_or_else(|| olo_kit::words::tr("Not told")));
 
         // Each correction: Automatic (Olo's, with what it is) or a choice,
         // the field the window's one width (`field`: the display's box's
@@ -756,8 +781,8 @@ const MODES: [olo_protocol::panels::TextMode; 4] = {
 /// Technology's, Stripes' and Text's, each Automatic (Olo's, with what
 /// it takes it to be and why) and then each choice.
 fn panel_choices(panel: &olo_protocol::panels::Panel) -> [Vec<String>; 3] {
-    use olo_protocol::panels::{Source, Subpixel, TextMode};
     use olo_kit::words::tr;
+    use olo_protocol::panels::{Source, Subpixel, TextMode};
     let from = |source: Source| match source {
         Source::Display => tr("the display says"),
         Source::Guess => tr("Olo's guess"),
@@ -1005,7 +1030,11 @@ fn graphics(ui: &mut Ui, outputs: &[OutputInfo], st: &mut State) {
             // (Label and value laid out alike, as paragraphs: their first
             // lines level however the value wraps.)
             let shown: Vec<String> = outputs.iter().filter(|o| g.connectors.contains(&o.name)).map(|o| shown_name(o, outputs)).collect();
-            let what = if shown.is_empty() { olo_kit::tr!("nothing now (its ports: {})", if g.connectors.is_empty() { olo_kit::words::tr("none").into() } else { g.connectors.join(", ") }) } else { shown.join(", ") };
+            let what = if shown.is_empty() {
+                olo_kit::tr!("nothing now (its ports: {})", if g.connectors.is_empty() { olo_kit::words::tr("none").into() } else { g.connectors.join(", ") })
+            } else {
+                shown.join(", ")
+            };
             let label = if g.boot {
                 "Built in:"
             } else if boot_known {
@@ -1034,6 +1063,63 @@ fn graphics(ui: &mut Ui, outputs: &[OutputInfo], st: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_colliding_rates_show_their_fraction() {
+        assert_eq!(rate_labels(&[143_980, 120_000, 119_980, 119_979, 59_940]), ["144 Hz", "120 Hz", "119.98 Hz", "119.979 Hz", "60 Hz"]);
+        assert_eq!(rate_labels(&[119_980]), ["120 Hz"]);
+        assert_eq!(rate_labels(&[59_940]), ["60 Hz"]);
+        assert_eq!(rate_labels(&[119_998, 119_880]), ["120 Hz", "119.88 Hz"]);
+        assert_eq!(rate_labels(&[60_000, 59_951, 59_940]), ["60 Hz", "59.95 Hz", "59.94 Hz"]);
+        assert_eq!(rate_labels(&[120_000, 119_501, 119_499, 119_000]), ["120 Hz", "119.501 Hz", "119.499 Hz", "119 Hz"]);
+    }
+
+    #[test]
+    fn refresh_rates_use_the_local_decimal_mark() {
+        crate::test_language::in_language("de", || {
+            assert_eq!(rate_labels(&[120_000, 119_980, 119_979, 59_940]), ["120 Hz", "119,98 Hz", "119,979 Hz", "60 Hz"]);
+        });
+    }
+
+    #[test]
+    fn nearest_refresh_handles_the_full_range_of_modes() {
+        let rates = [i32::MIN, 59_940, 60_000, i32::MAX];
+        let nearest = |current| *rates.iter().min_by_key(|&&rate| rate_distance(rate, current)).unwrap();
+        assert_eq!(nearest(i32::MAX - 1), i32::MAX);
+        assert_eq!(nearest(i32::MIN + 1), i32::MIN);
+        assert_eq!(nearest(59_970), 60_000);
+    }
+
+    #[ignore = "live: rendering, headless windows"]
+    #[test]
+    fn ui_lint_refresh_rates_at_the_same_resolution_are_distinct() {
+        use olo_kit::{WindowOptions, lint::Lint};
+        use panel::Panel;
+
+        let mut lint = Lint::new();
+        let (w, h) = Panel::Display.size();
+        let window = WindowOptions::new(Panel::Display.window_title(), w as f32, h as f32).fits_content();
+        for (refresh, expected) in [(119_980, "119.98 Hz"), (120_000, "120 Hz"), (119_981, "119.981 Hz"), (143_980, "144 Hz")] {
+            let mut prefs = crate::lint::fresh_prefs();
+            let output = &mut prefs.outputs[0];
+            let current = output.current_mode.as_mut().unwrap();
+            current.refresh = refresh;
+            output.modes.extend([119_980, 119_981, 143_980].map(|refresh| Mode { refresh, ..current.clone() }));
+            output.modes.push(Mode { width: 1280, height: 800, refresh: 144_000 });
+            crate::set_for_tests(prefs);
+            let trees = lint.trees(&window, |cx| PanelView::new(Panel::Display, olo_protocol::Settings::default(), cx));
+            let rate = trees[0].1.iter().find(|n| n.role == "ComboBox" && n.value.as_deref().is_some_and(|s| s.ends_with(" Hz"))).unwrap();
+            assert_eq!(rate.value.as_deref(), Some(expected), "{refresh} mHz");
+            let panel = trees[0].1.iter().find(|n| n.role == "Label" && n.name.as_deref().is_some_and(|s| s.ends_with(" Hz"))).unwrap();
+            assert_eq!(panel.name, rate.value, "{refresh} mHz");
+        }
+        let mut prefs = crate::lint::fresh_prefs();
+        prefs.outputs[0].modes.clear();
+        prefs.outputs[0].current_mode = None;
+        crate::set_for_tests(prefs);
+        let trees = lint.trees(&window, |cx| PanelView::new(Panel::Display, olo_protocol::Settings::default(), cx));
+        assert!(trees[0].1.windows(2).any(|pair| pair[0].name.as_deref() == Some("Refresh:") && pair[1].name.as_deref() == Some("Not told")));
+    }
 
     /// The display's pop-ups are one width: 112 points, or as wide as the
     /// widest choice among them needs; a long label pushes its field over.

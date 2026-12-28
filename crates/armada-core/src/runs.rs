@@ -361,9 +361,17 @@ impl ArmadaEngine {
     /// running is started again: none of it was kept.
     pub fn remove_path_limits(&self) -> Result<Vec<String>, crate::db::DbError> {
         let mut named = Vec::new();
-        for mut agent in self.db.list_stored_agents(None)?.into_iter().filter(|a| a.manifest.policy.path_acl.names_any()) {
-            agent.manifest.policy.path_acl = Default::default();
-            self.db.save_agent(&mut agent)?;
+        for old in self.db.list_stored_agents(None)?.into_iter().filter(|a| a.manifest.policy.path_acl.names_any()) {
+            let (agent, cleared) = self.db.update_agent_if(&old.manifest.tree_id, &old.manifest.handle, |agent| {
+                if agent.agent_id != old.agent_id || !agent.manifest.policy.path_acl.names_any() {
+                    return false;
+                }
+                agent.manifest.policy.path_acl = Default::default();
+                true
+            })?;
+            if !cleared {
+                continue;
+            }
             named.push(format!("{}/{}", agent.manifest.tree_id, agent.manifest.handle));
             self.broadcast(olo_armada_proto::ServerPush::AgentUpdated(self.view_of(&agent)));
         }

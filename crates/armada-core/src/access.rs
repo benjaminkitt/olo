@@ -565,6 +565,10 @@ impl ArmadaEngine {
             Request::InboxList { tree_id, handle: h, .. } | Request::InboxUnpin { tree_id, handle: h, .. } => own(tree_id).and(on(h)),
             // (Its own entries alone: the daemon answers any other as never there.)
             Request::InboxGet { tree_id, .. } => own(tree_id),
+            // (What was given to it alone, and whoever wrote it may be messaged: the engine
+            // says. A conversation as Activity shows it, by the engine too.)
+            Request::Reply { .. } | Request::Thread { .. } => Ok(()),
+            Request::AgentMessages { .. } => Err(refuse("an agent’s messages with people are listed for people: read one of yours with `oa thread ID`")),
             // (Who is connected, and what each has in front of them in its own tree: any agent
             // of the tree may ask, Ben's word of 2026-12-08; what it is given is narrowed.)
             Request::PeopleHere { tree_id } => own(tree_id),
@@ -869,30 +873,20 @@ impl ArmadaEngine {
         e.payload = serde_json::to_value(&seen).unwrap_or_default();
     }
 
-    /// An item's detail as agent `me` may read it: who answered as who is here is (how the
-    /// host knew them is a person's to read), and an unknown screen's words only where it may
-    /// read them ([`Self::may_read_unknown_screen_tail`]).
-    fn narrow_activity_detail(&self, me: &StoredAgent, detail: &mut olo_armada_proto::activity::ActivityDetail) {
-        if let Some(olo_armada_proto::activity::DetailAnsweredBy::Person { known_by, .. }) = detail.answered_by.as_mut() {
-            *known_by = None;
-        }
-        if let Some(stalled) = detail.unknown_screen.as_mut() {
-            let handle = (!stalled.handle.is_empty()).then_some(stalled.handle.as_str());
-            if !self.may_read_unknown_screen_tail(me, handle) {
-                stalled.screen_tail.clear();
-                stalled.screen_blank = false;
-                stalled.first_words.clear();
-            }
-        }
-    }
-
     /// Whether agent `me` may read the screen tail and held message words of an unknown-screen
-    /// stall belonging to `handle` in its own tree: the tree's lead or an agent strictly above
-    /// `handle` alone, never the stalled agent itself or siblings.
-    fn may_read_unknown_screen_tail(&self, me: &StoredAgent, handle: Option<&str>) -> bool {
+    /// stall of agent `agent_id` in its own tree: the tree's lead or an agent strictly above
+    /// that one now, alone. Never the stalled agent itself or siblings, nor whoever is above
+    /// another agent made in its name since.
+    fn may_read_unknown_screen_tail(&self, me: &StoredAgent, agent_id: Option<&str>) -> bool {
         let tree = &me.manifest.tree_id;
         let mine = me.manifest.handle.as_str();
-        self.tree_owner(tree).as_deref() == Some(mine) || handle.is_some_and(|h| self.is_below(tree, h, mine))
+        if self.tree_owner(tree).as_deref() == Some(mine) {
+            return true;
+        }
+        let (Some(id), Ok(now)) = (agent_id, self.db.agents_now(tree)) else { return false };
+        // (Who it is and whom it is below, from one read.)
+        let agents: std::collections::HashMap<String, crate::db::AgentNow> = now.into_iter().map(|a| (a.handle.clone(), a)).collect();
+        agents.values().any(|a| a.agent_id == id && super::activity::is_below(&agents, &a.handle, mine))
     }
 
     /// An unknown-screen stall event as agent `me` sees it: the screen's last lines (which
@@ -902,7 +896,7 @@ impl ArmadaEngine {
         if e.kind != olo_armada_proto::EventKind::DaemonNotice || e.payload.get("unknown_screen_hold").and_then(|v| v.as_bool()) != Some(true) {
             return;
         }
-        if !self.may_read_unknown_screen_tail(me, e.handle.as_deref()) {
+        if !self.may_read_unknown_screen_tail(me, e.agent_id.as_deref()) {
             unknown_screen_hidden(e);
         }
     }
@@ -1013,7 +1007,9 @@ impl ArmadaEngine {
                     }
                 }
             }
-            ResponseData::ActivityDetail(detail) => self.narrow_activity_detail(me, detail),
+            // (Its messages and a stall's words were told as an agent reads them, by
+            // `ArmadaEngine::activity_detail`.)
+            ResponseData::ActivityDetail(detail) => narrow_activity_detail(detail),
             // (An item whole, as its row and its detail are each narrowed.)
             ResponseData::ActivityShown(showing) => {
                 for shown in &mut showing.items {
@@ -1022,12 +1018,20 @@ impl ArmadaEngine {
                         answered.known_by = None;
                     }
                     if let Some(detail) = shown.detail.as_mut() {
-                        self.narrow_activity_detail(me, detail);
+                        narrow_activity_detail(detail);
                     }
                 }
             }
             _ => {}
         }
+    }
+}
+
+/// An item's detail as an agent may read it: who answered as who is here is (how the host
+/// knew them is a person's to read).
+fn narrow_activity_detail(detail: &mut olo_armada_proto::activity::ActivityDetail) {
+    if let Some(olo_armada_proto::activity::DetailAnsweredBy::Person { known_by, .. }) = detail.answered_by.as_mut() {
+        *known_by = None;
     }
 }
 

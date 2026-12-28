@@ -28,7 +28,7 @@ use olo_kit::{
     Painter, ParentElement as _, Pixels, Point, ScrollHandle, Styled as _, View, WindowCx, agent, canvas, div, fill, menu, point, px, size,
     style::{self, Align},
     theme, when,
-    widgets::{month::Day, Button, CheckBox, LinkButton, SCROLL_BAR, ScrollView, StringView, TextControl, TextField, TextFieldEvent, text_field},
+    widgets::{Button, CheckBox, LinkButton, SCROLL_BAR, ScrollView, StringView, TextControl, TextField, TextFieldEvent, month::Day, text_field},
 };
 use olo_kit_base::{masonry, metrics as m};
 use olo_protocol::NotificationSettings;
@@ -1678,7 +1678,10 @@ fn paint_card(g: &mut Painter, r: Bounds<Pixels>, e: &store::Entry, laid: &CardL
         g.note_pointer_edge(picture);
     }
     let title = if e.summary.is_empty() { app_name(e) } else { &e.summary };
-    agent::record(g, agent::Node { role: "ListItem", name: Some(title.to_owned().into()), value: Some(time.into()), bounds: r, enabled: true, clickable: true, selected: Some(is_sel), ..Default::default() });
+    agent::record(
+        g,
+        agent::Node { role: "ListItem", name: Some(title.to_owned().into()), value: Some(time.into()), bounds: r, enabled: true, clickable: true, selected: Some(is_sel), ..Default::default() },
+    );
 }
 
 /// A heading or a group's line, in `r`.
@@ -1812,7 +1815,10 @@ fn paint_row(g: &mut Painter, r: Bounds<Pixels>, e: &store::Entry, laid: &RowLai
     if !is_sel && rule {
         style::hline_above(g, r.left() + px(x0 + TEXT_X), r.right(), r.bottom(), style::tint(p.document_background, 1.07));
     }
-    agent::record(g, agent::Node { role: "ListItem", name: Some(title_text.to_owned().into()), value: Some(meta), bounds: r, enabled: true, clickable: true, selected: Some(is_sel), ..Default::default() });
+    agent::record(
+        g,
+        agent::Node { role: "ListItem", name: Some(title_text.to_owned().into()), value: Some(meta), bounds: r, enabled: true, clickable: true, selected: Some(is_sel), ..Default::default() },
+    );
 }
 
 impl View for HistoryWindow {
@@ -2337,7 +2343,7 @@ impl Notifications {
     /// its number), the banner leaves the screen too (`dropped`). An
     /// older one put back beside it is read alone.
     pub fn dropped_entry(&mut self, key: &store::EntryKey) {
-        if self.history.newest(key.id).is_some_and(|e| key.matches(e)) {
+        if !self.unsaved_banner(key.id) && self.history.newest(key.id).is_some_and(|e| key.matches(e)) {
             self.dropped(key.id);
         } else {
             self.set_read_of(key, true);
@@ -2462,12 +2468,11 @@ impl Notifications {
         if e.unread && self.history_win.is_some() && !self.view.archived {
             self.view.held.insert(e.id);
         }
-        // An older one, put back beside one sent again since with its
-        // number (no longer open at its app, nor on the screen): what it
-        // says it does itself, from what it holds, never by its number,
-        // which finds the newer one's (another file, another banner).
+        // An older entry can share its number with a newer saved note
+        // or with an unsaved banner. Use the entry's own actions and
+        // leave the replacement on its timer.
         let this = store::EntryKey::of(&e);
-        if !self.history.newest(e.id).is_none_or(|n| this.matches(n)) {
+        if self.unsaved_banner(e.id) || self.history.newest(e.id).is_some_and(|n| !this.matches(n)) {
             // (Checked against its key, file and receipt as it's run, as
             // `runs_of` checks a note's.)
             let checked = e.runs_for(&key).filter(|a| crate::relaunch_for(e.desktop_entry.as_deref(), &key, a, e.look.file.as_deref(), e.look.file_id));

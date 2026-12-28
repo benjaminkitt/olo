@@ -168,6 +168,13 @@ pub struct Placement {
     /// saved, so a restart comes back to them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub displays: Vec<(String, u32)>,
+    /// The window closed or had yet to return when the layout was saved.
+    /// Older files give every place the same priority.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) closed: bool,
+    /// The window closed since this app_server started.
+    #[serde(skip)]
+    pub(crate) closed_here: bool,
     /// Seconds since the epoch when it was recorded.
     pub at: u64,
     /// The process that showed it (0: not known, any may take it).
@@ -268,6 +275,22 @@ pub fn restore_key(w: &WindowElement) -> Option<String> {
         let tag = s.data_map.get::<XdgToplevelTagSurfaceData>()?.tag()?;
         tag.split_whitespace().find_map(|t| t.strip_prefix("restore:")).map(str::to_owned)
     })
+}
+
+/// Save unclaimed places in reverse lookup order. If another reload
+/// comes before the app reconnects, all these places will be marked
+/// closed and searched from the end. Keep the original indices for
+/// stacking depth and the order within each set.
+fn in_save_order(list: &[Placement]) -> impl DoubleEndedIterator<Item = (usize, &Placement)> {
+    let all = list.iter().enumerate();
+    let closed = all.clone().filter(|(_, p)| p.closed && !p.closed_here);
+    let open = all.clone().filter(|(_, p)| !p.closed && !p.closed_here);
+    let recent = all.filter(|(_, p)| p.closed_here);
+    closed.chain(open).chain(recent)
+}
+
+fn matching_place(list: &[Placement], matches: impl Fn(&Placement) -> bool) -> Option<usize> {
+    in_save_order(list).rfind(|(_, p)| matches(p)).map(|(i, _)| i)
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -392,7 +415,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             let p = meta.returning.borrow().clone()?;
             info!(app_id = %p.app_id, x = p.x, y = p.y, "a window coming back, not shown yet: keeping its place");
             let owner = meta.owner.borrow().clone();
-            return Some(Placement { at: now(), pid: owner.as_ref().map_or(p.pid, |(pid, _)| *pid), client: owner.map(|(_, c)| c).or(p.client.clone()), ..p });
+            return Some(Placement { closed: false, closed_here: false, at: now(), pid: owner.as_ref().map_or(p.pid, |(pid, _)| *pid), client: owner.map(|(_, c)| c).or(p.client.clone()), ..p });
         }
         // Away (minimized, on a workspace not showing): where it comes back
         // to, along with its display if that moved meanwhile (`unpark`).
@@ -438,6 +461,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             depth: 0,
             showing: None,
             displays: Vec::new(),
+            closed: false,
+            closed_here: false,
             at: now(),
             pid: meta.owner.borrow().as_ref().map_or(0, |(pid, _)| *pid),
             transient: Self::transient(w),
@@ -522,6 +547,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         let focused = self.seat.get_keyboard().and_then(|k| k.current_focus()).and_then(|f| f.wl_surface().map(|s| s.into_owned()));
         if let Some(mut p) = self.placement_of(w, focused.as_ref()) {
+            p.closed = true;
+            p.closed_here = true;
             // Destroying the toplevel on a live connection closes this window.
             // Its geometry may still be useful if the app starts again.
             if !disconnected {
@@ -617,12 +644,14 @@ impl<B: Backend + 'static> AnvilState<B> {
         let windows = self.all_windows();
         let ids: Vec<u64> = windows.iter().filter(|w| !w.app_id().is_empty() && (w.meta().placed.get() || w.meta().returning.borrow().is_some())).map(|w| w.id()).collect();
         let open = list.len();
-        list.extend(self.layout.iter().enumerate().map(|(at, p)| {
+        list.extend(in_save_order(&self.layout).map(|(at, p)| {
             let depth = match depth_of_gone(WasAt::Remembered(at)) {
                 0 => p.depth,
                 depth => depth,
             };
-            Placement { depth, ..p.clone() }
+            // Even a window open at the last save can still be missing
+            // at this one. Its place now follows every open window.
+            Placement { depth, closed: true, closed_here: false, ..p.clone() }
         }));
         // The slot each came back from after the last restart (0: none),
         // which a place over it read from that file still names.
@@ -665,13 +694,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         // Each tile names its window's slot or all its group's slots.
         let slot_of = |id: u64| ids.iter().position(|&i| i == id).filter(|&i| i < open).map(|i| i as u64 + 1);
-        // The newest place remembered for a closed window like it, else
-        // one like it already back (it re-executed and returned before
-        // this app_server went, taking its remembered place).
-        let like = |app_id: &str, title: &str| {
-            let same = |i: &usize| list[*i].app_id == app_id && list[*i].title == title;
-            (open..list.len()).rev().find(same).or_else(|| (0..open).find(same)).map(|i| i as u64 + 1)
-        };
+        // A tile with only an app and title must name the slot the
+        // returning window will claim.
+        let like = |app_id: &str, title: &str| matching_place(&list, |p| p.app_id == app_id && p.title == title).map(|i| list[i].slot);
         let slots = |id: u64| -> Vec<u64> {
             let Some(w) = windows.iter().find(|w| w.id() == id) else {
                 // A title can change between the last layout and the close.
@@ -789,27 +814,16 @@ impl<B: Backend + 'static> AnvilState<B> {
         // By the key its app gave it, if it gave one: that window's place,
         // and no other's.
         let key = restore_key(window);
-        // (And a window's place is a window's, an alert's an alert's.)
-        let theirs = |e: &Placement| (e.key.is_none() || e.key == key) && e.transient == transient && over(e);
-        let i = key.as_ref().and_then(|_| {
-            (0..self.layout.len()).rev().find(|&i| {
-                let e = &self.layout[i];
-                e.app_id == app_id && e.key == key && e.transient == transient && over(e) && (same(e) || restarted(e))
-            })
-        });
-        // The newest first: the place it had last.
-        let i = i.or_else(|| {
-            (0..self.layout.len()).rev().find(|&i| {
-                let e = &self.layout[i];
-                e.app_id == app_id && theirs(e) && (e.title == title && (same(e) || restarted(e)))
-            })
-        });
+        let theirs = |e: &Placement| e.app_id == app_id && e.transient == transient && over(e);
+        let eligible = |e: &Placement| theirs(e) && (same(e) || restarted(e));
+        let i = key.as_ref().and_then(|_| matching_place(&self.layout, |e| e.key == key && eligible(e)));
+        let i = i.or_else(|| matching_place(&self.layout, |e| e.key.is_none() && e.title == title && eligible(e)));
         // Titles can change (a terminal's follows its directory). An
         // alert's or a dialog's can't: it is all that tells it from another
         // over the same window. (StyledEdit's alert over its document took
         // the place of the Header & Footer dialog that had been over the
         // document, 20 points off its own centre.)
-        let i = i.or_else(|| (0..self.layout.len()).rev().find(|&i| !transient && same(&self.layout[i]) && self.layout[i].app_id == app_id && theirs(&self.layout[i])))?;
+        let i = i.or_else(|| matching_place(&self.layout, |e| !transient && e.key.is_none() && theirs(e) && same(e)))?;
         Some(self.layout.remove(i))
     }
 
@@ -2060,6 +2074,244 @@ impl Kin {
             }
         }
         found
+    }
+}
+
+#[cfg(all(test, feature = "udev"))]
+mod reload_tests {
+    use super::*;
+    use crate::{
+        input_handler::touch_input_tests::Window,
+        test_panels::{Rig, isolated_with_env},
+    };
+
+    const FIRST: (i32, i32) = (38, 54);
+    const SECOND: (i32, i32) = (172, 116);
+
+    fn window(rig: &Rig, n: i32) -> WindowElement {
+        rig.state.space.elements().find(|w| w.app_id() == format!("olo.test.touch-{n}")).unwrap().clone()
+    }
+
+    fn close_from_app(rig: &mut Rig) {
+        let mut client = Window::framed(rig, 0);
+        let first = window(rig, 0);
+        rig.state.space.map_element(first.clone(), FIRST, false);
+        // Cmd+W goes to the app. The server never asked it to close.
+        assert!(!first.meta().closed_by_hand());
+        client.accept_close(rig);
+        assert_eq!(rig.state.layout.len(), 1);
+        let p = &rig.state.layout[0];
+        assert_eq!((p.x, p.y), FIRST);
+    }
+
+    fn reopen(rig: &mut Rig) -> (Window, WindowElement) {
+        close_from_app(rig);
+        // The fixture gives each window a separate connection. Give the
+        // closed window the new one's client id to model a single client.
+        let mut closed = rig.state.layout.pop().unwrap();
+        let client = Window::framed(rig, 0);
+        let w = window(rig, 0);
+        closed.client = Some(w.meta().owner.borrow().as_ref().unwrap().1.clone());
+        rig.state.layout.push(closed);
+        assert!(rig.state.take_placement(&w).is_none());
+        rig.state.space.map_element(w.clone(), SECOND, false);
+        (client, w)
+    }
+
+    fn save_and_load(rig: &mut Rig, client: Option<Window>) {
+        rig.state.save_layout();
+        if let Some(mut client) = client {
+            client.accept_close(rig);
+        }
+        rig.state.layout = load();
+    }
+
+    fn reload(rig: &mut Rig, client: Option<Window>) -> Placement {
+        save_and_load(rig, client);
+        let _back = Window::framed(rig, 0);
+        // Window::framed moves the window to the test panel after mapping.
+        // Check the placement the server used when the window came back.
+        rig.state.restored.pop().unwrap().1
+    }
+
+    #[test]
+    fn reload_keeps_the_reopened_windows_position() {
+        isolated_with_env("layout::reload_tests::reload_keeps_the_reopened_windows_position", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let (client, _) = reopen(&mut rig);
+            let p = reload(&mut rig, Some(client));
+            assert_eq!((p.x, p.y), SECOND);
+        });
+    }
+
+    #[test]
+    fn two_reloads_before_reconnect_keep_the_reopened_windows_position() {
+        isolated_with_env("layout::reload_tests::two_reloads_before_reconnect_keep_the_reopened_windows_position", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let (client, _) = reopen(&mut rig);
+            save_and_load(&mut rig, Some(client));
+            let p = reload(&mut rig, None);
+            assert_eq!((p.x, p.y), SECOND);
+        });
+    }
+
+    fn group_at_second(rig: &mut Rig, w: &WindowElement) -> Window {
+        let client = Window::framed(rig, 2);
+        let other = window(rig, 2);
+        rig.state.space.map_element(other.clone(), SECOND, false);
+        assert!(rig.state.put_in_group(w, &other, None));
+        assert!(matches!(*w.meta().grouping.borrow(), crate::shell::groups::Grouping::With(_)));
+        client
+    }
+
+    #[test]
+    fn reload_keeps_the_reopened_windows_tab() {
+        isolated_with_env("layout::reload_tests::reload_keeps_the_reopened_windows_tab", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let (client, w) = reopen(&mut rig);
+            let _other = group_at_second(&mut rig, &w);
+            let group = w.meta().grouping.borrow().clone();
+            let order = w.meta().tab_order.get();
+            let p = reload(&mut rig, Some(client));
+            assert_eq!((p.grouping, p.tab_order), (group, order));
+            assert_eq!((p.x, p.y), SECOND);
+        });
+    }
+
+    #[test]
+    fn two_reloads_before_reconnect_keep_the_reopened_windows_tab() {
+        isolated_with_env("layout::reload_tests::two_reloads_before_reconnect_keep_the_reopened_windows_tab", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let (mut client, w) = reopen(&mut rig);
+            let mut other = group_at_second(&mut rig, &w);
+            let group = w.meta().grouping.borrow().clone();
+            let order = w.meta().tab_order.get();
+            rig.state.save_layout();
+            client.accept_close(&mut rig);
+            other.accept_close(&mut rig);
+            rig.state.layout = load();
+            let p = reload(&mut rig, None);
+            assert_eq!((p.grouping, p.tab_order), (group, order));
+            assert_eq!((p.x, p.y), SECOND);
+        });
+    }
+
+    fn check_tile_slot(rig: &mut Rig, app_id: String, title: String) {
+        use crate::shell::autotile::{SavedNode, SavedTree};
+
+        // A tile from an earlier reload knows only the app and title.
+        let tree = SavedNode::Like { app_id, title, holds: true };
+        rig.state.auto.restore(vec![SavedTree { workspace: 0, output: rig.panels[0].name(), tree, pinned: None, locked: Vec::new() }]);
+        rig.state.save_layout();
+        let slot = load().iter().find(|p| (p.x, p.y) == SECOND).unwrap().slot;
+        assert_eq!(load_trees().pop().unwrap().tree, SavedNode::Slots(vec![slot]));
+    }
+
+    #[test]
+    fn two_reloads_before_reconnect_keep_the_reopened_windows_tile() {
+        isolated_with_env("layout::reload_tests::two_reloads_before_reconnect_keep_the_reopened_windows_tile", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let (client, w) = reopen(&mut rig);
+            let (app_id, title) = (w.app_id(), w.title());
+            save_and_load(&mut rig, Some(client));
+            check_tile_slot(&mut rig, app_id, title);
+        });
+    }
+
+    #[test]
+    fn a_tile_matched_by_title_uses_the_reopened_windows_slot() {
+        isolated_with_env("layout::reload_tests::a_tile_matched_by_title_uses_the_reopened_windows_slot", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let (_client, w) = reopen(&mut rig);
+            check_tile_slot(&mut rig, w.app_id(), w.title());
+        });
+    }
+
+    // Two processes had an unkeyed window called Amber. The first
+    // exited at reload. Only the second window came back and moved.
+    fn move_one_twin(rig: &mut Rig, pid: u32) -> (Window, WindowElement) {
+        let place = |slot: u64, pid: u32, x: i32| serde_json::json!({"app_id":"olo.test.touch-0","title":"Amber","slot":slot,"pid":pid,"x":x,"y":FIRST.1,"workspace":0,"minimized":false,"focused":false,"at":now()});
+        // Use process ids outside the Linux PID range for exited processes.
+        let twins = [place(1, i32::MAX as u32, FIRST.0), place(2, pid, 96)];
+        std::fs::write(path().unwrap(), serde_json::to_vec(&twins).unwrap()).unwrap();
+        rig.state.layout = load();
+        let client = Window::framed_by(rig, 0, pid);
+        assert_eq!(rig.state.restored.pop().unwrap().1.slot, 2);
+        assert_eq!(rig.state.layout.len(), 1);
+        assert_eq!(rig.state.layout[0].slot, 1);
+        let w = window(rig, 0);
+        rig.state.space.map_element(w.clone(), SECOND, false);
+        (client, w)
+    }
+
+    #[test]
+    fn a_reconnect_prefers_the_last_close_to_an_unclaimed_twin() {
+        isolated_with_env("layout::reload_tests::a_reconnect_prefers_the_last_close_to_an_unclaimed_twin", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let (mut client, _) = move_one_twin(&mut rig, std::process::id());
+            client.accept_close(&mut rig);
+            let _back = Window::framed(&mut rig, 0);
+            let p = rig.state.restored.pop().unwrap().1;
+            assert_eq!((p.x, p.y), SECOND);
+        });
+    }
+
+    #[test]
+    fn a_relaunch_prefers_the_last_close_to_an_unclaimed_twin() {
+        isolated_with_env("layout::reload_tests::a_relaunch_prefers_the_last_close_to_an_unclaimed_twin", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let (mut client, _) = move_one_twin(&mut rig, i32::MAX as u32 - 1);
+            client.accept_close(&mut rig);
+            // Both processes have exited and the reconnect period is over.
+            for p in &mut rig.state.layout {
+                p.at = now() - KEEP.as_secs() - 1;
+            }
+            let _back = Window::framed(&mut rig, 0);
+            let p = rig.state.restored.pop().unwrap().1;
+            assert_eq!((p.x, p.y), SECOND);
+        });
+    }
+
+    #[test]
+    fn a_second_reload_prefers_the_open_window_to_an_unclaimed_twin() {
+        isolated_with_env("layout::reload_tests::a_second_reload_prefers_the_open_window_to_an_unclaimed_twin", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let (client, _) = move_one_twin(&mut rig, std::process::id());
+            let p = reload(&mut rig, Some(client));
+            assert_eq!((p.x, p.y), SECOND);
+        });
+    }
+
+    #[test]
+    fn a_tile_matched_by_title_prefers_the_open_window_to_an_unclaimed_twin() {
+        isolated_with_env("layout::reload_tests::a_tile_matched_by_title_prefers_the_open_window_to_an_unclaimed_twin", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let (_client, w) = move_one_twin(&mut rig, std::process::id());
+            check_tile_slot(&mut rig, w.app_id(), w.title());
+        });
+    }
+
+    #[test]
+    fn reload_can_still_restore_a_closed_window() {
+        isolated_with_env("layout::reload_tests::reload_can_still_restore_a_closed_window", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            close_from_app(&mut rig);
+            let p = reload(&mut rig, None);
+            assert_eq!((p.x, p.y), FIRST);
+        });
+    }
+
+    #[test]
+    fn reload_reads_places_saved_before_open_and_closed_windows_were_distinguished() {
+        isolated_with_env("layout::reload_tests::reload_reads_places_saved_before_open_and_closed_windows_were_distinguished", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let old = serde_json::json!([{"app_id":"olo.test.touch-0","title":"Amber","x":38,"y":54,"workspace":0,"minimized":false,"focused":true,"at":now()}]);
+            std::fs::write(path().unwrap(), old.to_string()).unwrap();
+            rig.state.layout = load();
+            let _back = Window::framed(&mut rig, 0);
+            let p = &rig.state.restored.last().unwrap().1;
+            assert_eq!((p.x, p.y), FIRST);
+        });
     }
 }
 

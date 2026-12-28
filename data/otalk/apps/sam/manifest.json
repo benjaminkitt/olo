@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "sam",
+  "publisher": "olo",
+  "version": 11,
+  "assets": ["assets/sir-samwise.png"],
+  "host": [1, 1],
+  "entry": "app.otalk",
+  "name": "Sam and the O Rings",
+  "icon": "games",
+  "operations": [],
+  "access": [],
+  "features": ["checks", "layers"]
+}

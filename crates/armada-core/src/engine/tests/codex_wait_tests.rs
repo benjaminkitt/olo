@@ -435,6 +435,7 @@ impl CodexWaitPty {
                 place: None,
                 about: None,
                 files: Vec::new(),
+                reply_to: None,
             },
         );
         let Some(ResponseData::Receipts(mut receipts)) = reply.data else { panic!("expected a receipt: {:?}", reply.error) };
@@ -973,9 +974,14 @@ fn codex_rate_limit_keeps_the_model_and_delivers_the_waiting_message() {
         let keys = rig.keys();
         let written = String::from_utf8_lossy(&keys);
         assert!(written.starts_with('2') && written.contains("\r2"), "{written:?}");
-        assert_eq!(written.matches("Continue the report.").count(), 1, "{written:?}");
-        assert_eq!(written.matches("Check the totals too.").count(), 2, "{written:?}");
-        assert_eq!(keys.iter().filter(|&&key| key == b'\r').count(), 2, "{keys:?}");
+        // (Each under its sender's line.)
+        assert_eq!(written.matches("]\nContinue the report.").count(), 1, "{written:?}");
+        assert_eq!(written.matches("]\nCheck the totals too.").count(), 2, "{written:?}");
+        // (A turn's end with no reply to them is said once too, by itself or with the message
+        // sent next.)
+        let reminded = written.matches("a person waits for your reply").count();
+        let returns = keys.iter().filter(|&&key| key == b'\r').count();
+        assert!(reminded <= 2 && (2..=2 + reminded).contains(&returns), "{written:?}");
         assert!(events_of(&rig.eng, EventKind::QuestionNeeded).is_empty());
         assert_eq!(rig.count(), 0);
         assert_eq!(rig.rate_limit_count(), 2);
@@ -1046,7 +1052,7 @@ fn codex_rate_limit_changed_choice_waits_for_terminal_input() {
     assert_eq!(rig.all_queued_bytes(), b"2");
     rig.eng.turn_clock(1);
     rig.wait_for_redraw_check();
-    let sent = String::from_utf8(rig.all_queued_bytes()).unwrap();
+    let sent = unasked(&String::from_utf8(rig.all_queued_bytes()).unwrap());
     assert!(sent.starts_with("2[Message from dana, a person,"), "delivery after the original pause: {sent:?}");
     assert!(sent.ends_with("Continue when ready.\r"));
     assert_eq!(sent.matches("Continue when ready.").count(), 1);
@@ -1075,7 +1081,7 @@ fn codex_delivery_yields_to_a_key_before_the_paste_or_before_return() {
         rig.wait_for_redraw_check();
         let bytes = rig.all_queued_bytes();
         if after_paste {
-            let draft = String::from_utf8(bytes.clone()).unwrap();
+            let draft = unasked(&String::from_utf8(bytes.clone()).unwrap());
             assert!(draft.ends_with("Continue when ready.2"), "{draft:?}");
             assert!(!draft.contains('\r'));
             rig.eng.turn_clock(10_000);
@@ -1469,7 +1475,7 @@ fn a_codex_turn_with_a_tip_and_goal_takes_messages_while_it_works() {
   ← for agents · ? for shortcuts               Pursuing goal (12h 16m)   ⚠ 2 warnings · f2 to view"
     );
     let rig = CodexWaitPty::new(CliKind::Codex, false, &sample, false);
-    let resize = Request::PtyResize { tree_id: "site".into(), handle: "builder".into(), cols: 120, rows: 40, cell_w: 9, cell_h: 18 };
+    let resize = Request::PtyResize { view: None, tree_id: "site".into(), handle: "builder".into(), cols: 120, rows: 40, cell_w: 9, cell_h: 18 };
     assert!(ask(&rig.eng, &CallerContext::operator(), resize).ok);
     rig.draw("menu");
     until("Codex drew the quote and goal", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains("shift+← to answer") && s.contains("f2 to view")));
@@ -1650,7 +1656,8 @@ fn a_codex_picker_between_paste_and_return_keeps_the_brief_or_message_first() {
             hold.hold(key.clone());
             let _held = HeldDelivery(hold);
             if brief {
-                rig.eng.pending_briefs.lock().unwrap().insert(key.clone(), words.to_string());
+                let pty = rig.eng.ptys.get(&key.0, &key.1).unwrap();
+                rig.eng.pending_briefs.lock().unwrap().insert(key.clone(), PendingBrief { pty_id: pty.pty_id.clone(), text: words.to_string() });
             } else {
                 scope.spawn(|| rig.send(words));
             }
@@ -2064,7 +2071,7 @@ fn a_codex_dialog_quoted_in_a_reply_never_holds_a_message() {
         codex_box("make pears")
     );
     let rig = CodexWaitPty::new(CliKind::Codex, true, &screen, false);
-    let resize = Request::PtyResize { tree_id: "site".into(), handle: "builder".into(), cols: 120, rows: 40, cell_w: 9, cell_h: 18 };
+    let resize = Request::PtyResize { view: None, tree_id: "site".into(), handle: "builder".into(), cols: 120, rows: 40, cell_w: 9, cell_h: 18 };
     assert!(ask(&rig.eng, &CallerContext::operator(), resize).ok);
     rig.eng.hold_clock();
     rig.draw("quote");
@@ -2146,7 +2153,7 @@ fn codex_rejects_a_delayed_digit_after_an_identical_folded_replacement() {
 fn codex_same_page_keeps_its_choice_through_a_redraw() {
     let rig = CodexWaitPty::new(CliKind::Codex, false, OPEN_FRUIT, false);
     let id = rig.question("opened");
-    let resize = Request::PtyResize { tree_id: "site".into(), handle: "builder".into(), cols: 120, rows: 40, cell_w: 9, cell_h: 18 };
+    let resize = Request::PtyResize { view: None, tree_id: "site".into(), handle: "builder".into(), cols: 120, rows: 40, cell_w: 9, cell_h: 18 };
     assert!(ask(&rig.eng, &CallerContext::operator(), resize).ok);
     std::fs::write(rig.dir.join("work/menu"), format!("• Working (4s • esc to interrupt)\n\n{OPEN_FRUIT}")).unwrap();
     rig.draw("opened");

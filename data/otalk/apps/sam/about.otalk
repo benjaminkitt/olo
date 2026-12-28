@@ -1,0 +1,28 @@
+// @id back-to-game
+action backToGame() for line sam.about {
+    showingSam = false
+    if wasRunning && mode == .paused { play() }
+    wasRunning = false
+}
+// @end
+
+// @id dedication
+view dedication() for line sam.about {
+    Panel(density: .compact) {
+        Row(grow: 1, align: .stretch, justify: .center, gap: if window.narrow { 12 } else { 24 }) {
+            Preview(token: "assets/sir-samwise.png", name: "Portrait of Sir Samwise", id: "portrait",
+                grow: 4, max_width: 473)
+            Column(grow: 5, max_width: 320, gap: 8) {
+                Space()
+                Text("For Sir Samwise", style: .title, id: "dedication")
+                Text("“A dog who knew what he wanted and how to make it happen.”", lines: 5, max_width: 236, id: "memory")
+                Text("In loving memory, 2026", style: .caption, id: "year")
+                Space()
+                ActionBar() {
+                    Button("Back", kind: .main, id: "back", press: () => backToGame())
+                }
+            }
+        }
+    }
+}
+// @end

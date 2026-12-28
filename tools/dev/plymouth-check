@@ -16,7 +16,7 @@ row's place, and the passphrase typed through the VM's keyboard comes
 back as eight bullets, then the boot goes on. Prints what it found as
 JSON; exits 1 if anything didn't hold.
 
-Needs a release build (cargo build --release -p app_server), qemu-kvm,
+Needs a release build (jato dev build --release -p app_server), qemu-kvm,
 dracut and cryptsetup; never root. The start-up image is built once per
 kernel into /var/tmp/olo-plymouth-check (dracut as the person, the
 theme appended as a second archive the kernel unpacks over the first);
@@ -35,6 +35,7 @@ import time
 from PIL import Image, ImageChops
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 CACHE = "/var/tmp/olo-plymouth-check"
 BACKGROUND = (30, 30, 34)
 PASSPHRASE = "hunter22"
@@ -159,7 +160,7 @@ def main():
         report["problems"].append(text)
 
     try:
-        server = os.path.join(ROOT, "target/release/olo-app-server")
+        server = os.path.join(TARGET, "release/olo-app-server")
         theme = os.path.join(out, "theme")
         subprocess.run([server, "--plymouth-theme", theme, "--scale", str(a.scale)], check=True, stdout=subprocess.DEVNULL)
         image = os.path.join(out, "initrd.img")

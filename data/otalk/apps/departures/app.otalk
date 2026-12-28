@@ -1,0 +1,89 @@
+app Departures {
+    title "Departures"
+    icon "otalk-train"
+
+    state query = ""
+    let service = serviceStates()
+    let schedule = timetable(service)
+    // Version 1 reads trips from the window when it reopens after a rollback.
+    state trips = versionOne(schedule)
+
+    view for lines departures.board, departures.search, departures.selection {
+        Panel {
+            Toolbar(subject: .departure) {
+                Field(query, id: "search", name: "Search", search: true,
+                    hint: "Station, time or train", change: t => query = t)
+            }
+            DataTable(["Time", "To", "Status", "Track", "Train", "Via", "Arrives", "Cars"],
+                schedule, query: query, name: "Departures", id: "board",
+                empty: "No matching trains", unsortable: [2],
+                states: service, state_column: 2, primary_column: 0)
+        }
+    }
+}
+
+fn station(slot: Int) -> Text for line departures.board {
+    let stations = ["Harbor", "Pine Hill", "Meadow", "Bayview", "West End", "Summit"]
+    stations[slot % stations.count]
+}
+
+fn train(slot: Int) -> Text for line departures.board { "A{100 + slot}" }
+
+fn clock(minutes: Int) -> Text for line departures.board {
+    let hour = (minutes / 60) % 24
+    let minute = minutes % 60
+    "{"{hour}".pad(2, with: "0")}:{"{minute}".pad(2, with: "0")}"
+}
+
+fn departure(slot: Int) -> Text for line departures.board { clock(360 + slot * 5) }
+
+fn serviceStates() -> List<ItemState> for line departures.board {
+    var states: List<ItemState> = []
+    for slot in 0..<216 {
+        states.add(serviceState(slot))
+    }
+    states
+}
+
+fn serviceState(slot: Int) -> ItemState for line departures.board {
+    if slot == 8 { return .error }
+    if slot % 17 == 5 { return .warning }
+    .normal
+}
+
+fn timetable(states: List<ItemState>) -> List<List<Text>> for line departures.board {
+    var rows: List<List<Text>> = []
+    for slot, status in states {
+        var row: List<Text> = []
+        for column in 0..<8 { row.add(value(slot, column, status)) }
+        rows.add(row)
+    }
+    rows
+}
+
+fn versionOne(rows: List<List<Text>>) -> List<List<Text>> for line departures.board {
+    var previous = rows
+    previous[8][2] = "On time"
+    previous
+}
+
+fn value(slot: Int, column: Int, status: ItemState) -> Text for line departures.board {
+    let route = slot % 6
+    match column {
+        0 => departure(slot)
+        1 => station(slot)
+        2 => match status {
+            .error => "Cancelled"
+            .warning => "+5 min"
+            _ => if slot == 0 { "Boarding" } else { "On time" }
+        }
+        3 => "{route + 1}"
+        4 => train(slot)
+        5 => {
+            let stops = ["Pier 7", "Elm Park", "Oak Lane", "Lagoon", "Market", "Mill"]
+            stops[route]
+        }
+        6 => clock(360 + slot * 5 + 15 + route * 5)
+        _ => "{4 + slot % 3 * 2}"
+    }
+}

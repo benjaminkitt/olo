@@ -54,6 +54,26 @@ pub(crate) const WAIT_ENV: &str = "OLO_RECORDER_WAIT";
 /// How long after an action it is looked at often.
 const BUSY_FOR: Duration = Duration::from_secs(5);
 
+// Only the recorder in the history test's private process uses this clock.
+// The fixture advances it to the late paint, then lets the recorder spend
+// the remaining wait without sleeping.
+#[cfg(test)]
+pub(crate) struct LimitsClock {
+    pub now: Instant,
+    pub advance_on_wait: bool,
+}
+
+#[cfg(test)]
+pub(crate) static LIMITS_CLOCK: std::sync::OnceLock<Mutex<LimitsClock>> = std::sync::OnceLock::new();
+
+fn limits_now() -> Instant {
+    #[cfg(test)]
+    if let Some(clock) = LIMITS_CLOCK.get() {
+        return clock.lock().unwrap().now;
+    }
+    Instant::now()
+}
+
 /// Screen `name`'s frames, segment by segment, oldest first (read from
 /// the records' heads: their pixels are left on disk).
 pub fn index(name: &str) -> Vec<Segment> {
@@ -125,7 +145,10 @@ impl Drop for PaintSubscription {
 
 /// Listen for Paint events while the recorder owns the subscription.
 fn follow_paints(screen: &screens::Screen, said: &Arc<(Mutex<Said>, Condvar)>) -> Option<PaintSubscription> {
-    let deadline = Instant::now() + SUBSCRIBE_TIMEOUT;
+    let timeout = SUBSCRIBE_TIMEOUT;
+    #[cfg(test)]
+    let timeout = if LIMITS_CLOCK.get().is_some() { crate::test_wait::HANG_GUARD } else { timeout };
+    let deadline = Instant::now() + timeout;
     let stream = crate::rex_sock::connect_compositor_verified(&screen.olo_socket, deadline).ok()?;
     let mut client = Client::from_connected_until(stream, deadline).ok()?;
     if !matches!(client.request(&Request::SubscribeTo { events: vec![EventKind::Painted] }), Ok(Reply::Ok)) {
@@ -190,7 +213,7 @@ pub(crate) fn run_for_launch(name: &str, launch: Option<LaunchIdentity>, wait: b
         history::prune(max_age, name, None);
     }
     let mut w = Writer::new(history::dir(name), limits.map_or(u64::MAX, |(max_bytes, _)| max_bytes));
-    let mut limits_due = Instant::now() + WAKE;
+    let mut limits_due = limits_now() + WAKE;
     let mut failures = 0;
     // What it has drawn since the last look (the first look is due at
     // once: what the screen shows as recording begins).
@@ -201,9 +224,9 @@ pub(crate) fn run_for_launch(name: &str, launch: Option<LaunchIdentity>, wait: b
         if !wait_for_verified_session(&binding, &mut check_upgrade) {
             break;
         }
-        if limits.is_none() && Instant::now() >= limits_due {
+        if limits.is_none() && limits_now() >= limits_due {
             limits = history::limits(Some(screen));
-            limits_due = Instant::now() + WAKE;
+            limits_due = limits_now() + WAKE;
             if !wait_for_verified_session(&binding, &mut check_upgrade) {
                 break;
             }
@@ -217,7 +240,15 @@ pub(crate) fn run_for_launch(name: &str, launch: Option<LaunchIdentity>, wait: b
             // same, for the two things looked at above.
             let mut s = said.0.lock().unwrap_or_else(|e| e.into_inner());
             if !s.painted && !s.gone {
-                let wait = if limits.is_none() { WAKE.min(limits_due.saturating_duration_since(Instant::now())) } else { WAKE };
+                let wait = if limits.is_none() { WAKE.min(limits_due.saturating_duration_since(limits_now())) } else { WAKE };
+                #[cfg(test)]
+                if limits.is_none() && let Some(clock) = LIMITS_CLOCK.get() {
+                    let mut clock = clock.lock().unwrap();
+                    if std::mem::take(&mut clock.advance_on_wait) {
+                        clock.now += wait;
+                        continue;
+                    }
+                }
                 s = said.1.wait_timeout(s, wait).unwrap_or_else(|e| e.into_inner()).0;
             }
             if s.gone {

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- A pair of phrase cards with a folded bookmark. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round}</style>
+<defs>
+<linearGradient id="shadow" x1="31" y1="54.5" x2="32.3" y2="59.7" gradientUnits="userSpaceOnUse"><stop offset="0" stop-opacity=".34"/><stop offset="1" stop-opacity="0"/></linearGradient>
+<linearGradient id="blue" x1="0" y1="0" x2="45" y2="27" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#61b1ff"/><stop offset=".45" stop-color="#2581f5"/><stop offset="1" stop-color="#0c54c7"/></linearGradient>
+<linearGradient id="paper" x1="2" y1="3" x2="41" y2="32" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff"/><stop offset=".5" stop-color="#f4f5f8"/><stop offset="1" stop-color="#cdd1dc"/></linearGradient>
+<linearGradient id="edge" x1="0" y1="-2" x2="1" y2="28" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#c6cad2"/><stop offset=".15" stop-color="#a1a6b3"/><stop offset="1" stop-color="#787e8d"/></linearGradient>
+<linearGradient id="ribbon" x1="32" y1="0" x2="40" y2="15" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ff6656"/><stop offset=".48" stop-color="#ed3224"/><stop offset="1" stop-color="#bd170d"/></linearGradient>
+<linearGradient id="gold" x1="31" y1="10" x2="41" y2="18" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffeb76"/><stop offset="1" stop-color="#f39b08"/></linearGradient>
+</defs>
+<path class="from48" fill="url(#shadow)" d="M11 57.5L57 46L61 50L17 62Z"/>
+<g transform="matrix(1 -.25 0 1 7 17.5)">
+<path class="o" fill="#103f9d" d="M3 0H43Q46 0 46 3V27Q46 30 43 30H3Q0 30 0 27V3Q0 0 3 0Z" transform="translate(-2.6 -1.95)"/>
+<path class="o" fill="url(#blue)" d="M3 0H43Q46 0 46 3V27Q46 30 43 30H3Q0 30 0 27V3Q0 0 3 0Z"/>
+<path class="h from48" stroke-opacity=".6" stroke-width=".6" d="M.8 27V3Q.8 .8 3 .8H43"/>
+</g>
+<g transform="matrix(1 -.25 0 1 14 29.5)">
+<path class="o" fill="url(#edge)" d="M3 0H43Q46 0 46 3V27Q46 30 43 30H3Q0 30 0 27V3Q0 0 3 0Z" transform="translate(-2.6 -1.95)"/>
+<path class="o" fill="url(#paper)" d="M3 0H43Q46 0 46 3V27Q46 30 43 30H3Q0 30 0 27V3Q0 0 3 0Z"/>
+<path class="h from48" stroke-opacity=".9" stroke-width=".65" d="M.8 27V3Q.8 .8 3 .8H43"/>
+<g class="upto24">
+<path fill="#334258" d="M5 7H24V11H5Z"/>
+<path fill="#80899a" d="M5 18H25V22H5Z"/>
+</g>
+<g class="from32">
+<rect x="5" y="6.5" width="20" height="3.6" rx=".85" fill="#364358"/>
+<g fill="#7e899b"><rect x="5" y="14.6" width="17" height="2.5" rx=".6"/><rect x="5" y="20.6" width="26" height="2.5" rx=".6"/></g>
+</g>
+<path class="from48" fill="#414966" fill-opacity=".3" d="M31 1H42V19L36.5 15L31 19Z"/>
+<path fill="url(#gold)" d="M30 0H41V17.5L35.5 14L30 17.5Z"/>
+<path fill="url(#ribbon)" d="M30 0H41V14.5L35.5 11L30 14.5Z"/>
+<path class="from48" fill="#fa6955" d="M27.4 -1.95H38.4L41 0H30Z"/>
+<path class="h from48" stroke-opacity=".62" stroke-width=".6" d="M30.55 13V.4H40.5"/>
+</g>
+</svg>

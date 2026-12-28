@@ -11,6 +11,7 @@ mod session;
 pub use session::{Need, Open, OpenSource, Opened, PasswordKey};
 
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc,
@@ -24,7 +25,8 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use chrono::{DateTime, Utc};
 use olo_keychain::{CliQuery, Incoming, Request, Response};
 use olo_kit::Proxy;
-use onepassword::{AutofillBehavior, Error, Item, ItemCategory, ItemCreateParams, ItemField, ItemFieldType, ItemOverview, VaultOverview, Website};
+use onepassword::{AutofillBehavior, Error, Item, ItemCategory, ItemCreateParams, ItemField, ItemFieldType, ItemOverview, ItemState, VaultOverview, Website};
+use zeroize::Zeroizing;
 
 use crate::{
     passkey,
@@ -55,6 +57,8 @@ pub enum Job {
         name: String,
         to: std::path::PathBuf,
     },
+    /// Lock: the store closes. What Save was pressed on in `draft` is saved
+    /// first, and what isn't saved in it is kept for the next open.
     Close {
         forget: bool,
         draft: Option<Box<crate::edit::Editor>>,
@@ -68,8 +72,23 @@ pub enum Job {
     },
     /// Fetch several items' full details at once (never dropped by single-selection Get coalescing).
     GetMany(Vec<(String, String)>),
-    Create(Box<ItemCreateParams>, Option<Tag>),
-    Put(Box<Item>, Option<Tag>),
+    /// Make an item (`editor`: the [`Editor`](crate::edit::Editor) saving
+    /// it, by its number).
+    Create {
+        params: Box<ItemCreateParams>,
+        editor: Option<u64>,
+        tag: Option<Tag>,
+    },
+    /// Save `item`, made from `base`: what changed elsewhere since `base`
+    /// stays. Where both changed one value, an editor is asked
+    /// ([`Reply::Stale`]), and an Undo leaves the newer one
+    /// ([`undone`](crate::edit::undone)).
+    Put {
+        base: Box<Item>,
+        item: Box<Item>,
+        editor: Option<u64>,
+        tag: Option<Tag>,
+    },
     ArchiveItems {
         ids: Vec<String>,
         tag: Option<Tag>,
@@ -236,10 +255,12 @@ pub enum Reply {
     Locked(OpenSource, Need),
     Cleanup(bool),
     Failed(String),
-    /// The vaults, and which account each synced one is in.
+    /// The vaults, which account each synced one is in, and the ids
+    /// 1Password has given what was made here ([`Vault::renamed`]).
     Vaults {
         vaults: Vec<VaultOverview>,
         accounts: HashMap<String, String>,
+        renamed: HashMap<String, String>,
     },
     Items {
         vault: String,
@@ -250,11 +271,25 @@ pub enum Reply {
     /// What searching and filtering need of every item (no secrets).
     Index(HashMap<String, Searchable>),
     Item(Box<Item>),
-    /// Created or changed (`created`: it is new), and what for.
+    /// Created or changed (`created`: it is new), by which editor, and what
+    /// for.
     Saved {
         item: Box<Item>,
         created: bool,
+        state: ItemState,
+        editor: Option<u64>,
         tag: Option<Tag>,
+    },
+    /// An editor's Save wasn't made: the item is another one `now` (None:
+    /// it isn't there any more).
+    Stale {
+        editor: u64,
+        now: Option<Box<Item>>,
+    },
+    /// An editor's Save failed, and why.
+    NotSaved {
+        editor: u64,
+        message: String,
     },
     /// Made or changed by `op` (`created`: it is new): in the list and
     /// Edit ▸ Undo, but the person's selection and editor left as they
@@ -262,7 +297,7 @@ pub enum Reply {
     OpSaved {
         item: Box<Item>,
         created: bool,
-        state: onepassword::ItemState,
+        state: ItemState,
         tag: Option<Tag>,
     },
     /// One or more items archived, unarchived, moved, deleted, merged, or batch-undone
@@ -385,6 +420,13 @@ impl Store {
         Store { tx, generation: 0, current }
     }
 
+    /// Has what it is asked from now on go to `asked` in place of the worker,
+    /// whose own sender this gives: for a test to pass on when it is time.
+    #[cfg(test)]
+    pub fn hold(&mut self, asked: mpsc::Sender<(u64, Job)>) -> mpsc::Sender<(u64, Job)> {
+        std::mem::replace(&mut self.tx, asked)
+    }
+
     pub fn send(&self, job: Job) {
         let _ = self.tx.send((self.generation, job));
     }
@@ -437,13 +479,82 @@ impl Drop for Store {
     }
 }
 
+/// Why `title` wasn't saved, for its editor or for the status line.
+fn not_saved(editor: Option<u64>, title: &str, e: &Error) -> Reply {
+    let message = olo_kit::tr!("Couldn’t save “{}”: {}", title, describe(e));
+    match editor {
+        Some(editor) => Reply::NotSaved { editor, message },
+        None => Reply::Error(message),
+    }
+}
+
+/// What became of the last Save an editor asked for: the item as it was saved,
+/// or, not saved, as it is.
+struct Answered {
+    editor: u64,
+    saved: bool,
+    item: Option<Zeroizing<Item>>,
+}
+
+impl Answered {
+    fn by(reply: &Reply) -> Option<Answered> {
+        let (editor, saved, item) = match reply {
+            Reply::Saved { editor: Some(editor), item, .. } => (editor, true, Some(item)),
+            Reply::Stale { editor, now } => (editor, false, now.as_ref()),
+            Reply::NotSaved { editor, .. } => (editor, false, None),
+            _ => return None,
+        };
+        Some(Answered { editor: *editor, saved, item: item.map(|i| Zeroizing::new(Item::clone(i))) })
+    }
+}
+
+/// The Save to make next of those pressed in `draft`, which Passwords locked
+/// before it was told what became of the one on its way (`answered`). None once
+/// each is made or can't be: what the draft still holds then isn't saved.
+fn next_save(draft: &mut crate::edit::Editor, answered: Option<Answered>, renamed: &HashMap<String, String>) -> Option<Job> {
+    draft.renamed(renamed);
+    let sent = draft.saving.as_ref()?.sent.clone();
+    let goes_on = match answered.filter(|a| a.editor == draft.number) {
+        Some(Answered { saved: true, item: Some(item), .. }) => draft.saved(&item),
+        Some(Answered { item: Some(now), .. }) => draft.refused(&now),
+        // (Not found where 1Password has given it another id since it was
+        // sent: the same again, to that one.)
+        _ => draft.item_id().is_some_and(|id| id != sent),
+    };
+    if !goes_on {
+        draft.end_save();
+    }
+    draft.renamed(renamed);
+    draft.save_job(None)
+}
+
+/// An item made or changed for another program.
+fn saved_for(v: &Vault, item: Item, created: bool) -> Reply {
+    Reply::Saved { state: v.state(&item.id), item: Box::new(item), created, editor: None, tag: None }
+}
+
+/// What `job` is told while the file can't be read again after a write that
+/// failed ([`Vault::recover`]): nothing is read from or added to what wasn't
+/// written.
+fn refuse(job: Job, e: &Error, pending: usize, reply: &impl Fn(Reply), answer: &impl Fn(Box<Incoming>, Response)) {
+    match job {
+        Job::Create { params, editor, .. } => reply(not_saved(editor, &params.title, e)),
+        Job::Put { item, editor, .. } => reply(not_saved(editor, &item.title, e)),
+        Job::Get { item, .. } => reply(Reply::Missing { item, error: describe(e) }),
+        Job::GetMany(items) => items.into_iter().for_each(|(_, item)| reply(Reply::Missing { item, error: describe(e) })),
+        Job::Cli { incoming } | Job::Keychain { incoming, .. } | Job::OtpRead { incoming, .. } | Job::OtpSave { incoming, .. } => answer(incoming, error(e)),
+        Job::Sync { .. } | Job::Approve { .. } | Job::Planned(_) | Job::SyncDone(_) => reply(Reply::Sync(SyncState::Failed { message: describe(e), pending })),
+        _ => reply(Reply::Error(describe(e))),
+    }
+}
+
 fn refresh(v: &Vault, reply: &impl Fn(Reply)) {
     load(v, reply, None);
 }
 
 fn load(v: &Vault, reply: &impl Fn(Reply), draft: Option<crate::edit::Editor>) {
     let vaults = v.vaults();
-    reply(Reply::Vaults { vaults: vaults.clone(), accounts: v.data.vault_account.clone() });
+    reply(Reply::Vaults { vaults: vaults.clone(), accounts: v.data.vault_account.clone(), renamed: v.renamed.clone() });
     for vault in vaults {
         reply(Reply::Items { items: v.items(&vault.id), vault: vault.id });
     }
@@ -514,7 +625,7 @@ fn weak(pw: &str) -> bool {
 
 /// Every item's [`Searchable`].
 fn index(v: &Vault) -> HashMap<String, Searchable> {
-    let active = || v.data.entries.iter().filter(|e| e.state == onepassword::ItemState::Active);
+    let active = || v.data.entries.iter().filter(|e| e.state == ItemState::Active);
     // (Which attached files are here: a folder's names, read once.)
     let kept = v.kept_files();
     let mut uses: HashMap<&str, usize> = HashMap::new();
@@ -590,9 +701,10 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
     let mut written: HashMap<std::path::PathBuf, u64> = HashMap::new();
     let mut closed_open = false;
     let mut copies_due = false;
+    let answered: RefCell<Option<Answered>> = RefCell::default();
     loop {
         if std::mem::take(&mut copies_due)
-            && let Some(v) = vault.as_ref().filter(|v| !v.is_shared())
+            && let Some(v) = vault.as_ref().filter(|v| !v.is_shared() && !v.unwritten())
         {
             v.write_copies(&mut written);
         }
@@ -604,6 +716,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
         }
         queue.extend(rx.try_iter());
         let Some((gen_of_job, job)) = queue.pop_front() else { continue };
+        let sending = applying;
         // An approved send holds the file lock until it writes its
         // receipt. Defer an open, never Close, and discard stale replies.
         if matches!(job, Job::SyncDone(_)) {
@@ -633,8 +746,8 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
         if vault.as_ref().is_some_and(Vault::is_shared)
             && matches!(
                 job,
-                Job::Create(..)
-                    | Job::Put(..)
+                Job::Create { .. }
+                    | Job::Put { .. }
                     | Job::ArchiveItems { .. }
                     | Job::UnarchiveItems { .. }
                     | Job::MoveItems { .. }
@@ -657,6 +770,9 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
             continue;
         }
         let reply = |reply: Reply| {
+            if let Some(answer) = Answered::by(&reply) {
+                answered.replace(Some(answer));
+            }
             if fresh() {
                 proxy.send(FromStore { generation: gen_of_job, reply });
             }
@@ -666,6 +782,23 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                 incoming.reply(response);
             }
         };
+        // After a write that failed, what is kept is read again first, for
+        // every job that reads or changes what is here.
+        let apart = matches!(job, Job::End | Job::Cleanup | Job::Open(_) | Job::DraftTaken | Job::Carry(_) | Job::Resume(_) | Job::Close { .. } | Job::Reset | Job::AnnounceUnlock | Job::Decline);
+        if let Some(v) = vault.as_mut().filter(|_| !apart) {
+            match v.recover(sending) {
+                Ok(false) => {}
+                Ok(true) => {
+                    copies_due = true;
+                    refresh(v, &reply);
+                }
+                Err(e) => {
+                    syncing &= !matches!(job, Job::Planned(_) | Job::SyncDone(_));
+                    refuse(job, &e, v.pending(), &reply, &answer);
+                    continue;
+                }
+            }
+        }
         match job {
             Job::End => return,
             Job::Cleanup => {
@@ -705,8 +838,8 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                         }
                     }
                 };
+                let draft = if matches!(opened.1, Reply::Opened(_)) { session.draft(&opened.0, generation) } else { None };
                 if fresh() {
-                    let draft = if matches!(opened.1, Reply::Opened(_)) { session.draft.as_ref().and_then(|d| d.restore(&opened.0, generation)) } else { None };
                     reply(opened.1);
                     load(&opened.0, &reply, draft);
                     vault = Some(opened.0);
@@ -736,11 +869,21 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                 }
                 continue;
             }
-            Job::Close { forget, draft } => {
-                closed_open = vault.is_some() && !forget;
-                if let (Some(editor), Some(v)) = (draft, &vault) {
-                    session.draft = crate::vault::draft::Draft::seal(v, gen_of_job, &editor);
+            Job::Close { forget, mut draft } => {
+                let answered = answered.take();
+                if let (Some(editor), Some(v)) = (&mut draft, &vault) {
+                    if let Some(save) = next_save(editor, answered, &v.renamed) {
+                        queue.push_front((gen_of_job, Job::Close { forget, draft }));
+                        // (Asked for before the lock, so nothing of it is told
+                        // to the app after that.)
+                        queue.push_front((generation, save));
+                        continue;
+                    }
+                    if editor.changed() {
+                        session.draft = crate::vault::draft::Draft::seal(v, gen_of_job, editor);
+                    }
                 }
+                closed_open = vault.is_some() && !forget;
                 generation = gen_of_job;
                 waiting = None;
                 syncing = false;
@@ -761,6 +904,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                 if done.is_ok() {
                     vault = None;
                     session = session::Session::default();
+                    answered.take();
                 }
                 match done {
                     Ok(()) => reply(Reply::Reset),
@@ -905,23 +1049,49 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                     }
                 }
             }
-            Job::Create(params, tag) => match v.create(&params) {
+            Job::Create { params, editor, tag } => match v.create(&params) {
                 Ok(i) => {
-                    reply(Reply::Saved { item: Box::new(i), created: true, tag });
+                    reply(Reply::Saved { item: Box::new(i), created: true, state: ItemState::Active, editor, tag });
                     reply(Reply::Index(index(v)));
                 }
-                Err(e) => reply(Reply::Error(olo_kit::tr!("Couldn’t save “{}”: {}", params.title, describe(&e)))),
+                Err(e) => reply(not_saved(editor, &params.title, &e)),
             },
-            Job::Put(item, tag) => match v.put(&item) {
-                Ok(i) => {
-                    if i.id != item.id {
-                        reply(Reply::Renamed { old: item.id.clone(), new: i.id.clone() });
+            Job::Put { base, item, editor, tag } => {
+                let now = match (v.get(&item.vault_id, &item.id), editor) {
+                    (Ok(now), _) => now,
+                    (Err(_), Some(editor)) => {
+                        reply(Reply::Stale { editor, now: None });
+                        continue;
                     }
-                    reply(Reply::Saved { item: Box::new(i), created: false, tag });
-                    reply(Reply::Index(index(v)));
+                    (Err(e), None) => {
+                        reply(not_saved(None, &item.title, &e));
+                        continue;
+                    }
+                };
+                let item = match editor {
+                    Some(editor) => match crate::edit::merged(&base, &item, &now) {
+                        Some(item) => item,
+                        None => {
+                            reply(Reply::Stale { editor, now: Some(Box::new(now)) });
+                            continue;
+                        }
+                    },
+                    None => crate::edit::undone(&base, &item, &now),
+                };
+                match v.put(&item) {
+                    Ok(i) => {
+                        if i.id != item.id {
+                            reply(Reply::Renamed { old: item.id.clone(), new: i.id.clone() });
+                        }
+                        let state = v.state(&i.id);
+                        // (To go back to: the item this one took the place of.)
+                        let tag = tag.map(|t| Tag { before: Some(Box::new(now)), ..t });
+                        reply(Reply::Saved { item: Box::new(i), created: false, state, editor, tag });
+                        reply(Reply::Index(index(v)));
+                    }
+                    Err(e) => reply(not_saved(editor, &item.title, &e)),
                 }
-                Err(e) => reply(Reply::Error(olo_kit::tr!("Couldn’t save “{}”: {}", item.title, describe(&e)))),
-            },
+            }
             Job::ArchiveItems { ids, tag } => {
                 let titles: HashMap<String, String> = v.data.entries.iter().map(|e| (e.item.id.clone(), e.item.title.clone())).collect();
                 match v.archive_items(&ids) {
@@ -1138,7 +1308,7 @@ fn op_change(v: &mut Vault, query: &CliQuery, reply: &impl Fn(Reply)) -> Respons
         Done::Nothing => return Response::Cli { json },
         Done::Made(item) => {
             let name = olo_kit::tr!("op’s New “{}”", item.title);
-            reply(Reply::OpSaved { item, created: true, state: onepassword::ItemState::Active, tag: tag(name, None) });
+            reply(Reply::OpSaved { item, created: true, state: ItemState::Active, tag: tag(name, None) });
         }
         Done::Changed { item, was, state } => {
             if item.id != was.id {
@@ -1295,7 +1465,7 @@ fn otp_save(c: &mut Vault, request: &Request, item: Option<&(String, String)>, v
     match saved {
         Ok((item, created)) => {
             let title = item.title.clone();
-            reply(Reply::Saved { item: Box::new(item), created, tag: None });
+            reply(saved_for(c, item, created));
             Response::Saved { title, updated: !created }
         }
         Err(e) => error(&e),
@@ -1316,7 +1486,7 @@ fn keychain(c: &mut Vault, request: &Request, candidates: &[(String, String)], v
             params.notes = Some(note.clone());
             match c.create(&params) {
                 Ok(item) => {
-                    reply(Reply::Saved { item: Box::new(item), created: true, tag: None });
+                    reply(saved_for(c, item, true));
                     Response::Saved { title: title.clone(), updated: false }
                 }
                 Err(e) => error(&e),
@@ -1450,7 +1620,7 @@ fn keychain(c: &mut Vault, request: &Request, candidates: &[(String, String)], v
                 return match c.put(&item) {
                     Ok(saved) => {
                         let title = saved.title.clone();
-                        reply(Reply::Saved { item: Box::new(saved), created: false, tag: None });
+                        reply(saved_for(c, saved, false));
                         Response::Saved { title, updated: true }
                     }
                     Err(e) => error(&e),
@@ -1463,7 +1633,7 @@ fn keychain(c: &mut Vault, request: &Request, candidates: &[(String, String)], v
             match c.create(&params) {
                 Ok(item) => {
                     let title = item.title.clone();
-                    reply(Reply::Saved { item: Box::new(item), created: true, tag: None });
+                    reply(saved_for(c, item, true));
                     Response::Saved { title, updated: false }
                 }
                 Err(e) => error(&e),
@@ -1532,7 +1702,7 @@ fn keychain(c: &mut Vault, request: &Request, candidates: &[(String, String)], v
             match saved {
                 Ok((item, created)) => {
                     let title = item.title.clone();
-                    reply(Reply::Saved { item: Box::new(item), created, tag: None });
+                    reply(saved_for(c, item, created));
                     let auth_data = new.auth_data(rp_id);
                     Response::PasskeyCreated {
                         title,
@@ -1616,7 +1786,7 @@ fn shares(c: &Vault) -> Response {
         .data
         .entries
         .iter()
-        .filter(|e| e.state == onepassword::ItemState::Active)
+        .filter(|e| e.state == ItemState::Active)
         .map(|e| {
             let i = &e.item;
             let subtitle = i.username().filter(|u| !u.is_empty()).map(str::to_owned).or_else(|| i.websites.first().and_then(|w| olo_keychain::host(&w.url))).unwrap_or_default();

@@ -1,0 +1,97 @@
+app Mixer {
+    title "Mixer"
+    icon "sound"
+
+    keep saved = Mix() "The last mix you saved"
+    state current = Mix()
+
+    on open for line mixer.save { current = saved }
+
+    action preset(index: Int) for line mixer.presets {
+        let levels = match index {
+            1 => Mix(preset: 1, voice: 20, music: 90, effects: 40)
+            2 => Mix(preset: 2, voice: 65, music: 50, effects: 80)
+            _ => Mix()
+        }
+        current.preset = levels.preset
+        current.voice = levels.voice
+        current.music = levels.music
+        current.effects = levels.effects
+    }
+
+    fn output(left: Bool) -> Int for line mixer.levels {
+        if current.muted { return 0 }
+        let center = 2 * current.voice + current.music + current.effects
+        if current.mono { return (2 * center + current.music + current.effects) / 10 }
+        let side = if left { current.music } else { current.effects }
+        (center + side) / 5
+    }
+
+    view for lines mixer.presets, mixer.levels, mixer.save {
+        Panel(density: .compact) {
+            Toolbar() {
+                Choices(["Speech", "Music", "Film"], current.preset, subjects: [.voice, .music, .film], name: "Preset", id: "preset",
+                    change: i => preset(i))
+                Space()
+                Switch(current.muted, label: "Mute", id: "mute", change: on => current.muted = on)
+            }
+            ItemList(id: "channels", name: "Channels") {
+                Form() {
+                    Toolbar(subject: .voice) {
+                        Slider(current.voice, name: "Voice", id: "voice", from: 0, to: 100, step: 1,
+                            change: n => current.voice = n.round())
+                        Text("{current.voice}%", name: "Voice level", id: "voice-level", digits: true)
+                    }
+                    Toolbar(subject: .music) {
+                        Slider(current.music, name: "Music", id: "music", from: 0, to: 100, step: 1,
+                            change: n => current.music = n.round())
+                        Text("{current.music}%", name: "Music level", id: "music-level", digits: true)
+                    }
+                    Toolbar(subject: .effects) {
+                        Slider(current.effects, name: "Effects", id: "effects", from: 0, to: 100, step: 1,
+                            change: n => current.effects = n.round())
+                        Text("{current.effects}%", name: "Effects level", id: "effects-level", digits: true)
+                    }
+                }
+                ListItem() {
+                    Text("Simulated mix", id: "simulation", style: .caption)
+                    if current == saved {
+                        Text("Saved", id: "saved", style: .caption)
+                    } else {
+                        Text("Unsaved", id: "unsaved", style: .caption)
+                    }
+                }
+            }
+            Form(labels: .above) {
+                FieldRow() {
+                    Toolbar() {
+                        let left = output(true)
+                        Bar(audio: true, share: left / 100.0, name: "Left", id: "left")
+                        Text("{left}%", name: "Left output", id: "left-output", style: .figure)
+                    }
+                    Toolbar() {
+                        let right = output(false)
+                        Bar(audio: true, share: right / 100.0, name: "Right", id: "right")
+                        Text("{right}%", name: "Right output", id: "right-output", style: .figure)
+                    }
+                }
+            }
+            ActionBar() {
+                Switch(current.mono, label: "Mono", id: "mono", change: on => current.mono = on)
+                Space()
+                Button("Reset", id: "reset", disabled: current == Mix(), press: () => current = Mix())
+                Button("Restore", id: "restore", disabled: current == saved, press: () => current = saved)
+                Button("Save", id: "save", kind: .main, disabled: current == saved, press: () => saved = current)
+            }
+        }
+    }
+}
+
+record Mix {
+    preset: Int = 0
+    voice: Int = 80
+    music: Int = 30
+    effects: Int = 10
+    mono: Bool = false
+    muted: Bool = false
+}

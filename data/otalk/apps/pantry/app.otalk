@@ -1,0 +1,175 @@
+app Pantry {
+    title "Pantry"
+    icon "otalk-pantry"
+
+    let fractions = ["", "1/8", "1/4", "3/8", "1/2", "5/8", "3/4", "7/8"]
+    let recipes = cookbook()
+
+    keep chosen: Map<Text, Bool> "Recipes on your shopping list"
+    keep sizes: Map<Text, Int> "Serving counts you changed"
+    keep onHand: Map<Text, Int> "How much of each ingredient you checked off"
+    keep current = "" "The last recipe you used"
+
+    state browsing = plannedRecipes().is_empty
+    state cooking = false
+    state confirming = false
+
+    on key(k) for line pantry.reset {
+        if k.name == "Escape" { confirming = false }
+    }
+
+    on updated for line pantry.shopping {
+        // A layer can hide every checked recipe. Keep the selections for Undo.
+        if !cooking && !chosen.is_empty && plannedRecipes().is_empty { browsing = true }
+    }
+
+    view for lines pantry.recipes, pantry.shopping {
+        let items = shoppingList()
+        let checked = items.count(item => stock(item) >= item.eighths)
+        Workspace(balance: .even, density: .compact) {
+            if recipes.is_empty {
+                EmptyState() {
+                    Text("No recipes", id: "empty-book", style: .title)
+                    Text("Use “Change App” to add a recipe or undo the last edit.", id: "empty-book-help")
+                }
+            } else if confirming {
+                Confirmation("Reset Pantry?", "Reset", id: "confirm-reset", cancel_label: "Cancel",
+                    detail: "This clears your list and checkmarks. Each recipe returns to its original serving count.",
+                    accept: () => reset(), cancel: () => confirming = false)
+            } else {
+                toolbar(checked, items.count)
+                Pane(.navigator, active: browsing) {
+                    recipeList()
+                }
+                Pane(.detail) {
+                    if cooking {
+                        recipeCard()
+                    } else {
+                        shopping(items, checked)
+                    }
+                }
+            }
+        }
+    }
+}
+
+action choose(recipe: Recipe, include: Bool) for line pantry.shopping {
+    if include { chosen[recipe.key] = true } else { chosen.remove(recipe.key) }
+    current = recipe.key
+    browsing = true
+}
+
+action setServings(recipe: Recipe, count: Int) for line pantry.scale {
+    if count == recipe.serves { sizes.remove(recipe.key) } else { sizes[recipe.key] = count }
+    current = recipe.key
+    browsing = true
+}
+
+action checkOff(item: Amount, have: Bool) for line pantry.check {
+    let key = itemKey(item.food)
+    if have { onHand[key] = item.eighths } else { onHand.remove(key) }
+    browsing = false
+}
+
+action reset() for line pantry.reset {
+    chosen.clear()
+    sizes.clear()
+    onHand.clear()
+    current = ""
+    browsing = true
+    cooking = false
+    confirming = false
+}
+
+view toolbar(checked: Int, total: Int) for lines pantry.check, pantry.reset {
+    Toolbar() {
+        if browsing {
+            Button("Shopping List", id: "show-list", kind: .navigate, short: "List",
+                press: () => { browsing = false; cooking = false })
+        } else {
+            Button("Recipes", id: "show-recipes", kind: .navigate,
+                press: () => { browsing = true; cooking = false })
+        }
+        if total == 0 {
+            Text("No recipes selected", name: "Progress", id: "no-recipes")
+        } else {
+            Text("{checked} of {total} checked", name: "Progress", id: "progress")
+        }
+        Button("Reset", id: "reset", disabled: chosen.is_empty && sizes.is_empty && onHand.is_empty,
+            press: () => confirming = true)
+    }
+}
+
+view recipeList() for lines pantry.recipes, pantry.scale, pantry.shopping {
+    ListItem() {
+        Text("Recipes", style: .heading, id: "recipes-title")
+        Text("Servings", style: .heading, id: "servings-title")
+    }
+    ItemList(id: "recipes", name: "Recipes") {
+        for recipe in recipes {
+            ListItem(id: "row-{recipe.key}") {
+                Check(chosen.contains(recipe.key), label: recipe.name, id: "recipe-{recipe.key}",
+                    change: include => choose(recipe, include))
+                Stepper(servings(recipe), from: 1, to: 12, id: "servings-{recipe.key}",
+                    name: "Servings of {recipe.name}", change: n => setServings(recipe, n))
+            }
+        }
+    }
+    ActionBar() {
+        Button("View Recipe", id: "view-recipe", disabled: cooking && window.wide,
+            press: () => { cooking = true; browsing = false })
+    }
+}
+
+view recipeCard() for lines pantry.recipes, pantry.scale {
+    let fallback = recipes.position(recipe => chosen.contains(recipe.key)) ?? 0
+    let index = recipes.position(recipe => recipe.key == current) ?? fallback
+    let recipe = recipes[index]
+    Toolbar() {
+        Choices(recipes.map(r => r.name), index, presentation: .menu, name: "Recipe", id: "recipe-picker",
+            change: i => { current = recipes[i].key; browsing = false })
+        Text("{recipe.minutes} min", name: "Time", id: "time")
+    }
+    ItemList(id: "ingredients-{recipe.key}", name: "Recipe ingredients") {
+        Text(plural(servings(recipe), "serving", "servings"), style: .heading, id: "yield", name: "Servings")
+        for item in scaled([recipe]) {
+            ListItem(id: "part-{itemKey(item.food)}") {
+                Text(item.food.name)
+                Text(quantity(item.food, item.eighths), digits: true, id: "measure-{itemKey(item.food)}",
+                    name: "{item.food.name} for {recipe.name}")
+            }
+        }
+        Text("Directions", id: "directions", style: .heading)
+        Text(recipe.method, id: "method", name: "Method", lines: 10)
+    }
+    ActionBar() {
+        Button("Shopping List", id: "back-to-list", press: () => { cooking = false; browsing = false })
+    }
+}
+
+view shopping(items: List<Amount>, checked: Int) for lines pantry.shopping, pantry.check {
+    ListItem() {
+        if checked == items.count && checked > 0 {
+            Text("Nothing left to buy", id: "complete", style: .heading)
+        } else {
+            Text("Shopping List", id: "shopping-title", style: .heading)
+        }
+    }
+    ItemList(id: "shopping", name: "Shopping list") {
+        if items.is_empty {
+            EmptyState() {
+                Text("Choose a recipe to start your list.", id: "empty", style: .heading)
+            }
+        }
+        for item in items {
+            let key = itemKey(item.food)
+            let have = stock(item)
+            let ready = have >= item.eighths
+            ListItem(id: "item-{key}") {
+                Check(ready, label: item.food.name, id: "have-{key}", change: on => checkOff(item, on))
+                Text(shoppingAmount(item, have), id: "amount-{key}", name: "{item.food.name} amount",
+                    digits: ready || have == 0, lines: 3, align: .end)
+            }
+        }
+    }
+}

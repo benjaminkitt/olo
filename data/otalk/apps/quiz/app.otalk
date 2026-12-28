@@ -1,0 +1,89 @@
+app Quiz {
+    title "Quiz"
+    icon "otalk-cards"
+
+    state queue: List<Card> = deck()
+    state learned: List<Card> = []
+    state revealed = false
+
+    view for lines quiz.reveal, quiz.review, quiz.restart {
+        let total = queue.count + learned.count
+        Panel(density: .compact) {
+            Toolbar() {
+                Bar(steps: if total >= 2 && total <= 64 { total } else { none },
+                    share: 1.0 * learned.count / max(1, total), name: "Spanish phrases", id: "deck")
+                Text("{learned.count} of {total} remembered", name: "Progress", id: "progress")
+            }
+            EmptyState(subject: .study) {
+                if let card = queue.first {
+                    Text(card.prompt, style: .title, name: "Prompt", id: "prompt")
+                    if revealed {
+                        Text(card.answer, style: .title, name: "Answer", id: "answer")
+                    } else {
+                        Text("How do you say this in Spanish?", id: "hint")
+                    }
+                } else {
+                    Text("All {total.words} remembered", style: .title, name: "Completion", id: "complete")
+                    Text("Choose Restart to practice again.", id: "repeat")
+                }
+            }
+            ActionBar() {
+                Button("Restart", id: "restart", press: () => startOver())
+                Space()
+                if !queue.is_empty {
+                    if revealed {
+                        Button("Again", id: "again", tip: "Move this card to the back.", press: () => reviewCard(false))
+                        Button("Remembered", id: "remembered", kind: .main, press: () => reviewCard(true))
+                    } else {
+                        Button("Reveal", id: "reveal", kind: .main, press: () => revealed = true)
+                    }
+                }
+            }
+            ItemList(id: "cards", name: "Study cards") {
+                if queue.count > 1 {
+                    Text("Up next", style: .heading, id: "up-next")
+                    for card in queue.drop(1) {
+                        ListItem(state: .normal) { Text(card.prompt) }
+                    }
+                }
+                if !learned.is_empty {
+                    Text("Reviewed", style: .heading, id: "reviewed")
+                    for card in learned {
+                        ListItem(state: .complete) {
+                            Text(card.prompt)
+                            Text(card.answer, emphasis: true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+record Card { prompt: Text, answer: Text }
+
+// @id phrases
+fn deck() -> List<Card> for line quiz.reveal {
+    [
+        Card(prompt: "Good morning", answer: "Buenos días"),
+        Card(prompt: "Please", answer: "Por favor"),
+        Card(prompt: "Thank you", answer: "Gracias"),
+        Card(prompt: "You’re welcome", answer: "De nada"),
+        Card(prompt: "Good night", answer: "Buenas noches"),
+        Card(prompt: "See you tomorrow", answer: "Hasta mañana")
+    ]
+}
+// @end
+
+action reviewCard(known: Bool) for line quiz.review {
+    if !revealed || queue.is_empty { return }
+    let card = queue.remove(at: 0)
+    if known { learned.add(card) } else { queue.add(card) }
+    revealed = false
+}
+
+action startOver() for line quiz.restart {
+    queue = deck()
+    learned = []
+    revealed = false
+}

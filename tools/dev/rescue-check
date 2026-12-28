@@ -3,8 +3,9 @@
 
   rescue-check
 
-Release builds (`cargo build --release -p app_server -p olo-rescue -p
-olo-session -p olo-styled-edit`). Checks, exiting 1 on a mismatch:
+Set CARGO_TARGET_DIR and TSESSION_PROFILE to the build with olo-app-server,
+olo-rescue, olo-session, olo-styled-edit, olo-bus and olo-lock. The profile
+defaults to release. Each run has its own desktop under TMPDIR.
 
   the keys    Ctrl+Shift+Super+Delete (and Backspace) from a window that
               has the keyboard: Rescue on, the window put away, Rescue's
@@ -27,28 +28,75 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TSESSION = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
 NAME = "rescuec"
-OUT = "/var/tmp/olo-rescue-check"
 CHORD = ["29", "42", "125", "111"]
 failures = []
 
 
-def ts(*args):
-    env = dict(os.environ, TSESSION_PROFILE="release")
+def preflight():
+    target = os.environ.get("TSESSION_TARGET") or os.environ.get("CARGO_TARGET_DIR") or os.path.join(ROOT, "target")
+    folder = os.path.join(target, os.environ.get("TSESSION_PROFILE", "release"))
+    for app in ("olo-rescue", "olo-lock"):
+        path = os.path.join(folder, app)
+        if not os.path.isfile(path) or not os.access(path, os.X_OK):
+            sys.exit(f"rescue-check: build {app} first. No executable at {path}")
+
+
+def ts(*args, timeout=None):
+    env = dict(os.environ, TSESSION_TREE_ONLY="1")
+    env.setdefault("TSESSION_PROFILE", "release")
     for k in ("WAYLAND_DISPLAY", "OLO_SOCKET", "OLO_SESSION", "OLO_SESSION_PID"):
         env.pop(k, None)
-    return subprocess.run(TSESSION + list(args), capture_output=True, text=True, env=env)
+    result = subprocess.run(TSESSION + list(args), capture_output=True, text=True, env=env, timeout=timeout)
+    if result.returncode and args[0] in ("start", "run", "reload"):
+        sys.exit(f"rescue-check: tsession {args[0]} exited with {result.returncode}\n{result.stdout}{result.stderr}")
+    return result
 
 
-def ipc(req):
-    out = ts("ipc", NAME, json.dumps(req)).stdout.strip()
+def stop():
+    result = ts("stop", NAME)
+    if result.returncode:
+        print(f"rescue-check: tsession stop exited with {result.returncode}\n{result.stdout}{result.stderr}", file=sys.stderr)
+        failures.append("tsession stop")
+        return False
+    return True
+
+
+def wait_for(probe, seconds=30):
+    deadline = time.monotonic() + seconds
+    while (left := deadline - time.monotonic()) > 0:
+        if result := probe(left):
+            return result
+        time.sleep(min(0.1, left))
+    return None
+
+
+def server_pid(session, previous=None):
+    # The session owns the listening socket across reloads. Check its child.
     try:
-        return json.loads(out.replace("'", '"')) if out else {}
-    except json.JSONDecodeError:
+        children = Path(f"/proc/{session}/task/{session}/children").read_text().split()
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    for child in children:
+        try:
+            if child != previous and Path(f"/proc/{child}/comm").read_text() == "olo-app-server\n":
+                return child
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    return None
+
+
+def ipc(req, timeout=10):
+    try:
+        out = ts("ipc", NAME, json.dumps(req), timeout=timeout).stdout
+        return json.loads(out) or {}
+    except (json.JSONDecodeError, subprocess.TimeoutExpired):
         return {}
 
 
@@ -58,73 +106,81 @@ def check(ok, what):
         failures.append(what)
 
 
-def rescue_on():
-    return ipc({"type": "power_status"}).get("status", {}).get("rescue")
+def power(timeout=10):
+    return ipc({"type": "power_status"}, timeout=timeout).get("status", {})
 
 
-def windows():
-    return [(w["app_id"], w.get("workspace")) for w in ipc({"type": "list_windows"}).get("windows", [])]
+def windows(timeout=10):
+    return {w["app_id"]: w.get("workspace") for w in ipc({"type": "list_windows"}, timeout=timeout).get("windows", [])}
 
 
-def review():
-    out = ts("review", NAME, "--all").stdout
-    rescue = [l for l in out.splitlines() if l.startswith("Olo Rescue")]
-    return rescue, all("0 findings" in l for l in rescue) and "nothing found" in out
+def review(displays):
+    def ready(left):
+        try:
+            out = ts("review", NAME, "--all", timeout=left).stdout
+        except subprocess.TimeoutExpired:
+            return None
+        rescue = [line for line in out.splitlines() if line.startswith("Olo Rescue")]
+        if len(rescue) >= displays:
+            return rescue, "nothing found" in out
+    return wait_for(ready) or ([], False)
 
 
 def start(screens, session=False):
-    ts("stop", NAME)
+    if not stop():
+        sys.exit(1)
     ts("start", NAME, screens, *(["--session"] if session else []), "--owner", str(os.getpid()))
     ts("run", NAME, "olo-styled-edit")
-    time.sleep(2.5)
+    deadline = time.monotonic() + 30
+    while (left := deadline - time.monotonic()) > 0:
+        for w in ipc({"type": "list_windows"}, timeout=left).get("windows", []):
+            content = w.get("content") or {}
+            if w["app_id"] == "olo.styled-edit" and w.get("focused") and content.get("width", 0) > 0 and content.get("height", 0) > 0:
+                return
+        time.sleep(0.1)
+    sys.exit("rescue-check: StyledEdit didn't show a focused window within 30 seconds")
 
 
 def main():
-    os.makedirs(OUT, exist_ok=True)
+    preflight()
+    desk = os.path.join(os.environ["TSESSION_DIR"], "desks", NAME)
     try:
         print("one display, 2560×1600:")
         start("2560x1600")
         ipc({"type": "configure_output", "name": "HEADLESS-1", "config": {"scale": 1.5}})
         ts("key", NAME, *CHORD)
-        time.sleep(3)
-        check(rescue_on() is True, "the keys: Rescue on")
-        ws = dict(windows())
+        check(wait_for(lambda left: power(left).get("rescue")), "the keys: Rescue on")
+        rescue, clean = review(1)
+        ws = windows()
         check(ws.get("olo.styled-edit") == 0, f"the window put away, on its workspace: {ws}")
-        shot = os.path.join(OUT, "typed")
-        if os.path.exists(shot):
-            os.remove(shot)
-        ts("type", NAME, f"touch {shot}")
+        shot = os.path.join(desk, "home", "typed")
+        ts("type", NAME, "touch typed")
         ts("key", NAME, "28")
-        time.sleep(1)
-        check(os.path.exists(shot), "its shell has the keyboard at once")
-        rescue, clean = review()
+        check(wait_for(lambda _: os.path.exists(shot)), "its shell has the keyboard at once")
         check(rescue == ["Olo Rescue (1280×800 at 2×): 0 findings"], f"at 2× (its own, 1.5× set): {rescue}")
         check(clean, "the layout review finds nothing")
         # Leave Rescue, as clicked (its button, top right).
         ts("click", NAME, "1225", "26")
-        time.sleep(2)
-        check(rescue_on() is False, "Leave Rescue: off")
+        check(wait_for(lambda left: power(left).get("rescue") is False), "Leave Rescue: off")
         outputs = ipc({"type": "outputs"}).get("outputs", [])
         check([o["scale"] for o in outputs] == [1.5], f"the display's own scale back: {[o['scale'] for o in outputs]}")
-        check(dict(windows()).get("olo.styled-edit") == 0, "the window back")
+        check(windows().get("olo.styled-edit") == 0, "the window back")
 
         print("locked:")
         ipc({"type": "lock"})
-        time.sleep(2)
+        check(wait_for(lambda left: power(left).get("locked")), "the screen locked")
         ts("key", NAME, *CHORD)
-        time.sleep(2)
-        st = ipc({"type": "power_status"}).get("status", {})
-        check(st.get("locked") and st.get("rescue"), "the keys while locked: Rescue's displays")
-        log = open(os.path.join("/var/tmp/olo-dev", NAME, "app_server.log")).read()
+        check(wait_for(lambda left: (st := power(left)).get("locked") and st.get("rescue")), "the keys while locked: Rescue's displays")
+        with open(os.path.join(desk, "app_server.log")) as f:
+            log = f.read()
         check(log.count("olo-rescue started") == 1, "nothing of Rescue's over the lock")
         ipc({"type": "rescue", "on": False})
 
         print("two displays, 1920×1080 and 2560×1440:")
         start("1920x1080,2560x1440")
         ts("key", NAME, "29", "42", "126", "14")
-        time.sleep(3)
-        check(rescue_on() is True, "the keys (right Super, Backspace): Rescue on")
-        rescue, clean = review()
+        check(wait_for(lambda left: power(left).get("rescue")), "the keys (right Super, Backspace): Rescue on")
+        rescue, clean = review(2)
         check(sorted(rescue) == ["Olo Rescue (1707×960 at 1.5×): 0 findings", "Olo Rescue (1920×1080 at 1×): 0 findings"], f"each display at its own scale: {rescue}")
         check(clean, "the layout review finds nothing")
         ipc({"type": "rescue", "on": False})
@@ -133,19 +189,27 @@ def main():
         start("2560x1600", session=True)
         ipc({"type": "switch_workspace", "index": 1})
         ipc({"type": "rescue", "on": True})
-        time.sleep(2)
+        if not wait_for(lambda left: power(left).get("rescue")):
+            sys.exit("rescue-check: Rescue did not start before reload")
+        with open(os.path.join(desk, "env.json")) as env:
+            session = int(json.load(env)["OLO_SESSION_PID"])
+        old = server_pid(session)
+        if not old:
+            sys.exit("rescue-check: olo-session had no app_server child")
         ts("reload", NAME)
-        time.sleep(6)
-        check(rescue_on() is True, "still in Rescue after the restart")
-        check(dict(windows()).get("olo.styled-edit") == 0, "the window still put away")
+        new = wait_for(lambda _: server_pid(session, old))
+        if not new:
+            sys.exit(f"rescue-check: app_server {old} did not restart")
+        check(wait_for(lambda left: power(left).get("rescue")), f"still in Rescue after app_server restarted ({old} to {new})")
+        check(wait_for(lambda left: windows(left).get("olo.styled-edit") == 0), "the window still put away")
         ipc({"type": "rescue", "on": False})
-        time.sleep(1.5)
-        current = ipc({"type": "workspaces"}).get("current")
-        check(current == 1, f"leaving: the workspace it showed before ({current})")
+        check(wait_for(lambda left: ipc({"type": "workspaces"}, timeout=left).get("current") == 1), "leaving returns to workspace 1")
     finally:
-        if rescue_on():
-            ipc({"type": "rescue", "on": False})
-        ts("stop", NAME)
+        try:
+            if power().get("rescue"):
+                ipc({"type": "rescue", "on": False})
+        finally:
+            stop()
     if failures:
         print(f"{len(failures)} mismatched: {', '.join(failures)}")
         sys.exit(1)
@@ -153,4 +217,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if not os.environ.get("TMPDIR"):
+        sys.exit("rescue-check: set TMPDIR to a folder on disk")
+    with tempfile.TemporaryDirectory(prefix="rc-", dir=os.environ["TMPDIR"]) as scratch:
+        os.environ["TSESSION_DIR"] = os.path.abspath(scratch)
+        main()

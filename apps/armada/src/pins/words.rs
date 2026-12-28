@@ -155,7 +155,7 @@ impl PinsPane {
             view.update(cx, |v, _| v.reveal_in(&scroll));
             self.link_views.insert(key.clone(), view);
         }
-        let link = LinkLook { dim: look.dim, bold: look.bold, mono: look.mono, size: Some(look.size(self.set)), ink: look.ink, surface: look.surface, width };
+        let link = LinkLook { dim: look.dim, bold: look.bold, mono: look.mono, size: Some(look.size(self.set)), ink: look.ink, surface: look.surface, width, unlabelled: false };
         let view = &self.link_views[&key];
         view.update(cx, |v, cx| v.set(words, link, cx));
         view.element()
@@ -174,7 +174,7 @@ impl PinsPane {
                 WordsLink { range: link.range, target: target.into(), tip: tip.into(), kind, written: link.written }
             })
             .collect();
-        Words { text: linked.text, links, quiet: linked.sites }
+        Words { text: linked.text, links, quiet: linked.sites, code: Vec::new() }
     }
 
     /// Where a link to a place goes, in words: its section and its pin by their titles.
@@ -199,7 +199,7 @@ impl PinsPane {
 /// A web link's tip: where it opens, and under that the address as its agent wrote it, cut
 /// in its middle past 120 characters with its scheme and host whole, then its host in ASCII
 /// where it was written otherwise.
-fn web_tip(written: &str, host: &str, idn: bool) -> String {
+pub(crate) fn web_tip(written: &str, host: &str, idn: bool) -> String {
     let cut = olo_kit::links::cut_address(written, 24, |s: &str| s.chars().count() <= 120);
     let opens = olo_kit::words::tr("Opens in your browser");
     if idn { format!("{opens}\n{cut} ({host})") } else { format!("{opens}\n{cut}") }

@@ -130,8 +130,14 @@ SSH 키 1개
 1 extent
 1 익스텐트
 
+1 ended job it asked for: its record and its log
+이 에이전트가 요청한 끝난 작업 1개: 기록과 로그
+
 1 failed
 1개 실패
+
+1 file on its pins: it goes (the pins stay)
+이 에이전트의 핀에 있는 파일 1개: 삭제됩니다(핀은 남습니다)
 
 1 hour
 1시간
@@ -139,11 +145,17 @@ SSH 키 1개
 1 hour before
 1시간 전
 
+1 message it was never given, shown in Activity as not delivered
+이 에이전트가 받지 못한 메시지 1개. 활동에 전달되지 않음으로 표시됩니다
+
 1 minute
 1분
 
 1 needs you
 1개가 응답을 기다림
+
+1 of its pins stops updating itself: its source goes (the pin stays, as it is)
+이 에이전트의 핀 1개가 더 이상 스스로 업데이트되지 않습니다: 소스가 삭제됩니다(핀은 그대로 남습니다)
 
 1 request running
 실행 중인 요청 1건
@@ -288,6 +300,9 @@ SSH 키 1개
 
 256 MB a screen
 화면당 256 MB
+
+256-bit XChaCha20-Poly1305 + Argon2id across Passwords, Secrets, Token Manager, Preferences, and DiskBackup; SHA-512 release checksums.
+Passwords, Secrets, Token Manager, 환경설정, DiskBackup에서 256비트 XChaCha20-Poly1305와 Argon2id 사용. 릴리스 체크섬은 SHA-512.
 
 26 weeks
 26주
@@ -462,6 +477,9 @@ A battery kept full wears faster: for a computer that's mostly plugged in.
 
 A board's lanes are the list's sections, one for each stage of the work, and last what's done. Drag to-dos between them.
 목록의 각 섹션은 보드에서 작업 단계별 열로 표시됩니다. 마지막 열에는 완료한 할 일이 모입니다. 할 일을 다른 열로 드래그해 옮기세요.
+
+A browser policy explicitly sets PostQuantumKeyAgreementEnabled to false, downgrading HTTPS connections in Chrome/Chromium to classical X25519. Writing Olo's managed policy restores ML-KEM hybrid TLS key exchange.
+브라우저 정책이 PostQuantumKeyAgreementEnabled를 false로 설정해 Chrome/Chromium의 HTTPS 연결이 기존 X25519만 사용합니다. Olo의 관리 정책을 쓰면 ML-KEM 하이브리드 TLS 키 교환이 복원됩니다.
 
 A build of Olo is running. Olo upgrades once it finishes. Click to open Software Update.
 Olo 빌드가 진행 중입니다. 완료되면 Olo가 업그레이드됩니다. 클릭하여 소프트웨어 업데이트를 엽니다.
@@ -645,6 +663,9 @@ A program that asks for more may have as many as this host’s own settings give
 
 A project needs a folder on the host.
 프로젝트에는 호스트의 폴더가 필요합니다.
+
+A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
+이미 녹화 중입니다.\n\nOlo는 한 번에 하나만 녹화합니다. 다른 녹화를 시작하려면 먼저 ‘녹화…’ 메뉴에서 ‘녹음·녹화 중지’를 선택하세요.
 
 A red dot beside a window’s or a tab’s name says something there is unread.
 윈도우나 탭 이름 옆의 빨간 점은 거기에 읽지 않은 것이 있음을 알립니다.
@@ -958,6 +979,9 @@ Google 계정 추가…
 Add a Kind
 종류 추가
 
+Add a Receiver…
+수신기 추가…
+
 Add a Second Key
 두 번째 키 추가
 
@@ -1021,8 +1045,14 @@ Added By
 Added by a busy line
 회선 혼잡으로 늘어난 시간
 
+Added to menus
+메뉴에 추가됨
+
 Added turned off.
 꺼진 상태로 추가했습니다.
+
+Added {}.
+{} 기기를 추가했습니다.
 
 Added “{}” to the Vault.
 “{}”을(를) 금고에 추가했습니다.
@@ -1219,11 +1249,11 @@ Agents stop being able to read it from the Vault, and an SSH key in it stops sig
 Agree
 동의
 
-AirPlay
-AirPlay
+AirPlay & Chromecast
+AirPlay 및 Chromecast
 
-AirPlay Preferences…
-AirPlay 환경설정…
+AirPlay & Chromecast Preferences…
+AirPlay 및 Chromecast 환경설정…
 
 AirPlay Settings…
 AirPlay 설정…
@@ -1389,6 +1419,9 @@ Allow {} to add “{}” to {}?
 
 Allow {} to change “{}” in {}?
 {0}에서 {2}의 ‘{1}’을(를) 변경하도록 허용할까요?
+
+Allow {} to control this computer?
+{}에서 이 컴퓨터를 제어하도록 허용할까요?
 
 Allow {} to delete “{}” from {}?
 {0}에서 {2}의 ‘{1}’을(를) 삭제하도록 허용할까요?
@@ -1563,6 +1596,9 @@ Always light
 
 Always on Top
 항상 위
+
+An SSH key uses a weak legacy algorithm
+오래되고 약한 알고리즘을 쓰는 SSH 키가 있습니다
 
 An account can answer again.
 다시 응답할 수 있는 계정이 있습니다.
@@ -1848,6 +1884,9 @@ AppImages
 
 Appearance
 모양
+
+Apple AirPlay & AirPods BLE
+Apple AirPlay 및 AirPods(BLE)
 
 Apple {} GPU
 Apple {} GPU
@@ -3121,6 +3160,9 @@ Can’t sign in
 Cap unwritten data in memory
 메모리의 미기록 데이터 제한
 
+Caps Lock
+Caps Lock
+
 Caps Lock is another Control key
 Caps Lock을 Control 키로 사용
 
@@ -3222,6 +3264,12 @@ Changed both here and in 1Password: 1Password’s version replaces it here, and 
 
 Changed by {} {}
 {}이(가) {} 변경
+
+Changed elsewhere to “{}”.
+다른 곳에서 ‘{}’(으)로 변경되었습니다.
+
+Changed elsewhere while you were editing.
+편집하는 동안 다른 곳에서 변경되었습니다.
 
 Changed elsewhere: Cancel to see it.
 다른 곳에서 변경됨: 취소하면 볼 수 있습니다.
@@ -3514,6 +3562,9 @@ dnf 외부에서 선택됨
 Chosen: {} takes it up at its next start.
 선택됨: {}은(는) 다음 시작 시 이 대화를 이어갑니다.
 
+Chrome Extensions (CRX3) & Telegram
+Chrome 확장 프로그램(CRX3) 및 Telegram
+
 Chrome Olo Starts
 Olo가 실행하는 Chrome
 
@@ -3535,6 +3586,12 @@ Chrome을 호스트에 설치하지 못했습니다. 화면은 Chrome 없이도 
 Chrome holds it, as it may be harmful: keep it or delete it in Chrome’s Downloads.
 유해할 수 있어 Chrome이 보류했습니다. Chrome의 다운로드에서 보관하거나 삭제하세요.
 
+Chrome/Chromium already negotiates ML-KEM hybrid TLS by default; installing Olo's managed policy locks PostQuantumKeyAgreementEnabled on so it cannot silently turn off if an experiment flag resets.
+Chrome/Chromium은 이미 기본으로 ML-KEM 하이브리드 TLS를 사용합니다. Olo의 관리 정책은 PostQuantumKeyAgreementEnabled를 고정하므로 실험 플래그가 초기화되어도 꺼지지 않습니다.
+
+Chrome/Chromium post-quantum TLS policy isn't locked on
+Chrome/Chromium의 양자 내성 TLS가 켜진 상태로 고정되어 있지 않습니다
+
 Chrome: Bookmarks and History
 Chrome: 북마크 및 기록
 
@@ -3549,6 +3606,9 @@ Chrome: 탭 및 창
 
 Chrome: View
 Chrome: 보기
+
+Chromecast
+Chromecast
 
 City or region
 도시 또는 지역
@@ -3597,6 +3657,9 @@ Claude Code and Codex use their own sign-ins while it’s off. Nothing is resta
 
 Clean Up
 정리
+
+Clean Up All
+모두 정리
 
 Clean Up Microphone Sound
 마이크 소음 제거
@@ -4459,6 +4522,9 @@ Couldn’t Paste the Picture
 Couldn’t Read Project
 프로젝트를 읽을 수 없습니다
 
+Couldn’t Read the Messages
+메시지를 읽을 수 없습니다
+
 Couldn’t Sign In to {}@{}
 {}@{}에 로그인할 수 없음
 
@@ -5083,6 +5149,9 @@ Delete “{}” for good? Its attached files can’t come back.
 Delete “{}”? Edit ▸ Undo makes it again until Passwords locks.
 ‘{}’ 항목을 삭제할까요? Passwords가 잠기기 전까지 편집 ▸ 실행 취소로 복구할 수 있습니다.
 
+Deleted elsewhere. Add saves it as a new item.
+다른 곳에서 삭제되었습니다. ‘추가’를 누르면 새 항목으로 저장됩니다.
+
 Deleted in 1Password
 1Password에서 삭제됨
 
@@ -5311,8 +5380,11 @@ Discard
 Discard Recording
 녹음 버리기
 
-Discard the changes to this item?
-이 항목의 변경 사항을 버릴까요?
+Discard the changes to “{}”?
+‘{}’의 변경 사항을 버릴까요?
+
+Discard the new item?
+새 항목을 버릴까요?
 
 Disconnect
 연결 끊기
@@ -5494,6 +5566,9 @@ Documentation
 Documents
 문서
 
+Does nothing
+아무것도 안 함
+
 Does “{}” show this number?
 ‘{}’에 이 번호가 표시되나요?
 
@@ -5527,11 +5602,17 @@ Done.
 Done: {}
 완료: {}
 
+Don’t Allow
+허용 안 함
+
 Don’t Cancel
 취소하지 않음
 
 Don’t Make It
 만들지 않음
+
+Don’t Reply to {}
+{}에게 답장하지 않기
 
 Don’t Save
 저장 안 함
@@ -5956,6 +6037,9 @@ Emptying the Trash
 Enable Screen Saver
 화면 보호기 사용
 
+Enable opportunistic DNS-over-TLS in systemd-resolved (optional).
+systemd-resolved에서 기회적 DNS over TLS를 켭니다(선택 사항).
+
 Enable systemd lingering for {}
 {}의 systemd lingering 켜기
 
@@ -5970,6 +6054,9 @@ Encode on:
 
 Encrypt it with a passphrase
 암호문으로 암호화
+
+Encrypted volume {} uses 128-bit effective symmetric strength (64-bit post-quantum Grover security). Back up with Olo DiskBackup first, then follow the Transition Wizard's offline AES-256-XTS re-encryption guide.
+암호화된 볼륨 {}의 유효 대칭 강도는 128비트입니다(양자 그로버 알고리즘에 대해서는 64비트). 먼저 Olo DiskBackup으로 백업한 다음, 전환 도우미의 안내에 따라 오프라인에서 AES-256-XTS로 다시 암호화하세요.
 
 End
 종료
@@ -6015,6 +6102,9 @@ Ends a turn going on; Codex’s windows reconnect.
 
 Ends:
 종료:
+
+Enforces strong ciphers and post-quantum ML-KEM / ML-DSA across OpenSSL, GnuTLS, NSS, and OpenSSH.
+OpenSSL, GnuTLS, NSS, OpenSSH에서 강력한 암호와 양자 내성 ML-KEM 및 ML-DSA를 필수로 사용합니다.
 
 English (Australia)
 영어 (오스트레일리아)
@@ -6135,6 +6225,9 @@ Esc로 검색어 지우기
 
 Esc closes
 Esc로 닫기
+
+Escape
+Escape
 
 Ethernet
 Ethernet
@@ -6316,6 +6409,12 @@ Everything Else
 Everything else's brightness
 나머지 항목의 밝기
 
+Everything in the one you choose is shown until you stop sharing.
+공유를 중지할 때까지 선택한 항목의 모든 내용이 표시됩니다.
+
+Everything in the one you choose is shown.
+선택한 항목의 모든 내용이 표시됩니다.
+
 Everything it needs looked for, in {}.
 {}에서 필요한 항목을 모두 확인했습니다.
 
@@ -6382,6 +6481,9 @@ Extensions
 Extensions:
 확장자:
 
+External libsecret Apps (Chrome, Slack)
+libsecret을 쓰는 외부 앱(Chrome, Slack)
+
 Extra High
 매우 높음
 
@@ -6405,6 +6507,12 @@ Extreme
 
 FD
 FD
+
+FIDO2 / WebAuthn Passkeys
+FIDO2 / WebAuthn 패스키
+
+FIPS 203 ML-KEM-1024 + HKDF-SHA-384 + 256-bit XChaCha20-Poly1305 on D-Bus between Olo’s own programs. Other apps use the Secret Service’s older encryption, or none if they ask for none.
+Olo 프로그램끼리는 D-Bus에서 ML-KEM-1024(FIPS 203), HKDF-SHA-384, 256비트 XChaCha20-Poly1305를 사용합니다. 다른 앱은 Secret Service의 이전 암호화를 사용하며, 암호화하지 않도록 요청하면 암호화하지 않습니다.
 
 FOLDER
 폴더
@@ -6541,6 +6649,9 @@ Fedora {}도 나왔습니다. 이번 업그레이드 후에 계속 진행할 수
 Fedora {} is out.
 Fedora {} 출시.
 
+Fedora's DEFAULT policy already puts X25519MLKEM768, mlkem768x25519-sha256, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled, without breaking web compatibility. Click Ignore if you intentionally want FUTURE.
+Fedora의 DEFAULT 정책은 이미 X25519MLKEM768, mlkem768x25519-sha256, ML-DSA, 256비트 AEAD를 우선 사용하고 SHA-1 서명을 끄며, 웹 호환성에도 문제가 없습니다. 의도적으로 FUTURE를 쓰고 있다면 ‘무시’를 클릭하세요.
+
 Fedora’s list of releases couldn’t be read: {}
 Fedora 릴리스 목록을 읽을 수 없습니다: {}
 
@@ -6624,6 +6735,9 @@ Olo는 이 확장자를 가진 파일을 어디서든 이 종류로 인식하고
 
 Files your agents send, pins they make, and what they need from you appear here.
 에이전트가 보낸 파일, 만든 핀, 그리고 사용자에게 필요한 것이 여기에 표시됩니다.
+
+Files: {}
+파일: {}
 
 File…
 파일…
@@ -6778,6 +6892,21 @@ Olo Doctor에서 수정…
 Fixed ({})
 수정됨 ({})
 
+Fixed by Apple hardware protocols (HomeKit HAP X25519/Ed25519 and AES-128 RPA, no encryption for a film file).
+Apple 하드웨어 프로토콜로 정해져 있습니다(HomeKit HAP의 X25519/Ed25519와 AES-128 RPA, 영화 파일은 암호화하지 않음).
+
+Fixed by Apple hardware protocols (HomeKit HAP X25519/Ed25519 and AES-128 RPA, no encryption for a film file). A receiver from before AirPlay 2 has no encryption for a live screen either: others on the network could see what is played or shown on it.
+Apple 하드웨어 프로토콜로 정해져 있습니다(HomeKit HAP의 X25519/Ed25519와 AES-128 RPA, 영화 파일은 암호화하지 않음). AirPlay 2 이전의 수신기는 실시간 화면도 암호화하지 않으므로, 거기에서 재생하거나 표시하는 내용을 네트워크의 다른 사람이 볼 수 있습니다.
+
+Fixed by CTAP2 hardware keys and WebAuthn ES256 relying parties (local Olo FIDO seal uses 256-bit XChaCha20-Poly1305).
+CTAP2 하드웨어 키와 ES256을 쓰는 WebAuthn 서비스로 정해져 있습니다(Olo의 로컬 FIDO 봉인은 256비트 XChaCha20-Poly1305 사용).
+
+Fixed by Chromium's CRX3 P-256 manifest format and Telegram's MTProto 2.0 servers.
+Chromium의 P-256 CRX3 매니페스트 형식과 Telegram의 MTProto 2.0 서버로 정해져 있습니다.
+
+Fixed by Google's Cast protocol (TLS with a certificate the receiver signs itself, AES-128-CTR for a live screen, no encryption for a film file). Use a Chromecast only on a network you trust. Another device there could answer in its place and get what you play or show.
+Google Cast 프로토콜로 정해져 있습니다(수신기가 직접 서명한 인증서를 쓰는 TLS, 실시간 화면은 AES-128-CTR, 영화 파일은 암호화하지 않음). Chromecast는 신뢰하는 네트워크에서만 사용하세요. 같은 네트워크의 다른 기기가 대신 응답해 재생하거나 표시하는 내용을 받을 수 있습니다.
+
 Fleet
 플릿
 
@@ -6916,6 +7045,9 @@ For 4 Hours
 For 5 Minutes
 5분 동안
 
+For AirPods, set this in Preferences ▸ AirPods.
+AirPods는 환경설정 ▸ AirPods에서 설정하세요.
+
 For Every Link
 모든 링크에 적용
 
@@ -6927,6 +7059,9 @@ For ever
 
 For finding out why
 원인을 알아보기 위해
+
+For headphones that sense when you wear them. Music plays again when you put them back on.
+착용 여부를 감지하는 헤드폰에서 작동합니다. 다시 착용하면 음악이 다시 재생됩니다.
 
 For one agent, turn it on in Olo Rex Client’s Agents menu, or in a pane’s, a tab’s or an Activity row’s menu.
 에이전트 하나만이라면 Olo Rex Client의 에이전트 메뉴나 패널, 탭, 활동 행의 메뉴에서 켜세요.
@@ -6979,8 +7114,14 @@ Forget My Model
 Forget Saved Group
 저장한 그룹 지우기
 
+Forgetting…
+제거하는 중…
+
 Forget…
 기억 지우기…
+
+Forgot {}: add it again to use it.
+{} 등록을 해제했습니다. 다시 사용하려면 추가하세요.
 
 Forgot {}: pair with it again to use it.
 {} 등록을 해제했습니다. 다시 사용하려면 페어링하세요.
@@ -7360,6 +7501,9 @@ Google
 Google (8.8.8.8)
 Google (8.8.8.8)
 
+Google Cast (Chromecast)
+Google Cast(Chromecast)
+
 Google Chrome
 Google Chrome
 
@@ -7636,6 +7780,9 @@ Hide Details
 Hide List
 목록 가리기
 
+Hide Messages
+메시지 숨기기
+
 Hide Others
 나머지 가리기
 
@@ -7804,6 +7951,15 @@ Humidity
 Humidity and pressure ({})
 습도 및 기압 ({})
 
+Hybrid X25519MLKEM768 key exchange preferred first with 256-bit AES-256-GCM / ChaCha20-Poly1305.
+하이브리드 X25519MLKEM768 키 교환을 우선 사용하고, 256비트 AES-256-GCM 또는 ChaCha20-Poly1305로 암호화합니다.
+
+Hybrid mlkem768x25519-sha256 and 256-bit AEAD ciphers preferred first, with non-blocking fallback and warning notifications for older hosts or keys.
+하이브리드 mlkem768x25519-sha256과 256비트 AEAD 암호를 우선 사용합니다. 오래된 호스트와 키도 경고를 표시하고 계속 사용할 수 있습니다.
+
+Hyper key:
+Hyper 키:
+
 I/O Pressure
 I/O 부하
 
@@ -7825,8 +7981,14 @@ Imported From
 Imported “{}” into the Vault without its {}.
 “{}”을(를) {} 없이 금고로 가져왔습니다.
 
+Its attached files can’t come back.
+첨부 파일은 복구할 수 없습니다.
+
 Its menu needs you: slow response
 메뉴가 기다리고 있습니다: 응답 지연
+
+Keep Mine
+내 것 유지
 
 Keep less scrollback on this computer?
 이 컴퓨터의 스크롤 기록을 줄일까요?
@@ -7935,6 +8097,9 @@ Ignored ({})
 
 Image
 이미지
+
+Immediately
+즉시
 
 Immediately needs a small helper that only the administrator can install. Until it's installed, Immediately restarts or shuts down as Restart and Shut Down do.
 ‘즉시’ 기능에는 관리자만 설치할 수 있는 작은 보조 프로그램이 필요합니다. 설치하기 전에는 일반 재시작 및 종료와 같은 방식으로 동작합니다.
@@ -8392,6 +8557,27 @@ It backs up once the computer is connected by a cable. {}. {}.
 It backs up once the computer is plugged in. {}. {}.
 컴퓨터에 전원을 연결하면 백업합니다. {}. {}.
 
+It can move the pointer and click as you do, until you stop it.
+중지할 때까지 사용자처럼 포인터를 움직이고 클릭할 수 있습니다.
+
+It can move the pointer, click and touch the screen as you do, until you stop it.
+중지할 때까지 사용자처럼 포인터를 움직이고, 클릭하고, 화면을 터치할 수 있습니다.
+
+It can touch the screen as you do, until you stop it.
+중지할 때까지 사용자처럼 화면을 터치할 수 있습니다.
+
+It can type and touch the screen as you do, until you stop it.
+중지할 때까지 사용자처럼 입력하고 화면을 터치할 수 있습니다.
+
+It can type as you do, until you stop it.
+중지할 때까지 사용자처럼 입력할 수 있습니다.
+
+It can type, move the pointer and click as you do, until you stop it.
+중지할 때까지 사용자처럼 입력하고, 포인터를 움직이고, 클릭할 수 있습니다.
+
+It can type, move the pointer, click and touch the screen as you do, until you stop it.
+중지할 때까지 사용자처럼 입력하고, 포인터를 움직이고, 클릭하고, 화면을 터치할 수 있습니다.
+
 It can’t be stopped once it has started.
 한 번 시작하면 중지할 수 없습니다.
 
@@ -8650,6 +8836,15 @@ Mail quits once the message being sent has gone.
 Main display only
 주 디스플레이만
 
+Message Menu
+메시지 메뉴
+
+Message to {}
+{}에게 보낸 메시지
+
+Menu key
+메뉴 키
+
 Mirror Preview
 미리보기 좌우 반전
 
@@ -8664,6 +8859,9 @@ Next Camera
 
 Next New Comment
 다음 새 댓글
+
+Next New Reply
+다음 새 답장
 
 Next Pin That Asks
 다음 묻는 핀
@@ -8704,6 +8902,9 @@ Not delivered: {} have left the project
 Not delivered: {} is a command and takes no messages
 전달되지 않음: {}은(는) 명령이라 메시지를 받지 않습니다
 
+Not saved: choose which “{}” to keep.
+저장되지 않음: 어느 ‘{}’을(를) 유지할지 선택하세요.
+
 Not shown. Agents can sign in through SSH with it once it is shared.
 표시하지 않습니다. 공유하면 에이전트가 이 키로 SSH에 로그인할 수 있습니다.
 
@@ -8715,6 +8916,18 @@ Not shown. Nothing uses it while Key Use is Disabled.
 
 Not shown. Only release signing uses it.
 표시하지 않습니다. 릴리스 서명에만 사용됩니다.
+
+Not used: the item is no longer being edited.
+사용하지 않음: 항목을 더 이상 편집하고 있지 않습니다.
+
+Not used: “{}” is no longer a password field.
+사용하지 않음: ‘{}’은(는) 더 이상 암호 필드가 아닙니다.
+
+Not used: “{}” is no longer an SSH key field.
+사용하지 않음: ‘{}’은(는) 더 이상 SSH 키 필드가 아닙니다.
+
+Not used: “{}” was removed elsewhere.
+사용하지 않음: ‘{}’이(가) 다른 곳에서 제거되었습니다.
 
 Olo Doctor sets up this key
 Olo Doctor에서 이 키를 설정합니다
@@ -8785,6 +8998,9 @@ Public Key
 Reading fields…
 필드 읽는 중…
 
+Reading the messages…
+메시지를 읽는 중…
+
 Recorded Conversation · {}
 기록된 대화 · {}
 
@@ -8824,6 +9040,12 @@ Reply withheld
 Reply withheld by the provider
 제공자가 응답을 보류함
 
+Replying to
+답장 대상
+
+Replying to {}: {}
+{}에게 답장: {}
+
 Reported Conversation · {}
 보고된 대화 · {}
 
@@ -8844,6 +9066,30 @@ Enter 키를 눌러 이 키를 편집합니다. 앱이 캡처한 키보드를 �
 
 Reveal
 표시
+
+Right Alt
+오른쪽 Alt
+
+Right Control
+오른쪽 Control
+
+Right Ctrl
+오른쪽 Ctrl
+
+Right Option (the Super key)
+오른쪽 Option (Super 키)
+
+Right Windows key
+오른쪽 Windows 키
+
+Right ⌃ Control
+오른쪽 ⌃ Control
+
+Right ⌘ Command
+오른쪽 ⌘ Command
+
+Right ⌥ Option
+오른쪽 ⌥ Option
 
 Rotate automatically in tablet mode
 태블릿 모드에서 자동으로 회전
@@ -8872,6 +9118,12 @@ Setting up the Vault service…
 Share For
 공유 기간
 
+Share Screen
+화면 공유
+
+Share Screen and Control
+화면 공유 및 제어
+
 Share with project’s agents
 프로젝트 에이전트와 공유
 
@@ -8881,8 +9133,17 @@ Show Comments
 Show Fewer
 간략히 보기
 
+Show Messages
+메시지 보기
+
 Show Pins
 핀 보기
+
+Show in Activity
+활동에서 보기
+
+Show in {}
+{}에서 보기
 
 Show the pin
 핀 보기
@@ -8890,14 +9151,29 @@ Show the pin
 Show {n} More
 other: {n}개 더 보기
 
+Show {n} More Lines
+other: {n}줄 더 보기
+
 Start Recording
 녹화 시작
 
 Take Photo
 사진 찍기
 
+Tapped alone:
+단독으로 누르면:
+
 That camera isn’t connected.
 그 카메라는 연결되어 있지 않습니다.
+
+That message is archived, or the host no longer has it.
+이 메시지는 보관되었거나 호스트에 더 이상 없습니다.
+
+The Hyper key (✦) includes Shift
+Hyper 키(✦)에 Shift 포함
+
+The Hyper key (✦) includes ⇧ Shift
+Hyper 키(✦)에 ⇧ Shift 포함
 
 The Vault service and its passwords and keys stay on this host.
 금고 서비스와 저장된 암호 및 키는 이 호스트에 그대로 남습니다.
@@ -9004,6 +9280,9 @@ Update Olo on this computer to see this item’s other fields here.
 Update Olo on {} to see this item’s other fields here.
 이 항목의 다른 필드를 여기에서 보려면 {}의 Olo를 업데이트하세요.
 
+Use Saved
+저장된 것 사용
+
 Vault Details
 금고 세부 사항
 
@@ -9034,6 +9313,9 @@ Write a comment…
 Your account can’t read {}.
 사용자 계정에서 {}을(를) 읽을 수 없습니다.
 
+another app was in use
+다른 앱을 사용 중이었음
+
 attachments
 첨부 항목
 
@@ -9055,8 +9337,17 @@ can't record
 couldn’t read its attachment “{}”: {}
 첨부 항목 “{}”을(를) 읽을 수 없습니다: {}
 
+last words in its terminal
+터미널에 남긴 마지막 말
+
+new
+새 메시지
+
 no windows open
 열린 창 없음
+
+reply to {}
+{}에게 답장
 
 sections
 섹션
@@ -9130,14 +9421,26 @@ other: 중단된 다운로드 {n}개
 {n} matches
 other: {n}개 일치
 
+{n} messages in this thread
+other: 이 대화의 메시지 {n}개
+
 {n} new
 other: 새 항목 {n}개
 
 {n} new comments
 other: 새 댓글 {n}개
 
+{n} new replies
+other: 새 답장 {n}개
+
+{n} new replies out of sight
+other: 보이지 않는 새 답장 {n}개
+
 {n} pins changed since you last looked
 other: 마지막으로 본 이후 핀 {n}개 변경됨
+
+{n} playing and shown on TVs. Click to pause or stop them.
+other: TV에서 재생·표시 중인 항목 {n}개. 클릭해 일시 정지하거나 중지하세요.
 
 {n} updating
 other: {n}개 업데이트 중
@@ -9910,6 +10213,42 @@ other: 배열 {n}개
 {n} layouts. Search finds rare ones too.
 other: 배열 {n}개. 검색하면 드문 배열도 찾을 수 있습니다.
 
+{} ended jobs it asked for: their records and their logs
+이 에이전트가 요청한 끝난 작업 {}개: 기록과 로그
+
+{} files on its pins: they go (the pins stay)
+이 에이전트의 핀에 있는 파일 {}개: 삭제됩니다(핀은 남습니다)
+
+{} is in the middle of a step
+{}은(는) 단계를 진행하는 중
+
+{} messages it was never given, shown in Activity as not delivered
+이 에이전트가 받지 못한 메시지 {}개. 활동에 전달되지 않음으로 표시됩니다
+
+{} of its pins stop updating themselves: their sources go (the pins stay, as they are)
+이 에이전트의 핀 {}개가 더 이상 스스로 업데이트되지 않습니다: 소스가 삭제됩니다(핀은 그대로 남습니다)
+
+{} replied
+{}의 답장
+
+{} replied to {}: {}
+{}이(가) {}에게 답장함: {}
+
+{} sent a message
+{}이(가) 메시지를 보냄
+
+{} sent {n} replies
+other: {}이(가) 답장 {n}개를 보냄
+
+{} to {}
+{} → {}
+
+{} wrote to {}: {}
+{}이(가) {}에게 씀: {}
+
+{} → you: message
+{} → 나: 메시지
+
 {} is kept for Olo Rescue. Choose other keys.
 {}: Olo Rescue 전용 키입니다. 다른 키를 선택하세요.
 
@@ -9957,6 +10296,9 @@ Olo는 영어 (미국) 배열로 설정되어 있습니다.
 
 Keep English (US)
 영어 (미국) 유지
+
+{}’s replies show here.
+{}의 답장이 여기에 표시됩니다.
 
 “Release keyboard capture” always needs keys. It still has {}.
 “키보드 캡처 해제”에는 항상 키가 필요합니다. 현재 키는 그대로 {}입니다.
@@ -10297,17 +10639,23 @@ Lock & presence
 Lock After
 잠금 대기 시간
 
+Lock On Browser PQC
+브라우저 PQC 고정
+
+Lock PostQuantumKeyAgreementEnabled on via managed browser policy (optional).
+브라우저 관리 정책으로 PostQuantumKeyAgreementEnabled를 켜진 상태로 고정합니다(선택 사항).
+
 Lock Screen
 화면 잠그기
 
 Lock Terminal
 터미널 잠그기
 
-Lock after
-잠금 대기 시간
-
 Lock after idle for:
 유휴 시 잠금까지:
+
+Lock after the screen saver starts
+화면 보호기 시작 후 잠금까지
 
 Lock the Screen
 화면 잠금
@@ -10344,6 +10692,9 @@ Locked: write in the message bar below, or Unlock Terminal
 
 Locks
 잠금
+
+Locks after {} without use.
+{} 동안 사용하지 않으면 잠깁니다.
 
 Log Out
 로그아웃
@@ -10440,6 +10791,9 @@ Looking for network devices…
 
 Looking for phones nearby…
 주변 휴대전화를 찾는 중…
+
+Looking for receivers…
+수신기 찾는 중…
 
 Looking for releases in {}…
 {}에서 릴리스 확인 중…
@@ -10690,8 +11044,14 @@ Rex 서버 관리…
 Open Token Manager…
 Token Manager 열기…
 
+Open Transition Wizard…
+전환 도우미 열기…
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 계정과 서비스는 해당 창에서 관리하세요. 그곳의 데스크톱에서 동기화…로 내 계정을 옮길 수 있습니다.
+
+Managed policy keeps PostQuantumKeyAgreementEnabled on for Chrome/Chromium.
+관리 정책이 Chrome/Chromium의 PostQuantumKeyAgreementEnabled를 켜진 상태로 유지합니다.
 
 Manage…
 관리…
@@ -11106,6 +11466,12 @@ Move Group to Window
 
 Move Here
 여기로 옮기기
+
+Move Icon
+아이콘 이동
+
+Move Icons
+아이콘 이동
 
 Move Tab Left
 탭을 왼쪽으로 이동
@@ -11641,6 +12007,9 @@ Next window to the tile's right
 Next workspace
 다음 작업 공간
 
+Next {}
+다음 백업: {}
+
 Next {}.
 다음: {}.
 
@@ -11670,6 +12039,9 @@ No Agent Selected
 
 No Agent of {} Has a Screen
 {}의 에이전트에게 화면이 없음
+
+No AirPlay receivers or Chromecasts answered on this network.
+이 네트워크에서 응답한 AirPlay 수신기나 Chromecast가 없습니다.
 
 No Conversation Yet
 아직 대화 없음
@@ -11773,8 +12145,8 @@ No Projects Yet
 No Pull Request
 풀 리퀘스트 없음
 
-No Receivers Paired
-페어링된 수신기 없음
+No Receivers Added
+추가된 수신기 없음
 
 No Reminders
 리마인더 없음
@@ -11851,8 +12223,11 @@ No agents
 No agents in this project.
 이 프로젝트에 에이전트가 없습니다.
 
-No answer came for the message to {} ({}): it may not have been sent, and what you wrote is back in its draft.
-{}에게 보낸 메시지에 응답이 없었습니다({}). 전송되지 않았을 수 있으며, 작성한 내용은 초안으로 돌려 두었습니다.
+The host didn’t confirm the message to {} ({}): it may not have been sent, and what you wrote is back in its draft.
+{}에게 보낸 메시지를 호스트가 확인해 주지 않았습니다({}). 전송되지 않았을 수 있으며, 작성한 내용은 초안으로 돌려 두었습니다.
+
+The host didn’t confirm the message to {} ({}): it may not have been sent.
+{}에게 보낸 메시지를 호스트가 확인해 주지 않았습니다({}). 전송되지 않았을 수 있습니다.
 
 No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back.
 앱은 먼저 요청해야 항목에 접근할 수 있습니다. 요청 시 ‘항상 승인’을 선택하면 계속 허용하며 여기서 허가를 취소할 수 있습니다.
@@ -12205,6 +12580,9 @@ Not a due: keep the words in its title
 Not a number
 숫자가 아님
 
+Not added
+추가 안 됨
+
 Not all of it applied: {}.
 일부 설정을 적용하지 못했습니다: {}.
 
@@ -12363,6 +12741,9 @@ Not saved: {}
 
 Not sent to {} at {}: {}
 {}에게 보내지 못함({}): {}
+
+Not sent. {}
+보내지 못했습니다. {}
 
 Not sent: {}
 보내지 못했습니다: {}
@@ -12940,6 +13321,12 @@ Olo Rex Client가 연결할 때와 같이 {}@{} 계정으로 로그인합니다.
 Olo Rex Client: Agents & Sessions
 Olo Rex Client: 에이전트 및 세션
 
+Olo Rex QUIC Host Link
+Olo Rex의 호스트 QUIC 연결
+
+Olo Rex SSH Transport
+Olo Rex의 SSH 전송
+
 Olo Rex:
 Olo Rex:
 
@@ -12984,6 +13371,9 @@ Olo는 호스트에서 그 계정의 홈에만 놓입니다. 약 600MB를 받아
 
 Olo is put under the account’s home on the host, and nowhere else.
 Olo는 호스트에서 그 계정의 홈에만 놓입니다.
+
+Olo is set to never lock by itself. You can change that in Screen Lock.
+Olo가 자동으로 잠그지 않도록 설정되어 있습니다. ‘화면 잠금’에서 바꿀 수 있습니다.
 
 Olo is up to date (looked {}).
 Olo가 최신 상태입니다({} 확인).
@@ -13050,6 +13440,9 @@ Olo가 에이전트를 시작할 때마다 에이전트용 스킬을 업데이�
 
 Olo upgrades once the build finishes. Your windows stay open.
 빌드가 완료되면 Olo가 업그레이드됩니다. 열어 둔 창은 유지됩니다.
+
+Olo uses post-quantum encryption
+Olo는 양자 내성 암호화를 사용합니다
 
 Olo will download it (about {} MB), install it and reload in place.
 Olo가 약 {} MB를 다운로드해 설치한 뒤 바로 재시작합니다.
@@ -13174,9 +13567,6 @@ Olo 창에는 바로 적용됩니다. 다른 프로그램은 해당 언어를 �
 On
 켬
 
-On AirPlay
-AirPlay로
-
 On All Workspaces
 모든 작업 공간에
 
@@ -13185,6 +13575,9 @@ On Battery
 
 On Custom {}
 사용자 설정 {} 사용
+
+On TV
+TV에
 
 On This Computer
 이 컴퓨터
@@ -13726,9 +14119,6 @@ Pair
 Pair a Device
 기기 페어링
 
-Pair a Receiver…
-수신기 페어링…
-
 Paired
 페어링됨
 
@@ -14047,6 +14437,9 @@ Pause Recording
 Pause Updates
 업데이트 일시 정지
 
+Pause music when you take your headphones off
+헤드폰을 벗으면 음악 일시 정지
+
 Paused
 일시 정지
 
@@ -14188,6 +14581,9 @@ Playback
 Playback Speed
 재생 속도
 
+Playing
+재생 중
+
 Playing the original at {} s.
 원본 재생 중: {}초.
 
@@ -14316,6 +14712,9 @@ Preferences
 
 Preferences…
 환경설정…
+
+Prefers ML-KEM, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled while staying compatible with 2048-bit public web certificates.
+ML-KEM, ML-DSA, 256비트 AEAD를 우선 사용합니다. SHA-1 서명은 꺼져 있고, 2048비트 공개 웹 인증서는 계속 사용할 수 있습니다.
 
 Preparing Upload…
 업로드 준비 중…
@@ -14700,6 +15099,9 @@ Range
 
 Rate limited
 요청 한도 초과
+
+Re-enable PostQuantumKeyAgreementEnabled in Chrome/Chromium managed policies.
+Chrome/Chromium 관리 정책에서 PostQuantumKeyAgreementEnabled를 다시 켭니다.
 
 Reach its local servers
 해당 호스트의 로컬 서버에 접속
@@ -15739,9 +16141,6 @@ Run Again
 Run again
 다시 실행됨
 
-Run module
-모듈 실행
-
 Run on it with “olo-screen run”
 “olo-screen run”으로 여기서 실행
 
@@ -16231,6 +16630,9 @@ Second:
 Secondary click (three: middle)
 보조 클릭 (세 손가락은 가운데 클릭)
 
+Secret Service & Keyring Prompts
+Secret Service 및 키링 확인 창
+
 Section
 섹션
 
@@ -16483,6 +16885,9 @@ Set Background
 Set Model
 모델 설정
 
+Set Policy to DEFAULT
+정책을 DEFAULT로 설정
+
 Set Rex up there if it needs it
 필요하면 호스트에 Rex 설정
 
@@ -16717,6 +17122,9 @@ Severity
 Shaping
 트래픽 제어
 
+Shaping {}.
+{}의 속도를 제한하는 중입니다.
+
 Share
 공유
 
@@ -16891,9 +17299,6 @@ Show Stopped
 Show Toolbars
 도구 막대 표시
 
-Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on AirPlay. Play a film from Viewer or Tracker: Play On.
-창 제목을 오른쪽 클릭하거나 Deskbar에서 해당 창의 메뉴를 열어 ‘AirPlay로 표시’를 선택하세요. Viewer나 Tracker에서 영화를 보내려면 ‘재생 기기’를 선택하세요.
-
 Show banners for:
 배너 표시 시간:
 
@@ -16933,14 +17338,14 @@ Show its name
 Show its value
 값 표시
 
-Show on AirPlay
-AirPlay로 표시
-
 Show on All Workspaces
 모든 작업 공간에 표시
 
 Show on Status
 상태에서 보기
+
+Show on TV
+TV에 표시
 
 Show on all workspaces
 모든 작업 공간에 표시
@@ -16986,6 +17391,9 @@ Show what's used, not what's left
 
 Show:
 표시:
+
+Showing
+표시 중
 
 Showing its code
 코드 표시 중
@@ -17458,6 +17866,9 @@ Start Terminal Here
 Start Test
 테스트 시작
 
+Start after
+시작까지
+
 Start and Stop
 시작과 중지
 
@@ -17626,6 +18037,9 @@ Stop All
 Stop Controlling
 제어 놓기
 
+Stop Deleting
+삭제 중지
+
 Stop Ignoring
 무시 해제
 
@@ -17634,6 +18048,9 @@ Stop Process
 
 Stop Recording
 녹음·녹화 중지
+
+Stop Remote Control
+원격 제어 중지
 
 Stop Saving
 저장 중지
@@ -17650,6 +18067,9 @@ Stop Screen…
 Stop Sharing
 공유 중지
 
+Stop Tidying
+정리 중지
+
 Stop Updating
 업데이트 중지
 
@@ -17658,6 +18078,9 @@ Stop Updating…
 
 Stop Upload
 업로드 중지
+
+Stop Validating
+검증 중지
 
 Stop and remove system olo-armadad.service
 시스템 olo-armadad.service 중지 및 제거
@@ -17787,6 +18210,9 @@ Stretch the charge and keep everyday work responsive.
 
 Stretch the remaining charge while keeping everyday work responsive.
 일상 작업의 응답성을 유지하면서 남은 배터리를 더 오래 씁니다.
+
+Strict CNSA 2.0: ML-KEM-1024 key exchange, NIST FIPS 204 ML-DSA-87 certificates, AES-256-GCM-SHA384, and SHA-384 pinning.
+CNSA 2.0 엄격 준수: ML-KEM-1024 키 교환, ML-DSA-87 인증서(NIST FIPS 204), AES-256-GCM-SHA384, SHA-384 고정.
 
 Strikeout
 취소선
@@ -17920,6 +18346,9 @@ Switch the running daemon to the new build
 Switch to Battery Saver:
 배터리 절약으로 전환:
 
+Switch to DEFAULT
+DEFAULT로 바꾸기
+
 Switch to a woken program at once
 깨어난 프로그램을 즉시 실행
 
@@ -17977,8 +18406,26 @@ Syncing…
 System
 시스템
 
+System DNS queries are sent unencrypted
+시스템 DNS 질의가 암호화되지 않은 채 전송됩니다
+
+System DNS-over-TLS is enabled
+시스템 DNS over TLS가 켜져 있습니다
+
 System Font
 시스템 글꼴
+
+System crypto policy (FUTURE) blocks 2048-bit web certificates
+시스템 암호화 정책(FUTURE)이 2048비트 웹 인증서를 차단합니다
+
+System crypto policy ({}) disables post-quantum or strong encryption
+시스템 암호화 정책({})이 양자 내성 또는 강력한 암호화를 끕니다
+
+System crypto policy is {}
+시스템 암호화 정책은 {}입니다
+
+System crypto policy is {} (post-quantum preferred)
+시스템 암호화 정책은 {}입니다(양자 내성 우선)
 
 Systemd Linger:
 systemd lingering:
@@ -18598,6 +19045,9 @@ The device didn't connect.
 The disk is full.
 디스크가 가득 찼습니다.
 
+The displays turn off after {}, before the screen saver can lock the screen.
+디스플레이가 {} 후에 꺼지므로 화면 보호기가 화면을 잠그지 못합니다.
+
 The displays' settings are Olo's own again, from when you leave Rescue.
 복구 모드에서 나가면 Olo의 기존 디스플레이 설정으로 돌아갑니다.
 
@@ -18847,6 +19297,12 @@ The menu, the running apps, the tray and the clock.
 The message to {} wasn’t sent ({}): what you wrote is back in its draft.
 {}에게 보낸 메시지가 전송되지 않았습니다({}). 작성한 내용은 초안으로 돌려 두었습니다.
 
+The message to {} wasn’t sent ({}).
+{}에게 보낸 메시지가 전송되지 않았습니다({}).
+
+What you wrote now goes to {}.
+작성한 내용은 이제 {}에게 갑니다.
+
 The message wasn’t given to {} ({}): what you wrote is back in its draft.
 메시지가 {}에게 전달되지 않았습니다({}). 작성한 내용은 초안으로 돌려 두었습니다.
 
@@ -18876,6 +19332,15 @@ The move was given up
 
 The network couldn't be asked for receivers.
 네트워크에서 수신기를 찾을 수 없습니다.
+
+The network couldn't be forgotten.
+네트워크를 제거할 수 없습니다.
+
+The network couldn't be joined.
+네트워크에 연결할 수 없습니다.
+
+The network couldn't be left.
+네트워크 연결을 끊을 수 없습니다.
 
 The network failed.
 네트워크에 실패했습니다.
@@ -18933,9 +19398,6 @@ The packages can’t be read
 
 The pad clicks at {}/{} (all contacts together); with a palm on it, Olo counts the click only if the fingers press that hard alone.
 패드 전체 접촉 압력이 {}/{}에 이르면 클릭됩니다. 손바닥이 닿았을 때는 손가락만으로 그 압력에 도달해야 Olo가 클릭으로 인식합니다.
-
-The pairing with {} couldn't be forgotten: {}.
-{} 기기의 페어링을 해제할 수 없습니다: {}.
 
 The password couldn’t be kept in the keyring ({}).
 키 모음에 암호를 보관할 수 없습니다({}).
@@ -19249,6 +19711,9 @@ There are no links to shape.
 There are no network interfaces.
 네트워크 인터페이스가 없습니다.
 
+There is no active window to record.\n\nOpen or click the window you want to record, then choose Record Active Window again.
+녹화할 활성 창이 없습니다.\n\n녹화할 창을 열거나 클릭한 다음 ‘활성 창 녹화’를 다시 선택하세요.
+
 There is no journal for this user to read (in /var/log/journal or /run/log/journal).
 읽을 수 있는 사용자 저널이 /var/log/journal과 /run/log/journal에 없습니다.
 
@@ -19435,14 +19900,17 @@ This computer has no Bluetooth.
 This computer has no battery.
 이 컴퓨터에는 배터리가 없습니다.
 
-This computer is “{}” to AirPlay receivers.
-AirPlay 수신기에 이 컴퓨터가 ‘{}’ 이름으로 표시됩니다.
+This computer is “{}” to receivers.
+수신기에 이 컴퓨터가 ‘{}’ 이름으로 표시됩니다.
 
 This computer is “{}”.
 이 컴퓨터의 이름은 ‘{}’입니다.
 
 This computer runs Fedora {}.
 이 컴퓨터는 Fedora {} 버전을 사용합니다.
+
+This computer uses Fedora's FUTURE crypto policy, which enforces OpenSSL @SECLEVEL=3 (3072-bit RSA minimum) and breaks everyday sites and tools that still serve 2048-bit TLS certificates (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
+이 컴퓨터는 Fedora의 FUTURE 암호화 정책을 사용합니다. 이 정책은 OpenSSL @SECLEVEL=3(RSA 3072비트 이상)을 요구하므로, 아직 2048비트 TLS 인증서를 쓰는 일상적인 사이트와 도구가 작동하지 않습니다(crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
 
 This computer's sensor sees when someone is in front of it.
 이 컴퓨터의 센서는 앞에 사람이 있는지 감지합니다.
@@ -19593,6 +20061,9 @@ This host’s Olo Agent Armada is older: only files are shown. To update it, cho
 
 This host’s Olo Agent Armada is older: to send files with a message, update it with {}.
 이 호스트의 Olo Agent Armada는 이전 버전입니다. 메시지와 함께 파일을 보내려면 {}(으)로 업데이트하세요.
+
+This host’s Olo Agent Armada is older: to send this as a reply, update it with {}. To send it as a message, close the reply.
+이 호스트의 Olo Agent Armada는 이전 버전입니다. 이것을 답장으로 보내려면 {}(으)로 업데이트하세요. 메시지로 보내려면 답장을 닫으세요.
 
 This host’s Olo Agent Armada is older: update it to see its files.
 이 호스트의 Olo Agent Armada가 이전 버전입니다. 파일을 보려면 업데이트하세요.
@@ -19758,9 +20229,6 @@ Three fingers
 
 Three months
 3개월
-
-Three touches type a code
-세 번 터치해 코드 입력
 
 Throttled
 속도 제한됨
@@ -21256,6 +21724,9 @@ Vault:
 Vaults
 금고
 
+Vaults, Backups & Releases
+보관함, 백업 및 릴리스
+
 Verify Olo Agent Armada is completely removed
 Olo Agent Armada가 완전히 제거되었는지 확인
 
@@ -21844,6 +22315,9 @@ Why misses missed
 Wi-Fi
 Wi-Fi
 
+Wi-Fi couldn't be turned on or off.
+Wi-Fi를 켜거나 끌 수 없습니다.
+
 Wi-Fi networks
 Wi-Fi 네트워크
 
@@ -22276,6 +22750,9 @@ Your palm over the left edge
 Your palm over the right edge
 오른쪽 가장자리에 손바닥 대기
 
+Your password can’t be checked here, because this computer also asks “{}”.
+이 컴퓨터는 ‘{}’도 묻기 때문에 여기서는 암호를 확인할 수 없습니다.
+
 Your password couldn’t be checked ({}).
 암호를 확인할 수 없습니다({}).
 
@@ -22541,7 +23018,7 @@ at the bottom
 맨 아래
 
 at {}
-{}에
+{}
 
 at {},{}
 좌표 {},{}
@@ -22669,6 +23146,9 @@ couldn’t be opened
 couldn’t start: {}
 시작할 수 없음: {}
 
+creating SSH key: {}
+SSH 키를 만들 수 없습니다: {}
+
 daemon error
 데몬 오류
 
@@ -22719,6 +23199,15 @@ earlier lines not shown
 
 empty
 비어 있음
+
+encoding private key: {}
+개인 키를 인코딩할 수 없습니다: {}
+
+encoding public key: {}
+공개 키를 인코딩할 수 없습니다: {}
+
+encrypting SSH key with passphrase: {}
+암호문으로 SSH 키를 암호화할 수 없습니다: {}
 
 ended by signal {}
 시그널 {}(으)로 종료
@@ -22966,8 +23455,17 @@ its clock up to {} MHz
 its disk has {}
 디스크에 {} 있음
 
+its folder of the daemon’s
+데몬에 있는 이 에이전트의 폴더
+
+its history in Activity, with its messages and replies, until the project’s retention deletes them
+활동에 남은 기록(메시지와 답장 포함). 프로젝트의 보관 기간이 지나면 삭제됩니다
+
 its host answered something else
 호스트가 다른 응답을 보냈습니다
+
+its jobs’ logs (jobs)
+작업 로그(jobs)
 
 its key couldn’t be read
 키를 읽을 수 없습니다
@@ -22975,8 +23473,17 @@ its key couldn’t be read
 its ports: {}
 포트: {}
 
+its record: its settings and what was shared with it
+에이전트 기록: 설정과 이 에이전트에 공유된 항목
+
 its record isn’t there
 기록이 없음
+
+its rules, as its harness is given them (rules)
+프로그램에 전달되는 이 에이전트의 규칙(rules)
+
+its screens’ state: their browsers’ profiles, sign-ins among them (xdg-state)
+화면의 상태: 브라우저 프로필(로그인 포함)(xdg-state)
 
 its session has ended.
 세션이 종료되었습니다.
@@ -22984,11 +23491,17 @@ its session has ended.
 its shells have all ended
 모든 셸이 종료됨
 
+its temporary folder
+이 에이전트의 임시 폴더
+
 its turn
 차례
 
 its updates are failing
 업데이트가 실패하고 있음
+
+its working folder, {}, and all in it
+작업 폴더({})와 그 안의 모든 것
 
 it’s a link, and its name comes from the launcher it leads to
 링크이므로 이름은 연결된 실행기의 이름을 따릅니다
@@ -23563,6 +24076,12 @@ sudo without a password · {} min left · ends {}
 systemd is required on the target host
 대상 호스트에 systemd가 필요합니다
 
+systemd-resolved currently sends DNS lookups in plaintext UDP/53. Opportunistic DNS-over-TLS upgrades queries to TLS whenever your resolver supports it and falls back on captive portals and LAN DNS (note: a few routers that silently drop port 853 can add a brief initial delay before fallback).
+systemd-resolved가 현재 DNS 질의를 UDP/53 평문으로 보냅니다. 기회적 DNS over TLS는 DNS 서버가 지원하면 TLS를 쓰고, 로그인 페이지가 있는 네트워크와 LAN DNS에서는 평문으로 돌아갑니다. (일부 라우터는 포트 853을 알림 없이 차단합니다. 이때 처음에 잠시 지연될 수 있습니다.)
+
+systemd-resolved encrypts DNS queries over TLS when supported by your resolver.
+DNS 서버가 지원하면 systemd-resolved가 DNS 질의를 TLS로 암호화합니다.
+
 tags
 태그
 
@@ -23634,6 +24153,9 @@ the desktop stays with its display
 
 the fans {}{}
 팬 {}{}
+
+the files put for it to read (files)
+이 에이전트가 읽도록 놓아둔 파일(files)
 
 the host answered something else than the item
 호스트가 항목이 아닌 다른 것을 응답했습니다
@@ -23728,6 +24250,9 @@ the package {}
 the phone didn't take it: {}
 휴대전화가 거부함: {}
 
+the pictures of pins drawn for it (pins)
+이 에이전트를 위해 그린 핀 그림(pins)
+
 the power profiles daemon, through {}
 {}을 통한 전원 프로필 데몬
 
@@ -23775,6 +24300,15 @@ the unfinished backup
 
 the window server
 창 서버
+
+the ~/.ssh of its own an older build gave it (ssh)
+이전 버전이 만들어 준 이 에이전트 전용 ~/.ssh(ssh)
+
+the ~/.ssh of its own an older build gave it, with 1 private key (ssh)
+이전 버전이 만들어 준 이 에이전트 전용 ~/.ssh, 개인 키 1개 포함(ssh)
+
+the ~/.ssh of its own an older build gave it, with {} private keys (ssh)
+이전 버전이 만들어 준 이 에이전트 전용 ~/.ssh, 개인 키 {}개 포함(ssh)
 
 the {} didn't get going: {}
 {} 시작 실패: {}
@@ -23983,6 +24517,9 @@ what came isn’t what was sent (its SHA-256 differs)
 what holds it back
 제약 요인
 
+what {} keeps of its own in the account’s home (its conversations among it)
+{}에서 계정의 홈에 직접 보관하는 것(대화 포함)
+
 when it yields
 스스로 양보할 때
 
@@ -24063,6 +24600,9 @@ other: 캘린더에서 {n}개 더 보기…
 
 {n} SSH keys
 other: SSH 키 {n}개
+
+{n} SSH keys use weak legacy algorithms
+other: 오래되고 약한 알고리즘을 쓰는 SSH 키가 {n}개 있습니다
 
 {n} Screens Selected
 other: 화면 {n}개 선택됨
@@ -24184,8 +24724,8 @@ other: {} 폴더에서 파일 {n}개를 제거했습니다.
 {n} files to copy
 other: 복사할 파일 {n}개
 
-{n} films playing on AirPlay receivers. Click to pause or stop them.
-other: AirPlay 수신기에서 동영상 {n}개를 재생 중입니다. 클릭해 일시 정지하거나 중지하세요.
+{n} films playing on TVs. Click to pause or stop them.
+other: TV에서 동영상 {n}개를 재생 중입니다. 클릭해 일시 정지하거나 중지하세요.
 
 {n} folder programs
 other: 폴더 프로그램 {n}개
@@ -24334,9 +24874,6 @@ other: 핀 {n}개가 기다리고 있습니다
 {n} pins wait for your answer
 other: 핀 {n}개가 답변을 기다립니다
 
-{n} playing and shown on AirPlay receivers. Click to pause or stop them.
-other: AirPlay 수신기에서 재생·표시 중인 항목 {n}개. 클릭해 일시 정지하거나 중지하세요.
-
 {n} ports forwarded here.
 other: 포트 {n}개가 여기에 포워딩됨.
 
@@ -24388,8 +24925,8 @@ other: 다른 프로젝트의 화면 {n}개
 {n} screens reloaded.
 other: 화면 {n}개가 다시 로드되었습니다.
 
-{n} screens shown on AirPlay receivers. Click to pause or stop them.
-other: AirPlay 수신기에 화면 {n}개를 표시 중입니다. 클릭해 일시 정지하거나 중지하세요.
+{n} screens shown on TVs. Click to pause or stop them.
+other: TV에 화면 {n}개를 표시 중입니다. 클릭해 일시 정지하거나 중지하세요.
 
 {n} seconds
 other: {n}초
@@ -24634,6 +25171,9 @@ other: {n}개 작업 중
 {} ago · click a graph for another moment
 {} 전 · 그래프를 클릭해 다른 시점 보기
 
+{} already exists; choose a new filename so existing keys are untouched.
+{} 파일이 이미 있습니다. 기존 키를 그대로 두려면 다른 파일 이름을 선택하세요.
+
 {} and {}
 {} 및 {}
 
@@ -24645,6 +25185,9 @@ other: {n}개 작업 중
 
 {} and {} more couldn’t be put back in the Trash. Look in “{}”.
 휴지통에 되돌리지 못했습니다: {} 외 {}개. ‘{}’을(를) 확인하세요.
+
+{} and {} of time
+{} {}
 
 {} and {} more stayed in the Trash.
 휴지통에 남았습니다: {} 외 {}개.
@@ -24663,6 +25206,9 @@ other: {n}개 작업 중
 
 {} answering now
 현재 {} 응답 중
+
+{} answers.
+{} 기기가 응답합니다.
 
 {} applications are keeping the display awake.
 앱 {}개가 화면이 꺼지지 않게 하고 있습니다.
@@ -24777,6 +25323,12 @@ other: {n}개 작업 중
 
 {} copied: 1Password doesn’t let other apps read its archive.
 {} 복사됨: 1Password는 다른 앱에서 보관함을 읽지 못하게 합니다.
+
+{} couldn't be added: {}.
+{} 기기를 추가할 수 없습니다: {}.
+
+{} couldn't be forgotten: {}.
+{} 등록을 해제할 수 없습니다: {}.
 
 {} couldn't be found: {}
 {} 찾기 실패: {}
@@ -25122,6 +25674,12 @@ Passwords의 {}(으)로 Passwords가 잠길 때까지 되돌릴 수 있습니다
 
 {} is no longer in this project: nothing can be sent to it.
 {}은(는) 더 이상 이 프로젝트에 없습니다. 아무것도 보낼 수 없습니다.
+
+This answers an earlier {}, which has left the project. To send it to the new one, close the reply.
+이 답장은 프로젝트를 떠난 이전 {}에게 보내는 것입니다. 새 에이전트에게 보내려면 답장을 닫으세요.
+
+{} has left the project. To send this to {} instead, close the reply.
+{}이(가) 프로젝트를 떠났습니다. 대신 {}에게 보내려면 답장을 닫으세요.
 
 {} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
 {}의 할당량이 소진되었고, Token Manager에는 대신 쓸 같은 종류의 다른 계정이 없습니다: 계정을 추가하세요(“{}”).
@@ -25768,6 +26326,24 @@ other: {} 님이 이 호스트의 스크롤 기록을 {n}줄로 설정했습니�
 {} wants to run this with sudo{}:
 {}에서 다음 작업을 sudo로 실행하려고 합니다{}:
 
+{} wants to see a window and control this computer.
+{}에서 창을 보고 이 컴퓨터를 제어하려고 합니다.
+
+{} wants to see your screen and control this computer.
+{}에서 화면을 보고 이 컴퓨터를 제어하려고 합니다.
+
+{} wants to see your screen or a window and control this computer.
+{}에서 화면이나 창을 보고 이 컴퓨터를 제어하려고 합니다.
+
+{} wants to share a window.
+{}에서 창을 공유하려고 합니다.
+
+{} wants to share your screen or a window.
+{}에서 화면이나 창을 공유하려고 합니다.
+
+{} wants to share your screen.
+{}에서 화면을 공유하려고 합니다.
+
 {} wants your attention
 {}에서 확인을 요청합니다
 
@@ -26035,6 +26611,9 @@ RAM의 {}%
 {}, {}% of its life used
 {}, 수명 {}% 사용
 
+{}, {}, {}-bit effective cipher
+{}, {}, 유효 {}비트 암호
+
 {}. Click to pause or stop.
 {}. 클릭해 일시 정지하거나 중지하세요.
 
@@ -26244,6 +26823,9 @@ RAM의 {}%
 
 ~/.ssh/authorized_keys of olo-agent-armada is longer than {} MiB, or not a file, so Set Up neither reads it nor adds your key to it. Make it a file of keys as olo-agent-armada, or take it away.
 olo-agent-armada의 ~/.ssh/authorized_keys가 {}MiB보다 크거나 파일이 아니어서, 설정은 이를 읽지도 내 키를 추가하지도 않습니다. olo-agent-armada로서 키 파일로 만들거나 치우세요.
+
+~/.ssh/config sets `{}`, which blocks OpenSSH from negotiating mlkem768x25519-sha256. Remove that line or place mlkem768x25519-sha256 first.
+~/.ssh/config에 `{}` 설정이 있어 OpenSSH가 mlkem768x25519-sha256을 사용할 수 없습니다. 그 줄을 삭제하거나 mlkem768x25519-sha256을 맨 앞에 두세요.
 
 ~/Videos/raw, **/*.iso
 ~/Videos/raw, **/*.iso
@@ -26548,6 +27130,9 @@ Tracker에서 ‘{}’ 항목을 표시할 수 없습니다. {}
 “{}” may have closed: Olo Rex Client couldn’t confirm it.
 ‘{}’이(가) 닫혔을 수 있습니다: Olo Rex Client가 확인하지 못했습니다.
 
+“{}” may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
+‘{}’ 파일이 {} 폴더에 아직 남아 있을 수 있습니다. 그 폴더에 붙여넣은 파일을 모두 제거하려면 {} 에이전트를 열고 {} 항목을 선택하세요.
+
 “{}” needs you
 ‘{}’이(가) 응답을 기다림
 
@@ -26575,8 +27160,14 @@ Tracker에서 ‘{}’ 항목을 표시할 수 없습니다. {}
 “{}” wants you to sign in before it lets anything through. Click to open its sign-in page.
 ‘{}’ 네트워크는 로그인해야 사용할 수 있습니다. 클릭해 로그인 페이지를 여세요.
 
+“{}” was changed elsewhere. Your edits are kept.
+‘{}’이(가) 다른 곳에서 변경되었습니다. 편집한 내용은 유지됩니다.
+
 “{}” was copied to “{}”, but what it came from, “{}”, couldn’t all be removed: {}
 ‘{}’을(를) ‘{}’에 복사했지만, 원본인 ‘{}’을(를) 모두 제거할 수 없습니다: {}
+
+“{}” was deleted elsewhere. Your draft is still open.
+‘{}’이(가) 다른 곳에서 삭제되었습니다. 초안은 아직 열려 있습니다.
 
 “{}” was not imported: {}
 “{}”을(를) 가져오지 못했습니다: {}
@@ -26625,6 +27216,9 @@ Checking the focused field…
 
 The field “{}” in “{}” (window {}).
 “{}” 필드, “{}”에 있음 (창 {}).
+
+The file couldn't be read.
+파일을 읽을 수 없습니다.
 
 Focus the field on the screen, then check it here.
 화면에서 필드에 포커스를 맞춘 다음 여기서 확인하세요.
@@ -26919,6 +27513,9 @@ cloud {}%
 
 sun {}–{}
 일출부터 일몰까지 {}~{}
+
+system randomness failed: {}
+시스템 난수 생성에 실패했습니다: {}
 
 {} {}
 {1}일({0})
@@ -27685,9 +28282,6 @@ Screen Saver…
 Power…
 전원…
 
-The screen saver starts after {} of inactivity. It can only lock the screen while it’s running. Both timers start together.
-{} 동안 사용하지 않으면 화면 보호기가 시작됩니다. 화면 보호기가 실행 중일 때만 화면을 잠글 수 있습니다. 두 타이머는 동시에 시작됩니다.
-
 Turn on the screen saver to use its password lock.
 비밀번호 잠금을 사용하려면 화면 보호기를 켜세요.
 
@@ -28027,6 +28621,9 @@ Settings file
 Disk space
 디스크 공간
 
+Disk volume {} uses {}-bit encryption
+디스크 볼륨 {}에 {}비트 암호화 사용 중
+
 Versions
 버전
 
@@ -28155,6 +28752,9 @@ nothing found
 
 Found on this computer
 이 컴퓨터에서 찾은 결과
+
+Found {}. Rotating an SSH key requires adding the new public key to GitHub and your servers before retiring the old one. Open the Post-Quantum Transition Wizard to generate a replacement Ed25519 key.
+찾은 키: {}. SSH 키를 바꿀 때는 새 공개 키를 GitHub와 서버에 먼저 추가한 다음 이전 키를 제거하세요. 양자 내성 전환 도우미에서 새 Ed25519 키를 만들 수 있습니다.
 
 Search on Server
 서버에서 검색
@@ -29056,6 +29656,9 @@ Check the network connection, then try again. If the system's software was updat
 RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
 RPM Fusion 서버가 사용 중일 수 있습니다. 잠시 후 다시 시도하거나 RPM Fusion 없이 계속하세요. Olo는 그대로 작동합니다.
 
+RSA keys smaller than 3072 bits still work (Olo warns rather than blocking), but fall short of transition guidance. Replace with Ed25519 when ready.
+3072비트보다 작은 RSA 키는 아직 작동하지만(Olo는 차단하지 않고 경고함) 전환 권고 기준에 미치지 못합니다. 편할 때 Ed25519로 바꾸세요.
+
 Finding Olo
 Olo 찾는 중
 
@@ -29082,6 +29685,9 @@ Try again.
 
 The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
 열린 파일 수 한도를 높이지 못했습니다({}). Olo Doctor에서 높일 수 있습니다.
+
+The link couldn't be connected.
+링크를 연결할 수 없습니다.
 
 Try again: this computer has no other login screen, so Olo needs its own.
 다시 시도하세요. 이 컴퓨터에 다른 로그인 화면이 없어 Olo 로그인 화면이 필요합니다.
@@ -29340,6 +29946,9 @@ Disk Read
 
 Disk Written
 쓰기
+
+Disk encryption uses a 128-bit cipher
+디스크 암호화에 128비트 암호가 쓰입니다
 
 Electrical Power
 전력
@@ -30715,6 +31324,24 @@ The fix lets it sleep for this boot.
 An app or display using the second card wakes it.
 앱이나 디스플레이가 두 번째 카드를 사용하면 절전 모드가 해제됩니다.
 
+An app wants to see a window and control this computer.
+앱에서 창을 보고 이 컴퓨터를 제어하려고 합니다.
+
+An app wants to see your screen and control this computer.
+앱에서 화면을 보고 이 컴퓨터를 제어하려고 합니다.
+
+An app wants to see your screen or a window and control this computer.
+앱에서 화면이나 창을 보고 이 컴퓨터를 제어하려고 합니다.
+
+An app wants to share a window.
+앱에서 창을 공유하려고 합니다.
+
+An app wants to share your screen or a window.
+앱에서 화면이나 창을 공유하려고 합니다.
+
+An app wants to share your screen.
+앱에서 화면을 공유하려고 합니다.
+
 The {} graphics card's sleep isn't kept at boot
 부팅할 때 {} 그래픽 카드의 절전 설정이 유지되지 않습니다
 
@@ -30810,6 +31437,12 @@ Intel 그래픽이 H.264와 HEVC를 디코딩할 수 없습니다
 
 Windows' graphics memory stays in memory
 창의 그래픽 메모리가 RAM에 남습니다
+
+WireGuard ({}) relies on Curve25519 alone without a 256-bit PresharedKey, leaving recorded traffic vulnerable to quantum decryption. Adding a matching PresharedKey on both ends makes the tunnel post-quantum safe.
+WireGuard({})가 256비트 PresharedKey 없이 Curve25519에만 의존합니다. 기록된 트래픽이 양자 컴퓨터로 해독될 수 있습니다. 양쪽에 같은 PresharedKey를 추가하면 터널이 보호됩니다.
+
+WireGuard tunnel has no quantum-resistant pre-shared key
+WireGuard 터널에 양자 내성 사전 공유 키가 없습니다
 
 Swap is off, so Intel's graphics driver (xe) has nowhere to move windows' buffers out to.
 스왑이 꺼져 있어 Intel 그래픽 드라이버(xe)가 창 버퍼를 스왑으로 옮길 수 없습니다.
@@ -31045,6 +31678,9 @@ Start “{}”?
 To resume paused or draining agents, choose “{}”.
 일시 정지했거나 작업을 마무리 중인 에이전트를 재개하려면 “{}”을(를) 선택하세요.
 
+To stop it, click the sharing icon in Deskbar and choose Stop Remote Control.
+중지하려면 Deskbar에서 공유 아이콘을 클릭하고 ‘원격 제어 중지’를 선택하세요.
+
 The list of stopped agents changed. Choose “{}” again.
 중지된 에이전트 목록이 변경되었습니다. “{}”을(를) 다시 선택하세요.
 
@@ -31095,6 +31731,9 @@ Google, Fastmail 또는 IMAP 계정을 추가하면 여기에서 메일을 읽�
 
 TLS
 TLS
+
+TLS 1.3 X25519MLKEM768 + 256-bit AEAD, Rex QUIC ML-KEM-1024 + ML-DSA-87, SSH mlkem768x25519-sha256, Secret Service & prompts ML-KEM-1024 + XChaCha20-Poly1305, and 256-bit vaults and backups.
+TLS 1.3은 X25519MLKEM768과 256비트 AEAD, Rex QUIC은 ML-KEM-1024와 ML-DSA-87, SSH는 mlkem768x25519-sha256, Secret Service와 확인 창은 ML-KEM-1024와 XChaCha20-Poly1305, 보관함과 백업은 256비트를 사용합니다.
 
 STARTTLS
 STARTTLS
@@ -31381,6 +32020,9 @@ Browser가 사이트의 인증서를 확인할 수 없습니다.
 Browser doesn’t trust the issuer of this certificate.
 Browser가 이 인증서의 발급자를 신뢰하지 않습니다.
 
+Browser enforces post-quantum TLS key exchange
+브라우저가 양자 내성 TLS 키 교환을 필수로 사용합니다
+
 Browser is using the camera and microphone. Click to stop both.
 Browser에서 카메라와 마이크를 사용 중입니다. 둘 다 중지하려면 클릭하세요.
 
@@ -31392,6 +32034,9 @@ Browser에서 마이크를 사용 중입니다. 중지하려면 클릭하세요.
 
 Browser opens only HTML files from this computer.
 Browser는 이 컴퓨터의 파일 중 HTML 파일만 엽니다.
+
+Browser policy disables post-quantum TLS key exchange
+브라우저 정책이 양자 내성 TLS 키 교환을 끕니다
 
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 탭으로 돌아오면 Browser에서 페이지를 다시 불러옵니다. 메모리가 부족하면 절전 중인 탭의 메모리를 더 빨리 확보할 수 있습니다.
@@ -31549,6 +32194,9 @@ DNS {} · 연결 {} · 대기 {} · 수신 {}ms
 DOM
 DOM
 
+DSA is cryptographically broken and disabled in modern OpenSSH. Generate a replacement Ed25519 key.
+DSA는 암호학적으로 깨졌으며 최신 OpenSSH에서 꺼져 있습니다. 새 Ed25519 키를 만드세요.
+
 Dark Pages
 어두운 페이지
 
@@ -31644,6 +32292,9 @@ Get Code
 
 HTTPS connection
 HTTPS 연결
+
+HTTPS, Mail, Calendar & Updates (TLS 1.3)
+HTTPS, Mail, 캘린더 및 업데이트(TLS 1.3)
 
 Handles
 핸들
@@ -32398,6 +33049,12 @@ Disable
 Enable
 활성화
 
+Enable Browser PQC
+브라우저 PQC 켜기
+
+Enable DNS-over-TLS
+DNS over TLS 켜기
+
 Needs Sign-In
 로그인 필요
 
@@ -32799,6 +33456,9 @@ Change how {} signs in?
 
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
 {} 프로그램은 이 호스트의 모든 프로젝트에서 {} 방식을 사용합니다. 실행 중인 에이전트는 일시 중지한 후 새 세션을 시작합니다.
+
+{} with {} ({}-bit key).
+{}, {}({}비트 키).
 
 Change the account for {}?
 {} 계정을 전환할까요?
@@ -33355,6 +34015,9 @@ Some runs are unavailable.
 Switch project
 프로젝트 전환
 
+Switch system crypto policy from {} to DEFAULT.
+시스템 암호화 정책을 {}에서 DEFAULT로 바꿉니다.
+
 Unknown result
 알 수 없는 결과
 
@@ -33378,6 +34041,12 @@ other: 실행 {n}개 불러옴
 
 {} on {}
 {}({})
+
+{} on {} (loading)
+{}({}, 불러오는 중)
+
+{} on {} (paused)
+{}({}, 일시 정지)
 
 {} passed
 {}개 통과
@@ -33586,6 +34255,24 @@ Between windows
 Choose Current workspace to remove only the workspace rule.
 작업 공간 규칙만 지우려면 “현재 작업 공간”을 선택하세요.
 
+Opacity
+불투명도
+
+When active
+활성일 때
+
+When not active
+비활성일 때
+
+For {}. Full-screen windows, and screenshots and recordings of a single window, don’t use this setting.
+{}에 적용됩니다. 전체 화면 창과 창 하나만 캡처하거나 녹화한 결과에는 이 설정이 적용되지 않습니다.
+
+Add or select an app to choose how opaque its windows are.
+창의 불투명도를 설정할 앱을 추가하거나 선택하세요.
+
+Update Olo to choose how opaque an app’s windows are.
+앱 창의 불투명도를 설정하려면 Olo를 업데이트하세요.
+
 Current workspace
 현재 작업 공간
 
@@ -33682,6 +34369,9 @@ Skip spacing for a single auto-tiled window
 Snap at screen edges
 화면 가장자리에 맞춤
 
+Snap to Grid
+격자에 맞춤
+
 Spacing
 간격
 
@@ -33757,8 +34447,8 @@ History…
 Keep for:
 보관 기간:
 
-Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
-로그인 후 앱과 관리자 권한 요청에 키를 사용할 수 있습니다. 로그인하거나 화면 잠금을 해제할 수는 없습니다.
+A touch of a key you set up stands for your password in apps and administrator prompts. It can’t sign you in or unlock the screen.
+설정한 키를 터치하면 앱과 관리자 권한 요청에서 암호를 대신합니다. 로그인하거나 화면 잠금을 해제할 수는 없습니다.
 
 Look for one-time codes in
 일회용 코드를 찾을 위치
@@ -33805,8 +34495,23 @@ Sign-in, screen lock and password prompts
 Sync, clipboard and the op command
 동기화, 클립보드 및 op 명령
 
-Three touches type the key’s one-time code into the active app.
-세 번 터치하면 활성 앱에 키의 일회용 코드가 입력됩니다.
+Type the key’s code:
+키의 코드 입력:
+
+After one touch
+한 번 터치하면
+
+After two touches in a row
+연속 두 번 터치하면
+
+After three touches in a row
+연속 세 번 터치하면
+
+The key types its code like a keyboard, into the active app or on the lock screen. Don’t keep a whole password on the key: anyone who finds the key could type it.
+키는 활성 앱이나 잠금 화면에 키보드처럼 코드를 입력합니다. 키에 암호 전체를 저장하지 마세요. 키를 주운 사람이 입력할 수 있습니다.
+
+With one touch, an accidental touch types the code too. On the lock screen, that can count as a wrong password.
+이 설정에서는 실수로 터치해도 코드가 입력됩니다. 잠금 화면에서는 잘못된 암호로 계산될 수 있습니다.
 
 Use for
 용도
@@ -33870,6 +34575,9 @@ Agent folder: {}
 
 Allow account MCP servers and connectors
 계정의 MCP 서버 및 커넥터 허용
+
+Allow an app to control this computer?
+앱에서 이 컴퓨터를 제어하도록 허용할까요?
 
 Already installed
 이미 설치됨
@@ -34209,6 +34917,9 @@ Settings matching “{}”
 
 Show a red dot for unread items
 읽지 않은 항목에 빨간 점 표시
+
+Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
+창 제목을 오른쪽 클릭하거나 Deskbar에서 해당 창의 메뉴를 열어 ‘TV에 표시’를 선택하세요. Viewer나 Tracker에서 영화를 보내려면 ‘재생 기기’를 선택하세요.
 
 System tools
 시스템 도구
@@ -34978,12 +35689,6 @@ Connected, no router
 sign-in needed
 로그인 필요
 
-Looking for AirPlay receivers…
-AirPlay 수신기 찾는 중…
-
-No AirPlay receivers answered on this network.
-이 네트워크에서 응답한 AirPlay 수신기가 없습니다.
-
 Above Normal
 보통 이상
 
@@ -35311,6 +36016,9 @@ The supervisor hasn’t found anything wrong with this process, and hasn’t cha
 The supervisor is off
 감시 기능이 꺼져 있습니다
 
+The system crypto policy in /etc/crypto-policies/config is set to {}. This weakens or disables ML-KEM post-quantum key exchange and modern cipher preferences across OpenSSL, GnuTLS, NSS, and OpenSSH. Switching to DEFAULT restores post-quantum ML-KEM / ML-DSA and 256-bit AEAD priority system-wide without breaking 2048-bit web certificates, and can be undone from Olo Doctor.
+/etc/crypto-policies/config의 암호화 정책은 {}입니다. 이 정책은 OpenSSL, GnuTLS, NSS, OpenSSH에서 ML-KEM 양자 내성 키 교환과 최신 암호의 우선순위를 낮추거나 끕니다. DEFAULT로 바꾸면 2048비트 웹 인증서를 막지 않고 시스템 전체에서 ML-KEM, ML-DSA, 256비트 AEAD를 다시 우선 사용합니다. Olo Doctor에서 실행 취소할 수 있습니다.
+
 Touch the pad to see how quickly its reports arrive
 터치패드를 만지면 지연 시간이 표시됩니다
 
@@ -35517,6 +36225,9 @@ Key Use
 
 Key Use:
 키 용도:
+
+Key filename must use letters, digits, '-', '_' or '.' with no path separators.
+키 파일 이름에는 문자, 숫자, ‘-’, ‘_’, ‘.’만 쓸 수 있고 경로 구분 기호는 쓸 수 없습니다.
 
 Key fingerprint (SHA-256)
 키 지문 (SHA-256)
@@ -35809,6 +36520,9 @@ Show or Hide Runs
 Stop Auto Answer
 자동 응답 중지
 
+Stop Backing Up
+백업 중지
+
 Switch Project
 프로젝트 전환
 
@@ -36012,6 +36726,12 @@ Share Until Tomorrow
 
 Share Until…
 공유 기한 설정…
+
+Share Your Screen
+내 화면 공유
+
+Share and Control Your Screen
+내 화면 공유 및 제어
 
 Share for 1 Hour
 1시간 동안 공유
@@ -36724,6 +37444,12 @@ The accent colour of “{}” wasn’t changed: {}
 {} on {}, {}
 {}({}), {}
 
+{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.
+{}의 AirPlay는 이전 버전입니다. 표시되는 화면이 몇 초 늦고, 보내는 내용을 네트워크의 다른 사람이 볼 수도 있습니다.
+
+Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
+‘{}’ 기기는 신뢰하는 네트워크에서만 사용하세요. 같은 네트워크의 다른 기기가 대신 응답해 재생하거나 표시하는 내용을 받을 수 있습니다.
+
 {} changed the accent colour of the project “{}” to {}
 {} 님이 “{}” 프로젝트의 강조색을 {}(으)로 바꿨습니다
 
@@ -36913,8 +37639,14 @@ other: 편집한 동영상 {n}개를 원본 옆에 표시된 이름의 MP4로 �
 It closes once it’s sent.
 메시지가 전송되면 닫힙니다.
 
+It couldn't be disconnected.
+연결을 끊을 수 없습니다.
+
 {} · Recorder
 {} · 화면 기록기
+
+{} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
+{} 파일이 {} 폴더에 아직 남아 있을 수 있습니다. 그 폴더에 붙여넣은 파일을 모두 제거하려면 {} 에이전트를 열고 {} 항목을 선택하세요.
 
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
 {}가 {} 폴더에 아직 남아 있을 수 있습니다. 에이전트 ▸ 붙여넣은 파일 제거…로 제거할 수 있습니다.
@@ -37045,6 +37777,9 @@ Only one person’s Remote Desktop can answer before sign-in on this computer. {
 Switch
 전환
 
+Switch Fedora crypto policy from FUTURE back to DEFAULT (keeps ML-KEM & ML-DSA first without breaking developer tools).
+Fedora 암호화 정책을 FUTURE에서 DEFAULT로 되돌립니다(ML-KEM과 ML-DSA는 계속 우선 사용되고 개발 도구도 작동합니다).
+
 Needs Olo’s login screen on this computer.
 이 컴퓨터에 Olo 로그인 화면이 필요합니다.
 
@@ -37056,6 +37791,9 @@ Play sound on the other device
 
 The connected device didn’t ask for sound when it connected.
 연결된 기기가 연결할 때 소리를 요청하지 않았습니다.
+
+The connection couldn't be changed.
+연결을 변경할 수 없습니다.
 
 Share the clipboard’s text
 클립보드 텍스트 공유
@@ -37423,6 +38161,12 @@ The Trash on this host leads out of your home, so nothing is moved to it from he
 The Trash’s own folders can’t be changed from here.
 휴지통 자체의 폴더는 여기서 변경할 수 없습니다.
 
+The VPN couldn't be connected.
+VPN에 연결할 수 없습니다.
+
+The VPN couldn't be removed.
+VPN을 제거할 수 없습니다.
+
 The folder couldn’t be made: {}.
 폴더를 만들 수 없음: {}.
 
@@ -37435,8 +38179,14 @@ The host couldn’t read what was asked of it. Start the download again.
 The host’s list of the items to download is damaged, so nothing was downloaded.
 호스트가 보낸 다운로드 항목 목록이 손상되어 아무것도 다운로드하지 않았습니다.
 
+The hotspot couldn't be started.
+핫스팟을 시작할 수 없습니다.
+
 The record of where “{}” came from is damaged.
 ‘{}’의 원래 위치 기록이 손상되었습니다.
+
+The screen saver starts after {} without use.
+{} 동안 사용하지 않으면 화면 보호기가 시작됩니다.
 
 There’s already an item named “{}” in this folder.
 이 폴더에 이름이 ‘{}’인 항목이 이미 있습니다.
@@ -37455,6 +38205,9 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 {}에 아무것도 없습니다.
+
+These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
+이 앱들은 Secret Service의 1024비트 Diffie-Hellman 키 교환을 쓰거나 암호화하지 않습니다. Olo Secrets는 앱이 계속 작동하도록 둘 다 받아들입니다.
 
 This download has more than 100,000 items. Download fewer at a time.
 이 다운로드의 항목이 100,000개를 초과합니다. 한 번에 더 적게 다운로드하세요.
@@ -37485,6 +38238,9 @@ Your home folder itself can’t be changed from here.
 
 Your whole home can’t be downloaded at once. Choose the items in it.
 홈 폴더 전체를 한 번에 다운로드할 수 없습니다. 안에 있는 항목을 선택하세요.
+
+Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
+~/.ssh/config가 양자 내성 알고리즘 없이 SSH 키 교환을 지정합니다
 
 {} isn’t in a folder: part of the way there is a file.
 {}은(는) 폴더 안에 있지 않습니다: 경로의 일부가 파일입니다.
@@ -37593,3 +38349,120 @@ other: 호스트에서 읽을 수 없었습니다.
 
 They changed while they were read.
 other: 읽는 동안 변경되었습니다.
+
+Decrease {}
+{} 줄이기
+
+Increase {}
+{} 늘리기
+
+Enter a valid date.
+유효한 날짜를 입력하세요.
+
+Use {} or a later date.
+{} 또는 그 이후의 날짜를 선택하세요.
+
+Use {} or an earlier date.
+{} 또는 그 이전의 날짜를 선택하세요.
+
+Press Enter to use this date.
+Return 키로 이 날짜를 확정합니다.
+
+Marked
+표시됨
+
+{n} rows
+other: {n}행
+
+{n} columns
+other: {n}열
+
+Some unsaved text was lost
+저장하지 않은 텍스트 일부가 손실되었습니다
+
+OTalk couldn’t keep every draft while the app was changing.
+앱을 변경하는 동안 OTalk이 일부 초안을 보관하지 못했습니다.
+
+unverified
+미확인
+
+changed
+변경됨
+
+{} unverified
+미확인 {}개
+
+{} changed
+변경됨 {}개
+
+{} to review
+검토 필요 {}개
+
+Remove from Collector
+수집기에서 제거
+
+Show {}
+{} 표시
+
+Collector: {}, {}
+수집기: {}, {}
+
+Add again or remove from Collector.
+다시 추가하거나 수집기에서 제거하세요.
+
+Some items changed. Add them again or remove them (×).
+일부 항목이 변경되었습니다. 다시 추가하거나 제거하세요(×).
+
+From an older save. Add them again or remove them (×).
+이전 저장본의 항목입니다. 다시 추가하거나 제거하세요(×).
+
+it changed since the scan
+검사 후 항목이 변경되었습니다
+
+Experimental
+실험 기능
+
+Enable OTalk
+OTalk 사용
+
+New App…
+새 앱…
+
+With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
+OTalk 시범 버전을 설치하면 OTalk 앱을 실행하고 Deskbar 메뉴에서 ‘새 앱…’을 선택할 수 있습니다.
+
+Close all OTalk windows before turning off OTalk.
+OTalk을 끄기 전에 OTalk 창을 모두 닫으세요.
+
+Copied to the clipboard
+클립보드에 복사했습니다
+
+Couldn’t read recording settings.
+녹화 설정을 읽을 수 없습니다.
+
+Couldn’t start the recorder.
+녹화를 시작할 수 없습니다.
+
+No screenshot yet
+아직 스크린샷이 없습니다
+
+Reading recording settings…
+녹화 설정을 읽는 중…
+
+Recording finished
+녹화를 마쳤습니다
+
+Recording…
+녹화 중…
+
+Saved and copied to the clipboard
+저장하고 클립보드에 복사했습니다
+
+Saved. Couldn’t copy to the clipboard.
+저장했습니다. 클립보드에 복사할 수 없습니다.
+
+Take a screenshot first.
+먼저 스크린샷을 찍으세요.
+
+Taking a screenshot…
+스크린샷을 찍는 중…

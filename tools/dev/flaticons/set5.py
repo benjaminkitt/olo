@@ -61,3 +61,9 @@ def _():
     return out
 @icon("todo-done", "Done")
 def _(): return disc(GREEN) + [check(32, 33, 13, WHITE, 6.5)]
+# --- Armada's messages -----------------------------------------------------
+def _balloon(): return P("M11 8H53Q60 8 60 15V41Q60 48 53 48H28L15 59V48H11Q4 48 4 41V15Q4 8 11 8Z", BLUE)
+@icon("message", "Message")
+def _(): return [_balloon(), L(16, 19, 48, 19, PAPER, 4, "from24"), L(16, 28, 48, 28, PAPER, 4, "from24"), L(16, 37, 35, 37, PAPER, 4, "from24"), R(14, 18, 36, 6, 0, PAPER, "upto16"), R(14, 31, 22, 6, 0, PAPER, "upto16")]
+@icon("message-reply", "Reply")
+def _(): return [_balloon(), P("M12 28L29 14V23.5H52V32.5H29V42Z", PAPER)]

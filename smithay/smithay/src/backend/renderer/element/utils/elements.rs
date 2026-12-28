@@ -3,7 +3,7 @@
 use crate::{
     backend::renderer::{
         Renderer,
-        element::{AsRenderElements, Element, Id, Kind, RenderElement, UnderlyingStorage},
+        element::{AsRenderElements, Element, Id, Kind, OpacityGroup, RenderElement, UnderlyingStorage},
         utils::{DamageSet, OpaqueRegions},
     },
     utils::{Buffer, Physical, Point, Rectangle, Scale, user_data::UserDataMap},
@@ -86,6 +86,10 @@ impl<E: Element> Element for RescaleRenderElement<E> {
 
     fn kind(&self) -> Kind {
         self.element.kind()
+    }
+
+    fn opacity_group(&self) -> Option<&OpacityGroup> {
+        self.element.opacity_group()
     }
 
     fn is_framebuffer_effect(&self) -> bool {
@@ -287,6 +291,10 @@ impl<E: Element> Element for CropRenderElement<E> {
         self.element.kind()
     }
 
+    fn opacity_group(&self) -> Option<&OpacityGroup> {
+        self.element.opacity_group()
+    }
+
     fn is_framebuffer_effect(&self) -> bool {
         self.element.is_framebuffer_effect()
     }
@@ -402,6 +410,10 @@ impl<E: Element> Element for RelocateRenderElement<E> {
 
     fn kind(&self) -> Kind {
         self.element.kind()
+    }
+
+    fn opacity_group(&self) -> Option<&OpacityGroup> {
+        self.element.opacity_group()
     }
 
     fn is_framebuffer_effect(&self) -> bool {

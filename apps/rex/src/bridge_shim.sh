@@ -37,49 +37,86 @@ asked() {
 	exit "$status"
 }
 
-# Whether this `op` reads its standard input (`takes`), told as `op`
-# itself reads its arguments (apps/op/src/main.rs, `Args::parse`: an
-# option that is no switch takes the next argument as its value): a `-`
-# among its words (`op item create -`), `inject` with no `--in-file`, or
-# `item edit`. By each argument, never by the line joined: a title with
-# " - " in it ("Production - DB") is not a `-`, and an option before the
-# command (`op --account work inject`) doesn't hide it. (Kept the same
-# in `olo` and in the stand-in for `op`.)
+# Follow op's Args::parse before reading stdin. Only known value flags
+# take a separate argument. A title such as "Production - DB" contains
+# no standalone `-`. Keep this function the same in both wrappers.
 op_takes_input() {
 	takes=no
+	op_words=0
 	op_w1=
 	op_w2=
+	op_template=no
 	op_dash=no
 	op_in=no
-	op_skip=no
-	for op_a in "$@"; do
-		if [ "$op_skip" = yes ]; then
-			op_skip=no
-			continue
-		fi
+	op_help=no
+	op_strict=no
+	while [ "$#" -gt 0 ]; do
+		op_a=$1
+		shift
 		case $op_a in
 		--) break ;;
-		-) op_dash=yes ;;
-		-i | --in-file)
-			op_in=yes
-			op_skip=yes
+		-?*)
+			op_flag=${op_a#-}
+			op_flag=${op_flag#-}
+			op_name=${op_flag%%=*}
+			case $op_name in
+			generate-password | ssh-generate-key) ;;
+			reveal | otp | force | f | no-newline | n | no-masking | raw | help | h | version | v | debug | no-color | iso-timestamps | cache | include-archive | all | favorite | long | dry-run | archive | no-warning | strict)
+				# op rejects an invalid switch before reading stdin. An
+				# agent can keep the write end of its pipe open indefinitely.
+				case $op_flag in
+				"$op_name" | "$op_name"=[Tt][Rr][Uu][Ee]) op_enabled=yes ;;
+				"$op_name"=[Ff][Aa][Ll][Ss][Ee]) op_enabled=no ;;
+				include-archive=0 | include-archive=1 | include-archive=[Yy][Ee][Ss] | include-archive=[Nn][Oo]) continue ;;
+				*) return 0 ;;
+				esac
+				case $op_name in
+				help | h) op_help=$op_enabled ;;
+				strict) op_strict=$op_enabled ;;
+				esac
+				;;
+			account | format | vault | current-vault | destination-vault | categories | category | fields | tags | template | title | url | env-file | file-mode | in-file | i | out-file | o)
+				if [ "$op_name" = "$op_flag" ]; then
+					op_value=${1-}
+					[ "$#" -eq 0 ] || shift
+				else
+					op_value=${op_flag#*=}
+				fi
+				case $op_name in
+				i | in-file) op_in=yes ;;
+				template) op_template=yes ;;
+				format)
+					case $op_value in
+					[Hh][Uu][Mm][Aa][Nn] | [Jj][Ss][Oo][Nn]) ;;
+					*) return 0 ;;
+					esac
+					;;
+				esac
+				;;
+			*) return 0 ;;
+			esac
 			;;
-		-i=* | --in-file=*) op_in=yes ;;
-		-*=*) ;;
-		--reveal | --otp | --force | -f | --no-newline | -n | --no-masking | --raw | --help | -h | --version | -v | --debug | --no-color | --iso-timestamps | --cache | --include-archive | --all | --favorite | --long | --dry-run | --archive | --generate-password | --ssh-generate-key) ;;
-		-*) op_skip=yes ;;
 		*)
-			if [ -z "$op_w1" ]; then
-				op_w1=$op_a
-			elif [ -z "$op_w2" ]; then
-				op_w2=$op_a
-			fi
+			op_words=$((op_words + 1))
+			case $op_words in
+			1) op_w1=$op_a ;;
+			2) op_w2=$op_a ;;
+			esac
+			[ "$op_a" = - ] && op_dash=yes
 			;;
 		esac
 	done
+	[ "$op_help" = yes ] && return 0
+	[ "$op_w1" = inject ] && [ "$op_strict" = yes ] && return 0
+	if [ "$op_w1" = item ] && [ "$op_w2" = edit ]; then
+		# item edit ID takes a template from a pipe or file unless it names one.
+		if [ "$op_words" -ge 3 ] && [ "$op_template" = no ] && { [ -p /dev/stdin ] || [ -f /dev/stdin ]; }; then
+			takes=yes
+		fi
+		return 0
+	fi
 	[ "$op_dash" = yes ] && takes=yes
 	[ "$op_w1" = inject ] && [ "$op_in" = no ] && takes=yes
-	[ "$op_w1 $op_w2" = "item edit" ] && [ -f /dev/stdin ] && takes=yes
 	return 0
 }
 

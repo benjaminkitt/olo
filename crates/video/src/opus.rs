@@ -29,6 +29,42 @@ pub const PRE_SKIP: u16 = 328;
 /// Frames in a page: a second's.
 const PAGE_FRAMES: usize = 50;
 
+/// Stereo sound coded as it comes, for who plays it as it comes (a
+/// Chromecast shown a screen): packets of 10 ms at 48 kHz, music kept
+/// (CELT, the whole band).
+///
+/// Measured as above, stereo: at 192 kb/s a tone comes back at 46 dB, a
+/// chirp at 38, a chord at 31, and at 128 kb/s at 45, 34 and 25; so CELT
+/// alone is sound. (What came out distorted is mono speech at low rates,
+/// where it goes from one mode to the other.)
+pub struct Live {
+    enc: rusty_opus::OpusEncoder,
+    packet: Vec<u8>,
+}
+
+impl Live {
+    /// Samples of each channel in a packet.
+    pub const FRAME: usize = 480;
+
+    /// At `bitrate` bits a second.
+    pub fn new(bitrate: i32) -> Result<Live, String> {
+        let mut enc = rusty_opus::OpusEncoder::new(RATE as i32, 2, rusty_opus::Application::Audio).map_err(|e| format!("Opus: {e:?}"))?;
+        enc.bitrate_bps = bitrate;
+        enc.signal_type = Some(rusty_opus::SignalType::Music);
+        Ok(Live { enc, packet: vec![0; 4000] })
+    }
+
+    /// A packet's worth ([`FRAME`](Self::FRAME) of each channel,
+    /// interleaved, -1..1), coded.
+    pub fn frame(&mut self, samples: &[f32]) -> Result<Vec<u8>, String> {
+        if samples.len() != Self::FRAME * 2 {
+            return Err(format!("{} samples aren't a packet's {}", samples.len(), Self::FRAME * 2));
+        }
+        let n = self.enc.encode(samples, Self::FRAME, &mut self.packet).map_err(|e| format!("Opus: {e:?}"))?;
+        Ok(self.packet[..n].to_vec())
+    }
+}
+
 /// Ogg's CRC-32 (polynomial 0x04C11DB7, not reflected, from 0).
 fn crc(data: &[u8]) -> u32 {
     static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();

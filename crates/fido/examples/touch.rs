@@ -4,7 +4,7 @@
 //! secret. Nothing is sealed or saved, and no password is asked for: for
 //! seeing what a key does when setting up doesn't go as it should.
 //!
-//! `cargo run -p olo-fido --example touch`
+//! `jato dev run -p olo-fido --example touch`
 
 use std::{
     io,

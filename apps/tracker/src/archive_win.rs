@@ -376,6 +376,9 @@ impl View for ArchiveWin {
     }
 
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        if !olo_folder_view::holder().accepts_file_command(olo_kit::agent::invoking()) {
+            return false;
+        }
         match command {
             "open" => {
                 let one = self.list.state().single();

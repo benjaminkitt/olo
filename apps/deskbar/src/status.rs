@@ -192,10 +192,10 @@ pub struct Status {
     pub remote_desktop: Option<olo_protocol::remote_desktop::Connected>,
     /// A recording of this display going (olo-screenshot's recorder).
     pub recording: Option<olo_protocol::recording::Going>,
-    /// Films playing on AirPlay receivers, and screens shown live on
-    /// them (`olo-airplay play`'s and `show`'s).
+    /// Films playing on AirPlay receivers and Chromecasts, and screens shown
+    /// live on them (`olo-airplay play`'s and `show`'s).
     pub airplay: Vec<olo_protocol::airplay::Playing>,
-    /// The AirPlay receivers paired with: the menus' Show on AirPlay.
+    /// Those paired with or added: the menus' Show on TV.
     pub airplay_paired: Vec<olo_protocol::airplay::Paired>,
     /// The supervisor (Preferences ▸ Performance), if it is installed.
     pub supervisor: Option<Supervisor>,
@@ -1325,7 +1325,7 @@ pub fn draw_sharing(g: &mut Painter, r: Bounds<Pixels>, p: &Palette) {
     disc(g, at, 2.5, c(p.failure));
 }
 
-/// A film playing on an AirPlay receiver: a screen with the mark of
+/// Something on a television: a screen with the mark of
 /// what it's doing on it (playing, or paused), and how many when there
 /// is more than one.
 pub fn draw_airplay(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, paused: bool, count: usize) {

@@ -429,17 +429,11 @@ fn run_at_with(
             Some(Ev::Woke(s, result)) => {
                 waking.retain(|w| *w != s);
                 match result {
-                    Ok(_) if !olo_mail::servers::still_reaches(&s.account, s.reach.as_deref()) => {}
-                    Ok(key) if !key.is_empty() => {
-                        let note = reminder(&s, key);
-                        notes.show(None, note);
+                    Ok(key) => {
+                        if let Some(note) = wake_note(&reaches, &s, key) {
+                            notes.show(None, note);
+                        }
                     }
-                    // (Its conversation not kept here (older than what's
-                    // kept): told of by the subject it was snoozed with.)
-                    Ok(_) if !s.subject.is_empty() => {
-                        notes.show(None, Note::new(olo_kit::words::tr("Back from snooze")).body(s.subject.clone()).icon("mail").kind(NoteKind::Important));
-                    }
-                    Ok(_) => {}
                     Err(e) => {
                         tracing::info!("mail: a snooze couldn't be woken ({e}): tried again later");
                         later.push((s, Instant::now() + RETRY));
@@ -480,6 +474,19 @@ pub(super) fn arrivals(id: &str, reach: Option<&str>, new: &[(String, olo_mail::
 pub(super) fn arrival(id: &str, reach: Option<&str>, key: &str, m: &olo_mail::Summary) -> Note {
     let note = Note::new(m.from.shown()).body(if m.snippet.is_empty() { m.subject.clone() } else { format!("{}\n{}", m.subject, m.snippet) }).icon("mail").kind(NoteKind::Important);
     with_show(note, id, reach, key)
+}
+
+fn wake_note(reaches: &HashMap<String, Option<String>>, s: &Snooze, key: String) -> Option<Note> {
+    // Gmail and Fastmail have no server revision. A missing account must
+    // still suppress a wake that finished after the account was removed.
+    if reaches.get(&s.account) != Some(&s.reach) || !olo_mail::servers::still_reaches(&s.account, s.reach.as_deref()) {
+        return None;
+    }
+    if !key.is_empty() {
+        return Some(reminder(s, key));
+    }
+    // When the conversation has left the local store, only its subject remains.
+    (!s.subject.is_empty()).then(|| Note::new(olo_kit::words::tr("Back from snooze")).body(s.subject.clone()).icon("mail").kind(NoteKind::Important))
 }
 
 pub(super) fn reminder(s: &Snooze, key: String) -> Note {
@@ -573,6 +580,22 @@ mod tests {
 
     /// Ends a test whose event never came; never a measure of time.
     const HANG_GUARD: Duration = Duration::from_secs(75);
+
+    #[test]
+    fn a_late_wake_cannot_announce_mail_from_a_removed_account() {
+        let accounts = ["gmail:kim@example.invalid", "fastmail:kim@example.invalid"];
+        let mut reaches = HashMap::from(accounts.map(|id| (id.to_owned(), None)));
+        for id in accounts {
+            let snooze = Snooze { account: id.to_owned(), subject: "Dinner".into(), ..Snooze::default() };
+            for key in ["message", ""] {
+                assert!(wake_note(&reaches, &snooze, key.into()).is_some());
+                // Accounts changed while the worker was marking the message unread.
+                reaches.remove(id);
+                assert!(wake_note(&reaches, &snooze, key.into()).is_none(), "late wake for {id} with key {key:?}");
+                reaches.insert(id.to_owned(), None);
+            }
+        }
+    }
 
     /// A snooze due as the service starts, its account's mail not read
     /// here yet: kept, told of as not woken (tried again later), counted as

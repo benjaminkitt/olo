@@ -7,7 +7,7 @@
 # A Rex server of its own in a scratch folder, stand-ins for the agents,
 # nothing of the person's session touched.
 #
-#     jato build --release -p olo-rex-link --features agents
+#     tools/dev/dev-build --profile release -p olo-rex-link --features agents
 #     tools/dev/agentd-cost [SCRATCH-DIR]      (default /var/tmp/olo-agentd-cost)
 #
 # About two minutes. It prints, for each case, `tools/dev/cost`'s line
@@ -20,9 +20,9 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 D=${1:-/var/tmp/olo-agentd-cost}
 case "$D" in /tmp/*) echo "agentd-cost: $D is in RAM (/tmp): a folder under /var/tmp" >&2; exit 2 ;; esac
-L=$ROOT/target/release/olo-rex-link
+L=$(realpath -m "${CARGO_TARGET_DIR:-$ROOT/target}/dev-opt/olo-rex-link")
 COST=$ROOT/tools/dev/cost
-[ -x "$L" ] || { echo "agentd-cost: no $L: jato build --release -p olo-rex-link --features agents" >&2; exit 2; }
+[ -x "$L" ] || { echo "agentd-cost: no $L: tools/dev/dev-build --profile release -p olo-rex-link --features agents" >&2; exit 2; }
 rm -rf "$D"; mkdir -p "$D"/{run,st,agents,home,quiet,spin,burst,work}
 export HOME="$D/home" XDG_RUNTIME_DIR="$D/run" XDG_STATE_HOME="$D/st" REX_SERVER_SOCKET="$D/rex.sock" OLO_REX_AGENTS_DIR="$D/agents"
 for v in $(env | grep -o '^CLAUDE[A-Z_]*\|^AI_AGENT\|^REX_SESSION\|^REX_BLOCK'); do unset "$v"; done

@@ -1,0 +1,18 @@
+[package]
+name = "otalk-share"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+olo-files.workspace = true
+olo-net.workspace = true
+olo-pqc = { workspace = true, features = ["tls"] }
+otalk-package = { path = "../otalk-package" }
+rustix = { version = "1.1", features = ["net", "event", "process", "fs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"

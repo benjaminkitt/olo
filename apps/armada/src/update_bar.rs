@@ -510,11 +510,12 @@ impl ArmadaApp {
 
     /// Build the top-level Update bar for a window of `width` × `height`, placing it under the
     /// menu bar in normal windows and inside the menu bar's right side on short tiles (when
-    /// `menu_bar_free` is true and horizontal room allows).
-    pub(crate) fn build_update_bar(&self, width: f32, height: f32, titles_end: f32, menu_bar_free: bool, cx: &mut Cx<Self>) -> Option<UpdateBarSlot> {
+    /// `menu_bar_free` is true and horizontal room allows). It ends `inset` from the window's
+    /// right, where the controls under it do.
+    pub(crate) fn build_update_bar(&self, width: f32, height: f32, titles_end: f32, inset: f32, menu_bar_free: bool, cx: &mut Cx<Self>) -> Option<UpdateBarSlot> {
         let banner = self.host_update_banner()?;
         if height < settings_notice::ROW_UNDER && menu_bar_free {
-            let right = width - m::WINDOW_INSET;
+            let right = width - inset;
             let room = right - titles_end - m::SPACING;
             let button = banner.button_label.as_ref().zip(banner.action);
             let fixed = DOT_WIDTH + button.map_or(0.0, |(label, _)| m::TIGHT + olo_kit::widgets::button_width_of(label.clone(), true));
@@ -530,11 +531,11 @@ impl ArmadaApp {
                 return Some(UpdateBarSlot::Line { line, x: right - width, width });
             }
         }
-        let strip = self.render_update_bar_strip(&banner, cx);
+        let strip = self.render_update_bar_strip(&banner, inset, cx);
         Some(UpdateBarSlot::Under(strip, UPDATE_BAR_HEIGHT))
     }
 
-    fn render_update_bar_strip(&self, banner: &HostUpdateBanner, cx: &mut Cx<Self>) -> Element {
+    fn render_update_bar_strip(&self, banner: &HostUpdateBanner, inset: f32, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
         let accent = match banner.tone {
             UpdateTone::Warning => WARNING_AMBER,
@@ -580,7 +581,8 @@ impl ArmadaApp {
                     .flex_row()
                     .items_center()
                     .gap(px(m::TIGHT))
-                    .px(px(m::WINDOW_INSET))
+                    .pl(px(m::WINDOW_INSET))
+                    .pr(px(inset))
                     .child(dot)
                     .child(
                         div()
@@ -761,8 +763,9 @@ mod tests {
             (app.host_update_banner().unwrap().summary, left)
         });
         let bar = olo_kit::menu::BAR_HEIGHT;
-        for (room, expected) in [(520.0, Some(summary.as_str())), (170.0, Some("Daemon")), (100.0, None)] {
-            let width = (left + room + m::WINDOW_INSET).ceil();
+        // (Beside the agents' list the bar ends at the page's 16 points, and folded at 12.)
+        for (room, inset, expected) in [(520.0, m::WINDOW_INSET, Some(summary.as_str())), (170.0, m::SPACING, Some("Daemon")), (100.0, m::SPACING, None)] {
+            let width = (left + room + inset).ceil();
             let (nodes, _) = drawn_sized(&window, width, 357.0, |nodes| nodes.iter().any(|n| n.role == "Alert"));
             let alert = nodes.iter().find(|n| n.role == "Alert" && n.name.as_deref() == Some(&summary)).unwrap();
             assert!(alert.y < bar && alert.x >= left.floor(), "{alert:?}");
@@ -784,6 +787,47 @@ mod tests {
             let alert = nodes.iter().find(|n| n.role == "Alert" && n.name.as_deref() == Some(&summary)).unwrap();
             assert!(alert.y >= bar && nodes.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(&summary)), "{alert:?}");
         }
+        window.close();
+    }
+
+    /// Update… and Start Fresh… end where the control under them ends: beside the agents'
+    /// list, with it folded away, and with it alone in the window. (Both stood 4 points left
+    /// of an agent's Agent menu and of Show Agents.)
+    #[test]
+    fn the_bars_buttons_end_over_the_controls_under_them() {
+        use crate::MainTab;
+        use crate::projects::test_host::{ask, drawn_sized};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::with_both_notices();
+        ask(&window, |app, cx| {
+            app.active_tree = Some("site".into());
+            cx.invalidate();
+        });
+        let right = |nodes: &[olo_kit_base::commands::UiNode], name: &str| {
+            let n = nodes.iter().find(|n| !n.offscreen && matches!(n.role.as_str(), "Button" | "ComboBox") && n.name.as_deref() == Some(name));
+            n.map(|n| n.x + n.width).unwrap_or_else(|| panic!("no {name}: {:?}", nodes.iter().filter(|n| n.role == "Button").map(|n| &n.name).collect::<Vec<_>>()))
+        };
+        for (tab, width, height, bars, under) in [
+            (MainTab::Pins, 1060.0, 680.0, &["Update…"][..], "Send"),
+            (MainTab::Board, 640.0, 400.0, &["Update…", "Start Fresh…"][..], "Show Agents"),
+            (MainTab::Pins, 420.0, 680.0, &["Update…"][..], "Show Agents"),
+        ] {
+            ask(&window, move |app, cx| {
+                app.tab = tab;
+                cx.invalidate();
+            });
+            let (nodes, _) = drawn_sized(&window, width, height, |nodes| nodes.iter().any(|n| n.name.as_deref() == Some(under)));
+            for bar in bars {
+                assert!((right(&nodes, bar) - right(&nodes, under)).abs() < 0.5, "{width}×{height}: {bar} ends at {}, {under} at {}", right(&nodes, bar), right(&nodes, under));
+            }
+        }
+        // (The agents' list in the page's place.)
+        ask(&window, |app, cx| {
+            app.side_pane.show_pane();
+            cx.invalidate();
+        });
+        let nodes = olo_kit::lint::nodes(&window);
+        assert!((right(&nodes, "Update…") - right(&nodes, "Switch project")).abs() < 0.5, "Update… ends at {}, the list's controls at {}", right(&nodes, "Update…"), right(&nodes, "Switch project"));
         window.close();
     }
 

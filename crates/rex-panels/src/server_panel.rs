@@ -953,7 +953,7 @@ fn server_page(managed: &Managed, server: &Server, button: &dyn Fn(&'static str,
     let block = |title: &'static str, line: Element, note: String, cost: Option<String>| {
         let mut notes = div().w_full().flex().flex_col().gap(px(2.0)).child(small(note));
         if let Some(cost) = cost {
-            notes = notes.child(StringView::new(cost).size(style::SMALL_SIZE).color(style::c(p.warning)).wrap(true));
+            notes = notes.child(StringView::new(cost).size(style::SMALL_SIZE).color(style::warning_text(&p)).wrap(true));
         }
         div().w_full().flex().flex_col().child(section(title)).child(div().h(px(m::TIGHT)).flex_shrink_0()).child(line).child(div().h(px(m::TIGHT + 2.0)).flex_shrink_0()).child(notes).into_element()
     };

@@ -85,7 +85,9 @@ impl LinuxClient for HeadlessClient {
 
     fn set_cursor_style(&self, _style: CursorStyle) {}
 
-    fn write_to_clipboard(&self, _item: crate::ClipboardItem) {}
+    fn write_to_clipboard(&self, _copy: crate::clipboard::Written, then: Box<dyn FnOnce(bool)>) {
+        then(false);
+    }
 
     fn run(&self) {
         let mut event_loop = self.0.borrow_mut().event_loop.take().expect("App is already running");

@@ -36,7 +36,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use olo_armada_proto::{EventKind, RemoteScreenInfo};
+use olo_armada_proto::{EventKind, MessageEnvelope, RemoteScreenInfo};
+use olo_kit::widgets::LinkButton;
 use olo_kit::{MouseDownEvent, MouseMoveEvent, PathBuilder, Point};
 
 use crate::sidebar_filter::{AttentionSeverity, auto_approving, row_attention};
@@ -316,13 +317,21 @@ struct Chart {
     harbour_said: Option<String>,
 }
 
+/// What passed, in a line: when, what, and the event of the message it was, for Activity to
+/// show.
+struct Signal {
+    at: chrono::NaiveTime,
+    said: String,
+    message: Option<u64>,
+}
+
 #[derive(Default)]
 pub struct Fleet {
     hover: Option<Spot>,
     flows: Vec<Flow>,
     tick: Option<olo_kit::TimerId>,
     /// The latest of what passed, the newest first: when, and what.
-    signals: VecDeque<(chrono::NaiveTime, String)>,
+    signals: VecDeque<Signal>,
     /// The chart as it was last drawn, for the pointer.
     placed: Rc<RefCell<Vec<Placed>>>,
     /// The tree's jobs and the slots asked for and not yet answered; and asked again
@@ -689,7 +698,13 @@ impl ArmadaApp {
         let (flow, said) = match ev.kind {
             EventKind::PeerMessage | EventKind::RelayedMessage => {
                 let to = ev.handle.clone().unwrap_or_default();
-                let sender = ev.payload.get("envelope").and_then(|e| e.get("sender_agent")).and_then(|s| s.as_str()).map(str::to_owned);
+                let envelope = ev.payload.get("envelope").and_then(|e| serde_json::from_value::<MessageEnvelope>(e.clone()).ok());
+                let (sender, person) = match &envelope {
+                    Some(MessageEnvelope::Peer { sender_agent, .. }) => (Some(sender_agent.clone()), None),
+                    Some(MessageEnvelope::Relayed { via_agent, .. }) => (Some(via_agent.clone()), None),
+                    Some(MessageEnvelope::Human { user, .. }) => (None, Some(user.handle.as_str())),
+                    None => (None, ev.payload.get("by_person").and_then(|p| p.as_str())),
+                };
                 // (Between two projects' leads: listed with the other project named, and
                 // nothing drawn, its other end not among this project's agents.)
                 let text = |k: &str| ev.payload.get(k).and_then(|v| v.as_str()).filter(|v| !v.is_empty());
@@ -700,11 +715,24 @@ impl ArmadaApp {
                     (None, None) => {
                         let said = match &sender {
                             Some(from) => olo_kit::tr!("{} → {}: message", from, to),
-                            None => olo_kit::tr!("You → {}: message", to),
+                            None => match person {
+                                Some(person) if person == self.config.user.handle => olo_kit::tr!("You → {}: message", to),
+                                Some(person) => olo_kit::tr!("{} → {}: message", self.people.named(person, None).name, to),
+                                None => olo_kit::tr!("Message to {}", to),
+                            },
                         };
                         let from = sender.map_or(End::Shore, |h| End::Spot(Spot::Agent(h)));
                         (Some((from, End::Spot(Spot::Agent(to)), false)), said)
                     }
+                }
+            }
+            // (Kept for the person's apps: nothing goes to the quay for it.)
+            EventKind::MessageReplied => {
+                let from = ev.handle.clone().unwrap_or_default();
+                match ev.payload.get("to_person").and_then(|p| p.as_str()) {
+                    Some(person) if person == self.config.user.handle => (None, olo_kit::tr!("{} → you: message", from)),
+                    Some(person) => (None, olo_kit::tr!("{} → {}: message", from, self.people.named(person, None).name)),
+                    None => return,
                 }
             }
             EventKind::JobStarted | EventKind::JobFinished => {
@@ -748,8 +776,12 @@ impl ArmadaApp {
             EventKind::AgentStarted | EventKind::AgentDone | EventKind::AgentExited | EventKind::BoardUpdated | EventKind::ResumeMismatch | EventKind::HeldMessageStale => (None, ev.summary.clone()),
             _ => return,
         };
+        let shows_messages = self.replies_kept();
         let fleet = &mut self.board_pane.fleet;
-        fleet.signals.push_front((chrono::Local::now().time(), said.replace('`', "")));
+        // (Not a press on a pin, nor a reminder: neither has a conversation to show.)
+        let says = ev.kind == EventKind::MessageReplied || olo_armada_proto::activity::says_message(ev.kind, &ev.payload);
+        let message = (says && shows_messages).then_some(ev.seq);
+        fleet.signals.push_front(Signal { at: chrono::Local::now().time(), said: said.replace('`', ""), message });
         fleet.signals.truncate(40);
         let showing = self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Fleet;
         if showing {
@@ -2100,9 +2132,18 @@ impl ArmadaApp {
                         .height(m::LABEL_ROW),
                 );
             }
-            let shown: Vec<_> = fleet.signals.iter().take(lines).map(|(at, said)| (crate::hhmm(*at), said)).collect();
+            let shown: Vec<_> = fleet.signals.iter().take(lines).map(|s| (crate::hhmm(s.at), s)).collect();
             let when_w = shown.iter().map(|(when, _)| f32::from(style::text_width(when.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil()).fold(40.0, f32::max);
-            for (when, said) in shown {
+            for (when, Signal { said, message, .. }) in shown {
+                let line = match *message {
+                    Some(seq) => LinkButton::new(said.clone())
+                        .id(format!("passed {seq}"))
+                        .size(style::SMALL_SIZE)
+                        .cut()
+                        .on_click(cx.listener(move |this: &mut Self, _, cx| this.activity_messages(Some(seq), cx)))
+                        .into_element(),
+                    None => StringView::new(said.clone()).small(true).cut(true).height(m::LABEL_ROW).into_element(),
+                };
                 log = log.child(
                     div()
                         .flex()
@@ -2110,7 +2151,7 @@ impl ArmadaApp {
                         .gap(px(m::TIGHT))
                         .w_full()
                         .child(div().w(px(when_w)).flex_shrink_0().child(StringView::new(when).small(true).dim(true).height(m::LABEL_ROW)))
-                        .child(div().flex_1().min_w_0().child(StringView::new(said.clone()).small(true).cut(true).height(m::LABEL_ROW))),
+                        .child(div().flex_1().min_w_0().child(line)),
                 );
             }
             page = page.child(log);

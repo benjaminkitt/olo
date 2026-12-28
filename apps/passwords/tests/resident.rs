@@ -4,12 +4,14 @@ use std::{path::Path, process::Command};
 
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[path = "../../../tools/dev/test_live.rs"]
+mod test_live;
 
 #[test]
 #[ignore = "live: Passwords on a private desktop with app_server and olo-bus"]
 fn passwords_keeps_serving_after_its_windows_close() {
     let binary = Path::new(env!("CARGO_BIN_EXE_olo-passwords"));
-    let target = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"));
+    let target = test_live::desktop_target();
     let dir = test_dir::new("pw");
     let root = dir.path();
     let status = Command::new("/usr/bin/python3")

@@ -1,0 +1,169 @@
+check notebook.tabs "Switch between two drafts without losing edits." {
+    fill("Document", with: "# First survey")
+    click("New")
+    fill("Document", with: "Second survey")
+    resize(940, 610)
+    expect screen.text("Document") == "Second survey"
+    click("Untitled 1 *")
+    expect screen.text("Document") == "# First survey"
+    click("Search")
+    expect screen.checked("Search")
+    click("Close")
+    resize(330, 207)
+    expect !screen.checked("Search")
+    expect screen.has("Discard")
+    click("Cancel")
+    expect screen.text("Document") == "# First survey"
+}
+
+check notebook.search "Search the current tab and cancel a replacement search." {
+    fill("Document", with: "# Trail\nLichen\nPine and lichen\nEnd")
+    click("Search")
+    fill("Find", with: "LICHEN")
+    wait(250ms)
+    expect screen.text("Matches") == "2 matches"
+    fill("Find", with: "pine")
+    click("Stop")
+    wait(250ms)
+    expect screen.text("Matches") == "0 matches"
+}
+
+check notebook.search "Revisit a note and move a matching paragraph without rebuilding it." {
+    fill("Document", with: "# Bank\nLow tide.\nOne eider.\nSea grass.")
+    click("Search")
+    fill("Find", with: "tide")
+    wait(250ms)
+    expect screen.has("Line 2")
+    fill("Find", with: "EIDER")
+    wait(250ms)
+    expect screen.has("Line 3")
+    fill("Document", with: "# Bank\nLow tide.\nTwo eiders.\nSea grass.")
+    wait(250ms)
+    expect screen.text("Matches") == "1 match"
+    expect screen.has("3 · Two eiders.")
+    fill("Document", with: "# Bank\nLow tide.\nAt dawn.\nTwo eiders.\nSea grass.")
+    wait(250ms)
+    expect screen.has("Line 4")
+    expect !screen.has("Line 3")
+    fill("Document", with: "# Bank\nTwo eiders.\nSea grass.")
+    wait(250ms)
+    expect screen.has("Line 2")
+    click("Sources")
+    put_file("Documents/bank.txt", text: "Look upstream.")
+    choose_next(["Documents/bank.txt"])
+    click("Attach Text…")
+    wait(10ms)
+    click("Search")
+    fill("Find", with: "attachment:")
+    wait(250ms)
+    expect screen.has("Line 4")
+}
+
+check notebook.sources "Save a source text and open the notebook without the original." {
+    put_file("Documents/report.txt", text: "Four nests by the footbridge.")
+    click("Sources")
+    choose_next(["Documents/report.txt"])
+    click("Attach Text…")
+    wait(10ms)
+    expect screen.text("Source preview") == "Four nests by the footbridge."
+    choose_next(["Documents/Notes.onote"])
+    click("Save")
+    wait(10ms)
+    click("Close")
+    put_file("Documents/report.txt", text: "Changed")
+    opens_file("Documents/Notes.onote")
+    wait(10ms)
+    click("Sources")
+    expect screen.text("Source preview") == "Four nests by the footbridge."
+}
+
+check notebook.save "Export the Markdown with its original links and styles." {
+    fill("Document", with: "# Notes\n**Labels** and [map](https://example.org).")
+    choose_next(["Documents/Trip.md"])
+    click("Export…")
+    wait(10ms)
+    expect files.text("Documents/Trip.md") == "# Notes\n**Labels** and [map](https://example.org)."
+}
+
+check notebook.open "Drop an older document, then try a newer format." {
+    put_file("Documents/Old.onote", text: #"{"version":1,"text":"Field log"}"#)
+    drop_files(["Documents/Old.onote"])
+    wait(10ms)
+    expect screen.text("Document") == "Field log"
+    put_file("Documents/Future.onote", text: #"{"version":9,"body":"Future"}"#)
+    opens_file("Documents/Future.onote")
+    wait(10ms)
+    expect screen.has("Notebook can’t open this file format.")
+    expect screen.text("Document") == "Field log"
+}
+
+check notebook.conflict "Keep both edits after the original changes on disk." {
+    fill("Document", with: "Original")
+    choose_next(["Documents/Trail.onote"])
+    click("Save")
+    wait(10ms)
+    fill("Document", with: "Unsaved changes")
+    put_file("Documents/Trail.onote", text: "Someone else wrote this.")
+    click("Save")
+    wait(10ms)
+    expect screen.has("The file changed on disk. Use Save As to keep your edits.")
+    expect files.text("Documents/Trail.onote") == "Someone else wrote this."
+    expect screen.text("Document") == "Unsaved changes"
+}
+
+check notebook.keys "Search a fresh document using shortcuts." {
+    press("Ctrl+N")
+    fill("Document", with: "River")
+    press("Ctrl+F")
+    fill("Find", with: "river")
+    wait(250ms)
+    expect screen.has("Line 1")
+}
+
+check notebook.sources "Warn about a missing source without discarding the note." {
+    put_file("Documents/Archive.onote", text: #"{"version":3,"body":"Read [log](attachment:2)","sources":[]}"#)
+    opens_file("Documents/Archive.onote")
+    wait(10ms)
+    expect screen.has("One or more source texts are missing.")
+    expect screen.text("Document") == "Read [log](attachment:2)"
+}
+
+check notebook.search "Follow a result back to a small editor." {
+    fill("Document", with: "Afternoon tide.")
+    resize(364, 263)
+    click("Sources")
+    expect screen.checked("Sources")
+    expect !screen.has("Close")
+    click("Sources")
+    expect !screen.checked("Sources")
+    expect screen.has("Close")
+    click("Search")
+    expect screen.checked("Search")
+    expect !screen.checked("Sources")
+    fill("Find", with: "tide")
+    wait(250ms)
+    click("Line 1")
+    expect !screen.checked("Search")
+    expect screen.text("Document") == "Afternoon tide."
+    expect !screen.has("Find")
+}
+
+check notebook.sources "Dropping a document after cancelling Attach Text opens a tab." {
+    fill("Document", with: "Evening draft.")
+    click("Sources")
+    choose_next([])
+    click("Attach Text…")
+    wait(10ms)
+    expect screen.has("Attach a text file to keep a copy with this note.")
+    put_file("Documents/Morning.md", text: "# Morning tide")
+    drop_files(["Documents/Morning.md"])
+    wait(10ms)
+    expect screen.text("Document") == "# Morning tide"
+    expect screen.has("Morning.md")
+    click("Sources")
+    expect screen.has("Attach a text file to keep a copy with this note.")
+    click("Untitled 1 *")
+    expect screen.text("Document") == "Evening draft."
+    click("Sources")
+    expect screen.has("Attach a text file to keep a copy with this note.")
+}

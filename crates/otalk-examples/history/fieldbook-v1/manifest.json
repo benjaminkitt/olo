@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "fieldbook",
+  "publisher": "olo",
+  "version": 1,
+  "host": [1, 1],
+  "entry": "app.otalk",
+  "name": "Fieldbook",
+  "icon": "otalk-fieldbook",
+  "operations": [],
+  "access": []
+}

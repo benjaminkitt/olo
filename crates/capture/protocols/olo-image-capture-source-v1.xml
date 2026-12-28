@@ -27,7 +27,7 @@
   <description summary="Olo's own image capture sources">
     Capture sources ext_image_capture_source_v1 doesn't make, captured with
     ext-image-copy-capture as an output is. Offered on app_server's direct
-    socket only (Olo's own programs: Show on AirPlay).
+    socket only (Olo's own programs: Show on TV).
   </description>
 
   <interface name="olo_image_capture_source_manager_v1" version="1">

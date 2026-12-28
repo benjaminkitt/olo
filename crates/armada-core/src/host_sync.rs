@@ -955,7 +955,7 @@ impl HostSync {
         let pool_piece = self.inspect_pool(engine, release);
 
         // --- Skills ---
-        let carried = crate::skills::carried(engine.screens.bin_dir().is_some());
+        let carried = engine.account_skills();
         let mut any_older = false;
         let mut any_missing = false;
         for cli in [CliKind::Claude, CliKind::Codex] {

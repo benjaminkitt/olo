@@ -8,9 +8,11 @@
 //! dragged on past half that, it goes, and what's over it has the room;
 //! dragged up again from the box's foot (where a grip stays), it comes
 //! back. A double click on the divider puts it away or brings it back
-//! ([`Split::toggle`], for a menu's Show and Hide too). Its height and
-//! whether it's away are the app's to keep across restarts and upgrades
-//! ([`Split::height`], [`Split::collapsed`]).
+//! ([`Split::toggle`], for a menu's Show and Hide too). A divider that is
+//! something of the window's own (the gap over the pane's heading) is
+//! [`split_grip`], put where that is. Its height and whether it's away are
+//! the app's to keep across restarts and upgrades ([`Split::height`],
+//! [`Split::collapsed`]).
 //!
 //! It gives way first: in a box too short for what's over it and its
 //! least height both (a window tiled in a horizontal third: CLAUDE.md,
@@ -32,7 +34,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use olo_interface::{CursorStyle, Element, InteractiveElement as _, MouseButton, ParentElement as _, Styled as _, WindowCx, agent, canvas, div, px};
+use olo_interface::{CursorStyle, Element, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, Styled as _, WindowCx, agent, canvas, div, px};
 
 /// The divider's grip, points high: from the pane's top edge up over
 /// what's above it.
@@ -51,6 +53,8 @@ struct Pane {
     gave_way: bool,
     /// How tall it was laid out last (0: away, or gave way).
     laid: f32,
+    /// A drag stops at its least height and never puts it away ([`Split::stays`]).
+    stays: bool,
 }
 
 /// A pane's height under the rest, and whether it's put away.
@@ -60,7 +64,14 @@ pub struct Split(Rc<RefCell<Pane>>);
 impl Split {
     /// `height` tall, never shorter than `min` while shown.
     pub fn new(height: f32, min: f32) -> Split {
-        Split(Rc::new(RefCell::new(Pane { height: height.max(min), collapsed: false, min, drag: None, gave_way: false, laid: 0.0 })))
+        Split(Rc::new(RefCell::new(Pane { height: height.max(min), collapsed: false, min, drag: None, gave_way: false, laid: 0.0, stays: false })))
+    }
+
+    /// Dragged past its least height it stops there, and only what closes it does (a latch
+    /// on the pane's own heading, which goes with the divider).
+    pub fn stays(self) -> Split {
+        self.0.borrow_mut().stays = true;
+        self
     }
 
     /// As kept: `height`, and put away or not.
@@ -101,6 +112,19 @@ impl Split {
         self.0.borrow().drag.is_some()
     }
 
+    /// How tall it showed as its divider was pressed, while that is dragged: for what
+    /// over it is sized once the divider is let go (a terminal, whose program draws all
+    /// it shows again at each size).
+    pub fn dragged_from(&self) -> Option<f32> {
+        self.0.borrow().drag.map(|(_, shown)| shown)
+    }
+
+    /// `height` tall from now on, its first where nobody has sized it.
+    pub fn set_height(&self, height: f32) {
+        let mut p = self.0.borrow_mut();
+        p.height = height.max(p.min);
+    }
+
     /// How tall it shows in a box `total` high whose part over it needs at
     /// least `rest`: 0 put away, or giving way where its least height
     /// doesn't fit under `rest`; else its height, no less than `min`, no
@@ -126,7 +150,7 @@ impl Split {
         let Some((from, shown)) = p.drag else { return false };
         let want = shown + (from - y);
         let was = (p.height, p.collapsed);
-        if want < p.min * 0.5 {
+        if want < p.min * 0.5 && !p.stays {
             p.collapsed = true;
         } else {
             p.collapsed = false;
@@ -145,59 +169,66 @@ impl Split {
 /// `y`, the pane's top (the box's height when it's away, a grip at its
 /// foot to drag it up). Dragged, it sizes the pane (and puts it away, or
 /// brings it back); a double click puts it away or brings it back;
-/// `on_change` is told each time what shows changed (the view lays out
-/// again: `cx.msg(..)`). Agents read a Splitter named `name`, its value
+/// `on_change` is told each time what shows changed, and as the divider is let go (the
+/// view lays out again: `cx.msg(..)`). Agents read a Splitter named `name`, its value
 /// the pane's height or "hidden". Not given where the pane gave way.
 pub fn split_divider(split: &Split, y: f32, name: &'static str, on_change: impl Fn(&(), &mut WindowCx) + 'static) -> Element {
     let top = (y - GRIP).max(0.0);
+    div().absolute().left(px(0.0)).right(px(0.0)).top(px(top)).h(px(GRIP)).child(split_grip(split, name, on_change)).into_element()
+}
+
+/// `split`'s divider alone ([`split_divider`]), filling the box it is put in: the gap over
+/// a pane that has a heading of its own.
+pub fn split_grip(split: &Split, name: &'static str, on_change: impl Fn(&(), &mut WindowCx) + 'static) -> Element {
     let on_change = Rc::new(on_change);
     let (said, down, moved, up) = (split.clone(), split.clone(), split.clone(), split.clone());
-    let (pressed, dragged) = (on_change.clone(), on_change);
-    div().absolute().left(px(0.0)).right(px(0.0)).top(px(top)).h(px(GRIP)).child(
-        // (Nothing drawn: the panes' edges are the divider.)
-        canvas(move |g, b| {
-            let (collapsed, height) = (said.collapsed(), said.height());
-            crate::review::undrawn_grip(g);
-            g.agent(agent::Node {
-                role: "Splitter",
-                name: Some(name.into()),
-                value: Some(if collapsed { "hidden".into() } else { format!("{height:.0}").into() }),
-                bounds: b,
-                enabled: true,
-                clickable: true,
-                ..Default::default()
-            });
-        })
-        .size_full()
-        .cursor(CursorStyle::ResizeUpDown)
-        .on_mouse_down(MouseButton::Left, move |e, cx| {
-            if e.click_count >= 2 {
-                down.toggle();
-                down.release();
-                pressed(&(), cx);
-            } else {
-                down.press(f32::from(e.position.y));
-            }
-            cx.stop_propagation();
-        })
-        .on_drag_move(move |e, cx| {
-            if !moved.dragging() {
-                return;
-            }
-            if e.pressed_button != Some(MouseButton::Left) {
-                moved.release();
-                return;
-            }
-            if moved.drag_to(f32::from(e.position.y)) {
-                dragged(&(), cx);
-            }
-        })
-        .on_window_mouse_up(move |e, _| {
-            if e.button == MouseButton::Left && up.dragging() {
-                up.release();
-            }
-        }),
-    )
+    let (pressed, dragged, let_go) = (on_change.clone(), on_change.clone(), on_change);
+    // (Nothing drawn: the panes' edges are the divider.)
+    canvas(move |g, b| {
+        let (collapsed, height) = (said.collapsed(), said.height());
+        crate::review::undrawn_grip(g);
+        g.agent(agent::Node {
+            role: "Splitter",
+            name: Some(name.into()),
+            value: Some(if collapsed { "hidden".into() } else { format!("{height:.0}").into() }),
+            bounds: b,
+            enabled: true,
+            clickable: true,
+            ..Default::default()
+        });
+    })
+    .size_full()
+    .cursor(CursorStyle::ResizeUpDown)
+    .on_mouse_down(MouseButton::Left, move |e, cx| {
+        if e.click_count >= 2 {
+            down.toggle();
+            down.release();
+            pressed(&(), cx);
+        } else {
+            down.press(f32::from(e.position.y));
+        }
+        cx.stop_propagation();
+    })
+    .on_drag_move(move |e, cx| {
+        if !moved.dragging() {
+            return;
+        }
+        if e.pressed_button != Some(MouseButton::Left) {
+            moved.release();
+            dragged(&(), cx);
+            return;
+        }
+        if moved.drag_to(f32::from(e.position.y)) {
+            dragged(&(), cx);
+        }
+    })
+    .on_window_mouse_up(move |e, cx| {
+        if e.button == MouseButton::Left && up.dragging() {
+            up.release();
+            let_go(&(), cx);
+        }
+    })
+    .into_element()
 }
 
 #[cfg(test)]
@@ -250,5 +281,13 @@ mod tests {
         // Kept: as it was left, never under its least.
         let k = Split::new(200.0, 120.0).restored(Some(80.0), true);
         assert_eq!((k.height(), k.collapsed(), k.shown(600.0, 160.0)), (120.0, true, 0.0));
+        // One that stays is never put away by a drag, and says what it was as it was pressed.
+        let k = Split::new(200.0, 120.0).stays();
+        k.shown(600.0, 160.0);
+        k.press(400.0);
+        k.drag_to(590.0);
+        assert_eq!((k.collapsed(), k.shown(600.0, 160.0), k.dragged_from()), (false, 120.0, Some(200.0)));
+        k.release();
+        assert_eq!(k.dragged_from(), None);
     }
 }

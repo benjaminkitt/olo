@@ -18,7 +18,6 @@
 
 use std::{
     fs::File,
-    io::BufReader,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -26,9 +25,10 @@ use std::{
 use crate::{Choice, Codec, Encoder, Mp4, Order, Quality, read::Video};
 
 /// What's done to a recording.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Edit {
-    /// What's kept (seconds, in order, apart); empty: all of it.
+    /// Ranges to keep in seconds. The default keeps the whole recording.
+    /// An empty list means the cuts removed everything.
     pub keep: Vec<(f64, f64)>,
     /// What's kept of each picture (its pixels: x, y, width, height).
     pub crop: Option<[u32; 4]>,
@@ -37,6 +37,12 @@ pub struct Edit {
     /// Marks (seconds, title), each kept if its moment is; None: the
     /// recording's own.
     pub marks: Option<Vec<(f64, String)>>,
+}
+
+impl Default for Edit {
+    fn default() -> Self {
+        Self { keep: vec![(0.0, f64::MAX)], crop: None, mute: false, marks: None }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -107,10 +113,9 @@ pub fn is_kept(keep: &[(f64, f64)], t: f64) -> bool {
     keep.iter().any(|&(a, b)| (a..b).contains(&t))
 }
 
-/// `keep` as given, or all of a `seconds`-long video; in order, apart,
-/// within it, none empty.
+/// Clip the ranges to the recording and join any that overlap.
 fn tidy(keep: &[(f64, f64)], seconds: f64) -> Vec<(f64, f64)> {
-    let mut v: Vec<(f64, f64)> = if keep.is_empty() { vec![(0.0, seconds)] } else { keep.to_vec() };
+    let mut v = keep.to_vec();
     v.retain(|(a, b)| a.is_finite() && b.is_finite());
     for r in &mut v {
         *r = (r.0.clamp(0.0, seconds), r.1.clamp(0.0, seconds));
@@ -194,17 +199,21 @@ pub fn marks_of(path: &Path) -> Vec<(f64, String)> {
 pub fn export(src: &Path, dst: &Path, edit: &Edit, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Exported, String> {
     use std::os::{
         fd::AsRawFd as _,
-        unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
+        unix::{
+            ffi::OsStrExt as _,
+            fs::{OpenOptionsExt as _, PermissionsExt as _},
+        },
     };
     let said = |e: std::io::Error| format!("{}: {e}", dst.display());
     let (folder, name) = split(dst).map_err(said)?;
+    let name = std::ffi::CString::new(name.as_bytes()).map_err(|e| said(e.into()))?;
     // (Not waiting on a pipe at its name.)
     let source = File::options().read(true).custom_flags(libc::O_NONBLOCK).open(src).map_err(|e| format!("{}: {e}", src.display()))?;
     if !source.metadata().map_err(|e| format!("{}: {e}", src.display()))?.is_file() {
         return Err(format!("{}: not a file Olo can export", src.display()));
     }
     let held = PathBuf::from(format!("/proc/self/fd/{}", source.as_raw_fd()));
-    let mut part = Hidden::in_folder(folder, "part", Some(name)).map_err(said)?;
+    let part = Hidden::in_folder(folder, "part", Some(&name)).map_err(said)?;
     let out = part.file.try_clone().map_err(said)?;
     let mut made = export_into(&held, src, out, dst, edit, opts, cancel, progress)?;
     // The part takes the permissions of the file at the name as they are
@@ -219,13 +228,19 @@ pub fn export(src: &Path, dst: &Path, edit: &Edit, opts: &Options, cancel: &Atom
         if cancel.load(Ordering::Relaxed) {
             return Err("cancelled".into());
         }
-        // (Another file put under the part's hidden name is never put in
-        // place, nor removed.)
+        part.in_its_folder().map_err(said)?;
+        let mode = mode_at(&part.dir, &name).map_err(said)?.or(part.replaces).unwrap_or(has);
+        #[cfg(test)]
+        if tests::STOP_DURING_MODE_READ.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
         if !part.holds() {
             return Err(said(std::io::Error::other("another file took the place of the one being written")));
         }
-        part.in_its_folder().map_err(said)?;
-        let mode = mode_at(&part.dir, name).map_err(said)?.or(part.replaces).unwrap_or(has);
+        // The folder and permission checks can block even when the mode hasn't changed.
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
         if mode == has {
             break;
         }
@@ -235,8 +250,10 @@ pub fn export(src: &Path, dst: &Path, edit: &Edit, opts: &Options, cancel: &Atom
         part.file.set_permissions(std::fs::Permissions::from_mode(mode)).and_then(|()| part.file.sync_all()).map_err(said)?;
         has = mode;
     }
-    part.put_as(name).map_err(said)?;
+    part.put_as(&name).map_err(said)?;
     made.bytes = part.file.metadata().map(|m| m.len()).unwrap_or(made.bytes);
+    // The callback can move the finished file back to its old hidden name.
+    drop(part);
     progress(1.0);
     Ok(made)
 }
@@ -283,8 +300,7 @@ pub fn export_mp4_into(src: &Path, name: &Path, out: File, edit: &Edit, opts: &O
 /// A file made new under a hidden name of its own beside another, chosen
 /// at random, in its folder held open: put in place and removed through
 /// that folder, only while its name there still holds it, wherever the
-/// folder has gone meanwhile. Dropped before it is put in place, it is
-/// removed.
+/// folder has gone meanwhile. Drop removes the hidden name if it remains.
 struct Hidden {
     /// The path its folder was opened by.
     folder: PathBuf,
@@ -294,8 +310,6 @@ struct Hidden {
     /// The permissions of the file it was made to replace, if there was
     /// one.
     replaces: Option<u32>,
-    /// Put in place: whatever has its hidden name now is not its own.
-    placed: bool,
 }
 
 /// How many times at most an export's permissions are set and synced, as
@@ -322,9 +336,8 @@ fn stat_at(dir: &std::os::fd::OwnedFd, name: &std::ffi::CStr, flags: libc::c_int
 /// stays so when the link is replaced. None where there is nothing (a
 /// link to nothing too), or no plain file. A folder, or a link to one, is
 /// an error (EISDIR), and so is what can't be looked at.
-fn mode_at(dir: &std::os::fd::OwnedFd, name: &std::ffi::OsStr) -> std::io::Result<Option<u32>> {
-    use std::os::unix::ffi::OsStrExt as _;
-    let st = match stat_at(dir, &std::ffi::CString::new(name.as_bytes())?, 0) {
+fn mode_at(dir: &std::os::fd::OwnedFd, name: &std::ffi::CStr) -> std::io::Result<Option<u32>> {
+    let st = match stat_at(dir, name, 0) {
         Ok(st) => st,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
@@ -359,7 +372,7 @@ impl Hidden {
     /// Made in `folder`, a path [`split`] gave, to be put there as `to`;
     /// None: never put in place. It is open to its owner alone, unless it
     /// is to be a new file.
-    fn in_folder(folder: &Path, ending: &str, to: Option<&std::ffi::OsStr>) -> std::io::Result<Hidden> {
+    fn in_folder(folder: &Path, ending: &str, to: Option<&std::ffi::CStr>) -> std::io::Result<Hidden> {
         use std::os::{fd::FromRawFd as _, unix::fs::OpenOptionsExt as _};
         // (Held, not read: a folder that can be written and searched but
         // not listed is opened too. Its descriptors are the export's
@@ -386,7 +399,7 @@ impl Hidden {
             }
             // SAFETY: a descriptor just opened, owned from here.
             let file = unsafe { File::from_raw_fd(fd) };
-            return Ok(Hidden { folder: folder.to_path_buf(), dir, name, file, replaces, placed: false });
+            return Ok(Hidden { folder: folder.to_path_buf(), dir, name, file, replaces });
         }
     }
 
@@ -425,24 +438,22 @@ impl Hidden {
 
     /// Put in place as `name` in its folder, through that folder held
     /// open.
-    fn put_as(&mut self, name: &std::ffi::OsStr) -> std::io::Result<()> {
-        use std::os::{fd::AsRawFd as _, unix::ffi::OsStrExt as _};
-        let to = std::ffi::CString::new(name.as_bytes()).map_err(std::io::Error::other)?;
+    fn put_as(&self, name: &std::ffi::CStr) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd as _;
         // SAFETY: an open folder and two C strings, alive for the call.
-        if unsafe { libc::renameat(self.dir.as_raw_fd(), self.name.as_ptr(), self.dir.as_raw_fd(), to.as_ptr()) } != 0 {
+        if unsafe { libc::renameat(self.dir.as_raw_fd(), self.name.as_ptr(), self.dir.as_raw_fd(), name.as_ptr()) } != 0 {
             return Err(std::io::Error::last_os_error());
         }
-        self.placed = true;
         Ok(())
     }
 }
 
 impl Drop for Hidden {
-    /// Its name removed from its folder, if it still holds this file and
-    /// the file wasn't put in place.
+    /// A successful rename leaves the hidden name in place if the destination
+    /// was already a hard link to this file. Check which file is there either way.
     fn drop(&mut self) {
         use std::os::fd::AsRawFd as _;
-        if !self.placed && self.holds() {
+        if self.holds() {
             // SAFETY: an open folder and a C string, alive for the call.
             let _ = unsafe { libc::unlinkat(self.dir.as_raw_fd(), self.name.as_ptr(), 0) };
         }
@@ -451,11 +462,9 @@ impl Drop for Hidden {
 
 fn to_mp4(src: &Path, name: &Path, out: File, edit: &Edit, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Exported, String> {
     let video = Video::open(src)?;
-    let starts = crate::trim::edit_starts(src).unwrap_or_default();
-    // (A trimmed recording plays from its edit list's start: what's before
-    // is there only to decode from.)
-    let lead = starts.get(&1).map_or(0.0, |&t| f64::from(t) / f64::from(video.timescale().max(1)));
-    let seconds = (video.seconds() - lead).max(0.0);
+    let (picture, audio) = playback(&video, !edit.mute)?;
+    let lead = picture.offset as f64 / f64::from(video.timescale());
+    let seconds = picture.end;
     let keep = tidy(&edit.keep, seconds);
     if keep.is_empty() {
         return Err("nothing is kept".into());
@@ -504,85 +513,119 @@ fn to_mp4(src: &Path, name: &Path, out: File, edit: &Edit, opts: &Options, cance
     if end > at {
         mp4.extend_last((end - at) as u32);
     }
-    let sound = if edit.mute { false } else { sound(src, &mut mp4, &keep, starts.get(&2).copied().unwrap_or(0), cancel)? };
+    let sound = if let Some(audio) = audio { sound(video.into_reader(), audio, &mut mp4, &keep, cancel)? } else { false };
     let marks = edit.marks.clone().unwrap_or_else(|| marks_of(src));
     mp4.chapters(marks.into_iter().filter(|(t, _)| is_kept(&keep, *t)).map(|(t, title)| ((kept_time(&keep, t) * 1000.0).round() as u64, title)).collect());
     mp4.finish().map_err(|e| e.to_string())?;
     Ok(Exported { seconds: total, frames, width: ow, height: oh, bytes: 0, sound, encoder: enc.name() })
 }
 
-/// The recording's sound (AAC), decoded: `f` given each piece (16-bit,
-/// interleaved, its channel count), in order, from the very first sample
-/// (the encoder's priming too: `edit_starts`' says how much). Its rate
-/// and channels (the file's), or None if it has none.
-pub fn each_sound(src: &Path, cancel: &AtomicBool, f: &mut dyn FnMut(&[i16], usize) -> Result<(), String>) -> Result<Option<(u32, u32)>, String> {
-    use symphonia::core::{
-        audio::SampleBuffer,
-        codecs::{CODEC_TYPE_AAC, CodecParameters, DecoderOptions},
-        formats::Packet,
-    };
+type AudioCallback<'a> = dyn FnMut(&[i16], usize) -> Result<(), String> + 'a;
+
+/// Decode the first AAC track in file order, including its priming.
+/// Each call to `f` gets interleaved samples and their channel count.
+/// Return the sample rate and channel count, or None if there is no AAC.
+pub fn each_sound(src: &Path, cancel: &AtomicBool, f: &mut AudioCallback<'_>) -> Result<Option<(u32, u32)>, String> {
     let file = File::open(src).map_err(|e| e.to_string())?;
-    let size = file.metadata().map_err(|e| e.to_string())?.len();
-    let mut r = mp4::Mp4Reader::read_header(BufReader::new(file), size).map_err(|e| e.to_string())?;
-    let Some((id, rate, count, config, channels)) =
-        r.tracks().iter().find(|(_, t)| t.track_type().ok() == Some(mp4::TrackType::Audio) && t.media_type().ok() == Some(mp4::MediaType::AAC)).map(|(&id, t)| {
-            let aot = t.audio_profile().map(|p| p as u8).unwrap_or(2);
-            let freq = t.sample_freq_index().map(|f| f as u8).unwrap_or(3);
-            let chans = t.channel_config().map(|c| c as u8).unwrap_or(2);
-            let config = vec![(aot << 3) | (freq >> 1), ((freq & 1) << 7) | (chans << 3)];
-            (id, t.timescale(), t.sample_count(), config, u32::from(chans).clamp(1, 2))
-        })
-    else {
-        return Ok(None);
-    };
-    let params = CodecParameters::new().for_codec(CODEC_TYPE_AAC).with_sample_rate(rate).with_extra_data(config.into_boxed_slice()).clone();
-    let mut dec = symphonia::default::get_codecs().make(&params, &DecoderOptions::default()).map_err(|e| format!("the sound: {e}"))?;
-    let mut buf: Option<SampleBuffer<i16>> = None;
-    for i in 1..=count {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".into());
-        }
-        let Some(s) = r.read_sample(id, i).map_err(|e| e.to_string())? else { break };
-        let decoded = match dec.decode(&Packet::new_from_slice(0, s.start_time, u64::from(s.duration), &s.bytes)) {
-            Ok(d) => d,
-            // (A frame it can't decode: its moment left out.)
-            Err(_) => continue,
-        };
-        let spec = *decoded.spec();
-        let b = buf.get_or_insert_with(|| SampleBuffer::new(decoded.capacity() as u64, spec));
-        if b.capacity() < decoded.capacity() {
-            *b = SampleBuffer::new(decoded.capacity() as u64, spec);
-        }
-        b.copy_interleaved_ref(decoded);
-        f(b.samples(), spec.channels.count().max(1))?;
+    let reader = mp4::read_mp4(file).map_err(|e| e.to_string())?;
+    if reader.tracks().len() != reader.moov.traks.len() {
+        return Err("duplicate track ID".into());
     }
-    Ok(Some((rate, channels)))
+    let Some(t) = crate::trim::aac_track(&reader) else { return Ok(None) };
+    let audio = Sound::new(t)?;
+    let format = (audio.rate, audio.channels);
+    audio.decode(reader, cancel, f)?;
+    Ok(Some(format))
 }
 
-/// The sound track's rate and channels (AAC only), if it has one.
-fn sound_format(src: &Path) -> Result<Option<(u32, u32)>, String> {
-    let file = File::open(src).map_err(|e| e.to_string())?;
-    let size = file.metadata().map_err(|e| e.to_string())?.len();
-    let r = mp4::Mp4Reader::read_header(BufReader::new(file), size).map_err(|e| e.to_string())?;
-    Ok(r.tracks()
-        .values()
-        .find(|t| t.track_type().ok() == Some(mp4::TrackType::Audio) && t.media_type().ok() == Some(mp4::MediaType::AAC))
-        .map(|t| (t.timescale(), t.channel_config().map(|c| c as u32).unwrap_or(2).clamp(1, 2))))
+/// Check both edits before opening an encoder. A muted export only
+/// needs the video edit. The raw each_sound API still includes priming.
+fn playback(video: &Video, include_sound: bool) -> Result<(crate::trim::Playback, Option<Sound>), String> {
+    video.with_tracks(|reader, track| {
+        let picture = crate::trim::Playback::for_export(track, reader.timescale())?;
+        let Some(t) = include_sound.then(|| crate::trim::aac_track(reader)).flatten() else {
+            return Ok((picture, None));
+        };
+        crate::trim::check_audio_offsets(t)?;
+        let mut sound = Sound::new(t)?;
+        let edit = crate::trim::Playback::for_export(t, reader.timescale())?;
+        sound.delay = edit.offset;
+        sound.samples = (edit.end * f64::from(sound.rate)).round() as u64;
+        Ok((picture, Some(sound)))
+    })
+}
+
+/// The format, edit and packets all belong to this track in the open movie.
+struct Sound {
+    id: u32,
+    rate: u32,
+    channels: u32,
+    delay: u64,
+    samples: u64,
+    config: Vec<u8>,
+}
+
+impl Sound {
+    fn new(t: &mp4::Mp4Track) -> Result<Self, String> {
+        t.sample_durations().map_err(|e| e.to_string())?;
+        let (config, channels) = crate::trim::aac_config(t)?;
+        Ok(Self { id: t.track_id(), rate: t.timescale(), channels: channels.clamp(1, 2), delay: 0, samples: t.duration_ticks(), config })
+    }
+
+    fn decode(self, mut r: crate::trim::Reader, cancel: &AtomicBool, f: &mut AudioCallback<'_>) -> Result<(), String> {
+        use symphonia::core::{
+            audio::SampleBuffer,
+            codecs::{CODEC_TYPE_AAC, CodecParameters, DecoderOptions},
+            formats::Packet,
+        };
+        let Self { id, rate, config, .. } = self;
+        let count = r.tracks()[&id].sample_count();
+        let params = CodecParameters::new().for_codec(CODEC_TYPE_AAC).with_sample_rate(rate).with_extra_data(config.into_boxed_slice()).clone();
+        let mut dec = symphonia::default::get_codecs().make(&params, &DecoderOptions::default()).map_err(|e| format!("the sound: {e}"))?;
+        let mut buf: Option<SampleBuffer<i16>> = None;
+        for i in 1..=count {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("cancelled".into());
+            }
+            // Both the waveform and the edit count decoded PCM samples.
+            // Skipping a packet would pull later sound into the cut.
+            let s = r.read_sample(id, i).map_err(|e| e.to_string())?.ok_or_else(|| format!("missing AAC packet {i}"))?;
+            let packet = Packet::new_from_slice(0, s.start_time, u64::from(s.duration), &s.bytes);
+            let decoded = dec.decode(&packet).map_err(|e| format!("can't decode AAC packet {i}: {e}"))?;
+            // Only the last packet may include padding beyond its duration.
+            let frames = decoded.frames();
+            let duration = s.duration as usize;
+            if duration == 0 || frames < duration || (i < count && frames > duration) {
+                return Err(format!("AAC packet {i} doesn't match its duration"));
+            }
+            let spec = *decoded.spec();
+            let b = buf.get_or_insert_with(|| SampleBuffer::new(decoded.capacity() as u64, spec));
+            if b.capacity() < decoded.capacity() {
+                *b = SampleBuffer::new(decoded.capacity() as u64, spec);
+            }
+            b.copy_interleaved_ref(decoded);
+            f(b.samples(), spec.channels.count().max(1))?;
+        }
+        Ok(())
+    }
 }
 
 /// How loud the recording's sound is along it: `buckets` peaks (0 to 1),
 /// each the loudest sample in its share of the length (priming left
 /// out); None if it has no sound. For an editor's waveform.
 pub fn peaks(src: &Path, buckets: usize, cancel: &AtomicBool) -> Result<Option<Vec<f32>>, String> {
-    let Some((rate, _)) = sound_format(src)? else { return Ok(None) };
-    let seconds = Video::open(src)?.seconds().max(1e-3);
-    let delay = u64::from(crate::trim::edit_starts(src).unwrap_or_default().get(&2).copied().unwrap_or(0));
+    let video = Video::open(src)?;
+    let (picture, audio) = playback(&video, true)?;
+    let seconds = picture.end.max(1e-3);
+    let Some(audio) = audio else { return Ok(None) };
+    let (delay, samples) = (audio.delay, audio.samples);
     let mut out = vec![0f32; buckets.max(1)];
-    let per = f64::from(rate.max(1)) * seconds / out.len() as f64;
+    let per = f64::from(audio.rate.max(1)) * seconds / out.len() as f64;
     let mut n = 0u64;
-    each_sound(src, cancel, &mut |samples, ch| {
-        for frame in samples.chunks_exact(ch) {
+    audio.decode(video.into_reader(), cancel, &mut |pcm, ch| {
+        for frame in pcm.chunks_exact(ch) {
             if n >= delay
+                && n - delay < samples
                 && let Some(o) = out.get_mut(((n - delay) as f64 / per) as usize)
             {
                 *o = frame.iter().map(|&v| f32::from(v).abs() / 32768.0).fold(*o, f32::max);
@@ -594,11 +637,10 @@ pub fn peaks(src: &Path, buckets: usize, cancel: &AtomicBool) -> Result<Option<V
     Ok(Some(out))
 }
 
-/// The recording's sound (AAC) in what's kept, coded again into `mp4`;
-/// whether it had any. `delay`: the samples before its edit list's start
-/// (the encoder's priming).
-fn sound(src: &Path, mp4: &mut Mp4, keep: &[(f64, f64)], delay: u32, cancel: &AtomicBool) -> Result<bool, String> {
-    let Some((rate, channels)) = sound_format(src)? else { return Ok(false) };
+/// Encode the audible samples in the kept ranges. Return false if the
+/// recording has no AAC track.
+fn sound(reader: crate::trim::Reader, audio: Sound, mp4: &mut Mp4, keep: &[(f64, f64)], cancel: &AtomicBool) -> Result<bool, String> {
+    let (rate, channels) = (audio.rate, audio.channels);
     let mut aac = crate::aac::Aac::new(rate, channels, crate::aac::SOUND_BITRATE)?;
     mp4.with_sound(&aac.track(), rate, crate::aac::SOUND_BITRATE);
     let ch = channels as usize;
@@ -606,14 +648,25 @@ fn sound(src: &Path, mp4: &mut Mp4, keep: &[(f64, f64)], delay: u32, cancel: &At
     let kept: Vec<(u64, u64)> = keep.iter().map(|&(a, b)| ((a * f64::from(rate)).round() as u64, (b * f64::from(rate)).round() as u64)).collect();
     let mut frame: Vec<i16> = Vec::with_capacity(crate::aac::FRAME * ch);
     let mut n = 0u64;
-    let mut skip = u64::from(delay);
-    each_sound(src, cancel, &mut |samples, got| {
+    let mut skip = audio.delay;
+    let mut remaining = audio.samples;
+    let mut selected = false;
+    // Count real PCM samples plus encoder delay. Padding in the final
+    // packet must not extend the audio edit on the next export or trim.
+    let mut pending = u64::from(aac.delay);
+    audio.decode(reader, cancel, &mut |samples, got| {
         for at in samples.chunks_exact(got) {
             if skip > 0 {
                 skip -= 1;
                 continue;
             }
+            if remaining == 0 {
+                break;
+            }
+            remaining -= 1;
             if kept.iter().any(|&(a, b)| (a..b).contains(&n)) {
+                pending += 1;
+                selected = true;
                 // (Mono from stereo or the other way, as the encoder takes it.)
                 match (got, ch) {
                     (1, 2) => frame.extend_from_slice(&[at[0], at[0]]),
@@ -623,6 +676,7 @@ fn sound(src: &Path, mp4: &mut Mp4, keep: &[(f64, f64)], delay: u32, cancel: &At
                 if frame.len() == crate::aac::FRAME * ch {
                     if let Some(au) = aac.encode(&frame)? {
                         mp4.add_sound(&au).map_err(|e| e.to_string())?;
+                        pending -= crate::aac::FRAME as u64;
                     }
                     frame.clear();
                 }
@@ -631,14 +685,25 @@ fn sound(src: &Path, mp4: &mut Mp4, keep: &[(f64, f64)], delay: u32, cancel: &At
         }
         Ok(())
     })?;
+    if !selected {
+        return Ok(false);
+    }
+    let mut tail = |au: &[u8]| -> Result<(), String> {
+        let ticks = pending.min(crate::aac::FRAME as u64) as u32;
+        if ticks > 0 {
+            mp4.add_sound_for(au, ticks).map_err(|e| e.to_string())?;
+            pending -= u64::from(ticks);
+        }
+        Ok(())
+    };
     if !frame.is_empty() {
         frame.resize(crate::aac::FRAME * ch, 0);
         if let Some(au) = aac.encode(&frame)? {
-            mp4.add_sound(&au).map_err(|e| e.to_string())?;
+            tail(&au)?;
         }
     }
     for au in aac.flush()? {
-        mp4.add_sound(&au).map_err(|e| e.to_string())?;
+        tail(&au)?;
     }
     Ok(true)
 }
@@ -646,6 +711,7 @@ fn sound(src: &Path, mp4: &mut Mp4, keep: &[(f64, f64)], delay: u32, cancel: &At
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::BufReader;
 
     #[test]
     fn what_is_cut_collapses() {
@@ -658,7 +724,27 @@ mod tests {
         assert!(is_kept(&keep, 5.2) && !is_kept(&keep, 4.0));
         // Overlapping and out of order, made tidy; outside the video, cut.
         assert_eq!(tidy(&[(5.0, 7.0), (1.0, 3.0), (2.0, 4.0)], 6.0), vec![(1.0, 4.0), (5.0, 6.0)]);
-        assert_eq!(tidy(&[], 4.0), vec![(0.0, 4.0)]);
+        assert_eq!(tidy(&Edit::default().keep, 4.0), vec![(0.0, 4.0)]);
+    }
+
+    #[test]
+    fn video_regression_cutting_everything_exports_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = two_shades(dir.path());
+        let cancel = AtomicBool::new(false);
+        let empty = Edit { keep: Vec::new(), ..Edit::default() };
+        for format in [Format::Mp4, Format::Gif] {
+            let opts = Options { format, encoder: Choice::Cpu, ..Options::default() };
+            let dst = dir.path().join("output").with_extension(format.extension());
+            let whole = export(&src, &dst, &Edit::default(), &opts, &cancel, &|_| {}).unwrap();
+            assert_eq!(whole.seconds, 2.0);
+            std::fs::write(&dst, b"earlier export").unwrap();
+            let err = export(&src, &dst, &empty, &opts, &cancel, &|_| {}).unwrap_err();
+            assert_eq!(err, "nothing is kept");
+            assert_eq!(std::fs::read(dst).unwrap(), b"earlier export");
+        }
+        assert!(tidy(&[], 2.0).is_empty());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
     }
 
     #[test]
@@ -872,7 +958,15 @@ mod tests {
         // The file's mode, what it is made while the export runs, whether
         // a link leads to it, and the export's mode. (No special bit is
         // given to another file.)
-        let cases = [(0o600, None, false, 0o600), (0o400, None, false, 0o400), (0o4640, None, false, 0o640), (0o644, Some(0o600), false, 0o600), (0o600, None, true, 0o600)];
+        let cases = [
+            (0o600, None, false, 0o600),
+            (0o400, None, false, 0o400),
+            (0o664, None, false, 0o664),
+            (0o755, None, false, 0o755),
+            (0o4640, None, false, 0o640),
+            (0o644, Some(0o600), false, 0o600),
+            (0o600, None, true, 0o600),
+        ];
         for (format, name, parts) in [(Format::Mp4, "e.mp4", &["part"][..]), (Format::Gif, "e.gif", &["part", "video.part"][..])] {
             for (was, made_meanwhile, linked, expected) in cases {
                 let case = format!("{name} over {was:o}{}", if linked { ", by a link" } else { "" });
@@ -1063,6 +1157,87 @@ mod tests {
         export(&src, &dst, &Edit { mute: true, ..Edit::default() }, &opts, &AtomicBool::new(false), &|_| moved.call_once(|| std::fs::rename(&other, &src).unwrap())).unwrap();
         assert!(moved.is_completed());
         assert_eq!(marks_of(&dst), [(0.0, "of the recording".to_owned())]);
+    }
+
+    thread_local! {
+        pub(super) static STOP_DURING_MODE_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[test]
+    fn an_export_stopped_during_the_last_permission_check_keeps_the_previous_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let src = two_shades(dir);
+        let dst = dir.join("e.mp4");
+        std::fs::write(&dst, b"previous").unwrap();
+        std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let stop = AtomicBool::new(false);
+        let opts = Options { encoder: Choice::Cpu, ..Options::default() };
+        STOP_DURING_MODE_READ.set(true);
+        let result = export(&src, &dst, &Edit { mute: true, ..Edit::default() }, &opts, &stop, &|_| {});
+        assert!(stop.load(Ordering::Relaxed));
+        assert_eq!(result, Err("cancelled".into()));
+        assert_eq!(std::fs::read(dst).unwrap(), b"previous");
+        assert!(hidden_in(dir).is_empty());
+    }
+
+    /// When both names already lead to the same inode, rename succeeds
+    /// and leaves both names in place.
+    #[test]
+    fn an_export_removes_its_hidden_name_when_the_destination_already_links_to_it() {
+        use std::os::unix::fs::MetadataExt as _;
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let src = two_shades(dir);
+        let dst = dir.join("e.mp4");
+        let opts = Options { encoder: Choice::Cpu, ..Options::default() };
+        let linked = std::cell::Cell::new(false);
+        let result = export(&src, &dst, &Edit { mute: true, ..Edit::default() }, &opts, &AtomicBool::new(false), &|_| {
+            if !linked.replace(true) {
+                let part = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).find(|p| p != &src).unwrap();
+                std::fs::hard_link(part, &dst).unwrap();
+            }
+        });
+        assert_eq!(result.unwrap().frames, 2);
+        assert!(linked.get());
+        assert!(hidden_in(dir).is_empty());
+        assert_eq!(std::fs::metadata(dst).unwrap().nlink(), 1);
+    }
+
+    #[test]
+    fn cleanup_leaves_a_symlink_to_the_export_at_the_old_hidden_name() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let part = Hidden::in_folder(dir, "part", Some(c"e.mp4")).unwrap();
+        let hidden = dir.join(part.name.to_str().unwrap());
+        part.put_as(c"e.mp4").unwrap();
+        std::os::unix::fs::symlink("e.mp4", &hidden).unwrap();
+        drop(part);
+        assert_eq!(std::fs::read_link(hidden).unwrap(), Path::new("e.mp4"));
+    }
+
+    #[test]
+    fn cleanup_leaves_the_export_moved_back_to_its_hidden_name_by_the_caller() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let src = two_shades(dir);
+        let dst = dir.join("e.mp4");
+        let opts = Options { encoder: Choice::Cpu, ..Options::default() };
+        let hidden = std::cell::OnceCell::new();
+        let published = std::cell::OnceCell::new();
+        export(&src, &dst, &Edit { mute: true, ..Edit::default() }, &opts, &AtomicBool::new(false), &|progress| {
+            let part = hidden.get_or_init(|| std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).find(|p| p != &src).unwrap());
+            if dst.exists() {
+                assert_eq!(progress, 1.0);
+                assert!(!part.exists());
+                published.set(std::fs::read(&dst).unwrap()).unwrap();
+                std::fs::rename(&dst, part).unwrap();
+            }
+        })
+        .unwrap();
+        assert!(!dst.exists());
+        assert_eq!(std::fs::read(hidden.get().unwrap()).unwrap(), published.into_inner().unwrap());
     }
 
     /// A Stop that comes as an export ends (its last picture told, the

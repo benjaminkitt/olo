@@ -69,7 +69,7 @@ impl View for Linked {
         let written = self.kind == LinkKind::Web;
         let text = if written { self.target.to_owned() } else { "the notes".to_owned() };
         let link = WordsLink { range: 0..text.len(), target: self.target.into(), tip: self.target.into(), kind: self.kind, written };
-        let words = Words { text, links: vec![link], quiet: Vec::new() };
+        let words = Words { text, links: vec![link], quiet: Vec::new(), code: Vec::new() };
         self.link.update(cx, |link, cx| link.set(words, LinkLook { width: self.width, ..Default::default() }, cx));
         div().size_full().p(px(m::WINDOW_INSET)).child(div().w(px(self.width)).child(&self.link))
     }
@@ -3052,6 +3052,46 @@ fn ui_lint_a_list_replaced_under_a_held_button_takes_nothing_from_it() {
     let asked = ask(&window, |v, _| v.asked.borrow().clone());
     window.close();
     assert_eq!(asked, [], "opened and dragged out of a list of one row");
+}
+
+/// (Faults: two quick presses either side of a row's edge opened the second
+/// row, on the press; so did a second press let go on another row. A press
+/// with ⌘ on a row, which chooses it, was the first of two; so was one on a
+/// row replaced since, and the new one there opened.)
+#[test]
+fn ui_lint_a_double_click_opens_the_row_it_was_whole_on() {
+    use olo_kit::{Modifiers, MouseButton, point};
+    let _lint = Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Opened", 400.0, 200.0), |_| Replaced { list: olo_kit::widgets::ListModel::new(false), small: false, asked: Default::default() });
+    let nodes = || olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+    let rows = nodes().into_iter().filter(|n| n.role == "Row").collect::<Vec<_>>();
+    // Either side of the edge between the first two rows.
+    let (x, edge) = (px(rows[0].x + 60.0), rows[1].y);
+    let (first, second) = (point(x, px(edge - 1.0)), point(x, px(edge + 1.0)));
+    let mut opened = Vec::new();
+    let mut clicked = |[press, release, again, last]: [_; 4], held: Modifiers, replaced: bool| {
+        for (at, down, held, clicks) in [(press, true, held, 1), (release, false, held, 1), (again, true, Modifiers::default(), 2), (last, false, Modifiers::default(), 2)] {
+            if replaced && clicks == 2 && down {
+                ask(&window, |v, _| v.list.let_go());
+            }
+            ask(&window, move |_, cx| cx.headless_clicks(at, MouseButton::Left, down, held, clicks)).recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the display thread takes it");
+            // (What the window was told for it comes before this.)
+            nodes();
+        }
+        opened.push(ask(&window, |v, _| std::mem::take(&mut *v.asked.borrow_mut())));
+    };
+    for presses in [[first, first, second, second], [first, first, first, second], [first; 4], [second; 4]] {
+        clicked(presses, Modifiers::default(), false);
+    }
+    clicked([first; 4], Modifiers { control: true, ..Default::default() }, false);
+    clicked([first; 4], Modifiers::default(), true);
+    clicked([second; 4], Modifiers::default(), false);
+    ask(&window, |_, cx| cx.headless_key("enter")).recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the display thread takes it");
+    nodes();
+    opened.push(ask(&window, |v, _| std::mem::take(&mut *v.asked.borrow_mut())));
+    window.close();
+    let whole = |row| vec![("open", row)];
+    assert_eq!(opened, [vec![], vec![], whole(0), whole(1), vec![], vec![], whole(1), whole(1)]);
 }
 
 /// A table whose two narrow columns are as wide as their titles (`Column::fits_title`),

@@ -4,8 +4,7 @@
   damage-check [APP...] [--scales 1,1.5,2] [--keep DIR]
 
 APPs: styled-edit, tracker, terminal (all by default). For each app and
-scale, two headless sessions of their own (release builds: `cargo
-build --release -p app_server -p olo-styled-edit -p olo-tracker -p
+scale, two headless sessions of their own (release builds: `jato dev build --release -p app_server -p olo-styled-edit -p olo-tracker -p
 olo-terminal`), the same fixture home, the same steps: typing, Return,
 the wheel both ways, a selection, the pointer over rows; output
 overwriting a line (a spinner's), a drag and the scrollback in Terminal. In one the app

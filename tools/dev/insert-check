@@ -3,7 +3,7 @@
 
   insert-check [--keep] [--shot FILE.png] [PATH-TO-olo-rex]
 
-(PATH-TO-olo-rex defaults to target/debug/olo-rex: `jato build -p olo-rex
+(PATH-TO-olo-rex defaults to the dev build of olo-rex: `tools/dev/dev-build -p olo-rex
 -p app_server`.)
 
 The emoji picker's choice, and anything composed (Chinese, Japanese,
@@ -26,6 +26,7 @@ as a person would:
 
 Exits 1 when either line doesn't come.
 """
+import runpy
 import importlib.machinery
 import importlib.util
 import json
@@ -47,7 +48,7 @@ SCRATCH = Path(f"/var/tmp/olo-insert-check-{os.getpid()}")
 ARGS = sys.argv[1:]
 # (--shot FILE.png: the screen as the pane was clicked, to see what the check typed into.)
 SHOT = Path(ARGS[ARGS.index("--shot") + 1]).resolve() if "--shot" in ARGS else None
-PROGRAM = Path(next((a for i, a in enumerate(ARGS) if not a.startswith("--") and (i == 0 or ARGS[i - 1] != "--shot")), ROOT / "target/debug/olo-rex")).resolve()
+PROGRAM = Path(next((a for i, a in enumerate(ARGS) if not a.startswith("--") and (i == 0 or ARGS[i - 1] != "--shot")), runpy.run_path(ROOT / "tools/dev/dev-build")["bin_dir"]() / "olo-rex")).resolve()
 SHELL = "com.superlogical.terminal.shell"
 PICKED = "😀 picked by 絵文字"
 # evdev's codes: t y p e d, Return.

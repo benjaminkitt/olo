@@ -1,0 +1,58 @@
+check screenshot.options "Remember the window border, pointer and delay." {
+    expect !screen.checked("Capture active window")
+    expect screen.checked("Include window border")
+    expect !screen.checked("Include mouse pointer")
+    click("Capture active window")
+    click("Include window border")
+    click("Include mouse pointer")
+    fill("Delay", with: "60")
+    click("Capture active window")
+    restart()
+    expect !screen.checked("Capture active window")
+    expect screen.checked("Include mouse pointer")
+    expect screen.text("Delay") == "60"
+    click("Capture active window")
+    expect !screen.checked("Include window border")
+}
+
+check screenshot.options "Catch invalid delays and accept either end of the range." {
+    fill("Delay", with: "soon")
+    expect screen.has("Enter a delay from 0 to 60 seconds.")
+    fill("Delay", with: "61")
+    expect screen.has("Enter a delay from 0 to 60 seconds.")
+    fill("Delay", with: "60")
+    expect !screen.has("Enter a delay from 0 to 60 seconds.")
+    fill("Delay", with: "0")
+    expect !screen.has("Enter a delay from 0 to 60 seconds.")
+}
+
+check screenshot.save "Keep a typed name when changing format and remember the format next time." {
+    expect screen.checked("PNG image")
+    fill("Name", with: "../Draft")
+    expect screen.has("Use a name without a leading dot or a slash.")
+    fill("Name", with: "Draft 1")
+    expect !screen.has("Use a name without a leading dot or a slash.")
+    click("JPEG image")
+    click("BMP image")
+    click("TIFF image")
+    click("WebP image")
+    expect screen.text("Name") == "Draft 1"
+    expect screen.checked("WebP image")
+    restart()
+    expect screen.checked("WebP image")
+    expect screen.text("Name") == ""
+}
+
+check screenshot.preview "Keep the preview and actions beside the current settings in a tile." {
+    resize(840, 560)
+    expect screen.has("Last screenshot")
+    fill("Name", with: "Overview")
+    resize(330, 207)
+    expect screen.has("Last screenshot")
+    expect screen.has("Screenshot actions")
+    expect screen.has("Save in")
+    expect screen.text("Name") == "Overview"
+    resize(1260, 204)
+    expect screen.has("Last screenshot")
+    expect screen.has("Screenshot actions")
+}

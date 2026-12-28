@@ -1,5 +1,8 @@
 //! Private software displays for Wayland tests.
 
+#[path = "../../../../tools/dev/test_live.rs"]
+pub(super) mod test_live;
+
 use std::{
     fs::File,
     io::{BufRead, BufReader, Write},
@@ -18,6 +21,10 @@ use wayland_client::EventQueue;
 use super::{Client, test_dir};
 
 pub const HANG_GUARD: Duration = Duration::from_secs(75);
+
+pub fn app_server() -> PathBuf {
+    test_live::program(env!("CARGO_BIN_EXE_olo-app-server"))
+}
 
 pub struct Server {
     pub deadline: Instant,
@@ -55,6 +62,15 @@ impl Server {
     }
 
     pub fn with_screens(screens: &str, env: &[(&str, &str)]) -> Self {
+        Self::spawn(screens, env, None)
+    }
+
+    #[allow(dead_code)] // Only the lock screen test needs a separate helper.
+    pub fn start_with_path(path: &Path) -> Self {
+        Self::spawn("1280x800", &[], Some(path))
+    }
+
+    fn spawn(screens: &str, env: &[(&str, &str)], path: Option<&Path>) -> Self {
         let deadline = Instant::now() + HANG_GUARD;
         // Leave space for the socket names under the 107 byte Linux limit.
         let dir = test_dir::with_limit("ws.", 78);
@@ -67,7 +83,7 @@ impl Server {
         std::fs::write(config.join("app_server.json"), r#"{"wallpaper":null}"#).unwrap();
         let log = dir.path().join("app_server.log");
         let mut log_file = File::create(&log).unwrap();
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_olo-app-server"));
+        let mut cmd = Command::new(app_server());
         cmd.args(["--headless", screens])
             .env_clear()
             .env("TMPDIR", dir.path())
@@ -94,6 +110,9 @@ impl Server {
             .stderr(Stdio::from(log_file.try_clone().unwrap()));
         if let Some(mesa) = ["/usr/share/glvnd/egl_vendor.d/50_mesa.json", "/etc/glvnd/egl_vendor.d/50_mesa.json"].into_iter().find(|p| Path::new(p).is_file()) {
             cmd.env("__EGL_VENDOR_LIBRARY_FILENAMES", mesa);
+        }
+        if let Some(path) = path {
+            cmd.env("PATH", std::env::join_paths([path]).expect("one directory for the live helper"));
         }
         let mut child = cmd.spawn().expect("spawn headless olo-app-server");
         let pid = child.id();

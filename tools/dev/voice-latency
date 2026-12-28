@@ -27,7 +27,7 @@ Preferences sets it). With either, or always for speech, it also says the
 levels: the microphone's and the source's (RMS over the speech, dB of
 full scale), the gain between them, and what the service measured
 (`speech_db`, before any boost) and would suggest.
-Release builds (cargo build --release -p olo-voice-service). Nothing of
+Release builds (jato dev build --release -p olo-voice-service). Nothing of
 the person's session is touched: every program runs with the private
 folders, and they're removed after (--keep keeps them, in
 /var/tmp/olo-pw)."""
@@ -35,6 +35,7 @@ folders, and they're removed after (--keep keeps them, in
 import json, math, os, shutil, signal, struct, subprocess, sys, time, wave
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 BASE = "/var/tmp/olo-pw"
 RATE = 48000
 
@@ -255,7 +256,7 @@ def main():
         time.sleep(0.8)
         procs.append(start("wireplumber", ["wireplumber"], "wireplumber.log"))
         time.sleep(1.5)
-        voice = os.path.join(ROOT, "target/release/olo-voice")
+        voice = os.path.join(TARGET, "release/olo-voice")
         subprocess.run([voice, "--set", "enabled=on", *settings], env=env(), check=True, capture_output=True)
         if boost:
             # (As Preferences writes it: the microphone by its node's name.)

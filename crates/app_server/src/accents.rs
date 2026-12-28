@@ -401,11 +401,11 @@ pub(crate) fn draw(p: &Palette, choices: &[String], chosen: Option<usize>, s: f6
         }
         let lw = text::measure(choice, letter, false);
         let lx = (x as f32 + (cw as f32 - lw) / 2.0).round();
-        text::draw(&mut pm, choice, lx, text::top_for_centre((LETTER_MIDDLE * s) as f32 + pad as f32, letter, false), letter, false, ink);
+        text::draw(&mut pm, choice, lx, text::top_for_centre((LETTER_MIDDLE * s) as f32 + pad as f32, letter, false), (letter, s), false, ink);
         let key = (i + 1).to_string();
         let nw = text::measure(&key, number, false);
         let nx = (x as f32 + (cw as f32 - nw) / 2.0).round();
-        text::draw(&mut pm, &key, nx, text::top_for_centre((NUMBER_MIDDLE * s) as f32 + pad as f32, number, false), number, false, quiet(on, ink));
+        text::draw(&mut pm, &key, nx, text::top_for_centre((NUMBER_MIDDLE * s) as f32 + pad as f32, number, false), (number, s), false, quiet(on, ink));
     }
     Some(pm)
 }

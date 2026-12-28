@@ -1,9 +1,9 @@
-//! Stop Process, in the watchdog's alert: asks the process that the alert is
-//! about to end, and kills it if it hasn't in a few seconds.
+//! Stop Process in the watchdog alert sends SIGTERM, then SIGKILL if
+//! the process is still running after the grace period.
 //!
-//! The alert waits for as long as the person leaves it open, and the process
-//! may have ended by then and another one have its number. So both signals go
-//! to the process that the look found, or to none (`olo_system::process`).
+//! The alert can stay open for hours. A PID and start tick distinguish
+//! a replacement unless the kernel reused the PID in the same tick.
+//! Once we hold the pidfd, both signals can reach only that process.
 
 use std::{io, time::Duration};
 
@@ -20,7 +20,7 @@ enum End {
     /// It ended after it was asked to.
     Asked,
     /// It didn't, and was sent SIGKILL.
-    Killed,
+    KillSent,
 }
 
 /// Stops `process` (one of the person's own: it is theirs to stop).
@@ -31,7 +31,7 @@ pub fn stop(process: Id, name: String) {
         move || match end(process, |process| process.ended_within(GRACE)) {
             Ok(End::Already) => tracing::info!("supervisor: {what} had ended before it was to be stopped"),
             Ok(End::Asked) => {}
-            Ok(End::Killed) => tracing::info!("supervisor: {what} didn't end when asked, so it was sent SIGKILL"),
+            Ok(End::KillSent) => tracing::info!("supervisor: {what} didn't end when asked, so SIGKILL was sent"),
             Err(e) => tracing::warn!("supervisor: {what} couldn't be stopped: {e}"),
         }
     });
@@ -41,7 +41,7 @@ pub fn stop(process: Id, name: String) {
 }
 
 /// Asks that process to end, waits (`grace`: whether it has ended when the
-/// wait is over), and kills it if it hasn't.
+/// wait is over), and sends SIGKILL if it hasn't.
 fn end(process: Id, grace: impl FnOnce(&Held) -> io::Result<bool>) -> io::Result<End> {
     let Some(process) = process.hold()? else { return Ok(End::Already) };
     // (Until its parent has waited for it, one that has ended still takes a
@@ -52,7 +52,7 @@ fn end(process: Id, grace: impl FnOnce(&Held) -> io::Result<bool>) -> io::Result
     if grace(&process)? || !process.signal(libc::SIGKILL)? {
         return Ok(End::Asked);
     }
-    Ok(End::Killed)
+    Ok(End::KillSent)
 }
 
 #[cfg(test)]
@@ -108,7 +108,7 @@ mod tests {
         let mut child = stubborn(&program);
         let id = who(&child);
         assert_eq!(std::fs::read(format!("/proc/{}/comm", id.pid)).unwrap(), [name.as_bytes(), b"\n"].concat());
-        assert_eq!(end(id, |process| process.ended_within(Duration::ZERO)).unwrap(), End::Killed);
+        assert_eq!(end(id, |process| process.ended_within(Duration::ZERO)).unwrap(), End::KillSent);
         assert_eq!(fixtures::end_of(&mut child).signal(), Some(libc::SIGKILL));
     }
 

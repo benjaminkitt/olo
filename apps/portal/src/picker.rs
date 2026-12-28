@@ -20,6 +20,7 @@ use olo_kit::{
         AlertFrame, Button, SCROLL_BAR, ScrollView, StringView, Thumbnail, ThumbnailPicker,
         alert::{ALERT_TEXT_X, alert_title, button_row, paragraph, paragraph_height},
     },
+    words::{fill, tr, tr_keyed},
 };
 
 use olo_capture::{
@@ -98,20 +99,24 @@ fn columns(n: usize, picture: (f32, f32)) -> f32 {
     k * (picture.0 + 4.0) + (k - 1.0) * m::SPACING
 }
 
+/// What the person is asked: who wants what, what it can do with the
+/// devices it controls, and what it will see.
 fn message(app: &str, types: u32, control: u32) -> String {
-    let who = if app.is_empty() { "An app" } else { app };
-    let what = match types & (SCREENS | WINDOWS) {
-        WINDOWS => "a window",
-        SCREENS => "your screen",
-        _ => "your screen or a window",
+    let (named, unnamed) = match (types & (SCREENS | WINDOWS), control != 0) {
+        (SCREENS, true) => (tr("{} wants to see your screen and control this computer."), tr("An app wants to see your screen and control this computer.")),
+        (WINDOWS, true) => (tr("{} wants to see a window and control this computer."), tr("An app wants to see a window and control this computer.")),
+        (_, true) => (tr("{} wants to see your screen or a window and control this computer."), tr("An app wants to see your screen or a window and control this computer.")),
+        (SCREENS, false) => (tr("{} wants to share your screen."), tr("An app wants to share your screen.")),
+        (WINDOWS, false) => (tr("{} wants to share a window."), tr("An app wants to share a window.")),
+        (_, false) => (tr("{} wants to share your screen or a window."), tr("An app wants to share your screen or a window.")),
     };
-    if control != 0 {
-        return format!(
-            "{who} wants to see {what} and control your {}. Everything in the one you choose is shown, and it can type, click and move the pointer as you do, until you stop it.",
-            crate::remote::devices_said(control)
-        );
+    let wants = if app.is_empty() { unnamed.to_owned() } else { fill(named, &[&app]) };
+    // (Chinese and Japanese put no space between sentences.)
+    let then = |before: String, next: &str| fill(tr_keyed("Sentences: {} {}", "{} {}"), &[&before, &next]);
+    if control == 0 {
+        return then(wants, tr("Everything in the one you choose is shown until you stop sharing."));
     }
-    format!("{who} wants to share {what}. Everything in the one you choose is shown until you stop sharing.")
+    then(then(wants, crate::remote::what_it_can_do(control)), tr("Everything in the one you choose is shown."))
 }
 
 /// Whether both kinds are offered (each then under its heading).
@@ -379,6 +384,33 @@ mod tests {
     /// Two lines of text, whatever the width (enough to lay it out by).
     fn text(_: &str, _: f32) -> f32 {
         34.0
+    }
+
+    /// The question is all in the person's language, and says what the
+    /// program will see and which devices it will use.
+    #[test]
+    fn a_share_is_asked_about_in_the_persons_language() {
+        use olo_protocol::remote;
+        crate::test_language::in_language("de", || {
+            assert_eq!(
+                message("Studio", SCREENS | WINDOWS, remote::KEYBOARD | remote::POINTER | remote::TOUCHSCREEN),
+                "Studio möchte Ihren Bildschirm oder ein Fenster sehen und diesen Computer steuern. \
+                 Die App kann wie Sie tippen, den Zeiger bewegen, klicken und den Bildschirm berühren, bis Sie sie stoppen. \
+                 Alles in Ihrer Auswahl wird gezeigt."
+            );
+            assert_eq!(message("", WINDOWS, 0), "Eine App möchte ein Fenster teilen. Alles in Ihrer Auswahl wird gezeigt, bis Sie das Teilen beenden.");
+            for types in [SCREENS, WINDOWS, SCREENS | WINDOWS] {
+                for control in [0, remote::POINTER] {
+                    for app in ["", "Studio"] {
+                        let asked = message(app, types, control);
+                        assert_eq!(asked.contains("Ihren Bildschirm"), types & SCREENS != 0, "{asked}");
+                        assert_eq!(asked.contains("ein Fenster"), types & WINDOWS != 0, "{asked}");
+                        assert_eq!(asked.contains("diesen Computer steuern"), control != 0, "{asked}");
+                        assert!(asked.starts_with(if app.is_empty() { "Eine App möchte" } else { "Studio möchte" }), "{asked}");
+                    }
+                }
+            }
+        });
     }
 
     #[test]

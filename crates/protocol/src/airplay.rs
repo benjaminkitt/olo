@@ -1,7 +1,7 @@
-//! A film playing on an AirPlay receiver (`olo-airplay play`), or a
-//! window, a display, a workspace or an agent screen shown live on one
-//! (`olo-airplay show`, [`Shown`]): each is a process, and says how it
-//! goes in a file of its own,
+//! A film playing on a receiver, AirPlay's or a Chromecast (`olo-airplay
+//! play`), or a window, a display, a workspace or an agent screen shown
+//! live on one (`olo-airplay show`, [`Shown`]): each is a process, and
+//! says how it goes in a file of its own,
 //! `$XDG_RUNTIME_DIR/olo-airplay/<pid>.json`, there while it plays and
 //! written again when what it's doing changes: for Deskbar's tray (which
 //! follows the folder), `olo-airplay playing|stop|pause|resume`, and
@@ -17,6 +17,15 @@ pub struct Playing {
     pub pid: u32,
     /// The receiver's name.
     pub receiver: String,
+    /// What it speaks: a television may be there both ways under one name.
+    #[serde(default, skip_serializing_if = "Speaks::is_airplay")]
+    pub speaks: Speaks,
+    /// Its id, which tells two of one name apart; for one reached by an
+    /// address (`--at`) that hasn't proved an id, the address as it was
+    /// given, so it isn't taken for one kept by its name. Empty: it says
+    /// none, or an older Olo wrote this.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub receiver_id: String,
     /// What plays: the file's name, or its address on the web.
     pub title: String,
     /// The file, where it is one on this computer.
@@ -143,28 +152,149 @@ pub fn pairings_path() -> PathBuf {
     olo_xdg::state_dir().join("airplay/pairings.json")
 }
 
-/// A receiver paired with, as a menu names it (its keys stay in the
-/// file, unread here).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+/// What a receiver speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Speaks {
+    #[default]
+    AirPlay,
+    /// Google Cast: a Chromecast, or a television or speaker with it
+    /// built in.
+    Cast,
+}
+
+impl Speaks {
+    pub fn is_airplay(&self) -> bool {
+        *self == Speaks::AirPlay
+    }
+}
+
+/// Before a Chromecast's name, where that has to say which it is (one
+/// added by its address has no id here): `cast:Den`. What follows is a
+/// name, whatever it looks like, and never another's id.
+pub const CAST_NAME: &str = "cast:";
+
+/// What names a receiver to `olo-airplay --on`, as it's kept: its id, or
+/// (it's kept without one) its name, whole. It names that one and no
+/// other, for as long as it's kept so.
+pub fn key_of(speaks: Speaks, device_id: &str, name: &str) -> String {
+    match (device_id, speaks) {
+        ("", Speaks::AirPlay) => name.to_owned(),
+        ("", Speaks::Cast) => format!("{CAST_NAME}{name}"),
+        (id, _) => id.to_owned(),
+    }
+}
+
+/// A receiver paired with (a Chromecast, which has no pairing: added),
+/// as a menu names it. Its keys aren't kept here: they're only looked at
+/// to tell which it speaks, where the file doesn't say.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(try_from = "Written")]
 pub struct Paired {
     /// Its id as it announces it: the same whatever it's renamed to.
     pub device_id: String,
     pub name: String,
+    pub speaks: Speaks,
 }
 
-impl Paired {
-    /// What names it to `olo-airplay`: its id, or (it announced none) its
-    /// name.
-    pub fn key(&self) -> &str {
-        if self.device_id.is_empty() { &self.name } else { &self.device_id }
+/// One as the file has it, for all that read it (`olo_airplay::kept`
+/// writes it).
+#[derive(Serialize, Deserialize)]
+pub struct Written {
+    pub device_id: String,
+    /// (An older Olo kept a name as the receiver gave it: [`legible`].)
+    pub name: String,
+    /// The keys of a pairing, or an empty text: a Chromecast has none. An
+    /// Olo from before Chromecasts reads the whole file only if every
+    /// receiver in it has this, and would forget them all. None: the
+    /// entry has lost it.
+    #[serde(default)]
+    pub credentials: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaks: Option<Speaks>,
+}
+
+impl Written {
+    /// What it speaks: what it says. One that doesn't say was written by
+    /// an Olo from before Chromecasts, which leaves out what it doesn't
+    /// know. It's a Chromecast if it's there without keys, as only that
+    /// is written so; a pairing that has lost its keys is a pairing.
+    pub fn speaks(&self) -> Speaks {
+        self.speaks.unwrap_or(if self.credentials.as_deref() == Some("") { Speaks::Cast } else { Speaks::AirPlay })
     }
 }
 
-/// The receivers paired with, by name: what "Play On" lists. Read from
-/// the file as it is (a small one), no network asked.
+/// Without a receiver key or an advertised ID, only an explicit
+/// address can select this older pairing. A name can belong to any TV.
+pub fn address_only(speaks: Speaks, device_id: &str, credentials: &str) -> bool {
+    speaks.is_airplay() && device_id.is_empty() && credentials.trim_start().starts_with("older::")
+}
+
+impl TryFrom<Written> for Paired {
+    type Error = &'static str;
+
+    fn try_from(w: Written) -> Result<Paired, Self::Error> {
+        let speaks = w.speaks();
+        if address_only(speaks, &w.device_id, w.credentials.as_deref().unwrap_or_default()) {
+            return Err("this pairing needs a receiver address");
+        }
+        Ok(Paired { speaks, name: legible(&w.name), device_id: w.device_id })
+    }
+}
+
+impl Paired {
+    /// What names it to `olo-airplay` ([`key_of`]).
+    pub fn key(&self) -> String {
+        key_of(self.speaks, &self.device_id, &self.name)
+    }
+
+    /// Match an ID first. The name alone works for pairings without
+    /// an ID because [`paired`] leaves out address-only entries.
+    pub fn is(&self, speaks: Speaks, device_id: &str, name: &str) -> bool {
+        self.speaks == speaks && if self.device_id.is_empty() { self.name == name } else { self.device_id.eq_ignore_ascii_case(device_id) }
+    }
+
+    /// What a menu calls it among `all` of them: its name, and what tells
+    /// it from another of that name. That is which of the two it is where
+    /// a television is there both ways (many speak AirPlay and Cast), and
+    /// the end of its id where another speaks the same: "Den
+    /// (Chromecast)", "Living Room (3F2A)", "Den (Chromecast 3F2A)".
+    pub fn label(&self, all: &[Paired]) -> String {
+        let of_its_name = || all.iter().filter(|p| p.name == self.name);
+        let both_ways = of_its_name().any(|p| p.speaks != self.speaks).then(|| if self.speaks.is_airplay() { "AirPlay" } else { "Chromecast" }.to_owned());
+        let twin = of_its_name().filter(|p| p.speaks == self.speaks).count() > 1;
+        let more: Vec<String> = [both_ways, ending(&self.device_id).filter(|_| twin)].into_iter().flatten().collect();
+        if more.is_empty() { self.name.clone() } else { format!("{} ({})", self.name, more.join(" ")) }
+    }
+}
+
+/// The end of a receiver's id, which tells two of one name apart: its last
+/// four characters, in capitals and without colons. None: it has no id.
+pub fn ending(device_id: &str) -> Option<String> {
+    let id: Vec<char> = legible(device_id).to_uppercase().chars().filter(|c| *c != ':').collect();
+    (!id.is_empty()).then(|| id[id.len().saturating_sub(4)..].iter().collect())
+}
+
+/// What a receiver says of itself or answers, for a person to read,
+/// without its control characters and those that turn the writing's
+/// direction round: whoever is on the network can call a receiver
+/// anything, a terminal obeys an escape sequence in a name, and an
+/// override makes a name read as another.
+pub fn legible(said: &str) -> String {
+    said.chars().filter(|c| !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect()
+}
+
+/// The receivers paired with, by name (those of one name by what they
+/// speak, then by id): what "Play On" lists. Read from the file as it is
+/// (a small one), no network asked.
 pub fn paired() -> Vec<Paired> {
-    let mut all: Vec<Paired> = std::fs::read(pairings_path()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-    all.sort_by_key(|p| p.name.to_lowercase());
+    std::fs::read(pairings_path()).map(|bytes| for_menus(&bytes)).unwrap_or_default()
+}
+
+fn for_menus(bytes: &[u8]) -> Vec<Paired> {
+    let written: Vec<Written> = serde_json::from_slice(bytes).unwrap_or_default();
+    let mut all: Vec<_> = written.into_iter().filter_map(|w| Paired::try_from(w).ok()).collect();
+    all.sort_by_cached_key(|p| (p.name.to_lowercase(), !p.speaks.is_airplay(), p.device_id.clone()));
     all
 }
 
@@ -174,8 +304,8 @@ fn quoted(word: &str) -> String {
 }
 
 /// The command that plays `what` (a file's path, or an address on the
-/// web) on `receiver` ([`Paired::key`], or a name) and tells the person
-/// if it couldn't: what an app's "Play On" runs.
+/// web) on `receiver` ([`Paired::key`]) and tells the person if it
+/// couldn't: what an app's "Play On" runs.
 pub fn play_command(receiver: &str, what: &str) -> String {
     format!("olo-airplay play --notify --on {} {}", quoted(receiver), quoted(what))
 }
@@ -202,9 +332,9 @@ pub enum Shown {
     Screen { name: String },
 }
 
-/// The command that shows `what` on `receiver` ([`Paired::key`], or a
-/// name), with its sound (there and not here), and tells the person if it
-/// couldn't: what "Show on AirPlay" runs.
+/// The command that shows `what` on `receiver` ([`Paired::key`]), with its
+/// sound (there and not here), and tells the person if it couldn't: what
+/// "Show on TV" runs.
 pub fn show_command(receiver: &str, what: &Shown) -> String {
     let mut c = format!("olo-airplay show --notify --on {}", quoted(receiver));
     let titled = |c: &mut String, title: &str| {
@@ -236,6 +366,13 @@ pub fn show_command(receiver: &str, what: &Shown) -> String {
     c
 }
 
+/// The same on the one that announces `id`, of those that `receiver` can
+/// be: one that's kept by its name alone can be any that has that name.
+/// An empty one is said too: it's the one that announces none.
+pub fn show_command_by_id(receiver: &str, id: &str, what: &Shown) -> String {
+    format!("{} --id {}", show_command(receiver, what), quoted(id))
+}
+
 /// Start showing `what` on `receiver`: a process of its own, in Deskbar's
 /// tray while it shows (Pause, Stop), which tells the person in a
 /// notification if it couldn't.
@@ -244,13 +381,13 @@ pub fn show_on(receiver: &str, what: &Shown) -> std::io::Result<()> {
 }
 
 /// A menu item's command for a receiver (its [`Paired::key`] after it),
-/// and for AirPlay's preferences (pairing one): what `Menu::airplay`
+/// and for the receivers' preferences (pairing one): what `Menu::airplay`
 /// gives its items.
 pub const MENU_COMMAND: &str = "airplay-on:";
 pub const SETTINGS_COMMAND: &str = "airplay-settings";
 
 /// The receiver a menu's command names: Some(Some(KEY)), Some(None) for
-/// AirPlay's preferences; None if it isn't one of these.
+/// the receivers' preferences; None if it isn't one of these.
 pub fn menu_command(command: &str) -> Option<Option<&str>> {
     if command == SETTINGS_COMMAND {
         return Some(None);
@@ -258,7 +395,7 @@ pub fn menu_command(command: &str) -> Option<Option<&str>> {
     command.strip_prefix(MENU_COMMAND).filter(|k| !k.is_empty()).map(Some)
 }
 
-/// Open Preferences ▸ AirPlay (to pair with a receiver).
+/// Open Preferences ▸ AirPlay & Chromecast (to pair with a receiver).
 pub fn open_settings() -> std::io::Result<()> {
     olo_xdg::spawn_detached("olo-preferences airplay")
 }
@@ -268,14 +405,71 @@ mod tests {
     use super::*;
 
     #[test]
+    fn play_on_omits_only_the_address_only_pairing() {
+        assert!(serde_json::from_str::<Paired>(r#"{"device_id":"","name":"Den","credentials":"older::00:00"}"#).is_err());
+        let menus = for_menus(
+            br#"[
+            {"device_id":"","name":"Den","credentials":"older::00:00"},
+            {"device_id":"AA","name":"Hall","credentials":"older::00:00"},
+            {"device_id":"","name":"TV","credentials":"older:01:00:00"},
+            {"device_id":"","name":"Study","credentials":"aa:bb:cc:dd"},
+            {"device_id":"","name":"Cast","credentials":""}
+        ]"#,
+        );
+        assert_eq!(menus.iter().map(Paired::key).collect::<Vec<_>>(), ["cast:Cast", "AA", "Study", "TV"]);
+        assert!(menus[1].is(Speaks::AirPlay, "aa", "New name"));
+        assert!(!menus[1].is(Speaks::AirPlay, "bb", "Hall"));
+        assert!(menus[2].is(Speaks::AirPlay, "bb", "Study"));
+    }
+
+    #[test]
     fn a_play_asked_for_in_words_a_shell_takes() {
         assert_eq!(play_command("AA:BB:CC:DD:EE:FF", "/home/me/Films/A film.mp4"), "olo-airplay play --notify --on 'AA:BB:CC:DD:EE:FF' '/home/me/Films/A film.mp4'");
         assert_eq!(play_command("Ben's Room", "it's.mp4"), r"olo-airplay play --notify --on 'Ben'\''s Room' 'it'\''s.mp4'");
-        let p = Paired { device_id: String::new(), name: "Den".into() };
-        assert_eq!((p.key(), Paired { device_id: "AA".into(), ..p.clone() }.key()), ("Den", "AA"));
+        let p = Paired { name: "Den".into(), ..Paired::default() };
+        assert_eq!((p.key(), Paired { device_id: "AA".into(), ..p.clone() }.key()), ("Den".into(), "AA".into()));
+        assert_eq!(Paired { speaks: Speaks::Cast, ..p }.key(), "cast:Den");
         // The pairings' file, read for its names: the keys in it aren't.
-        let read: Vec<Paired> = serde_json::from_str(r#"[{"device_id":"AA:BB","name":"Front Room","credentials":"aa:bb:cc:dd"}]"#).unwrap();
-        assert_eq!(read, [Paired { device_id: "AA:BB".into(), name: "Front Room".into() }]);
+        // One kept before Chromecasts were is AirPlay's.
+        let read: Vec<Paired> =
+            serde_json::from_str(r#"[{"device_id":"AA:BB","name":"Front Room","credentials":"aa:bb:cc:dd"},{"device_id":"0123abcd","name":"Den","credentials":"","speaks":"cast"}]"#).unwrap();
+        assert_eq!(read, [Paired { device_id: "AA:BB".into(), name: "Front Room".into(), speaks: Speaks::AirPlay }, Paired { device_id: "0123abcd".into(), name: "Den".into(), speaks: Speaks::Cast }]);
+        // One that has lost its keys is what it was; one that never had
+        // any, in a file that an older Olo wrote since, is a Chromecast.
+        let one = |more: &str| serde_json::from_str::<Paired>(&format!(r#"{{"device_id":"0123abcd","name":"Den"{more}}}"#)).unwrap();
+        for lost in ["", r#","speaks":"airplay""#, r#","speaks":"airplay","credentials":"""#] {
+            assert_eq!(one(lost).speaks, Speaks::AirPlay, "{lost}");
+        }
+        assert_eq!(one(r#","speaks":"cast""#).speaks, Speaks::Cast);
+        let read = one(r#","credentials":"""#);
+        assert_eq!(read.speaks, Speaks::Cast);
+        assert!(read.is(Speaks::Cast, "0123ABCD", "Another") && !read.is(Speaks::AirPlay, "0123abcd", "Den") && !read.is(Speaks::Cast, "", "Den"));
+    }
+
+    #[test]
+    fn a_television_there_both_ways_is_told_apart() {
+        let of = |name: &str, speaks| Paired { device_id: format!("{name}{speaks:?}"), name: name.into(), speaks };
+        let all = [of("Den", Speaks::AirPlay), of("Den", Speaks::Cast), of("Kitchen", Speaks::Cast)];
+        assert_eq!(all.iter().map(|p| p.label(&all)).collect::<Vec<_>>(), ["Den (AirPlay)", "Den (Chromecast)", "Kitchen"]);
+    }
+
+    /// Two of one name that speak the same are told apart by their ids,
+    /// and one kept without an id by having none said.
+    #[test]
+    fn two_of_one_name_are_told_apart() {
+        let of = |id: &str, name: &str, speaks| Paired { device_id: id.into(), name: name.into(), speaks };
+        let labels = |all: &[Paired]| all.iter().map(|p| p.label(all)).collect::<Vec<_>>();
+        let (one, other) = (of("c4d1e07a9b3f3f2a", "Living Room", Speaks::Cast), of("02:00:00:00:81:C0", "Living Room", Speaks::Cast));
+        assert_eq!(labels(&[one.clone(), other.clone(), of("", "Living Room", Speaks::Cast)]), ["Living Room (3F2A)", "Living Room (81C0)", "Living Room"]);
+        assert_eq!(labels(&[of("AA:BB", "Living Room", Speaks::AirPlay), one, other]), ["Living Room (AirPlay)", "Living Room (Chromecast 3F2A)", "Living Room (Chromecast 81C0)"]);
+    }
+
+    /// What drives a terminal or turns a name round is left out of it. A
+    /// family's emoji, joined by a character that doesn't show, is whole.
+    #[test]
+    fn a_name_reads_as_it_is_written() {
+        let read: Paired = serde_json::from_str(r#"{"device_id":"1","name":"Den\u001b[2J \u202e\u2066moordeB\u2069 👨\u200d👧","credentials":""}"#).unwrap();
+        assert_eq!(read.name, "Den[2J moordeB 👨\u{200d}👧");
     }
 
     #[test]
@@ -302,6 +496,8 @@ mod tests {
         let mut p = Playing {
             pid: 1,
             receiver: "Front Room".into(),
+            speaks: Speaks::AirPlay,
+            receiver_id: String::new(),
             title: "A film.mp4".into(),
             path: None,
             state: "playing".into(),
@@ -325,6 +521,7 @@ mod tests {
         assert_eq!(p.position_now(), None);
         // What an older play wrote reads (fields added since have defaults).
         let old: Playing = serde_json::from_str(r#"{"pid":7,"receiver":"Den","title":"x","state":"loading","started":3}"#).unwrap();
-        assert_eq!((old.position, old.rate, old.path), (None, 0.0, None));
+        assert_eq!((old.position, old.rate, old.path.clone(), old.receiver_id.as_str()), (None, 0.0, None, ""));
+        assert!(!serde_json::to_string(&old).unwrap().contains("receiver_id"));
     }
 }

@@ -23,6 +23,7 @@ use olo_app::{Latest, LooperHandle};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
+use crate::platform::WheelPass;
 use crate::{
     Bounds, Elastic, FrameRegion, FrameStats, ImeInput, Pixels, PlatformAtlas, PlatformInput, PlatformWindow, Point, RequestFrameOptions, ScaledPixels, Scene, ScrollWheelEvent, Size, TextRendering,
     TouchPhase, WindowId, point, px, size,
@@ -67,6 +68,7 @@ impl Item {
 /// got to).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Layer {
+    pub(crate) rows: Option<Arc<crate::scroll::Rows>>,
     /// The same from commit to commit for the same scroller (0: the
     /// window itself, which doesn't scroll).
     pub(crate) id: u64,
@@ -344,6 +346,10 @@ pub(crate) struct FramePace {
     /// Number of the last input that needs the targets in the current
     /// layout. The stage sets it before posting to the window's looper.
     pub(crate) targeted: AtomicU64,
+    /// A press, release or drop still belongs to the displayed targets
+    /// when it arrives during a deferred draw. Wheel and pinch input
+    /// must leave that draw a chance to run.
+    pub(crate) last_action: AtomicU64,
 }
 
 /// How long a new size waits for the looper to lay out for it before
@@ -379,6 +385,8 @@ enum Wheel {
 
 #[derive(Default)]
 struct Showing {
+    row_wheel: bool,
+    carry: Option<(u64, f32)>,
     commit: Option<Commit>,
     scrollers: FxHashMap<u64, Scroller>,
     /// Damage since the last attempt to draw.
@@ -810,7 +818,7 @@ impl Stage {
             // scrolls is the looper's (something takes the wheel
             // itself).
             PlatformInput::ScrollWheel(event) => {
-                let whose = self.scroll(&event);
+                let whose = self.scroll(&event, WheelPass::Input);
                 // (Nothing under the pointer scrolls or takes the wheel:
                 // nobody is told. Its end is, though: what took the steps
                 // before the pointer left it waits for that.)
@@ -844,29 +852,33 @@ impl Stage {
         let number = self.input_sent();
         // Hover and drag previews follow whatever moves under the pointer.
         // An action belongs to what was there when it arrived.
-        if matches!(
+        let action = matches!(
             input,
             PlatformInput::MouseDown(_)
                 | PlatformInput::MouseUp(_)
-                | PlatformInput::ScrollWheel(_)
-                | PlatformInput::Pinch(_)
                 | PlatformInput::FileDrop(FileDropEvent::Submit { .. } | FileDropEvent::Contents { .. } | FileDropEvent::Dropped(_))
-        ) {
+        );
+        if action {
+            self.pace.last_action.store(number, Ordering::Release);
+        }
+        if action || matches!(input, PlatformInput::ScrollWheel(_) | PlatformInput::Pinch(_)) {
             self.pace.targeted.store(number, Ordering::Release);
         }
         self.link.send(WindowEvent::Input(input, number, command, keycode));
     }
 
-    /// Scrolls what's under the pointer, if something there scrolls;
-    /// else says whose the wheel is.
-    fn scroll(&self, event: &ScrollWheelEvent) -> Wheel {
+    /// Offer a full turn to the row scroller under the pointer. Other
+    /// targets wait for the platform's ordinary input and eased steps.
+    fn scroll(&self, event: &ScrollWheelEvent, pass: WheelPass) -> Wheel {
         let mut showing = self.showing.borrow_mut();
         let showing = &mut *showing;
         let Some(commit) = &showing.commit else { return Wheel::Nobody };
         let scale = commit.scale;
-        let places = layer_places(&commit.layers, &showing.scrollers, scale);
+        let mut places = self.places.borrow_mut();
+        layer_places_into(&commit.layers, &showing.scrollers, scale, &mut places);
         let mut moved: Option<Bounds<ScaledPixels>> = None;
         let mut whose = Wheel::Nobody;
+        let carry = if matches!(pass, WheelPass::Turn | WheelPass::Points | WheelPass::Detents) || event.kind != crate::ScrollKind::Wheel { showing.carry.take() } else { None };
         if matches!(event.touch_phase, TouchPhase::Ended) {
             // The fingers lifted, or the glide stopped: every end they
             // held lets go. (The looper hears too: what takes the wheel
@@ -915,6 +927,31 @@ impl Stage {
                 let room = (d.x != px(0.) && layer.max.width > px(0.)) || (d.y != px(0.) && layer.max.height > px(0.));
                 if !room && !scroller.elastic.stretched() {
                     continue;
+                }
+                if pass != WheelPass::Input {
+                    if delta.y == px(0.) || d.y == px(0.) {
+                        return Wheel::Nobody;
+                    }
+                    let px_count = |v: Pixels| (v.0 * scale).round() as i32;
+                    let (view, end) = (px_count(layer.view.height), px_count(layer.max.height));
+                    let Some(rows) = layer.rows.as_ref().filter(|r| r.valid(view, end)) else { return Wheel::Nobody };
+                    if pass == WheelPass::Probe {
+                        return Wheel::Here;
+                    }
+                    let mut partial = carry.filter(|(id, _)| *id == layer.id).map_or(0., |(_, v)| v);
+                    let at = px_count(-scroller.offset.y);
+                    let stop = match pass {
+                        WheelPass::Points => rows.points(&mut partial, at, -d.y.0, view, end, scale),
+                        WheelPass::Detents => {
+                            partial = 0.;
+                            rows.detents(at, -d.y.0, view, end, scale)
+                        }
+                        _ => rows.turn(&mut partial, at, -d.y.0, view, end, scale),
+                    };
+                    if partial != 0. {
+                        showing.carry = Some((layer.id, partial));
+                    }
+                    d.y = if stop == at { px(0.) } else { px(-(stop as f32) / scale) - scroller.offset.y };
                 }
                 whose = Wheel::Here;
                 if scroller.elastic.scroll(&mut scroller.offset, d, event.kind, event.touch_phase) {
@@ -968,7 +1005,7 @@ impl Stage {
     }
 
     /// The looper's new commit: what it shows from now on.
-    pub(crate) fn commit(&self, commit: Commit) {
+    pub(crate) fn commit(self: &Rc<Self>, commit: Commit) {
         if self.closed.get() {
             return;
         }
@@ -981,7 +1018,21 @@ impl Stage {
             // commit (where it is is the display thread's), told its
             // ends, and put where the looper moved it if it did.
             let mut told = false;
-            for layer in commit.layers.iter().skip(1) {
+            let mut row_wheel = false;
+            let carry = showing.carry.take();
+            for (index, layer) in commit.layers.iter().enumerate().skip(1) {
+                row_wheel |= layer.rows.is_some();
+                if carry.is_some_and(|(id, _)| id == layer.id)
+                    && !layer.set
+                    && let Some(previous) = showing.commit.as_ref().filter(|old| old.scale == commit.scale)
+                    // Adding a scroller in a sibling pane can change the index.
+                    && let Some(old) = previous.layers.get(index).filter(|old| old.id == layer.id).or_else(|| previous.layers.iter().find(|old| old.id == layer.id))
+                    && old.rows == layer.rows
+                    && old.view == layer.view
+                    && old.max == layer.max
+                {
+                    showing.carry = carry;
+                }
                 // (One it hasn't, or let go while it wasn't shown, starts
                 // where the looper has it, and as the same move: else it
                 // was at its top here while the looper had it scrolled,
@@ -1004,6 +1055,14 @@ impl Stage {
                 }
                 scroller.offset = point(scroller.offset.x.clamp(-layer.max.width, px(0.)), scroller.offset.y.clamp(-layer.max.height, px(0.)));
                 told |= scroller.offset != before;
+            }
+            if showing.row_wheel != row_wheel {
+                showing.row_wheel = row_wheel;
+                showing.carry = None;
+                self.with_window(|window| {
+                    let weak = Rc::downgrade(self);
+                    window.on_wheel_turn(if row_wheel { Some(Box::new(move |event, pass| weak.upgrade().is_some_and(|s| s.scroll(event, pass) == Wheel::Here))) } else { None });
+                });
             }
             if showing.scrollers.len() + 1 > commit.layers.len() {
                 showing.scrollers.retain(|id, _| commit.layers.iter().any(|l| l.id == *id));
@@ -1579,6 +1638,9 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    mod wheel;
+
     fn damaged(before: &Commit, now: &Commit) -> Vec<Bounds<ScaledPixels>> {
         let mut into = Vec::new();
         damage(before, now, &FxHashMap::default(), &mut into);
@@ -1688,7 +1750,9 @@ mod tests {
         let mut scene = Scene::recording();
         assemble(commit, &FxHashMap::default(), &mut scene, parts);
         let inside = |r: &Bounds<ScaledPixels>, x: f32, y: f32| x >= r.left().0 && x < r.right().0 && y >= r.top().0 && y < r.bottom().0;
-        let whole = |r: &Bounds<ScaledPixels>| Bounds::from_corners(point(ScaledPixels(r.left().0.floor()), ScaledPixels(r.top().0.floor())), point(ScaledPixels(r.right().0.ceil()), ScaledPixels(r.bottom().0.ceil())));
+        let whole = |r: &Bounds<ScaledPixels>| {
+            Bounds::from_corners(point(ScaledPixels(r.left().0.floor()), ScaledPixels(r.top().0.floor())), point(ScaledPixels(r.right().0.ceil()), ScaledPixels(r.bottom().0.ceil())))
+        };
         let parts: Option<Vec<Bounds<ScaledPixels>>> = parts.map(|p| p.iter().map(whole).collect());
         let bits = |c: Hsla| [c.h.to_bits(), c.s.to_bits(), c.l.to_bits(), c.a.to_bits()];
         for (i, pixel) in pixels.iter_mut().enumerate() {

@@ -317,18 +317,18 @@ fn draw(ind: &Indicator, s: f64) -> Pixmap {
         // with 16 pt padding on all four sides.
         let cy = h as f32 / 2.0;
         let title_y = text::top_for_centre(cy - (7.0 * s) as f32, title_size, true);
-        text::draw(&mut pm, title, x as f32, title_y, title_size, true, p.panel_text);
+        text::draw(&mut pm, title, x as f32, title_y, (title_size, s), true, p.panel_text);
         if let Some(detail) = detail_owned.as_deref() {
             let detail = text::ellipsize(detail, detail_size, false, content_w as f32);
             let sub_ink = olo_theme::mix(p.panel_text, bg, 0.30);
             let detail_y = text::top_for_centre(cy + (7.5 * s) as f32, detail_size, false);
-            text::draw(&mut pm, &detail, x as f32, detail_y, detail_size, false, sub_ink);
+            text::draw(&mut pm, &detail, x as f32, detail_y, (detail_size, s), false, sub_ink);
         }
         return pm;
     }
     let line = (title_size * 1.25).ceil() as i32;
     let top = (h - line - px(5.0) - px(BAR)) / 2;
-    text::draw(&mut pm, title, x as f32, top as f32, title_size, true, p.panel_text);
+    text::draw(&mut pm, title, x as f32, top as f32, (title_size, s), true, p.panel_text);
     let y = top + line + px(5.0);
     match ind.level() {
         Some(level) => {
@@ -348,7 +348,7 @@ fn draw(ind: &Indicator, s: f64) -> Pixmap {
             if let Some(detail) = detail_owned.as_deref() {
                 let detail = text::ellipsize(detail, detail_size, false, content_w as f32);
                 let sub_ink = olo_theme::mix(p.panel_text, bg, 0.30);
-                text::draw(&mut pm, &detail, x as f32, (y - px(1.0)) as f32, detail_size, false, sub_ink);
+                text::draw(&mut pm, &detail, x as f32, (y - px(1.0)) as f32, (detail_size, s), false, sub_ink);
             }
         }
     }
@@ -1022,10 +1022,10 @@ mod tests {
         assert_eq!(on.detail().as_deref(), Some("Olo Doctor sets up this key"));
     }
 
-    /// The camera key's indicator in each of its states, failures too, in
-    /// light, dark and night at 1×, 1.5× and 2×, written to a private test
-    /// folder whose path it prints:
-    /// `OLO_OSD_CAMERA_SHEET=1 [OLO_LANGUAGE=de] jato test -p app_server camera_sheet -- --nocapture`
+    /// Run `OLO_OSD_CAMERA_SHEET=1 jato dev test -p app_server camera_sheet -- --nocapture`
+    /// to draw each camera indicator, including errors, in light, dark and
+    /// night at 1×, 1.5× and 2×. The test prints the private folder it
+    /// writes to. Set `OLO_LANGUAGE=de` for German.
     #[test]
     fn camera_sheet() {
         use olo_system::camera::Outcome;

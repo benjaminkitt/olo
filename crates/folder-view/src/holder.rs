@@ -34,7 +34,10 @@ pub enum IncomingFiles {
     Paths(Vec<PathBuf>),
     /// Cut, to be moved: copied there, checked, then put in this computer's Trash.
     Cut(Vec<PathBuf>),
-    Named { name: String, data: Vec<u8> },
+    Named {
+        name: String,
+        data: Vec<u8>,
+    },
 }
 
 /// What a folder view (or what it shares with the app) asks of the app.
@@ -44,7 +47,10 @@ pub enum FolderAsk {
     Closed(u64),
     /// A folder, in its window (brought forward, or opened); `from`: the
     /// folder of the window it was opened in, where its Back goes.
-    Open { path: PathBuf, from: Option<PathBuf> },
+    Open {
+        path: PathBuf,
+        from: Option<PathBuf>,
+    },
     /// A folder, in folder window `win` (it was opened there: a link found
     /// a folder as it was opened, `fs::open_files`); in a window of its
     /// own if that one's gone. `select`: the item in it to select (Show in Folder, from a
@@ -68,9 +74,18 @@ pub enum FolderAsk {
     GoTo(PathBuf),
     /// A name edited in place, taken (`win`: the folder window it was
     /// edited in, which selects it under its new name).
-    Rename { win: Option<u64>, path: PathBuf, name: String },
+    Rename {
+        win: Option<u64>,
+        path: PathBuf,
+        name: String,
+    },
     /// A file operation, run in the background.
-    Job { kind: JobKind, sources: Vec<PathBuf>, dest: Option<PathBuf>, origin: Option<u64> },
+    Job {
+        kind: JobKind,
+        sources: Vec<PathBuf>,
+        dest: Option<PathBuf>,
+        origin: Option<u64>,
+    },
     /// A copy from this desktop, with the displayed location, exact drop
     /// destination and its host's connection ([`Holder::connection_of`])
     /// captured at the time of the paste or drop.
@@ -114,6 +129,20 @@ pub enum FolderAsk {
 
 /// The app that holds folder views.
 pub trait Holder: Send + Sync + 'static {
+    /// A local folder hosted by another app keeps separate view preferences.
+    fn hosted(&self) -> bool {
+        false
+    }
+
+    /// A folder and its secondary windows have the same command source.
+    /// In a hosted session the native menus belong to the user.
+    fn accepts_file_command(&self, invoked: bool) -> bool {
+        !invoked || !self.hosted()
+    }
+
+    /// Send job results and directory changes to the child view itself.
+    fn register(&self, _id: u64, _to: olo_kit::Messenger<crate::folder::FolderMsg>) {}
+
     /// Takes what a view asks, on the app's looper.
     fn ask(&self, ask: FolderAsk);
     /// Opening a second folder can finish after the user has switched projects or windows.
@@ -205,7 +234,7 @@ pub fn ask(ask: FolderAsk) {
 }
 
 /// What views ask of the app in tests, by path: each job's destination,
-/// each remote save's folder and each thing made.
+/// each remote save's folder, each thing made and each file to reread.
 #[cfg(test)]
 pub(crate) mod asked {
     use std::{
@@ -226,6 +255,7 @@ pub(crate) mod asked {
                 FolderAsk::Job { dest: Some(dest), .. } => asked.push(("job", dest)),
                 FolderAsk::RemoteSave { dir, .. } => asked.push(("remote save", dir)),
                 FolderAsk::Made(_, paths) => asked.extend(paths.into_iter().map(|p| ("made", p))),
+                FolderAsk::Reread(paths) => asked.extend(paths.into_iter().map(|p| ("reread", p))),
                 _ => {}
             }
         }

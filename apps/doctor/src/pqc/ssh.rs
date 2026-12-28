@@ -21,7 +21,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SSH_CHECK_GUARD: Duration = Duration::from_secs(5);
+/// How long OpenSSH may take to answer. A busy computer can need more than
+/// five seconds to start a test's stand-in, so the tests only guard against
+/// a hang.
+const SSH_CHECK_GUARD: Duration = Duration::from_secs(if cfg!(test) { 75 } else { 5 });
 const OUTPUT_LIMIT: usize = 64 * 1024;
 const CONFIG_LIMIT: usize = 4096;
 const CLIENT: &str = "usr/bin/ssh";
@@ -41,7 +44,7 @@ fn drain(stream: &mut UnixStream, bytes: &mut Vec<u8>) -> io::Result<()> {
     Ok(())
 }
 
-fn query(program: &Path, args: &[&str], input: &str) -> io::Result<String> {
+fn query(program: &Path, args: &[&str], input: &str, guard: Duration) -> io::Result<String> {
     if (cfg!(test) && program.starts_with("/usr")) || !program.is_absolute() || input.len() > CONFIG_LIMIT {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -49,12 +52,21 @@ fn query(program: &Path, args: &[&str], input: &str) -> io::Result<String> {
     let (mut stderr, err) = UnixStream::pair()?;
     stdout.set_nonblocking(true)?;
     stderr.set_nonblocking(true)?;
-    let mut child = Command::new(program).args(args).env_clear().stdin(Stdio::piped()).stdout(OwnedFd::from(out)).stderr(OwnedFd::from(err)).spawn()?;
+    // A process forked by another test can still hold the script open for
+    // writing. Linux refuses to execute it (ETXTBSY), but the shell can read it.
+    let mut command = if cfg!(test) {
+        let mut shell = Command::new("/bin/sh");
+        shell.arg(program);
+        shell
+    } else {
+        Command::new(program)
+    };
+    let mut child = command.args(args).env_clear().stdin(Stdio::piped()).stdout(OwnedFd::from(out)).stderr(OwnedFd::from(err)).spawn()?;
     let result = (|| {
         // The input fits in a single Linux pipe buffer, even before the
         // child starts reading. Close it so sshd sees the end of the file.
         child.stdin.take().unwrap().write_all(input.as_bytes())?;
-        let deadline = Instant::now() + SSH_CHECK_GUARD;
+        let deadline = Instant::now() + guard;
         let (mut output, mut errors) = (Vec::new(), Vec::new());
         loop {
             let status = child.try_wait()?;
@@ -82,10 +94,10 @@ fn query(program: &Path, args: &[&str], input: &str) -> io::Result<String> {
 const LISTS: [(&str, &str); 3] = [("KexAlgorithms", "kex"), ("Ciphers", "cipher"), ("MACs", "mac")];
 
 /// Preserve Doctor's order. Never put a name supplied by the process into a file.
-fn fitted(root: &Path) -> Option<String> {
+fn fitted(root: &Path, guard: Duration) -> Option<String> {
     let mut body = String::new();
     for (key, category) in LISTS {
-        let answer = query(&root.join(CLIENT), &["-Q", category], "").ok()?;
+        let answer = query(&root.join(CLIENT), &["-Q", category], "", guard).ok()?;
         let names = answer.strip_suffix('\n')?.split('\n').collect::<Vec<_>>();
         if names.iter().any(|name| name.is_empty() || name.len() > 128 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-@".contains(&b))) {
             return None;
@@ -158,10 +170,10 @@ fn read(path: &Path) -> io::Result<Option<String>> {
     Ok(Some(text))
 }
 
-fn accepts(root: &Path, candidate: &str) -> bool {
+fn accepts(root: &Path, candidate: &str, guard: Duration) -> bool {
     // Parse only this candidate. Host keys and the system configuration
     // are checked by the privileged helper when the person applies it.
-    query(&root.join(SERVER), &["-G", "-f", "/dev/stdin"], candidate).is_ok()
+    query(&root.join(SERVER), &["-G", "-f", "/dev/stdin"], candidate, guard).is_ok()
 }
 
 // The client and server share these limits, including repeated reads and
@@ -370,10 +382,10 @@ const REJECTED: &str = "OpenSSH rejected the settings. Doctor restored the previ
 const RESTORE_FAILED: &str = "Doctor couldn’t restore the OpenSSH settings. Check the file before restarting SSH.";
 
 pub(super) fn check(roots: &Roots, out: &mut PqcAudit) {
-    check_with_config(roots, out, &mut ConfigScan::default());
+    check_with_config(roots, out, &mut ConfigScan::default(), SSH_CHECK_GUARD);
 }
 
-fn check_with_config(roots: &Roots, out: &mut PqcAudit, scan: &mut ConfigScan) {
+fn check_with_config(roots: &Roots, out: &mut PqcAudit, scan: &mut ConfigScan, guard: Duration) {
     let root = &roots.fs;
     if cfg!(test) && root == Path::new("/") {
         return;
@@ -397,7 +409,7 @@ fn check_with_config(roots: &Roots, out: &mut PqcAudit, scan: &mut ConfigScan) {
                 continue;
             }
         };
-        let Some(body) = supported.get_or_init(|| fitted(root)) else {
+        let Some(body) = supported.get_or_init(|| fitted(root, guard)) else {
             manual(UNKNOWN);
             continue;
         };
@@ -406,7 +418,7 @@ fn check_with_config(roots: &Roots, out: &mut PqcAudit, scan: &mut ConfigScan) {
             manual(EDITED);
             continue;
         }
-        if server && !accepts(root, &candidate) {
+        if server && !accepts(root, &candidate, guard) {
             manual(UNKNOWN);
             continue;
         }
@@ -439,7 +451,7 @@ fn check_with_config(roots: &Roots, out: &mut PqcAudit, scan: &mut ConfigScan) {
 }
 
 pub(crate) fn validate_server(root: &Path) -> Result<(), String> {
-    query(&root.join(SERVER), &["-t"], "").map(|_| ()).map_err(|_| REJECTED.to_string())
+    query(&root.join(SERVER), &["-t"], "", SSH_CHECK_GUARD).map(|_| ()).map_err(|_| REJECTED.to_string())
 }
 
 const RECOVERED: &str = "SSH failed to restart. Doctor restored the previous settings and started the server again.";
@@ -482,8 +494,8 @@ pub(crate) fn apply(server: bool, before: Option<&str>, after: Option<&str>) -> 
 fn change(root: &Path, server: bool, before: Option<&str>, after: Option<&str>, mut service: impl FnMut(&'static str, Service) -> bool) -> Result<(), String> {
     let path = location(root, server);
     let dir = path.parent().unwrap();
-    let candidate = format!("{}{}", header(server), fitted(root).ok_or(CHECK)?);
-    if before == after || before.is_some_and(|s| s != candidate && !original(server, s)) || after.is_some_and(|s| s != candidate) || (server && !accepts(root, &candidate)) {
+    let candidate = format!("{}{}", header(server), fitted(root, SSH_CHECK_GUARD).ok_or(CHECK)?);
+    if before == after || before.is_some_and(|s| s != candidate && !original(server, s)) || after.is_some_and(|s| s != candidate) || (server && !accepts(root, &candidate, SSH_CHECK_GUARD)) {
         return Err(CHECK.into());
     }
     // Only one Doctor change in this folder can be in flight. Check the
@@ -552,12 +564,28 @@ pub(super) mod tests {
     fn program(path: &Path, script: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, format!("#!/bin/sh\nset -eu\n{script}\n")).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        set_mode(path, 0o700);
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// Write an OpenSSH settings file with the mode an administrator's has,
+    /// whatever the umask. Doctor refuses one that a group can write.
+    pub(crate) fn settings(path: &Path, text: &str) {
+        fs::write(path, text).unwrap();
+        set_mode(path, 0o644);
     }
 
     pub(crate) fn stand_ins(root: &Path) {
         for server in [false, true] {
-            fs::create_dir_all(location(root, server).parent().unwrap()).unwrap();
+            let dir = location(root, server).parent().unwrap().to_owned();
+            fs::create_dir_all(&dir).unwrap();
+            set_mode(&dir, 0o755);
+        }
+        for dir in ["etc", "etc/ssh"] {
+            set_mode(&root.join(dir), 0o755);
         }
         for (key, what) in LISTS {
             let list = SSH_CLIENT_PQC_CONF.lines().find_map(|l| l.strip_prefix(key)).unwrap().trim();
@@ -634,7 +662,10 @@ esac"#,
         let dir = fixture();
         let root = dir.path();
         let without = |s: &str| s.replace("mlkem1024nistp384-sha384,mlkem768nistp256-sha256,", "");
+        // A concurrent fork can still hold the writer that created the stand-in.
+        let writer = OpenOptions::new().write(true).open(root.join(CLIENT)).unwrap();
         let full = scan(root, true);
+        drop(writer);
         assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "kex\ncipher\nmac\n");
         for server in [false, true] {
             assert!(matches!(&full.os_upgrades[server as usize].fix.steps[..], [Step::OpenSsh { after: Some(text), .. }] if text == template(server)));
@@ -655,7 +686,7 @@ esac"#,
                     assert_eq!(item.severity, Severity::Problem);
                     change(root, server, before.as_deref(), Some(text), |_, _| true).unwrap();
                 } else {
-                    fs::write(location(root, server), template(server)).unwrap();
+                    settings(&location(root, server), template(server));
                 }
             }
         }
@@ -669,11 +700,11 @@ esac"#,
     fn incomplete_or_unusable_answers_never_offer_or_claim_mlkem() {
         let dir = fixture();
         let root = dir.path();
-        let check_none = || {
-            let report = scan(root, true);
+        let none = |report: PqcAudit| {
             assert!(report.os_upgrades.is_empty() && report.os_protected.is_empty());
             assert_eq!(report.ssh_manual.len(), 2);
         };
+        let check_none = || none(scan(root, true));
         for answer in ["", "mlkem768x25519-sha256\nbad name\n", "sntrup761x25519-sha512\necdh-sha2-nistp256\n", "aes128-ctr\n"] {
             fs::write(root.join("kex"), answer).unwrap();
             check_none();
@@ -682,12 +713,19 @@ esac"#,
         fs::write(root.join("mac"), "aes128-ctr\n").unwrap();
         check_none();
         fs::remove_file(root.join(CLIENT)).unwrap();
-        fs::write(location(root, false), SSH_CLIENT_PQC_CONF).unwrap();
+        settings(&location(root, false), SSH_CLIENT_PQC_CONF);
         check_none();
-        for script in ["exit 2", "echo mlkem768x25519-sha256; echo warning >&2", "while :; do echo flooding >&2; done", "while :; do echo flooding; done", "kill -STOP $$"] {
+        for script in ["exit 2", "echo mlkem768x25519-sha256; echo warning >&2", "while :; do echo flooding >&2; done", "while :; do echo flooding; done"] {
             program(&root.join(CLIENT), script);
             check_none();
         }
+        // This one gives every name and never ends, so the time it is given
+        // changes only how long the test takes.
+        stand_ins(root);
+        program(&root.join(CLIENT), "while read -r name; do echo \"$name\"; done < \"${0%/*}/../../$2\"\nkill -STOP $$");
+        let mut report = PqcAudit::default();
+        check_with_config(&test_roots(root, true, false), &mut report, &mut ConfigScan::default(), Duration::from_secs(1));
+        none(report);
     }
 
     #[test]
@@ -698,14 +736,14 @@ esac"#,
         let mut roots = test_roots(root, false, false);
         roots.units = Box::new(|name| Ok(crate::fix::UnitState { active: name == "ssh.socket", ..Default::default() }));
         assert!(audit(&roots).os_upgrades.iter().any(|u| u.id == "pqc:openssh-server"));
-        fs::write(&path, LEGACY_SERVER).unwrap();
+        settings(&path, LEGACY_SERVER);
         let folder = path.parent().unwrap();
         roots.units = Box::new(|name| Ok(crate::fix::UnitState { enabled: name == "sshd.service", ..Default::default() }));
-        fs::set_permissions(folder, fs::Permissions::from_mode(0o000)).unwrap();
+        set_mode(folder, 0o000);
         let off = scan(root, false);
         let enabled = audit(&roots);
         let restricted = fs::read_dir(folder).is_err();
-        fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+        set_mode(folder, 0o700);
         assert!(off.ssh_manual.is_empty());
         assert!(!off.os_upgrades.iter().any(|u| u.id.contains("server")));
         if restricted {
@@ -738,7 +776,7 @@ esac"#,
         let root = dir.path();
         let path = location(root, true);
         for (running, recovers) in [(Some("sshd.service"), true), (Some("ssh.service"), false), (None, false)] {
-            fs::write(&path, LEGACY_SERVER).unwrap();
+            settings(&path, LEGACY_SERVER);
             let mut actions = Vec::new();
             let result = change(root, true, Some(LEGACY_SERVER), Some(SSH_SERVER_PQC_CONF), |unit, action| {
                 if action == Service::Active {
@@ -770,11 +808,11 @@ esac"#,
         let root = dir.path();
         let path = location(root, false);
         let shortened = SSH_CLIENT_PQC_CONF.replace(",aes128-ctr", "");
-        fs::write(&path, &shortened).unwrap();
+        settings(&path, &shortened);
         assert!(scan(root, false).os_upgrades.is_empty());
         assert!(change(root, false, Some(&shortened), Some(SSH_CLIENT_PQC_CONF), |_, _| unreachable!()).is_err());
         let local = format!("{SSH_CLIENT_PQC_CONF}Host *\n  ConnectTimeout 20\n");
-        fs::write(&path, &local).unwrap();
+        settings(&path, &local);
         let report = scan(root, false);
         assert!(report.os_upgrades.is_empty());
         assert_eq!(report.ssh_manual.len(), 1);

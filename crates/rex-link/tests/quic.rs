@@ -583,7 +583,9 @@ async fn review_7_20_21_quic_unlinked_binary_admission_limits_and_teardown() {
 #[tokio::test]
 async fn review2_w1_quic_bounded_token_and_stdin_discard() {
     use olo_rex_link::quic_wire as wire;
+    use tokio::time::{Instant, timeout_at};
 
+    let deadline = Instant::now() + Duration::from_secs(45);
     let mut bad = tokio::process::Command::new(env!("CARGO_BIN_EXE_olo-rex-link"))
         .args(["quic", "--", "cat"])
         .stdin(Stdio::piped())
@@ -593,10 +595,14 @@ async fn review2_w1_quic_bounded_token_and_stdin_discard() {
         .spawn()
         .unwrap();
     let mut bad_in = bad.stdin.take().unwrap();
-    // Send 8 KiB WITHOUT a newline: bounded token reader must fail immediately while stdin is still open!
-    let _ = bad_in.write_all(&vec![b'a'; 8192]).await;
-    let _ = bad_in.flush().await;
-    let status = tokio::time::timeout(Duration::from_secs(3), bad.wait()).await.expect("Finding 24: quic helper hung waiting for newline on oversized token line").unwrap();
+    // The helper can close the pipe as soon as the token is too long.
+    timeout_at(deadline, async {
+        let _ = bad_in.write_all(&vec![b'a'; 8192]).await;
+        let _ = bad_in.flush().await;
+    })
+    .await
+    .expect("the helper stopped reading the oversized token");
+    let status = timeout_at(deadline, bad.wait()).await.expect("the helper waited for a newline on an oversized token").unwrap();
     assert!(!status.success(), "oversized token line must exit with error");
     drop(bad_in);
 
@@ -612,23 +618,38 @@ async fn review2_w1_quic_bounded_token_and_stdin_discard() {
         .unwrap();
     let pid = good.id().unwrap();
     let mut good_in = good.stdin.take().unwrap();
-    good_in.write_all(format!("{}\n", hex(&token)).as_bytes()).await.unwrap();
-    good_in.flush().await.unwrap();
+    timeout_at(deadline, async {
+        good_in.write_all(format!("{}\n", hex(&token)).as_bytes()).await.unwrap();
+        good_in.flush().await.unwrap();
+    })
+    .await
+    .expect("the helper stopped reading the token");
     let mut line = String::new();
-    tokio::time::timeout(Duration::from_secs(5), BufReader::new(good.stdout.take().unwrap()).read_line(&mut line)).await.unwrap().unwrap();
+    timeout_at(deadline, BufReader::new(good.stdout.take().unwrap()).read_line(&mut line)).await.expect("no QUIC announcement").unwrap();
     assert!(announced(&line).is_some(), "expected QUIC announcement, got {line:?}");
-    let rss_before = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok()).unwrap_or(0) * 4096;
+    // sysconf takes no pointers and _SC_PAGESIZE is a valid query.
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    assert!(page_size > 0, "could not read the system page size");
+    let statm = format!("/proc/{pid}/statm");
+    let resident_pages = || {
+        let sample = std::fs::read_to_string(&statm).expect("read the helper's memory usage");
+        sample.split_whitespace().nth(1).and_then(|n| n.parse::<u64>().ok()).filter(|&pages| pages > 0).expect("expected a positive resident page count in statm")
+    };
+    let before = resident_pages();
     let chunk = vec![0x42u8; 64 * 1024];
-    for _ in 0..512 {
-        good_in.write_all(&chunk).await.unwrap();
-    }
-    good_in.flush().await.unwrap();
+    timeout_at(deadline, async {
+        for _ in 0..512 {
+            good_in.write_all(&chunk).await.unwrap();
+        }
+        good_in.flush().await.unwrap();
+    })
+    .await
+    .expect("the helper stopped draining stdin");
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let rss_after = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok()).unwrap_or(0) * 4096;
-    let rss_growth = rss_after.saturating_sub(rss_before);
-    assert!(rss_growth < 16 * 1024 * 1024, "Finding 24: streaming 32 MiB to quic stdin grew RSS by {rss_growth} bytes (unbounded read_to_end retention!)");
+    let rss_growth = resident_pages().saturating_sub(before) * page_size as u64;
+    assert!(rss_growth < 16 * 1024 * 1024, "streaming 32 MiB to the QUIC helper grew its RSS by {rss_growth} bytes");
     drop(good_in);
-    let status = tokio::time::timeout(Duration::from_secs(5), good.wait()).await.unwrap().unwrap();
+    let status = timeout_at(deadline, good.wait()).await.expect("the helper did not exit at EOF").unwrap();
     assert!(status.success(), "quic helper should exit cleanly after discarding stdin: {status}");
 }
 

@@ -4,7 +4,7 @@ is NOW, and what is chosen from it there is what was meant (Ben, 2026-11-29: "i 
 row in the sidebar and the context menu appeared way below that row").
 
     scrolled_menu.py [BIN]   BIN: another build of olo-rex to try; else this tree's dev build
-                             (REX_TREE_TARGET: where this tree's builds are, when not in its target/)
+                             (REX_TREE_TARGET overrides CARGO_TARGET_DIR, which defaults to target/)
 
 Each row had kept where it was painted and its menu was put under that; a list moves its rows as it scrolls
 without painting them again, so the menu opened where the row had been: by the list's whole scroll below it.
@@ -23,7 +23,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.a
 # them, and each stopped the other's desktop: Astra's review, 2026-11-29). The session ends with this process.
 SCRATCH = tempfile.mkdtemp(prefix="olo-rex-scrolled-menu-", dir="/var/tmp")
 NAME = os.path.basename(SCRATCH)
-TARGET = os.environ.get("REX_TREE_TARGET", f"{ROOT}/target")
+TARGET = os.path.abspath(os.environ.get("REX_TREE_TARGET", os.environ.get("CARGO_TARGET_DIR", f"{ROOT}/target")))
 BIN = sys.argv[1] if len(sys.argv) > 1 else f"{TARGET}/debug/olo-rex"
 # Nothing of the caller's session or state: no display of theirs, no XDG folder of theirs (an unfinished
 # Rex move in their state would open its window here), no screens service of theirs.

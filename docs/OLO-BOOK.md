@@ -84,12 +84,15 @@ An app depends on `olo-kit` alone and names everything through it
 
 `crates/kit/examples/book.rs` counts the primes below a number: on a
 worker, showing how far it has got, stopping when told. It has one of
-everything. Run it in a test session (never on the person's screen):
+everything. Build the headless session tools and export `CARGO_TARGET_DIR`
+as in [HACKING](HACKING.md#finding-the-dev-programs-for-tsession).
+Use Jato's reported example path if it puts the example in a different
+build directory. Run it only in a test session.
 
 ```
-cargo build -p olo-kit --example book
+jato dev build --cargo-profile --message-format=json-render-diagnostics -p olo-kit --example book
 T=/usr/bin/python3\ tools/dev/tsession
-$T start bk --scale 2 && $T run bk target/debug/examples/book
+$T start bk --scale 2 && $T run bk "$CARGO_TARGET_DIR/debug/examples/book"
 $T shot bk /var/tmp/bk.png && $T review bk
 ```
 
@@ -707,7 +710,8 @@ doing, and its content isn't drawn again to move.
   ink (a web link underlined), opens a web address on a worker, tells you of a place
   (`LinkTextEvent::Go { target, keyboard }`: `keyboard` says it was opened from there, so
   put the keyboard where the link goes), and gives
-  each link a stop of Tab and a `Link` node for agents. Keep one for
+  each link a stop of Tab and a `Link` node for agents. `Words::code`
+  names stretches drawn in the fixed-width face. Keep one for
   each place and set its words each time you draw.
 - Typing goes to the view with the keyboard through `TextInput`; you
   will almost never implement it: use `text_field` (a line or a few)
@@ -914,11 +918,14 @@ bounds, name)` an icon at one texel a device pixel. Text's colours
 come from `style` too: the palette's text; `style::secondary_text(p)`
 for what's quieter but read (a note under a setting, a file's size and
 dates, a status line: `StringView::dim` draws in it), held to 4.5:1
-against the panel; `style::disabled_text(p)` only for what can't be
-used now, quieter still; `style::well_rim(p, darker)` for the rim of a
-well a mark sits in (a check box's, a radio button's), darker than the
-panel by day and lighter by night, where a dark rim round a dark well
-vanished.
+against the panel; `style::warning_text(p)` for words of warning on a
+panel, held to the same (the palette's `warning` alone is 3.9:1 on
+Classic light's panel, though 8.57:1 in Classic dark: for marks, not
+words); `style::disabled_text(p)` only for what
+can't be used now, quieter still; `style::well_rim(p, darker)` for the
+rim of a well a mark sits in (a check box's, a radio button's), darker
+than the panel by day and lighter by night, where a dark rim round a
+dark well vanished.
 
 **Controls** (`olo_kit::widgets`), each a builder that's an element:
 
@@ -961,7 +968,7 @@ lets the user accept the checked substitute.
 | `BColorControl` | `ColorControl::new(id, rgb).on_change(..).build(cx)` | |
 | | `MonthGrid::new(name, year, month, today).chosen(a, b).marked(days).on_pick(..).on_turn(..)` | a month to pick a day from; it keeps nothing, you show what it says |
 | | `ArrowButton::back("Previous Week")`, `ArrowButton::on("Next Week")` | a pair, flush, to step through what a window shows |
-| | `Split::new(height, min)`, `split_divider(&split, y, name, on_change)` | a pane under the rest (what is selected, read whole), sized by its divider and kept by the app, giving way first where the window is short; `SidePane` is the same beside |
+| | `Split::new(height, min)`, `split_divider(&split, y, name, on_change)` | a pane under the rest (what is selected, read whole), sized by its divider and kept by the app, giving way first where the window is short; `split_grip` is the divider alone, for the gap over a pane with a heading of its own; `SidePane` is the same beside |
 | | `Sidebar`, `SidePane`, `Split`, `ToolBar`, `Banner`, `KeyHint`, `Graph`, `Timeline`, `Spectrum`, `CellGrid`, `ThumbnailPicker`, `find_bar` | what BeOS didn't have |
 
 **If an app needs a widget or behaviour another could use, it goes in
@@ -1335,6 +1342,46 @@ if args.first().is_some_and(|a| a == "--glance") {
 }
 ```
 
+## Live changes in an experimental app
+
+Open **Preferences ▸ Experimental** and check **Enable OTalk** to
+try the pilot. The switch starts off. It controls app launchers, the
+editing commands in window menus and the **New App…** command in
+Deskbar. Close the windows before turning it off. The desktop keeps
+the app profiles and personal changes for the next time you enable it.
+
+The optional [otalk host](otalk/PILOT.md) opens new app packages on
+the same Olo kit. The [Hours example](../data/otalk/apps/hours) puts
+the week calculation in `week.otalk`. The editable description in
+`spec.md` refers to it by rule ID. A [personal layer](../data/otalk/layers/weekly-totals.otalk)
+extends that calculation and ships a check for each grouping. It can
+call the original function. An update can rename the function while
+keeping its definition ID.
+
+A window receives a tree of controls and stable keys from a worker.
+The looper keeps a compatible child when its key survives a change.
+In Hours, grouping can rearrange the list while the same Note editor
+keeps its selection and undo history. Use the record ID in a row key
+so that sorting never puts one entry's draft into the next entry.
+
+The source editor and the JSON client both prepare drafts against an
+installed revision. The host checks the draft and its declared access,
+asks each window to reach an input boundary, then stages the new view.
+An incompatible state transfer rejects the change. A rollback selects
+an earlier source revision. A record edit has its own history.
+Sending a message or changing an external account requires a separate
+decision even if the code that requested it later goes away.
+
+Billing [reads a projection](../data/otalk/apps/billing) of an Hours
+entry. Its duration has an inverse that changes the end time while
+preserving unrelated fields. The data service checks the underlying
+fields on reads and writes. Use a read-only projection when a proposed
+edit could mean two different changes to the original.
+
+To follow one change from a visible control through its rule, checks,
+window vote and backup, see the [pilot guide](otalk/PILOT.md) and
+[verification runs](otalk/EVIDENCE.md).
+
 ## Best practices
 
 Each of these is here because breaking it cost a bug or a slow frame.
@@ -1559,7 +1606,7 @@ their screen).
 
 **Does it look right?**
 
-- `tsession start NAME --scale 2`, `tsession run NAME target/debug/…`,
+- `tsession start NAME --scale 2`, `tsession run NAME "$CARGO_TARGET_DIR/debug/…"`,
   `tsession shot NAME out.png`, `tsession zoom …`. Then `tsession
   scale NAME 1`, `1.5`, `1.25`, `1.75` *while it runs*, and `tsession
   theme NAME dark`. It must be perfect at every one.
@@ -1569,9 +1616,9 @@ their screen).
   shows). A finding at one scale only is a real bug until shown
   otherwise. While the book's example was written it found the chart's
   bars one device pixel off their frame at 1.5× and nowhere else.
-- `cargo ui-lint`: the kit's forms and every Preferences panel through
-  the same review with no display, at 1×, 1.5× and 2×, light and dark
-  (the pre-commit hook runs it). Add a test for a new widget
+- Run `tools/dev/panel-lint` during development. It checks the kit's
+  forms and every Preferences panel without a display at 1×, 1.5×
+  and 2× in light and dark. Add a test for a new widget
   (`crates/kit/tests/lint.rs`: `Lint::new().window(&options, |cx|
   View { .. })`, then `assert_clean`). A test that presses what a
   window drew opens it with `olo_kit::open_window` under a `Lint`
@@ -1580,8 +1627,9 @@ their screen).
   `cx.headless_button_with` for one with Shift, ⌘ or Ctrl held, as a
   list's multiple selection reads them), with whatever else must land
   before the next frame in the same step.
-- `tools/dev/ui-lint`: the same of every app, live, each in a session
-  of its own (the pre-push hook runs it).
+- `tools/dev/ui-lint --dev` checks running apps, each in a session
+  of its own. The lead runs the broader layout checks on the release
+  candidate before publication.
 - Changing something global (a metric, hinting, how a control draws)?
   `tools/dev/kit-compare OLD NEW`: two builds of the same window,
   pixel for pixel, at every scale and theme, to show it changed what
@@ -1612,9 +1660,10 @@ their screen).
 - Reload in place: `tsession start NAME --session`, rebuild, `tsession
   reload NAME`: its windows come back as they were.
 
-**Is it fast?** On release builds (`TSESSION_PROFILE=release`), with
-the machine quiet, before and after, with the numbers in the commit
-message.
+**When to measure.** Measure a performance change or a slowdown you
+observe. Build the affected packages with `jato dev build --profile release -p
+PACKAGE` and set `TSESSION_PROFILE=release`. Use a quiet machine and
+record the results in the commit message.
 
 - `tools/dev/cost PID [SECONDS]`: the process's share of a core, its
   wakeups, and each window's frames with their cost. At rest: 0
@@ -1642,16 +1691,16 @@ message.
 - [ ] `tsession review` finds nothing at 1×, 1.5× and 2× (1.25× and
       1.75× where drawing depends on the scale), light and dark, with
       the scale changed while it ran and every tab visited.
-- [ ] One picture of each batch of shots looked at with your own eyes.
+- [ ] Review every changed window and state in the pictures.
 - [ ] Agents can read and drive it: the tree names what's there.
 - [ ] It comes back after `tsession reload`.
-- [ ] What per-frame, per-event or idle work changed is measured
-      before and after on release builds; the numbers are in the
-      commit message.
+- [ ] For performance work, include the measurements in the handoff.
 - [ ] New widget or behaviour another app could use: in `crates/kit`,
       with an example, a lint test, and its paragraph in HACKING.md.
-- [ ] `cargo build --release --workspace` (the person's session then
-      offers it; never install or reload it yourself).
+- [ ] Run focused checks and tests with `jato dev`. The lead reviews
+      the changes, builds the affected packages, runs the larger
+      checks and commits locally on the working branch. Full workspace
+      tests and builds with `jato cargo` belong to final release preparation.
 - [ ] The docs say what the code now does: HACKING.md, this book, and
       docs/TODO.md for what was left.
 - [ ] A journal entry for anything visible (`tools/journal.py add`).

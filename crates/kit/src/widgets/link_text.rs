@@ -68,6 +68,9 @@ pub struct Words {
     /// Stretches in the secondary ink of the words around them, no part of a link (the host
     /// added after words that could pass for an address).
     pub quiet: Vec<Range<usize>>,
+    /// Stretches in the fixed-width face: what is typed or run as it stands, told from the
+    /// words about it. In order.
+    pub code: Vec<Range<usize>>,
 }
 
 /// How the words look, as a [`StringView`](super::StringView) that wraps is told.
@@ -85,6 +88,35 @@ pub struct Look {
     pub surface: Option<olo_theme::Rgba>,
     /// How wide it is drawn: an address written out is cut to two lines of it.
     pub width: f32,
+    /// Not told to agents as a label: what holds it says its words. Its links are.
+    pub unlabelled: bool,
+}
+
+/// Where each line of `words` begins, in their bytes, wrapped to `look`'s width in its size
+/// and faces: for what shows the first of many lines and says how many follow. Words in one
+/// face are measured by their characters' widths. Shaping them, as drawing does, takes many
+/// times as long, for lines that aren't drawn.
+pub fn words_rows(words: &Words, look: &Look) -> Vec<usize> {
+    let weight = if look.bold { FontWeight::BOLD } else { FontWeight::NORMAL };
+    let font = if look.mono { style::mono_font(weight) } else { style::ui_font(weight) };
+    if words.code.is_empty() {
+        let (mut rows, mut at) = (Vec::new(), 0);
+        for line in words.text.split('\n') {
+            rows.extend(super::views::paragraph_rows(line, look.size.unwrap_or(style::PLAIN_SIZE), &font, look.width).into_iter().map(|r| at + r.start));
+            at += line.len() + 1;
+        }
+        return rows;
+    }
+    let run = TextRun { len: words.text.len(), font, color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
+    let runs = super::text_view::marked(vec![run], &words.code, |r| r.font = style::mono_font(weight));
+    let (size, width) = (px(look.size.unwrap_or(style::PLAIN_SIZE)), px(look.width.max(1.0)));
+    let (mut rows, mut at) = (Vec::new(), 0);
+    for line in olo_interface::thread_text_system().shape_text(words.text.clone().into(), size, &runs, Some(width), None).unwrap_or_default() {
+        rows.push(at);
+        rows.extend(line.wrap_boundaries().iter().map(|b| at + line.runs()[b.run_ix].glyphs[b.glyph_ix].index));
+        at += line.text.len() + 1;
+    }
+    rows
 }
 
 /// What a [`LinkText`] tells its owner.
@@ -129,6 +161,7 @@ struct Shown {
     text: SharedString,
     links: Vec<Range<usize>>,
     quiet: Vec<Range<usize>>,
+    code: Vec<Range<usize>>,
 }
 
 /// Words with links in them, owned by the view that makes them; `id` tells its tips from
@@ -212,10 +245,10 @@ impl LinkText {
         }
         text.push_str(&w.text[at..]);
         let place = |b: usize| b as isize + marks.iter().rev().find(|(from, _)| *from <= b).map_or(0, |(_, s)| *s);
-        for q in &w.quiet {
-            quiet.push(place(q.start) as usize..place(q.end) as usize);
-        }
-        let shown = Shown { text: text.into(), links, quiet };
+        let moved = |r: &Range<usize>| place(r.start) as usize..place(r.end) as usize;
+        quiet.extend(w.quiet.iter().map(moved));
+        let code = w.code.iter().map(moved).collect();
+        let shown = Shown { text: text.into(), links, quiet, code };
         self.shown = Some((key, shown.clone()));
         shown
     }
@@ -407,7 +440,7 @@ impl View for LinkText {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
-        let Shown { text, links: ranges, quiet } = self.lay_out();
+        let Shown { text, links: ranges, quiet, code } = self.lay_out();
         let surface = self.look.surface.unwrap_or(p.panel_background);
         let ink = self.look.ink.unwrap_or_else(|| if self.look.dim { style::secondary_on(&p, surface) } else { style::c(p.panel_text) });
         let link_ink = style::link_ink(&p, surface);
@@ -415,6 +448,7 @@ impl View for LinkText {
         let runs = vec![TextRun { len: text.len(), font: self.font(), color: ink, background_color: None, underline: None, strikethrough: None, size: None }];
         let runs = super::text_view::marked(runs, &ranges, |r| r.color = link_ink);
         let runs = super::text_view::marked(runs, &quiet, |r| r.color = style::secondary_on(&p, surface));
+        let runs = super::text_view::marked(runs, &code, |r| r.font = style::mono_font(weight));
         let runs = match &self.found {
             Some(found) => {
                 let runs = found.behind(&text, runs);
@@ -443,7 +477,8 @@ impl View for LinkText {
         if self.look.mono {
             d = d.font_family(style::MONO_FONT);
         }
-        let d = d.child(styled_text(text, runs).links(text_links));
+        let shown = styled_text(text, runs).links(text_links);
+        let d = d.child(if self.look.unlabelled { shown.unlabelled() } else { shown });
         if self.words.links.is_empty() {
             return d.into_element();
         }

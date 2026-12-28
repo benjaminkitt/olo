@@ -1,0 +1,14 @@
+{
+  "amount.hint": "Wert",
+  "amount.name": "Wert",
+  "choose.content": "Wert auswählen",
+  "examples.name": "Umrechnungstabelle",
+  "measurement.name": "Messgröße",
+  "number-error.content": "Gib eine Zahl ein.",
+  "number-error.name": "Eingabefehler",
+  "range-error.content": "Gib einen Wert von −1 Mio. bis 1 Mio. ein.",
+  "range-error.name": "Eingabefehler",
+  "result.name": "Ergebnis",
+  "swap.label": "Tauschen",
+  "swap.tip": "Einheiten tauschen und den Wert beibehalten."
+}

@@ -449,6 +449,9 @@ pub struct IpcState {
     _file: Option<crate::sockfile::Owned>,
     subscribers: Vec<Subscriber>,
     pub(crate) saving_pagers: bool,
+    /// A combined preference write can wait on the Deskbar widget file.
+    pub(crate) disabling_otalk: bool,
+    otalk_launches: Vec<std::rc::Weak<Conn>>,
     pub(crate) maps: Vec<crate::desktop::pager::Map>,
     pub(crate) map_revision: u64,
     /// Keys other programs took (`GrabKeys`, grabs.rs): who, the id they
@@ -519,6 +522,23 @@ impl Subscriber {
 }
 
 impl IpcState {
+    pub(crate) fn otalk_in_use(&mut self) -> bool {
+        self.otalk_launches.retain(|launch| launch.upgrade().is_some_and(|c| !c.is_dead() && !c.peer_closed()));
+        !self.otalk_launches.is_empty()
+    }
+
+    fn begin_otalk(&mut self, conn: &Rc<Conn>, enabled: bool) -> Reply {
+        if !enabled || self.disabling_otalk {
+            return Reply::Error { message: "OTalk is off.".into() };
+        }
+        self.otalk_in_use();
+        let launch = Rc::downgrade(conn);
+        if !self.otalk_launches.iter().any(|owner| owner.ptr_eq(&launch)) {
+            self.otalk_launches.push(launch);
+        }
+        Reply::Ok
+    }
+
     pub fn subscribe(&mut self, conn: &Rc<Conn>, kinds: Option<Vec<EventKind>>) {
         self.subscribers.retain(|s| !Rc::ptr_eq(&s.conn, conn));
         let pid = conn.peer_pid();
@@ -660,6 +680,8 @@ pub fn init<B: Backend + 'static>(handle: &LoopHandle<'static, AnvilState<B>>, w
         _file: file,
         subscribers: Vec::new(),
         saving_pagers: false,
+        disabling_otalk: false,
+        otalk_launches: Vec::new(),
         maps: Vec::new(),
         map_revision: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros() as u64,
         key_grabs: Vec::new(),
@@ -793,6 +815,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             Request::Ping
                 | Request::OwnInput
                 | Request::ListWindows
+                | Request::BeginOtalkLaunch
                 | Request::Announce { .. }
                 | Request::ListApps
                 | Request::QuitApp { .. }
@@ -874,6 +897,10 @@ impl<B: Backend + 'static> AnvilState<B> {
                 return None;
             }
             Request::ListWindows => Reply::Windows { windows: self.window_infos_with_frames() },
+            Request::BeginOtalkLaunch => {
+                let enabled = self.rescue.as_ref().map_or(&self.settings, |r| &r.real).otalk_enabled();
+                self.ipc.begin_otalk(conn, enabled)
+            }
             Request::Announce { app_id } => self.announce_app(conn, app_id),
             Request::ListApps => Reply::Apps { apps: self.ipc.roster.list() },
             Request::QuitApp { pid } => self.quit_app(pid),
@@ -1739,7 +1766,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             Request::ScreenFillEnd { guard } => self.screen_fill_end(&guard),
             Request::PressKeys { keys } => return self.press_keys(keys, conn),
             Request::StartScreenSaver => {
-                self.start_screen_saver(true);
+                self.start_screen_saver(crate::saver::Start::Test);
                 Reply::Ok
             }
             Request::Screenshot { path, output, window, border, pointer, format, as_shown } => {
@@ -1750,8 +1777,16 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
             }
             Request::Record { path, frames, output } => {
-                self.ipc.recording = Some(crate::screenshot::Recording::start(PathBuf::from(path), frames, output));
-                Reply::Ok
+                // Choose once so unplugging the first display ends its
+                // recording too.
+                let display = self.space.outputs().chain(&self.mirrors).find(|o| output.as_ref().is_none_or(|name| *name == o.name()));
+                match display {
+                    Some(o) => {
+                        self.ipc.recording = Some(crate::screenshot::Recording::start(PathBuf::from(path), frames, Some(o.name())));
+                        Reply::Ok
+                    }
+                    None => Reply::Error { message: output.map_or_else(|| "no display to record".into(), |name| format!("no output {name}")) },
+                }
             }
             Request::Timings { quiet } => {
                 let mut timings = self.take_timings(quiet);
@@ -2009,6 +2044,50 @@ mod tests {
     use super::*;
     use olo_protocol::WindowInfo;
     use std::io::{BufRead, BufReader};
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_recording_ends_with_its_remote_display() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::remote_desktop::{Ask, Device, OUTPUT, Size};
+
+        isolated("ipc::tests::a_recording_ends_with_its_remote_display", || {
+            let mut rig = Rig::start();
+            let _locker = rig.locker();
+            let (ours, _service) = UnixStream::pair().unwrap();
+            rig.state.remote_test_client(ours);
+            let enter = |width| Ask::Enter { device: Device { name: "Viewer".into(), network: "Test".into() }, size: Size { width, height: 900, scale: 1.0 } };
+            rig.state.remote_ask(enter(1440));
+            let path = std::env::temp_dir().join("frames").to_string_lossy().into_owned();
+            let record = |output| Request::Record { path: path.clone(), frames: 120, output };
+            assert!(matches!(rig.state.handle_ipc(record(Some(OUTPUT.into())), &Conn::test_pair().0), Some(Reply::Ok)));
+            assert!(rig.state.ipc.recording.is_some());
+            rig.state.remote_ask(Ask::Leave);
+            rig.state.remote_ask(enter(1600));
+            assert!(rig.state.ipc.recording.is_none(), "the next display inherited the recording");
+
+            // REMOTE-1 is also the default display while connected.
+            assert!(matches!(rig.state.handle_ipc(record(None), &Conn::test_pair().0), Some(Reply::Ok)));
+            rig.state.remote_ask(Ask::Resize { size: Size { width: 1440, height: 900, scale: 1.0 } });
+            assert_eq!(rig.state.ipc.recording.as_ref().and_then(|r| r.output.as_deref()), Some(OUTPUT));
+            rig.state.remote_ask(enter(1440));
+            assert!(rig.state.ipc.recording.is_none(), "a second device took over the recording without Leave");
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_recording_cannot_wait_for_a_future_display() {
+        use crate::test_panels::{Rig, isolated};
+
+        isolated("ipc::tests::a_recording_cannot_wait_for_a_future_display", || {
+            let mut rig = Rig::start();
+            let path = std::env::temp_dir().join("frames");
+            let request = Request::Record { path: path.to_string_lossy().into_owned(), frames: 1, output: Some(olo_protocol::remote_desktop::OUTPUT.into()) };
+            assert!(matches!(rig.state.handle_ipc(request, &Conn::test_pair().0), Some(Reply::Error { .. })));
+            assert!(!path.exists());
+        });
+    }
 
     #[cfg(feature = "udev")]
     #[test]

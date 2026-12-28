@@ -17,23 +17,18 @@
 #
 # Needs the two images (fedora-host/, ubuntu-host/: `sudo docker build -f
 # Containerfile -t olo-rig-fedora44 .` and `olo-rig-ubuntu2604`) and the
-# helper built with `move` (`jato build -p olo-rex-link --features move`).
+# helper built with `move` (`tools/dev/dev-build -p olo-rex-link --features move`).
 # Scratch in $REX_SLOW_DIR (/var/tmp/olo-rex-slow by default); the
 # containers and their network are removed with it (--keep: kept till
 # Enter, to look at).
-import base64, os, shlex, shutil, subprocess, sys
+import base64, os, runpy, shlex, shutil, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from farhost import D, FedoraHost, UbuntuHost, rig_network
 
 ROOT = os.path.abspath(os.path.join(HERE, "../../.."))
-HELPER = f"{ROOT}/target/debug/olo-rex-link"
-
-
-def test_binary(name):
-    out = subprocess.run(["jato", "test", "-p", "olo-rex-client", "--test", name, "--no-run"], cwd=ROOT, capture_output=True, text=True)
-    words = (out.stdout + out.stderr).replace("(", " ").replace(")", " ").split()
-    return ROOT + "/" + [w for w in words if f"/{name}-" in w and w.startswith("target/")][-1]
+BUILD = runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))
+HELPER = str(BUILD["bin_dir"]() / "olo-rex-link")
 
 
 def set_up(host, binary):
@@ -84,7 +79,19 @@ rex block ls -s work 2> /dev/null | awk 'NR > 1 {{print $2, $3, $4}}'
 
 
 if __name__ == "__main__":
-    setup_bin, move_bin = test_binary("host"), test_binary("moving")
+    if "-h" in sys.argv or "--help" in sys.argv:
+        print("tools/dev/rex-slow/move.py [--keep]\n"
+              "Build the helper with `tools/dev/dev-build -p olo-rex-link --features move`.\n"
+              "Use --keep to inspect the test containers before cleanup.")
+        sys.exit(0)
+    if not os.path.isfile(HELPER):
+        sys.exit(f"move.py: missing {HELPER}. Run `tools/dev/dev-build -p olo-rex-link --features move`.")
+    built = BUILD["artifacts"](["test", "-p", "olo-rex-client", "--test", "host", "--test", "moving", "--no-run"])
+    tests = {m["target"]["name"]: m["executable"] for m in built if m["profile"]["test"]}
+    for name in ("host", "moving"):
+        if name not in tests:
+            sys.exit(f"move.py: the build produced no executable for the {name} test")
+    setup_bin, move_bin = tests["host"], tests["moving"]
     with rig_network() as net, UbuntuHost(network=net) as src, FedoraHost(network=net) as dst:
         for h in (src, dst):
             ok, said = set_up(h, setup_bin)

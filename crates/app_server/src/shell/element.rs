@@ -1,4 +1,4 @@
-use std::{borrow::Cow, time::Duration};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap, time::Duration};
 
 use smithay::{
     backend::input::ButtonState,
@@ -37,6 +37,36 @@ use smithay::{
 use super::deco;
 use crate::{AnvilState, focus::PointerFocusTarget, state::Backend};
 
+thread_local! {
+    /// The apps whose windows are see-through
+    /// (`TilingSettings::app_opacity`), for drawing, which has no settings.
+    static APP_OPACITY: RefCell<HashMap<String, (f32, f32)>> = RefCell::new(HashMap::new());
+}
+
+/// The windows of `apps` are as opaque as it says, from the next frame on.
+pub fn set_app_opacity(apps: &[olo_protocol::AppOpacity]) {
+    APP_OPACITY.with_borrow_mut(|kept| {
+        kept.clear();
+        // The first rule wins, as in TilingSettings::app_opacity. Preferences
+        // keeps an all-opaque row until Remove Rule, but drawing can skip it.
+        for app in apps.iter().rev() {
+            let pair = (app.percent(true), app.percent(false));
+            if pair == (100, 100) {
+                kept.remove(&app.app_id);
+            } else {
+                kept.insert(app.app_id.clone(), (f32::from(pair.0) / 100.0, f32::from(pair.1) / 100.0));
+            }
+        }
+        // Resolve Chrome's web app IDs here so a frame only borrows the ID.
+        for &(chrome, ours) in olo_xdg::apps::WEB_APPS {
+            kept.remove(chrome);
+            if let Some(&pair) = kept.get(ours) {
+                kept.insert(chrome.to_owned(), pair);
+            }
+        }
+    });
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowElement(pub Window);
 
@@ -69,6 +99,26 @@ impl WindowElement {
                 olo_xdg::apps::window_app_id(with_states(t.wl_surface(), |states| states.data_map.get::<XdgToplevelSurfaceData>().and_then(|d| d.lock().unwrap().app_id.clone())).unwrap_or_default())
             }
         }
+    }
+
+    /// How opaque the screen draws it (Preferences ▸ Windows ▸ App Rules):
+    /// as its app's active window or as one of the others. One that fills
+    /// a display is opaque. A picture or a recording of it alone doesn't
+    /// ask, and neither do Overview's.
+    pub fn opacity(&self) -> f32 {
+        APP_OPACITY.with_borrow(|apps| {
+            // (Most computers have none: no app id to look for.)
+            if apps.is_empty() || self.meta().fullscreen.get() {
+                return 1.0;
+            }
+            let WindowSurface::Wayland(t) = self.0.underlying_surface();
+            let pair = with_states(t.wl_surface(), |states| {
+                let role = states.data_map.get::<XdgToplevelSurfaceData>()?.lock().unwrap();
+                let id = role.app_id.as_deref()?;
+                apps.get(id).copied()
+            });
+            pair.map_or(1.0, |(active, inactive)| if self.decoration().focused { active } else { inactive })
+        })
     }
 
     /// The client's own geometry size (without our decoration).
@@ -472,11 +522,9 @@ impl WindowElement {
             return AsRenderElements::render_elements(&self.0, renderer, location, scale, alpha);
         }
         let Some(surface) = self.0.wl_surface() else { return Vec::new() };
-        // (As Smithay's `Window` draws its own surfaces.)
-        smithay::backend::renderer::element::surface::render_elements_from_surface_tree(renderer, &surface, location, scale, alpha, smithay::backend::renderer::element::Kind::ScanoutCandidate)
-            .into_iter()
-            .map(WindowRenderElement::Window)
-            .collect()
+        let mut surfaces = smithay::backend::renderer::element::surface::render_elements_from_surface_tree(renderer, &surface, location, scale, alpha, Kind::ScanoutCandidate);
+        WaylandSurfaceRenderElement::<R>::clip_opaque_subsurfaces(&mut surfaces, alpha);
+        surfaces.into_iter().map(WindowRenderElement::Window).collect()
     }
 
     /// Its menus (its popups: a context menu, a menu bar's, a menu
@@ -489,7 +537,7 @@ impl WindowElement {
         R::TextureId: Clone + Texture + Send + 'static,
     {
         let Some(surface) = self.menus_drawn() else { return Vec::new() };
-        let alpha = if self.meta().ghost.get() { alpha * 0.45 } else { alpha };
+        let alpha = if self.meta().ghost.get() { alpha.min(0.45) } else { alpha };
         let location = location + self.client_render_offset().to_physical_precise_round(scale);
         let geo = SpaceElement::geometry(&self.0);
         let mut out = Vec::new();
@@ -569,7 +617,7 @@ impl WindowElement {
             return Vec::new();
         }
         // Being moved over another of its app's windows: see-through.
-        let alpha = if self.meta().ghost.get() { alpha * 0.45 } else { alpha };
+        let alpha = if self.meta().ghost.get() { alpha.min(0.45) } else { alpha };
         let window_bbox = SpaceElement::bbox(&self.0);
 
         // New: its glow behind it (`glow`), while it lasts.
@@ -638,4 +686,14 @@ impl WindowElement {
             elements
         }
     }
+}
+
+#[test]
+fn window_opacity_keeps_defaults_out_of_the_drawing_copy() {
+    let mut settings = olo_protocol::TilingSettings::default();
+    settings.set_app_opacity("olo.mail", Some((100, 100)));
+    settings.set_app_opacity("olo.browser", Some((120, 255)));
+    set_app_opacity(settings.app_opacities());
+    assert_eq!(settings.app_opacities().len(), 2);
+    assert!(APP_OPACITY.with_borrow(|rules| rules.is_empty()));
 }

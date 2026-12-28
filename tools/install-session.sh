@@ -13,10 +13,9 @@
 # XDG_DATA_DIRS names it); on an atomic system, whose /usr can't be
 # written, /usr/local/share/wayland-sessions. That needs root.
 #
-# Before installing, the layout lints (`cargo ui-lint`, then every app's
-# windows live: tools/dev/ui-lint); OLO_SKIP_UI_LINT=1 leaves the live
-# one out (tools/setup.sh does, on a machine being set up: the hooks run
-# it on every commit and push).
+# Run the panel checks before building. OLO_SKIP_UI_LINT=1 skips the
+# live window check during initial setup. The lead runs it on a private
+# desktop when verifying UI changes.
 #
 # Re-running it upgrades in place; `olo-session reload` (or the tray)
 # picks the new programs up without logging out.
@@ -71,11 +70,10 @@ as_build() {
 }
 
 # Every fixed-size window and panel must lay out in every look and scale
-# first (docs/HACKING.md, "The layout lint"). Use jato when available so
-# whole builds and cached tests are reused.
-as_build sh "$TREE/tools/hooks/ui-lint"
+# first (docs/HACKING.md, "The layout lint"). Build the release to install.
+as_build sh "$TREE/tools/dev/panel-lint"
 if as_build sh -c 'command -v jato >/dev/null 2>&1'; then
-    as_build jato build --release --workspace
+    as_build jato cargo build --release --workspace
 else
     as_build cargo build --release --workspace
 fi

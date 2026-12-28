@@ -3,8 +3,8 @@
 //! and what's marked are the view's own; the widget says what was
 //! clicked.
 //!
-//!     cargo build -p olo-kit --example month
-//!     tsession run NAME target/debug/examples/month
+//!     jato dev build --cargo-profile -p olo-kit --example month
+//!     tsession run NAME "$CARGO_TARGET_DIR"/debug/examples/month
 
 use olo_kit::{
     Cx, Element, ParentElement as _, Styled as _, View, WindowOptions, div, metrics as m, px, style,

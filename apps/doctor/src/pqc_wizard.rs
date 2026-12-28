@@ -49,6 +49,7 @@ pub enum Msg {
     Audited(PqcAudit),
     Helper(Option<FromHelper>),
     DemoDone(String),
+    Recorded(String),
     GoTo(WizardStep),
     ToggleUpgrade(String, bool),
     ApplySelected,
@@ -57,6 +58,8 @@ pub enum Msg {
     CopySshPub,
     GenerateWgPsk,
     CopyWgPsk,
+    /// The clipboard has the key, or why it hasn't.
+    WgPskCopied(Result<(), String>),
     OpenDiskBackup,
     ClearCopied(u64),
     Close,
@@ -71,6 +74,7 @@ pub struct PqcWizard {
     progress: BTreeMap<String, String>,
     helper: Option<Helper>,
     helper_ready: bool,
+    history: crate::applied::Pending,
     queued: Vec<(u64, String, Vec<Step>)>,
     running: BTreeMap<u64, String>,
     next_run: u64,
@@ -108,6 +112,7 @@ impl PqcWizard {
                 progress: BTreeMap::new(),
                 helper: None,
                 helper_ready: false,
+                history: crate::applied::Pending::default(),
                 queued: Vec::new(),
                 running: BTreeMap::new(),
                 next_run: 0,
@@ -130,6 +135,10 @@ impl PqcWizard {
     }
 
     fn scan(&mut self, cx: &mut Cx<Self>) {
+        #[cfg(test)]
+        if let Some(audit) = tests::AUDIT.get() {
+            return self.audited(audit.clone(), cx);
+        }
         if self.scanning {
             return;
         }
@@ -168,6 +177,9 @@ impl PqcWizard {
         }
         let demo = crate::demo::on();
         for u in chosen {
+            if !self.history.dispatch(&u.id) {
+                continue;
+            }
             self.outcomes.insert(u.id.clone(), RunState::Running);
             if demo {
                 let to = cx.messenger();
@@ -194,6 +206,7 @@ impl PqcWizard {
                     self.helper_ready = false;
                 }
                 Err(e) => {
+                    self.history.end(&id, cx);
                     self.outcomes.insert(id, RunState::Failed(format!("Administrator permission unavailable: {e}")));
                     return cx.invalidate();
                 }
@@ -201,17 +214,24 @@ impl PqcWizard {
         }
         self.next_run += 1;
         self.queued.push((self.next_run, id, steps));
-        self.send_queued();
+        self.send_queued(cx);
     }
 
-    fn send_queued(&mut self) {
+    fn send_queued(&mut self, cx: &mut Cx<Self>) {
         if !self.helper_ready {
             return;
         }
         let Some(h) = &self.helper else { return };
         for (run, id, steps) in self.queued.drain(..) {
-            h.send(&ToHelper::Run { id: run, steps });
-            self.running.insert(run, id);
+            match h.submit(&ToHelper::Run { id: run, steps }) {
+                Ok(()) => {
+                    self.running.insert(run, id);
+                }
+                Err(why) => {
+                    self.history.end(&id, cx);
+                    self.outcomes.insert(id, RunState::Failed(why));
+                }
+            }
         }
     }
 
@@ -219,7 +239,7 @@ impl PqcWizard {
         match m {
             Some(FromHelper::Ready) => {
                 self.helper_ready = true;
-                self.send_queued();
+                self.send_queued(cx);
             }
             Some(FromHelper::Progress { id, text }) => {
                 if let Some(fid) = self.running.get(&id) {
@@ -238,14 +258,18 @@ impl PqcWizard {
                         && let Some(u) = self.audit.as_ref().and_then(|a| a.os_upgrades.iter().find(|u| u.id == fid))
                     {
                         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                        let _ = crate::applied::add(crate::applied::Applied { id: fid.clone(), title: u.title.clone(), label: u.fix.label.clone(), at, root: u.fix.root, undo, kept });
-                    }
-                    self.outcomes.insert(fid, outcome);
-                    if !self.busy() {
-                        if let Some(cb) = &self.on_finished {
-                            cb();
-                        }
-                        self.scan(cx);
+                        let entry = crate::applied::Applied { id: fid.clone(), title: u.title.clone(), label: u.fix.label.clone(), at, root: u.fix.root, undo, kept };
+                        cx.work(
+                            move || {
+                                if let Err(e) = crate::applied::add(entry) {
+                                    tracing::warn!("doctor: what undoes {fid} couldn't be kept: {e}");
+                                }
+                                fid
+                            },
+                            Msg::Recorded,
+                        );
+                    } else {
+                        self.recorded(fid, outcome, cx);
                     }
                 }
             }
@@ -253,12 +277,25 @@ impl PqcWizard {
                 let why = if self.helper_ready { "The administrator helper stopped." } else { "Administrator authentication was cancelled." };
                 let left: Vec<String> = self.queued.drain(..).map(|(_, id, _)| id).chain(std::mem::take(&mut self.running).into_values()).collect();
                 for id in left {
+                    self.history.end(&id, cx);
                     self.progress.remove(&id);
                     self.outcomes.insert(id, RunState::Failed(why.into()));
                 }
                 self.helper = None;
                 self.helper_ready = false;
             }
+        }
+        cx.invalidate();
+    }
+
+    fn recorded(&mut self, id: String, outcome: RunState, cx: &mut Cx<Self>) {
+        self.history.end(&id, cx);
+        self.outcomes.insert(id, outcome);
+        if !self.busy() {
+            if let Some(cb) = &self.on_finished {
+                cb();
+            }
+            self.scan(cx);
         }
         cx.invalidate();
     }
@@ -592,11 +629,17 @@ impl PqcWizard {
 impl View for PqcWizard {
     type Message = Msg;
 
+    fn close_requested(&mut self, _: &mut Cx<Self>) -> bool {
+        self.history.close_requested()
+    }
+
     fn message(&mut self, msg: Msg, cx: &mut Cx<Self>) {
         match msg {
             Msg::Audited(a) => self.audited(a, cx),
             Msg::Helper(m) => self.heard(m, cx),
+            Msg::Recorded(id) => self.recorded(id, RunState::Done, cx),
             Msg::DemoDone(id) => {
+                self.history.end(&id, cx);
                 self.outcomes.insert(id.clone(), RunState::Done);
                 if let Some(a) = &mut self.audit {
                     if let Some(pos) = a.os_upgrades.iter().position(|u| u.id == id) {
@@ -674,9 +717,17 @@ impl View for PqcWizard {
             },
             Msg::CopyWgPsk => {
                 if let Some(psk) = &self.generated_psk {
-                    olo_kit::copy::secret(psk.as_str(), Duration::from_secs(45));
-                    self.note_copied("wg", cx);
+                    let to = cx.messenger();
+                    olo_kit::copy::secret(psk.as_str(), Duration::from_secs(45), move |went| _ = to.send(Msg::WgPskCopied(went.map_err(|e| e.to_string()))));
                 }
+            }
+            Msg::WgPskCopied(Ok(())) => {
+                self.wg_error = None;
+                self.note_copied("wg", cx);
+            }
+            Msg::WgPskCopied(Err(e)) => {
+                self.wg_error = Some(olo_kit::tr!("“{}” couldn’t be copied: {}.", "PresharedKey", e));
+                cx.invalidate();
             }
             Msg::OpenDiskBackup => {
                 let argv: Vec<std::ffi::OsString> = [std::ffi::OsString::from("olo-diskbackup")].into_iter().collect();
@@ -688,6 +739,7 @@ impl View for PqcWizard {
                     cx.invalidate();
                 }
             }
+            Msg::Close if !self.history.close_requested() => {}
             Msg::Close => {
                 if let Some(cb) = &self.on_finished {
                     cb();
@@ -819,4 +871,86 @@ fn default_ssh_comment() -> String {
     let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
     let host = std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).unwrap_or_else(|| "olo".into());
     format!("{user}@{host}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use olo_kit::lint;
+
+    pub(super) static AUDIT: std::sync::OnceLock<PqcAudit> = std::sync::OnceLock::new();
+
+    #[test]
+    fn wizard_remains_responsive_while_keeping_an_undo() {
+        close_while_writing("pqc_wizard::tests::wizard_remains_responsive_while_keeping_an_undo", Close::Window);
+    }
+
+    #[test]
+    fn quit_in_the_wizard_keeps_the_undo() {
+        close_while_writing("pqc_wizard::tests::quit_in_the_wizard_keeps_the_undo", Close::Quit);
+    }
+
+    #[test]
+    fn quit_in_the_wizard_before_the_helper_answers() {
+        close_while_writing("pqc_wizard::tests::quit_in_the_wizard_before_the_helper_answers", Close::BeforeDone);
+    }
+
+    enum Close {
+        Window,
+        Quit,
+        BeforeDone,
+    }
+
+    fn close_while_writing(test: &str, how: Close) {
+        let Some(lock) = crate::applied::tests::Held::in_child(test) else { return };
+        let _lint = lint::Lint::new();
+        crate::applied::install();
+        let main = (!matches!(how, Close::Window)).then(crate::app::tests::mount_menu);
+        let audit = pqc::demo_audit();
+        let id = audit.os_upgrades[0].id.clone();
+        AUDIT.set(audit).unwrap();
+        let (done, finished) = std::sync::mpsc::channel();
+        let window = PqcWizard::open(Some(Arc::new(move || {
+            let _ = done.send(());
+        })));
+        let (closing, closed) = std::sync::mpsc::channel();
+        window.looper().on_end(move || {
+            let _ = closing.send(());
+        });
+        let looper = lint::drawn(&window, |_| std::thread::current().id());
+        let fixed = id.clone();
+        window.update(move |w, _| {
+            assert!(w.history.dispatch(&fixed));
+            w.outcomes.insert(fixed.clone(), RunState::Running);
+            w.running.insert(1, fixed);
+        });
+        let close = || {
+            if let Some(main) = &main {
+                assert_eq!(olo_kit::keys::closes_or_quits(&olo_kit::Keystroke::parse("ctrl-q").unwrap(), false), Some(olo_kit::keys::Leave::Quit));
+                lint::drawn(&window, |cx| cx.headless_key("ctrl-q")).recv_timeout(lint::HANG_GUARD).expect("Quit reached the display");
+                main.recv_timeout(lint::HANG_GUARD).expect("Quit closed the main window");
+                assert!(!olo_kit::is_quitting(), "Quit bypassed the wizard's pending undo");
+            } else {
+                window.with(|cx| cx.request_close());
+            }
+            assert!(lint::drawn(&window, |cx| cx.update_main_view(|w: &mut PqcWizard, _| w.busy()).unwrap()));
+            assert!(finished.try_recv().is_err());
+        };
+        if matches!(how, Close::BeforeDone) {
+            close();
+        }
+        window.messenger().send(Msg::Helper(Some(FromHelper::Done { id: 1, results: vec![Ok(())], undo: vec![], kept: vec!["record".into()] })));
+        lock.check(looper, || {
+            if !matches!(how, Close::BeforeDone) {
+                close();
+            }
+        });
+        finished.recv_timeout(lint::HANG_GUARD).expect("finished after saving history");
+        closed.recv_timeout(lint::HANG_GUARD).expect("closed after keeping the undo");
+        crate::applied::tests::check_upgrade_resumes();
+        let saved = crate::applied::all();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].id, id);
+        assert_eq!(saved[0].kept, ["record"]);
+    }
 }

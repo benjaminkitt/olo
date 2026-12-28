@@ -144,6 +144,8 @@ enum Job {
     Show(u64),
     /// Read the password and copy it, for this many seconds.
     Copy(u32),
+    /// The clipboard has the password, or why it hasn't.
+    Copied(Result<(), String>),
     NewPassword(olo_kit::ExpectedWindow),
     /// Tell the service again to read the new password (`untold`).
     Tell(olo_kit::ExpectedWindow),
@@ -580,12 +582,16 @@ fn work(shared: &Mutex<Shared>, proxy: &olo_kit::Proxy, tell: mpsc::Sender<Job>,
             }
             Job::Copy(seconds) => match io.password() {
                 Ok(Some(p)) => {
-                    olo_kit::copy::secret(&p, Duration::from_secs(u64::from(seconds)));
-                    unsaid(&mut shared.lock().unwrap(), Said::Password);
-                    proxy.send(Msg::Redraw);
+                    let told = tell.clone();
+                    olo_kit::copy::secret(&p, Duration::from_secs(u64::from(seconds)), move |went| _ = told.send(Job::Copied(went.map_err(|e| e.to_string()))));
                 }
                 _ => said(Said::Password, unreadable()),
             },
+            Job::Copied(Ok(())) => {
+                unsaid(&mut shared.lock().unwrap(), Said::Password);
+                proxy.send(Msg::Redraw);
+            }
+            Job::Copied(Err(e)) => said(Said::Password, olo_kit::tr!("“{}” couldn’t be copied: {}.", olo_kit::words::tr("Password"), e)),
             Job::NewPassword(running) => {
                 match io.renew() {
                     Ok(p) => {

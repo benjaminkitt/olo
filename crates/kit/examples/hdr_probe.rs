@@ -5,7 +5,7 @@
 //! it (`tools/dev/hdr-check`): PQ's codes for 203 cd/m² (SDR's white),
 //! 1,000 and 100.
 //!
-//! `cargo run --release -p olo-kit --example hdr_probe`
+//! `jato dev run --release -p olo-kit --example hdr_probe`
 
 use std::{sync::Arc, time::Duration};
 

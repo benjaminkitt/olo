@@ -1,0 +1,98 @@
+#!/usr/bin/python3
+"""Claude Code answering its messages, for tools/dev/armada-lint (ARMADA_LINT_REPLIES): a
+stand-in, never the real program. It draws a turn at work, takes what its daemon keeps for
+it as Claude Code does (its `PostToolUse` hook, through `oa hook claude`), and answers each
+with the run's own `oa reply`, in the words below. Once all of them are answered it takes no
+more, so what is sent to it next waits, as for an agent in the middle of a step.
+
+  armada-lint-replies OA DONE    OA: the `oa` to run; DONE: a folder where it makes a file
+                                 named for its agent once it has answered everything"""
+
+import json
+import os
+import pathlib
+import re
+import signal
+import subprocess
+import sys
+import time
+
+# What each agent answers: how a message to it begins, and its replies, in order.
+ANSWERS = {
+    "b-refunds": {
+        "Are the refund endpoints": ["Create and list are. Partial refunds stay behind a flag until the window is settled, so b-web can build against the first two now."],
+        "Which card did": ["The test card ending 3155. It asks for a bank check, and the test never answered it. Fixed in the same commit."],
+        "Can a customer get": [
+            "Yes, up to 30 days after the payment. I’m checking what happens to the card fee and will reply again.",
+            "The fee isn’t returned on a refund. On a $40.00 order we keep paying $1.46. Three places say otherwise:\n\n"
+            "- the refund dialog\n- the receipt email\n- the help page\n\n"
+            "I’ve changed the first two. Should the help page wait for b-help?",
+        ],
+    },
+    "b-help": {
+        "The refund field is": ["Renamed in the help page and in its two examples. Nothing else reads `refund_window`."],
+    },
+}
+# What it tells another agent once it has answered: whom, and the words.
+TELLS = {"b-refunds": ("b-help", "The refund field is `refund_days` now. Does the help page still have the old name?")}
+
+SCREEN = """\x1b[32m●\x1b[0m The window is checked against the payment’s date, not the payout’s. A refund after the
+  payout is taken from the next one, so the customer sees no difference.
+
+\x1b[32m●\x1b[0m \x1b[1mUpdate\x1b[0m(web/src/refund_dialog.rs)
+  ⎿  Updated with 4 additions and 2 removals
+
+\x1b[32m●\x1b[0m \x1b[1mUpdate\x1b[0m(crates/mail/templates/refund.txt)
+  ⎿  Updated with 1 addition and 1 removal
+
+\x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m(cargo test -p billing -p mail)
+  ⎿  Running…
+
+✳ Running the billing and mail tests… (1m 12s · ↓ 2.1k tokens)
+"""
+
+
+def draw(*_):
+    """The turn, with the footer Claude Code has during one, by which its daemon reads it as
+    at work. (A resize waits until it is all drawn: two of them in a row ended this.)"""
+    held = signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGWINCH])
+    try:
+        cols = os.get_terminal_size(sys.stdout.fileno()).columns
+    except OSError:
+        cols = 120
+    rows = [*SCREEN.splitlines(), "", "─" * cols, "❯ ", "─" * cols, "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"]
+    sys.stdout.write("\x1b[2J\x1b[H" + "\r\n".join(rows))
+    sys.stdout.flush()
+    signal.pthread_sigmask(signal.SIG_SETMASK, held)
+
+
+def given(oa):
+    """What is kept for it, as a tool's end hands it: each message's id and words."""
+    report = {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "true"}}
+    said = subprocess.run([oa, "hook", "claude"], input=json.dumps(report), capture_output=True, text=True, check=False).stdout.strip()
+    text = json.loads(said)["hookSpecificOutput"]["additionalContext"] if said else ""
+    return re.findall(r"^\[(?:Message|Reply) from [^\n]*; id ([0-9a-f-]+)\]\n(.*?)(?=^\[|\Z)", text, re.M | re.S)
+
+
+def main():
+    oa, done = sys.argv[1], pathlib.Path(sys.argv[2])
+    me = os.environ.get("OLO_ARMADA_AGENT", "")
+    signal.signal(signal.SIGWINCH, draw)
+    draw()
+    left = dict(ANSWERS.get(me, {}))
+    while left:
+        for message, words in given(oa):
+            asked = next((q for q in left if words.startswith(q)), None)
+            for reply in left.pop(asked) if asked else []:
+                subprocess.run([oa, "reply", message, reply], stdout=subprocess.DEVNULL, check=False)
+        time.sleep(0.2)
+    if me in TELLS:
+        to, words = TELLS[me]
+        subprocess.run([oa, "tell", f"{os.environ.get('OLO_ARMADA_TREE', '')}/{to}", words], stdout=subprocess.DEVNULL, check=False)
+    (done / f"{me}.answered").touch()
+    while True:
+        signal.pause()
+
+
+if __name__ == "__main__":
+    main()

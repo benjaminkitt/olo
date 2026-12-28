@@ -22,8 +22,8 @@ root = Path(__file__).resolve().parents[2]
 env = os.environ.copy()
 for key in ("REX_SESSION", "REX_BLOCK", "SSH_AUTH_SOCK"):
     env.pop(key, None)
-builder = "jato" if shutil.which("jato") else "cargo"
-cmd = [builder, "test", "--locked", "--offline", "-p", "olo-rex-client", "--no-run", "--message-format=json-render-diagnostics"]
+builder = ["jato", "dev"] if shutil.which("jato") else ["cargo"]
+cmd = [*builder, "test", "--locked", "--offline", "-p", "olo-rex-client", "--no-run", "--message-format=json-render-diagnostics"]
 if args.remote_only:
     cmd += ["--test", "remote"]
 build = subprocess.run(cmd, cwd=root, env=env, stdout=subprocess.PIPE, text=True)

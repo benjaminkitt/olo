@@ -1,0 +1,52 @@
+app Planner {
+    icon "calendar"
+    needs ToDo read because "Show tasks in the project list."
+    needs Meeting read because "Show this week’s meetings."
+    needs Document read because "Show files in the project folder."
+    needs Message read because "Show subjects from the project inbox."
+
+    view {
+        let monday = today().plus(days: 1 - today().weekday)
+        let tasks = ToDo.all
+        let meetings = Meeting.all.sorted(by: m => m.start)
+        let files = Document.all
+        let messages = Message.all
+        Panel() {
+            Text("Week of {monday.show("%d %b %Y")}", style: .title, subject: .event)
+            if tasks.is_empty && meetings.is_empty && files.is_empty && messages.is_empty {
+                EmptyState() {
+                    Icon("calendar")
+                    Text("No project items are available.")
+                }
+            } else {
+                ItemList(density: .compact) {
+                    for todo in tasks { item(.task, "To-Do", todo.title) }
+                    for meeting in meetings {
+                        let at = if meeting.timeKind == "date" {
+                            "{meeting.start.show("%a")} all day"
+                        } else if meeting.timeKind == "floating" {
+                            "{meeting.start.show("%a %H:%M")} local"
+                        } else {
+                            meeting.start.show("%a %H:%M")
+                        }
+                        item(.event, "Calendar", "{at} · {meeting.title}")
+                    }
+                    for file in files { item(.file, "Files", file.name) }
+                    for message in messages { item(.mail, "Mail", message.subject) }
+                }
+            }
+        }
+    }
+}
+
+view item(subject: ItemSubject, source: Text, detail: Text) {
+    ListItem(lead: true, subject: subject) {
+        Text(source, emphasis: true)
+        Text(detail)
+    }
+}
+
+kind ToDo { title: Text }
+kind Meeting { title: Text, start: Time, timeKind: Text }
+kind Document { name: Text }
+kind Message { subject: Text }

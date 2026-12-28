@@ -1,0 +1,206 @@
+app Clatter {
+    title "Clatter"
+    icon "otalk-clatter"
+
+    keep pattern = original() "The eight steps for each of the four voices"
+    keep tempo = 1 "The speed of the rhythm"
+    keep locked = false "Whether the pattern is locked"
+    keep muted = false "Whether sound is muted"
+
+    state previous: List<List<Bool>>? = none
+    state step = -1
+    state due = now()
+    state scheduled: Time? = none
+    state waitLength = 0ms
+    state generation = 0
+
+    on updated for line clatter.save {
+        stop()
+        scheduled = none
+        previous = none
+    }
+    on close for line clatter.stop { stop() }
+    on blur for line clatter.stop { stop() }
+    on key(k) for line clatter.stop {
+        if k.name == "Escape" && !k.again { stop() }
+    }
+    on undo for line clatter.edit when canUndo() { undoEdit() }
+
+    view for lines clatter.play, clatter.pattern {
+        let notes = rhythm()
+        let empty = emptyPattern(notes)
+        let speed = if tempo < 0 || tempo > 2 { 1 } else { tempo }
+        Panel(density: .compact) {
+            Toolbar(density: .compact) {
+                if step < 0 {
+                    Button("Play", id: "play", kind: .main, disabled: empty, press: play)
+                } else {
+                    Button("Stop", id: "stop", kind: .main, press: stop)
+                }
+                Choices(["Slow", "Medium", "Fast"], speed, id: "tempo", name: "Tempo",
+                    presentation: .menu, change: i => tempo = i)
+                editMenu(empty, notes == original())
+            }
+            pads(notes)
+        }
+    }
+}
+
+view editMenu(empty: Bool, unchanged: Bool) for lines clatter.edit, clatter.lock, clatter.sound {
+    CommandMenu("Rhythm", id: "rhythm") {
+        Button("Undo", id: "undo", disabled: !canUndo(), press: undoEdit)
+        Button("Clear", id: "clear", disabled: locked || empty, press: () => replace(filled(4, with: filled(8, with: false))))
+        Button("Original Rhythm", id: "original", disabled: locked || unchanged, press: () => replace(original()))
+        if locked { Button("Unlock", id: "unlock", press: () => locked = false) }
+        else { Button("Lock", id: "lock", press: () => locked = true) }
+        if muted { Button("Unmute", id: "unmute", press: () => muted = false) }
+        else { Button("Mute", id: "mute", press: () => { muted = true; quiet() }) }
+    }
+}
+
+view pads(notes: List<List<Bool>>) for lines clatter.pattern, clatter.lock {
+    let steps = ["1", "2", "3", "4", "5", "6", "7", "8"]
+    ToggleMatrix(["Thud", "Knock", "Rattle", "Honk"],
+        ["Step 1", "Step 2", "Step 3", "Step 4", "Step 5", "Step 6", "Step 7", "Step 8"], notes,
+        id: "pattern", name: "Pattern", current: if step < 0 { -1 } else { step % 8 },
+        row_keys: ["thud", "knock", "rattle", "honk"], column_keys: steps, short_columns: steps,
+        locked: if locked { "Choose Unlock to edit the pattern." } else { "" }, change: setPad)
+}
+
+// @id original
+fn original() -> List<List<Bool>> for line clatter.pattern {
+    [
+        [true,  false, false, false, false, true,  false, false],
+        [false, false, true,  false, false, false, false, true ],
+        [true,  true,  false, true,  true,  false, true,  false],
+        [false, false, false, false, true,  false, false, false],
+    ]
+}
+// @end
+
+fn rhythm() -> List<List<Bool>> for line clatter.save {
+    if pattern.count == 4 && pattern.all(row => row.count == 8) { return pattern }
+    // Keep the saved hits that fit. The next edit saves any missing pads too.
+    var repaired = original()
+    for r, row in pattern.take(4) {
+        for c, active in row.take(8) { repaired[r][c] = active }
+    }
+    repaired
+}
+
+fn emptyPattern(notes: List<List<Bool>>) -> Bool for line clatter.play {
+    !notes.any(row => row.any(active => active))
+}
+
+action setPad(row: Int, column: Int, enabled: Bool) for lines clatter.pattern, clatter.sound {
+    if locked || row < 0 || row >= 4 || column < 0 || column >= 8 { return }
+    var next = rhythm()
+    if next[row][column] == enabled { return }
+    next[row][column] = enabled
+    replace(next)
+    if step < 0 && enabled { hit(voice(row), 0ms) }
+}
+
+action replace(next: List<List<Bool>>) for line clatter.edit {
+    let prior = rhythm()
+    if locked || prior == next { return }
+    previous = prior
+    pattern = next
+    if emptyPattern(pattern) { stop() }
+}
+
+fn canUndo() -> Bool for lines clatter.edit, clatter.lock {
+    !locked && previous != none
+}
+
+action undoEdit() for lines clatter.edit, clatter.lock {
+    if locked { return }
+    if let prior = previous {
+        pattern = prior
+        previous = none
+        if emptyPattern(pattern) { stop() }
+    }
+}
+
+record Voice {
+    wave: Text
+    pitch: Num
+    length: Duration
+    volume: Num
+}
+
+// @id sounds
+fn voice(row: Int) -> Voice for line clatter.sound {
+    if row == 0 { Voice(wave: "sine", pitch: 70, length: 140ms, volume: 0.32) }
+    else if row == 1 { Voice(wave: "triangle", pitch: 220, length: 70ms, volume: 0.25) }
+    else if row == 2 { Voice(wave: "noise", pitch: 1800, length: 45ms, volume: 0.13) }
+    else { Voice(wave: "reed", pitch: 294, length: 110ms, volume: 0.24) }
+}
+// @end
+
+fn voices(notes: List<List<Bool>>, column: Int) -> List<Voice> for line clatter.pattern {
+    var chord: List<Voice> = []
+    for i, row in notes {
+        if row[column] { chord.add(voice(i)) }
+    }
+    chord
+}
+
+action hit(v: Voice, lead: Duration) for line clatter.sound {
+    if !muted { tone(v.wave, v.pitch, v.pitch, v.length, v.volume, delay: lead) }
+}
+
+action soundStep(column: Int, late: Duration) for lines clatter.play, clatter.sound {
+    if muted { return }
+    let lead = if late < 40ms { 40ms - late } else { 0ms }
+    for v in voices(rhythm(), column) { hit(v, lead) }
+}
+
+fn interval() -> Duration for line clatter.tempo {
+    if tempo == 0 { 300ms }
+    else if tempo == 2 { 180ms }
+    else { 240ms }
+}
+
+action stop() for line clatter.stop {
+    step = -1
+    quiet()
+}
+
+action play() for line clatter.play {
+    if step >= 0 || emptyPattern(rhythm()) { return }
+    step = 0
+    soundStep(0, 0ms)
+    let span = interval()
+    due = wake_time() + span
+    // Moving the clock keeps the remaining wait.
+    // Reuse a pending step only if it fits the new tempo.
+    if let wake = scheduled {
+        if wake <= due && waitLength <= span { return }
+    }
+    generation += 1
+    scheduled = due
+    waitLength = 0ms
+    start run(generation)
+}
+
+// @id playback
+task run(turn: Int) for lines clatter.play, clatter.tempo, clatter.stop {
+    while turn == generation && step >= 0 {
+        let observed = wake_time()
+        if due > observed {
+            scheduled = due
+            waitLength = due - now()
+            wait(waitLength)
+            continue
+        }
+        if step == 31 { step = -1; break }
+        let late = observed - due
+        let span = interval()
+        step += 1
+        if late < span { soundStep(step % 8, late) }
+        due = due + span
+    }
+    if turn == generation { scheduled = none }
+}
+// @end

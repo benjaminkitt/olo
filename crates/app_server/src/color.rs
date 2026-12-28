@@ -273,6 +273,15 @@ impl HdrFrame {
         self.size
     }
 
+    /// Changing the scale changes how Smithay measures windows and
+    /// their damage. The same texture still fits the display.
+    pub fn set_scale(&mut self, scale: f64) {
+        if self.scale != scale {
+            self.scale = scale;
+            self.compose_whole();
+        }
+    }
+
     /// Composed whole at the next frame (SDR's white moved: what's in it
     /// was counted in the old), the texture kept.
     pub fn compose_whole(&mut self) {

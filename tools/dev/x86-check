@@ -5,8 +5,14 @@
 # is compiled by clang against x86_64 glibc and kernel headers unpacked
 # from Fedora's packages into ~/.cache/olo-dev/x86-sysroot (nothing is
 # installed system-wide). Nothing is linked: this catches code that only
-# builds on one architecture. Extra arguments go to cargo check.
+# builds on one architecture. Extra arguments go to `jato dev check`
+# or, without Jato, `cargo check`.
 set -euo pipefail
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+    echo 'tools/dev/x86-check [CHECK OPTIONS]'
+    echo 'Check every workspace target for x86_64 Fedora with jato dev check or, without Jato, cargo check.'
+    exit 0
+fi
 cd "$(dirname "$0")/../.."
 CACHE=$HOME/.cache/olo-dev
 ROOT=$CACHE/x86-sysroot
@@ -25,7 +31,9 @@ export PKG_CONFIG_ALLOW_CROSS=1 CC_x86_64_unknown_linux_gnu=clang CXX_x86_64_unk
 export CFLAGS_x86_64_unknown_linux_gnu="--target=x86_64-linux-gnu -isystem $I"
 export CXXFLAGS_x86_64_unknown_linux_gnu="--target=x86_64-linux-gnu $CXX_INC -isystem $I"
 export BINDGEN_EXTRA_CLANG_ARGS_x86_64_unknown_linux_gnu="--target=x86_64-linux-gnu $CXX_INC -isystem $I"
-export CARGO_TARGET_DIR=$CACHE/x86-check
-BUILD=cargo
-command -v jato >/dev/null 2>&1 && BUILD=jato
-exec "$BUILD" check --workspace --all-targets --target x86_64-unknown-linux-gnu "$@"
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$CACHE/x86-check}
+runner=(cargo)
+if command -v jato >/dev/null 2>&1; then
+    runner=(jato dev)
+fi
+exec "${runner[@]}" check --workspace --all-targets --target x86_64-unknown-linux-gnu "$@"

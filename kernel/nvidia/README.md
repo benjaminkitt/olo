@@ -97,7 +97,7 @@ its highest effort, which said to hold it; what follows is what holds
 and what doesn't.
 
 **What it does, and what was shown of it** (16 tests under a made-up
-root, `OLO_NVIDIA_ROOT`; `cargo test -p olo-nvidia`):
+root, `OLO_NVIDIA_ROOT`; `jato dev test -p olo-nvidia`):
 
 - NVIDIA's source for the one supported version, fetched once and
   checked by hash every time it is used (the archive's bytes, then the

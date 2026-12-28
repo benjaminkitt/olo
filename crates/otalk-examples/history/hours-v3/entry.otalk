@@ -1,0 +1,191 @@
+record Draft {
+    original: Entry? = none
+    previousName: Text = ""
+    project: Text = ""
+    start: Text
+    end: Text = ""
+    note: Text = ""
+}
+
+fn fields(e: Entry) -> Draft for line hours.entry {
+    let name = Project.get(e.project)?.name ?? ""
+    Draft(original: e, previousName: name, project: name,
+        start: e.start.show("%Y-%m-%d %H:%M"), end: e.end.show("%Y-%m-%d %H:%M"), note: e.note)
+}
+
+fn localTime(text: Text) -> Time? for line hours.entry {
+    let parts = text.trim().split(by: " ")
+    if parts.count != 2 { return none }
+    let day = read_date(parts[0]) else { return none }
+    let clock = parts[1].split(by: ":")
+    if clock.count != 2 { return none }
+    let hour = clock[0].int else { return none }
+    let minute = clock[1].int else { return none }
+    if hour < 0 || hour > 23 || minute < 0 || minute > 59 { return none }
+    let t = day.at(hour, minute)
+    if t.date != day || t.hour != hour || t.minute != minute { return none }
+    t
+}
+
+action select(id: Id<Entry>) for line hours.entry {
+    if draft != none { message = "Save or discard your draft to open another entry."; return }
+    selected = id
+    choosing = false
+    message = ""
+}
+
+action newEntry() for line hours.entry {
+    if draft != none { message = "Save or discard your draft to start another entry."; return }
+    deleted = false
+    selected = none
+    choosing = false
+    message = ""
+    draft = Draft(start: "{monday.iso} 09:00", end: "{monday.iso} 10:00")
+}
+
+action edit(d: Draft) for line hours.draft {
+    if draft == none { draft = d }
+    message = ""
+}
+
+action save() for line hours.entry {
+    let d = draft else { return }
+    var name = d.project.trim()
+    var begins = localTime(d.start)
+    var ends = localTime(d.end)
+    var note = d.note
+    if let old = d.original {
+        let current = Entry.get(old.id) else { message = "This entry is unavailable."; return }
+        if current.deleted { message = "This entry was deleted."; return }
+        let moved = d.start.trim() != old.start.show("%Y-%m-%d %H:%M")
+        let resized = d.end.trim() != old.end.show("%Y-%m-%d %H:%M")
+        let reassigned = name != d.previousName
+        let changed = (moved && current.start != old.start) || (resized && current.end != old.end)
+            || (reassigned && current.project != old.project) || (note != old.note && current.note != old.note)
+        if changed {
+            message = "This field changed elsewhere. Copy your draft before you discard it."
+            return
+        }
+        // Preserve the original instant even when the local clock shows the same minute twice.
+        if !moved { begins = current.start }
+        if !resized { ends = current.end }
+        if !reassigned { name = Project.get(current.project)?.name ?? "" }
+        if note == old.note { note = current.note }
+    }
+    if name.is_empty { message = "Enter a project name."; return }
+    let start = begins else { message = "Use a date and time such as 2026-12-21 09:00."; return }
+    let end = ends else { message = "Enter the end date and time."; return }
+    if start >= end { message = "The end must come after the start."; return }
+    let project = if let p = Project.find(p => p.name.lower == name.lower) { p } else {
+        add Project(name: name)
+    }
+    if let old = d.original {
+        change old { project = project.id, start = start, end = end, note = note }
+    } else {
+        let e = add Entry(project: project.id, start: start, end: end, note: note)
+        selected = e.id
+    }
+    monday = weekOf(start.date)
+    draft = none
+    choosing = false
+    message = ""
+}
+
+action trash(e: Entry) for line hours.delete {
+    if draft != none { return }
+    change e { deleted = !e.deleted }
+    deleted = false
+    selected = if e.deleted { e.id } else { none }
+    choosing = false
+    message = ""
+}
+
+fn shortWarning() -> Bool for line hours.entry {
+    window.compact && window.shallow && message != ""
+}
+
+view backToLog() for lines hours.entry, hours.delete {
+    Button("Back to Log", kind: if deleted { .plain } else { .back }, id: "back-log", press: () => {
+        deleted = false
+        selected = none
+        choosing = false
+        message = ""
+    })
+}
+
+view form() for lines hours.entry, hours.draft, hours.delete {
+    if let d = draft {
+        entryForm(d)
+    } else if let id = selected {
+        if let e = Entry.get(id) && e.deleted == deleted {
+            if deleted {
+                Button("Restore Entry", id: "restore-entry", press: () => trash(e))
+            } else {
+                entryForm(fields(e))
+            }
+        } else {
+            Text("This entry is unavailable.", id: "unavailable")
+            if !deleted { backToLog() }
+        }
+    }
+}
+
+view entryForm(d: Draft) for lines hours.entry, hours.draft {
+    let identity = if let e = d.original { "{e.id}" } else { "new" }
+    Form() {
+        Labeled("Project", id: "project-label") {
+            Field(d.project, id: "project-{identity}", name: "Project", hint: "Project name",
+                change: t => { edit(d); draft?.project = t })
+            if choosing {
+                Button("Done", id: "done", press: () => choosing = false)
+            } else {
+                Button("Choose…", id: "choose", press: () => choosing = true)
+            }
+        }
+        if choosing {
+            ItemList(name: "Projects", id: "projects") {
+                let projects = Project.all().sorted(by: p => p.name)
+                if projects.is_empty {
+                    EmptyState() {
+                        Text("Type the name of your first project above.", id: "no-projects")
+                    }
+                }
+                for p in projects {
+                    ListItem(id: "pick-{p.id}", name: "Choose {p.name}",
+                        press: () => { edit(d); draft?.project = p.name; choosing = false }) {
+                        Text(p.name)
+                    }
+                }
+            }
+        }
+        FieldRow(away: choosing) {
+            startField(d, identity)
+            endField(d, identity)
+        }
+        Editor(d.note, id: "note-{identity}", name: "Note", hint: "Private note", away: choosing || shortWarning(),
+            change: t => { edit(d); draft?.note = t })
+        ActionBar() {
+            if let e = d.original && draft == none {
+                Button("Delete", id: "delete-entry", kind: .destructive, press: () => trash(e))
+            }
+            if draft != none {
+                Button("Discard", id: "discard-entry", press: () => { draft = none; choosing = false; message = "" })
+            } else {
+                backToLog()
+            }
+            Button("Save Entry", id: "save-entry", kind: .main, disabled: draft == none, press: () => save())
+        }
+    }
+}
+
+view startField(d: Draft, identity: Text) for line hours.entry {
+    Labeled("Start", id: "start-label") {
+        Field(d.start, name: "Start", id: "start-{identity}", change: t => { edit(d); draft?.start = t })
+    }
+}
+
+view endField(d: Draft, identity: Text) for line hours.entry {
+    Labeled("End", id: "end-label") {
+        Field(d.end, name: "End", id: "end-{identity}", change: t => { edit(d); draft?.end = t })
+    }
+}

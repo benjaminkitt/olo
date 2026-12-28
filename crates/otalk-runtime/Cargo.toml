@@ -1,0 +1,15 @@
+[package]
+name = "otalk-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+olo-theme.workspace = true
+otalk-lang = { path = "../otalk-lang" }
+serde = { workspace = true, features = ["rc"] }
+serde_json.workspace = true
+indexmap = "2"
+smallvec = "1"
+jiff = "0.2"

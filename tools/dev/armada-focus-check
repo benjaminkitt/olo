@@ -3,8 +3,8 @@
 
   armada-focus-check [BUILD]
 
-(BUILD: the folder with olo-armada, olo-armadad and oa, target/debug if not
-said: `jato build -p olo-armada -p olo-armadad`.)
+(BUILD: the folder with olo-armada, olo-armadad and oa, the dev build if not
+said: `tools/dev/dev-build -p olo-armada -p olo-armadad`.)
 
 Starts a daemon of its own (HOME a folder of its own under /var/tmp) with two
 agents that are shells, each in a folder of its own, two Codex agents that are
@@ -45,6 +45,7 @@ file a shell makes, a row that moves), never by a click in the terminal first:
 
 (Ben, 2026-12-07: "when i change tabs it doesn't auto-focus the terminal".)
 """
+import runpy
 import json, os, shutil, socket, subprocess, sys, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -55,7 +56,7 @@ N = f"armfocus-{os.getuid()}"
 SCRATCH = f"/var/tmp/olo-armada-focus-{os.getpid()}"
 HOME = os.path.join(SCRATCH, "home")
 STATE = os.path.join(HOME, ".armada-focus")
-BUILD = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "target/debug")
+BUILD = sys.argv[1] if len(sys.argv) > 1 else str(runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]())
 TREE = "focus"
 # evdev's codes.
 ENTER, TAB, CTRL, SHIFT, UP, DOWN = "28", "15", "29", "42", "103", "108"
@@ -229,7 +230,7 @@ def wait_for(path, within=6.0):
 def main():
     for program in ("olo-armada", "olo-armadad", "oa"):
         if not os.path.exists(os.path.join(BUILD, program)):
-            sys.exit(f"build first: jato build -p olo-armada -p olo-armadad ({program} isn't in {BUILD})")
+            sys.exit(f"build first: tools/dev/dev-build -p olo-armada -p olo-armadad ({program} isn't in {BUILD})")
     os.makedirs(STATE, exist_ok=True)
     # (A Codex of its own, never run: installed, and not signed in in this HOME.)
     bin_dir = os.path.join(HOME, ".local/bin")

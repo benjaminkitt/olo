@@ -104,6 +104,15 @@ mod tests {
                     assert!(letters.read(pressed).all().any(|name| name == named), "{layout} {variant}: {stored} pressed is {:?}", letters.read(pressed));
                 }
             }
+            // The Hyper key's ✦ is for its modifiers as they are pressed
+            // there: a German keyboard types / with Shift.
+            set_current(letters("de", ""));
+            let mut hyper = KeyboardProfile::builtin(Platform::Mac);
+            hyper.hyper.key = olo_protocol::shortcuts::HyperKey::CapsLock;
+            let said = |p: &KeyboardProfile| ["Ctrl+Alt+Cmd+Slash", "Ctrl+Alt+Cmd+BracketLeft"].map(|k| k.parse::<Keys>().unwrap().label_in(p));
+            assert_eq!(said(&hyper), ["✦⇧7", "✦Ö"]);
+            hyper.hyper.shift = true;
+            assert_eq!(said(&hyper), ["✦7", "⌃⌥⌘Ö"]);
             // Menus and lists say no keys that do something else, or that
             // nobody can press.
             let said = |id| working_keys(id, &KeyboardProfile::builtin(Platform::Mac)).len();

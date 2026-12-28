@@ -167,7 +167,10 @@ type Receipts = Arc<Mutex<Vec<TrashReceipt>>>;
 
 /// How many of `items`, from the first, one ask of Empty Trash has room to name.
 fn emptied_at_once(items: &[Trashed]) -> usize {
-    let mut room = MAX_ASK - 1024;
+    let limit = MAX_ASK;
+    #[cfg(test)]
+    let limit = tests::batch_limit(limit, tests::TRASH_BYTES);
+    let mut room = limit - 1024;
     let fits = |item: &&Trashed| {
         let left = serde_json::to_vec(item).ok().and_then(|json| room.checked_sub(json.len() + 1));
         room = left.unwrap_or(0);

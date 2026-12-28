@@ -46,6 +46,7 @@ use crate::{WindowKind, scene::Scene};
 #[derive(Default)]
 pub(crate) struct Callbacks {
     request_frame: Option<Box<dyn FnMut(RequestFrameOptions) -> bool>>,
+    turn: Option<crate::platform::WheelTurn>,
     input: Option<Box<dyn FnMut(PlatformInput, Option<u32>)>>,
     active_status_change: Option<Box<dyn FnMut(bool)>>,
     hover_status_change: Option<Box<dyn FnMut(bool)>>,
@@ -381,6 +382,90 @@ struct WheelEase {
     modifiers: Modifiers,
     /// When the last step was.
     last: Option<std::time::Instant>,
+}
+
+impl Callbacks {
+    fn ease_for_frame<'a>(&self, slot: &'a mut Option<WheelEase>) -> Option<&'a mut WheelEase> {
+        // A new grid may cover the old position between frames without
+        // another turn. Keep any horizontal movement and other targets.
+        if let Some(wheel) = slot.as_mut()
+            && wheel.left.y != 0.
+            && let Some(turn) = &self.turn
+        {
+            let event =
+                crate::ScrollWheelEvent { position: wheel.position, modifiers: wheel.modifiers, delta: crate::ScrollDelta::Pixels(crate::point(px(0.), px(wheel.left.y))), ..Default::default() };
+            if turn(&event, crate::platform::WheelPass::Probe) {
+                wheel.left.y = 0.;
+                if wheel.left.x == 0. {
+                    *slot = None;
+                }
+            }
+        }
+        slot.as_mut()
+    }
+
+    fn take_turn(&self, pending: &RefCell<Option<WheelEase>>, delta: Point<f32>, position: Point<Pixels>, modifiers: Modifiers, v120: bool) -> bool {
+        let Some(turn) = &self.turn else { return false };
+        let event = crate::ScrollWheelEvent { position, modifiers, delta: crate::ScrollDelta::Pixels(crate::point(px(delta.x), px(delta.y))), ..Default::default() };
+        if !turn(&event, crate::platform::WheelPass::wayland(v120)) {
+            return false;
+        }
+        let _ = self.ease_for_frame(&mut pending.borrow_mut());
+        true
+    }
+}
+
+#[test]
+fn a_row_turn_leaves_an_unrelated_wheel_ease_alone() {
+    let origin = crate::point(px(12.), px(30.));
+    let other = crate::point(px(80.), px(60.));
+    let pending = RefCell::new(Some(WheelEase { left: crate::point(0., -9.), position: origin, modifiers: Modifiers::default(), last: None }));
+    let mut callbacks = Callbacks::default();
+    let delta = crate::point(0., -48.);
+    assert!(!callbacks.take_turn(&pending, delta, origin, Modifiers::default(), true));
+    let replaced = Rc::new(Cell::new(false));
+    let visible = replaced.clone();
+    callbacks.turn = Some(Box::new(move |event, pass| match pass {
+        crate::platform::WheelPass::Probe => visible.get() && event.position == origin && event.delta.pixel_delta(px(20.)).y != px(0.),
+        crate::platform::WheelPass::Turn => event.delta.pixel_delta(px(20.)).y == px(-48.),
+        _ => false,
+    }));
+    assert!(!callbacks.take_turn(&pending, delta, origin, Modifiers::default(), false));
+    assert!(!callbacks.take_turn(&pending, crate::point(-48., 0.), origin, Modifiers::default(), true));
+    assert!(callbacks.take_turn(&pending, delta, other, Modifiers::default(), true));
+    assert_eq!(pending.borrow().as_ref().unwrap().left.y, -9.);
+    pending.borrow_mut().as_mut().unwrap().left.x = -3.;
+    replaced.set(true);
+    assert!(callbacks.take_turn(&pending, delta, origin, Modifiers::default(), true));
+    assert_eq!(pending.borrow().as_ref().unwrap().left, crate::point(-3., 0.));
+    pending.borrow_mut().as_mut().unwrap().left = crate::point(0., -7.);
+    assert!(callbacks.take_turn(&pending, delta, origin, Modifiers::default(), true));
+    assert!(pending.borrow().is_none());
+}
+
+#[test]
+fn a_new_row_view_can_cover_the_previous_wheel_position() {
+    let old = crate::point(px(12.), px(30.));
+    let now = crate::point(px(13.), px(30.));
+    let pending = RefCell::new(Some(WheelEase { left: crate::point(0., -9.), position: old, modifiers: Modifiers::default(), last: None }));
+    let callbacks = Callbacks { turn: Some(Box::new(|event, _| event.position.x < px(20.) && event.delta.pixel_delta(px(20.)).y != px(0.))), ..Callbacks::default() };
+    assert!(callbacks.take_turn(&pending, crate::point(0., -48.), now, Modifiers::default(), true));
+    assert!(pending.borrow().is_none());
+}
+
+#[test]
+fn an_ease_stops_when_a_grid_replaces_a_free_scroller_between_frames() {
+    use crate::platform::WheelPass;
+    let mut callbacks = Callbacks::default();
+    let pending = |x, dx| Some(WheelEase { left: crate::point(dx, -9.), position: crate::point(px(x), px(30.)), modifiers: Modifiers::default(), last: Some(std::time::Instant::now()) });
+    let mut wheel = pending(12., 0.);
+    assert_eq!(callbacks.ease_for_frame(&mut wheel).unwrap().left.y, -9.);
+    // A grid appears before the next eased frame, without a new turn.
+    callbacks.turn = Some(Box::new(|event, pass| pass == WheelPass::Probe && event.position.x < px(20.) && event.delta.pixel_delta(px(20.)).y != px(0.)));
+    assert!(callbacks.ease_for_frame(&mut wheel).is_none());
+    assert!(wheel.is_none());
+    assert_eq!(callbacks.ease_for_frame(&mut pending(38., 0.)).unwrap().left.y, -9.);
+    assert_eq!(callbacks.ease_for_frame(&mut pending(12., -3.)).unwrap().left, crate::point(-3., 0.));
 }
 
 /// The time a wheel's notch takes to ease most of the way in: 90% in a
@@ -1196,8 +1281,14 @@ impl WaylandWindowStatePtr {
             xdg_popup::Event::Configure { width, height, .. } => {
                 if width > 0 && height > 0 {
                     let mut state = self.state.borrow_mut();
-                    state.in_progress_configure =
-                        Some(InProgressConfigure { size: Some(size(px(width as f32), px(height as f32))), fullscreen: false, maximized: false, resizing: false, tiling: Tiling::default(), suspended: false });
+                    state.in_progress_configure = Some(InProgressConfigure {
+                        size: Some(size(px(width as f32), px(height as f32))),
+                        fullscreen: false,
+                        maximized: false,
+                        resizing: false,
+                        tiling: Tiling::default(),
+                        suspended: false,
+                    });
                 }
                 false
             }
@@ -1306,7 +1397,10 @@ impl WaylandWindowStatePtr {
 
     /// Olo: a wheel's notches (`delta`, in points) to ease in over the
     /// frames to come, scrolling what is at `position`.
-    pub fn add_wheel(&self, delta: Point<f32>, position: Point<Pixels>, modifiers: Modifiers) {
+    pub fn add_wheel(&self, delta: Point<f32>, position: Point<Pixels>, modifiers: Modifiers, v120: bool) {
+        if self.callbacks.borrow().take_turn(&self.frames.wheel, delta, position, modifiers, v120) {
+            return;
+        }
         let mut wheel = self.frames.wheel.borrow_mut();
         // (What a looper never drew the rest of is long done with.)
         if wheel.as_ref().is_some_and(|w| w.last.is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(150))) {
@@ -1329,13 +1423,14 @@ impl WaylandWindowStatePtr {
     /// and the last of it is under a device pixel rather than a jump.
     fn wheel_step(&self) -> Option<crate::ScrollWheelEvent> {
         let mut slot = self.frames.wheel.borrow_mut();
+        slot.as_ref()?;
         let now = std::time::Instant::now();
         // (Held for a looper that drew nothing for its last step: what
         // was left of it then is no longer wanted.)
         if slot.as_ref().is_some_and(|w| w.last.is_some_and(|t| now.duration_since(t) > std::time::Duration::from_millis(150))) {
             *slot = None;
         }
-        let w = slot.as_mut()?;
+        let w = self.callbacks.borrow().ease_for_frame(&mut slot)?;
         let interval = self.frame_interval();
         // A step a display frame, no more. A step for a view that
         // scrolls itself goes to its looper, whose answer asks for a
@@ -2322,8 +2417,7 @@ impl PlatformWindow for WaylandWindow {
                 name: display.name.clone(),
                 bounds: if display.logical.is_some() { display.bounds_in_points() } else { display.bounds.to_pixels(state.scale) },
                 arrival: display.arrival,
-            })
-                as Rc<dyn PlatformDisplay>
+            }) as Rc<dyn PlatformDisplay>
         })
     }
 
@@ -2852,6 +2946,10 @@ impl PlatformWindow for WaylandWindow {
             state.client.clone()
         };
         client.text_field_changed(&self.0, purpose.is_some());
+    }
+
+    fn on_wheel_turn(&self, turn: Option<crate::platform::WheelTurn>) {
+        self.0.callbacks.borrow_mut().turn = turn;
     }
 
     fn hold_wheel(&self) {

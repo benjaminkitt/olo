@@ -1599,7 +1599,7 @@ mod tests {
 
     /// A release as tools/release.sh made it (`OLO_RELEASE=…/olo-VERSION-ARCH.tar.zst`),
     /// unpacked into a private folder as Setup does. Check that it has
-    /// what an installed Olo needs. `jato test
+    /// what an installed Olo needs. `jato cargo test
     /// --release -p olo-release a_real_release -- --ignored --nocapture`.
     #[test]
     #[ignore]

@@ -88,6 +88,41 @@ impl BladeContext {
     }
 }
 
+/// Olo: gives back what frames up to `last` were drawn with (`give_back`),
+/// once the GPU is done with them. That is at once if it already is. Else a
+/// thread waits for it, however late it is, so that the display thread
+/// never does. If no thread can be started, or the GPU can't be waited for,
+/// the memory is kept until the program ends (`keep`).
+pub(super) fn once_drawn(gpu: &Arc<gpu::Context>, last: Option<gpu::SyncPoint>, give_back: impl FnOnce(&gpu::Context) + Send + 'static) {
+    let Some(last) = last else { return give_back(gpu) };
+    match gpu.wait(&last, 0) {
+        gpu::WaitStatus::Pending => {}
+        gpu::WaitStatus::Failed => return keep(gpu),
+        gpu::WaitStatus::Done | gpu::WaitStatus::Lost => return give_back(gpu),
+    }
+    let held = Arc::clone(gpu);
+    let late = std::thread::Builder::new().name("olo-late-frame".into()).spawn(move || {
+        loop {
+            match held.wait(&last, 10_000) {
+                gpu::WaitStatus::Pending => {}
+                gpu::WaitStatus::Failed => return keep(&held),
+                gpu::WaitStatus::Done | gpu::WaitStatus::Lost => return give_back(&held),
+            }
+        }
+    });
+    if let Err(e) = late {
+        log::warn!("no thread to wait for a late frame: {e}");
+        keep(gpu);
+    }
+}
+
+/// Olo: keeps the GPU's device until the program ends, for memory on it that
+/// can't be given back: the GPU may still be using it.
+pub(super) fn keep(gpu: &Arc<gpu::Context>) {
+    log::warn!("the GPU may still be drawing: what it draws with is kept until the program ends");
+    std::mem::forget(Arc::clone(gpu));
+}
+
 fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
     let mut id = id.trim();
 

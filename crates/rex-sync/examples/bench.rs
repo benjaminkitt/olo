@@ -5,7 +5,7 @@
 //!   4. Rename of a 50 MB file
 //!   5. 500 new small text files (~2 KiB each)
 //!
-//! Run with: `cargo run --release -p olo-rex-sync --example bench`
+//! Run with: `jato dev run --release -p olo-rex-sync --example bench`
 
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;

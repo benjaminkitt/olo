@@ -9,6 +9,9 @@ pub struct TrafBox {
     pub tfhd: TfhdBox,
     pub tfdt: Option<TfdtBox>,
     pub trun: Option<TrunBox>,
+    // Olo: only the track containing this fragment is unsupported.
+    #[serde(skip_serializing)]
+    pub(crate) multiple_runs: bool,
 }
 
 impl TrafBox {
@@ -52,17 +55,19 @@ impl<R: Read + Seek> ReadBox<&mut R> for TrafBox {
         let mut tfhd = None;
         let mut tfdt = None;
         let mut trun = None;
+        let mut multiple_runs = false;
 
         let mut current = reader.stream_position()?;
-        let end = start + size;
+        let end = start
+            .checked_add(size)
+            .ok_or(Error::InvalidData("invalid traf size"))?;
         while current < end {
             // Get box header.
             let header = BoxHeader::read(reader)?;
             let BoxHeader { name, size: s } = header;
-            if s > size {
-                return Err(Error::InvalidData(
-                    "traf box contains a box with a larger size than it",
-                ));
+            let body = reader.stream_position()?;
+            if s < HEADER_SIZE || body > end || s - HEADER_SIZE > end - body {
+                return Err(Error::InvalidData("invalid box size inside traf"));
             }
 
             match name {
@@ -71,6 +76,10 @@ impl<R: Read + Seek> ReadBox<&mut R> for TrafBox {
                 }
                 BoxType::TfdtBox => {
                     tfdt = Some(TfdtBox::read_box(reader, s)?);
+                }
+                BoxType::TrunBox if trun.is_some() => {
+                    multiple_runs = true;
+                    skip_box(reader, s)?;
                 }
                 BoxType::TrunBox => {
                     trun = Some(TrunBox::read_box(reader, s)?);
@@ -88,12 +97,13 @@ impl<R: Read + Seek> ReadBox<&mut R> for TrafBox {
             return Err(Error::BoxNotFound(BoxType::TfhdBox));
         }
 
-        skip_bytes_to(reader, start + size)?;
+        skip_bytes_to(reader, end)?;
 
         Ok(TrafBox {
             tfhd: tfhd.unwrap(),
             tfdt,
             trun,
+            multiple_runs,
         })
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "olo-airplay"
-description = "Sending to AirPlay receivers, natively: finding them on the network (mDNS, DNS-SD), pairing with them, playing a film on one, and showing a screen on one live"
+description = "Sending to AirPlay receivers and Chromecasts, natively: finding them on the network (mDNS, DNS-SD), pairing with them, playing a film on one, and showing a screen on one live"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -39,8 +39,18 @@ ed25519-dalek = "3"
 curve25519-dalek = "5"
 getrandom = "0.3"
 zeroize = "1"
+# Pairing with a receiver from before AirPlay 2, and its password; a
+# Chromecast's streams are enciphered with AES in counter mode too.
+aes = "0.9"
+aes-gcm = "0.11"
+ctr = "0.10"
+md-5 = "0.11"
+sha1 = "0.11"
 # Playing: AirPlay's messages are binary property lists.
 plist = { version = "1", default-features = false }
+# A Chromecast's connection: TLS, its messages inside.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+olo-pqc = { workspace = true, features = ["tls"] }
 # Showing a screen (the program's, `show`).
 olo-capture = { workspace = true, optional = true }
 olo-video = { workspace = true, optional = true }
@@ -48,6 +58,20 @@ olo-system = { workspace = true, optional = true }
 fast_image_resize = { version = "5", optional = true }
 # The TV's own output, made in process (its sound only there).
 pipewire = { version = "0.10", features = ["v0_3_49"], optional = true }
+
+[dev-dependencies]
+# What a test's Chromecast was sent, decoded again.
+opus-decoder = "0.1"
+openh264 = "0.9"
+tempfile = "3"
+# tests/desk: a display to capture a screen from.
+wayland-server = "0.31"
+wayland-protocols = { version = "0.32", features = ["server", "staging"] }
+
+# (It runs the program, and shows a screen with it.)
+[[test]]
+name = "cli"
+required-features = ["show"]
 
 [[example]]
 name = "fake-receiver"

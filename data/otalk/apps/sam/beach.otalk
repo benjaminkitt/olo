@@ -1,0 +1,540 @@
+// @id horizon
+view horizon(start: Num, scene: Int) for line sam.levels {
+    // Each palette lists Biscuit Bay, Windmill Pass and Sunset Run in that order.
+    let coast = if scene == 1 || scene == 2 { scene } else { 0 }
+    let sky = skyColors[coast]
+    let crest = crestColors[coast]
+    Sprite(image: "sky", x: start, y: 0, w: 640, h: 360,
+        pixels: [
+            "0", "0", "1", "1", "2", "2", "3", "3", "4", "4", "5", "5",
+            "6", "7", "8", "9", "a", "b", "c", "d", "d", "d", "d", "e",
+            "e", "e", "e", "f", "f", "f", "f", "f", "f", "f", "f", "f"
+        ],
+        palette: sky, id: "sky", hidden: true)
+
+    let sunset = coast == 2
+    let size = if sunset { 104 } else { 96 }
+    let sunX = if sunset { 81 } else { 448 }
+    Sprite(image: "sun", x: start + sunX, y: if sunset { 64 } else { 29 }, w: size, h: size,
+        pixels: sunPixels, palette: sunColors[coast], id: "sun", hidden: true)
+
+    for i, place in [34, 208, 530] {
+        let offset = place - start * 0.08
+        let left = offset - 772 * floor((offset + 112) / 772)
+        if left < 640 {
+            let width = [95, 68, 85][i]
+            let high = [34, 102, 59][i]
+            Sprite(image: "cloud", x: start + left, y: if sunset { high + 30 } else { high },
+                w: width, h: width * 0.38, pixels: cloudPixels, palette: cloudColors[coast],
+                id: "cloud-{i}", hidden: true)
+        }
+    }
+
+    // Each ridge repeats every 640 units. The mill and palms ride their own ridges.
+    let far = coastDrift(start, 0.15)
+    let middle = coastDrift(start, 0.32)
+    let near = coastDrift(start, 0.55)
+    let tide = coastDrift(start, 0.73)
+    for i in [0, 1] {
+        let left = i * 640 - far
+        let center = left + 360
+        if coast == 1 && center > -38 && center < 678 {
+            let angle = floor(tick / 12) % 6
+            Sprite(image: "windmill", x: start + center - 24, y: 89, w: 48, h: 68,
+                pixels: millPixels, palette: [#628b91, #dd8967, #c77566, #fff3ca, #a2c6bf, #d6e1c5],
+                id: "windmill-{i}", hidden: true)
+            Sprite(image: "sails", x: start + center - 38, y: 67, w: 76, h: 76, frame: angle,
+                pixels: millSails[angle], palette: [#54828d, #c5ddd2, #fffde6, #ffcc74],
+                id: "sails-{i}", hidden: true)
+        }
+        if left < 640 {
+            Sprite(image: "headland", x: start + left, y: 150, w: 640, h: 42,
+                pixels: headlandPixels, palette: [sky[13], crest[0], crest[1]],
+                id: "headland-{i}", hidden: true)
+        }
+    }
+    for i in [0, 1] {
+        let left = i * 640 - middle
+        let palm = left + 56
+        if coast != 1 && palm > -80 && palm < 640 {
+            Sprite(image: "palm", x: start + palm, y: 134, w: 80, h: 74,
+                pixels: palmPixels, palette: palmColors[coast], id: "palm-{i}", hidden: true)
+        }
+        if left < 640 {
+            Sprite(image: "ridge", x: start + left, y: 190, w: 640, h: 42,
+                pixels: ridgePixels, palette: [sky[14], crest[2], crest[3]],
+                id: "ridge-{i}", hidden: true)
+        }
+    }
+    for i in [0, 1] {
+        let left = i * 640 - near
+        if left < 640 {
+            Sprite(image: "shore", x: start + left, y: 232, w: 640, h: 42,
+                pixels: shorePixels, palette: [sky[15], crest[4], crest[5]],
+                id: "shore-{i}", hidden: true)
+        }
+    }
+    Sprite(image: "water", x: start, y: 323, w: 640, h: 37,
+        pixels: ["0", "1", "1", "1", "2", "2", "3", "3", "4", "4"],
+        palette: waterColors[coast], id: "water", hidden: true)
+    for i in [0, 1] {
+        let left = i * 640 - tide
+        if left < 640 {
+            Sprite(image: "ripples", x: start + left, y: 328, w: 640, h: 12,
+                pixels: ripplePixels, palette: rippleColors[coast], id: "ripples-{i}", hidden: true)
+        }
+    }
+}
+// @end
+
+// @id coast-drift
+fn coastDrift(start: Num, speed: Num) -> Num for line sam.levels {
+    let distance = start * speed
+    distance - floor(distance / 640) * 640
+}
+// @end
+
+// @id sand
+view sand(i: Int, p: Ledge, scene: Int) for line sam.levels {
+    let coast = if scene == 1 || scene == 2 { scene } else { 0 }
+    let colors = sandColors[coast]
+    if p.floating {
+        Sprite(image: "shelf", x: p.x, y: p.top, w: p.width, h: 22,
+            pixels: shelfPixels, palette: colors, id: "land-{i}", hidden: true)
+    } else {
+        Sprite(image: "dune", x: p.x, y: p.top, w: p.width, h: 360 - p.top,
+            pixels: dunePixels, palette: colors, id: "land-{i}", hidden: true)
+        // Keep the sunlit edge the same thickness on low and tall dunes.
+        Sprite(image: "sand", x: p.x, y: p.top, w: p.width, h: min(14.0, 360 - p.top),
+            pixels: sandPixels, palette: colors, id: "sand-{i}", hidden: true)
+    }
+}
+// @end
+
+let skyColors = makeSkyColors()
+// @id sky-colors
+fn makeSkyColors() -> List<List<Color>> for line sam.levels {
+    [
+        [
+            #4bbfec, #50c1eb, #55c3ea, #5ac6e9, #60c9e7, #67cce6, #6fcfe5, #76d2e4,
+            #7dd5e1, #84d8df, #8bdadd, #92ddda, #9de1d9, #70c4c5, #479bab, #e5ad61
+        ],
+        [
+            #51b4dc, #55b8dc, #5bbcdb, #61c0db, #67c4db, #6ec8db, #75ccda, #7ed0d9,
+            #86d4d8, #90d8d7, #9bdbd6, #a6ded4, #b2e2d2, #80bfb0, #519990, #e4b56c
+        ],
+        [
+            #9285b8, #9e88ba, #aa8aba, #b78eba, #c293b6, #ce99b3, #d99eae, #e5a4a8,
+            #eeac9f, #f4b49d, #f8bb9a, #fbc196, #ffc894, #c5899a, #907694, #e99468
+        ]
+    ]
+}
+// @end
+
+let sunColors = makeSunColors()
+// @id sun-colors
+fn makeSunColors() -> List<List<Color>> for line sam.levels {
+    [
+        [#fff9d7, #ffedaf, #ffe499],
+        [#fffad7, #fff1b9, #ffe4a6],
+        [#fff1b7, #ffdd91, #ffd096]
+    ]
+}
+// @end
+
+let sunPixels = makeSunPixels()
+// @id sun-pixels
+fn makeSunPixels() -> List<Text> for line sam.levels {
+    [
+        ".......22222222.......",
+        ".....221110011122.....",
+        "....21100000000112....",
+        "...2100000000000012...",
+        "..210000000000000012..",
+        ".21000000000000000012.",
+        ".21000000000000000012.",
+        "2100000000000000000012",
+        "2100000000000000000012",
+        "2100000000000000000012",
+        "2000000000000000000002",
+        "2000000000000000000002",
+        "2100000000000000000012",
+        "2100000000000000000012",
+        "2100000000000000000012",
+        ".21000000000000000012.",
+        ".21000000000000000012.",
+        "..210000000000000012..",
+        "...2100000000000012...",
+        "....21100000000112....",
+        ".....221110011122.....",
+        ".......22222222......."
+    ]
+}
+// @end
+
+let cloudColors = makeCloudColors()
+// @id cloud-colors
+fn makeCloudColors() -> List<List<Color>> for line sam.levels {
+    [
+        [#ffffff, #edfcff, #cff3f3],
+        [#fffdf3, #effbf5, #d5f2e4],
+        [#ffd3bb, #ffdbbc, #ffa897]
+    ]
+}
+// @end
+
+let cloudPixels = makeCloudPixels()
+// @id cloud-pixels
+fn makeCloudPixels() -> List<Text> for line sam.levels {
+    [
+        ".......111........",
+        "......10001.......",
+        "..1111000001111...",
+        ".100000000000001..",
+        "10000000000000001.",
+        "100000000000000001",
+        "..22222222222222.."
+    ]
+}
+// @end
+
+let crestColors = makeCrestColors()
+// @id crest-colors
+fn makeCrestColors() -> List<List<Color>> for line sam.levels {
+    [
+        [#c1e7d1, #97d9c9, #6ac6c1, #57b0ba, #ffde91, #f8c574],
+        [#dce9bc, #a9d5b7, #a1d3a9, #70b393, #ffe197, #f7ce7d],
+        [#ffbb9f, #e8a0a0, #d899a5, #af88a1, #ffd58f, #ffa874]
+    ]
+}
+// @end
+
+let headlandPixels = makeHeadlandPixels()
+// @id headland-pixels
+fn makeHeadlandPixels() -> List<Text> for line sam.levels {
+    [
+        "..................................1111111.......................",
+        ".....11111.....................2200000001111.........1111111....",
+        "..22000001111......1111111...20000000000000111....2200000001111.",
+        "1100000000001112220000000112000000000000000001112000000000000011",
+        "0000000000002200000000000000000000000000000000200000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000000"
+    ]
+}
+// @end
+
+let ridgePixels = makeRidgePixels()
+// @id ridge-pixels
+fn makeRidgePixels() -> List<Text> for line sam.levels {
+    [
+        "............................................11111...............",
+        ".................11111....................200000111.......11111.",
+        "1...1111111...22000001111.....11111.....2000000000111...20000011",
+        "1110000000112000000000001122200000111220000000000000112000000000",
+        "0011100000000000000000000020000000001100000000000000200000000000",
+        "0000000000000000000000000000000000000000000000000000000000000000"
+    ]
+}
+// @end
+
+let shorePixels = makeShorePixels()
+// @id shore-pixels
+fn makeShorePixels() -> List<Text> for line sam.levels {
+    [
+        ".....................................11111......................",
+        "1111..................11111........200000111.......11111.......1",
+        "000111....11111.....200000111....2000000000111...200000111...200",
+        "0000011220000011122000000000111200000000000001120000000001110000",
+        "0000002000000000200000000000000000000000000000000000000000011000",
+        "0000000000000000000000000000000000000000000000000000000000000000"
+    ]
+}
+// @end
+
+let waterColors = makeWaterColors()
+// @id water-colors
+fn makeWaterColors() -> List<List<Color>> for line sam.levels {
+    [
+        [#91ded4, #3a9ab3, #34889f, #2c7391, #225678],
+        [#94dace, #419da7, #32899c, #286d8b, #245878],
+        [#ffaca0, #b07491, #88678c, #655987, #474775]
+    ]
+}
+// @end
+
+let rippleColors = makeRippleColors()
+// @id ripple-colors
+fn makeRippleColors() -> List<List<Color>> for line sam.levels {
+    [
+        [#39819c, #5bb3c8, #93e0dc],
+        [#4b99a5, #6fbdcb, #a6e3da],
+        [#876596, #c182a0, #ffb6a4]
+    ]
+}
+// @end
+
+let ripplePixels = makeRipplePixels()
+// @id ripple-pixels
+fn makeRipplePixels() -> List<Text> for line sam.levels {
+    [
+        "..22.............2..........22.........2........2.......22......",
+        ".........11..........11.........1.................11..........1.",
+        "....1...........1.........1.........11......1............1......",
+        "............0.........0........0..........0..........0.........."
+    ]
+}
+// @end
+
+let palmColors = makePalmColors()
+// @id palm-colors
+fn makePalmColors() -> List<List<Color>> for line sam.levels {
+    [
+        [#479bab, #62b3b4, #439aaa, #4091a2],
+        [#519990, #7fbeb0, #559c93, #4e928c],
+        [#907694, #bd8da0, #927491, #8a7092]
+    ]
+}
+// @end
+
+let palmPixels = makePalmPixels()
+// @id palm-pixels
+fn makePalmPixels() -> List<Text> for line sam.levels {
+    [
+        ".........2222............",
+        ".......1223331....1221...",
+        "......12...2331.1133321..",
+        "............2311332..22..",
+        "...112222222233222221....",
+        "..12233333223333233321...",
+        ".123...22332333333..322..",
+        ".2....223..232..233..332.",
+        ".....232..232....23....2.",
+        ".....22...22.....232.....",
+        "....23...22.......22.....",
+        "....2....22.......2......",
+        "........122..............",
+        "........123..............",
+        "........123..............",
+        "........122..............",
+        ".......122...............",
+        ".......123...............",
+        ".......123...............",
+        ".......122...............",
+        "......1222...............",
+        "......1223...............",
+        "......1223..............."
+    ]
+}
+// @end
+
+let millPixels = makeMillPixels()
+// @id mill-pixels
+fn makeMillPixels() -> List<Text> for line sam.levels {
+    [
+        ".....00.....",
+        "....0110....",
+        "...011120...",
+        "..01112220..",
+        ".0111122220.",
+        "022222222220",
+        ".0333333440.",
+        "..05555540..",
+        "..03555540..",
+        "..03300540..",
+        "..03300540..",
+        ".0333335540.",
+        ".0333335540.",
+        ".0330035540.",
+        ".0300005540.",
+        ".0300005540.",
+        "003000055400"
+    ]
+}
+// @end
+
+let millSails = makeMillSails()
+// @id mill-sails
+fn makeMillSails() -> List<List<Text>> for line sam.levels {
+    [
+        [
+            ".........022.......",
+            ".........022.......",
+            ".........022.......",
+            ".........022.......",
+            ".........022.......",
+            ".........02........",
+            ".........0.........",
+            "22222....0.........",
+            "222222..000........",
+            "0000000003000000000",
+            "........000..222222",
+            ".........0....22222",
+            ".........0.........",
+            "........20.........",
+            ".......220.........",
+            ".......220.........",
+            ".......220.........",
+            ".......220.........",
+            ".......220........."
+        ],
+        [
+            "...........0.......",
+            "...........022.....",
+            "...........021.....",
+            "..........0021.....",
+            "..........0221.....",
+            ".2111.....022......",
+            ".22222....01.......",
+            "0000221..00........",
+            "...00000000........",
+            ".......00300.......",
+            "........00000000...",
+            "........00..1220000",
+            ".......10....22222.",
+            "......220.....1112.",
+            ".....1220..........",
+            ".....1200..........",
+            ".....120...........",
+            ".....220...........",
+            ".......0..........."
+        ],
+        [
+            "...................",
+            ".............0.....",
+            ".............022...",
+            "..21........0021...",
+            "..2221......022....",
+            ".000222....0021....",
+            "...0002...0022.....",
+            ".....00...0........",
+            "......00000........",
+            "........030........",
+            "........00000......",
+            "........0...00.....",
+            ".....2200...2000...",
+            "....1200....222000.",
+            "....220......1222..",
+            "...1200........12..",
+            "...220.............",
+            ".....0.............",
+            "..................."
+        ],
+        [
+            "...................",
+            "....1..............",
+            "...221.............",
+            "...0221........02..",
+            "....0221......0221.",
+            ".....022.....0221..",
+            "......01....0221...",
+            ".......0...0121....",
+            "........000........",
+            "........030........",
+            "........000........",
+            "....1210...0.......",
+            "...1220....10......",
+            "..1220.....220.....",
+            ".1220......1220....",
+            "..20........1220...",
+            ".............122...",
+            "..............1....",
+            "..................."
+        ],
+        [
+            "...................",
+            ".....021...........",
+            ".....022...........",
+            ".....0021..........",
+            "......022..........",
+            "......002......000.",
+            ".......01....00022.",
+            "........0...002221.",
+            "........00001221...",
+            "........030........",
+            "...12210000........",
+            ".122200...0........",
+            ".22000....10.......",
+            ".000......200......",
+            "..........220......",
+            "..........1200.....",
+            "...........220.....",
+            "...........120.....",
+            "..................."
+        ],
+        [
+            ".......021.........",
+            ".......021.........",
+            ".......022.........",
+            ".......0021........",
+            ".......0021........",
+            "........02.........",
+            "........0..........",
+            "........00....00000",
+            "...11...00000000222",
+            "112222.00300.222211",
+            "22200000000...11...",
+            "00000....00........",
+            "..........0........",
+            ".........20........",
+            "........1200.......",
+            "........1200.......",
+            ".........220.......",
+            ".........120.......",
+            ".........120......."
+        ]
+    ]
+}
+// @end
+
+let sandColors = makeSandColors()
+// @id sand-colors
+fn makeSandColors() -> List<List<Color>> for line sam.levels {
+    [
+        [#fff7cd, #ffde83, #eb994b, #e38d46, #d57e43, #ffc15e, #954d3d, #f2a55a],
+        [#fff9d6, #ffe087, #e69c50, #de8c47, #d38147, #ffc666, #8f4f3f, #eda95c],
+        [#fff3c8, #ffd17a, #e78b4c, #dd7d49, #d07147, #ffb65d, #824958, #ee965b]
+    ]
+}
+// @end
+
+let shelfPixels = makeShelfPixels()
+// @id shelf-pixels
+fn makeShelfPixels() -> List<Text> for line sam.levels {
+    [
+        "000000000000000000000000",
+        "111111111111111111111111",
+        "551115555511155511111555",
+        "255552225555552255555552",
+        "322222222232222222222223",
+        "432223322222222332222334",
+        "443333333433333333443344",
+        "666666666666666666666666"
+    ]
+}
+// @end
+
+let dunePixels = makeDunePixels()
+// @id dune-pixels
+fn makeDunePixels() -> List<Text> for line sam.levels {
+    [
+        "222222222222222223",
+        "222272222222222223",
+        "222222222222277723",
+        "322222772222222223",
+        "333322222222233333",
+        "444444444444444444"
+    ]
+}
+// @end
+
+let sandPixels = makeSandPixels()
+// @id sand-pixels
+fn makeSandPixels() -> List<Text> for line sam.levels {
+    [
+        "0000000000000000000000000000",
+        "1111111111111111111111111111",
+        "5511155511155551115511151115",
+        "2555222255522222552222555522"
+    ]
+}
+// @end

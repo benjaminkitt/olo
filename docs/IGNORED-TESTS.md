@@ -4,9 +4,10 @@ The workspace's tests marked `#[ignore]`: the ones that read or change
 this machine, time something, need sample files, or make fixtures. Each
 row says how to run it without touching the person's session, and how
 it went last (2026-11-08, release builds on the ThinkPad P1 Gen 9,
-after the whole workspace's 1,546 other tests passed). Run one with
-`cargo test --release -p CRATE [--lib|--test T] -- --ignored --nocapture
---exact PATH`, with what its row says set.
+after the whole workspace's 1,546 other tests passed). Set up the
+environment described in the row, then run
+`jato dev test -p CRATE [--lib|--test T] -- --ignored --nocapture --exact PATH`.
+For measurements, add `--profile release` before `-p`.
 
 Tests that prove a race by repetition or real concurrency are not here:
 they are marked `#[ignore = "race: …"]` and run with
@@ -21,10 +22,10 @@ Ways in that keep the person's session out of it:
 - **Private keyring** (`tools/dev/private-keyring start`, a fresh one
   per group: tests leave items behind): a bus of its own with its own
   GNOME Keyring, never theirs.
-- **PipeWire sandbox** (`tools/dev/pw-sandbox DIR start`, then the
-  built test binary run under its `env`: it sets HOME, so cargo can't
-  run inside it): a sound server of its own, nothing of theirs heard or
-  changed.
+- **PipeWire sandbox.** Build the test first with
+  `jato dev test -p CRATE --no-run`. Start a private sound server with
+  `tools/dev/pw-sandbox DIR start` and run the reported binary under
+  the sandbox's `env`. It changes `HOME`, which hides the Rust toolchain.
 - **Stand-ins**: `crates/system/examples/fake-readers.rs` for fprintd
   and olo-faced on a private bus (`OLO_FPRINT_BUS`, debug builds); a
   PAM service of the test's own (`OLO_PAM_CONFDIR`/`OLO_PAM_SERVICE`,
@@ -41,7 +42,7 @@ Ways in that keep the person's session out of it:
 
 | Test | How | 2026-11-08 |
 |---|---|---|
-| `color::tests::the_gpu_converts_as_the_cpu_does` | as is, on purpose: it opens the GPU's render node and draws on it (it ran with every `cargo test -p app_server` until 2026-11-20) | not run since it was set aside |
+| `color::tests::the_gpu_converts_as_the_cpu_does` | as is, on purpose: it opens the GPU's render node and draws on it (it ran with every app_server test run until 2026-11-20) | not run since it was set aside |
 | `color::tests::gpu_cost` | as is | pass: 0.596 ms plain, 0.735 P3, 1.543 HDR (HACKING: 0.618, 0.705, 1.53) |
 | `headless::gpu_timing::gpu_upload_timing` | as is | pass: a full frame's commands 0.708 ms median |
 | `rescue::tests::rescue_cost` | as is | pass: 1.47 ns a key, 0.32 ns the check (HACKING: 1.4, 0.32) |
@@ -61,8 +62,8 @@ In a test guest, load the `vkms` module and identify its card under
 which enables Olo's lock tracing.
 
 ```sh
-OLO_TEST_DRM_CARD=/dev/dri/card1 jato test -p smithay --features backend_drm \
-    --test drm_atomic -- --ignored --exact atomic_modeset_can_flip_and_clear
+OLO_TEST_DRM_CARD=/dev/dri/card1 jato dev test --cargo-profile -p smithay --features backend_drm \
+    --test drm_atomic -- --ignored --nocapture --exact atomic_modeset_can_flip_and_clear
 ```
 
 If you build with `--no-run` on the host, copy the test executable to the

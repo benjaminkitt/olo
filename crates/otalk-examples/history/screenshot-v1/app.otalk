@@ -1,0 +1,79 @@
+app Screenshot {
+    title "Screenshot (otalk)"
+    icon "screenshot"
+    width 580
+    height 304
+
+    keep active = false "Capture the active window"
+    keep border = true "Include the window border"
+    keep pointer = false "Include the mouse pointer"
+    keep delay = "0" "Seconds to wait before capture"
+    keep format = 0 "Image format"
+    state filename = ""
+    state proposal = ""
+    state busy = false
+
+    on updated for line screenshot.preview {
+        busy = false
+    }
+
+    action changed(text: Text) for lines screenshot.preview, screenshot.save {
+        let result: Capture? = from_text(text)
+        if let shot = result {
+            busy = shot.busy
+            if shot.filename != "" && shot.filename != proposal {
+                if filename == "" || filename == proposal { filename = shot.filename }
+                proposal = shot.filename
+            }
+        }
+    }
+
+    view for lines screenshot.options, screenshot.save, screenshot.preview {
+        let seconds = delay.trim().int ?? -1
+        Panel(density: .compact) {
+            Split(balance: .even) {
+                CapturePreview(window: active, border: border, pointer: pointer, delay: seconds,
+                    filename: filename, format: format, name: "Last screenshot", id: "preview",
+                    change: text => changed(text))
+                Form(labels: .beside, density: .compact, id: "settings", name: "Screenshot settings") {
+                    Check(active, label: "Capture active window", id: "active", disabled: busy, change: on => active = on)
+                    Check(border, label: "Include window border", id: "border", disabled: busy || !active, change: on => border = on)
+                    Check(pointer, label: "Include mouse pointer", id: "pointer", disabled: busy, change: on => pointer = on)
+                    Labeled("Delay:", id: "delay-label") {
+                        Field(delay, name: "Delay", id: "delay", disabled: busy, change: text => delay = text)
+                        Text("seconds", id: "seconds")
+                    }
+                    if seconds < 0 || seconds > 60 {
+                        Problem("Enter a delay from 0 to 60 seconds.", id: "range")
+                    }
+                    Line()
+                    Labeled("Name:", id: "name-label") {
+                        Field(filename, name: "Name", id: "filename", disabled: busy, change: text => filename = text)
+                        if filename.trim().starts_with(".") || filename.contains("/") {
+                            Problem("Use a name without a leading dot or a slash.", id: "invalid-name")
+                        }
+                    }
+                    Labeled("Save as:", id: "format-label") {
+                        Choices(["PNG image", "JPEG image", "BMP image", "TIFF image", "WebP image"],
+                            format, name: "Save as", id: "format", presentation: .menu, disabled: busy, change: i => format = i)
+                    }
+                    Labeled("Save in:", id: "folder-label") {
+                        CaptureDestination(id: "folder", name: "Save in")
+                    }
+                }
+            }
+            CaptureActions(id: "actions", name: "Screenshot actions")
+        }
+    }
+}
+
+record Capture {
+    filename: Text
+    busy: Bool
+    loaded: Bool
+    width: Int
+    height: Int
+    status: Text
+    saved: Bool
+    recorded: Bool
+}

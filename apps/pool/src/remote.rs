@@ -62,10 +62,19 @@ const UNIT: &str = "olo-pool.service";
 /// can't hand over yet: it was left running, on its own program.
 pub const DEFERRED: u32 = 6;
 
-/// How many times [`service_script`] asks a pool it started whether it runs, a quarter of a
-/// second apart: a minute and what the asking takes, which has no limit here, since a busy
-/// host took more than ten seconds to start one.
-const START_ASKS: u32 = 240;
+/// How long [`service_script`] waits for a pool it started to answer, in seconds of the host's
+/// clock, the askings included: a busy host took more than ten to start one.
+const START_WITHIN: u32 = 75;
+
+/// How long [`service_script`] waits to hear whether a pool runs there, in seconds.
+const RUNS_WITHIN: u32 = 30;
+
+/// How long [`service_script`] waits for the running pool to hand over, in seconds: longer than
+/// `ctl` itself waits, so that `ctl` ends first and says why.
+const HANDS_OVER_WITHIN: u64 = host::ASKED_WITHIN.as_secs() + 10;
+
+/// Allow for all three waits, the account check, systemd and the kill grace periods.
+const SERVICE_WITHIN: Duration = Duration::from_secs(RUNS_WITHIN as u64 + HANDS_OVER_WITHIN + START_WITHIN as u64 + 120);
 
 /// How a host's account is reached: commands run there as that account.
 pub trait Reach: Clone + Send + Sync + 'static {
@@ -282,12 +291,13 @@ pub fn check_account_program(candidate: &str, role: &[u8]) -> String {
     let word = shell_word(std::str::from_utf8(role).unwrap().trim_end());
     let why = shell_word(olo_token_pool::replacement::INCOMPATIBLE);
     format!(
-        r#"cfg="${{XDG_CONFIG_HOME:-$HOME/.config}}/olo"
+        r#"command -v timeout >/dev/null 2>&1 || {{ echo 'timeout: command not found' >&2; exit 127; }}
+cfg="${{XDG_CONFIG_HOME:-$HOME/.config}}/olo"
 clients="$cfg/pool-clients.json"
 if [ -e "$cfg/pool.accounts" ] || [ -L "$cfg/pool.accounts" ] || [ -L "$clients" ] ||
    {{ [ -d "$cfg" ] && [ ! -x "$cfg" ]; }} ||
    {{ [ -e "$clients" ] && {{ [ ! -f "$clients" ] || [ ! -r "$clients" ] || grep -q '"accounts_required"' "$clients" || [ "$?" -ne 1 ]; }}; }}; then
-  if ! word=$(timeout 10 {candidate} --account-pool-revision) || [ "$word" != {word} ]; then
+  if ! word=$(timeout -k 1 9 {candidate} --account-pool-revision) || [ "$word" != {word} ]; then
     echo {why}
     exit 8
   fi
@@ -302,7 +312,14 @@ fi"#
 /// (`{"do":"upgrade"}`): nothing under way is cut, and the service isn't
 /// restarted. If handover is deferred or fails for any reason while the
 /// pool is running, the previous symlink is restored and the running pool
-/// is left untouched — never stopped or restarted.
+/// is left untouched. The new ctl asks the old service for its status.
+/// Only a missing listener permits a fresh start. A timeout or a lost
+/// reply leaves the link alone and exits with 7. A previous build can
+/// still be starting at that point. Only the candidate's own executable
+/// answering on the socket permits the caller to prune older builds.
+///
+/// It ends the shell it runs in, and sets variables there: a caller with
+/// more to do, or a trap, runs it in a subshell.
 ///
 /// Its ports are the pool's own (`gateway::PORT`, `intercept::PORT`) unless
 /// another account's pool on the same machine has them (a host shared by
@@ -313,13 +330,26 @@ fi"#
 pub fn service_script(name: &str) -> String {
     let (gateway, proxy) = (olo_token_pool::gateway::PORT, olo_token_pool::intercept::PORT);
     let quoted_name = shell_word(name);
+    let probe = shell_word(host::OWNER_PROBE);
+    let ready = shell_word(host::READY_PROBE);
+    // Reserve the final second of each budget for SIGKILL, including
+    // the last status request before the startup deadline.
+    let probe_wait = RUNS_WITHIN - 1;
+    let handover_wait = HANDS_OVER_WITHIN - 1;
     let check = check_account_program(&format!(r#""$d"/{quoted_name}"#), olo_token_pool::replacement::ACCOUNT_HOST);
     format!(
         "set -e; d=\"$HOME\"/{DIR}; \
              {check}; \
              prev=$(readlink \"$d/olo-pool-host\" 2> /dev/null || true); \
-             own=0; if [ -x \"$d/olo-pool-host\" ] && echo '{{\"do\":\"status\"}}' | \"$d/olo-pool-host\" ctl > /dev/null 2>&1; then own=1; fi; \
+             kept() {{ echo \"The running Token Manager could not hand over (left running): ${{1:-no answer}}\"; exit 7; }}; \
+             owner=$(echo {probe} | timeout -k 1 {probe_wait} \"$d\"/{quoted_name} ctl 2>/dev/null) || kept; \
+             case \"$owner\" in \
+               '{{\"running\":true}}') [ -n \"$prev\" ] || kept; own=1 ;; \
+               '{{\"running\":false}}') own=0 ;; \
+               *) kept ;; \
+             esac; \
              ln -sfn {quoted_name} \"$d/olo-pool-host\"; \
+             restore() {{ if [ -n \"$prev\" ] && [ \"$(readlink \"$d/olo-pool-host\")\" = {quoted_name} ]; then ln -sfn \"$prev\" \"$d/olo-pool-host\"; fi; }}; \
              taken() {{ awk -v p=\"$1\" 'BEGIN {{ h = sprintf(\"%04X\", p) }} $4 == \"0A\" && toupper(substr($2, length($2) - 3)) == h {{ f = 1 }} END {{ exit !f }}' /proc/net/tcp /proc/net/tcp6 2> /dev/null; }}; \
              gp=; pp=; \
              if [ -f \"$d/ports\" ]; then read -r gp pp < \"$d/ports\" || true; \
@@ -329,25 +359,68 @@ pub fn service_script(name: &str) -> String {
              ports=; if [ -n \"$gp\" ] && [ -n \"$pp\" ]; then export OLO_POOL_PORT=$gp OLO_POOL_PROXY_PORT=$pp; ports=\"Environment=OLO_POOL_PORT=$gp\\nEnvironment=OLO_POOL_PROXY_PORT=$pp\\n\"; fi; \
              up=0; \
              if [ $own = 1 ]; then \
-               out=$(echo '{{\"do\":\"upgrade\"}}' | \"$d/olo-pool-host\" ctl 2>&1 || true); \
-               if echo \"$out\" | grep -q '\"upgrading\"'; then up=1; \
+               if out=$(echo '{{\"do\":\"upgrade\"}}' | timeout -k 1 {handover_wait} \"$d/olo-pool-host\" ctl 2>&1) && echo \"$out\" | grep -q '\"upgrading\"[[:space:]]*:[[:space:]]*true'; then up=1; \
                else \
-                 if [ -n \"$prev\" ]; then ln -sfn \"$prev\" \"$d/olo-pool-host\"; fi; \
+                 restore; \
                  if echo \"$out\" | grep -q '\"deferred\"'; then echo 'A reset credit is being claimed there: try again in a minute.'; exit {DEFERRED}; fi; \
-                 why=$(printf '%s\\n' \"$out\" | tail -n 1); \
-                 echo \"The running Token Manager could not hand over (left running): ${{why:-no answer}}\"; exit 7; \
+                 kept \"$(printf '%s\\n' \"$out\" | tail -n 1)\"; \
                fi; \
              fi; \
              export XDG_RUNTIME_DIR=\"${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}\"; \
              if command -v systemctl > /dev/null 2>&1 && systemctl --user show-environment > /dev/null 2>&1; then \
                u=\"${{XDG_CONFIG_HOME:-$HOME/.config}}/systemd/user\"; mkdir -p \"$u\"; \
                printf \"[Unit]\\nDescription=Olo Token Manager\\n\\n[Service]\\n${{ports}}ExecStart=%s/olo-pool-host serve\\nRestart=on-failure\\nRestartSec=5\\n\\n[Install]\\nWantedBy=default.target\\n\" \"$d\" > \"$u/{UNIT}\"; \
-               systemctl --user daemon-reload; systemctl --user enable {UNIT} > /dev/null 2>&1 || true; [ $up = 1 ] || systemctl --user restart {UNIT}; \
+               systemctl --user daemon-reload; systemctl --user enable {UNIT} > /dev/null 2>&1 || true; [ $up = 1 ] || systemctl --user start {UNIT}; \
                loginctl enable-linger \"$(id -un)\" > /dev/null 2>&1 || true; \
              elif [ $up = 0 ]; then (setsid nohup \"$d/olo-pool-host\" serve > /dev/null 2>&1 &); fi; \
-             i=0; while [ $i -lt {START_ASKS} ]; do if echo '{{\"do\":\"status\"}}' | \"$d/olo-pool-host\" ctl > /dev/null 2>&1; then echo running; exit 0; fi; i=$((i + 1)); sleep 0.25; done; \
+             now() {{ IFS=' .' read -r s _ < /proc/uptime && echo $s; }}; by=$(($(now) + {START_WITHIN})); \
+             while at=$(now) && left=$((by - at - 1)) && [ $left -gt 0 ]; do \
+               if status=$(echo {ready} | timeout -k 1 $left \"$d\"/{quoted_name} ctl 2>/dev/null); then \
+                 if [ \"$status\" = '{{\"current\":true}}' ] && [ \"$(readlink \"$d/olo-pool-host\")\" = {quoted_name} ]; then echo running; exit 0; fi; \
+                 restore; kept 'the service did not confirm the new build'; \
+               else case $? in 124|137) break ;; esac; fi; sleep 0.25; \
+             done; \
              echo 'it did not start'; exit 5"
     )
+}
+
+/// The shell line that removes the builds from before the program `name`:
+/// files right in the pool's folder that the account may run, by a build's
+/// own name ([`program`]: 16 hex digits), put there more than ten minutes
+/// ago. Whatever else a person keeps there stays.
+pub fn remove_old_builds(name: &str) -> String {
+    let (id, name) = ("[0-9a-f]".repeat(16), shell_word(name));
+    format!("find \"$HOME\"/{DIR} -maxdepth 1 -type f -perm -100 -name 'olo-pool-host-{id}' ! -name {name} -mmin +10 -exec rm -f {{}} + 2> /dev/null || true")
+}
+
+/// A handover can outlast the short command timeout. Follow its output
+/// under one service deadline. EOF alone cannot tell us how the shell exited.
+async fn run_service(reach: &impl Reach, name: &str) -> Result<(bool, String), String> {
+    const EXIT: &str = "\nolo-pool-service:";
+    let script = format!("exec 2>&1\n(\n{}\n)\nprintf '{EXIT}%s\\n' \"$?\"", service_script(name));
+    let command = format!("sh -c {}", shell_word(&script));
+    let mut output = Vec::new();
+    let mut overflow = false;
+    let mut collect = |chunk: &[u8]| {
+        if chunk.len() > host::MOST_SAID - output.len() {
+            overflow = true;
+            return false;
+        }
+        output.extend_from_slice(chunk);
+        true
+    };
+    let done = tokio::time::timeout(SERVICE_WITHIN, reach.follow(&command, &mut collect)).await;
+    let output = String::from_utf8_lossy(&output);
+    if overflow {
+        return Err(olo_kit::words::tr("Token Manager there answered more than an answer is.").to_string());
+    }
+    if let Ok(Followed::Ended) = done
+        && let Some((said, code)) = output.strip_suffix('\n').and_then(|s| s.rsplit_once(EXIT))
+        && let Ok(code) = code.parse::<u8>()
+    {
+        return Ok((code == 0, said.to_owned()));
+    }
+    Err(olo_kit::words::tr("Token Manager there didn’t answer.").to_string())
 }
 
 /// The pool's program this Olo carries put on the host and its service
@@ -378,14 +451,14 @@ pub async fn install<R: Reach>(reach: &R) -> Result<(), String> {
             return Err(olo_kit::tr!("Token Manager couldn’t be put there: {}", last(&said)).to_string());
         }
     }
-    let (ok, said) = run(reach, &service_script(&name), None).await?;
+    let (ok, said) = run_service(reach, &name).await?;
     if !ok {
         return Err(olo_kit::tr!("Token Manager’s service couldn’t be started there: {}", last(&said)).to_string());
     }
     // (The programs from before, once the one in their place runs: never
     // the one a copy still finishing was started from before it has ended;
     // it is found again at the next update otherwise.)
-    let _ = run(reach, &format!("d=\"$HOME\"/{DIR}; find \"$d\" -type f -name 'olo-pool-host-*' ! -name {name} -mmin +10 -exec rm -f {{}} + 2> /dev/null || true"), None).await;
+    let _ = run(reach, &remove_old_builds(&name), None).await;
     Ok(())
 }
 
@@ -1161,6 +1234,160 @@ async fn watch<R: Reach>(reach: R, came: mpsc::UnboundedSender<Came>, no: u64) {
 mod tests {
     use super::*;
 
+    fn install_with_status(exit: Option<u8>) -> (Option<i32>, String, String, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = crate::test_dir::new("install-status-");
+        let home = root.path();
+        let bin = home.join("bin");
+        let pool = home.join(DIR);
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&pool).unwrap();
+        let tool = |p: std::path::PathBuf, body: &str| {
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        for name in ["ln", "mkdir", "readlink", "id", "awk", "sleep", "grep", "tail"] {
+            std::os::unix::fs::symlink(format!("/usr/bin/{name}"), bin.join(name)).unwrap();
+        }
+        tool(bin.join("systemctl"), r#"echo "$*" >> "$HOME/calls"; exit 0"#);
+        tool(bin.join("loginctl"), "exit 0");
+        tool(pool.join("old"), "exit 3");
+        tool(pool.join("new"), "exit 3");
+        std::os::unix::fs::symlink("old", pool.join("olo-pool-host")).unwrap();
+        if let Some(code) = exit {
+            tool(
+                bin.join("timeout"),
+                &format!(
+                    r#"echo "$*" >> "$HOME/calls"
+case "$*" in *new*ctl*) exit {code} ;; *) echo '{{"accounts":[]}}' ;; esac"#
+                ),
+            );
+        } else {
+            // Keep the old startup loop bounded in the missing-tool control.
+            std::fs::write(home.join("clock"), "100.00 0.00\n").unwrap();
+            std::fs::remove_file(bin.join("sleep")).unwrap();
+            tool(bin.join("sleep"), r#"echo '200.00 0.00' > "$HOME/clock""#);
+        }
+        let out =
+            std::process::Command::new("/bin/sh").env_clear().env("PATH", &bin).env("HOME", home).args(["-c", &service_script("new").replace("/proc/uptime", "\"$HOME/clock\"")]).output().unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr),
+            std::fs::read_to_string(home.join("calls")).unwrap_or_default(),
+            std::fs::read_link(pool.join("olo-pool-host")).unwrap(),
+        )
+    }
+
+    #[test]
+    fn setup_refuses_an_old_pool_that_binds_after_the_owner_probe() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = crate::test_dir::new("late-pool-");
+        let home = root.path();
+        let bin = home.join("bin");
+        let pool = home.join(DIR);
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&pool).unwrap();
+        let tool = |at: std::path::PathBuf, body: &str| {
+            std::fs::write(&at, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        let link = pool.join("olo-pool-host");
+        std::os::unix::fs::symlink("old", &link).unwrap();
+        // systemd has already launched the old image. Its socket becomes available
+        // only after the link changes and start returns on the already active unit.
+        tool(
+            bin.join("systemctl"),
+            r#"echo "$*" >> "$HOME/calls"
+if [ "$2" = start ]; then
+  [ "$(readlink "$HOME/.local/share/olo/pool/olo-pool-host")" = new ] || exit 1
+  echo old > "$HOME/owner"
+fi"#,
+        );
+        tool(bin.join("loginctl"), "exit 0");
+        tool(bin.join("sleep"), r#"echo '200.00 0.00' > "$HOME/clock""#);
+        tool(pool.join("old"), "exit 3");
+        tool(
+            pool.join("new"),
+            r#"read -r request
+echo "$request" >> "$HOME/calls"
+owner=
+if [ -f "$HOME/owner" ]; then read -r owner < "$HOME/owner"; fi
+case "$request" in
+  *if_running*) if [ -n "$owner" ]; then echo '{"running":true}'; else echo '{"running":false}'; fi ;;
+  *if_current*) if [ "$owner" = new ]; then echo '{"current":true}'; else echo '{"current":false}'; fi ;;
+  *status*) [ -n "$owner" ] && echo '{"accounts":[]}' ;;
+  *upgrade*) [ "$owner" = old ] || exit 1; echo new > "$HOME/owner"; echo '{"upgrading":true}' ;;
+  *) exit 1 ;;
+esac"#,
+        );
+        std::fs::write(home.join("clock"), "100.00 0.00\n").unwrap();
+        let script = format!("set -e\n(\n{}\n)\necho prune >> \"$HOME/calls\"", service_script("new").replace("/proc/uptime", "\"$HOME/clock\""));
+        let install = || std::process::Command::new("/bin/sh").env_clear().env("PATH", format!("{}:/usr/bin:/bin", bin.display())).env("HOME", home).args(["-c", &script]).output().unwrap();
+        let out = install();
+        let calls = std::fs::read_to_string(home.join("calls")).unwrap();
+        assert!(calls.contains("if_running") && calls.contains("--user start olo-pool.service") && home.join("owner").exists(), "{calls}");
+        assert!(!calls.contains("prune") && !calls.contains("restart") && !calls.contains("stop"), "{calls}");
+        assert_eq!(out.status.code(), Some(7), "{out:?}");
+        assert_eq!(std::fs::read_link(&link).unwrap(), std::path::Path::new("old"));
+
+        // On retry the old listener is visible. Let it hand over without a second start.
+        let retry = install();
+        assert!(retry.status.success(), "{retry:?}");
+        let calls = std::fs::read_to_string(home.join("calls")).unwrap();
+        assert_eq!(calls.matches("--user start ").count(), 1, "{calls}");
+        assert_eq!(calls.matches("upgrade").count(), 1, "{calls}");
+        assert_eq!(calls.matches("prune").count(), 1, "{calls}");
+        assert!(!calls.contains("restart") && !calls.contains("stop"), "{calls}");
+        assert_eq!(std::fs::read_link(link).unwrap(), std::path::Path::new("new"));
+    }
+
+    #[test]
+    fn setup_an_unknown_status_never_restarts_the_pool() {
+        for code in [3, 1, 124, 137, 0] {
+            let (status, _, calls, link) = install_with_status(Some(code));
+            assert_eq!((status, link.as_path()), (Some(7), std::path::Path::new("old")), "{calls}");
+            assert!(!calls.contains("restart") && !calls.contains("daemon-reload"), "{calls}");
+            assert!(calls.contains(&format!("-k 1 {} ", RUNS_WITHIN - 1)) && calls.contains("/new ctl"), "{calls}");
+        }
+    }
+
+    #[test]
+    fn setup_missing_timeout_is_reported_before_the_link_changes() {
+        let (status, why, calls, link) = install_with_status(None);
+        assert!(why.contains("timeout") && !why.contains("it did not start"), "{why}");
+        assert_ne!(status, Some(0));
+        assert!(calls.is_empty(), "{calls}");
+        assert_eq!(link, std::path::Path::new("old"));
+    }
+
+    #[tokio::test]
+    async fn setup_waits_past_the_short_command_limit_for_the_service() {
+        #[derive(Clone)]
+        struct Host(Followed, &'static [u8]);
+        impl Reach for Host {
+            async fn command(&self, cmd: &str, _: Option<&[u8]>) -> Result<(bool, String), String> {
+                if cmd.contains("uname -sm") {
+                    Ok((true, format!("Linux x86_64\nolo-pool-host {}\n", host::VERSION)))
+                } else if cmd.contains("daemon-reload") {
+                    Err("the short command limit expired".into())
+                } else {
+                    Ok((true, String::new()))
+                }
+            }
+            async fn follow(&self, cmd: &str, chunk: &mut (dyn FnMut(&[u8]) -> bool + Send)) -> Followed {
+                assert!(cmd.contains("daemon-reload"));
+                chunk(b"running\n\nolo-pool-");
+                chunk(self.1);
+                self.0
+            }
+        }
+        install(&Host(Followed::Ended, b"service:0\n")).await.unwrap();
+        assert!(install(&Host(Followed::Broke, b"service:0\n")).await.is_err());
+        assert!(install(&Host(Followed::Ended, b"service:0")).await.is_err());
+        assert!(install(&Host(Followed::Ended, b"service:7\n")).await.is_err());
+        assert!(SERVICE_WITHIN > Duration::from_secs(u64::from(RUNS_WITHIN + START_WITHIN) + HANDS_OVER_WITHIN + 10));
+    }
+
     #[tokio::test]
     async fn only_a_complete_refusal_returns_the_sign_in_to_the_giver() {
         use std::sync::{
@@ -1277,21 +1504,20 @@ mod tests {
         let ctl_log = root.join("ctl.log");
         let sys_log = root.join("systemctl.log");
         let mode_file = root.join("upgrade-mode");
+        // An empty file means no listener. A number is the probe's exit code.
+        let silent = root.join("silent");
 
         // Stand-in systemctl and loginctl that never touch the real host's services.
         let fake_systemctl = bin_dir.join("systemctl");
-        std::fs::write(
-            &fake_systemctl,
-            format!(
-                "#!/bin/sh\necho \"$*\" >> {}\nfor a in \"$@\"; do [ \"$a\" = show-environment ] && exit 0; done\nexit 0\n",
-                shell_word(&sys_log.to_string_lossy())
-            ),
-        )
-        .unwrap();
+        std::fs::write(&fake_systemctl, format!("#!/bin/sh\necho \"$*\" >> {}\nexit 0\n", shell_word(&sys_log.to_string_lossy()))).unwrap();
         std::fs::set_permissions(&fake_systemctl, std::fs::Permissions::from_mode(0o755)).unwrap();
         let fake_loginctl = bin_dir.join("loginctl");
         std::fs::write(&fake_loginctl, "#!/bin/sh\nexit 0\n").unwrap();
         std::fs::set_permissions(&fake_loginctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let fake_timeout = bin_dir.join("timeout");
+        std::fs::write(&fake_timeout, format!("#!/bin/sh\nshift 3\n[ ! -s {0} ] || exit $(cat {0})\nexec \"$@\"\n", shell_word(&silent.to_string_lossy()))).unwrap();
+        std::fs::set_permissions(&fake_timeout, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         // Stand-in olo-pool-host binary logging every `ctl` line and returning
         // the upgrade reply chosen by `mode_file`.
@@ -1300,8 +1526,9 @@ mod tests {
             std::fs::write(
                 &p,
                 format!(
-                    "#!/bin/sh\nif [ \"$1\" = ctl ]; then\n  read -r line\n  echo \"{name}:$line\" >> {}\n  case \"$line\" in\n    *'\"status\"'*) echo '{{\"ok\":true,\"accounts\":[]}}'; exit 0 ;;\n    *'\"upgrade\"'*)\n      mode=$(cat {} 2>/dev/null || echo error)\n      case \"$mode\" in\n        upgrading) echo '{{\"ok\":true,\"upgrading\":true,\"pid\":42}}'; exit 0 ;;\n        deferred) echo '{{\"error\":\"claim in progress\",\"deferred\":true}}'; exit 0 ;;\n        *) echo '{{\"error\":\"the new version could not start\"}}'; exit 0 ;;\n      esac\n      ;;\n    *'\"stop\"'*) echo '{{\"stopping\":true}}'; exit 0 ;;\n  esac\nfi\nexit 0\n",
+                    "#!/bin/sh\nif [ \"$1\" = ctl ]; then\n  read -r line\n  echo \"{name}:$line\" >> {}\n  case \"$line\" in\n    *'\"if_running\"'*) if [ -e {} ]; then echo '{{\"running\":false}}'; else echo '{{\"running\":true}}'; fi ;;\n    *'\"if_current\"'*) echo '{{\"current\":true}}'; exit 0 ;;\n    *'\"status\"'*) echo '{{\"ok\":true,\"accounts\":[]}}'; exit 0 ;;\n    *'\"upgrade\"'*)\n      mode=$(cat {} 2>/dev/null || echo error)\n      case \"$mode\" in\n        upgrading) echo '{{\"ok\":true,\"upgrading\": true,\"pid\":42}}'; exit 0 ;;\n        deferred) echo '{{\"error\":\"claim in progress\",\"deferred\":true}}'; exit 0 ;;\n        *) echo '{{\"error\":\"the new version could not start\"}}'; exit 0 ;;\n      esac\n      ;;\n    *'\"stop\"'*) echo '{{\"stopping\":true}}'; exit 0 ;;\n  esac\nfi\nexit 0\n",
                     shell_word(&ctl_log.to_string_lossy()),
+                    shell_word(&silent.to_string_lossy()),
                     shell_word(&mode_file.to_string_lossy())
                 ),
             )
@@ -1358,6 +1585,29 @@ mod tests {
         let sys_seen = std::fs::read_to_string(&sys_log).unwrap();
         assert!(!sys_seen.contains("restart"), "handover must not restart systemd unit: {sys_seen}");
 
+        // 4. One that doesn't say whether it runs: nothing is changed, whatever ended the asking.
+        for ended in ["124", "125", "126", "127", "137"] {
+            std::fs::write(&silent, ended).unwrap();
+            let out = run_case("upgrading");
+            let said = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            let restarted = std::fs::read_to_string(&sys_log).unwrap().contains("restart");
+            let runs = std::fs::read_link(&link).unwrap().to_string_lossy().into_owned();
+            assert_eq!(
+                (out.status.code(), said.as_str(), restarted, runs.as_str()),
+                (Some(7), "The running Token Manager could not hand over (left running): no answer", false, "olo-pool-host-old"),
+                "the asking ended with {ended}"
+            );
+        }
+
+        // 5. None runs, and the program installed can't be run: the new one is started.
+        std::fs::write(&silent, "").unwrap();
+        std::fs::write(pool_dir.join("olo-pool-host-old"), b"\x7fELF\0").unwrap();
+        let out = run_case("upgrading");
+        assert!(out.status.success(), "stdout={} stderr={}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert_eq!(std::fs::read_link(&link).unwrap(), std::path::Path::new("olo-pool-host-new"));
+        assert!(std::fs::read_to_string(&sys_log).unwrap().contains("--user start olo-pool.service"));
+        make_pool_bin("olo-pool-host-old");
+
         // An older host can answer upgrade but cannot keep a pending change.
         let config = home.join(".config/olo");
         std::fs::create_dir_all(&config).unwrap();
@@ -1375,13 +1625,14 @@ mod tests {
     }
 
     /// On a busy host Token Manager took more than ten seconds to answer once started, and
-    /// Set Up failed with "it did not start" while it was starting.
+    /// Set Up failed with "it did not start" while it was starting. One that listens and never
+    /// answers was asked 240 times for up to 120 s each, eight hours in all.
     #[test]
-    fn a_pool_that_takes_a_minute_to_start_is_waited_for() {
+    fn a_pool_is_waited_for_a_minute_and_no_longer_whether_it_answers() {
         use std::os::unix::fs::PermissionsExt as _;
         let folder = crate::test_dir::new("slow-start-");
         let root = folder.path();
-        let (home, bin, slept) = (root.join("home"), root.join("bin"), root.join("slept"));
+        let (home, bin) = (root.join("home"), root.join("bin"));
         let program = |at: std::path::PathBuf, body: String| {
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
             std::fs::write(&at, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -1390,18 +1641,48 @@ mod tests {
         for quiet in ["systemctl", "loginctl"] {
             program(bin.join(quiet), "exit 0".into());
         }
-        // (No time passes: each sleep asked for is written down, and the pool answers after the
-        // two hundredth.)
-        program(bin.join("sleep"), format!("echo \"$1\" >> '{}'", slept.display()));
-        program(home.join(DIR).join("olo-pool-host-new"), format!("[ \"$1\" = ctl ] && [ \"$(grep -c . '{}' 2>/dev/null)\" -ge 200 ] && echo '{{\"accounts\":[]}}'", slept.display()));
-        let out = std::process::Command::new("sh")
-            .args(["-c", &service_script("olo-pool-host-new")])
-            .env_clear()
-            .env("HOME", &home)
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-            .output()
-            .unwrap();
-        assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stdout).trim()), (Some(0), "running"), "{out:?}");
+        // (The host's clock is the test's. A sleep moves it by 5 s, as on a host that busy, and an
+        // asking nobody answers by what it was given, or by the 120 s `ctl` gives up after.)
+        let (clock, stuck) = (root.join("uptime"), root.join("stuck"));
+        let on = |by: &str| format!("IFS=. read -r t _ < '{0}'; echo \"$((t + {by})).00 0.00\" > '{0}'", clock.display());
+        program(bin.join("sleep"), on("5"));
+        program(
+            bin.join("timeout"),
+            format!(
+                "k=$2; shift 2; n=$1; shift\nread -r request\ncase \"$request\" in *if_running*) echo '{{\"running\":false}}'; exit 0 ;; esac\nif [ -e '{}' ]; then {}; exit 137; fi\nexec \"$@\"",
+                stuck.display(),
+                on("n + k")
+            ),
+        );
+        let ran = |answers_at: u32| {
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::write(&clock, "1000.00 0.00\n").unwrap();
+            program(
+                home.join(DIR).join("olo-pool-host-new"),
+                format!(
+                    "[ \"$1\" = ctl ] || exit 1\nif [ -e '{}' ]; then {}; exit 1; fi\nIFS=. read -r t _ < '{}'; [ $t -ge {} ] && echo '{{\"current\":true}}'",
+                    stuck.display(),
+                    on("120"),
+                    clock.display(),
+                    1000 + answers_at
+                ),
+            );
+            let out = std::process::Command::new("sh")
+                .args(["-c", &service_script("olo-pool-host-new").replace("/proc/uptime", &format!("'{}'", clock.display()))])
+                .env_clear()
+                .env("HOME", &home)
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .output()
+                .unwrap();
+            let now = std::fs::read_to_string(&clock).unwrap();
+            let took = now.split('.').next().unwrap().parse::<u32>().unwrap() - 1000;
+            (out.status.code(), String::from_utf8_lossy(&out.stdout).trim().to_owned(), took)
+        };
+        assert_eq!(ran(60), (Some(0), "running".into(), 60));
+        let gave_up = |after: u32| (Some(5), "it did not start".to_owned(), after);
+        assert_eq!(ran(u32::MAX - 1000), gave_up(START_WITHIN), "one that never listens");
+        std::fs::write(&stuck, "").unwrap();
+        assert_eq!(ran(0), gave_up(START_WITHIN), "a hung request used the kill grace and left no time for another sleep");
     }
 
     #[test]

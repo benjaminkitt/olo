@@ -106,34 +106,46 @@ const INDEX_MOST: u64 = 1 << 20;
 
 const CONTEXTS: [(&str, &str); 6] = [("places", "Places"), ("mimetypes", "MimeTypes"), ("devices", "Devices"), ("apps", "Applications"), ("status", "Status"), ("actions", "Actions")];
 
+/// A set of icons published at the same sizes.
+struct Pictures<'a> {
+    sizes: &'a [u32],
+    contexts: &'a [(&'a str, &'a str)],
+    names: &'a [(&'a str, &'a str, &'a str)],
+}
+
 /// The theme's `index.theme` for look `look` and pointer `pointer`
 /// (`Appearance::pointer`): every size and context, and what it was
 /// written from (the look, Olo's data folder, the drawings as they are,
 /// the cursors' version and theme: it is written again only when one
 /// changes).
-fn index(look: &str, cursors: &str) -> String {
-    let dirs: Vec<String> = olo_xdg::ICON_SIZES.iter().flat_map(|px| CONTEXTS.iter().map(move |(c, _)| format!("{px}x{px}/{c}"))).collect();
+fn index(look: &str, cursors: &str, pictures: &[Pictures<'_>]) -> String {
+    let mut dirs = Vec::new();
+    let mut sections = String::new();
+    for set in pictures {
+        for px in set.sizes {
+            for (c, context) in set.contexts {
+                dirs.push(format!("{px}x{px}/{c}"));
+                sections.push_str(&format!("\n[{px}x{px}/{c}]\nSize={px}\nContext={context}\nType=Fixed\n"));
+            }
+        }
+    }
     // (Where Olo's pictures are, too: an install elsewhere is linked to
     // afresh.)
     let from = olo_xdg::data_dirs().first().map(|d| d.display().to_string()).unwrap_or_default();
-    let drawn = olo_xdg::own_icons_stamp(look, ICONS.iter().map(|(_, _, ours)| *ours));
-    let mut text = format!(
-        "[Icon Theme]\nName={THEME}\nComment=Olo's icons and pointer, written by Olo\nInherits=Adwaita,hicolor\nDirectories={}\nX-Olo-Look={look}\nX-Olo-Data={from}\nX-Olo-Drawn={drawn:x}\nX-Olo-Cursors={}\n",
-        dirs.join(","),
-        cursors
-    );
-    for px in olo_xdg::ICON_SIZES {
-        for (c, context) in CONTEXTS {
-            text.push_str(&format!("\n[{px}x{px}/{c}]\nSize={px}\nContext={context}\nType=Fixed\n"));
-        }
-    }
-    text
+    let drawn = olo_xdg::own_icons_stamp(look, pictures.iter().flat_map(|set| set.names).map(|(_, _, ours)| *ours));
+    format!(
+        "[Icon Theme]\nName={THEME}\nComment=Olo's icons and pointer, written by Olo\nInherits=Adwaita,hicolor\nDirectories={}\nX-Olo-Look={look}\nX-Olo-Data={from}\nX-Olo-Drawn={drawn:x}\nX-Olo-Cursors={cursors}\n{sections}",
+        dirs.join(",")
+    )
 }
 
 /// The cursor files chosen for this revision of a theme. A theme can
 /// gain or lose a cursor without changing its name.
 fn cursors_stamp(pointer: &crate::cursor::Look) -> String {
-    use std::{hash::{DefaultHasher, Hash as _, Hasher as _}, str::FromStr as _};
+    use std::{
+        hash::{DefaultHasher, Hash as _, Hasher as _},
+        str::FromStr as _,
+    };
 
     let version = crate::xcursor::VERSION;
     if pointer.theme.is_empty() {
@@ -152,12 +164,17 @@ fn cursors_stamp(pointer: &crate::cursor::Look) -> String {
 /// Write the theme under `icons` (`~/.local/share/icons`) for look
 /// `look` and pointer `pointer`, unless it is there as it would be.
 pub fn write(icons: &Path, look: &str, pointer: &crate::cursor::Look) -> io::Result<()> {
+    let all = Pictures { sizes: olo_xdg::ICON_SIZES, contexts: &CONTEXTS, names: ICONS };
+    write_theme(icons, look, pointer, &[all], crate::xcursor::write_cursors)
+}
+
+fn write_theme(icons: &Path, look: &str, pointer: &crate::cursor::Look, pictures: &[Pictures<'_>], write_cursors: impl FnOnce(&Path, &crate::cursor::Look) -> io::Result<()>) -> io::Result<()> {
     let dir = icons.join(THEME);
     std::fs::create_dir_all(icons)?;
     generated_dir(&dir)?;
     let index_path = dir.join("index.theme");
     let stamp = cursors_stamp(pointer);
-    let text = index(look, &stamp);
+    let text = index(look, &stamp, pictures);
     // (Only a regular file is read. A FIFO there would hold the toolkits'
     // thread, and no look would be published after it. Anything else
     // counts as no index, and the theme is written again in its place.)
@@ -168,22 +185,24 @@ pub fn write(icons: &Path, look: &str, pointer: &crate::cursor::Look) -> io::Res
     // The cursors only when they changed (they take drawing).
     let cursors = format!("X-Olo-Cursors={stamp}\n");
     if !before.contains(&cursors) || !dir.join("cursors").is_dir() {
-        crate::xcursor::write_cursors(&dir.join("cursors"), pointer)?;
+        write_cursors(&dir.join("cursors"), pointer)?;
     }
-    for px in olo_xdg::ICON_SIZES {
-        let size = dir.join(format!("{px}x{px}"));
-        generated_dir(&size)?;
-        for (context, _) in CONTEXTS {
-            generated_dir(&size.join(context))?;
-        }
-        // (One of Olo's icons goes by several names: rendered once.)
-        let mut rendered: std::collections::HashMap<&str, Option<Vec<u8>>> = std::collections::HashMap::new();
-        for (name, context, ours) in ICONS {
-            let file = size.join(context).join(format!("{name}.png"));
-            match rendered.entry(ours).or_insert_with(|| olo_xdg::render_own_icon(look, ours, *px).and_then(|img| img.to_png())) {
-                Some(png) => olo_xdg::replace_file(&file, png)?,
-                None => {
-                    let _ = std::fs::remove_file(&file);
+    for set in pictures {
+        for px in set.sizes {
+            let size = dir.join(format!("{px}x{px}"));
+            generated_dir(&size)?;
+            for (context, _) in set.contexts {
+                generated_dir(&size.join(context))?;
+            }
+            // (One of Olo's icons goes by several names: rendered once.)
+            let mut rendered: std::collections::HashMap<&str, Option<Vec<u8>>> = std::collections::HashMap::new();
+            for (name, context, ours) in set.names {
+                let file = size.join(context).join(format!("{name}.png"));
+                match rendered.entry(ours).or_insert_with(|| olo_xdg::render_own_icon(look, ours, *px).and_then(|img| img.to_png())) {
+                    Some(png) => olo_xdg::replace_file(&file, png)?,
+                    None => {
+                        let _ = std::fs::remove_file(&file);
+                    }
                 }
             }
         }
@@ -213,6 +232,30 @@ mod tests {
         }
     }
 
+    // Use the same writer for the two cursors these tests inspect.
+    // xcursor's own tests cover the full set and its aliases.
+    fn sample_cursors(dir: &Path, pointer: &crate::cursor::Look) -> io::Result<()> {
+        crate::xcursor::write_named_cursors(dir, pointer, &["default", "text"]).map(|_| ())
+    }
+
+    // The cursor and FIFO tests need the index and cursor files only.
+    fn publish_pointer(icons: &Path, pointer: &crate::cursor::Look) -> io::Result<()> {
+        write_theme(icons, olo_xdg::themes::CLASSIC, pointer, &[], sample_cursors)
+    }
+
+    fn write_sample(icons: &Path, look: &str) -> io::Result<()> {
+        // Publish the two files checked below, using the same
+        // names, drawings and directory descriptions as the full theme.
+        fn picture(name: &str, sizes: &'static [u32]) -> Pictures<'static> {
+            assert!(sizes.iter().all(|size| olo_xdg::ICON_SIZES.contains(size)), "missing icon size in {sizes:?}");
+            let icon = ICONS.iter().find(|icon| icon.0 == name).unwrap();
+            let context = CONTEXTS.iter().find(|c| c.0 == icon.1).unwrap();
+            Pictures { sizes, contexts: std::slice::from_ref(context), names: std::slice::from_ref(icon) }
+        }
+        let pictures = [picture("folder", &[48]), picture("utilities-terminal", &[256])];
+        write_theme(icons, look, &crate::cursor::Look::default(), &pictures, sample_cursors)
+    }
+
     #[test]
     fn the_published_theme_keeps_working_when_a_cursor_disappears() {
         let scratch = tempfile::tempdir().unwrap();
@@ -226,11 +269,11 @@ mod tests {
         std::fs::write(installed.join("text"), &fallback).unwrap();
         let text = root.join("Olo/cursors/text");
 
-        write(root, olo_xdg::themes::CLASSIC, &load()).unwrap();
+        publish_pointer(root, &load()).unwrap();
         assert_eq!(std::fs::read_link(&text).unwrap(), installed.join("text"));
 
         std::fs::remove_file(installed.join("text")).unwrap();
-        write(root, olo_xdg::themes::CLASSIC, &load()).unwrap();
+        publish_pointer(root, &load()).unwrap();
         assert_eq!(std::fs::read(&text).unwrap(), fallback);
         assert!(!text.is_symlink());
         assert_eq!(std::fs::read_link(root.join("Olo/cursors/default")).unwrap(), installed.join("default"));
@@ -252,7 +295,7 @@ mod tests {
             assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         }
         let (done, written) = std::sync::mpsc::channel();
-        std::thread::spawn(move || done.send(write(&dir, olo_xdg::themes::CLASSIC, &crate::cursor::Look::default()).map_err(|e| e.to_string())));
+        std::thread::spawn(move || done.send(publish_pointer(&dir, &crate::cursor::Look::default()).map_err(|e| e.to_string())));
         // (Only a broken write waits this long.)
         const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
         let result = written.recv_timeout(HANG_GUARD);
@@ -280,7 +323,7 @@ mod tests {
         std::fs::write(&old, "a picture").unwrap();
         std::os::unix::fs::symlink(&old, theme.join("48x48/places/folder.png")).unwrap();
         std::os::unix::fs::symlink(&old, theme.join("index.new")).unwrap();
-        write(dir, olo_xdg::themes::CLASSIC, &crate::cursor::Look::default()).unwrap();
+        write_sample(dir, olo_xdg::themes::CLASSIC).unwrap();
         assert_eq!(std::fs::read_to_string(&old).unwrap(), "a picture");
         // (A file named as the index's draft once was belongs to someone
         // else, and is left where it is.)
@@ -297,11 +340,11 @@ mod tests {
         assert!(theme.join("cursors/default").is_file());
         // As it would be: left alone.
         let written = std::fs::metadata(&file).unwrap().modified().unwrap();
-        write(dir, olo_xdg::themes::CLASSIC, &crate::cursor::Look::default()).unwrap();
+        write_sample(dir, olo_xdg::themes::CLASSIC).unwrap();
         assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), written);
         // Another look: the same drawings in its colours.
         let other = olo_xdg::themes::ICON_SETS.iter().find(|t| t.id != olo_xdg::themes::CLASSIC).unwrap().id;
-        write(dir, other, &crate::cursor::Look::default()).unwrap();
+        write_sample(dir, other).unwrap();
         assert!(std::fs::read_to_string(theme.join("index.theme")).unwrap().contains(&format!("X-Olo-Look={other}\n")));
         assert_ne!(std::fs::read(&file).unwrap(), classic, "{other}'s folder is the classic one");
         // A directory from another theme cannot become a destination.
@@ -310,7 +353,7 @@ mod tests {
         let size = theme.join("48x48");
         std::fs::rename(&size, dir.join("old-size")).unwrap();
         std::os::unix::fs::symlink(&outside, &size).unwrap();
-        assert!(write(dir, olo_xdg::themes::CLASSIC, &crate::cursor::Look::default()).is_err());
+        assert!(write_sample(dir, olo_xdg::themes::CLASSIC).is_err());
         assert_eq!(std::fs::read_dir(outside).unwrap().count(), 0);
     }
 }

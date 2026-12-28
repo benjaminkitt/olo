@@ -19,8 +19,8 @@ use std::{
 };
 
 use olo_kit::{
-    Bounds, Child, Cx, Element, FocusHandle, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Painter, ParentElement as _, PathBuilder, Pixels,
-    Point, RenderImage, ScrollHandle, SharedString, Styled as _, TextRun, TimerId, View, WindowCx, agent, canvas, div, icons, point, px, size,
+    Bounds, Child, Cx, Element, FocusHandle, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Painter, ParentElement as _,
+    PathBuilder, Pixels, Point, RenderImage, ScrollHandle, SharedString, Styled as _, TextRun, TimerId, View, WindowCx, agent, canvas, div, icons, point, px, size,
     style::{self, Align},
     theme,
     widgets::{Cell, Column, ColumnListView, ImageView, ListModel, ScrollView, TextField, TextFieldEvent, image_view, image_view::Rgba, text_field},
@@ -713,11 +713,19 @@ impl PreviewView {
         }
     }
 
-    /// The file the picture shown was read from, as it was then: what an
-    /// editor of it edits ([`crate::edit::Editor::of_shown`]). None for
-    /// anything else, or a picture not read from one file.
+    /// The file the displayed picture or video came from, as it was
+    /// when opened. A video may have changed since the initial lookup.
     pub fn shown_file(&self) -> Option<olo_kit_base::files::Identity> {
-        self.picture_source.map(|source| source.file())
+        match &self.body {
+            Some(Body::Media(media)) if media.video => media.source.as_ref()?.identity,
+            _ => self.picture_source.map(|source| source.file()),
+        }
+    }
+
+    /// The directory entry and the file read for this picture, together
+    /// from the load that supplied the displayed pixels.
+    pub fn shown_picture(&self) -> Option<(crate::edit::Leaf, olo_kit_base::files::Identity)> {
+        self.picture_source.map(|source| (source.leaf, source.file()))
     }
 
     /// What is shown, once loaded.
@@ -2805,7 +2813,15 @@ mod tests {
 
     /// A made-up file, shown from what the test gives the preview.
     fn made_up(name: &str) -> crate::Item {
-        crate::Item { path: std::path::PathBuf::from("/made/up").join(name), name: name.into(), is_dir: false, size: 1, modified: None, kind: files::kind_for_name(name, false, 0o644), icon: String::new() }
+        crate::Item {
+            path: std::path::PathBuf::from("/made/up").join(name),
+            name: name.into(),
+            is_dir: false,
+            size: 1,
+            modified: None,
+            kind: files::kind_for_name(name, false, 0o644),
+            icon: String::new(),
+        }
     }
 
     fn text(lines: impl Iterator<Item = String>) -> Body {

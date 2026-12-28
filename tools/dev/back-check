@@ -3,7 +3,7 @@
 
   back-check [--keep] [--shot FILE.png] [PATH-TO-olo-rex]
 
-(PATH-TO-olo-rex defaults to target/debug/olo-rex: `jato build -p olo-rex
+(PATH-TO-olo-rex defaults to the dev build of olo-rex: `tools/dev/dev-build -p olo-rex
 -p app_server`.)
 
 ⌘[ in Olo Rex Client was Previous Tab (its key was ⇧⌘[, which a terminal's
@@ -25,6 +25,7 @@ a session of three tabs, shown in Olo Rex Client. Then, as a person would:
 
 Exits 1 when a step shows another tab.
 """
+import runpy
 import importlib.machinery
 import importlib.util
 import json
@@ -46,7 +47,7 @@ SCRATCH = Path(f"/var/tmp/olo-back-check-{os.getpid()}")
 ARGS = sys.argv[1:]
 # (--shot FILE.png: the screen once the tabs are up.)
 SHOT = Path(ARGS[ARGS.index("--shot") + 1]).resolve() if "--shot" in ARGS else None
-PROGRAM = Path(next((a for i, a in enumerate(ARGS) if not a.startswith("--") and (i == 0 or ARGS[i - 1] != "--shot")), ROOT / "target/debug/olo-rex")).resolve()
+PROGRAM = Path(next((a for i, a in enumerate(ARGS) if not a.startswith("--") and (i == 0 or ARGS[i - 1] != "--shot")), runpy.run_path(ROOT / "tools/dev/dev-build")["bin_dir"]() / "olo-rex")).resolve()
 SHELL = "com.superlogical.terminal.shell"
 # evdev's codes: the command key (the keyboard profile a session starts
 # with is a Mac's), 1 and 3, [ and ]; the mouse's side buttons.

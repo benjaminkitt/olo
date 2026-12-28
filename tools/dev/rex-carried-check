@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """The helper Rex carries for this computer, out of a build's own output.
 
-  rex-carried-check [PROFILE-DIR]     (default: target/release)
+  rex-carried-check [PROFILE-DIR]     (defaults to release/ under CARGO_TARGET_DIR or target/)
 
 `apps/rex/build.rs` writes each host's helper beside the app's build
 output (`build/olo-rex-*/out/olo-rex-link-<machine>`), and the app embeds
@@ -26,7 +26,8 @@ import sys
 import time
 
 repo = Path(__file__).resolve().parent.parent.parent
-profile = Path(sys.argv[1] if len(sys.argv) > 1 else repo / "target/release").resolve()
+target = Path(os.environ.get("CARGO_TARGET_DIR", repo / "target"))
+profile = Path(sys.argv[1] if len(sys.argv) > 1 else target / "release").resolve()
 machine = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(os.uname().machine)
 if machine is None:
     sys.exit(f"rex-carried-check: this machine ({os.uname().machine}) isn't one Rex carries a helper for")

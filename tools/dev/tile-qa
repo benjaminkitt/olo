@@ -18,7 +18,7 @@ tiled nor floating.
     tile-qa NAME [--steps N] [--seed S] [--dense]
 
 NAME is a running tsession (`tsession start NAME 2560x1440,1920x1200
---scale 1 --home DIR`, apps from target/debug). --dense keeps it on one
+--scale 1 --home DIR`, apps from tsession's dev build). --dense keeps it on one
 workspace of one display, auto-tiled (turned on again when an arranging
 command turns it to Standard), for many tiles at once. A failure prints
 the step, what's wrong and the operations before it; the seed replays it.

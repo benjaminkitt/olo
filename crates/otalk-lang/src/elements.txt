@@ -1,0 +1,116 @@
+# every
+width: Num | Fixed width in points
+height: Num | Fixed height in points
+min_width: Num | Minimum width
+min_height: Num | Minimum height
+max_width: Num | Maximum width
+max_height: Num | Maximum height
+fill_width: Num | Fraction of available width, from 0 to 1
+fill_height: Num | Fraction of available height, from 0 to 1
+grow: Num | Share of remaining container space to claim
+shrink: Num | Set to 0 to keep full size when space is tight
+pad: Num | Inner padding on all sides
+pad_x: Num | Horizontal inner padding
+pad_y: Num | Vertical inner padding
+pad_top: Num | Top inner padding
+pad_bottom: Num | Bottom inner padding
+pad_left: Num | Left inner padding
+pad_right: Num | Right inner padding
+margin: Num | Outer margin on all sides
+margin_x: Num | Horizontal outer margin
+margin_y: Num | Vertical outer margin
+margin_top: Num | Top outer margin
+margin_bottom: Num | Bottom outer margin
+margin_left: Num | Left outer margin
+margin_right: Num | Right outer margin
+fill: Color | Background color
+hover: Color | Background color while hovered
+border: Color | Border color
+border_width: Num | Border thickness in points (default 1)
+clip: Bool | Clip overflowing children to this element's bounds
+away: Bool | Hide the control and keep its state, undo history and scroll position
+id: Text | Stable control identity within this window, independent of its translated label
+name: Text | Accessible name for checks, screen readers and agents (required when there is no visible label)
+value: Text | Value exposed to screen checks
+role: Text | Role for screen checks, such as "button", "tab", "link" or "heading"
+hidden: Bool | Hide decorative elements from checks and screen readers
+tip: Text | Tooltip shown on hover
+press: () -> Nothing | Called on click or keyboard activation
+double_press: () -> Nothing | Called on double-click
+disabled: Bool | Dims the element and disables interaction
+selected: Bool | Marks this element as selected among siblings
+context: List<Text> | Up to 32 menu labels. Each needs visible text, no control characters and at most 160 UTF-8 bytes.
+choose: (Int) -> Nothing | Receives the index of the selected `context` item, starting at zero.
+drag: Text | A value to drag within this window, from 1 to 1,024 UTF-8 bytes.
+drop: (Text) -> Nothing | Receives `drag` text from another control in the same window.
+
+# stack
+gap: Num | Spacing between children
+align: Align | Cross-axis alignment (rows usually want `.center`)
+justify: Justify | Main-axis distribution
+wrap: Bool | Wrap children onto new lines when out of horizontal space
+scroll: Bool | Enable vertical scrolling on overflow
+scroll_x: Bool | Enable horizontal scrolling on overflow (combine with `scroll` for both axes)
+
+# elements
+Column(..stack) { } | Vertical container
+Row(..stack) { } | Horizontal container
+Rows(count: Int, height: Num, row: (Int) -> View, bring: Int) | requires count height row | A list of fixed-height rows. A change to `bring` scrolls to that row.
+Table(rows: Int, columns: Int, cell: (Int, Int) -> View, row_height: Num, column_width: Num, widths: List<Num>, heights: List<Num>, heading: (Int) -> View, side: (Int) -> View, heading_height: Num, side_width: Num, pick: (CellPick) -> Nothing, bring_row: Int, bring_column: Int) | requires rows columns cell | A scrolling table. The kit asks `cell` for visible cells by row and column. Use `heading` and `side` for labels and `pick` for selections.
+Space() | Flexible spacer
+Line() | Thin divider
+Text(content: Text, size: Num, weight: Num, color: Color, align: Align, mono: Bool, lines: Int, digits: Bool, emphasis: Bool, style: TextStyle, subject: ItemSubject) | requires content | Text label. Use `emphasis` for bold text, `lines` to limit wrapping and `digits` to align numbers. Pick a native `style` from `.body`, `.heading`, `.caption`, `.title` or `.figure`. A title may name its subject for an accompanying Olo drawing.
+Rich() { } | A row of text spans
+Span(content: Text, size: Num, weight: Num, color: Color, align: Align, mono: Bool, lines: Int, digits: Bool) | requires content | Text in a Rich row
+Icon(icon: Text, size: Num) | requires icon | Use an Olo icon name such as "new-document", "todo-done" or "calendar". Run `otalk guide icons` for the names. A missing icon leaves its space blank.
+Button(label: Text, kind: ButtonKind, short: Text) | Use `.main` for the default action and `.destructive` for removal. In a Workspace, `.back` returns to a hidden list or document and `.navigate` switches to a navigator. Supply `short` if the label has a shorter equivalent.
+Check(on: Bool, label: Text, change: (Bool) -> Nothing) | requires on | Checkbox
+Switch(on: Bool, label: Text, change: (Bool) -> Nothing) | requires on | Toggle switch
+Choices(options: List<Text>, chosen: Int, change: (Int) -> Nothing, presentation: ChoiceStyle, subjects: List<ItemSubject>) | requires options chosen change | Select one option. The host switches between segments and a menu. Use presentation to suggest a style. Supply one subject per option to illustrate the current choice. The labels stay visible when space is short.
+Field(text: Text, hint: Text, change: (Text) -> Nothing, enter: () -> Nothing, many_lines: Bool, focus: Bool, size: Num, mono: Bool, bare: Bool, at_end: Bool, secret: Bool, search: Bool, path: Bool) | requires text | Give the field a name or a hint. Set `search` to include a Clear button. For a file name or path, pass the text first and set `path: true` to shorten the middle of a long value while a single-line field is idle.
+Editor(text: Text, hint: Text, change: (Text) -> Nothing, focus: Bool, size: Num, reveal: Int, reveal_id: Int) | requires text | Native editor. A change to `reveal_id` scrolls to paragraph `reveal`, counted from one.
+Slider(value: Num, from: Num, to: Num, step: Num, change: (Num) -> Nothing) | requires value | Range slider, from 0 to 1 by default
+Bar(share: Num, steps: Int, audio: Bool) | requires share | Give the bar a share from 0 to 1. For countable progress use 2 to 64 steps. Use `audio` only for a sound level.
+Title(text: Text) | requires text | Set the title in the window tab
+Panel(density: Density) { } | Fills the window and adds native insets and spacing. Set `density` to `.compact`, `.regular` or `.relaxed` to adjust spacing.
+Section(title: Text, density: Density) { } | Groups related controls under an optional `title`. Use `density` to adjust the spacing between controls.
+Form(density: Density, labels: LabelPosition) { } | Aligns the labels of its `Labeled` fields. Set `labels` to `.auto` to follow available space, `.above` or `.beside`. Use `density` to adjust spacing.
+Labeled(label: Text) { } | requires label | Put the field first and any actions after it. A direct `Field`, `Editor` or `Stepper` uses the `label` as its accessible name unless it has its own `name`.
+FieldRow(density: Density) { } | Places `Labeled` groups side by side and wraps them when space runs out. Use `density` to adjust spacing.
+Toolbar(density: Density, scope: PaneKind, subject: ItemSubject) { } | Set `scope` to keep this toolbar with a particular pane. Sizes controls to fit their contents and wraps them onto another line as needed. Use `density` to adjust spacing. Use subject for the group’s purpose. The drawing gives way before a label does.
+TabBar(scope: PaneKind) { } | Sizes tabs to fit their titles. Set `scope` to follow a pane.
+ActionBar(density: Density, position: ActionPosition) { } | Aligns buttons to the right. Set `position` to `.start`, `.end` or `.spread`, or use `Space()` to separate groups. Use `density` to adjust spacing.
+Split(density: Density, balance: PaneBalance) { } | Fills the available space with panes side by side or stacked. Set `balance` to `.even`, `.leading` or `.trailing` to share space equally or favor one pane. Use `density` to adjust spacing.
+ItemList(density: Density) { } | Fills the available space, aligns rows and scrolls them as needed. Use `density` to adjust row spacing.
+ListItem(lead: Bool, density: Density, subject: ItemSubject, identity: Text, state: ItemState) { } | Gives the main text the remaining width and aligns trailing numbers. Set `lead` to true to reserve the first column for an icon or label. Use `density` to adjust spacing. Use subject for different kinds of records, identity for a stable group key and state for a status already described in words.
+EmptyState(subject: ItemSubject) { } | Centers an icon, title and guidance in an empty list or pane. Use subject to choose the object represented in the empty space.
+Workspace(density: Density, balance: PaneBalance) { } | Describe a window with Pane children. The host places the panes, their bars and messages, and gives the detail or document more room. Use `balance` or `density` to adjust the proportions or spacing.
+Pane(kind: PaneKind, active: Bool) { } | requires kind | Pair a `.list` with its `.detail`, a `.document` with its `.inspector` or a `.navigator` with its `.detail`. Set `active` when that part of the task is in use. A navigator stays visible alongside its detail when both fit.
+Help(content: Text) | requires content | An explanation of its parent field or section. In a Labeled group it stays below the input.
+Problem(content: Text) | requires content | A validation message for the containing field or section. It follows the field when its label moves.
+DataTable(headings: List<Text>, records: List<List<Text>>, selected: Int, select: (Int) -> Nothing, query: Text, unsortable: List<Int>, empty: Text, keys: List<Text>, states: List<ItemState>, state_column: Int, primary_column: Int) | requires headings records | Show records with sortable headings. Row selections use the original record index. Provide unique keys to preserve selection across replacements. Use query to filter every column. List any column indexes that have no meaningful order in unsortable. Pair states in original record order with state_column. Use primary_column for the most important value. Column numbers start at zero.
+CommandMenu(label: Text) { } | requires label | Put related Button commands in a native menu. Keep primary actions visible outside the menu.
+Confirmation(question: Text, action: Text, accept: () -> Nothing, cancel: () -> Nothing, detail: Text, cancel_label: Text) | requires question action accept cancel | Ask before a consequential action. The host groups the question, optional consequence and buttons. Cancel is the default.
+Progress(label: Text, done: Int, total: Int, cancel: () -> Nothing) | requires label done total | Report completed work and the total. Supply cancel for a task that can stop.
+Metric(label: Text, reading: Text, detail: Text) | requires label reading | A named figure with an optional explanation. A Dashboard groups metrics by the space available.
+Property(label: Text, reading: Text, result: Bool) | requires label reading | A read-only value. In a Form it shares the label column with inputs. Set result on the main output of a calculation.
+Dashboard(density: Density) { } | Arrange related metrics and summaries in as many columns as fit.
+Keypad(columns: Int) { } | requires columns | Group buttons into equal keys. Their order stays the same when the window shrinks.
+Breakdown(labels: List<Text>, amounts: List<Int>, selected: Int, select: (Int) -> Nothing, total: Int, groups: List<Text>, unit: Text, keys: List<Text>, selected_key: Text, select_key: (Text) -> Nothing, empty: Text) | requires labels amounts | Compare up to 512 quantities. Omit unit for bytes, use an empty unit for counts or name the unit. Set total to show part of a larger whole. Give each item a group for automatic subtotals. Select by source index or by stable key.
+Trend(samples: List<Num>) | requires samples | Plot recent percentages on a fixed scale. Use a negative sample for a missing reading. The latest value appears above the plot.
+Preview(token: Text) | requires token | Fit a PNG from the package with a token such as assets/portrait.png, or show the last picture approved in this window. An empty token shows the empty state.
+Readout(previous: Text, problem: Text) { } | A right-aligned editable display. Put one Field inside. A calculation or an error has its own line.
+Commands(label: Text) { } | requires label | Offer buttons through a menu and the Command Palette. A utility with a Readout offers these commands on right click.
+Playfield(world_width: Num, world_height: Num, camera: Num, landscape: Bool, framed: Bool) { } | requires world_width world_height | Use a game coordinate system scaled to the available area. The camera is the visible left edge. Put Sprite children inside. Set landscape: false for your own artwork and framed: false to draw an inline score on the panel.
+Sprite(image: Text, x: Num, y: Num, w: Num, h: Num, frame: Int, flipped: Bool, pixels: List<Text>, palette: List<Color>) | requires image x y w h | Draw a sprite at world position x and y. Pixel rows use hexadecimal indices into the palette. A dot leaves the background visible.
+VolumePicker(action: Text, change: (Text) -> Nothing) | Choose a volume or folder to measure in DiskUsage.
+UsageMap(action: Text, collector: Bool, change: (Text) -> Nothing) | Inspect a folder with an interactive ring chart, list and collector in DiskUsage.
+FolderView(mode: Text, navigator: Bool, change: (Text) -> Nothing) | Browse a folder with Tracker's native commands. Choose list, icons, mini or columns.
+ActivityBrowser(section: Text, sections: List<Text>, change: (Text) -> Nothing) | Show a named Activity page with a sidebar for the available sections.
+CapturePreview(window: Bool, border: Bool, pointer: Bool, delay: Int, filename: Text, format: Int, change: (Text) -> Nothing) | The current capture with its dimensions and status. Only native capture controls can take or save a picture.
+CaptureDestination() | The native save folder menu for the current capture.
+CaptureActions() | Trusted controls for copying, recording, taking and saving screenshots.
+DayTrack(spans: List<DaySpan>) | requires spans | Show one day of local time. Name the track and supply intervals in minutes from midnight. Pair each interval with a row by identity or mark open intervals as free. Keep the times in text too.
+Stepper(value: Int, from: Int, to: Int, step: Int, change: (Int) -> Nothing, focus: Bool, enter: () -> Nothing, edit: (Int?) -> Nothing) | requires value to | Set a whole number with an entry and two buttons. The lower limit defaults to zero and the step to one. Use change to commit on Enter or blur. Use edit to receive each number while typing and none for an invalid entry. Omit both for a read-only count.
+DatePicker(value: Date?, earliest: Date, latest: Date, marks: List<Date>, mark: Text, change: (Date?) -> Nothing) | requires value | Type a date or pick one from a month. Put the field inside Labeled or supply a name. Start with none or a date between earliest and latest, including both days. Use marks for up to 512 dates and mark for their shared description. Clearing the field or entering an invalid date sends none. Omit change for a read-only date.
+ToggleMatrix(rows: List<Text>, columns: List<Text>, values: List<List<Bool>>, current: Int, row_keys: List<Text>, column_keys: List<Text>, short_rows: List<Text>, short_columns: List<Text>, empty: Text, locked: Text, problem: Text, change: (Int, Int, Bool) -> Nothing) | requires rows columns values | Give each row one boolean per column. Use at most 128 rows, 128 columns and 4,096 cells. The change handler receives the row and column starting at zero and the new checked state. Set current to a column index or -1. A locked message or missing handler makes the matrix read-only.

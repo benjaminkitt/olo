@@ -1,0 +1,53 @@
+check mixer.presets "Switch starting levels and reset the whole mix." {
+    expect screen.checked("Speech")
+    expect screen.text("Voice level") == "80%"
+    click("Film")
+    expect screen.text("Voice level") == "65%"
+    expect screen.text("Music level") == "50%"
+    expect screen.text("Effects level") == "80%"
+    expect screen.text("Left output") == "62%"
+    expect screen.text("Right output") == "68%"
+    click("Mono")
+    click("Reset")
+    expect !screen.checked("Mono")
+    expect screen.checked("Speech")
+    expect screen.text("Effects level") == "10%"
+}
+
+check mixer.levels "Mute the speakers, adjust the mix and compare mono with stereo." {
+    resize(408, 204)
+    expect screen.text("Left output") == "46%"
+    expect screen.text("Right output") == "42%"
+    click("Mute")
+    click("Film")
+    expect screen.checked("Mute")
+    expect screen.text("Left output") == "0%"
+    expect screen.text("Right output") == "0%"
+    click("Mono")
+    click("Mute")
+    expect screen.text("Left output") == "65%"
+    expect screen.text("Right output") == "65%"
+    resize(1260, 204)
+    click("Mono")
+    expect screen.text("Left output") == "62%"
+    expect screen.text("Right output") == "68%"
+}
+
+check mixer.save "Recall a saved mix after another edit and after reopening." {
+    click("Music")
+    click("Mono")
+    expect screen.has("Unsaved")
+    click("Save")
+    expect screen.has("Saved")
+    click("Reset")
+    click("Restore")
+    expect screen.checked("Music")
+    expect screen.checked("Mono")
+    expect screen.text("Music level") == "90%"
+    click("Mute")
+    restart()
+    expect !screen.checked("Mute")
+    expect screen.checked("Mono")
+    expect screen.text("Left output") == "47%"
+    expect screen.text("Right output") == "47%"
+}

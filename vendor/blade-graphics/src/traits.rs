@@ -44,6 +44,8 @@ pub trait CommandDevice {
     fn create_command_encoder(&self, desc: super::CommandEncoderDesc) -> Self::CommandEncoder;
     fn destroy_command_encoder(&self, encoder: &mut Self::CommandEncoder);
     fn submit(&self, encoder: &mut Self::CommandEncoder) -> Self::SyncPoint;
+    /// Olo: waits at most `timeout_ms` and says what it found.
+    fn wait(&self, sp: &Self::SyncPoint, timeout_ms: u32) -> super::WaitStatus;
     fn wait_for(&self, sp: &Self::SyncPoint, timeout_ms: u32) -> bool;
 }
 

@@ -122,35 +122,33 @@ impl LineLayout {
         }
     }
 
-    /// closest_index_for_x returns the character boundary closest to the given x coordinate
-    /// (e.g. to handle aligning up/down arrow keys)
+    /// Return the nearest insertion point as a UTF-8 byte offset.
     pub fn closest_index_for_x(&self, x: Pixels) -> usize {
+        if x >= self.width {
+            return self.len;
+        }
         let mut prev_index = 0;
         let mut prev_x = px(0.);
-
-        for run in self.runs.iter() {
-            for glyph in run.glyphs.iter() {
-                if glyph.position.x >= x {
-                    if glyph.position.x - x < x - prev_x {
-                        return glyph.index;
-                    } else {
-                        return prev_index;
-                    }
+        let mut cluster = None;
+        let mut ordered = true;
+        for run in &self.runs {
+            for glyph in &run.glyphs {
+                // Marks at the same byte offset have no caret of their own.
+                if ordered && cluster == Some(glyph.index) {
+                    continue;
                 }
+                if glyph.position.x >= x {
+                    return if glyph.position.x - x < x - prev_x { glyph.index } else { prev_index };
+                }
+                ordered &= glyph.index >= prev_index;
+                cluster = Some(glyph.index);
                 prev_index = glyph.index;
                 prev_x = glyph.position.x;
             }
         }
-
-        if self.len == 1 {
-            if x > self.width / 2. {
-                return 1;
-            } else {
-                return 0;
-            }
-        }
-
-        self.len
+        // The line width supplies the missing right boundary only when
+        // byte offsets advance in the same direction as the glyphs.
+        if ordered && x - prev_x <= self.width - x { prev_index } else { self.len }
     }
 
     /// The x position of the character at the given index
@@ -262,7 +260,9 @@ impl LineLayout {
             let hangs = ch == ' ' && first_non_whitespace_ix.is_some();
 
             if width > wrap_width && boundary > last_boundary && !hangs {
-                let next = last_candidate_ix.take().map(|at| (at, last_candidate_x))
+                let next = last_candidate_ix
+                    .take()
+                    .map(|at| (at, last_candidate_x))
                     .or_else(|| glue.filter(|(at, _)| *at > last_boundary))
                     .or_else(|| soft.filter(|(at, _)| *at > last_boundary))
                     .unwrap_or((boundary, x));
@@ -404,12 +404,16 @@ impl WrappedLineLayout {
             return self.wrap_width.unwrap_or(Pixels::MAX).min(line.width);
         }
         let mut left = px(0.0);
-        self.wrap_boundaries.iter().map(|&at| line.glyph(at).position.x)
-            .chain([line.width]).fold(px(0.0), |width, right| {
+        self.wrap_boundaries
+            .iter()
+            .map(|&at| line.glyph(at).position.x)
+            .chain([line.width])
+            .fold(px(0.0), |width, right| {
                 let row = right - left;
                 left = right;
                 width.max(row)
-            }).min(self.wrap_width.unwrap_or(Pixels::MAX))
+            })
+            .min(self.wrap_width.unwrap_or(Pixels::MAX))
     }
 
     /// The size of the whole wrapped text, for the given line_height.
@@ -670,9 +674,7 @@ impl LineLayoutCache {
             drop(current_frame);
             let text = SharedString::from(text);
             let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
-            let (wrap_boundaries, omitted) = wrap_width
-                .map(|width| unwrapped_layout.wrap_boundaries_from(&text, width, max_lines, None))
-                .unwrap_or_default();
+            let (wrap_boundaries, omitted) = wrap_width.map(|width| unwrapped_layout.wrap_boundaries_from(&text, width, max_lines, None)).unwrap_or_default();
             let mut layout = WrappedLineLayout { unwrapped_layout, wrap_boundaries, wrap_width, clipped_end_x: None };
             if omitted.is_some() || limit.is_some_and(|limit| limit.following && layout.wrap_boundaries.len() + 1 == limit.rows) {
                 self.clip_with_ellipsis(&mut layout, &text, omitted, runs);
@@ -696,26 +698,31 @@ impl LineLayoutCache {
         let start_x = if wrapped.wrap_boundaries.is_empty() { px(0.0) } else { line.glyph(start).position.x };
         let end = omitted.unwrap_or(WrapBoundary { run_ix: line.runs.len(), glyph_ix: 0 });
         let end_x = omitted.map_or(line.width, |at| line.glyph(at).position.x);
-        let font = line.runs.get(start.run_ix).map(|run| FontRun { len: 3, font_id: run.font_id, size: Some(run.font_size) })
-            .or_else(|| fonts.first().map(|font| FontRun { len: 3, ..*font }));
+        let font = line.runs.get(start.run_ix).map(|run| FontRun { len: 3, font_id: run.font_id, size: Some(run.font_size) }).or_else(|| fonts.first().map(|font| FontRun { len: 3, ..*font }));
         let room = wrapped.wrap_width.unwrap_or(Pixels::MAX);
-        let ellipsis = font.map(|font| self.layout_line(Lent("…"), line.font_size, &[font], None))
-            .filter(|mark| mark.width <= room && !mark.runs.is_empty());
+        let ellipsis = font.map(|font| self.layout_line(Lent("…"), line.font_size, &[font], None)).filter(|mark| mark.width <= room && !mark.runs.is_empty());
         let available = start_x + (room - ellipsis.as_ref().map_or(px(0.0), |mark| mark.width));
         // Stop between glyph clusters so a mark or a ligature is kept whole.
         let (mut keep, mut x) = if end_x <= available {
             (end, end_x)
         } else {
-            line.runs.iter().enumerate().skip(start.run_ix).flat_map(|(run_ix, run)| {
-                run.glyphs.iter().enumerate().map(move |(glyph_ix, glyph)| (WrapBoundary { run_ix, glyph_ix }, glyph))
-            }).skip_while(|(at, _)| *at < start).take_while(|(at, _)| *at < end)
+            line.runs
+                .iter()
+                .enumerate()
+                .skip(start.run_ix)
+                .flat_map(|(run_ix, run)| run.glyphs.iter().enumerate().map(move |(glyph_ix, glyph)| (WrapBoundary { run_ix, glyph_ix }, glyph)))
+                .skip_while(|(at, _)| *at < start)
+                .take_while(|(at, _)| *at < end)
                 .scan(None, |previous, (at, glyph)| {
                     let fresh_cluster = *previous != Some(glyph.index);
                     *previous = Some(glyph.index);
                     Some((at, glyph.position.x, fresh_cluster))
                 })
-                .filter(|&(_, _, fresh)| fresh).take_while(|&(_, x, _)| x <= available)
-                .map(|(at, x, _)| (at, x)).last().unwrap_or((start, start_x))
+                .filter(|&(_, _, fresh)| fresh)
+                .take_while(|&(_, x, _)| x <= available)
+                .map(|(at, x, _)| (at, x))
+                .last()
+                .unwrap_or((start, start_x))
         };
 
         let cut = if keep.run_ix < line.runs.len() { before_number(text, line.glyph(keep).index) } else { text.len() };
@@ -760,9 +767,7 @@ impl LineLayoutCache {
             }));
         }
         wrapped.clipped_end_x = Some(x);
-        wrapped.unwrapped_layout = Arc::new(LineLayout {
-            font_size: line.font_size, width, ascent: line.ascent, descent: line.descent, runs: kept, len: line.len, painted: Default::default(),
-        });
+        wrapped.unwrapped_layout = Arc::new(LineLayout { font_size: line.font_size, width, ascent: line.ascent, descent: line.descent, runs: kept, len: line.len, painted: Default::default() });
     }
 
     pub fn layout_line<Text>(&self, text: Text, font_size: Pixels, runs: &[FontRun], force_width: Option<Pixels>) -> Arc<LineLayout>
@@ -886,5 +891,48 @@ impl<'a> Borrow<dyn AsCacheKeyRef + 'a> for Arc<CacheKey> {
 impl AsCacheKeyRef for CacheKeyRef<'_> {
     fn as_cache_key_ref(&self) -> CacheKeyRef<'_> {
         *self
+    }
+}
+
+#[cfg(test)]
+mod caret_tests {
+    use super::*;
+    use crate::NoopTextSystem;
+
+    #[test]
+    fn the_final_cluster_splits_at_its_midpoint() {
+        let fonts = NoopTextSystem::new();
+        let empty = fonts.layout_line("", px(10.), &[]);
+        assert_eq!(empty.closest_index_for_x(px(-1.)), 0);
+        assert_eq!(empty.closest_index_for_x(px(1.)), 0);
+        for (text, start) in [("é", 0), ("é猫", 2), ("é ", 2), ("12", 1)] {
+            let line = fonts.layout_line(text, px(10.), &[]);
+            let midpoint = (line.x_for_index(start) + line.width) * 0.5;
+            assert_eq!(line.closest_index_for_x(midpoint), start, "{text:?}");
+            assert_eq!(line.closest_index_for_x(midpoint + px(0.1)), text.len(), "{text:?}");
+            assert_eq!(line.closest_index_for_x(line.width), text.len(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_last_midpoint_respects_marks_and_leaves_reversed_runs_alone() {
+        let fonts = NoopTextSystem::new();
+        let mut line = fonts.layout_line("אב", px(10.), &[]);
+        // A right-to-left run has decreasing byte offsets at increasing x.
+        line.runs[0].glyphs[0].index = 2;
+        line.runs[0].glyphs[1].index = 0;
+        assert_eq!(line.closest_index_for_x(px(0.)), 0);
+        assert_eq!(line.closest_index_for_x(line.width * 0.6), line.len);
+        assert_eq!(line.x_for_index(0), px(0.));
+        assert_eq!(line.x_for_index(line.len), line.width);
+        let mut line = fonts.layout_line("ab\u{301}", px(10.), &[]);
+        line.runs[0].glyphs[2].index = 1;
+        assert_eq!(line.closest_index_for_x(line.width * 0.75), line.len);
+        let mut marked = fonts.layout_line("a\u{301}\u{323}", px(10.), &[]);
+        for glyph in &mut marked.runs[0].glyphs {
+            glyph.index = 0;
+        }
+        assert_eq!(marked.closest_index_for_x(marked.width * 0.4), 0);
+        assert_eq!(marked.closest_index_for_x(marked.width * 0.6), marked.len);
     }
 }

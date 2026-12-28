@@ -1028,6 +1028,61 @@ fn leads_all_tracks_arrivals_until_a_project_is_unchecked() {
 }
 
 #[test]
+fn a_cold_pane_can_paint_while_input_waits_for_a_numbered_base() {
+    use olo_armada_proto::helm_preview::{Appearance, Frame, Ink, Layout, Reply, Request, Row, Run, VERSION};
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("late-picture");
+    let host = HostFixture::serving("Office", "a", &dir.join("office.sock"), VERSION);
+    let window = window_of(vec![host.entry.clone()]);
+    let _listing = host.listing("first", "a", "Working");
+    assert!(comes_saying(&window, "c", "Office", || ()));
+    let (answer, held) = mpsc::channel();
+    *host.attach.lock().unwrap() = Some(held);
+    let (tx, writer) = mpsc::channel();
+    ask(&window, move |app, cx| {
+        app.pty_tx = tx;
+        app.unlocked_terminals.insert(app.agent_key("t", "c"));
+        app.message(Msg::ShowAgent("c".into()), cx);
+    });
+    while host.private.recv_timeout(WAIT).unwrap() != "Attach" {}
+    let (mut lines, mut out) = host.previews.recv_timeout(WAIT).unwrap();
+    let mut read = || serde_json::from_str::<Request>(&lines.next().unwrap().unwrap()).unwrap();
+    let Request::Terminals { watch, terminals } = read() else { panic!("no terminal watch") };
+    let tile = terminals.iter().position(|t| t.pty_id == "pty-2").unwrap() as u16;
+    while !matches!(read(), Request::Priority { visible, .. } if visible.contains(&tile)) {}
+    out.write_all(&Reply::Watching { watch }.encode().unwrap()).unwrap();
+    ask(&window, |app, cx| {
+        app.terminal.update(cx, |t, cx| {
+            t.redraw_time = Some(std::time::Instant::now());
+            t.paste_text("held".into(), cx);
+        });
+    });
+    let picture = |watch, revision, text: &str| Reply::Frame(Frame {
+        watch, tile, revision, seq: 1, frame_base: None,
+        source_cols: 80, source_rows: 1, top: 0, cols: 80, rows: 1, omitted_right: false,
+        layout: Some(Layout { cursor: None, alternate: false, wrapped: vec![], appearance: Some(Appearance {
+            own_colors: true, foreground: None, background: None, cursor: None, shape: 2, wide: false, blinking: false, password: false,
+        }) }),
+        changed: vec![Row { y: 0, runs: vec![Run { x: 0, width: text.len() as u16, text: text.into(), ink: Ink::default() }] }],
+    }).encode().unwrap();
+    out.write_all(&picture(watch - 1, 1, "stale")).unwrap();
+    out.write_all(&picture(watch, 2, "pending")).unwrap();
+    while !matches!(read(), Request::Consumed { revision: 2, applied: true, .. }) {}
+    // Consumed releases the sender before the window paints. Check
+    // input first so each frame has flushed before we read the painter.
+    assert!(ask(&window, |app, _| app.term_sync.input_pty().is_none()));
+    assert_eq!(ask(&window, |app, cx| app.terminal.read(cx).painted_line()), "pending");
+    assert!(writer.try_recv().is_err());
+    answer.send(ResponseData::PtyAttached { pty_id: "pty-2".into(), snapshot: b"Ready".to_vec(), cols: 80, rows: 24, seq: Some(2), ended: false }).unwrap();
+    assert_eq!(writer.recv_timeout(WAIT).unwrap().bytes, b"held");
+    out.write_all(&picture(watch, 3, "late")).unwrap();
+    while !matches!(read(), Request::Consumed { revision: 3, .. }) {}
+    assert!(ask(&window, |app, _| app.term_sync.attached_to("pty-2")));
+    assert_eq!(ask(&window, |app, cx| app.terminal.read(cx).painted_line()), "Ready");
+    window.close();
+}
+
+#[test]
 fn reconnecting_to_the_same_pty_discards_the_old_connections_typing() {
     use olo_armada_proto::helm_preview::{Appearance, Frame, Layout, Row, VERSION};
     let _lint = olo_kit::lint::Lint::new();

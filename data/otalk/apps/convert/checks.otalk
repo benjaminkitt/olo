@@ -1,0 +1,52 @@
+check convert.amount "Type a distance, then choose a common value." {
+    expect screen.text("Amount") == "10"
+    expect screen.text("Result") == "6.214 mi"
+    fill("Amount", with: "5")
+    expect screen.text("Result") == "3.107 mi"
+    click("Use 1 km")
+    expect screen.text("Amount") == "1"
+    expect screen.text("Result") == "0.621 mi"
+}
+
+check convert.amount "Clear a stale result and recover from invalid input." {
+    fill("Amount", with: "ten")
+    expect screen.text("Input error") == "Enter a number."
+    expect !screen.has("Result")
+    fill("Amount", with: "")
+    expect !screen.has("Result")
+    fill("Amount", with: "1000001")
+    expect screen.text("Input error") == "Enter a value within ±1 million."
+    fill("Amount", with: "0")
+    expect !screen.has("Input error")
+    expect screen.text("Result") == "0.000 mi"
+}
+
+check convert.units "Convert a decimal mass and a negative temperature." {
+    click("Mass")
+    expect screen.checked("Mass")
+    fill("Amount", with: "2,5")
+    expect screen.text("Result") == "5.512 lb"
+    click("Temperature")
+    fill("Amount", with: "-40")
+    resize(408, 204)
+    expect screen.text("Result") == "-40.0 °F"
+    click("Use 0 °C")
+    expect screen.text("Result") == "32.0 °F"
+}
+
+check convert.swap "Reverse the units without changing the number." {
+    resize(360, 420)
+    click("Swap")
+    expect screen.text("Amount") == "10"
+    expect screen.text("Result") == "16.093 km"
+    click("Mass")
+    expect screen.text("Result") == "4.536 kg"
+    click("Temperature")
+    fill("Amount", with: "212")
+    resize(1260, 204)
+    expect screen.text("Result") == "100.0 °C"
+    click("Swap")
+    resize(840, 440)
+    expect screen.text("Amount") == "212"
+    expect screen.text("Result") == "413.6 °F"
+}

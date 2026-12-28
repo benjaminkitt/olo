@@ -28,15 +28,23 @@ use crate::{
 /// What the sorted rows were made from: when it changes, they are made
 /// again.
 #[derive(Debug, Clone, PartialEq)]
-pub struct RowsKey {
+struct RowsKey {
+    generation: u64,
     sort: Option<(usize, bool)>,
     search: String,
     tree: bool,
-    collapsed: usize,
+}
+
+/// Keep the previous order until the next reading has moved the selection.
+#[derive(Default)]
+pub struct RowsCache {
+    key: Option<RowsKey>,
+    rows: Rc<Rows>,
 }
 
 /// The rows shown, made when the list or the query changes: each one's
 /// place, process and name (for typing to select).
+#[derive(Default)]
 pub struct Rows {
     pub refs: Vec<RowRef>,
     pub ids: Vec<Id>,
@@ -418,6 +426,9 @@ fn row_menu(app: &Activity, ids: &[Id]) -> Menu {
     if app.access != Access::Full && ids.iter().any(|&id| app.proc(id).is_some_and(|p| p.uid != app.uid)) {
         menu = menu.separator().item("Get Full Access…", "full-access").enabled(app.access == Access::Mine);
     }
+    if app.example_data() {
+        menu.dim(&|cmd| !app.route.allows(cmd));
+    }
     menu
 }
 
@@ -435,22 +446,67 @@ fn facets_now(app: &mut Activity, cx: &mut Cx<Activity>) -> Rc<Vec<Facet>> {
     f
 }
 
-/// The rows, made again only when the processes, sort, query, tree or
-/// what's folded changed.
-fn rows_now(app: &mut Activity) -> Rc<Rows> {
-    let key = RowsKey { sort: app.settings.sort, search: app.settings.search.clone(), tree: app.settings.tree, collapsed: app.collapsed.len() };
-    if let Some((g, k, rows)) = &app.rows_cache
-        && *g == app.generation
-        && *k == key
-    {
-        return rows.clone();
+// Reorder only when the reading, query, sort or tree changes. A fold
+// clears the key but keeps the rows that own the current selection.
+fn rows_now(app: &mut Activity, cx: &mut Cx<Activity>) -> Rc<Rows> {
+    let key = RowsKey { generation: app.generation, sort: app.settings.sort, search: app.settings.search.clone(), tree: app.settings.tree };
+    let reveal = std::mem::take(&mut app.reveal_selected);
+    let rows = if app.rows_cache.key.as_ref() == Some(&key) {
+        let rows = app.rows_cache.rows.clone();
+        if !reveal {
+            return rows;
+        }
+        rows
+    } else {
+        let refs = make_rows(app);
+        let ids = refs.iter().map(|r| app.processes[r.index].id()).collect();
+        let names = refs.iter().map(|r| SharedString::from(app.processes[r.index].name.clone())).collect();
+        Rc::new(Rows { refs, ids, names })
+    };
+    let moved = app.rows_cache.rows.ids != rows.ids;
+    if moved {
+        app.list.cancel_row_press();
     }
-    let refs = make_rows(app);
-    let ids = refs.iter().map(|r| app.processes[r.index].id()).collect();
-    let names = refs.iter().map(|r| SharedString::from(app.processes[r.index].name.clone())).collect();
-    let rows = Rc::new(Rows { refs, ids, names });
-    app.rows_cache = Some((app.generation, key, rows.clone()));
+    let first = {
+        let mut state = app.list.state_mut();
+        state.sort = app.settings.sort;
+        if moved || reveal {
+            sync_selection(&mut state, &mut app.selected, &app.rows_cache.rows.ids, &rows.ids, reveal);
+        }
+        state.single()
+    };
+    if reveal && let Some(r) = first {
+        app.list.reveal(cx, r);
+    }
+    app.rows_cache = RowsCache { key: Some(key), rows: rows.clone() };
     rows
+}
+
+fn sync_selection(state: &mut olo_kit::list::ListState, selected: &mut Vec<Id>, previous: &[Id], ids: &[Id], reveal: bool) {
+    if reveal || previous.is_empty() {
+        state.selected.clear();
+        if !selected.is_empty() {
+            state.selected.extend(olo_kit::list::matching_rows(selected.iter(), ids));
+        }
+        state.cursor = state.single();
+        state.anchor = state.cursor;
+        state.roving = false;
+    } else if state.cursor.is_some() || state.anchor.is_some() || !state.selected.is_empty() {
+        // A PID alone could refer to a new process by the next reading.
+        if state.selected.len() <= 3 {
+            state.remap_rows(|row| {
+                let id = previous.get(row)?;
+                ids.iter().position(|p| p == id)
+            });
+        } else {
+            let positions: std::collections::HashMap<_, _> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+            state.remap_rows(|row| positions.get(previous.get(row)?).copied());
+        }
+        state.anchor = state.anchor.or_else(|| state.single());
+        state.cursor = state.cursor.or(state.anchor);
+    }
+    selected.clear();
+    selected.extend(state.selected.iter().map(|&r| ids[r]));
 }
 
 /// A cell's text, and for a tree's first column how deep it is and
@@ -506,34 +562,7 @@ fn triangle(g: &mut Painter, mid: Point<Pixels>, open: bool, color: olo_kit::Hsl
 }
 
 /// The list of processes.
-fn list(app: &mut Activity, cx: &mut Cx<Activity>) -> Element {
-    let rows = rows_now(app);
-    // The selection follows its processes as rows move, and each goes
-    // when it leaves the list (filtered out or quit), so an action never
-    // reaches a process you can't see chosen.
-    if !app.reveal_selected {
-        app.selected.retain(|id| rows.ids.contains(id));
-    }
-    let at: std::collections::BTreeSet<usize> = app.selected.iter().filter_map(|id| rows.ids.iter().position(|i| i == id)).collect();
-    let first = at.iter().next().copied();
-    let reveal = std::mem::take(&mut app.reveal_selected);
-    {
-        let mut state = app.list.state_mut();
-        state.sort = app.settings.sort;
-        // (The keyboard's place and a range's start stay where they were
-        // while still chosen: they move with their rows.)
-        if state.cursor.is_none_or(|c| !at.contains(&c)) {
-            state.cursor = first;
-        }
-        if state.anchor.is_none_or(|c| !at.contains(&c)) {
-            state.anchor = first;
-        }
-        state.selected = at;
-    }
-    if reveal && let Some(r) = first {
-        app.list.reveal(cx, r);
-    }
-
+fn list(app: &mut Activity, rows: Rc<Rows>, cx: &mut Cx<Activity>) -> Element {
     let mut columns = vec![
         Column::new("Name", 200.0),
         Column::new("ID", 64.0).right(),
@@ -602,23 +631,28 @@ fn list(app: &mut Activity, cx: &mut Cx<Activity>) -> Element {
     .type_select(move |_: &Activity, i| names.names.get(i).cloned().unwrap_or_default())
     .on_sort(cx.listener(|a: &mut Activity, _: &(), cx| {
         a.settings.sort = a.list.state().sort;
-        a.rows_cache = None;
         a.store();
         cx.invalidate();
     }))
     .on_select(cx.listener(move |a: &mut Activity, _: &(), cx| {
-        let ids: Vec<Id> = a.list.state().selected.iter().filter_map(|&r| select_rows.ids.get(r).copied()).collect();
-        a.selected = ids;
+        let mut state = a.list.state_mut();
+        // Select All can start without a keyboard position.
+        if let Some(first) = state.single() {
+            state.anchor.get_or_insert(first);
+            state.cursor.get_or_insert(first);
+        }
+        a.selected = state.selected.iter().filter_map(|&r| select_rows.ids.get(r).copied()).collect();
+        drop(state);
         cx.invalidate();
     }))
     // A press on a tree row's triangle opens or closes it.
     .on_press(cx.asks(move |a: &mut Activity, &(row, at): &(usize, Point<Pixels>), cx| {
-        let hit = triangles.borrow().get(&row).is_some_and(|b| b.contains(&at));
+        let hit = a.settings.tree && press_rows.refs.get(row).is_some_and(|r| r.children) && triangles.borrow().get(&row).is_some_and(|b| b.contains(&at));
         let Some(&id) = press_rows.ids.get(row).filter(|_| hit) else { return false };
         if !a.collapsed.remove(&id) {
             a.collapsed.insert(id);
         }
-        a.rows_cache = None;
+        a.rows_cache.key = None;
         cx.invalidate();
         true
     }))
@@ -659,14 +693,12 @@ pub fn view(app: &mut Activity, width: f32, cx: &mut Cx<Activity>) -> Element {
         let to = text.clone();
         a.search.update(cx, |s, cx| s.set_text(to, cx));
         a.settings.search = text.clone();
-        a.rows_cache = None;
         a.store();
         cx.invalidate();
     }));
     let tree =
         div().w(px(tree_w)).flex_shrink_0().child(CheckBox::new("Tree", app.settings.tree).id("activity-tree").height(m::CONTROL_HEIGHT).on_toggle(cx.listener(|a: &mut Activity, on: &bool, cx| {
             a.settings.tree = *on;
-            a.rows_cache = None;
             a.store();
             cx.invalidate();
         })));
@@ -682,11 +714,18 @@ pub fn view(app: &mut Activity, width: f32, cx: &mut Cx<Activity>) -> Element {
         div().flex().flex_col().gap(px(m::SPACING)).child(search.child(tree)).child(div().pl(px(indent)).child(filters.max_width(width - indent)))
     };
 
-    let rows = rows_now(app);
+    // Drop filtered selections before building the actions below the list.
+    let rows = rows_now(app, cx);
     // The totals and the buttons under the list.
     let threads: u64 = app.processes.iter().map(|p| p.threads as u64).sum();
-    let summary: SharedString =
-        olo_kit::tr!("{} of {} processes, {} threads · {} CPU", style::thousands(rows.refs.len()), style::thousands(app.processes.len()), style::integer(threads), app.latest("cpu").map(|v| style::percent(v, 0)).unwrap_or_default()).into();
+    let summary: SharedString = olo_kit::tr!(
+        "{} of {} processes, {} threads · {} CPU",
+        style::thousands(rows.refs.len()),
+        style::thousands(app.processes.len()),
+        style::integer(threads),
+        app.latest("cpu").map(|v| style::percent(v, 0)).unwrap_or_default()
+    )
+    .into();
     // The buttons act on every process chosen (Inspect on the first).
     let bw = 96.0;
     let actions = [("Inspect", "inspect"), ("Quit", "quit"), ("Force Quit…", "force-quit")];
@@ -701,17 +740,33 @@ pub fn view(app: &mut Activity, width: f32, cx: &mut Cx<Activity>) -> Element {
         let ids = ids_text(&sel);
         let buttons = actions.map(|(label, cmd)| {
             let command = format!("{cmd}:{ids}");
-            Button::new(label).min_width(bw).enabled(!sel.is_empty()).on_click(cx.listener(move |a: &mut Activity, _: &ClickEvent, cx| a.run(&command, cx)))
+            Button::new(label).min_width(bw).enabled(!sel.is_empty() && app.route.allows(&command)).on_click(cx.listener(move |a: &mut Activity, _: &ClickEvent, cx| a.run(&command, cx)))
         });
         foot = foot.child(div().flex().flex_row().flex_wrap().justify_end().gap(px(m::SPACING)).children(buttons));
     }
-    let list = list(app, cx);
+    let list = list(app, rows, cx);
     div().size_full().flex().flex_col().gap(px(m::SPACING)).child(controls).child(div().flex_1().min_h_0().child(list)).child(foot.flex_shrink_0()).into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reused_pid_cannot_inherit_the_selection() {
+        use olo_kit::list::ListState;
+        let [old, new, kept] = [Id::new(41, 5), Id::new(41, 11), Id::new(42, 7)];
+        let mut state = ListState { multiple: true, ..Default::default() };
+        let mut selected = vec![old, kept];
+        sync_selection(&mut state, &mut selected, &[], &[old, kept], true);
+        assert_eq!(state.single(), Some(0));
+        sync_selection(&mut state, &mut selected, &[old, kept], &[kept, new], false);
+        assert_eq!(selected, [kept]);
+        assert_eq!((state.cursor(), state.anchor), (Some(0), Some(0)));
+        sync_selection(&mut state, &mut selected, &[kept, new], &[new], false);
+        assert!(selected.is_empty());
+        assert_eq!((state.cursor(), state.anchor), (None, None));
+    }
 
     #[test]
     fn times() {

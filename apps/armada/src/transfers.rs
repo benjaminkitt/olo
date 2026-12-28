@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use olo_armada_proto::files::{self as f, FileAnswer, FileAsk, PastedFile, size_said};
-use olo_armada_proto::{AgentView, Request, ResponseData};
+use olo_armada_proto::{AgentView, Request, ResponseData, RpcReply};
 use olo_kit::{Cx, Element, IntoElement as _, ParentElement as _, Styled as _, clipboard, div, px};
 use olo_kit_base::{clipboard::FILES, metrics as m};
 
@@ -110,6 +110,9 @@ pub struct Target {
     pub host: String,
     pub tree_id: String,
     pub handle: String,
+    /// The agent's id, as another can have its name later: none where the host doesn't read
+    /// it ([`ArmadaApp::id_for_files`]).
+    pub agent_id: Option<String>,
     pub pty_id: Option<String>,
     pub into: Dest,
 }
@@ -201,6 +204,8 @@ pub struct PastedHere {
     pub host: String,
     pub tree_id: String,
     pub handle: String,
+    /// As [`Target::agent_id`].
+    pub agent_id: Option<String>,
     pub files: Vec<PastedFile>,
 }
 
@@ -238,7 +243,7 @@ pub(crate) const TAKE_AWAY_WITHIN: Duration = Duration::from_secs(10);
 /// The files an alert named (`here`, as read when it was asked for) taken away: those
 /// alone, never what was pasted since; one already gone doesn't refuse the rest.
 fn remove_named(conn: &Arc<ArmadaConn>, here: &PastedHere) -> Result<(), String> {
-    take_away(conn, &here.tree_id, &here.handle, here.files.iter().map(|p| p.name.clone()).collect(), TAKE_AWAY_WITHIN)
+    remove_files(conn, &here.tree_id, &here.handle, here.agent_id.clone(), here.files.iter().map(|p| p.name.clone()).collect()).map(drop).map_err(|(_, why)| why)
 }
 
 /// The files of `sources` put in `target`'s agent's folder on the host (up to 6 parallel
@@ -256,9 +261,7 @@ fn upload_with_progress_interval(conn: &Arc<ArmadaConn>, target: &Target, source
     // (The one under way the host takes away itself; and where the paste failed, the one
     // whose end the host never said, which it may have kept.)
     let going: Vec<String> = if out.stopped { std::mem::take(&mut out.paths).iter().chain(out.unsure.iter()).filter_map(name).collect() } else { out.unsure.iter().filter_map(name).collect() };
-    if take_away(conn, &target.tree_id, &target.handle, going.clone(), TAKE_AWAY_WITHIN).is_err() {
-        out.left = going;
-    }
+    out.left = take_away(conn, &target.tree_id, &target.handle, target.agent_id.as_deref(), going);
     out
 }
 
@@ -267,59 +270,105 @@ fn upload_with_progress_interval(conn: &Arc<ArmadaConn>, target: &Target, source
 /// puts them (up to 6 parallel streams over QUIC, serial over SSH and local Unix, with
 /// returned `paths` preserving input order), each read as it is now, `progress` told as
 /// they go; what arrived of one that failed taken away. The paths on the host of those put.
-/// (Nothing is typed: what goes with them names them.)
-pub(crate) fn put_for_message(conn: &Arc<ArmadaConn>, tree_id: &str, handle: &str, files: Vec<crate::attachments::Attached>, stop: &AtomicBool, progress: &(dyn Fn(Progress) + Sync)) -> Uploaded {
-    let target = Target { host: String::new(), tree_id: tree_id.to_owned(), handle: handle.to_owned(), pty_id: None, into: Dest::Terminal };
+/// (Nothing is typed: what goes with them names them.) `agent_id`: in that agent's alone,
+/// refused where another has its name by now.
+pub(crate) fn put_for_message(
+    conn: &Arc<ArmadaConn>,
+    tree_id: &str,
+    handle: &str,
+    agent_id: Option<&str>,
+    files: Vec<crate::attachments::Attached>,
+    stop: &AtomicBool,
+    progress: &(dyn Fn(Progress) + Sync),
+) -> Uploaded {
+    let target = Target { host: String::new(), tree_id: tree_id.to_owned(), handle: handle.to_owned(), agent_id: agent_id.map(str::to_owned), pty_id: None, into: Dest::Terminal };
     let mut out = upload(conn, &target, files.into_iter().map(crate::attachments::Attached::into_source).collect(), stop, progress);
     // (A message's files are all or none: those put before one failed, taken away.)
     if out.failed.is_some() {
         let put: Vec<String> = std::mem::take(&mut out.paths).iter().filter_map(|p| std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned())).collect();
-        if take_away(conn, tree_id, handle, put.clone(), TAKE_AWAY_WITHIN).is_err() {
-            out.left.extend(put);
-        }
+        out.left.extend(take_away(conn, tree_id, handle, agent_id, put));
     }
     out
 }
 
-/// Files `names` of agent `handle`'s folder of pasted files taken away: those of them still
-/// there (one already gone doesn't refuse the rest), all within `within`, or why not (a
-/// host that says nothing is not waited on past it).
-pub(crate) fn take_away(conn: &Arc<ArmadaConn>, tree_id: &str, handle: &str, names: Vec<String>, within: Duration) -> Result<(), String> {
+/// Files `names`, put in agent `agent_id`'s folder for what then didn't go, taken away again:
+/// those that may still be there, for [`left_said`]. They are left where it has no id
+/// ([`ArmadaApp::id_for_files`]): another agent can have its name by now, and files of those
+/// names of its own.
+#[must_use]
+pub(crate) fn take_away(conn: &Arc<ArmadaConn>, tree_id: &str, handle: &str, agent_id: Option<&str>, names: Vec<String>) -> Vec<String> {
     if names.is_empty() {
-        return Ok(());
+        return names;
     }
+    let Some(id) = agent_id else { return names };
+    match remove_files(conn, tree_id, handle, Some(id.to_owned()), names.clone()) {
+        Ok(there) => there,
+        // (Gone with the agent's folder, as it left the project.)
+        Err((Some(code), _)) if matches!(code.as_str(), "agent_left" | "no_agent") => Vec::new(),
+        Err(_) => names,
+    }
+}
+
+/// How many files [`left_said`] names before it says how many more.
+const LEFT_NAMED: usize = 3;
+
+/// What is said beside why a message or a press wasn't sent, where files `names` of it may
+/// still be in agent `handle`'s folder: which, and how to empty it (the menu takes all that was
+/// pasted into the agent shown). None where there are none.
+pub(crate) fn left_said(handle: &str, names: &[String]) -> Option<String> {
+    let menu = olo_kit::words::menu_path(&["Agent", "Remove Pasted Files…"]);
+    let quoted: Vec<String> = names.iter().take(LEFT_NAMED).map(|name| olo_kit::tr!("“{}”", name).to_owned()).collect();
+    match names {
+        [] => None,
+        [name] => Some(olo_kit::tr!("“{}” may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.", name, handle, handle, menu)),
+        _ => {
+            let listed = match names.len() - quoted.len() {
+                0 => quoted.join(", "),
+                more => olo_kit::tr!("{} and {} more", quoted.join(", "), more),
+            };
+            Some(olo_kit::tr!("{} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.", listed, handle, handle, menu))
+        }
+    }
+}
+
+/// Why files weren't removed: the host's code, where it gave one, and why in words.
+type NotRemoved = (Option<String>, String);
+
+/// Files `names` of agent `handle`'s folder of pasted files removed (`agent_id`: from that
+/// one's alone): those of them still there (one already gone doesn't refuse the rest), all
+/// within [`TAKE_AWAY_WITHIN`], or why not (a host that says nothing is not waited on past it).
+/// Those the host still lists after it: an older one says that a removal went well which failed.
+fn remove_files(conn: &Arc<ArmadaConn>, tree_id: &str, handle: &str, agent_id: Option<String>, names: Vec<String>) -> Result<Vec<String>, NotRemoved> {
     let (said, heard) = std::sync::mpsc::channel();
     let (conn, tree_id, handle) = (conn.clone(), tree_id.to_owned(), handle.to_owned());
     let asked = std::thread::Builder::new().name("armada-take-away".into()).spawn(move || {
-        let remove = |names: Vec<String>| match conn.call_reply(Request::PastedRemove { tree_id: tree_id.clone(), handle: handle.clone(), names, all: false }) {
-            Ok(reply) if reply.ok => Ok(None),
-            Ok(reply) => Ok(Some(reply)),
-            Err(e) => Err(e),
+        let there = |names: Vec<String>, files: &[PastedFile]| names.into_iter().filter(|n| files.iter().any(|p| &p.name == n)).collect::<Vec<_>>();
+        let remove = |names: Vec<String>| {
+            let request = Request::PastedRemove { tree_id: tree_id.clone(), handle: handle.clone(), agent_id: agent_id.clone(), names: names.clone(), all: false };
+            match conn.call_reply(request).map_err(|e| (None, e))? {
+                reply if !reply.ok => Err((reply.error_code, reply.error.unwrap_or_default())),
+                RpcReply { data: Some(ResponseData::Pasted { files, .. }), .. } => Ok(there(names, &files)),
+                _ => Ok(Vec::new()),
+            }
         };
         let done = match remove(names.clone()) {
-            Ok(None) => Ok(()),
             // (One of them already gone: those still there.)
-            Ok(Some(refused)) if refused.error_code.as_deref() == Some("no_file") => match conn.call(Request::PastedList { tree_id: tree_id.clone(), handle: handle.clone() }) {
-                Ok(ResponseData::Pasted { files, .. }) => {
-                    let there: Vec<String> = names.into_iter().filter(|n| files.iter().any(|p| &p.name == n)).collect();
-                    match if there.is_empty() { Ok(None) } else { remove(there) } {
-                        Ok(None) => Ok(()),
-                        Ok(Some(refused)) => Err(refused.error.unwrap_or_default()),
-                        Err(e) => Err(e),
-                    }
-                }
-                Ok(_) => Err(olo_kit::tr!("the host’s answer wasn’t understood ({})", "pasted_list")),
-                Err(e) => Err(e),
+            Err((Some(code), _)) if code == "no_file" => match conn.call(Request::PastedList { tree_id: tree_id.clone(), handle: handle.clone() }) {
+                Ok(ResponseData::Pasted { files, .. }) => match there(names, &files) {
+                    there if there.is_empty() => Ok(there),
+                    there => remove(there),
+                },
+                Ok(_) => Err((None, olo_kit::tr!("the host’s answer wasn’t understood ({})", "pasted_list"))),
+                Err(e) => Err((None, e)),
             },
-            Ok(Some(refused)) => Err(refused.error.unwrap_or_default()),
-            Err(e) => Err(e),
+            done => done,
         };
         let _ = said.send(done);
     });
     if let Err(e) = asked {
-        return Err(e.to_string());
+        return Err((None, e.to_string()));
     }
-    heard.recv_timeout(within).unwrap_or_else(|_| Err(olo_kit::tr!("the host said nothing for {} seconds", within.as_secs())))
+    heard.recv_timeout(TAKE_AWAY_WITHIN).unwrap_or_else(|_| Err((None, olo_kit::tr!("the host said nothing for {} seconds", TAKE_AWAY_WITHIN.as_secs()))))
 }
 
 /// Small files (`<= 64 KiB`) pipeline their payload immediately after the `Put` header,
@@ -398,7 +447,7 @@ fn put_one(conn: &ArmadaConn, target: &Target, file: PutFile, cancel: Cancel<'_>
     }
     let PutFile { name, size, mut bytes } = file;
     let failed = |why: String| olo_kit::tr!("Couldn’t upload “{}”: {}.", name, olo_kit_base::words::of_said(why.trim_end_matches('.')));
-    let put = FileAsk::Put { tree_id: target.tree_id.clone(), handle: target.handle.clone(), name: name.clone(), size, confirms: true };
+    let put = FileAsk::Put { tree_id: target.tree_id.clone(), handle: target.handle.clone(), agent_id: target.agent_id.clone(), name: name.clone(), size, confirms: true };
     let (stream, quic_cancel) = match conn.open_files_cancellable(put) {
         Ok(opened) => opened,
         Err(e) => return PutOutcome::Failed { why: failed(e), unsure: None },
@@ -961,6 +1010,12 @@ impl ArmadaApp {
         self.current_agent_ref().filter(|a| a.tree_id == target.tree_id)
     }
 
+    /// Agent `agent_id`'s id as the connected host is asked by it to put files in that agent's
+    /// folder and to remove them: none where it is an older one, which reads the name alone.
+    pub(crate) fn id_for_files(&self, agent_id: &str) -> Option<String> {
+        self.replies_kept().then(|| agent_id.to_owned())
+    }
+
     pub(crate) fn file_reply(&self, ticket: Ticket, cx: &mut Cx<Self>) -> Option<impl FnOnce(Clipboard) + Send + use<>> {
         if !self.terminal.update(cx, |t, _| t.awaits_paste(ticket)) {
             return None;
@@ -968,7 +1023,7 @@ impl ArmadaApp {
         let agent = self.current_agent_ref()?;
         let target = Target {
             host: self.host_key(), tree_id: agent.tree_id.clone(), handle: agent.handle.clone(),
-            pty_id: agent.pty_id.clone(), into: self.terminal_files(),
+            agent_id: self.id_for_files(&agent.agent_id), pty_id: agent.pty_id.clone(), into: self.terminal_files(),
         };
         let offer = Box::new(Offer {
             ticket, target, from: self.conn.as_ref().map(Arc::downgrade),
@@ -1035,11 +1090,12 @@ impl ArmadaApp {
             FilesMsg::RemovePasted => {
                 let (Some(agent), Some(conn)) = (self.current_agent(), self.conn.clone()) else { return };
                 let (host, tree_id, handle) = (self.host_key(), agent.tree_id.clone(), agent.handle.clone());
+                let agent_id = self.id_for_files(&agent.agent_id);
                 cx.work(
                     move || {
                         let read = match conn.call(Request::PastedList { tree_id: tree_id.clone(), handle: handle.clone() }) {
-                            Ok(ResponseData::Pasted { files, .. }) => Ok(PastedHere { host: host.clone(), tree_id, handle, files }),
-                            Ok(_) => Ok(PastedHere { host: host.clone(), tree_id, handle, files: Vec::new() }),
+                            Ok(ResponseData::Pasted { files, .. }) => Ok(PastedHere { host: host.clone(), tree_id, handle, agent_id, files }),
+                            Ok(_) => Ok(PastedHere { host: host.clone(), tree_id, handle, agent_id, files: Vec::new() }),
                             Err(e) => Err(olo_kit::tr!("Couldn’t read the files pasted into {}: {}.", handle, olo_kit_base::words::of_said(e.trim_end_matches('.')))),
                         };
                         (host, read)
@@ -1481,7 +1537,9 @@ mod tests {
         let done = upload(&conn(sock), &target(), sources, &stop, &|_| {});
         assert!(done.stopped && done.paths.is_empty(), "{done:?}");
         match host.join().unwrap() {
-            Request::PastedRemove { tree_id, handle, names, all } => assert_eq!((tree_id.as_str(), handle.as_str(), names, all), ("t", "a", vec!["a.txt".to_owned()], false)),
+            Request::PastedRemove { tree_id, handle, agent_id, names, all } => {
+                assert_eq!((tree_id.as_str(), handle.as_str(), agent_id.as_deref(), names, all), ("t", "a", Some("id-a"), vec!["a.txt".to_owned()], false))
+            }
             other => panic!("the host was asked {other:?}"),
         }
     }
@@ -1536,7 +1594,7 @@ mod tests {
         let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let file = |name: &str| PastedFile { name: name.into(), size: 1, at_ms: 0 };
         // (Read for the alert: a.txt and c.txt. Since then c.txt went and b.txt came.)
-        let alert = PastedHere { host: String::new(), tree_id: "t".into(), handle: "a".into(), files: vec![file("a.txt"), file("c.txt")] };
+        let alert = PastedHere { host: String::new(), tree_id: "t".into(), handle: "a".into(), agent_id: None, files: vec![file("a.txt"), file("c.txt")] };
         let folder = Arc::new(std::sync::Mutex::new(vec![file("a.txt"), file("b.txt")]));
         let kept = folder.clone();
         std::thread::spawn(move || {
@@ -1567,7 +1625,7 @@ mod tests {
     }
 
     fn target() -> Target {
-        Target { host: "local".into(), tree_id: "t".into(), handle: "a".into(), pty_id: None, into: Dest::Terminal }
+        Target { host: "local".into(), tree_id: "t".into(), handle: "a".into(), agent_id: Some("id-a".into()), pty_id: None, into: Dest::Terminal }
     }
 
     /// Stop, pressed 400 ms from now.

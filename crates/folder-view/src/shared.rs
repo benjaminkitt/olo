@@ -175,13 +175,53 @@ pub fn undo_names() -> [(String, bool); 2] {
     shared().undo.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+pub(crate) fn settings_file(name: &str) -> PathBuf {
+    olo_xdg::state_dir().join(if crate::holder().hosted() { "otalk-tracker" } else { "tracker" }).join(name)
+}
+
+// Keep a hosted window's recent folders and favorites out of Tracker's
+// file panels. Only workers call this, including the first read.
+fn hosted_places<T>(edit: impl FnOnce(&mut places::Places) -> T) -> T {
+    static LOCAL: Mutex<Option<places::Places>> = Mutex::new(None);
+    let mut guard = LOCAL.lock().unwrap_or_else(|e| e.into_inner());
+    edit(guard.get_or_insert_with(|| olo_kit::store::load(&settings_file("places.json")).unwrap_or_default()))
+}
+
+pub fn visited(path: &Path) {
+    if !crate::holder().hosted() {
+        return places::visited(path);
+    }
+    hosted_places(|p| {
+        if p.recent.first().is_some_and(|dir| dir == path) {
+            return;
+        }
+        p.recent.retain(|dir| dir != path);
+        p.recent.insert(0, path.to_owned());
+        p.recent.truncate(8);
+        olo_kit::store::save(settings_file("places.json"), p);
+    });
+}
+
+pub(crate) fn set_favorite(path: &Path, on: bool) {
+    if !crate::holder().hosted() {
+        return places::set_favorite(path, on);
+    }
+    hosted_places(|p| {
+        p.favorites.retain(|dir| dir != path);
+        if on {
+            p.favorites.push(path.to_owned());
+        }
+        olo_kit::store::save(settings_file("places.json"), p);
+    });
+}
+
 pub fn places() -> Arc<places::Places> {
     let mut c = shared().places.lock().unwrap_or_else(|e| e.into_inner());
     let stale = c.read.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) && !c.reading;
     if stale {
         c.reading = true;
         std::thread::spawn(|| {
-            let mut p = places::load();
+            let mut p = if crate::holder().hosted() { hosted_places(|p| p.clone()) } else { places::load() };
             // Only folders that are there.
             p.favorites.retain(|d| d.is_dir());
             p.recent.retain(|d| d.is_dir());

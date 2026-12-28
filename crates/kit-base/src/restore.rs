@@ -16,7 +16,7 @@ use std::{
     process::Command,
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicPtr, Ordering},
+        atomic::{AtomicI32, AtomicPtr, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -450,13 +450,35 @@ pub unsafe fn handed(name: &str) -> Option<OwnedFd> {
 /// The marker's path for [`end_marked`], which can't allocate one.
 static MARKER: AtomicPtr<libc::c_char> = AtomicPtr::new(std::ptr::null_mut());
 
-/// SIGTERM or SIGINT while the marker is there: it goes, and the signal
-/// ends the process as it would have (its handler was taken off as it was
-/// called, `SA_RESETHAND`).
+/// While the upgrade thread creates the marker, a handler on any thread
+/// can leave it a signal to deliver after cleanup. Zero means the handler
+/// can unlink the marker itself.
+static MARKING: AtomicI32 = AtomicI32::new(0);
+const CREATING: libc::c_int = -1;
+
+/// Keep the handler installed until the marker is gone. A second signal
+/// during publication must leave cleanup to the same writer.
 extern "C" fn end_marked(signal: libc::c_int) {
-    // SAFETY: both are async-signal-safe, and the path is never freed.
+    // Never wait here. The signal may have interrupted the writer itself.
+    // Unless the writer has finished, it now has a signal to deliver.
+    if let Err(0) = MARKING.compare_exchange(CREATING, signal, Ordering::AcqRel, Ordering::Acquire) {
+        // SAFETY: unlink is async-signal-safe and the path is never freed.
+        unsafe { libc::unlink(MARKER.load(Ordering::Acquire)) };
+        redeliver(signal);
+    }
+}
+
+/// The thread that caught the signal may have exited. Deliver it here
+/// even if the writer inherited a mask that blocks it.
+fn redeliver(signal: libc::c_int) {
+    // SAFETY: these calls are async-signal-safe. The signal is SIGTERM
+    // or SIGINT and we installed the handler only over the default.
     unsafe {
-        libc::unlink(MARKER.load(Ordering::Acquire));
+        libc::signal(signal, libc::SIG_DFL);
+        let mut mask = std::mem::zeroed();
+        libc::sigemptyset(&mut mask);
+        libc::sigaddset(&mut mask, signal);
+        libc::pthread_sigmask(libc::SIG_UNBLOCK, &mask, std::ptr::null_mut());
         libc::raise(signal);
     }
 }
@@ -472,7 +494,9 @@ fn wait_marked(on: bool) {
     }
     let (ours, default) = (end_marked as *const () as usize, libc::SIG_DFL);
     let (from, to) = if on { (default, ours) } else { (ours, default) };
-    if !on {
+    if on {
+        MARKING.store(CREATING, Ordering::Release);
+    } else {
         mark_waiting(false);
     }
     for signal in [libc::SIGTERM, libc::SIGINT] {
@@ -484,19 +508,126 @@ fn wait_marked(on: bool) {
                 continue;
             }
             action.sa_sigaction = to;
-            action.sa_flags = if on { libc::SA_RESETHAND } else { 0 };
+            action.sa_flags = 0;
             libc::sigemptyset(&mut action.sa_mask);
             libc::sigaction(signal, &action, std::ptr::null_mut());
         }
     }
     if on {
-        mark_waiting(true);
+        if MARKING.load(Ordering::Acquire) == CREATING {
+            #[cfg(test)]
+            tests::interrupt_marking(false);
+            mark_waiting(true);
+            #[cfg(test)]
+            tests::interrupt_marking(true);
+        }
+        if let Err(signal) = MARKING.compare_exchange(CREATING, 0, Ordering::AcqRel, Ordering::Acquire) {
+            mark_waiting(false);
+            MARKING.store(0, Ordering::Release);
+            redeliver(signal);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static INTERRUPT: OnceLock<(libc::c_int, String)> = OnceLock::new();
+
+    fn mask_signal(signal: libc::c_int, how: libc::c_int) {
+        // SAFETY: each thread changes only its own mask.
+        unsafe {
+            let mut mask = std::mem::zeroed();
+            libc::sigemptyset(&mut mask);
+            libc::sigaddset(&mut mask, signal);
+            assert_eq!(libc::pthread_sigmask(how, &mask, std::ptr::null_mut()), 0);
+        }
+    }
+
+    pub(super) fn interrupt_marking(published: bool) {
+        let Some(&(signal, ref when)) = INTERRUPT.get() else { return };
+        if published && when != "twice" {
+            return;
+        }
+        // SAFETY: only the isolated child signals itself.
+        let interrupt = move || assert_eq!(unsafe { libc::raise(signal) }, 0);
+        if when == "concurrent" {
+            std::thread::spawn(move || {
+                mask_signal(signal, libc::SIG_UNBLOCK);
+                interrupt();
+            })
+            .join()
+            .unwrap();
+        } else {
+            interrupt();
+        }
+    }
+
+    #[test]
+    fn termination_during_an_upgrade_leaves_no_waiting_marker() {
+        use std::os::unix::process::ExitStatusExt as _;
+        const CHILD: &str = "OLO_KIT_TEST_MARKER";
+        const CASE: [&str; 3] = ["--exact", "restore::tests::termination_during_an_upgrade_leaves_no_waiting_marker", "--nocapture"];
+        if let Ok(case) = std::env::var(CHILD)
+            && std::env::args().skip(1).eq(CASE)
+        {
+            let signal = if case.contains("TERM") { libc::SIGTERM } else { libc::SIGINT };
+            let ignored = if signal == libc::SIGTERM { libc::SIGINT } else { libc::SIGTERM };
+            let path = waiting_marker(std::process::id());
+            // SAFETY: only this child changes its own dispositions.
+            unsafe {
+                libc::signal(signal, libc::SIG_DFL);
+                libc::signal(ignored, libc::SIG_IGN);
+            }
+            mask_signal(signal, libc::SIG_UNBLOCK);
+            wait_marked(true);
+            assert!(path.exists());
+            // SAFETY: the ignored signal must remain ignored.
+            assert_eq!(unsafe { libc::signal(ignored, libc::SIG_IGN) }, libc::SIG_IGN);
+            wait_marked(false);
+            assert!(!path.exists());
+            // SAFETY: disarming restores the child's default disposition.
+            assert_eq!(unsafe { libc::signal(signal, libc::SIG_DFL) }, libc::SIG_DFL);
+            let (when, _) = case.split_once('-').unwrap();
+            if when == "concurrent" {
+                mask_signal(signal, libc::SIG_BLOCK);
+            }
+            if when != "after" {
+                INTERRUPT.set((signal, when.to_owned())).unwrap();
+            }
+            wait_marked(true);
+            if when == "after" {
+                // SAFETY: signal this thread after the marker has appeared.
+                unsafe { libc::raise(signal) };
+            }
+            panic!("the signal did not end the child");
+        }
+        let mut failures = Vec::new();
+        for (name, signal) in [("TERM", libc::SIGTERM), ("INT", libc::SIGINT)] {
+            for when in ["after", "during", "concurrent", "twice"] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut cmd = Command::new(std::env::current_exe().unwrap());
+                cmd.args(CASE).env(CHILD, format!("{when}-{name}")).env("XDG_RUNTIME_DIR", dir.path());
+                // The child's test runner must also block the signal. Only
+                // the helper accepts it, and the helper exits before cleanup.
+                let mut child = std::thread::spawn(move || {
+                    if when == "concurrent" {
+                        mask_signal(signal, libc::SIG_BLOCK);
+                    }
+                    cmd.spawn().unwrap()
+                })
+                .join()
+                .unwrap();
+                let path = dir.path().join("olo-upgrade-waits").join(child.id().to_string());
+                let status = child.wait().unwrap();
+                if status.signal() != Some(signal) || path.exists() {
+                    failures.push(format!("SIG{name} {when} publication ended with {status}, marker left behind = {}", path.exists()));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+    }
 
     #[test]
     fn nothing_to_carry_writes_nothing() {

@@ -522,7 +522,7 @@ impl ArmadaEngine {
             let Ok(current) = engine.db.get_agent(&m.tree_id,&m.handle) else { return };
             if current.agent_id != agent.agent_id || current.manifest.cli != m.cli || engine.db.account_blocked(&current)
                 || !engine.ptys.get(&m.tree_id,&m.handle).is_some_and(|p| !p.personal && p.is_alive()) { return }
-            let begun = engine.deliver_begin(&current, &message, &crate::db::unknown_sender(), false, &Default::default());
+            let begun = engine.deliver_begin(&current, &message, &crate::db::unknown_sender(), false, &Default::default(), &|_| Vec::new());
             drop(held);
             if let Ok(delivery) = begun { engine.deliver_finish(vec![delivery]); }
         });

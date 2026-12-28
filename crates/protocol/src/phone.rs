@@ -10,7 +10,7 @@
 //! command line), and what the service and a browser's extension host say
 //! to each other about a one-time code ([`ToBrowser`], [`FromBrowser`]).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -327,6 +327,17 @@ pub struct PhoneState {
     pub call: Option<CallState>,
 }
 
+/// An older state file has only a pid. The Phone window once ran the
+/// service too, with `--service` as its first argument.
+pub fn service_command(cmdline: &[u8]) -> bool {
+    let mut args = cmdline.split(|&b| b == 0);
+    match args.next().and_then(|path| path.rsplit(|&b| b == b'/').next()) {
+        Some(b"olo-phoned") => true,
+        Some(b"olo-phone") => args.next() == Some(b"--service"),
+        _ => false,
+    }
+}
+
 impl PhoneState {
     pub fn path() -> PathBuf {
         runtime_dir().join("olo-phone.json")
@@ -337,11 +348,23 @@ impl PhoneState {
     }
 
     pub fn load() -> PhoneState {
-        let state: PhoneState = std::fs::read_to_string(Self::path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        if state.pid != 0 && !std::path::Path::new(&format!("/proc/{}", state.pid)).exists() {
-            return PhoneState::default();
-        }
-        state
+        Self::load_in(&Self::path(), Path::new("/"))
+    }
+
+    fn load_in(path: &Path, root: &Path) -> PhoneState {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let state: PhoneState = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let Ok(pid) = i32::try_from(state.pid) else { return Self::default() };
+        let running = if pid <= 0 {
+            false
+        } else if state.start != 0 {
+            crate::program::started_in(root, pid).is_ok_and(|start| start == Some(state.start))
+        } else {
+            let dir = root.join(format!("proc/{pid}"));
+            dir.metadata().is_ok_and(|m| m.uid() == rustix::process::getuid().as_raw()) && std::fs::read(dir.join("cmdline")).is_ok_and(|line| service_command(&line))
+        };
+        if running { state } else { Self::default() }
     }
 
     /// Write it (atomically).
@@ -725,6 +748,29 @@ pub fn ask(request: &Request, timeout: std::time::Duration) -> std::io::Result<R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_phone_service_that_wrote_the_state_counts() {
+        let root = crate::test_dir::new("phone-");
+        let process = root.path().join("proc/4242");
+        let state = root.path().join("olo-phone.json");
+        std::fs::create_dir_all(&process).unwrap();
+        std::fs::write(process.join("stat"), format!("4242 (olo-phoned) S{} 9000\n", " 0".repeat(18))).unwrap();
+        let loaded = |extra: &str, command: &str| {
+            std::fs::write(&state, format!(r#"{{"pid":4242,"profiles":true{extra}}}"#)).unwrap();
+            std::fs::write(process.join("cmdline"), command).unwrap();
+            PhoneState::load_in(&state, root.path()).profiles
+        };
+        assert!(loaded(r#","start":9000"#, "/bin/olo-phoned\0"));
+        assert!(!loaded(r#","start":8812"#, "/bin/olo-phoned\0"));
+        for legacy in ["", r#","start":0"#] {
+            assert!(loaded(legacy, "/bin/olo-phoned\0"));
+            assert!(loaded(legacy, "/bin/olo-phone\0--service\0"));
+            assert!(!loaded(legacy, "/bin/olo-phone\0"));
+            assert!(!loaded(legacy, "/bin/olo-phone\0--open\0--service\0"));
+            assert!(!loaded(legacy, "/bin/other\0--service\0"));
+        }
+    }
 
     #[test]
     fn what_is_said_reads_as_json() {

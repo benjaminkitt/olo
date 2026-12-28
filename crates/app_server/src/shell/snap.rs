@@ -809,7 +809,7 @@ pub fn guide_pixmap(p: &olo_theme::Palette, guide: &GuideLayout, s: f64) -> Opti
         super::deco::draw_lock_glyph(&mut pm, pad, ly, lock_w, lock_h, u, accent_ink, panel);
         let font = LABEL_FONT * s as f32;
         let ty = crate::text::top_for_centre(pad as f32 + hh as f32 / 2.0, font, true);
-        crate::text::draw(&mut pm, "Lock to Slot", (pad + lock_w + px(6.0)) as f32, ty, font, true, p.panel_text);
+        crate::text::draw(&mut pm, "Lock to Slot", (pad + lock_w + px(6.0)) as f32, ty, (font, s), true, p.panel_text);
     }
 
     // Sunken mini-screen well (matching Olo's BeOS wells in snap/osd).
@@ -898,7 +898,7 @@ pub fn guide_pixmap(p: &olo_theme::Palette, guide: &GuideLayout, s: f64) -> Opti
             let room = (right_edge - text_x).max(0) as f32;
             let shown_label = crate::text::ellipsize(label, font, false, room);
             let ty = crate::text::top_for_centre(ry as f32 + rh as f32 / 2.0, font, false);
-            crate::text::draw(&mut pm, &shown_label, text_x as f32, ty, font, false, p.panel_text);
+            crate::text::draw(&mut pm, &shown_label, text_x as f32, ty, (font, s), false, p.panel_text);
         }
     }
 

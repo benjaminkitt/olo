@@ -1266,7 +1266,7 @@ fn draw_tab(palette: &Palette, key: &TabKey, tab: &TabLayout, s: f64) -> Pixmap 
         let tx = (px(tab.title_x()) + advance) as f32;
         // Level with the boxes.
         let ty = text::top_for_centre(centre, font_px, true);
-        text::draw(&mut pixmap, &title, tx, ty, font_px, true, text_color);
+        text::draw(&mut pixmap, &title, tx, ty, (font_px, s), true, text_color);
         rendered_title_end = Some(tx as i32 + text::measure(&title, font_px, true).ceil() as i32);
     }
 

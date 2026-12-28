@@ -1,0 +1,63 @@
+// @id sound-switch
+action toggleSound() for line sam.sound {
+    soundOn = !soundOn
+    if soundOn { chime() } else { quiet() }
+}
+// @end
+
+// @id bark-sound
+action woof() for lines sam.bark, sam.sound {
+    tone("reed", 420, 210, 110ms, 0.46)
+    tone("noise", 760, 260, 73ms, 0.17)
+    tone("reed", 360, 180, 122ms, 0.39, delay: 116ms)
+    tone("triangle", 180, 90, 150ms, 0.25, delay: 106ms)
+}
+// @end
+
+// @id ring-sound
+action chime() for line sam.sound {
+    tone("sine", 740, 740, 110ms, 0.31)
+    tone("sine", 1109, 1109, 121ms, 0.26, delay: 55ms)
+    tone("sine", 880, 880, 155ms, 0.18, delay: 110ms)
+}
+// @end
+
+// @id toast-sound
+action restored() for line sam.sound {
+    tone("triangle", 392, 392, 110ms, 0.26)
+    tone("triangle", 494, 494, 130ms, 0.27, delay: 85ms)
+    tone("sine", 440, 440, 205ms, 0.32, delay: 165ms)
+}
+// @end
+
+// @id movement-sounds
+action spring(up: Bool) for line sam.sound {
+    if up { tone("triangle", 330, 520, 90ms, 0.26) }
+    else { tone("triangle", 180, 360, 118ms, 0.41) }
+}
+// @end
+
+// @id hurt-sound
+action yelp() for line sam.sound {
+    tone("reed", 300, 140, 205ms, 0.27)
+    tone("triangle", 150, 70, 255ms, 0.22)
+}
+// @end
+
+// @id finish-sound
+action slideSound() for line sam.sound {
+    tone("sine", 880, 330, 435ms, 0.22)
+}
+// @end
+
+// @id fanfare
+action fanfare() for lines sam.sound, sam.finish {
+    tone("triangle", 392, 392, 126ms, 0.32)
+    tone("triangle", 523, 523, 141ms, 0.30, delay: 140ms)
+    tone("triangle", 466, 466, 124ms, 0.29, delay: 307ms)
+    tone("triangle", 698, 698, 175ms, 0.27, delay: 455ms)
+    tone("triangle", 587, 587, 450ms, 0.29, delay: 648ms)
+    tone("sine", 294, 294, 450ms, 0.32, delay: 648ms)
+    tone("sine", 880, 880, 330ms, 0.19, delay: 768ms)
+}
+// @end

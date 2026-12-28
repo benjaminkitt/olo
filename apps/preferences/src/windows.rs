@@ -27,6 +27,7 @@ use olo_kit::{
     widgets::{Button, CheckBox, Column, ColumnListView, ListModel, MenuField, StringView, TabView, TextButton},
 };
 use olo_protocol::{MAX_MAINS, NewWindowPlace, NewWindows, OutputInfo, Settings, Tile, TilingLayout, WindowingMode};
+use olo_xdg::experimental;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use crate::{PanelView, form::Ui};
@@ -91,17 +92,30 @@ pub(super) fn tabbed(ui: &mut Ui, tabs: TabView, items: Vec<Element>, width: f32
 }
 
 pub(super) fn section(ui: &mut Ui, title: &str, items: Vec<Element>) {
-    heading(ui, title, items, None);
+    add_section(ui, title, items, None);
 }
 
-fn heading(ui: &mut Ui, title: &str, items: Vec<Element>, reset: Option<fn(&mut Settings)>) {
-    let mut heading =
-        div().flex().flex_row().items_center().gap(px(m::SPACING)).child(StringView::new(olo_kit::words::of_text(title)).bold(true)).child(div().flex_1().child(olo_kit::widgets::separator()));
+fn heading(ui: &mut Ui, title: &'static str, mut items: Vec<Element>, reset: Option<fn(&mut Settings)>) {
+    items.insert(0, crate::security::section_group(title).into_element());
+    add_section(ui, title, items, reset);
+}
+
+fn add_section(ui: &mut Ui, title: &str, items: Vec<Element>, reset: Option<fn(&mut Settings)>) {
+    // (As tall as its Reset link, shown or not, so nothing below moves
+    // when it comes: `Ui::settings_section`.)
+    let mut heading = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .min_h(px(m::SMALL_BUTTON_HEIGHT))
+        .gap(px(m::SPACING))
+        .child(StringView::new(olo_kit::words::of_text(title)).bold(true))
+        .child(div().flex_1().child(olo_kit::widgets::separator()));
     if let Some(reset) = reset {
         let name = olo_kit::tr!("Reset of “{}”", olo_kit::words::of_text(title));
         heading = heading.child(TextButton::new("Reset").id(title.to_owned()).on_click(move |_, _| crate::prefs().edit_as("", &name, reset)));
     }
-    ui.add(div().flex().flex_col().gap(px(m::STACK)).child(heading).children(items));
+    ui.add(div().relative().flex().flex_col().gap(px(m::STACK)).child(heading).children(items));
 }
 
 type Applications = Arc<std::sync::OnceLock<Vec<(String, String)>>>;
@@ -111,6 +125,7 @@ struct Windows {
     tab: usize,
     adding: bool,
     apps: Option<Applications>,
+    generation: u64,
 }
 
 pub fn ui(ui: &mut Ui, outputs: &[OutputInfo]) {
@@ -277,6 +292,10 @@ impl AppList {
     }
 
     pub fn show(self: &Rc<Self>, ui: &mut Ui, ids: Vec<String>, list: ColumnListView<PanelView>) -> Option<String> {
+        self.show_at_least(ui, ids, list, m::LIST_ROW * 6.0)
+    }
+
+    fn show_at_least(self: &Rc<Self>, ui: &mut Ui, ids: Vec<String>, list: ColumnListView<PanelView>, height: f32) -> Option<String> {
         let selected = self.selected(&ids);
         let choice = ids.get(selected).cloned();
         if choice.is_some() && self.model.state().single() != Some(selected) {
@@ -294,7 +313,7 @@ impl AppList {
 
         let content = div()
             .flex_1()
-            .min_h(px(m::LIST_ROW * 6.0))
+            .min_h(px(height))
             .flex()
             .flex_col()
             .on_window_key_down(move |e, cx| {
@@ -330,8 +349,12 @@ impl AppList {
 
 /// Read desktop entries away from the window thread. The same app ID is
 /// used by the window menu, even if two applications share a name.
-fn applications(ui: &mut Ui) -> Applications {
-    let st = ui.cx.window_state::<Windows>();
+fn applications(st: &mut Windows, generation: u64) -> Applications {
+    // A worker finishing after the switch can only fill its old cell.
+    if st.generation != generation {
+        st.apps = None;
+        st.generation = generation;
+    }
     st.apps
         .get_or_insert_with(|| {
             let result = Arc::new(std::sync::OnceLock::new());
@@ -351,37 +374,56 @@ fn applications(ui: &mut Ui) -> Applications {
                         apps.insert(id, name.to_owned());
                     }
                 }
-                let _ = ready.set(apps.into_iter().collect());
-                proxy.send(crate::Msg::Redraw);
+                if generation == experimental::generation() {
+                    let _ = ready.set(apps.into_iter().collect());
+                    proxy.send(crate::Msg::Redraw);
+                }
             });
             result
         })
         .clone()
 }
 
+fn visible(id: &str, enabled: bool) -> bool {
+    enabled || !experimental::is_otalk_id(id)
+}
+
+fn rule_rows(tiling: &olo_protocol::TilingSettings, apps: Option<&[(String, String)]>, adding: bool, enabled: bool) -> Option<Vec<(String, String)>> {
+    if adding {
+        return Some(apps?.iter().filter(|(id, _)| visible(id, enabled)).cloned().collect());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut rows = Vec::new();
+    for id in tiling.floating_apps.iter().chain(tiling.app_workspaces.iter().map(|a| &a.app_id)).chain(tiling.app_opacities().iter().map(|a| &a.app_id)) {
+        if visible(id, enabled) && seen.insert(id) {
+            // Registered OTalk apps use an opaque ID until their names arrive.
+            if apps.is_none() && experimental::is_otalk_id(id) {
+                return None;
+            }
+            let name = apps.and_then(|apps| apps.iter().find(|(key, _)| key == id)).map(|(_, name)| name.clone()).unwrap_or_else(|| olo_xdg::apps::app_name(id, None).0);
+            rows.push((id.clone(), name));
+        }
+    }
+    Some(rows)
+}
+
+fn reset_floating(tiling: &mut olo_protocol::TilingSettings, enabled: bool) {
+    tiling.floating_apps.retain(|id| !visible(id, enabled));
+}
+
 fn rules(ui: &mut Ui) {
-    let adding = ui.cx.window_state::<Windows>().adding;
+    let st = ui.cx.window_state::<Windows>();
+    let adding = st.adding;
+    let apps = applications(st, experimental::generation());
+    let enabled = experimental::otalk_enabled();
     let table = AppList::get(ui);
     let query = table.query(ui);
     let settings = ui.s;
     let tiling = &settings.tiling;
-    let mut rows = Vec::new();
-    let apps = applications(ui);
-    if adding {
-        let Some(apps) = apps.get() else {
-            ui.label("Reading…");
-            return;
-        };
-        rows.extend(apps.iter().cloned());
-    } else {
-        let mut seen = std::collections::HashSet::new();
-        for id in tiling.floating_apps.iter().chain(tiling.app_workspaces.iter().map(|a| &a.app_id)) {
-            if seen.insert(id) {
-                let name = apps.get().and_then(|apps| apps.iter().find(|(key, _)| key == id)).map(|(_, name)| name.clone()).unwrap_or_else(|| olo_xdg::apps::app_name(id, None).0);
-                rows.push((id.clone(), name));
-            }
-        }
-    }
+    let Some(mut rows) = rule_rows(tiling, apps.get().map(Vec::as_slice), adding, enabled) else {
+        ui.label("Reading…");
+        return;
+    };
     rows.retain(|(id, name)| name.to_lowercase().contains(&query) || id.to_lowercase().contains(&query));
     rows.sort_by_cached_key(|(_, name)| name.to_lowercase());
     let rows = Rc::new(rows);
@@ -397,16 +439,20 @@ fn rules(ui: &mut Ui) {
     let float = Column::new("Always float", 110.0).center().no_sort().fits_title();
     let app = (page_width(window_width() as f32) - open - float.width - olo_kit::widgets::SCROLL_BAR - m::STACK).clamp(145.0, 211.0);
     let columns = vec![Column::new("Application", app), float, Column::new("Open on", open).no_sort().fits_title()];
+    let row_height = m::CONTROL_HEIGHT + m::TIGHT;
     let mut list = ColumnListView::new(ui.cx, "window-rules", &table.model, columns, rows.len(), move |_: &PanelView, cell, g| match cell.column {
         0 => cell.text(g, cells[cell.row].1.clone()),
         2 if cell.row != selected => cell.text(g, shown.get(positions[cell.row]).unwrap_or(&shown[0]).clone()),
         _ => {}
     })
-    .row_height(m::CONTROL_HEIGHT + m::TIGHT)
+    .row_height(row_height)
     .empty_text(if query.is_empty() { "No app rules" } else { "No matching apps" });
     for (i, (id, name)) in rows.iter().enumerate() {
         let key = id.clone();
         let change = ui.edit(move |s, on| {
+            if !visible(&key, experimental::otalk_enabled()) {
+                return;
+            }
             s.tiling.floating_apps.retain(|a| *a != key);
             if on {
                 s.tiling.floating_apps.push(key.clone());
@@ -417,11 +463,17 @@ fn rules(ui: &mut Ui) {
     }
     if let Some((id, name)) = rows.get(selected) {
         let key = id.clone();
-        let pick = ui.edit(move |s, at: usize| s.tiling.set_app_workspace(&key, at.checked_sub(1).map(|n| n as u32)));
+        let pick = ui.edit(move |s, at: usize| {
+            if visible(&key, experimental::otalk_enabled()) {
+                s.tiling.set_app_workspace(&key, at.checked_sub(1).map(|n| n as u32));
+            }
+        });
         let menu = MenuField::new(format!("workspace-{id}"), names, places[selected]).name(olo_kit::tr!("Open {} on", name)).on_change(pick);
         list = list.over_cell(selected, 2, div().size_full().flex().items_center().child(menu));
     }
-    let chosen = table.show(ui, ids, list);
+    let chosen = table.show_at_least(ui, ids, list, olo_kit::widgets::list_height(5, row_height, true));
+    let supported = tiling.app_opacity.is_some();
+    let app = chosen.clone().filter(|_| supported);
     let pick = ui.on_click_view(move |_, cx| {
         cx.window_state::<Windows>().adding = !adding;
         cx.notify();
@@ -429,18 +481,61 @@ fn rules(ui: &mut Ui) {
     let mut buttons = div().flex().flex_row().gap(px(m::SPACING)).child(Button::new(if adding { "Done" } else { "Add App…" }).on_click(pick));
     if !adding {
         let remove = ui.edit_click(move |s| {
-            if let Some(id) = &chosen {
+            if let Some(id) = &chosen
+                && visible(id, experimental::otalk_enabled())
+            {
                 s.tiling.floating_apps.retain(|a| a != id);
                 s.tiling.set_app_workspace(id, None);
+                s.tiling.set_app_opacity(id, None);
             }
         });
-        buttons = buttons
-            .child(Button::new("Remove Rule").enabled(!rows.is_empty()).on_click(remove))
-            .child(div().flex_1())
-            .child(Button::new("Reset Floating").enabled(!tiling.floating_apps.is_empty()).on_click(ui.edit_click(|s| s.tiling.floating_apps.clear())));
+        let can_reset = tiling.floating_apps.iter().any(|id| visible(id, enabled));
+        let reset = ui.edit_click(move |s| reset_floating(&mut s.tiling, enabled && experimental::otalk_enabled()));
+        buttons = buttons.child(Button::new("Remove Rule").enabled(!rows.is_empty()).on_click(remove)).child(div().flex_1()).child(Button::new("Reset Floating").enabled(can_reset).on_click(reset));
     }
     ui.add(buttons);
     ui.note("Choose Current workspace to remove only the workspace rule.");
+    let sliders = ui.collect(|ui| opacity(ui, app)).into_iter().map(|s| div().flex_1().min_w_0().child(s));
+    let mut items = vec![div().flex().flex_row().gap(px(crate::form::COLUMN_GAP)).children(sliders).into_element()];
+    items.extend(ui.collect(|ui| {
+        if !supported {
+            ui.note("Update Olo to choose how opaque an app’s windows are.");
+        } else if let Some((_, name)) = rows.get(selected) {
+            ui.note(olo_kit::tr!("For {}. Full-screen windows, and screenshots and recordings of a single window, don’t use this setting.", name));
+        } else {
+            ui.note("Add or select an app to choose how opaque its windows are.");
+        }
+    }));
+    heading(ui, "Opacity", items, None);
+}
+
+/// How opaque the windows of `app`, the one selected, are: the active one
+/// and the others. (100% is kept as a rule too, so that the app doesn't
+/// leave the list as its slider gets there: Remove Rule takes it out.)
+fn opacity(ui: &mut Ui, app: Option<String>) {
+    let (focused, unfocused) = app.as_ref().map_or((100, 100), |id| ui.s.tiling.app_opacity(id));
+    ui.enabled_if(app.is_some(), |ui| {
+        let app = app.unwrap_or_default();
+        for (key, label, now) in [("focused", "When active", focused), ("unfocused", "When not active", unfocused)] {
+            let app = app.clone();
+            let range = f32::from(olo_protocol::MIN_OPACITY)..=100.0;
+            // (Of this app: another's slider is another run of Undo.)
+            ui.slider(
+                &format!("opacity-{key}-{app}"),
+                f32::from(now),
+                range,
+                |s| s.step(1.0).label(label).value_text(format!("{now}%")),
+                move |s, v| {
+                    if !visible(&app, experimental::otalk_enabled()) {
+                        return;
+                    }
+                    let (mut focused, mut unfocused) = s.tiling.app_opacity(&app);
+                    *(if key == "focused" { &mut focused } else { &mut unfocused }) = v.round() as u8;
+                    s.tiling.set_app_opacity(&app, Some((focused, unfocused)));
+                },
+            );
+        }
+    });
 }
 
 /// The main display to scale, Deskbar in its corner and three windows
@@ -528,11 +623,119 @@ mod tests {
     use super::*;
 
     #[test]
+    fn switching_otalk_replaces_the_open_app_list() {
+        let mut state = Windows::default();
+        let first = applications(&mut state, 0);
+        assert!(Arc::ptr_eq(&first, &applications(&mut state, 0)));
+        let on = applications(&mut state, 1);
+        assert!(!Arc::ptr_eq(&first, &on));
+        let off = applications(&mut state, 2);
+        assert!(!Arc::ptr_eq(&on, &off));
+        assert!(!Arc::ptr_eq(&off, &applications(&mut state, 4)));
+    }
+
+    #[test]
+    fn app_rules_hide_otalk_without_changing_its_saved_choices() {
+        let id = "olo.otalk.0123456789abcdef01234567";
+        let apps = vec![("olo.mail".to_owned(), "Mail".to_owned()), (id.to_owned(), "Hours".to_owned())];
+        let mut tiling = olo_protocol::TilingSettings { floating_apps: vec!["olo.mail".into(), id.into()], ..Default::default() };
+        tiling.set_app_workspace(id, Some(1));
+        let saved = tiling.clone();
+        for adding in [false, true] {
+            assert_eq!(rule_rows(&tiling, Some(&apps), adding, false).unwrap(), apps[..1]);
+            assert_eq!(rule_rows(&tiling, Some(&apps), adding, true).unwrap(), apps);
+        }
+        assert!(rule_rows(&tiling, None, false, true).is_none());
+        assert_eq!(rule_rows(&tiling, None, false, false).unwrap().len(), 1);
+        assert_eq!(tiling, saved);
+
+        reset_floating(&mut tiling, false);
+        assert_eq!(tiling.floating_apps, [id]);
+        assert_eq!(tiling.app_workspace(id), Some(1));
+        assert!(rule_rows(&tiling, Some(&apps), false, false).unwrap().is_empty());
+        assert_eq!(rule_rows(&tiling, Some(&apps), false, true).unwrap(), apps[1..]);
+        reset_floating(&mut tiling, true);
+        assert!(tiling.floating_apps.is_empty());
+        assert_eq!(tiling.app_workspace(id), Some(1));
+
+        tiling.set_app_workspace(id, None);
+        tiling.set_app_opacity(id, Some((96, 87)));
+        assert!(rule_rows(&tiling, Some(&apps), false, false).unwrap().is_empty());
+        assert_eq!(rule_rows(&tiling, Some(&apps), false, true).unwrap(), apps[1..]);
+        assert_eq!(tiling.app_opacity(id), (96, 87));
+    }
+
+    #[test]
+    #[ignore = "live: rendering, headless windows"]
+    fn ui_lint_window_opacity_needs_an_app_and_server_support() {
+        let mut lint = olo_kit::lint::Lint::new();
+        let panel = crate::Panel::Windows;
+        let (w, h) = panel.design();
+        let options = olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content();
+        for (supported, selected) in [(false, true), (true, false), (true, true)] {
+            let mut s = Settings::default();
+            if !supported {
+                s.tiling.floating_apps.push("org.example.Mail".into());
+                s.tiling.app_opacity = None;
+            } else if selected {
+                // Reaching 100% on both sliders keeps this row selected.
+                s.tiling.set_app_opacity("org.example.Mail", Some((100, 100)));
+            }
+            crate::set_for_tests(crate::Prefs { settings: Some(s.clone()), ..crate::lint::fresh_prefs() });
+            let nodes = lint.tree_after(
+                &options,
+                move |cx| {
+                    cx.window_state::<Windows>().tab = 2;
+                    PanelView::new(panel, s.clone(), cx)
+                },
+                |_, _| {},
+            );
+            let sliders = nodes.iter().filter(|n| n.role == "Slider").collect::<Vec<_>>();
+            assert_eq!(sliders.len(), 2);
+            assert!(sliders.iter().all(|n| n.enabled == (supported && selected)), "supported={supported}, selected={selected}");
+            assert!(nodes.iter().any(|n| n.role == "Group" && n.name.as_deref() == Some(olo_kit::words::tr("Opacity"))));
+        }
+    }
+
+    #[test]
+    #[ignore = "live: rendering, headless windows"]
+    fn ui_lint_remove_rule_clears_window_opacity_and_undo_restores_it() {
+        let mut lint = olo_kit::lint::Lint::new();
+        let mut s = Settings::default();
+        let id = "org.example.Mail";
+        s.tiling.floating_apps.push(id.into());
+        s.tiling.set_app_workspace(id, Some(2));
+        s.tiling.set_app_opacity(id, Some((96, 87)));
+        let before = s.tiling.clone();
+        crate::set_for_tests(crate::Prefs { settings: Some(s.clone()), ..crate::lint::fresh_prefs() });
+        let panel = crate::Panel::Windows;
+        let (w, h) = panel.design();
+        let options = olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content();
+        lint.tree_after(
+            &options,
+            move |cx| {
+                cx.window_state::<Windows>().tab = 2;
+                PanelView::new(panel, s.clone(), cx)
+            },
+            |_, cx| {
+                let remove = cx.agent_nodes().into_iter().find(|n| n.name.as_ref().is_some_and(|name| name.as_ref() == olo_kit::words::tr("Remove Rule"))).unwrap();
+                cx.click_at(remove.bounds.center());
+            },
+        );
+        let mut prefs = crate::prefs();
+        let tiling = &prefs.settings.as_ref().unwrap().tiling;
+        assert!(tiling.floating_apps.is_empty() && tiling.app_workspace(id).is_none() && tiling.app_opacities().is_empty());
+        prefs.undo_redo(false);
+        assert_eq!(prefs.settings.as_ref().unwrap().tiling, before);
+    }
+
+    #[test]
     #[ignore = "live: rendering, headless windows"]
     fn ui_lint_reset_floating_keeps_workspace_rules_and_undo_restores_floating() {
         let mut lint = olo_kit::lint::Lint::new();
         let mut s = Settings::default();
         s.tiling.set_app_workspace("org.example.Mail", Some(1));
+        s.tiling.set_app_opacity("org.example.Mail", Some((96, 87)));
         s.tiling.floating_apps.push("org.example.Mail".into());
         crate::set_for_tests(crate::Prefs { settings: Some(s.clone()), ..crate::lint::fresh_prefs() });
         let panel = crate::Panel::Windows;
@@ -553,6 +756,7 @@ mod tests {
         let tiling = &prefs.settings.as_ref().unwrap().tiling;
         assert!(tiling.floating_apps.is_empty());
         assert_eq!(tiling.app_workspace("org.example.Mail"), Some(1));
+        assert_eq!(tiling.app_opacity("org.example.Mail"), (96, 87));
         prefs.undo_redo(false);
         assert_eq!(prefs.settings.as_ref().unwrap().tiling.floating_apps, ["org.example.Mail"]);
     }

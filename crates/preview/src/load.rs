@@ -20,7 +20,7 @@ use olo_kit_base::files::{self as fs, Kind};
 use resvg::usvg::{self, ImageHrefResolver, ImageKind};
 use sha2::{Digest, Sha256};
 
-use crate::{Bitmap, Item};
+use crate::{Bitmap, Item, edit::Leaf};
 
 /// Largest image side kept for display, in pixels. Bigger images are
 /// scaled down as they are decoded (a 48-megapixel photo would otherwise
@@ -98,6 +98,7 @@ pub struct FilePicture {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct PictureStamp {
+    pub(crate) leaf: Leaf,
     file: fs::Identity,
     changed: (i64, i64),
     linked_images: Option<[u8; 32]>,
@@ -317,13 +318,40 @@ fn image_failure(path: &Path, error: &str) -> String {
     said.to_owned()
 }
 
-fn picture_stamp(file: &File, path: &Path) -> Result<PictureStamp, String> {
+/// A turn replaces the final entry, even when it is a link. Hold that
+/// entry at open. For a link, check it again after opening its target.
+fn open_picture(path: &Path) -> Result<(File, Leaf), String> {
+    let failure = |e: io::Error| io_failure(path, &e);
+    let entry = File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(path).map_err(failure)?;
+    let meta = entry.metadata().map_err(failure)?;
+    let id = fs::Identity::of(&meta);
+    if meta.is_symlink() {
+        let file = open_file(path)?;
+        if Leaf::at(path).ok() != Some(Leaf::Link(id)) {
+            return Err(picture_changed(path));
+        }
+        return Ok((file, Leaf::Link(id)));
+    }
+    if !meta.is_file() {
+        return Err(olo_kit_base::words::tr("This isn’t a file that can be shown.").to_owned());
+    }
+    if meta.len() == 0 {
+        return Err(olo_kit_base::words::tr("This file is empty.").to_owned());
+    }
+    Ok((reopen_regular_file(&entry).map_err(failure)?, Leaf::File(id)))
+}
+
+fn picture_stamp(file: &File, path: &Path, leaf: Leaf) -> Result<PictureStamp, String> {
     let meta = file.metadata().map_err(|e| io_failure(path, &e))?;
-    Ok(PictureStamp { file: fs::Identity::of(&meta), changed: (meta.ctime(), meta.ctime_nsec()), linked_images: None })
+    let file = fs::Identity::of(&meta);
+    if matches!(leaf, Leaf::File(id) if id != file) {
+        return Err(picture_changed(path));
+    }
+    Ok(PictureStamp { leaf, file, changed: (meta.ctime(), meta.ctime_nsec()), linked_images: None })
 }
 
 fn check_picture_stamp(file: &File, path: &Path, before: PictureStamp) -> Result<(), String> {
-    if picture_stamp(file, path)? != before {
+    if picture_stamp(file, path, before.leaf)? != before {
         return Err(picture_changed(path));
     }
     Ok(())
@@ -344,12 +372,11 @@ pub(crate) fn sharper(path: &Path, drawing: bool) -> Option<FilePicture> {
 }
 
 fn image(path: &Path, max: u32) -> Result<Update, String> {
-    let file = open_file(path)?;
-    image_from(file, path, max)
+    image_from(open_picture(path)?, path, max)
 }
 
-fn image_from(file: File, path: &Path, max: u32) -> Result<Update, String> {
-    let source = picture_stamp(&file, path)?;
+fn image_from((file, leaf): (File, Leaf), path: &Path, max: u32) -> Result<Update, String> {
+    let source = picture_stamp(&file, path, leaf)?;
     let name = if told_by_name(path) { path } else { Path::new("") };
     // (A photo wider than sRGB kept in Display P3: shown whole in a window
     // drawing in P3, Viewer's; converted as drawn in any other.)
@@ -366,8 +393,8 @@ fn image_from(file: File, path: &Path, max: u32) -> Result<Update, String> {
 fn svg(path: &Path, max: u32) -> Result<Update, String> {
     use olo_kit_base::words::tr;
     let too_big = || tr("This drawing is too big to show.").to_owned();
-    let file = open_file(path)?;
-    let source = picture_stamp(&file, path)?;
+    let (file, leaf) = open_picture(path)?;
+    let source = picture_stamp(&file, path, leaf)?;
     let data = read_capped(&file, DRAWING_LIMIT).map_err(|e| io_failure(path, &e))?.ok_or_else(too_big)?;
     check_picture_stamp(&file, path, source)?;
     // (Said plainly, as the rest; the decompressor's and the parser's own
@@ -435,8 +462,8 @@ struct LinkedImage {
 fn resolve_linked_image(href: &str, opts: &usvg::Options<'_>) -> Result<Option<LinkedImage>, String> {
     let path = opts.get_abs_path(Path::new(href));
     let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else { return Ok(None) };
-    let Ok(file) = open_file(&path) else { return Ok(None) };
-    let Ok(before) = picture_stamp(&file, &path) else { return Ok(None) };
+    let Ok((file, leaf)) = open_picture(&path) else { return Ok(None) };
+    let Ok(before) = picture_stamp(&file, &path, leaf) else { return Ok(None) };
     let bytes = read_capped(&file, before.file.size);
     check_picture_stamp(&file, &path, before)?;
     let bytes = match bytes {
@@ -712,10 +739,12 @@ mod tests {
         let replacement = dir.path().join("other.tga");
         image::RgbImage::from_pixel(12, 8, image::Rgb([220, 0, 0])).save(&name).unwrap();
         image::RgbImage::from_pixel(8, 12, image::Rgb([0, 220, 0])).save(&replacement).unwrap();
-        let opened = open_file(&name).unwrap();
+        let original = Leaf::at(&name).unwrap();
+        let opened = open_picture(&name).unwrap();
         std::fs::rename(&replacement, &name).unwrap();
 
-        let Update::Picture(FilePicture { image, full, .. }) = image_from(opened, &name, 100).unwrap() else { panic!("the picture wasn't decoded") };
+        let Update::Picture(FilePicture { image, full, source, .. }) = image_from(opened, &name, 100).unwrap() else { panic!("the picture wasn't decoded") };
+        assert_eq!(source.leaf, original);
         assert_eq!(full, [12., 8.]);
         assert_eq!(&image.rgba[..4], &[220, 0, 0, 255]);
     }

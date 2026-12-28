@@ -1,0 +1,69 @@
+app DiskUsage {
+    title "DiskUsage (otalk)"
+    icon "disk-usage"
+    width 780
+    height 560
+
+    state stage = "volumes"
+    state pending = ""
+    state collector = true
+
+    on updated for line diskusage.measure {
+        pending = ""
+    }
+
+    on key(k) for line diskusage.explore {
+        if k.name == "Escape" && working() {
+            pending = "stop"
+        } else if inside() && (k.name == "Backspace" || (k.ctrl && k.name == "Up")) {
+            pending = "up"
+        }
+    }
+
+    view for lines diskusage.measure, diskusage.explore, diskusage.details {
+        Panel {
+            if stage == "volumes" {
+                Text("Choose what to scan", style: .heading, id: "welcome")
+                VolumePicker(action: pending, change: value => changed(value), id: "picker", name: "Volumes")
+                ActionBar(position: .start) {
+                    Button("Scan a Folder…", id: "start", press: () => pending = "scan-folder")
+                }
+            } else {
+                navigation()
+                UsageMap(action: pending, collector: collector, change: value => changed(value), id: "usage", name: "Folder sizes")
+            }
+        }
+    }
+}
+
+fn inside() -> Bool for line diskusage.explore {
+    stage == "scanning-inside" || stage == "ready-inside"
+}
+
+fn working() -> Bool for line diskusage.measure {
+    stage == "scanning" || stage == "scanning-inside" || stage == "busy"
+}
+
+view navigation() for lines diskusage.explore, diskusage.details {
+    Toolbar {
+        Button("Volumes", id: "volumes", disabled: stage == "busy", press: () => pending = "volumes")
+        Button("Up", id: "up", disabled: !inside(), press: () => pending = "up")
+        Space()
+        Button("Collector", id: "collector", selected: collector, press: () => collector = !collector)
+        if working() {
+            Button("Stop", id: "stop", press: () => pending = "stop")
+        } else {
+            Button("Rescan", id: "rescan", press: () => pending = "rescan")
+        }
+    }
+}
+
+action changed(value: Text) for lines diskusage.measure, diskusage.details {
+    if value == "handled" {
+        pending = ""
+    } else if value == "show-collector" {
+        collector = true
+    } else {
+        stage = value
+    }
+}

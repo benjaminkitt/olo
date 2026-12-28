@@ -1,5 +1,5 @@
 //! A headless backend: renders offscreen on a GPU render node with no
-//! window or display, driven by a 60 Hz timer. Input comes only from the
+//! window or display, at 60 Hz by default. Input comes only from the
 //! IPC `Synthetic` request, and screenshots work as on the other backends.
 //! Used for automated UI testing without touching the user's screen:
 //!
@@ -10,7 +10,7 @@
 //! Each size is a screen (HEADLESS-1, HEADLESS-2, …), offering that size
 //! and a few smaller modes so Preferences ▸ Display can be tested.
 //! With `OLO_HEADLESS_RESIZE=1`, ConfigureOutput can also give a screen
-//! the size of the window showing it.
+//! the size of the window showing it and a refresh rate from 60 to 240 Hz.
 
 use std::{fs::OpenOptions, sync::atomic::Ordering, time::Duration};
 
@@ -34,7 +34,7 @@ use smithay::{
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
         wayland_server::{Display, protocol::wl_surface},
     },
-    utils::{Buffer, Size, Transform},
+    utils::{Buffer, Monotonic, Size, Time, Transform},
     wayland::{
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         presentation::Refresh,
@@ -66,6 +66,7 @@ struct Screen {
     mirror: Option<(WeakOutput, crate::render::Fit)>,
     /// When its next frame is due.
     due: std::time::Instant,
+    presentation: PresentationClock,
     /// When the GPU has finished its last frame. A display takes a frame
     /// only once it has shown the last; drawing on before the GPU is done
     /// piles frames up, and each new one then needs memory of its own
@@ -126,8 +127,8 @@ fn gpu_priority(as_the_persons: bool) -> smithay::backend::egl::context::Context
 /// desktop on the same GPU) costs a quarter of what it did.
 const UNATTENDED_MHZ: i32 = 30_000;
 
-/// How long a frame of `output` lasts, at its mode's rate (60 or 120 Hz;
-/// an agent's screen: thirty at the most).
+/// How long a frame of `output` lasts, at its mode's rate. An agent's
+/// screen draws at most thirty times a second.
 fn frame_time(output: &Output) -> Duration {
     frame_time_at(output.current_mode().map_or(60_000, |m| m.refresh), crate::power::unattended())
 }
@@ -135,6 +136,26 @@ fn frame_time(output: &Output) -> Duration {
 fn frame_time_at(mode_mhz: i32, unattended: bool) -> Duration {
     let mhz = if unattended { mode_mhz.min(UNATTENDED_MHZ) } else { mode_mhz }.max(1_000);
     Duration::from_nanos(1_000_000_000_000 / mhz as u64)
+}
+
+#[derive(Default)]
+struct PresentationClock {
+    last: Option<Time<Monotonic>>,
+}
+
+impl PresentationClock {
+    fn target(&mut self, now: Time<Monotonic>, frame: Duration) -> Time<Monotonic> {
+        // After a late frame, a shorter interval can end before the
+        // previous target. Advance one nanosecond until the clock catches up.
+        let mut target = now + frame;
+        if let Some(last) = self.last
+            && target <= last
+        {
+            target = last + Duration::from_nanos(1);
+        }
+        self.last = Some(target);
+        target
+    }
 }
 
 pub struct HeadlessData {
@@ -303,10 +324,8 @@ impl Backend for HeadlessData {
         let target = bound_target(&mut self.renderer, Fourcc::Abgr8888, (mode.size.w, mode.size.h).into());
         free_textures(&mut self.renderer);
         let target = target.map_err(|e| e.to_string())?;
-        let damage_tracker = OutputDamageTracker::from_output(output);
         // (Resting, and woken below: its first frame now.)
-        let now = std::time::Instant::now();
-        self.screens.push(Screen { output: output.clone(), target, damage_tracker, mirror: None, due: now, drawn: None, idle_frames: 0, asleep: true, looked: None, vrr: false, hdr: None });
+        self.screens.push(Screen::new(output.clone(), target, true));
         info!(output = output.name(), ?mode, "a screen for a remote device");
         self.wake(Some(std::slice::from_ref(output)));
         Ok(())
@@ -331,7 +350,7 @@ impl Backend for HeadlessData {
         }
         // At most 64 MiB per RGBA buffer. Check both sides before multiplying.
         let (w, h) = (mode.size.w, mode.size.h);
-        (320..=6144).contains(&w) && (240..=6144).contains(&h) && w * h <= 16_777_216 && matches!(mode.refresh, 60_000 | 120_000)
+        (320..=6144).contains(&w) && (240..=6144).contains(&h) && w * h <= 16_777_216 && (60_000..=240_000).contains(&mode.refresh)
     }
 
     fn set_mode(&mut self, output: &Output, mode: Mode) -> Result<(), String> {
@@ -355,17 +374,38 @@ impl Backend for HeadlessData {
 }
 
 impl Screen {
+    fn new(output: Output, target: GlesTexture, asleep: bool) -> Self {
+        let damage_tracker = OutputDamageTracker::from_output(&output);
+        Self {
+            output,
+            target,
+            damage_tracker,
+            mirror: None,
+            due: std::time::Instant::now(),
+            presentation: PresentationClock::default(),
+            drawn: None,
+            idle_frames: 0,
+            asleep,
+            looked: None,
+            vrr: false,
+            hdr: None,
+        }
+    }
+
     /// Smithay measures surfaces, damage and opacity at the scene's scale.
     /// The buffer size and transform still belong to the display drawing it.
-    fn follow_scene(&mut self, mirror: Option<(&Output, crate::render::Fit)>) {
-        if mirror.is_none() && self.mirror.is_none() {
+    fn follow_scene(&mut self, mirror: Option<(&Output, crate::render::Fit)>, hdr: bool) {
+        if !hdr && mirror.is_none() && self.mirror.is_none() {
             return;
         }
         let next = mirror.map(|(source, fit)| (source.downgrade(), fit));
         let scale = mirror.map_or(&self.output, |(source, _)| source).current_scale().fractional_scale();
-        let mode = if mirror.is_some() {
+        let mode = if hdr || mirror.is_some() {
             let size = smithay::backend::renderer::Texture::size(&self.target);
-            OutputModeSource::Static { size: (size.w, size.h).into(), scale: scale.into(), transform: self.output.current_transform() }
+            // HDR rotates the desktop as it composes it. The final
+            // colour pass reads those pixels in their native orientation.
+            let transform = if hdr { Transform::Normal } else { self.output.current_transform() };
+            OutputModeSource::Static { size: (size.w, size.h).into(), scale: scale.into(), transform }
         } else {
             OutputModeSource::from(&self.output)
         };
@@ -500,6 +540,8 @@ fn headless_display() -> Result<(EGLDisplay, Option<std::path::PathBuf>), String
 }
 
 pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    // The timings count each picture drawn, a display's or a share's.
+    let _ = smithay::backend::renderer::PHASE_HOOK.set(crate::render::add_part);
     let sizes = parse_sizes(size_arg);
     if let Ok(name) = std::env::var("OLO_INTERNAL_OUTPUT")
         && !name.is_empty()
@@ -577,8 +619,7 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
         }
         let buffer_size: Size<i32, Buffer> = size.into();
         let target: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, buffer_size).expect("offscreen buffer");
-        let damage_tracker = OutputDamageTracker::from_output(&output);
-        screens.push(Screen { output, target, damage_tracker, mirror: None, due: std::time::Instant::now(), drawn: None, idle_frames: 0, asleep: false, looked: None, vrr: false, hdr: None });
+        screens.push(Screen::new(output, target, false));
     }
 
     // Feedback naming the render node: Mesa's EGL finds the GPU through it
@@ -727,17 +768,25 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
         state.tick();
         state.timings.phase("tick", t);
         state.timings.handled(|| "tick".into(), start);
-        for output in &outputs {
-            for shot in state.ipc.take_shots(output, |s| !s.reads_display()) {
-                let color = state.desktop_color(output);
-                let mut overlays = twitcher_overlay(&mut state, output);
+        // Remote Desktop can add a screen after startup. Only look for
+        // it while there are pictures to take.
+        for i in 0..state.backend_data.screens.len() {
+            if state.ipc.pending_screenshots.is_empty() {
+                break;
+            }
+            let output = state.backend_data.screens[i].output.clone();
+            for shot in state.ipc.take_shots(&output, |s| !s.reads_display()) {
+                let source = crate::render::mirror_source(&output);
+                let scene = source.as_ref().unwrap_or(&output);
+                let color = state.desktop_color(scene);
+                let mut overlays = twitcher_overlay(&mut state, scene);
                 let locked = state.lock.locked();
                 let pointer = state.pointer.current_location();
                 // What is being dragged, under the pointer (on top).
                 if let Some(icon) = state.dnd_icon.as_ref().filter(|i| smithay::utils::IsAlive::alive(&i.surface) && !locked) {
                     use smithay::backend::renderer::element::AsRenderElements;
-                    let origin = state.space.output_geometry(output).map(|g| g.loc).unwrap_or_default();
-                    let scale = output.current_scale().fractional_scale();
+                    let origin = state.space.output_geometry(scene).map(|g| g.loc).unwrap_or_default();
+                    let scale = scene.current_scale().fractional_scale();
                     let at = (pointer - origin.to_f64() + icon.offset.to_f64()).to_physical(scale).to_i32_round();
                     let tree = smithay::desktop::space::SurfaceTree::from_surface(&icon.surface);
                     let dragged: Vec<crate::render::CustomRenderElements<GlesRenderer>> =
@@ -748,7 +797,7 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
                 let pending = crate::screenshot::start::<_, GlesTexture>(
                     shot,
                     &mut state.backend_data.renderer,
-                    output,
+                    &output,
                     &state.space,
                     overlays,
                     state.overview.as_ref(),
@@ -759,44 +808,66 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
                 state.backend_data.readbacks.push(pending);
                 state.timings.phase("screenshot", t);
             }
-            read_back(&mut state);
-            crate::render::let_go_of_kept_target();
-            // Frames programs asked for (screen sharing).
-            state.captures.finish();
-            let here = if state.captures.pending() { state.capture_windows_on(output, state.lock.locked()) } else { Vec::new() };
-            let desk = if state.captures.workspace_pending() { state.capture_desk(output) } else { Default::default() };
+        }
+        read_back(&mut state);
+        crate::render::let_go_of_kept_target();
+        state.captures.finish();
+        for i in 0..state.backend_data.screens.len() {
+            if !state.captures.pending() && !state.captures.has_cursors() {
+                break;
+            }
+            let output = state.backend_data.screens[i].output.clone();
+            let source = crate::render::mirror_source(&output);
+            let scene = source.as_ref().unwrap_or(&output);
+            let here = if source.is_none() && state.captures.pending() { state.capture_windows_on(scene, state.lock.locked()) } else { Vec::new() };
             let on_output = |id| here.contains(&id);
-            if state.captures.pending() && state.captures.wanted(output, &on_output) {
-                let color = state.desktop_color(output);
-                let mut overlays = [Some(twitcher_overlay(&mut state, output)), Some(twitcher_overlay(&mut state, output))];
+            if state.captures.pending() && state.captures.wanted(&output, on_output) {
+                let desk = if state.captures.workspace_pending() { state.capture_desk(scene) } else { Default::default() };
+                let color = state.desktop_color(scene);
                 let locked = state.lock.locked();
+                let shown = if locked { None } else { state.twitcher_entries() };
                 let pointer = (state.pointer.current_location(), crate::saver::shown_cursor(&state.saver, &state.cursor_status));
                 let now = state.clock.now().into();
                 let (space, overview) = (&state.space, state.overview.as_ref());
                 let parked = state.parked.0.borrow();
-                state.captures.take(&mut state.backend_data.renderer, output, now, on_output, |renderer, what, cursor| {
-                    crate::capture::picture(renderer, output, space, &parked, &desk, what, locked, || {
-                        let overlays = overlays[cursor as usize].take().unwrap_or_default();
-                        (overlays, overview, color, cursor.then_some((pointer.0, &pointer.1)))
-                    })
+                // Only a plain, unrotated software display has the same
+                // pixel layout and colours as the capture texture.
+                let screen = &mut state.backend_data.screens[i];
+                let available = (source.is_none()
+                    && !locked
+                    && state.backend_data.renderer.is_software()
+                    && output.current_transform() == Transform::Normal
+                    && matches!(crate::color::drawing(&output), crate::color::Drawing::Plain))
+                .then_some((&screen.damage_tracker, &mut screen.target));
+                state.captures.take_with_display(&mut state.backend_data.renderer, &output, now, on_output, available, |renderer, what, cursor| {
+                    // A fitted share builds a separate picture and needs
+                    // its own lock surface or desktop overlays.
+                    let overlays = match what {
+                        crate::capture::Target::Window(_) => Vec::new(),
+                        crate::capture::Target::Workspace(i) if !locked && !desk.shows(i) => Vec::new(),
+                        _ => overlay_elements(renderer, scene, space, &state.lock, &mut state.veil, &state.handle, &mut state.hints, &state.shared_windows, &mut state.twitcher, shown.as_ref()),
+                    };
+                    crate::capture::picture(renderer, &output, space, &parked, &desk, what, locked, || (overlays, overview, color, cursor.then_some((pointer.0, &pointer.1))))
                 });
             }
             // The cursor, apart, for those following it.
             if state.captures.has_cursors()
-                && let Some(area) = state.space.output_geometry(output)
+                && let Some(area) = state.space.output_geometry(scene)
             {
                 let status = crate::saver::shown_cursor(&state.saver, &state.cursor_status);
                 let now = state.clock.now().into();
                 let at = state.pointer.current_location();
-                state.captures.cursors(&mut state.backend_data.renderer, output, area.to_f64(), now, at, &status);
+                state.captures.cursors(&mut state.backend_data.renderer, &output, area.to_f64(), now, at, &status);
             }
         }
         // Recording (finding flicker): what this turn left on screen.
-        if let Some(name) = state.ipc.recording.as_ref().map(|r| r.output.clone()) {
-            let output = outputs.iter().find(|o| name.as_ref().is_none_or(|n| *n == o.name())).cloned();
+        if let Some(name) = state.ipc.recording.as_ref().and_then(|r| r.output.as_ref()) {
+            let output = state.backend_data.screens.iter().map(|s| &s.output).find(|o| *name == o.name()).cloned();
             if let Some(output) = output {
-                let color = state.desktop_color(&output);
-                let overlays = twitcher_overlay(&mut state, &output);
+                let source = crate::render::mirror_source(&output);
+                let scene = source.as_ref().unwrap_or(&output);
+                let color = state.desktop_color(scene);
+                let overlays = twitcher_overlay(&mut state, scene);
                 let locked = state.lock.locked();
                 let shot = crate::render::capture::<_, GlesTexture>(&mut state.backend_data.renderer, &output, &state.space, overlays, state.overview.as_ref(), color, locked);
                 let more = match shot {
@@ -809,6 +880,8 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
                 if !more {
                     state.ipc.recording = None;
                 }
+            } else {
+                state.ipc.recording = None;
             }
         }
         let start = std::time::Instant::now();
@@ -826,27 +899,45 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
 /// Keyboard hints and Twitcher, if they are up, as elements for `output`
 /// (or, while locked, the lock screen).
 fn twitcher_overlay(state: &mut AnvilState<HeadlessData>, output: &Output) -> Vec<crate::render::CustomRenderElements<GlesRenderer>> {
-    if state.lock.locked() {
+    let shown = if state.lock.locked() { None } else { state.twitcher_entries() };
+    overlay_elements(&mut state.backend_data.renderer, output, &state.space, &state.lock, &mut state.veil, &state.handle, &mut state.hints, &state.shared_windows, &mut state.twitcher, shown.as_ref())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn overlay_elements(
+    renderer: &mut GlesRenderer,
+    output: &Output,
+    space: &smithay::desktop::Space<crate::shell::WindowElement>,
+    lock: &crate::lock::Lock,
+    veil: &mut Option<crate::veil::Veil>,
+    handle: &LoopHandle<'static, AnvilState<HeadlessData>>,
+    hints: &mut crate::hints::Hints,
+    shared_windows: &[u64],
+    twitcher: &mut crate::twitcher::Overlay,
+    shown: Option<&crate::twitcher::Shown>,
+) -> Vec<crate::render::CustomRenderElements<GlesRenderer>> {
+    if lock.locked() {
         // (Never the veil over the lock screen, nor after it.)
-        state.veil = None;
-        return crate::lock::elements(&state.lock, &mut state.backend_data.renderer, output);
+        *veil = None;
+        return crate::lock::elements(lock, renderer, output);
     }
-    let geo = state.space.output_geometry(output).unwrap_or_default();
+    let geo = space.output_geometry(output).unwrap_or_default();
     let scale = output.current_scale().fractional_scale();
     // "Upgrading Olo", in front of all, while a restart's windows come back.
-    let (displays, back) = (state.space.outputs().filter(|o| o.current_mode().is_some()).count(), state.space.elements().count());
-    let shell = crate::veil::shell_up(&state.space);
-    let (mut out, again) = crate::veil::frame(&mut state.veil, false, displays, back, shell, &mut state.backend_data.renderer, output);
+    let (displays, back) = (space.outputs().filter(|o| o.current_mode().is_some()).count(), space.elements().count());
+    let shell = crate::veil::shell_up(space);
+    let (mut out, again) = crate::veil::frame(veil, false, displays, back, shell, renderer, output);
     if again {
-        let _ = state.handle.insert_source(smithay::reexports::calloop::timer::Timer::immediate(), |_, _, state| {
+        let _ = handle.insert_source(smithay::reexports::calloop::timer::Timer::immediate(), |_, _, state| {
             state.backend_data.wake(None);
             smithay::reexports::calloop::timer::TimeoutAction::Drop
         });
     }
-    out.extend(state.hints.elements(&mut state.backend_data.renderer, geo, scale).into_iter().map(crate::render::CustomRenderElements::Overlay));
-    out.extend(crate::private::shared_rings(output, &state.space, &state.shared_windows).into_iter().map(crate::render::CustomRenderElements::Warm));
-    let Some(shown) = state.twitcher_entries() else { return out };
-    out.extend(state.twitcher.elements(&mut state.backend_data.renderer, &shown, &output.name(), geo.size, scale).into_iter().map(crate::render::CustomRenderElements::Overlay));
+    out.extend(hints.elements(renderer, geo, scale).into_iter().map(crate::render::CustomRenderElements::Overlay));
+    out.extend(crate::private::shared_rings(output, space, shared_windows).into_iter().map(crate::render::CustomRenderElements::Warm));
+    if let Some(shown) = shown {
+        out.extend(twitcher.elements(renderer, shown, &output.name(), geo.size, scale).into_iter().map(crate::render::CustomRenderElements::Overlay));
+    }
     out
 }
 
@@ -916,7 +1007,7 @@ fn frames_due(state: &mut AnvilState<HeadlessData>) -> std::time::Instant {
         let awake = state.keeps_awake();
         let t = std::time::Instant::now();
         RESTING_LOOK.set(was_asleep);
-        let rendered = render_frame(state, i);
+        let rendered = render_frame(state, i, frame);
         state.timings.phase("look (whole)", t);
         for (name, took) in crate::render::take_parts() {
             state.timings.add(name, took);
@@ -962,7 +1053,6 @@ thread_local! {
     static RESTING_DAMAGE: std::cell::RefCell<Vec<smithay::utils::Rectangle<i32, smithay::utils::Physical>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// What a resting look found damaged, kept for its debug line.
 /// Shots drawn this turn: saved once the GPU has their pixels, as a fence
 /// after them signals (its fd readable in the loop); with no fence to wait
 /// on, at once (waiting for the GPU here, as shots did before).
@@ -970,6 +1060,7 @@ fn read_back(state: &mut AnvilState<HeadlessData>) {
     if state.backend_data.readbacks.is_empty() || state.backend_data.readbacks_waiting {
         return;
     }
+    let count = state.backend_data.readbacks.len();
     let fd = {
         let renderer = &mut state.backend_data.renderer;
         let display = renderer.egl_context().display().clone();
@@ -980,14 +1071,14 @@ fn read_back(state: &mut AnvilState<HeadlessData>) {
         })
     };
     let Some(fd) = fd else {
-        finish_readbacks(state);
+        finish_readbacks(state, count);
         return;
     };
     let source = smithay::reexports::calloop::generic::Generic::new(fd, smithay::reexports::calloop::Interest::READ, smithay::reexports::calloop::Mode::OneShot);
-    let inserted = state.handle.insert_source(source, |_, _, state| {
+    let inserted = state.handle.insert_source(source, move |_, _, state| {
         state.backend_data.readbacks_waiting = false;
         let t = std::time::Instant::now();
-        finish_readbacks(state);
+        finish_readbacks(state, count);
         state.timings.phase("screenshot read back", t);
         // More drawn meanwhile: their own fence.
         read_back(state);
@@ -995,16 +1086,17 @@ fn read_back(state: &mut AnvilState<HeadlessData>) {
     });
     match inserted {
         Ok(_) => state.backend_data.readbacks_waiting = true,
-        Err(_) => finish_readbacks(state),
+        Err(_) => finish_readbacks(state, count),
     }
 }
 
-fn finish_readbacks(state: &mut AnvilState<HeadlessData>) {
-    for pending in std::mem::take(&mut state.backend_data.readbacks) {
+fn finish_readbacks(state: &mut AnvilState<HeadlessData>, count: usize) {
+    for pending in state.backend_data.readbacks.drain(..count) {
         crate::screenshot::finish(&mut state.ipc, &mut state.backend_data.renderer, pending);
     }
 }
 
+/// What a resting look found damaged, kept for its debug line.
 fn note_resting_damage(damage: Option<&Vec<smithay::utils::Rectangle<i32, smithay::utils::Physical>>>) {
     if RESTING_LOOK.get() {
         RESTING_DAMAGE.set(damage.cloned().unwrap_or_default());
@@ -1012,7 +1104,7 @@ fn note_resting_damage(damage: Option<&Vec<smithay::utils::Rectangle<i32, smitha
 }
 
 /// Whether the frame changed. None means there is no frame to read.
-fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> Option<bool> {
+fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize, frame: Duration) -> Option<bool> {
     let screen = state.backend_data.screens[index].output.clone();
     // Only the source of a mirror has a place in the desktop.
     let source = crate::render::mirror_source(&screen);
@@ -1020,12 +1112,16 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> Option<bo
     state.space.output_geometry(output)?;
     let mirror = source.as_ref().map(|s| (s, crate::render::fit_outputs(&screen, s, &state.space)));
     let (start, name) = (std::time::Instant::now(), screen.name());
-    let now = state.clock.now();
-    let frame = frame_time(output);
-    let frame_target = now + frame;
-    if mirror.is_none() {
+    let frame_target = mirror.is_none().then(|| state.backend_data.screens[index].presentation.target(state.clock.now(), frame));
+    if let Some(frame_target) = frame_target {
         let t = std::time::Instant::now();
         state.pre_repaint(output, frame_target);
+        // pre_repaint queued the clients' frame callbacks. Let them
+        // draw the next frame while we draw and read back this one.
+        // The usual flush still delivers the capture and presentation.
+        if state.captures.pending() || !state.ipc.pending_screenshots.is_empty() || state.ipc.recording.is_some() {
+            let _ = state.display_handle.flush_clients();
+        }
         state.timings.phase("pre_repaint", t);
     }
     let desktop_color = state.desktop_color(output);
@@ -1036,7 +1132,8 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> Option<bo
     crate::render::watch_content(watched);
     let data = &mut state.backend_data;
     let screen = &mut data.screens[index];
-    screen.follow_scene(mirror);
+    let drawing = crate::color::drawing(&screen.output);
+    screen.follow_scene(mirror, matches!(drawing, crate::color::Drawing::Hdr { .. }));
     let result = {
         let bind = std::time::Instant::now();
         let Ok(mut fb) = data.renderer.bind(&mut screen.target) else {
@@ -1050,7 +1147,7 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> Option<bo
         if let Some(checks) = &data.dmabuf_checks {
             checks.frame_done();
         }
-        match crate::color::drawing(&screen.output) {
+        match drawing {
             crate::color::Drawing::Plain => render_output(
                 &screen.output,
                 &state.space,
@@ -1078,19 +1175,27 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> Option<bo
             }
             crate::color::Drawing::Hdr { blend, signal } => {
                 drop(fb);
-                // Composed into the blending buffer, then what changed
-                // encoded into the screen's signal.
-                let size = smithay::backend::renderer::Texture::size(&screen.target);
-                let size: Size<i32, smithay::utils::Physical> = (size.w, size.h).into();
+                // Keep the float buffer through a quarter turn. Allocating
+                // a second one can fail even after GL deletes the first.
+                let size = screen.output.current_mode()?.size;
+                let transform = screen.output.current_transform();
+                let scale = output.current_scale().fractional_scale();
                 if screen.hdr.as_ref().is_none_or(|h| h.size() != size) {
+                    screen.hdr = None;
+                    free_textures(&mut data.renderer);
                     let Ok(t) = bound_target(&mut data.renderer, Fourcc::Abgr16161616f, (size.w, size.h).into()) else {
                         free_textures(&mut data.renderer);
                         warn!("no float buffer for HDR");
                         return None;
                     };
-                    screen.hdr = Some(crate::color::HdrFrame::new(t, size, output.current_scale().fractional_scale()));
+                    screen.hdr = Some(crate::color::HdrFrame::new(t, size, scale));
                 }
                 let hdr = screen.hdr.as_mut().expect("made above");
+                hdr.set_scale(scale);
+                let mode = OutputModeSource::Static { size, scale: scale.into(), transform };
+                if hdr.tracker.mode() != &mode {
+                    hdr.tracker = OutputDamageTracker::from_mode_source(mode);
+                }
                 data.renderer.set_color_target(Some(blend));
                 let composed = match data.renderer.bind(&mut hdr.texture) {
                     Ok(mut fb) => render_output(&screen.output, &state.space, overlay, &mut data.renderer, &mut fb, &mut hdr.tracker, 1, state.overview.as_ref(), desktop_color, locked, mirror)
@@ -1098,7 +1203,17 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> Option<bo
                     Err(e) => Err(smithay::backend::renderer::damage::Error::Rendering(e)),
                 };
                 data.renderer.set_color_target(Some(signal));
-                let out = composed.and_then(|(damage, states)| {
+                let out = composed.and_then(|(mut damage, states)| {
+                    // Smithay reports damage in desktop coordinates. The
+                    // signal pass needs the same regions in native pixels.
+                    if transform != Transform::Normal
+                        && let Some(rects) = &mut damage
+                    {
+                        let desktop = transform.transform_size(size);
+                        for rect in rects {
+                            *rect = transform.invert().transform_rect_in(*rect, &desktop);
+                        }
+                    }
                     hdr.drawn(damage.as_ref());
                     let element = hdr.element();
                     let mut fb = data.renderer.bind(&mut screen.target).map_err(smithay::backend::renderer::damage::Error::Rendering)?;
@@ -1110,14 +1225,14 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> Option<bo
             }
         }
     };
-    let new = match result {
+    let new = match (result, frame_target) {
         // Only the source can present its clients' frames and release
         // their FIFO barriers. The mirror waits on its own GPU work.
-        Ok((damaged, sync, _)) if mirror.is_some() => {
+        (Ok((damaged, sync, _)), None) => {
             screen.drawn = Some(sync);
             Some(damaged)
         }
-        Ok((damaged, sync, states)) => {
+        (Ok((damaged, sync, states)), Some(frame_target)) => {
             // Something new to see, not just the keep-warm pixel.
             let seen = damaged && watched && crate::render::content_changed();
             screen.drawn = Some(sync);
@@ -1144,7 +1259,7 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> Option<bo
             }
             Some(damaged)
         }
-        Err(e) => {
+        (Err(e), _) => {
             warn!("headless render: {e:?}");
             None
         }
@@ -1315,12 +1430,26 @@ mod gpu_priority_tests {
 mod frame_time_tests {
     use super::*;
 
+    #[test]
+    fn a_faster_refresh_after_a_late_frame_keeps_presentation_times_in_order() {
+        let mut clock = PresentationClock::default();
+        // The 60 Hz frame started only 2 ms before the next deadline.
+        let late = Time::from(Duration::from_millis(100));
+        let first = clock.target(late, frame_time_at(60_000, false));
+        let fast = frame_time_at(240_000, false);
+        let next = clock.target(late + Duration::from_millis(2), fast);
+        assert!(next > first, "presentation went from {first:?} to {next:?}");
+        let later = late + Duration::from_millis(20);
+        assert_eq!(clock.target(later, fast), later + fast);
+    }
+
     /// A screen nobody sits at is drawn thirty times a second at the
-    /// most, at 60 and at 120 Hz; the person's own at its mode's rate.
+    /// most. The person's screen draws at its mode's rate.
     #[test]
     fn an_agents_screen_is_never_drawn_faster_than_thirty() {
         let ms = |mhz, unattended| frame_time_at(mhz, unattended).as_micros();
         assert_eq!((ms(60_000, true), ms(120_000, true), ms(24_000, true)), (33_333, 33_333, 41_666));
         assert_eq!((ms(60_000, false), ms(120_000, false)), (16_666, 8_333));
+        assert_eq!((ms(240_000, true), ms(240_000, false)), (33_333, 4_166));
     }
 }

@@ -1,0 +1,111 @@
+// The file includes the Markdown source and UTF-8 attachments.
+// Neither file handles nor the search index belong in a backup.
+record Page { version: Int = 3, body: Text = "", sources: List<Source> = [] }
+record Source { name: Text, text: Text }
+record FirstEdition { version: Int, text: Text }
+record SecondEdition { version: Int, body: Text }
+
+record OpenFile { file: File?, original: Text }
+state files: Map<Int, OpenFile> = [:]
+
+fn readPage(raw: Text) -> Page? for line notebook.open {
+    let object = raw.json
+    let version = object["version"].int else { return none }
+    if version == 1 && object["text"].text == none { return none }
+    if version != 1 && object["body"].text == none { return none }
+    if version == 3 && !object["sources"].exists { return none }
+    for item in object["sources"].list {
+        if item["name"].text == none || item["text"].text == none { return none }
+    }
+    let page: Page? = from_text(raw)
+    if let p = page && p.version == 3 { return p }
+    let second: SecondEdition? = from_text(raw)
+    if let p = second && p.version == 2 { return Page(body: p.body) }
+    let first: FirstEdition? = from_text(raw)
+    if let p = first && p.version == 1 { return Page(body: p.text) }
+    none
+}
+
+action openFile() for line notebook.open {
+    attaching = false
+    choose_files()
+}
+
+task load(file: File) for line notebook.open {
+    let raw = read_text(file) else { problem = "Couldn’t read “{file.name}” as text."; return }
+    let markdown = file.name.lower.ends_with(".md")
+    let page = (if markdown { Page(body: raw) } else { readPage(raw) }) else {
+        problem = "Notebook can’t open this file format."
+        return
+    }
+    serial += 1
+    tabs.add(Tab(key: serial, title: file.name, page: page))
+    switchTo(tabs.count - 1)
+    if missingSource(page) { problem = "One or more source texts are missing." }
+}
+
+task save(key: Int, copy: Bool, markdown: Bool) for lines notebook.save, notebook.conflict {
+    let tab = tabs.find(t => t.key == key) else { return }
+    let raw = if markdown { tab.page.body } else { to_text(tab.page) }
+    let existing: File? = if copy { none } else { files[key]?.file }
+    if let file = existing {
+        if read_text(file) != files[key]?.original {
+            problem = "The file changed on disk. Use Save As to keep your edits."
+            return
+        }
+    }
+    let name = if markdown { "Notes.md" } else { "Notes.onote" }
+    let to = existing ?? choose_place(name) else { return }
+    if let failure = save_text(raw, to: to) {
+        problem = failure
+        return
+    }
+    let i = tabs.position(t => t.key == key) else { return }
+    problem = ""
+    if !markdown {
+        files[key] = OpenFile(file: to, original: raw)
+        tabs[i].title = to.name
+        tabs[i].dirty = tabs[i].page != tab.page
+    }
+}
+
+task attach(file: File, key: Int) for line notebook.sources {
+    let text = read_text(file) else { problem = "Choose a UTF-8 text file."; return }
+    let i = tabs.position(t => t.key == key) else { return }
+    tabs[i].page.sources.add(Source(name: file.name, text: text))
+    let number = tabs[i].page.sources.count
+    changeBody(i, "{tabs[i].page.body}\n[Source {number}](attachment:{number})")
+    chosen = number - 1
+    problem = ""
+}
+
+fn missingSource(page: Page) -> Bool for line notebook.sources {
+    for link in page.body.split(by: "](attachment:").drop(1) {
+        let number = link.split(by: ")")[0].int ?? 0
+        if number < 1 || number > page.sources.count { return true }
+    }
+    false
+}
+
+view sources(page: Page) for line notebook.sources {
+    Toolbar() {
+        Text("Sources", id: "source-title", style: .heading)
+        Button("Attach Text…", id: "attach", press: () => { attaching = true; choose_files() })
+    }
+    ItemList(id: "sources") {
+        if page.sources.is_empty {
+            EmptyState() {
+                Icon("document")
+                Text("Attach a text file to keep a copy with this note.", id: "attach-help", lines: 3)
+            }
+        }
+        for i, s in page.sources {
+            ListItem(id: "source-{i}", name: "Source {i + 1}", selected: chosen == i, press: () => chosen = i) {
+                Text("{i + 1} · {s.name}")
+            }
+        }
+        if let source = page.sources.get(chosen) {
+            Text(source.text.take(2000), lines: 20, name: "Source preview")
+        }
+    }
+}

@@ -1,0 +1,165 @@
+record Paragraph { text: Text, folded: Text }
+record Hit { line: Int, heading: Int, title: Text, excerpt: Text }
+
+state query = ""
+state generation = 0
+state running = false
+state stopped = false
+state scanned = 0
+state index: List<Paragraph> = []
+state indexedTab: Int? = none
+state resultsFound: List<Hit> = []
+state offset = 0
+
+on updated for lines notebook.tabs, notebook.search {
+    restoreTabs()
+    if stopped { resetDetails() }
+    if panel == "search" && !query.is_empty && !stopped {
+        let page = offset
+        search()
+        offset = page
+    }
+}
+
+action changeBody(i: Int, text: Text) for lines notebook.tabs, notebook.search {
+    if tabs[i].key == indexedTab && tabs[i].page.body != text { indexedTab = none }
+    tabs[i].page.body = text
+    tabs[i].dirty = true
+    if i == current && panel == "search" { search() }
+}
+
+action stopSearch() for line notebook.search {
+    generation += 1
+    running = false
+}
+
+action resetDetails() for line notebook.search {
+    // @anchor reset-search
+}
+
+action search() for line notebook.search {
+    stopSearch()
+    offset = 0
+    scanned = 0
+    resultsFound = []
+    stopped = false
+    resetDetails()
+    if query.trim().is_empty { return }
+    running = true
+    start scan(generation, query.trim().lower)
+}
+
+task scan(version: Int, term: Text) for line notebook.search {
+    wait(80ms)
+    if version != generation { return }
+    let key = tabs[current].key
+    let changed = indexedTab != key
+    let lines: List<Text> = if changed { tabs[current].page.body.split(by: "\n") } else { [] }
+    let size = if changed { lines.count } else { index.count }
+    // Lists share their contents until a write. Keep the last complete index
+    // available if an edit or Stop interrupts this search.
+    var paragraphs = index
+    var title = "Start of document"
+    var section = 1
+    for i in 0..<size {
+        if changed {
+            let text = lines[i]
+            let shift = size - paragraphs.count
+            // Keep the paragraphs after an insertion or deletion in sync.
+            if shift != 0 && i < paragraphs.count && paragraphs[i].text != text {
+                if shift > 0 && paragraphs[i].text == lines[i + shift] {
+                    let empty = Paragraph(text: "", folded: "")
+                    if shift == 1 { paragraphs.insert(empty, at: i) }
+                    else { paragraphs = paragraphs.take(i) + filled(shift, with: empty) + paragraphs.drop(i) }
+                } else if shift < 0 && paragraphs[i - shift].text == text {
+                    if shift == -1 { paragraphs.remove(at: i) }
+                    else { paragraphs = paragraphs.take(i) + paragraphs.drop(i - shift) }
+                }
+            }
+            if i == paragraphs.count || paragraphs[i].text != text {
+                let p = Paragraph(text: text, folded: text.lower)
+                if i == paragraphs.count { paragraphs.add(p) } else { paragraphs[i] = p }
+            }
+        }
+        let p = paragraphs[i]
+        let line = p.text
+        let heading = line.starts_with("# ") || line.starts_with("## ") || line.starts_with("### ")
+        if heading {
+            section = i + 1
+            title = line.drop(line.index_of(" ") ?? 0).trim()
+        }
+        indexLine(line, i + 1, section, title, heading, p.folded.contains(term))
+        if scanned % 128 == 0 {
+            wait(1ms)
+            if version != generation { return }
+        }
+    }
+    if changed {
+        index = if paragraphs.count > size { paragraphs.take(size) } else { paragraphs }
+        indexedTab = key
+    }
+    running = false
+}
+
+action indexLine(line: Text, number: Int, section: Int, title: Text, heading: Bool, found: Bool) for line notebook.search {
+    // @anchor scanned-paragraph
+    if found {
+        resultsFound.add(Hit(line: number, heading: section, title: title, excerpt: line.take(120)))
+    }
+    scanned = number
+}
+
+record ResultLink {
+    kind: Text
+    target: Int
+    label: Text
+    caption: Text
+    detail: Text = ""
+}
+
+// @id result-links
+fn resultLinks(hit: Hit) -> List<ResultLink> for line notebook.search {
+    [ResultLink(kind: "hit", target: hit.line, label: "Line {hit.line}", caption: "{hit.line} · {hit.excerpt}")]
+}
+// @end
+
+view result(hit: Hit) for line notebook.search {
+    for link in resultLinks(hit) {
+        ListItem(id: "{link.kind}-{hit.line}", name: link.label,
+            press: () => {
+                reveal = link.target
+                request += 1
+                if window.compact { show("") }
+            }) {
+            Text(link.caption)
+            if !link.detail.is_empty {
+                Text(link.detail, digits: true, name: "Detail at {hit.line}")
+            }
+        }
+    }
+}
+
+view results() for line notebook.search {
+    Toolbar() {
+        Field(query, focus: true, id: "query", name: "Find", hint: "Find in this note",
+            change: t => { query = t; search() })
+        if running {
+            Button("Stop", id: "stop", press: () => {
+                stopped = true
+                stopSearch()
+                resetDetails()
+            })
+        }
+    }
+    if !query.trim().is_empty {
+        Toolbar() {
+            Text(plural(resultsFound.count, "match", "matches"), id: "matches", name: "Matches")
+            if running { Text("Searched {scanned} paragraphs", style: .caption) }
+            if offset > 0 { Button("Previous", id: "previous", press: () => offset -= 20) }
+            if offset + 20 < resultsFound.count { Button("Next", id: "next", press: () => offset += 20) }
+        }
+        ItemList(id: "results", density: .compact) {
+            for hit in resultsFound.slice(from: offset, to: offset + 20) { result(hit) }
+        }
+    }
+}

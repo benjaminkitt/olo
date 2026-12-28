@@ -510,6 +510,7 @@ pub const APP_KEYS: &[AppKey] = &[
     k("armada.activity-pins", Some("olo.armada"), "activity.pins", "Pins", &["Alt+Cmd+W 3"], &["Ctrl+Alt+W 3"], &["Alt+Cmd+W 3"]),
     k("armada.activity-wants", Some("olo.armada"), "activity.wants", "Wants You", &["Alt+Cmd+W 4"], &["Ctrl+Alt+W 4"], &["Alt+Cmd+W 4"]),
     k("armada.activity-jobs", Some("olo.armada"), "activity.jobs", "Agents & Jobs", &["Alt+Cmd+W 5"], &["Ctrl+Alt+W 5"], &["Alt+Cmd+W 5"]),
+    k("armada.activity-messages", Some("olo.armada"), "activity.messages", "Messages", &["Alt+Cmd+W M"], &["Ctrl+Alt+W M"], &["Alt+Cmd+W M"]),
     k("armada.activity-people", Some("olo.armada"), "activity.people", "People", &["Alt+Cmd+W 6"], &["Ctrl+Alt+W 6"], &["Alt+Cmd+W 6"]),
     k("armada.activity-archived", Some("olo.armada"), "activity.archived", "Archived", &["Alt+Cmd+W 7"], &["Ctrl+Alt+W 7"], &["Alt+Cmd+W 7"]),
     k("armada.activity-visit", Some("olo.armada"), "activity.visit", "Open Selected Activity", &["Alt+Cmd+W V"], &["Ctrl+Alt+W V"], &["Alt+Cmd+W V"]),
@@ -545,6 +546,9 @@ pub const APP_KEYS: &[AppKey] = &[
     k("armada.preview", Some("olo.armada"), "preview", "Show Preview", &["Alt+Cmd+P"], &["Ctrl+Alt+P"], &["Alt+Cmd+P"]),
     k("armada.find-agents", Some("olo.armada"), "edit.agents", "Find Agents", &["Alt+Cmd+F"], &["Ctrl+Alt+F"], &["Alt+Cmd+F"]),
     k("armada.message-focus", Some("olo.armada"), "message.focus", "Focus Message", &["Cmd+E"], &["Ctrl+Shift+E"], &["Alt+E"]),
+    // (⇧⌘M: ⌘M hides the window, and never comes to it.)
+    k("armada.messages", Some("olo.armada"), "messages", "Show Messages", &["Shift+Cmd+M"], &["Ctrl+Shift+M"], &["Alt+Shift+M"]),
+    k("armada.messages-next-new", Some("olo.armada"), "messages.next-new", "Next New Reply", &["Alt+Cmd+A N"], &["Ctrl+Alt+A N"], &["Alt+Cmd+A N"]),
     k("armada.attach", Some("olo.armada"), "message.attach", "Attach", &["Cmd+U"], &["Ctrl+Shift+U"], &["Alt+U"]),
     k("armada.hosts", Some("olo.armada"), "host.manage", "Manage Hosts", &["Alt+Cmd+H"], &["Ctrl+Alt+H"], &["Alt+Cmd+H"]),
     k("armada.terminal-in", Some("olo.armada"), "terminal.new_in", "New Terminal in Folder", &["Alt+Cmd+T"], &["Ctrl+Alt+T"], &["Alt+Cmd+T"]),

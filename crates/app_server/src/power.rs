@@ -271,12 +271,15 @@ pub fn starting_level(kept: f32) -> f32 {
 pub struct Power {
     pub policy: olo_protocol::power_mode::State,
     pub policy_tx: Option<Sender<crate::power_modes::Change>>,
-    panel_before_saver: Option<smithay::output::Mode>,
+    panel_before_saver: Option<(String, smithay::output::Mode)>,
     interactive_boost: bool,
     /// Dimmed by the power mode's dimming at rest (not by looking away):
     /// what leaving such a mode undoes.
     dimmed_at_rest: bool,
     last_activity: Instant,
+    /// Whether something held the saver and sleep off at the last look
+    /// (`look_at_holds`).
+    was_kept_awake: bool,
     caffeinated: bool,
     /// When a timed caffeinated stretch ends.
     caffeinated_until: Option<SystemTime>,
@@ -412,6 +415,7 @@ impl Power {
             interactive_boost: false,
             dimmed_at_rest: false,
             last_activity: Instant::now(),
+            was_kept_awake: false,
             caffeinated: false,
             caffeinated_until: None,
             caffeinated_lid: false,
@@ -473,6 +477,10 @@ impl Power {
 
     pub(crate) fn default_panel(&self, connector: &str) -> bool {
         self.primary.matches(connector)
+    }
+
+    pub(crate) fn capped_panel(&self) -> Option<&str> {
+        self.panel_before_saver.as_ref().map(|(name, _)| name.as_str())
     }
 
     pub(crate) fn brightness_for(&self, connector: &str) -> Option<f32> {
@@ -538,10 +546,26 @@ impl Power {
         self.display_asleep
     }
 
+    /// Something holds the saver, its password lock and sleep off.
+    pub fn kept_awake(&self) -> bool {
+        self.caffeinated || !self.inhibitors.is_empty() || !self.keep_awake.is_empty() || unattended()
+    }
+
+    /// The last input, or when something last kept the computer awake.
+    pub fn last_input(&self) -> Instant {
+        self.last_activity
+    }
+
     /// Tests: as if nothing had been touched for `idle`.
     #[cfg(test)]
     pub(crate) fn test_idle_for(&mut self, idle: Duration) {
         self.last_activity = Instant::now() - idle;
+    }
+
+    /// Tests: as if this much time had gone by without input.
+    #[cfg(test)]
+    pub(crate) fn test_later(&mut self, by: Duration) {
+        self.last_activity -= by;
     }
 
     /// Tests: as if the displays had gone to sleep for idleness.
@@ -890,12 +914,19 @@ impl<B: Backend> AnvilState<B> {
     /// Cap only the panel's refresh, at the chosen resolution. Its saved
     /// display mode always describes what the person wants after Saver.
     pub fn apply_saver_refresh(&mut self) {
-        let Some(panel) = self.connected_outputs().find(|o| is_internal(&o.name())).cloned() else {
+        // Mirroring can change which panel comes first. Keep following
+        // the one we capped, even if it now mirrors another display.
+        let limited = self.limits_refresh();
+        let capped_panel = self.power.capped_panel().and_then(|name| self.connected_outputs().find(|o| o.name() == name).cloned());
+        if capped_panel.is_none() {
             self.power.panel_before_saver = None;
-            return;
-        };
+            if !limited {
+                return;
+            }
+        }
+        let Some(panel) = capped_panel.or_else(|| self.connected_outputs().find(|o| is_internal(&o.name())).cloned()) else { return };
         let Some(now) = panel.current_mode() else { return };
-        let want = if self.limits_refresh() {
+        let want = if limited {
             if now.refresh <= 60_000 {
                 return;
             }
@@ -903,11 +934,10 @@ impl<B: Backend> AnvilState<B> {
             let at_60 = smithay::output::Mode { refresh: 60_000, ..now };
             let listed = panel.modes().into_iter().filter(|m| m.size == now.size && m.refresh <= 60_000).max_by_key(|m| m.refresh);
             let Some(capped) = listed.or_else(|| self.backend_data.supports_mode(&panel, at_60).then_some(at_60)) else { return };
-            self.power.panel_before_saver = Some(now);
             capped
         } else {
-            let Some(previous) = self.power.panel_before_saver.take() else { return };
-            if !self.backend_data.supports_mode(&panel, previous) {
+            let Some((_, previous)) = self.power.panel_before_saver.take() else { return };
+            if previous.size != now.size || !self.backend_data.supports_mode(&panel, previous) {
                 return;
             }
             previous
@@ -915,14 +945,24 @@ impl<B: Backend> AnvilState<B> {
         if let Err(e) = self.backend_data.set_mode(&panel, want) {
             warn!(?e, "could not apply panel refresh policy");
         } else {
+            if limited {
+                self.power.panel_before_saver = Some((panel.name(), now));
+            }
             self.backend_data.reset_buffers(&panel);
             self.ipc.broadcast(Event::OutputsChanged { outputs: self.output_infos() });
         }
     }
 
-    /// Cap the chosen mode during Saver and restore it when Saver ends.
-    pub fn panel_mode_chosen(&mut self, mode: smithay::output::Mode) {
-        self.power.panel_before_saver = self.limits_refresh().then_some(mode);
+    /// Once Rescue has restored the capped panel's mode, choose the
+    /// panel to cap from the new layout.
+    pub(crate) fn apply_restored_mode_choices(&mut self) {
+        self.power.panel_before_saver = None;
+        self.apply_mode_choices();
+    }
+
+    /// An accepted mode replaces only this panel's earlier choice.
+    pub fn panel_mode_chosen(&mut self, name: &str) {
+        self.power.panel_before_saver.take_if(|(saved, _)| saved.as_str() == name);
         self.apply_saver_refresh();
     }
 
@@ -1091,9 +1131,24 @@ impl<B: Backend> AnvilState<B> {
     }
 
     pub fn power_changed(&mut self) {
+        self.look_at_holds();
         self.follow_sensors();
         self.send_power_change(self.power_status());
         self.remote_desktop_follow_lock();
+    }
+
+    /// Where the last thing that kept the computer awake has let go since
+    /// the last look, the idle time counts from now, and so does the
+    /// password lock's delay. Nobody came back, so a saver that runs stays.
+    /// (Leaving the "Don't fade" corner is input, which has set the idle
+    /// time itself: `saver_activity` looks at the lock.)
+    fn look_at_holds(&mut self) {
+        let kept = self.power.kept_awake();
+        let let_go = std::mem::replace(&mut self.power.was_kept_awake, kept) && !kept;
+        if let_go && !self.in_never_fade_corner() {
+            self.power.last_activity = Instant::now();
+        }
+        self.time_saver_lock();
     }
 
     pub(crate) fn send_power_change(&mut self, status: PowerStatus) {
@@ -1231,7 +1286,7 @@ impl<B: Backend> AnvilState<B> {
         self.power_displays_tick();
         self.saver_tick();
         let saver = self.settings.screen_saver.clone();
-        if saver.never_fade.is_some() && self.pointer_corner() == saver.never_fade {
+        if self.in_never_fade_corner() {
             self.power.last_activity = Instant::now();
         }
         let before = self.power.inhibitors.len() + self.power.keep_awake.len();
@@ -1244,10 +1299,11 @@ impl<B: Backend> AnvilState<B> {
             info!("caffeinated time is up");
             self.set_caffeinated(false, None, false);
         }
+        self.look_at_holds();
         let settings = self.settings.power.clone();
         let dims_at_rest = self.dims_at_rest();
         let p = &mut self.power;
-        let awake = p.caffeinated || !p.inhibitors.is_empty() || !p.keep_awake.is_empty() || unattended();
+        let awake = p.kept_awake();
         if awake {
             p.last_activity = Instant::now();
         }
@@ -1318,11 +1374,9 @@ impl<B: Backend> AnvilState<B> {
         if display_asleep {
             self.stop_screen_saver();
         } else if saver.enabled && saver.run_minutes > 0 && idle >= minutes(saver.run_minutes) {
-            self.start_screen_saver(false);
+            self.start_screen_saver(crate::saver::Start::Idle);
         }
-        if self.saver.running() && saver.lock && idle >= minutes(saver.lock_minutes.max(saver.run_minutes)) {
-            lock = true;
-        }
+        lock |= self.time_saver_lock();
         if lock && self.settings.security.automatic_locking() && !self.lock.locked() {
             self.lock_screen();
         }
@@ -1354,7 +1408,9 @@ impl<B: Backend> AnvilState<B> {
         p.caffeinated_lid = lid;
         p.caffeinated_until = until;
         info!(on, ?minutes, lid, "caffeinated");
-        self.power_activity();
+        if on {
+            self.power_activity();
+        }
         self.power_changed();
     }
 
@@ -1756,9 +1812,17 @@ impl<B: Backend> AnvilState<B> {
         self.power.inhibitors.retain(|s| *s != surface && s.is_alive());
         if on {
             self.power.inhibitors.push(surface);
+            self.power_activity();
         }
-        self.power_activity();
         self.power_changed();
+    }
+
+    /// A surface is gone. A program that ends without destroying its
+    /// inhibitor says no more than this.
+    pub fn inhibitor_gone(&mut self, surface: &WlSurface) {
+        if self.power.inhibitors.contains(surface) {
+            self.idle_inhibit(surface.clone(), false);
+        }
     }
 
     /// Brightness, volume and playback keys, and the keys that open a
@@ -1859,6 +1923,20 @@ impl<B: Backend> AnvilState<B> {
             remote.send(command);
         }
         true
+    }
+
+    /// Bluetooth headphones told whether music plays, and their play and
+    /// pause sent to the player as the playback keys are, while the
+    /// setting is on (Preferences ▸ Bluetooth). Only in the person's
+    /// session, and only while it has the seat, as the keys are: BlueZ
+    /// gives headphones one player, so a session left in the background
+    /// (another person's) would take their play and pause from the one in
+    /// front.
+    pub fn headphones_settings(&mut self) {
+        let on = self.settings.headphones_pause() && self.backend_data.has_the_seat() && !crate::desktop::greeter_session();
+        if let Some(remote) = &mut self.power.media {
+            remote.headphones(on);
+        }
     }
 
     /// Whether `key` may open its program or the overview. Not where
@@ -2080,6 +2158,97 @@ impl<B: Backend> AnvilState<B> {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "udev")]
+    #[test]
+    fn saver_restores_the_panel_that_became_a_mirror() {
+        mirror_during_saver("power::tests::saver_restores_the_panel_that_became_a_mirror", false);
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn saver_keeps_each_panels_rate_after_mirroring_in_rescue() {
+        mirror_during_saver("power::tests::saver_keeps_each_panels_rate_after_mirroring_in_rescue", true);
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn saver_restores_the_panel_hidden_by_the_lid_during_rescue() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::power_mode::{Mode, Modes, State};
+
+        isolated("power::tests::saver_restores_the_panel_hidden_by_the_lid_during_rescue", || {
+            let mut rig = Rig::start();
+            let panel = rig.panels[0].clone();
+            let slow = panel.current_mode().unwrap();
+            let fast = smithay::output::Mode { refresh: 120_000, ..slow };
+            panel.add_mode(fast);
+            let mode = olo_protocol::Mode { width: fast.size.w, height: fast.size.h, refresh: fast.refresh };
+            rig.state.configure_output(&panel.name(), olo_protocol::OutputConfig { mode: Some(mode), ..Default::default() }).unwrap();
+            assert_eq!(panel.current_mode(), Some(fast));
+            let modes = Modes { active: Mode::PowerSaver, available: Mode::ALL.to_vec(), degraded: None, drivers: vec![] };
+            rig.state.apply_power_policy(State { modes: Some(modes), ..Default::default() });
+            assert_eq!(panel.current_mode(), Some(slow));
+
+            let monitor = rig.attach("DP-1");
+            rig.state.lid_changed(true);
+            assert!(rig.state.lid_hidden.contains(&panel));
+            rig.state.enter_rescue();
+            assert!(rig.state.space.outputs().eq([&monitor]));
+            rig.state.leave_rescue();
+            rig.state.lid_changed(false);
+            assert!(rig.state.space.outputs().any(|o| o == &panel));
+            assert_eq!(panel.current_mode(), Some(slow));
+            rig.state.apply_power_policy(State::default());
+            assert_eq!(panel.current_mode(), Some(fast));
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    fn mirror_during_saver(case: &str, in_rescue: bool) {
+        use crate::{
+            desktop::display_key,
+            test_panels::{Rig, isolated},
+        };
+        use olo_protocol::{
+            Mode, OutputConfig, Reply, Request,
+            power_mode::{Mode as PowerMode, Modes, State},
+        };
+
+        isolated(case, || {
+            let mut rig = Rig::start();
+            let [first, second] = &rig.panels;
+            let slow = first.current_mode().unwrap();
+            let fast = smithay::output::Mode { refresh: 120_000, ..slow };
+            for panel in &rig.panels {
+                panel.add_mode(fast);
+            }
+            let mode = Mode { width: fast.size.w, height: fast.size.h, refresh: fast.refresh };
+            rig.state.configure_output(&first.name(), OutputConfig { mode: Some(mode), ..Default::default() }).unwrap();
+            assert_eq!((first.current_mode(), second.current_mode()), (Some(fast), Some(slow)));
+            let modes = Modes { active: PowerMode::PowerSaver, available: PowerMode::ALL.to_vec(), degraded: None, drivers: vec![] };
+            rig.state.apply_power_policy(State { modes: Some(modes), ..Default::default() });
+            assert_eq!((first.current_mode(), second.current_mode()), (Some(slow), Some(slow)));
+
+            if in_rescue {
+                rig.state.enter_rescue();
+            }
+            let mut settings = rig.state.told_settings();
+            settings.display.config_mut(&display_key(first), &first.name()).mirror = Some(display_key(second));
+            if !in_rescue {
+                settings.power.choose(PowerMode::PowerSaver, |c| c.limit_refresh = Some(false));
+            }
+            let (conn, _peer) = crate::ipc::Conn::test_pair();
+            assert_eq!(rig.state.handle_ipc(Request::SetSettings { settings }, &conn), Some(Reply::Ok));
+            if in_rescue {
+                rig.state.leave_rescue();
+                assert_eq!((first.current_mode(), second.current_mode()), (Some(fast), Some(slow)));
+                rig.state.apply_power_policy(State::default());
+            }
+            assert_eq!(crate::render::mirror_source(first).as_ref(), Some(second));
+            assert_eq!((first.current_mode(), second.current_mode()), (Some(fast), Some(slow)));
+        });
+    }
+
     /// A closed lid stays ignored by logind while an external display is
     /// connected, including after the displays sleep for idleness or one
     /// is switched off in Preferences; only the last external display
@@ -2275,7 +2444,10 @@ mod tests {
                 saver.enabled = !blank;
                 saver.run_minutes = 1;
                 saver.lock = true;
-                saver.lock_minutes = 2;
+                saver.set_lock_delay(60);
+                if !blank {
+                    state.saver.started_earlier(Duration::from_secs(120));
+                }
                 state.power.last_activity = Instant::now() - Duration::from_secs(180);
                 state.power_tick();
                 assert_eq!(state.lock.locked(), !never);
@@ -2327,7 +2499,7 @@ mod tests {
             saver.enabled = true;
             saver.run_minutes = 2;
             saver.lock = true;
-            saver.lock_minutes = 1;
+            saver.set_lock_delay(0);
             state.power.last_activity = Instant::now() - Duration::from_secs(120);
             state.power_tick();
             assert!(state.lock.locked());
@@ -2403,6 +2575,115 @@ mod tests {
         });
     }
 
+    /// The password lock comes its delay after the saver starts, however
+    /// late the tick that started it was. Input before then ends the saver
+    /// and the lock doesn't come. A saver that ends by itself and is started
+    /// again doesn't put the lock off.
+    #[cfg(feature = "udev")]
+    #[test]
+    fn the_password_lock_counts_from_the_savers_start() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("power::tests::the_password_lock_counts_from_the_savers_start", || {
+            let mut rig = Rig::start();
+            let _locker = rig.locker();
+            let state = &mut rig.state;
+            state.saver.use_test_launches();
+            state.settings.security.never_lock_by_itself = Some(false);
+            state.settings.power.display_off_minutes = 0;
+            state.settings.power.battery_display_off_minutes = None;
+            let saver = &mut state.settings.screen_saver;
+            (saver.enabled, saver.run_minutes, saver.lock) = (true, 1, true);
+            // (An hour, so that a slow computer can't bring the lock early.)
+            let (delay, last) = (Duration::from_secs(3600), Duration::from_secs(600));
+            saver.set_lock_delay(3600);
+            // Nobody there for longer than the start and the delay together.
+            let idle = |state: &mut AnvilState<_>| state.power.last_activity = Instant::now() - delay * 2;
+            idle(state);
+            state.power_tick();
+            state.power_tick();
+            assert!(state.saver.running() && !state.lock.locked(), "the lock came before the saver had run for its delay");
+            // Someone still there, as the lock was about to come.
+            state.saver.started_earlier(delay);
+            state.power_activity();
+            assert!(!state.saver.running());
+            idle(state);
+            state.power_tick();
+            assert!(state.saver.running() && !state.lock.locked(), "the delay counted from the saver before");
+            // The module ends by itself, and the next tick starts another.
+            state.saver.started_earlier(delay - last);
+            state.saver.end_test_saver();
+            state.power_tick();
+            assert_eq!(state.saver.test_launches().len(), 3);
+            assert!(state.saver.running() && !state.lock.locked());
+            state.saver.started_earlier(last);
+            state.power_tick();
+            assert!(state.lock.locked(), "a saver started again put the lock off");
+        });
+    }
+
+    /// The delay's own timer locks the screen: ticks come as far apart as
+    /// the shortest delay.
+    #[cfg(feature = "udev")]
+    #[test]
+    fn the_password_lock_waits_for_no_tick() {
+        use crate::{
+            saver::Start,
+            test_panels::{Rig, isolated},
+        };
+        isolated("power::tests::the_password_lock_waits_for_no_tick", || {
+            let mut rig = Rig::start();
+            let _locker = rig.locker();
+            rig.state.saver.use_test_launches();
+            rig.state.settings.security.never_lock_by_itself = Some(false);
+            let saver = &mut rig.state.settings.screen_saver;
+            (saver.lock, saver.run_minutes) = (true, 1);
+            saver.set_lock_delay(0);
+            rig.state.start_screen_saver(Start::Corner);
+            assert!(!rig.state.lock.locked());
+            rig.step();
+            assert!(rig.state.lock.locked() && rig.state.saver.running());
+        });
+    }
+
+    /// What started the saver says when its password lock may come: the
+    /// "Fade now" corner's counts at once, and Preferences' Test waits for
+    /// the time the saver would have started by itself. While something
+    /// keeps the computer awake, none comes.
+    #[cfg(feature = "udev")]
+    #[test]
+    fn the_password_lock_goes_by_what_started_the_saver() {
+        use crate::{
+            saver::Start,
+            test_panels::{Rig, isolated},
+        };
+        isolated("power::tests::the_password_lock_goes_by_what_started_the_saver", || {
+            for (start, awake, ran, locked) in [
+                (Start::Corner, false, 5, true),
+                (Start::Corner, true, 600, false),
+                (Start::Idle, false, 5, true),
+                (Start::Idle, true, 600, false),
+                (Start::Test, false, 5, false),
+                (Start::Test, false, 65, true),
+                (Start::Test, true, 600, false),
+            ] {
+                let mut rig = Rig::start();
+                let _locker = rig.locker();
+                let state = &mut rig.state;
+                state.saver.use_test_launches();
+                state.settings.security.never_lock_by_itself = Some(false);
+                let saver = &mut state.settings.screen_saver;
+                (saver.enabled, saver.run_minutes, saver.lock) = (true, 1, true);
+                saver.set_lock_delay(5);
+                state.power.caffeinated = awake;
+                state.start_screen_saver(start);
+                state.saver.started_earlier(Duration::from_secs(ran));
+                state.power.last_activity = Instant::now() - Duration::from_secs(ran);
+                state.power_tick();
+                assert_eq!(state.lock.locked(), locked, "{start:?}, kept awake: {awake}, after {ran} s");
+            }
+        });
+    }
+
     /// Lens and Flip draw a picture of the desktop taken as they start.
     /// Kept over the lock screen, that picture would show the unlocked
     /// desktop until the displays turn off. The saver is started again
@@ -2434,7 +2715,7 @@ mod tests {
             saver.module = "Lens".into();
             saver.run_minutes = 2;
             saver.lock = true;
-            saver.lock_minutes = 1;
+            saver.set_lock_delay(0);
             // The password lock as the saver starts.
             state.power.last_activity = Instant::now() - Duration::from_secs(120);
             state.power_tick();
@@ -2443,9 +2724,17 @@ mod tests {
             assert_eq!(shots(state), 0);
             SessionLockHandler::unlock(state);
             state.stop_screen_saver();
+            // No lock follows while the computer is kept awake: it starts
+            // with the picture.
+            state.power.caffeinated = true;
+            state.start_screen_saver(crate::saver::Start::Corner);
+            assert!(picture(state).is_some());
+            state.power.caffeinated = false;
+            state.stop_screen_saver();
+            assert_eq!(shots(state), 0);
             // The lock three minutes after the saver: it starts with the
             // picture, and Ctrl+⌘Q locks before a frame has taken it.
-            state.settings.screen_saver.lock_minutes = 5;
+            state.settings.screen_saver.set_lock_delay(180);
             state.power.last_activity = Instant::now() - Duration::from_secs(120);
             state.power_tick();
             assert!(!state.lock.locked() && state.saver.running());
@@ -2457,7 +2746,7 @@ mod tests {
             state.lock_screen();
             assert!(state.lock.locked() && state.saver.running());
             assert_ne!(state.lock.over, shown, "the saver with the picture still drew over the lock screen");
-            assert_eq!(state.saver.test_launches().len(), 3);
+            assert_eq!(state.saver.test_launches().len(), 4);
             assert_eq!(picture(state), None);
             assert_eq!(shots(state), 0);
             assert!(!taken.exists());

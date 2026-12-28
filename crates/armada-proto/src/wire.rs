@@ -310,7 +310,8 @@ pub struct DaemonStatus {
     /// Version of the read-only summary stream on the operator socket.
     #[serde(default)]
     pub helm: u8,
-    /// Read-only terminal cells on a separate operator stream.
+    /// Terminal previews on a separate operator stream. Version 4 also
+    /// accepts a scoped live attach on a fresh stream.
     #[serde(default)]
     pub helm_preview: u8,
     /// A person can list outstanding signatures after subscribing to updates.
@@ -405,6 +406,14 @@ pub struct DaemonStatus {
     /// as Unread is off.)
     #[serde(default)]
     pub activity_unread: bool,
+    /// Agents reply to messages here ([`crate::replies`]): [`Request::Reply`],
+    /// [`Request::Thread`], [`Request::AgentMessages`], `reply_to` on [`Request::Send`], and
+    /// Activity's Messages. And files are put in an agent's folder, and removed from it, by
+    /// the agent's id ([`crate::files::FileAsk::Put`], [`Request::PastedRemove`]). (False from
+    /// an older daemon: the app shows neither the line over the message bar nor the filter,
+    /// and sends no reply; an id it is given it doesn't read.)
+    #[serde(default)]
+    pub replies: bool,
     /// It shows a person the home of its account ([`crate::folders`]: the folders stream,
     /// and [`crate::files::FileAsk::HomeGet`]). (None from a daemon older: the app's file
     /// manager says the host is to be updated.)
@@ -1208,6 +1217,14 @@ pub struct GrantedKey {
     pub fingerprint: String,
 }
 
+/// The visit and run that own a queued terminal change.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PtyView {
+    pub present: u64,
+    pub view_seq: u64,
+    pub pty_id: String,
+}
+
 /// RPC request frame (`olo-armada` / `oa` → `olo-armadad`).
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1587,6 +1604,10 @@ pub enum Request {
         /// under the words; an agent's `Send` with any is refused.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<String>,
+        /// The message a person answers with it, by its whole id: one between people and the
+        /// one agent it is sent to. (Sent only where [`DaemonStatus::replies`] says so.)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<String>,
     },
     Tell {
         target_tree: String,
@@ -1598,6 +1619,34 @@ pub enum Request {
         /// As [`Request::Send`]'s.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         place: Option<String>,
+        /// News: its reader isn't asked to answer (`oa tell … --no-reply`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_reply: bool,
+    },
+    /// An answer to message `message` (its id, or the beginning of one where only one
+    /// matches), to whoever sent it. An agent answers only what was given to it, a person any
+    /// message between people and an agent. Any other: "no such message for you".
+    Reply {
+        message: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<String>,
+    },
+    /// Message `message` (as [`Request::Reply`] names one) with everything linked to it, as
+    /// the asker may see it by Activity's rule.
+    Thread {
+        message: String,
+    },
+    /// What people wrote to an agent and what it replied, the newest `limit` conversations (0:
+    /// [`crate::replies::CONVERSATIONS_PAGE`]), or those older than the one `before` names.
+    /// Messages between agents aren't among them. A person's to ask.
+    AgentMessages {
+        tree_id: String,
+        handle: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        #[serde(default)]
+        limit: u32,
     },
     InboxList {
         tree_id: String,
@@ -2145,6 +2194,11 @@ pub enum Request {
     PastedRemove {
         tree_id: String,
         handle: String,
+        /// Refused where the agent of that name is another by now, whose files of the same
+        /// names are its own. (None: whichever has the name. A daemon that doesn't say
+        /// [`DaemonStatus::replies`] ignores it.)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_id: Option<String>,
         #[serde(default)]
         names: Vec<String>,
         #[serde(default)]
@@ -2382,11 +2436,10 @@ pub enum Request {
         /// it is attached to, till [`Request::PtyDetach`] or the channel's end.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         present: Option<u64>,
-        /// Monotonic view counter on `present`, incremented by the app on each agent
-        /// `PtyAttach` and `PtyDetach`. The daemon ignores any agent attach/detach older
-        /// than the highest `view_seq` already applied on `present`, so out-of-order RPCs
-        /// across separate connections never drop the currently shown terminal. `None` from
-        /// older apps or job terminals.
+        /// The app numbers visits before sending an attach or detach.
+        /// On each presence channel the daemon keeps one counter for
+        /// the selected agent and a separate counter for each job.
+        /// Older apps can omit the number.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         view_seq: Option<u64>,
     },
@@ -2396,8 +2449,7 @@ pub enum Request {
         tree_id: String,
         handle: String,
         present: u64,
-        /// Monotonic view counter matching [`Request::PtyAttach::view_seq`]. Ignored when
-        /// older than the highest `view_seq` already applied on `present`.
+        /// The next visit number, in the same order as `PtyAttach`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         view_seq: Option<u64>,
     },
@@ -2442,6 +2494,8 @@ pub enum Request {
     PtyResize {
         tree_id: String,
         handle: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<PtyView>,
         cols: u16,
         rows: u16,
         cell_w: u16,
@@ -2452,6 +2506,8 @@ pub enum Request {
     PtyColors {
         tree_id: String,
         handle: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<PtyView>,
         foreground: [u8; 3],
         background: [u8; 3],
         #[serde(default)]
@@ -2742,6 +2798,29 @@ fn agent_list_screen_opt_in_can_be_read_by_a_daemon_without_it() {
 
 #[cfg(test)]
 #[test]
+fn a_terminal_view_is_optional_in_both_directions() {
+    #[derive(Deserialize)]
+    #[serde(tag = "method", content = "params", rename_all = "snake_case")]
+    enum Previous {
+        PtyResize { cols: u16 },
+        PtyColors { foreground: [u8; 3] },
+    }
+    for mut old in [
+        serde_json::json!({"method":"pty_resize","params":{"tree_id":"t","handle":"a","cols":80,"rows":24,"cell_w":8,"cell_h":16}}),
+        serde_json::json!({"method":"pty_colors","params":{"tree_id":"t","handle":"a","foreground":[1,2,3],"background":[4,5,6]}}),
+    ] {
+        let request = serde_json::from_value::<Request>(old.clone()).unwrap();
+        assert!(matches!(request, Request::PtyResize { view: None, .. } | Request::PtyColors { view: None, .. }));
+        assert!(serde_json::to_value(request).unwrap()["params"].get("view").is_none());
+        old["params"]["view"] = serde_json::json!({"present":7,"view_seq":3,"pty_id":"run"});
+        let request = serde_json::from_value::<Request>(old).unwrap();
+        let previous = serde_json::from_value::<Previous>(serde_json::to_value(request).unwrap()).unwrap();
+        assert!(matches!(previous, Previous::PtyResize { cols: 80 } | Previous::PtyColors { foreground: [1,2,3] }));
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn an_older_build_names_no_file_for_agys_unified_repair() {
     // An older daemon reads the pool's tag for the unified file as no file
     // it knows, and shows a plain conflict.
@@ -2818,7 +2897,8 @@ pub struct RpcEnvelope {
 /// Level 5 accepts base64-encoded bytes on `PtyInput::bytes` and `home_upload::Entry::path`
 /// in addition to legacy JSON integer arrays.
 /// Level 6 shows Antigravity and Pi for a managed MCP server ([`MCP_PROGRAMS_WIRE`]).
-pub const WIRE_LEVEL: u32 = 6;
+/// Level 7 reads Activity's messages ([`crate::replies::REPLIES_WIRE`]).
+pub const WIRE_LEVEL: u32 = 7;
 
 /// The least level of the wire whose MCP server edits name every program. A sender below
 /// it shows only Claude Code and Codex, so its edit keeps a server's Antigravity and Pi.
@@ -3034,6 +3114,17 @@ pub enum ResponseData {
     Inbox(Vec<InboxItem>),
     /// One entry, as [`Request::InboxGet`] asked.
     InboxEntry(InboxItem),
+    /// What [`Request::Reply`] sent: who it went to, its own id, and to an agent its receipt.
+    Replied {
+        to: crate::replies::Party,
+        msg_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        receipt: Option<SendReceipt>,
+    },
+    /// A conversation, in order ([`Request::Thread`]).
+    Thread(Vec<crate::replies::ThreadMessage>),
+    /// [`Request::AgentMessages`]'s answer.
+    AgentMessages(crate::replies::AgentMessages),
     /// Past messages sent by the calling person from a message bar ([`Request::MessageHistory`]).
     MessageHistory(Vec<crate::SentMessage>),
     /// A reminder as kept now, and the receipt of its giving where it was given.
@@ -3393,6 +3484,13 @@ pub enum ServerPush {
     /// An agent's reminders changed (added, edited, removed, given): who shows them asks
     /// again (`InboxList { pinned_only: true }`), as its access lets it.
     RemindersChanged {
+        tree_id: String,
+        handle: String,
+    },
+    /// What people wrote to an agent, or what it replied, changed (one sent, given, answered,
+    /// its turn's last words standing in): who shows its messages asks again
+    /// ([`Request::AgentMessages`]).
+    MessagesChanged {
         tree_id: String,
         handle: String,
     },

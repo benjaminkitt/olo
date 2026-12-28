@@ -120,6 +120,8 @@ impl PointerFocusTarget {
 
 impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for PointerFocusTarget {
     fn enter(&self, seat: &Seat<AnvilState<BackendData>>, data: &mut AnvilState<BackendData>, event: &MotionEvent) {
+        // The wheel may have turned while no surface had focus.
+        data.wheel_axes = Default::default();
         self.inner_pointer_target().enter(seat, data, event);
         // Brought there (a hand's move, an agent's): told with a move to
         // where it came in, right after it came, which a surface that the
@@ -160,7 +162,7 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for PointerFoc
                             data.window_for_surface(&root).map(|win| smithay::desktop::space::SpaceElement::geometry(&win).size.h)
                         })
                         .flatten();
-                    let mut frame = crate::scroll::adjust(frame, toolkit, height);
+                    let mut frame = crate::scroll::adjust_for_surface(frame, toolkit, height, &mut data.wheel_axes);
                     // (What a wheel's notch became, for `Reply::Frames`.)
                     if matches!(frame.source, Some(smithay::backend::input::AxisSource::Wheel | smithay::backend::input::AxisSource::WheelTilt))
                         && let Some((n, _)) = data.last_wheel.as_mut()
@@ -185,6 +187,8 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for PointerFoc
         self.inner_pointer_target().frame(seat, data)
     }
     fn leave(&self, seat: &Seat<AnvilState<BackendData>>, data: &mut AnvilState<BackendData>, serial: Serial, time: InputTime) {
+        // A fraction of a wheel turn belongs to the surface that received it.
+        data.wheel_axes = Default::default();
         self.inner_pointer_target().leave(seat, data, serial, time)
     }
     fn gesture_swipe_begin(&self, seat: &Seat<AnvilState<BackendData>>, data: &mut AnvilState<BackendData>, event: &GestureSwipeBeginEvent) {

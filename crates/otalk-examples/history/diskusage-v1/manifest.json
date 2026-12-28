@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "diskusage",
+  "publisher": "olo",
+  "version": 1,
+  "host": [1, 1],
+  "entry": "app.otalk",
+  "name": "DiskUsage (otalk)",
+  "icon": "disk-usage",
+  "operations": [],
+  "access": []
+}

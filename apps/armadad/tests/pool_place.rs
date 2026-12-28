@@ -122,7 +122,8 @@ fn stand_ins(home: &Path, out: &Path) {
         let program = home.join(".local/bin").join(name);
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         let given = out.join(format!("{name}.env"));
-        std::fs::write(&program, format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.2.3; exit; fi\nenv > {0}.part; echo end >> {0}.part; mv {0}.part {0}\nexec sleep 600\n", given.display())).unwrap();
+        std::fs::write(&program, format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.2.3; exit; fi\nenv > {0}.part; echo end >> {0}.part; mv {0}.part {0}\nexec sleep 600\n", given.display()))
+            .unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 }
@@ -144,6 +145,55 @@ fn given_at_start(out: &Path, name: &str) -> String {
 /// How Olo's skills stand for harness `cli`, as the Providers tab is told.
 fn skills_of(list: &[olo_armada_proto::ProviderConfigInfo], cli: CliKind) -> Option<SkillsStand> {
     list.iter().find(|p| p.cli == cli).expect("the harness is listed").skills
+}
+
+#[test]
+fn oa_can_show_otalk_by_name_but_installs_it_only_when_enabled() {
+    let home = test_dir::TestDir::new("skills");
+    let config = home.join("desktop");
+    let settings = config.join("olo/app_server.json");
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_oa"))
+            .env_clear()
+            .env("HOME", &*home)
+            .env("TMPDIR", &*home)
+            .env("XDG_CONFIG_HOME", &config)
+            .env("CODEX_HOME", home.join("codex"))
+            .env("OLO_ARMADA_SOCK", home.join("unused"))
+            .arg("skill")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    };
+    let text = include_str!("../../../.claude/skills/otalk/SKILL.md");
+    assert_eq!(run(&["show", "otalk"]), text.as_bytes());
+    run(&["install", "codex"]);
+    let skills = home.join(".agents/skills");
+    assert!(!skills.join("otalk").exists());
+    let status = || {
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&run(&["list", "--json"])).unwrap();
+        rows.into_iter().find(|row| row["cli"] == "codex").unwrap()["skills"].clone()
+    };
+    assert_eq!(status(), "current");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::write(&settings, r#"{"otalk_enabled":true}"#).unwrap();
+    assert_eq!(status(), "older");
+    run(&["install", "codex"]);
+    assert_eq!(std::fs::read_to_string(skills.join("otalk/SKILL.md")).unwrap(), text);
+    assert!(!skills.join("olo-screens").exists());
+    assert_eq!(status(), "current");
+    let custom = home.join("codex/skills/otalk/SKILL.md");
+    assert_eq!(std::fs::read_to_string(&custom).unwrap(), text);
+    std::fs::write(&settings, r#"{"otalk_enabled":false}"#).unwrap();
+    run(&["install", "codex"]);
+    assert!(!custom.exists());
+    assert!(!skills.join("otalk/SKILL.md").exists());
+    assert_eq!(status(), "current");
+    std::fs::write(&custom, "My own copy").unwrap();
+    run(&["install", "codex"]);
+    assert_eq!(std::fs::read_to_string(custom).unwrap(), "My own copy");
 }
 
 #[test]
@@ -188,7 +238,18 @@ fn only_the_accounts_own_daemon_asks_its_pool_uses_its_tmp_and_writes_its_skills
     assert!(!home.join(".agents").exists(), "a daemon not the account's wrote the shared skills folder");
     let Some(ResponseData::Providers(list)) = elsewhere.ask(Request::ProviderList).and_then(|r| r.data) else { panic!("no providers") };
     assert_eq!(skills_of(&list, CliKind::Claude), Some(SkillsStand::NotInstalled));
-    let watched = elsewhere.ask(Request::Watch { tree_id: "t".into(), since: Some(0), role_cursor: None, kinds: vec![EventKind::AgentStarted], timeout_secs: 0, limit: 50, ack_seq: None, auto_ack: false, handles: Vec::new(), full: false });
+    let watched = elsewhere.ask(Request::Watch {
+        tree_id: "t".into(),
+        since: Some(0),
+        role_cursor: None,
+        kinds: vec![EventKind::AgentStarted],
+        timeout_secs: 0,
+        limit: 50,
+        ack_seq: None,
+        auto_ack: false,
+        handles: Vec::new(),
+        full: false,
+    });
     let Some(ResponseData::Events { events, .. }) = watched.and_then(|r| r.data) else { panic!("no events") };
     assert!(events.iter().any(|e| e.summary.contains("no Token Manager for this daemon")), "its start doesn't say it has no pool: {:?}", events.iter().map(|e| &e.summary).collect::<Vec<_>>());
     assert_eq!((pool.connected.load(Ordering::SeqCst), pool.asked.lock().unwrap().clone()), (0, Vec::<String>::new()), "a daemon not the account's asked the account's pool");
@@ -209,11 +270,19 @@ fn only_the_accounts_own_daemon_asks_its_pool_uses_its_tmp_and_writes_its_skills
     // A person's Install Skills on a host with no project yet (it needs a host, never a
     // project): the folder Codex, Antigravity and Pi share, said of each.
     let armada = include_str!("../../../.claude/skills/olo-agent-armada/SKILL.md");
+    let otalk = include_str!("../../../.claude/skills/otalk/SKILL.md");
     let Some(ResponseData::Trees(projects)) = own.ask(Request::TreeList).and_then(|r| r.data) else { panic!("no projects listed") };
     assert!(projects.is_empty(), "the account's own daemon began with a project: {:?}", projects.iter().map(|p| &p.tree_id).collect::<Vec<_>>());
     let Some(ResponseData::Providers(list)) = own.ask(Request::ProviderSkillsInstall { cli: CliKind::Pi }).and_then(|r| r.data) else { panic!("Install Skills wasn't answered with the providers") };
     assert_eq!([CliKind::Codex, CliKind::Antigravity, CliKind::Pi].map(|cli| skills_of(&list, cli)), [Some(SkillsStand::Current); 3]);
     assert_eq!(std::fs::read_to_string(home.join(".agents/skills/olo-agent-armada/SKILL.md")).ok().as_deref(), Some(armada));
+    assert!(!home.join(".agents/skills/otalk").exists());
+    let settings = home.join(".config/olo/app_server.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::write(&settings, r#"{"otalk_enabled":true}"#).unwrap();
+    let Some(ResponseData::Providers(list)) = own.ask(Request::ProviderSkillsInstall { cli: CliKind::Pi }).and_then(|r| r.data) else { panic!("no providers after enabling OTalk") };
+    assert_eq!(skills_of(&list, CliKind::Pi), Some(SkillsStand::Current));
+    assert_eq!(std::fs::read_to_string(home.join(".agents/skills/otalk/SKILL.md")).unwrap(), otalk);
 
     // Its agents' starts, in a project as every agent is: Olo's skills where each one's
     // harness reads them, Agent Screens' not (they aren't set up here), and a temporary
@@ -224,15 +293,22 @@ fn only_the_accounts_own_daemon_asks_its_pool_uses_its_tmp_and_writes_its_skills
     assert!(own.ask(Request::AgentUpsert { manifest: c, start_now: true }).is_some_and(|r| r.ok));
     let env = given_at_start(&d, "claude");
     assert_eq!(std::fs::read_to_string(home.join(".claude/skills/olo-agent-armada/SKILL.md")).ok().as_deref(), Some(armada), "Claude Code's skill at its start");
+    assert_eq!(std::fs::read_to_string(home.join(".claude/skills/otalk/SKILL.md")).unwrap(), otalk);
     assert!(!home.join(".claude/skills/olo-screens").exists(), "Agent Screens' skill where they aren't set up");
     let tmp = env.lines().find_map(|l| l.strip_prefix("TMPDIR=")).expect("a TMPDIR given");
     assert!(Path::new(tmp).starts_with(home.join("tmp")), "its TMPDIR isn't in the account's ~/tmp: {tmp}");
-    // (One given a Claude Code folder of its own: its skills there.)
+    // An agent's own configuration folder cannot opt the account into OTalk.
+    std::fs::write(&settings, r#"{"otalk_enabled":false}"#).unwrap();
+    std::fs::create_dir_all(d.join("agent-config/olo")).unwrap();
+    std::fs::write(d.join("agent-config/olo/app_server.json"), r#"{"otalk_enabled":true}"#).unwrap();
     let mut e = AgentManifest::minimal("t", "e", CliKind::Claude, d.to_str().unwrap());
     e.env.insert("CLAUDE_CONFIG_DIR".into(), d.join("e-claude").to_string_lossy().into_owned());
+    e.env.insert("XDG_CONFIG_HOME".into(), d.join("agent-config").to_string_lossy().into_owned());
     assert!(own.ask(Request::AgentUpsert { manifest: e, start_now: true }).is_some_and(|r| r.ok));
     given_at_start(&d, "claude");
     assert_eq!(std::fs::read_to_string(d.join("e-claude/skills/olo-agent-armada/SKILL.md")).ok().as_deref(), Some(armada), "an agent's own Claude Code folder");
+    assert!(!d.join("e-claude/skills/otalk").exists());
+    assert_eq!(std::fs::read_to_string(home.join(".claude/skills/otalk/SKILL.md")).unwrap(), otalk);
     // (One whose manifest names a HOME: it is started with the daemon's, so its skills are
     // put there, and nothing is made under the HOME it named.)
     std::fs::remove_dir_all(home.join(".claude/skills/olo-agent-armada")).unwrap();
@@ -243,6 +319,7 @@ fn only_the_accounts_own_daemon_asks_its_pool_uses_its_tmp_and_writes_its_skills
     assert!(env.lines().any(|l| l == format!("HOME={}", home.display())), "h isn't started with the daemon's HOME");
     assert_eq!(std::fs::read_to_string(home.join(".claude/skills/olo-agent-armada/SKILL.md")).ok().as_deref(), Some(armada), "the skill of one whose manifest names a HOME, in the home it reads");
     assert!(!d.join("h-home").exists(), "skills put under a HOME the agent is never given");
+    assert!(!home.join(".claude/skills/otalk/SKILL.md").exists());
     // (One given a Claude Code folder that isn't a whole path, read under its own working
     // folder: nothing is put for it, there or in the daemon's, and its start says so once.)
     let mut r = AgentManifest::minimal("t", "r", CliKind::Claude, d.to_str().unwrap());
@@ -250,7 +327,18 @@ fn only_the_accounts_own_daemon_asks_its_pool_uses_its_tmp_and_writes_its_skills
     assert!(own.ask(Request::AgentUpsert { manifest: r, start_now: true }).is_some_and(|r| r.ok));
     given_at_start(&d, "claude");
     assert!(!d.join("r-claude").exists(), "skills put for a CLAUDE_CONFIG_DIR that isn't a whole path");
-    let watched = own.ask(Request::Watch { tree_id: "t".into(), since: Some(0), role_cursor: None, kinds: vec![EventKind::DaemonNotice], timeout_secs: 0, limit: 200, ack_seq: None, auto_ack: false, handles: Vec::new(), full: false });
+    let watched = own.ask(Request::Watch {
+        tree_id: "t".into(),
+        since: Some(0),
+        role_cursor: None,
+        kinds: vec![EventKind::DaemonNotice],
+        timeout_secs: 0,
+        limit: 200,
+        ack_seq: None,
+        auto_ack: false,
+        handles: Vec::new(),
+        full: false,
+    });
     let Some(ResponseData::Events { events, .. }) = watched.and_then(|r| r.data) else { panic!("no events") };
     let said: Vec<&str> = events.iter().map(|e| e.summary.as_str()).filter(|s| s.starts_with("r starts without Olo’s skills")).collect();
     assert!(said.len() == 1 && said[0].contains("CLAUDE_CONFIG_DIR “r-claude” isn’t a whole path"), "r's start says what was skipped once: {said:?}");

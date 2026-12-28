@@ -457,6 +457,10 @@ impl Step {
 
     /// Run the step and report progress.
     pub fn run_with(&self, progress: &mut dyn FnMut(String)) -> Result<(), String> {
+        // (`run_recorded` checks for the package services itself.)
+        if matches!(self, Step::InstallPackages { .. } | Step::RemovePackages { .. }) {
+            return self.run_recorded(progress, &|| false).map(|_| ());
+        }
         let mut said = |p| progress(package_progress(p));
         if matches!(self, Step::InstallRepository { .. } | Step::UpdatePackages { .. }) && olo_system::packages::arch::here() {
             return Err("On Arch, update the whole system in OS Updates.".into());
@@ -464,7 +468,6 @@ impl Step {
         self.package_services(&mut said)?;
         match self {
             Step::InstallPackageServices => Ok(()),
-            Step::InstallPackages { .. } | Step::RemovePackages { .. } => self.run_recorded(progress, &|| false).map(|_| ()),
             Step::UpdatePackages { names } => {
                 let waiting = olo_system::packages::updates().map_err(|e| format!("{}: {e}", self.describe()))?;
                 let ids: Vec<String> = waiting.into_iter().filter(|p| names.iter().any(|n| n == p.name())).map(|p| p.id).collect();
@@ -474,15 +477,13 @@ impl Step {
                 let fail = |e: String| format!("{}: {e}", self.describe());
                 said(olo_system::packages::Progress::Status("Downloading"));
                 let (url, bytes) = release_package(urls).map_err(fail)?;
-                // (Where PackageKit, as root, reads it; gone after.)
                 let name = url.rsplit('/').next().filter(|n| n.ends_with(".rpm")).unwrap_or("release.rpm");
-                let dir = std::env::temp_dir().join(format!("olo-doctor-{}", std::process::id()));
-                std::fs::create_dir_all(&dir).map_err(|e| fail(e.to_string()))?;
-                let file = dir.join(name);
-                std::fs::write(&file, &bytes).map_err(|e| fail(e.to_string()))?;
-                let done = olo_system::packages::install_file(&file, &mut said).and_then(|_| olo_system::packages::refresh(&mut said));
-                let _ = std::fs::remove_dir_all(&dir);
-                done.map_err(|e| fail(e.to_string()))
+                // (PackageKit reads the package from a folder under /tmp made
+                // for this install.)
+                with_private_file(Path::new("/tmp"), name, &bytes, |file| {
+                    olo_system::packages::install_file(file, &mut said).and_then(|_| olo_system::packages::refresh(&mut said)).map_err(|e| e.to_string())
+                })
+                .map_err(fail)
             }
             Step::InstallRelease { release, to, .. } => {
                 let mut last = 0;
@@ -1897,6 +1898,18 @@ fn release_package(urls: &[String]) -> Result<(String, Vec<u8>), String> {
     Err(if why.is_empty() { "nowhere to download it from".into() } else { why.join("; ") })
 }
 
+/// Gives `install` a file called `name` that holds `bytes`, in a temporary
+/// 0700 folder of its own under `parent`. The folder is removed once
+/// `install` returns, and a failure to remove it is ignored.
+fn with_private_file(parent: &Path, name: &str, bytes: &[u8], install: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let private = std::fs::Permissions::from_mode(0o700);
+    let dir = tempfile::Builder::new().prefix("olo-doctor-").permissions(private).tempdir_in(parent).map_err(|e| e.to_string())?;
+    let file = dir.path().join(name);
+    std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+    install(&file)
+}
+
 /// An RPM package's lead (its first four bytes).
 fn is_rpm(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xed, 0xab, 0xee, 0xdb])
@@ -2354,6 +2367,49 @@ mod tests {
         assert_eq!((url, bytes.len()), (at("good.rpm"), 6));
         let why = release_package(&[at("stale.rpm"), at("page.rpm")]).unwrap_err();
         assert!(why.contains("answered 404") && why.contains("something other than a package"), "{why}");
+    }
+
+    /// Each downloaded package is staged in a temporary 0700 folder of its
+    /// own, removed once the install ends, whether it worked or not. What
+    /// else is in the parent folder stays as it was.
+    #[test]
+    fn a_package_to_install_has_a_new_private_folder() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let listed = |dir: &Path| {
+            let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        };
+        let named = format!("olo-doctor-{}", std::process::id());
+        for a_link in [false, true] {
+            let scratch = crate::test_dir::new("doctor-package-");
+            let (tmp, theirs) = (scratch.path().join("tmp"), scratch.path().join("theirs"));
+            let there = tmp.join(&named);
+            for dir in [&tmp, &theirs] {
+                std::fs::create_dir(dir).unwrap();
+            }
+            std::fs::write(theirs.join("kept"), "kept").unwrap();
+            if a_link {
+                symlink(&theirs, &there).unwrap();
+            } else {
+                std::fs::create_dir(&there).unwrap();
+                symlink(theirs.join("kept"), there.join("release.rpm")).unwrap();
+            }
+            let before = listed(&there);
+            for outcome in [Ok(()), Err("refused".to_owned())] {
+                let mut mode = 0;
+                let done = with_private_file(&tmp, "release.rpm", b"a package", |file| {
+                    assert_eq!(std::fs::read(file).unwrap(), b"a package");
+                    mode = file.parent().unwrap().metadata().unwrap().permissions().mode() & 0o777;
+                    outcome.clone()
+                });
+                assert_eq!(done, outcome);
+                assert_eq!(std::fs::read_to_string(theirs.join("kept")).unwrap(), "kept", "written through the link");
+                assert_eq!(listed(&tmp), [named.as_str()], "its folder left behind, or theirs removed");
+                assert_eq!((listed(&there), listed(&theirs)), (before.clone(), vec!["kept".to_owned()]));
+                assert_eq!(mode, 0o700, "others can open its folder");
+            }
+        }
     }
 
     #[test]

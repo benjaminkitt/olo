@@ -211,6 +211,7 @@ mod tests {
             width: 0,
             height: 0,
             pic_order_cnt: poc,
+            timing: None,
             bit_depth: 8,
             chroma_format_idc: 1,
         }

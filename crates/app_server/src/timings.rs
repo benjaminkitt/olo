@@ -246,6 +246,11 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// `Request::Timings`: what was counted since the last ask; and keep
     /// counting (the first ask starts the heartbeat).
     pub fn take_timings(&mut self, quiet: bool) -> Answer {
+        // (What was drawn since the last tick too. The next can wait for
+        // `TICK`.)
+        for (name, took) in crate::render::take_parts() {
+            self.timings.add(name, took);
+        }
         if !self.timings.watching() {
             // Nothing counted while nobody watched.
             self.timings = Timings { beating: self.timings.beating, ..Default::default() };
@@ -270,7 +275,27 @@ impl<B: Backend + 'static> AnvilState<B> {
 
 #[cfg(test)]
 mod tests {
+    use olo_protocol::{Reply, Request};
+
     use super::*;
+
+    /// A share's picture is drawn after the tick of its turn, and the next
+    /// tick can wait. An ask in between must count that picture.
+    #[test]
+    fn an_answer_counts_what_was_drawn_since_the_last_tick() {
+        crate::test_panels::isolated("timings::tests::an_answer_counts_what_was_drawn_since_the_last_tick", || {
+            let mut rig = crate::test_panels::Rig::start();
+            let (conn, _peer) = crate::ipc::Conn::test_pair();
+            let mut draws = || {
+                let Some(Reply::Timings { timings }) = rig.state.handle_ipc(Request::Timings { quiet: true }, &conn) else { panic!("no timings") };
+                timings.phases.iter().find(|p| p.name == "draws").map_or(0, |p| p.count)
+            };
+            // (Counting begins with the first ask.)
+            draws();
+            crate::render::add_part("draws", Duration::ZERO);
+            assert_eq!([draws(), draws()], [1, 0]);
+        });
+    }
 
     /// The kernel's pressure files read: the ten-second averages of some
     /// task waiting and of all of them; a file with no `full` line (the

@@ -17,7 +17,7 @@
 //! crashed", what and in which thread), a click opening Logs on that
 //! program's lines around it.
 
-use std::{collections::BTreeSet, path::PathBuf, sync::mpsc, time::Duration};
+use std::{collections::BTreeSet, os::unix::fs::DirBuilderExt as _, path::PathBuf, sync::mpsc, time::Duration};
 
 use olo_kit_base::notify::{Note, NoteEvent, NoteId, Notifier};
 use serde::{Deserialize, Serialize};
@@ -431,9 +431,9 @@ pub fn watch() -> ! {
     look(&notes, true);
     tell_heals(&notes);
     // Crashes as they're reported (the folder made, so it can be
-    // watched before the first).
+    // watched before the first: private, as the first would make it).
     let crashes_dir = olo_crash::dir();
-    let _ = std::fs::create_dir_all(&crashes_dir);
+    let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&crashes_dir);
     tell_crashes(&crash_notes, &shown);
     let _crash_watch = olo_kit_base::watch::watch([crashes_dir], move |_| tell_crashes(&crash_notes, &shown));
     let watching = notes.clone();

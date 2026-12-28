@@ -12,9 +12,11 @@ own among them, and its session is REX_SLOW_NAME ("rexslow" unless set): with bo
 once (at_once.py runs a script for several jobs so); the app is this tree's build (dev unless `release=True`), in a `tsession`. Nothing is on the
 person's screen or session, and the only processes ended are the ones started here, by their pids. It needs the
 `rex` command (the server it starts is a scratch one, at a socket of its own)."""
-import contextlib, json, os, shutil, signal, socket, subprocess, sys, time
+import contextlib, json, os, runpy, shutil, signal, socket, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 D = os.environ.get("REX_SLOW_DIR", "/var/tmp/olo-rex-slow"); R3 = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+BUILD = runpy.run_path(os.path.join(R3, "tools/dev/dev-build"))
+DEV = BUILD["bin_dir"]()
 ENV = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "OLO_SOCKET", "REX_SESSION", "REX_BLOCK", "SSH_AUTH_SOCK")}
 ENV.update(XDG_STATE_HOME=f"{D}/state")
 CODES = dict(zip("1234567890", range(2, 12))) | dict(zip("qwertyuiop", range(16, 26))) | dict(zip("asdfghjkl", range(30, 39))) | dict(zip("zxcvbnm", range(44, 51))) | {" ": 57, "\n": 28, "\b": 14, "/": 53, "-": 12, ".": 52, "<": 105, ">": 106, "\t": 15}
@@ -32,10 +34,11 @@ class Rig:
         # (Its headless session's name: REX_SLOW_NAME, else "rexslow". With REX_SLOW_DIR it is what keeps rigs
         # apart, so several run at once: at_once.py.)
         self.name = self.name or os.environ.get("REX_SLOW_NAME", "rexslow")
-        self.bin = bin or f"{R3}/target/{'release' if release else 'debug'}/olo-rex"
+        folder = DEV.parent / "release" if release else DEV
+        self.bin = bin or f"{folder}/olo-rex"
         # Olo's helper on the host (olo-rex-link), behind the link as it is behind SSH: True for this tree's
         # build of it, or a path.
-        self.helper = f"{R3}/target/{'release' if release else 'debug'}/olo-rex-link" if helper is True else helper
+        self.helper = f"{folder}/olo-rex-link" if helper is True else helper
         # A far host too (farhost.py: an SSH server of the rig's own, the scratch Rex server behind it), saved in
         # the app as "far" and its session the one typed into; `grants`: what it may do here (Rex's old
         # per-host permissions, as its settings file held them: {"allow_open_url": True, …}).
@@ -94,7 +97,7 @@ class Rig:
         link = ["/usr/bin/python3", f"{HERE}/slowlink.py", f"{D}/link.sock", f"{D}/rex/rex.sock", str(self.delay), str(self.jitter), str(self.stall[0]), str(self.stall[1])]
         dial, env = self.scratch("rex", "__internal", "dial-stdio")
         if self.helper:
-            assert os.path.exists(self.helper), f"no helper at {self.helper}: cargo build -p olo-rex-link"
+            assert os.path.exists(self.helper), f"no helper at {self.helper}: tools/dev/dev-build -p olo-rex-link"
             env["REX_SLOW_HELPER"] = json.dumps([self.helper, "--", *dial])
         self.procs.append(started(subprocess.Popen(link, env=env, cwd=D, **quiet)))
         while not os.path.exists(f"{D}/link.sock") and time.monotonic() < end: time.sleep(0.05)
@@ -184,13 +187,13 @@ class Rig:
         self.ts("click", self.name, str(c["x"] + c["width"] * 2 // 3), str(c["y"] + c["height"] // 2)); time.sleep(0.4 + 2 * self.delay / 1000)
         return self
     def keychain(self):
-        """A stand-in for Passwords at the rig's keychain socket (cargo build -p olo-keychain --examples): it
+        """A stand-in for Passwords at the rig's keychain socket (tools/dev/dev-build -p olo-keychain --example olo-keychain-stand-in): it
         answers a host's SSH agent requests with one made-up key, and writes who asked into the file given back."""
         asked = f"{D}/asked.txt"
         for f in (asked, f"{D}/keychain.sock"):
             with contextlib.suppress(FileNotFoundError): os.remove(f)
-        stand_in = f"{R3}/target/debug/examples/olo-keychain-stand-in"
-        assert os.path.exists(stand_in), "cargo build -p olo-keychain --examples"
+        stand_in = f"{DEV}/examples/olo-keychain-stand-in"
+        assert os.path.exists(stand_in), "tools/dev/dev-build -p olo-keychain --example olo-keychain-stand-in"
         self.procs.append(started(subprocess.Popen([stand_in, asked], env=dict(ENV, OLO_KEYCHAIN_SOCKET=f"{D}/keychain.sock"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)))
         end = time.monotonic() + 5
         while not os.path.exists(f"{D}/keychain.sock") and time.monotonic() < end: time.sleep(0.05)

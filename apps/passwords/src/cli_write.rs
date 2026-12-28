@@ -256,6 +256,12 @@ pub fn write(v: &mut Vault, query: &CliQuery) -> Result<(Value, Done), String> {
             let (was, state) = (e.item.clone(), e.state);
             let mut new = was.clone();
             change_item(&mut new, change, false)?;
+            // A template can leave the private key blank. If generation or
+            // an assignment supplied it later, the old public key and
+            // fingerprint in the template would hide the new ones.
+            if change.template.is_some() && (change.ssh_generate_key.is_some() || !change.assignments.is_empty()) {
+                omit_derived_fields(&was, &mut new.fields);
+            }
             if *dry_run {
                 return Ok((preview(&v.data, new, state), Done::Nothing));
             }
@@ -394,6 +400,45 @@ fn generate(recipe: &str) -> Result<String, String> {
     onepassword::generate::password(recipe).map_err(|e| e.to_string())
 }
 
+const PRIVATE_KEY_TYPE: &str = "Use SSHKEY for the private_key field of an SSH key item.";
+
+/// Sync requires this exact label even when op accepts another spelling.
+fn private_key_label(label: &str) -> Result<&'static str, String> {
+    if label.is_empty() || names(label, "private_key", "private key") { Ok("private key") } else { Err("Use “private key” as the label for the private_key field.".into()) }
+}
+
+fn check_notes_type(kind: ItemFieldType) -> Result<(), String> {
+    if crate::edit::concealed(kind) || kind == ItemFieldType::CreditCardNumber {
+        return Err("Notes are visible. Use a separate field for a secret.".into());
+    }
+    Ok(())
+}
+
+/// Only omit rows that op could have added for this key. An item can
+/// have a fingerprint of its own, even in the same section.
+fn omit_derived_fields(item: &Item, fields: &mut Vec<ItemField>) {
+    use crate::agent::{FINGERPRINT, KEY_TYPE, PUBLIC_KEY};
+    if !fields.iter().any(|f| matches!(f.id.as_str(), PUBLIC_KEY | FINGERPRINT | KEY_TYPE)) {
+        return;
+    }
+    let mut derived = Vec::new();
+    for key in fields.iter().filter(|f| f.field_type == ItemFieldType::SshKey && !f.value.is_empty()) {
+        let Some(details) = crate::agent::derived(&key.value) else { continue };
+        derived.extend(crate::agent::derived_fields(item, key, &details));
+        // An edit can replace only the private key in an export. Storing
+        // the old public key and fingerprint would hide the new ones.
+        if let Some(old) = item.field(&key.id)
+            && old.field_type == ItemFieldType::SshKey
+            && !old.value.is_empty()
+            && (old.value != key.value || old.section_id != key.section_id)
+            && let Some(previous) = crate::agent::derived(&old.value)
+        {
+            derived.extend(crate::agent::derived_fields(item, old, &previous));
+        }
+    }
+    fields.retain(|f| !derived.contains(f));
+}
+
 /// What a template says, over `item`: for a new item its fields and all,
 /// for an item edited what it gives (1Password's: "use a JSON template to
 /// edit an item"), the item's own fields where it has none.
@@ -418,31 +463,69 @@ fn from_template(item: &mut Item, t: &Value, new: bool) -> Result<(), String> {
             .collect();
     }
     if let Some(fields) = t.get("fields").and_then(Value::as_array) {
-        // (What `op item get` adds to an SSH key, worked out from it,
-        // isn't a field to keep.)
-        let has_key = fields.iter().any(|f| f.get("type").and_then(Value::as_str).is_some_and(|x| squeezed(x) == "sshkey"));
-        let derived = [crate::agent::PUBLIC_KEY, crate::agent::FINGERPRINT, crate::agent::KEY_TYPE];
         let mut made = Vec::new();
         for f in fields {
-            let text = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
-            let (id, value) = (text("id"), text("value"));
-            if id == "notesPlain" || text("purpose") == "NOTES" {
+            let metadata = |name: &str| f.get(name).map(|v| v.as_str().ok_or_else(|| format!("The field’s {name} must be a string."))).transpose();
+            let declared = metadata("type")?;
+            let given = declared.map(field_type_named).transpose()?;
+            let purpose = metadata("purpose")?;
+            let id = f["id"].as_str().unwrap_or_default().to_owned();
+            let value = f["value"].as_str().unwrap_or_default().to_owned();
+            let section = f["section"]["id"].as_str().map(str::to_owned);
+            let key = cli::private_key_field(item.category, &id);
+            if let Some(p) = purpose {
+                let agrees = match id.as_str() {
+                    "notesPlain" => p.eq_ignore_ascii_case("NOTES"),
+                    "password" => p.eq_ignore_ascii_case("PASSWORD"),
+                    "username" if section.is_none() => p.eq_ignore_ascii_case("USERNAME"),
+                    _ => !key,
+                };
+                if !agrees || given == Some(ItemFieldType::SshKey) {
+                    return Err("The field’s ID or type conflicts with its purpose.".into());
+                }
+            }
+            if id == "notesPlain" || purpose.is_some_and(|p| p.eq_ignore_ascii_case("NOTES")) {
+                if let Some(kind) = given {
+                    check_notes_type(kind)?;
+                }
                 item.notes = value;
                 continue;
             }
-            if has_key && derived.contains(&id.as_str()) {
-                continue;
-            }
-            let kind = match f.get("type").and_then(Value::as_str) {
-                Some(k) => field_type_named(k)?,
-                None => ItemFieldType::Text,
+            let kind = if key {
+                // op exports older text keys as CONCEALED. Editing another
+                // part of the item must leave that field out of the SSH agent.
+                if !new
+                    && let Some(old) = item.field(&id)
+                    && old.field_type != ItemFieldType::SshKey
+                    && given != Some(ItemFieldType::SshKey)
+                {
+                    let label = if old.title.is_empty() { &old.id } else { &old.title };
+                    if declared == Some("CONCEALED") && f["value"] == old.value && f["label"] == *label && section == old.section_id {
+                        made.push(old.clone());
+                        continue;
+                    }
+                    return Err(PRIVATE_KEY_TYPE.into());
+                }
+                if given.is_some_and(|t| t != ItemFieldType::SshKey) {
+                    return Err(PRIVATE_KEY_TYPE.into());
+                }
+                ItemFieldType::SshKey
+            } else if purpose.is_some_and(|p| p.eq_ignore_ascii_case("PASSWORD")) {
+                // The store keeps the field type. A custom ID or section
+                // would lose the PASSWORD purpose on the next read.
+                if !matches!(given, None | Some(ItemFieldType::Text | ItemFieldType::Concealed)) {
+                    return Err("The field’s ID or type conflicts with its PASSWORD purpose.".into());
+                }
+                ItemFieldType::Concealed
+            } else {
+                given.unwrap_or(ItemFieldType::Text)
             };
-            let section = f.get("section").and_then(|s| s.get("id")).and_then(Value::as_str).map(str::to_owned);
-            let label = Some(text("label")).filter(|l| !l.is_empty()).unwrap_or_else(|| id.clone());
+            let label = if key { private_key_label(metadata("label")?.unwrap_or_default())? } else { f["label"].as_str().filter(|l| !l.is_empty()).unwrap_or(&id) }.to_owned();
             let mut field = ItemField::new(if id.is_empty() { crate::edit::new_id() } else { id }, label, kind, value);
             field.section_id = section;
             made.push(field);
         }
+        omit_derived_fields(item, &mut made);
         for f in &made {
             if let Some(s) = &f.section_id
                 && !item.sections.iter().any(|x| &x.id == s)
@@ -483,8 +566,13 @@ fn assign(item: &mut Item, a: &Assignment, new: bool) -> Result<(), String> {
     if a.section.is_none() && matches!(squeezed(&a.field).as_str(), "notesplain" | "notes") {
         if kind.as_deref() == Some("delete") {
             item.notes.clear();
-        } else if let Some(v) = &a.value {
-            item.notes = v.clone();
+        } else {
+            if let Some(k) = &kind {
+                check_notes_type(field_type_named(k)?)?;
+            }
+            if let Some(v) = &a.value {
+                item.notes = v.clone();
+            }
         }
         return Ok(());
     }
@@ -536,19 +624,40 @@ fn assign(item: &mut Item, a: &Assignment, new: bool) -> Result<(), String> {
         (None, Some("delete")) => return Err(format!("“{}” has no field “{}”", item.title, a.field)),
         (Some(i), kind) => {
             let f = &mut item.fields[i];
+            let private_key = cli::private_key_field(item.category, &f.id);
             if let Some(k) = kind {
-                f.field_type = field_type_named(k)?;
+                let next = field_type_named(k)?;
+                if (f.field_type == ItemFieldType::SshKey || private_key) && next != ItemFieldType::SshKey {
+                    return Err(PRIVATE_KEY_TYPE.into());
+                }
+                if private_key {
+                    f.title = private_key_label(&f.title)?.into();
+                }
+                f.field_type = next;
             }
             if let Some(v) = &a.value {
+                if private_key && f.field_type != ItemFieldType::SshKey && *v != f.value {
+                    return Err(PRIVATE_KEY_TYPE.into());
+                }
                 f.value = v.clone();
             }
         }
         (None, kind) => {
             // A new field: a password unless its type is given (as
-            // 1Password's), or a built-in one of the category by its id.
-            let template = crate::edit::starting_fields(item.category).into_iter().find(|b| section.is_none() && b.id == a.field);
+            // 1Password's), or a built-in one of the category. Accept
+            // the same private key names even if the template omitted it.
+            let template = crate::edit::starting_fields(item.category).into_iter().find(|b| {
+                let key = b.field_type == ItemFieldType::SshKey && names(&a.field, &b.id, &b.title);
+                section.is_none() && (b.id == a.field || key)
+            });
             let (id, title, field_type) = match (template, kind) {
                 (Some(b), None) => (b.id, b.title, b.field_type),
+                (Some(b), Some(k)) if b.field_type == ItemFieldType::SshKey => {
+                    if field_type_named(k)? != ItemFieldType::SshKey {
+                        return Err(PRIVATE_KEY_TYPE.into());
+                    }
+                    (b.id, b.title, b.field_type)
+                }
                 (_, Some(k)) => (crate::edit::new_id(), a.field.clone(), field_type_named(k)?),
                 (None, None) => (crate::edit::new_id(), a.field.clone(), ItemFieldType::Concealed),
             };
@@ -642,6 +751,379 @@ mod tests {
         // A file attached: not yet, and said why.
         let e = write(&mut v, &CliQuery::Create { vault: None, change: ItemChange { category: Some("Secure Note".into()), ..query_change(&["key[file]=/tmp/x"]) }, dry_run: false });
         assert!(e.err().is_some_and(|e| e.contains("isn’t sent to 1Password yet")));
+    }
+
+    #[test]
+    fn a_password_in_a_template_stays_hidden_under_any_id_or_section() {
+        let (mut v, _dir) = fixture();
+        let template = json!({"category": "LOGIN", "fields": [
+            {"id": "custom", "type": "STRING", "purpose": "PASSWORD", "value": "first"},
+            {"id": "password", "type": "STRING", "purpose": "PASSWORD", "section": {"id": "extra"}, "value": "second"},
+            {"label": "another", "purpose": "PASSWORD", "value": "third"},
+            {"id": "plain", "type": "STRING", "value": "visible"}
+        ]});
+        let change = ItemChange { template: Some(template), ..Default::default() };
+        for dry_run in [true, false] {
+            let (item, done) = write(&mut v, &CliQuery::Create { vault: None, change: change.clone(), dry_run }).unwrap();
+            let fields = &item["fields"];
+            assert_eq!(fields[0]["id"], "custom");
+            assert_eq!(fields[1]["section"]["id"], "extra");
+            for (i, value) in ["first", "second", "third"].iter().enumerate() {
+                assert_eq!(fields[i]["type"], "CONCEALED");
+                assert_eq!(fields[i]["value"], *value);
+            }
+            assert_eq!(fields[3]["type"], "STRING");
+            if let Done::Made(saved) = done {
+                assert!(saved.fields[..3].iter().all(|f| f.field_type == ItemFieldType::Concealed));
+            }
+        }
+    }
+
+    #[test]
+    fn an_ssh_template_can_omit_the_key_type() {
+        let (mut v, _dir) = fixture();
+        let template = json!({"category": "SSH_KEY", "fields": [
+            {"id": "private_key", "value": "fixture"},
+            {"id": "public_key", "type": "STRING", "value": "derived"}
+        ]});
+        let change = ItemChange { template: Some(template), ..Default::default() };
+        let (item, done) = write(&mut v, &CliQuery::Create { vault: None, change, dry_run: false }).unwrap();
+        let Done::Made(saved) = done else { panic!("not saved") };
+        assert_eq!(saved.fields[0].field_type, ItemFieldType::SshKey);
+        assert_eq!(saved.fields.len(), 2);
+        assert_eq!(saved.fields[1].value, "derived");
+        assert_eq!(saved.fields[0].title, "private key");
+        assert_eq!(item["fields"][0]["type"], "SSHKEY");
+        assert_eq!(item["fields"][0]["value"], "fixture");
+    }
+
+    fn create_and_edit(item: &str, change: &ItemChange, dry_run: bool) -> [CliQuery; 2] {
+        [CliQuery::Create { vault: None, change: change.clone(), dry_run }, CliQuery::Edit { vault: None, item: item.into(), change: change.clone(), dry_run, include_archive: false }]
+    }
+
+    fn check_for_sync(item: &Item) {
+        use onepassword::fields;
+        let out = fields::for_core(&item.fields);
+        fields::check(item.category, &out, &item.sections, &item.tags, &item.websites).unwrap();
+    }
+
+    #[test]
+    fn rotating_a_key_updates_its_public_key_and_fingerprint() {
+        let replacement = crate::sshkey::generate(crate::sshkey::Kind::Ed25519).unwrap();
+        check_rotation(Some(&replacement), ItemChange::default(), Some(&replacement));
+    }
+
+    #[test]
+    fn generating_a_key_after_a_blank_template_updates_the_public_fields() {
+        for placeholder in [Some(""), None] {
+            check_rotation(placeholder, ItemChange { ssh_generate_key: Some("ed25519".into()), ..Default::default() }, None);
+        }
+    }
+
+    #[test]
+    fn public_fields_can_be_kept_without_the_private_key() {
+        let (mut v, _dir) = fixture();
+        let entry = v.data.entries.iter().find(|e| e.item.category == ItemCategory::SshKey).unwrap();
+        let id = entry.item.id.clone();
+        let mut exported = cli::full(&v.data, entry);
+        exported["fields"].as_array_mut().unwrap().retain(|f| f["id"] != "private_key");
+        let change = ItemChange { template: Some(exported.clone()), ..Default::default() };
+        for dry_run in [true, false] {
+            let edit = CliQuery::Edit { vault: None, item: id.clone(), change: change.clone(), dry_run, include_archive: false };
+            let (shown, _) = write(&mut v, &edit).unwrap();
+            assert!(shown["fields"] == exported["fields"]);
+        }
+    }
+
+    #[test]
+    fn assigning_a_key_after_a_blank_template_updates_the_public_fields() {
+        let replacement = crate::sshkey::generate(crate::sshkey::Kind::Ed25519).unwrap();
+        for placeholder in [Some(""), Some("placeholder"), None] {
+            check_rotation(placeholder, query_change(&[&format!("private_key={replacement}")]), Some(&replacement));
+        }
+    }
+
+    fn check_rotation(template_key: Option<&str>, mut change: ItemChange, expected: Option<&str>) {
+        let (mut v, _dir) = fixture();
+        let entry = v.data.entries.iter().find(|e| e.item.category == ItemCategory::SshKey).unwrap();
+        let id = entry.item.id.clone();
+        let old = crate::agent::derived(&entry.item.fields[0].value).unwrap();
+        let mut exported = cli::full(&v.data, entry);
+        let fields = exported["fields"].as_array_mut().unwrap();
+        if let Some(value) = template_key {
+            fields.iter_mut().find(|f| f["id"] == "private_key").unwrap()["value"] = json!(value);
+        } else {
+            fields.retain(|f| f["id"] != "private_key");
+        }
+        change.template = Some(exported);
+        for dry_run in [true, false] {
+            let edit = CliQuery::Edit { vault: None, item: id.clone(), change: change.clone(), dry_run, include_archive: false };
+            let (shown, _) = write(&mut v, &edit).unwrap();
+            let fields = shown["fields"].as_array().unwrap();
+            let key = fields.iter().find(|f| f["id"] == "private_key").unwrap()["value"].as_str().unwrap();
+            assert!(expected.is_none_or(|value| key == value));
+            let new = crate::agent::derived(key).unwrap();
+            assert!(old.public != new.public && old.fingerprint != new.fingerprint);
+            for (name, before, after) in [("public_key", &old.public, &new.public), ("fingerprint", &old.fingerprint, &new.fingerprint)] {
+                let row = fields.iter().find(|f| f["id"] == name).unwrap();
+                assert!(row["value"] == *after, "{name}");
+                let read = cli::resolve(&v.data, row["reference"].as_str().unwrap()).unwrap();
+                assert!(&read == if dry_run { before } else { after }, "{name}");
+            }
+            let stored = v.get("", &id).unwrap();
+            assert_eq!(stored.fields.len(), 1);
+            check_for_sync(&stored);
+        }
+    }
+
+    #[test]
+    fn rotating_a_key_keeps_the_items_own_fields() {
+        let replacement = crate::sshkey::generate(crate::sshkey::Kind::Ed25519).unwrap();
+        check_stored_fields(&replacement, ItemChange::default());
+        check_stored_fields("", ItemChange { ssh_generate_key: Some("ed25519".into()), ..Default::default() });
+        check_stored_fields("", query_change(&[&format!("private_key={replacement}")]));
+    }
+
+    fn check_stored_fields(template_key: &str, mut change: ItemChange) {
+        let (mut v, _dir) = fixture();
+        let mut item = v.data.entries.iter().find(|e| e.item.category == ItemCategory::SshKey).unwrap().item.clone();
+        let key = &item.fields[0];
+        let [public, fingerprint, mut kind] = crate::agent::derived_fields_from(key, &crate::agent::derived(&key.value).unwrap());
+        kind.value = "keep".into();
+        item.sections.push(ItemSection { id: "other".into(), title: "Other".into() });
+        item.fields.extend([public, fingerprint.in_section("other"), kind]);
+        v.put(&item).unwrap();
+        let mut exported = answer(&v.data, &item.id);
+        exported["fields"][0]["value"] = json!(template_key);
+        change.template = Some(exported);
+        for dry_run in [true, false] {
+            let edit = CliQuery::Edit { vault: None, item: item.id.clone(), change: change.clone(), dry_run, include_archive: false };
+            let (shown, _) = write(&mut v, &edit).unwrap();
+            let fields = shown["fields"].as_array().unwrap();
+            for own in &item.fields[1..] {
+                let row = fields.iter().find(|f| f["id"] == own.id).unwrap();
+                assert!(row["value"] == own.value);
+                assert!(cli::resolve(&v.data, row["reference"].as_str().unwrap()).unwrap() == own.value);
+            }
+            let saved = v.get("", &item.id).unwrap();
+            assert_eq!(saved.fields[0].value == item.fields[0].value, dry_run);
+            assert!(saved.fields[1..] == item.fields[1..]);
+            check_for_sync(&saved);
+        }
+    }
+
+    #[test]
+    fn only_the_keys_own_derived_fields_are_omitted() {
+        let (mut v, _dir) = fixture();
+        let entry = v.data.entries.iter().find(|e| e.item.category == ItemCategory::SshKey).unwrap();
+        let id = entry.item.id.clone();
+        let mut exported = cli::full(&v.data, entry);
+        let fields = exported["fields"].as_array_mut().unwrap();
+        let fingerprint = fields.iter_mut().find(|f| f["id"] == "fingerprint").unwrap();
+        fingerprint["section"] = json!({"id": "other"});
+        fields.iter_mut().find(|f| f["id"] == "key_type").unwrap()["value"] = json!("keep");
+        fields.insert(0, json!({"id": "spare", "type": "SSHKEY", "section": {"id": "other"}, "value": ""}));
+        let empty = json!({"category": "SSH_KEY", "fields": [
+            {"id": "private_key", "value": ""},
+            {"id": "fingerprint", "type": "STRING", "section": {"id": "other"}, "value": "keep"},
+            {"id": "key_type", "type": "STRING", "value": "keep"}
+        ]});
+        for (template, kept) in [(empty, 3), (exported, 4)] {
+            let change = ItemChange { template: Some(template), ..Default::default() };
+            for dry_run in [true, false] {
+                for query in create_and_edit(&id, &change, dry_run) {
+                    let (item, done) = write(&mut v, &query).unwrap();
+                    let fields = item["fields"].as_array().unwrap();
+                    assert!(fields.iter().any(|f| f["id"] == "fingerprint" && f["section"]["id"] == "other"));
+                    assert!(fields.iter().any(|f| f["id"] == "key_type" && f["value"] == "keep"));
+                    if let Done::Made(saved) | Done::Changed { item: saved, .. } = done {
+                        assert_eq!(saved.fields.len(), kept);
+                        assert!(saved.field("public_key").is_none());
+                    }
+                }
+            }
+        }
+    }
+
+    fn rejects_ssh_change(v: &mut Vault, change: ItemChange) {
+        let before = serde_json::to_value(&v.data).unwrap();
+        for dry_run in [true, false] {
+            for query in create_and_edit("Deploy key", &change, dry_run) {
+                let error = write(v, &query).err().expect("invalid change accepted");
+                assert!(!error.contains("fixture"));
+                assert!(serde_json::to_value(&v.data).unwrap() == before);
+            }
+        }
+    }
+
+    #[test]
+    fn private_key_labels_use_the_spelling_sync_accepts() {
+        let (mut v, _dir) = fixture();
+        for label in ["Private Key", "private_key", "PRIVATE-KEY"] {
+            let template = json!({"category": "SSH_KEY", "fields": [{"id": "private_key", "label": label, "value": "fixture"}]});
+            let change = ItemChange { template: Some(template), ..Default::default() };
+            for dry_run in [true, false] {
+                for query in create_and_edit("Deploy key", &change, dry_run) {
+                    let (shown, done) = write(&mut v, &query).unwrap();
+                    assert_eq!(shown["fields"][0]["label"], "private key");
+                    if let Done::Made(saved) | Done::Changed { item: saved, .. } = done {
+                        check_for_sync(&saved);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_unrelated_label_cannot_name_the_private_key() {
+        let (mut v, _dir) = fixture();
+        for label in [json!("public key"), json!(false)] {
+            let template = json!({"category": "SSH_KEY", "fields": [{"id": "private_key", "label": label, "value": "fixture"}]});
+            rejects_ssh_change(&mut v, ItemChange { template: Some(template), ..Default::default() });
+        }
+    }
+
+    #[test]
+    fn only_missing_metadata_can_be_inferred() {
+        let (mut v, _dir) = fixture();
+        for (name, value) in [("type", json!(false)), ("type", Value::Null), ("purpose", json!(1)), ("purpose", Value::Null)] {
+            let mut field = json!({"id": "private_key", "value": "fixture"});
+            field[name] = value;
+            let template = json!({"category": "SSH_KEY", "fields": [field]});
+            rejects_ssh_change(&mut v, ItemChange { template: Some(template), ..Default::default() });
+        }
+    }
+
+    #[test]
+    fn a_purpose_must_agree_with_the_field() {
+        let (mut v, _dir) = fixture();
+        for (id, purpose) in [("private_key", "USERNAME"), ("private_key", "nOtEs"), ("password", "notes"), ("notesPlain", "Password")] {
+            let template = json!({"category": "SSH_KEY", "fields": [{"id": id, "purpose": purpose, "value": "fixture"}]});
+            rejects_ssh_change(&mut v, ItemChange { template: Some(template), ..Default::default() });
+        }
+    }
+
+    #[test]
+    fn a_template_cannot_put_a_secret_field_in_plain_notes() {
+        let (mut v, _dir) = fixture();
+        for field in [
+            json!({"id": "notesPlain", "type": "CONCEALED", "value": "fixture"}),
+            json!({"purpose": "NOTES", "type": "SSHKEY", "value": "fixture"}),
+            json!({"purpose": "nOtEs", "type": "PASSWORD", "value": "fixture"}),
+        ] {
+            let template = json!({"category": "SSH_KEY", "fields": [field]});
+            rejects_ssh_change(&mut v, ItemChange { template: Some(template), ..Default::default() });
+        }
+    }
+
+    #[test]
+    fn an_assignment_cannot_put_a_secret_in_plain_notes() {
+        let (mut v, _dir) = fixture();
+        for assignment in ["notes[password]=fixture", "notesPlain[concealed]=fixture", "notes[sshkey]=fixture"] {
+            rejects_ssh_change(&mut v, ItemChange { category: Some("SSH_KEY".into()), ..query_change(&[assignment]) });
+        }
+    }
+
+    #[test]
+    fn a_missing_private_key_still_uses_its_builtin_type() {
+        let (mut v, _dir) = fixture();
+        let template = json!({"category": "SSH_KEY", "fields": []});
+        for assignment in ["private key[text]=fixture", "PRIVATE_KEY[text]=fixture"] {
+            rejects_ssh_change(&mut v, ItemChange { template: Some(template.clone()), ..query_change(&[assignment]) });
+        }
+        let change = ItemChange { template: Some(template), ..query_change(&["private key=fixture", "notes[text]=visible"]) };
+        let (item, _) = write(&mut v, &CliQuery::Create { vault: None, change, dry_run: true }).unwrap();
+        assert_eq!(item["fields"][0]["id"], "private_key");
+        assert_eq!(item["fields"][0]["type"], "SSHKEY");
+        assert_eq!(item["fields"][1]["value"], "visible");
+    }
+
+    #[test]
+    fn editing_an_export_keeps_an_old_text_key_out_of_the_agent() {
+        let (mut v, _dir) = fixture();
+        let mut old = v.data.entries.iter().find(|e| e.item.category == ItemCategory::SshKey).unwrap().item.clone();
+        old.fields[0].field_type = ItemFieldType::Text;
+        v.put(&old).unwrap();
+        let exported = answer(&v.data, &old.id);
+        assert_eq!(exported["fields"][0]["type"], "CONCEALED");
+        for (name, value) in [("value", json!("fixture")), ("label", json!("new label")), ("section", json!({"id": "other"}))] {
+            let mut changed = exported.clone();
+            changed["fields"][0][name] = value;
+            rejects_ssh_change(&mut v, ItemChange { template: Some(changed), ..Default::default() });
+        }
+        let change = ItemChange { template: Some(exported.clone()), title: Some("Renamed".into()), ..Default::default() };
+        for dry_run in [true, false] {
+            let query = CliQuery::Edit { vault: None, item: old.id.clone(), change: change.clone(), dry_run, include_archive: false };
+            let (item, _) = write(&mut v, &query).unwrap();
+            assert_eq!(item["title"], "Renamed");
+            let field = &item["fields"][0];
+            assert_eq!(field["type"], "CONCEALED");
+            assert!(field["value"] == exported["fields"][0]["value"]);
+            assert!(field["reference"] != exported["fields"][0]["reference"]);
+            assert!(v.get("", &old.id).unwrap().fields == old.fields);
+        }
+    }
+
+    #[test]
+    fn changing_a_legacy_text_key_requires_an_explicit_key_type() {
+        for with_template in [true, false] {
+            let (mut v, _dir) = fixture();
+            let mut old = v.data.entries.iter().find(|e| e.item.category == ItemCategory::SshKey).unwrap().item.clone();
+            old.fields[0] = ItemField::new("private_key", "Private Key", ItemFieldType::Text, "old");
+            v.put(&old).unwrap();
+            let template = with_template.then(|| answer(&v.data, &old.id));
+            for dry_run in [true, false] {
+                let edit = |assignment| {
+                    let change = ItemChange { template: template.clone(), ..query_change(&[assignment]) };
+                    CliQuery::Edit { vault: None, item: old.id.clone(), change, dry_run, include_archive: false }
+                };
+                let before = serde_json::to_value(&v.data).unwrap();
+                let error = write(&mut v, &edit("private_key=fixture")).err().expect("changed a text key");
+                assert!(!error.contains("fixture"));
+                assert!(serde_json::to_value(&v.data).unwrap() == before);
+                let (same, _) = write(&mut v, &edit("private_key=old")).unwrap();
+                assert_eq!(same["fields"][0]["type"], "CONCEALED");
+                assert!(v.get("", &old.id).unwrap().fields == old.fields);
+                let (changed, _) = write(&mut v, &edit("private key[sshkey]=fixture")).unwrap();
+                assert_eq!(changed["fields"][0]["type"], "SSHKEY");
+                assert_eq!(changed["fields"][0]["label"], "private key");
+                let saved = v.get("", &old.id).unwrap();
+                assert_eq!(saved.fields[0].value, if dry_run { "old" } else { "fixture" });
+                check_for_sync(&saved);
+            }
+        }
+    }
+
+    #[test]
+    fn contradictory_templates_leave_the_store_alone() {
+        let (mut v, _dir) = fixture();
+        let before = v.data.entries.len();
+        for field in [
+            json!({"id": "private_key", "purpose": "NOTES"}),
+            json!({"id": "notesPlain", "purpose": "PASSWORD"}),
+            json!({"id": "username", "purpose": "PASSWORD"}),
+            json!({"id": "custom", "type": "URL", "purpose": "PASSWORD"}),
+        ] {
+            let template = json!({"category": "SSH_KEY", "fields": [field]});
+            let change = ItemChange { template: Some(template), ..Default::default() };
+            assert!(write(&mut v, &CliQuery::Create { vault: None, change, dry_run: false }).is_err());
+        }
+        assert_eq!(v.data.entries.len(), before);
+    }
+
+    #[test]
+    fn an_edit_cannot_turn_the_private_key_into_text() {
+        let (mut v, _dir) = fixture();
+        let before = v.data.entries.iter().find(|e| e.item.category == ItemCategory::SshKey).unwrap().item.clone();
+        let template = json!({"fields": [{"id": "private_key", "type": "STRING", "value": "fixture"}]});
+        for change in [query_change(&["private_key[text]"]), query_change(&["private key[string]=fixture"]), ItemChange { template: Some(template), ..Default::default() }] {
+            for dry_run in [false, true] {
+                let edit = CliQuery::Edit { vault: None, item: before.id.clone(), change: change.clone(), dry_run, include_archive: false };
+                let message = write(&mut v, &edit).err().expect("the edit must fail");
+                assert!(!message.contains("fixture"));
+                assert!(v.get("", &before.id).unwrap().fields == before.fields);
+            }
+        }
     }
 
     /// A template given back as `op item get` printed it makes the same

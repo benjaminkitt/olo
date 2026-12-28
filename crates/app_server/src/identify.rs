@@ -63,8 +63,8 @@ fn draw(title: &str, detail: &str, s: f64) -> Pixmap {
     fill(&mut pm, w - 2 * u, u, u, h - 2 * u, p.shadow);
     let x = px(PAD as f32) as f32;
     let y = px(PAD as f32) as f32;
-    text::draw(&mut pm, title, x, y, ts, true, p.panel_text);
-    text::draw(&mut pm, detail, x, y + (ts * 1.25).ceil() + px(4.0) as f32, ds, false, p.panel_text);
+    text::draw(&mut pm, title, x, y, (ts, s), true, p.panel_text);
+    text::draw(&mut pm, detail, x, y + (ts * 1.25).ceil() + px(4.0) as f32, (ds, s), false, p.panel_text);
     pm
 }
 

@@ -1,0 +1,161 @@
+/// Something that happens at a certain time.
+kind Event {
+    title: Text
+    start: Time
+    end: Time
+    place: Text = ""
+    people: List<Text> = []
+    repeat: Repeat? = none
+    must end >= start because "An event can't end before it starts"
+    must repeat?.interval >= 1 because "An event repeats every day, week, month or year, or every few of them"
+}
+/// Someone you know.
+kind Person {
+    name: Text
+    picture: Picture? = none
+    must name.trim() != "" because "A person needs a name"
+}
+/// Something to do.
+kind Task {
+    text: Text
+    list: Text = ""
+    who: Text? = none
+    due: Date? = none
+    done: Bool = false
+    must text.trim() != "" because "A task needs a title"
+}
+/// Something written down.
+kind Note {
+    title: Text
+    text: Text = ""
+    pictures: List<Picture> = []
+    links: List<Id<Note>> = []
+}
+
+/// The recurrence interval uses the unit in `every`.
+record Repeat {
+    every: Every
+    interval: Int = 1
+    /// Monday is 1 and Sunday is 7. An empty list repeats on the start day.
+    days: List<Int> = []
+    until: Date? = none
+    except: List<Date> = []
+}
+enum Every { day, week, month, year }
+
+
+/// A key press.
+record Key {
+    /// "a" to "z", "0" to "9", "Left", "Right", "Up", "Down", "Space", "Enter", "Escape", "Tab", "Backspace", "Delete" and so on.
+    name: Text
+    shift: Bool
+    ctrl: Bool
+    alt: Bool
+    /// The key is being held and this press repeats.
+    again: Bool
+    /// Super, the key with a logo on it.
+    super: Bool
+    /// What it writes, as in "A", "+" or "é". Empty if it writes nothing.
+    text: Text = ""
+}
+
+enum Phase { start, move, end }
+
+/// Cells of a `Table` that are pressed, or dragged over.
+record CellPick {
+    phase: Phase
+    /// The cell under the pointer. In the headings above the row is -1, and in those at the side the column is.
+    row: Int
+    column: Int
+    /// Where it was pressed.
+    from_row: Int
+    from_column: Int
+    shift: Bool
+    ctrl: Bool
+    right: Bool
+    /// It was clicked twice.
+    twice: Bool
+}
+
+/// What is on the clipboard, or is carried from one place to another. The same thing can be there in several forms, for whoever takes it to choose from.
+record Clip {
+    text: Text = ""
+    picture: Picture? = none
+    files: List<File> = []
+    /// HTML version of the selection, when available.
+    html: Text = ""
+    /// Something that only an app knows how to read, as `to_text` gives it, and a name for what it is, such as "cells".
+    /// Files that are to be moved and not copied have `own: "cut", sort: "files"`. Other programs know that, too.
+    own: Text = ""
+    sort: Text = ""
+}
+
+enum Align { start, center, end, stretch, baseline }
+enum Justify { start, center, end, between }
+enum ButtonKind { plain, main, back, navigate, destructive }
+
+/// Something to choose from a menu.
+record Choice {
+    label: Text
+    press: () -> Nothing = () => {}
+    icon: Text = ""
+    /// It has a tick.
+    chosen: Bool = false
+    /// Keys that do the same, such as "Ctrl+S". They work whenever the app is in use, if it is in its `menus`.
+    keys: Text = ""
+    /// It is there but can't be chosen now.
+    off: Bool = false
+    /// A thin line stands above it.
+    line: Bool = false
+    /// It opens another menu with these beside it.
+    more: List<Choice> = []
+    /// Fainter, at the right: what it costs, how many there are, when it was.
+    about: Text = ""
+}
+
+/// One of the menus of an app, such as "File".
+record Menu { title: Text, items: List<Choice> }
+
+/// An amount in the smallest unit of a named currency.
+record Money { minor: Int, currency: Text }
+
+/// A wall clock reading without a date or time zone.
+record LocalTime { hour: Int, minute: Int, second: Int = 0 }
+
+/// Adjust the spacing between controls.
+enum Density { compact, regular, relaxed }
+
+/// Give both panes equal space or give one pane more room.
+enum PaneBalance { even, leading, trailing }
+
+/// Let the form place labels or put them above or beside their fields.
+enum LabelPosition { auto, above, beside }
+
+/// Choose the native type style for a label or number.
+enum TextStyle { body, heading, caption, title, figure }
+
+/// Group the buttons at one end of an action bar or spread them across it.
+enum ActionPosition { start, end, spread }
+
+/// A pane's job determines which parts stay together as the window changes size.
+enum PaneKind { list, detail, navigator, document, inspector }
+
+/// Offer options as segments when they fit or in a menu.
+enum ChoiceStyle { auto, segments, menu }
+
+/// The thing a toolbar, choice, row or message represents. The host chooses its drawing.
+enum ItemSubject {
+    time, invoice, notes, task, event, file, folder, mail, project, availability, departure,
+    length, mass, temperature, voice, music, film, effects, study, counter, sound, search, photo
+}
+
+/// A status mark accompanies the words describing a row.
+enum ItemState { normal, warning, error, complete }
+
+/// Local minutes from midnight. Use the same identity on the matching row.
+record DaySpan {
+    start: Int
+    end: Int
+    identity: Text = ""
+    free: Bool = false
+}

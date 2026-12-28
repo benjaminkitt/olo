@@ -102,6 +102,10 @@ pub struct Nvenc {
     width: u32,
     height: u32,
     frame: u64,
+    /// Bytes a row of the input buffer, as it was last filled.
+    pitch: u32,
+    /// The next picture is to be a key frame.
+    key_next: bool,
     // (Kept open while the encoder is: last, so dropped after it.)
     _libs: (Lib, Lib),
 }
@@ -154,7 +158,8 @@ impl Nvenc {
             // From here on a failure cleans up through Drop.
             let mut api: Box<nv::NV_ENCODE_API_FUNCTION_LIST> = Box::new(std::mem::zeroed());
             api.version = nv::NV_ENCODE_API_FUNCTION_LIST_VER;
-            let mut me = Nvenc { codec, api, encoder: null_mut(), cuda: ctx, cu_destroy, input: null_mut(), output: null_mut(), width, height, frame: 0, _libs: (nvenc, cuda) };
+            let mut me =
+                Nvenc { codec, api, encoder: null_mut(), cuda: ctx, cu_destroy, input: null_mut(), output: null_mut(), width, height, frame: 0, pitch: 0, key_next: false, _libs: (nvenc, cuda) };
             ok(create(&mut *me.api), "NvEncodeAPICreateInstance")?;
             me.open(fps, rate)?;
             Ok(me)
@@ -286,20 +291,43 @@ impl Nvenc {
                 std::ptr::copy_nonoverlapping(data.as_ptr().add(y * stride), to.add(y * pitch), row);
             }
             ok(call(self.api.nvEncUnlockInputBuffer, "UnlockInputBuffer")?(self.encoder, self.input), "unlocking the input")?;
+            self.pitch = lock.pitch;
+        }
+        self.encode_input()
+    }
+
+    /// The last picture encoded again, as it is in the input buffer.
+    pub fn again(&mut self) -> Result<(Vec<u8>, bool), String> {
+        if self.frame == 0 { Err("no picture yet".into()) } else { self.encode_input() }
+    }
+
+    /// The next picture a key frame, whenever the gap would be.
+    pub fn key_next(&mut self) {
+        self.key_next = true;
+    }
+
+    /// The input buffer, filled, encoded.
+    fn encode_input(&mut self) -> Result<(Vec<u8>, bool), String> {
+        // SAFETY: NVENC's buffers, the output locked while read.
+        unsafe {
             let mut pic = MaybeUninit::<nv::NV_ENC_PIC_PARAMS>::zeroed();
             let p = pic.as_mut_ptr();
             addr_of_mut!((*p).version).write(nv::NV_ENC_PIC_PARAMS_VER);
             addr_of_mut!((*p).inputWidth).write(self.width);
             addr_of_mut!((*p).inputHeight).write(self.height);
-            addr_of_mut!((*p).inputPitch).write(pitch as u32);
+            addr_of_mut!((*p).inputPitch).write(self.pitch);
             addr_of_mut!((*p).inputBuffer).write(self.input);
             addr_of_mut!((*p).outputBitstream).write(self.output);
             addr_of_mut!((*p).bufferFmt).write(nv::NV_ENC_BUFFER_FORMAT::NV_ENC_BUFFER_FORMAT_ARGB);
             addr_of_mut!((*p).pictureStruct).write(nv::NV_ENC_PIC_STRUCT::NV_ENC_PIC_STRUCT_FRAME);
             addr_of_mut!((*p).inputTimeStamp).write(self.frame);
             addr_of_mut!((*p).frameIdx).write(self.frame as u32);
+            if self.key_next {
+                addr_of_mut!((*p).encodePicFlags).write(nv::NV_ENC_PIC_FLAGS::NV_ENC_PIC_FLAG_FORCEIDR as u32);
+            }
             ok(call(self.api.nvEncEncodePicture, "EncodePicture")?(self.encoder, p), "encoding")?;
             self.frame += 1;
+            self.key_next = false;
             let mut out = MaybeUninit::<nv::NV_ENC_LOCK_BITSTREAM>::zeroed();
             let o = out.as_mut_ptr();
             addr_of_mut!((*o).version).write(nv::NV_ENC_LOCK_BITSTREAM_VER);

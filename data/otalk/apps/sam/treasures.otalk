@@ -1,0 +1,285 @@
+let ringFrames = makeRingFrames()
+// @id ring-frames
+fn makeRingFrames() -> List<List<Text>> for line sam.pickups {
+    [
+        [
+            "....00000....",
+            "..005654300..",
+            ".04566643210.",
+            ".05651111120.",
+            "0451.....1230",
+            "053.......120",
+            "042.......120",
+            "032.......230",
+            "0321.....1350",
+            ".02214444330.",
+            ".01233343210.",
+            "..001222100..",
+            "....00000...."
+        ],
+        [
+            ".....000.....",
+            "....05430....",
+            "...0533320...",
+            "..046411210..",
+            "..566..0130..",
+            "..046...120..",
+            "..043...120..",
+            "..043...130..",
+            "..032...430..",
+            "..032044320..",
+            "...0213420...",
+            "....01210....",
+            ".....000....."
+        ],
+        [
+            ".....000.....",
+            "....04320....",
+            "....04320....",
+            "....04320....",
+            "....05420....",
+            "....05630....",
+            "....06660....",
+            "....04630....",
+            "....04320....",
+            "....04320....",
+            "....03310....",
+            "....02310....",
+            ".....000....."
+        ],
+        [
+            ".....000.....",
+            "....05430....",
+            "...0543320...",
+            "..043311210..",
+            "..043...120..",
+            "..043...130..",
+            "..032...130..",
+            "..032...450..",
+            "..032...560..",
+            "..032145666..",
+            "...0213360...",
+            "....01210....",
+            ".....000....."
+        ]
+    ]
+}
+// @end
+
+let ringColors = makeRingColors()
+// @id ring-colors
+fn makeRingColors() -> List<Color> for line sam.pickups {
+    [#823914, #bb5514, #ee8910, #ffc62b, #ffe86b, #fff4b2, #ffffff]
+}
+// @end
+
+// @id o-ring
+view oRing(i: Int, point: Spot, frame: Int) for line sam.pickups {
+    Sprite(image: "ring", x: point.x - 13, y: point.y - 13, w: 26, h: 26, frame: frame,
+        pixels: ringFrames[frame], palette: ringColors,
+        id: "ring-{i}", name: "O ring")
+}
+// @end
+
+let toastPixels = makeToastPixels()
+// @id toast-pixels
+fn makeToastPixels() -> List<Text> for line sam.pickups {
+    [
+        "....00000000....",
+        "..001222222100..",
+        ".01234444444310.",
+        "0124555555554310",
+        "0245554555455420",
+        "0245566556655420",
+        "0135688668865310",
+        ".0168a888876510.",
+        "..068888887640..",
+        "..046888879640..",
+        "..045688796540..",
+        "..045567965440..",
+        "..045456654430..",
+        "..034444444320..",
+        "..012333332210..",
+        "...0000000000..."
+    ]
+}
+// @end
+
+let toastColors = makeToastColors()
+// @id toast-colors
+fn makeToastColors() -> List<Color> for line sam.pickups {
+    [#763424, #af5123, #e47d2a, #ffba4e, #ffdf87, #fff2b6, #a72a3e, #c23946, #ed3b57, #bd284a, #fff6cf]
+}
+// @end
+
+// @id healing-toast
+view healingToast(i: Int, point: Spot, clock: Int) for line sam.pickups {
+    let bob = sin(clock * 0.08) * 3
+    Sprite(image: "toast", x: point.x - 16, y: point.y - 16 + bob, w: 32, h: 32,
+        pixels: toastPixels, palette: toastColors, id: "toast-{i}", name: "Toast")
+}
+// @end
+
+let toasterFrames = makeToasterFrames()
+// @id toaster-frames
+fn makeToasterFrames() -> List<List<Text>> for line sam.toasters {
+    [
+        [
+            ".........77777777.........",
+            "........7899aa9987........",
+            "00.....78abbbbaa987.....00",
+            "0600...799aaa999997...0060",
+            "06660..789999999987..06660",
+            ".0666.00000000000000.6660.",
+            "00564055000000000055046500",
+            "06544065544445555532044560",
+            ".005406444444444443204500.",
+            ".064305400444444003203460.",
+            "..0340546500440056320000..",
+            "...000546600660066320dc0..",
+            ".....0546500660056320cc0..",
+            ".....044444444444432000...",
+            ".....0333440000443320.....",
+            ".....0333313333133320.....",
+            "......02223333332220......",
+            ".......000000000000.......",
+            ".......000......000......."
+        ],
+        [
+            "..........................",
+            ".........77777777.........",
+            "........7899aa9987........",
+            ".......799aaa999997.......",
+            ".......789999999987.......",
+            "......00000000000000......",
+            ".....0550000000000550000..",
+            ".....0655444455555320dc0..",
+            ".....0644444444444320cc0..",
+            "...00054004444440032000...",
+            "..0660546500440056320660..",
+            ".066505466006600663205660.",
+            "06554054650066005632045560",
+            "00654044444444444432045600",
+            ".064003334400004433200460.",
+            "..0400333313333133320040..",
+            "...0..02223333332220..0...",
+            ".......000000000000.......",
+            ".......000......000......."
+        ]
+    ]
+}
+// @end
+
+let toasterColors = makeToasterColors()
+// @id toaster-colors
+fn makeToasterColors() -> List<Color> for line sam.toasters {
+    [
+        #262647, #3d456b, #627fa5, #a1bbd3, #cde3ed, #effbff, #fffce7,
+        #8a3f22, #d6762f, #ffb541, #ffdf78, #fff0a4, #ef4a42, #ff982e
+    ]
+}
+// @end
+
+// @id toaster
+view toaster(i: Int, pos: Spot, frame: Int, flipped: Bool) for line sam.toasters {
+    Sprite(image: "toaster", x: pos.x - 26, y: pos.y - 20, w: 52, h: 40, frame: frame,
+        flipped: flipped, pixels: toasterFrames[frame], palette: toasterColors,
+        id: "toaster-{i}", name: "Flying toaster")
+}
+// @end
+
+// @id spark
+view spark(x: Num, y: Num, guard: Bool) for lines sam.pickups, sam.toasters {
+    let rows = [
+        ".....0.....",
+        ".3..010..3.",
+        "....020....",
+        "...01210...",
+        ".001232100.",
+        "01223332210",
+        ".001232100.",
+        "...01210...",
+        "....020....",
+        ".3..010..3.",
+        ".....0....."
+    ]
+    let colors = if guard { [#183253, #56d8ff, #c9fbff, #ffffff] } else { [#764211, #ffb42a, #ffe570, #fffffe] }
+    if guard {
+        Sprite(image: "spark", x: x - 11, y: y - 11, w: 22, h: 22,
+            pixels: rows, palette: colors, id: "safe", name: "Safe")
+    } else {
+        Sprite(image: "spark", x: x - 11, y: y - 11, w: 22, h: 22,
+            pixels: rows, palette: colors, id: "glint", name: "Sparkle")
+    }
+}
+// @end
+
+let pennantFrames = makePennantFrames()
+// @id pennant-frames
+fn makePennantFrames() -> List<List<Text>> for line sam.levels {
+    [
+        [
+            "0000000...........",
+            "0112433000........",
+            "013333332200......",
+            "01355553333200....",
+            "0135666533322200..",
+            "015663366533222200",
+            "015633336532211100",
+            "01563333652211100.",
+            "015663366522100...",
+            "0135666532210.....",
+            "013555532100......",
+            "0123222100........",
+            "01221100..........",
+            "000000............"
+        ],
+        [
+            "000000............",
+            "011243000.........",
+            "01333332200.......",
+            "0135555332200.....",
+            "013566653332200...",
+            "01566336653332200.",
+            "015633336533332200",
+            "015633336532221100",
+            "0156633665321100..",
+            "01356665322100....",
+            "013555532210......",
+            "0123222100........",
+            "01221100..........",
+            "000000............"
+        ]
+    ]
+}
+// @end
+
+// @id finish-pole
+view finishPole(x: Num, floorY: Num, lift: Num, frame: Int) for line sam.levels {
+    let raised = 80 + 70 * clamp(lift, 0.0, 1.0)
+    let brass = [#512c35, #9d511f, #ca7934, #ffac35, #ffe080, #fff8be, #fcffff]
+    Sprite(image: "pole", x: x - 3, y: floorY - 144, w: 6, h: 144,
+        pixels: ["041"], palette: brass, id: "finish-shaft", hidden: true)
+    Sprite(image: "foot", x: x - 8, y: floorY - 8, w: 16, h: 8,
+        pixels: [
+            "..0000..",
+            ".044320.",
+            "02332210",
+            "00000000"
+        ],
+        palette: brass, id: "finish-foot", hidden: true)
+    Sprite(image: "flag", x: x + 2, y: floorY - raised, w: 36, h: 28, frame: frame,
+        pixels: pennantFrames[frame], palette: [#831e37, #ac253d, #e33645, #ff5352, #ffa868, #fff3c1, #ffffff],
+        id: "flag", name: "Finish", value: "{round(raised)}")
+    Sprite(image: "finial", x: x - 6, y: floorY - 150, w: 12, h: 12,
+        pixels: [
+            "..00..",
+            ".0450.",
+            "056430",
+            "043320",
+            ".0220.",
+            "..00.."
+        ],
+        palette: brass, id: "finish-cap", hidden: true)
+}
+// @end

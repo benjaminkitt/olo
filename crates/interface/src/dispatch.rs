@@ -23,12 +23,30 @@ use crate::{
     window::WindowCore,
 };
 
+// Hit the center of the device pixel under the pointer. Reversing a
+// scroll can move an exact edge a fraction into the preceding row.
+// The event still carries the original coordinates.
+fn hit_coordinate(at: Pixels, scale: f32) -> Pixels {
+    // At 1.75×, (31 / scale) * scale is below 31. Compare in
+    // points so the edge and its immediate predecessor stay distinct.
+    let edge = (at.0 * scale).round();
+    let half = if at.0 < edge / scale { -0.5 } else { 0.5 };
+    Pixels((edge + half) / scale)
+}
+
+// The edge between adjoining controls belongs to the one starting
+// there. An inclusive end would also hit a row above the scroll clip.
+fn under_pointer(bounds: &Bounds<Pixels>, at: Point<Pixels>) -> bool {
+    at.x >= bounds.left() && at.x < bounds.right() && at.y >= bounds.top() && at.y < bounds.bottom()
+}
+
 impl WindowCore {
     /// What's under a point: every node that takes the pointer there,
     /// topmost first, down to the first that takes it all.
     fn nodes_at(&self, at: Point<Pixels>) -> Vec<NodeId> {
         let mut found = Vec::new();
         if let Some(root) = self.root {
+            let at = at.map(|v| hit_coordinate(v, self.gfx.scale_factor));
             let window = Bounds { origin: Point::default(), size: self.size };
             // (What's raised is over the rest: gathered after it.)
             let mut raised = Vec::new();
@@ -56,8 +74,8 @@ impl WindowCore {
             raised.push((id, at));
             return;
         }
-        if node.bounds.contains(&at)
-            && clip.contains(&at)
+        if under_pointer(&node.bounds, at)
+            && under_pointer(&clip, at)
             && (node.style.mouse_cursor.is_some() || node.inter.as_ref().is_some_and(|i| i.takes_pointer()) || node.notes.as_ref().is_some_and(|n| !n.cursors.is_empty()))
             && !node.inter.as_ref().is_some_and(|i| i.disabled)
         {
@@ -70,7 +88,7 @@ impl WindowCore {
             Some(mask) => clip.intersect(&mask.bounds),
             None => clip,
         };
-        if !inner.contains(&at) {
+        if !under_pointer(&inner, at) {
             // (Nothing it holds shows there.)
             return;
         }
@@ -78,7 +96,7 @@ impl WindowCore {
         // it's scrolled to: the pointer is over what's that far on.
         let (at, inner) = match &node.scroll {
             Some(handle) => {
-                let shown = handle.0.shown.get();
+                let shown = handle.drawn_offset(self.gfx.scale_factor);
                 (crate::point(at.x - shown.x, at.y - shown.y), Bounds { origin: crate::point(crate::px(-1.0e7), crate::px(-1.0e7)), size: crate::size(crate::px(2.0e7), crate::px(2.0e7)) })
             }
             None => (at, inner),
@@ -139,7 +157,9 @@ impl WindowCore {
         if node.style.visibility == crate::Visibility::Hidden {
             return;
         }
-        if node.inter.as_ref().is_some_and(|i| i.tab_stop && !i.disabled) {
+        // A control can disable itself while it has focus. Keep its
+        // place for the Tab that leaves it, then skip it on later passes.
+        if node.inter.as_ref().is_some_and(|i| i.tab_stop && (!i.disabled || self.focus == Some(id))) {
             stops.push(id);
         }
         for child in &node.children {
@@ -176,9 +196,11 @@ impl WindowCore {
 
 /// What a press on a guarded element (`InteractiveElement::guards_clicks`)
 /// is checked against: when and where the last click was let go (or the
-/// window opened under the pointer) and what was under the pointer then.
+/// window opened under the pointer), where that click was pressed, and
+/// what was under the pointer then.
 pub(crate) struct ClickGuard {
     pub(crate) at: Instant,
+    pub(crate) pressed: Point<Pixels>,
     pub(crate) position: Point<Pixels>,
     pub(crate) under: Vec<NodeId>,
 }
@@ -186,10 +208,6 @@ pub(crate) struct ClickGuard {
 /// How long after a click (or a window's opening) a guarded element that
 /// wasn't under the pointer then isn't pressed where the click was.
 pub(crate) const CLICK_GUARD: Duration = Duration::from_millis(500);
-
-/// How far the pointer may have moved from the click and still be on its
-/// way to the same place, in points.
-const GUARD_REACH: f32 = 4.0;
 
 impl ClickGuard {
     /// Whether a press at `at` on `id`, `now`, is let go by: it comes in
@@ -199,10 +217,13 @@ impl ClickGuard {
         now.saturating_duration_since(self.at) < CLICK_GUARD && self.near(at) && !self.under.contains(&id)
     }
 
-    /// Whether `at` is still where the click was.
+    /// Whether `at` is still where the click was: a press there would be
+    /// that click's second, as the client counts them (from where the
+    /// click was pressed), or is as near where it was let go. (It was a
+    /// circle of 4 points round the release: a double click that shifted
+    /// by 3 and 3 counted as one, and its second press went through.)
     fn near(&self, at: Point<Pixels>) -> bool {
-        let (dx, dy) = (f32::from(at.x - self.position.x), f32::from(at.y - self.position.y));
-        dx * dx + dy * dy <= GUARD_REACH * GUARD_REACH
+        [self.pressed, self.position].into_iter().any(|was| crate::platform::is_within_click_distance(was, at))
     }
 }
 
@@ -237,6 +258,11 @@ pub(crate) struct Guarding {
     /// The guard was armed by the pointer's coming in: the pointer being
     /// brought there takes it away.
     pub(crate) by_entry: bool,
+    /// Where the left button last went down.
+    pressed: Point<Pixels>,
+    /// That press was let go by. Kept apart from the guard: the next press
+    /// of the same quick run goes with it wherever the hand has drifted to.
+    let_by: bool,
 }
 
 impl Guarding {
@@ -244,7 +270,7 @@ impl Guarding {
     /// `arms` ([`arms_on_entry`]).
     pub(crate) fn came(&mut self, at: Point<Pixels>, arms: bool, now: Instant) {
         if arms {
-            self.guard = Some(ClickGuard { at: now, position: at, under: Vec::new() });
+            self.guard = Some(ClickGuard { at: now, pressed: at, position: at, under: Vec::new() });
             self.by_entry = true;
         }
     }
@@ -258,7 +284,8 @@ impl Guarding {
     }
 
     /// The pointer is at `at`: gone from where the guard was, whatever it
-    /// presses next it was brought to.
+    /// presses next it was brought to, unless that press goes on with a run
+    /// let go by ([`Guarding::pressed`]).
     pub(crate) fn moved(&mut self, at: Point<Pixels>) {
         if self.guard.as_ref().is_some_and(|g| !g.near(at)) {
             self.guard = None;
@@ -267,23 +294,36 @@ impl Guarding {
     }
 
     /// The pointer left the window: nothing in it is guarded when it
-    /// comes back (it came back from elsewhere).
+    /// comes back (it came back from elsewhere), nor does a run of presses
+    /// go on.
     pub(crate) fn left(&mut self) {
         self.guard = None;
         self.by_entry = false;
+        self.let_by = false;
     }
 
     /// A click was let go at `at` with `under` under the pointer: a
-    /// guarded element that comes there next is guarded.
+    /// guarded element that comes there next is guarded. (Not the release
+    /// of a press let go by, which clicked nothing.)
     pub(crate) fn clicked(&mut self, at: Point<Pixels>, under: Vec<NodeId>, now: Instant) {
-        self.guard = Some(ClickGuard { at: now, position: at, under });
+        if self.let_by {
+            return;
+        }
+        self.guard = Some(ClickGuard { at: now, pressed: self.pressed, position: at, under });
         self.by_entry = false;
     }
 
-    /// Whether a press at `at`, `now`, on a guarded element `id` is let
-    /// go by.
-    pub(crate) fn guards(&self, id: NodeId, at: Point<Pixels>, now: Instant) -> bool {
-        self.guard.as_ref().is_some_and(|g| g.guards(id, at, now))
+    /// Whether the left button going down at `at`, `now`, with the guarded
+    /// elements `over` under it, is let go by. With it go the presses that
+    /// follow in the same run of quick ones (`clicks`, which this is of
+    /// them, each as the client counts it from the press before): a third
+    /// came more than half a second after the first, or out of its place by
+    /// two small steps, and did what the second had been kept from.
+    pub(crate) fn pressed(&mut self, over: impl IntoIterator<Item = NodeId>, at: Point<Pixels>, clicks: usize, now: Instant) -> bool {
+        let goes_on = self.let_by && clicks > 1;
+        self.let_by = over.into_iter().any(|id| goes_on || self.guard.as_ref().is_some_and(|g| g.guards(id, at, now)));
+        self.pressed = at;
+        self.let_by
     }
 }
 
@@ -322,9 +362,9 @@ impl WindowCx<'_> {
         // moved over it) isn't under the pointer.
         match &input {
             PlatformInput::MouseMove(_) | PlatformInput::PointerArrived(_) | PlatformInput::MouseDown(_) | PlatformInput::MouseUp(_) | PlatformInput::ScrollWheel(_) => self.core.pointer_in = true,
-            PlatformInput::FileDrop(
-                crate::FileDropEvent::Offered { .. } | crate::FileDropEvent::Entered { .. } | crate::FileDropEvent::Pending { .. } | crate::FileDropEvent::Submit { .. },
-            ) => self.core.pointer_in = true,
+            PlatformInput::FileDrop(crate::FileDropEvent::Offered { .. } | crate::FileDropEvent::Entered { .. } | crate::FileDropEvent::Pending { .. } | crate::FileDropEvent::Submit { .. }) => {
+                self.core.pointer_in = true
+            }
             PlatformInput::MouseExited(_) | PlatformInput::FileDrop(crate::FileDropEvent::Exited) => self.core.pointer_in = false,
             _ => {}
         }
@@ -706,8 +746,9 @@ impl WindowCx<'_> {
         // over, the press went on to a card or a row under the button:
         // Neon's review, 2026-11-28).
         if event.button == MouseButton::Left && guarding(self.core.mouse_from, crate::display::display().headless) {
-            let now = Instant::now();
-            if hovered.iter().any(|id| self.core.nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.guarded) && self.core.guarding.guards(*id, event.position, now)) {
+            let nodes = &self.core.nodes;
+            let guarded = hovered.iter().copied().filter(|id| nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.guarded));
+            if self.core.guarding.pressed(guarded, event.position, event.click_count, Instant::now()) {
                 return;
             }
         }
@@ -1121,6 +1162,20 @@ mod shape_tests {
     use super::shape_said;
     use crate::CursorStyle::{Arrow, IBeam};
 
+    #[test]
+    fn an_exact_edge_and_the_point_before_it_hit_different_pixels() {
+        use crate::px;
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            for pixel in -32..=4096 {
+                let edge = pixel as f32 / scale;
+                let hit = |at| super::hit_coordinate(px(at), scale);
+                assert_eq!(hit(edge.next_down()), px((pixel as f32 - 0.5) / scale));
+                assert_eq!(hit(edge), px((pixel as f32 + 0.5) / scale));
+                assert_eq!(hit(edge.next_up()), hit(edge));
+            }
+        }
+    }
+
     /// A window opened under a still pointer, as it went wrong: it works
     /// out the pointer's shape as it first draws, the pointer not yet in
     /// it; the pointer then comes in over plain ground. It must say its
@@ -1175,18 +1230,22 @@ mod guard_tests {
     use crate::{point, px, tree::NodeId};
 
     /// A guarded element's press is let go by only in the guard's half
-    /// second, a few points from the click, and where it wasn't under
-    /// the pointer then; anything there then, or reached from elsewhere,
-    /// or after, is pressed. (The time is given, so a test thread put to
-    /// sleep can't outlive its own guard.)
+    /// second, as near the click as a double click's second press may be,
+    /// and where it wasn't under the pointer then; anything there then, or
+    /// reached from elsewhere, or after, is pressed. (The time is given, so
+    /// a test thread put to sleep can't outlive its own guard.)
     #[test]
     fn a_press_on_what_came_under_a_still_pointer() {
         let mut ids: slotmap::SlotMap<NodeId, ()> = slotmap::SlotMap::with_key();
         let (was, came) = (ids.insert(()), ids.insert(()));
         let at = Instant::now();
-        let guard = ClickGuard { at, position: point(px(100.0), px(50.0)), under: vec![was] };
+        // (Pressed at 98, 48 and let go at 100, 50.)
+        let guard = ClickGuard { at, pressed: point(px(98.0), px(48.0)), position: point(px(100.0), px(50.0)), under: vec![was] };
         let soon = at + Duration::from_millis(100);
         assert!(guard.guards(came, point(px(102.0), px(51.0)), soon), "came under the click");
+        assert!(guard.guards(came, point(px(103.0), px(53.0)), soon), "a double click that shifted by 3 and 3");
+        assert!(guard.guards(came, point(px(93.0), px(43.0)), soon), "a double click still, counted from where it was pressed");
+        assert!(!guard.guards(came, point(px(106.0), px(50.0)), soon), "too far to be a double click");
         assert!(!guard.guards(was, point(px(100.0), px(50.0)), soon), "under it then: a double-click's second press");
         assert!(!guard.guards(came, point(px(120.0), px(50.0)), soon), "reached from elsewhere");
         assert!(!guard.guards(came, point(px(100.0), px(50.0)), at + CLICK_GUARD + Duration::from_millis(1)), "after half a second");
@@ -1224,23 +1283,66 @@ mod guard_tests {
         let press = now + Duration::from_millis(30);
         let mut appeared = super::Guarding::default();
         appeared.came(at, true, now);
-        assert!(appeared.guards(button, at, press), "appeared under the pointer: its button's press let go by");
+        assert!(appeared.pressed([button], at, 1, press), "appeared under the pointer: its button's press let go by");
         let mut brought = super::Guarding::default();
         brought.came(at, true, now);
         brought.arrived();
-        assert!(!brought.guards(button, at, press), "brought there: pressed");
+        assert!(!brought.pressed([button], at, 1, press), "brought there: pressed");
         // (Left and come back: not guarded.)
         appeared.left();
-        assert!(!appeared.guards(button, at, press), "left");
+        assert!(!appeared.pressed([button], at, 1, press), "left");
         // (Moved off the place it came in at: not guarded.)
         let mut moved = super::Guarding::default();
         moved.came(at, true, now);
         moved.moved(point(px(130.0), px(50.0)));
-        assert!(!moved.guards(button, point(px(130.0), px(50.0)), press), "moved away");
+        assert!(!moved.pressed([button], point(px(130.0), px(50.0)), 1, press), "moved away");
         // (A click's guard isn't one the pointer's being brought takes away.)
         let mut clicked = super::Guarding::default();
         clicked.clicked(at, Vec::new(), now);
         clicked.arrived();
-        assert!(clicked.guards(button, at, press), "a click's guard stays");
+        assert!(clicked.pressed([button], at, 2, press), "a click's guard stays");
+        // (The third press of three quick ones is let go by as the second
+        // was, though the button was under the pointer at that one's
+        // release; one after a pause isn't.)
+        clicked.clicked(at, vec![button], press);
+        let later = now + CLICK_GUARD + Duration::from_millis(100);
+        assert!(clicked.pressed([button], at, 3, later), "a third quick press");
+        clicked.clicked(at, vec![button], later);
+        assert!(!clicked.pressed([button], at, 1, later + CLICK_GUARD), "after a pause: pressed");
+    }
+
+    /// Three quick presses of a hand that drifts by 3 and 3 before each: the
+    /// client counts them as one run, since it measures each from the one
+    /// before, though the third is out of reach of the first. What came under
+    /// the first gets neither of the others. A press somewhere else, and one
+    /// after the pointer left the window, begins again. (Fault: moving to the
+    /// third dropped the run with the first click's guard, and it acted.)
+    #[test]
+    fn a_run_of_quick_presses_that_drifts_is_let_go_by_whole() {
+        let mut ids: slotmap::SlotMap<NodeId, ()> = slotmap::SlotMap::with_key();
+        let button = ids.insert(());
+        let (at, step) = (Instant::now(), Duration::from_millis(160));
+        let place = |n: f32| point(px(100.0 + 3.0 * n), px(200.0 + 3.0 * n));
+        let two = || {
+            let mut g = super::Guarding::default();
+            g.moved(place(0.0));
+            assert!(!g.pressed([], place(0.0), 1, at), "the click that brings the button");
+            g.clicked(place(0.0), Vec::new(), at);
+            g.moved(place(1.0));
+            assert!(g.pressed([button], place(1.0), 2, at + step), "the second press");
+            g.clicked(place(1.0), vec![button], at + step);
+            g
+        };
+        let mut g = two();
+        g.moved(place(2.0));
+        assert!(g.pressed([button], place(2.0), 3, at + 2 * step), "the third press");
+        let mut g = two();
+        let elsewhere = point(px(140.0), px(200.0));
+        g.moved(elsewhere);
+        assert!(!g.pressed([button], elsewhere, 1, at + 2 * step), "a press somewhere else");
+        let mut g = two();
+        g.left();
+        g.moved(place(2.0));
+        assert!(!g.pressed([button], place(2.0), 3, at + 2 * step), "after the pointer left");
     }
 }

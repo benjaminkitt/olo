@@ -26,12 +26,190 @@ pub mod remote;
 pub mod sessions;
 pub mod users;
 
-use std::path::PathBuf;
+use std::{
+    io::{self, Read, Write},
+    path::PathBuf,
+};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use zeroize::{Zeroize, Zeroizing};
 
 pub use sessions::Session;
 pub use users::User;
+
+/// A typed reply can wait in a queue or be discarded when the login
+/// changes. Wipe it on every path and keep it out of diagnostics.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AnswerText(Zeroizing<String>);
+
+impl From<&str> for AnswerText {
+    fn from(text: &str) -> Self {
+        Self(Zeroizing::new(text.to_owned()))
+    }
+}
+
+impl std::fmt::Debug for AnswerText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+/// Write straight to the socket or pipe so the password has no second
+/// copy in a JSON string.
+pub fn write_line(out: &mut impl Write, message: &impl Serialize) -> io::Result<()> {
+    serde_json::to_writer(&mut *out, message)?;
+    out.write_all(b"\n")?;
+    out.flush()
+}
+
+impl AnswerText {
+    /// Decode the original JSON token. Even a rejected answer must leave
+    /// no decoded prefix behind. Each escape takes at least as many bytes
+    /// on the wire as the character does in UTF-8, so the buffer never grows.
+    fn decode(token: &serde_json::value::RawValue) -> Option<Self> {
+        fn unit(chars: &mut std::str::Chars<'_>) -> Option<u16> {
+            let mut value = 0;
+            for _ in 0..4 {
+                value = (value << 4) | chars.next()?.to_digit(16)? as u16;
+            }
+            Some(value)
+        }
+
+        let raw = token.get().strip_prefix('"')?.strip_suffix('"')?;
+        let mut answer = Zeroizing::new(String::with_capacity(raw.len()));
+        let mut chars = raw.chars();
+        while let Some(c) = chars.next() {
+            if c != '\\' {
+                answer.push(c);
+                continue;
+            }
+            answer.push(match chars.next()? {
+                c @ ('"' | '\\' | '/') => c,
+                'b' => '\x08',
+                'f' => '\x0c',
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                'u' => {
+                    let first = unit(&mut chars)?;
+                    if (0xd800..=0xdbff).contains(&first) {
+                        if chars.next()? != '\\' || chars.next()? != 'u' {
+                            return None;
+                        }
+                        char::decode_utf16([first, unit(&mut chars)?]).next()?.ok()?
+                    } else {
+                        char::from_u32(first.into())?
+                    }
+                }
+                _ => return None,
+            });
+        }
+        Some(Self(answer))
+    }
+}
+
+/// Both receivers take the same answer. Only the daemon needs its login number.
+pub trait LoginMessage: DeserializeOwned {
+    fn answer(text: Option<AnswerText>, login: Option<u64>) -> Self;
+}
+
+impl LoginMessage for Request {
+    fn answer(text: Option<AnswerText>, login: Option<u64>) -> Self {
+        Self::Answer { text, login }
+    }
+}
+
+impl LoginMessage for ToWorker {
+    fn answer(text: Option<AnswerText>, _: Option<u64>) -> Self {
+        Self::Answer { text }
+    }
+}
+
+fn decode<T: LoginMessage>(frame: &[u8]) -> Option<T> {
+    // An internally tagged enum can buffer fields before it sees "type".
+    // Borrow the raw token even when "text" comes first. Asking serde_json
+    // for a decoded string would put escaped answers in its scratch buffer.
+    #[derive(Deserialize)]
+    struct Header<'a> {
+        #[serde(rename = "type", borrow)]
+        kind: std::borrow::Cow<'a, str>,
+        #[serde(borrow)]
+        text: Option<&'a serde_json::value::RawValue>,
+        login: Option<u64>,
+    }
+
+    if !frame.trim_ascii_start().starts_with(b"{") {
+        return None;
+    }
+    let header: Header<'_> = serde_json::from_slice(frame).ok()?;
+    if header.kind != "answer" {
+        return serde_json::from_slice(frame).ok();
+    }
+    let text = match header.text {
+        Some(raw) => Some(AnswerText::decode(raw)?),
+        None => None,
+    };
+    Some(T::answer(text, header.login))
+}
+
+/// Read requests from the greeter or instructions from the daemon. A complete
+/// last object can end at EOF. A line over 1 MiB ends the conversation so no
+/// part of an oversized answer can be mistaken for a separate message.
+pub fn messages<T: LoginMessage>(mut input: impl Read) -> impl Iterator<Item = T> {
+    const BLOCK: usize = 4096;
+    const LIMIT: usize = 1024 * 1024;
+
+    // Wipe the old allocation even when resizing with part of an answer in it.
+    fn buffer(size: usize, keep: &[u8]) -> Zeroizing<Vec<u8>> {
+        let mut buf = Zeroizing::new(vec![0; size]);
+        buf[..keep.len()].copy_from_slice(keep);
+        buf
+    }
+
+    let mut pending = Some(buffer(BLOCK, &[]));
+    let mut used = 0;
+    std::iter::from_fn(move || {
+        let mut buf = pending.take()?;
+        let mut scanned = 0;
+        loop {
+            if let Some(i) = buf[scanned..used].iter().position(|&b| b == b'\n') {
+                let end = scanned + i + 1;
+                let message = decode(&buf[..end]);
+                if buf.len() > BLOCK {
+                    buf = buffer(BLOCK, &buf[end..used]);
+                } else {
+                    buf.copy_within(end..used, 0);
+                    buf[used - end..used].zeroize();
+                }
+                used -= end;
+                scanned = 0;
+                if message.is_some() {
+                    pending = Some(buf);
+                    return message;
+                }
+                continue;
+            }
+            if used > LIMIT {
+                return None;
+            }
+            if used == buf.len() {
+                // Allow the newline immediately after a full frame.
+                buf = buffer((used * 2).min(LIMIT + 1), &buf);
+            }
+            // Read at most one block ahead so the next frame fits in the
+            // usual buffer even after a large message.
+            scanned = used;
+            let end = (used + BLOCK).min(buf.len());
+            match input.read(&mut buf[used..end]) {
+                Ok(0) => return decode(&buf[..used]),
+                Ok(n) => used += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+    })
+}
 
 /// What the greeter asks of the daemon.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -42,11 +220,25 @@ pub enum Request {
     /// The desktops a session may be ([`Event::Sessions`]).
     Sessions,
     /// Log `user` in: every way in that person has is tried at once.
-    Begin { user: String },
+    Begin {
+        user: String,
+        /// The greeter numbers each attempt on this connection. Older
+        /// greeters omit the number and receive unnumbered replies.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<u64>,
+    },
     /// The answer to the password worker's question (None: given up).
-    Answer { text: Option<String> },
+    Answer {
+        text: Option<AnswerText>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<u64>,
+    },
     /// Authenticated: start session `session` (a [`Session::id`]).
-    Start { session: String },
+    Start {
+        session: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<u64>,
+    },
     /// Stop logging in (another person chosen, Escape).
     Cancel,
     /// Restart, power off or sleep the computer.
@@ -76,12 +268,16 @@ pub enum Event {
     /// reader").
     Prompt {
         by: Way,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<u64>,
         kind: PromptKind,
         text: String,
     },
     /// A way in gave up or was refused ("Sorry, that didn't work").
     Failed {
         by: Way,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<u64>,
         reason: String,
         /// Whether the answers were wrong, and not the account refused
         /// after right ones or PAM failing. None: a daemon of an earlier
@@ -93,12 +289,16 @@ pub enum Event {
     /// The person is in: [`Request::Start`] starts their session.
     Authenticated {
         by: Way,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<u64>,
     },
     /// Their session is starting: the greeter goes.
     Started,
     /// Something went wrong outside the person's answers.
     Error {
         reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<u64>,
         /// The last session asked for didn't start, and this is why, in
         /// the system's words, for the greeter to put under its own.
         /// None: anything else, or a daemon of an earlier build. (A
@@ -113,6 +313,19 @@ pub enum Event {
     Remote {
         device: Option<remote::RemoteDevice>,
     },
+}
+
+impl Event {
+    /// Replies to the current attempt carry the number from [`Request::Begin`].
+    /// A daemon started before an upgrade can still omit it.
+    pub fn login(&self) -> Option<u64> {
+        match self {
+            Self::Prompt { login, .. } | Self::Failed { login, .. } | Self::Authenticated { login, .. } | Self::Error { login, .. } => *login,
+            // Once a session starts, the greeter must quit even if another
+            // person was selected while the daemon handled Start.
+            Self::Started | Self::Users { .. } | Self::Sessions { .. } | Self::Remote { .. } => None,
+        }
+    }
 }
 
 /// A way in: the password, typed (the one that opens the person's
@@ -150,7 +363,7 @@ pub enum PromptKind {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToWorker {
     /// The answer to its question (None: give up).
-    Answer { text: Option<String> },
+    Answer { text: Option<AnswerText> },
     /// Start the person's session: `command` with `env` added (the
     /// session's own: XDG_SESSION_DESKTOP and the rest).
     Start { command: Vec<String>, env: Vec<(String, String)> },
@@ -207,17 +420,123 @@ pub fn socket_path() -> PathBuf {
 mod tests {
     use super::*;
 
+    // Count answer-sized byte buffers on this test thread. A round trip
+    // alone misses a second copy in the JSON parser's scratch space.
+    struct CountBuffers;
+
+    thread_local! {
+        static BUFFERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[global_allocator]
+    static COUNT: CountBuffers = CountBuffers;
+
+    // SAFETY: System handles every allocation and release with the original layout.
+    unsafe impl std::alloc::GlobalAlloc for CountBuffers {
+        unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+            if layout.align() == 1 && layout.size() >= 2048 {
+                let _ = BUFFERS.try_with(|n| n.set(n.get().wrapping_add(1)));
+            }
+            unsafe { std::alloc::System.alloc(layout) }
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+            unsafe { std::alloc::System.dealloc(ptr, layout) }
+        }
+    }
+
+    #[test]
+    fn an_escaped_answer_uses_one_buffer_per_receiver() {
+        let prefix = "x".repeat(2048);
+        let escaped = r#"\"\\\/\b\f\n\r\t\u00e9\uD83D\uDE03日"#;
+        let value = format!("{prefix}\"\\/\x08\x0c\n\r\té😃日");
+        let text = Some(AnswerText::from(value.as_str()));
+        let line = format!(r#" "te\u0078t" : "{prefix}{escaped}" "#);
+        for frame in [format!(r#"{{"login":7,{line},"type":"answer"}}"#), format!(r#"{{"type":"ans\u0077er",{line},"login":7}}"#)] {
+            let wire = format!("  {frame} \r\n");
+            let mut requests = messages::<Request>(wire.as_bytes());
+            let mut workers = messages::<ToWorker>(wire.as_bytes());
+            let before = BUFFERS.get();
+            let request = requests.next().unwrap();
+            let between = BUFFERS.get();
+            let worker = workers.next().unwrap();
+            let after = BUFFERS.get();
+            assert_eq!(request, Request::Answer { text: text.clone(), login: Some(7) });
+            assert_eq!(worker, ToWorker::Answer { text: text.clone() });
+            assert_eq!([between - before, after - between], [1, 1]);
+            assert!(!format!("{request:?} {worker:?}").contains(&prefix));
+            let mut sent = Vec::new();
+            write_line(&mut sent, &request).unwrap();
+            assert_eq!(messages::<Request>(&sent[..]).next(), Some(request));
+            assert_eq!(messages::<ToWorker>(&sent[..]).next(), Some(worker));
+        }
+    }
+
+    #[test]
+    fn an_invalid_escape_never_submits_a_partial_answer() {
+        let prefix = "x".repeat(2048);
+        for bad in [r#"\q"#, r#"\u00zz"#, r#"\u123"#, r#"\uDC00"#, r#"\uD800"#, r#"\uD800\u1234"#, "\t"] {
+            let line = format!("{{\"text\":\"{prefix}\\n{bad}\",\"type\":\"answer\"}}\n{{\"type\":\"answer\",\"text\":null}}\n");
+            let mut requests = messages::<Request>(line.as_bytes());
+            let mut workers = messages::<ToWorker>(line.as_bytes());
+            let before = BUFFERS.get();
+            let request = requests.next();
+            let between = BUFFERS.get();
+            let worker = workers.next();
+            let after = BUFFERS.get();
+            assert_eq!(request, Some(Request::Answer { text: None, login: None }), "{bad:?}");
+            assert_eq!(worker, Some(ToWorker::Answer { text: None }), "{bad:?}");
+            assert_eq!((requests.next(), workers.next()), (None, None), "{bad:?}");
+            assert!(between - before <= 1 && after - between <= 1, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_last_complete_answer_needs_no_newline() {
+        let wire = br#"{"text":"ok","type":"answer"}"#;
+        assert_eq!(messages::<Request>(&wire[..]).collect::<Vec<_>>(), [Request::Answer { text: Some("ok".into()), login: None }]);
+        assert_eq!(messages::<ToWorker>(&wire[..]).collect::<Vec<_>>(), [ToWorker::Answer { text: Some("ok".into()) }]);
+    }
+
+    #[test]
+    fn an_oversized_answer_ends_the_stream() {
+        let mut wire = br#"{"type":"answer","text":"untruncated"}"#.to_vec();
+        wire.resize(1024 * 1024, b' ');
+        wire.push(b'\n');
+        assert!(matches!(messages::<ToWorker>(&wire[..]).next(), Some(ToWorker::Answer { text: Some(_) })));
+        wire.insert(0, b' ');
+        assert!(messages::<Request>(&wire[..]).next().is_none());
+        let mut endless = std::io::repeat(b'x').take(2 * 1024 * 1024);
+        assert!(messages::<ToWorker>(&mut endless).next().is_none());
+        assert!(endless.limit() > 0);
+    }
+
+    #[test]
+    fn login_answers_stay_out_of_debug_output() {
+        let line = r#"{"type":"answer","text":"test answer"}"#;
+        let request: Request = serde_json::from_str(line).unwrap();
+        let worker: ToWorker = serde_json::from_str(line).unwrap();
+        assert_eq!(serde_json::to_string(&request).unwrap(), line);
+        assert_eq!(serde_json::to_string(&worker).unwrap(), line);
+        assert!(!format!("{request:?} {worker:?}").contains("test answer"));
+    }
+
     /// The greeter's and the workers' words, as a line of JSON each.
     #[test]
     fn words_are_a_line_of_json() {
-        let r = Request::Begin { user: "ben".into() };
+        let r = Request::Begin { user: "ben".into(), login: None };
         let line = serde_json::to_string(&r).unwrap();
         assert_eq!(line, r#"{"type":"begin","user":"ben"}"#);
         assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), r);
-        let e = Event::Prompt { by: Way::Password, kind: PromptKind::Secret, text: "Password:".into() };
+        let e = Event::Prompt { login: None, by: Way::Password, kind: PromptKind::Secret, text: "Password:".into() };
         assert_eq!(serde_json::from_str::<Event>(&serde_json::to_string(&e).unwrap()).unwrap(), e);
         let w = ToWorker::Start { command: vec!["olo-session".into(), "--tty-udev".into()], env: vec![("XDG_SESSION_DESKTOP".into(), "olo".into())] };
-        assert_eq!(serde_json::from_str::<ToWorker>(&serde_json::to_string(&w).unwrap()).unwrap(), w);
+        // A long answer spans reads. The next line may already be in the pipe.
+        let answer = ToWorker::Answer { text: Some("a\"\n".repeat(2048).as_str().into()) };
+        let mut pipe = Vec::new();
+        write_line(&mut pipe, &answer).unwrap();
+        write_line(&mut pipe, &w).unwrap();
+        assert_eq!(messages::<ToWorker>(&pipe[..]).collect::<Vec<_>>(), [answer, w]);
         assert_eq!(Way::Password.service(), "olo-login");
     }
 
@@ -228,7 +547,7 @@ mod tests {
     /// every wrong password would show as some other refusal.
     #[test]
     fn a_refusal_from_an_earlier_daemon_doesnt_say_whether_it_was_the_password() {
-        let failed = |wrong| Event::Failed { by: Way::Password, reason: "Authentication failure".into(), wrong };
+        let failed = |wrong| Event::Failed { login: None, by: Way::Password, reason: "Authentication failure".into(), wrong };
         let earlier = r#"{"type":"failed","by":"password","reason":"Authentication failure"}"#;
         assert_eq!(serde_json::from_str::<Event>(earlier).unwrap(), failed(None));
         assert_eq!(serde_json::from_str::<Event>(&serde_json::to_string(&failed(Some(true))).unwrap()).unwrap(), failed(Some(true)));

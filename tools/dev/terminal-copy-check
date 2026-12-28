@@ -27,11 +27,12 @@ Terminal busy drawing), it wasn't ⌘C any more.
 import json, os, shutil, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 TS = [sys.executable, os.path.join(ROOT, "tools/dev/tsession")]
 N = "tmcopy"
 SCRATCH = f"/var/tmp/olo-terminal-copy-{os.getpid()}"
 HOME = os.path.join(SCRATCH, "home")
-BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "target/release/olo-terminal")
+BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.join(TARGET, "release/olo-terminal")
 WORD = "copyme-123"
 BURST = "burst-456"
 # evdev's codes.
@@ -78,7 +79,7 @@ def wait_for(path, within=6.0):
 
 def main():
     if not os.path.exists(BIN):
-        sys.exit("build first: cargo build --release -p olo-terminal")
+        sys.exit("build first: jato dev build --release -p olo-terminal")
     os.makedirs(HOME, exist_ok=True)
     # (A prompt of one line, whatever the person's shell says.)
     open(os.path.join(HOME, ".bashrc"), "w").write("PS1='$ '\n")

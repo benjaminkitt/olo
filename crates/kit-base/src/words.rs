@@ -613,7 +613,7 @@ pub enum Audit {
 }
 
 pub fn audit(text: &str) -> Option<Audit> {
-    if !auditing() || remembered(&RESOLVED, text) {
+    if !auditing() || text.trim().is_empty() || remembered(&RESOLVED, text) {
         return None;
     }
     let catalog = NOW.read().unwrap_or_else(|e| e.into_inner()).catalog.clone()?;
@@ -623,7 +623,7 @@ pub fn audit(text: &str) -> Option<Audit> {
     let check = |line: &str| {
         // A template such as "{}% CPU" can take a leading path as part of
         // its argument and match a status line that is already translated.
-        if starts_with_path(line) || remembered(&RESOLVED, line) {
+        if line.trim().is_empty() || starts_with_path(line) || remembered(&RESOLVED, line) {
             None
         } else if remembered(&MISSING, line) {
             Some(Audit::English)
@@ -727,7 +727,7 @@ pub fn tr_keyed(key: &'static str, english: &'static str) -> &'static str {
         said(out);
         if translated.is_some() {
             remember_resolved(out);
-        } else if auditing() && TRANSLATING.load(Ordering::Acquire) {
+        } else if auditing() && TRANSLATING.load(Ordering::Acquire) && out.chars().any(char::is_alphabetic) {
             remember(&MISSING, out);
         }
     }
@@ -751,7 +751,7 @@ pub fn tr_together<const N: usize>(texts: [&'static str; N]) -> (&'static Langua
             said(out);
             if translated.is_some() {
                 remember_resolved(out);
-            } else if auditing() && now.is_some() {
+            } else if auditing() && now.is_some() && out.chars().any(char::is_alphabetic) {
                 remember(&MISSING, out);
             }
         }
@@ -1155,6 +1155,18 @@ mod tests {
             assert!(!english().contains(&line), "{line:?} is now a catalog key. Choose another sentence.");
             assert_eq!(audit(line), Some(Audit::Unchecked), "{line}");
         }
+        // Calling tr("") or punctuation must not mark empty or non-word text as English.
+        assert_eq!(tr(""), "");
+        assert_eq!(tr("—"), "—");
+        assert_eq!(audit(""), None);
+        assert_eq!(audit("   "), None);
+        assert_eq!(audit("—"), None);
+        // Missing English sentences with embedded URLs still report as English via tr and tr_together.
+        let url_hint = tr("Paste callback link (http://127.0.0.1:1455/…) here");
+        assert_eq!(audit(url_hint), Some(Audit::English));
+        let (_, [url_a, url_b]) = tr_together(["Open https://example.invalid/one for details", "—"]);
+        assert_eq!(audit(url_a), Some(Audit::English));
+        assert_eq!(audit(url_b), None);
     }
 
     /// What a catalog costs a program that starts in its language

@@ -24,7 +24,7 @@ struct Widths {
 static WIDTHS: Mutex<Option<Widths>> = Mutex::new(None);
 
 fn file() -> std::path::PathBuf {
-    olo_xdg::state_dir().join("tracker").join("column-widths.json")
+    crate::settings_file("column-widths.json")
 }
 
 fn with<R>(f: impl FnOnce(&mut Widths) -> R) -> R {

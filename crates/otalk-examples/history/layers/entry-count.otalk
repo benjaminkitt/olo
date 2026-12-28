@@ -1,0 +1,11 @@
+// @layer {"id":"entry-count","name":"Entry count","app":"hours","origin":"olo","version":1,"host":[1,1],"base":[1,3]}
+// @after summary
+let count = rows.map(r => r.entry).unique().count
+Text(if count == 1 { "1 entry" } else { "{count} entries" }, name: "Entry count", id: "count") for line hours.week.count
+// @spec
+- The count includes each entry once even if it crosses midnight. {hours.week.count}
+// @checks
+check hours.week.count "Count a night shift once." {
+    logTime("Station", "2026-12-21 22:15", "2026-12-22 02:00")
+    expect screen.text("Entry count") == "1 entry"
+}

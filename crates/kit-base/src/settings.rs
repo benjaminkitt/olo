@@ -20,6 +20,12 @@ pub fn current() -> Option<Settings> {
     read_settings(&mut connect_for_snapshot()?)
 }
 
+/// Refresh file associations in a process without the kit's settings
+/// feed. Call this at startup or on a worker before resolving a file.
+pub fn refresh_app_visibility() {
+    olo_xdg::experimental::set_otalk_enabled(current().is_some_and(|s| s.otalk_enabled()));
+}
+
 fn read_settings(client: &mut Client) -> Option<Settings> {
     match client.request(&Request::GetSettings).ok()? {
         Reply::Settings { settings } => Some(settings),
@@ -42,9 +48,15 @@ fn read_power(client: &mut Client) -> Option<PowerStatus> {
 /// Call `f` with the settings on a thread: now, after every change, and
 /// again after app_server restarts.
 pub fn watch(f: impl Fn(Settings) + Send + 'static) {
-    watch_status(move |s| {
-        if let Some(s) = s {
-            f(s);
+    watch_with_snapshot(move |s, _| f(s));
+}
+
+/// Like [`watch`], with a flag for the first snapshot on each new
+/// connection. A restarted server can send the same settings again.
+pub fn watch_with_snapshot(f: impl Fn(Settings, bool) + Send + 'static) {
+    watch_inner(move |settings, snapshot| {
+        if let Some(s) = settings {
+            f(s, snapshot);
         }
     });
 }
@@ -52,6 +64,10 @@ pub fn watch(f: impl Fn(Settings) + Send + 'static) {
 /// Like [`watch`], also calling `f(None)` when subscribing or reading the
 /// initial snapshot fails, before retrying.
 pub fn watch_status(f: impl Fn(Option<Settings>) + Send + 'static) {
+    watch_inner(move |s, _| f(s));
+}
+
+fn watch_inner(f: impl Fn(Option<Settings>, bool) + Send + 'static) {
     if olo_protocol::socket_path().is_none() {
         return;
     }
@@ -60,14 +76,14 @@ pub fn watch_status(f: impl Fn(Option<Settings>) + Send + 'static) {
         .spawn(move || {
             loop {
                 if let Some((client, s)) = subscribed_snapshot(EventKind::Settings, read_settings) {
-                    f(Some(s));
+                    f(Some(s), true);
                     for event in client.into_subscribed_events() {
                         if let Ok(Event::SettingsChanged { settings }) = event {
-                            f(Some(settings));
+                            f(Some(settings), false);
                         }
                     }
                 } else {
-                    f(None);
+                    f(None, false);
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
@@ -257,6 +273,26 @@ mod tests {
     }
 
     #[test]
+    fn file_helpers_see_otalk_only_while_the_desktop_allows_it() {
+        run_in_child("OLO_TEST_FILE_HELPER_SETTINGS", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            let server = std::thread::spawn(move || {
+                for otalk_enabled in [None, Some(true), Some(false), Some(true)] {
+                    let mut stream = accept_settings_client(&listener);
+                    snapshot_for_edit(&mut stream, Settings { otalk_enabled, ..Settings::default() });
+                }
+            });
+            for expected in [false, true, false, true] {
+                refresh_app_visibility();
+                assert_eq!(olo_xdg::experimental::otalk_enabled(), expected);
+            }
+            server.join().unwrap();
+            refresh_app_visibility();
+            assert!(!olo_xdg::experimental::otalk_enabled());
+        });
+    }
+
+    #[test]
     fn settings_edits_wait_for_the_previous_write_before_taking_a_snapshot() {
         run_in_child("OLO_TEST_SETTINGS_EDIT_ORDER", std::thread::current().name().unwrap(), |sock| {
             let listener = UnixListener::bind(sock).unwrap();
@@ -416,6 +452,29 @@ mod tests {
         send_reply(&mut stream, &Reply::Ok).unwrap();
         assert!(matches!(read_request(&stream), Some(Request::GetSettings)));
         stream
+    }
+
+    #[test]
+    fn a_reconnected_watch_marks_even_an_unchanged_snapshot() {
+        run_in_child("OLO_TEST_SETTINGS_WATCH_NEW_SERVER", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            let server = std::thread::spawn(move || {
+                let mut old = settings_subscription(&listener, true);
+                send_reply(&mut old, &Reply::Settings { settings: Settings::default() }).unwrap();
+                send_reply(&mut old, &Reply::Event { event: Event::SettingsChanged { settings: Settings::default() } }).unwrap();
+                drop(old);
+                let mut new = settings_subscription(&listener, false);
+                send_reply(&mut new, &Reply::Settings { settings: Settings::default() }).unwrap();
+            });
+            let (tx, rx) = mpsc::channel();
+            watch_with_snapshot(move |_, snapshot| {
+                let _ = tx.send(snapshot);
+            });
+            for expected in [true, false, true] {
+                assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), expected);
+            }
+            server.join().unwrap();
+        });
     }
 
     #[test]

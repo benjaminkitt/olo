@@ -26,7 +26,7 @@ it typed read from its expression field:
               release), which is what this is for (Ben, 2026-11-16:
               "it actually even repeated a letter eg "sunbursst"").
 
-Exit status 1 if anything isn't so. Release builds (cargo build --release
+Exit status 1 if anything isn't so. Release builds (jato dev build --release
 -p app_server -p olo-deskcalc). Nothing of the person's session is
 touched; --keep leaves the session's folder (/var/tmp/olo-dev/key-repeat)
 with its logs."""
@@ -40,6 +40,7 @@ import sys
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 NAME = "key-repeat"
 DIR = f"/var/tmp/olo-dev/{NAME}"
 TS = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
@@ -205,9 +206,10 @@ def run(version):
 
 
 def main():
+    release = os.path.join(TARGET, "release")
     for binary in ("olo-app-server", "olo-deskcalc"):
-        if not os.path.exists(os.path.join(ROOT, "target/release", binary)):
-            sys.exit(f"key-repeat-check: build first (cargo build --release -p app_server -p olo-deskcalc): no target/release/{binary}")
+        if not os.path.exists(os.path.join(release, binary)):
+            sys.exit(f"key-repeat-check: build first (jato dev build --release -p app_server -p olo-deskcalc): no {release}/{binary}")
     old, new = run(9), run(10)
     print(json.dumps({"seat version 9 (the client's own timer)": old, "seat version 10 (app_server's repeats)": new, "loop held ms": HOLD}, indent=1))
     wrong = []

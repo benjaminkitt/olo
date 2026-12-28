@@ -51,11 +51,8 @@
 # files whole; its HEAD the commit and its git status clean, checked
 # before anything is built), the builds' targets and Jato's caches on its
 # kept disk (below); `dist` is copied back out. What is published is published from
-# here, and the machine goes with the script however it ends. Run it
-# holding every place of this host's build slot: it takes none itself,
-# so its caller asks for all four, `oa slot exec build --` four times in a
-# row before it: the suite's time, said beside its goal of five
-# minutes, is the suite's, not other builds'.
+# here. The lead waits for the suite before starting the release build.
+# The machine is removed when this script exits.
 # What a machine is started with is kept between releases (Ben,
 # 2026-12-09: "how can we make the release go faster?"). Every release made
 # all of it again: on 2026-12-08, 6 minutes for the machine, 2 for its
@@ -82,9 +79,6 @@
 #   release` empties it (HACKING, "The Installer"). The cache never
 #   decides a failure: a build that fails with it in use says so, and
 #   --from-nothing runs one without it.
-# The two builds run side by side, the suite's test programs (test-budget
-# --build-only) and the release's, then the suite alone (test-budget's
-# two halves), on a machine nothing else runs in.
 # OLO_LADYBIRD_SRC names the pinned tools/browser/build-engine checkout.
 # The VM and release container mount it read only. Unless the release
 # signer supplies OLO_BROWSER_SIGNING_PUBLIC and OLO_BROWSER_SIGNATURE,
@@ -97,23 +91,11 @@
 #
 # What it does, each step stopping it where it fails:
 #  1. HEAD is on origin (a release's tag names a commit GitHub has), and
-#     is checked out on its own (tools/hooks/checkout-at, $WORK/src): the
+#     is checked out on its own (tools/dev/release-checkout, $WORK/src): the
 #     build reads that, not the working tree, so work goes on meanwhile.
-#  2. Two builds side by side: the suite's test programs, in the dev
-#     profile (test-budget --build-only), where the suite runs (here, or
-#     in the machine as its own user, sam); and the workspace in release
-#     in a Fedora 44 container (tools/release-image: the oldest Fedora a
-#     release is for, its programs linking that Fedora's own libraries and
-#     glibc: built on another system, a release may not start on Fedora at
-#     all), with Jato, in a target folder and a Jato cache of the
-#     release's own. Each says how many compilations it took from its
-#     cache and how many it made.
-#  2b. The whole suite, every test forced to run, alone (test-budget,
-#     both halves): its build first, untimed, which compiles nothing
-#     where Jato's record of step 2's holds, and says what it compiled and
-#     Jato's reason where it doesn't; then the run, its time said beside
-#     the goal of five minutes. Only a test or test program that fails
-#     stops the release here.
+#  2. Build and run the whole suite with test-budget, then build the
+#     workspace release in a Fedora 44 container. Run one job at a time
+#     so test and release compilers don't compete for memory or disk.
 #  3. Makes the files with tools/release.sh, in the same container.
 #  3b. The helper Rex carries for this machine is there, and answers for
 #     agents (tools/dev/rex-carried-check: an installed Olo's own agents
@@ -190,6 +172,7 @@ INOTIFY_QUEUED=1048576  # olo_crash::INOTIFY_QUEUED
 FILE_MAX=9223372036854775807  # olo_crash::FILE_MAX_MOST
 cd "$(dirname "$0")/.."
 REPO=$(pwd)
+unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
 VM="$REPO/tools/dev/armada-vm"
 
 # Where the release's containers run (above): DOCKER the command that runs
@@ -562,7 +545,7 @@ if ! git merge-base --is-ancestor "$SHA" origin/main; then
     on="not on origin/main (a dry run: a release needs it pushed)"
 fi
 # (Built from a checkout of its own: the working tree may change meanwhile.)
-ROOT=$(tools/hooks/checkout-at "$SHA" "$WORK/src" 2>> "$LOG") || fail "couldn't check out $SHA (see $LOG)"
+ROOT=$(tools/dev/release-checkout "$SHA" "$WORK/src" 2>> "$LOG") || fail "couldn't check out $SHA (see $LOG)"
 cd "$ROOT"
 # Check the release commit's wallpaper history before building anything.
 problem=$(bash tools/pack-wallpapers.sh --check 2>&1) || fail "$problem"
@@ -598,7 +581,7 @@ say "HEAD $SHA, $on, checked out in $ROOT"
 # machine and its suite's runner. For a release they are the commit's own,
 # so that what is published was made as the commit says; a dry run may try
 # them as they are here, against an older commit, and says so.)
-TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-rust tools/dev/release-upgrade)
+TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-checkout tools/dev/release-rust tools/dev/release-upgrade)
 # (Untracked ones too: a tool here that the commit lacks isn't the commit's.)
 changed=$( { git -C "$REPO" diff --name-only "$SHA" -- "${TOOLS[@]}" && git -C "$REPO" ls-files --others --exclude-standard -- "${TOOLS[@]}"; } 2>> "$LOG" | tr '\n' ' ') \
     || fail "the release's tools here couldn't be compared with the commit's (see $LOG)"
@@ -792,7 +775,7 @@ end)
     ;;
 esac
 EOF
-# (Its memory while the two builds run side by side, every 5 s, until
+# (Its memory during the release build, every 5 s, until
 # ended by the number it leaves (memory_stop): the peak is said, and what
 # ran out where it did.)
 cat > "$WORK/machine-memory.sh" <<'EOF'
@@ -867,11 +850,7 @@ machine_end() {
     [ -z "$kept" ] || say "kept cache: $kept (at most $KEPT_GB GB; emptied by tools/dev/armada-vm drop-kept release)"
 }
 machine_up() {
-    # (As much of this computer's memory as half of it, up to 64 GB, and
-    # its processors, or as many as CARGO_BUILD_JOBS says: a release build
-    # is the build slot's holder's. Cold parallel builds peaked at 37.8 GiB
-    # and warm builds under 20 GiB; 64 GB leaves room while returning 32 GB
-    # to the host compared with 96 GB.)
+    # Leave at least half the host's memory available to other work.
     memory=$(awk '/^MemTotal/ { m = int($2 / 2048); print (m > 65536 ? 65536 : m) }' /proc/meminfo)
     CPUS=${CARGO_BUILD_JOBS:-$(nproc)}
     cp --reflink=auto "$(command -v jato)" "$JATO_AT"
@@ -979,8 +958,8 @@ if [ -n "$MACHINE" ]; then
     # there, and Git sets a pack's time to now when it writes an object the
     # pack has, which a commit does for its unchanged trees. A pack read by
     # a build script's git and changed while the suite built (01:02:41, dry
-    # run 1w, 2026-12-10) and Jato kept no record of the build whole, so the
-    # timed run built again and was refused. One btrfs here: the copy
+    # run 1w, 2026-12-10) left Jato no record of that build, so the timed
+    # run built again and was refused. One btrfs here: the copy
     # shares the store's blocks.)
     rm -rf "$WORK/git-objects"
     cp -a --reflink=auto "$GIT_DIR_OF_ALL/objects" "$WORK/git-objects" 2>> "$LOG" \
@@ -998,7 +977,7 @@ cd "$to"
 echo "$objects" > .git/objects/info/alternates
 # (Nothing is fetched for LFS: its files come whole from the checkout the
 # release made, and `git status` below cleans each to compare it.)
-git lfs install --local --skip-smudge > /dev/null
+git lfs install --local --skip-smudge >/dev/null
 git checkout --quiet --detach "$sha"
 git lfs ls-files -n > .git/lfs-files
 lfs=0
@@ -1031,28 +1010,20 @@ EOF
     lap "ladybird copy"
 fi
 
-step "2. the builds, side by side: the suite's test programs, and the release in Fedora 44"
-# (The suite's: test-budget --build-only, untimed, in the dev profile,
-# where the suite runs (the commit's copy; on this host, the release's
-# checkout), as test-budget always built it. The release's: the
-# workspace in release, in the image. Side by side, each takes what the
-# other leaves of the processors, then the suite runs alone: 2b.)
+step "2. release verification"
 # (Where there is a machine, the suite runs in it as its sam, on a
 # computer as people have it (an agent's session is not one, and 38 of
 # its tests can't run in one): in the commit's copy on the machine's own
 # disk, its target and Jato's cache on the kept disk, a read-only copy of
 # the toolchain rust-toolchain.toml pins on the machine's own disk, Jato the work
 # folder's copy, a cargo home of the kept disk's with the registry's copy.)
-# (Nothing is fetched there, in either of test-budget's halves
-# (CARGO_NET_OFFLINE): a build that fetched is one Jato doesn't keep, and
-# the timed phase then built the workspace again, 676 s against the 300,
-# 2026-12-08. A crate the copy lacks fails the run, named. Its budget,
-# SUITE_JATO_GB: Jato's default, a tenth of the disk, evicted the build's
-# own results before the timed phase could take them back, the same day.)
+# Use the machine's copy of the registry offline so Jato can keep
+# the build. Leave enough room for the next release's changes.
 SUITE_ENV=
 if [ -n "$MACHINE" ]; then
     rust=$("$REPO/tools/dev/release-rust" "$VM" "$MACHINE" 2>> "$LOG") || fail "couldn't copy and check the pinned Rust toolchain on the machine (see $LOG)"
-    SUITE_ENV="PATH=$(printf '%q' "$rust/toolchains/pinned/bin"):$OWN/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin CARGO_HOME=$OWN/cargo RUSTUP_HOME=$(printf '%q' "$rust") CARGO_NET_OFFLINE=true JATO_CACHE_DIR=$OWN/suite-jato JATO_MAX_SIZE=${SUITE_JATO_GB}GiB"
+    # suite_failed copies the build and test logs from the guest's /var/tmp.
+    SUITE_ENV="TMPDIR=/var/tmp PATH=$(printf '%q' "$rust/toolchains/pinned/bin"):$OWN/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin CARGO_HOME=$OWN/cargo RUSTUP_HOME=$(printf '%q' "$rust") CARGO_NET_OFFLINE=true JATO_CACHE_DIR=$OWN/suite-jato JATO_MAX_SIZE=${SUITE_JATO_GB}GiB"
     say "the suite's Rust toolchain copied to the machine's own disk at $rust"
 fi
 # (test-budget, this tree's (step 1), with one of its halves or both,
@@ -1088,35 +1059,6 @@ suite_failed() {
     fi
     fail "$1"
 }
-# (Each build's compilations: how many its Jato cache gave back and how
-# many it made, by the cache's own counts before and after (`jato stats`):
-# the release's record says what came from where. The suite's only where
-# its cache is its own, the machine's: here it is this computer's, others'
-# builds in it too.)
-counts() {
-    /usr/bin/python3 -c 'import json, sys
-try:
-    stats = json.load(sys.stdin)
-except ValueError:
-    sys.exit(0)
-print("Jato", sys.argv[1], "stored_bytes", stats.get("stored_bytes", "?"), "limit_bytes", stats.get("limit_bytes", "?"), file=sys.stderr)
-c = stats.get("counters", {})
-print(*(c.get(k, 0) for k in ("hit", "miss", "script_hit", "script_miss", "build_hit")))' "$1" 2>> "$LOG"
-}
-suite_counts() { [ -z "$MACHINE" ] || "$VM" ssh "$MACHINE" "JATO_CACHE_DIR=$OWN/suite-jato JATO_MAX_SIZE=${SUITE_JATO_GB}GiB $OWN/bin/jato stats --json" 2>> "$LOG" | counts "suite $1" || true; }
-release_counts() { IN="jato stats --json" in_image 2>> "$LOG" | counts "release $1" || true; }
-counts_said() {
-    local b a
-    read -r -a b <<< "$1"
-    read -r -a a <<< "$2"
-    if [ ${#b[@]} != 5 ] || [ ${#a[@]} != 5 ]; then
-        echo "what came from its cache couldn't be read (jato stats)"
-    elif [ $((a[4] - b[4])) -gt 0 ] && [ $((a[0] - b[0] + a[1] - b[1])) = 0 ]; then
-        echo "restored whole from its cache"
-    else
-        echo "$((a[0] - b[0])) compilations restored from its cache and $((a[1] - b[1])) compiled; build scripts $((a[2] - b[2])) restored, $((a[3] - b[3])) run"
-    fi
-}
 CACHE_SAID=
 if [ -n "$MACHINE" ] && [ "$FROM_NOTHING" = 1 ]; then
     CACHE_SAID=", built from nothing (--from-nothing)"
@@ -1142,60 +1084,33 @@ if [ -n "$MACHINE" ]; then
     say "limits in a container: open files $cfiles; user.max_inotify_instances $cinst, user.max_inotify_watches $cwatches"
 fi
 lap "container image"
-before_suite=$(suite_counts before)
-before_release=$(release_counts before)
+# test-budget separates its untimed build from the timed run. Let it
+# finish before starting any release compilers on the same machine.
+SUITE=$(suite 2>> "$LOG") || suite_failed "the release suite failed$CACHE_SAID (see $LOG)" "$SUITE"
+while IFS= read -r line; do
+    case $line in "test-budget: "*) say "$line" ;; *) printf '%s\n' "$line" >> "$LOG" ;; esac
+done <<< "$SUITE"
+lap "suite"
+
+step "2b. build the release in Fedora 44"
 if [ -n "$MACHINE" ]; then
     rm -f "$WORK/memory.tsv"
     guest sh "$WORK/machine-memory.sh" "$WORK" > /dev/null 2>&1 &
     SAMPLER=$!
 fi
-began=$(date +%s)
-(
-    t=$(date +%s) rc=0
-    suite --build-only > "$WORK/suite-build.out" 2>&1 || rc=$?
-    echo "$rc $(($(date +%s) - t))" > "$WORK/suite-build.rc"
-) &
-suite_pid=$!
-(
-    t=$(date +%s) rc=0
-    IN='jato build --manifest-path tools/armada-elevation/Cargo.toml --release --locked --target-dir target/elevation && OLO_ARMADA_ELEVATION_PAYLOADS="$PWD/target/elevation/release" tools/browser/release-engine --workspace' \
-        in_image "${browser_args[@]}" -e "OLO_RELEASE_TAG=$TAG" -e "OLO_RELEASE_VERSION=$VERSION" -e "OLO_RELEASE_REPO=$PUBLISH_REPO" > "$WORK/release-build.out" 2>&1 || rc=$?
-    echo "$rc $(($(date +%s) - t))" > "$WORK/release-build.rc"
-) &
-release_pid=$!
-wait "$suite_pid" || true
-wait "$release_pid" || true
-both=$(($(date +%s) - began))
-suite_rc=1 suite_s=? release_rc=1 release_s=?
-read -r suite_rc suite_s < "$WORK/suite-build.rc" || true
-read -r release_rc release_s < "$WORK/release-build.rc" || true
-cat "$WORK/release-build.out" >> "$LOG"
+release_rc=0
+IN='mkdir -p target/armadad target/rex-link target/pool-host target/diskbackup-host && jato cargo build --manifest-path tools/armada-elevation/Cargo.toml --release --locked --target-dir target/elevation && OLO_ARMADA_ELEVATION_PAYLOADS="$PWD/target/elevation/release" tools/browser/release-engine --workspace' \
+    in_image "${browser_args[@]}" -e "OLO_RELEASE_TAG=$TAG" -e "OLO_RELEASE_VERSION=$VERSION" -e "OLO_RELEASE_REPO=$PUBLISH_REPO" >> "$LOG" 2>&1 || release_rc=$?
 if [ -n "$MACHINE" ]; then
     memory_stop
     said=$(awk 'NR == 1 || $2 - $3 > used { used = $2 - $3; total = $2; at = $1; n = $4 } $4 > most { most = $4 }
         END { if (NR) printf "peak %.1f GiB of %.1f, %d compilers then (%d at most), at %s UTC", used / 1048576, total / 1048576, n, most, strftime("%H:%M:%S", at, 1) }' "$WORK/memory.tsv" 2> /dev/null || true)
-    say "memory, while both built: ${said:-not seen}"
+    say "memory during the release build, ${said:-not seen}"
     said=$(guest sudo dmesg 2> /dev/null | grep -iE 'out of memory|oom-kill' | tail -3 || true)
     [ -z "$said" ] || say "memory ran out: $(printf '%s\n' "$said" | tr '\n' ' ')"
 fi
-# Keep the cache sizes even when one of the builds failed.
-after_suite=$(suite_counts after)
-after_release=$(release_counts after)
-SUITE=$(cat "$WORK/suite-build.out")
-[ "$suite_rc" = 0 ] || suite_failed "the suite's test programs didn't build$CACHE_SAID (see $LOG)" "$SUITE"
-while IFS= read -r line; do
-    case $line in "test-budget: "*) say "$line" ;; *) printf '%s\n' "$line" >> "$LOG" ;; esac
-done <<< "$SUITE"
 [ "$release_rc" = 0 ] || fail "the release build failed$CACHE_SAID (see $LOG)"
-if [ -n "$MACHINE" ]; then
-    say "the suite's test programs, built in $suite_s s: $(counts_said "$before_suite" "$after_suite")"
-else
-    say "the suite's test programs, built in $suite_s s (in this computer's Jato cache, others' builds in it too: not counted)"
-fi
-say "the release, built in $release_s s: $(counts_said "$before_release" "$after_release")"
-say "both built in $both s, side by side"
-TIMES+=("suite's build $suite_s s" "release build $release_s s")
-lap "builds"
+lap "release build"
 if [ -n "$MACHINE" ]; then
     # (du there, the sentence here: the machine's shell is given words, not
     # this sentence, whose brackets and apostrophes it read as its own and
@@ -1203,32 +1118,10 @@ if [ -n "$MACHINE" ]; then
     sizes=()
     read -r -a sizes < <(guest du -sh "$SRC_AT/target" "$OWN/suite-jato" "$OWN/targets/release" "$OWN/jato" 2>> "$LOG" | cut -f1 | tr '\n' ' ') || true
     say "on the kept disk: ${sizes[0]:-?} of the suite's target, ${sizes[1]:-?} of its Jato cache including its index, ${sizes[2]:-?} of the release's target, ${sizes[3]:-?} of its cache including its index"
-    # (Neither build may write into what it builds: the suite runs that.)
+    # Verify the source after both builds.
     said=$(guest git -C "$SRC_AT" status --porcelain=v1 --untracked-files=all 2>> "$LOG") || fail "the copy's git status couldn't be read (see $LOG)"
     [ -z "$said" ] || fail "a build wrote into the commit's copy: $(printf '%s\n' "$said" | head -5 | tr '\n' ' ')"
 fi
-
-step "2b. the suite, every test forced to run, alone"
-# (What step 2 built, and nothing beside it. Both halves: the build first,
-# untimed, compiles nothing where Jato's record of step 2's build holds;
-# where it doesn't, it compiles here and says so, with Jato's reason (a
-# build script's nested Cargo, whose files Jato's record of a build took
-# for absent, made --run-only refuse dry run 2, 2026-12-10: a release is
-# slower for a cache miss, never failed by one). Where the run compiles
-# all the same, that is said too, and the tests' results stand. Its time
-# is said beside the goal of five minutes and fails nothing (Ben,
-# 2026-11-30: "the test suite needs to run in <5 minutes"; 2026-12-10:
-# "omg tests shouldn't fail due to a five minute budget that's an
-# spirational goal not a reason to have them fail and re-run"). What it
-# said goes in the log where it fails: which tests. It was dropped with
-# the variable, and a failed release named no test, 2026-12-01.)
-SUITE=$(suite 2>> "$LOG") || suite_failed "the suite didn't pass: a test or test program failed, its programs didn't build, or it didn't end (see $LOG)" "$SUITE"
-# (Its time, its slowest tests and binaries, in the log as it passed too:
-# a green suite's own output is deleted, and goes with the machine.)
-while IFS= read -r line; do
-    case $line in "test-budget: "*) say "$line" ;; *) printf '%s\n' "$line" >> "$LOG" ;; esac
-done <<< "$SUITE"
-lap "suite"
 
 step "3. the files"
 rm -rf "$WORK/target/dist"
@@ -1259,7 +1152,7 @@ say "$(grep -E '^PASS: ' "$LOG" | tail -1)"
 lap "helper"
 
 step "4. unpacked as Setup does"
-IN="jato test --release -p olo-release a_real_release -- --ignored --nocapture" in_image \
+IN="jato cargo test --release -p olo-release a_real_release -- --ignored --nocapture" in_image \
     -e "OLO_RELEASE=$ROOT/target/dist/$(basename "$ARCHIVE")" -e "OLO_BROWSER_PACKAGE=$ROOT/target/release/olo-browser-package" \
     -e "TMPDIR=$ROOT/target" >> "$LOG" 2>&1 || fail "Setup couldn't unpack the release or verify the installed Browser (see $LOG)"
 grep -q "test tests::a_real_release_unpacks ... ok" "$LOG" || fail "the unpacking test didn't run"
@@ -1277,10 +1170,18 @@ direct_upgrade() (
     selected=$(/usr/bin/python3 -I "$area/check" prepare "$TAG" "$area/source.tar") || exit 1
     read -r previous commit <<< "$selected" || exit 1
     echo "Direct upgrade from $previous at $commit to $VERSION"
+    # Only the archive and check cross 9p. Give each run its own folder
+    # outside the release target. The container always sees /upgrade.
+    mounted=$area
+    if [ -n "$MACHINE" ]; then
+        mounted=$(guest mktemp -d /home/sam/olo-upgrade.XXXXXXXX) || exit 1
+        trap 'rm -r -- "$area"; guest rm -r -- "$mounted"' EXIT
+        guest cp "$area/check" "$area/source.tar" "$mounted/" || exit 1
+    fi
     IN='python3 -I -u /upgrade/check build /upgrade/source.tar /upgrade/previous "$OLD_TAG" "$OLD_COMMIT"' \
-        in_image -v "$area:/upgrade" -e "OLD_TAG=$previous" -e "OLD_COMMIT=$commit" \
+        in_image -v "$mounted:/upgrade" -e "OLD_TAG=$previous" -e "OLD_COMMIT=$commit" \
             -e "OLO_RELEASE_REPO=$PUBLISH_REPO" -e TMPDIR=/home/builder || exit 1
-    check=(/usr/bin/python3 -I -u "$area/check" run "$area/previous"
+    check=(/usr/bin/python3 -I -u "$mounted/check" run "$mounted/previous"
            "$ARCHIVE" "$VERSION" "$previous")
     if [ -n "$MACHINE" ]; then
         check=(guest "${check[@]}")

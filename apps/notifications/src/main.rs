@@ -41,6 +41,9 @@ mod waiting;
 mod web;
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+#[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 #[cfg(test)]
@@ -111,6 +114,8 @@ const HOLD: Duration = Duration::from_millis(400);
 
 pub struct Card {
     pub note: Note,
+    /// A transient replacement can share an id with an older history entry.
+    saved: bool,
     /// When it goes (None: when dismissed).
     pub until: Option<Instant>,
     /// The picture it was sent with.
@@ -118,6 +123,20 @@ pub struct Card {
     /// A reply has been begun in its field (the banners' view keeps the
     /// field): it stays while one has.
     pub replying: bool,
+}
+
+impl Card {
+    // A transient replacement shares the id but has no pin or snooze of its own.
+    fn pin(&self, history: &History) -> Option<bool> {
+        if !self.saved {
+            return None;
+        }
+        history.newest(self.note.id).map(|e| e.pinned)
+    }
+
+    fn new(note: Note, saved: bool) -> Self {
+        Self { note, saved, until: None, picture: None, replying: false }
+    }
 }
 
 /// An action chosen, waiting for the activation token to send with it.
@@ -162,7 +181,7 @@ pub struct Notifications {
     /// Apps whose new banners wait until then (`HOLD`, after a put-away),
     /// and the banners waiting.
     holds: HashMap<String, Instant>,
-    held: Vec<Note>,
+    held: Vec<Card>,
     /// Oldest first.
     pub cards: Vec<Card>,
     /// How many of them are on screen: up to SHOWN, as many as fit.
@@ -230,7 +249,7 @@ pub struct Notifications {
     /// stayed there a moment (`follow_visits`); None between windows.
     in_front: Option<String>,
     /// The settings file and the screen shares, watched.
-    _watches: Vec<Watch>,
+    watches: Vec<Watch>,
 }
 
 /// Maximum number of recent `ClearMany` batches retained for receipt Undo.
@@ -298,6 +317,63 @@ pub fn now_secs() -> u64 {
 }
 
 impl Notifications {
+    fn load(proxy: olo_kit::Proxy) -> Self {
+        let bus = Arc::new(Mutex::new(None));
+        let snapshot = Arc::new(Mutex::new(String::new()));
+        let (history, mut archive) = History::load_pair(Some(History::path()), Some(History::archive_path()));
+        if archive.prune_archive(now_secs()) {
+            archive.save();
+        }
+        History::sweep_pictures(&[&history, &archive]);
+        // (Past the archive's too: an id names one notification, there or here.)
+        let first = history.entries.iter().chain(archive.entries.iter()).map(|e| e.id).max().unwrap_or(0).wrapping_add(1).max(1);
+        let archived_snapshot = Arc::new(Mutex::new(serde_json::json!({ "archived": &*archive.entries }).to_string()));
+        let next_id = Arc::new(std::sync::atomic::AtomicU32::new(first));
+        Self {
+            next_id,
+            bus,
+            me: Default::default(),
+            dirty: false,
+            win: None,
+            away: HashMap::new(),
+            next_away: 0,
+            away_timer: false,
+            holds: HashMap::new(),
+            held: Vec::new(),
+            cards: Vec::new(),
+            fits: SHOWN,
+            hovered: None,
+            dragging: None,
+            expiry: None,
+            pending: HashMap::new(),
+            next_tag: 0,
+            proxy,
+            settings: NotificationSettings::default(),
+            settings_read: None,
+            deskbar: Default::default(),
+            history,
+            waiting: waiting::WaitingApps::load(Some(waiting::WaitingApps::path())),
+            senders: HashMap::new(),
+            gens: HashMap::new(),
+            archive,
+            history_win: None,
+            view: history::HistoryState::default(),
+            snapshot,
+            archived_snapshot,
+            told: None,
+            sharing: false,
+            recording: false,
+            screen: Default::default(),
+            in_front: None,
+            watches: Vec::new(),
+            steps: Default::default(),
+            batch_prefix: generate_batch_prefix(),
+            next_batch_seq: 0,
+            clear_batches: VecDeque::new(),
+            pending_closes: Vec::new(),
+        }
+    }
+
     fn bus(&self, f: impl FnOnce(&Bus)) {
         if let Some(b) = self.bus.lock().unwrap().as_ref() {
             f(b);
@@ -318,13 +394,15 @@ impl Notifications {
         self.pending_closes.push((id, generation, reason));
     }
 
-    /// Read `notifications.json` again if it changed.
+    /// A share can start while quiet is enabled, or the person can enable it during a share.
     fn refresh_settings(&mut self) {
+        let was_quiet = self.sharing_quiet();
         let modified = std::fs::metadata(NotificationSettings::path()).and_then(|m| m.modified()).ok();
         if modified != self.settings_read || modified.is_none() && self.settings_read.is_none() {
             self.settings = NotificationSettings::load();
             self.settings_read = modified;
         }
+        self.refresh_sharing(was_quiet);
     }
 
     /// How long a banner stays (set to Never, 0 seconds, errors still
@@ -343,41 +421,16 @@ impl Notifications {
         self.settings.while_sharing && self.sharing
     }
 
-    /// Whether the screen is shared now, or recorded (a recording going
-    /// on this display: a banner would be in the video, as CleanShot X
-    /// turns on Do Not Disturb while recording); when that starts (and it
-    /// is to be quiet then), the banners on screen go into the history, as
-    /// if they had timed out.
-    fn refresh_sharing(&mut self) {
-        // (As last read off this thread: no file is read here.)
+    fn refresh_sharing(&mut self, was_quiet: bool) {
         let screen = *self.screen.lock().unwrap();
-        // A recording asked for: Screenshot's banners off the screen now,
-        // before its first frame, as if put away; and none comes up until
-        // it's over (`add_card`).
-        if screen.reserved && !self.recording {
-            let ids: Vec<u32> = self.cards.iter().filter(|c| waits_out_recording(true, c.note.desktop_entry.as_deref())).map(|c| c.note.id).collect();
-            for &id in &ids {
-                self.take(id);
-                if let Some(e) = self.history.newest_mut(id) {
-                    e.shown = false;
-                }
-            }
-            if !ids.is_empty() {
-                self.publish(true);
-            }
-        }
+        let reserved = screen.reserved && !self.recording;
         self.recording = screen.reserved;
-        let sharing = screen.shared || screen.recording;
-        if sharing == self.sharing {
-            return;
-        }
-        self.sharing = sharing;
-        if self.sharing_quiet() {
-            // (Deskbar's notice that the session is ending stays.)
-            let ids: Vec<u32> = self.cards.iter().filter(|c| !c.note.own).map(|c| c.note.id).collect();
-            for id in ids {
-                self.remove(id, Reason::Expired);
-            }
+        self.sharing = screen.shared || screen.recording;
+        let quiet = !was_quiet && self.sharing_quiet();
+        if reserved || quiet {
+            // Hide Screenshot banners as soon as the recorder reserves the display.
+            let ids: Vec<_> = self.cards.iter().filter(|c| (quiet && !c.note.own) || waits_out_recording(reserved, c.note.desktop_entry.as_deref())).map(|c| c.note.id).collect();
+            self.expire_banners(&ids);
         }
     }
 
@@ -524,11 +577,6 @@ impl Notifications {
 
     fn show(&mut self, mut note: Note) {
         self.refresh_settings();
-        // (Whether the screen is shared or recorded now, as it comes: a
-        // recording's own notification, sent as it ends, came before the
-        // tick for its status file's going, and went to the list alone,
-        // the recording taken to be going on.)
-        self.refresh_sharing();
         match &note.sender {
             Some(s) => {
                 self.senders.insert(note.id, s.clone());
@@ -586,7 +634,10 @@ impl Notifications {
         {
             sound::play(&path);
         }
+        // Even a replacement with no banner supersedes the held copy.
+        self.held.retain(|c| c.note.id != note.id);
         let kept = app.history && !note.transient;
+        let mut save = kept;
         if kept {
             let mut e = Entry::from_note(&note, !there);
             if there {
@@ -597,49 +648,89 @@ impl Notifications {
             if let Some(p) = &note.picture {
                 self.history.keep_picture(note.id, p);
             }
+        } else if let Some(e) = self.history.newest_mut(note.id) {
+            // The previous entry stays in the list. Its banner and actions
+            // belong to a generation the sender has already replaced.
+            save = e.shown || e.live;
+            e.shown = false;
+            e.live = false;
         }
         if banner {
-            self.add_card(note);
-        } else if self.cards.iter().any(|c| c.note.id == note.id) {
-            // A replacement for one on screen that may no longer show.
-            self.take(note.id);
-        } else if !kept {
-            // Neither shown nor kept: gone as far as the app is concerned.
-            self.queue_closed(note.id, Reason::Dismissed);
+            self.add_card(Card::new(note, kept));
+        } else {
+            if self.cards.iter().any(|c| c.note.id == note.id) {
+                self.take(note.id);
+            }
+            if !kept {
+                self.queue_closed(note.id, Reason::Dismissed);
+            }
         }
-        self.publish(kept);
+        self.publish(save);
         self.changed();
     }
 
-    fn add_card(&mut self, note: Note) {
-        let on_screen = self.cards.iter().any(|c| c.note.id == note.id);
-        // Screenshot's while the screen is recorded, from the recorder's
-        // asking for it to its last frame: never on the screen (a picture
-        // taken meanwhile would be in the recording), whatever Preferences
-        // says of others'; in the list, as if put away. New, woken from a
-        // snooze or brought back at a start, all come here.
-        if !on_screen && waits_out_recording(self.recording, note.desktop_entry.as_deref()) {
-            if let Some(e) = self.history.newest_mut(note.id) {
-                e.shown = false;
+    fn restore_banners(&mut self) {
+        let cards = self.history.entries.iter().filter(|e| e.shown).map(|e| Card::new(e.to_note((!e.stays).then(|| self.banner_time())), true)).collect();
+        self.resume_banners(cards);
+    }
+
+    /// The sender keeps a saved note open after its banner expires.
+    /// Return whether the history needs writing.
+    fn expire_card(&mut self, card: Card) -> bool {
+        if card.saved
+            && let Some(e) = self.history.newest_mut(card.note.id)
+        {
+            e.shown = false;
+            true
+        } else {
+            self.queue_closed(card.note.id, Reason::Expired);
+            false
+        }
+    }
+
+    fn expire_banners(&mut self, ids: &[u32]) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut save = false;
+        for &id in ids {
+            if let Some(card) = self.take_card(id) {
+                save |= self.expire_card(card);
             }
+        }
+        self.publish(save);
+    }
+
+    /// A share or recording can start during a restart or a PutAway hold.
+    fn resume_banners(&mut self, cards: Vec<Card>) {
+        let mut save = false;
+        for card in cards {
+            if (!card.note.own && self.sharing_quiet()) || waits_out_recording(self.recording, card.note.desktop_entry.as_deref()) {
+                save |= self.expire_card(card);
+            } else {
+                self.add_card(card);
+            }
+        }
+        if save {
+            self.history.save();
+        }
+    }
+
+    fn add_card(&mut self, mut card: Card) {
+        let note = &card.note;
+        let on_screen = self.cards.iter().any(|c| c.note.id == note.id);
+        let app = note.desktop_entry.as_deref().map(|e| e.trim_end_matches(".desktop"));
+        if !on_screen && app.and_then(|a| self.holds.get(a)).is_some_and(|t| *t > Instant::now()) {
+            self.held.push(card);
             return;
         }
-        // An app whose banners were just put away (`put_away`): this one
-        // waits until its hold is over (`release_held`).
-        let app = note.desktop_entry.as_deref().map(|e| e.trim_end_matches(".desktop").to_owned());
-        if !on_screen && app.as_ref().and_then(|a| self.holds.get(a)).is_some_and(|t| *t > Instant::now()) {
-            self.held.retain(|n| n.id != note.id);
-            self.held.push(note);
-            return;
-        }
-        // Pinned: on screen until closed.
-        let pinned = self.history.newest(note.id).is_some_and(|e| e.pinned);
-        let until = note.timeout.filter(|_| !pinned).map(|t| Instant::now() + t);
-        if let Some(at) = until {
+        let pinned = card.pin(&self.history) == Some(true);
+        card.until = note.timeout.filter(|_| !pinned).map(|t| Instant::now() + t);
+        if let Some(at) = card.until {
             self.expire_at(at);
         }
-        let picture = note.picture.as_ref().map(|p| pictures::Source::Note(note.id, Arc::new(pictures::Raw::from_unmultiplied(p.width, p.height, &p.rgba))));
-        put_card(&mut self.cards, Card { note, until, picture, replying: false });
+        card.picture = note.picture.as_ref().map(|p| pictures::Source::Note(note.id, Arc::new(pictures::Raw::from_unmultiplied(p.width, p.height, &p.rgba))));
+        put_card(&mut self.cards, card);
         self.open_banners();
         self.changed();
     }
@@ -776,6 +867,11 @@ impl Notifications {
         }
     }
 
+    /// History may still have the previous note with this id.
+    fn unsaved_banner(&self, id: u32) -> bool {
+        self.cards.iter().chain(&self.held).any(|c| c.note.id == id && !c.saved)
+    }
+
     /// A notification cleared by the person (its ×, on a banner, in the
     /// Inbox or in the list; `Dismiss` to an agent): off the screen, out
     /// of the list and into the Cleared one, and Edit ▸ Undo brings it
@@ -787,7 +883,14 @@ impl Notifications {
         if self.cards.iter().any(|c| c.note.id == id && c.note.no_close) {
             return;
         }
+        let saved = !self.unsaved_banner(id);
         self.remove(id, Reason::Dismissed);
+        if saved {
+            self.clear_entry(id);
+        }
+    }
+
+    fn clear_entry(&mut self, id: u32) {
         self.set_read(id, true);
         let gone = self.history.take_out(|_, e| e.id != id || e.pinned);
         if !gone.is_empty() {
@@ -803,30 +906,20 @@ impl Notifications {
         }
     }
 
-    /// A notification goes. Its card times out into the history (still
-    /// open at its app, so its actions work from there, and unread);
-    /// one its app takes back while it's still open there is cleared
-    /// (to the Cleared list, "Withdrawn by APP": the app's way of saying
-    /// it was seen to elsewhere, or is no longer true); otherwise the
-    /// app hears why it closed.
+    /// A dismissal or withdrawal closes the note at its app.
+    /// Banner timeouts go through `expire_banners` instead.
     pub fn remove(&mut self, id: u32, reason: Reason) {
-        let on_screen = self.take(id);
-        // (Its entry whether it's open at its app or not: one whose app
-        // has quit, as Screenshot's does, has its banner go all the same.
-        // Looked for only among those open, it stayed "shown" for good,
-        // and came back on the screen at every start.)
-        let kept = self.history.newest(id).is_some();
-        if reason == Reason::Expired && kept {
-            if let Some(e) = self.history.newest_mut(id) {
-                e.shown = false;
-            }
-            // (Still open at its app: its sender is followed still, so
-            // that its going is known. Forgotten here, a note whose banner
-            // had timed out stayed open at an app that had quit, and its
-            // actions in the list went to nobody.)
-            self.publish(true);
+        if reason == Reason::Expired {
+            self.expire_banners(&[id]);
             return;
         }
+        let card = self.take_card(id);
+        if card.as_ref().is_some_and(|c| !c.saved) {
+            self.queue_closed(id, reason);
+            self.publish(false);
+            return;
+        }
+        let kept = self.history.newest(id).is_some();
         self.senders.remove(&id);
         if reason == Reason::Closed && self.history.newest(id).is_some_and(|e| e.live && !e.pinned) {
             let gone: Vec<Entry> = self.history.take_out(|_, e| e.id != id || !e.live).into_iter().map(|(_, e)| e).collect();
@@ -848,19 +941,23 @@ impl Notifications {
                 e.set_unread(false, now_secs());
             }
         }
-        if on_screen || kept {
+        if card.is_some() || kept {
             self.queue_closed(id, reason);
         }
         self.publish(kept);
     }
 
-    /// Take a card away (saying nothing); whether it was there.
+    /// Take down a banner or cancel its hold without telling the sender.
     fn take(&mut self, id: u32) -> bool {
-        // (One held after a put-away goes too: it never comes up.)
-        self.held.retain(|n| n.id != id);
-        let before = self.cards.len();
-        self.cards.retain(|c| c.note.id != id);
-        let was = self.cards.len() != before;
+        self.take_card(id).is_some()
+    }
+
+    fn take_card(&mut self, id: u32) -> Option<Card> {
+        let shown = self.cards.iter().position(|c| c.note.id == id);
+        let card = match shown {
+            Some(at) => Some(self.cards.remove(at)),
+            None => self.held.iter().position(|c| c.note.id == id).map(|at| self.held.remove(at)),
+        };
         if self.hovered == Some(id) {
             self.hovered = None;
         }
@@ -869,13 +966,13 @@ impl Notifications {
         // banners are drawn without it and that drawing is shown: waited
         // for, so that a put-away asked meanwhile waits too; and the
         // surface, if it was the last, closes only then, `shown`.)
-        if was {
+        if shown.is_some() {
             self.wait_for_screen(None);
         } else if self.cards.is_empty() {
             self.close_if_empty();
         }
         self.changed();
-        was
+        card
     }
 
     /// Wait for the screen to show the banners as they are now, then
@@ -950,9 +1047,7 @@ impl Notifications {
     fn expire(&mut self) {
         let now = Instant::now();
         let gone: Vec<u32> = self.cards.iter().take(self.fits).filter(|c| c.until.is_some_and(|u| u <= now) && !self.held(c)).map(|c| c.note.id).collect();
-        for id in gone {
-            self.remove(id, Reason::Expired);
-        }
+        self.expire_banners(&gone);
         // The next to go, checked for then. (Not one being used: its time
         // past, it was looked for again every 20 ms while the pointer
         // rested on it.)
@@ -1028,8 +1123,12 @@ impl Notifications {
     pub fn dropped(&mut self, id: u32) {
         self.dragging = None;
         self.hovered = None;
-        self.history.set_read(id, true);
-        self.seen(&[id]);
+        if self.unsaved_banner(id) {
+            self.remove(id, Reason::Dismissed);
+        } else {
+            self.history.set_read(id, true);
+            self.seen(&[id]);
+        }
     }
 
     /// Whether note `id` is open at its app: what it sent is still on
@@ -1038,7 +1137,8 @@ impl Notifications {
     /// it); one that isn't kept, while what sent it is followed.
     fn open_at_app(&self, id: u32) -> bool {
         let gtk = || self.bus.lock().unwrap().as_ref().is_some_and(|b| b.has_gtk(id));
-        open_at(self.history.newest(id).map(|e| e.live), self.senders.contains_key(&id), gtk)
+        let entry = if self.unsaved_banner(id) { None } else { self.history.newest(id) };
+        open_at(entry.map(|e| e.live), self.senders.contains_key(&id), gtk)
     }
 
     /// What note `id`'s action `key` runs of its own, whatever its app
@@ -1089,30 +1189,11 @@ impl Notifications {
         // (Those waiting already go as if shown and put away. One with no
         // close box stays, held or shown: only its sender takes it down,
         // and the session's notice holds the act's Cancel.)
-        let put = |n: &Note| of_app(n.desktop_entry.as_deref()) && !n.no_close;
-        let held: Vec<u32> = self.held.iter().filter(|n| put(n)).map(|n| n.id).collect();
-        self.held.retain(|n| !put(n));
-        let ids: Vec<u32> = self.cards.iter().filter(|c| put(&c.note)).map(|c| c.note.id).collect();
-        // (Nothing of it on the screen, and nothing gone from it that may
-        // still be there: nothing to wait for.)
-        if ids.is_empty() && held.is_empty() && self.away.is_empty() {
+        let ids: Vec<_> = self.cards.iter().chain(&self.held).filter(|c| of_app(c.note.desktop_entry.as_deref()) && !c.note.no_close).map(|c| c.note.id).collect();
+        self.expire_banners(&ids);
+        if ids.is_empty() && self.away.is_empty() {
             let _ = done.send(());
             return;
-        }
-        let mut kept = false;
-        for &id in ids.iter().chain(&held) {
-            self.take(id);
-            match self.history.newest_mut(id) {
-                Some(e) => {
-                    e.shown = false;
-                    kept = true;
-                }
-                // (One not kept goes as its time running out would have it.)
-                None => self.queue_closed(id, Reason::Expired),
-            }
-        }
-        if !ids.is_empty() || !held.is_empty() {
-            self.publish(kept);
         }
         self.wait_for_screen(Some(done));
     }
@@ -1121,9 +1202,7 @@ impl Notifications {
     /// holds that are over, let go of.
     fn release_held(&mut self) {
         let ready = release(&mut self.holds, &mut self.held, Instant::now());
-        for note in ready {
-            self.add_card(note);
-        }
+        self.resume_banners(ready);
     }
 
     /// The banners' surface closed if nothing is on it and nothing waits
@@ -1139,6 +1218,7 @@ impl Notifications {
     /// first, so it may bring its window forward. The card goes at once;
     /// the app hears it closed after the action.
     pub fn invoke(&mut self, from: Option<&WindowCx>, id: u32, key: String) {
+        let saved = !self.unsaved_banner(id);
         let resident = self.cards.iter().any(|c| c.note.id == id && c.note.resident);
         match dispatch(self.open_at_app(id), self.runs_own(id, &key).is_some()) {
             // An action that runs something of its own (`x-olo-runs`: a
@@ -1156,7 +1236,7 @@ impl Notifications {
                     raise_app(entry.as_deref(), &app);
                 }
                 let live = self.open_at_app(id);
-                if let Some(e) = self.history.newest_mut(id) {
+                if saved && let Some(e) = self.history.newest_mut(id) {
                     if e.unread {
                         e.set_unread(false, now_secs());
                     }
@@ -1171,7 +1251,7 @@ impl Notifications {
                     }
                     self.take(id);
                 }
-                self.publish(true);
+                self.publish(saved);
                 self.changed();
                 return;
             }
@@ -1193,14 +1273,14 @@ impl Notifications {
                     }
                     None => {}
                 }
-                if let Some(e) = self.history.newest_mut(id) {
+                if saved && let Some(e) = self.history.newest_mut(id) {
                     if e.unread {
                         e.set_unread(false, now_secs());
                     }
                     e.shown = false;
                 }
                 self.take(id);
-                self.publish(true);
+                self.publish(saved);
                 self.changed();
                 return;
             }
@@ -1233,7 +1313,7 @@ impl Notifications {
             }
             None => self.send(pending, None),
         }
-        if let Some(e) = self.history.newest_mut(id) {
+        if saved && let Some(e) = self.history.newest_mut(id) {
             if e.unread {
                 e.set_unread(false, now_secs());
             }
@@ -1245,7 +1325,7 @@ impl Notifications {
         if !resident {
             self.take(id);
         }
-        self.publish(true);
+        self.publish(saved);
         self.changed();
     }
 
@@ -1318,7 +1398,8 @@ impl Notifications {
         for &id in ids {
             // (Open at its app or not: a dropped screenshot's, its
             // program gone, leaves the screen as well.)
-            if self.take(id)
+            if !self.unsaved_banner(id)
+                && self.take(id)
                 && let Some(e) = self.history.newest_mut(id)
             {
                 e.shown = false;
@@ -1401,6 +1482,7 @@ impl Notifications {
                     raise_app(e.desktop_entry.as_deref(), &e.app);
                 }
             }
+            Control::Dismiss(id) if self.unsaved_banner(id) && self.history.newest(id).is_some() => self.clear_entry(id),
             Control::Dismiss(id) => self.clear(id),
             Control::ClearHistory => self.clear_history(),
             Control::ShowHistory => self.open_history(),
@@ -1420,7 +1502,7 @@ impl Notifications {
         let Some(e) = self.history.newest_mut(id) else { return };
         e.pinned = on;
         let mut again = None;
-        if let Some(c) = self.cards.iter_mut().find(|c| c.note.id == id) {
+        if let Some(c) = self.cards.iter_mut().find(|c| c.note.id == id && c.saved) {
             c.until = if on { None } else { c.note.timeout.map(|t| Instant::now() + t) };
             again = c.until;
         }
@@ -1438,7 +1520,9 @@ impl Notifications {
         let Some(e) = self.history.newest_mut(id) else { return };
         e.snoozed_until = Some(until);
         e.shown = false;
-        self.take(id);
+        if !self.unsaved_banner(id) {
+            self.take(id);
+        }
         if self.selected_is(id) {
             self.view.selected = None;
         }
@@ -1469,15 +1553,16 @@ impl Notifications {
         let quiet = self.quiet();
         let (never, time) = (self.settings.seconds == 0, self.banner_time());
         for id in due {
+            let replaced = self.unsaved_banner(id);
             let Some(e) = self.history.newest_mut(id) else { continue };
             e.snoozed_until = None;
             e.set_unread(true, now);
             e.time = now;
-            let banner = self.settings.app_via(&e.app, e.via.as_deref()).banners && !quiet && !never;
+            let banner = !replaced && self.settings.app_via(&e.app, e.via.as_deref()).banners && !quiet && !never && !waits_out_recording(self.recording, e.desktop_entry.as_deref());
             e.shown = banner;
             let note = e.to_note(Some(time));
             if banner {
-                self.add_card(note);
+                self.add_card(Card::new(note, true));
             }
         }
         self.publish(true);
@@ -1518,10 +1603,11 @@ impl Notifications {
             return (Vec::new(), String::new(), None);
         };
         for &id in &cleared {
-            self.senders.remove(&id);
-            let on_screen = self.take(id);
-            if on_screen || live_ids.contains(&id) {
-                self.queue_closed(id, Reason::Dismissed);
+            if !self.unsaved_banner(id) {
+                self.senders.remove(&id);
+                if self.take(id) || live_ids.contains(&id) {
+                    self.queue_closed(id, Reason::Dismissed);
+                }
             }
             if self.selected_is(id) {
                 self.view.selected = None;
@@ -1591,7 +1677,6 @@ impl Notifications {
         // Do Not Disturb may have begun or ended (a share or a recording
         // too): known before anything comes up.
         self.refresh_settings();
-        self.refresh_sharing();
         // (Banners held after a put-away, their hold over: on the screen.)
         self.release_held();
         self.wake_snoozed();
@@ -1902,6 +1987,10 @@ pub fn run_what(desktop_entry: Option<&str>, show: &[String]) -> bool {
         return false;
     }
     let Some(program) = own_program(desktop_entry).filter(|_| !show.is_empty()) else { return false };
+    #[cfg(test)]
+    if let Some(started) = tests::STARTED.get() {
+        return started.send((program, show.to_vec())).is_ok();
+    }
     let program = olo_xdg::find_program(program).map_or_else(|| program.into(), std::path::PathBuf::into_os_string);
     let argv: Vec<std::ffi::OsString> = std::iter::once(program).chain(show.iter().map(Into::into)).collect();
     match olo_xdg::open::spawn(&argv) {
@@ -1971,6 +2060,7 @@ fn put_card(cards: &mut Vec<Card>, card: Card) {
     };
     let old = &mut cards[at];
     let moves = card.note.own && !old.note.own;
+    old.saved = card.saved;
     old.note = card.note;
     old.until = card.until;
     old.picture = card.picture;
@@ -1994,18 +2084,17 @@ fn waits_out_recording(recording: bool, desktop_entry: Option<&str>) -> bool {
 /// (`Note::unfinished`) goes now: it would come up after the hold with
 /// nobody to take it down. The rest come up no longer open at their app
 /// (`Note::no_longer_open`).
-fn left_by_sender(held: &mut Vec<Note>, ids: &[u32]) {
-    held.retain(|n| !(ids.contains(&n.id) && n.unfinished()));
-    for note in held.iter_mut().filter(|n| ids.contains(&n.id)) {
-        note.no_longer_open();
+fn left_by_sender(held: &mut Vec<Card>, ids: &[u32]) {
+    held.retain(|c| !(ids.contains(&c.note.id) && c.note.unfinished()));
+    for card in held.iter_mut().filter(|c| ids.contains(&c.note.id)) {
+        card.note.no_longer_open();
     }
 }
 
-/// Holds after a put-away (`HOLD`) that are over at `now` let go of, and
-/// the banners `held` that no hold keeps now, taken out to be shown.
-fn release(holds: &mut HashMap<String, Instant>, held: &mut Vec<Note>, now: Instant) -> Vec<Note> {
+/// Return the cards whose PutAway holds have ended.
+fn release(holds: &mut HashMap<String, Instant>, held: &mut Vec<Card>, now: Instant) -> Vec<Card> {
     holds.retain(|_, until| *until > now);
-    let (still, ready) = std::mem::take(held).into_iter().partition(|n| n.desktop_entry.as_deref().is_some_and(|e| holds.contains_key(e.trim_end_matches(".desktop"))));
+    let (still, ready) = std::mem::take(held).into_iter().partition(|c| c.note.desktop_entry.as_deref().is_some_and(|e| holds.contains_key(e.trim_end_matches(".desktop"))));
     *held = still;
     ready
 }
@@ -2025,9 +2114,9 @@ pub struct ScreenNow {
 
 impl ScreenNow {
     /// The screen counts as shared while the portal shares any of it, and
-    /// while anything is shown live on an AirPlay receiver (Show on
-    /// AirPlay): a display shown on a room's TV has the banners in it. As
-    /// with the portal's shares, a window shown alone counts too. A film
+    /// while anything is shown live on an AirPlay receiver or a Chromecast
+    /// (Show on TV): a display shown on a room's TV has the banners in it.
+    /// As with the portal's shares, a window shown alone counts too. A film
     /// played on a receiver doesn't.
     pub fn read() -> ScreenNow {
         let going = olo_protocol::recording::going_on(&olo_protocol::recording::this_display());
@@ -2037,6 +2126,95 @@ impl ScreenNow {
 }
 
 pub type SharedScreen = Arc<Mutex<ScreenNow>>;
+
+struct ScreenWatch {
+    watch: Option<Watch>,
+    paths: [std::path::PathBuf; 3],
+    proxy: olo_kit::Proxy,
+    refresh: Arc<dyn Fn() + Send + Sync>,
+    warned: bool,
+}
+
+impl ScreenWatch {
+    // Hand off the watch only after the minute thread has started.
+    // If the system refuses the thread, the looper keeps it until retry.
+    fn start(self, spawn: impl FnOnce(std::sync::mpsc::Receiver<Self>) -> std::io::Result<()>, retry: impl FnOnce(Self)) {
+        let (send, receive) = std::sync::mpsc::channel();
+        match spawn(receive) {
+            Ok(()) => {
+                let _ = send.send(self);
+            }
+            Err(error) => {
+                tracing::warn!("notifications: cannot start the minute thread, retrying in five seconds: {error}");
+                retry(self);
+            }
+        }
+    }
+
+    fn covered(&self) -> bool {
+        self.watch.as_ref().is_some_and(|w| self.paths.iter().all(|p| w.covers(p)))
+    }
+
+    fn install(&mut self) {
+        let refresh = self.refresh.clone();
+        let proxy = self.proxy.clone();
+        self.watch = olo_kit_base::watch::watch(self.paths.clone(), move |_| {
+            refresh();
+            proxy.send(Msg::Tick);
+        });
+        let incomplete = !self.covered();
+        if incomplete && !self.warned {
+            tracing::warn!("notifications: cannot watch all screen sharing and recording files, checking again each minute");
+        }
+        self.warned = incomplete;
+    }
+
+    // Run on the minute thread. Install before reading so a change during
+    // the read reaches us as soon as the watch works again.
+    fn minute(&mut self) {
+        if !self.covered() {
+            self.install();
+            (self.refresh)();
+        }
+        self.proxy.send(Msg::Tick);
+    }
+}
+
+fn start_minutes(screen: ScreenWatch, looper: &mut olo_kit::app_kit::Looper) {
+    screen.start(
+        |receive| {
+            std::thread::Builder::new()
+                .name("notifications-minute".into())
+                .spawn(move || {
+                    let Ok(mut screen) = receive.recv() else { return };
+                    loop {
+                        std::thread::sleep(to_next_minute());
+                        screen.minute();
+                    }
+                })
+                .map(drop)
+        },
+        |screen| {
+            looper.after(Duration::from_secs(5), move |looper| start_minutes(screen, looper));
+        },
+    );
+}
+
+/// The watcher and the bus read and publish in order. The UI only takes the
+/// snapshot lock, so it never waits for either thread to read the files.
+fn watch_screen(screen: SharedScreen, proxy: olo_kit::Proxy, read: impl FnMut() -> ScreenNow + Send + 'static) -> ScreenWatch {
+    let reader = Mutex::new(read);
+    let refresh = Arc::new(move || {
+        let mut read = reader.lock().unwrap();
+        let now = read();
+        *screen.lock().unwrap() = now;
+    });
+    let paths = [olo_protocol::sharing::SharingState::path(), olo_protocol::recording::path_for(&olo_protocol::recording::this_display()), olo_protocol::airplay::dir()];
+    let mut screen = ScreenWatch { watch: None, paths, proxy, refresh, warned: false };
+    screen.install();
+    (screen.refresh)();
+    screen
+}
 
 /// How long a window is in front before the person is taken to have
 /// gone to it: passing over it on the way to another (the window
@@ -2309,32 +2487,20 @@ fn main() -> std::process::ExitCode {
         startup::at_start();
         let proxy = olo_kit::proxy();
         let _ = REFRESH.set(proxy.clone());
-        let bus = Arc::new(Mutex::new(None));
-        let snapshot = Arc::new(Mutex::new(String::new()));
-        let (history, mut archive) = History::load_pair(Some(History::path()), Some(History::archive_path()));
-        if archive.prune_archive(now_secs()) {
-            archive.save();
-        }
-        History::sweep_pictures(&[&history, &archive]);
-        // (Past the archive's too: an id names one notification, there or here.)
-        let first = history.entries.iter().chain(archive.entries.iter()).map(|e| e.id).max().unwrap_or(0).wrapping_add(1).max(1);
-        let archived_snapshot = Arc::new(Mutex::new(serde_json::json!({ "archived": &*archive.entries }).to_string()));
-        let next_id = Arc::new(std::sync::atomic::AtomicU32::new(first));
-        let bus_ids = next_id.clone();
-        warm_app_icons(history.entries.iter().map(|e| (e.desktop_entry.clone(), e.app.clone())).collect(), || {});
-        // Whether the screen is shared or recorded, read here once and
-        // then off the UI's thread (`ScreenNow`).
-        let screen: SharedScreen = Arc::new(Mutex::new(ScreenNow::read()));
+        let mut n = Notifications::load(proxy.clone());
+        warm_app_icons(n.history.entries.iter().map(|e| (e.desktop_entry.clone(), e.app.clone())).collect(), || {});
+        let screen = watch_screen(n.screen.clone(), proxy.clone(), ScreenNow::read);
+        let refresh_screen = screen.refresh.clone();
         // Another notification service may have the name (a desktop
         // started before ours): wait for it to go rather than take it.
-        let (slot, to_ui, shared) = (bus.clone(), proxy.clone(), (snapshot.clone(), archived_snapshot.clone()));
-        let bus_screen = screen.clone();
+        let (slot, to_ui, shared) = (n.bus.clone(), proxy.clone(), (n.snapshot.clone(), n.archived_snapshot.clone()));
+        let bus_ids = n.next_id.clone();
         std::thread::Builder::new()
             .name("notifications-bus".into())
             .spawn(move || {
                 let mut said = false;
                 loop {
-                    let (to_ui, screen) = (to_ui.clone(), bus_screen.clone());
+                    let (to_ui, refresh_screen) = (to_ui.clone(), refresh_screen.clone());
                     match Bus::serve(address.as_deref(), bus_ids.clone(), shared.clone(), move |m| {
                         if let In::Show(n) = &m {
                             // Its app's icons, by the time it shows.
@@ -2343,7 +2509,7 @@ fn main() -> std::process::ExitCode {
                             // here on the bus's thread: a recording's own,
                             // sent as it ended, came before the watcher's
                             // word that it had.)
-                            *screen.lock().unwrap() = ScreenNow::read();
+                            refresh_screen();
                         }
                         to_ui.send(Msg::In(m))
                     }) {
@@ -2361,10 +2527,6 @@ fn main() -> std::process::ExitCode {
                 }
             })
             .expect("spawn");
-        // The settings change when Preferences or Deskbar write them, and
-        // a share or a recording starting or ending is news too: all
-        // watched (nothing read while nothing changes).
-        let mut watches = Vec::new();
         let path = olo_protocol::notifications::Attention::path();
         let attention = {
             let proxy = proxy.clone();
@@ -2376,80 +2538,21 @@ fn main() -> std::process::ExitCode {
             }
         };
         let initial = attention.clone();
-        watches.extend(olo_kit_base::watch::watch([path], move |_| attention()));
+        n.watches.extend(olo_kit_base::watch::watch([path], move |_| attention()));
         initial();
         follow_visits(proxy.clone());
         follow_deskbar(proxy.clone());
         let ticker = proxy.clone();
-        watches.extend(olo_kit_base::watch::watch([NotificationSettings::path()], move |_| ticker.send(Msg::Tick)));
-        // (A share, a recording or a show on AirPlay begun or ended: read
-        // on the watcher's thread, never the UI's, which is told to look.
-        // Each AirPlay play has a file of its own in its folder.)
-        for path in [olo_protocol::sharing::SharingState::path(), olo_protocol::recording::path_for(&olo_protocol::recording::this_display()), olo_protocol::airplay::dir()] {
-            let (ticker, screen) = (proxy.clone(), screen.clone());
-            watches.extend(olo_kit_base::watch::watch([path], move |_| {
-                *screen.lock().unwrap() = ScreenNow::read();
-                ticker.send(Msg::Tick);
-            }));
-        }
+        n.watches.extend(olo_kit_base::watch::watch([NotificationSettings::path()], move |_| ticker.send(Msg::Tick)));
         let shared: Shared = Arc::new_cyclic(|me| {
-            Mutex::new(Notifications {
-                next_id,
-                bus,
-                me: me.clone(),
-                dirty: false,
-                win: None,
-                away: HashMap::new(),
-                next_away: 0,
-                away_timer: false,
-                holds: HashMap::new(),
-                held: Vec::new(),
-                cards: Vec::new(),
-                fits: SHOWN,
-                hovered: None,
-                dragging: None,
-                expiry: None,
-                pending: HashMap::new(),
-                next_tag: 0,
-                proxy: proxy.clone(),
-                settings: NotificationSettings::default(),
-                settings_read: None,
-                deskbar: Default::default(),
-                history,
-                waiting: waiting::WaitingApps::load(Some(waiting::WaitingApps::path())),
-                senders: HashMap::new(),
-                gens: HashMap::new(),
-                archive,
-                history_win: None,
-                view: history::HistoryState::default(),
-                snapshot,
-                archived_snapshot,
-                told: None,
-                sharing: false,
-                recording: false,
-                screen: screen.clone(),
-                in_front: None,
-                _watches: watches,
-                steps: Default::default(),
-                batch_prefix: generate_batch_prefix(),
-                next_batch_seq: 0,
-                clear_batches: VecDeque::new(),
-                pending_closes: Vec::new(),
-            })
+            n.me = me.clone();
+            Mutex::new(n)
         });
         with(&shared, |n| {
-            n.refresh_sharing();
             n.refresh_settings();
             n.fade_out();
-            // Snoozed ones back on time.
             n.wake_snoozed();
-            // The banners that were on screen to stay before a restart (an
-            // upgrade) are again: the pinned ones, and those with no time
-            // of their own (urgent, an error, sticky) not yet dealt with.
-            let pinned: Vec<Note> = n.history.entries.iter().filter(|e| e.shown).map(|e| e.to_note((!e.stays).then(|| n.banner_time()))).collect();
-            for note in pinned {
-                n.add_card(note);
-            }
+            n.restore_banners();
             let now = now_secs();
             for until in n.history.entries.iter().filter_map(|e| e.snoozed_until).collect::<Vec<_>>() {
                 n.tick_after(Duration::from_secs(until.saturating_sub(now)));
@@ -2458,13 +2561,7 @@ fn main() -> std::process::ExitCode {
         });
         // A scheduled Do Not Disturb begins and ends on the minute, and
         // the history's times and fading move on: a tick each minute.
-        let minutes = proxy.clone();
-        let _ = std::thread::Builder::new().name("notifications-minute".into()).stack_size(64 * 1024).spawn(move || {
-            loop {
-                std::thread::sleep(to_next_minute());
-                minutes.send(Msg::Tick);
-            }
-        });
+        start_minutes(screen, app.looper());
         let messages = shared.clone();
         olo_kit::message_handler(app, move |message, _| {
             if let Ok(msg) = message.downcast::<Msg>() {
@@ -2653,6 +2750,404 @@ mod tests {
         Entry { id, app: "Rex".into(), summary: format!("Note {id}"), unread: true, live: true, shown: true, time, ..Default::default() }
     }
 
+    // The service reads settings and writes Deskbar's state in the session's folders.
+    fn with_banners(test: impl FnOnce(&mut Notifications)) {
+        const CHILD: &str = "OLO_TEST_BANNERS";
+        if std::env::var_os(CHILD).is_none() {
+            let dir = test_dir::new("banners-");
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env_clear()
+                .env(CHILD, "1")
+                .env("HOME", dir.path())
+                .env("XDG_RUNTIME_DIR", dir.path())
+                .env("TMPDIR", dir.path())
+                .spawn()
+                .unwrap();
+            assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(75)).success());
+            return;
+        }
+        let mut n = Notifications::load(olo_kit::Proxy::new(|_| {}));
+        test(&mut n);
+        olo_kit::store::flush();
+    }
+
+    #[test]
+    fn sharing_quiet_follows_a_share_started_during_the_initial_read() {
+        use olo_protocol::sharing::{Share, SharingState};
+        with_banners(|n| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let proxy = olo_kit::Proxy::new(move |_| {
+                let _ = tx.send(());
+            });
+            let mut first = true;
+            let screen = watch_screen(n.screen.clone(), proxy, move || {
+                let now = ScreenNow::read();
+                if std::mem::take(&mut first) {
+                    SharingState { pid: std::process::id(), shares: vec![Share::default()] }.save().unwrap();
+                }
+                now
+            });
+            rx.recv_timeout(Duration::from_secs(30)).expect("the share started during the first read");
+            n.tick();
+            assert!(n.quiet());
+            SharingState::default().save().unwrap();
+            (screen.refresh)();
+            n.show(unread(1, 1).to_note(None));
+            assert_eq!(n.cards.len(), 1, "the share ended before the next note arrived");
+        });
+    }
+
+    #[test]
+    fn a_failed_minute_spawn_keeps_the_watch_until_retry() {
+        use olo_protocol::sharing::{Share, SharingState};
+        with_banners(|n| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let proxy = olo_kit::Proxy::new(move |_| {
+                let _ = tx.send(());
+            });
+            let screen = watch_screen(n.screen.clone(), proxy, ScreenNow::read);
+            let mut retry = None;
+            screen.start(|_| Err(std::io::Error::other("no thread available")), |screen| retry = Some(screen));
+            SharingState { pid: std::process::id(), shares: vec![Share::default()] }.save().unwrap();
+            rx.recv_timeout(Duration::from_secs(30)).expect("watch during retry");
+            n.tick();
+            assert!(n.quiet());
+            let mut worker = None;
+            retry.unwrap().start(
+                |rx| {
+                    worker = Some(rx);
+                    Ok(())
+                },
+                |_| panic!("retry failed"),
+            );
+            assert!(worker.unwrap().recv_timeout(Duration::from_secs(30)).unwrap().covered());
+        });
+    }
+
+    #[test]
+    fn a_minute_tick_recovers_screen_changes_without_a_working_watch() {
+        use olo_protocol::sharing::{Share, SharingState};
+        with_banners(|n| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let proxy = olo_kit::Proxy::new(move |m| {
+                let _ = tx.send(m);
+            });
+            let mut screen = watch_screen(n.screen.clone(), proxy, ScreenNow::read);
+            let path = SharingState::path();
+            for shared in [true, false] {
+                if shared {
+                    screen.watch.take();
+                } else {
+                    screen.watch.as_ref().unwrap().remove([path.clone()]);
+                }
+                SharingState { pid: std::process::id(), shares: if shared { vec![Share::default()] } else { vec![] } }.save().unwrap();
+                screen.minute();
+                n.message(*rx.recv_timeout(Duration::from_secs(30)).expect("minute tick").downcast::<Msg>().unwrap());
+                assert_eq!(n.quiet(), shared, "the minute tick used stale sharing state");
+                assert!(screen.covered(), "the share has no watch after recovery");
+            }
+        });
+    }
+
+    #[test]
+    fn sharing_quiet_keeps_restored_pins_and_sticky_notes_in_history() {
+        with_banners(|n| {
+            n.history.put(Entry { pinned: true, ..unread(1, 1) });
+            n.history.put(Entry { stays: true, urgent: true, ..unread(2, 2) });
+            n.history.save();
+            store::flush_writes();
+            n.history = History::load(Some(History::path()));
+            n.screen.lock().unwrap().shared = true;
+            n.tick();
+            assert_eq!(n.history.entries.iter().filter(|e| e.shown).count(), 2);
+            n.restore_banners();
+            n.publish(false);
+            assert!(n.cards.is_empty(), "a banner came back over a shared screen");
+            store::flush_writes();
+            let saved = History::load(Some(History::path()));
+            assert_eq!(saved.unread(), 2);
+            assert!(saved.newest(1).unwrap().pinned);
+            assert!(saved.entries.iter().all(|e| !e.shown), "a later restart would bring a banner back");
+        });
+    }
+
+    #[test]
+    fn sharing_quiet_applies_when_put_away_releases_a_banner() {
+        with_banners(|n| {
+            let note = |id| Entry { desktop_entry: Some("notes".into()), ..unread(id, 1) }.to_note(None);
+            n.holds.insert("notes".into(), Instant::now() + Duration::from_secs(3600));
+            n.show(note(1));
+            n.show(Note { transient: true, ..note(2) });
+            assert_eq!(n.held.len(), 2);
+            n.screen.lock().unwrap().recording = true;
+            n.holds.insert("notes".into(), Instant::now());
+            n.tick();
+            assert!(n.cards.is_empty() && n.held.is_empty(), "a held banner appeared in the recording");
+            assert_eq!(n.pending_closes, [(2, None, Reason::Expired)]);
+            store::flush_writes();
+            let saved = History::load(Some(History::path()));
+            assert!(saved.newest(1).is_some_and(|e| e.unread && !e.shown));
+        });
+    }
+
+    fn replace_saved_banner(n: &mut Notifications, held: bool) {
+        let note = Entry { desktop_entry: Some("notes".into()), actions: vec![("default".into(), String::new())], ..unread(1, 1) }.to_note(None);
+        if held {
+            n.holds.insert("notes".into(), Instant::now() + Duration::from_secs(3600));
+        }
+        n.show(Note { sender: Some(":1.2".into()), generation: 1, ..note });
+        n.show(Note { transient: true, generation: 2, sender: Some(":1.2".into()), replaces: true, desktop_entry: Some("notes".into()), ..unread(1, 2).to_note(Some(Duration::from_secs(20))) });
+    }
+
+    fn expire_replacement(n: &mut Notifications) {
+        n.holds.clear();
+        n.release_held();
+        assert_eq!(n.cards.len(), 1, "the history operation took the replacement");
+        let card = &mut n.cards[0];
+        assert!(!card.saved && card.until.is_some());
+        assert_eq!(card.note.generation, 2);
+        card.until = Some(Instant::now());
+        n.fits = 1;
+        n.expire();
+        assert_eq!(n.pending_closes, [(1, Some(2), Reason::Expired)]);
+        n.pending_closes.clear();
+    }
+
+    #[test]
+    fn opening_history_leaves_a_transient_replacement_to_expire() {
+        with_banners(|n| {
+            for held in [false, true] {
+                replace_saved_banner(n, held);
+                if held {
+                    n.open_entry(None, 0, None);
+                } else {
+                    n.control(Control::Invoke(1, "default".into()));
+                }
+                assert!(!n.history.newest(1).unwrap().unread);
+                expire_replacement(n);
+            }
+        });
+    }
+
+    #[test]
+    fn reading_and_snoozing_history_leave_a_transient_replacement_alone() {
+        with_banners(|n| {
+            for held in [false, true] {
+                replace_saved_banner(n, held);
+                n.seen(&[1]);
+                expire_replacement(n);
+                replace_saved_banner(n, held);
+                n.snooze(1, now_secs() + 3600);
+                expire_replacement(n);
+                assert!(n.history.newest_mut(1).unwrap().snoozed_until.take().is_some());
+            }
+        });
+    }
+
+    #[test]
+    fn a_snooze_waking_from_history_cannot_replace_the_new_banner() {
+        with_banners(|n| {
+            for held in [false, true] {
+                replace_saved_banner(n, held);
+                n.snooze(1, now_secs());
+                n.wake_snoozed();
+                assert!(n.history.newest(1).is_some_and(|e| e.unread && !e.shown && !e.snoozed()));
+                expire_replacement(n);
+            }
+        });
+    }
+
+    #[test]
+    fn clearing_history_and_dismissing_a_replacement_are_separate() {
+        with_banners(|n| {
+            replace_saved_banner(n, false);
+            n.control(Control::Dismiss(1));
+            assert!(n.history.newest(1).is_none());
+            expire_replacement(n);
+            replace_saved_banner(n, true);
+            let uid = n.history.newest(1).unwrap().uid;
+            let (cleared, _, _) = n.clear_many(&[(1, uid)], true);
+            assert_eq!(cleared, [1]);
+            expire_replacement(n);
+            replace_saved_banner(n, false);
+            n.clear(1);
+            assert!(n.history.newest(1).is_some_and(|e| e.unread));
+            assert_eq!(n.pending_closes, [(1, Some(2), Reason::Dismissed)]);
+        });
+    }
+
+    #[test]
+    fn a_transient_replacement_does_not_display_the_saved_entries_pin() {
+        with_banners(|n| {
+            n.history.put(Entry { pinned: true, ..unread(1, 1) });
+            replace_saved_banner(n, false);
+            assert!(n.history.newest(1).unwrap().pinned);
+            assert_eq!(n.cards[0].pin(&n.history), None);
+            expire_replacement(n);
+        });
+    }
+
+    // Capture the validated command in this test's private process.
+    pub(super) static STARTED: std::sync::OnceLock<std::sync::mpsc::Sender<(&'static str, Vec<String>)>> = std::sync::OnceLock::new();
+
+    #[test]
+    fn a_retained_history_action_does_not_run_on_the_replacement() {
+        with_banners(|n| {
+            let (send, commands) = std::sync::mpsc::channel();
+            STARTED.set(send).unwrap();
+            let copy = |file: &str| vec!["--saved".to_owned(), "copy".into(), file.into(), "1-2-3".into()];
+            let screenshot = |file: &str, generation| {
+                let mut e = Entry { desktop_entry: Some("olo-screenshot".into()), ..unread(1, 1) };
+                e.actions.push(("copy".into(), "Copy".into()));
+                e.look.file = Some(file.into());
+                e.look.file_id = olo_protocol::notifications::FileId::parse("1-2-3");
+                e.runs.push(("copy".into(), copy(file)));
+                Note { sender: Some(":1.2".into()), generation, transient: generation == 2, replaces: generation == 2, ..e.to_note(Some(Duration::from_secs(20))) }
+            };
+            for held in [false, true] {
+                if held {
+                    n.holds.insert("olo-screenshot".into(), Instant::now() + Duration::from_secs(3600));
+                }
+                n.show(screenshot("/old.png", 1));
+                n.show(screenshot("/new.png", 2));
+                n.control(Control::Invoke(1, "copy".into()));
+                assert_eq!(commands.try_iter().collect::<Vec<_>>(), [("olo-screenshot", copy("/old.png"))]);
+                assert!(!n.history.newest(1).unwrap().unread);
+                expire_replacement(n);
+            }
+        });
+    }
+
+    #[test]
+    fn pinning_history_never_extends_an_unsaved_banner() {
+        with_banners(|n| {
+            replace_saved_banner(n, false);
+            n.set_pinned(1, true);
+            assert!(n.history.newest(1).unwrap().pinned);
+            expire_replacement(n);
+        });
+    }
+
+    #[test]
+    fn sharing_expires_only_the_unsaved_generation_of_a_held_note() {
+        with_banners(|n| {
+            let note = |id, generation, transient| Note {
+                sender: Some(":1.2".into()),
+                generation,
+                replaces: generation > 1,
+                transient,
+                ..Entry { desktop_entry: Some("notes".into()), ..unread(id, 1) }.to_note(None)
+            };
+            n.holds.insert("notes".into(), Instant::now() + Duration::from_secs(3600));
+            n.show(note(1, 1, false));
+            n.show(note(1, 2, true));
+            n.show(note(2, 1, true));
+            n.show(note(2, 2, false));
+            n.show(note(3, 1, false));
+            // History was off only when the replacement arrived.
+            let mut settings = NotificationSettings::default();
+            settings.apps.entry("Rex".into()).or_default().history = false;
+            settings.save().unwrap();
+            n.show(note(3, 2, false));
+            std::fs::remove_file(NotificationSettings::path()).unwrap();
+            n.screen.lock().unwrap().shared = true;
+            n.holds.clear();
+            n.tick();
+            assert_eq!(n.pending_closes, [(1, Some(2), Reason::Expired), (3, Some(2), Reason::Expired)]);
+            assert!(!n.open_at_app(1) && n.open_at_app(2));
+            store::flush_writes();
+            let saved = History::load(Some(History::path()));
+            assert_eq!(saved.unread(), 3);
+            assert!(saved.entries.iter().all(|e| !e.shown));
+        });
+    }
+
+    #[test]
+    fn a_replacement_during_a_share_retires_the_held_banner() {
+        with_banners(|n| {
+            let note = |id| Entry { desktop_entry: Some("notes".into()), ..unread(id, 1) }.to_note(None);
+            n.holds.insert("notes".into(), Instant::now() + Duration::from_secs(3600));
+            n.show(Note { transient: true, ..note(1) });
+            n.show(Note { transient: true, ..note(2) });
+            n.screen.lock().unwrap().shared = true;
+            n.show(Note { replaces: true, transient: true, ..note(1) });
+            n.holds.clear();
+            n.tick();
+            assert_eq!(n.pending_closes, [(1, None, Reason::Dismissed), (2, None, Reason::Expired)]);
+            n.screen.lock().unwrap().shared = false;
+            n.holds.insert("notes".into(), Instant::now() + Duration::from_secs(3600));
+            n.show(Note { transient: true, ..note(3) });
+            n.screen.lock().unwrap().shared = true;
+            n.show(Note { replaces: true, summary: "New".into(), ..note(3) });
+            n.screen.lock().unwrap().shared = false;
+            n.holds.clear();
+            n.tick();
+            assert!(n.cards.is_empty(), "the superseded banner came back when sharing ended");
+            assert!(n.history.newest(3).is_some_and(|e| e.summary == "New" && !e.shown));
+        });
+    }
+
+    #[test]
+    fn a_recording_reservation_keeps_restored_and_held_screenshot_pins_off_screen_after_restart() {
+        with_banners(|n| {
+            let shot = |id| Entry { desktop_entry: Some("olo-screenshot.desktop".into()), pinned: true, ..unread(id, 1) };
+            n.history.put(shot(1));
+            n.history.save();
+            store::flush_writes();
+            n.history = History::load(Some(History::path()));
+            n.screen.lock().unwrap().reserved = true;
+            n.tick();
+            n.restore_banners();
+            n.publish(false);
+            store::flush_writes();
+            let saved = History::load(Some(History::path()));
+            assert!(saved.newest(1).is_some_and(|e| e.pinned && e.unread && !e.shown));
+            n.screen.lock().unwrap().reserved = false;
+            n.holds.insert("olo-screenshot".into(), Instant::now() + Duration::from_secs(3600));
+            n.show(shot(2).to_note(None));
+            n.set_pinned(2, true);
+            n.screen.lock().unwrap().reserved = true;
+            n.holds.clear();
+            n.tick();
+            assert!(n.cards.is_empty() && n.pending_closes.is_empty());
+            store::flush_writes();
+            let saved = History::load(Some(History::path()));
+            assert!(saved.newest(2).is_some_and(|e| e.pinned && e.unread && !e.shown));
+        });
+    }
+
+    #[test]
+    fn a_recording_reservation_expires_visible_and_held_transient_screenshots() {
+        with_banners(|n| {
+            let shot = |id| Note { transient: true, desktop_entry: Some("olo-screenshot".into()), ..unread(id, 1).to_note(None) };
+            n.show(shot(1));
+            n.holds.insert("olo-screenshot".into(), Instant::now() + Duration::from_secs(3600));
+            n.show(shot(2));
+            n.screen.lock().unwrap().reserved = true;
+            n.holds.clear();
+            n.tick();
+            assert!(n.cards.is_empty() && !n.quiet());
+            assert_eq!(n.pending_closes, [(1, None, Reason::Expired), (2, None, Reason::Expired)]);
+        });
+    }
+
+    #[test]
+    fn enabling_sharing_quiet_mid_share_keeps_only_the_session_notice() {
+        with_banners(|n| {
+            NotificationSettings { while_sharing: false, ..Default::default() }.save().unwrap();
+            n.screen.lock().unwrap().shared = true;
+            n.show(Note { urgent: true, ..unread(1, 1).to_note(None) });
+            n.show(Note { own: true, transient: true, ..unread(2, 2).to_note(None) });
+            assert_eq!(n.cards.len(), 2);
+            // Restoring the default enables quiet without relying on the file timestamp changing.
+            std::fs::remove_file(NotificationSettings::path()).unwrap();
+            n.tick();
+            assert_eq!(n.cards.iter().map(|c| c.note.id).collect::<Vec<_>>(), [2]);
+            assert!(n.history.newest(1).is_some_and(|e| e.unread && e.live && !e.shown));
+        });
+    }
+
     /// How a chosen action is done: on a live note that says what a click shows (`x-olo-show`: Rex's,
     /// Calendar's, To-Do's, Terminal's) the click goes to its app, its activation token and its close with
     /// it, never started by the centre without them; only what a note runs of its own (`x-olo-runs`: a saved
@@ -2740,14 +3235,14 @@ mod tests {
         let now = Instant::now();
         let actions = || vec![("default".to_owned(), String::new()), ("later".to_owned(), "Later".to_owned())];
         let note = |id| Note { actions: actions(), ..Entry { desktop_entry: Some("test-app".into()), ..unread(id, 1) }.to_note(None) };
-        let ids = |notes: &[Note]| notes.iter().map(|n| n.id).collect::<Vec<_>>();
+        let ids = |cards: &[Card]| cards.iter().map(|c| c.note.id).collect::<Vec<_>>();
         let mut holds = HashMap::from([("test-app".to_owned(), now + HOLD)]);
-        let mut held = vec![Note { transient: true, no_close: true, ..note(1) }, note(2), note(3)];
+        let mut held = vec![Card::new(Note { transient: true, no_close: true, ..note(1) }, false), Card::new(note(2), true), Card::new(note(3), true)];
         left_by_sender(&mut held, &[1, 2]);
         assert!(release(&mut holds, &mut held, now).is_empty(), "let go of before the hold was over");
         let ready = release(&mut holds, &mut held, now + HOLD);
         assert_eq!(ids(&ready), [2, 3], "one with no close box came up after its sender left");
-        assert_eq!((ready[0].actions.clone(), ready[1].actions.clone()), (Vec::new(), actions()), "buttons left to reach a sender that left");
+        assert_eq!((ready[0].note.actions.clone(), ready[1].note.actions.clone()), (Vec::new(), actions()), "buttons left to reach a sender that left");
     }
 
     /// After a put-away an app's new banners wait out its hold, then come up (another app's don't wait); a
@@ -2757,9 +3252,9 @@ mod tests {
     fn held_banners_and_late_waits() {
         let now = Instant::now();
         let note = |id, entry: &str| Entry { desktop_entry: Some(entry.into()), ..unread(id, 1) }.to_note(None);
-        let ids = |notes: &[Note]| notes.iter().map(|n| n.id).collect::<Vec<_>>();
+        let ids = |cards: &[Card]| cards.iter().map(|c| c.note.id).collect::<Vec<_>>();
         let mut holds = HashMap::from([("olo-screenshot".to_owned(), now + HOLD)]);
-        let mut held = vec![note(1, "olo-screenshot.desktop"), note(2, "olo-mail")];
+        let mut held = vec![Card::new(note(1, "olo-screenshot.desktop"), true), Card::new(note(2, "olo-mail"), true)];
         let ready = release(&mut holds, &mut held, now);
         assert_eq!((ids(&ready), ids(&held)), (vec![2], vec![1]));
         let ready = release(&mut holds, &mut held, now + HOLD);
@@ -2782,7 +3277,7 @@ mod tests {
     /// show only the first that fit. Before, it kept its place behind them.
     #[test]
     fn a_card_that_becomes_olos_own_in_place_moves_ahead() {
-        let card = |id, own| Card { note: Note { own, ..unread(id, 1).to_note(None) }, until: None, picture: None, replying: false };
+        let card = |id, own| Card::new(Note { own, ..unread(id, 1).to_note(None) }, false);
         let mut cards = vec![card(1, false), card(2, false)];
         put_card(&mut cards, card(2, true));
         put_card(&mut cards, card(3, false));
@@ -3157,6 +3652,8 @@ mod tests {
             let play = |live: bool| olo_protocol::airplay::Playing {
                 pid: std::process::id(),
                 receiver: "Meeting Room".into(),
+                speaks: Default::default(),
+                receiver_id: String::new(),
                 title: if live { "Built-in Display" } else { "Holiday.mp4" }.into(),
                 path: None,
                 state: if live { "showing" } else { "playing" }.into(),

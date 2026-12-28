@@ -144,6 +144,7 @@ fn native_goal_pauses_a_nudge_without_swallowing_personal_mail() {
             place: None,
             about: None,
             files: Vec::new(),
+            reply_to: None,
         },
     );
     assert!(sent.ok, "{:?}", sent.error);

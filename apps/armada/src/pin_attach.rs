@@ -46,6 +46,9 @@ use crate::transfers::Clipboard;
 /// owner's folder: the app's own, never a daemon's.
 pub(super) const FILES_NOT_PUT: &str = "files_not_put";
 
+/// Names of a press's files, by the block each is for.
+pub(super) type FilesByBlock = std::collections::BTreeMap<String, Vec<String>>;
+
 /// What a person attached to one attach block, held for its pin and the owner it had.
 pub(crate) struct Held {
     owner: String,
@@ -384,10 +387,14 @@ impl ArmadaApp {
     /// Press `serial`'s end, for the blocks whose files went with it: sent, they are gone
     /// from them; not sent, they are back on them, before what was attached since, and why is
     /// said there (where the daemon kept the press as not given its agent, the pin's own
-    /// line says it). Whether it was said there.
-    pub(super) fn press_files_ended(&mut self, serial: u64, sent: &Result<(), Option<(String, String)>>, cx: &mut Cx<Self>) -> bool {
+    /// line says it), with those of its files that may still be in the owner's folder (`left`).
+    /// Whether it was said there.
+    pub(super) fn press_files_ended(&mut self, serial: u64, sent: &Result<(), Option<(String, String)>>, mut left: FilesByBlock, cx: &mut Cx<Self>) -> bool {
         let Some(pressed) = self.pins_pane.pressing.remove(&serial) else { return false };
+        // (Where any of its files may be on the host, no block says that nothing was sent.)
+        let nothing = left.values().all(Vec::is_empty);
         let mut said_there = false;
+        let mut stay = Vec::new();
         for (slot, pressed) in pressed {
             if self.pins_pane.going(&slot) == 0 {
                 self.pins_pane.attach_progress.remove(&slot);
@@ -395,40 +402,66 @@ impl ArmadaApp {
             if sent.is_ok() {
                 continue;
             }
+            let left = left.remove(&slot.block).and_then(|names| crate::transfers::left_said(&pressed.owner, &names));
             match self.pins_pane.attached.get_mut(&slot) {
                 Some(since) if since.owner == pressed.owner => since.files.give_back(pressed.files),
                 // (The pin is another's since, and has files for them: these were not.)
                 Some(since) => {
                     let said = olo_kit::tr!("What you attached to “{}” was taken off and sent to nobody: it is {}’s now.", since.title, since.owner);
-                    self.say(said, true, cx);
+                    self.say(left.iter().fold(said, |said, left| format!("{said} {left}")), true, cx);
                     continue;
                 }
                 None => {
                     self.pins_pane.attached.insert(slot.clone(), pressed);
                 }
             }
+            let mut said = None;
             if let Err(Some((code, why))) = sent
                 && code != olo_armada_proto::PIN_PRESS_NOT_SENT
             {
                 // (The app's own sentence, why a file wasn't put, whole after it; a host's
                 // refusal, its words, after a colon.)
-                let said = if code == FILES_NOT_PUT { olo_kit::tr!("Nothing was sent. {}", why) } else { olo_kit::tr!("Nothing was sent: {}", why.trim_end_matches('.')) };
-                self.pins_pane.attach_said.insert(slot, said);
+                let refused = why.trim_end_matches('.');
+                said = Some(match (code == FILES_NOT_PUT, &left) {
+                    (true, _) if nothing => olo_kit::tr!("Nothing was sent. {}", why),
+                    (true, None) => olo_kit::tr!("Not sent. {}", why),
+                    (true, Some(left)) => olo_kit::tr!("Not sent. {}", format!("{why} {left}")),
+                    (false, _) if nothing => olo_kit::tr!("Nothing was sent: {}", refused),
+                    (false, None) => olo_kit::tr!("Not sent: {}", refused),
+                    (false, Some(left)) => olo_kit::tr!("Not sent: {}", format!("{refused}. {left}")),
+                });
                 said_there = true;
             }
+            if let Some(said) = said.or_else(|| left.clone()) {
+                self.pins_pane.attach_said.insert(slot.clone(), said);
+            }
+            stay.extend(left.map(|left| (slot, left)));
         }
         // (Back on a pin that is another's now, or gone: emptied, said, sent to nobody.)
         self.attached_kept(cx);
+        // (What stays in a folder is said, though its block is gone.)
+        for (slot, left) in stay {
+            if !self.pins_pane.attach_said.contains_key(&slot) {
+                self.say(left, true, cx);
+            }
+        }
         cx.invalidate();
         said_there
     }
 }
 
-/// A press's files (`files`, by block) put in `owner`'s own folder as a message's are, each
-/// block's progress told to its block: what the press names them by (none where nothing is
-/// attached). One that can't be put: those put before it taken away again, and why, in
-/// words.
-pub(super) fn put_press_files(conn: &Arc<crate::transport::ArmadaConn>, tree_id: &str, owner: &str, files: Vec<(PinSlot, Vec<Attached>)>, told: &olo_kit::Messenger<Msg>) -> Result<Option<PinAttached>, String> {
+/// A press's files (`files`, by block) put in `owner`'s own folder (that agent's, by its id:
+/// [`ArmadaApp::id_for_files`]) as a message's are, each block's progress told to its block:
+/// what the press names them by (none where nothing is attached). One that can't be put:
+/// those put before it taken away again, and why, in words, with those that may still be there.
+pub(super) fn put_press_files(
+    conn: &Arc<crate::transport::ArmadaConn>,
+    tree_id: &str,
+    owner: &str,
+    owner_id: Option<&str>,
+    files: Vec<(PinSlot, Vec<Attached>)>,
+    told: &olo_kit::Messenger<Msg>,
+) -> Result<Option<PinAttached>, (String, FilesByBlock)> {
     if files.is_empty() {
         return Ok(None);
     }
@@ -436,12 +469,13 @@ pub(super) fn put_press_files(conn: &Arc<crate::transport::ArmadaConn>, tree_id:
     for (slot, attached) in files {
         let stop = std::sync::atomic::AtomicBool::new(false);
         let of = AttachFor::Pin(slot.clone());
-        let up = crate::transfers::put_for_message(conn, tree_id, owner, attached, &stop, &|p| {
+        let up = crate::transfers::put_for_message(conn, tree_id, owner, owner_id, attached, &stop, &|p| {
             told.send(Msg::Attach(AttachMsg::Progress(of.clone(), p)));
         });
         if let Some(why) = up.failed {
-            take_press_files(conn, tree_id, Some(put));
-            return Err(why);
+            let mut left = take_press_files(conn, tree_id, owner_id, Some(put));
+            left.insert(slot.block, up.left);
+            return Err((why, left));
         }
         let names = up.paths.iter().filter_map(|p| std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned())).collect();
         put.files.insert(slot.block, names);
@@ -449,12 +483,16 @@ pub(super) fn put_press_files(conn: &Arc<crate::transport::ArmadaConn>, tree_id:
     Ok(Some(put))
 }
 
-/// What was put for a press that didn't go, taken away again from its owner's folder (as
-/// far as the host answers within `TAKE_AWAY_WITHIN`).
-pub(super) fn take_press_files(conn: &Arc<crate::transport::ArmadaConn>, tree_id: &str, put: Option<PinAttached>) {
-    let Some(put) = put else { return };
-    let names: Vec<String> = put.files.into_values().flatten().collect();
-    let _ = crate::transfers::take_away(conn, tree_id, &put.owner, names, crate::transfers::TAKE_AWAY_WITHIN);
+/// What was put for a press that didn't go, taken away again from its owner's folder: what may
+/// still be there ([`crate::transfers::take_away`]).
+pub(super) fn take_press_files(conn: &Arc<crate::transport::ArmadaConn>, tree_id: &str, owner_id: Option<&str>, put: Option<PinAttached>) -> FilesByBlock {
+    let Some(mut put) = put else { return FilesByBlock::new() };
+    let left = crate::transfers::take_away(conn, tree_id, &put.owner, owner_id, put.files.values().flatten().cloned().collect());
+    put.files.retain(|_, names| {
+        names.retain(|name| left.contains(name));
+        !names.is_empty()
+    });
+    put.files
 }
 
 #[cfg(test)]
@@ -466,7 +504,7 @@ mod tests {
 
     use std::sync::mpsc;
 
-    use super::super::tests::{Gate, REFUSED as REFUSED_WORDS, WAIT, ask, conn_to, named, on_pins, pin, pins_host, pins_host_saying, until_nodes};
+    use super::super::tests::{Gate, HUNG_UP, HostSays, REFUSED as REFUSED_WORDS, WAIT, ask, conn_to, named, on_pins, pin, pins_host, pins_host_saying, until_nodes};
     use super::*;
 
     /// Pin "deploy" ("Deploy"), `owner`'s, set at `stamp`: a block asking for `most`
@@ -488,7 +526,7 @@ mod tests {
     fn status(takes: bool) -> DaemonStatus {
         serde_json::from_value(serde_json::json!({
             "version": "test", "protocol_version": olo_armada_proto::PROTOCOL_VERSION, "pid": 1, "user": "dana", "home": "/home/dana", "uptime_secs": 1,
-            "trees": 1, "live_agents": 0, "connected_users": 1, "ordered_views": true, "projects": true, "pins": olo_armada_proto::PINS_LEVEL, "pin_attach": u32::from(takes)
+            "trees": 1, "live_agents": 0, "connected_users": 1, "ordered_views": true, "projects": true, "pins": olo_armada_proto::PINS_LEVEL, "pin_attach": u32::from(takes), "replies": true
         }))
         .unwrap()
     }
@@ -750,20 +788,22 @@ mod tests {
     /// put in its folder first, and named by block in the press; gone from the block once
     /// sent. A file gone at the press sends none of it, puts nothing, and is said on its
     /// block, the files kept; a press refused takes away what was put for it, the files back,
-    /// why said there. And the owner is checked again as it is pressed: files held for b-x,
-    /// the pin b-2's as it is shown then, go to nobody. (Faults: a press sent without its
-    /// files, or with them to an owner the person didn't choose; files left in an owner's
-    /// folder, named to nobody, by a press that didn't go; the person's files lost with it.)
+    /// why said there. (An older host would take it from whoever has the owner's name: there it
+    /// stays, and the block names it.) And the owner is checked again as it is pressed: files
+    /// held for b-x, the pin b-2's as it is shown then, go to nobody. (Faults: a press sent
+    /// without its files, or with them to an owner the person didn't choose; files left in an
+    /// owner's folder by a press that didn't go, and nothing said of them; the person's files
+    /// lost with it, or another agent's of the same name.)
     #[test]
     fn a_press_takes_what_is_attached_to_its_owner_and_nothing_else() {
         let dir = crate::test_dir::TestDir::new("pin-attach-press");
         let sock = dir.join("host.sock");
-        let (asked, put) = pins_host(&sock, Vec::new(), 1);
+        let (asked, put) = pins_host(&sock, Vec::new(), 2);
         let conn = conn_to(&sock);
-        let paths = files_in(&dir, &[("shot.png", 3), ("gone.png", 2)]);
+        let paths = files_in(&dir, &[("shot.png", 3), ("gone.png", 2), ("refused.png", 2)]);
         let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 760.0), move |cx| on_attach_pins(vec![asking("b-x", 2, 1)], conn.clone(), cx));
         until_nodes(&window, "Deploy's Attach…", |nodes| named(nodes, "Button", "Attach…").first().is_some_and(|b| b.enabled));
-        let chosen = paths.clone();
+        let chosen = paths[..2].to_vec();
         ask(&window, move |app, cx| app.attach_message(AttachMsg::Chosen(shot(), "b-x".into(), chosen), cx));
         let held = attached;
         assert_eq!(held(&window), ["shot.png", "gone.png"]);
@@ -777,15 +817,34 @@ mod tests {
         assert_eq!(held(&window), ["shot.png", "gone.png"]);
         assert!(presses(&asked).is_empty() && put.try_iter().next().is_none(), "something went");
 
-        // (Refused by the host: what was put taken away again, the file back, why said there.)
+        // (An older host that takes the first and refuses the second, and then one that refuses
+        // the press: what was put stays there and is named, the files back.)
+        let menu = olo_kit::words::menu_path(&["Agent", "Remove Pasted Files…"]);
+        let stays = format!("“shot.png” may still be in b-x’s folder. To remove all files pasted there, open b-x and choose {menu}.");
+        let second = vec![paths[2].clone()];
+        ask(&window, |app, cx| {
+            app.status.as_mut().unwrap().replies = false;
+            app.attach_message(AttachMsg::Remove(shot(), 1), cx);
+            app.attach_message(AttachMsg::Chosen(shot(), "b-x".into(), second), cx);
+        });
+        press(&window);
+        until_nodes(&window, "what stays said on the block", |nodes| says(nodes, &format!("Not sent. Couldn’t upload “refused.png”: the disk is full. {stays}")));
+        assert!(presses(&asked).is_empty() && put.try_iter().count() == 1, "taken away by the name alone");
         ask(&window, |app, cx| app.attach_message(AttachMsg::Remove(shot(), 1), cx));
+        press(&window);
+        until_nodes(&window, "the refusal said on the block", |nodes| says(nodes, &format!("Not sent: {REFUSED_WORDS}. {stays}")));
+        assert!(matches!(presses(&asked).as_slice(), [Request::PinAction { .. }]) && put.try_iter().count() == 1);
+        assert_eq!(held(&window), ["shot.png"]);
+
+        // (And by one of today: what was put taken away again, why said there.)
+        ask(&window, |app, _| app.status.as_mut().unwrap().replies = true);
         press(&window);
         until_nodes(&window, "the refusal said on the block", |nodes| says(nodes, &format!("Nothing was sent: {}", REFUSED_WORDS)));
         assert_eq!(put.try_iter().collect::<Vec<_>>(), ["put b-x/shot.png"]);
         match presses(&asked).as_slice() {
-            [Request::PinAction { attached: Some(attached), .. }, Request::PastedRemove { handle, names, .. }] => {
+            [Request::PinAction { attached: Some(attached), .. }, Request::PastedRemove { handle, agent_id, names, .. }] => {
                 assert_eq!((attached.owner.as_str(), attached.files.get("shot").map(Vec::as_slice)), ("b-x", Some(&["shot.png".to_owned()][..])));
-                assert_eq!((handle.as_str(), names.as_slice()), ("b-x", &["shot.png".to_owned()][..]), "what was put, taken away");
+                assert_eq!((handle.as_str(), agent_id.as_deref(), names.as_slice()), ("b-x", Some("b-x"), &["shot.png".to_owned()][..]), "what was put, taken away");
             }
             other => panic!("{other:?}"),
         }
@@ -814,6 +873,36 @@ mod tests {
             other => panic!("{other:?}"),
         }
         window.close();
+    }
+
+    /// A press an older host kept as not sent is said by the pin's own line: its block says
+    /// only which file stays. With no answer from the host it says nothing of files, since the
+    /// owner may have the press, and need them. (Faults: a file left on the host and nothing
+    /// said of it; the person sent to remove files the owner was told of.)
+    #[test]
+    fn a_press_kept_or_unanswered_says_of_its_files_what_is_known() {
+        let kept: HostSays = |r| matches!(r, Request::PinAction { .. }).then_some(Err(olo_armada_proto::PIN_PRESS_NOT_SENT));
+        let unanswered: HostSays = |r| matches!(r, Request::PinAction { .. }).then_some(Err(HUNG_UP));
+        let menu = olo_kit::words::menu_path(&["Agent", "Remove Pasted Files…"]);
+        let stays = format!("“shot.png” may still be in b-x’s folder. To remove all files pasted there, open b-x and choose {menu}.");
+        for (host, stay) in [(kept, true), (unanswered, false)] {
+            let dir = crate::test_dir::TestDir::new("pin-attach-kept");
+            let sock = dir.join("host.sock");
+            let (_asked, put) = pins_host_saying(&sock, Vec::new(), 0, host);
+            let conn = conn_to(&sock);
+            let paths = files_in(&dir, &[("shot.png", 3)]);
+            let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 760.0), move |cx| on_attach_pins(vec![asking("b-x", 1, 1)], conn.clone(), cx));
+            until_nodes(&window, "Deploy's Attach…", |nodes| named(nodes, "Button", "Attach…").first().is_some_and(|b| b.enabled));
+            ask(&window, move |app, cx| {
+                app.status.as_mut().unwrap().replies = false;
+                app.attach_message(AttachMsg::Chosen(shot(), "b-x".into(), paths), cx);
+            });
+            press(&window);
+            assert_eq!(put.try_iter().collect::<Vec<_>>(), ["put b-x/shot.png"]);
+            let said = ask(&window, |app, _| app.pins_pane.attach_said.values().cloned().collect::<Vec<_>>());
+            assert_eq!(said, if stay { vec![stays.clone()] } else { Vec::new() });
+            window.close();
+        }
     }
 
     /// An attach block that can't take files has Attach… off and one line saying why, and

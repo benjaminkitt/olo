@@ -36,7 +36,7 @@ pub struct Stream {
     visible_turn: usize,
     detailed: bool,
     awaiting_priority: bool,
-    outstanding: usize,
+    outstanding: VecDeque<bool>,
     visible: Vec<u16>,
     outputs: Vec<crate::engine::presence::OutputBudget>,
     revision: u64,
@@ -126,7 +126,7 @@ impl Stream {
             visible_turn: 0,
             detailed: false,
             awaiting_priority: false,
-            outstanding: 0,
+            outstanding: VecDeque::new(),
             visible: Vec::new(),
             outputs: Vec::new(),
             revision: 0,
@@ -140,8 +140,8 @@ impl Stream {
     /// watch can follow it, even if the old frame was never acknowledged.
     pub fn command(&mut self, request: Request) -> Result<Option<Reply>, &'static str> {
         match request {
-            Request::Received if self.detailed && self.outstanding > 0 => {
-                self.outstanding -= 1;
+            Request::Received if self.detailed && !self.outstanding.is_empty() => {
+                self.outstanding.pop_front();
                 Ok(None)
             }
             Request::Priority { watch, visible, channels } if self.detailed && self.watch == watch => {
@@ -156,7 +156,7 @@ impl Stream {
                 }
                 Ok(None)
             }
-            Request::Priority { .. } | Request::Received => Err("unexpected preview receipt"),
+            Request::Attach(_) | Request::Priority { .. } | Request::Received => Err("unexpected preview receipt"),
             watch @ (Request::Watch { .. } | Request::Terminals { .. }) => {
                 let (watch, tiles, detailed) = match watch {
                     Request::Terminals { watch, terminals } => (watch, terminals.into_iter().map(|t| t.whole()).collect(), true),
@@ -256,15 +256,22 @@ impl Stream {
         }
         // Reserve space before capture. Even a frame that just fits must
         // go out without queueing terminal contents behind another tile.
-        let mut used = self.sent.iter().map(|s| s.bytes).sum::<usize>();
-        let mut room = now;
-        for charge in &self.sent {
-            if used + FRAME_LIMIT <= PER_SECOND {
-                break;
+        let used = self.sent.iter().map(|s| s.bytes).sum::<usize>();
+        // Keep one packet of credit and room for a multipart foreground
+        // picture when hidden terminals change at once.
+        let room = |reserve| {
+            let mut used = used;
+            let mut room = now;
+            for charge in &self.sent {
+                if used + FRAME_LIMIT + reserve <= PER_SECOND {
+                    break;
+                }
+                room = charge.at + SECOND;
+                used -= charge.bytes;
             }
-            room = charge.at + SECOND;
-            used -= charge.bytes;
-        }
+            room
+        };
+        let (foreground, background) = (room(0), room(if self.detailed { 3 * FRAME_LIMIT } else { 0 }));
         let mut wake = None;
         let count = self.slots.len();
         // Each group keeps its own place. A busy pane can take the
@@ -295,9 +302,13 @@ impl Stream {
             }
             // A line earns its credit back only after the client has
             // read it. A new watch cannot buy another burst.
-            if self.detailed && self.outstanding >= olo_armada_proto::helm_preview::CREDIT {
+            if self.detailed && self.outstanding.len() >= olo_armada_proto::helm_preview::CREDIT {
                 continue;
             }
+            if !visible && self.detailed && self.outstanding.contains(&false) {
+                continue;
+            }
+            let room = if visible { foreground } else { background };
             if !visible && *busy.get_or_insert_with(|| self.outputs.iter().any(|out| out.defer())) {
                 continue;
             }
@@ -365,7 +376,7 @@ impl Stream {
             self.sent.push_back(Sent { at: now, pty: slot.tile.pty_id.clone(), bytes: bytes.len() });
             slot.pending = slot.pieces.is_empty();
             if self.detailed {
-                self.outstanding += 1;
+                self.outstanding.push_back(visible);
             }
             return Next::Send(bytes);
         }
@@ -414,6 +425,42 @@ impl Drop for Close<'_> {
 }
 
 impl ArmadaEngine {
+    // A separate socket uses the existing authenticated operator bridge.
+    // Capture once and release the PTY lock before compression or I/O.
+    fn send_live(&self, caller: &CallerContext, ask: olo_armada_proto::helm_preview::Attach, wake: &Wake, rx: &mpsc::Receiver<Request>, out: &mut impl Write) -> io::Result<()> {
+        use olo_armada_proto::helm_preview::{BLOCK, Base, Start, write_block};
+        let started = Instant::now();
+        let allowed = || !wake.revoked.load(Ordering::Acquire) && self.live_view(caller, &ask);
+        let mut shot = Vec::new();
+        let start: Start = self.capture_live(caller, &ask).and_then(|(snapshot, ended)| {
+            let ready = snapshot.ready_end().ok_or_else(|| ("snapshot_err".to_owned(), String::new()))?;
+            shot = snapshot.bytes;
+            Ok(Base {
+                pty_id: ask.target.pty_id.clone(), seq: snapshot.seq, ended, cols: snapshot.cols, rows: snapshot.rows,
+                ready, total: shot.len(),
+            })
+        });
+        if start.is_ok() && !allowed() {
+            return Ok(());
+        }
+        serde_json::to_writer(&mut *out, &start)?;
+        out.write_all(b"\n")?;
+        let Ok(base) = start else { return Ok(()) };
+        let (screen, history) = shot.split_at(base.ready);
+        for chunk in screen.chunks(BLOCK) {
+            if !allowed() { return Ok(()) }
+            write_block(out, chunk)?;
+        }
+        tracing::debug!(stage = "attach_base", elapsed_us = started.elapsed().as_micros() as u64, ready = base.ready, total = base.total);
+        for chunk in history.chunks(BLOCK) {
+            if !matches!(rx.recv_timeout(Duration::from_secs(30)), Ok(Request::Received)) || !allowed() {
+                break;
+            }
+            write_block(out, chunk)?;
+        }
+        Ok(())
+    }
+
     /// Serve a dedicated preview socket after the listener has read the
     /// header and stamped the caller. Register before the first lookup.
     /// Dropping the returned guard must remove the notification hook.
@@ -434,8 +481,8 @@ impl ArmadaEngine {
             // Shut down the socket before scope joins the blocking reader.
             let _close = Close(&out, &wake);
             thread::Builder::new().name("helm-preview-reader".into()).spawn_scoped(scope, || {
+                let tx = tx;
                 let _close = Close(&out, &wake);
-                let access = PreviewWake(wake.clone());
                 while let Some(line) = crate::endpoints::read_line_bounded(&mut reader, 64 * 1024) {
                     let Ok(request) = serde_json::from_slice::<Request>(&line) else { break };
                     if tx.try_send(request).is_err() {
@@ -443,8 +490,9 @@ impl ArmadaEngine {
                     }
                     wake.worker.unpark();
                 }
-                // The operator grant lasts only as long as this authenticated stream.
-                access.revoke();
+                // End the grant without queuing an Unavailable notice on
+                // a closed socket. Close wakes the writer after shutdown.
+                wake.revoked.store(true, Ordering::Release);
             })?;
             while !wake.closed.load(Ordering::Acquire) {
                 if wake.changed.swap(false, Ordering::AcqRel) {
@@ -455,6 +503,13 @@ impl ArmadaEngine {
                     }
                 }
                 if let Ok(request) = rx.try_recv() {
+                    if let Request::Attach(ask) = request {
+                        if stream.watch != 0 || wake.revoked.load(Ordering::Acquire) {
+                            return Err(io::ErrorKind::InvalidData.into());
+                        }
+                        let _listening = listen(PreviewWake(wake.clone()))?;
+                        return self.send_live(&caller, ask, &wake, &rx, &mut writer);
+                    }
                     let empty = match &request {
                         Request::Watch { tiles, .. } => Some(tiles.is_empty()),
                         Request::Terminals { terminals, .. } => Some(terminals.is_empty()),
@@ -982,6 +1037,73 @@ mod tests {
     }
 
     #[test]
+    fn one_capture_spans_ready_and_history_and_revocation_stops_credit() {
+        use olo_armada_proto::{ServerPush, helm_preview::{Attach, BLOCK, Start, read_block}, presence::Presenting};
+        use std::io::{BufRead, Read};
+        let (engine, _dir) = host();
+        let agent = Lead::start(&engine, "one");
+        let (stream, served) = UnixStream::pair().unwrap();
+        stream.set_read_timeout(Some(Client::GUARD)).unwrap();
+        let provider = engine.clone();
+        let header = serde_json::to_string(&Presenting {
+            user: person().user, wire: olo_armada_proto::WIRE_LEVEL, scoped_pty: true, ..Default::default()
+        }).unwrap();
+        let presence = thread::spawn(move || provider.serve_presence(&header, BufReader::new(served.try_clone().unwrap()), served));
+        let mut stream = BufReader::new(stream);
+        let mut line = String::new();
+        stream.read_line(&mut line).unwrap();
+        let ServerPush::Present { conn } = serde_json::from_str(&line).unwrap() else { panic!("presence") };
+        for view_seq in 1..=6 {
+            let mut client = Client::connect(&engine, person());
+            let mut target = olo_armada_proto::helm_preview::Terminal::from(&agent.tile);
+            if view_seq == 3 { target.pty_id = "other".into(); }
+            let ask = Attach {
+                target,
+                present: if view_seq == 4 { conn + 1 } else { conn },
+                view_seq: if view_seq == 5 { 1 } else { view_seq },
+                cols: 0, rows: 0,
+            };
+            let before = agent.pty.snapshot(olo_armada_pty::SNAPSHOT_WAIT).unwrap();
+            client.send(Request::Attach(ask));
+            let (access, _) = client.registrations.recv_timeout(Client::GUARD).unwrap();
+            let header = crate::endpoints::read_line_bounded(&mut client.socket, FRAME_LIMIT).unwrap();
+            let start: Start = serde_json::from_slice(&header).unwrap();
+            if (3..=5).contains(&view_seq) {
+                assert!(start.is_err());
+                client.join().unwrap();
+                continue;
+            }
+            let base = start.unwrap();
+            assert_eq!((base.pty_id, base.seq, base.total), (agent.tile.pty_id.clone(), before.seq, before.bytes.len()));
+            let mut got = read_block(&mut client.socket, base.ready).unwrap();
+            assert_eq!(got, before.bytes[..base.ready]);
+            assert!(agent.write(&format!("live {view_seq}")) > base.seq);
+            if view_seq == 2 || view_seq == 6 {
+                if view_seq == 2 {
+                    access.revoke();
+                } else {
+                    let reply = engine.handle(olo_armada_proto::RpcEnvelope {
+                        id: 1, caller: person(),
+                        request: olo_armada_proto::Request::PtyDetach { tree_id: "one".into(), handle: "lead".into(), present: conn, view_seq: None },
+                    });
+                    assert!(reply.ok);
+                }
+                client.send(Request::Received);
+                assert_eq!(client.socket.read(&mut [0]).unwrap(), 0);
+            } else {
+                while got.len() < base.total {
+                    client.send(Request::Received);
+                    got.extend(read_block(&mut client.socket, (base.total - got.len()).min(BLOCK)).unwrap());
+                }
+                assert_eq!(got, before.bytes);
+            }
+            client.join().unwrap();
+        }
+        stream.get_ref().shutdown(Shutdown::Both).unwrap();
+        presence.join().unwrap();
+    }
+
+    #[test]
     fn preview_socket_coalesces_then_replaces_a_watch_and_releases_it_on_eof() {
         let (engine, _dir) = host();
         let a = Lead::start(&engine, "one");
@@ -1013,7 +1135,8 @@ mod tests {
         client.replace(5, Some(&a));
         let (_, watch) = client.registrations.recv_timeout(Client::GUARD).unwrap();
         assert!(client.frame(5).frame_base.is_none());
-        client.socket.get_ref().shutdown(Shutdown::Both).unwrap();
+        client.socket.get_ref().shutdown(Shutdown::Write).unwrap();
+        assert_eq!(std::io::Read::read(&mut client.socket, &mut [0]).unwrap(), 0);
         client.join().unwrap();
         assert!(watch.upgrade().is_none());
     }

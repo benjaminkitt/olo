@@ -4,7 +4,7 @@
 //! whether a keystroke presses one.
 
 use olo_interface::Keystroke;
-pub use olo_kit_base::keys::{Shortcut, profile, shortcut};
+pub use olo_kit_base::keys::{Shortcut, profile, shortcut, use_command_profile};
 use smallvec::SmallVec;
 
 /// Whether the key that opens a link is held, for a click in a

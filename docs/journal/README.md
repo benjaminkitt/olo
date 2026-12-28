@@ -4,7 +4,893 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-27
+
+### The warning fits above Screenshot’s buttons
+
+*20:50*
+
+OTalk fits the preview beside the settings and leaves room for a wrapped filename warning. The German labels and all four buttons fit without a scrollbar.
+
+![The warning fits above Screenshot’s buttons](2026-12-27/205048-the-warning-fits-above-screenshot-s-buttons.png)
+
+### Screenshot keeps the picture during a resize
+
+*20:50*
+
+The preview holds the current capture at its original pixel scale until the next thumbnail arrives. Its Image node tells agents when the new picture is ready.
+
+![Screenshot keeps the picture during a resize](2026-12-27/205047-screenshot-keeps-the-picture-during-a-resize.png)
+
+### A resize left Screenshot’s preview blank
+
+*20:50*
+
+The settings and frame had settled, but the worker was still preparing the new thumbnail. The layout check missed the empty picture.
+
+![A resize left Screenshot’s preview blank](2026-12-27/205047-a-resize-left-screenshot-s-preview-blank.png)
+
+### Four complete days fit in the short list
+
+*18:36*
+
+At 2× each heading, strip and time entry fits in the horizontal half. The selection stays on Thursday’s Ferry entry.
+
+![Four complete days fit in the short list](2026-12-27/183620-four-complete-days-fit-in-the-short-list.png)
+
+### Half of Monday’s heading was missing
+
+*18:36*
+
+After a resize, Hours scrolled to the selected time entry and clipped Monday’s label and hours strip.
+
+![Half of Monday’s heading was missing](2026-12-27/183620-half-of-monday-s-heading-was-missing.png)
+
+### Quiz keeps the reviewed answer in view
+
+*18:36*
+
+The list shares the available space between whole rows. Both columns of the last card fit and the check mark stays beside the phrase.
+
+![Quiz keeps the reviewed answer in view](2026-12-27/183619-quiz-keeps-the-reviewed-answer-in-view.png)
+
+### The last answer vanished below the list
+
+*18:36*
+
+At 1.5× in a quarter-screen tile, the seven lines in Quiz needed less space than the list offered. The gaps pushed part of the final answer out of view.
+
+![The last answer vanished below the list](2026-12-27/183619-the-last-answer-vanished-below-the-list.png)
+
+### Union Bay fits beside the date
+
+*18:16*
+
+The toolbar borrows a little space from the gaps when that keeps a heading on one line. The date and actions stay on the same row.
+
+![Union Bay fits beside the date](2026-12-27/181654-union-bay-fits-beside-the-date.png)
+
+### The toolbar cut off Union Bay
+
+*18:16*
+
+Fieldbook had room for the whole place name at 1.25× in a vertical third. Fixed gaps left the last two letters out.
+
+![The toolbar cut off Union Bay](2026-12-27/181654-the-toolbar-cut-off-union-bay.png)
+
+### A short form folds the calendar into its date field
+
+*17:29*
+
+The field keeps the typed date and the calendar button. Back and Start Outing stay in view when there is no room for a full month.
+
+![A short form folds the calendar into its date field](2026-12-27/172955-a-short-form-folds-the-calendar-into-its-date-fi.png)
+
+### The month pushed Fieldbook’s actions out of the tile
+
+*17:29*
+
+The form measured its own calendar instead of the window. The month ran past the lower edge and covered Back and Start Outing.
+
+![The month pushed Fieldbook’s actions out of the tile](2026-12-27/172954-the-month-pushed-fieldbook-s-actions-out-of-the-.png)
+
+### Activity fits the CPU graph below its reading
+
+*17:25*
+
+In a short tile the graph switches to a sparkline. When the window grows it returns to the full plot.
+
+![Activity fits the CPU graph below its reading](2026-12-27/172509-activity-fits-the-cpu-graph-below-its-reading.png)
+
+### A short Activity window cut through the CPU graph
+
+*17:25*
+
+The first card kept its usual height after the sidebar became a section menu. Only the top of the graph was visible.
+
+![A short Activity window cut through the CPU graph](2026-12-27/172509-a-short-activity-window-cut-through-the-cpu-grap.png)
+
+### Nested lists use the available space
+
+*17:22*
+
+A list now fills the space its parent gives it in either direction. The stop name and More menu stay in the same row. An explicit section width still takes precedence.
+
+![Nested lists use the available space](2026-12-27/172234-nested-lists-use-the-available-space.png)
+
+### A nested list collapsed to its scrollbar
+
+*17:22*
+
+The Row and Section around Departures gave the list no width. The stop names and menus vanished.
+
+![A nested list collapsed to its scrollbar](2026-12-27/172234-a-nested-list-collapsed-to-its-scrollbar.png)
+
+### Activity keeps the selection attached to each process
+
+*17:20*
+
+Map Studio moved to the bottom of the list when the CPU order changed. Shift+Home now extends from there to Timer, including all eight rows.
+
+![Activity keeps the selection attached to each process](2026-12-27/172032-activity-keeps-the-selection-attached-to-each-pr.png)
+
+### Sorting dropped the first process in a selection
+
+*17:20*
+
+The range started at Map Studio. Sorting by CPU and pressing Shift+Home left Map Studio out.
+
+![Sorting dropped the first process in a selection](2026-12-27/172032-sorting-dropped-the-first-process-in-a-selection.png)
+
+### The rhythm grid sets the opening height
+
+*17:19*
+
+OTalk measures the toolbar, the headings and the grid to size the window. The player can still shrink the grid or tile the window.
+
+![The rhythm grid sets the opening height](2026-12-27/171943-the-rhythm-grid-sets-the-opening-height.png)
+
+### Clatter opened with empty space below the pads
+
+*17:19*
+
+The window used the default height even though the rhythm grid had reached its largest pad size.
+
+![Clatter opened with empty space below the pads](2026-12-27/171942-clatter-opened-with-empty-space-below-the-pads.png)
+
+### Hours follows the selected entry when the list shrinks
+
+*17:19*
+
+OTalk keeps the selected row inside the visible part of the list as the editor moves below it. The note keeps its focus and selection.
+
+![Hours follows the selected entry when the list shrinks](2026-12-27/171942-hours-follows-the-selected-entry-when-the-list-s.png)
+
+### The edited entry scrolled out of sight
+
+*17:19*
+
+Narrowing Hours left Monday and Tuesday in view while the editor still belonged to Thursday’s Ferry entry.
+
+![The edited entry scrolled out of sight](2026-12-27/171942-the-edited-entry-scrolled-out-of-sight.png)
+
+### The same search after turning OTalk off
+
+*17:18*
+
+Hours disappears and the selection clears. Hours Reference remains available. Turning OTalk back on restores Hours without another registration.
+
+![The same search after turning OTalk off](2026-12-27/171817-the-same-search-after-turning-otalk-off.png)
+
+### Hours appears in the open Command Palette
+
+*17:18*
+
+The search was already open when the user enabled OTalk. The registered Hours app appears above Hours Reference.
+
+![Hours appears in the open Command Palette](2026-12-27/171817-hours-appears-in-the-open-command-palette.png)
+
+### New App appears last in the O menu
+
+*17:18*
+
+With OTalk enabled and the pilot installed, New App appears below Preferences.
+
+![New App appears last in the O menu](2026-12-27/171816-new-app-closes-the-o-menu.png)
+
+### OTalk starts off in Experimental
+
+*17:18*
+
+Enable OTalk lets the desktop show the pilot’s apps and menus. It applies to every OTalk profile on this desktop.
+
+![OTalk starts off in Experimental](2026-12-27/171816-otalk-starts-off-in-experimental.png)
+
+### Preferences warns about sharing with older AirPlay receivers
+
+*13:32*
+
+Olo can now pair with AirPlay receivers from before AirPlay 2, play films on them and show a screen there. When you choose one, the panel warns that a screen shown on it is a few seconds behind and that others on the network could see what you send. Before, its status was Older AirPlay and it couldn’t be paired.
+
+![Preferences warns about sharing with older AirPlay receivers](2026-12-27/133204-preferences-warns-about-sharing-with-older-airpl.png)
+
+### Passwords: the buttons under an SSH key fit
+
+*13:08*
+
+Before on the left, after on the right, at the size the window first opens at. New, Import… and Show shared the width under the key equally, and Show was cut at the edge of the form. Each is now as wide as its label needs, with an equal share of what is left, and the last one ends with the field’s −. Where they don’t fit under the value, the row starts under the label.
+
+![Passwords: the buttons under an SSH key fit](2026-12-27/130853-passwords-the-buttons-under-an-ssh-key-fit.png)
+
+### Two StyledEdit windows at different opacities
+
+*12:54*
+
+Reading room.txt is active at 90% opacity. At 60%, Library hours.txt lets the wallpaper and the Notifications panel show through.
+
+![Two StyledEdit windows at different opacities](2026-12-27/125405-two-stylededit-windows-at-different-opacities.png)
+
+### Window opacity in App Rules
+
+*12:54*
+
+Select an app and set one percentage for its active window and another for the rest. Both start at 100%. Full-screen windows and captures of a single window ignore the setting.
+
+![Window opacity in App Rules](2026-12-27/125404-window-opacity-in-app-rules.png)
+
+### App Rules before window opacity
+
+*12:54*
+
+App Rules could keep an app’s windows floating or open them on a chosen workspace. It had no control for opacity.
+
+![App Rules before window opacity](2026-12-27/125404-app-rules-before-window-opacity.png)
+
+### Undo takes Counter back to one
+
+*12:48*
+
+The Edit menu shows which commands the app can run. Redo can now restore the second click. A text field keeps its own history while you type.
+
+![Undo takes Counter back to one](2026-12-27/124805-undo-takes-counter-back-to-one.png)
+
+### Counter kept Undo dimmed after two clicks
+
+*12:48*
+
+The app already knew how to subtract one. The Edit menu had no way to ask it.
+
+![Counter kept Undo dimmed after two clicks](2026-12-27/124805-counter-kept-undo-dimmed-after-two-clicks.png)
+
+### Security: choose how many touches type a security key’s code
+
+*12:44*
+
+A security key can type its code after one touch, two or three in a row, or never. It was three touches or never. The note above the menu says what a touch of a key that is set up does, and the note below it says where the key types. One touch adds a warning, as an accidental touch then types the code too.
+
+![Security: choose how many touches type a security key’s code](2026-12-27/124421-security-choose-how-many-touches-type-a-security.png)
+
+### The desktop's grid takes a folded Deskbar's column
+
+*12:26*
+
+With Deskbar folded away, the icons start at the screen's edge, and Snap to Grid and Clean Up use the column Deskbar keeps free while it's open. The columns are the same either way, so snapped icons stay in line. An icon you placed in that column can be under Deskbar when it opens, and Clean Up brings it out.
+
+![The desktop's grid takes a folded Deskbar's column](2026-12-27/122627-the-desktop-s-grid-takes-a-folded-deskbar-s-colu.png)
+
+### Willow keeps its first ring
+
+*11:57*
+
+Sam checks the IDs and titles before resuming. When two courses share a key, he starts at the first dune with the ring still ahead of him.
+
+![Willow keeps its first ring](2026-12-27/115724-willow-keeps-its-first-ring.png)
+
+### Two courses shared one name in Sam’s save
+
+*11:57*
+
+Clover Reach used Willow as its ID. Willow used its title. After we disabled Clover Reach, the game credited Willow with the finish and the ring from Clover Reach.
+
+![Two courses shared one name in Sam’s save](2026-12-27/115724-two-courses-shared-one-name-in-sam-s-save.png)
+
+### Mixer returns to the last row
+
+*11:37*
+
+The form restores its scroll position after measuring the rows and the space below them. The saved status is back at the top of the channel list.
+
+![Mixer returns to the last row](2026-12-27/113744-mixer-returns-to-the-last-row.png)
+
+### Mixer reopened partway through Effects
+
+*11:37*
+
+The short channel list was at the bottom when the window closed. On reopening, half of the Effects slider appeared above the saved status.
+
+![Mixer reopened partway through Effects](2026-12-27/113744-mixer-reopened-partway-through-effects.png)
+
+### Tab brings the whole channel into view
+
+*11:22*
+
+The form measures its rows before either pane scrolls. The Music label, reading and slider stay together while the heading stays put.
+
+![Tab brings the whole channel into view](2026-12-27/112239-tab-brings-the-whole-channel-into-view.png)
+
+### Tab left two channels cut off
+
+*11:22*
+
+After the outer pane scrolled, resizing the window shifted the inner list’s row positions. Tab left part of Voice above Music and hid the Music slider.
+
+![Tab left two channels cut off](2026-12-27/112239-tab-left-two-channels-cut-off.png)
+
+### The reading stays in view
+
+*11:22*
+
+The list shortens the timestamp and reserves room for 42 beside the scrollbar. The full timestamp is available in a tip.
+
+![The reading stays in view](2026-12-27/112239-the-reading-stays-in-view.png)
+
+### The timestamp crowded out the reading
+
+*11:22*
+
+In a one-row list, the timestamp and the reading both used fixed-width digits. The timestamp took all the space after the group name.
+
+![The timestamp crowded out the reading](2026-12-27/112239-the-timestamp-crowded-out-the-reading.png)
+
+### Sam starts Tidepools at the first dune
+
+*11:14*
+
+When a different course takes that spot, Sam starts at the beginning and keeps the rings from completed courses. A course with the same ID keeps his place through a rename.
+
+![Sam starts Tidepools at the first dune](2026-12-27/111414-sam-starts-tidepools-at-the-first-dune.png)
+
+### Sam won a course he had never played
+
+*11:14*
+
+After Sam finished Shell Row, turning off that layer put Tidepools in the same spot on the menu. Sam appeared at its flag with the game already over.
+
+![Sam won a course he had never played](2026-12-27/111414-sam-won-a-course-he-had-never-played.png)
+
+### The presets line up with Settings
+
+*10:49*
+
+Both columns start at the top. The text shares a baseline even when the first column has a taller icon.
+
+![The presets line up with Settings](2026-12-27/104911-the-presets-line-up-with-settings.png)
+
+### The toolbar sat halfway down its pane
+
+*10:49*
+
+The split view stretched the first column and centred the presets in the extra height. Settings stayed at the top.
+
+![The toolbar sat halfway down its pane](2026-12-27/104911-the-toolbar-sat-halfway-down-its-pane.png)
+
+### Mixer keeps the slider and its reading together
+
+*10:49*
+
+The action bar fits on one line. The form shows a complete channel and keeps its scrollbar at full height.
+
+![Mixer keeps the slider and its reading together](2026-12-27/104911-mixer-keeps-the-slider-and-its-reading-together.png)
+
+### Mixer clipped the Voice slider
+
+*10:49*
+
+In German the Save button wrapped onto a second line. Only half the slider remained visible.
+
+![Mixer clipped the Voice slider](2026-12-27/104911-mixer-clipped-the-voice-slider.png)
+
+### Quiz shows the whole answer
+
+*10:49*
+
+The heading gives up its spare width so the check mark, prompt and answer all fit.
+
+![Quiz shows the whole answer](2026-12-27/104911-quiz-shows-the-whole-answer.png)
+
+### A short answer still lost its ending
+
+*10:49*
+
+The empty space after Geübt matched a longer heading in another group. The Spanish answer ended in an ellipsis.
+
+![A short answer still lost its ending](2026-12-27/104910-a-short-answer-still-lost-its-ending.png)
+
+### The next phrase fits beside its heading
+
+*10:49*
+
+With space for one row, the list puts the group name and its first item on the same line.
+
+![The next phrase fits beside its heading](2026-12-27/104910-the-next-phrase-fits-beside-its-heading.png)
+
+### Quiz had room for the heading alone
+
+*10:49*
+
+In a short tile the heading filled the list. You had to scroll to see which phrase came next.
+
+![Quiz had room for the heading alone](2026-12-27/104910-quiz-had-room-for-the-heading-alone.png)
+
+### One wheel turn leaves four whole shifts in view
+
+*10:41*
+
+The grid moves by two complete rows at this wheel speed. The column headings stay put. Drag the thumb to stop anywhere between rows.
+
+![One wheel turn leaves four whole shifts in view](2026-12-27/104146-one-wheel-turn-leaves-four-whole-shifts-in-view.png)
+
+### Roster stopped partway through a shift
+
+*10:41*
+
+One turn of the wheel left part of the Midday shift under the headings and cut off the bottom of Shift 6.
+
+![Roster stopped partway through a shift](2026-12-27/104146-roster-stopped-partway-through-a-shift.png)
+
+### Quiz spells out the count in German
+
+*10:20*
+
+The heading follows the deck size, including cards added by a local layer. The English prompts and Spanish answers stay as written.
+
+![Quiz spells out the count in German](2026-12-27/102004-quiz-spells-out-the-count-in-german.png)
+
+### Quiz counted six cards in two languages
+
+*10:20*
+
+The running count appeared in German, but the completion message still read “All six remembered”.
+
+![Quiz counted six cards in two languages](2026-12-27/102004-quiz-counted-six-cards-in-two-languages.png)
+
+### Mixer translates the presets too
+
+*10:20*
+
+Sprache selects the speech preset. Stimme adjusts the voice channel. Both controls keep their original positions and values.
+
+![Mixer translates the presets too](2026-12-27/102003-mixer-translates-the-presets-too.png)
+
+### Mixer showed English presets in German
+
+*10:20*
+
+The channel labels changed with the desktop language. The three preset buttons still read Speech, Music and Film.
+
+![Mixer showed English presets in German](2026-12-27/102003-mixer-showed-english-presets-in-german.png)
+
+### Back follows the reopened folders in Tracker
+
+*10:15*
+
+Back now returns from Harbor to Island and then Home. The navigation buttons have six points between them, even when both arrows are available.
+
+![Back follows the reopened folders in Tracker](2026-12-27/101546-back-follows-the-reopened-folders-in-tracker.png)
+
+### Tracker forgot how it reached Harbor
+
+*10:15*
+
+OTalk reopened the columns for Island and Harbor, but Back was disabled. Opening Pier and pressing Back went straight to Home.
+
+![Tracker forgot how it reached Harbor](2026-12-27/101546-tracker-forgot-how-it-reached-harbor.png)
+
+### Snap to Grid and Clean Up on the desktop
+
+*09:57*
+
+Turn on Snap to Grid in the desktop menu to drop icons in the nearest free cells. Clean Up moves icons you placed to nearby cells. A group can spread out at an edge or around other icons. Hold Shift as you open the menu for Clean Up All, which puts every icon back on the grid: the disks and Home, then folders, then files, by name.
+
+![Snap to Grid and Clean Up on the desktop](2026-12-27/095752-snap-to-grid-and-clean-up-on-the-desktop.png)
+
+### Reopen the same file selection in OTalk Tracker
+
+*09:16*
+
+Read me.txt stays selected when Tracker reopens its folder. If a different file takes its place, Tracker leaves the new file unselected.
+
+![Reopen the same file selection in OTalk Tracker](2026-12-27/091612-reopen-the-same-file-selection-in-otalk-tracker.png)
+
+### Sam remembers the rings he fetched
+
+*09:01*
+
+A new ring sits behind Sam in Windmill Pass. The score stays at three when the course changes, and the toast he already ate stays gone.
+
+![Sam remembers the rings he fetched](2026-12-27/090154-sam-remembers-the-rings-he-fetched.png)
+
+### Assign shifts in an OTalk grid
+
+*07:47*
+
+The column heading marks Tuesday. The outline follows the keyboard cursor. Press Space to change one shift, or use the arrow keys to read a locked schedule.
+
+![Assign shifts in an OTalk grid](2026-12-27/074736-assign-shifts-in-an-otalk-grid.png)
+
+### Choose a date in an OTalk form
+
+*07:47*
+
+The Roster test app marks a booking on February 29. Type a date or press Alt+Down to browse the calendar. In a short window the calendar opens below the field in a popup.
+
+![Choose a date in an OTalk form](2026-12-27/074735-choose-a-date-in-an-otalk-form.png)
+
+### Sam lands on his paws in Sunset Run
+
+*07:46*
+
+A toaster catches Sam as he splashes in a bowl. His extra life puts him back on the dune with three hearts. Now his paws land on the sand while the last drops fall beside the bowl.
+
+![Sam lands on his paws in Sunset Run](2026-12-27/074646-sam-lands-on-his-paws-in-sunset-run.png)
+
+### Bluetooth: where the AirPods setting is
+
+*07:37*
+
+While paired AirPods are in the list, a second note under “Pause music when you take your headphones off” says that AirPods have this setting in Preferences ▸ AirPods.
+
+![Bluetooth: where the AirPods setting is](2026-12-27/073753-bluetooth-where-the-airpods-setting-is.png)
+
+### Permission: which devices a program will control, in your language
+
+*07:37*
+
+A program that asks to control the computer was described in English in every language, and the dialog said it could type even when it had asked for the pointer alone (left, in a German desktop). The question now names the devices the program asked for, in all 13 languages, and says how to stop it: click the sharing icon in Deskbar and choose Stop Remote Control. The dialog for choosing a screen or window names them too.
+
+![Permission: which devices a program will control, in your language](2026-12-27/073753-permission-which-devices-a-program-will-control-.png)
+
+### Read a graph in a small Activity window
+
+*06:54*
+
+In the OTalk version of Activity, both memory readings fit beside the pointer. Changing the legend order keeps graphics memory blue and system memory purple.
+
+![Read a graph in a small Activity window](2026-12-27/065458-read-a-graph-in-a-small-activity-window.png)
+
+### Kite Hollow in a small window
+
+*06:49*
+
+At 1.75×, each row of pixels in the sky meets the next. The dark blue of the playfield stays in the side borders.
+
+![Kite Hollow in a small window](2026-12-27/064900-kite-hollow-in-a-small-window.png)
+
+### Browse an OTalk list with the keyboard
+
+*06:05*
+
+In Fieldbook, Down moves the outline to American coot. The blue stripe still marks Gadwall, the sighting open in the editor. Return opens the outlined sighting.
+
+![Browse an OTalk list with the keyboard](2026-12-27/060539-browse-an-otalk-list-with-the-keyboard.png)
+
+### Review saved items in DiskUsage
+
+*04:15*
+
+The Collector marks entries from an older save as unverified. Select a name to see what occupies the path now, then add the item again or remove it from the Collector.
+
+![Review saved items in DiskUsage](2026-12-27/041537-review-saved-items-in-diskusage.png)
+
+### Keep toolbar commands within reach
+
+*04:00*
+
+In a short otalk window, the toolbar can move trailing commands into More. The menu keeps their full names, checkmarks and disabled states.
+
+![Keep toolbar commands within reach](2026-12-27/040039-keep-toolbar-commands-within-reach.png)
+
+### Window text with the kit’s stroke weight and contrast
+
+*03:33*
+
+At the same 4× magnification, the display dimensions and the tab title now have the stroke weight and edge contrast of the kit’s own small text. In StyledEdit’s menu, LCD rendering now thickens upright strokes and crossbars equally.
+
+![Window text with the kit’s stroke weight and contrast](2026-12-27/033353-window-text-with-the-kit-s-stroke-weight-and-con.png)
+
+### Window text before the change
+
+*03:29*
+
+At 1×, the display badge and tab title used plain coverage for letter edges. In the menu below the tab, LCD rendering added only a third as much weight to upright strokes as to crossbars. This view enlarges each pixel four times.
+
+![Window text before the change](2026-12-27/032935-window-text-before-the-change.png)
+
+### Armada: A reply goes only to the agent it answers
+
+*01:41*
+
+A reply being written stays with its agent whatever is selected on Status or Agent Pins. b-suite has left the project here, so Send is off, and the line over the bar says how to send the words to b-refunds instead. A message that could not be sent is kept apart when something else was begun in its bar since: a row over the bar says so and has Edit Message.
+
+![Armada: A reply goes only to the agent it answers](2026-12-27/014149-armada-a-reply-goes-only-to-the-agent-it-answers.png)
+
+### Screen Saver: the password lock counts from its start
+
+*01:25*
+
+Before (left) and after (right). The password lock was only in Security ▸ Screen Lock, where it counted whole minutes from the last input. It is in Screen Saver ▸ Fade now as well. On both pages the slider sets when the screen locks after the screen saver starts: immediately, 5 seconds later, or up to 3 hours later. The line under it says how long the computer goes unused before it locks, or that the displays turn off first. Run module is now called Start after.
+
+![Screen Saver: the password lock counts from its start](2026-12-27/012524-screen-saver-the-password-lock-counts-from-its-s.png)
+
+### Count birds by species in Fieldbook
+
+*01:07*
+
+Nine more mallards bring the total to 18, one more than the American coots. Select a species to record another sighting.
+
+![Count birds by species in Fieldbook](2026-12-27/010708-count-birds-by-species-in-fieldbook.png)
+
+### Scale a recipe in Pantry
+
+*01:07*
+
+Set the number of servings beside Lemon couscous. Pantry updates the ingredient amounts in the recipe and combines them with the rest of the shopping list.
+
+![Scale a recipe in Pantry](2026-12-27/010708-scale-a-recipe-in-pantry.png)
+
 ## 2026-12-26
+
+### Mixer at 94 percent
+
+*21:05* — The shared layout aligns the channel names, sliders and readings. Each output meter reaches the red peak segments at 94 percent.
+
+![Mixer at 94 percent](2026-12-26/210559-mixer-at-94-percent.png)
+
+### DiskUsage in night mode
+
+*21:05* — The map fits the two levels in Island. The blue outer slice shows the file inside Music. Click the blue inner slice to open Music.
+
+![DiskUsage in night mode](2026-12-26/210559-diskusage-in-night-mode.png)
+
+### Two kinds of memory in Activity
+
+*21:05* — Add Graphics memory to the first graph. Activity keeps Memory purple and picks teal for Graphics memory. The legend uses the same colors.
+
+![Two kinds of memory in Activity](2026-12-26/210504-two-kinds-of-memory-in-activity.png)
+
+### A week in Hours
+
+*21:05* — The four days use the same clock. Blue marks Atlas and orange marks Ferry. Billing keeps those colors for the same projects.
+
+![A week in Hours](2026-12-26/210504-a-week-in-hours.png)
+
+### For Sir Samwise
+
+*19:22* — Sam slides down the pole, trots past it and sits in the sand. File > About Sam and the O Rings shows his photograph and dedication.
+
+![For Sir Samwise](2026-12-26/192245-for-sir-samwise.png)
+
+### Sam splashes in Biscuit Bay
+
+*19:22* — A bowl restores half a heart. When Sam has all three, he can still splash with his front paws and leave the water for later.
+
+![Sam splashes in Biscuit Bay](2026-12-26/192245-sam-splashes-in-biscuit-bay.png)
+
+### AirPlay & Chromecast: a Chromecast in the same menus
+
+*18:57* — Preferences ▸ AirPlay & Chromecast. A Chromecast is listed beside the AirPlay receivers and added without a code. A window is then shown on it from Show on TV, and a film plays on it from Play On, with Pause and Stop in Deskbar's tray. While one is chosen, Preferences says to use it only on a network you trust, because a Chromecast has no pairing to prove which device answers.
+
+![AirPlay & Chromecast: a Chromecast in the same menus](2026-12-26/185701-airplay-chromecast-a-chromecast-in-the-same-menu.png)
+
+### Screenshot says why it can't record
+
+*16:54* — Record Active Window with no other window active used to record the whole screen, and choosing Record Screen ended a recording that had begun since the menu was opened. Screenshot now says why it can't record and leaves the other recording going.
+
+![Screenshot says why it can't record](2026-12-26/165437-screenshot-says-why-it-can-t-record.png)
+
+### Review the grouping change in Hours
+
+*16:38* — The Results tab shows the current and proposed setting above the checks. The week stays grouped by project until you choose Apply.
+
+![Review the grouping change in Hours](2026-12-26/163830-review-the-grouping-change-in-hours.png)
+
+### Review a course before adding it to Sam
+
+*16:27* — A local test agent has a draft in Rex. The review lists the new course first and counts repeated O rings on one line. Accept adds Kite Hollow to the running game.
+
+![Review a course before adding it to Sam](2026-12-26/162718-review-a-course-before-adding-it-to-sam.png)
+
+### Recording continues if the settings change
+
+*16:27* — If Restart would use different settings, the recording bar keeps Stop and Pause in place. This test uses a simulated recording on a private desktop.
+
+![Recording continues if the settings change](2026-12-26/162718-recording-continues-if-the-settings-change.png)
+
+### Browse folders with Tracker in otalk
+
+*16:21* — The title follows the open folder. When the window narrows, the parent and current folder share the available width.
+
+![Browse folders with Tracker in otalk](2026-12-26/162159-browse-folders-with-tracker-in-otalk.png)
+
+### A higher jump in Kite Hollow
+
+*16:08* — A layer adds a fourth course, draws two lift kites and changes Sam’s jump beside them. The other three courses keep their original jump.
+
+![A higher jump in Kite Hollow](2026-12-26/160851-a-higher-jump-in-kite-hollow.png)
+
+### Sam and the O Rings
+
+*16:08* — Sam sets off across Biscuit Bay. Use the arrow keys to run and Space to jump. Bounce off a flying toaster to reach the next ring.
+
+![Sam and the O Rings](2026-12-26/160851-sam-and-the-o-rings.png)
+
+### Screenshot in otalk
+
+*16:08* — Olo aligns the name and format fields with the destination menu. Return saves the preview.
+
+![Screenshot in otalk](2026-12-26/160850-screenshot-in-otalk.png)
+
+### DeskCalc with scientific keys
+
+*16:08* — The otalk keypad keeps the keys in columns as the window switches between calculations and scientific functions.
+
+![DeskCalc with scientific keys](2026-12-26/160850-deskcalc-with-scientific-keys.png)
+
+### Activity with sample readings
+
+*16:08* — The otalk version uses Activity’s native chart cards. On this test desktop the example readings include eight processes.
+
+![Activity with sample readings](2026-12-26/160850-activity-with-sample-readings.png)
+
+### Measure folders in the otalk DiskUsage
+
+*16:08* — The ring chart and folder list share a selection. Drag a folder into the Collector to keep its size in view.
+
+![Measure folders in the otalk DiskUsage](2026-12-26/160850-measure-folders-in-the-otalk-diskusage.png)
+
+### Quiz shows the count above the full progress bar
+
+*16:08* — The title and the number of remembered phrases share a line. The track below reaches both margins, even when the count changes.
+
+![Quiz shows the count above the full progress bar](2026-12-26/160849-quiz-shows-the-count-above-the-full-progress-bar.png)
+
+### Bluetooth: pause music when headphones come off
+
+*14:45* — Preferences ▸ Bluetooth has a check box under the device list for headphones with a wear sensor. While it is on, app_server registers a player with BlueZ that says whether music plays, so the headphones pause it when taken off and play it again when put back on.
+
+![Bluetooth: pause music when headphones come off](2026-12-26/144553-bluetooth-pause-music-when-headphones-come-off.png)
+
+### Crumpet in Viewer
+
+*14:17* — Viewer and Quick Look use the same colors for Crumpet declarations, capabilities, numbers and function calls as StyledEdit.
+
+![Crumpet in Viewer](2026-12-26/141737-crumpet-in-viewer.png)
+
+### Ply source in StyledEdit
+
+*14:17* — StyledEdit recognizes Ply files and colors the expression inside a string. Olo uses the same grammar for otalk.
+
+![Ply source in StyledEdit](2026-12-26/141737-ply-source-in-stylededit.png)
+
+### Search beside a Notebook draft
+
+*14:15* — The search field and results move together. They fit beside the document here and move below it as the window narrows.
+
+![Search beside a Notebook draft](2026-12-26/141509-search-beside-a-notebook-draft.png)
+
+### Sort the Departures timetable
+
+*14:15* — Click a heading to sort the 216 trains. The selected train follows the sort. Enter a station, time or train number to filter the rows.
+
+![Sort the Departures timetable](2026-12-26/141509-sort-the-departures-timetable.png)
+
+### Hours in a short tile
+
+*14:15* — The log folds away. Hours keeps the selected text and makes room for the German button labels.
+
+![Hours in a short tile](2026-12-26/141509-hours-in-a-short-tile.png)
+
+### Hours keeps the selected draft beside the log
+
+*14:15* — The log and the entry form share the window. The three fields use one label column, and the note gets the remaining height.
+
+![Hours keeps the selected draft beside the log](2026-12-26/141509-hours-keeps-the-selected-draft-beside-the-log.png)
+
+### Start an otalk app from the O menu
+
+*13:37* — At the bottom of the O menu, New App uses the profile of the otalk app in front. With no app open, Deskbar can start the installed pilot.
+
+![Start an otalk app from the O menu](2026-12-26/133756-start-an-otalk-app-from-the-o-menu.png)
+
+### Ask for a Change from Deskbar
+
+*13:37* — Right-click Hours and open Change App to ask for an edit or find the rule behind a control. The submenu remembers which window you chose.
+
+![Ask for a Change from Deskbar](2026-12-26/133756-ask-for-a-change-from-deskbar.png)
+
+### Keyboard: a Hyper key
+
+*13:33* — Preferences ▸ Keyboard ▸ Shortcuts can make one key the Hyper key: Caps Lock, the right Command, Option or Control key, or the Menu key. Held, it is ⌃⌥⌘ pressed together, or ⌃⌥⇧⌘ with its Shift box ticked. A shortcut that uses all of its modifiers is written with ✦, so “Focus the window to the left” reads ✦H. The same mark is in menus, on the shortcuts sheet, and in the notice that a window has captured the keyboard. A tap of Caps Lock or the Menu key alone can type Escape or the key itself. No key is the Hyper key until someone chooses one.
+
+![Keyboard: a Hyper key](2026-12-26/133332-keyboard-a-hyper-key.png)
+
+### Try a new otalk app beside the agent
+
+*12:23* — New App keeps the last working preview while the agent fixes a failing check. Here the example counts booklets in fives. Create App installs the reviewed submission.
+
+![Try a new otalk app beside the agent](2026-12-26/122359-try-a-new-otalk-app-beside-the-agent.png)
+
+### Review an Hours change beside its Rex terminal
+
+*12:23* — Ask for a Change shows project totals from sample entries. Accept checks that the reply still matches the draft on screen.
+
+![Review an Hours change beside its Rex terminal](2026-12-26/122359-review-an-hours-change-beside-its-rex-terminal.png)
+
+### The lock screen asks for a code too
+
+*11:52* — On a computer whose login also asks for a verification code, the lock screen took the password alone and couldn’t be unlocked. It now asks each question in the same field, with the question under it. Escape goes back to the password. The lock and login screens also keep a password typed while the last one is checked.
+
+![The lock screen asks for a code too](2026-12-26/115252-the-lock-screen-asks-for-a-code-too.png)
+
+### Olo Rescue: End keeps to the process you chose
+
+*11:31* — Above, before: the chosen process had quit by itself, the row below it was chosen in its place, and End would have ended that one. Now nothing is chosen once a process has quit, and End and Force End are dimmed. If it quits as End is clicked, Rescue says that it has already quit.
+
+![Olo Rescue: End keeps to the process you chose](2026-12-26/113110-olo-rescue-end-keeps-to-the-process-you-chose.png)
+
+### AirPlay: an older receiver is called one
+
+*11:28* — Preferences ▸ AirPlay. Before on the left: Pair… on a receiver from before AirPlay 2 could only fail, and the reason ran off the window's edge. Now its status says Older AirPlay, selecting it says that Olo can't send to it, and there is no Pair… button (middle). When another receiver doesn't answer, the whole message shows in red (right), and a long one goes on to a second line.
+
+![AirPlay: an older receiver is called one](2026-12-26/112836-airplay-an-older-receiver-is-called-one.png)
+
+### Review an otalk app before creating it
+
+*11:00* — Booklets passed two checks using example data. Create App verifies the submitted version and its data mapping again, then installs it without granting access.
+
+![Review an otalk app before creating it](2026-12-26/110050-review-an-otalk-app-before-creating-it.png)
+
+### Choose a local Rex tab for otalk
+
+*11:00* — Use the running Codex tab or open a new tab in the local otalk session. Rex shows the editable prompt before placing it. Press Return in the terminal to send it.
+
+![Choose a local Rex tab for otalk](2026-12-26/110050-choose-a-local-rex-tab-for-otalk.png)
+
+### Ask for a change while Hours stays open
+
+*11:00* — Hours saves the question and revision in the current profile. Choose an agent in Rex or save the request for later.
+
+![Ask for a change while Hours stays open](2026-12-26/110050-ask-for-a-change-while-hours-stays-open.png)
+
+### A private Hours window follows the grouping setting
+
+*08:01* — The same four entries now appear under Monday through Thursday. The Ferry entry stays selected, its note stays open and the week still totals 6 h 45.
+
+![A private Hours window follows the grouping setting](2026-12-26/080103-a-private-hours-window-follows-the-grouping-sett.png)
+
+### Hours missed a change in a private window
+
+*08:01* — In the Atlas sample, changing the grouping to Day left the entries under project names. Hours asked for a new connection because the window still used the earlier version.
+
+![Hours missed a change in a private window](2026-12-26/080103-hours-missed-a-change-in-a-private-window.png)
+
+### A protected field waits for draft cleanup
+
+*06:56* — If otalk cannot remove the earlier files, it keeps the field closed. The shorter message leaves room for the Close Window button and the alert border.
+
+![A protected field waits for draft cleanup](2026-12-26/065634-a-protected-field-waits-for-draft-cleanup.png)
+
+### The draft warning at the smallest window size
+
+*06:56* — The earlier message pushed the bottom border out of view at 320 × 176 points.
+
+![The draft warning at the smallest window size](2026-12-26/065634-the-draft-warning-at-the-smallest-window-size.png)
+
+### Passwords: an item changed elsewhere while you edit it
+
+*06:53* — When a browser or another app changes the item you are editing, your draft stays and takes in what it can. If both sides changed the same value, the form asks which to keep, on the left. Show reveals both passwords, in the middle. On the right the item was deleted elsewhere: Save became Add, which makes a new item from the draft.
+
+![Passwords: an item changed elsewhere while you edit it](2026-12-26/065359-passwords-an-item-changed-elsewhere-while-you-ed.png)
 
 ### Deskbar: drag running apps into another order
 
@@ -12,11 +898,77 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Deskbar: drag running apps into another order](2026-12-26/062732-deskbar-drag-running-apps-into-another-order.png)
 
+### Armada: Agents answer messages
+
+*05:16* — An agent answers a message with “oa reply”, and the answer comes back to the person who wrote. The line over the message bar has the newest message and how many replies are new. It opens the conversations, under the terminal on an agent's page and in place on Status and Agent Pins, and the divider sets how tall they are. A row in the sidebar counts its agent's new replies.
+
+![Armada: Agents answer messages](2026-12-26/051634-armada-agents-answer-messages.png)
+
+### Armada: Conversations in Activity
+
+*05:16* — Activity has a Messages filter, and its preview shows the conversation of the message selected: that one in full with where it stands, the others a line each. The messages of an agent that is removed stay here until the project's retention deletes them. One the agent was never given has a red cross and says “Not delivered: b-left has left the project”, and Remove Agent counts those before it removes anything.
+
+![Armada: Conversations in Activity](2026-12-26/051631-armada-conversations-in-activity.png)
+
+### Hours keeps the week total in view
+
+*04:46* — The update message and Cancel share the menu row. The week still shows 6 h 45. Thursday stays selected and its unsaved note still reads “Review the tide chart, pier”.
+
+![Hours keeps the week total in view](2026-12-26/044615-hours-keeps-the-week-total-in-view.png)
+
+### Hours before the update message moved
+
+*04:46* — An edit is waiting while the pointer is down. The message covers the week total at the top right.
+
+![Hours before the update message moved](2026-12-26/044615-hours-before-the-update-message-moved.png)
+
+### Inspect an otalk package before trying it
+
+*02:09* — The viewer lists the access declared in Hours and the access listed by its publisher. Try Copy checks the program in a separate profile.
+
+![Inspect an otalk package before trying it](2026-12-26/020933-inspect-an-otalk-package-before-trying-it.png)
+
+### Review a reply to an otalk request
+
+*02:09* — The source editor shows what the button will say, the rule that changes and the checks that passed. Defer keeps the draft without changing the running app.
+
+![Review a reply to an otalk request](2026-12-26/020933-review-a-reply-to-an-otalk-request.png)
+
+### Research Notebook adds section counts during a search
+
+*02:09* — The left window shows 8,192 matches with a link to their heading and a count for the section. The unsaved text in the second window stayed in place.
+
+![Research Notebook adds section counts during a search](2026-12-26/020932-research-notebook-adds-section-counts-during-a-s.png)
+
+### Billing uses the same time entry
+
+*02:09* — The rate is in cents per hour. At $90 an hour, the corrected 135 minutes come to $202.50. Open in Hours goes back to the original entry.
+
+![Billing uses the same time entry](2026-12-26/020932-billing-uses-the-same-time-entry.png)
+
+### Two weeks open in Hours
+
+*02:09* — Billing added 15 minutes to Monday. The first window now shows 7 h. It kept the selection in Thursday’s unsaved note. The second window still shows the following week.
+
+![Two weeks open in Hours](2026-12-26/020931-two-weeks-open-in-hours.png)
+
+### Hours grouped by day and project
+
+*02:09* — The preview uses the same four sample entries on both sides. The new layer groups them under Atlas and Ferry. The week still totals 6 h 45.
+
+![Hours grouped by day and project](2026-12-26/020931-hours-grouped-by-day-and-project.png)
+
 ### Agent Screens: Stop says which screens keep running
 
 *00:54* — Stop did nothing for a screen with no recorded actions, and skipped one without a word when several were chosen. It now asks for that screen too. A screen whose history can't be read keeps running, and the dialog says which and why (issue #261).
 
 ![Agent Screens: Stop says which screens keep running](2026-12-26/005419-agent-screens-stop-says-which-screens-keep-runni.png)
+
+### How Billing reads an Hours entry
+
+*00:53* — The otalk Data Inspector shows which fields Billing can read. Changing the 120 minutes moves the end time. The project stays read only and the note stays private.
+
+![How Billing reads an Hours entry](2026-12-26/005348-how-billing-reads-an-hours-entry.png)
 
 ### Olo asks before an app takes the keyboard
 
@@ -31,6 +983,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 *23:44* — Before on the left, now on the right. Above, the right password for an expired account: it was called incorrect and the panel shook, and now it says Can’t sign in with the system's reason under it. Below, the login screen as it comes back after a session that couldn't start: it said nothing, and now it says so with the cause. The reason stays until the person types, and the card grows downwards for a long one. An account locked after too many wrong passwords says Can’t sign in too, with the minutes left. The lock screen says Can’t unlock the same way.
 
 ![The login screen says why it refused](2026-12-25/234435-the-login-screen-says-why-it-refused.png)
+
+### Passwords: the item you press opens in a narrow window
+
+*22:55* — Before on the left, after on the right. In a window that shows one pane at a time, pressing the item already selected now opens it, after Back too. A new password’s Show can be pressed from the first character, and New and Show end where the field’s row does. An SSH public key wraps beside the scroll bar with none of its characters cut.
+
+![Passwords: the item you press opens in a narrow window](2026-12-25/225530-passwords-the-item-you-press-opens-in-a-narrow-w.png)
 
 ## 2026-12-24
 

@@ -93,7 +93,7 @@ fn found_icon(name: &str) -> Option<Arc<str>> {
 /// launcher is chosen and its program is there.
 pub fn action_items(mut menu: Menu, chosen: &[Entry]) -> Menu {
     if let [one] = chosen
-        && let Some(l) = one.launcher.as_ref().filter(|l| l.missing.is_none())
+        && let Some(l) = one.active_launcher().filter(|l| l.missing.is_none())
     {
         for a in &l.entry.actions {
             menu = menu.item(xl::shown_name(&a.name), format!("{ACTION}{}", a.id));
@@ -119,7 +119,7 @@ pub fn run_action(path: &Path, id: &str) {
 /// whose program is gone says so. It reads files and starts a program, so
 /// it runs on a worker, with `e` read just before.
 pub(crate) fn open(e: &Entry, action: Option<&str>) {
-    let Some(l) = &e.launcher else { return };
+    let Some(l) = e.active_launcher() else { return };
     let Some(launch) = xl::Launch::of(&l.entry, action) else {
         crate::fs::cannot_open(olo_kit::tr!("“{}” can’t be opened.", e.label()));
         return;

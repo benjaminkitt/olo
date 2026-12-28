@@ -1,0 +1,10 @@
+[package]
+name = "otalk-lang"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde = { workspace = true, features = ["rc"] }
+otalk-spec = { path = "../otalk-spec" }

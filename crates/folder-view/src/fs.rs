@@ -39,8 +39,8 @@ pub struct Entry {
     /// broken link is ([`Entry::broken`] is set: nothing here to measure,
     /// follow or open), its Kind "Link to /etc".
     pub leads_out: Option<String>,
-    /// Which item of its host's it is, its disk's number and its own, where the host says
-    /// (`armada://`): what tells it from another that has its name later.
+    /// Device and file numbers from the listing, when available. A link
+    /// has its own identity even when it still points at the same file.
     pub ident: Option<(u64, u64)>,
     /// The application it starts, when it is a launcher (a `.desktop`
     /// file on this computer). Views show that application's name and
@@ -58,7 +58,12 @@ pub struct Entry {
 /// entry, so they're never stale. (Allocated on demand: most entries
 /// never show.)
 #[derive(Clone, Default)]
-pub struct Shown(std::sync::OnceLock<std::sync::Arc<ShownTexts>>, std::sync::OnceLock<u64>);
+pub struct Shown {
+    texts: std::sync::OnceLock<std::sync::Arc<ShownTexts>>,
+    look: std::sync::OnceLock<u64>,
+    // The worker may have started before the setting changed.
+    apps: u64,
+}
 
 pub struct ShownTexts {
     /// Its label on one line (a line break a space), as every view draws
@@ -111,14 +116,26 @@ fn download_name(name: &str) -> Option<&str> {
     Some(done)
 }
 
+impl Shown {
+    pub(crate) fn clear(&mut self) {
+        self.texts.take();
+        self.look.take();
+    }
+}
+
 impl Entry {
+    /// A menu can still hold an entry from before OTalk was turned off.
+    pub fn active_launcher(&self) -> Option<&crate::launchers::Launcher> {
+        self.launcher.as_deref().filter(|l| !l.entry.is_otalk() || olo_xdg::experimental::otalk_enabled())
+    }
+
     /// What it is, as a number that differs from another entry's when
     /// anything a view shows of it from its own fields does (its path,
     /// size, date, kind, whether it's a link or a download): hashed once
     /// (`folder::row_key` adds what can change about it, its icon and
     /// mark).
     pub fn look(&self) -> u64 {
-        *self.shown.1.get_or_init(|| {
+        *self.shown.look.get_or_init(|| {
             // (A launcher's program can be removed or installed while
             // the launcher's file stays the same.)
             let missing = self.launcher.as_ref().map(|l| (l.missing.is_some(), &l.label));
@@ -128,7 +145,7 @@ impl Entry {
 
     /// Its texts as shown, made the first time they're asked for.
     pub fn shown(&self) -> &ShownTexts {
-        self.shown.0.get_or_init(|| {
+        self.shown.texts.get_or_init(|| {
             let kind = match (self.downloading, self.broken) {
                 (None, false) if self.launcher.is_none() && self.leads_out.is_none() => SharedString::new_static(self.kind.display_name()),
                 _ => self.kind_text().into(),
@@ -334,7 +351,7 @@ fn lexical(path: &Path) -> PathBuf {
 /// that can be opened, read again, and those that can't, and why. It reads
 /// the disk: for a worker thread.
 pub fn reachable(entries: Vec<Entry>) -> (Vec<Entry>, Vec<Unopened>) {
-    let permissions = std::sync::OnceLock::new();
+    let permissions = LauncherRead::new();
     let (mut fine, mut unopened) = (Vec::new(), Vec::new());
     for e in entries {
         if is_remote(&e.path) {
@@ -513,8 +530,19 @@ pub fn entry_on_worker(path: &Path) -> Option<Entry> {
 
 /// Use one permission snapshot per listing, search or batch of changes.
 pub fn worker_reader() -> impl Fn(&Path) -> Option<Entry> + Send + Sync {
-    let permissions = std::sync::OnceLock::new();
+    let permissions = LauncherRead::new();
     move |path| entry_checked(path, Some(&permissions)).ok().flatten()
+}
+
+struct LauncherRead {
+    permissions: std::sync::OnceLock<olo_xdg::launcher::Permissions>,
+    apps: u64,
+}
+
+impl LauncherRead {
+    fn new() -> Self {
+        Self { permissions: Default::default(), apps: olo_xdg::experimental::generation() }
+    }
 }
 
 /// Fallible local/remote entry read used by strict listing verification so
@@ -523,7 +551,7 @@ pub fn worker_reader() -> impl Fn(&Path) -> Option<Entry> + Send + Sync {
 /// an apparently empty directory.
 /// With `launchers`, a launcher's file is read (`launchers::read`): its
 /// name and icon, and whether its program is there.
-fn entry_checked(path: &Path, launchers: Option<&std::sync::OnceLock<olo_xdg::launcher::Permissions>>) -> std::io::Result<Option<Entry>> {
+fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Result<Option<Entry>> {
     if let Some(rex) = rex_path(path) {
         return Ok(crate::remote::stat(&rex).ok().and_then(|s| s.entry));
     }
@@ -536,6 +564,7 @@ fn entry_checked(path: &Path, launchers: Option<&std::sync::OnceLock<olo_xdg::la
         Err(e) => return Err(e),
     };
     let is_link = lmeta.file_type().is_symlink();
+    let ident = Some((lmeta.dev(), lmeta.ino()));
     // A link is what it points to; one pointing to nothing is broken,
     // and has only its own (its size the length of the target's name).
     let (meta, broken) = match is_link.then(|| fs::metadata(path)) {
@@ -549,7 +578,7 @@ fn entry_checked(path: &Path, launchers: Option<&std::sync::OnceLock<olo_xdg::la
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into());
     // (A launcher is read as it is listed, on the lister's worker: a file
     // of a few hundred bytes, and only one named `….desktop`.)
-    let launcher = if is_dir || broken || downloading.is_some() { None } else { launchers.and_then(|permissions| crate::launchers::read(path, permissions)) };
+    let launcher = if is_dir || broken || downloading.is_some() { None } else { launchers.and_then(|read| crate::launchers::read(path, &read.permissions)) };
     Ok(Some(Entry {
         name,
         path: path.to_owned(),
@@ -565,9 +594,42 @@ fn entry_checked(path: &Path, launchers: Option<&std::sync::OnceLock<olo_xdg::la
         launcher,
         downloading: downloading.map(|(_, total)| total),
         leads_out: None,
-        ident: None,
-        shown: Shown::default(),
+        ident,
+        shown: Shown { apps: launchers.map_or(0, |read| read.apps), ..Default::default() },
     }))
+}
+
+/// Discard old launcher labels immediately. When enabling, the worker
+/// needs to check plain .desktop files too. A copy may have any name.
+pub fn refresh_launchers<'a>(entries: impl IntoIterator<Item = &'a mut Entry>) -> bool {
+    let apps = olo_xdg::experimental::generation();
+    // The initial setting is off. Until the first switch, no listing can be stale.
+    if apps == 0 {
+        return false;
+    }
+    let mut changed = false;
+    let mut paths = Vec::new();
+    for e in entries {
+        if e.shown.apps == apps || e.is_dir || e.broken || !e.name.ends_with(".desktop") || is_remote(&e.path) {
+            continue;
+        }
+        e.shown.apps = apps;
+        if let Some(l) = &e.launcher {
+            if !l.entry.is_otalk() {
+                continue;
+            }
+            e.launcher = None;
+            e.shown.clear();
+            changed = true;
+        }
+        if olo_xdg::experimental::otalk_enabled() {
+            paths.push(e.path.clone());
+        }
+    }
+    if !paths.is_empty() {
+        crate::ask(crate::FolderAsk::Reread(paths));
+    }
+    changed
 }
 
 /// One of our applications' icons, for its program or a link to it.
@@ -604,7 +666,8 @@ pub fn app_id(e: &Entry) -> Option<String> {
         let target = if e.is_link { fs::read_link(&e.path).ok()? } else { e.path.clone() };
         return olo_xdg::apps::app_id_of(target.file_name()?.to_str()?);
     }
-    e.name.strip_suffix(".desktop").filter(|s| !s.is_empty()).map(str::to_owned)
+    let id = &e.active_launcher()?.entry.id;
+    (!id.is_empty()).then(|| id.clone())
 }
 
 /// Group Windows for `e`'s app: shown when it is an application, checked
@@ -694,7 +757,7 @@ fn list_local_entries(
         return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
     }
     let mut v = Vec::new();
-    let permissions = launchers.then(std::sync::OnceLock::new);
+    let permissions = launchers.then(LauncherRead::new);
     let mut rd = fs::read_dir(dir)?;
     loop {
         if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
@@ -926,7 +989,7 @@ pub fn pasted_picture(dir: &Path, kind: &str, data: &[u8]) -> std::io::Result<Pa
 pub fn opener_name(entry: &Entry) -> Option<String> {
     // (Nothing opens a launcher with another program: opening it starts
     // its application.)
-    if entry.broken || entry.launcher.is_some() {
+    if entry.broken || entry.active_launcher().is_some() {
         return None;
     }
     let fmt = entry.mode & 0o170000;
@@ -1289,6 +1352,58 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn otalk_launchers_lose_their_actions_and_grouping_while_off() {
+        use crate::{holder::asked, launchers};
+        use olo_xdg::{experimental, launcher as xl};
+
+        crate::test_language::in_language("en", || {
+            asked::record();
+            let dir = crate::test_dir::new("tracker-launchers");
+            let menu = |e: &Entry| grouping_item(launchers::action_items(olo_kit::Menu::new(""), std::slice::from_ref(e)), Some(e));
+            let body = "[Desktop Entry]\nType=Application\nName=Notebook\nExec=/bin/true\nX-Olo-Otalk=olo.otalk.notebook\nActions=Add;\n[Desktop Action Add]\nName=Add\nExec=/bin/true add\n";
+            for file in ["olo.otalk.notebook.desktop", "Copy.desktop", "ordinary.desktop"] {
+                let path = dir.path().join(file);
+                let normal = file == "ordinary.desktop";
+                let text = if normal { body.replace("X-Olo-Otalk=olo.otalk.notebook\n", "") } else { body.to_owned() };
+                fs::write(&path, &text).unwrap();
+                experimental::set_otalk_enabled(true);
+                let app = xl::read(&path).unwrap();
+                let permissions = xl::Permissions::from_entries(&[app], &dir.path().join("trust"));
+                let read = LauncherRead { permissions: std::sync::OnceLock::from(permissions), apps: experimental::generation() };
+                let item = entry_checked(&path, Some(&read)).unwrap().unwrap();
+                let was = item.look();
+                assert_eq!(item.shown().name.as_str(), "Notebook");
+                assert!(menu(&item).find_action("launcher-action:Add").is_some());
+                assert!(menu(&item).find_action("group-windows").is_some());
+
+                experimental::set_otalk_enabled(false);
+                assert_eq!(menu(&item).find_action("launcher-action:Add").is_some(), normal);
+                assert_eq!(menu(&item).find_action("group-windows").is_some(), normal);
+                if !normal {
+                    assert!(app_id(&entry_on_worker(&path).unwrap()).is_none());
+                }
+                // A listing that began when enabled arrives after the switch.
+                let mut visible = vec![item.clone()];
+                let mut selection = olo_kit_base::list::ListState::default();
+                selection.select(0);
+                crate::model::replace_entries(&mut visible, &mut selection, vec![item], None, &mut Vec::new());
+                assert!(selection.selected.contains(&0));
+                let item = &visible[0];
+                assert_eq!(item.shown().name.as_str(), if normal { "Notebook" } else { file });
+                assert_eq!(item.shown().kind.as_str(), if normal { "Launcher" } else { "Text" });
+                assert_eq!(crate::items::icon_of(item), if normal { "application" } else { "text" });
+                assert_eq!(item.look() == was, normal);
+                assert!(asked::into(&path).is_empty());
+                experimental::set_otalk_enabled(true);
+                refresh_launchers(&mut visible);
+                refresh_launchers(&mut visible);
+                assert_eq!(asked::into(&path), if normal { vec![] } else { vec!["reread"] });
+                assert_eq!(fs::read_to_string(&path).unwrap(), text);
+            }
+        });
+    }
+
+    #[test]
     fn launcher_reads_wait_for_the_worker() {
         use crate::launchers::READS;
         let dir = crate::test_dir::new("tracker-reads");
@@ -1360,6 +1475,9 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink(dir.join("does_not_exist_target.txt"), &bad).unwrap();
         let e = entry(&good).unwrap();
         assert!(e.is_link && !e.broken);
+        assert!(e.ident.is_some());
+        assert_ne!(e.ident, entry(&target).unwrap().ident);
+        assert_eq!(e.ident, entry_on_worker(&good).unwrap().ident);
         assert_eq!((e.size, e.kind, e.size_text().as_str(), e.kind_text().as_str()), (5, Kind::Text, "5 bytes", "Text"));
         assert_eq!(link_problem(&good), None);
         assert_eq!(link_problem(&target), None, "not a link");

@@ -145,8 +145,8 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                             });
                             sh.lock().unwrap().looks = None;
                             match r.as_deref() {
+                                Ok(answer) if let Some(e) = olo_system::face::refused(answer) => said(&sh, Some(crate::security_keys::refused(e)), None),
                                 Ok("enrolled") => said(&sh, None, Some("Set up: a look now stands for your password.")),
-                                Ok("wrong-password") => said(&sh, Some(olo_kit::words::tr("That password isn’t right.").into()), None),
                                 Ok("no-face") => said(&sh, Some(olo_kit::words::tr("Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.").into()), None),
                                 Ok("no-camera") => said(&sh, Some(olo_kit::words::tr("The infrared camera couldn’t be opened (its shutter, or another program).").into()), None),
                                 Ok(other) => said(&sh, Some(olo_kit::tr!("It wasn’t set up ({}).", other)), None),
@@ -155,7 +155,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                         }
                         Request::Forget(password) => match olo_system::face::forget(&password).as_deref() {
                             Ok("forgotten") => said(&sh, None, Some("Your face was forgotten.")),
-                            Ok("wrong-password") => said(&sh, Some(olo_kit::words::tr("That password isn’t right.").into()), None),
+                            Ok(answer) if let Some(e) = olo_system::face::refused(answer) => said(&sh, Some(crate::security_keys::refused(e)), None),
                             Ok(other) => said(&sh, Some(olo_kit::tr!("It wasn’t forgotten ({}).", other)), None),
                             Err(e) => said(&sh, Some(olo_kit::tr!("It wasn’t forgotten ({}).", e)), None),
                         },

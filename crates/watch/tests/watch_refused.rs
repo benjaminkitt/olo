@@ -32,6 +32,6 @@ fn a_refusal_is_not_kept() {
     let (tx, rx) = mpsc::channel();
     let _w = watch([file.clone()], move |p| tx.send(p.to_vec()).unwrap()).expect("tried again, and given");
     std::fs::write(&file, "1").unwrap();
-    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("the file followed"), [file.clone()]);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("the file followed"), [file]);
     let _ = std::fs::remove_dir_all(&dir);
 }

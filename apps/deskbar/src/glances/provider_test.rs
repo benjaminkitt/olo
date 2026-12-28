@@ -62,7 +62,7 @@ fn providers_follow_deskbar_across_exec_and_exit_with_it() {
         return;
     }
 
-    let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target")));
+    let target = crate::test_live::desktop_target();
     for (app, change) in [("weather", false), ("rex", false), ("weather", true)] {
         let program = g::provider(app).unwrap().program;
         let installed = target.join("debug").join(program);

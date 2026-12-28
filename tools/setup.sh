@@ -317,6 +317,17 @@ lfs_missing() {
         lfs_pointer "$MODEL"
     fi
 }
+# Older Olo setups linked two project scripts into Git's hooks folder.
+# Retire exactly those links before asking Git LFS for its standard hooks.
+if [ "$CHECK" = 0 ] && build_ready; then
+    hooks=$(git rev-parse --git-path hooks)
+    for name in pre-commit pre-push; do
+        if [ "$(readlink "$hooks/$name" 2>/dev/null || true)" = "../../tools/hooks/$name" ]; then
+            unlink "$hooks/$name"
+        fi
+    done
+    in_build git lfs install --local >/dev/null
+fi
 if [ -s "$MODEL" ] && ! lfs_pointer "$MODEL" && ! lfs_missing; then
     if build_ready; then
         ok "all here ($(in_build git lfs ls-files 2> /dev/null | wc -l) files)"
@@ -324,9 +335,8 @@ if [ -s "$MODEL" ] && ! lfs_pointer "$MODEL" && ! lfs_missing; then
         ok "here (the voice model, at least)"
     fi
 elif [ $CHECK = 1 ]; then
-    todo "not fetched yet (git lfs install --local && git lfs pull)"
+    todo "Git LFS files are missing. Run tools/setup.sh to configure the filters and fetch them."
 else
-    in_build git lfs install --local > /dev/null
     in_build git lfs pull
     lfs_pointer "$MODEL" && fail "Git LFS's files didn't come: try git lfs pull"
     ok "fetched ($(in_build git lfs ls-files | wc -l) files)"
@@ -379,56 +389,30 @@ else
     in_build rustup toolchain install
     ok "rustc $(in_build rustc --version | awk '{print $2}') ($PINNED, rustup, in ~/.cargo)"
 fi
-# Jato caches whole Cargo builds, scripts and tests (and shares rust-analyzer
-# across worktrees). Check/bootstrap it before the first build below so the
-# installer uses it when present, then verify both shim and backend.
-shim_ready() {
-    local out
-    out=$(in_build jato rust-analyzer shim status 2>/dev/null || true)
-    printf '%s\n' "$out" | grep -qE '^Shim[[:space:]]+active at ' && ! printf '%s\n' "$out" | grep -qE '^Backend[[:space:]]+unavailable'
-}
-if ! build_ready; then
-    :
-elif ! build_has jato && [ $CHECK = 0 ] && [ -f "$HOME/src/jato/Cargo.toml" ]; then
-    in_build cargo install --locked --path "$HOME/src/jato" > /dev/null || todo "jato install from ~/src/jato failed; building with cargo"
-fi
-if ! build_ready; then
-    :
-elif build_has jato; then
-    ok "$(in_build jato --version) (build & test cache)"
-    if shim_ready; then
-        ok "jato rust-analyzer shim active"
-    elif [ $CHECK = 1 ]; then
-        ra_status=$(in_build jato rust-analyzer shim status 2>/dev/null || true)
-        if printf '%s\n' "$ra_status" | grep -qE '^Backend[[:space:]]+unavailable'; then
-            todo "jato rust-analyzer backend unavailable (run \`rustup component add rust-analyzer\` then \`jato rust-analyzer shim install\`)"
+# Check the Jato interface on the host or in the toolbox that builds Olo.
+if build_ready; then
+    if ! build_has jato && [ "$CHECK" = 0 ] && [ -f "$HOME/src/jato/Cargo.toml" ]; then
+        in_build cargo install --locked --path "$HOME/src/jato" >/dev/null || todo "Jato installation failed. Using Cargo."
+    fi
+    if build_has jato; then
+        version=$(in_build jato --version)
+        if [[ "$version" =~ ^jato[[:space:]]+([0-9]+)\.([0-9]+)\. ]] && (( BASH_REMATCH[1] > 0 || BASH_REMATCH[2] >= 23 )); then
+            ok "$version"
+        elif [ "$CHECK" = 1 ]; then
+            todo "Update $version to Jato 0.23 or later before building Olo."
         else
-            todo "jato rust-analyzer shim isn't installed yet (jato rust-analyzer shim install)"
+            fail "Update $version to Jato 0.23 or later before building Olo."
         fi
     else
-        ra_status=$(in_build jato rust-analyzer shim status 2>/dev/null || true)
-        if printf '%s\n' "$ra_status" | grep -qE '^Backend[[:space:]]+unavailable'; then
-            in_build rustup component add rust-analyzer > /dev/null 2>&1 || true
-        fi
-        ra_out=$(in_build jato rust-analyzer shim install 2>&1 || true)
-        if shim_ready; then
-            ok "jato rust-analyzer shim active"
-        else
-            ra_note=$(printf '%s\n' "$ra_out" | tail -n 1)
-            todo "jato rust-analyzer shim isn't ready yet${ra_note:+ ($ra_note)}; run \`jato rust-analyzer shim install\` by hand"
-        fi
+        ok "Jato is absent. Using Cargo."
     fi
-else
-    todo "jato isn't installed yet (install from ~/src/jato with \`cargo install --locked --path ~/src/jato\` for whole-build & test caching)"
 fi
 
 say "Building and installing"
 if [ $CHECK = 1 ]; then
     if [ -x "$HOME/.local/bin/olo-session" ]; then ok "installed in ~/.local/bin"; else todo "not built and installed yet"; fi
 else
-    # (The live layout lint is left to the hooks, which run it on every
-    # commit and push: on a machine being set up it's the login screen's
-    # entry that matters, which comes last.)
+    # First installation needs the login entry before live session checks.
     OLO_SKIP_UI_LINT=1 OLO_TOOLBOX=$TOOLBOX tools/install-session.sh ||
         fail "building or installing stopped (see above), so Olo isn't on the login screen yet: fix that and run tools/setup.sh again"
     ok "built, and installed in ~/.local/bin"
@@ -442,16 +426,6 @@ elif [ $CHECK = 1 ]; then
 else
     tools/dev/sweep --install > /dev/null
     ok "target/ swept daily (olo-sweep.timer)"
-fi
-# Every commit formats what it changes and lints the UI, every push lints
-# the apps it changed live (tools/hooks).
-if [ -L "$(git rev-parse --git-path hooks)/pre-commit" ]; then
-    ok "commits formatted and their UI linted (tools/hooks)"
-elif [ $CHECK = 1 ]; then
-    todo "no formatting and layout lint on commits yet (tools/hooks/install)"
-else
-    tools/hooks/install > /dev/null
-    ok "commits formatted and their UI linted (tools/hooks)"
 fi
 # kache caches rustc's outputs (~/.cargo/config.toml names it as the
 # wrapper when configured); its login service keeps the cache under its size.

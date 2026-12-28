@@ -1554,12 +1554,21 @@ fn pointer_theme_id(id: &str) -> &str {
 
 fn normalize_loaded_settings(settings: &mut Settings) {
     settings.security.never_lock_by_itself.get_or_insert(false);
+    // A file from before the touches could be chosen: three or never, said,
+    // so that Preferences' Revert resets to it.
+    settings.security.keys.set_touches(settings.security.keys.touches());
     settings.browser.page_limit_mib.get_or_insert(0);
     settings.browser.auto_dark.get_or_insert(true);
     settings.terminal.tint_chosen_tab.get_or_insert(true);
     settings.check_for_system_updates.get_or_insert(true);
+    settings.otalk_enabled.get_or_insert(false);
+    settings.headphones_pause.get_or_insert(true);
     settings.hot_corners.get_or_insert_with(Default::default);
     settings.reconcile_saver_corners();
+    // Files from before the lock's delay have only the two times. Preferences
+    // takes a server that leaves the delay out for an older one, which locks
+    // on whole minutes, and Revert needs the delay to go back to.
+    settings.screen_saver.set_lock_delay(settings.screen_saver.lock_delay());
     adopt_old_app_ids(settings);
     settings.tiling.upgrade();
     settings.migrate();
@@ -1581,7 +1590,11 @@ fn normalize_loaded_settings(settings: &mut Settings) {
     // A file from before windows could snap at the screen's edges: off,
     // said, for the same reason.
     settings.tiling.edge_snap = Some(settings.tiling.edge_snap());
+    // A file from before windows could be see-through: none are.
+    settings.tiling.app_opacity.get_or_insert_default();
     settings.keyboard.command_keys.clear();
+    settings.keyboard.profile_omitted.0 = false;
+    settings.keyboard.profiles_omitted.0 = false;
 }
 
 /// A theme or wallpaper that has gone, named in `settings`, as what's
@@ -1804,6 +1817,10 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
     if settings.check_for_system_updates.is_none() {
         settings.check_for_system_updates = current.check_for_system_updates;
     }
+    settings.otalk_enabled.get_or_insert_with(|| current.otalk_enabled());
+    if settings.headphones_pause.is_none() {
+        settings.headphones_pause = current.headphones_pause;
+    }
     if settings.camera.confirm_on_screen.is_none() {
         settings.camera.confirm_on_screen = current.camera.confirm_on_screen;
     }
@@ -1816,6 +1833,7 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
     if settings.security.never_lock_by_itself.is_none() {
         settings.security.never_lock_by_itself = current.security.never_lock_by_itself;
     }
+    settings.security.keys.keep_touches(&current.security.keys);
     let passwords = &mut settings.security.passwords;
     if passwords.manager_omitted.0 {
         passwords.manager = current.security.passwords.manager;
@@ -1834,6 +1852,8 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
         settings.hot_corners = current.hot_corners.clone();
     }
     settings.reconcile_saver_corners();
+    // The lock's delay after the saver starts, from a client built before it.
+    settings.screen_saver.keep_lock_delay(&current.screen_saver);
     if settings.browser.omitted.0 {
         settings.browser = current.browser;
         settings.browser.omitted.0 = false;
@@ -1857,6 +1877,14 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
     if settings.keyboard.accents.is_none() {
         settings.keyboard.accents = current.keyboard.accents;
     }
+    if std::mem::take(&mut settings.keyboard.profile_omitted.0) {
+        settings.keyboard.profile.clone_from(&current.keyboard.profile);
+    }
+    // Migration needs to know whether the client saw the saved names.
+    if settings.keyboard.profiles_omitted.0 {
+        settings.keyboard.profiles.clone_from(&current.keyboard.profiles);
+    }
+    settings.keyboard.keep_omitted_hyper(&current.keyboard);
     // The pointer's theme, from a client built before it could be chosen.
     let pointer = settings.appearance.pointer.as_deref().unwrap_or_else(|| current.appearance.pointer());
     settings.appearance.pointer = Some(pointer_theme_id(pointer).to_owned());
@@ -1868,6 +1896,11 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
     // Snapping at the screen's edges, from a client built before it.
     if settings.tiling.edge_snap.is_none() {
         settings.tiling.edge_snap = Some(current.tiling.edge_snap());
+    }
+    // The apps whose windows are see-through, from a client built before
+    // they could be chosen.
+    if settings.tiling.app_opacity.is_none() {
+        settings.tiling.app_opacity = Some(current.tiling.app_opacities().to_vec());
     }
     // Deskbar's place, from a client built before it could move.
     if settings.deskbar.place.is_none() {
@@ -2436,6 +2469,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.last_window_infos = infos.clone();
             self.ipc.broadcast(Event::WindowsChanged { windows: infos });
         }
+        self.keyboard_capture_tell();
         self.finish_maps(maps);
         self.sight_tick();
     }
@@ -4207,13 +4241,19 @@ impl<B: Backend + 'static> AnvilState<B> {
         Ok(())
     }
 
+    /// A future display with this name can belong to another connection.
+    pub(crate) fn end_display_captures(&mut self, output: &Output) {
+        let name = output.name();
+        self.ipc.refuse_shots_for(&name);
+        self.ipc.recording.take_if(|r| r.output.as_ref() == Some(&name));
+        self.captures.stop_cursors_on(output);
+    }
+
     /// A test screen unplugged, its windows and layers gone to the rest,
     /// the rest not yet settled (`displays_settled`): several of them
     /// leave as a whole card or dock does.
     pub(crate) fn test_display_gone(&mut self, output: &Output) {
-        // A remote display can come back under the same name for a
-        // different connection. Its frames belong to the new connection.
-        self.ipc.refuse_shots_for(&output.name());
+        self.end_display_captures(output);
         if self.space.output_geometry(output).is_some() {
             self.display_leaving(output);
         }
@@ -4861,7 +4901,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if let Some(mode) = want
             && !self.backend_data.supports_mode(&output, mode)
         {
-            return Err(format!("{name} doesn't offer {}×{}", mode.size.w, mode.size.h));
+            return Err(format!("{name} doesn't offer {}×{} at {} Hz", mode.size.w, mode.size.h, f64::from(mode.refresh) / 1000.0));
         }
         let was = (output.current_mode(), self.backend_data.vrr(&output));
         let was_on = self.backend_data.output_on(&output);
@@ -4917,10 +4957,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
 
         // Only an accepted choice can replace the mode to restore after Saver.
-        if let Some(mode) = want
-            && crate::power::is_internal(name)
-        {
-            self.panel_mode_chosen(mode);
+        if want.is_some() && crate::power::is_internal(name) {
+            self.panel_mode_chosen(name);
         }
         if config.sdr_nits.is_some() {
             self.sdr_white_set(&output);
@@ -5070,6 +5108,13 @@ impl<B: Backend + 'static> AnvilState<B> {
             return Some(failed());
         }
         let current = self.rescue.as_ref().map_or(&self.settings, |r| &r.real);
+        // An app may have an unsaved draft, even on another workspace.
+        // Send the actual choice back to the optimistic checkbox.
+        let disabling_otalk = current.otalk_enabled() && settings.otalk_enabled == Some(false);
+        if disabling_otalk && (self.ipc.otalk_in_use() || self.all_windows().iter().any(|window| window.alive() && olo_xdg::experimental::is_otalk_id(&window.app_id()))) {
+            self.ipc.broadcast(Event::SettingsChanged { settings: self.told_settings() });
+            return Some(Reply::Error { message: "Close all OTalk windows before turning off OTalk.".into() });
+        }
         let Some(next) = settings.deskbar.pagers().filter(|p| !current.deskbar.pagers_omitted.0 && Some(p) != current.deskbar.pagers().as_ref()) else {
             self.set_settings(settings);
             return Some(Reply::Ok);
@@ -5079,6 +5124,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let Ok(listener) = self.handle.insert_source(rx, move |event, _, state| {
             let Some((settings, conn)) = pending.take() else { return };
             state.ipc.saving_pagers = false;
+            state.ipc.disabling_otalk = false;
             if let channel::Event::Msg(Ok(())) = event {
                 state.set_settings(settings);
                 conn.send(&Reply::Ok);
@@ -5099,6 +5145,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             return Some(failed());
         }
         self.ipc.saving_pagers = true;
+        self.ipc.disabling_otalk = disabling_otalk;
         None
     }
 
@@ -5115,13 +5162,12 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// A client's settings (Preferences'): applied and saved; in Olo
     /// Rescue, the person's own changed and saved, applied as it ends.
     pub fn set_settings(&mut self, mut settings: Settings) {
-        // A backup restored from before keyboard profiles, or the themes.
-        settings.migrate();
         keep_looks_current(&mut settings);
-        // Windowing modes and Main and Stack's places are kept as they are
-        // chosen, not from a client's copy (which may be older).
         let own = self.rescue.as_ref().map_or(&self.settings, |r| &r.real);
         keep_omitted_rex_settings(&mut settings, own);
+        // Migrate older shortcuts into the profile the client kept or chose.
+        settings.migrate();
+        settings.keyboard.profiles_omitted.0 = false;
         self.put_choice(settings);
     }
 
@@ -5161,7 +5207,13 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// `settings` live (all but their brightness, which is kept as it's
     /// set), from what's live now: only what changed is done again.
-    pub fn apply_settings(&mut self, mut settings: Settings) {
+    pub fn apply_settings(&mut self, settings: Settings) {
+        self.apply_settings_with_modes(settings, false);
+    }
+
+    /// On leaving Rescue, apply Battery Saver to the restored display
+    /// modes even if the power settings stayed the same.
+    pub(crate) fn apply_settings_with_modes(&mut self, mut settings: Settings, modes_restored: bool) {
         keep_brightness(&mut settings, &self.settings);
         // (Said by `rebind_keys`, never by who sent these.)
         settings.keyboard.command_keys = self.settings.keyboard.command_keys.clone();
@@ -5197,11 +5249,15 @@ impl<B: Backend + 'static> AnvilState<B> {
         settings.appearance.night_light_active = self.settings.appearance.night_light_active;
         // Tabs are laid out and drawn again (their cache keys on the cut title).
         crate::shell::deco::set_title_chars(settings.tab_title_chars);
+        if settings.tiling.app_opacities() != self.settings.tiling.app_opacities() {
+            crate::shell::set_app_opacity(settings.tiling.app_opacities());
+        }
         set_unread_fade(settings.unread_dot_fade());
         // Twitcher looks its icons up again, in the new icon set; other
         // programs' icon theme is written in it (below: `update_appearance`).
         let icons_changed = olo_xdg::themes::set(settings.appearance.icons());
-        if icons_changed {
+        let apps_changed = olo_xdg::experimental::set_otalk_enabled(settings.otalk_enabled());
+        if icons_changed || apps_changed {
             crate::twitcher::theme_changed();
         }
         if settings.appearance.pointer() != self.settings.appearance.pointer() {
@@ -5228,6 +5284,14 @@ impl<B: Backend + 'static> AnvilState<B> {
         let before = self.passwords_policy();
         // A share of a workspace past the end follows the last one.
         self.sight_changed |= settings.workspace_count != self.settings.workspace_count;
+        // (Held as it changes: no tap, even if it is changed back.)
+        if settings.keyboard.profile.hyper != self.settings.keyboard.profile.hyper {
+            self.hyper.used();
+        }
+        // (As it changes, too: changed back, the count still starts again.)
+        if settings.security.keys.touches() != self.settings.security.keys.touches() {
+            self.security_key_taps.stopped();
+        }
         self.settings = settings;
         let after = self.passwords_policy();
         if before != after {
@@ -5235,9 +5299,6 @@ impl<B: Backend + 'static> AnvilState<B> {
                 self.end_auto_approve("changed password manager");
             }
             self.passwords_changed();
-        }
-        if mode_choices_changed {
-            self.apply_mode_choices();
         }
         if !regrouped.is_empty() {
             self.regroup_apps(&regrouped);
@@ -5266,7 +5327,19 @@ impl<B: Backend + 'static> AnvilState<B> {
             } else {
                 self.rehome_windows();
             }
-            self.apply_mirroring();
+        }
+        // Capping the refresh rate can send OutputsChanged. Finish placing
+        // the displays first, then announce any change to mirroring.
+        let remapped = scale_changed && self.remap_mirrors(None);
+        if modes_restored {
+            self.apply_restored_mode_choices();
+        } else if mode_choices_changed {
+            self.apply_mode_choices();
+        }
+        if scale_changed {
+            if remapped {
+                self.finish_mirroring();
+            }
             // (A slide on a display set another way ends, though it may be
             // set back before the fingers lift.)
             self.swipe_displays_changed();
@@ -5282,8 +5355,11 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.apply_pointer_settings();
         }
         self.update_appearance(true);
+        // (A saver that runs locks by the new times.)
+        self.time_saver_lock();
         // (The presence sensor watched only while a setting wants it.)
         self.presence_settings();
+        self.headphones_settings();
     }
 
     pub(crate) fn start_pointer_worker(&mut self) {
@@ -5582,6 +5658,26 @@ mod settings_tests {
         assert_eq!(set(serde_json::to_value(&loaded_old).unwrap()), "");
     }
 
+    /// The password lock's delay is told to Preferences when the settings
+    /// file is from before it. Without it, Preferences takes this app_server
+    /// for an older one, and 5 seconds chosen there become a minute. A client
+    /// built before the delay saves the settings without it, and it stays.
+    #[test]
+    fn the_password_locks_delay_survives_an_older_file_and_an_older_client() {
+        let mut current: Settings = serde_json::from_str(r#"{"screen_saver":{"lock":true,"run_minutes":4,"lock_minutes":5}}"#).unwrap();
+        normalize_loaded_settings(&mut current);
+        assert_eq!(serde_json::to_value(&current).unwrap()["screen_saver"]["lock_delay_seconds"], 60);
+        current.screen_saver.set_lock_delay(5);
+        let mut old = serde_json::to_value(&current).unwrap();
+        old["screen_saver"].as_object_mut().unwrap().remove("lock_delay_seconds");
+        old["screen_saver"]["module"] = serde_json::json!("Lens");
+        let olo_protocol::Request::SetSettings { settings: mut sent } = serde_json::from_value(serde_json::json!({ "type": "set_settings", "settings": old })).unwrap() else {
+            panic!("expected SetSettings");
+        };
+        keep_omitted_rex_settings(&mut sent, &current);
+        assert_eq!((sent.screen_saver.module.as_str(), sent.screen_saver.lock_delay()), ("Lens", 5));
+    }
+
     /// Three fingers for workspaces and natural swiping off stay so when
     /// a client built before them saves the settings (a Preferences pane
     /// of an older build, Deskbar folding: each writes the whole settings
@@ -5736,6 +5832,145 @@ mod settings_tests {
         let mut off = serde_json::to_value(&current).unwrap();
         off["keyboard"]["drag_windows"] = serde_json::json!("off");
         assert_eq!(set(off), olo_protocol::DragKey::Off);
+    }
+
+    #[cfg(feature = "udev")]
+    fn set_keyboard(rig: &mut crate::test_panels::Rig, settings: serde_json::Value) -> KeyboardSettings {
+        use olo_protocol::{Reply, Request};
+        let (conn, _peer) = crate::ipc::Conn::test_pair();
+        let request: Request = serde_json::from_value(serde_json::json!({"type": "set_settings", "settings": settings})).unwrap();
+        assert_eq!(rig.state.handle_ipc(request, &conn), Some(Reply::Ok));
+        let k = rig.state.told_settings().keyboard;
+        let disk = load_settings().keyboard;
+        assert_eq!((&disk.profile, &disk.profiles), (&k.profile, &k.profiles));
+        k
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn older_settings_keep_the_active_and_saved_keyboard_profiles() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::shortcuts::{HyperKey, KeyboardProfile, Platform};
+        use serde_json::json;
+
+        isolated("desktop::settings_tests::older_settings_keep_the_active_and_saved_keyboard_profiles", || {
+            let mut rig = Rig::start();
+            let mut original = rig.state.told_settings();
+            let k = &mut original.keyboard;
+            k.profile.hyper.key = HyperKey::CapsLock;
+            k.save_profile_as("Mine");
+            k.profile.hyper.key = HyperKey::Menu;
+            k.save_profile_as("Work");
+            let (active, saved) = (k.profile.clone(), k.profiles.clone());
+            rig.state.set_settings(original);
+            let mut set = |settings| set_keyboard(&mut rig, settings);
+            let old = set(json!({"keyboard": {"repeat_delay_ms": 250}}));
+            assert_eq!(old.repeat_delay_ms, 250);
+            assert_eq!((&old.profile, &old.profiles), (&active, &saved));
+            let absent = set(json!({}));
+            assert_eq!((&absent.profile, &absent.profiles), (&active, &saved));
+
+            // A shortcut from before profiles belongs to the active one.
+            let edited = set(json!({"shortcuts": {"lock": ["Ctrl+Cmd+L"]}}));
+            assert_eq!(edited.profile.shortcuts["lock"], ["Ctrl+Cmd+L"]);
+            assert_eq!((&edited.profile.name, edited.profile.hyper), (&active.name, active.hyper));
+            assert_eq!(edited.profiles, [saved[0].clone(), edited.profile.clone()]);
+
+            // Clients can select a platform and clear the list independently.
+            let windows = KeyboardProfile::builtin(Platform::Windows);
+            let picked = set(json!({"keyboard": {"profile": windows}}));
+            assert_eq!((&picked.profile, picked.profiles), (&windows, edited.profiles));
+            let back = set(json!({"keyboard": {"profile": edited.profile}}));
+            assert_eq!(back.profile, edited.profile);
+            let cleared = set(json!({"keyboard": {"profiles": []}, "shortcuts": {}}));
+            assert_eq!(cleared.profile, edited.profile);
+            assert!(cleared.profiles.is_empty());
+            let repeated = set(json!({"keyboard": {"profiles": [], "command_key": true}, "shortcuts": {}}));
+            assert_eq!(repeated.profile, edited.profile);
+            assert!(repeated.profiles.is_empty());
+            let same = set(json!({"keyboard": {"profiles": [], "caps_lock_control": true, "find_on_command_tap": false}, "shortcuts": {"lock": ["Ctrl+Cmd+L"]}}));
+            assert_eq!(same.profile, edited.profile);
+            assert!(same.profiles.is_empty());
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_legacy_shortcut_keeps_an_inactive_customized_profile() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::shortcuts::{HyperKey, KeyboardProfile, Platform};
+        use serde_json::json;
+
+        isolated("desktop::settings_tests::a_legacy_shortcut_keeps_an_inactive_customized_profile", || {
+            let mut rig = Rig::start();
+            let mut original = rig.state.told_settings();
+            let k = &mut original.keyboard;
+            k.profile.hyper.key = HyperKey::Menu;
+            k.profile.shortcuts.insert("screenshot".into(), vec!["Cmd+F8".into()]);
+            k.profile_changed();
+            assert_eq!(k.profile.name, "Mac (Customized)");
+            let saved = k.profile.clone();
+            rig.state.set_settings(original);
+            let mac = KeyboardProfile::builtin(Platform::Mac);
+            let stock = set_keyboard(&mut rig, json!({"keyboard": {"profile": mac}}));
+            assert_eq!(stock.profile, mac);
+            assert_eq!(stock.profiles, std::slice::from_ref(&saved));
+
+            let edited = set_keyboard(&mut rig, json!({"shortcuts": {"lock": ["Ctrl+Cmd+L"]}}));
+            assert_eq!(edited.profile.shortcuts["lock"], ["Ctrl+Cmd+L"]);
+            assert_ne!(edited.profile.name, saved.name);
+            assert_eq!(edited.profiles, [saved, edited.profile.clone()]);
+            let back = set_keyboard(&mut rig, json!({"keyboard": {"profile": mac}}));
+            assert_eq!(back.profile, mac);
+            assert_eq!(back.profiles, edited.profiles);
+
+            // Another edit from stock must also keep the first numbered copy.
+            let again = set_keyboard(&mut rig, json!({"shortcuts": {"lock": ["Ctrl+Cmd+K"]}}));
+            assert_eq!(again.profiles.len(), 3);
+            assert!(again.profiles.starts_with(&back.profiles));
+            assert_eq!(again.profiles[2], again.profile);
+        });
+    }
+
+    /// A program still running from an older release (Deskbar, as it folds)
+    /// sends all the settings it knows. That turned the Hyper key off in
+    /// the profile in use and in every saved one.
+    #[test]
+    fn hyper_keys_survive_a_client_that_predates_them() {
+        use olo_protocol::shortcuts::{Hyper, HyperKey, HyperTap, KeyboardProfile, Platform};
+        let mut current = Settings::default();
+        let k = &mut current.keyboard;
+        k.profile.hyper = Hyper { key: HyperKey::CapsLock, tap: HyperTap::Escape, ..Default::default() };
+        k.save_profile_as("Mine");
+        k.profile.hyper = Hyper { key: HyperKey::Menu, shift: true, ..Default::default() };
+        k.save_profile_as("Work");
+        let set = |wire: serde_json::Value| {
+            let olo_protocol::Request::SetSettings { settings: mut s } = serde_json::from_value(serde_json::json!({ "type": "set_settings", "settings": wire })).unwrap() else {
+                panic!("expected SetSettings");
+            };
+            keep_omitted_rex_settings(&mut s, &current);
+            s.keyboard
+        };
+        let mut old = serde_json::to_value(&current).unwrap();
+        let k = &mut old["keyboard"];
+        k["repeat_delay_ms"] = serde_json::json!(250);
+        k["profile"].as_object_mut().unwrap().remove("hyper").unwrap();
+        for p in k["profiles"].as_array_mut().unwrap() {
+            p.as_object_mut().unwrap().remove("hyper").unwrap();
+        }
+        assert_eq!(set(old.clone()), KeyboardSettings { repeat_delay_ms: 250, ..current.keyboard.clone() });
+        // Windows picked there: it comes with none.
+        old["keyboard"]["profile"] = serde_json::to_value(KeyboardProfile::builtin(Platform::Windows)).unwrap();
+        old["keyboard"]["profile"].as_object_mut().unwrap().remove("hyper").unwrap();
+        let windows = set(old);
+        assert_eq!((windows.profile, windows.profiles), (KeyboardProfile::builtin(Platform::Windows), current.keyboard.profiles.clone()));
+        // A client that knows of it turns it off, as Defaults does.
+        let mut off = current.clone();
+        off.keyboard.profile.hyper.key = HyperKey::Off;
+        off.keyboard.profile_changed();
+        for off in [off, Settings::default()] {
+            assert_eq!(set(serde_json::to_value(&off).unwrap()), off.keyboard);
+        }
     }
 
     #[test]
@@ -5972,6 +6207,40 @@ mod settings_tests {
         }
     }
 
+    /// The apps' opacities stay as chosen when a client from before them
+    /// saves the settings, and a settings file from before them loads with
+    /// none.
+    #[test]
+    fn app_opacity_survives_a_client_that_predates_it() {
+        let mut current = Settings::default();
+        current.tiling.set_app_opacity("olo.mail", Some((100, 80)));
+        let set = |wire: serde_json::Value| {
+            let mut s: Settings = serde_json::from_value(wire).unwrap();
+            keep_omitted_rex_settings(&mut s, &current);
+            s.tiling.app_opacity.expect("said")
+        };
+        // An older Preferences changing the gap sends its settings without them.
+        let mut old = serde_json::to_value(&current).unwrap();
+        old["tiling"].as_object_mut().unwrap().remove("app_opacity");
+        old["tiling"]["gap"] = serde_json::json!(12);
+        assert_eq!(set(old), current.tiling.app_opacities());
+        // One that sends no tiling settings at all.
+        let mut none = serde_json::to_value(&current).unwrap();
+        none.as_object_mut().unwrap().remove("tiling");
+        assert_eq!(set(none), current.tiling.app_opacities());
+        // A newer one taking the last away.
+        let mut cleared = serde_json::to_value(&current).unwrap();
+        cleared["tiling"]["app_opacity"] = serde_json::json!([]);
+        assert_eq!(set(cleared), []);
+        // A settings file from before them: none, said, so Revert goes back to it.
+        for file in [r#"{"tiling":{"gap":4}}"#, "{}"] {
+            let mut loaded: Settings = serde_json::from_str(file).unwrap();
+            assert_eq!(loaded.tiling.app_opacity, None);
+            normalize_loaded_settings(&mut loaded);
+            assert_eq!(loaded.tiling.app_opacity, Some(Vec::new()));
+        }
+    }
+
     #[cfg(feature = "udev")]
     #[test]
     fn older_saves_keep_never_including_in_rescue_but_false_restores_locking() {
@@ -5996,6 +6265,45 @@ mod settings_tests {
                 }
             }
         });
+    }
+
+    #[test]
+    fn an_older_client_keeps_the_touches_unless_it_turns_typing_on_or_off() {
+        let mut current = Settings::default();
+        let sent = |current: &Settings, change: fn(&mut serde_json::Value)| {
+            let mut old = serde_json::to_value(current).unwrap();
+            old["security"]["keys"].as_object_mut().unwrap().remove("touches");
+            change(&mut old);
+            let mut settings: Settings = serde_json::from_value(old).unwrap();
+            keep_omitted_rex_settings(&mut settings, current);
+            let keys = settings.security.keys;
+            assert_eq!(keys.touches, Some(keys.touches()));
+            assert_eq!(keys.three_touches_type, keys.touches() > 0, "an older Olo reads it otherwise");
+            keys.touches()
+        };
+        // The ones chosen, then what a client that sends `true` or `false`
+        // gets. One that leaves out any part of it changes nothing. (Fault:
+        // with Never chosen, that turned typing on.)
+        for (chosen, on, off) in [(0, 3, 0), (1, 1, 0), (3, 3, 0)] {
+            current.security.keys.set_touches(chosen);
+            let left_out: [fn(&mut serde_json::Value); 4] = [
+                |_| {},
+                |s| _ = s["security"]["keys"].as_object_mut().unwrap().remove("three_touches_type"),
+                |s| _ = s["security"].as_object_mut().unwrap().remove("keys"),
+                |s| _ = s.as_object_mut().unwrap().remove("security"),
+            ];
+            assert_eq!(left_out.map(|change| sent(&current, change)), [chosen; 4]);
+            assert_eq!(sent(&current, |s| s["security"]["keys"]["three_touches_type"] = true.into()), on);
+            assert_eq!(sent(&current, |s| s["security"]["keys"]["three_touches_type"] = false.into()), off);
+        }
+        // A settings file from before the touches could be chosen.
+        for (file, touches) in
+            [("{}", 3), (r#"{"security":{"keys":{"three_touches_type":true}}}"#, 3), (r#"{"security":{"keys":{"three_touches_type":false}}}"#, 0), (r#"{"security":{"keys":{"touches":9}}}"#, 3)]
+        {
+            let mut loaded: Settings = serde_json::from_str(file).unwrap();
+            normalize_loaded_settings(&mut loaded);
+            assert_eq!(loaded.security.keys.touches, Some(touches), "{file}");
+        }
     }
 
     /// Olo gives a display it hasn't used the scale its size calls for,
@@ -6041,6 +6349,72 @@ mod settings_tests {
     }
 
     #[test]
+    fn otalk_starts_off_and_only_an_explicit_choice_changes_it() {
+        assert!(!Settings::default().otalk_enabled());
+        let old = serde_json::json!({"language":"de"});
+        let mut current: Settings = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(current.otalk_enabled, None);
+        normalize_loaded_settings(&mut current);
+        assert_eq!(current.otalk_enabled, Some(false));
+        let defaults = serde_json::to_value(&current).unwrap();
+        for (wire, expected) in [(serde_json::json!({"otalk_enabled":true}), true), (old.clone(), true), (defaults, false), (old, false)] {
+            let mut next: Settings = serde_json::from_value(wire).unwrap();
+            keep_omitted_rex_settings(&mut next, &current);
+            current = serde_json::from_value(serde_json::to_value(next).unwrap()).unwrap();
+            normalize_loaded_settings(&mut current);
+            assert_eq!(current.otalk_enabled, Some(expected));
+            assert_eq!(current.otalk_enabled(), expected);
+        }
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn otalk_can_turn_off_after_the_last_window_closes() {
+        use crate::{
+            input_handler::touch_input_tests::Window,
+            test_panels::{Rig, isolated},
+        };
+        use olo_protocol::{Reply, Request};
+
+        isolated("desktop::settings_tests::otalk_can_turn_off_after_the_last_window_closes", || {
+            let mut rig = Rig::start();
+            let (conn, _peer) = crate::ipc::Conn::test_pair();
+            let toggle = |rig: &mut Rig, on| {
+                let mut settings = rig.state.told_settings();
+                settings.otalk_enabled = Some(on);
+                rig.state.handle_ipc(Request::SetSettings { settings }, &conn)
+            };
+            let (opening, peer) = crate::ipc::Conn::test_pair();
+            let reserve = |rig: &mut Rig| rig.state.handle_ipc(Request::BeginOtalkLaunch, &opening);
+            assert!(!olo_xdg::experimental::otalk_enabled());
+            assert!(matches!(reserve(&mut rig), Some(Reply::Error { .. })));
+            assert!(matches!(toggle(&mut rig, true), Some(Reply::Ok)));
+            assert!(olo_xdg::experimental::otalk_enabled() && load_settings().otalk_enabled());
+            rig.state.ipc.disabling_otalk = true;
+            assert!(matches!(reserve(&mut rig), Some(Reply::Error { .. })));
+            rig.state.ipc.disabling_otalk = false;
+            assert!(matches!(reserve(&mut rig), Some(Reply::Ok)));
+            assert!(matches!(toggle(&mut rig, false), Some(Reply::Error { .. })));
+            drop(peer);
+            assert!(!rig.state.ipc.otalk_in_use());
+            let mut editor = Window::framed(&mut rig, 0);
+            editor.app_id(&mut rig, "olo.otalk.new-app");
+            let window = rig.state.all_windows().pop().unwrap();
+            assert!(matches!(toggle(&mut rig, false), Some(Reply::Error { .. })));
+            rig.state.minimize(&window);
+            assert!(matches!(toggle(&mut rig, false), Some(Reply::Error { .. })));
+            assert!(rig.state.told_settings().otalk_enabled() && load_settings().otalk_enabled());
+            // A closed window can remain in the parked list until the
+            // next desktop tick. The preference should work immediately.
+            editor.accept_close(&mut rig);
+            assert!(!window.alive());
+            let _ordinary = Window::framed(&mut rig, 1);
+            assert!(matches!(toggle(&mut rig, false), Some(Reply::Ok)));
+            assert!(!olo_xdg::experimental::otalk_enabled() && !load_settings().otalk_enabled());
+        });
+    }
+
+    #[test]
     fn an_older_client_cannot_restart_automatic_system_update_checks() {
         let old = serde_json::json!({"language": "de"});
         let mut current: Settings = serde_json::from_value(old.clone()).unwrap();
@@ -6054,6 +6428,28 @@ mod settings_tests {
             };
             keep_omitted_rex_settings(&mut next, &current);
             assert_eq!(serde_json::to_value(&next).unwrap()["check_for_system_updates"], expected);
+            current = next;
+        }
+    }
+
+    /// Headphones turned off in Bluetooth stay off when a client built
+    /// before the setting (Deskbar folding, another Preferences pane)
+    /// saves the settings without it.
+    #[test]
+    fn an_older_client_keeps_headphones_as_set() {
+        let old = serde_json::json!({"language": "de"});
+        let mut current: Settings = serde_json::from_value(old.clone()).unwrap();
+        normalize_loaded_settings(&mut current);
+        assert!(current.headphones_pause(), "on in settings from before it");
+        let off = serde_json::json!({"headphones_pause": false});
+        let defaults = serde_json::to_value(&current).unwrap();
+        for (wire, expected) in [(off, false), (old, false), (defaults, true)] {
+            let request = serde_json::json!({ "type": "set_settings", "settings": wire });
+            let olo_protocol::Request::SetSettings { settings: mut next } = serde_json::from_value(request).unwrap() else {
+                panic!("expected SetSettings");
+            };
+            keep_omitted_rex_settings(&mut next, &current);
+            assert_eq!(next.headphones_pause(), expected);
             current = next;
         }
     }

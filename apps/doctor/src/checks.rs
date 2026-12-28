@@ -250,11 +250,13 @@ pub(crate) enum Detail {
     Swap(u64),
     Menu(&'static [&'static str]),
     Phrase(&'static str, Vec<Detail>),
+    /// One of Olo's own sentences, as a check keeps it (in English).
+    Said(String),
     Count(&'static str, u64),
     List(Join, Vec<Detail>),
 }
 
-use Detail::{Count, Data, Entries, Gigabytes, List, Menu, Number, Phrase, Swap};
+use Detail::{Count, Data, Entries, Gigabytes, List, Menu, Number, Phrase, Said, Swap};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Join {
@@ -281,7 +283,8 @@ impl Join {
 impl Detail {
     fn text(&self, window: bool) -> String {
         match self {
-            Data(s) => s.clone(),
+            Said(s) if window => words::of_said(s),
+            Data(s) | Said(s) => s.clone(),
             Number(n) | Entries(n) if window => olo_kit::style::integer(*n),
             Number(n) => olo_kit::style::english_integer(*n),
             Entries(n) => n.to_string(),
@@ -328,7 +331,7 @@ impl Report {
         debug_assert!(old.is_none_or(|previous| previous == self.details[key]), "conflicting text for {key}");
     }
 
-    fn describe(&mut self, id: &str, parts: Detail) -> String {
+    pub(crate) fn describe(&mut self, id: &str, parts: Detail) -> String {
         let english = parts.text(false);
         self.keep_detail(id, parts);
         english
@@ -611,6 +614,8 @@ struct Proc {
     /// Its executable, as the kernel names it ("… (deleted)" once
     /// replaced).
     exe: Option<String>,
+    /// Whether the command line named the phone service when we read the process.
+    phone_service: bool,
     /// The login session it belongs to ("session-2.scope"); None for
     /// the user's services, which every session shares.
     scope: Option<String>,
@@ -778,7 +783,7 @@ fn processes(fs: &Path) -> Vec<Proc> {
             name = std::fs::read_to_string(dir.join("comm")).unwrap_or_default().trim().to_owned();
         }
         let scope = scope_of(&std::fs::read_to_string(dir.join("cgroup")).unwrap_or_default());
-        v.push(Proc { pid, start, uid: meta.uid(), name, exe, scope });
+        v.push(Proc { pid, start, uid: meta.uid(), name, exe, phone_service: olo_protocol::phone::service_command(&cmdline), scope });
     }
     // (By process, as /proc lists them: a folder elsewhere, a test's on
     // ext4, lists in another order, and what is said of them, and the
@@ -3435,12 +3440,6 @@ const PHONE_STALLED: u64 = 180;
 /// that isn't running (the session leaves one stopped that ended again
 /// and again) is said too.
 fn phone_link(roots: &Roots, procs: &[Proc], r: &mut Report) {
-    // (Its program was once the Phone window's, told to be the service.)
-    let is_service = |p: &Proc| match p.name.as_str() {
-        "olo-phoned" => true,
-        "olo-phone" => std::fs::read(roots.fs.join(format!("proc/{}/cmdline", p.pid))).is_ok_and(|line| line.split(|b| *b == 0).nth(1) == Some(b"--service")),
-        _ => false,
-    };
     if !roots.phone {
         return;
     }
@@ -3451,7 +3450,7 @@ fn phone_link(roots: &Roots, procs: &[Proc], r: &mut Report) {
     // end it.)
     let running = state.and_then(|s| {
         let known = Id { pid: i32::try_from(s.pid).ok()?, start: Some(s.start).filter(|start| *start > 0) };
-        let its = |p: &&Proc| p.pid == known.pid && if known.is_known() { p.id() == known } else { p.uid == roots.uid && is_service(p) };
+        let its = |p: &&Proc| p.pid == known.pid && if known.is_known() { p.id() == known } else { p.uid == roots.uid && p.phone_service };
         procs.iter().find(its).map(|_| (known, s))
     });
     let Some((service, state)) = running else {
@@ -6862,7 +6861,7 @@ mod tests {
     #[test]
     fn the_desktop_first_on_the_gpu_is_the_owners_choice() {
         let (fs, mut roots) = machine("compositor-first");
-        let server = Proc { pid: 950, start: None, uid: roots.uid, name: "olo-app-server".into(), exe: None, scope: roots.scope.clone() };
+        let server = Proc { pid: 950, start: None, uid: roots.uid, name: "olo-app-server".into(), exe: None, phone_service: false, scope: roots.scope.clone() };
         let look = |roots: &Roots| {
             let mut r = Report::default();
             compositor_first(roots, std::slice::from_ref(&server), &mut r);
@@ -6957,7 +6956,7 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("stat"), format!("{pid} ({name}) S{} {}\n", " 0".repeat(18), started_secs * ticks)).unwrap();
             std::fs::write(dir.join("environ"), env.replace(' ', "\0")).unwrap();
-            Proc { pid, start: Some(started_secs * ticks), uid: roots.uid, name: name.into(), exe: None, scope: roots.scope.clone() }
+            Proc { pid, start: Some(started_secs * ticks), uid: roots.uid, name: name.into(), exe: None, phone_service: false, scope: roots.scope.clone() }
         };
         let mut procs = Vec::new();
         // The person's own, an agent's screen, and a test desktop ten minutes old.
@@ -7696,8 +7695,10 @@ mod tests {
         };
         // Two of this account's programs holding three instances between
         // them, and another account's one (not counted).
-        let procs: Vec<Proc> =
-            [(101, roots.uid), (102, roots.uid), (103, roots.uid + 1)].iter().map(|&(pid, uid)| Proc { pid, start: None, uid, name: "olo-tracker".into(), exe: None, scope: None }).collect();
+        let procs: Vec<Proc> = [(101, roots.uid), (102, roots.uid), (103, roots.uid + 1)]
+            .iter()
+            .map(|&(pid, uid)| Proc { pid, start: None, uid, name: "olo-tracker".into(), exe: None, phone_service: false, scope: None })
+            .collect();
         for (pid, n) in [(101, 2), (102, 1), (103, 1)] {
             let dir = fs.join(format!("proc/{pid}/fd"));
             std::fs::create_dir_all(&dir).unwrap();
@@ -9344,6 +9345,15 @@ WantedBy=multi-user.target
         }
         let said = ["phone-service", "phone-service", "phone-messages", "phone-messages"].map(|id| (id.to_owned(), None));
         assert_eq!(found, [said.clone(), said].concat());
+
+        // The Phone window we saw ended. A service now has its PID.
+        let command = fs.join("proc/4242/cmdline");
+        std::fs::write(&command, "olo-phone\0--open\0--service\0").unwrap();
+        let seen = processes(&fs);
+        std::fs::write(command, "olo-phone\0--service\0").unwrap();
+        let mut report = Report::default();
+        phone_link(&roots, &seen, &mut report);
+        assert!(report.find("phone-service").is_some());
     }
 
     /// An iPhone paired: BlueZ set to present the computer as hands-free,

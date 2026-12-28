@@ -788,8 +788,9 @@ impl TurnRecord {
         if self.catching_up { &[] } else { &self.questions }
     }
 
-    /// The last turn's end, where it hasn't been told: told now.
-    pub fn untold_end(&mut self) -> Option<Option<String>> {
+    /// Read the answer without consuming it. The watcher can lose the write
+    /// and need the same answer again with no more bytes in the transcript.
+    pub(crate) fn pending_end(&self) -> Option<Option<String>> {
         if self.catching_up {
             return None;
         }
@@ -797,8 +798,20 @@ impl TurnRecord {
         if self.told.as_ref() == Some(turn) {
             return None;
         }
-        self.told = Some(turn.clone());
         Some(said.clone())
+    }
+
+    /// Read and acknowledge an end in one step for callers without a separate save.
+    pub fn untold_end(&mut self) -> Option<Option<String>> {
+        let words = self.pending_end()?;
+        self.mark_told();
+        Some(words)
+    }
+
+    fn mark_told(&mut self) {
+        if let Some((turn, _)) = &self.ended {
+            self.told = Some(turn.clone());
+        }
     }
 }
 
@@ -2161,13 +2174,161 @@ pub(crate) fn reported_model(cli: CliKind, record: &RecordFile) -> Option<String
     model
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct RestoreReply {
+    pub words: Option<String>,
+    pub finished: bool,
+}
+
+#[derive(Debug, Default, Eq, PartialEq)]
+pub(crate) struct RestorePrefix {
+    pub complete: u64,
+    pub started: bool,
+    pub reply: RestoreReply,
+}
+
+#[derive(Default)]
+pub(crate) struct RestoreTurns {
+    pub previous: RestoreReply,
+    pub prompt: bool,
+    pub current: RestoreReply,
+    pub partial: bool,
+    // A later prompt may already follow the two requests we read.
+    pub through: u64,
+}
+
+pub(crate) enum RestoreStart {
+    Current,
+    Previous,
+    // The screen showed work. Either the prompt or its reply can come first.
+    Ongoing,
+    // The hook reported a submission whose prompt is still missing.
+    AwaitingFirstPrompt,
+}
+
+enum RestoreRow {
+    Prompt,
+    Reply(RestoreReply),
+}
+
+fn claude_restore_row(line: &[u8]) -> Option<RestoreRow> {
+    let entry = serde_json::from_slice::<serde_json::Value>(line).ok()?;
+    if given_to_model(&entry) {
+        let content = &entry["message"]["content"];
+        if content.as_str().is_some_and(|s| !s.trim().is_empty())
+            || content.as_array().is_some_and(|parts| parts.iter().any(|part| part["type"] == "text" && part["text"].as_str().is_some_and(|s| !s.trim().is_empty())))
+        {
+            return Some(RestoreRow::Prompt);
+        }
+        // A tool result leaves the current turn open.
+        return Some(RestoreRow::Reply(RestoreReply::default()));
+    }
+    if entry["type"] != "assistant" {
+        return None;
+    }
+    let failed = entry["isApiErrorMessage"] == true;
+    let words = extract_assistant_text_from_json(&entry)
+        .filter(|(text, final_turn)| (*final_turn || failed) && !text.trim().is_empty())
+        .map(|(text, _)| truncate_chars(text.trim(), olo_armada_proto::WORDS_MAX));
+    let finished = failed || words.is_some() || entry["message"]["stop_reason"] == "end_turn" || entry["stop_reason"] == "end_turn";
+    Some(RestoreRow::Reply(RestoreReply { words, finished }))
+}
+
+/// The last request between a saved prompt and Restore. Keep the start
+/// of a row still being written so its reply can arrive on the next look.
+pub(crate) fn claude_before_restore(file: &fs::File, range: std::ops::Range<u64>) -> std::io::Result<RestorePrefix> {
+    if range.is_empty() {
+        return Ok(RestorePrefix { complete: range.end, ..Default::default() });
+    }
+    // Include the separator before the first row. An older row cannot
+    // supply either the prompt or the answer for this request.
+    let limit = (range.end - range.start.saturating_sub(1)).min(WORDS_LOOK_MAX);
+    let mut reply = None;
+    let mut prompt = false;
+    let complete = lines_before(file, range.end, limit, true, |line| {
+        match claude_restore_row(line.as_bytes()) {
+            Some(RestoreRow::Prompt) => prompt = true,
+            Some(RestoreRow::Reply(row)) if reply.is_none() => reply = Some(row),
+            _ => {}
+        }
+        prompt
+    })?;
+    // Progress after the last idle prompt also belongs to a request
+    // that has started. The next user row starts a different one.
+    let started = prompt || reply.as_ref().is_some_and(|row| !row.finished);
+    Ok(RestorePrefix { complete: complete.max(range.start), started, reply: reply.unwrap_or_default() })
+}
+
+/// The first new prompt separates the two answers. A third turn
+/// cannot supply either answer, even if all three arrive together.
+pub(crate) fn claude_turns_in(mut file: &fs::File, range: std::ops::Range<u64>, mut at: RestoreStart) -> std::io::Result<RestoreTurns> {
+    use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+    let mut turns = RestoreTurns { through: range.start, ..Default::default() };
+    if range.is_empty() {
+        return Ok(turns);
+    }
+    // Start one byte back. Discard the separator or the rest of a row
+    // that began before Restore, including when the offset is one.
+    let start = range.start.saturating_sub(1);
+    let end = range.end.min(range.start.saturating_add(WORDS_LOOK_MAX));
+    file.seek(SeekFrom::Start(start))?;
+    let mut rows = BufReader::new(file.take(end - start));
+    let mut line = Vec::new();
+    let mut discard = start < range.start;
+    let mut offset = start;
+    loop {
+        line.clear();
+        if rows.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        if !line.ends_with(b"\n") {
+            turns.partial = true;
+            break;
+        }
+        let row_start = offset;
+        offset += line.len() as u64;
+        turns.through = offset;
+        if discard {
+            discard = false;
+            continue;
+        }
+        let Some(row) = claude_restore_row(&line) else { continue };
+        match (&at, row) {
+            (RestoreStart::AwaitingFirstPrompt, RestoreRow::Reply(_)) => continue,
+            (RestoreStart::AwaitingFirstPrompt | RestoreStart::Ongoing, RestoreRow::Prompt) => at = RestoreStart::Previous,
+            (_, RestoreRow::Prompt) if turns.prompt => {
+                turns.through = row_start;
+                break;
+            }
+            (_, RestoreRow::Prompt) => {
+                at = RestoreStart::Current;
+                turns.prompt = true;
+                turns.current = RestoreReply::default();
+            }
+            (RestoreStart::Current, RestoreRow::Reply(reply)) => turns.current = reply,
+            (_, RestoreRow::Reply(reply)) => {
+                at = RestoreStart::Previous;
+                turns.previous = reply;
+            }
+        }
+    }
+    Ok(turns)
+}
+
 /// `file`'s lines from its end, the last first, as far back as `max` bytes, to `take` until
 /// it says it has what it wants. Only whole lines: one cut where the reading stopped is
 /// passed over (the last, unended, is given as it is, as a reading of the whole gave it).
-fn lines_from_end(mut file: fs::File, max: u64, mut take: impl FnMut(&str) -> bool) -> std::io::Result<()> {
+fn lines_from_end(file: fs::File, max: u64, take: impl FnMut(&str) -> bool) -> std::io::Result<()> {
+    lines_before(&file, file.metadata()?.len(), max, false, take).map(|_| ())
+}
+
+/// A Restore boundary may split a write. In that case only the
+/// lines ending with a newline before the boundary are complete.
+/// Return the offset after that last newline.
+fn lines_before(mut file: &fs::File, len: u64, max: u64, mut skip_tail: bool, mut take: impl FnMut(&str) -> bool) -> std::io::Result<u64> {
     use std::io::{Read as _, Seek as _};
-    let len = file.metadata()?.len();
     let floor = len.saturating_sub(max);
+    let mut complete = floor;
     let (mut end, mut chunk) = (len, WORDS_LOOK_FIRST);
     // (The start of a line whose beginning is further back.)
     let mut carry: Vec<u8> = Vec::new();
@@ -2180,8 +2341,11 @@ fn lines_from_end(mut file: fs::File, max: u64, mut take: impl FnMut(&str) -> bo
         let mut upto = buf.len();
         while let Some(nl) = buf[..upto].iter().rposition(|&b| b == b'\n') {
             let line = &buf[nl + 1..upto];
-            if !line.is_empty() && take(&String::from_utf8_lossy(line)) {
-                return Ok(());
+            if skip_tail {
+                complete = start + nl as u64 + 1;
+                skip_tail = false;
+            } else if !line.is_empty() && take(&String::from_utf8_lossy(line)) {
+                return Ok(complete);
             }
             upto = nl;
         }
@@ -2190,10 +2354,29 @@ fn lines_from_end(mut file: fs::File, max: u64, mut take: impl FnMut(&str) -> bo
         end = start;
         chunk = chunk.saturating_mul(2);
     }
-    if floor == 0 && !carry.is_empty() {
+    if !skip_tail && floor == 0 && !carry.is_empty() {
         take(&String::from_utf8_lossy(&carry));
     }
-    Ok(())
+    Ok(complete)
+}
+
+/// Only the rows above Claude's editor can be part of an answer. A
+/// draft can wrap, quote a prompt or contain a nonbreaking space.
+pub(crate) fn claude_preview(screen: &str) -> Option<String> {
+    let (top, bottom) = olo_agent_screen::field_span(olo_agent_screen::Agent::Claude, screen)?;
+    if bottom <= top + 1 || !screen.lines().nth(top)?.trim_start().starts_with(['─', '╭', '┌']) {
+        return None;
+    }
+    let end = screen.split_inclusive('\n').take(top).map(str::len).sum::<usize>();
+    let output = &screen[..end];
+    // A draft can itself contain a copy of the editor.
+    if output.lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with('❯') || line.starts_with("│ >") || line.starts_with("│ ❯")
+    }) {
+        return None;
+    }
+    extract_last_assistant_message_detail(None, output).map(|detail| detail.text)
 }
 
 /// Extract the last assistant message from `record`, a harness JSONL transcript (the file that

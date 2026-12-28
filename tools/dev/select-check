@@ -3,7 +3,7 @@
 
   select-check [--keep] [PATH-TO-olo-rex]
 
-(PATH-TO-olo-rex defaults to target/debug/olo-rex: `jato build -p olo-rex
+(PATH-TO-olo-rex defaults to the dev build of olo-rex: `tools/dev/dev-build -p olo-rex
 -p app_server`. /usr/bin/python3: it compares pictures, PIL.)
 
 Ben, 2026-12-02: "bug in rex terminal i seleted stuff and now it wont
@@ -28,6 +28,7 @@ would, looking at the pane's first lines each time:
 
 Exits 1 when a step shows otherwise.
 """
+import runpy
 import importlib.machinery
 import importlib.util
 import json
@@ -47,7 +48,7 @@ spec.loader.exec_module(ts)
 NAME = f"select-check-{os.getpid()}"
 SCRATCH = Path(f"/var/tmp/olo-select-check-{os.getpid()}")
 ARGS = sys.argv[1:]
-PROGRAM = Path(next((a for a in ARGS if not a.startswith("--")), ROOT / "target/debug/olo-rex")).resolve()
+PROGRAM = Path(next((a for a in ARGS if not a.startswith("--")), runpy.run_path(ROOT / "tools/dev/dev-build")["bin_dir"]() / "olo-rex")).resolve()
 SHELL = "com.superlogical.terminal.shell"
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 # evdev's codes: the command key (the keyboard profile a session starts

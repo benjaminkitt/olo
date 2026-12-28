@@ -623,7 +623,7 @@ mod tests {
         let agents = ["a", "b", "c", "d"].map(|name| (name, db.upsert_agent(&AgentManifest::minimal("t", name, CliKind::Claude, "/srv")).unwrap().agent_id));
         let entry = |to: &str, comment: (u64, u64)| {
             let agent_id = agents.iter().find(|(name, _)| *name == to).unwrap().1.clone();
-            let of = crate::db::EntryOf { comment: Some(crate::db::CommentTo { comment, agent_id }), ..Default::default() };
+            let of = crate::db::EntryOf { comment: Some(comment), for_agent: Some(agent_id), ..Default::default() };
             db.add_entry_of("t", to, "New comment", &from, false, InboxKind::Message, None, &of).map(|item| item.id)
         };
         let give = |to: &str| {

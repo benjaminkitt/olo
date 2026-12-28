@@ -1,12 +1,12 @@
 //! A secret a person has shown is theirs to read: agents reading the
 //! window read bullets, no tip has it, and nothing kept of laid-out text
 //! holds it.
-use olo_kit::{TextInputEvent, View, WindowCx, WindowHandle, agent, lint, point, px};
+use olo_kit::{TextInputEvent, View, WindowHandle, agent, lint};
 use olo_kit_base::commands::UiNode;
-use onepassword::{Item, ItemField};
+use onepassword::ItemField;
 
 use super::*;
-use crate::test_dir::TestDir;
+use crate::test_app::{drawn, hold, item, middle, named, node, start};
 
 const NAME: &str = "secret_test::what_a_person_has_shown_of_a_secret_is_read_and_kept_nowhere";
 const PASSWORD: &str = "xy7-made-up-secret";
@@ -18,29 +18,9 @@ const OTP: &str = "JBSWY3DPEHPK3PXP";
 const PLAIN: &str = "an-ordinary-value-that-runs-well-past-the-side-of-the-item-and-of-its-field-in-the-editor-on-any-screen-this-test-opens-end9";
 const TYPED: &str = "typed-by-hand-77";
 
-/// `f` on the window's looper once it has drawn what changed.
-fn drawn<V: View, R: Send + 'static>(window: &WindowHandle<V>, f: impl FnOnce(&mut WindowCx) -> R + Send + 'static) -> R {
-    lint::drawn(window, f)
-}
-
-/// Waits until the window has a node that `is`, and gives it.
-fn node<V: View>(window: &WindowHandle<V>, what: &str, is: impl Fn(&UiNode) -> bool + Clone + Send + 'static) -> UiNode {
-    let shown = is.clone();
-    lint::until_drawn(window, what, move |_, cx| agent::tree(cx).nodes.iter().any(&shown));
-    drawn(window, move |cx| agent::tree(cx).nodes.into_iter().find(is)).unwrap_or_else(|| panic!("{what} went again"))
-}
-
-fn named(role: &'static str, name: &'static str) -> impl Fn(&UiNode) -> bool + Clone + Send + 'static {
-    move |n| n.role == role && n.name.as_deref() == Some(name)
-}
-
-fn middle(n: &UiNode) -> olo_kit::Point<olo_kit::Pixels> {
-    point(px(n.x + n.width / 2.0), px(n.y + n.height / 2.0))
-}
-
 /// Where the window gives any of `secrets` away: to agents, in a tip, or
 /// in the text it keeps laid out.
-fn given_away<V: View>(window: &WindowHandle<V>, secrets: &[&str]) -> Vec<String> {
+pub fn given_away<V: View>(window: &WindowHandle<V>, secrets: &[&str]) -> Vec<String> {
     let secrets: Vec<String> = secrets.iter().map(|s| s.to_string()).collect();
     drawn(window, move |cx| {
         let mut found = Vec::new();
@@ -67,44 +47,15 @@ fn given_away<V: View>(window: &WindowHandle<V>, secrets: &[&str]) -> Vec<String
 /// too, and each stayed in the caches of laid-out text after Hide.)
 #[test]
 fn what_a_person_has_shown_of_a_secret_is_read_and_kept_nowhere() {
-    let dir = TestDir::new("pw-secret");
-    let home = dir.to_path_buf();
-    // (A program of its own, on an agent's screen: Passwords is open there
-    // from the start, with nothing of this account's.)
-    let ended = lint::own_program_with(NAME, |c| {
-        c.env_clear();
-        for key in ["HOME", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] {
-            c.env(key, &home);
-        }
-        c.env("OLO_HEADLESS", "1").env("OLO_SCREEN", "sam").env("OLO_SOCKET", home.join("display"));
-        c.env("OLO_PASSWORDS_KEYFILE", home.join("key")).env("OLO_1PASSWORD_SOCKET", home.join("absent"));
-        for bus in ["DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS"] {
-            c.env(bus, format!("unix:path={}", home.join("absent").display()));
-        }
-    });
-    if ended.is_some() {
-        return;
-    }
-    std::fs::create_dir_all(olo_kit::config_dir()).unwrap();
-    std::fs::write(settings_path(), r#"{"local_only":true,"size":[1000,1500]}"#).unwrap();
-    std::thread::spawn(main);
-    let main = {
-        let mut a = APP.wait().lock().unwrap();
-        a.open_main();
-        a.main.clone().unwrap()
-    };
-    lint::until_drawn(&main, "what is shared with the screen", |_, _| app().conn == Conn::Ready && !app().loading);
+    let Some(main) = start(NAME, [1000, 1500]) else { return };
 
     // A line of the key's own, inside it.
     let key_line: &'static str = agent_key().lines().nth(1).unwrap();
-    let now = chrono::Utc::now();
     let concealed = |id: &str, title: &str, value: &str| ItemField::new(id, title, ItemFieldType::Concealed, value);
-    let item = Item {
-        id: "sample".into(),
-        title: "Sample".into(),
-        category: ItemCategory::Login,
-        vault_id: "v".into(),
-        fields: vec![
+    let item = item(
+        "Sample",
+        ItemCategory::Login,
+        vec![
             ItemField::new("username", "username", ItemFieldType::Text, "sam"),
             concealed("password", "password", PASSWORD),
             concealed("phrase", "phrase", PHRASE),
@@ -113,36 +64,8 @@ fn what_a_person_has_shown_of_a_secret_is_read_and_kept_nowhere() {
             ItemField::new("otp", "code", ItemFieldType::Totp, OTP),
             ItemField::new("plain", "plain", ItemFieldType::Text, PLAIN),
         ],
-        sections: vec![],
-        notes: String::new(),
-        tags: vec![],
-        websites: vec![],
-        version: 1,
-        files: vec![],
-        document: None,
-        created_at: now,
-        updated_at: now,
-    };
-    let overview = ItemOverview {
-        id: item.id.clone(),
-        title: item.title.clone(),
-        category: item.category,
-        vault_id: item.vault_id.clone(),
-        websites: vec![],
-        tags: vec![],
-        created_at: now,
-        updated_at: now,
-        state: ItemState::Active,
-    };
-    {
-        let mut a = app();
-        a.items = vec![overview];
-        a.details.insert(item.id.clone(), item.clone());
-        a.selected = Some(item.id.clone());
-        a.selected_ids = vec![item.id.clone()];
-        a.rev += 1;
-        a.changed();
-    }
+    );
+    hold(std::slice::from_ref(&item));
 
     // The codes there can be while this runs a turn of the clock.
     let codes = || {
@@ -191,7 +114,7 @@ fn what_a_person_has_shown_of_a_secret_is_read_and_kept_nowhere() {
 
     // Its editor: every Show pressed, and a password typed in a new field,
     // which shows from the start.
-    app().open_editor(Editor::edit(&item, 0));
+    app().open_editor(Editor::edit(&item));
     let fields = item.fields.iter().filter(|f| edit::concealed(f.field_type)).count();
     for left in (0..fields).rev() {
         let show = middle(&node(&main, "the editor's Show", named("Button", "Show")));

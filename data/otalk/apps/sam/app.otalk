@@ -1,0 +1,198 @@
+app Sam {
+    title "Sam and the O Rings"
+    icon "games"
+    width 872
+    height 606
+
+    state mode: Mode = .ready
+    state level = 0
+    state dog = Dog()
+    // Version 1 ends the run at zero. A half heart still absorbs one hit on rollback.
+    state hearts = 3
+    state halfHeart = false
+    state oneUp = false
+    state atePizza = false
+    state bonus: Bonus = .none
+    state reward = 0
+    state prize = Spot(x: 0, y: 0)
+    state bowls: List<Spot> = []
+    state empty: List<Int> = []
+    state nearBowl = -1
+    state splashing = 0
+    state dropClock = 0
+    state fountain = Spot(x: 0, y: 0)
+    state total = 0
+    state rings: List<Int> = []
+    state toast: List<Int> = []
+    state collected = Collected()
+    state tick = 0
+    state generation = 0
+    state left = false
+    state right = false
+    state jump = 0
+    state safe = 0
+    state glint = 0
+    state star = Spot(x: 0, y: 0)
+    state home = Spot(x: 62, y: 298)
+
+    keep soundOn = true "Play game sounds"
+    state showingSam = false
+    state wasRunning = false
+    state switchedAway = false
+    state newestLeft = false
+    state look = 224.0
+    state facingFor = 0
+    state distance = 0.0
+    state flinch = 0
+    state cooldown = 0
+    state queuedBark = 0
+    state wave = Bark()
+    state fled: List<Flight> = []
+    state goal = Goal()
+
+    on open for lines sam.water, sam.levels {
+        settle(courses[level])
+        collected = Collected(slot: level, course: courseKeys[level], stopped: generation)
+        if bowls.is_empty { fillBowls(courses[level]) }
+    }
+
+    on key(k) for line sam.keys { controlKey(k) }
+
+    // @id keys
+    action controlKey(k: Key) for lines sam.keys, sam.choose, sam.bark, sam.sound, sam.about {
+        if k.ctrl || k.alt || k.super { return }
+        let key = binding(k.name)
+        if showingSam {
+            if !k.again && (key == "Escape" || key == "Enter") { backToGame() }
+            return
+        }
+        let arrow = key == "Left" || key == "Right"
+        if k.again && !(switchedAway && arrow) { return }
+        if let number = key.int {
+            chooseLevel(number - 1)
+            return
+        }
+        if key == "m" { toggleSound(); return }
+        if key == "r" { restartRun(); return }
+        if key == "Escape" {
+            switchedAway = false
+            if mode == .running { pause() }
+            return
+        }
+        if key == "p" {
+            if mode == .running || mode == .paused { play() }
+            return
+        }
+        if key == "Enter" { play(); return }
+        let jumping = key == "Space" || key == "Up"
+        if !arrow && !jumping && key != "b" { return }
+        if mode == .ready || mode == .paused || (jumping && mode != .running) { play() }
+        if mode != .running { return }
+        if goal.time > 0 { return }
+        if arrow {
+            newestLeft = key == "Left"
+            if newestLeft { left = true } else { right = true }
+            turn(newestLeft)
+        }
+        if jumping { jump = 7 }
+        if key == "b" { queuedBark = 7 }
+    }
+    // @end
+
+    on key_up(k) for line sam.keys { releaseKey(k) }
+
+    // @id release
+    action releaseKey(k: Key) for line sam.keys {
+        let key = binding(k.name)
+        if key == "Left" { left = false }
+        if key == "Right" { right = false }
+    }
+    // @end
+
+    on blur for line sam.pause {
+        if mode == .running { pause(); switchedAway = true }
+        wasRunning = false
+    }
+
+    on about for line sam.about {
+        if !showingSam {
+            wasRunning = mode == .running
+            if wasRunning { pause() }
+            showingSam = true
+        }
+    }
+
+    on updated for lines sam.pause, sam.levels {
+        let expected = collected.stopped
+        if mode == .running { pause() }
+        wasRunning = false
+        // Older versions can start a new run without touching collected.
+        // If they did, trust their current indices and course number.
+        if expected != generation { collected = Collected(stopped: generation) }
+        let ambiguous = level < courses.count && courseKeys[level] == ""
+        if ambiguous || (collected.slot == level && (level >= courses.count || courseKeys[level] != collected.course)) {
+            if collected.slot == level && collected.course != "" && let index = courseKeys.index_of(collected.course) {
+                level = index
+                collected.slot = index
+            } else if level < courses.count {
+                // Bank a cleared course only if it left the game. A shared
+                // ID can restart the same course with its rings back in place.
+                if mode == .cleared && collected.course != "" && !courseIds.contains(collected.course) {
+                    total += rings.count
+                }
+                if mode == .lost || mode == .won { reset(0) }
+                else { enterCourse(level) }
+                mode = .ready
+            }
+        }
+        if level >= courses.count { reset(0); mode = .ready }
+        let course = courses[level]
+        settle(course)
+        restorePickups(course)
+        let sites = bowlSites(course)
+        if bowls.is_empty || bowls.any(point => !sites.contains(point)) { fillBowls(course) }
+        if goal.time > 0 && goal.ground != (course.land.find(p => !p.floating && course.finish >= p.x && course.finish <= p.x + p.width)?.top ?? goal.ground) {
+            reset(level)
+            mode = .ready
+        } else if goal.time > 1 {
+            placeAtPole(course.finish - 20)
+        }
+        if mode == .won && level + 1 < courses.count { mode = .cleared }
+        if mode == .cleared && level + 1 >= courses.count { mode = .won }
+    }
+
+    view for lines sam.levels, sam.keys, sam.about { gameWindow() }
+
+    // @id game-window
+    view gameWindow() for lines sam.levels, sam.keys, sam.about {
+        if showingSam {
+            dedication()
+        } else {
+            let course = courses[level]
+            Panel(density: .compact) {
+                score(course)
+                trail(course)
+                controls()
+            }
+        }
+    }
+    // @end
+}
+
+enum Mode { ready, running, paused, cleared, won, lost }
+
+record Dog {
+    x: Num = 62
+    y: Num = 298
+    vx: Num = 0
+    vy: Num = 0
+    grounded: Bool = true
+    grace: Int = 6
+    crouch: Int = 0
+    flipped: Bool = false
+}
+
+
+// @id binding
+fn binding(key: Text) -> Text for line sam.keys { key }
+// @end

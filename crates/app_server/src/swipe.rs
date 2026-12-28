@@ -478,6 +478,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         if self.swipe_hand.as_ref() != Some(&hand) {
             return;
         }
+        if (dx, dy) != (0.0, 0.0) {
+            self.held_keys_used();
+        }
         if self.swipe_taken() {
             self.swipe_gives_way();
         }

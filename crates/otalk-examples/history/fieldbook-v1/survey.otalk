@@ -1,0 +1,193 @@
+record Sighting {
+    number: Int
+    species: Text
+    birds: Int
+    note: Text = ""
+}
+
+record Outing {
+    site: Text
+    day: Date
+    sample: Bool = false
+    log: List<Sighting> = []
+    serial: Int = 0
+}
+
+record Count { species: Text, birds: Int }
+
+// @id counts
+fn counts(rows: List<Sighting>) -> List<Count> for line fieldbook.counts {
+    let groups = rows.group(by: row => row.species.lower)
+    groups.values.map(group => Count(species: group[0].species, birds: group.sum(of: row => row.birds)))
+        .sorted(by: c => c.species.lower).sorted(by: c => -c.birds)
+}
+// @end
+
+// @id samples
+fn sampleOutings() -> List<Outing> for line fieldbook.outings {
+    [
+        Outing(site: "Carkeek Park", day: date(2026, 12, 19), sample: true, serial: 5, log: [
+            Sighting(1, "Bufflehead", 4, "Diving beyond the breakers"),
+            Sighting(2, "Common goldeneye", 2, "Pair off the footbridge"),
+            Sighting(3, "Great blue heron", 1, "At the creek mouth"),
+            Sighting(4, "Bufflehead", 3, "Flew south past the beach"),
+            Sighting(5, "Bald eagle", 1, "Perched above the tracks")
+        ]),
+        Outing(site: "Union Bay", day: date(2026, 12, 23), sample: true, serial: 8, log: [
+            Sighting(1, "Mallard", 6, "Along the near bank"),
+            Sighting(2, "Great blue heron", 1, "Standing in the reeds"),
+            Sighting(3, "American coot", 12, "Off the canoe launch"),
+            Sighting(4, "Song sparrow", 2, "Calling from a willow"),
+            Sighting(5, "Mallard", 3, "Flew in from the east"),
+            Sighting(6, "Belted kingfisher", 1, "Dived from a snag"),
+            Sighting(7, "American coot", 5, "Crossed under the bridge"),
+            Sighting(8, "Gadwall", 4, "Feeding along the far shore")
+        ])
+    ]
+}
+// @end
+
+record Draft { species: Text = "", count: Int = 1, note: Text = "" }
+
+enum Route { sightings, outings, open(index: Int), newSighting, edit(row: Sighting), repeat(species: Text), remove }
+
+fn changed() -> Bool for line fieldbook.draft {
+    if browsing { return !site.is_empty || day != todayText }
+    if countInvalid { return true }
+    if selected == none { return draft != original }
+    draft.count != original.count || draft.note != original.note || draft.species.trim() != original.species
+}
+
+action request(next: Route) for line fieldbook.draft {
+    if pending != none { return }
+    if changed() {
+        pending = next
+        editing = true
+    } else {
+        follow(next)
+    }
+}
+
+action follow(next: Route) for lines fieldbook.draft, fieldbook.outings {
+    pending = none
+    match next {
+        .outings => {
+            browsing = true
+            editing = false
+            site = ""
+            todayText = today().iso
+            day = todayText
+        }
+        .open(index) => {
+            if current != index { removed = none }
+            current = index
+            lastOuting = index
+            page = 0
+            begin(Draft(), false)
+        }
+        .sightings => begin(Draft(), false)
+        .newSighting => begin(Draft(), true)
+        .edit(row) => {
+            begin(Draft(species: row.species, count: row.birds, note: row.note), true)
+            selected = row.number
+        }
+        .repeat(name) => {
+            begin(Draft(species: name), true)
+            focusCount = true
+        }
+        .remove => removeSighting()
+    }
+}
+
+action begin(next: Draft, show: Bool) for lines fieldbook.log, fieldbook.draft {
+    browsing = false
+    editing = show
+    original = next
+    draft = next
+    selected = none
+    speciesKey = next.species.lower
+    focusCount = false
+    countInvalid = false
+    formNumber += 1
+}
+
+fn lineFits(text: Text, limit: Int) -> Bool for line fieldbook.limits {
+    if text.count > limit { return false }
+    // The second block of control characters ends before the nonbreaking space.
+    let nbsp = "%C2%A0".from_address
+    let line = "%E2%80%A8".from_address
+    let paragraph = "%E2%80%A9".from_address
+    text.chars.all(c => c >= " " && (c <= "~" || c >= nbsp) && c != line && c != paragraph)
+}
+
+fn outingDate() -> Date? for line fieldbook.outings {
+    let text = day.trim()
+    let d = read_date(text) else { return none }
+    if d.iso == text { d } else { none }
+}
+
+fn matchingOuting(d: Date) -> Int? for line fieldbook.outings {
+    let name = site.trim().lower
+    outings.position(o => o.site.lower == name && o.day == d)
+}
+
+action startOuting() for lines fieldbook.outings, fieldbook.limits {
+    let name = site.trim()
+    let date = outingDate() else { return }
+    if name.is_empty || !lineFits(name, 96) { return }
+    if let index = matchingOuting(date) {
+        follow(.open(index))
+    } else if outings.count < 128 {
+        outings.add(Outing(site: name, day: date))
+        follow(.open(outings.count - 1))
+        editing = true
+    }
+}
+
+fn full() -> Bool for line fieldbook.limits {
+    selected == none && (outings[current].log.count >= 512 || outings.sum(of: o => o.log.count) >= 2048)
+}
+
+fn canSave() -> Bool for lines fieldbook.log, fieldbook.correct, fieldbook.limits {
+    if countInvalid { return false }
+    if selected != none && !changed() { return false }
+    let name = draft.species.trim()
+    !name.is_empty && lineFits(name, 96) && lineFits(draft.note, 160) && !full()
+}
+
+action save() for lines fieldbook.log, fieldbook.correct {
+    if pending != none { return }
+    if browsing { startOuting(); return }
+    if !canSave() { return }
+    let species = draft.species.trim()
+    if let number = selected {
+        let index = outings[current].log.position(row => row.number == number) else { return }
+        outings[current].log[index] = Sighting(number, species, draft.count, draft.note)
+    } else {
+        outings[current].serial += 1
+        outings[current].log.add(Sighting(outings[current].serial, species, draft.count, draft.note))
+    }
+    removed = none
+    begin(Draft(), true)
+}
+
+action removeSighting() for line fieldbook.remove {
+    let number = selected else { return }
+    let index = outings[current].log.position(row => row.number == number) else { return }
+    removed = outings[current].log.remove(at: index)
+    begin(Draft(), false)
+}
+
+action restore() for line fieldbook.remove {
+    if pending != none || browsing { return }
+    let row = removed else { return }
+    let index = outings[current].log.count(where: r => r.number < row.number)
+    outings[current].log.insert(row, at: index)
+    removed = none
+}
+
+fn newest() -> List<Int> for line fieldbook.outings {
+    var order: List<Int> = []
+    for i, outing in outings { order.add(i) }
+    order.sorted(by: i => outings[i].day).reversed()
+}

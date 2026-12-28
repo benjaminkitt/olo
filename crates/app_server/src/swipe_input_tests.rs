@@ -510,3 +510,31 @@ fn a_display_set_another_way_ends_its_slide() {
         pad.end(&mut rig, false);
     });
 }
+
+#[test]
+fn window_opacity_follows_the_workspace_sliding_into_view() {
+    use smithay::backend::renderer::{Color32F, element::Element, pixman::PixmanRenderer};
+    isolated("input_handler::swipe_input_tests::window_opacity_follows_the_workspace_sliding_into_view", || {
+        let mut rig = Rig::start();
+        let panel = rig.panels[0].clone();
+        let _app = Window::framed(&mut rig, 0);
+        let w = rig.state.space.elements().next().unwrap().clone();
+        let mut settings = rig.state.settings.clone();
+        settings.tiling.set_app_opacity(&w.app_id(), Some((90, 60)));
+        rig.state.set_settings(settings);
+        rig.state.move_to_workspace(&w, 1);
+        assert_eq!(rig.state.showing(&panel), 0);
+        rig.state.pointer.set_location((100.0, 100.0).into());
+        let mut pad = Pad::new();
+        pad.begin(&mut rig, 4);
+        pad.across(&mut rig, -0.75 * WORKSPACE_TRAVEL);
+        let slide = crate::swipe::drawn(&panel.name()).unwrap();
+        assert!(slide.beside.iter().any(|(win, _)| win == &w));
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let (elements, _) = crate::render::output_elements(&panel, &rig.state.space, [], &mut renderer, None, Color32F::BLACK, false);
+        let at = smithay::utils::Point::from((slide.beside_offset.round() as i32 + 150, 120));
+        let top = elements.iter().find(|e| e.geometry(1.0.into()).contains(at)).unwrap();
+        assert_eq!(top.alpha(), 0.6);
+        pad.end(&mut rig, true);
+    });
+}

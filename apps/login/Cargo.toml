@@ -12,6 +12,7 @@ path = "src/main.rs"
 # A PAM module the tests load (`tests/remote.rs`), built with them.
 [[example]]
 name = "pam_asks"
+path = "../../tools/dev/pam_asks.rs"
 crate-type = ["cdylib"]
 
 [dependencies]

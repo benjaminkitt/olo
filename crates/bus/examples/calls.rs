@@ -1,4 +1,4 @@
-//! How fast calls go through a bus: `cargo run --release -p olo-bus
+//! How fast calls go through a bus: `jato dev run --release -p olo-bus
 //! --example calls -- unix:path=SOCKET [N]` against a running `olo-bus`
 //! times N calls to the bus itself (`GetId`) and N to another peer (an
 //! `Echo` served here), each answered before the next is made.

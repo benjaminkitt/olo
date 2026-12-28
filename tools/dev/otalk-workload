@@ -1,0 +1,423 @@
+#!/usr/bin/python3
+"""Measure Hours or Notebook on a disposable 120 Hz release desktop.
+
+Run this script with /usr/bin/python3 after building otalk, app_server,
+olo-session and olo-fakesound in release. Each run prints its private
+report directory. It uses synthetic documents and records only.
+"""
+
+import argparse
+import collections
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import runpy
+import shutil
+import tempfile
+import time
+import traceback
+
+
+os.environ["TSESSION_PROFILE"] = "release"
+cost = runpy.run_path(str(Path(__file__).with_name("otalk-cost")))
+Session, ROOT = cost["Session"], cost["ROOT"]
+program = cost["dev"]["PROGRAM"]
+clock, refresh = cost["clock"], cost["refresh"]
+sample, presentation = cost["sample_processes"], cost["presentation"]
+percentiles = cost["percentiles"]
+
+
+def cpu_name():
+    for line in Path("/proc/cpuinfo").read_text().splitlines():
+        if line.startswith("model name"):
+            return line.partition(":")[2].strip()
+    return platform.processor()
+
+
+def measured_frames(label, frames):
+    """A kit window can retain fewer marks than its total frame count."""
+    marks = []
+    for window in frames:
+        expected = window["frames"]
+        actual = len(window["marks"])
+        if expected != actual:
+            raise RuntimeError(f"{label} retained {actual} of {expected} frames. Repeat with fewer iterations.")
+        marks.extend(window["marks"])
+    if label == "scroll":
+        moved = False
+        for window in frames:
+            offsets = collections.defaultdict(set)
+            for mark in window["marks"]:
+                for index, (x, y, width, height) in enumerate(mark["scrolls"]):
+                    if width or height:
+                        offsets[index].add((x, y))
+            moved |= any(len(positions) > 1 for positions in offsets.values())
+        if not moved:
+            raise RuntimeError("The scroll position did not change.")
+    return marks
+
+
+class Probe(Session):
+
+    def stamp(self, label):
+        self.events.append(dict(name=label, at_us=clock()))
+
+    def save(self, name, value):
+        (self.out / name).write_text(json.dumps(value, indent=2))
+
+    def find(self, nodes, name, role=None):
+        return next((n for n in nodes if n.get("name") == name and (not role or n.get("role") == role)), None)
+
+    def value(self, nodes, name, role=None):
+        return (self.find(nodes, name, role) or {}).get("value", "")
+
+    def observe(self, predicate, timeout=40):
+        end = time.monotonic() + timeout
+        nodes = []
+        while time.monotonic() < end:
+            try:
+                w, nodes = self.inspect()
+                if w and predicate(nodes):
+                    return (w, nodes)
+            except (FileNotFoundError, ConnectionError, TimeoutError, json.JSONDecodeError):
+                pass
+            time.sleep(0.005)
+        self.save("last-tree.json", nodes)
+        raise TimeoutError("The requested change did not appear.")
+
+    def point(self, name, role):
+        w, nodes = self.observe(lambda n: self.find(n, name, role))
+        b = w["content"]
+        item = self.find(nodes, name, role)
+        return (round(b["x"] + item["x"] + item["width"] / 2), round(b["y"] + item["y"] + item["height"] / 2))
+
+    def click(self, name):
+        x, y = self.point(name, "TextInput")
+        self.kit("click", x, y)
+        self.observe(lambda n: (self.find(n, name, "TextInput") or {}).get("focused"))
+
+    def key(self, *codes):
+        down = [dict(type="key", key=c, pressed=True) for c in codes]
+        up = [dict(type="key", key=c, pressed=False) for c in reversed(codes)]
+        self.ipc("synthetic", events=down + up)
+
+    def command(self, name):
+        result = self.menu(invoke="otalk:" + name)
+        if not result["ok"]:
+            raise RuntimeError(f'{name} did not run.')
+
+    # The frame query drains the kit's counters. Keep the raw marks so
+    # layout and paint can be distinguished from submission.
+    def begin(self, label):
+        time.sleep(0.4)
+        self.menu(frames=True)
+        self.stamp("begin:" + label)
+
+    def finish(self, label):
+        time.sleep(0.5)
+        self.stamp("end:" + label)
+        frames = self.menu(frames=True)
+        self.save(label + "-frames.json", frames)
+        marks = measured_frames(label, frames)
+        stats = {k: percentiles((m[k] for m in marks)) for k in ("us", "ui_us", "submit_us")}
+        stats.update(
+            frames=sum(w["frames"] for w in frames),
+            over_120hz=sum(m["us"] > 1_000_000 / 120 for m in marks),
+            adapter=[w["adapter"] for w in frames],
+        )
+        self.results["frames"][label] = stats
+        print(self.app, label, json.dumps(stats), flush=True)
+
+    # The focused editor blinks its caret for ten seconds.
+    def idle(self, label):
+        time.sleep(self.args.settle)
+        self.menu(frames=True)
+        before = sample(self.pid)
+        start = clock()
+        time.sleep(self.args.idle)
+        end = clock()
+        after = sample(self.pid)
+        frames = self.menu(frames=True)
+        self.save(label + "-idle.json", dict(before=before, after=after, frames=frames))
+        pids = before.keys() & after.keys()
+        self.results[label + "_idle"] = dict(
+            duration_us=end - start,
+            rss_bytes=sum(p["rss"] for p in after.values()),
+            switched=sum(after[p]["switches"] - before[p]["switches"] for p in pids),
+            cpu_ticks=sum(after[p]["ticks"] - before[p]["ticks"] for p in pids),
+            ticks_per_second=os.sysconf("SC_CLK_TCK"),
+            frames=sum(w["frames"] for w in frames),
+            appeared=sorted(after.keys() - before.keys()),
+            ended=sorted(before.keys() - after.keys()),
+        )
+
+    def resize(self):
+        self.begin("resize")
+        wid = self.windows()[0]["id"]
+        calls = []
+        for i in range(20):
+            start = clock()
+            self.ipc("arrange", windows=[dict(id=wid, x=0.0, y=0.0, w=0.68 if i % 2 == 0 else 0.82, h=0.92)])
+            until = time.monotonic() + 12
+            while time.monotonic() < until:
+                if not self.windows()[0].get("settling"):
+                    break
+                time.sleep(0.005)
+            else:
+                raise TimeoutError("Window did not settle after resize.")
+            calls.append(clock() - start)
+            time.sleep(0.06)
+        self.results["resize_settled_us"] = calls
+        self.finish("resize")
+
+    def scroll(self, control, role, amount):
+        x, y = self.point(control, role)
+        self.kit("move", x, y)
+        self.begin("scroll")
+        for direction in (1.0, -1.0):
+            for _ in range(72):
+                self.ipc("synthetic", events=[dict(type="scroll", dx=0.0, dy=amount * direction)])
+                time.sleep(0.0125)
+            self.ipc("synthetic", events=[dict(type="scroll", dx=0.0, dy=0.0)])
+            time.sleep(0.25)
+        self.finish("scroll")
+
+    def type_keys(self, field):
+        self.click(field)
+        self.key(29, 107)
+        time.sleep(0.3)
+        _, nodes = self.observe(lambda n: self.find(n, field, "TextInput"))
+        text = self.value(nodes, field, "TextInput")
+        if self.app == "notebook":
+            text = (self.scratch / "Tidebook.md").read_text()
+        self.begin("typing")
+        for _ in range(40):
+            self.key(45)
+            time.sleep(0.033)
+        self.observe(lambda n: self.value(n, field, "TextInput") == text + "x" * 40)
+        self.finish("typing")
+
+    def activate(self, layer):
+        self.begin("activation")
+        start = clock()
+        reply = self.cli("measure", self.app, str(ROOT / "data/otalk/layers" / (layer + ".otalk")))
+        received = clock()
+        record = presentation(self.timing / "window-1.json", reply["receipt"]["revision"])
+        self.save("activation.json", dict(start_us=start, received_us=received, reply=reply, record=record))
+        assert record["status"] == "presented", record
+        self.results["activation"] = dict(
+            total_us=record["presented_us"] - start,
+            checked_command_us=received - start,
+            timings=reply["times"],
+            frame=record,
+        )
+        self.finish("activation")
+
+    def hours(self):
+
+        def current(n):
+            return self.value(n, "Week total") == "6 h 45"
+        older = "40 h 00" if self.args.sample == "large" else "0 h 00"
+
+        def previous(n):
+            return self.value(n, "Week total") == older
+        self.observe(current)
+        self.begin("weeks")
+        samples = []
+        for _ in range(self.args.repeats):
+            for command, check in (("previous-week", previous), ("next-week", current)):
+                start = clock()
+                self.command(command)
+                reply = clock()
+                self.observe(check)
+                samples.append(dict(command=command, command_us=reply - start, observed_us=clock() - start))
+        self.results["week_samples"] = samples
+        self.results["week_observed"] = percentiles((r["observed_us"] for r in samples))
+        self.finish("weeks")
+        if self.args.sample == "large":
+            self.command("previous-week")
+            self.observe(previous)
+            self.scroll("Entries", "List", 12.0)
+        self.activate("weekly-totals")
+        expected = "20 h 00" if self.args.sample == "large" else "3 h 30"
+        self.observe(lambda n: self.value(n, "Atlas total") == expected)
+        self.resize()
+        self.type_keys("Note")
+
+    def notebook(self):
+        self.scroll("Document", "TextInput", 65.0)
+        self.command("search")
+        self.click("Find")
+        count = self.args.lines
+
+        # These are response times through the accessibility tree. The
+        # worker trace reports VM advance, operation and render separately.
+        def find(term, cancel=False, detail=False):
+            self.key(29, 30)
+            time.sleep(0.04)
+            start = clock()
+            self.ipc("insert_text", text=term)
+            _, nodes = self.observe(lambda n: self.value(n, "Find", "TextInput") == term and self.find(n, "Stop"))
+            began = clock()
+            if cancel:
+                self.command("stop")
+                self.observe(lambda n: not self.find(n, "Stop") and self.value(n, "Matches") == "0 matches")
+                return dict(term=term, dispatched_us=began - start, stop_us=clock() - began)
+            self.observe(lambda n: self.value(n, "Matches") not in ("", "0 matches"))
+            first = clock()
+            _, complete = self.observe(lambda n: not self.find(n, "Stop") and self.value(n, "Matches") == f'{count} matches')
+            done = clock()
+            if detail:
+                assert self.value(complete, "Detail at 2") == f'{count * 5} words'
+            return dict(term=term, dispatched_us=began - start, first_us=first - start, complete_us=done - start)
+        self.begin("search")
+        samples = [find("sandpipers" if i % 2 == 0 else "three") for i in range(self.args.repeats)]
+        self.results["search_pre_layer"] = samples
+        self.results["search_warm"] = percentiles((r["complete_us"] for r in samples[1:]))
+        self.finish("search")
+        self.activate("section-counts")
+        self.observe(lambda n: self.value(n, "Detail at 2") == f'{count * 5} words')
+        self.click("Find")
+        self.begin("indexed-search")
+        samples = [find("three" if self.args.repeats % 2 else "sandpipers", detail=True)]
+        for _ in range(self.args.repeats - 1):
+            samples.append(find("sandpipers" if samples[-1]["term"] == "three" else "three", detail=True))
+        self.results["search_post_layer"] = samples
+        self.results["word_counts"] = percentiles((r["complete_us"] for r in samples))
+        self.finish("indexed-search")
+        self.begin("cancel")
+        stops = [find("zone" + str(i), cancel=True) for i in range(self.args.repeats)]
+        self.results["cancel_samples"] = stops
+        self.results["cancel"] = percentiles((r["stop_us"] for r in stops))
+        self.finish("cancel")
+        self.command("search")
+        self.observe(lambda n: not self.find(n, "Find", "TextInput"))
+        self.resize()
+        self.type_keys("Document")
+
+    def record(self, args):
+        self.args = args
+        self.app = "notebook" if args.sample == "notebook" else "hours"
+        self.events = []
+        self.results = {
+            "sample": args.sample, "frames": {}, "build": str(program), "load": os.getloadavg(),
+            "machine": platform.uname()._asdict(), "cpu": cpu_name(), "settle_seconds": args.settle,
+        }
+        self.env["OLO_DATA"] = str(ROOT / "data")
+        self.cli("init", "blank" if self.app == "notebook" else args.sample)
+        self.timing = self.profile / self.app / "timings"
+        base = self.cli("status", self.app)["revision"]
+        extra = []
+        if self.app == "notebook":
+            doc = self.scratch / "Tidebook.md"
+            hits = "".join(f"Three sandpipers at dusk. {i}\n" for i in range(1, args.lines + 1))
+            end = " ".join("zone" + str(i) for i in range(args.repeats))
+            doc.write_text(f"# South bank\n{hits}# North bank\n{end}\n")
+            self.results.update(lines=args.lines + 3, bytes=doc.stat().st_size)
+            extra = ["--file", doc]
+        else:
+            self.results["entries"] = 40004 if args.sample == "large" else 4
+        try:
+            self.kit("start", "2560x1600", "--owner", os.getpid())
+            self.results["refresh"] = refresh(self, 120)
+            start = clock()
+            self.pid = int(self.kit("run", "otalk", "--profile", self.profile, "open", self.app, "--timings", *extra).split()[-1])
+            first = presentation(self.timing / "window-1.json", base)
+            assert first["status"] == "presented", first
+            self.results["startup_us"] = first["presented_us"] - start
+            if self.app == "notebook":
+                self.observe(lambda n: self.find(n, "Tidebook.md") and "sandpipers" in self.value(n, "Document", "TextInput"))
+                self.results["file_observed_us"] = clock() - start
+            self.idle("initial")
+            getattr(self, self.app)()
+            self.idle("final")
+            self.results["status"] = "complete"
+        except Exception:
+            self.results["status"] = "failed"
+            self.results["failure"] = traceback.format_exc()
+            raise
+        finally:
+            try:
+                self.save("summary.json", self.results)
+                self.save("events.json", self.events)
+                if self.timing.exists():
+                    shutil.copytree(self.timing, self.out / "timings")
+                for log in (self.scratch / "desks" / self.name).glob("*.log"):
+                    shutil.copyfile(log, self.out / log.name)
+            finally:
+                self.kit("stop")
+
+
+def stats(rows):
+    s = sorted((v for v in rows if v is not None))
+    if not s:
+        return None
+    return {"samples": len(s), "p50_us": s[math.ceil(0.5 * len(s)) - 1], "p95_us": s[math.ceil(0.95 * len(s)) - 1], "max_us": s[-1], "sum_us": sum(s)}
+
+
+def analyze(folder):
+    summary = json.loads((folder / "summary.json").read_text())
+    events = {row["name"]: row["at_us"] for row in json.loads((folder / "events.json").read_text())}
+    for file in sorted((folder / "timings").glob("jobs-*.jsonl")):
+        rows = [json.loads(line) for line in file.read_text().splitlines()]
+        if not rows:
+            continue
+        report = {
+            "window": rows[0]["window"], "samples": len(rows), "gaps": rows[-1]["sequence"] - len(rows),
+            "failed": sum(not j["success"] for j in rows), "sections": {},
+        }
+        stages = [key.split(":", 1)[1] for key in events if key.startswith("begin:")]
+        for phase in stages:
+            start = events["begin:" + phase]
+            end = events.get("end:" + phase, 2 ** 62)
+            records = [j for j in rows if start <= j["dispatched_us"] < end]
+            fields = ("operation_us", "advance_us", "render_us", "bridge_us", "total_us")
+            stat = {name: stats((j[name] for j in records)) for name in fields}
+            stat.update(
+                kinds=dict(collections.Counter(j["kind"] for j in records)),
+                failed=sum(not j["success"] for j in records),
+                dispatch=stats(j["started_us"] - j["dispatched_us"] for j in records),
+            )
+            report["sections"][phase] = stat
+        (folder / (file.stem + "-summary.json")).write_text(json.dumps(report, indent=2))
+        print(summary["sample"], len(rows), "worker turns, missing", report["gaps"], "failed", report["failed"])
+        for k, v in report["sections"].items():
+            print(k, v["kinds"], "worker p95 us", (v["total_us"] or {}).get("p95_us"), "advance sum us", (v["advance_us"] or {}).get("sum_us"))
+    print(summary["sample"], summary["status"], "startup us", summary.get("startup_us"), "idle", summary.get("initial_idle"))
+    for name, row in summary["frames"].items():
+        print(name, row["frames"], "frames, p95 us", row["us"]["p95_us"], "over 8.33 ms", row["over_120hz"])
+    for field in ["week_observed", "search_warm", "word_counts", "cancel"]:
+        if field in summary:
+            print(field, summary[field])
+    if summary.get("failure"):
+        print(summary["failure"])
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("sample", choices=["atlas", "large", "notebook"],
+                   help="Hours with 4 or 40,004 entries, or Notebook with a long Markdown file")
+    p.add_argument("--repeats", type=int, default=10, help="search iterations or pairs of week changes")
+    p.add_argument("--lines", type=int, default=8192, help="matching paragraphs in the generated document")
+    p.add_argument("--idle", type=float, default=4, help="seconds to observe an idle desktop")
+    p.add_argument("--settle", type=float, default=12, help="seconds to wait for the caret to stop blinking")
+    args = p.parse_args()
+    if args.repeats < 2 or not 128 <= args.lines <= 32768 or args.idle < 1 or args.settle < 0:
+        p.error("Use at least two repeats, 128 to 32,768 lines, a nonnegative settle time and at least one idle second.")
+    if program.parent.name != "release":
+        p.error("Only a release host can record this workload.")
+    for name in ["otalk", "olo-app-server", "olo-session", "olo-fakesound"]:
+        if not (program.parent / name).is_file():
+            p.error(f"Missing release binary {name}.")
+    os.umask(0o077)
+    out = Path(tempfile.mkdtemp(prefix="otalk-workload-", dir="/var/tmp"))
+    print(f"Recording in {out}", flush=True)
+    with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="ow-") as scratch:
+        Probe(Path(scratch), out).record(args)
+    analyze(out)
+
+
+if __name__ == "__main__":
+    main()

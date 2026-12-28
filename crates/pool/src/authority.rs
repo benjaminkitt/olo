@@ -173,8 +173,9 @@ fn lock_ca_dir(dir: &Path) -> Result<CaLock, String> {
 }
 
 /// Guard against unit tests (or test harnesses setting `OLO_POOL_TEST_ISOLATE`)
-/// touching real `~/.config/olo`. Never active in production binaries or
-/// `cargo run` / `jato run` (which set `CARGO_MANIFEST_DIR`).
+/// touching real `~/.config/olo`. Never active in production binaries, nor
+/// under `cargo run`, `jato cargo run` or `jato dev run` (which set
+/// `CARGO_MANIFEST_DIR`).
 fn assert_test_dir_isolated(dir: &Path) {
     let in_test = cfg!(test) || std::env::var_os("OLO_POOL_TEST_ISOLATE").is_some();
     if in_test && std::env::var_os("OLO_ALLOW_REAL_CONFIG").is_none() {

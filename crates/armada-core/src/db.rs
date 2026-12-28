@@ -30,6 +30,7 @@ use crate::vault::{KEY_FILE, VaultCrypto};
 use crate::vault_store::{MoveReceipt, VaultError, snapshot_of};
 
 pub mod pin_board;
+pub mod replies;
 
 /// How long a write waits for another connection's write to end (SQLite's busy timeout)
 /// before it is refused, [`DbError::Busy`]: a bound the daemon keeps.
@@ -58,9 +59,9 @@ pub enum DbError {
     /// kept for the agent ([`EntryOf::comment`]).
     #[error("The comment was edited or deleted before it could be sent.")]
     CommentChanged,
-    /// A comment for an agent that has left the project since it was looked up. Nothing was
-    /// kept, for it or for another agent of its name ([`CommentTo::agent_id`]). Refused as
-    /// `agent_left`.
+    /// Something for an agent, or of its own, that has left the project since it was looked up.
+    /// Nothing was kept, for it or for another agent of its name ([`EntryOf::for_agent`]).
+    /// Refused as `agent_left`.
     #[error("The agent has left the project.")]
     AgentLeft,
     /// A comment on a pin has receipts, and isn't among the pin's comments as they are read: its
@@ -577,6 +578,7 @@ impl Db {
         conn.busy_timeout(BUSY_WAIT)?;
         init_schema(&conn)?;
         let (text_todo, text_of) = init_activity_text(&conn)?;
+        replies::init_messages(&conn)?;
         // (Where another connection held the write lock past BUSY_WAIT: said in the log, and
         // the start goes on. The next start forgets them, and a name marked so is forgotten
         // as it is used again, `put_agent`: nothing of the old one's is taken up meanwhile.)
@@ -848,7 +850,24 @@ impl Db {
         // terminals, whose events are kept) would have its history shown as its own.)
         // (Read once, every id named anywhere: an error is said, never taken as every id
         // used, which would look for a free one for good.)
-        let tables = ["trees", "agents", "events", "notifications", "inbox", "pins", "deliveries", "board", "jobs", "vault_items", "vault_grants", "vault_became_shared", "cursors", "activity_marks"];
+        let tables = [
+            "trees",
+            "agents",
+            "events",
+            "notifications",
+            "inbox",
+            "pins",
+            "deliveries",
+            "board",
+            "jobs",
+            "vault_items",
+            "vault_grants",
+            "vault_became_shared",
+            "cursors",
+            "activity_marks",
+            "replies",
+            "left_messages",
+        ];
         let mut named = tables.iter().chain(&pin_board::OF_PROJECTS).map(|table| format!("SELECT tree_id FROM {table}")).collect::<Vec<_>>().join(" UNION ");
         named.push_str(" UNION SELECT value FROM daemon_meta WHERE key GLOB 'vault_project:*'");
         let used: std::collections::HashSet<String> = c.prepare(&named)?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
@@ -1288,9 +1307,9 @@ impl Db {
         })
     }
 
-    /// `agent` saved, its `updated_at` the time it was saved at. (Left with the time it was
-    /// read at, what was told of it from there looked no newer than a list read before the
-    /// change, and an app kept the list.)
+    /// Replace the entire row of a test fixture. The daemon edits the current row under
+    /// the writer with [`Self::update_agent`] or [`Self::update_agent_if`].
+    #[cfg(test)]
     pub fn save_agent(&self, agent: &mut StoredAgent) -> Result<(), DbError> {
         let encoded = SerializedAgent::encode(agent)?;
         let c = self.conn.lock().unwrap();
@@ -1656,6 +1675,12 @@ impl Db {
         Ok(ev)
     }
 
+    /// `new` written on `c`, in whose transaction it stands or goes. What waits for it is told
+    /// once that is committed ([`Self::event_appended`]).
+    fn write_new_event(c: &Connection, new: NewEvent) -> Result<ArmadaEvent, DbError> {
+        Self::write_event(c, &new.tree_id, new.agent_id.as_deref(), new.handle.as_deref(), new.kind, new.summary, new.payload, new.last_message, None)
+    }
+
     /// Record a reminder only while the same approval and live PTY still stand.
     /// The database writer and PTY registry stay held until the event is appended.
     pub(super) fn append_approval_reraise(
@@ -1738,6 +1763,8 @@ impl Db {
                 let run = run_after(before.as_ref(), handle, &payload);
                 (Some(run.n), run.from, run.by, run.by_from)
             }
+            // (Between agents: who wrote it, for the list, whose handle is who it was written to.)
+            Some((act::MESSAGE, _)) => (None, None, message_sender(tree_id, &payload), None),
             _ => (None, None, None, None),
         };
         let (act, act_key) = of.map_or((None, None), |(a, k)| (Some(a), Some(k)));
@@ -1787,8 +1814,9 @@ impl Db {
             c.execute("INSERT OR REPLACE INTO turn_words(seq, words) VALUES(?1, ?2)", params![seq as i64, words])?;
         }
         let ev = ArmadaEvent { seq, ts, tree_id: tree_id.to_owned(), agent_id: agent_id.map(str::to_owned), handle: handle.map(str::to_owned), kind, summary, payload, last_message };
+        replies::message_said(c, seq as i64, tree_id, agent_id, kind, &ev.payload)?;
         // (What a search of Activity reads of it, written with it: a listed event's words.)
-        if let (Some(act), Some(key)) = (act.filter(|a| LISTED_ACTS.contains(a)), act_key.as_deref()) {
+        if let (Some(act), Some(key)) = (act.filter(|a| LISTED_ACTS.contains(a) || *a == act::MESSAGE), act_key.as_deref()) {
             let sent = Self::sent_file(c, act, key, tree_id)?;
             let (who, words) = crate::engine::activity::search_text(&ev, act, key, sent.as_ref());
             c.execute(
@@ -1851,11 +1879,12 @@ impl Db {
     pub fn activity_row(&self, tree_id: &str, person: &str, seq: u64) -> Result<Option<ActRow>, DbError> {
         let c = self.read_conn();
         Ok(c.prepare_cached(&format!(
-            "SELECT {ACT_COLS} FROM events e
+            "SELECT {ACT_COLS}, CASE WHEN e.act = '{}' THEN e.act_by END FROM events e
              LEFT JOIN activity_marks m ON m.seq = e.seq AND m.person = ?2
-             WHERE e.seq = ?3 AND e.tree_id = ?1 AND e.act IS NOT NULL AND e.act_key IS NOT NULL"
+             WHERE e.seq = ?3 AND e.tree_id = ?1 AND e.act IS NOT NULL AND e.act_key IS NOT NULL",
+            act::MESSAGE
         ))?
-        .query_row(params![tree_id, person, seq as i64], act_row)
+        .query_row(params![tree_id, person, seq as i64], |r| Ok(ActRow { sender: r.get(8)?, ..act_row(r)? }))
         .optional()?)
     }
 
@@ -1871,15 +1900,26 @@ impl Db {
     /// Where the next step begins, or none after the last. (What it is to the person,
     /// `is:`, is judged after: an archived job's items are seen by everyone.)
     #[allow(clippy::too_many_arguments)]
-    pub fn activity_find_step(&self, tree_id: &str, person: &str, find: &ActivityFind, acts: &[&str], archived: bool, below: u64, batch: usize) -> Result<(Vec<ActRow>, Option<u64>), DbError> {
+    pub fn activity_find_step(
+        &self,
+        tree_id: &str,
+        person: &str,
+        find: &ActivityFind,
+        acts: &[&str],
+        within: FindIn,
+        archived: bool,
+        below: u64,
+        batch: usize,
+    ) -> Result<(Vec<ActRow>, Option<u64>), DbError> {
         use rusqlite::types::Value;
+        let of = within.sql();
         let below = below.min(i64::MAX as u64) as i64;
         let text = if find.reads_words() { "JOIN activity_text t ON t.seq = e.seq" } else { "" };
         let mut sql = format!(
-            "SELECT {ACT_COLS} FROM events e
+            "SELECT {ACT_COLS}, e.act_by FROM events e
              {text}
              LEFT JOIN activity_marks m ON m.seq = e.seq AND m.person = ?2
-             WHERE e.tree_id = ?1 AND e.act IN {LISTED} AND e.seq < ?3 AND e.seq >= ?4 AND COALESCE(m.archived, 0) = ?5
+             WHERE e.tree_id = ?1 AND {of} AND e.seq < ?3 AND e.seq >= ?4 AND COALESCE(m.archived, 0) = ?5
                AND {NEWEST_ASKING}"
         );
         let mut values: Vec<Value> = vec![Value::Null; 5];
@@ -1933,7 +1973,7 @@ impl Db {
         let c = self.read_conn();
         // (Where the step ends: the `batch`th listed event below it, read by the index alone.)
         let floor: Option<i64> = c
-            .prepare_cached(&format!("SELECT seq FROM events WHERE tree_id = ?1 AND act IN {LISTED} AND seq < ?2 ORDER BY seq DESC LIMIT 1 OFFSET ?3"))?
+            .prepare_cached(&format!("SELECT e.seq FROM events e WHERE e.tree_id = ?1 AND {of} AND e.seq < ?2 ORDER BY e.seq DESC LIMIT 1 OFFSET ?3"))?
             .query_row(params![tree_id, below, batch.max(1) as i64 - 1], |r| r.get(0))
             .optional()?;
         values[0] = Value::Text(tree_id.to_owned());
@@ -1941,7 +1981,13 @@ impl Db {
         values[2] = Value::Integer(below);
         values[3] = Value::Integer(floor.unwrap_or(0));
         values[4] = Value::Integer(i64::from(archived));
-        let rows = c.prepare_cached(&sql)?.query_map(rusqlite::params_from_iter(values), act_row)?.collect::<Result<Vec<_>, _>>()?;
+        let rows = c
+            .prepare_cached(&sql)?
+            .query_map(rusqlite::params_from_iter(values), |r| {
+                let row = act_row(r)?;
+                Ok(ActRow { sender: r.get::<_, Option<String>>(8)?.filter(|_| row.act == act::MESSAGE), ..row })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
         Ok((rows, floor.filter(|f| *f > 0).map(|f| f as u64)))
     }
 
@@ -2030,8 +2076,9 @@ impl Db {
         };
         // (An agent's handle says who; the words stored for the rest do.)
         let named = "(e.act = 'people' OR e.handle IS NULL OR substr(e.handle, 1, 1) = '@')";
+        let as_what = counted_as();
         let sql = format!(
-            "SELECT e.act, e.handle, COALESCE(t.who, ''), COUNT(*) FROM {of}
+            "SELECT {as_what}, e.handle, COALESCE(t.who, ''), COUNT(*) FROM {of}
              LEFT JOIN activity_text t ON t.seq = e.seq AND {named}
              WHERE e.tree_id = ?1 AND e.act IN {LISTED} AND e.seq >= ?2 AND e.seq < ?3 AND ?4 IS ?4 AND {NEWEST_ASKING} GROUP BY 1, 2, 3"
         );
@@ -2750,7 +2797,7 @@ impl Db {
             }
             if unread == Some(true) {
                 tx.execute(
-                    "UPDATE activity_marks SET unread = 1, seen_at = NULL WHERE seq = ?1 AND person = ?2 AND tree_id = ?3 AND (SELECT act FROM events WHERE seq = ?1) <> 'people'",
+                    "UPDATE activity_marks SET unread = 1, seen_at = NULL WHERE seq = ?1 AND person = ?2 AND tree_id = ?3 AND (SELECT act NOT IN ('people', 'message') OR act_key = 'reply:' || ?2 FROM events WHERE seq = ?1)",
                     params![seq, person, tree_id],
                 )?;
             }
@@ -2904,32 +2951,51 @@ impl Db {
         given: Option<DeliveryRoad>,
         of: &EntryOf,
     ) -> Result<InboxItem, DbError> {
-        let c = self.conn.lock().unwrap();
-        let item = match &of.comment {
-            // (Both or neither, and before it can be given: an agent that took it at once
-            // left no word that it had, where the others' roads were still being tried. Neither
-            // where the comment has other words now, or none: those would reach the agent after
-            // the newer ones. Nor where the agent has gone since it was looked up: mail is
-            // kept by name, so the next agent of that name would get it.)
-            Some(CommentTo { comment, agent_id }) => {
-                let tx = write_tx(&c)?;
-                if agent_id_of(&tx, tree_id, handle)?.as_ref() != Some(agent_id) {
-                    return Err(DbError::AgentLeft);
-                }
-                let item = Self::add_entry_in(&tx, tree_id, handle, body, envelope, pinned, kind, given, of)?;
-                if !pin_board::put_receipt(&tx, *comment, handle, Some(&item.id), None)? {
-                    return Err(DbError::CommentChanged);
-                }
-                tx.commit()?;
-                item
+        Ok(self.add_entry_told(tree_id, handle, body, envelope, pinned, kind, given, of, &|_| Vec::new())?.0)
+    }
+
+    /// [`Db::add_entry_of`], with the events `told` makes of the entry: all are kept or none
+    /// is, and no road has the entry before its events are in the project's order. The events,
+    /// for the apps to be told of.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_entry_told(
+        &self,
+        tree_id: &str,
+        handle: &str,
+        body: &str,
+        envelope: &MessageEnvelope,
+        pinned: bool,
+        kind: InboxKind,
+        given: Option<DeliveryRoad>,
+        of: &EntryOf,
+        told: &dyn Fn(&InboxItem) -> Vec<NewEvent>,
+    ) -> Result<(InboxItem, Vec<ArmadaEvent>), DbError> {
+        let (item, events) = {
+            let c = self.conn.lock().unwrap();
+            let tx = write_tx(&c)?;
+            // (Mail is kept by name: the next agent of the name would get it.)
+            if let Some(agent_id) = &of.for_agent {
+                still_there(&tx, tree_id, handle, agent_id)?;
             }
-            None => Self::add_entry_in(&c, tree_id, handle, body, envelope, pinned, kind, given, of)?,
+            let item = Self::add_entry_in(&tx, tree_id, handle, body, envelope, pinned, kind, given, of)?;
+            // (Before it can be given: an agent that took it at once left no word that it had,
+            // where the others' roads were still being tried. Nothing where the comment has
+            // other words now, or none: those would reach the agent after the newer ones.)
+            if let Some(comment) = of.comment
+                && !pin_board::put_receipt(&tx, comment, handle, Some(&item.id), None)?
+            {
+                return Err(DbError::CommentChanged);
+            }
+            let events = told(&item).into_iter().map(|new| Self::write_new_event(&tx, new)).collect::<Result<Vec<_>, _>>()?;
+            tx.commit()?;
+            (item, events)
         };
+        events.iter().for_each(|ev| self.event_appended(ev));
         if pinned {
             *self.pinned_inbox.lock().unwrap_or_else(|e| e.into_inner()).entry((tree_id.to_owned(), handle.to_owned())).or_insert(0) += 1;
         }
         self.bump_inbox_gen();
-        Ok(item)
+        Ok((item, events))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2955,12 +3021,17 @@ impl Db {
             words_by: of.words_by.clone(),
             files: of.files.clone(),
             about: of.about.clone(),
+            reply_to: of.reply_to.clone(),
+            thread: of.thread.clone(),
+            asks_reply: of.asks_reply,
         };
+        let person = of.person(kind, envelope, pinned);
+        let owes = if of.asks_reply && person.is_some() { replies::OWES } else { 0 };
         // (Its place in the queue is its row's: entries made in one millisecond keep the
         // order they were made in, `ORDER BY created_at, rowid`.)
         c.execute(
-            "INSERT INTO inbox(id, tree_id, agent_handle, pinned, body, envelope_json, created_at, delivered_at, consumed_at, kind, via, reminder_of, after_compaction, words_by, files, about, from_bar, drain_notice)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            "INSERT INTO inbox(id, tree_id, agent_handle, pinned, body, envelope_json, created_at, delivered_at, consumed_at, kind, via, reminder_of, after_compaction, words_by, files, about, from_bar, drain_notice, reply_to, thread, asks_reply, owes, person, writer)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
             params![
                 item.id,
                 item.tree_id,
@@ -2978,7 +3049,13 @@ impl Db {
                 (!item.files.is_empty()).then(|| serde_json::to_string(&item.files)).transpose()?,
                 item.about,
                 of.from_bar,
-                of.drain_notice
+                of.drain_notice,
+                item.reply_to,
+                item.thread,
+                item.asks_reply,
+                owes,
+                person,
+                of.writer
             ],
         )?;
         Ok(item)
@@ -3129,9 +3206,11 @@ impl Db {
     }
 
     /// Entries a road took known given ([`Self::take_kept`]): no longer put back by a daemon
-    /// that starts after this one ends. The receipts of the pins' comments among them say so from
-    /// now on: returns the pins those are on, and the number as of which their threads say it
-    /// ([`Db::pin_threads`]: one read under a later number does too).
+    /// that starts after this one ends. A reminder of messages without a reply counts as given
+    /// for those it names in the same transaction: kept apart, a daemon that ended between the
+    /// two left them owed a reply for good. The receipts of the pins' comments among them say so
+    /// from now on: returns the pins those are on, and the number as of which their threads say
+    /// it ([`Db::pin_threads`]: one read under a later number does too).
     pub fn confirm_given(&self, ids: &[String]) -> Result<(u64, BTreeSet<String>), DbError> {
         let mut pins = BTreeSet::new();
         if ids.is_empty() {
@@ -3143,6 +3222,7 @@ impl Db {
         let now = now_ms();
         for id in ids {
             stmt.execute(params![id])?;
+            replies::reminder_given(&tx, id)?;
             pin_board::receipt_given(&tx, id, now, &mut pins)?;
         }
         drop(stmt);
@@ -4330,8 +4410,8 @@ impl Db {
     /// (their Activity marks with them), the notifications given, and the messages given
     /// (their sender's words, kept since ARMADA-HOST-1 D as a queue: given ones were never
     /// taken away). Never a message not yet given, nor a reminder (a pinned entry: a standing
-    /// instruction, given again after each compaction). How many of each: events,
-    /// notifications, messages.
+    /// instruction, given again after each compaction). What a removed agent left goes with its
+    /// events, given or not. How many of each: events, notifications, messages.
     pub fn purge_retention(&self, tree_id: &str, cutoff: i64) -> Result<(usize, usize, usize), DbError> {
         let mut events = Ok(0);
         let mut take = || {
@@ -4346,7 +4426,9 @@ impl Db {
         let c = self.conn.lock().unwrap();
         let notices = c.execute("DELETE FROM notifications WHERE tree_id = ?1 AND delivered = 1 AND ts < ?2", params![tree_id, cutoff])?;
         let messages = c.execute("DELETE FROM inbox WHERE tree_id = ?1 AND pinned = 0 AND delivered_at IS NOT NULL AND delivered_at < ?2", params![tree_id, cutoff])?;
-        Ok((events, notices, messages))
+        c.execute("DELETE FROM replies WHERE tree_id = ?1 AND created_at < ?2", params![tree_id, cutoff])?;
+        let left = replies::purge_left(&c, tree_id, cutoff)?;
+        Ok((events, notices, messages + left))
     }
 
     /// Its events. Where the host's clock was set back between a pin's changes, a later one goes
@@ -4488,6 +4570,11 @@ fn agent_id_of(c: &Connection, tree_id: &str, handle: &str) -> Result<Option<Str
     Ok(c.query_row("SELECT agent_id FROM agents WHERE tree_id = ?1 AND handle = ?2 AND pruned = 0", params![tree_id, handle], |r| r.get(0)).optional()?)
 }
 
+/// Refused where the agent now named `handle` in `tree_id` isn't `agent_id`, or none is.
+fn still_there(c: &Connection, tree_id: &str, handle: &str, agent_id: &str) -> Result<(), DbError> {
+    if agent_id_of(c, tree_id, handle)?.as_deref() == Some(agent_id) { Ok(()) } else { Err(DbError::AgentLeft) }
+}
+
 fn raw_agents_on(c: &Connection, tree_id: Option<&str>) -> Result<Vec<RawAgentRow>, DbError> {
     let sql = match tree_id {
         Some(_) => {
@@ -4596,8 +4683,9 @@ fn forget_agent(tx: &rusqlite::Transaction<'_>, tree_id: &str, handle: &str) -> 
     let now = now_ms();
     let n = tx.execute("DELETE FROM agents WHERE tree_id = ?1 AND handle = ?2", params![tree_id, handle])?;
     // (Its mail goes with it: kept by the name, a message queued while it was stopped was
-    // the next one's of that name, a person's terminal's too, and typed into its shell.)
-    tx.execute("DELETE FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2", params![tree_id, handle])?;
+    // the next one's of that name, a person's terminal's too, and typed into its shell. What
+    // of it is a message, or a reply of its own, stays in Activity, no agent's.)
+    replies::leave_messages(tx, tree_id, handle)?;
     // (Its asks for the person with a pin go with it: kept by the name, a new agent of
     // that name was refused its first asks for the old one's.)
     tx.execute("DELETE FROM daemon_meta WHERE key = ?1", params![pin_asks_key(tree_id, handle)])?;
@@ -4676,17 +4764,51 @@ pub struct EntryOf {
     /// Which message bar sent this entry (`"agent"`, `"status"`, `"pins"`, `"pin_press"`, or
     /// none for CLI/agent messages), for [`Db::list_message_history`].
     pub from_bar: Option<String>,
-    /// The comment on a pin it carries: its receipt is kept with it.
-    pub comment: Option<CommentTo>,
+    /// The comment on a pin it carries, by its id and revision: its receipt is kept with it.
+    pub comment: Option<(u64, u64)>,
+    /// The agent it is for, by its id: kept only while that agent is there
+    /// ([`DbError::AgentLeft`]).
+    pub for_agent: Option<String>,
+    /// The id of the agent that wrote it, and the person who did as Activity knows them: from
+    /// who asked, never read again from a name.
+    pub writer: Option<String>,
+    pub person: Option<String>,
+    /// The message it answers, and the one its conversation began with.
+    pub reply_to: Option<String>,
+    pub thread: Option<String>,
+    /// Its sender expects an answer (`InboxItem::asks_reply`).
+    pub asks_reply: bool,
 }
 
-/// A pin's comment as an entry carries it to an agent.
+impl EntryOf {
+    /// The person whose message an entry of `kind` from `envelope` is; none where it is an
+    /// agent's, a press or a comment on a pin (which have answers of their own), a reminder
+    /// or the daemon's own notice.
+    fn person<'a>(&'a self, kind: InboxKind, envelope: &'a MessageEnvelope, pinned: bool) -> Option<&'a str> {
+        let MessageEnvelope::Human { user, .. } = envelope else { return None };
+        let message = kind == InboxKind::Message && !pinned && !self.drain_notice && self.account_notice.is_none() && self.screen_reload_notice.is_none();
+        (message && !matches!(self.from_bar.as_deref(), Some(PIN_PRESS_FROM_BAR | "pin_comment"))).then(|| self.person.as_deref().unwrap_or(&user.handle))
+    }
+}
+
+/// An event about to be written with what it says ([`Db::add_entry_told`]).
 #[derive(Clone, Debug)]
-pub struct CommentTo {
-    /// Its id, and at which revision.
-    pub comment: (u64, u64),
-    /// The agent it is for ([`StoredAgent::agent_id`]).
-    pub agent_id: String,
+pub struct NewEvent {
+    pub tree_id: String,
+    pub agent_id: Option<String>,
+    pub handle: Option<String>,
+    pub kind: EventKind,
+    pub summary: String,
+    pub payload: serde_json::Value,
+    pub last_message: Option<String>,
+}
+
+impl NewEvent {
+    /// One of agent `ag`, in its project.
+    pub fn of(ag: &StoredAgent, kind: EventKind, summary: String, payload: serde_json::Value, last_message: Option<String>) -> NewEvent {
+        let m = &ag.manifest;
+        NewEvent { tree_id: m.tree_id.clone(), agent_id: Some(ag.agent_id.clone()), handle: Some(m.handle.clone()), kind, summary, payload, last_message }
+    }
 }
 
 /// The board's columns as [`board_row`] reads them.
@@ -4709,7 +4831,7 @@ fn board_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<BoardEntry> {
 }
 
 /// The inbox's columns as [`inbox_row`] reads them.
-const INBOX_COLUMNS: &str = "id, tree_id, agent_handle, pinned, body, envelope_json, created_at, delivered_at, consumed_at, last_given_at, edited_at, kind, via, reminder_of, after_compaction, words_by, files, about, kept_because";
+const INBOX_COLUMNS: &str = "id, tree_id, agent_handle, pinned, body, envelope_json, created_at, delivered_at, consumed_at, last_given_at, edited_at, kind, via, reminder_of, after_compaction, words_by, files, about, kept_because, reply_to, thread, asks_reply";
 
 fn read_inbox(c: &Connection, tree: &str, handle: &str, pinned_only: bool) -> Result<Vec<InboxItem>, DbError> {
     let sql = if pinned_only {
@@ -4749,6 +4871,7 @@ fn inbox_kind_str(kind: InboxKind) -> &'static str {
         InboxKind::AgentScreenStalled => "agent_screen_stalled",
         InboxKind::AgentQuestion => "agent_question",
         InboxKind::Elevation => "elevation",
+        InboxKind::ReplyUnanswered => "reply_unanswered",
     }
 }
 
@@ -4818,6 +4941,7 @@ fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     if !has("kept_because")? {
         c.execute_batch("ALTER TABLE inbox ADD COLUMN kept_because TEXT")?;
     }
+    replies::init(c)?;
     c.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_inbox_agent_created ON inbox(tree_id, agent_handle, created_at DESC) WHERE kind = 'message';
          CREATE INDEX IF NOT EXISTS idx_inbox_tree_created ON inbox(tree_id, created_at DESC) WHERE kind = 'message';
@@ -4847,6 +4971,10 @@ fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     } else if !c.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'act_by'")?.exists([])? {
         // (A database a build of this before `act_by` made: its runs said by no one alone.)
         c.execute_batch("ALTER TABLE events ADD COLUMN act_by TEXT; ALTER TABLE events ADD COLUMN act_by_from INTEGER;")?;
+    }
+    // (Which agent wrote the message an event says, by its id: `replies::message_said`.)
+    if !c.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'act_by_id'")?.exists([])? {
+        c.execute_batch("ALTER TABLE events ADD COLUMN act_by_id TEXT")?;
     }
     // (Who changed a Status Board entry, a person or not, and how the host knew them:
     // ARMADA-HOST-7 part 2. An entry not changed since is said by no one's word.)
@@ -4964,8 +5092,9 @@ fn run_before(c: &Connection, tree: &str, name: &str, seq: i64) -> rusqlite::Res
 
 /// Events `lo` to `hi` of an older database made what they are to Activity, by
 /// [`activity_of`] as a new one's are; a pin's changes counted into their runs, and what a
-/// person did themselves marked seen. A terminal's end is no failure: an older database says
-/// no terminal on the event, its agent's record does.
+/// person did themselves marked seen; a message knows its event, as a new one does. A
+/// terminal's end is no failure: an older database says no terminal on the event, its agent's
+/// record does.
 fn fill_batch(c: &Connection, state: &mut FillState, lo: i64, hi: i64) -> rusqlite::Result<()> {
     if state.terminals.is_none() {
         let terminals = c
@@ -5004,6 +5133,8 @@ fn fill_batch(c: &Connection, state: &mut FillState, lo: i64, hi: i64) -> rusqli
         };
         let (n, from, by, by_from) = after.map_or((None, None, None, None), |a| (Some(a.n), a.from, a.by, a.by_from));
         write.execute(params![seq, act, key, n, from, by, by_from])?;
+        // (A person's: those between agents are read after, `Db::fill_messages_step`.)
+        replies::message_said(c, seq, &tree, None, kind, &payload)?;
         if let Some(person) = payload.get("by_person").and_then(|v| v.as_str()).filter(|p| !p.is_empty())
             && payload.get("by_others_too").and_then(|v| v.as_bool()) != Some(true)
         {
@@ -5064,6 +5195,8 @@ pub struct ActRow {
     pub kept_unread: bool,
     /// They have looked at it since ([`LOOKED`]).
     pub looked: bool,
+    /// Of a message between agents ([`act::MESSAGE`]): who wrote it.
+    pub sender: Option<String>,
 }
 
 /// What [`act_row`] reads, of an event `e` and the person's marks on it `m`. Kept unread
@@ -5083,8 +5216,54 @@ fn act_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ActRow> {
         archived: r.get::<_, i64>(6)? != 0,
         kept_unread: unread != 0,
         looked: unread == LOOKED,
+        sender: None,
     })
 }
+
+/// Who wrote a message between agents, by its event's `payload`: its handle, or
+/// `TREE/HANDLE` where it is another project's than `tree_id`.
+pub(crate) fn message_sender(tree_id: &str, payload: &serde_json::Value) -> Option<String> {
+    match serde_json::from_value(payload.get("envelope")?.clone()).ok()? {
+        MessageEnvelope::Peer { sender_agent, sender_tree, .. } if sender_tree == tree_id => Some(sender_agent),
+        MessageEnvelope::Peer { sender_agent, sender_tree, .. } => Some(format!("{sender_tree}/{sender_agent}")),
+        MessageEnvelope::Relayed { via_agent, .. } => Some(via_agent),
+        MessageEnvelope::Human { .. } => None,
+    }
+}
+
+/// Which of the events of an Activity a search goes through ([`Db::activity_find_step`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindIn {
+    /// Those a list reaches ([`LISTED`]).
+    Listed,
+    /// The messages between agents.
+    AgentsMessages,
+}
+
+impl FindIn {
+    /// As a condition on events `e`.
+    fn sql(self) -> String {
+        match self {
+            FindIn::Listed => format!("e.act IN {LISTED}"),
+            FindIn::AgentsMessages => format!("e.act_key = '{}'", act::AGENTS_MESSAGES),
+        }
+    }
+}
+
+/// What [`Db::count_activity_older`] counts an event `e` as: its act, a person's message and
+/// a reply to a person each apart from the rest of what people did.
+fn counted_as() -> String {
+    format!(
+        "CASE WHEN e.act = 'people' AND e.act_key = '{}' THEN '{COUNT_WROTE}' WHEN e.act = 'people' AND substr(e.act_key, 1, {}) = '{}' THEN '{COUNT_REPLIED}' ELSE e.act END",
+        act::PERSONS_MESSAGE,
+        act::REPLY_TO.len(),
+        act::REPLY_TO
+    )
+}
+
+/// A person's message to an agent, and an agent's reply to a person, in [`ActCounts`].
+pub const COUNT_WROTE: &str = "wrote";
+pub const COUNT_REPLIED: &str = "replied";
 
 /// A pin's changes in a row ([`Db::pin_run`]).
 #[derive(Clone, Debug)]
@@ -5374,6 +5553,9 @@ fn inbox_row(r: &rusqlite::Row<'_>, unreadable: impl FnOnce() -> MessageEnvelope
         words_by: words_by.and_then(|w| serde_json::from_str(&w).ok()),
         files: files.and_then(|f| serde_json::from_str(&f).ok()).unwrap_or_default(),
         about: r.get(17)?,
+        reply_to: r.get(19)?,
+        thread: r.get(20)?,
+        asks_reply: r.get(21)?,
     })
 }
 

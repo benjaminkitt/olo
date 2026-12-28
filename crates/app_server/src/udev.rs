@@ -23,7 +23,7 @@ use smithay::backend::drm::compositor::PrimaryPlaneElement;
 #[cfg(feature = "egl")]
 use smithay::backend::renderer::ImportEgl;
 #[cfg(feature = "debug")]
-use smithay::backend::renderer::{ImportMem, multigpu::MultiTexture};
+use smithay::backend::renderer::multigpu::MultiTexture;
 use smithay::{
     backend::{
         SwapBuffersError,
@@ -43,9 +43,9 @@ use smithay::{
         input::InputEvent,
         libinput::LibinputInputBackend,
         renderer::{
-            DebugFlags, ImportDma, ImportMemWl,
+            DebugFlags, ImportAll, ImportDma, ImportMem, ImportMemWl, Renderer,
             damage::Error as OutputDamageTrackerError,
-            element::{AsRenderElements, RenderElementStates, memory::MemoryRenderBuffer},
+            element::{AsRenderElements, Element, Kind, RenderElement, RenderElementStates, memory::MemoryRenderBuffer},
             gles::{Capability, GlesRenderer},
             multigpu::{GpuManager, MultiRenderer, gbm::GbmGlesBackend},
         },
@@ -60,7 +60,7 @@ use smithay::{
         utils::OutputPresentationFeedback,
     },
     input::{keyboard::LedState, pointer::CursorImageStatus},
-    output::{Mode as WlMode, Output, PhysicalProperties},
+    output::{Mode as WlMode, Output, OutputModeSource, PhysicalProperties},
     reexports::{
         calloop::{
             EventLoop, RegistrationToken,
@@ -647,6 +647,9 @@ impl Backend for UdevData {
     const HAS_RELATIVE_MOTION: bool = true;
     const HAS_GESTURES: bool = true;
     const IS_SESSION: bool = true;
+    fn has_the_seat(&self) -> bool {
+        self.session.is_active() && test_seat().is_none()
+    }
     /// (A display of a GPU on the session's seat; never a test seat's,
     /// whose virtual display vkms draws in software.)
     fn output_local(&self, output: &Output) -> bool {
@@ -1512,6 +1515,70 @@ where
     Ok(state)
 }
 
+/// A capture can be the last work on a resting display. The physical
+/// displays and REMOTE-1 share this loop, even when one goes away.
+#[derive(Default)]
+pub(crate) struct CaptureFences {
+    watches: Vec<CaptureWatch>,
+}
+
+struct CaptureWatch {
+    frame: smithay::wayland::image_copy_capture::FrameRef,
+    /// None once calloop reports the fence, or if it has no usable fd.
+    token: std::rc::Rc<std::cell::Cell<Option<RegistrationToken>>>,
+}
+
+impl CaptureFences {
+    fn needs_check(&self) -> bool {
+        self.watches.iter().any(|w| w.token.get().is_none())
+    }
+
+    pub(crate) fn timeout(&self, idle: Duration) -> Duration {
+        if self.needs_check() { idle.min(Duration::from_millis(8)) } else { idle }
+    }
+
+    /// Finish before the desktop tick retires ended shares and the loop
+    /// flushes clients. A fence never needs a repaint.
+    pub(crate) fn after_dispatch<B: Backend + 'static>(&mut self, state: &mut AnvilState<B>) {
+        use smithay::reexports::calloop::{Interest, Mode, PostAction, generic::Generic};
+
+        if !state.captures.drawn_changed && !self.needs_check() {
+            return;
+        }
+        for (frame, sync) in state.captures.gpu_frames() {
+            if self.watches.iter().any(|w| w.frame == *frame) {
+                continue;
+            }
+            let watch = CaptureWatch { frame: frame.clone(), token: Default::default() };
+            if let Some(fd) = sync.export() {
+                let token = watch.token.clone();
+                let source = Generic::new(fd, Interest::READ, Mode::OneShot);
+                let registered = state.handle.insert_source(source, move |_, _, _| {
+                    token.set(None);
+                    Ok(PostAction::Remove)
+                });
+                watch.token.set(registered.ok());
+            }
+            self.watches.push(watch);
+        }
+        if self.needs_check() {
+            state.captures.finish();
+        }
+        state.captures.drawn_changed = false;
+        // A client can cancel its frame before the fence signals. A
+        // different display's draw can also have finished it already.
+        self.watches.retain(|watch| {
+            if state.captures.gpu_frames().any(|(frame, _)| watch.frame == *frame) {
+                return true;
+            }
+            if let Some(token) = watch.token.take() {
+                state.handle.remove(token);
+            }
+            false
+        });
+    }
+}
+
 pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
     // Where each frame's time goes inside Smithay's compositor, for the
     // timings and the record of dropped frames (frames.rs).
@@ -1663,6 +1730,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
                     thread.view.lock().unwrap_or_else(|e| e.into_inner()).plane = None;
                 }
                 info!("pausing session");
+                data.headphones_settings();
 
                 for backend in data.backend_data.backends.values_mut() {
                     backend.drm_output_manager.pause();
@@ -1674,6 +1742,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
             }
             SessionEvent::ActivateSession => {
                 info!("resuming session");
+                data.headphones_settings();
 
                 if let Some((libinput, _)) = data.backend_data.libinput.as_mut()
                     && let Err(err) = libinput.resume()
@@ -1898,11 +1967,11 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
      * And run our loop
      */
 
+    let mut fences = CaptureFences::default();
     while state.running.load(Ordering::SeqCst) {
-        // Woken by what comes (clients, input, timers, the displays); the
-        // timeout only for what looks now and then (`loop_timeout`): it
-        // was 16 ms, sixty turns a second whatever happened.
-        let result = event_loop.dispatch(Some(state.loop_timeout()), &mut state);
+        // A capture shortens the usual timeout only while the GPU has
+        // work outstanding without a pollable fence.
+        let result = event_loop.dispatch(Some(fences.timeout(state.loop_timeout())), &mut state);
         if result.is_err() {
             state.running.store(false, Ordering::SeqCst);
         } else {
@@ -1911,6 +1980,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
             state.popups.cleanup();
             state.timings.phase("space refresh", start);
             let t = Instant::now();
+            fences.after_dispatch(&mut state);
             state.tick();
             state.timings.phase("tick", t);
             state.timings.handled(|| "tick".into(), start);
@@ -2034,6 +2104,8 @@ struct SurfaceData {
     /// The display refused a frame's commit (planes it wouldn't take):
     /// from then on everything is drawn into the frame, the pointer too.
     planes_refused: bool,
+    /// The mode the DRM compositor uses while measuring a mirror's source.
+    mirror_mode: Option<OutputModeSource>,
     /// The colours the pointer's pixels were last said to be copied into
     /// on its cursor plane (`color::cursor_pixels`; None inside: as they
     /// are). None: not said yet.
@@ -2049,6 +2121,26 @@ struct SurfaceData {
     color_pending: bool,
     /// The HDR metadata blob its connector holds (0: none).
     hdr_blob: u64,
+}
+
+impl SurfaceData {
+    fn follow_scene(&mut self, mirror_scale: Option<Scale<f64>>) {
+        if let Some(mode) = mirror_mode_change(&self.output, &mut self.mirror_mode, mirror_scale) {
+            self.drm_output.with_compositor(|c| c.set_output_mode_source(mode));
+        }
+    }
+}
+
+/// Measure surfaces, damage and opaque regions at the source scale. The
+/// buffer size and rotation belong to the mirror. Go back to tracking the
+/// display itself when it draws its own scene again.
+fn mirror_mode_change(output: &Output, last: &mut Option<OutputModeSource>, scale: Option<Scale<f64>>) -> Option<OutputModeSource> {
+    let next = scale.and_then(|scale| Some(OutputModeSource::Static { size: output.current_mode()?.size, scale, transform: output.current_transform() }));
+    if *last == next {
+        return None;
+    }
+    *last = next.clone();
+    Some(next.unwrap_or_else(|| output.into()))
 }
 
 /// If the driver refuses the queued frame, no flip may be left to wake us.
@@ -2156,6 +2248,18 @@ impl PendingOutputs {
     }
 }
 
+/// The scanner may have reassigned a connector between the timer's
+/// registration and its callback, even if the handle is in use again.
+fn current_wait(wait: Option<&Instant>, since: Instant, connected: bool, assigned: Option<crtc::Handle>, crtc: crtc::Handle) -> bool {
+    wait == Some(&since) && connected && assigned == Some(crtc)
+}
+
+/// The scanner reports no disconnect when a connector changes from
+/// Connected to Unknown. Drop its wait before it can reconnect.
+fn retain_connected_waits(waits: &mut HashMap<connector::Handle, Instant>, state: impl Fn(&connector::Handle) -> Option<connector::State>) {
+    waits.retain(|handle, _| state(handle) == Some(connector::State::Connected));
+}
+
 /// Displays set up without an EDID, still looked at for one
 /// (`look_for_edid`).
 #[derive(Default)]
@@ -2234,6 +2338,7 @@ const LOOKS_AFTER_LEAVING: [Duration; 4] = [Duration::from_millis(1500), Duratio
 /// How long a display is waited for to tell who it is (its EDID) before
 /// it is set up by its connector alone.
 const IDENTIFY_WAIT: Duration = Duration::from_secs(3);
+const IDENTIFY_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, thiserror::Error)]
 enum DeviceAddError {
@@ -2360,6 +2465,18 @@ enum ConnectorAction {
 }
 
 impl OutputSetup {
+    // A failed read says nothing about whether the monitor is still
+    // connected. Keep the original deadline, then let a mode change
+    // restart setup as it would after a rejected mode.
+    fn probe_failed(&mut self, waits: &mut HashMap<connector::Handle, Instant>, handle: connector::Handle, elapsed: Duration) -> TimeoutAction {
+        if elapsed < IDENTIFY_WAIT {
+            return TimeoutAction::ToDuration(IDENTIFY_INTERVAL.min(IDENTIFY_WAIT - elapsed));
+        }
+        waits.remove(&handle);
+        self.awaiting_retry.insert(handle);
+        TimeoutAction::Drop
+    }
+
     fn forget(&mut self, connector: connector::Handle) {
         self.awaiting_retry.remove(&connector);
     }
@@ -2779,10 +2896,12 @@ impl AnvilState<UdevData> {
 
     /// A display still to tell who it is (`IDENTIFY_WAIT`): looked at
     /// again, if it is still plugged in.
-    fn identify_again(&mut self, node: DrmNode, handle: connector::Handle, crtc: crtc::Handle) {
-        let Some(device) = self.backend_data.backends.get_mut(&node) else { return };
-        if !device.identifying.contains_key(&handle) {
-            return;
+    fn identify_again(&mut self, node: DrmNode, handle: connector::Handle, crtc: crtc::Handle, since: Instant) -> TimeoutAction {
+        let Some(device) = self.backend_data.backends.get_mut(&node) else { return TimeoutAction::Drop };
+        let scanner = &device.drm_scanner;
+        let connected = scanner.connectors().get(&handle).is_some_and(|info| info.state() == connector::State::Connected);
+        if !current_wait(device.identifying.get(&handle), since, connected, scanner.crtc_for_connector(&handle), crtc) {
+            return TimeoutAction::Drop;
         }
         match device.drm_output_manager.device().get_connector(handle, false) {
             Ok(info) if info.state() == connector::State::Connected => {
@@ -2799,10 +2918,12 @@ impl AnvilState<UdevData> {
                     self.displays_settled();
                 }
             }
-            _ => {
+            Err(_) => return device.output_setup.probe_failed(&mut device.identifying, handle, since.elapsed()),
+            Ok(_) => {
                 device.identifying.remove(&handle);
             }
         }
+        TimeoutAction::Drop
     }
 
     fn connector_connected(&mut self, node: DrmNode, connector: connector::Info, crtc: crtc::Handle) {
@@ -2875,16 +2996,13 @@ impl AnvilState<UdevData> {
             let since = *device.identifying.entry(connector.handle()).or_insert_with(Instant::now);
             if since.elapsed() < IDENTIFY_WAIT {
                 let handle = connector.handle();
-                let _ = self.handle.insert_source(Timer::from_duration(Duration::from_millis(100)), move |_, _, data| {
-                    data.identify_again(node, handle, crtc);
-                    TimeoutAction::Drop
-                });
+                let _ = self.handle.insert_source(Timer::from_duration(IDENTIFY_INTERVAL), move |_, _, data| data.identify_again(node, handle, crtc, since));
                 return None;
             }
             // Leases use bare connector names, which can also belong to
             // desktop monitors on other cards.
             if !non_desktop {
-                recalled = self.backend_data.seen_monitors.recall(&output_name, connector.modes());
+                recalled = self.backend_data.seen_monitors.recall_if_free(&output_name, connector.modes(), self);
                 match &recalled {
                     Some((make, model, serial)) => {
                         info!(connector = output_name, make, model, serial, "no EDID after {IDENTIFY_WAIT:?}: set up as the monitor last on this connector, whose modes it lists")
@@ -2895,6 +3013,8 @@ impl AnvilState<UdevData> {
         } else if device.identifying.contains_key(&connector.handle()) {
             info!(connector = output_name, "the display told who it is");
         }
+        let device = self.backend_data.backends.get_mut(&node)?;
+        let drm_device = device.drm_output_manager.device();
         device.identifying.remove(&connector.handle());
 
         let make = display_info.as_ref().and_then(|info| info.make()).or_else(|| edid.as_ref().map(|e| e.maker.clone())).unwrap_or_else(|| "Unknown".into());
@@ -3067,6 +3187,7 @@ impl AnvilState<UdevData> {
                 last_look: None,
                 pacing: Default::default(),
                 planes_refused: false,
+                mirror_mode: None,
                 cursor_color: None,
                 real_cursor_plane,
                 hdr: None,
@@ -3218,58 +3339,29 @@ impl AnvilState<UdevData> {
 
     /// Retire one connector without uncovering siblings during a handoff.
     fn remove_connector(&mut self, node: DrmNode, connector: connector::Info, crtc: crtc::Handle) -> bool {
-        // Its windows to the main display first, while it's still there
-        // to leave, remembered for when it's plugged in again
-        // (`display_leaving`).
-        let leaving = self.backend_data.backends.get(&node).and_then(|d| d.surfaces.get(&crtc)).map(|s| s.output.clone());
-        if let Some(output) = leaving.filter(|o| self.space.outputs().any(|x| x == o)) {
-            self.display_leaving(&output);
-        }
-        let mut gone = None;
-        let mut orphaned_fullscreen = None;
-        let device = if let Some(device) = self.backend_data.backends.get_mut(&node) {
-            device
-        } else {
-            return false;
-        };
-
+        let Some(device) = self.backend_data.backends.get_mut(&node) else { return false };
         device.identifying.remove(&connector.handle());
         device.unidentified.gone(connector.handle());
         device.output_setup.forget(connector.handle());
         device.covered.forget(connector.handle());
-        if let Some(pos) = device.non_desktop_connectors.iter().position(|(handle, _)| *handle == connector.handle()) {
+        let restore = device.pending_outputs.restore_now(connector.handle(), self.backend_data.displays_off);
+        let removed = if let Some(pos) = device.non_desktop_connectors.iter().position(|(handle, _)| *handle == connector.handle()) {
             let _ = device.non_desktop_connectors.remove(pos);
             if let Some(leasing_state) = device.leasing_global.as_mut() {
                 leasing_state.withdraw_connector(connector.handle());
             }
+            false
         } else if let Some(surface) = device.surfaces.remove(&crtc) {
-            gone = Some(surface.output.clone());
-            self.backend_data.outputs_off.remove(&surface.output.name());
-            orphaned_fullscreen = surface.output.user_data().get::<crate::shell::FullscreenSurface>().and_then(crate::shell::FullscreenSurface::clear);
-            self.space.unmap_output(&surface.output);
-            self.mirrors.retain(|m| *m != surface.output);
-            self.lid_hidden.retain(|o| *o != surface.output);
-            self.remote_desktop.forget(&surface.output);
-            crate::render::set_mirror_source(&surface.output, None);
-            self.space.refresh();
-        }
-
-        if device.pending_outputs.restore_now(connector.handle(), self.backend_data.displays_off) {
-            self.restore_modifiers(node);
-        }
-        // Any live fullscreen window that could not migrate (e.g. last
-        // display unplugged) leaves fullscreen cleanly so it is never
-        // stranded invisible when a display returns.
-        if let Some(w) = orphaned_fullscreen.filter(|w| w.alive()) {
-            self.leave_fullscreen(&w);
-        }
-        // Deskbar and the desktop move to what is now the main display.
-        if let Some(gone) = gone {
-            self.move_auto_layers(&[gone]);
+            retire_display(self, &surface.output, |data| &mut data.outputs_off);
             true
         } else {
             false
+        };
+
+        if restore {
+            self.restore_modifiers(node);
         }
+        removed
     }
 
     fn wake_outputs(&mut self, node: DrmNode) {
@@ -3308,6 +3400,8 @@ impl AnvilState<UdevData> {
             }
         };
 
+        let connectors = device.drm_scanner.connectors();
+        retain_connected_waits(&mut device.identifying, |handle| connectors.get(handle).map(connector::Info::state));
         let mut events: Vec<_> = scan_result.into_iter().collect();
         let drm = device.drm_output_manager.device();
         prioritize_whole_tiles(&mut events, |event| {
@@ -3396,6 +3490,10 @@ impl AnvilState<UdevData> {
 
         // drop the backends on this side
         if let Some(mut backend_data) = self.backend_data.backends.remove(&node) {
+            // The scanner may already have lost a connector's CRTC.
+            for surface in backend_data.surfaces.values() {
+                retire_display(self, &surface.output, |data| &mut data.outputs_off);
+            }
             if let Some(mut leasing_global) = backend_data.leasing_global.take() {
                 leasing_global.disable_global::<AnvilState<UdevData>>();
             }
@@ -3677,7 +3775,7 @@ impl AnvilState<UdevData> {
         let output_geo = self.space.output_geometry(&output).unwrap_or_default();
         let output_size = output_geo.size;
         // The windows whose shares this frame draws (only while one waits).
-        let here = if self.captures.pending() { self.capture_windows_on(&output, self.lock.locked()) } else { Vec::new() };
+        let here = if self.captures.pending() && (!mirroring || self.backend_data.outputs_off.contains(&output.name())) { self.capture_windows_on(&output, self.lock.locked()) } else { Vec::new() };
         let desk = if self.captures.workspace_pending() { self.capture_desk(&output) } else { Default::default() };
         // What this frame shows of the windows programs watch (nothing
         // while none does; a mirror's frames don't count).
@@ -3723,15 +3821,13 @@ impl AnvilState<UdevData> {
 
         let locked = self.lock.locked();
         let shots_from = std::time::Instant::now();
-        let mut shots = 0;
-        for shot in self.ipc.shots_for(&output) {
-            shots += 1;
-            let overlays = if locked { crate::lock::elements(&self.lock, &mut renderer, &output) } else { Vec::new() };
+        let shots = display_shots(&mut self.ipc, &surface.output, &output, &self.backend_data.outputs_off, |ipc, shot, target, scene| {
+            let overlays = if locked { crate::lock::elements(&self.lock, &mut renderer, scene) } else { Vec::new() };
             crate::screenshot::take::<_, smithay::backend::renderer::gles::GlesTexture>(
-                &mut self.ipc,
+                ipc,
                 shot,
                 &mut renderer,
-                &output,
+                target,
                 &self.space,
                 overlays,
                 self.overview.as_ref(),
@@ -3739,32 +3835,30 @@ impl AnvilState<UdevData> {
                 locked,
                 (self.pointer.current_location(), crate::cursor::pictured(&crate::saver::shown_cursor(&self.saver, &self.cursor_status))),
             );
-        }
+        });
         if shots > 0 {
             self.timings.phase("screenshot", shots_from);
         }
         crate::render::let_go_of_kept_target();
         // Frames programs asked for (screen sharing).
         self.captures.finish();
-        let on_output = |id| here.contains(&id);
-        if self.captures.pending() && self.captures.wanted(&output, &on_output) {
+        if self.captures.pending() || self.captures.has_cursors() {
             let pointer = (self.pointer.current_location(), crate::saver::shown_cursor(&self.saver, &self.cursor_status));
             let now = self.clock.now().into();
             let (space, overview, lock) = (&self.space, self.overview.as_ref(), &self.lock);
-            let parked = self.parked.0.borrow();
-            self.captures.take(&mut renderer, &output, now, on_output, |renderer, what, cursor| {
-                // (Locked, a workspace's picture is the display's: the lock.)
-                let overlays = if locked && !matches!(what, crate::capture::Target::Window(_)) { crate::lock::elements(lock, renderer, &output) } else { Vec::new() };
-                crate::capture::picture(renderer, &output, space, &parked, &desk, what, locked, || (overlays, overview, desktop_color, cursor.then_some((pointer.0, &pointer.1))))
-            });
-        }
-        // The cursor, apart, for those following it.
-        if self.captures.has_cursors()
-            && let Some(area) = self.space.output_geometry(&output)
-        {
-            let status = crate::saver::shown_cursor(&self.saver, &self.cursor_status);
-            let now = self.clock.now().into();
-            self.captures.cursors(&mut renderer, &output, area.to_f64(), now, self.pointer.current_location(), &status);
+            for target in capture_outputs(&surface.output, &output, &self.backend_data.outputs_off) {
+                let on_output = |id| *target == output && here.contains(&id);
+                if self.captures.wanted(target, on_output) {
+                    let parked = self.parked.0.borrow();
+                    self.captures.take(&mut renderer, target, now, on_output, |renderer, what, cursor| {
+                        let overlays = if locked && !matches!(what, crate::capture::Target::Window(_)) { crate::lock::elements(lock, renderer, &output) } else { Vec::new() };
+                        crate::capture::picture(renderer, target, space, &parked, &desk, what, locked, || (overlays, overview, desktop_color, cursor.then_some((pointer.0, &pointer.1))))
+                    });
+                }
+                if self.captures.has_cursors() {
+                    self.captures.cursors(&mut renderer, target, output_geo.to_f64(), now, pointer.0, &pointer.1);
+                }
+            }
         }
         let overlays: Vec<CustomRenderElements<_>> = if locked {
             // (Never the veil over the lock screen, nor after it.)
@@ -4009,6 +4103,7 @@ impl AnvilState<UdevData> {
         };
         let elements: Vec<crate::render::FrameElements<_, WindowRenderElement<_>>> =
             self.remote_desktop.curtain_elements(&mut renderer, output, &words).into_iter().map(|e| crate::render::FrameElements::Normal(OutputRenderElements::Custom(e))).collect();
+        surface.follow_scene(None);
         match surface.drm_output.render_frame(&mut renderer, &elements, smithay::backend::renderer::Color32F::BLACK, FrameFlags::DEFAULT) {
             Ok(r) if !r.is_empty => {
                 if let Err(e) = surface.drm_output.queue_frame(None) {
@@ -4022,6 +4117,22 @@ impl AnvilState<UdevData> {
             }
         }
     }
+}
+
+/// A cursor plane can reuse the same image when only its position changes.
+/// Opposite edges can crop it to the same size but show different rows.
+/// Compose the clipped pointer so the renderer samples the right rows.
+fn drm_frame_flags<R, E>(fit: Option<Fit>, elements: &[FrameElements<R, E>]) -> FrameFlags
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: 'static,
+    E: RenderElement<R>,
+{
+    let mut flags = FrameFlags::DEFAULT;
+    if fit.is_some_and(|f| f.clip.is_some()) && elements.iter().any(|e| matches!(e, FrameElements::Clipped(c) if c.kind() == Kind::Cursor)) {
+        flags.remove(FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT);
+    }
+    flags
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4104,7 +4215,7 @@ fn render_surface<'a>(
     crate::render::part("gather (all)", t);
     let t = Instant::now();
 
-    let frame_mode = if surface.disable_direct_scanout || surface.planes_refused { FrameFlags::empty() } else { FrameFlags::DEFAULT };
+    let frame_mode = if surface.disable_direct_scanout || surface.planes_refused { FrameFlags::empty() } else { drm_frame_flags(fit, &elements) };
     let failed = |err| match err {
         smithay::backend::drm::compositor::RenderFrameError::PrepareFrame(err) => SwapBuffersError::from(err),
         smithay::backend::drm::compositor::RenderFrameError::RenderFrame(OutputDamageTrackerError::Rendering(err)) => SwapBuffersError::from(err),
@@ -4119,6 +4230,10 @@ fn render_surface<'a>(
     let drawing = crate::color::drawing(&surface.output);
     if !matches!(drawing, crate::color::Drawing::Hdr { .. }) {
         surface.hdr = None;
+        surface.follow_scene(fit.map(|_| scale));
+    } else {
+        // HDR measures the scene in its blending pass. DRM sees the encoded frame.
+        surface.follow_scene(None);
     }
     // The pointer on the cursor plane is scanned out as its pixels are,
     // never through the renderer: copied into the display's colours
@@ -4163,6 +4278,7 @@ fn render_surface<'a>(
                 surface.drm_output.reset_buffers();
             }
             let hdr = surface.hdr.as_mut().expect("made above");
+            hdr.set_scale(scale.x);
             // The pointer isn't composed: it goes to the display with the
             // encoded frame, onto its cursor plane (its pixels encoded into
             // the signal as they're copied there: `cursor_pixels`), so
@@ -4250,9 +4366,605 @@ impl<'a> smithay::backend::renderer::element::RenderElement<UdevRenderer<'a>> fo
     }
 }
 
+/// Move windows while the display is still mapped. After unmapping it,
+/// move Deskbar and the desktop to the new main display.
+fn retire_display<B: Backend + 'static>(state: &mut AnvilState<B>, output: &Output, outputs_off: impl FnOnce(&mut B) -> &mut std::collections::HashSet<String>) {
+    if state.space.outputs().any(|o| o == output) {
+        state.display_leaving(output);
+    }
+    outputs_off(&mut state.backend_data).remove(&output.name());
+    let orphan = output.user_data().get::<crate::shell::FullscreenSurface>().and_then(crate::shell::FullscreenSurface::clear);
+    unmap_display(state, output);
+    // The last display can leave a fullscreen window with no destination.
+    if let Some(window) = orphan.filter(|w| w.alive()) {
+        state.leave_fullscreen(&window);
+    }
+    state.move_auto_layers(std::slice::from_ref(output));
+}
+
+fn unmap_display<B: Backend + 'static>(state: &mut AnvilState<B>, output: &Output) {
+    state.end_display_captures(output);
+    state.space.unmap_output(output);
+    state.mirrors.retain(|m| m != output);
+    state.displays_off.retain(|o| o != output);
+    state.lid_hidden.retain(|o| o != output);
+    state.remote_desktop.forget(output);
+    crate::render::set_mirror_source(output, None);
+    state.space.refresh();
+}
+
+/// A mirror serves its own captures. At zero brightness the source panel
+/// still owns the desktop, but only the mirror can serve its requests.
+fn capture_outputs<'a>(screen: &'a Output, scene: &'a Output, outputs_off: &std::collections::HashSet<String>) -> impl Iterator<Item = &'a Output> {
+    let dark_source = (scene != screen && outputs_off.contains(&scene.name())).then_some(scene);
+    std::iter::once(screen).chain(dark_source)
+}
+
+/// A mirror takes shots at its own size and rotation. Its source
+/// supplies the scene, including the lock screen.
+fn display_shots(
+    ipc: &mut crate::ipc::IpcState,
+    screen: &Output,
+    scene: &Output,
+    outputs_off: &std::collections::HashSet<String>,
+    mut take: impl FnMut(&mut crate::ipc::IpcState, crate::screenshot::Shot, &Output, &Output),
+) -> usize {
+    if ipc.pending_screenshots.is_empty() {
+        return 0;
+    }
+    let mut count = 0;
+    for target in capture_outputs(screen, scene, outputs_off) {
+        for shot in ipc.shots_for(target) {
+            take(ipc, shot, target, scene);
+            count += 1;
+        }
+    }
+    count
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ConnectorAction, ConnectorChange};
+
+    mod cursor_client {
+        use crate::test_panels::{Rig, TestBackend, isolated, ready};
+        use std::os::{fd::AsRawFd, unix::net::UnixStream};
+        use wayland_client::{
+            Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
+            protocol::{wl_callback, wl_compositor::WlCompositor, wl_output::WlOutput, wl_pointer::WlPointer, wl_registry, wl_seat::WlSeat, wl_surface::WlSurface},
+        };
+        use wayland_protocols::{
+            ext::{
+                image_capture_source::v1::client::{
+                    ext_image_capture_source_v1::ExtImageCaptureSourceV1 as Source, ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1 as Sources,
+                },
+                image_copy_capture::v1::client::{
+                    ext_image_copy_capture_cursor_session_v1::ExtImageCopyCaptureCursorSessionV1 as Cursor,
+                    ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1 as Frame,
+                    ext_image_copy_capture_manager_v1::{ExtImageCopyCaptureManagerV1 as Copier, Options},
+                    ext_image_copy_capture_session_v1::{Event, ExtImageCopyCaptureSessionV1 as Session},
+                },
+            },
+            wp::cursor_shape::v1::client::{
+                wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1 as Device},
+                wp_cursor_shape_manager_v1::WpCursorShapeManagerV1 as Shapes,
+            },
+        };
+
+        #[derive(Default)]
+        struct Client {
+            compositor: Option<WlCompositor>,
+            seat: Option<WlSeat>,
+            shapes: Option<Shapes>,
+            output: Option<WlOutput>,
+            sources: Option<Sources>,
+            copier: Option<Copier>,
+            stopped: usize,
+            synced: bool,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for Client {
+            fn event(c: &mut Self, registry: &wl_registry::WlRegistry, event: wl_registry::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+                let wl_registry::Event::Global { name, interface, .. } = event else { return };
+                match interface.as_str() {
+                    "wl_compositor" => c.compositor = Some(registry.bind(name, 1, qh, ())),
+                    "wl_seat" => c.seat = Some(registry.bind(name, 5, qh, ())),
+                    "wp_cursor_shape_manager_v1" => c.shapes = Some(registry.bind(name, 1, qh, ())),
+                    "wl_output" => c.output = Some(registry.bind(name, 1, qh, ())),
+                    "ext_output_image_capture_source_manager_v1" => c.sources = Some(registry.bind(name, 1, qh, ())),
+                    "ext_image_copy_capture_manager_v1" => c.copier = Some(registry.bind(name, 1, qh, ())),
+                    _ => {}
+                }
+            }
+        }
+        delegate_noop!(Client: ignore WlCompositor);
+        delegate_noop!(Client: ignore WlSurface);
+        delegate_noop!(Client: ignore WlSeat);
+        delegate_noop!(Client: ignore WlPointer);
+        delegate_noop!(Client: ignore WlOutput);
+        delegate_noop!(Client: ignore Shapes);
+        delegate_noop!(Client: ignore Device);
+        delegate_noop!(Client: ignore Sources);
+        delegate_noop!(Client: ignore Source);
+        delegate_noop!(Client: ignore Copier);
+        delegate_noop!(Client: ignore Cursor);
+        delegate_noop!(Client: ignore Frame);
+        impl Dispatch<Session, ()> for Client {
+            fn event(c: &mut Self, _: &Session, event: Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+                if matches!(event, Event::Stopped) {
+                    c.stopped += 1;
+                }
+            }
+        }
+        impl Dispatch<wl_callback::WlCallback, ()> for Client {
+            fn event(c: &mut Self, _: &wl_callback::WlCallback, _: wl_callback::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+                c.synced = true;
+            }
+        }
+        struct Viewer {
+            server: smithay::reexports::wayland_server::Client,
+            conn: Connection,
+            queue: EventQueue<Client>,
+            client: Client,
+        }
+        impl Viewer {
+            fn connect(rig: &mut Rig) -> Self {
+                let (server, peer) = UnixStream::pair().unwrap();
+                let server = rig.state.display_handle.insert_client(server, std::sync::Arc::new(crate::state::ClientState::default())).unwrap();
+                let conn = Connection::from_socket(peer).unwrap();
+                let queue = conn.new_event_queue();
+                conn.display().get_registry(&queue.handle(), ());
+                let mut viewer = Self { server, conn, queue, client: Client::default() };
+                viewer.sync(rig);
+                viewer
+            }
+            fn sync(&mut self, rig: &mut Rig) {
+                self.client.synced = false;
+                self.conn.display().sync(&self.queue.handle(), ());
+                rig.until("the cursor client lost its connection", |_| {
+                    self.queue.flush().unwrap();
+                    if let Some(guard) = self.queue.prepare_read()
+                        && ready(guard.connection_fd().as_raw_fd(), 0)
+                    {
+                        guard.read().unwrap();
+                    }
+                    self.queue.dispatch_pending(&mut self.client).unwrap();
+                    self.client.synced
+                });
+            }
+        }
+
+        fn shape_after_unplug(had_pointer: bool) {
+            let mut rig = Rig::start();
+            if !had_pointer {
+                rig.state.seat.remove_pointer();
+            }
+            let mut viewer = Viewer::connect(&mut rig);
+            let qh = viewer.queue.handle();
+            let pointer = viewer.client.seat.as_ref().unwrap().get_pointer(&qh, ());
+            viewer.sync(&mut rig);
+            if had_pointer {
+                rig.state.seat.remove_pointer();
+            }
+            let device = viewer.client.shapes.as_ref().unwrap().get_pointer(&pointer, &qh, ());
+            device.set_shape(1, Shape::Default);
+            device.destroy();
+            pointer.release();
+            viewer.sync(&mut rig);
+        }
+
+        #[test]
+        fn a_pointerless_seat_gives_an_inert_shape_device() {
+            isolated("udev::tests::cursor_client::a_pointerless_seat_gives_an_inert_shape_device", || shape_after_unplug(false));
+        }
+
+        #[test]
+        fn a_removed_pointer_gives_an_inert_shape_device() {
+            isolated("udev::tests::cursor_client::a_removed_pointer_gives_an_inert_shape_device", || shape_after_unplug(true));
+        }
+
+        #[test]
+        fn a_shape_device_outlives_its_binding_but_not_the_seats_pointer() {
+            use smithay::{
+                backend::input::InputTime,
+                input::pointer::{CursorIcon, CursorImageStatus, MotionEvent},
+                reexports::wayland_server::protocol::wl_surface::WlSurface as Surface,
+            };
+            use wayland_client::Proxy;
+
+            isolated("udev::tests::cursor_client::a_shape_device_outlives_its_binding_but_not_the_seats_pointer", || {
+                let mut rig = Rig::start();
+                let mut viewer = Viewer::connect(&mut rig);
+                let qh = viewer.queue.handle();
+                let seat = viewer.client.seat.clone().unwrap();
+                let shapes = viewer.client.shapes.clone().unwrap();
+                let surface = viewer.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+                let pointer = seat.get_pointer(&qh, ());
+                let device = shapes.get_pointer(&pointer, &qh, ());
+                pointer.release();
+                let _next = seat.get_pointer(&qh, ());
+                viewer.sync(&mut rig);
+                let window: Surface = viewer.server.object_from_protocol_id(&rig.state.display_handle, surface.id().protocol_id()).unwrap();
+                let enter = |rig: &mut Rig, serial: u32| {
+                    let event = MotionEvent { location: (1.0, 1.0).into(), serial: serial.into(), time: InputTime::now() };
+                    rig.state.pointer.clone().motion(&mut rig.state, Some((window.clone().into(), (0.0, 0.0).into())), &event);
+                };
+                enter(&mut rig, 17);
+                device.set_shape(17, Shape::Text);
+                viewer.sync(&mut rig);
+                assert!(matches!(rig.state.cursor_status, CursorImageStatus::Named(CursorIcon::Text)));
+
+                rig.state.seat.remove_pointer();
+                rig.state.pointer = rig.state.seat.add_pointer();
+                let fresh = shapes.get_pointer(&seat.get_pointer(&qh, ()), &qh, ());
+                viewer.sync(&mut rig);
+                enter(&mut rig, 18);
+                fresh.set_shape(18, Shape::Pointer);
+                device.set_shape(18, Shape::Text);
+                viewer.sync(&mut rig);
+                assert!(matches!(rig.state.cursor_status, CursorImageStatus::Named(CursorIcon::Pointer)));
+            });
+        }
+
+        fn rejected_share(cursor: bool) {
+            let mut rig = Rig::start();
+            let mut viewer = Viewer::connect(&mut rig);
+            let qh = viewer.queue.handle();
+            // Bind an extra output and lose it between making the source and asking to share it.
+            let output = smithay::output::Output::new("DP-1".into(), rig.panels[0].physical_properties());
+            let mode = rig.panels[0].current_mode().unwrap();
+            output.change_current_state(Some(mode), None, None, None);
+            output.set_preferred(mode);
+            let global = output.create_global::<crate::state::AnvilState<TestBackend>>(&rig.state.display_handle);
+            viewer.sync(&mut rig);
+            let source = viewer.client.sources.as_ref().unwrap().create_source(viewer.client.output.as_ref().unwrap(), &qh, ());
+            viewer.sync(&mut rig);
+            rig.state.display_handle.remove_global::<crate::state::AnvilState<TestBackend>>(global);
+            let removed = output.downgrade();
+            drop(output);
+            assert!(removed.upgrade().is_none());
+            let copier = viewer.client.copier.as_ref().unwrap();
+            let share = if cursor {
+                let pointer = viewer.client.seat.as_ref().unwrap().get_pointer(&qh, ());
+                let cursor = copier.create_pointer_cursor_session(&source, &pointer, &qh, ());
+                let share = cursor.get_capture_session(&qh, ());
+                cursor.destroy();
+                share
+            } else {
+                copier.create_session(&source, Options::empty(), &qh, ())
+            };
+            // Both requests are in flight before the client can hear stopped.
+            share.create_frame(&qh, ()).destroy();
+            share.create_frame(&qh, ()).destroy();
+            viewer.sync(&mut rig);
+            assert_eq!(viewer.client.stopped, 1);
+            share.destroy();
+            viewer.sync(&mut rig);
+            assert!(rig.state.image_copy_capture_state.sessions().is_empty());
+            assert!(rig.state.image_copy_capture_state.cursor_sessions().is_empty());
+        }
+
+        #[test]
+        fn a_rejected_cursor_share_releases_each_destroyed_frame() {
+            isolated("udev::tests::cursor_client::a_rejected_cursor_share_releases_each_destroyed_frame", || rejected_share(true));
+        }
+
+        #[test]
+        fn a_rejected_output_share_releases_each_destroyed_frame() {
+            isolated("udev::tests::cursor_client::a_rejected_output_share_releases_each_destroyed_frame", || rejected_share(false));
+        }
+    }
+
+    mod mirror {
+        use super::super::{Fourcc, FrameFlags, GlesRenderer, MemoryRenderBuffer, WlMode, drm_frame_flags, mirror_mode_change};
+        use crate::render::{Fit, FrameElements, OutputRenderElements};
+        use crate::test_panels::{Rig, isolated};
+        use smithay::{
+            backend::{
+                egl::{EGLContext, EGLDevice, EGLDisplay},
+                renderer::{
+                    damage::OutputDamageTracker,
+                    element::{Element, Kind, Wrap, memory::MemoryRenderBufferRenderElement},
+                },
+            },
+            output::{Output, OutputModeSource, Scale},
+            utils::{Rectangle, Transform},
+        };
+
+        fn renderer() -> GlesRenderer {
+            let device = EGLDevice::enumerate().unwrap().find(EGLDevice::is_software).unwrap();
+            // SAFETY: the display owns the device and this thread owns the context.
+            let display = unsafe { EGLDisplay::new(device) }.unwrap();
+            unsafe { GlesRenderer::new(EGLContext::new(&display).unwrap()) }.unwrap()
+        }
+
+        fn configure(output: &Output, size: (i32, i32), scale: f64) {
+            output.change_current_state(Some(WlMode { size: size.into(), refresh: 60_000 }), Some(Transform::Normal), Some(Scale::Fractional(scale)), None);
+        }
+
+        type ElementOnScreen = FrameElements<GlesRenderer, MemoryRenderBufferRenderElement<GlesRenderer>>;
+
+        fn frame(renderer: &mut GlesRenderer, fit: Fit, buffer: &MemoryRenderBuffer, y: f64, kind: Kind) -> Vec<ElementOnScreen> {
+            let element = MemoryRenderBufferRenderElement::from_buffer(renderer, (490.0, y), buffer, None, None, None, kind).unwrap();
+            crate::render::frame(vec![OutputRenderElements::Window(Wrap::from(element))], Some(fit))
+        }
+
+        #[test]
+        #[ignore = "live: software EGL and the DRM mirror damage tracker"]
+        fn a_drm_mirror_keeps_damage_at_the_source_scale() {
+            isolated("udev::tests::mirror::a_drm_mirror_keeps_damage_at_the_source_scale", || {
+                let rig = Rig::start();
+                let [source, mirror] = &rig.panels;
+                configure(source, (1920, 1080), 1.0);
+                configure(mirror, (1920, 1200), 1.5);
+                let fit = crate::render::fit_outputs(mirror, source, &rig.state.space);
+                assert_eq!(fit.offset, (0, 60).into());
+                let mut renderer = renderer();
+                let mut last = None;
+                let source_scale = Some(source.current_scale().fractional_scale().into());
+                let mode = mirror_mode_change(mirror, &mut last, source_scale).unwrap();
+                let mut tracker = OutputDamageTracker::from_mode_source(mode.clone());
+                let strip = Rectangle::new((0, 90).into(), (80, 4).into());
+                let mut buffer = MemoryRenderBuffer::new(Fourcc::Argb8888, (80, 120), 1, Transform::Normal, Some(vec![strip]));
+                let first = frame(&mut renderer, fit, &buffer, 960.0, Kind::Unspecified);
+                assert!(tracker.damage_output(1, &first).unwrap().0.is_some());
+                assert!(tracker.damage_output(1, &first).unwrap().0.is_none());
+                buffer
+                    .render()
+                    .draw(|bytes| {
+                        bytes[90 * 80 * 4..94 * 80 * 4].fill(255);
+                        Ok::<_, ()>(vec![strip])
+                    })
+                    .unwrap();
+                let next = frame(&mut renderer, fit, &buffer, 960.0, Kind::Unspecified);
+                let changed = tracker.damage_output(1, &next).unwrap().0;
+                assert_eq!(changed, Some(&vec![Rectangle::new((490, 1110).into(), (80, 4).into())]));
+                let (_, scale, _) = <(_, _, _)>::try_from(mode).unwrap();
+                assert_eq!(next[0].geometry(scale), Rectangle::new((490, 1020).into(), (80, 120).into()));
+                assert_eq!(&*next[0].opaque_regions(scale), &[Rectangle::new((0, 90).into(), (80, 4).into())]);
+                assert_eq!(mirror_mode_change(mirror, &mut last, source_scale), None);
+                mirror.change_current_state(None, Some(Transform::_90), None, None);
+                let turned = mirror_mode_change(mirror, &mut last, source_scale);
+                assert_eq!(turned, Some(OutputModeSource::Static { size: (1920, 1200).into(), scale, transform: Transform::_90 }));
+                assert_eq!(mirror_mode_change(mirror, &mut last, None), Some(OutputModeSource::from(mirror)));
+                assert_eq!(mirror_mode_change(mirror, &mut last, None), None);
+            });
+        }
+
+        #[test]
+        #[ignore = "live: software EGL and opposite crops of the same cursor"]
+        fn a_drm_mirror_composes_only_the_clipped_cursor() {
+            isolated("udev::tests::mirror::a_drm_mirror_composes_only_the_clipped_cursor", || {
+                let rig = Rig::start();
+                let [source, mirror] = &rig.panels;
+                configure(source, (1280, 800), 1.0);
+                configure(mirror, (1280, 1280), 1.0);
+                let fit = crate::render::fit_outputs(mirror, source, &rig.state.space);
+                let mut renderer = renderer();
+                let buffer = MemoryRenderBuffer::new(Fourcc::Argb8888, (22, 22), 1, Transform::Normal, None);
+                // A crosshair with its hotspot ten pixels down, at y=5 and y=793.
+                let [top, middle, bottom] = [5.0, 400.0, 793.0].map(|y| frame(&mut renderer, fit, &buffer, y - 10.0, Kind::Cursor));
+                assert_eq!(top[0].id(), bottom[0].id());
+                assert_eq!(top[0].current_commit(), bottom[0].current_commit());
+                assert_eq!(top[0].src(), Rectangle::new((0.0, 5.0).into(), (22.0, 17.0).into()));
+                assert_eq!(bottom[0].src(), Rectangle::new((0.0, 0.0).into(), (22.0, 17.0).into()));
+                let plane = |elements: &[ElementOnScreen]| elements[0].kind() == Kind::Cursor && drm_frame_flags(Some(fit), elements).contains(FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT);
+                assert_eq!([plane(&top), plane(&middle), plane(&bottom)], [false, true, false]);
+            });
+        }
+    }
+
+    #[test]
+    fn a_connector_with_unknown_state_starts_a_new_wait_when_it_returns() {
+        use super::connector::State::{Connected, Unknown};
+        use std::time::Instant;
+        let [panel, dock] = [1, 2].map(|id| smithay::reexports::drm::control::from_u32(id).unwrap());
+        let start = Instant::now();
+        let next = start + super::IDENTIFY_WAIT;
+        let mut waits = std::collections::HashMap::from([(panel, start), (dock, start)]);
+        super::retain_connected_waits(&mut waits, |handle| Some(if *handle == dock { Unknown } else { Connected }));
+        assert_eq!(waits.get(&panel), Some(&start));
+        assert_eq!(*waits.entry(dock).or_insert(next), next);
+        super::retain_connected_waits(&mut waits, |_| Some(Connected));
+        assert_eq!(waits.get(&dock), Some(&next));
+    }
+
+    #[test]
+    fn an_edid_retry_belongs_to_one_wait_and_crtc() {
+        use std::time::{Duration, Instant};
+        let [first, next] = [1, 2].map(|id| smithay::reexports::drm::control::from_u32(id).unwrap());
+        let start = Instant::now();
+        let reconnect = start + Duration::from_millis(1);
+        assert!(!super::current_wait(None, start, true, Some(first), first));
+        assert!(!super::current_wait(Some(&reconnect), start, true, Some(next), first));
+        assert!(!super::current_wait(Some(&reconnect), start, true, Some(first), first));
+        assert!(!super::current_wait(Some(&start), start, true, Some(next), first));
+        assert!(!super::current_wait(Some(&start), start, true, None, first));
+        assert!(!super::current_wait(Some(&start), start, false, Some(first), first));
+        assert!(super::current_wait(Some(&reconnect), reconnect, true, Some(next), next));
+    }
+
+    #[test]
+    fn a_failed_edid_probe_retries_in_the_same_wait() {
+        use super::{Duration, Instant, TimeoutAction};
+        let handle = smithay::reexports::drm::control::from_u32(1).unwrap();
+        let crtc = smithay::reexports::drm::control::from_u32(2).unwrap();
+        let since = Instant::now();
+        let mut waits = super::HashMap::from([(handle, since)]);
+        let mut setup = super::OutputSetup::default();
+        let interval = Duration::from_millis(100);
+        let last = Duration::from_millis(1);
+        for (elapsed, expected) in [(interval, interval), (super::IDENTIFY_WAIT - last, last)] {
+            let next = setup.probe_failed(&mut waits, handle, elapsed);
+            assert!(matches!(next, TimeoutAction::ToDuration(delay) if delay == expected));
+            assert!(super::current_wait(waits.get(&handle), since, true, Some(crtc), crtc));
+            assert!(!setup.retry_on_mode_change(handle, &test_modes()));
+        }
+    }
+
+    #[test]
+    fn failed_edid_probes_stop_at_the_deadline_and_retry_on_a_mode_change() {
+        use super::{Instant, TimeoutAction};
+        let handle = smithay::reexports::drm::control::from_u32(1).unwrap();
+        let crtc = smithay::reexports::drm::control::from_u32(2).unwrap();
+        let mut waits = super::HashMap::from([(handle, Instant::now())]);
+        let mut setup = super::OutputSetup::default();
+        assert!(matches!(setup.probe_failed(&mut waits, handle, super::IDENTIFY_WAIT), TimeoutAction::Drop));
+        assert!(waits.is_empty());
+        assert_eq!(setup.scan_action(ConnectorChange::ModesChanged, handle, Some(crtc), &[]), None);
+        assert_eq!(setup.scan_action(ConnectorChange::ModesChanged, handle, Some(crtc), &test_modes()), Some(ConnectorAction::Connect(crtc)));
+        setup.scan_action(ConnectorChange::Disconnected, handle, None, &[]);
+        assert!(!setup.retry_on_mode_change(handle, &test_modes()));
+    }
+
+    #[test]
+    fn a_drm_mirror_takes_its_own_shot_of_the_source() {
+        use crate::test_panels::{Rig, isolated};
+
+        isolated("udev::tests::a_drm_mirror_takes_its_own_shot_of_the_source", || {
+            let mut rig = Rig::start();
+            let [source, mirror] = &rig.panels;
+            rig.state.space.unmap_output(mirror);
+            let mode = super::WlMode { size: (1280, 800).into(), refresh: 60_000 };
+            mirror.change_current_state(Some(mode), Some(smithay::utils::Transform::_90), None, None);
+            rig.state.mirrors.push(mirror.clone());
+            crate::render::set_mirror_source(mirror, Some(source.clone()));
+            for output in [source, mirror] {
+                let mut shot = crate::screenshot::Shot::screen(std::env::temp_dir().join(output.name()));
+                shot.output = Some(output.name());
+                rig.state.request_screenshot(shot).unwrap();
+            }
+            let scene = crate::render::mirror_source(mirror).unwrap();
+            assert!(super::capture_outputs(mirror, &scene, &rig.state.backend_data.off).eq([mirror]));
+            assert!(super::capture_outputs(source, source, &rig.state.backend_data.off).eq([source]));
+            let count = super::display_shots(&mut rig.state.ipc, mirror, &scene, &rig.state.backend_data.off, |_, shot, target, scene| {
+                assert_eq!(shot.output, Some(mirror.name()));
+                assert_eq!(crate::capture::size(target), Some((800, 1280).into()), "the screenshot uses the rotated mirror's mode");
+                assert_eq!(target, mirror);
+                assert_eq!(scene, source, "the lock overlays come from the source");
+                assert_eq!(crate::render::mirror_source(target).as_ref(), Some(scene));
+            });
+            assert_eq!(count, 1);
+            assert_eq!(rig.state.ipc.shots_for(source).len(), 1);
+            assert!(rig.state.ipc.pending_screenshots.is_empty());
+
+            let mut shot = crate::screenshot::Shot::screen(std::env::temp_dir().join(mirror.name()));
+            shot.output = Some(mirror.name());
+            rig.state.request_screenshot(shot).unwrap();
+            super::unmap_display(&mut rig.state, mirror);
+            assert!(rig.state.ipc.pending_screenshots.is_empty());
+            assert!(!rig.state.mirrors.contains(mirror));
+            assert!(crate::render::mirror_source(mirror).is_none());
+        });
+    }
+
+    #[test]
+    fn a_lit_mirror_takes_its_dark_sources_shots_too() {
+        use crate::input_handler::touch_input_tests::Window;
+        use crate::test_panels::{Rig, isolated};
+
+        isolated("udev::tests::a_lit_mirror_takes_its_dark_sources_shots_too", || {
+            let mut rig = Rig::start();
+            let _app = Window::framed(&mut rig, 0);
+            let window = rig.state.all_windows().pop().unwrap();
+            let [source, mirror] = &rig.panels;
+            rig.state.space.unmap_output(mirror);
+            let mode = super::WlMode { size: (1280, 800).into(), refresh: 60_000 };
+            mirror.change_current_state(Some(mode), None, None, None);
+            rig.state.mirrors.push(mirror.clone());
+            crate::render::set_mirror_source(mirror, Some(source.clone()));
+            rig.state.warp_pointer((100.0, 100.0).into());
+            // Brightness zero keeps the desktop on the panel.
+            assert!(rig.state.set_output_on(source, false));
+            assert!(rig.state.backend_data.off.contains(&source.name()));
+            assert!(super::capture_outputs(mirror, source, &rig.state.backend_data.off).eq([mirror, source]));
+            assert!(rig.state.displays_off.is_empty());
+            for (output, window) in [(Some(source.name()), None), (Some(mirror.name()), None), (None, None), (None, Some(window.id()))] {
+                let mut shot = crate::screenshot::Shot::screen(std::env::temp_dir().join("screen.png"));
+                shot.output = output;
+                shot.window = window;
+                rig.state.request_screenshot(shot).unwrap();
+            }
+
+            let mut sizes = Vec::new();
+            let count = super::display_shots(&mut rig.state.ipc, mirror, source, &rig.state.backend_data.off, |_, shot, target, scene| {
+                assert_eq!(shot.output, Some(target.name()));
+                assert_eq!(scene, source);
+                let size = crate::capture::size(target).unwrap();
+                sizes.push((size.w, size.h));
+            });
+            assert_eq!(count, 4, "the dark panel cannot draw its own frame");
+            sizes.sort_unstable();
+            assert_eq!(sizes, [(640, 480), (640, 480), (640, 480), (1280, 800)]);
+            assert!(rig.state.ipc.pending_screenshots.is_empty());
+        });
+    }
+
+    #[test]
+    fn removing_a_card_after_losing_its_crtc_moves_windows_and_layers() {
+        use crate::input_handler::touch_input_tests::{KeyboardLayer, Window};
+        use crate::shell::{FullscreenSurface, shown_fullscreen};
+        use crate::test_panels::{Rig, isolated, ready};
+        use smithay::desktop::layer_map_for_output;
+        use std::{io::BufRead, os::fd::AsRawFd};
+
+        isolated("udev::tests::removing_a_card_after_losing_its_crtc_moves_windows_and_layers", || {
+            let mut rig = Rig::start();
+            let mut app = Window::framed(&mut rig, 0);
+            let window = rig.state.all_windows().pop().unwrap();
+            app.go_fullscreen(&mut rig);
+            let _layer = KeyboardLayer::open(&mut rig, "test-bar");
+            rig.state.space.refresh();
+            let [gone, kept] = &rig.panels;
+            let bar = |output| layer_map_for_output(output).layers().any(|layer| layer.namespace() == "test-bar");
+            assert!(shown_fullscreen(&rig.state.space, gone).as_ref() == Some(&window));
+            assert!(bar(gone) && !bar(kept));
+            let (conn, peer) = crate::ipc::Conn::test_pair();
+            let mut shot = crate::screenshot::Shot::screen(std::env::temp_dir().join("screen.png"));
+            shot.output = Some(gone.name());
+            shot.conn = Some(conn);
+            rig.state.request_screenshot(shot).unwrap();
+
+            // The scanner lost the mapping. Only the card's surface remains.
+            super::retire_display(&mut rig.state, gone, |data| &mut data.off);
+            assert!(ready(peer.as_raw_fd(), 0), "no reply on card removal");
+            let line = std::io::BufReader::new(peer).lines().next().unwrap().unwrap();
+            assert!(matches!(serde_json::from_str(&line).unwrap(), olo_protocol::Reply::Error { message } if message.contains(&gone.name())));
+            let moved = shown_fullscreen(&rig.state.space, kept).as_ref() == Some(&window);
+            assert_eq!((moved, bar(kept), bar(gone)), (true, true, false), "the fullscreen window and the layer must move together");
+            assert!(gone.user_data().get::<FullscreenSurface>().unwrap().get().is_none());
+            assert!(rig.state.set_output_on(kept, false));
+            super::retire_display(&mut rig.state, kept, |data| &mut data.off);
+            assert!(!rig.state.backend_data.off.contains(&kept.name()));
+            assert!(!window.meta().fullscreen.get(), "no display remains for the fullscreen window");
+        });
+    }
+
+    #[test]
+    fn a_drm_shot_ends_when_its_monitor_leaves() {
+        use crate::test_panels::{Rig, isolated, ready};
+        use std::{io::BufRead, os::fd::AsRawFd};
+
+        isolated("udev::tests::a_drm_shot_ends_when_its_monitor_leaves", || {
+            let mut rig = Rig::start();
+            let monitor = rig.attach("DP-1");
+            let (conn, peer) = crate::ipc::Conn::test_pair();
+            for output in [&rig.panels[0], &monitor] {
+                let mut shot = crate::screenshot::Shot::screen(std::env::temp_dir().join(output.name()));
+                shot.output = Some(output.name());
+                shot.conn = Some(conn.clone());
+                rig.state.request_screenshot(shot).unwrap();
+            }
+            super::unmap_display(&mut rig.state, &monitor);
+            assert!(ready(peer.as_raw_fd(), 0), "no reply on unplug");
+            let line = std::io::BufReader::new(peer).lines().next().unwrap().unwrap();
+            assert!(matches!(serde_json::from_str(&line).unwrap(), olo_protocol::Reply::Error { message } if message.contains("DP-1")));
+            assert_eq!(rig.state.ipc.shots_for(&rig.panels[0]).len(), 1);
+            rig.detach("DP-1");
+            let replacement = rig.attach("DP-1");
+            assert!(rig.state.ipc.shots_for(&replacement).is_empty());
+        });
+    }
 
     /// A display's mode is kept at a restart (`OLO_KEEP_MODES`) when the
     /// CRTC shows its timings, whatever the kernel's type bits and name

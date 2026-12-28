@@ -1,0 +1,82 @@
+record Goal {
+    time: Int = 0
+    ground: Num = 0
+    approach: Spot = Spot(x: 0, y: 0)
+    height: Num = 0
+    landing: Int = 0
+    lift: Num = 0
+}
+
+// @id catch
+action catchPole(course: Stage) for line sam.finish {
+    let base = course.land.find(p => !p.floating && course.finish >= p.x && course.finish <= p.x + p.width)
+    let ground = base?.top ?? dog.y
+    let height = clamp(ground - dog.y, 80.0, 100.0)
+    goal = Goal(time: 1, ground: ground, approach: at(dog.x, dog.y), height: height, landing: 8 + ceil(height / 3.0))
+    dog.flipped = false
+    dog.vx = 0
+    dog.vy = 0
+    dog.grounded = false
+    left = false
+    right = false
+    jump = 0
+    queuedBark = 0
+    wave = Bark()
+    cooldown = 0
+    flinch = 0
+    splashing = 0
+    safe = 0
+}
+// @end
+
+// @id place-at-pole
+action placeAtPole(pole: Num) for line sam.finish {
+    if goal.time <= 8 {
+        let t = 1.0 - (8 - goal.time) * (8 - goal.time) / 64.0
+        dog.x = goal.approach.x + (pole - goal.approach.x) * t
+        dog.y = goal.approach.y + (goal.ground - goal.height - goal.approach.y) * t
+    } else {
+        let since = goal.time - goal.landing
+        dog.x = pole + 4 * clamp(since - 6, 0, 12)
+        if since >= 0 && glint > 0 { star.x = pole - 14 }
+    }
+}
+// @end
+
+// @id finish
+action parade(course: Stage) for lines sam.finish, sam.levels {
+    goal.time += 1
+    let pole = course.finish - 20
+    let since = goal.time - goal.landing
+    if goal.time <= 8 {
+        placeAtPole(pole)
+        if goal.time == 8 && soundOn { slideSound() }
+    } else if since <= 0 {
+        let up = max(0.0, goal.height - (goal.time - 8) * 3)
+        goal.lift = 1.0 - up / goal.height
+        dog.y = goal.ground - up
+        if since == 0 {
+            dog.grounded = true
+            dog.crouch = 6
+            sparkle(at(pole - 14, dog.y - 4))
+            if soundOn { fanfare() }
+        }
+    } else if since > 6 && since <= 18 {
+        placeAtPole(pole)
+        distance += 4
+    } else if since >= 42 {
+        stopMoving()
+        mode = if level + 1 < courses.count { .cleared } else { .won }
+    }
+}
+// @end
+
+// @id sand-puff
+view puff(x: Num, y: Num, age: Int) for line sam.finish {
+    for side in [-1, 1] {
+        Sprite(image: "sand", x: x + side * (17 + age * 2) - 8, y: y - 10 - age,
+            w: 16 + age, h: 10, hidden: true, id: "sand-{side}",
+            pixels: ["...0....", "..000.1.", ".0100010", "00011000", "11.11.1."], palette: [#fff3be, #f3ba5a])
+    }
+}
+// @end

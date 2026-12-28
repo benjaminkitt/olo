@@ -31,8 +31,8 @@ licence, MIT):
 
 **Olo's own**, for grammars that ship none: `kotlin.scm`
 (`tree-sitter-kotlin-ng`), `graphql.scm`, `groovy.scm`, `hcl.scm`,
-`latex.scm`; and for Olo's own grammars: `alloy.scm`, `dotenv.scm`, `ebnf.scm`, `gherkin.scm`,
-`gitattributes.scm`, `gitignore.scm`, `udev.scm`.
+`latex.scm`; and for Olo's own grammars: `alloy.scm`, `crumpet.scm`, `dotenv.scm`, `ebnf.scm`, `gherkin.scm`,
+`gitattributes.scm`, `gitignore.scm`, `ply.scm` (Ply and otalk), `udev.scm`.
 
 The data formats' queries (TOML, YAML, INI, properties, XML) have a few
 rules of Olo's added after them, in `src/lib.rs`: a key (an attribute's

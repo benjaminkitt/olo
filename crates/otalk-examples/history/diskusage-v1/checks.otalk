@@ -1,0 +1,49 @@
+check diskusage.measure "Start at the volume picker, including in a short tile." {
+    resize(330, 207)
+    expect screen.has("Choose what to scan")
+    expect screen.has("picker")
+    expect !screen.has("usage")
+    click("Scan a Folder…")
+    expect screen.has("picker")
+}
+
+check diskusage.measure "Offer Stop while the scan is in progress." {
+    given stage = "scanning"
+    expect screen.has("usage")
+    expect screen.has("Stop")
+    expect !screen.has("Rescan")
+    press("Escape")
+    expect !screen.has("picker")
+}
+
+check diskusage.explore "Keep navigation and the list visible in a subfolder." {
+    given stage = "ready-inside"
+    resize(840, 560)
+    expect screen.has("Folder sizes")
+    expect screen.has("Volumes")
+    expect screen.has("Rescan")
+    expect !screen.has("Stop")
+    resize(330, 207)
+    click("Up")
+    expect screen.has("usage")
+}
+
+check diskusage.details "Toggle the Collector without leaving the scan." {
+    given stage = "ready"
+    expect screen.checked("Collector")
+    click("Collector")
+    expect !screen.checked("Collector")
+    expect screen.has("usage")
+    resize(408, 204)
+    click("Collector")
+    expect screen.checked("Collector")
+}
+
+check diskusage.details "Keep Stop available during removal, even with the Collector hidden." {
+    given stage = "busy"
+    given collector = false
+    expect !screen.checked("Collector")
+    expect !screen.has("Rescan")
+    click("Stop")
+    expect screen.has("usage")
+}

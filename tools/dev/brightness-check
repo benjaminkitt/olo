@@ -27,7 +27,7 @@ app_server's events, as Preferences ▸ Display's is. Then checks:
     else changed (Preferences does, on any change), doesn't put the
     brightness back to what it was.
 
-Build first: `cargo build --release -p app_server -p olo-session`.
+Build first: `jato dev build --release -p app_server -p olo-session`.
 Exits 1 on a mismatch.
 """
 

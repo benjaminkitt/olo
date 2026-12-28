@@ -363,6 +363,8 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub suppressed_keys: Vec<Keysym>,
     /// ⌘ and friends (see `keymap`).
     pub keymap: crate::keymap::Keymap,
+    /// The Hyper key held, before the keymap (see `hyper`).
+    pub hyper: crate::hyper::Hyper,
     /// A tab's cut title, whole, under the pointer (`tabtip`).
     pub tab_tip: crate::tabtip::TabTip,
     /// A letter held in a text field, and its accents showing (`accents`).
@@ -435,6 +437,7 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// The last wheel notch as it came and as it went (`Reply::Frames`'s
     /// `wheel`), and when.
     pub last_wheel: Option<(olo_protocol::WheelNotch, std::time::Instant)>,
+    pub(crate) wheel_axes: [crate::scroll::WheelAxis; 2],
     pub pointer_track: crate::cursor::Track,
     /// When `tick` last did its work (at most every `TICK`).
     pub last_tick: Option<std::time::Instant>,
@@ -737,6 +740,7 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
 
     fn focus_changed(&mut self, seat: &Seat<Self>, target: Option<&KeyboardFocusTarget>) {
         self.keyboard_moves += 1;
+        self.security_key_taps.keyboard_moved();
         self.keymap.cancel_forwarded();
         // A tab's tip goes when something else comes forward (`tabtip`).
         self.tab_tip_hide();
@@ -1917,13 +1921,15 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         let image_copy_capture_state = ImageCopyCaptureState::new::<Self>(&dh);
         let toplevel_capture_source_state = ToplevelCaptureSourceState::new::<Self>(&dh);
         // Olo's own sources: a workspace, and a source fitted to a size
-        // (Show on AirPlay).
+        // (Show on TV).
         crate::capture::OloSources::offer::<Self>(&dh);
         // Whether a person sees a window of Olo's own programs (Camera's
         // countdown for another program's photo).
         crate::surface_sight::init::<BackendData>(&dh);
         // Deskbar's Close All passed to Olo's own programs as one act.
         crate::close_group::init::<BackendData>(&dh);
+        // Olo's own programs hear of a copy that is refused.
+        crate::copy_answers::init::<BackendData>(&dh);
         // Log Out, Restart and Shut Down ask Olo's own programs first.
         crate::session_end::init::<BackendData>(&dh);
         // Several windows of one of Olo's own programs raised as one act
@@ -2049,6 +2055,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             ssd_drag_pending: None,
             suppressed_keys: Vec::new(),
             keymap: Default::default(),
+            hyper: Default::default(),
             tab_tip: Default::default(),
             accents: Default::default(),
             key_repeat: Default::default(),
@@ -2084,6 +2091,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             pointer_track: Default::default(),
             input_counts: Default::default(),
             last_wheel: None,
+            wheel_axes: Default::default(),
             last_tick: None,
             tick_owed: false,
             seat_name,
@@ -2129,8 +2137,10 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 // `op` is there (or not) as Preferences ▸ Security says.
                 olo_xdg::link_op_here(settings.security.passwords.provides_op());
                 crate::shell::deco::set_title_chars(settings.tab_title_chars);
+                crate::shell::set_app_opacity(settings.tiling.app_opacities());
                 crate::desktop::set_unread_fade(settings.unread_dot_fade());
                 olo_xdg::themes::set(settings.appearance.icons());
+                olo_xdg::experimental::set_otalk_enabled(settings.otalk_enabled());
                 crate::realtime::keep_core(settings.keep_core);
                 settings
             },
@@ -2262,6 +2272,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             });
         }
         state.presence_settings();
+        state.headphones_settings();
         if !state.commands.is_empty() {
             state.handle.insert_idle(|s| s.check_command_programs());
         }
@@ -2303,6 +2314,16 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
     }
 }
 
+// Flushing events can reveal a disconnect before the next dispatch
+// removes the surfaces. Signal their barriers even when there is no
+// client left to notify.
+#[allow(clippy::mutable_key_type)]
+fn collect_blocked_client(surface: &WlSurface, clients: &mut HashMap<ClientId, Client>) {
+    if let Some(client) = surface.client() {
+        clients.insert(client.id(), client);
+    }
+}
+
 impl<BackendData: Backend + 'static> AnvilState<BackendData> {
     pub fn pre_repaint(&mut self, output: &Output, frame_target: impl Into<Time<Monotonic>>) {
         let frame_target = frame_target.into();
@@ -2319,8 +2340,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             window.with_surfaces(|surface, states| {
                 if let Some(mut commit_timer_state) = states.data_map.get::<CommitTimerBarrierStateUserData>().map(|commit_timer| commit_timer.lock().unwrap()) {
                     commit_timer_state.signal_until(frame_target);
-                    let client = surface.client().unwrap();
-                    clients.insert(client.id(), client);
+                    collect_blocked_client(surface, &mut clients);
                 }
             });
         });
@@ -2330,8 +2350,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             layer_surface.with_surfaces(|surface, states| {
                 if let Some(mut commit_timer_state) = states.data_map.get::<CommitTimerBarrierStateUserData>().map(|commit_timer| commit_timer.lock().unwrap()) {
                     commit_timer_state.signal_until(frame_target);
-                    let client = surface.client().unwrap();
-                    clients.insert(client.id(), client);
+                    collect_blocked_client(surface, &mut clients);
                 }
             });
         }
@@ -2343,8 +2362,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             with_surfaces_surface_tree(surface, |surface, states| {
                 if let Some(mut commit_timer_state) = states.data_map.get::<CommitTimerBarrierStateUserData>().map(|commit_timer| commit_timer.lock().unwrap()) {
                     commit_timer_state.signal_until(frame_target);
-                    let client = surface.client().unwrap();
-                    clients.insert(client.id(), client);
+                    collect_blocked_client(surface, &mut clients);
                 }
             });
         }
@@ -2353,8 +2371,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             with_surfaces_surface_tree(surface, |surface, states| {
                 if let Some(mut commit_timer_state) = states.data_map.get::<CommitTimerBarrierStateUserData>().map(|commit_timer| commit_timer.lock().unwrap()) {
                     commit_timer_state.signal_until(frame_target);
-                    let client = surface.client().unwrap();
-                    clients.insert(client.id(), client);
+                    collect_blocked_client(surface, &mut clients);
                 }
             });
         }
@@ -2447,8 +2464,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
 
                     if let Some(fifo_barrier) = fifo_barrier {
                         fifo_barrier.signal();
-                        let client = surface.client().unwrap();
-                        clients.insert(client.id(), client);
+                        collect_blocked_client(surface, &mut clients);
                     }
                 }
             });
@@ -2477,8 +2493,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
 
                     if let Some(fifo_barrier) = fifo_barrier {
                         fifo_barrier.signal();
-                        let client = surface.client().unwrap();
-                        clients.insert(client.id(), client);
+                        collect_blocked_client(surface, &mut clients);
                     }
                 }
             });
@@ -2508,8 +2523,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
 
                     if let Some(fifo_barrier) = fifo_barrier {
                         fifo_barrier.signal();
-                        let client = surface.client().unwrap();
-                        clients.insert(client.id(), client);
+                        collect_blocked_client(surface, &mut clients);
                     }
                 }
             });
@@ -2530,8 +2544,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
 
                     if let Some(fifo_barrier) = fifo_barrier {
                         fifo_barrier.signal();
-                        let client = surface.client().unwrap();
-                        clients.insert(client.id(), client);
+                        collect_blocked_client(surface, &mut clients);
                     }
                 }
             });
@@ -2541,6 +2554,62 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         for client in clients.into_values() {
             self.client_compositor_state(&client).blocker_cleared(self, &dh);
         }
+    }
+}
+
+#[cfg(all(test, feature = "egl", feature = "udev"))]
+mod repaint_tests {
+    use super::*;
+    use crate::{
+        input_handler::touch_input_tests::Window,
+        test_panels::{Rig, isolated},
+    };
+    use smithay::wayland::compositor::Barrier;
+
+    // libwayland can discover the closed socket when flushing events.
+    // Smithay keeps the surface in the tree until the next dispatch.
+    fn disconnect_on_flush(rig: &mut Rig, peer: Window) {
+        let window = rig.state.space.elements().next().unwrap();
+        let surface = window.wl_surface().unwrap();
+        window.0.toplevel().unwrap().send_close();
+        drop(peer);
+        assert!(surface.client().is_some());
+        rig.state.display_handle.flush_clients().unwrap();
+        assert!(surface.client().is_none());
+    }
+
+    #[test]
+    fn a_flush_can_lose_the_client_before_its_fifo_barrier_is_signaled() {
+        isolated("state::repaint_tests::a_flush_can_lose_the_client_before_its_fifo_barrier_is_signaled", || {
+            let mut rig = Rig::start();
+            let peer = Window::framed(&mut rig, 0);
+            let barrier = Barrier::new(false);
+            let surface = rig.state.space.elements().next().unwrap().wl_surface().unwrap();
+            with_states(&surface, |states| {
+                states.cached_state.get::<FifoBarrierCachedState>().current().barrier = Some(barrier.clone());
+            });
+            rig.state.pre_repaint(&rig.panels[0], rig.state.clock.now());
+            disconnect_on_flush(&mut rig, peer);
+            rig.state.post_repaint(&rig.panels[0], None, &RenderElementStates::default());
+            assert!(barrier.is_signaled());
+        });
+    }
+
+    #[test]
+    fn the_next_display_reaches_a_disconnected_clients_commit_timer() {
+        isolated("state::repaint_tests::the_next_display_reaches_a_disconnected_clients_commit_timer", || {
+            let mut rig = Rig::start();
+            let peer = Window::framed(&mut rig, 0);
+            let first = rig.state.clock.now();
+            let second = first + Duration::from_millis(1);
+            let surface = rig.state.space.elements().next().unwrap().wl_surface().unwrap();
+            let barrier = with_states(&surface, |states| states.data_map.get_or_insert(CommitTimerBarrierStateUserData::default).lock().unwrap().register(second.into()));
+            rig.state.pre_repaint(&rig.panels[0], first);
+            assert!(!barrier.is_signaled());
+            disconnect_on_flush(&mut rig, peer);
+            rig.state.pre_repaint(&rig.panels[1], second);
+            assert!(barrier.is_signaled());
+        });
     }
 }
 
@@ -2653,6 +2722,12 @@ pub trait Backend {
     /// Running as the real desktop session (not nested for development).
     /// Only then do we touch user-global settings like the GTK colour scheme.
     const IS_SESSION: bool = false;
+    /// Whether this session has the computer's own seat now. A session
+    /// that another took the screens and the keyboard from (another
+    /// virtual terminal) hasn't, and nor has one on a test seat.
+    fn has_the_seat(&self) -> bool {
+        false
+    }
     /// Whether `output` is one of this computer's own screens on the
     /// session's seat, which a person in front of it sees: not a
     /// headless app_server's virtual screen, a nested one's window, or a

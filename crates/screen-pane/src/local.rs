@@ -53,7 +53,10 @@ const FRAMES_EVERY: Duration = Duration::from_secs(1);
 /// Maximum time a synthetic input or screenshot IPC request waits on a stalled
 /// screen compositor before timing out cleanly.
 const INPUT_IPC_TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(not(test))]
 const SHOT_IPC_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const SHOT_IPC_TIMEOUT: Duration = tests::LONG_ENOUGH;
 const LIVE_SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Bounded wait on `release_control` so final key/button releases land on the
 /// screen before `.control` is unlinked without ever wedging teardown.
@@ -1515,6 +1518,7 @@ impl ScreenSource for LocalScreenSource {
 
 #[cfg(test)]
 mod tests {
+    use crate::screens::fixture_request as next_view_request;
     use std::{
         io::{BufRead as _, BufReader, Read as _, Write as _},
         os::unix::net::UnixListener,
@@ -1527,7 +1531,7 @@ mod tests {
     /// How long a test waits for something that must happen, where how soon isn't
     /// what it is about: a deadline so that it can't hang, far past what a busy
     /// machine takes.
-    const LONG_ENOUGH: Duration = Duration::from_secs(30);
+    pub(super) const LONG_ENOUGH: Duration = Duration::from_secs(30);
 
     struct HeldFrame {
         verified: Sender<()>,
@@ -2164,34 +2168,8 @@ mod tests {
         (source.watch_live(modifiers, Box::new(callback)), rx)
     }
 
-    fn next_view_request(listener: &UnixListener, deadline: Instant) -> Option<(BufReader<UnixStream>, Request)> {
-        listener.set_nonblocking(true).unwrap();
-        loop {
-            match listener.accept() {
-                Ok((peer, _)) => {
-                    peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-                    let mut peer = BufReader::new(peer);
-                    let mut line = String::new();
-                    match peer.read_line(&mut line) {
-                        Ok(0) => {}
-                        Ok(_) => return Some((peer, serde_json::from_str(&line).unwrap())),
-                        Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
-                        Err(error) => panic!("fixture read: {error}"),
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    if Instant::now() >= deadline {
-                        return None;
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(error) => panic!("fixture accept: {error}"),
-            }
-        }
-    }
-
     fn answer_view_picture(listener: &UnixListener) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + LONG_ENOUGH;
         while let Some((mut peer, request)) = next_view_request(listener, deadline) {
             match request {
                 Request::Screenshot { path, .. } => {
@@ -2220,7 +2198,7 @@ mod tests {
     }
 
     fn recovered_subscription(listener: &UnixListener, absent: &str) -> BufReader<UnixStream> {
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + LONG_ENOUGH;
         while let Some((mut peer, request)) = next_view_request(listener, deadline) {
             match request {
                 Request::Screenshot { path, .. } => {
@@ -2307,7 +2285,7 @@ mod tests {
         fixture.publish();
         let source = LocalScreenSource::from_running(&fixture.screen, None, None);
         let (mut watch, rx) = watch_events(&source, Vec::new());
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + LONG_ENOUGH;
         let mut subscriptions = 0;
         let mut pixels = Vec::new();
         while subscriptions < 3 || pixels.len() < 3 {
@@ -2462,7 +2440,7 @@ mod tests {
         let source = LocalScreenSource::from_running(&fixture.screen, None, None);
         let (watch, rx) = watch_events(&source, Vec::new());
         let (mut paint, mut shot) = (None, None);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + LONG_ENOUGH;
         while paint.is_none() || shot.is_none() {
             let (mut peer, request) = next_view_request(&listener, deadline).expect("both fallback requests");
             match request {
@@ -2568,7 +2546,7 @@ mod tests {
             fixture.publish();
             let source = LocalScreenSource::from_running(&fixture.screen, None, None);
             let (watch, rx) = watch_events(&source, Vec::new());
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + LONG_ENOUGH;
             let (mut subscription, mut screenshot) = (None, None);
             while subscription.is_none() || screenshot.is_none() {
                 let (mut peer, request) = next_view_request(&listener, deadline).expect("both fallback requests");
@@ -2810,14 +2788,14 @@ mod tests {
         let (first, _) = source.reserve_control().unwrap();
         source.acquire_reserved_control(first).unwrap();
         source.cancel_control_attempt(first);
-        source.release_control_and_wait(Vec::new()).unwrap();
+        source.finish_control_session_with_timeout(Vec::new(), true, LONG_ENOUGH).unwrap();
 
         let (second, _) = source.reserve_control().unwrap();
         source.acquire_reserved_control(second).unwrap();
         source.cancel_control_attempt(first);
         assert!(source.has_control_attempt(second) && marker.exists(), "stale cancellation released the newer lease");
         source.cancel_control_attempt(second);
-        source.release_control_and_wait(Vec::new()).unwrap();
+        source.finish_control_session_with_timeout(Vec::new(), true, LONG_ENOUGH).unwrap();
 
         let (third, _) = source.reserve_control().unwrap();
         fixture.screen.launch_token = Some([2; 16]);

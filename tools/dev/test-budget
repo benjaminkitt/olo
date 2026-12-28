@@ -5,49 +5,23 @@
                         [--build-only | --run-only]
   tools/dev/test-budget --read OUTPUT
 
-Builds the test binaries first (`jato test --workspace --no-run`, untimed:
-compiling is not the suite's time, and in a release's fresh checkout it is
-the minutes), then runs `jato test --workspace --no-fail-fast` with every
-test binary forced to run (JATO_CACHE_TESTS=0: no cached pass is replayed,
-and the run stays parallel — jato 1a4c03d), times the run, and prints the
-slowest tests out of
-libtest's own `--report-time` and the slowest binaries out of jato's log.
-Five minutes is the suite's goal, said beside its time and never a
-verdict (Ben, 2026-11-30: "the test suite needs to run in <5 minutes";
-2026-12-10: "omg tests shouldn't fail due to a five minute budget that's
-an spirational goal not a reason to have them fail and re-run"). It exits
-1 only where the test programs didn't build, a test or a test program
-failed, the run didn't end, or (--run-only) what it would run isn't what
-was built.
+The release suite needs a fresh result for every test, even in the dev
+profile. Build its test programs with `jato cargo test --workspace --no-run`
+and time only `jato cargo test --workspace --no-fail-fast`. Use Cargo
+directly without Jato. Report the slowest tests from libtest's
+`--report-time`. The five-minute goal never decides whether a run passes.
+A build error, a test or program failure, or a timeout makes the command
+exit with status 1.
 
-The two halves can be run apart: `--build-only` builds, `--run-only` runs
-what it built. A release runs `--build-only` beside its own build, then
-both halves alone (tools/publish-release.sh): the second build compiles
-nothing where Jato's record of the first holds, and where it doesn't,
-compiles untimed and says so, with Jato's reason.
-- The build writes down what it made, in the target folder
-  (test-budget-built.json): the tree's HEAD, its changes (a digest of `git
-  status` and `git diff HEAD`), each of its files by size and the time it was
-  written (what Cargo goes by: a file touched is built again), and each test
-  program Cargo named ("Executable …") by its identity on disk (device,
-  inode, size, the times it was written and changed: a program made again or
-  touched is another).
-- The run reads that first, and refuses, running nothing, where it isn't
-  there, the tree or a file in it isn't as it was, or a program is missing
-  or isn't the one made.
-- With --run-only the run builds nothing (a compile in it would be timed
-  as the tests', and would run beside nothing else only by luck): until
-  the first test program starts ("Running …", "Doc-tests …"), a line in
-  which Cargo says it compiles refuses the run, and ends what of it still
-  runs (where Cargo builds again all the same: its own record of a build
-  gone, the flags or the compiler changed). Jato passes Cargo's lines on
-  as they come where Cargo builds alone, and only at the end where Jato
-  has built ahead of it: then the run has gone on meanwhile, and is
-  refused all the same. After it, each program is the one made, or the run
-  fails. Run with both halves, a compile in the run is said, with Jato's
-  reason, and the run goes on.
-Doctests are as they were: rustdoc compiles each as it runs it, which is
-the test.
+By default the build finishes before timing starts. To run the steps
+separately, use `--build-only` and then `--run-only`. The build records
+the profile, checkout, local changes, file sizes and modification times, and
+the identity of each test program in target/test-budget-built.json.
+The timed run checks those records before starting. With `--run-only`
+it also fails if Cargo recompiles a crate before the first test starts
+or a test program changes. A combined run reports any extra compilation
+and includes it in the measured time. Rustdoc compiles doctests as it
+runs them.
 
 --repo PATH tests the tree at PATH (a release's copy) with this program
 (else the tree it is in). Its tests start with Olo's own number of open
@@ -72,20 +46,19 @@ and waited for: RUSAGE_CHILDREN). A time taken beside other work is
 longer than the suite's own. (A server a test leaves running without
 waiting for it counts as others'.)
 
-It runs before a release, in the release's own job — never per item: an
-item's run is `tools/dev/test-changed`, focused on what changed (Ben,
-2026-11-30: "we shouldn't be doing a full suite of live tests each time,
-we should only run live tests for the changed area -- always focused").
-Its output is kept under /var/tmp, never /tmp (which is memory).
+For changes during development use `tools/dev/test-changed`. The release
+suite keeps its logs in /var/tmp.
 """
 import hashlib
 import json
 import os
 import re
 import resource
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -101,17 +74,20 @@ def option(name: str) -> str | None:
 RUNNING = re.compile(r"^\s*Running (.+?) \((.+)\)\s*$")
 DOCTESTS = re.compile(r"^\s*Doc-tests (\S+)")
 TEST = re.compile(r"^test (.+?) \.\.\. (ok|FAILED|ignored)\b(?:, [^<]*)?(?: <([0-9.]+)s>)?")
+RESULT = re.compile(r"^test result: (\w+)\b(?:.*; finished in ([0-9.]+)s)?")
 PROGRAM_FAILED = (re.compile(r"^error: test failed \((.+)\)\s*$"),
                   re.compile(r"^\s*process didn't exit successfully: `([^`\s]+)"))
 DOCTEST_FAILED = re.compile(r"^error: doctest failed, to rerun pass `-p (\S+) --doc`")
 HASHED = re.compile(r"-[0-9a-f]{16}$")
 COLOURS = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+PASSED = "test-budget: all test programs and doc tests passed\n"
 
 def judge(text: str):
     """A run's output read: its tests by (program, name) with (seconds, verdict); the
     failed ones; the programs said to have failed with none of their tests named
-    failing; each program's name for people; and the last error line."""
-    tests, said_failed, errors = {}, [], []
+    failing; each program's name for people; the seconds each says it took; and the
+    last error line."""
+    tests, took, said_failed, errors = {}, {}, [], []
     names = {"": "a program the output doesn't name"}
     program = ""
     def known(path: str) -> str:
@@ -129,8 +105,10 @@ def judge(text: str):
             names[program] = f"doc tests of {m.group(1)}"
         elif m := TEST.match(line):
             tests[(program, m.group(1))] = (float(m.group(3) or 0.0), m.group(2))
-        elif line.startswith("test result: FAILED"):
-            said_failed.append(program)
+        elif m := RESULT.match(line):
+            took[program] = took.get(program, 0.0) + float(m.group(2) or 0.0)
+            if m.group(1) == "FAILED":
+                said_failed.append(program)
         else:
             for pattern in PROGRAM_FAILED:
                 if m := pattern.match(line):
@@ -145,7 +123,7 @@ def judge(text: str):
     failed = sorted(((p, n) for (p, n), (_, v) in tests.items() if v == "FAILED"), key=lambda pn: (pn[1], names[pn[0]]))
     named = {p for p, _ in failed}
     unnamed = sorted({p for p in said_failed if p not in named}, key=lambda p: names[p])
-    return tests, failed, unnamed, names, (errors[-1] if errors else None)
+    return tests, failed, unnamed, names, took, (errors[-1] if errors else None)
 
 def failures(failed, unnamed, names, returncode, last_error) -> list[str]:
     """What failed, in a few words for the verdict line: its first tests named."""
@@ -157,7 +135,7 @@ def failures(failed, unnamed, names, returncode, last_error) -> list[str]:
         said.append(", ".join(names[p] for p in unnamed) + (" failed" if len(unnamed) == 1 else " each failed")
                     + " with none of its tests named failing")
     if returncode and not said:
-        said.append(f"jato exited {returncode}, and no test or program in the output is named failing"
+        said.append(f"the run exited {returncode}, and no test or program in the output is named failing"
                     + (f" (its last error line: {last_error[:200]})" if last_error else ""))
     return said
 
@@ -176,11 +154,14 @@ if "--read" in sys.argv:
         text = read.read_text(errors="replace")
     except OSError as e:
         sys.exit(f"test-budget: {read} can't be read ({e.strerror})")
-    tests, failed, unnamed, names, last_error = judge(text)
+    tests, failed, unnamed, names, _, last_error = judge(text)
     print(f"test-budget: {len(tests)} tests in {read}")
     failed_list(failed, unnamed, names)
     said = failures(failed, unnamed, names, 0, last_error)
-    if not said and last_error:
+    # A passing test can print a child's error on stderr. Trust the
+    # live verdict for that case. Older logs lack a verdict, so an
+    # unexplained error in one still fails the check.
+    if not said and last_error and not text.endswith(PASSED):
         said.append(f"no test or program in it is named failing, but it has an error line: {last_error[:200]}")
     if said:
         print("test-budget: " + "; ".join(said))
@@ -191,7 +172,7 @@ if "--read" in sys.argv:
 repo = Path(option("--repo") or Path(__file__).resolve().parent.parent.parent).resolve()
 budget = 300
 keep = "--keep" in sys.argv
-# (A release's own job runs the release profile's tests: what it built.)
+runner = ["jato", "cargo", "test"] if shutil.which("jato") else ["cargo", "test"]
 profile = ["--release"] if "--release" in sys.argv else []
 if "--seconds" in sys.argv:
     budget = int(option("--seconds"))
@@ -263,8 +244,6 @@ def load() -> str:
 
 build_log = Path(f"/var/tmp/olo-test-budget-{os.getpid()}.build")
 out = Path(f"/var/tmp/olo-test-budget-{os.getpid()}.out")
-jato_log = Path(f"/var/tmp/olo-test-budget-{os.getpid()}.jato.log")
-build_jato_log = Path(f"/var/tmp/olo-test-budget-{os.getpid()}.build.jato.log")
 before = load()
 cores = os.cpu_count() or 1
 ticks = os.sysconf("SC_CLK_TCK")
@@ -317,11 +296,11 @@ def refuse(why: str) -> None:
 # (What it builds is not the suite's time: in a release's fresh checkout
 # that is minutes of compiling, and the goal is about the run.)
 if not run_only:
+    built_at.unlink(missing_ok=True)
     build_began = time.monotonic()
     with build_log.open("w") as log:
-        built = subprocess.run(["jato", "test", *profile, "--workspace", "--no-run"],
-                               cwd=repo, env=dict(os.environ, JATO_LOG=str(build_jato_log)),
-                               stdout=log, stderr=subprocess.STDOUT)
+        built = subprocess.run([*runner, *profile, "--workspace", "--no-run"],
+                               cwd=repo, stdout=log, stderr=subprocess.STDOUT)
     build = time.monotonic() - build_began
     if built.returncode:
         print(f"test-budget: the test binaries don't build ({build:.1f} s; output {build_log})")
@@ -332,29 +311,19 @@ if not run_only:
         print(f"test-budget: the build named no test program (output {build_log})")
         sys.exit(1)
     head, changes, files = tree()
-    built_at.write_text(json.dumps({"head": head, "changes": changes, "seconds": round(build, 1),
-                                    "programs": {p: identity(p) for p in programs}, "files": files}) + "\n")
+    made = {"head": head, "changes": changes, "seconds": round(build, 1), "profile": profile,
+            "programs": {p: identity(p) for p in programs}, "files": files}
+    with tempfile.NamedTemporaryFile(mode="w", dir=target, delete=False) as record:
+        json.dump(made, record)
+        record.write("\n")
+    os.replace(record.name, built_at)
     compiles = sum(1 for line in said if re.match(r"\s*Compiling \S", line))
     if compiles and not build_only:
-        # (After a build of --build-only's, as in a release, this one compiles nothing where
-        # Jato's record of that one holds. Where it doesn't, the build is made here, untimed,
-        # and said with Jato's reason: in a release's dry run, 2026-12-10, a build script's
-        # nested Cargo, whose files Jato's record took for absent.)
-        jato_said = build_jato_log.read_text(errors="replace").splitlines() if build_jato_log.is_file() else []
-        miss = next((line.split("] miss: ", 1)[1].strip() for line in jato_said if "] miss: " in line), None)
-        print(f"test-budget: the build before the timed run compiled {compiles} crates, in {build:.0f} s, untimed"
-              + (f"; Jato's record of an earlier build didn't hold ({miss[:300]})" if miss else ""))
+        print(f"test-budget: the build before the timed run compiled {compiles} crates, in {build:.0f} s, untimed")
     if build_only:
-        # (Where Jato didn't keep the build whole, the run will likely miss it, and build
-        # again, which it refuses: said here, with Jato's own words why.)
-        why = subprocess.run(["jato", "why", "--target-dir", str(target)], cwd=repo, capture_output=True, text=True).stdout
-        unkept = [line.split("not stored:", 1)[1].strip() for line in why.splitlines() if line.startswith("[cargo] not stored:")]
         print(f"test-budget: {len(programs)} test programs built in {build:.0f} s, written down in {built_at}; {limits}")
-        if unkept:
-            print(f"test-budget: Jato didn't keep this build whole ({unkept[-1][:300]}): the run may find it must build again, which --run-only refuses")
         if not keep:
             build_log.unlink(missing_ok=True)
-            build_jato_log.unlink(missing_ok=True)
         sys.exit(0)
 else:
     build = None
@@ -364,6 +333,9 @@ try:
     made = json.loads(built_at.read_text())
 except (OSError, ValueError):
     refuse(f"no build of --build-only's is written down in {built_at}")
+if (not isinstance(made, dict) or not made.get("programs") or made.get("profile") != profile
+        or not isinstance(made["programs"], dict) or "docs" in made):
+    refuse("the record is empty or was made with another profile or runner")
 head, changes, files = tree()
 if made.get("head") != head:
     refuse(f"the tree's HEAD is {head or 'none'}, not {made.get('head') or 'none'}, which it was built at")
@@ -388,22 +360,18 @@ if build is None:
 busy_began, own_began = machine_busy(), own_work()
 began = time.monotonic()
 # (With an end of its own: a test that leaves a process running keeps the
-# run's output open and `jato test` reading it for good. A release's run
+# run's output open and the test runner reading it for good. A release's run
 # sat seven hours on one, 2026-12-01. Long past the goal is not slow, it
 # is stuck: stopped, with everything it started, and said.)
 limit = max(8 * budget, 2400)
 stuck = None
-# (Read as it comes, line by line, into the output: until the first test program starts,
-# a line saying something is compiled refuses the run, and ends what of it still runs.
-# Where Jato passes Cargo's lines on as Cargo says them, that is at once; where it keeps
-# them to the end (its own build ahead of Cargo's, found missing), the run has gone on
-# meanwhile: refused all the same, whatever it found.)
+# Watch until the first test starts. With --run-only, stop if Cargo compiles.
 COMPILING = re.compile(rb"^\s*Compiling \S")
 STARTED = re.compile(rb"^\s*(Running|Doc-tests) |^running \d+ tests?$")
 compiled = []
 run = subprocess.Popen(
-    ["jato", "test", *profile, "--workspace", "--no-fail-fast", "--", "-Z", "unstable-options", "--report-time"],
-    cwd=repo, env=dict(os.environ, JATO_CACHE_TESTS="0", JATO_LOG=str(jato_log)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    [*runner, *profile, "--workspace", "--no-fail-fast", "--", "-Z", "unstable-options", "--report-time"],
+    cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     start_new_session=True,
 )
 
@@ -437,7 +405,7 @@ if compiled and run_only:
     print(f"test-budget: the timed run built ({compiled[0]}), and it builds nothing: refused, after {wall:.1f} s, its tests' results not taken (output {out})")
     sys.exit(1)
 if stuck is not None:
-    print(f"test-budget: the suite hadn't ended after {limit} s and was stopped (output {out}). Still running under it: " + (", ".join(stuck) or "nothing but jato") + ". A test that leaves a process running keeps the run open: it has to end what it starts.")
+    print(f"test-budget: the suite hadn't ended after {limit} s and was stopped (output {out}). Still running under it: " + (", ".join(stuck) or f"nothing but {runner[0]}") + ". A test that leaves a process running keeps the run open: it has to end what it starts.")
     sys.exit(1)
 changed = []
 for program, was in made.get("programs", {}).items():
@@ -455,7 +423,7 @@ others_cores = all_cores - own_cores
 after = load()
 text = out.read_text(errors="replace")
 
-tests, failed, unnamed, names, last_error = judge(text)
+tests, failed, unnamed, names, took, last_error = judge(text)
 slowest = sorted(((s, v, n, p) for (p, n), (s, v) in tests.items()), reverse=True)[:20]
 failing = failures(failed, unnamed, names, run.returncode, last_error)
 
@@ -463,24 +431,14 @@ print(f"test-budget: {len(tests)} tests, {wall:.1f} s to run (the goal is {budge
 print("slowest 20 tests:")
 for secs, verdict, name, program in slowest:
     print(f"  {secs:7.3f} s  {verdict:<7} {name}, in {names[program]}")
-binaries = {}
-if jato_log.is_file():
-    for line in jato_log.read_text(errors="replace").splitlines():
-        m = re.search(r'\[test:(\S+)\] ran (\d+) ms', line)
-        if m:
-            binaries[m.group(1)] = int(m.group(2))
-if binaries:
+if took:
     print("slowest 10 binaries (their own time):")
-    for name, ms in sorted(binaries.items(), key=lambda kv: -kv[1])[:10]:
-        print(f"  {ms / 1000:7.2f} s  {name}")
+    for program, secs in sorted(took.items(), key=lambda kv: -kv[1])[:10]:
+        print(f"  {secs:7.2f} s  {names[program]}")
 failed_list(failed, unnamed, names)
 if compiled:
-    # (Both halves: their build compiled what Jato asked of it, and the run compiled all the
-    # same. Said, with Jato's reason; the tests' results stand.)
-    jato_said = jato_log.read_text(errors="replace").splitlines() if jato_log.is_file() else []
-    miss = next((line.split("] miss: ", 1)[1].strip() for line in jato_said if "] miss: " in line), None)
-    print(f"test-budget: the timed run compiled too ({len(compiled)} crates, the first {compiled[0].removeprefix('Compiling ')}), and its time includes them"
-          + (f"; Jato's record of the build before it didn't hold ({miss[:300]})" if miss else ""))
+    first = compiled[0].removeprefix("Compiling ")
+    print(f"test-budget: the timed run included compilation of {len(compiled)} crates, starting with {first}")
 # (Five minutes is a goal: said, never a failure. Ben, 2026-12-10.)
 if wall > budget:
     print(f"test-budget: {wall:.0f} s, over the goal of {budget} s by {wall - budget:.0f} s")
@@ -488,8 +446,9 @@ if failing:
     print("test-budget: " + "; ".join(failing) + f" (output {out})")
     sys.exit(1)
 print(f"test-budget: green, {wall:.0f} s; the goal is {budget} s")
-if not keep:
+if keep:
+    with out.open("a") as log:
+        log.write(PASSED)
+else:
     out.unlink(missing_ok=True)
-    jato_log.unlink(missing_ok=True)
     build_log.unlink(missing_ok=True)
-    build_jato_log.unlink(missing_ok=True)

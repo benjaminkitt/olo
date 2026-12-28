@@ -4,7 +4,10 @@
 
 pub mod arch;
 
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 use zvariant::{DynamicType, OwnedObjectPath, OwnedValue};
 
@@ -22,8 +25,31 @@ const FILTER_NOT_INSTALLED: u64 = 1 << 3;
 const FILTER_NEWEST: u64 = 1 << 16;
 /// Only packages from trusted (signed) sources.
 const ONLY_TRUSTED: u64 = 1 << 1;
-/// `PkInfoEnum`: installed.
+/// PackageKit's PkInfoEnum values on org.freedesktop.PackageKit.
 const INFO_INSTALLED: u32 = 1;
+const INFO_INSTALLING: u32 = 12;
+const INFO_REMOVING: u32 = 13;
+/// PkExitEnum and PkErrorEnum.
+const EXIT_SUCCESS: u32 = 1;
+const ERROR_FILE_CONFLICTS: u32 = 35;
+const ERROR_PACKAGE_CONFLICTS: u32 = 36;
+
+/// PackageKit can send an error code without an explanation. Doctor
+/// supplies the name of the failed step.
+fn package_error(code: u32, details: &str) -> String {
+    let mut details = details.trim();
+    while let Some(reason) = details.strip_prefix("Transaction failed:") {
+        details = reason.trim_start();
+    }
+    if !details.is_empty() {
+        return details.to_owned();
+    }
+    match code {
+        ERROR_FILE_CONFLICTS => "File conflict".into(),
+        ERROR_PACKAGE_CONFLICTS => "Package conflict".into(),
+        _ => format!("PackageKit error {code}"),
+    }
+}
 
 /// The session and `olo-updates --check` can start without a connection
 /// to app_server. Read only their switch, once a check is due.
@@ -87,9 +113,22 @@ fn status(n: u32) -> Option<&'static str> {
     })
 }
 
-/// Run `method` on a new transaction and wait for it to finish: the
-/// packages it told of, or what went wrong.
-fn transaction<B>(method: &str, body: &B, progress: &mut dyn FnMut(Progress)) -> Result<Vec<Package>>
+/// Queries return their matches. An install or removal reports the builds
+/// it acted on. Some backends send no package signals at all.
+#[derive(Debug, Default)]
+struct Reply {
+    packages: Vec<Package>,
+    changes: Option<HashSet<String>>,
+}
+
+/// PackageKit changes the repository field on installation. The name,
+/// version and architecture still identify the same build.
+fn build_id(id: &str) -> &str {
+    id.rsplit_once(';').map_or(id, |(build, _)| build)
+}
+
+/// Run `method` on a new transaction and wait for it to finish.
+fn transaction<B>(method: &str, body: &B, progress: &mut dyn FnMut(Progress)) -> Result<Reply>
 where
     B: serde::Serialize + DynamicType,
 {
@@ -101,7 +140,33 @@ where
     // A person may be asked (polkit) for an untrusted package.
     let _ = bus::call::<_, ()>(conn, DEST, path.as_str(), TRANSACTION, "SetHints", &(vec!["interactive=true".to_string()],));
     bus::call::<_, ()>(conn, DEST, path.as_str(), TRANSACTION, method, body)?;
+    transaction_result(method, signals, progress)
+}
+
+fn transaction_result(method: &str, signals: impl IntoIterator<Item = Result<zbus::Message>>, progress: &mut dyn FnMut(Progress)) -> Result<Reply> {
+    let action = match method {
+        "InstallPackages" => Some(INFO_INSTALLING),
+        "RemovePackages" => Some(INFO_REMOVING),
+        _ => None,
+    };
     let mut packages = Vec::new();
+    let mut changes = HashSet::new();
+    // An empty Packages batch confirms that nothing changed. Only a
+    // backend that sends neither signal leaves Undo to use the plan.
+    let mut reported = false;
+    let mut package = |(flags, id, summary): (u32, String, String), progress: &mut dyn FnMut(Progress)| {
+        // PackageKit puts the update severity in the upper 16 bits.
+        let info = flags & 0xffff;
+        let p = Package { id, installed: info == INFO_INSTALLED, summary };
+        progress(Progress::Package(p.name().to_owned()));
+        if let Some(action) = action {
+            if info == action {
+                changes.insert(build_id(&p.id).to_owned());
+            }
+        } else {
+            packages.push(p);
+        }
+    };
     let mut error = None;
     for m in signals {
         let m = m?;
@@ -109,15 +174,18 @@ where
         let Some(member) = header.member() else { continue };
         match member.as_str() {
             "Package" => {
-                if let Ok((info, id, summary)) = m.body().deserialize::<(u32, String, String)>() {
-                    progress(Progress::Package(id.split(';').next().unwrap_or_default().to_owned()));
-                    packages.push(Package { id, installed: info == INFO_INSTALLED, summary });
+                reported = true;
+                package(m.body().deserialize()?, progress);
+            }
+            "Packages" => {
+                reported = true;
+                for p in m.body().deserialize::<Vec<(u32, String, String)>>()? {
+                    package(p, progress);
                 }
             }
             "ErrorCode" => {
-                if let Ok((_, details)) = m.body().deserialize::<(u32, String)>() {
-                    error = Some(details);
-                }
+                let (code, details) = m.body().deserialize::<(u32, String)>()?;
+                error = Some(package_error(code, &details));
             }
             "PropertiesChanged" => {
                 if let Ok((_, changed, _)) = m.body().deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>() {
@@ -129,14 +197,19 @@ where
                     }
                 }
             }
-            "Finished" | "Destroy" => break,
+            "Finished" => {
+                let (exit, _) = m.body().deserialize::<(u32, u32)>()?;
+                return match error {
+                    Some(e) => Err(zbus::Error::Failure(e)),
+                    None if exit == EXIT_SUCCESS => Ok(Reply { packages, changes: (reported && action.is_some()).then_some(changes) }),
+                    None => Err(zbus::Error::Failure(format!("PackageKit stopped with exit code {exit}"))),
+                };
+            }
+            "Destroy" => break,
             _ => {}
         }
     }
-    match error {
-        Some(e) => Err(zbus::Error::Failure(e)),
-        None => Ok(packages),
-    }
+    Err(zbus::Error::Failure(error.unwrap_or_else(|| "PackageKit closed the transaction before it finished".into())))
 }
 
 /// Whether a package is for this computer (its architecture, or none).
@@ -165,8 +238,8 @@ fn empty_sack() -> zbus::Error {
 trait Client {
     fn resolve(&mut self, filter: u64, names: Vec<String>) -> Result<Vec<Package>>;
     fn refresh(&mut self, progress: &mut dyn FnMut(Progress)) -> Result<()>;
-    fn install_packages(&mut self, ids: Vec<String>, progress: &mut dyn FnMut(Progress)) -> Result<()>;
-    fn remove_packages(&mut self, ids: Vec<String>, progress: &mut dyn FnMut(Progress)) -> Result<()>;
+    fn install_packages(&mut self, ids: &[String], progress: &mut dyn FnMut(Progress)) -> Result<Reply>;
+    fn remove_packages(&mut self, ids: &[String], progress: &mut dyn FnMut(Progress)) -> Result<Reply>;
     fn get_updates(&mut self) -> Result<Vec<Package>>;
     /// The installed packages that provide `names`, each with the name
     /// asked for, which its id has too. dnf's daemon answers this, so
@@ -178,25 +251,25 @@ struct SystemClient;
 
 impl Client for SystemClient {
     fn resolve(&mut self, filter: u64, names: Vec<String>) -> Result<Vec<Package>> {
-        transaction("Resolve", &(filter, names), &mut |_| {})
+        transaction("Resolve", &(filter, names), &mut |_| {}).map(|r| r.packages)
     }
 
     fn refresh(&mut self, progress: &mut dyn FnMut(Progress)) -> Result<()> {
         transaction("RefreshCache", &(false,), progress).map(|_| ())
     }
 
-    fn install_packages(&mut self, ids: Vec<String>, progress: &mut dyn FnMut(Progress)) -> Result<()> {
-        transaction("InstallPackages", &(ONLY_TRUSTED, ids), progress).map(|_| ())
+    fn install_packages(&mut self, ids: &[String], progress: &mut dyn FnMut(Progress)) -> Result<Reply> {
+        transaction("InstallPackages", &(ONLY_TRUSTED, ids), progress)
     }
 
-    fn remove_packages(&mut self, ids: Vec<String>, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    fn remove_packages(&mut self, ids: &[String], progress: &mut dyn FnMut(Progress)) -> Result<Reply> {
         // (No transaction flags; not what depends on them; what only they
         // needed goes too.)
-        transaction("RemovePackages", &(0u64, ids, false, true), progress).map(|_| ())
+        transaction("RemovePackages", &(0u64, ids, false, true), progress)
     }
 
     fn get_updates(&mut self) -> Result<Vec<Package>> {
-        transaction("GetUpdates", &(FILTER_NONE,), &mut |_| {})
+        transaction("GetUpdates", &(FILTER_NONE,), &mut |_| {}).map(|r| r.packages)
     }
 
     fn provides_installed(&mut self, names: &[String]) -> Vec<(String, Package)> {
@@ -273,6 +346,24 @@ fn resolve_with(pk: &mut impl Client, names: &[&str]) -> std::result::Result<Vec
     Ok(out)
 }
 
+/// Undo covers each requested package once, in the order resolved.
+/// A backend that reports no packages leaves only the plan to go by.
+fn change(packages: Vec<Package>, run: impl FnOnce(&[String]) -> Result<Reply>) -> Result<Vec<String>> {
+    if packages.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<_> = packages.into_iter().map(|p| p.id).collect();
+    let changes = run(&ids)?.changes;
+    let mut seen = HashSet::new();
+    Ok(ids
+        .iter()
+        .filter(|id| changes.as_ref().is_none_or(|changed| changed.contains(build_id(id))))
+        .filter_map(|id| id.split(';').next())
+        .filter(|name| seen.insert(*name))
+        .map(str::to_owned)
+        .collect())
+}
+
 fn install_with(pk: &mut impl Client, names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<Vec<String>> {
     let found = match resolve_with(pk, names) {
         Ok(found) => found,
@@ -289,12 +380,7 @@ fn install_with(pk: &mut impl Client, names: &[&str], progress: &mut dyn FnMut(P
     if !missing.is_empty() {
         return Err(zbus::Error::Failure(format!("not in any repository: {}", missing.join(", "))));
     }
-    let new: Vec<Package> = found.into_iter().filter(|p| !p.installed).collect();
-    let changed = new.iter().map(|p| p.name().to_owned()).collect();
-    if !new.is_empty() {
-        pk.install_packages(new.into_iter().map(|p| p.id).collect(), progress)?;
-    }
-    Ok(changed)
+    change(found.into_iter().filter(|p| !p.installed).collect(), |ids| pk.install_packages(ids, progress))
 }
 
 fn remove_with<C: Client>(pk: &mut C, names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<Vec<String>> {
@@ -311,11 +397,7 @@ fn remove_with<C: Client>(pk: &mut C, names: &[&str], progress: &mut dyn FnMut(P
             return Err(empty_sack());
         }
     }
-    let changed = there.iter().map(|p| p.name().to_owned()).collect();
-    if !there.is_empty() {
-        pk.remove_packages(there.into_iter().map(|p| p.id).collect(), progress)?;
-    }
-    Ok(changed)
+    change(there, |ids| pk.remove_packages(ids, progress))
 }
 
 fn updates_with(pk: &mut impl Client) -> Result<Vec<Package>> {
@@ -487,7 +569,9 @@ mod tests {
         assert_eq!(status(8), Some("Downloading"));
     }
 
+    #[derive(Default)]
     struct FakePk {
+        signals: Vec<zbus::Message>,
         loaded: bool,
         refresh_heals: bool,
         packages: Vec<Package>,
@@ -498,6 +582,13 @@ mod tests {
     }
 
     impl FakePk {
+        fn reply(&self, method: &str, progress: &mut dyn FnMut(Progress)) -> Result<Reply> {
+            if self.signals.is_empty() {
+                return Ok(Reply::default());
+            }
+            transaction_result(method, self.signals.iter().cloned().map(Ok), progress)
+        }
+
         fn pkg(name: &str, installed: bool) -> Package {
             let repo = if installed { "installed:fedora" } else { "fedora" };
             Package { id: format!("{name};1.0-1.fc45;{};{repo}", std::env::consts::ARCH), installed, summary: String::new() }
@@ -522,14 +613,14 @@ mod tests {
             Ok(())
         }
 
-        fn install_packages(&mut self, ids: Vec<String>, _progress: &mut dyn FnMut(Progress)) -> Result<()> {
-            self.installed.push(ids);
-            Ok(())
+        fn install_packages(&mut self, ids: &[String], progress: &mut dyn FnMut(Progress)) -> Result<Reply> {
+            self.installed.push(ids.to_vec());
+            self.reply("InstallPackages", progress)
         }
 
-        fn remove_packages(&mut self, ids: Vec<String>, _progress: &mut dyn FnMut(Progress)) -> Result<()> {
-            self.removed.push(ids);
-            Ok(())
+        fn remove_packages(&mut self, ids: &[String], progress: &mut dyn FnMut(Progress)) -> Result<Reply> {
+            self.removed.push(ids.to_vec());
+            self.reply("RemovePackages", progress)
         }
 
         fn get_updates(&mut self) -> Result<Vec<Package>> {
@@ -541,12 +632,114 @@ mod tests {
         }
     }
 
+    fn signal(name: &str, body: &(impl serde::Serialize + DynamicType)) -> zbus::Message {
+        zbus::Message::signal(PATH, TRANSACTION, name).unwrap().build(body).unwrap()
+    }
+
+    #[test]
+    fn packagekit_queries_keep_matches_and_report_progress() {
+        let one = FakePk::pkg("one", true);
+        let two = FakePk::pkg("two", false);
+        let signals = [signal("Package", &(1u32 | (5 << 16), &one.id, "")), signal("Packages", &(vec![(2u32, &two.id, "")],)), signal("Finished", &(1u32, 0u32))];
+        let mut progress = Vec::new();
+        let reply = transaction_result("Resolve", signals.into_iter().map(Ok), &mut |p| progress.push(p)).unwrap();
+        assert_eq!(reply.packages, [one, two]);
+        assert_eq!(progress, [Progress::Package("one".into()), Progress::Package("two".into())]);
+    }
+
+    #[test]
+    fn packagekit_errors_always_explain_what_failed() {
+        for (code, details, expected) in [
+            (36u32, "", "Package conflict"),
+            (35, "  \n", "File conflict"),
+            (36, "Transaction failed: ", "Package conflict"),
+            (36, "Transaction failed: Transaction failed:  ", "Package conflict"),
+            (999, "", "PackageKit error 999"),
+            (36, "Transaction failed: one conflicts with two", "one conflicts with two"),
+            (36, "one conflicts with two", "one conflicts with two"),
+        ] {
+            let signals = [signal("ErrorCode", &(code, details)), signal("Finished", &(2u32, 0u32))];
+            let error = transaction_result("RemovePackages", signals.into_iter().map(Ok), &mut |_| {}).unwrap_err();
+            assert_eq!(error.to_string(), expected);
+        }
+    }
+
+    #[test]
+    fn packagekit_undo_records_only_requested_installs() {
+        let mut pk = changes(false, 12);
+        let changed = install_with(&mut pk, &["one", "two"], &mut |_| {}).unwrap();
+        assert_eq!(pk.installed[0].len(), 2);
+        assert_eq!(changed, ["one"]);
+    }
+
+    #[test]
+    fn packagekit_undo_records_only_requested_removals() {
+        let mut pk = changes(true, 13);
+        let changed = remove_with(&mut pk, &["one", "two"], &mut |_| {}).unwrap();
+        assert_eq!(pk.removed[0].len(), 2);
+        assert_eq!(changed, ["one"]);
+    }
+
+    // A second transaction took care of two after Resolve. Only one
+    // and its dependency changed in this transaction.
+    fn changes(remove: bool, action: u32) -> FakePk {
+        let pkg = |name: &str| FakePk::pkg(name, remove);
+        let report = |info: u32, name: &str| signal("Package", &(info, FakePk::pkg(name, !remove).id, ""));
+        FakePk {
+            loaded: true,
+            packages: vec![pkg("one"), pkg("two")],
+            signals: vec![report(10, "two"), report(action, "one"), report(action, "dependency"), report(action, "one"), signal("Finished", &(1u32, 0u32))],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn packagekit_undo_ignores_changes_to_dependencies_alone() {
+        let mut pk = changes(true, 13);
+        pk.signals = vec![signal("Package", &(13u32, FakePk::pkg("dependency", true).id, "")), signal("Finished", &(1u32, 0u32))];
+        assert!(remove_with(&mut pk, &["one", "two"], &mut |_| {}).unwrap().is_empty());
+    }
+
+    #[test]
+    fn packagekit_undo_keeps_the_plan_when_no_changes_are_reported() {
+        let mut pk = changes(false, 12);
+        pk.signals = vec![signal("Finished", &(1u32, 0u32))];
+        assert_eq!(install_with(&mut pk, &["one", "two"], &mut |_| {}).unwrap(), ["one", "two"]);
+    }
+
+    #[test]
+    fn packagekit_undo_leaves_out_an_explicitly_empty_batch() {
+        for remove in [false, true] {
+            let mut pk = changes(remove, if remove { 13 } else { 12 });
+            pk.signals = vec![signal("Packages", &(Vec::<(u32, String, String)>::new(),)), signal("Finished", &(1u32, 0u32))];
+            let change = if remove { remove_with::<FakePk> } else { install_with };
+            assert_eq!(change(&mut pk, &["one", "two"], &mut |_| {}).unwrap(), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn packagekit_undo_matches_the_package_build_across_repository_changes() {
+        let mut pk = changes(true, 13);
+        let entries = vec![(13u32 | (5 << 16), FakePk::pkg("two", false).id, ""), (13u32, "one;other;noarch;installed".to_owned(), "")];
+        pk.signals = vec![signal("Packages", &(entries,)), signal("Finished", &(1u32, 0u32))];
+        assert_eq!(remove_with(&mut pk, &["one", "two"], &mut |_| {}).unwrap(), ["two"]);
+    }
+
+    #[test]
+    fn packagekit_undo_needs_a_successful_transaction() {
+        for last in [signal("Finished", &(2u32, 0u32)), signal("Destroy", &())] {
+            let mut pk = changes(true, 13);
+            *pk.signals.last_mut().unwrap() = last;
+            assert!(remove_with(&mut pk, &["one", "two"], &mut |_| {}).is_err());
+        }
+    }
+
     #[test]
     fn empty_sack_is_reported_and_retried_on_install_and_remove() {
         let pkgs = vec![FakePk::pkg("glibc", true), FakePk::pkg("libwayland-server", true)];
 
         // Wedged daemon that heals when RefreshCache re-runs dnf5_setup_base.
-        let mut pk = FakePk { loaded: false, refresh_heals: true, packages: pkgs.clone(), refreshes: 0, installed: vec![], removed: vec![], provides: vec![] };
+        let mut pk = FakePk { loaded: false, refresh_heals: true, packages: pkgs.clone(), ..Default::default() };
         assert!(matches!(resolve_with(&mut pk, &["libwayland-server"]), Err(ResolveError::EmptySack)));
         assert_eq!(updates_with(&mut pk).unwrap_err().to_string(), EMPTY_SACK_MESSAGE);
 
@@ -560,7 +753,7 @@ mod tests {
         assert_eq!(pk.removed.len(), 1);
 
         // Wedged daemon that stays unloaded even after RefreshCache.
-        let mut stuck = FakePk { loaded: false, refresh_heals: false, packages: pkgs, refreshes: 0, installed: vec![], removed: vec![], provides: vec![] };
+        let mut stuck = FakePk { loaded: false, refresh_heals: false, packages: pkgs, ..Default::default() };
         assert_eq!(install_with(&mut stuck, &["libwayland-server"], &mut |_| {}).unwrap_err().to_string(), EMPTY_SACK_MESSAGE);
         assert_eq!(remove_with(&mut stuck, &["libwayland-server"], &mut |_| {}).unwrap_err().to_string(), EMPTY_SACK_MESSAGE);
         assert_eq!(stuck.refreshes, 2);
@@ -568,7 +761,7 @@ mod tests {
 
     #[test]
     fn healthy_empty_resolve_stays_empty() {
-        let mut pk = FakePk { loaded: true, refresh_heals: false, packages: vec![FakePk::pkg("glibc", true)], refreshes: 0, installed: vec![], removed: vec![], provides: vec![] };
+        let mut pk = FakePk { loaded: true, refresh_heals: false, packages: vec![FakePk::pkg("glibc", true)], ..Default::default() };
         assert_eq!(resolve_with(&mut pk, &["akmod-nvidia"]).unwrap(), Vec::new());
         assert_eq!(updates_with(&mut pk).unwrap(), Vec::new());
         assert_eq!(install_with(&mut pk, &["akmod-nvidia"], &mut |_| {}).unwrap_err().to_string(), "not in any repository: akmod-nvidia");
@@ -583,10 +776,8 @@ mod tests {
             loaded: true,
             refresh_heals: false,
             packages: vec![FakePk::pkg("glibc", true)],
-            refreshes: 0,
-            installed: vec![],
-            removed: vec![],
             provides: vec![("mesa-vulkan-drivers".to_owned(), FakePk::pkg("mesa-vulkan-drivers", true))],
+            ..Default::default()
         };
         let found = resolve_with(&mut pk, &["mesa-vulkan-drivers"]).expect("answered");
         assert_eq!(found.iter().map(|p| (p.name(), p.installed)).collect::<Vec<_>>(), vec![("mesa-vulkan-drivers", true)]);
@@ -599,15 +790,8 @@ mod tests {
     fn a_32_bit_provider_leaves_the_package_missing() {
         let missing = FakePk::pkg("mesa-vulkan-drivers", false);
         let i686 = Package { id: "mesa-vulkan-drivers;26.3.2-1.fc45;i686;updates".into(), installed: true, summary: String::new() };
-        let mut pk = FakePk {
-            loaded: true,
-            refresh_heals: false,
-            packages: vec![FakePk::pkg("glibc", true), missing.clone()],
-            refreshes: 0,
-            installed: vec![],
-            removed: vec![],
-            provides: vec![("mesa-vulkan-drivers".to_owned(), i686)],
-        };
+        let mut pk =
+            FakePk { loaded: true, refresh_heals: false, packages: vec![FakePk::pkg("glibc", true), missing.clone()], provides: vec![("mesa-vulkan-drivers".to_owned(), i686)], ..Default::default() };
         assert_eq!(resolve_with(&mut pk, &["mesa-vulkan-drivers"]).unwrap(), std::slice::from_ref(&missing));
         install_with(&mut pk, &["mesa-vulkan-drivers"], &mut |_| {}).unwrap();
         assert_eq!(pk.installed, [[missing.id]]);
@@ -622,10 +806,8 @@ mod tests {
             loaded: false,
             refresh_heals: true,
             packages: vec![FakePk::pkg("glibc", true), FakePk::pkg("gcc", true), missing.clone()],
-            refreshes: 0,
-            installed: vec![],
-            removed: vec![],
             provides: vec![("gcc".to_owned(), FakePk::pkg("gcc", true))],
+            ..Default::default()
         };
         let changed = install_with(&mut pk, &["gcc", "kernel-devel-matched"], &mut |_| {}).expect("the lists are loaded again");
         assert_eq!(changed, ["kernel-devel-matched"], "what Undo removes");

@@ -160,11 +160,11 @@ const RESTORED: &str = "config/pool-restored.json";
 /// Token Manager's store lock (`olo_token_pool::store::lock_at`'s, an
 /// `flock`), held while its pair is read or written, so neither straddles
 /// one of the pool's saves (Astra's second review, 2026-11-28, #17).
-fn pool_lock(roots: &[(&'static str, PathBuf)], files: &dyn Files) -> io::Result<std::fs::File> {
+fn pool_lock(roots: &[(&'static str, PathBuf)], files: &dyn Files) -> io::Result<Locked> {
     let path = target(roots, Path::new("config/pool.lock")).ok_or(io::ErrorKind::InvalidInput)?;
     let lock = || {
         let held = Destination::open(&roots[0].1, &path, true)?;
-        files.lock(&held.path)
+        files.lock(&held.path).map(Locked)
     };
     lock().inspect_err(|e: &io::Error| tracing::warn!("backup: Token Manager's lock {} can't be taken: {e}", path.display()))
 }
@@ -817,6 +817,16 @@ impl Lookup for Listed<'_> {
 pub struct Destination {
     path: PathBuf,
     parent: File,
+    locked: bool,
+}
+
+impl Drop for Destination {
+    fn drop(&mut self) {
+        // A child between fork and exec can still have the directory open.
+        if self.locked {
+            let _ = self.parent.unlock();
+        }
+    }
 }
 
 impl Destination {
@@ -830,7 +840,7 @@ impl Destination {
         }
         // Keep the descriptor alive across reads, draft creation and
         // publication so those paths resolve in the checked directory.
-        Ok(Self { path: stage_contents(&directory).join(name), parent: directory })
+        Ok(Self { path: stage_contents(&directory).join(name), parent: directory, locked: false })
     }
 
     /// Whether `path` under `root` still goes into this folder. Another may
@@ -855,13 +865,14 @@ impl Destination {
 /// The import has the `state` folder locked. If that is the one there by now,
 /// this is an error: it would wait for its own lock, and for good.
 fn hold_config_folder(files: &dyn Files, root: &Path, dest: &Path, state: &File) -> io::Result<Destination> {
-    let into = Destination::open(root, dest, true)?;
+    let mut into = Destination::open(root, dest, true)?;
     if folder_id(&into.parent)? == folder_id(state)? {
         return Err(io::Error::from_raw_os_error(libc::EDEADLK));
     }
     match files.lock_folder(&into.parent, dest) {
+        Ok(()) => into.locked = true,
         Err(e) if olo_protocol::shortcuts::cannot_lock(&e) => tracing::warn!("backup: the folder of {} can't be locked: {e}", dest.display()),
-        locked => locked?,
+        Err(error) => return Err(error),
     }
     Ok(into)
 }
@@ -948,6 +959,10 @@ pub trait Files: Sync {
     /// An `flock` on `path`, held while the file it returns is open.
     fn lock(&self, path: &Path) -> io::Result<std::fs::File> {
         lock_file(path)
+    }
+    /// Try to take the import or Passwords lock without waiting.
+    fn try_lock(&self, file: &File) -> Result<(), std::fs::TryLockError> {
+        file.try_lock()
     }
     /// An `flock` on the open `folder` that `dest` goes into.
     fn lock_folder(&self, folder: &File, _dest: &Path) -> io::Result<()> {
@@ -1687,7 +1702,7 @@ fn write_backup(
             use std::os::unix::fs::PermissionsExt;
             file.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
         }
-        file.sync_all().map_err(|e| e.to_string())?;
+        sync_file(file).map_err(|e| e.to_string())?;
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled.".into());
         }
@@ -2333,11 +2348,16 @@ pub fn settings_here() -> Option<olo_protocol::Settings> {
 
 /// A backup's `settings` for this computer, which has `now`: shortcuts from
 /// before they went by the keyboard's layout stay on their keys, and a
-/// keyboard that goes by its computer's layout goes by this one's. Blocks:
-/// it may compile the layout.
+/// keyboard that goes by its computer's layout goes by this one's. A
+/// security key's touches from before their number could be chosen are three
+/// or never, whatever is chosen here. From before there was a choice at all
+/// they are the ones here, and still left out where `now` isn't known.
+/// Blocks: it may compile the layout.
 pub fn for_here(settings: &mut olo_protocol::Settings, now: Option<&olo_protocol::Settings>) {
     // (Older ones have their shortcuts elsewhere.)
     settings.migrate();
+    // The running desktop may have changed its choice since the file was restored.
+    settings.otalk_enabled = None;
     let keyboard = &mut settings.keyboard;
     keyboard.from_before_letters(crate::keyboard_layouts::letters);
     // (Said, where nothing waits: left out, app_server goes by what waits
@@ -2349,6 +2369,7 @@ pub fn for_here(settings: &mut olo_protocol::Settings, now: Option<&olo_protocol
     {
         (keyboard.layout, keyboard.variant) = (now.layout.clone(), now.variant.clone());
     }
+    settings.security.keys.put_back_touches(now.map(|n| &n.security.keys));
 }
 
 /// app_server's command shortcuts, and the settings beside them.
@@ -2437,6 +2458,37 @@ fn commands_with_layout(commands: &[u8], on: &(String, String)) -> Option<Zeroiz
 /// longer than this Olo can hold.
 type Fields = std::collections::BTreeMap<String, Box<serde_json::value::RawValue>>;
 
+/// Read this desktop's choice while holding the destination folder.
+/// A retry can land in a different folder. Keep other fields as raw JSON
+/// so a newer desktop's settings and number precision survive the import.
+fn keep_otalk(files: &dyn Files, dest: &Path, held: &Destination, bytes: &mut Zeroizing<Vec<u8>>) -> io::Result<()> {
+    const KEY: &str = "otalk_enabled";
+    let choice = match files.open(&held.path) {
+        Ok(file) => {
+            let (local, _) = read_whole(files, dest, file, |_| Ok(true))?;
+            serde_json::from_slice::<Fields>(&local).ok().and_then(|fields| fields.get(KEY)?.get().parse::<bool>().ok())
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let mut fields = match serde_json::from_slice::<Fields>(bytes) {
+        Ok(fields) => fields,
+        // Pass through a non-object only if it leaves OTalk off here.
+        Err(_) if choice.is_none() && !serde_json::from_slice::<Settings>(bytes).is_ok_and(|s| s.otalk_enabled()) => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    if let Some(enabled) = choice {
+        if fields.get(KEY).is_some_and(|field| field.get().parse::<bool>().ok() == Some(enabled)) {
+            return Ok(());
+        }
+        fields.insert(KEY.into(), serde_json::value::to_raw_value(&enabled)?);
+    } else if fields.remove(KEY).is_none() {
+        return Ok(());
+    }
+    *bytes = Zeroizing::new(serde_json::to_vec_pretty(&fields)?);
+    Ok(())
+}
+
 /// The commands in a backup's `settings`, as a `commands.json` of their own.
 /// app_server looks for them there only as it starts, and a running one writes
 /// the settings again without them. No release kept them there, but builds from
@@ -2469,6 +2521,42 @@ fn without_commands(settings: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     serde_json::to_vec_pretty(&settings).ok().map(Zeroizing::new)
 }
 
+/// A backup's `settings` from before there was a choice of when a security
+/// key's touch types, with the choice in the settings file here. app_server
+/// takes a file without one for three touches, so typing would be on again
+/// after its next start, where Never was chosen. None: the settings say it, or
+/// nothing here does. An error: what is here can't be read.
+fn with_touches_here(settings: &[u8], roots: &[(&'static str, PathBuf)], files: &dyn Files) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+    use serde_json::{from_slice, from_str, value::to_raw_value};
+    let omitted = |settings: &olo_protocol::Settings| settings.security.keys.touches_omitted();
+    if !from_slice(settings).is_ok_and(|settings| omitted(&settings)) {
+        return Ok(None);
+    }
+    let Some((here, _)) = settings_beside(roots, files)? else { return Ok(None) };
+    // (Damaged ones say none to app_server either.)
+    let Some(here) = from_slice::<olo_protocol::Settings>(&here).ok().filter(|here| !omitted(here)) else { return Ok(None) };
+    let mut keys = here.security.keys;
+    keys.put_back_touches(None);
+    let within = |fields: &Fields, name: &str| fields.get(name).map_or_else(|| Ok(Fields::new()), |inner| from_str(inner.get()));
+    let mut settings: Fields = from_slice(settings)?;
+    let mut security = within(&settings, "security")?;
+    let mut said = within(&security, "keys")?;
+    said.extend(from_str::<Fields>(to_raw_value(&keys)?.get())?);
+    security.insert("keys".into(), to_raw_value(&said)?);
+    settings.insert("security".into(), to_raw_value(&security)?);
+    Ok(Some(Zeroizing::new(serde_json::to_vec_pretty(&settings)?)))
+}
+
+// A child between fork and exec holds a copy of each open file. Unlock
+// explicitly so a retry can start as soon as this import returns.
+struct Locked(File);
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// Replace the files under `roots` with the backup's parts that
 /// `choice` has, and the keyring's secrets with theirs, saving what is
 /// there first (all of it); the other parts stay as they are here.
@@ -2488,11 +2576,11 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
     {
         return Err(unreadable(config, e).to_string().into());
     }
-    match guard.try_lock() {
-        Ok(()) => {}
+    let guard = match here.files.try_lock(&guard) {
+        Ok(()) => Locked(guard),
         Err(std::fs::TryLockError::WouldBlock) => return Err(olo_kit::words::tr("Another import is already running. Wait for it to finish, then try again.").into()),
         Err(std::fs::TryLockError::Error(e)) => return Err(e.to_string().into()),
-    }
+    };
     let input = Disk.identity(src).map_err(|e| unreadable(src, e).to_string())?;
     let keyring = here.keyring;
     let manifest = inspect(src)?;
@@ -2632,13 +2720,13 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
     }
     let passwords_guard = if passwords {
         let path = config.join("passwords.lock");
-        Some(passwords_lock(config, &path).map_err(|e| unreadable(&path, e).to_string())?)
+        Some(passwords_lock(here.files, config, &path).map_err(|e| unreadable(&path, e).to_string())?)
     } else {
         None
     };
     let undo = match backups_dir(roots) {
         Some(dir) if !collect(roots, &protected)?.is_empty() || !changes.is_empty() || targets.contains(&Path::new(GPUS)) => {
-            let folder = open_directory_at(&guard, OsStr::new("backups"), true).map_err(|e| unreadable(&dir, e).to_string())?;
+            let folder = open_directory_at(&guard.0, OsStr::new("backups"), true).map_err(|e| unreadable(&dir, e).to_string())?;
             Some(save_before(roots, &dir, folder, here, cancel, &targets, &changes)?)
         }
         _ => {
@@ -2756,8 +2844,9 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         };
         // Paths under the old home folder, under this one's.
         let moved = old_home.as_deref().and_then(|old| rehome(std::str::from_utf8(&bytes).ok()?, old, &here.origin.home)).map(|t| Zeroizing::new(t.into_bytes()));
+        let incoming_len = bytes.len() as u64;
         let mut bytes = moved.unwrap_or(bytes);
-        let desktop = name == Path::new("config/app_server.json");
+        let desktop = name == Path::new(SETTINGS);
         if desktop {
             if elsewhere && let Some(own) = without_connectors(&bytes) {
                 bytes = Zeroizing::new(own);
@@ -2771,17 +2860,24 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         // Whether it was a new file here. None: nothing was written, as it was
         // there already. `Interrupted`: another folder has the name of the
         // locked one by now.
-        let once = || {
+        let mut once = || {
             // (Only this file's folder: the state folder is locked already, and
             // waiting for that would never end.)
-            let held = if holds { Some(hold_config_folder(here.files, root, &dest, &guard)?) } else { None };
-            if here.files.same(root, &dest, held.as_ref(), &bytes, mode) {
+            let held = if holds { Some(hold_config_folder(here.files, root, &dest, &guard.0)?) } else { None };
+            if desktop && let Some(held) = &held {
+                keep_otalk(here.files, &dest, held, &mut bytes)?;
+            }
+            // (In the file alone: a running app_server knows better than the
+            // file what is chosen, and is asked after this.)
+            let filled = if desktop { with_touches_here(&bytes, roots, here.files)? } else { None };
+            let bytes = filled.as_ref().unwrap_or(&bytes);
+            if here.files.same(root, &dest, held.as_ref(), bytes, mode) {
                 let there = held.as_ref().map_or(Ok(true), |held| held.is_at(root, &dest))?;
                 return if there { Ok(None) } else { Err(io::ErrorKind::Interrupted.into()) };
             }
             let there = held.as_ref().map_or_else(|| Destination::open(root, &dest, false)?.path.symlink_metadata(), |held| held.path.symlink_metadata());
             let new = there.is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
-            here.files.write(root, &dest, held.as_ref(), &bytes, mode).map(|()| Some(new))
+            here.files.write(root, &dest, held.as_ref(), bytes, mode).map(|()| Some(new))
         };
         // (Then it goes into that one, unless the person has cancelled.)
         let put = loop {
@@ -2799,7 +2895,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
                 settings = serde_json::from_slice(&bytes).ok();
             }
             written += 1;
-            done += bytes.len() as u64;
+            done += incoming_len;
             progress(done, total);
             continue;
         }
@@ -2829,7 +2925,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         let held = undo.as_ref().is_some_and(|u| u.captured.contains(&name));
         new_here += usize::from(matches!(put, Ok(Some(true))) && !held);
         kept += usize::from(held);
-        done += bytes.len() as u64;
+        done += incoming_len;
         progress(done, total);
     }
     let mut stored = usize::from(pool_written > 0 && has_secret(&secrets::POOL_KEY));
@@ -2951,7 +3047,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         undo.enroll_retention();
     }
     // Only a completed import prunes older undo archives.
-    if let Ok(dir) = open_directory_at(&guard, OsStr::new("backups"), false) {
+    if let Ok(dir) = open_directory_at(&guard.0, OsStr::new("backups"), false) {
         prune(&stage_contents(&dir), &state.join("backups"), keyring, &protected, input_salt.as_deref());
     }
     Ok(Imported { manifest, files: written - usize::from(own_file), secrets: stored, before, settings, notes })
@@ -3110,14 +3206,14 @@ impl Spot {
     }
 }
 
-fn passwords_lock(root: &Path, path: &Path) -> io::Result<File> {
+fn passwords_lock(files: &dyn Files, root: &Path, path: &Path) -> io::Result<Locked> {
     let held = Destination::open(root, path, true)?;
     let lock = File::options().write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(&held.path)?;
     if !lock.metadata()?.is_file() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    match lock.try_lock() {
-        Ok(()) => Ok(lock),
+    match files.try_lock(&lock) {
+        Ok(()) => Ok(Locked(lock)),
         Err(std::fs::TryLockError::WouldBlock) => Err(io::ErrorKind::WouldBlock.into()),
         Err(std::fs::TryLockError::Error(e)) => Err(e),
     }
@@ -3599,8 +3695,16 @@ fn sync_folder(dest: &Path, shown: &Path) {
     }
 }
 
+fn sync_file(file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    if tests::SKIP_SYNC.get() {
+        return Ok(());
+    }
+    file.sync_all()
+}
+
 fn sync_directory(dir: &Path) -> io::Result<()> {
-    File::options().read(true).custom_flags(libc::O_DIRECTORY).open(dir)?.sync_all()
+    sync_file(&File::options().read(true).custom_flags(libc::O_DIRECTORY).open(dir)?)
 }
 
 fn publish(draft: tempfile::NamedTempFile, dest: &Path, shown: &Path) -> io::Result<()> {
@@ -3620,7 +3724,7 @@ fn drafted(dest: &Path, bytes: &[u8], mode: u32) -> io::Result<tempfile::NamedTe
     let mut draft = partial(dest, 0o600)?;
     draft.as_file_mut().write_all(bytes)?;
     draft.as_file().set_permissions(std::fs::Permissions::from_mode(mode))?;
-    draft.as_file().sync_all()?;
+    sync_file(draft.as_file())?;
     Ok(draft)
 }
 
@@ -4014,7 +4118,7 @@ fn prune_stage(dir: &Path, directory: u64, name: &str) -> io::Result<(PathBuf, F
         }
         let record = StageRecord { directory, inode: meta.ino(), created: meta.created()?, name: name.into() };
         write_prune_attr(&file, STAGE_ATTR, &record)?;
-        file.sync_all()?;
+        sync_file(&file)?;
         sync_directory(dir)?;
         Ok(file)
     };
@@ -4101,7 +4205,7 @@ fn recover_prune(dir: &Path, display_dir: &Path, directory: u64) -> io::Result<(
         match aside.symlink_metadata() {
             Ok(_) => {
                 return_staged(&aside, &dir.join(&record.name), &stage, display_dir)?;
-                private.sync_all()?;
+                sync_file(&private)?;
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
@@ -4110,7 +4214,7 @@ fn recover_prune(dir: &Path, display_dir: &Path, directory: u64) -> io::Result<(
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => {
                 clear_prune_attr(&private, STAGE_ATTR)?;
-                private.sync_all()?;
+                sync_file(&private)?;
             }
             Err(e) => return Err(e),
         }
@@ -4187,12 +4291,12 @@ impl PruneCandidate {
         if let Err(e) = rename_noreplace(&self.path, &aside) {
             // Nothing was staged by Backup. Leave anything another writer placed here.
             let _ = clear_prune_attr(&private, STAGE_ATTR);
-            let _ = private.sync_all();
+            let _ = sync_file(&private);
             let _ = std::fs::remove_dir(stage);
             return Err(e);
         }
         let remove = || {
-            private.sync_all()?;
+            sync_file(&private)?;
             sync_directory(dir)?;
             if !aside.symlink_metadata()?.is_file() {
                 return Err(io::Error::other("staged path is not a regular file"));
@@ -4211,7 +4315,7 @@ impl PruneCandidate {
             return_staged(&aside, &self.path, &stage, display_dir)?;
         }
         // Only release the salt after syncing the removal.
-        private.sync_all()?;
+        sync_file(&private)?;
         std::fs::remove_dir(stage)?;
         sync_directory(dir)?;
         result
@@ -5139,6 +5243,33 @@ mod tests {
         super::write_atomic(dest, dest, bytes, mode)
     }
 
+    thread_local! {
+        pub(super) static SKIP_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    // The parent keeps the directory until the kit has reaped the child,
+    // even if the child hangs while holding a lock or aborts mid-write.
+    fn in_own_scratch(run: impl FnOnce()) {
+        let thread = std::thread::current();
+        let mut scratch = None;
+        let ran = olo_kit::lint::own_program_with(thread.name().unwrap(), |child| {
+            let dir = scratch.insert(test_dir::new("olo-backup-")).path();
+            child.env_clear().env("HOME", dir).env("TMPDIR", dir).current_dir(dir);
+        });
+        if ran.is_none() {
+            // These two child processes test locks and names. Waiting for each
+            // write to reach disk can exhaust the hang guard on a busy host.
+            SKIP_SYNC.set(true);
+            run();
+        }
+    }
+
+    // A fresh fixture has no readers yet.
+    fn fixture_file(path: &Path, bytes: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        File::options().create_new(true).write(true).mode(0o600).open(path).unwrap().write_all(bytes).unwrap();
+    }
+
     #[derive(Clone, Copy, PartialEq, Eq)]
     pub(super) enum PruneIo {
         Open,
@@ -5187,8 +5318,8 @@ mod tests {
             let incoming = base.path().join("incoming.olo-backup");
             let dir = backups_dir(&roots).unwrap();
             std::fs::create_dir_all(&dir).unwrap();
-            write_atomic(&source[0].1.join("clock.json"), b"incoming", 0o600).unwrap();
-            write_atomic(&roots[0].1.join("clock.json"), b"before", 0o600).unwrap();
+            fixture_file(&source[0].1.join("clock.json"), b"incoming");
+            fixture_file(&roots[0].1.join("clock.json"), b"before");
             export(&source, &incoming, &Seal::Open, &on(&keys, &here("/home/local", "local")), &|_, _| {}, &cancel).unwrap();
             Self { base, roots, keys, dir, incoming, cancel }
         }
@@ -5246,6 +5377,94 @@ mod tests {
         file.set_modified(time).unwrap();
         marker.modified = file.metadata().unwrap().modified().unwrap();
         marker.write(&file).unwrap();
+    }
+
+    #[test]
+    fn a_settings_import_keeps_this_desktops_otalk_choice() {
+        for (local, incoming) in [(None, Some(true)), (Some(false), Some(true)), (Some(true), Some(false)), (Some(true), None), (Some(false), None)] {
+            let [(source_dir, source), (_dest_dir, dest)] = [(); 2].map(|()| dirs("otalk-import"));
+            let archive = source_dir.path().join("settings.olo-backup");
+            let cancel = AtomicBool::new(false);
+            let keys = Memory::default();
+            let me = on(&keys, &here("/home/local", "local"));
+            let theirs = on(&keys, &here("/home/other", "other"));
+            let setting = incoming.map(|v| format!(r#","otalk_enabled":{v}"#)).unwrap_or_default();
+            let payload = format!(r#"{{"workspace_count":5,"later":{{"number":12345678901234567890123}}{setting}}}"#);
+            write_atomic(&source[0].1.join("app_server.json"), payload.as_bytes(), 0o600).unwrap();
+            export(&source, &archive, &Seal::Open, &theirs, &|_, _| {}, &cancel).unwrap();
+            let path = dest[0].1.join("app_server.json");
+            if let Some(enabled) = local {
+                write_atomic(&path, format!(r#"{{"otalk_enabled":{enabled}}}"#).as_bytes(), 0o600).unwrap();
+            }
+            let result = import(&dest, &archive, None, &me, &|_, _| {}, &cancel).unwrap();
+            let bytes = std::fs::read(path).unwrap();
+            let disk: Settings = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(disk.otalk_enabled(), local.unwrap_or(false));
+            assert_eq!(disk.workspace_count, 5);
+            let fields: Fields = serde_json::from_slice(&bytes).unwrap();
+            assert!(fields["later"].get().contains("12345678901234567890123"));
+            let mut settings = result.settings.unwrap();
+            assert_eq!(settings.otalk_enabled(), disk.otalk_enabled());
+            // The user can change the live setting while the import runs.
+            let live = Settings { otalk_enabled: Some(!disk.otalk_enabled()), ..Settings::default() };
+            for_here(&mut settings, Some(&live));
+            assert_eq!(settings.workspace_count, 5);
+            assert!(serde_json::to_value(&settings).unwrap().get("otalk_enabled").is_none());
+        }
+    }
+
+    #[test]
+    fn an_import_rechecks_otalk_after_the_config_folder_changes() {
+        let [(source_dir, source), (dest_dir, dest)] = [(); 2].map(|()| dirs("otalk-retry"));
+        let archive = source_dir.path().join("settings.olo-backup");
+        let cancel = AtomicBool::new(false);
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/local", "local"));
+        write_atomic(&source[0].1.join("app_server.json"), br#"{"workspace_count":5}"#, 0o600).unwrap();
+        export(&source, &archive, &Seal::Open, &me, &|_, _| {}, &cancel).unwrap();
+        let path = dest[0].1.join("app_server.json");
+        write_atomic(&path, br#"{"otalk_enabled":false}"#, 0o600).unwrap();
+        let moved = AtomicBool::new(false);
+        let files = Steps(Mutex::new(|step: &str, _: Option<&File>| {
+            if step == "the comparison" && !moved.swap(true, Ordering::Relaxed) {
+                std::fs::rename(&dest[0].1, dest_dir.path().join("before"))?;
+                write_atomic(&path, br#"{"otalk_enabled":true}"#, 0o600)?;
+            }
+            Ok(())
+        }));
+        import(&dest, &archive, None, &Here { files: &files, ..me }, &|_, _| {}, &cancel).unwrap();
+        assert!(moved.load(Ordering::Relaxed));
+        let settings: Settings = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!((settings.otalk_enabled(), settings.workspace_count), (true, 5));
+    }
+
+    /// A backup from before the number of a security key's touches could be
+    /// chosen says three or never, and that is what comes back. One from
+    /// before there was a choice says neither, and the one made here stays,
+    /// also when app_server didn't say what that is. (Faults: with one touch
+    /// chosen here, a backup that said three left it at one. One that said
+    /// neither turned typing on over Never where app_server didn't answer.)
+    #[test]
+    fn an_older_backups_touches_are_put_back() {
+        let on = serde_json::json!({ "security": { "keys": { "three_touches_type": true } } });
+        let off = serde_json::json!({ "security": { "keys": { "three_touches_type": false } } });
+        let mut here = olo_protocol::Settings::default();
+        for (chosen, older) in [(0, false), (1, false), (3, false), (0, true), (3, true)] {
+            here.security.keys.set_touches(chosen);
+            if older {
+                here.security.keys.touches = None;
+            }
+            for (backup, back) in [(&on, 3), (&off, 0), (&serde_json::json!({ "security": {} }), chosen), (&serde_json::json!({}), chosen)] {
+                for answered in [true, false] {
+                    let mut settings: olo_protocol::Settings = serde_json::from_value(backup.clone()).unwrap();
+                    for_here(&mut settings, answered.then_some(&here));
+                    crate::keep_server_support(&mut settings, &here);
+                    let keys = settings.security.keys;
+                    let case = format!("{backup} over {chosen}, an older app_server: {older}, it answered: {answered}");
+                    assert_eq!((keys.touches, keys.three_touches_type), ((!older).then_some(back), back > 0), "{case}");
+                }
+            }
+        }
     }
 
     /// A backup from before shortcuts went by the letter keeps them on the
@@ -5986,6 +6205,44 @@ mod tests {
         }
     }
 
+    /// app_server saves Never as an older backup is about to go in: that is
+    /// what stays, not what was chosen when the import began. Where the file
+    /// can't be read by then, nobody knows what was chosen, and nothing is
+    /// changed. (Fault: a key would type again after the next start.)
+    #[test]
+    fn an_older_backup_leaves_the_touches_saved_last() {
+        for readable in [true, false] {
+            let [(_theirs, theirs), (_ours, ours)] = [(); 2].map(|()| dirs("touches-saved"));
+            let (keys, cancel, backup) = (Memory::default(), AtomicBool::new(false), theirs[0].1.with_file_name("theirs.olo-backup"));
+            let me = on(&keys, &self::here("/home/local", "local"));
+            write_atomic(&theirs[0].1.join("app_server.json"), b"{}", 0o600).unwrap();
+            export(&theirs, &backup, &Seal::Open, &me, &|_, _| {}, &cancel).unwrap();
+
+            let settings = ours[0].1.join("app_server.json");
+            let save = |touches: u8| write_atomic(&settings, format!(r#"{{"security":{{"keys":{{"touches":{touches}}}}}}}"#).as_bytes(), 0o600).unwrap();
+            save(1);
+            let files = Steps(Mutex::new(|step: &str, _: Option<&File>| {
+                if step == "the lock" {
+                    save(0);
+                    if !readable {
+                        std::fs::remove_file(&settings).unwrap();
+                        std::os::unix::fs::symlink("gone", &settings).unwrap();
+                    }
+                }
+                Ok(())
+            }));
+            let made = import(&ours, &backup, None, &Here { files: &files, ..me }, &|_, _| {}, &cancel);
+            if readable {
+                made.unwrap();
+                let now: olo_protocol::Settings = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+                assert_eq!(now.security.keys.touches, Some(0));
+            } else {
+                let why = refused(made, "the choice can't be read");
+                assert!(why.contains("app_server.json") && settings.is_symlink(), "{why}");
+            }
+        }
+    }
+
     /// The settings' folder is reached through a link, and that leads to the
     /// state folder by the time a file is restored: before the lock, or as the
     /// file is about to be put there. The import has the state folder locked.
@@ -6026,25 +6283,53 @@ mod tests {
         }
     }
 
-    /// app_server puts no list of commands in place while one is restored: it
-    /// had read the ones before, and wrote over it. Nor does it take any out of
-    /// the settings while those are. (`desktop.rs` locks the folder for that as
-    /// this does.) Something else of that name in the state
-    /// folder is restored like any other file: Backup has that folder locked,
-    /// and waited for itself. Where the lock fails, though the disk has locks,
-    /// nothing is known of app_server, and the list isn't restored.
+    #[test]
+    fn inherited_descriptors_do_not_hold_back_the_next_backup() {
+        // A duplicate shares the open file description just as it would after fork.
+        #[derive(Default)]
+        struct Inherited(Mutex<Vec<File>>);
+        impl Files for Inherited {
+            fn lock(&self, path: &Path) -> io::Result<File> {
+                let file = Disk.lock(path)?;
+                self.0.lock().unwrap().push(file.try_clone()?);
+                Ok(file)
+            }
+            fn lock_folder(&self, folder: &File, dest: &Path) -> io::Result<()> {
+                Disk.lock_folder(folder, dest)?;
+                self.0.lock().unwrap().push(folder.try_clone()?);
+                Ok(())
+            }
+        }
+        let (_base, roots) = dirs("inherited");
+        let files = Inherited::default();
+        let config = &roots[0].1;
+        let state = open_root(&roots[1].1, true).unwrap();
+        let pool = pool_lock(&roots, &files).unwrap();
+        let folder = hold_config_folder(&files, config, &config.join("commands.json"), &state).unwrap();
+        let available = || [config.join("pool.lock"), config.clone()].map(|path| File::open(path).unwrap().try_lock().is_ok());
+        assert_eq!(available(), [false, false]);
+        drop((pool, folder));
+        assert_eq!(available(), [true, true]);
+    }
+
+    /// Backup locks the settings folder while restoring shortcuts and
+    /// app_server.json. A commands.json in the state folder must never
+    /// try to take the import's own lock.
     #[test]
     fn a_restored_list_of_commands_has_its_folder_to_itself() {
-        const HANG_GUARD: Duration = Duration::from_secs(75);
-        let (done, ends) = std::sync::mpsc::channel();
-        let importing = std::thread::spawn(move || {
+        in_own_scratch(|| {
+            let (source, theirs) = dirs("commands-held");
+            for (n, name) in [(0, "app_server.json"), (0, "clock.json"), (0, "commands.json"), (1, "commands.json"), (1, "recent-commands.json")] {
+                fixture_file(&theirs[n].1.join(name), b"[]");
+            }
+            let backup = source.path().join("theirs.olo-backup");
+            let cancel = AtomicBool::new(false);
+            let origin = Origin::default();
+            export(&theirs, &backup, &Seal::Open, &on(&Memory::default(), &origin), &|_, _| {}, &cancel).unwrap();
             let restore = |fault: Option<i32>| {
-                let (_theirs, theirs) = dirs("commands-held");
+                println!("Restoring commands with lock error {fault:?}");
                 let (_ours, ours) = dirs("commands-held");
                 std::fs::create_dir_all(&ours[0].1).unwrap();
-                for (n, name) in [(0, "app_server.json"), (0, "clock.json"), (0, "commands.json"), (1, "commands.json"), (1, "recent-commands.json")] {
-                    write_atomic(&theirs[n].1.join(name), b"[]", 0o600).unwrap();
-                }
                 let free = |path: &Path| File::open(path.parent().unwrap()).is_ok_and(|folder| folder.try_lock().is_ok());
                 let written = Mutex::new(Vec::new());
                 let faults = fault.map(|error| ("config/commands.json", Fault::Lock(error))).into_iter().collect();
@@ -6052,9 +6337,8 @@ mod tests {
                     let Some((path, (root, dir))) = path.and_then(|path| Some((path, ours.iter().find(|(_, dir)| path.starts_with(dir))?))) else { return };
                     written.lock().unwrap().push((format!("{root}/{}", path.strip_prefix(dir).unwrap().display()), free(path)));
                 });
-                let (keys, cancel, backup) = (Memory::default(), AtomicBool::new(false), theirs[0].1.with_file_name("theirs.olo-backup"));
-                let me = Here { files: &files, ..on(&keys, &self::here("/home/local", "local")) };
-                export(&theirs, &backup, &Seal::Open, &me, &|_, _| {}, &cancel).unwrap();
+                let keys = Memory::default();
+                let me = Here { files: &files, ..on(&keys, &origin) };
                 let restored = import(&ours, &backup, None, &me, &|_, _| {}, &cancel).is_ok();
                 drop(files);
                 let list = ours[0].1.join("commands.json");
@@ -6063,15 +6347,10 @@ mod tests {
             };
             let all = restore(None);
             let locks = [libc::EIO, libc::ENOLCK, libc::EOPNOTSUPP, libc::ENOSYS].map(|error| restore(Some(error)));
-            let _ = done.send(());
-            (all, locks.map(|(restored, there, _)| (restored, there)))
+            let files = [("config/app_server.json", false), ("config/clock.json", true), ("config/commands.json", false), ("state/commands.json", false), ("state/recent-commands.json", false)];
+            assert_eq!(all, (true, true, files.map(|(file, free)| (file.to_owned(), free)).into()));
+            assert_eq!(locks.map(|(restored, there, _)| (restored, there)), [(false, false), (false, false), (true, true), (true, true)]);
         });
-        // (Where it panicked, it has hung up, and that is said next.)
-        assert_ne!(ends.recv_timeout(HANG_GUARD), Err(std::sync::mpsc::RecvTimeoutError::Timeout), "Backup waits for a folder it has locked itself");
-        let (all, locks) = importing.join().unwrap();
-        let files = [("config/app_server.json", false), ("config/clock.json", true), ("config/commands.json", false), ("state/commands.json", false), ("state/recent-commands.json", false)];
-        assert_eq!(all, (true, true, files.map(|(file, free)| (file.to_owned(), free)).into()));
-        assert_eq!(locks, [(false, false), (false, false), (true, true), (true, true)]);
     }
 
     #[test]
@@ -6139,8 +6418,10 @@ mod tests {
 
     #[test]
     fn prune_keeps_a_file_returned_under_a_numbered_name() {
-        crate::test_language::in_language("en", || {
+        in_own_scratch(|| {
+            olo_kit::words::set("en");
             for (name_taken, unreadable) in [(false, false), (true, false), (false, true)] {
+                println!("Refusing an import with name_taken={name_taken}, unreadable={unreadable}");
                 let Some(setup) = Pruning::with_retention() else { return };
                 if unreadable {
                     let probe = tempfile::NamedTempFile::new_in(setup.base.path()).unwrap();
@@ -6181,7 +6462,9 @@ mod tests {
                 } else {
                     &public
                 };
+                println!("Creating the earlier undo backups");
                 let previous = setup.seed(KEEP);
+                println!("Pruning after a successful import");
                 let current = setup.import();
                 assert_eq!(std::fs::read(kept).expect("refusal-kept file was pruned"), bytes);
                 assert_eq!(kept.metadata().unwrap().modified().unwrap(), modified);
@@ -6966,7 +7249,7 @@ mod tests {
                 Ok(self.plan.clone())
             }
             fn set_tuning(&self, _: &Tuning) -> Result<(), String> {
-                self.checked.store(passwords_lock(self.root, &self.root.join("passwords.lock")).is_ok(), Ordering::Relaxed);
+                self.checked.store(passwords_lock(&Disk, self.root, &self.root.join("passwords.lock")).is_ok(), Ordering::Relaxed);
                 Ok(())
             }
         }
@@ -6987,7 +7270,7 @@ mod tests {
         let installing = AtomicBool::new(false);
         let files = Faulty::new(vec![]).meanwhile(|path, _| {
             if path.is_some_and(|p| p.ends_with("passwords.vault")) {
-                let busy = passwords_lock(root, &root.join("passwords.lock")).is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock);
+                let busy = passwords_lock(&Disk, root, &root.join("passwords.lock")).is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock);
                 installing.store(busy, Ordering::Relaxed);
             }
         });
@@ -7775,10 +8058,22 @@ mod tests {
 
     #[test]
     fn undo_needs_the_local_passwords_vault_before_replacing_a_different_key() {
+        // A child between fork and exec keeps copies of the open files.
+        // Keep those copies through the refusal and both retries.
+        struct Inherited(Mutex<Vec<File>>);
+        impl Files for Inherited {
+            fn try_lock(&self, file: &File) -> Result<(), std::fs::TryLockError> {
+                file.try_lock()?;
+                self.0.lock().unwrap().push(file.try_clone().unwrap());
+                Ok(())
+            }
+        }
+        let child = Inherited(Mutex::default());
         let (base, roots) = dirs("absent-passwords-vault");
         let (_src, source) = dirs("incoming-passwords-vault");
         let keys = Memory::default();
         let me = on(&keys, &here("/home/local", "local"));
+        let me = Here { files: &child, ..me };
         let no = AtomicBool::new(false);
         let input = base.path().join("input.olo-backup");
         keys.put(secrets::PASSWORDS_KEY, b"incoming key");

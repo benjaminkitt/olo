@@ -1,0 +1,14 @@
+{
+  "board.empty": "Keine passenden Züge",
+  "board.headings.0": "Abfahrt",
+  "board.headings.1": "Ziel",
+  "board.headings.2": "Status",
+  "board.headings.3": "Gleis",
+  "board.headings.4": "Zug",
+  "board.headings.5": "Über",
+  "board.headings.6": "Ankunft",
+  "board.headings.7": "Wagen",
+  "board.name": "Abfahrten",
+  "search.hint": "Bahnhof, Uhrzeit oder Zug",
+  "search.name": "Suche"
+}

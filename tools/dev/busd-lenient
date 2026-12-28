@@ -11,13 +11,18 @@
 #   BUSD=$(tools/dev/busd-lenient)
 #   $BUSD --address unix:path=/var/tmp/olo-dev/NAME/bus.sock &
 set -e
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+    echo "tools/dev/busd-lenient builds busd with relaxed match rules for tests and prints its path."
+    echo "It uses jato dev build or, without Jato, cargo build."
+    exit 0
+fi
 DIR=$HOME/.cache/olo-dev/busd-lenient
-BIN=$DIR/busd-0.5.0/target/release/busd
+BIN=$DIR/busd
+HERE=$(dirname "$(readlink -f -- "$0")")
 if [ -x "$BIN" ]; then echo "$BIN"; exit 0; fi
 # The build runs outside the workspace. Resolve a relative script
 # path before changing folders so rustup gets Olo's pinned channel.
 if [ -z "${RUSTUP_TOOLCHAIN:-}" ]; then
-  HERE=$(dirname "$(readlink -f -- "$0")")
   channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$HERE/../../rust-toolchain.toml")
   [ -n "$channel" ] && export RUSTUP_TOOLCHAIN="$channel"
 fi
@@ -39,7 +44,9 @@ s = open(p).read()
 if "[patch.crates-io]" not in s:
     open(p, "a").write('\n[patch.crates-io]\nzbus = { path = "../zbus-5.13.1" }\n')
 PY
-BUILD=cargo
-command -v jato >/dev/null 2>&1 && BUILD=jato
-(cd busd-0.5.0 && CARGO_PROFILE_RELEASE_DEBUG=false "$BUILD" build --release --quiet >&2)
+folder=$(cd busd-0.5.0 && CARGO_TARGET_DIR="$DIR/target" "$HERE/dev-build" --quiet)
+temp=$(mktemp "$DIR/busd.XXXXXXXX")
+trap 'rm -f -- "$temp"' EXIT
+install -m 755 "$folder/busd" "$temp"
+mv -fT -- "$temp" "$BIN"
 echo "$BIN"

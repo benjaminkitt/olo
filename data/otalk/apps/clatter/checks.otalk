@@ -1,0 +1,240 @@
+check clatter.play "The original rhythm plays four times and ends on its own." {
+    press("Enter")
+    expect screen.has("Stop")
+    expect sounds.count() == 2
+    wait(239ms)
+    expect sounds.count() == 2
+    wait(1ms)
+    expect sounds.count() == 3
+    wait(1680ms)
+    expect sounds.count() == 12
+    wait(5759ms)
+    expect screen.has("Stop")
+    expect sounds.count() == 40
+    wait(1ms)
+    expect screen.has("Play")
+    wait(3s)
+    expect sounds.count() == 40
+}
+
+check clatter.tempo "A tempo change leaves the current step at its original length." {
+    click("Slow")
+    click("Play")
+    wait(80ms)
+    click("Fast")
+    wait(219ms)
+    expect sounds.count() == 2
+    wait(1ms)
+    expect sounds.count() == 3
+    wait(179ms)
+    expect sounds.count() == 3
+    wait(1ms)
+    expect sounds.count() == 4
+    wait(5400ms)
+    expect sounds.count() == 40
+    expect screen.has("Play")
+}
+
+check clatter.stop "A quick restart gets a new first step." {
+    click("Play")
+    wait(180ms)
+    click("Stop")
+    click("Play")
+    wait(239ms)
+    expect sounds.count() == 4
+    wait(1ms)
+    expect sounds.count() == 5
+    press("Escape")
+    wait(3s)
+    expect screen.has("Play")
+    expect sounds.count() == 5
+}
+
+check clatter.stop "Switching back to the window leaves playback stopped." {
+    click("Play")
+    wait(240ms)
+    leave()
+    wait(500ms)
+    come_back()
+    expect screen.has("Play")
+    wait(1s)
+    expect sounds.count() == 3
+}
+
+check clatter.edit "Clear stops the rhythm. Undo restores the pattern." {
+    click("Play")
+    click("Clear")
+    expect screen.has("Play")
+    press("Enter")
+    wait(1s)
+    expect sounds.count() == 2
+    click("Undo")
+    click("Play")
+    expect sounds.count() == 4
+}
+
+check clatter.sound "Mute silences the remaining steps until the next unmuted step." {
+    click("Play")
+    click("Mute")
+    wait(720ms)
+    expect sounds.count() == 2
+    click("Unmute")
+    wait(240ms)
+    expect sounds.count() == 4
+}
+
+check clatter.save "An incomplete pattern and an unknown tempo recover on open." {
+    given pattern = [[true, false, true], [], [true], [false]]
+    given tempo = 9
+    expect screen.checked("Medium")
+    expect screen.checked("Thud, Step 3")
+    expect screen.checked("Honk, Step 5")
+    expect screen.names("CheckBox").count == 32
+    click("Play")
+    wait(240ms)
+    expect sounds.count() == 3
+}
+
+check clatter.pattern "The pads keep their names and positions in a small window." {
+    resize(330, 207)
+    expect screen.has("Pattern")
+    expect screen.names("CheckBox").count == 32
+    expect screen.names("RowHeader") == ["Thud", "Knock", "Rattle", "Honk"]
+    expect screen.names("ColumnHeader").count == 8
+    expect screen.checked("Thud, Step 1")
+    expect !screen.checked("Thud, Step 8")
+    expect screen.checked("Knock, Step 3")
+    expect screen.checked("Rattle, Step 7")
+    expect screen.checked("Honk, Step 5")
+    click("Knock, Step 3")
+    expect !screen.checked("Knock, Step 3")
+    expect sounds.count() == 0
+    click("pattern/cell/honk/8")
+    expect screen.checked("Honk, Step 8")
+    expect sounds.count() == 1
+    resize(840, 560)
+    expect screen.checked("Honk, Step 8")
+    expect !screen.checked("Knock, Step 3")
+}
+
+check clatter.play "Four voices play together on the next step." {
+    click("Play")
+    expect screen.checked("Step 1")
+    click("Thud, Step 2")
+    click("Knock, Step 2")
+    click("Honk, Step 2")
+    expect sounds.count() == 2
+    wait(240ms)
+    expect screen.checked("Step 2")
+    expect !screen.checked("Step 1")
+    expect sounds.count() == 6
+    click("Stop")
+    expect !screen.checked("Step 2")
+}
+
+check clatter.edit "Undo reverses one change, including a return to the original rhythm." {
+    click("Clear")
+    expect !screen.checked("Thud, Step 1")
+    click("Knock, Step 1")
+    click("Honk, Step 2")
+    click("Undo")
+    expect screen.checked("Knock, Step 1")
+    expect !screen.checked("Honk, Step 2")
+    click("Original Rhythm")
+    expect screen.checked("Thud, Step 1")
+    expect !screen.checked("Knock, Step 1")
+    click("Undo")
+    expect !screen.checked("Thud, Step 1")
+    expect screen.checked("Knock, Step 1")
+}
+
+check clatter.lock "A locked rhythm stays readable and can still play." {
+    click("Knock, Step 3")
+    click("Lock")
+    expect screen.has("Choose Unlock to edit the pattern.")
+    expect !screen.checked("Knock, Step 3")
+    expect screen.checked("Thud, Step 6")
+    click("Play")
+    wait(480ms)
+    expect screen.checked("Step 3")
+    expect sounds.count() == 3
+    click("Unlock")
+    expect !screen.has("Choose Unlock to edit the pattern.")
+    click("Undo")
+    expect screen.checked("Knock, Step 3")
+}
+
+check clatter.sound "Muted pads still change the pattern." {
+    click("Mute")
+    click("Honk, Step 1")
+    expect screen.checked("Honk, Step 1")
+    click("Play")
+    wait(960ms)
+    expect screen.checked("Step 5")
+    expect sounds.count() == 0
+    click("Stop")
+    click("Unmute")
+    click("Honk, Step 1")
+    expect sounds.count() == 0
+    click("Honk, Step 1")
+    expect sounds.count() == 1
+}
+
+check clatter.save "Reopen with the same choices and no active step." {
+    click("Honk, Step 2")
+    click("Mute")
+    click("Fast")
+    click("Lock")
+    click("Play")
+    wait(180ms)
+    expect screen.checked("Step 2")
+    restart()
+    expect screen.has("Play")
+    expect !screen.checked("Step 2")
+    expect screen.checked("Honk, Step 2")
+    expect screen.checked("Fast")
+    expect screen.has("Unlock")
+    expect screen.has("Unmute")
+    wait(360ms)
+    expect !screen.checked("Step 4")
+}
+
+check clatter.play "Switching off the last hit stops playback." {
+    click("Clear")
+    click("Thud, Step 1")
+    click("Play")
+    click("Thud, Step 1")
+    expect screen.has("Play")
+    expect !screen.checked("Step 1")
+    expect !screen.checked("Thud, Step 1")
+    wait(2s)
+    expect sounds.count() == 2
+    click("Undo")
+    expect screen.checked("Thud, Step 1")
+}
+
+check clatter.tempo "A jump in the clock skips expired steps." {
+    set_time(date(2026, 6, 1).start)
+    click("Play")
+    wait(1ms)
+    set_time(date(2026, 6, 1).start + 731ms)
+    wait(239ms)
+    expect screen.checked("Step 5")
+    expect sounds.count() == 4
+    wait(229ms)
+    expect screen.checked("Step 5")
+    wait(1ms)
+    expect screen.checked("Step 6")
+    expect sounds.count() == 5
+}
+
+check clatter.play "A clock jump past the last step ends playback without replaying missed notes." {
+    set_time(date(2026, 6, 1).start)
+    click("Play")
+    wait(1ms)
+    set_time(date(2026, 6, 1).start + 10s)
+    wait(239ms)
+    expect screen.has("Play")
+    expect !screen.checked("Step 1")
+    expect sounds.count() == 2
+}

@@ -57,6 +57,7 @@ use olo_kit::{
     widgets::{KeyHint, TextField, TextFieldEvent, text_field},
 };
 use olo_protocol::WindowInfo;
+use olo_xdg::experimental::generation;
 use serde::{Deserialize, Serialize};
 use sources::{Action, Found, Item, Kind, Workers};
 
@@ -127,14 +128,45 @@ impl Recents {
     }
 }
 
+/// The applications and settings that the last scan found. OTalk can
+/// change twice while the Palette is closed or a worker reads the launchers.
+#[derive(Clone, Default)]
+struct Catalog {
+    items: Arc<Vec<Item>>,
+    language: &'static str,
+    version: u64,
+}
+
+impl Catalog {
+    fn needs_scan(&self, language: &str, version: u64) -> bool {
+        self.language != language || self.version != version
+    }
+
+    fn publish(&mut self, items: Vec<Item>, language: &'static str, version: u64, current: u64) -> bool {
+        if version != current {
+            return false;
+        }
+        *self = Self { items: Arc::new(items), language, version };
+        true
+    }
+
+    fn expire(&mut self, version: u64) -> bool {
+        if self.version == version {
+            return false;
+        }
+        self.version = version;
+        if self.items.iter().any(|i| !i.action.available(false)) {
+            Arc::make_mut(&mut self.items).retain(|i| i.action.available(false));
+        }
+        true
+    }
+}
+
 /// What lasts between showings, shared by the hub and each window's
 /// palette.
 #[derive(Clone)]
 struct Shared {
-    /// Applications, preference panels and settings.
-    fixed: Arc<Vec<Item>>,
-    /// The language Olo's names in `fixed` are in.
-    fixed_in: &'static str,
+    catalog: Catalog,
     recents: Arc<Mutex<Recents>>,
     /// The model ranking what's typed, and what it knows of the choices.
     ranker: Arc<Mutex<model::Ranker>>,
@@ -185,9 +217,7 @@ impl Hub {
             return;
         }
         self.opening = true;
-        // (Olo's names in another language since the applications were
-        // listed: listed again.)
-        let relist = self.shared.fixed_in != olo_kit::words::current().code;
+        let relist = self.shared.catalog.needs_scan(olo_kit::words::current().code, generation());
         // Learn which window is in front before taking the keyboard from it.
         let proxy = olo_kit::proxy();
         let _ = std::thread::Builder::new().name("palette-context".into()).spawn(move || {
@@ -198,7 +228,7 @@ impl Hub {
             let front = front.map(Arc::new);
             proxy.send(Found::Context { front: front.clone(), items });
             if let Some(f) = front {
-                proxy.send(Found::Menus(sources::menus(&f)));
+                proxy.send(sources::found_menus(f));
             }
         });
     }
@@ -315,11 +345,11 @@ impl Hub {
         };
         let Ok(found) = message.downcast::<Found>() else { return };
         match *found {
-            Found::Fixed(items, language) => {
-                self.shared.fixed = Arc::new(items);
-                self.shared.fixed_in = language;
-                if let Some(w) = self.showing() {
-                    w.messenger().send(Msg::Fixed(self.shared.fixed.clone()));
+            Found::Fixed(items, language, version) => {
+                if self.shared.catalog.publish(items, language, version, generation())
+                    && let Some(w) = self.showing()
+                {
+                    w.messenger().send(Msg::Fixed(self.shared.catalog.clone()));
                 }
             }
             Found::Context { front, items } => {
@@ -346,6 +376,39 @@ struct Geo {
     list: Bounds<Pixels>,
 }
 
+/// A new search can be waiting for its first match. If the selection
+/// disappears later, Return must wait for the user to choose again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Selection {
+    First,
+    Row(usize),
+    Cleared,
+}
+
+impl Selection {
+    fn index(self) -> Option<usize> {
+        if let Self::Row(i) = self { Some(i) } else { None }
+    }
+
+    fn refreshed(self, old: &[Item], results: &[Item], top: &mut usize) -> Self {
+        let visible = *top..*top + ROWS;
+        *top = (*top).min(results.len().saturating_sub(ROWS));
+        match self {
+            Self::First => results.iter().position(|i| i.enabled).map_or(Self::First, Self::Row),
+            Self::Cleared => Self::Cleared,
+            Self::Row(previous) => {
+                let Some(chosen) = old.get(previous).filter(|item| item.enabled) else { return Self::Cleared };
+                let Some(index) = results.iter().position(|item| item.enabled && item.action == chosen.action) else { return Self::Cleared };
+                // Leave a manual scroll alone if the user had scrolled past it.
+                if visible.contains(&previous) {
+                    *top = (*top).clamp((index + 1).saturating_sub(ROWS), index);
+                }
+                Self::Row(index)
+            }
+        }
+    }
+}
+
 /// A showing of the palette: its window's view.
 struct Palette {
     shared: Shared,
@@ -354,7 +417,7 @@ struct Palette {
     query_text: String,
     /// Bumped with each change to the query, so late answers are dropped.
     asked: u64,
-    selected: usize,
+    selected: Selection,
     /// Scrolled this many rows down.
     top: usize,
     /// ⌘ held: a file's row says Open in Tracker.
@@ -369,7 +432,6 @@ struct Palette {
     /// Ctrl, its press before the window had the keyboard), and letting
     /// it go is no tap (it opened on files: Ben, 2026-11-04).
     ctrl_free: bool,
-    fixed: Arc<Vec<Item>>,
     context: Vec<Item>,
     menus: Vec<Item>,
     files: Vec<Item>,
@@ -399,7 +461,7 @@ struct Palette {
 
 /// What a palette is told.
 enum Msg {
-    Fixed(Arc<Vec<Item>>),
+    Fixed(Catalog),
     /// The front app's menus, files or passwords, found.
     Found(Found),
     Asked(ask::Asked),
@@ -475,7 +537,7 @@ fn snapped_centred(scale: f32, center: Point<Pixels>, w: f32, h: f32) -> Bounds<
 
 impl Palette {
     fn new(shared: Shared, front: Option<Arc<WindowInfo>>, context: Vec<Item>, cx: &mut Cx<Self>) -> Palette {
-        let query = text_field(cx, |f| f.name("Search").font_size(QUERY_SIZE).hint(Scope::All.hint()));
+        let query = text_field(cx, |f| f.name("Search").trim_pasted_line_endings().font_size(QUERY_SIZE).hint(Scope::All.hint()));
         query.focus(cx);
         cx.subscribe(&query, |p: &mut Palette, e: &TextFieldEvent, cx| match e {
             TextFieldEvent::Entered => {
@@ -489,20 +551,20 @@ impl Palette {
                     }
                     None => {}
                 }
-                let i = p.selected;
-                p.choose(i, cx);
+                if let Some(i) = p.selected.index() {
+                    p.choose(i, cx);
+                }
             }
             _ => p.query_changed(cx),
         });
         let mut p = Palette {
-            fixed: shared.fixed.clone(),
             recents: shared.recents.clone(),
             ranker: shared.ranker.clone(),
             shared,
             query,
             query_text: String::new(),
             asked: 0,
-            selected: 0,
+            selected: Selection::First,
             top: 0,
             command: false,
             scope: Scope::All,
@@ -523,7 +585,7 @@ impl Palette {
             answer: None,
             geo: Geo::default(),
         };
-        sources::label_windows(&mut p.context, &p.fixed);
+        sources::label_windows(&mut p.context, &p.shared.catalog.items);
         p.refresh();
         p
     }
@@ -559,8 +621,7 @@ impl Palette {
             && let Some(items) = slash(&query)
         {
             self.features = vec![None; items.len()];
-            self.results = items;
-            self.selected = 0;
+            self.replace_results(items);
             return;
         }
         let words = rank::words(&query);
@@ -568,7 +629,7 @@ impl Palette {
         let mut features: Vec<Option<[f32; model::F]>> = Vec::new();
         if words.is_empty() {
             let scope = self.scope;
-            let all = self.fixed.iter().chain(&self.context).filter(|i| scope.has(i));
+            let all = self.shared.catalog.items.iter().chain(&self.context).filter(|i| scope.has(i));
             let recents = self.recents.lock().unwrap_or_else(|e| e.into_inner());
             let boosted: Vec<(i32, Item)> = all.map(|i| (i.action.key().map_or(0, |k| recents.boost(&k)), i.clone())).collect();
             drop(recents);
@@ -612,7 +673,7 @@ impl Palette {
             let typed = query.trim().to_lowercase();
             let front_app = self.front.as_ref().map(|f| f.app_id.clone()).unwrap_or_default();
             let now = model::Now::new(Recents::now(), &typed, &front_app);
-            let open = sources::open_apps(self.context.iter().chain(self.fixed.iter()));
+            let open = sources::open_apps(self.context.iter().chain(self.shared.catalog.items.iter()));
             let ranker = self.ranker.lock().unwrap_or_else(|e| e.into_inner());
             let ranker = &*ranker;
             let mut rows: Vec<[f32; model::F]> = Vec::new();
@@ -626,11 +687,11 @@ impl Palette {
             let found = match self.scope {
                 Scope::Files => sources::ranked_with(&words, self.files.iter().chain(&self.copied), by_model),
                 Scope::Olo => {
-                    let all = self.fixed.iter().chain(&self.context).filter(|i| Scope::Olo.has(i)).chain(&self.menus).chain(&self.passwords).chain(&self.events).chain(&self.copied);
+                    let all = self.shared.catalog.items.iter().chain(&self.context).filter(|i| Scope::Olo.has(i)).chain(&self.menus).chain(&self.passwords).chain(&self.events).chain(&self.copied);
                     sources::ranked_with(&words, all, by_model)
                 }
-                Scope::Apps => sources::ranked_with(&words, self.fixed.iter().filter(|i| Scope::Apps.has(i)), by_model),
-                Scope::All => sources::ranked_with(&words, fork::everything(&self.fixed, &self.context, [&self.menus, &self.passwords, &self.events, &self.files], &self.copied), |found| {
+                Scope::Apps => sources::ranked_with(&words, self.shared.catalog.items.iter().filter(|i| Scope::Apps.has(i)), by_model),
+                Scope::All => sources::ranked_with(&words, fork::everything(&self.shared.catalog.items, &self.context, [&self.menus, &self.passwords, &self.events, &self.files], &self.copied), |found| {
                     fork::with_standing(found, words.len(), by_model(found))
                 }),
             };
@@ -646,11 +707,12 @@ impl Palette {
         }
         features.resize(scored.len(), None);
         self.features = features;
-        self.results = scored.into_iter().map(|(_, i)| i).collect();
-        self.selected = self.selected.min(self.results.len().saturating_sub(1));
-        if !self.results.get(self.selected).is_some_and(|i| i.enabled) {
-            self.selected = self.results.iter().position(|i| i.enabled).unwrap_or(0);
-        }
+        self.replace_results(scored.into_iter().map(|(_, i)| i).collect());
+    }
+
+    fn replace_results(&mut self, results: Vec<Item>) {
+        self.selected = self.selected.refreshed(&self.results, &results, &mut self.top);
+        self.results = results;
     }
 
     fn search_passwords(&mut self) {
@@ -670,7 +732,7 @@ impl Palette {
         }
         self.query_text = text;
         self.asked += 1;
-        self.selected = 0;
+        self.selected = Selection::First;
         self.top = 0;
         // Files are searched only while they're what's shown (a tap of
         // Ctrl); the rest is found here, as typed.
@@ -700,7 +762,7 @@ impl Palette {
             let _ = self.shared.workers.files.send((self.asked, rank::words(&self.query_text)));
         }
         self.query.update(cx, |f, cx| f.set_hint(scope.hint(), cx));
-        self.selected = 0;
+        self.selected = Selection::First;
         self.top = 0;
         self.refresh();
         cx.invalidate();
@@ -742,7 +804,8 @@ impl Palette {
 
     fn choose(&mut self, index: usize, cx: &mut Cx<Self>) {
         let Some(item) = self.results.get(index).cloned() else { return };
-        if !item.enabled || (item.kind == Kind::Password && self.password_version != self.shared.workers.search.current()) {
+        let version = self.shared.catalog.version;
+        if !item.enabled || !item.action.available(sources::current_otalk(version)) || (item.kind == Kind::Password && self.password_version != self.shared.workers.search.current()) {
             return;
         }
         if let Some(k) = item.action.key() {
@@ -768,7 +831,7 @@ impl Palette {
         }
         let front = self.front.as_ref().map(|f| f.id);
         self.stop_asking();
-        sources::perform(item.action, front, cx.close_window_seen());
+        sources::perform(item.action, front, version, cx.close_window_seen());
     }
 
     /// The model learns that result `index` was chosen: the choice noted,
@@ -826,18 +889,18 @@ impl Palette {
         if n == 0 {
             return;
         }
-        let mut i = self.selected as isize;
+        let mut i = match self.selected.index() {
+            Some(i) => (i as isize + by).rem_euclid(n as isize) as usize,
+            None if by < 0 => (self.top + ROWS).min(n) - 1,
+            None => self.top,
+        };
         for _ in 0..n {
-            i = (i + by).rem_euclid(n as isize);
-            if self.results[i as usize].enabled {
-                break;
+            if self.results[i].enabled {
+                self.selected = Selection::Row(i);
+                self.top = self.top.clamp((i + 1).saturating_sub(ROWS), i);
+                return;
             }
-        }
-        self.selected = i as usize;
-        if self.selected < self.top {
-            self.top = self.selected;
-        } else if self.selected >= self.top + ROWS {
-            self.top = self.selected + 1 - ROWS;
+            i = (i as isize + by.signum()).rem_euclid(n as isize) as usize;
         }
     }
 
@@ -851,8 +914,9 @@ impl Palette {
             return self.answer_key(e, cx);
         }
         if olo_kit_base::keys::shortcut("alternate").is_some_and(|s| olo_kit::keys::pressed(&s, k)) {
-            let i = self.selected;
-            self.reveal(i, cx);
+            if let Some(i) = self.selected.index() {
+                self.reveal(i, cx);
+            }
             return true;
         }
         if k.modifiers.modified() {
@@ -991,7 +1055,7 @@ impl Palette {
                     self.stop_asking();
                     self.query.update(cx, |f, cx| f.set_text("", cx));
                     self.query_text.clear();
-                    self.selected = 0;
+                    self.selected = Selection::First;
                     self.top = 0;
                     self.refresh();
                 }
@@ -1059,7 +1123,7 @@ impl Palette {
             // (The row the pointer comes over is chosen: only rows'
             // edges matter to it.)
             g.note_pointer_edge(r);
-            let is_selected = index == self.selected;
+            let is_selected = self.selected == Selection::Row(index);
             let (fg, dim) = if is_selected {
                 style::fill_rect(g, r, c(p.menu_selected_background));
                 (c(p.menu_selected_item_text), c(p.menu_selected_item_text).opacity(0.75))
@@ -1124,16 +1188,27 @@ impl Palette {
     }
 }
 
+// Each opening allocates its own front window snapshot. A late reply
+// belongs to that opening even when the user reopens over the same app.
+fn same_opening(front: Option<&Arc<WindowInfo>>, requested: &Arc<WindowInfo>) -> bool {
+    front.is_some_and(|window| Arc::ptr_eq(window, requested))
+}
+
 impl View for Palette {
     type Message = Msg;
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
-            Msg::Fixed(items) => {
-                self.fixed = items;
-                sources::label_windows(&mut self.context, &self.fixed);
+            Msg::Fixed(catalog) => {
+                if catalog.version != self.shared.catalog.version || catalog.version != generation() {
+                    return;
+                }
+                self.shared.catalog = catalog;
+                sources::label_windows(&mut self.context, &self.shared.catalog.items);
             }
-            Msg::Found(Found::Menus(items)) => self.menus = items,
+            Msg::Found(Found::Menus(requested, items, version)) if version == self.shared.catalog.version && version == generation() && same_opening(self.front.as_ref(), &requested) => {
+                self.menus = items;
+            }
             Msg::Found(Found::Files(n, items)) if n == self.asked => self.files = items,
             Msg::Found(Found::Passwords(n, version, items)) if n == self.asked && self.password_version == Some(version) && self.shared.workers.search.current() == Some(version) => {
                 self.passwords = items
@@ -1150,14 +1225,7 @@ impl View for Palette {
                 self.typed = Some((n, item));
             }
         }
-        let keep = self.results.get(self.selected).map(|i| i.action.clone());
         self.refresh();
-        // Keep what was selected selected as more results come.
-        if let Some(a) = keep
-            && let Some(i) = self.results.iter().position(|r| r.action == a)
-        {
-            self.selected = i;
-        }
         cx.invalidate();
     }
 
@@ -1175,6 +1243,20 @@ impl View for Palette {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        // The kit refreshes open windows when the switch changes. Remove
+        // old results before painting, even if a worker is still listing apps.
+        if self.shared.catalog.expire(generation()) {
+            self.menus.retain(|i| i.action.available(false));
+            self.refresh();
+            let proxy = olo_kit::proxy();
+            let front = self.front.clone();
+            let _ = std::thread::Builder::new().name("palette-relist".into()).spawn(move || {
+                proxy.send(sources::found_fixed());
+                if let Some(f) = front {
+                    proxy.send(sources::found_menus(f));
+                }
+            });
+        }
         let screen = cx.viewport_size();
         let scale = cx.scale_factor();
         let shown = self.results.len().min(ROWS);
@@ -1253,8 +1335,8 @@ impl View for Palette {
                     .h(list.size.height)
                     .moves_matter_at_edges()
                     .on_mouse_move(cx.listener(|p: &mut Self, e: &MouseMoveEvent, cx| {
-                        if let Some(index) = p.result_at(e.position, cx).filter(|i| *i != p.selected) {
-                            p.selected = index;
+                        if let Some(index) = p.result_at(e.position, cx).filter(|i| Selection::Row(*i) != p.selected) {
+                            p.selected = Selection::Row(index);
                             cx.invalidate();
                         }
                     }))
@@ -1391,8 +1473,7 @@ fn main() {
             }
         });
         let shared = Shared {
-            fixed: Arc::default(),
-            fixed_in: "",
+            catalog: Catalog::default(),
             recents: Arc::new(Mutex::new(Recents::load())),
             ranker: Arc::new(Mutex::new(model::Ranker::load())),
             tuning: Arc::default(),
@@ -1429,6 +1510,91 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn app(id: &str) -> Item {
+        let desktop = olo_xdg::desktop_entry::DesktopEntry { id: id.into(), ..Default::default() };
+        Item::new(Kind::Application, "Notes", Action::Launch(id.into(), Arc::new(desktop)))
+    }
+
+    #[test]
+    fn an_old_scan_cannot_restore_a_removed_launcher_after_otalk_is_reenabled() {
+        let mut saved = Catalog::default();
+        let pin = app("olo.otalk.0123456789abcdef01234567");
+        let ordinary = app("org.example.Notes");
+        assert!(saved.publish(vec![pin.clone(), ordinary.clone()], "en", 1, 1));
+        let mut open = saved.clone();
+        // The user disables OTalk and unregisters the pin before re-enabling it.
+        assert!(open.expire(2));
+        assert_eq!(open.items.len(), 1);
+        assert_eq!(open.items[0].action, ordinary.action);
+        assert!(!saved.publish(vec![ordinary.clone()], "en", 2, 3));
+        assert!(saved.needs_scan("en", 3));
+        assert!(saved.publish(vec![ordinary.clone()], "en", 3, 3));
+        assert!(!saved.publish(vec![pin], "en", 1, 3));
+        assert_eq!(saved.items[0].action, ordinary.action);
+        assert!(!saved.needs_scan("en", 3));
+        assert!(saved.needs_scan("de", 3));
+    }
+
+    #[test]
+    fn removing_otalk_keeps_the_chosen_launcher_and_scrolls_the_last_page_into_view() {
+        let pin = app("olo.otalk.0123456789abcdef01234567");
+        let same_name = [app("first"), app("second")];
+        let before = [pin.clone(), same_name[0].clone(), same_name[1].clone()];
+        let mut top = 0;
+        let kept = Selection::Row(1).refreshed(&before, &same_name, &mut top);
+        assert_eq!(kept.index(), Some(0));
+
+        let mut before = vec![pin; ROWS];
+        before.push(app("last"));
+        let after: Vec<_> = before.iter().filter(|item| item.action.available(false)).cloned().collect();
+        top = 1;
+        let kept = Selection::Row(ROWS).refreshed(&before, &after, &mut top);
+        assert_eq!((kept.index(), top), (Some(0), 0));
+        let restored = kept.refreshed(&after, &before, &mut top);
+        assert_eq!((restored.index(), top), (Some(ROWS), 1));
+        // The user can still scroll away from a selection.
+        top = 0;
+        assert_eq!(restored.refreshed(&before, &before, &mut top), restored);
+        assert_eq!(top, 0);
+    }
+
+    #[test]
+    fn return_waits_for_a_new_choice_if_the_previous_action_disappeared_or_became_disabled() {
+        let pin = app("olo.otalk.0123456789abcdef01234567");
+        let mut disabled = pin.clone();
+        disabled.enabled = false;
+        let next = [app("other")];
+        let mut top = 0;
+        let first = Selection::First.refreshed(&[], &[], &mut top);
+        let selected = first.refreshed(&[], std::slice::from_ref(&pin), &mut top);
+        assert_eq!(selected.index(), Some(0));
+        for replacement in [&next[..], std::slice::from_ref(&disabled), &[]] {
+            let cleared = selected.refreshed(std::slice::from_ref(&pin), replacement, &mut top);
+            assert_eq!(cleared.index(), None);
+            assert_eq!(cleared.refreshed(replacement, &next, &mut top).index(), None);
+        }
+        assert_eq!(Selection::First.refreshed(&[], &next, &mut top).index(), Some(0));
+    }
+
+    #[test]
+    fn delayed_menu_results_belong_only_to_the_opening_that_requested_them() {
+        let open = |id: u64| -> Arc<WindowInfo> {
+            Arc::new(
+                serde_json::from_value(serde_json::json!({
+                    "id":id, "app_id":"olo.otalk.0123456789abcdef01234567", "pid":42, "surface":id, "title":"Hours",
+                    "workspace":0, "minimized":false, "focused":true
+                }))
+                .unwrap(),
+            )
+        };
+        let request = open(7);
+        let current = request.clone();
+        assert!(same_opening(Some(&current), &request));
+        assert!(!same_opening(Some(&open(8)), &request));
+        assert!(!same_opening(Some(&open(7)), &request));
+        assert!(!same_opening(None, &request));
+    }
 
     /// A tap of Ctrl goes round the three, Olo's own first; each finds
     /// its own: Olo's apps, commands and settings, files, or other

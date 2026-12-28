@@ -1,5 +1,5 @@
 """The person who is asked, uses what they allowed and takes the keyboard
-back (keyboard_capture.rs)."""
+back, and who uses Olo Rescue (keyboard_capture.rs)."""
 
 import json
 import os
@@ -134,6 +134,35 @@ try:
         return int(session("run", f"OLO_CAPTURE_APP={kind}", app, "--ignored", "--exact",
                            "an_app_is_let_have_the_keyboard_and_rescue_takes_it_back", "--nocapture").split()[-1])
 
+    def rescue():
+        """The keys pressed: Olo Rescue's process, once it shows."""
+        press(CTRL, SHIFT, SUPER, BACKSPACE)
+        pid = until("Olo Rescue", lambda: next((pid for pid, name in request(type="layer_clients")["clients"] if name == "olo-rescue"), None))
+        node(pid, "Button", "Leave Rescue")
+        return pid
+
+    def rescue_is_on():
+        return request(type="power_status")["status"]["rescue"]
+
+    def rescues():
+        """The processes of Olo Rescue's that app_server has started and not
+        yet waited for."""
+        found = []
+        for pid in Path(f"/proc/{env['pid']}/task/{env['pid']}/children").read_text().split():
+            try:
+                if Path(f"/proc/{pid}/comm").read_text() == "olo-rescue\n":
+                    found.append(int(pid))
+            except (FileNotFoundError, ProcessLookupError):
+                pass
+        return found
+
+    def hold(pid):
+        """Stopped, every thread of it: one still running takes the next
+        signal."""
+        os.kill(pid, signal.SIGSTOP)
+        while any((thread / "stat").read_text().rsplit(")", 1)[1].split()[0] != "T" for thread in Path(f"/proc/{pid}/task").iterdir()):
+            os.sched_yield()
+
     def dialog():
         """The dialog, once keys go to it."""
         return window("the dialog", title=DIALOG, focused=True, settling=False)
@@ -167,6 +196,118 @@ try:
         window("the app in front", app_id=MACHINES, focused=True)
         press(SPACE)
         titled(MACHINES, "free 57 -57")
+        raise SystemExit
+
+    if case == "again":
+        # The first one is held, so that it is still there as Rescue is
+        # entered again, and ends then.
+        first = rescue()
+        hold(first)
+        ask(type="rescue", on=False)
+        until("Rescue's end", lambda: not rescue_is_on())
+        assert rescues() == [first]
+        press(CTRL, SHIFT, SUPER, BACKSPACE)
+        until("Rescue", rescue_is_on)
+        os.kill(first, signal.SIGCONT)
+        second = until("Olo Rescue again", lambda: next((pid for pid in rescues() if pid != first), None))
+        node(second, "Button", "Leave Rescue")
+        # As it ends with the screen locked, none is started: its shell would
+        # be a way past the lock.
+        hold(second)
+        ask(type="rescue", on=False)
+        until("Rescue's end", lambda: not rescue_is_on())
+        press(CTRL, SHIFT, SUPER, BACKSPACE)
+        ask(type="lock")
+        until("the lock", lambda: request(type="power_status")["status"]["locked"])
+        os.kill(second, signal.SIGCONT)
+        while second in rescues():
+            assert rescue_is_on()
+        # (app_server answers once it has done all that the end brought.)
+        assert rescue_is_on() and rescues() == []
+        raise SystemExit
+
+    if case == "processes":
+        # (Rescue lists every process of the person's, and End ends one: in
+        # here there are only this desktop's.)
+        assert os.getpid() == 1, "not in a PID namespace of its own"
+        olo_rescue = rescue()
+        name = "somebody-s-work"
+        (root / name).symlink_to("/usr/bin/python3")
+
+        def row():
+            return next((n for n in nodes(olo_rescue) if n["role"] == "Row" and n["name"].endswith(f"  {name}")), None)
+
+        def chosen():
+            return [n["name"] for n in nodes(olo_rescue) if n["role"] == "Row" and n["selected"]]
+
+        def buttons():
+            return [next(n["enabled"] for n in nodes(olo_rescue) if n["role"] == "Button" and n["name"] == which) for which in ("End", "Force End")]
+
+        def lit():
+            """Its row, once it is chosen. (It is clicked again where the
+            list changed its order meanwhile.)"""
+            at = row()
+            if at and not at["selected"]:
+                click(at)
+            return at and at["selected"]
+
+        def choose_it():
+            """A process of that name, chosen in the list."""
+            it = subprocess.Popen([root / name, "-I", "-c", "input()"], stdin=subprocess.PIPE)
+            until(f"“{name}” chosen", lit)
+            assert buttons() == [True, True]
+            return it
+
+        def quits(it):
+            it.communicate(b"\n")
+
+        # It quits by itself. Its neighbour in the list was chosen then, and
+        # End ended that one.
+        quits(choose_it())
+        until("its row's end", lambda: not row())
+        assert (chosen(), buttons()) == ([], [False, False])
+
+        # It quits while the button is down on its row, pressed once more. The
+        # release chose what had come to its place. (Not a double click: it
+        # is pressed further along than it was clicked. The keyboard goes to
+        # the next button once Rescue has read the press, or the release.)
+        def button(pressed):
+            synthetic({"type": "button", "button": 0x110, "pressed": pressed})
+
+        def tab(to):
+            press(TAB)
+            until(f"the keyboard on {to}", lambda: any(n.get("focused") and n.get("name") in to for n in nodes(olo_rescue)))
+
+        it = choose_it()
+        while True:
+            at = row()
+            synthetic({"type": "move", "x": at["x"] + at["width"] / 4, "y": at["y"] + at["height"] / 2})
+            button(True)
+            tab(["End"])
+            if row()["selected"]:
+                break
+            # (The list had changed its order meanwhile.)
+            button(False)
+            until(f"“{name}” chosen", lit)
+        quits(it)
+        until("its row's end", lambda: not row())
+        button(False)
+        tab(["Force End", "Leave Rescue"])
+        assert (chosen(), buttons()) == ([], [False, False])
+
+        # End comes before the list is read again: it says so, and the row
+        # goes at once. (Where the list was quicker, once more.)
+        def said(it):
+            return any(n.get("name") == f"{name} ({it.pid}) has already quit." for n in nodes(olo_rescue))
+
+        while True:
+            it = choose_it()
+            quits(it)
+            click(next(n for n in nodes(olo_rescue) if n["role"] == "Button" and n["name"] == "End"))
+            until("an answer, or its row's end", lambda: said(it) or not row())
+            if said(it):
+                break
+        assert (row(), chosen(), buttons()) == (None, [], [False, False])
         raise SystemExit
 
     # Return is held as the dialog opens over the app's window, and let go
@@ -225,14 +366,13 @@ try:
     titled(VIEWER, "captured ctrl-c")
 
     # Olo Rescue opens, and its button ends capture for both.
-    press(CTRL, SHIFT, SUPER, BACKSPACE)
-    rescue = until("Olo Rescue", lambda: next((pid for pid, name in request(type="layer_clients")["clients"] if name == "olo-rescue"), None))
-    node(rescue, "Status", "“Machines” and “Viewer” capture the keyboard")
+    olo_rescue = rescue()
+    node(olo_rescue, "Status", "“Machines” and “Viewer” capture the keyboard")
     titled(VIEWER, "free ctrl-c")
-    click(node(rescue, "Button", "End Keyboard Capture"))
-    node(rescue, "Status", "Keyboard capture has ended")
-    click(node(rescue, "Button", "Leave Rescue"))
-    until("Rescue's end", lambda: not request(type="power_status")["status"]["rescue"])
+    click(node(olo_rescue, "Button", "End Keyboard Capture"))
+    node(olo_rescue, "Status", "Keyboard capture has ended")
+    click(node(olo_rescue, "Button", "Leave Rescue"))
+    until("Rescue's end", lambda: not rescue_is_on())
     ask(type="activate", id=window("the first app", app_id=MACHINES)["id"])
     window("the first app in front", app_id=MACHINES, focused=True)
     assert states() == {MACHINES: "refused", VIEWER: "refused"}

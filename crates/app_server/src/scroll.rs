@@ -19,6 +19,58 @@ use smithay::{backend::input::AxisSource, input::pointer::AxisFrame};
 /// it to read them late.
 pub const CHROMIUM_FLINGS_WITHIN: Duration = Duration::from_millis(250);
 
+/// Carry the fraction of a Wayland wheel unit that did not fit in
+/// the last report. The two axes can turn independently.
+#[derive(Debug, Default)]
+pub(crate) struct WheelAxis {
+    speed: f64,
+    remainder: f64,
+    held: f64,
+    fifths: i32,
+    held_chromium: f64,
+}
+
+impl WheelAxis {
+    fn chromium(&mut self, value: f64, units: i32) -> (f64, i32) {
+        // Chromium uses two fifths of the wheel units. Round the
+        // running distance so two halves travel as far as a full turn.
+        let value = value * (48. / 120.);
+        if units == 0 {
+            return (value, 0);
+        }
+        let fifths = i64::from(units) * 2 + i64::from(self.fifths);
+        let sent = (fifths + 2 * fifths.signum()) / 5;
+        self.fifths = (fifths - 5 * sent) as i32;
+        if sent == 0 {
+            self.held_chromium += value;
+            return (0., 0);
+        }
+        (value + std::mem::take(&mut self.held_chromium), sent as i32)
+    }
+
+    pub(crate) fn scale(&mut self, value: f64, steps: Option<f64>, speed: f64) -> (f64, Option<f64>) {
+        let value = value * speed;
+        let Some(steps) = steps.filter(|&d| d != 0.) else { return (value, steps) };
+        // Start a new turn after reversing direction or changing speed.
+        let units = (speed * 120.).round().copysign(steps);
+        if self.speed != units {
+            *self = Self { speed: units, ..Default::default() };
+        }
+        // Multiply first so all 120 units of a notch add up exactly,
+        // even when the device splits it into uneven reports.
+        let scaled = steps * units.abs() + self.remainder;
+        let whole = (scaled / 120.).trunc();
+        self.remainder = scaled - whole * 120.;
+        // Wayland omits a zero value120. Send its companion axis
+        // distance with the next unit so it cannot scroll twice.
+        if whole == 0. {
+            self.held += value;
+            return (0., Some(0.));
+        }
+        (value + std::mem::take(&mut self.held), Some(whole))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Toolkit {
     /// Scrolls the values as given (the default).
@@ -86,11 +138,22 @@ fn maps(pid: i32, lib: &str) -> bool {
 
 /// `frame` as `toolkit` should get it, in a window `height` logical
 /// pixels high (what GTK 3 goes by).
-pub fn adjust(mut frame: AxisFrame, toolkit: Toolkit, height: Option<i32>) -> AxisFrame {
+pub fn adjust(frame: AxisFrame, toolkit: Toolkit, height: Option<i32>) -> AxisFrame {
+    adjust_for_surface(frame, toolkit, height, &mut Default::default())
+}
+
+pub(crate) fn adjust_for_surface(mut frame: AxisFrame, toolkit: Toolkit, height: Option<i32>, axes: &mut [WheelAxis; 2]) -> AxisFrame {
     let wheel = matches!(frame.source, Some(AxisSource::Wheel | AxisSource::WheelTilt));
     let scale = match (toolkit, wheel) {
         (Toolkit::AsGiven | Toolkit::Olo, _) => return frame,
-        (Toolkit::Chromium, true) => 48.0 / 120.0,
+        (Toolkit::Chromium, true) => {
+            let (h, v) = frame.v120.unwrap_or_default();
+            let (x, h) = axes[0].chromium(frame.axis.0, h);
+            let (y, v) = axes[1].chromium(frame.axis.1, v);
+            frame.axis = (x, y);
+            frame.v120 = frame.v120.map(|_| (h, v));
+            return frame;
+        }
         (Toolkit::Chromium, false) => 1.0 / 12.0,
         (Toolkit::Gtk4, true) => return frame,
         (Toolkit::Gtk4, false) => 1.0 / 2.5,
@@ -113,6 +176,100 @@ pub fn adjust(mut frame: AxisFrame, toolkit: Toolkit, height: Option<i32>) -> Ax
 mod tests {
     use super::*;
     use smithay::backend::input::{Axis, InputTime};
+
+    #[test]
+    fn high_resolution_reports_add_up_to_the_same_notch_at_every_speed() {
+        for (speed, count) in [(0.55, 8), (0.25, 12), (0.25, 120)] {
+            let mut axis = WheelAxis::default();
+            let mut step_sum = 0.;
+            let mut value_sum = 0.;
+            for _ in 0..count {
+                let (value, steps) = axis.scale(15. / count as f64, Some(120. / count as f64), speed);
+                assert_eq!(value == 0., steps == Some(0.));
+                step_sum += steps.unwrap();
+                value_sum += value;
+            }
+            assert_eq!(step_sum, (speed * 120.).round(), "{count} reports at {speed}");
+            assert!((value_sum - 15. * speed).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn uneven_reports_keep_their_axis_and_direction() {
+        let mut axis = WheelAxis::default();
+        for twentieths in 5..=80 {
+            let speed = twentieths as f32 * 0.05;
+            for direction in [-1., 1.] {
+                let steps = [1., 5., 13., 100., 1.];
+                for _ in 0..8 {
+                    let sent: f64 = steps.into_iter().map(|d| axis.scale(direction * d / 8., Some(direction * d), speed as f64).1.unwrap()).sum();
+                    assert_eq!(sent, direction * 6. * twentieths as f64);
+                }
+            }
+        }
+        assert_eq!(axis.scale(1., Some(1.), 0.25), (0., Some(0.)));
+        assert_eq!(axis.scale(-1., Some(-4.), 0.25), (-0.25, Some(-1.)));
+        assert_eq!(axis.scale(1., Some(2.), 0.25), (0., Some(0.)));
+        assert_eq!(axis.scale(15., Some(120.), 1.5), (22.5, Some(180.)));
+        assert_eq!(axis.scale(4., None, 0.5), (2., None));
+    }
+
+    #[test]
+    fn chromium_wheel_distance_is_independent_of_report_boundaries() {
+        let deliver = |axis: &mut WheelAxis, speed: f64, reports: &[i32]| {
+            let mut value = 0.;
+            let mut units = 0;
+            for &report in reports {
+                let (v, u) = axis.scale(report as f64 / 8., Some(report as f64), speed);
+                let (v, u) = axis.chromium(v, u.unwrap() as i32);
+                assert_eq!(v == 0., u == 0);
+                value += v;
+                units += u;
+            }
+            (value, units)
+        };
+        for sign in [-1, 1] {
+            let (mut split, mut single) = (WheelAxis::default(), WheelAxis::default());
+            for expected in [26, 27, 26, 27, 26] {
+                let (value, part) = deliver(&mut split, 0.55, &[45 * sign, 15 * sign, 60 * sign]);
+                let (angle, full) = deliver(&mut single, 0.55, &[120 * sign]);
+                assert_eq!(part, full);
+                assert_eq!(part, sign * expected);
+                assert!((value - angle).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn a_tiny_wheel_report_waits_for_its_own_direction() {
+        let mut axis = WheelAxis::default();
+        let mut send = |d: i32| {
+            let (value, units) = axis.scale(d as f64 / 8., Some(d as f64), 0.25);
+            axis.chromium(value, units.unwrap() as i32)
+        };
+        assert_eq!(send(4), (0., 0));
+        assert_eq!(send(0), (0., 0));
+        assert_eq!(send(4), (0.1, 1));
+        assert_eq!(send(4), (0., 0));
+        assert_eq!(send(-1), (0., 0));
+        assert_eq!(send(8), (0.1, 1));
+    }
+
+    #[test]
+    fn chromium_keeps_a_fraction_on_each_axis_until_the_next_report() {
+        let mut axes = [WheelAxis::default(), WheelAxis::default()];
+        let mut send = |axis: Axis, amount: f64| {
+            let index = usize::from(axis == Axis::Vertical);
+            let (value, steps) = axes[index].scale(amount / 8., Some(amount), 0.25);
+            let frame = AxisFrame::new(InputTime::now()).source(AxisSource::Wheel).value(axis, value).v120(axis, steps.unwrap() as i32);
+            let sent = adjust_for_surface(frame, Toolkit::Chromium, None, &mut axes);
+            (sent.axis, sent.v120.unwrap())
+        };
+        assert_eq!(send(Axis::Vertical, 4.), ((0., 0.), (0, 0)));
+        assert_eq!(send(Axis::Horizontal, -4.), ((0., 0.), (0, 0)));
+        assert_eq!(send(Axis::Vertical, 4.), ((0., 0.1), (0, 1)));
+        assert_eq!(send(Axis::Horizontal, -4.), ((-0.1, 0.), (-1, 0)));
+    }
 
     #[test]
     fn chromium_matches_olo() {

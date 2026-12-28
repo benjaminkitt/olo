@@ -1,0 +1,56 @@
+// @layer {"id":"sam-trails","name":"Kite Hollow","app":"sam","origin":"olo","version":11,"host":[1,1],"base":[1,11]}
+// @extend levels
+fn levels() -> List<Stage> for lines sam.levels, sam.kites {
+    base().with(kiteHollow())
+}
+// @add kite-hollow
+fn kiteHollow() -> Stage for line sam.kites {
+    Stage(title: "Kite Hollow", finish: 1320,
+        land: [dune(-20, 298, 340), dune(518, 298, 330), dune(1046, 298, 416)],
+        rings: [at(133, 273), at(200, 273), at(337, 141), at(393, 53), at(469, 98),
+            at(612, 272), at(712, 272), at(865, 141), at(921, 53), at(997, 98),
+            at(1140, 272), at(1225, 272)],
+        toast: [at(648, 273)],
+        patrols: [flyer(420, 236, 22), flyer(948, 236, 22)])
+}
+// @extend leap
+fn leap(course: Stage, pup: Dog) -> Num for lines sam.jump, sam.kites {
+    let lift = course.title == "Kite Hollow" && (abs(pup.x - 295) <= 35 || abs(pup.x - 823) <= 35)
+    if lift { base(course, pup) - 4.25 } else { base(course, pup) }
+}
+// @after scenery
+if course.title == "Kite Hollow" {
+    for x in [295, 823] {
+        Sprite(image: "kite", x: x - 35, y: 258, w: 70, h: 40,
+            pixels: [
+                "......00......",
+                ".....0110.....",
+                "....011220....",
+                "...01112220...",
+                "....033330....",
+                ".....0330.....",
+                "......00......",
+                ".111110022222.",
+                "00000000000000"
+            ],
+            palette: [#153c5c, #5ee2ec, #ffc33d, #e9693b],
+            id: "kite-{x}", name: "Lift kite") for line sam.kites
+    }
+}
+// @spec
+- In Kite Hollow, jump at either kite for extra lift. Follow the high ring arcs over the two wide gaps. {sam.kites}
+// @checks
+check sam.kites "Both kites carry Sam across the wide gaps." {
+    press("4")
+    expect screen.has("Kite Hollow")
+    expect screen.has("Lift kite")
+    hold("Right", 912ms)
+    press("Space")
+    hold("Right", 2112ms)
+    expect screen.text("Hearts") == "3"
+    press("Space")
+    hold("Right", 2208ms)
+    wait(1500ms)
+    expect screen.has("You won!")
+    expect screen.text("Hearts") == "3"
+}

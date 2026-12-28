@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "quiz",
+  "publisher": "olo",
+  "version": 3,
+  "host": [1, 1],
+  "entry": "app.otalk",
+  "name": "Quiz",
+  "icon": "otalk-cards",
+  "operations": [],
+  "access": []
+}

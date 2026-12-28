@@ -83,6 +83,11 @@ impl Bar {
         took.recv_timeout(DRAWN_GUARD).unwrap();
     }
 
+    fn active(&self, active: bool) {
+        self.window.with(move |cx| cx.headless_active(active));
+        until_drawn(&self.window, "Deskbar's keyboard focus to change", move |_, cx| cx.is_window_active() == active);
+    }
+
     /// What the tip showing is of, where tips wait for `wait`. (One the
     /// last move asked for is due before this timer, and the display opens
     /// it before it answers this.)
@@ -174,39 +179,133 @@ fn an_application_let_go_in_its_own_place_moves_on_no_workspace() {
     }
 }
 
-/// An app_server of the test's own hears what a click asks for, in a
-/// program of the test's own.
 #[test]
-fn a_drag_back_to_its_own_row_is_not_a_click() {
+fn losing_the_keyboard_cancels_an_application_drag() {
+    let bar = Bar::open(Spot::TopRight);
+    let to = by(bar.at("Gamma"), 0.0, 4.0);
+    bar.hold("Alpha", &[to]);
+    bar.active(true);
+    bar.active(false);
+    bar.release(to);
+    assert_eq!(bar.names(), ["Alpha", "Beta", "Gamma", "Delta"]);
+}
+
+#[test]
+fn locking_before_the_keyboard_arrives_cancels_a_drag() {
+    let bar = Bar::open(Spot::TopRight);
+    let mut hub = Hub {
+        power: Default::default(),
+        ending: Default::default(),
+        power_act: Default::default(),
+        model: bar.model.clone(),
+        bars: vec![(None, bar.window.clone())],
+        approve: None,
+        seconds: mpsc::channel().0,
+        inbox_timer: None,
+    };
+    let mut looper = olo_kit::app_kit::Looper::new("Deskbar");
+    let to = by(bar.at("Gamma"), 0.0, 4.0);
+    bar.hold("Alpha", &[to]);
+    // The lock took the keyboard before Deskbar got it, so it never hears a leave.
+    for locked in [true, false] {
+        let power = Msg::Power(olo_protocol::PowerStatus { locked, ..Default::default() });
+        hub.message(Box::new(power), &mut olo_kit::AppCx::on(&mut looper));
+    }
+    bar.release(to);
+    assert_eq!(bar.names(), ["Alpha", "Beta", "Gamma", "Delta"]);
+}
+
+/// A private app_server hears what the test's clicks and drags ask for.
+fn bar_requests(test: &str) -> Option<mpsc::Receiver<Request>> {
     let dir = tempfile::tempdir().unwrap();
-    let ran = own_program_with("drag_test::a_drag_back_to_its_own_row_is_not_a_click", |program| {
+    let ran = own_program_with(test, |program| {
         program.env(olo_protocol::SOCKET_ENV, dir.path().join("server"));
     });
     if ran.is_some() {
-        return;
+        return None;
     }
     let server = UnixListener::bind(std::env::var_os(olo_protocol::SOCKET_ENV).unwrap()).unwrap();
-    let (tx, shown) = std::sync::mpsc::channel();
+    let (tx, requests) = mpsc::channel();
     std::thread::spawn(move || {
         for client in server.incoming() {
             let mut line = String::new();
             let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(client.unwrap()), &mut line);
-            if let Ok(Request::ActivateAll { ids }) = serde_json::from_str(&line) {
-                let _ = tx.send(ids);
+            if let Ok(request @ (Request::ActivateAll { .. } | Request::PagerAction { .. })) = serde_json::from_str(&line) {
+                let _ = tx.send(request);
             }
         }
     });
+    Some(requests)
+}
+
+#[test]
+fn a_drag_back_to_its_own_row_is_not_a_click() {
+    let Some(shown) = bar_requests("drag_test::a_drag_back_to_its_own_row_is_not_a_click") else { return };
     let bar = Bar::open(Spot::TopRight);
     let [alpha, beta] = ["test.alpha", "test.beta"].map(|app| bar.model.read().windows.iter().find(|w| w.app_id == app).unwrap().id);
     let (own, away) = (by(bar.at("Alpha"), 0.0, 2.0), bar.at("Gamma"));
     bar.hold("Alpha", &[away, own]);
     bar.release(own);
-    // One request for each click after it, and none for the drag.
+    // A lock can swallow the release entirely. The next click on the
+    // same row must send exactly one request.
+    bar.hold("Alpha", &[away]);
+    bar.active(true);
+    bar.active(false);
+    let activation = || match shown.recv_timeout(DRAWN_GUARD).unwrap() {
+        Request::ActivateAll { ids } => ids,
+        other => panic!("expected ActivateAll, got {other:?}"),
+    };
+    // One request for each click after it, and none for either drag.
     for (app, window) in [("Alpha", alpha), ("Beta", beta)] {
         bar.hold(app, &[]);
         bar.release(bar.at(app));
-        assert_eq!(shown.recv_timeout(DRAWN_GUARD).unwrap(), [window]);
+        assert_eq!(activation(), [window]);
     }
+    let at = bar.at("Alpha");
+    drawn(&bar.window, move |cx| cx.click_at(at));
+    assert_eq!(activation(), [alpha]);
+}
+
+#[test]
+fn losing_the_keyboard_cancels_a_pager_drag() {
+    use olo_protocol::deskbar::{Measure, Widget};
+    let Some(requests) = bar_requests("drag_test::losing_the_keyboard_cancels_a_pager_drag") else { return };
+    let bar = Bar::open(Spot::TopRight);
+    {
+        let mut d = bar.model.read();
+        d.workspace = (0, 2);
+        d.live.widgets = vec![Widget::new(7, Measure::WorkspacePager)];
+        let panel = serde_json::json!({
+            "name": "DSI-1", "make": "", "model": "", "physical_size_mm": [0, 0], "modes": [],
+            "current_mode": {"width": 640, "height": 480, "refresh": 60000}, "scale": 1.0, "position": [0, 0], "main": true
+        });
+        d.outputs = vec![serde_json::from_value(panel).unwrap()];
+        let frame = olo_protocol::Frame { x: 0, y: 0, width: 640, height: 480 };
+        let windows = vec![olo_protocol::WorkspaceMapWindow { id: 71, workspace: 0, frame, all_workspaces: false }];
+        d.maps.insert("DSI-1".into(), pager::Map { revision: 1, windows, cache: Default::default() });
+    }
+    bar.window.with(|cx| cx.refresh());
+    let [from, to] = drawn(&bar.window, |cx| {
+        let nodes = agent::tree(cx).nodes;
+        [0, 1].map(|i| {
+            let value = format!("pager:7:DSI-1:{i}");
+            let cell = nodes.iter().find(|n| n.value.as_ref() == Some(&value)).unwrap();
+            point(px(cell.x + cell.width / 2.0), px(cell.y + cell.height / 2.0))
+        })
+    });
+    bar.press(from, &[to]);
+    bar.active(true);
+    bar.active(false);
+    bar.release(to);
+    // The pager sends requests in order. The first must be the next click.
+    bar.press(to, &[]);
+    bar.release(to);
+    let first = requests.recv_timeout(DRAWN_GUARD).unwrap();
+    assert!(matches!(first, Request::PagerAction { index: 1, window: None, .. }), "{first:?}");
+    bar.press(from, &[to]);
+    bar.active(true);
+    bar.release(to);
+    assert!(matches!(requests.recv_timeout(DRAWN_GUARD).unwrap(), Request::PagerAction { index: 1, window: Some(71), .. }));
 }
 
 #[test]
@@ -255,7 +354,7 @@ fn a_tip_waiting_as_a_drag_begins_never_opens() {
     for (from, step) in ways {
         bar.press(from, &[by(from, 0.0, step)]);
         assert!(bar.tip(WAIT).is_some());
-        bar.release(from);
+        bar.release(by(from, 0.0, step));
         bar.move_to(bar.at("Beta"), None);
     }
     tip::set_delay(olo_protocol::TIP_DELAY_MS);

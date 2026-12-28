@@ -1,0 +1,275 @@
+# numbers
+fn min(a: N, b: N) -> N | Smaller value (accepts more than two arguments)
+fn max(a: N, b: N) -> N | Larger value (accepts more than two arguments)
+fn clamp(x: N, from: N, to: N) -> N | `x` clamped to `[from, to]`
+fn abs(x: N) -> N | Absolute value
+fn sign(x: N) -> N | `-1`, `0`, or `1`
+fn round(x: Num) -> Int | Nearest integer
+fn floor(x: Num) -> Int | Largest integer <= `x`
+fn ceil(x: Num) -> Int | Smallest integer >= `x`
+fn sqrt(x: Num) -> Num | Square root
+fn pow(x: Num, by: Num) -> Num | `x` raised to `by`
+fn exp(x: Num) -> Num | `e` raised to `x`
+fn log(x: Num) -> Num | Natural logarithm
+fn sin(x: Num) -> Num | Sine (angle in radians)
+fn cos(x: Num) -> Num | Cosine (angle in radians)
+fn tan(x: Num) -> Num | Tangent (angle in radians)
+fn atan2(y: Num, x: Num) -> Num | Angle in radians for `(x, y)`
+fn mix(a: Num, b: Num, share: Num) -> Num | Linear interpolation from `a` (at `0`) to `b` (at `1`)
+fn pi() -> Num | `3.14159...`
+fn calculate_expression(expression: Text, degrees: Bool) -> Text | Evaluate a DeskCalc expression of up to 4,096 UTF-8 bytes. Use `true` for degrees or `false` for radians. Returns the formatted result or empty text on error.
+fn expression_error(expression: Text, degrees: Bool) -> Text | Return the DeskCalc error message for this expression, or empty text if it is valid.
+fn plural(count: Int, one: Text, many: Text = "") -> Text | Formats count with singular or plural noun (`plural(3, "row")` is `"3 rows"`); pass `many` for irregular plurals
+Int.and(other: Int) -> Int | Bitwise AND (`12.and(10)` is `8`)
+Int.or(other: Int) -> Int | Bitwise OR
+Int.xor(other: Int) -> Int | Bitwise XOR
+Int.shifted(by: Int) -> Int | Bitwise shift left (or right if `by` is negative)
+Int.written(base: Int) -> Text | Format integer in base 2 to 36 (`255.written(16)` is `"ff"`)
+Int.words -> Text | Spelled out in English up to 12 ("five"), then digits
+Num.round() -> Int | Nearest integer
+Num.floor() -> Int | Largest integer <= value
+Num.ceil() -> Int | Smallest integer >= value
+Num.fixed(digits: Int) -> Text | Formatted with fixed decimal places (`2.5.fixed(2)` is `"2.50"`)
+
+# texts
+Text.count -> Int | Character count
+Text.is_empty -> Bool | True if empty
+Text.upper -> Text | Uppercase copy
+Text.lower -> Text | Lowercase copy
+Text.capitalized -> Text | Copy with the first letter capitalized
+Text.trim() -> Text | Copy with leading and trailing whitespace removed
+Text.lines -> List<Text> | Split into lines
+Text.chars -> List<Text> | Split into single-character strings
+Text.split(by: Text) -> List<Text> | Split on every occurrence of `by`
+Text.contains(part: Text) -> Bool | Case-sensitive substring check (call `.lower` on both to ignore case)
+Text.starts_with(part: Text) -> Bool | True if the string starts with `part`
+Text.ends_with(part: Text) -> Bool | True if the string ends with `part`
+Text.index_of(part: Text) -> Int? | Index of the first match, or `none`
+Text.replace(old: Text, with: Text) -> Text | Replace every occurrence of `old` with `with`
+Text.slice(from: Int, to: Int) -> Text | Substring from index `from` up to (not including) `to`
+Text.take(count: Int) -> Text | First `count` characters
+Text.drop(count: Int) -> Text | String without the first `count` characters
+Text.repeated(times: Int) -> Text | String repeated `times` times
+Text.pad(width: Int, with: Text = " ") -> Text | Left-pad to `width` (`"7".pad(2, with: "0")` is `"07"`)
+Text.int -> Int? | Parse as integer, or `none`
+Text.int_in(base: Int) -> Int? | Parse as integer in base 2 to 36 (`"ff".int_in(16)` is `255`)
+Text.num -> Num? | Parse as number, or `none`
+Text.from_html(as_is: Bool = false) -> Text | Decode HTML entities (`&amp;` to `"&"`, `&#233;` to `"é"`) and collapse whitespace unless `as_is` is true; leaves HTML tags intact
+Text.to_address -> Text | URL-encode text (`"é & b"` becomes `%C3%A9%20%26%20b`) for query parameters
+Text.from_address -> Text | Decode URL-encoded text (`%C3%A9` becomes `"é"`)
+Text.csv -> List<List<Text>> | Parse CSV/TSV rows, auto-detecting comma, semicolon, or tab delimiters from the first line
+fn csv_text(rows: List<List<Text>>, by: Text = ",") -> Text | Serialize table rows as CSV text
+Text.json -> Json | Parse JSON; accessing missing keys returns an empty `Json` node
+
+# lists
+List<T>.count -> Int | Number of items
+List<T>.count(where: (T) -> Bool) -> Int | Number of items matching the predicate
+List<T>.is_empty -> Bool | True if empty
+List<T>.first -> T? | First item, or `none`
+List<T>.last -> T? | Last item, or `none`
+List<T>.get(at: Int) -> T? | Item at index `at`, or `none` (`list[i]` stops the app on out-of-bounds)
+List<T>.contains(item: T) -> Bool | True if `item` is in the list
+List<T>.index_of(item: T) -> Int? | First index of `item`, or `none`
+List<T>.map(change: (T) -> U) -> List<U> | New list transforming each item
+List<T>.flat_map(change: (T) -> List<U>) -> List<U> | Map each item to a list and flatten the result
+List<T>.filter(keep: (T) -> Bool) -> List<T> | Items matching the predicate
+List<T>.find(test: (T) -> Bool) -> T? | First matching item, or `none`
+List<T>.position(test: (T) -> Bool) -> Int? | Index of the first matching item, or `none`
+List<T>.any(test: (T) -> Bool) -> Bool | True if at least one item matches
+List<T>.all(test: (T) -> Bool) -> Bool | True if every item matches
+List<K>.sorted() -> List<K> | Sorted ascending
+List<T>.sorted(by: (T) -> K) -> List<T> | Sorted by key (use `-x` or `.reversed()` for descending, or a tuple/list like `[a.day, a.name]` for tie-breaking)
+List<T>.reversed() -> List<T> | Reversed copy
+List<K>.min -> K? | Smallest item, or `none`
+List<K>.max -> K? | Largest item, or `none`
+List<T>.min(by: (T) -> K) -> T? | Item with the smallest key, or `none`
+List<T>.max(by: (T) -> K) -> T? | Item with the largest key, or `none`
+List<N>.sum -> N | Sum of all elements
+List<T>.sum(of: (T) -> N) -> N | Sum of a numeric field across all items
+List<T>.join(with: Text = "") -> Text | Join items into a string separated by `with`
+List<T>.take(count: Int) -> List<T> | First `count` items
+List<T>.drop(count: Int) -> List<T> | All items after the first `count`
+List<T>.slice(from: Int, to: Int) -> List<T> | Sublist from `from` up to (not including) `to`
+List<T>.unique() -> List<T> | Copy with duplicates removed
+List<T>.chunks(of: Int) -> List<List<T>> | Split into sublists of size `of`
+List<T>.group(by: (T) -> K) -> Map<K, List<T>> | Group items by key, preserving first-seen key order
+List<T>.reduce(start: U, step: (U, T) -> U) -> U | Fold the list into a single value starting from `start`
+List<T>.with(item: T) -> List<T> | New list with `item` appended
+mut List<T>.add(item: T) | Append `item` in place
+mut List<T>.add_all(items: List<T>) | Append all `items` in place
+mut List<T>.insert(item: T, at: Int) | Insert `item` at index `at`
+mut List<T>.remove(at: Int) -> T | Remove and return the item at index `at`
+mut List<T>.remove_all(where: (T) -> Bool) | Remove all matching items in place
+mut List<T>.pop() -> T? | Remove and return the last item, or `none`
+mut List<T>.clear() | Remove all items
+mut List<T>.move(from: Int, to: Int) | Move item from index `from` to index `to`
+fn filled(count: Int, with: T) -> List<T> | Create a list containing `count` copies of `with`
+
+# maps
+Map<K, V>.count -> Int | Number of entries
+Map<K, V>.is_empty -> Bool | True if empty
+Map<K, V>.keys -> List<K> | Keys in insertion order
+Map<K, V>.values -> List<V> | Values in insertion order
+Map<K, V>.filter(keep: (K, V) -> Bool) -> Map<K, V> | New map keeping only matching entries
+Map<K, V>.contains(key: K) -> Bool | True if `key` exists (`map[key]` returns the value or `none`)
+mut Map<K, V>.remove(key: K) | Delete entry for `key`
+mut Map<K, V>.clear() | Remove all entries
+
+# time
+fn wake_time() -> Time | Last time the worker sampled the clock for input or a timer. A late wake can put it ahead of `now()`. Checks use `now()`.
+fn now(every: Duration = 1s) -> Time | Current timestamp; views calling it redraw on the given interval
+fn today() -> Date | Current local date
+fn date(year: Int, month: Int, day: Int) -> Date | Construct a `Date`
+fn time(on: Date, hour: Int = 0, minute: Int = 0) -> Time | Construct a `Time` on a date
+Time.date -> Date | Calendar date
+Time.hour -> Int | Hour (`0` to `23`)
+Time.minute -> Int | Minute (`0` to `59`)
+Time.second -> Int | Second (`0` to `59`)
+Time.clock -> Text | Formatted time like `"9:20"`
+Time.show(format: Text, in: Text = "") -> Text | Format with strftime tokens (`"%A %-d %B"` gives `"Sunday 20 December"`; supports `%a`, `%b`, `%m`, `%Y`, `%H`, `%M`, `%S`, `%j`) and optional IANA timezone `in` (such as `"Asia/Tokyo"`)
+Time.iso -> Text | UTC ISO-8601 timestamp (`"2026-12-20T09:20:00Z"`)
+Time.ago -> Text | Relative time string ("3 minutes ago", "yesterday", "in 2 hours")
+Date.year -> Int | Four-digit year (like `2026`)
+Date.month -> Int | Month (`1` to `12`)
+Date.day -> Int | Day of month (`1` to `31`)
+Date.weekday -> Int | Day of week (`1` for Monday through `7` for Sunday)
+Date.week -> Int | ISO week number
+Date.start -> Time | Midnight at the start of this date
+Date.end -> Time | Midnight at the start of the next date
+Date.at(hour: Int, minute: Int = 0) -> Time | Timestamp on this date (`today().at(14, 30)`)
+Date.month_start -> Date | First day of the month
+Date.days_in_month -> Int | Number of days in the month (`28` to `31`)
+Date.plus(days: Int = 0, weeks: Int = 0, months: Int = 0, years: Int = 0) -> Date | Offset date (pass negative values to go backward)
+Date.days_until(other: Date) -> Int | Signed day count from this date to `other`
+Date.show(format: Text) -> Text | Format date with strftime tokens (`"%a %-d %b"` gives `"Sun 20 Dec"`)
+Date.iso -> Text | ISO-8601 date (`"2026-12-20"`)
+Duration.days -> Num | Length in days
+Duration.hours -> Num | Length in hours
+Duration.minutes -> Num | Length in minutes
+Duration.seconds -> Num | Length in seconds
+Duration.show() -> Text | Human-readable duration (`"1 h 20 min"`)
+Duration.words -> Text | Spelled-out duration (`"two weeks"`, `"20 minutes"`)
+Duration.clock -> Text | Media/timer clock format (`"3:07"`, `"1:02:45"`)
+fn read_time(text: Text) -> Time? | Parse ISO-8601 or RFC-2822 timestamp (`"2026-12-20T09:20:00Z"`, `"Sun, 20 Dec 2026 09:20:00 GMT"`)
+fn read_date(text: Text) -> Date? | Parse ISO-8601 date (`"2026-12-20"`)
+
+# colors
+fn rgb(red: Num, green: Num, blue: Num, alpha: Num = 1) -> Color | Color from RGB components (`0` to `1`)
+fn hsl(hue: Num, saturation: Num, light: Num, alpha: Num = 1) -> Color | Color from HSL (`hue` 0 to 360; others 0 to 1)
+Color.alpha(alpha: Num) -> Color | Copy with opacity `alpha` (`0` transparent to `1` opaque)
+Color.mix(other: Color, share: Num) -> Color | Blend toward `other` by `share` (`0` to `1`)
+Color.hue -> Num | Hue angle (`0` to `360`)
+Color.strong -> Num | Saturation (`0` gray to `1` vivid)
+Color.bright -> Num | Lightness (`0` black to `1` white)
+Color.hex -> Text | Hex string (`"#ff8800"`)
+fn read_color(text: Text) -> Color? | Parse a hex color string (`"#ff8800"`)
+# files
+action choose_files() | Open the file picker. The app receives read access to the selected files in `on drop(files)`. Cancel delivers an empty list.
+File.name -> Text | File name without parent path
+task read_text(file: File) -> Text? | Read file contents as UTF-8 text, or `none` if binary or unreadable
+task choose_place(name: Text) -> File? | Suggest `name` in the Save dialog. Returns a writable file or `none` if cancelled.
+task save_text(text: Text, to: File) -> Text? | Write text to a file the user has approved. Returns an error message on failure and `none` on success.
+task browse_folder(cursor: Text) -> Text | Ask for a folder with an empty cursor, or continue from a cursor the desktop returned. Read the JSON reply with `from_text`.
+task folder_usage(cursor: Text) -> Text | Ask for a folder with an empty cursor, or use a desktop cursor to get a JSON summary of disk usage.
+task file_action(item: Text, command: Text) -> Text | Ask the desktop to perform a command on an item it returned. Read the JSON reply with `from_text`.
+task activity_snapshot() -> Text | Ask the desktop for a JSON snapshot of system activity.
+task capture_screen(window: Bool, border: Bool, pointer: Bool, delay: Int) -> Text | Ask the desktop to capture a window or the screen after a delay of 0 to 30 seconds. Read the JSON reply with `from_text`.
+
+# theme
+theme.dark -> Bool | True when dark mode is active
+theme.text -> Color | Primary text color
+theme.text2 -> Color | Secondary text color
+theme.text3 -> Color | Muted/tertiary text color
+theme.accent -> Color | Desktop accent color (primary buttons and highlights)
+theme.on_accent -> Color | Text color over `theme.accent`
+theme.pane -> Color | Window background color
+theme.raised -> Color | Elevated surface color (cards and buttons)
+theme.sunken -> Color | Recessed surface color (text inputs)
+theme.side -> Color | Sidebar background color (applied automatically to `side: true` elements)
+theme.line -> Color | Divider and border color
+theme.hover -> Color | Hover highlight color
+theme.chosen -> Color | Selected item background color
+theme.good -> Color | Green status color
+theme.warn -> Color | Amber warning color
+theme.bad -> Color | Red error/danger color
+theme.scroll_bar -> Num | Reserved scrollbar width in points (`0` for overlay scrollbars), useful for aligning headers above scrolled lists
+
+# the window
+window.width -> Num | Current inner width of this window in points
+window.height -> Num | Current inner height of this window in points
+
+# chance
+action random.int(from: Int, to: Int) -> Int | Random integer in `[from, to]` (inclusive)
+action random.num(from: Num, to: Num) -> Num | Random float in `[from, to]`
+action random.chance(share: Num) -> Bool | Returns `true` with probability `share` (`0.25` is 25%)
+action random.pick(list: List<T>) -> T? | Random element from `list`, or `none` if empty
+action random.shuffled(list: List<T>) -> List<T> | Shuffled copy of `list`
+
+# keys
+fn keys.down(key: Text) -> Bool | True while `key` is held down (`keys.down("Left")`)
+fn keys.shown(keys: Text) -> Text | Format a shortcut for the user's primary modifier (`keys.shown("Ctrl+K")` returns `"Ctrl+K"` or `"⌘K"`); menus format automatically
+
+# data from elsewhere
+fn to_text(value: T) -> Text | Encode a value as text for storage or sharing
+fn from_text(text: Text) -> T? | Deserialize text into the target type (`let d: Note? = from_text(t)`), filling new fields with defaults or returning `none` on mismatch
+Json.text -> Text? | String value, or `none`
+Json.num -> Num? | Numeric value, or `none`
+Json.int -> Int? | Integer value, or `none`
+Json.bool -> Bool? | Boolean value, or `none`
+Json.list -> List<Json> | Array items (empty list if not an array)
+Json.keys -> List<Text> | Object keys
+Json.exists -> Bool | True if this JSON node exists
+
+# waiting
+task wait(time: Duration) | Pause the task for `time`
+# telling you things
+action tone(wave: Text, from: Num, to: Num, length: Duration, volume: Num, delay: Duration = 0ms) | Play a short sine, triangle, square, noise or reed sound in the foreground window. Use 35 to 8,000 Hz, a length of 1 to 1,200 ms, volume from 0 to 1 and a delay of 0 to 1,200 ms. An event can request up to 16 voices.
+action quiet() | Stop the window’s playing and delayed sounds and discard any queued earlier in this event.
+action notify(text: Text, because: Text = "") | needs notices | Post an Olo notification
+action copy(text: Text) | needs clipboard | Copy plain text to the clipboard
+action clipboard.put(clip: Clip) | needs clipboard | Copy a text clip to the clipboard. The host rejects other formats.
+
+# checks
+check press(key: Text, times: Int = 1) | Press a key (`press("Space")`, `press("Ctrl+Z")`)
+check hold(key: Text, for: Duration) | Hold a key down for `for`
+check type(text: Text) | Type text into the focused element
+check click(name: Text, at: Int = 1, holding: Text = "") | Click an element by accessible name (`at` selects the Nth match; `holding: "Ctrl"` holds a modifier)
+check double_click(name: Text, at: Int = 1) | Double-click an element by name
+check fill(name: Text, with: Text) | Replace the text in a named field
+check wait(time: Duration) | Advance the simulated clock by `time`
+check about_app() | Choose About from the first menu (`on about`)
+check leave() | Defocus the app window (`on blur`)
+check come_back() | Refocus the app window
+check restart() | Close and reopen the app
+check resize(width: Num, height: Num) | Resize the app window
+check dark(is: Bool = true) | Switch between dark and light themes
+check set_time(to: Time) | Jump the simulated clock to `to`
+check note(text: Text) | Label a step in a check
+check clipboard.now() -> Clip | Current clipboard contents
+check clipboard.fill(clip: Clip) | Seed the clipboard as if copied from another app before `press("Ctrl+V")`
+check put_file(path: Text, text: Text = "") | Add a text file to the isolated check profile
+check drop_files(paths: List<Text>) | Drop files from the check profile onto the window
+check opens_file(path: Text) | Simulate another app opening `path` with this app (`on open_file`)
+check choose_next(paths: List<Text>) | Choose paths for the next Open or Save dialog
+check files.has(path: Text) -> Bool | True if `path` exists in the check's files
+check files.text(path: Text) -> Text? | UTF-8 text of `path`, or `none`
+check screen.has(name: Text) -> Bool | True if any visible element matches `name` or text (case-sensitive)
+check screen.count(name: Text) -> Int | Count of elements with exact name `name`
+check screen.value(name: Text) -> Text? | Accessible value or text of `name`, or `none`
+check screen.text(name: Text) -> Text | Accessible value or text of `name`, or empty string if missing
+check screen.number(name: Text) -> Num? | First number parsed from `name`'s text, or `none`
+check screen.names(role: Text = "") -> List<Text> | Element names in top-to-bottom order, optionally filtered by `role` (like `"button"`)
+check screen.checked(name: Text) -> Bool | True if checkbox, switch, or choice `name` is checked/selected
+check notices.count(text: Text = "") -> Int | Count of notifications posted during the check
+check sounds.count() -> Int | Count the tones requested during this check. Checks run silently.
+check offers.asked(name: Text) -> Int | Count of calls to another app's offered action (`offers.asked("Hours.openEntry")`)
+check offers.value(name: Text) -> Json | Current value returned by one of this app's `offer fn`s
+check offers.use(name: Text, with: List<Text> = []) | Invoke one of this app's offered actions as another app would (pass `File` args as paths like `drop_files`)
+
+# views
+window.narrow -> Bool | The window is less than 440 points wide.
+window.short -> Bool | The window is less than 340 points tall.
+window.compact -> Bool | The window is both less than 720 points wide and less than 340 points tall.
+window.wide -> Bool | The window is at least 720 points wide.
+window.shallow -> Bool | The window is less than 245 points tall.
+window.roomy -> Bool | The window is at least 630 points wide.

@@ -1,7 +1,7 @@
-//! Screen Saver: R5's two tabs. Fade: when the saver starts, when the
-//! screen turns off, and the corners that start it at once or
-//! hold it off. Modules: the R5 modules with a live preview in a little
-//! monitor, their settings, and Test.
+//! Screen Saver: R5's two tabs. Fade: when the saver starts, when it locks
+//! the screen, when the screen turns off, and the corners that start it at
+//! once or hold it off. Modules: the R5 modules with a live preview in a
+//! little monitor, their settings, and Test.
 
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
@@ -47,29 +47,73 @@ fn state_of(v: &mut PanelView) -> Option<&mut State> {
 /// The minutes the sliders step through.
 const MINUTES: &[u32] = &[1, 2, 3, 4, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180];
 
-/// A slider over [`MINUTES`] (the nearest step to `value`).
-pub fn minutes_slider(ui: &mut Ui, id: &str, label: &str, value: u32, set: impl Fn(&mut Settings, u32) + 'static) {
-    steps_slider(ui, id, label, MINUTES.to_vec(), (value, value), set);
+/// The seconds from the saver's start to the lock that the slider steps
+/// through.
+const LOCK_DELAYS: &[u32] = &[0, 5, 10, 30, 60, 2 * 60, 5 * 60, 10 * 60, 15 * 60, 30 * 60, 60 * 60, 2 * 60 * 60, 3 * 60 * 60];
+
+/// A slider over [`MINUTES`].
+fn minutes_slider(ui: &mut Ui, id: &str, label: &str, value: u32, set: impl Fn(&mut Settings, u32) + 'static) {
+    steps_slider(ui, id, label, MINUTES, (value, crate::power::minutes_text(value)), set);
 }
 
-/// A slider over [`MINUTES`] that starts at `least`. A value below
-/// `least` acts as `least` (the screen saver's lock can't come before the
-/// saver starts), so the slider shows `least` for it.
-pub fn minutes_slider_from(ui: &mut Ui, id: &str, label: &str, least: u32, value: u32, set: impl Fn(&mut Settings, u32) + 'static) {
-    let steps = std::iter::once(least).chain(MINUTES.iter().copied().filter(|&m| m > least)).collect();
-    steps_slider(ui, id, label, steps, (value.max(least), value), set);
-}
-
-/// A slider at the first step from `shown` on. Its Reset compares
-/// `saved`, the minutes in the settings, with the default.
-fn steps_slider(ui: &mut Ui, id: &str, label: &str, steps: Vec<u32>, (shown, saved): (u32, u32), set: impl Fn(&mut Settings, u32) + 'static) {
+/// A slider at the first of `steps` from `value` on, showing `text`: a
+/// saved value between two steps stays until the slider moves.
+fn steps_slider(ui: &mut Ui, id: &str, label: &str, steps: &'static [u32], (value, text): (u32, String), set: impl Fn(&mut Settings, u32) + 'static) {
     let last = steps.len() - 1;
-    let i = steps.iter().position(|&m| m >= shown).unwrap_or(last);
-    let text = crate::power::minutes_text(shown);
+    let i = steps.iter().position(|&n| n >= value).unwrap_or(last);
     let label = olo_kit::words::of_text(label);
     let set = std::rc::Rc::new(set);
     let probe = set.clone();
-    ui.slider_with_probe(id, i as f32, 0.0..=last as f32, |s| s.step(1.0).label(label).value_text(text), move |s| probe(s, saved), move |s, v| set(s, steps[(v.round() as usize).min(last)]));
+    ui.slider_with_probe(id, i as f32, 0.0..=last as f32, |s| s.step(1.0).label(label).value_text(text), move |s| probe(s, value), move |s, v| set(s, steps[(v.round() as usize).min(last)]));
+}
+
+/// "5 seconds", "1 hour", "4 minutes and 5 seconds".
+fn seconds_text(seconds: impl Into<u64>) -> String {
+    let seconds = seconds.into();
+    let (minutes, rest) = (seconds / 60, seconds % 60);
+    let rest_text = olo_kit::words::count(rest, "1 second", "{n} seconds");
+    match (minutes, rest) {
+        (0, _) => rest_text,
+        (_, 0) => crate::power::minutes_text(minutes),
+        // (Some languages join two parts of a time without the "and" of a list.)
+        _ => olo_kit::words::fill(olo_kit::words::tr_keyed("{} and {} of time", "{} and {}"), &[&crate::power::minutes_text(minutes), &rest_text]),
+    }
+}
+
+/// How long the computer must go unused before it locks with the saver's
+/// password lock on. The displays end the saver as they turn off, so a
+/// lock due at that moment or later never comes.
+fn lock_text(s: &Settings, on_battery: bool) -> String {
+    let saver = &s.screen_saver;
+    // (In 64 bits, as app_server adds them: a settings file can hold any times.)
+    let lock = u64::from(saver.run_minutes) * 60 + u64::from(saver.lock_delay());
+    let off = u64::from(s.power.idle_minutes(on_battery).0) * 60;
+    if off == 0 || off > lock {
+        olo_kit::tr!("Locks after {} without use.", seconds_text(lock))
+    } else if s.power.lock_on_display_off {
+        olo_kit::tr!("Locks after {} without use.", seconds_text(off))
+    } else {
+        olo_kit::tr!("The displays turn off after {}, before the screen saver can lock the screen.", seconds_text(off))
+    }
+}
+
+/// The saver's password lock, the same controls here and in Security ▸
+/// Screen Lock.
+pub fn password_lock(ui: &mut Ui, on_battery: bool) {
+    let s = ui.s;
+    let saver = &s.screen_saver;
+    let on = s.security.automatic_locking() && saver.enabled && saver.run_minutes > 0;
+    ui.enabled_if(on, |ui| {
+        ui.check("Password lock", saver.lock, |s, on| s.screen_saver.lock = on);
+        ui.enabled_if(saver.lock, |ui| {
+            let delay = saver.lock_delay();
+            let text = if delay == 0 { olo_kit::words::tr("Immediately").to_owned() } else { seconds_text(delay) };
+            steps_slider(ui, "lock-delay", "Lock after the screen saver starts", LOCK_DELAYS, (delay, text), |s, v| s.screen_saver.set_lock_delay(v));
+        });
+        if on && saver.lock {
+            ui.note(lock_text(s, on_battery));
+        }
+    });
 }
 
 pub fn ui(ui: &mut Ui, server: &Server, st: &mut State, battery: bool) {
@@ -93,7 +137,11 @@ fn fade(ui: &mut Ui, battery: bool) {
     let s = ui.s.clone();
     let ss = s.screen_saver.clone();
     ui.check("Enable Screen Saver", ss.enabled, |s, v| s.screen_saver.enabled = v);
-    ui.enabled_if(ss.enabled, |ui| minutes_slider(ui, "run-minutes", "Run module", ss.run_minutes, |s, v| s.screen_saver.run_minutes = v));
+    ui.enabled_if(ss.enabled, |ui| minutes_slider(ui, "run-minutes", "Start after", ss.run_minutes, |s, v| s.screen_saver.set_run_minutes(v)));
+    password_lock(ui, battery);
+    if !s.security.automatic_locking() {
+        ui.note("Olo is set to never lock by itself. You can change that in Screen Lock.");
+    }
     // "Turn off screen" is Power's display-off time (0: never).
     let minutes = s.power.idle_minutes(battery).0;
     let off = minutes > 0;
@@ -412,5 +460,55 @@ fn a_still_preview_rests_until_it_has_something_to_animate() {
         let next = rx.recv_timeout(HANG_GUARD).unwrap();
         window.close();
         assert_eq!(next.is_some(), moving, "{module}, clock {clock}, flash {flash}, next frame {next:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The one line that says when the screen locks adds the saver's start
+    /// and the lock's delay, and doesn't promise a lock that the displays
+    /// turning off would keep from coming.
+    #[test]
+    fn the_lock_line_adds_the_two_times_and_minds_the_displays() {
+        let text = |run: u32, delay: u32, off: u32, on_battery: bool, lock_on_display_off: bool| {
+            let mut s = Settings::default();
+            s.screen_saver.lock = true;
+            s.screen_saver.set_run_minutes(run);
+            s.screen_saver.set_lock_delay(delay);
+            s.power.set_idle_minutes(on_battery, false, off);
+            s.power.set_idle_minutes(!on_battery, false, 0);
+            s.power.lock_on_display_off = lock_on_display_off;
+            lock_text(&s, on_battery)
+        };
+        for (run, delay, time) in
+            [(4, 5, "4 minutes and 5 seconds"), (4, 0, "4 minutes"), (4, 60, "5 minutes"), (1, 1, "1 minute and 1 second"), (60, 30, "1 hour and 30 seconds"), (30, 1800, "1 hour")]
+        {
+            assert_eq!(text(run, delay, 0, false, false), format!("Locks after {time} without use."));
+        }
+        for on_battery in [false, true] {
+            assert_eq!(text(4, 5, 5, on_battery, false), "Locks after 4 minutes and 5 seconds without use.");
+            // Off at the same moment, the displays come first.
+            for delay in [60, 600] {
+                assert_eq!(text(4, delay, 5, on_battery, false), "The displays turn off after 5 minutes, before the screen saver can lock the screen.");
+                assert_eq!(text(4, delay, 5, on_battery, true), "Locks after 5 minutes without use.");
+            }
+        }
+        // More seconds than 32 bits hold: the lock still comes 45 seconds
+        // before the displays turn off.
+        assert_eq!(text(1, 4_294_967_235, 71_582_789, false, false), "Locks after 71582788 minutes and 15 seconds without use.");
+    }
+
+    /// An app_server from before the delay in seconds locks at the next
+    /// whole minute, so that is what the panel shows once it is chosen.
+    #[test]
+    fn an_older_server_shows_the_minute_it_locks_at() {
+        let mut settings = Settings::default();
+        settings.screen_saver.lock_delay_seconds = None;
+        let before = settings.clone();
+        settings.screen_saver.set_lock_delay(5);
+        crate::keep_server_support(&mut settings, &before);
+        assert_eq!(settings.screen_saver.lock_delay(), 60);
     }
 }

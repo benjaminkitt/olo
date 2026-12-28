@@ -7,18 +7,18 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use olo_armada_proto::{
-    AgentManifest, AgentState, AgyLoginSession, AgyLoginState, AuthLevel, BoardSection, CallerContext, CliKind, DEFAULT_HOST_USER, ENV_AGENT, ENV_SESSION, ENV_TREE, Effort, MessageEnvelope, Request, ResponseData,
-    RpcEnvelope, RpcReply, ScreenFillDestination, TargetSelector, TreeManifest, UserIdentity, VaultFieldPayload, WaitState, new_id, now_ms,
-};
 use olo_armada_proto::activity::{ActivityFind, ActivityKind, ActivitySort, ActivitySortBy, ActivityState};
+use olo_armada_proto::{
+    AgentManifest, AgentState, AgyLoginSession, AgyLoginState, AuthLevel, BoardSection, CallerContext, CliKind, DEFAULT_HOST_USER, ENV_AGENT, ENV_SESSION, ENV_TREE, Effort, MessageEnvelope, Request,
+    ResponseData, RpcEnvelope, RpcReply, ScreenFillDestination, TargetSelector, TreeManifest, UserIdentity, VaultFieldPayload, WaitState, new_id, now_ms,
+};
 use olo_screen_fill_wire::{Find as FillFind, REFUSED_EXIT as FILL_REFUSED, Refusal as FillRefusal, Report as FillReport};
 
 use crate::provision::{format_authorized_key, setup_host};
 use crate::quic_server::run_quic_bridge;
-use olo_armada_proto::{VaultKeyUse, VaultOptions, VaultShare, VaultSharing};
 use crate::server::{RpcFailure, default_socket_path, default_state_dir, run_daemon, unix_rpc, unix_rpc_tracked};
 use crate::stdio_bridge::run_stdio_bridge;
+use olo_armada_proto::{VaultKeyUse, VaultOptions, VaultShare, VaultSharing};
 
 const SCREEN_STOP_HELP: &str = "  oa screen stop SCREEN...
         For an agent, NAME means a screen in its current run. For a person, NAME means an account screen.
@@ -50,6 +50,10 @@ AN AGENT'S RULES (there is no sandbox):
   - Your temporary folder is $TMPDIR (your own, in ~/tmp): never /tmp or /var/tmp.
   - When your harness refuses something you need, tell your lead with `oa tell` (none: the
     person you work for, in words): exactly what was refused and why you need it; then wait.
+  - Answer a message with `oa reply ID TEXT`, using the id in its line. A person reads your
+    reply beside their message bar and may never open your terminal, so put the whole answer
+    in it. Reply when you have the answer or the work is done. If that will take a while,
+    first say in one line what you will do. A reply needs no reply, and neither does news.
   - Never look for another way round a refusal: no other command, script, tool or agent to
     do what was refused.
     A command a refusal or `oa --help` names for what you may do is yours to use: that is no way round.
@@ -232,12 +236,20 @@ INBOX, MESSAGING & APPROVALS:
   oa send TREE HANDLE [TEXT] --attach PATH…      A person's message with files: each put in the agent's
                                                  own folder first, then named to it (no words: by their
                                                  names). An agent sends files with `oa file send`
-  oa tell TREE/HANDLE TEXT|--file PATH [--reply-to SID] [--relayed-from PERSON]
-                                                 The daemon names the sender. People can write to any
+  oa tell TREE/HANDLE TEXT|--file PATH [--no-reply] [--to-session SID] [--relayed-from PERSON]
+                                                 The daemon names the sender. --no-reply: news, whose
+                                                 reader isn't asked to answer. People can write to any
                                                  agent. Only agents can use --relayed-from to pass on
                                                  a person's words within their own project.
                                                  To write outside its project, an agent must be the
                                                  lead and write as itself to the other project's lead.
+  oa reply ID TEXT|--file PATH                   Answer a message, by the id in its line (its beginning
+                                                 is enough where only one message matches). It goes to
+                                                 whoever sent that message: a person reads it beside
+                                                 their message bar in Olo Agent Armada, an agent in its
+                                                 conversation. An agent answers only what was given to
+                                                 it, and may answer one message more than once
+  oa thread ID                                   A message with everything linked to it, in order
   oa inbox TREE HANDLE [--pinned]                List agent durable inbox (--pinned: its reminders)
   oa inbox unpin TREE HANDLE ITEM_ID             Remove a reminder (as oa reminder rm)
   oa reminder list TREE HANDLE                   An agent's reminders: given to it again, under the
@@ -282,7 +294,7 @@ SLOTS, LOCKS AND JOBS (the skill says when to use which, with a worked line for 
                                                  Exits with CMD's code; 124 if not had in time
   oa lock exec NAME [--timeout S] -- CMD...      The same, one at a time (a landing, a live test run).
                                                  A lock's name is the host's, as a slot's is: name it
-                                                 for what it guards (`olo-main-landing`, `port-8443`)
+                                                 for what it guards (`invoice-import`, `port-8443`)
   oa slot list | oa lock list                    Who holds each, who waits
   oa slot set NAME PLACES                        A slot's size: how many may hold it at once, a place
                                                  being one heavy thing (one build, one test run, one
@@ -436,7 +448,7 @@ AGENT PINS (small windows of an agent's own making, pinned in the app; the skill
 
 ACTIVITY (what concerns the people of a tree: files sent, pins, what an agent asks of them,
 an agent stopped or out of quota, a failed job, and what each person did; the app's Activity tab):
-  oa activity TREE [--kind file|pin|wants|agent|job|people]… [--archived] [--before SEQ] [--limit N]
+  oa activity TREE [--kind file|pin|wants|agent|job|message|people]… [--archived] [--before SEQ] [--limit N]
                                                  Newest first (the lead: the tree's; an agent: its own
         and its agents'); each item's SEQ, when, what, and answered (by whom) or removed where it
         is now. What people did is listed, never counted as new; --json says how the host knew each
@@ -447,7 +459,7 @@ an agent stopped or out of quota, a failed job, and what each person did; the ap
   oa activity TREE --find TEXT [--sort …] [--before SEQ] [--limit N]
                                                  Search the whole history the tree keeps, past what
         the list reaches: words and \"phrases\" anywhere in an item, -word to leave out,
-        kind:files|pins|wants-you|agents|people|archived, by:HANDLE (or a person's name),
+        kind:files|pins|wants-you|agents|messages|people|archived, by:HANDLE (or a person's name),
         when:today|yesterday|week|month (this computer's clock), is:new|seen (a person's); at
         most 32 words and filters. Finds the newest 5,000 at most. Pages and orders as the list.
         A search that begins with -- is written with an =: --find='--force'
@@ -558,7 +570,7 @@ PROVIDERS, SKILLS, TOKEN MANAGER & DIRECT ACCOUNT SIGN-IN:
   oa skill list [--json]                         Olo's skills for each harness here: where it reads them, how they stand
   oa skill install [CLI...]                      Put them there now, as whoever runs this, no daemon (none named: each
                                                  harness on the host); an agent's own CLAUDE_CONFIG_DIR/CODEX_HOME too
-  oa skill show [NAME]                           Print one (olo-agent-armada, the default; olo-screens)
+  oa skill show [NAME]                           Print a bundled skill. The default is olo-agent-armada.
   oa agy status | oa agy login                   Shortcuts for Antigravity direct sign-in
 ";
 
@@ -592,7 +604,7 @@ fn verb_help(args: &[String]) -> Option<String> {
         let Some(forms) = line.strip_prefix("  oa ") else { continue };
         let matches_verb = forms.split(" | oa ").any(|form| {
             let mut words = form.split_whitespace();
-            verb.iter().all(|arg| words.next().is_some_and(|syntax| syntax.split('|').any(|name| name == *arg))) && matches!(words.next(), Some("TREE" | "TREE/HANDLE"))
+            verb.iter().all(|arg| words.next().is_some_and(|syntax| syntax.split('|').any(|name| name == *arg))) && matches!(words.next(), Some("TREE" | "TREE/HANDLE" | "ID"))
         });
         if matches_verb {
             for &line in std::iter::once(&line).chain(lines[at + 1..].iter().take_while(|line| line.starts_with("   "))) {
@@ -605,10 +617,15 @@ fn verb_help(args: &[String]) -> Option<String> {
 }
 
 pub fn run_from_args(args: Vec<String>) -> i32 {
-    if let [verb, socket, revision] = args.as_slice() && verb == "mcp-pipe" {
+    if let [verb, socket, revision] = args.as_slice()
+        && verb == "mcp-pipe"
+    {
         return i32::from(integrations::pipe(socket, revision).is_err());
     }
-    if let [hook, status, program] = args.as_slice() && hook == "hook" && status == "quota-v1" {
+    if let [hook, status, program] = args.as_slice()
+        && hook == "hook"
+        && status == "quota-v1"
+    {
         return crate::status::run(program);
     }
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
@@ -682,12 +699,14 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
     }
     // (Olo's skills where this account's harnesses read them, as whoever runs it, with no
     // daemon: `run_skill`.)
-    if args[0] == "skill" && match args.get(1).map(String::as_str) {
-        Some("list") => args[2..].iter().all(|a| a == "--json"),
-        Some("show") => args.len() <= 3,
-        None | Some("install" | "--json") => true,
-        _ => false,
-    } {
+    if args[0] == "skill"
+        && match args.get(1).map(String::as_str) {
+            Some("list") => args[2..].iter().all(|a| a == "--json"),
+            Some("show") => args.len() <= 3,
+            None | Some("install" | "--json") => true,
+            _ => false,
+        }
+    {
         return run_skill(&args[1..]);
     }
     // (A harness's hook, given by the daemon as it started the agent: see `run_hook`.)
@@ -825,15 +844,19 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
     // them: the message names them as the host answered. An agent's are named as given,
     // and the daemon refuses them in its words. A press's files, the same, put for the
     // pin's owner by the block each is for: `pin_cmd::put_for_press`.)
-    let (req, put) = match req {
-        Request::Send { selector, text, envelope, pin, place, about, files } if !files.is_empty() => {
+    let (req, put, put_in) = match req {
+        Request::Send { selector, text, envelope, pin, place, about, files, reply_to } if !files.is_empty() => {
             let as_agent = std::env::var(ENV_AGENT).is_ok_and(|a| !a.is_empty());
             let handle = selector.handles.first().cloned().unwrap_or_default();
-            let names = if as_agent {
-                files.iter().map(|p| Path::new(p).file_name().map_or_else(|| p.clone(), |n| n.to_string_lossy().into_owned())).collect()
+            let (names, put_in) = if as_agent {
+                (files.iter().map(|p| Path::new(p).file_name().map_or_else(|| p.clone(), |n| n.to_string_lossy().into_owned())).collect(), None)
             } else {
-                match crate::file_cmd::put_for_message(&sock, caller.user.as_ref(), &selector.tree_id, &handle, &files) {
-                    Ok(names) => names,
+                let put = crate::file_cmd::agent_id_of(&sock, caller.user.as_ref(), &selector.tree_id, &handle).and_then(|id| {
+                    let names = crate::file_cmd::put_for_message(&sock, caller.user.as_ref(), &selector.tree_id, &handle, id.as_deref(), &files);
+                    Ok((names.map_err(|e| e.said(&selector.tree_id, &handle))?, id))
+                });
+                match put {
+                    Ok(put) => put,
                     Err(e) => {
                         eprintln!("error: {e}");
                         return 1;
@@ -841,19 +864,19 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
                 }
             };
             let put = if as_agent { Vec::new() } else { names.clone() };
-            ((Request::Send { selector, text, envelope, pin, place, about, files: names }), put)
+            ((Request::Send { selector, text, envelope, pin, place, about, files: names, reply_to }), put, put_in)
         }
         Request::PinAction { tree_id, name, action, values, attached: Some(asked), grid, ticked } => match crate::pin_cmd::put_for_press(&sock, caller.user.as_ref(), &tree_id, &name, asked) {
-            Ok(put) => {
+            Ok((put, put_in)) => {
                 let names = put.files.values().flatten().cloned().collect();
-                (Request::PinAction { tree_id, name, action, values, attached: Some(put), grid, ticked }, names)
+                (Request::PinAction { tree_id, name, action, values, attached: Some(put), grid, ticked }, names, put_in)
             }
             Err(e) => {
                 eprintln!("error: {e}");
                 return 1;
             }
         },
-        req => (req, Vec::new()),
+        req => (req, Vec::new(), None),
     };
     // (Only these agents' events: sorted here too, for a daemon from before `--handle`.)
     let watched: Vec<String> = match &req {
@@ -868,7 +891,7 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
         let wait = env.request.answered_within();
         unix_rpc_tracked(&sock, &env, olo_armada_proto::WIRE_LEVEL, wait)
     } else {
-        send_with_files(&sock, &env, put).map_err(RpcFailure::BeforeRequest)
+        send_with_files(&sock, &env, put, put_in.as_deref()).map_err(RpcFailure::BeforeRequest)
     };
     match reply.map(|mut reply| {
         // (A host from before search and show doesn't know the request: said so.)
@@ -901,7 +924,9 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
             0
         }
         Ok(reply) => {
-            if reply.ok && let Some(target) = show {
+            if reply.ok
+                && let Some(target) = show
+            {
                 return show_agent(reply, target, json_out);
             }
             if let Some(ResponseData::ScreenFillReport(report)) = &reply.data {
@@ -1075,11 +1100,7 @@ impl<'a> ShowTarget<'a> {
     fn parse(words: &'a [String]) -> Result<Self, String> {
         const USAGE: &str = "usage: oa agent show TREE HANDLE, TREE/HANDLE or ID";
         match words {
-            [reference, ..] if reference.contains(char::is_whitespace)
-                || (reference.contains('/') && words.len() > 1) =>
-            {
-                Err("Give TREE/HANDLE or the ID by itself.".into())
-            }
+            [reference, ..] if reference.contains(char::is_whitespace) || (reference.contains('/') && words.len() > 1) => Err("Give TREE/HANDLE or the ID by itself.".into()),
             [reference] => match reference.split_once('/') {
                 Some((tree, handle)) if !tree.is_empty() && !handle.is_empty() && !handle.contains('/') => Ok(Self::Handle { tree, handle }),
                 None if olo_armada_proto::is_full_id(reference) => Ok(Self::Id(reference)),
@@ -1255,10 +1276,11 @@ fn show_agent(reply: RpcReply, target: ShowTarget<'_>, json_out: bool) -> i32 {
 }
 
 /// A request sent, a message (or a pin's press) whose files were `put` in its agent's own
-/// folder first: those taken away again where it is refused, and kept where no answer came,
-/// said so (it may have been taken all the same, and them with it: taken away, its agent
-/// was told of files that weren't there).
-fn send_with_files(sock: &Path, env: &RpcEnvelope, put: Vec<String>) -> Result<olo_armada_proto::RpcReply, String> {
+/// folder first, agent `put_in`'s by id: those taken away again where it is refused
+/// (`file_cmd::take_away`), and kept where no answer came, said so (it may have been taken
+/// all the same, and them with it: taken away, its agent was told of files that weren't
+/// there).
+fn send_with_files(sock: &Path, env: &RpcEnvelope, put: Vec<String>, put_in: Option<&str>) -> Result<olo_armada_proto::RpcReply, String> {
     // An older daemon rejects new enum values and silently ignores the
     // entire effort field of an assist. Check before it can apply half an edit.
     let new_level = |effort| matches!(effort, Some(Effort::Persistent | Effort::Ultra));
@@ -1314,9 +1336,9 @@ fn send_with_files(sock: &Path, env: &RpcEnvelope, put: Vec<String>) -> Result<o
         return reply;
     }
     match reply {
-        Ok(r) if !r.ok => {
-            let take = RpcEnvelope { id: 2, caller: env.caller.clone(), request: Request::PastedRemove { tree_id: tree, handle, names: put, all: false } };
-            let _ = unix_rpc(sock, &take);
+        Ok(mut r) if !r.ok => {
+            let left = crate::file_cmd::take_away(sock, &env.caller, &tree, &handle, put_in, put);
+            r.error.get_or_insert_default().push_str(&crate::file_cmd::left_said(&tree, &handle, &left));
             Ok(r)
         }
         Err(e) => Err(format!("{e}\nthe {what} may or may not have been taken: its files are in {handle}'s folder ({}); {shows} shows whether it was", put.join(", "))),
@@ -1470,19 +1492,23 @@ fn run_skill(args: &[String]) -> i32 {
         return 2;
     };
     let given = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let carried = skills::carried_for(&home);
+    // A request by name can show any bundled skill, even on a remote host.
+    let carried = if args.first().is_some_and(|a| a == "show") { skills::carried(true) } else { skills::carried_for(&home) };
     let on_host = |cli: CliKind| olo_armada_core::agy_auth::find_program(&home, cli).is_some();
     match args.first().map(String::as_str) {
         None | Some("list" | "--json") => {
+            let mut stands = BTreeMap::new();
             let rows: Vec<(CliKind, PathBuf, olo_armada_proto::SkillsStand, bool)> = HARNESSES
                 .iter()
                 .filter_map(|&cli| {
                     let folder = skills::folder(cli, &home, given("CLAUDE_CONFIG_DIR").as_deref())?;
-                    Some((cli, folder.clone(), skills::stand(&folder, &carried), on_host(cli)))
+                    let stand = *stands.entry(folder.clone()).or_insert_with(|| skills::stand(&folder, &carried));
+                    Some((cli, folder, stand, on_host(cli)))
                 })
                 .collect();
             if args.iter().any(|a| a == "--json") {
-                let json: Vec<serde_json::Value> = rows.iter().map(|(cli, folder, stand, program)| serde_json::json!({ "cli": cli, "folder": folder, "skills": stand, "program_on_host": program })).collect();
+                let json: Vec<serde_json::Value> =
+                    rows.iter().map(|(cli, folder, stand, program)| serde_json::json!({ "cli": cli, "folder": folder, "skills": stand, "program_on_host": program })).collect();
                 println!("{}", serde_json::to_string_pretty(&json).unwrap_or_default());
             } else {
                 for (cli, folder, stand, program) in rows {
@@ -1531,8 +1557,8 @@ fn run_skill(args: &[String]) -> i32 {
             }
             for (folder, who) in folders {
                 let who = who.join(", ");
-                match skills::install(&folder, &carried) {
-                    Ok(written) if !written.is_empty() => println!("{who}: {} put in {}", written.join(" and "), folder.display()),
+                match skills::install_selected(&folder, &carried) {
+                    Ok((written, _)) if !written.is_empty() => println!("{who}: {} put in {}", written.join(" and "), folder.display()),
                     Ok(_) if skills::stand(&folder, &carried) == olo_armada_proto::SkillsStand::Own => println!("{who}: your own in {}, left alone", folder.display()),
                     Ok(_) => println!("{who}: up to date in {}", folder.display()),
                     Err(why) => {
@@ -1545,13 +1571,14 @@ fn run_skill(args: &[String]) -> i32 {
         }
         Some("show") => {
             let name = args.get(1).map_or(skills::ARMADA.name, String::as_str);
-            match [skills::ARMADA, skills::SCREENS].into_iter().find(|s| s.name == name) {
+            match carried.iter().find(|s| s.name == name) {
                 Some(skill) => {
                     print!("{}", skill.text);
                     0
                 }
                 None => {
-                    eprintln!("oa skill show: Olo has no skill `{name}` (olo-agent-armada, olo-screens)");
+                    let names = skills::selected(&home, true).iter().map(|s| s.name).collect::<Vec<_>>().join(", ");
+                    eprintln!("oa skill show: Olo has no skill `{name}` ({names})");
                     2
                 }
             }
@@ -1647,6 +1674,9 @@ pub fn run_hook(harness: &str, sock: &std::path::Path) -> i32 {
 /// from ben, sent from the oa command]").
 const OA_PLACE: &str = "the oa command";
 
+/// The kinds `oa activity TREE --kind` takes, as a refusal names them.
+const ACTIVITY_KINDS: &str = "file, pin, wants, agent, job, message or people";
+
 /// Claude Code's waiting hook (`oa hook claude-wait`), run by it async with `asyncRewake`
 /// at its session's start and each turn's end: asks the daemon on the agent's own socket
 /// ([`Request::AgentHookWait`]) and waits, as long as it takes, for its answer. Messages:
@@ -1678,7 +1708,13 @@ pub fn run_hook_wait(sock: &std::path::Path) -> i32 {
     // Code to go: whether it went. (A kernel with no pidfds, before 5.3: its parent is looked
     // for every 30 s.)
     let went = |on: Option<RawFd>, ms: i32| -> bool {
-        let ms = if parent_fd.is_some() { ms } else if !(0..=30_000).contains(&ms) { 30_000 } else { ms };
+        let ms = if parent_fd.is_some() {
+            ms
+        } else if !(0..=30_000).contains(&ms) {
+            30_000
+        } else {
+            ms
+        };
         let mut fds: Vec<libc::pollfd> = on.into_iter().chain(parent_fd.as_ref().map(|p| p.as_raw_fd())).map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
         // SAFETY: `fds` is a live array of `fds.len()` pollfds.
         while unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) } < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {}
@@ -1827,7 +1863,9 @@ fn run_setup_host_cmd(args: &[String]) -> i32 {
     let bin = flag_val(args, "--bin").unwrap_or_else(|| std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| "/usr/local/bin/olo-armadad".into()));
     // (Its account's passwordless sudo, given before Ben's E5: refused, and why.)
     if args.iter().any(|a| a == "--allow-sudo") {
-        eprintln!("oa daemon setup-host: --allow-sudo is no more: with no sandbox, every agent the account runs would be root. For containers, Set Up's \"Let agents here run containers\" in Olo Agent Armada; to take back what an earlier setup gave, Set Up Again there, with \"Take back olo-agent-armada\u{2019}s passwordless sudo\" ticked.");
+        eprintln!(
+            "oa daemon setup-host: --allow-sudo is no more: with no sandbox, every agent the account runs would be root. For containers, Set Up's \"Let agents here run containers\" in Olo Agent Armada; to take back what an earlier setup gave, Set Up Again there, with \"Take back olo-agent-armada\u{2019}s passwordless sudo\" ticked."
+        );
         return 2;
     }
     let dry_run = args.iter().any(|a| a == "--dry-run");
@@ -2214,9 +2252,10 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 };
                 let uid = unsafe { libc::getuid() };
                 let user_h = std::env::var("USER").unwrap_or_else(|_| "operator".into());
-                let envelope = MessageEnvelope::Human { user: UserIdentity { handle: user_h.clone(), email: String::new(), display_name: user_h, auth_level: AuthLevel::LocalPeer { uid } }, place: None };
+                let envelope =
+                    MessageEnvelope::Human { user: UserIdentity { handle: user_h.clone(), email: String::new(), display_name: user_h, auth_level: AuthLevel::LocalPeer { uid } }, place: None };
                 let selector = TargetSelector { tree_id, handles: vec![positionals[0].clone()], ..Default::default() };
-                return Ok(Request::Send { selector, text, envelope, pin: false, place: Some(OA_PLACE.into()), about: None, files: attach });
+                return Ok(Request::Send { selector, text, envelope, pin: false, place: Some(OA_PLACE.into()), about: None, files: attach, reply_to: None });
             }
             let text = match file {
                 Some(path) => words_of_file(&path)?,
@@ -2227,29 +2266,52 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             let user_h = std::env::var("USER").unwrap_or_else(|_| "operator".into());
             let envelope = MessageEnvelope::Human { user: UserIdentity { handle: user_h.clone(), email: String::new(), display_name: user_h, auth_level: AuthLevel::LocalPeer { uid } }, place: None };
             // (A person's said to the agent as sent from here; an agent's is its own.)
-            Ok(Request::Send { selector: TargetSelector { tree_id, handles, tag, ..Default::default() }, text, envelope, pin, place: Some(OA_PLACE.into()), about: None, files: Vec::new() })
+            Ok(Request::Send {
+                selector: TargetSelector { tree_id, handles, tag, ..Default::default() },
+                text,
+                envelope,
+                pin,
+                place: Some(OA_PLACE.into()),
+                about: None,
+                files: Vec::new(),
+                reply_to: None,
+            })
         }
         Some("tell") => {
             let target = a(1).ok_or("usage: oa tell TREE/HANDLE TEXT")?;
             let (target_tree, target_handle) = target.split_once('/').ok_or("target must be TREE/HANDLE")?;
-            let text = if let Some(fp) = flag_val(args, "--file") { words_of_file(&fp)? } else { a(2).filter(|t| !t.starts_with("--")).ok_or("missing TEXT or --file PATH")?.to_owned() };
+            let no_reply = args.iter().any(|x| x == "--no-reply");
+            let text = match flag_val(args, "--file") {
+                Some(path) => words_of_file(&path)?,
+                // (The words after the target, `--no-reply` before them or after.)
+                None => args.iter().skip(2).find(|x| *x != "--no-reply").filter(|t| !t.starts_with("--")).ok_or("missing TEXT or --file PATH")?.to_owned(),
+            };
+            let session = to_session(args)?;
             let sender_agent = std::env::var(ENV_AGENT).unwrap_or_else(|_| "cli".into());
             let sender_tree = std::env::var(ENV_TREE).unwrap_or_else(|_| target_tree.to_owned());
             let sender_session_id = std::env::var(ENV_SESSION).unwrap_or_default();
             let envelope = if let Some(person) = flag_val(args, "--relayed-from") {
                 MessageEnvelope::Relayed { original_person: person, via_agent: sender_agent, via_session_id: sender_session_id }
             } else {
-                MessageEnvelope::Peer { sender_agent, sender_tree, sender_session_id, msg_id: new_id(), reply_to: flag_val(args, "--reply-to") }
+                MessageEnvelope::Peer { sender_agent, sender_tree, sender_session_id, msg_id: new_id(), reply_to: session.clone() }
             };
-            Ok(Request::Tell {
-                target_tree: target_tree.to_owned(),
-                target_handle: target_handle.to_owned(),
-                target_session_id: flag_val(args, "--reply-to"),
-                text,
-                envelope,
-                place: Some(OA_PLACE.into()),
-            })
+            Ok(Request::Tell { target_tree: target_tree.to_owned(), target_handle: target_handle.to_owned(), target_session_id: session, text, envelope, place: Some(OA_PLACE.into()), no_reply })
         }
+        Some("reply") => {
+            const USAGE: &str = "usage: oa reply ID TEXT|--file PATH (ID: the id in the message’s line)";
+            let message = a(1).filter(|id| !id.starts_with("--")).ok_or(USAGE)?.to_owned();
+            let text = match args.get(2..).unwrap_or_default() {
+                [flag, path] if flag == "--file" => words_of_file(path)?,
+                [text] if !text.starts_with("--") => text.clone(),
+                [text, ..] if !text.starts_with("--") => return Err(format!("one TEXT: quote words with spaces in them. {USAGE}")),
+                _ => return Err(USAGE.into()),
+            };
+            Ok(Request::Reply { message, text, place: Some(OA_PLACE.into()) })
+        }
+        Some("thread") => match &args[1..] {
+            [id] if !id.starts_with("--") => Ok(Request::Thread { message: id.clone() }),
+            _ => Err("usage: oa thread ID (the id in a message’s line)".into()),
+        },
         Some("inbox") => {
             if let Some(at) = args.iter().position(|x| x == "--id") {
                 Ok(Request::InboxGet { tree_id: a(1).ok_or("missing TREE")?.into(), handle: a(2).ok_or("missing HANDLE")?.into(), item_id: args.get(at + 1).ok_or("--id needs an ID")?.clone() })
@@ -2400,8 +2462,8 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                     let rm = args.iter().any(|x| x == "--rm");
                     match (rm, all) {
                         (false, false) => Ok(Request::PastedList { tree_id, handle }),
-                        (true, false) if !names.is_empty() => Ok(Request::PastedRemove { tree_id, handle, names, all: false }),
-                        (false, true) => Ok(Request::PastedRemove { tree_id, handle, names: Vec::new(), all: true }),
+                        (true, false) if !names.is_empty() => Ok(Request::PastedRemove { tree_id, handle, agent_id: None, names, all: false }),
+                        (false, true) => Ok(Request::PastedRemove { tree_id, handle, agent_id: None, names: Vec::new(), all: true }),
                         _ => Err("usage: oa file pasted TREE HANDLE [--rm NAME… | --all]".into()),
                     }
                 }
@@ -2453,7 +2515,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 }
                 "--find is given twice" => "--find is given once: put every word and filter in it (\"--find 'deploy who:b-api'\")".into(),
                 "--sort needs a value" => "--sort takes an order: when, who or what".into(),
-                "--kind needs a value" => "--kind takes a kind: file, pin, wants, agent, job or people".into(),
+                "--kind needs a value" => format!("--kind takes a kind: {ACTIVITY_KINDS}"),
                 _ => why,
             })?;
             let (has, value) = (|flag: &str| given.once.contains_key(flag), |flag: &str| given.once.get(flag).map(String::as_str));
@@ -2468,8 +2530,9 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                     "wants" => Ok(ActivityKind::WantsYou),
                     "agent" => Ok(ActivityKind::Agent),
                     "job" => Ok(ActivityKind::Job),
+                    "message" => Ok(ActivityKind::Message),
                     "people" => Ok(ActivityKind::People),
-                    other => Err(format!("no kind `{other}`: file, pin, wants, agent, job or people")),
+                    other => Err(format!("no kind `{other}`: {ACTIVITY_KINDS}")),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             // (In an order of the app's columns: oldest first and A to Z, or --down the
@@ -2877,6 +2940,54 @@ fn showing_said(s: &olo_armada_proto::presence::Showing) -> String {
     }
 }
 
+/// What became of a message: by which road it was given, or why it is kept. (Kept is never
+/// lost, and never to be sent again.)
+fn receipt_said(r: &olo_armada_proto::SendReceipt) -> String {
+    let how = match (r.via, r.kept_because) {
+        (Some(via), _) => format!(": given, {}", via.said()),
+        (None, Some(why)) => format!(": kept, {}; it comes in the order sent, don't send it again", why.said()),
+        (None, None) => String::new(),
+    };
+    let command = if r.as_command { " given as its own command" } else { "" };
+    format!("{:<18} {:?} ({}){command}{how}", r.handle, r.status, r.msg_id)
+}
+
+/// Messages in order (`oa thread`): whose each is, when, what it answers and where it stands,
+/// then its words, each line set in so that none reads as another message's first.
+fn print_thread(messages: &[olo_armada_proto::replies::ThreadMessage]) {
+    use olo_armada_proto::pin_board::ReceiptState;
+    for (n, m) in messages.iter().enumerate() {
+        if n > 0 {
+            println!();
+        }
+        let mut head = vec![format!("{}  {} to {}", m.id, m.from.said(), m.to.said()), ago(m.at)];
+        if let Some(person) = &m.relayed_from {
+            head.push(format!("relayed from {person}"));
+        }
+        if m.last_words {
+            head.push("last words in its terminal, not a reply".into());
+        } else if let Some(to) = &m.reply_to {
+            head.push(format!("reply to {to}"));
+        }
+        head.extend(m.state.map(|state| {
+            match state {
+                ReceiptState::Delivered => "given",
+                ReceiptState::Waiting => "waits for its step to end",
+                ReceiptState::Kept => "kept until it runs again",
+                ReceiptState::NotDelivered => "not given: it has left the project",
+            }
+            .to_owned()
+        }));
+        println!("{}", head.join(" · "));
+        for line in m.text.lines() {
+            println!("    {line}");
+        }
+        if !m.files.is_empty() {
+            println!("    files: {}", m.files.join(", "));
+        }
+    }
+}
+
 /// An Activity item's detail ([`olo_armada_proto::activity::ActivityDetail`]): its whole
 /// words, a pin's press, an unknown screen's, the command and the answer, with who gave it.
 fn print_activity_detail(detail: &olo_armada_proto::activity::ActivityDetail) {
@@ -2900,6 +3011,9 @@ fn print_activity_detail(detail: &olo_armada_proto::activity::ActivityDetail) {
     }
     if !detail.body.is_empty() {
         println!("{}", detail.body);
+    }
+    if let [first, _, ..] = detail.thread.as_slice() {
+        println!("{} messages in this thread: oa thread {}", detail.thread.len(), first.id);
     }
     match &detail.tool {
         Some(olo_armada_proto::activity::DetailTool::Named { name }) => println!("tool: {name}"),
@@ -2952,6 +3066,7 @@ fn print_activity_shown(showing: &olo_armada_proto::activity::ActivityShowing) {
             ActivityKind::WantsYou => "wants",
             ActivityKind::Agent => "agent",
             ActivityKind::Job => "job",
+            ActivityKind::Message => "message",
             ActivityKind::People => "people",
             ActivityKind::Unknown => "?",
         };
@@ -3039,6 +3154,20 @@ pub(crate) fn ago(at_ms: i64) -> String {
 
 pub(crate) fn flag_val(args: &[String], flag: &str) -> Option<String> {
     args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
+}
+
+/// The one session of the agent `oa tell` goes to, by its id: `--to-session`, which was
+/// `--reply-to` till there was `oa reply`, and is taken as that still.
+fn to_session(args: &[String]) -> Result<Option<String>, String> {
+    let given: Vec<usize> = (0..args.len()).filter(|i| matches!(args[*i].as_str(), "--to-session" | "--reply-to")).collect();
+    match given[..] {
+        [] => Ok(None),
+        [at] => match args.get(at + 1).filter(|id| !id.is_empty() && !id.starts_with("--")) {
+            Some(id) => Ok(Some(id.clone())),
+            None => Err(format!("{} takes a session’s id, and none is given", args[at])),
+        },
+        _ => Err("oa tell goes to one session: give `--to-session SID` once".into()),
+    }
 }
 
 /// `flag`'s whole number, or none where it isn't given: refused where it is given and is
@@ -3341,16 +3470,8 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
                 None => println!("  Token Manager: this daemon did not report its switches"),
             }
             if let Some(hp) = &st.host_pieces {
-                let sc = if hp.screens.installed {
-                    hp.screens.release.as_deref().unwrap_or("installed")
-                } else {
-                    "not installed"
-                };
-                let pool = if hp.pool.installed {
-                    hp.pool.release.as_deref().unwrap_or("installed")
-                } else {
-                    "not installed"
-                };
+                let sc = if hp.screens.installed { hp.screens.release.as_deref().unwrap_or("installed") } else { "not installed" };
+                let pool = if hp.pool.installed { hp.pool.release.as_deref().unwrap_or("installed") } else { "not installed" };
                 println!("  agent screens: {sc}, olo-pool-host: {pool}");
                 for p in &hp.pending_updates {
                     let span = match (&p.from, &p.to) {
@@ -3416,7 +3537,10 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
             // (Whether its agents can run containers, and how: an agent reads it here.)
             if let Some(c) = &st.containers {
                 if c.on {
-                    println!("  containers: the account's podman service, at {}: each agent's run, job and terminal is given it as CONTAINER_HOST (except an agent under a sandbox a person set), so its podman is that service's client; a container started outlives its agent's stop", c.host);
+                    println!(
+                        "  containers: the account's podman service, at {}: each agent's run, job and terminal is given it as CONTAINER_HOST (except an agent under a sandbox a person set), so its podman is that service's client; a container started outlives its agent's stop",
+                        c.host
+                    );
                 } else {
                     println!("  containers: none for agents here: the account's podman service isn't on (Set Up's \u{201c}Let agents here run containers\u{201d} in Olo Agent Armada turns it on)");
                 }
@@ -3446,7 +3570,14 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
                 let ago = now_ms().saturating_sub(r.at_ms) / 60_000;
                 let when = if ago < 1 { "just now".to_owned() } else { format!("{ago} min ago") };
                 let cut = if r.cut_short { " (stopped at its time limit: the rest at the next)" } else { "" };
-                println!("  last cleaned {when}: {} file{} ({}) and {} empty folder{} removed{cut}", r.files, if r.files == 1 { "" } else { "s" }, shown_bytes(r.bytes), r.folders, if r.folders == 1 { "" } else { "s" });
+                println!(
+                    "  last cleaned {when}: {} file{} ({}) and {} empty folder{} removed{cut}",
+                    r.files,
+                    if r.files == 1 { "" } else { "s" },
+                    shown_bytes(r.bytes),
+                    r.folders,
+                    if r.folders == 1 { "" } else { "s" }
+                );
             }
         }
         ResponseData::PathLimitsRemoved { named } if named.is_empty() => println!("no manifest or kind names folders to keep from or to"),
@@ -3463,12 +3594,14 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
                 // (A person's to read: how the host knows them, since when, and how they came.)
                 let mut how = Vec::new();
                 if let Some(level) = &p.known_by {
-                    how.push(match level {
-                        olo_armada_proto::AuthLevel::VerifiedKey { .. } => "known by their own SSH key",
-                        olo_armada_proto::AuthLevel::ClaimedHandle { .. } => "by a shared SSH key (the name is their own word)",
-                        olo_armada_proto::AuthLevel::LocalPeer { .. } => "by this computer's account (the name is their own word)",
-                    }
-                    .to_owned());
+                    how.push(
+                        match level {
+                            olo_armada_proto::AuthLevel::VerifiedKey { .. } => "known by their own SSH key",
+                            olo_armada_proto::AuthLevel::ClaimedHandle { .. } => "by a shared SSH key (the name is their own word)",
+                            olo_armada_proto::AuthLevel::LocalPeer { .. } => "by this computer's account (the name is their own word)",
+                        }
+                        .to_owned(),
+                    );
                 }
                 if let Some(at) = p.connected_at {
                     how.push(format!("connected {}", ago(at)));
@@ -3593,15 +3726,7 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
         ResponseData::ReadOutput { text, .. } => println!("{text}"),
         ResponseData::Receipts(rs) => {
             for r in rs {
-                // (By which road, or why it is kept: kept is never lost, and never to be sent
-                // again.)
-                let how = match (r.via, r.kept_because) {
-                    (Some(via), _) => format!(": given, {}", via.said()),
-                    (None, Some(why)) => format!(": kept, {}; it comes in the order sent, don't send it again", why.said()),
-                    (None, None) => String::new(),
-                };
-                let command = if r.as_command { " given as its own command" } else { "" };
-                println!("{:<18} {:?} ({}){command}{how}", r.handle, r.status, r.msg_id);
+                println!("{}", receipt_said(r));
             }
         }
         ResponseData::Inbox(items) => {
@@ -3641,6 +3766,14 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
             println!();
             println!("{}", it.body);
         }
+        ResponseData::Replied { to, msg_id, receipt } => {
+            println!("replied to {} ({msg_id})", to.said());
+            if let Some(receipt) = receipt {
+                println!("{}", receipt_said(receipt));
+            }
+        }
+        ResponseData::Thread(messages) => print_thread(messages),
+        ResponseData::AgentMessages(found) => print_thread(&found.messages),
         ResponseData::Reminder { item, given } => {
             println!("reminder {} for {}: {}", item.id, item.agent_handle, item.body.lines().next().unwrap_or(""));
             if let Some(r) = given {
@@ -3716,12 +3849,7 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
         }
         ResponseData::Activity(page) => {
             if let Some(reading) = page.reading {
-                println!(
-                    "the host reads its history once after an update, to list it here: {}% read ({} of {} events); ask again in a moment",
-                    reading.percent(),
-                    reading.read,
-                    reading.of
-                );
+                println!("the host reads its history once after an update, to list it here: {}% read ({} of {} events); ask again in a moment", reading.percent(), reading.read, reading.of);
                 return;
             }
             if page.items.is_empty() {
@@ -3734,6 +3862,7 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
                     ActivityKind::WantsYou => "wants",
                     ActivityKind::Agent => "agent",
                     ActivityKind::Job => "job",
+                    ActivityKind::Message => "message",
                     ActivityKind::People => "people",
                     ActivityKind::Unknown => "?",
                 };
@@ -3934,7 +4063,9 @@ fn vault_options(verb: &str, flags: &[String]) -> Result<VaultOptions, String> {
             }
             "--ask" | "--no-ask" if verb == "edit" && options.ask_before_signing.is_none() => options.ask_before_signing = Some(flag == "--ask"),
             "--password-stdin" if verb == "add" => {}
-            "--username" | "--password" | "--url" | "--category" | "--notes" if verb == "add" => { args.next().ok_or("Missing item field value.")?; }
+            "--username" | "--password" | "--url" | "--category" | "--notes" if verb == "add" => {
+                args.next().ok_or("Missing item field value.")?;
+            }
             _ => return Err(format!("Check the options for oa vault {verb}.")),
         }
     }
@@ -3974,8 +4105,7 @@ fn parse_vault_share(args: &[String], at: i64) -> Result<Request, String> {
                 "d" => 86_400_000,
                 _ => return Err(usage.into()),
             };
-            let end = number.parse::<i64>().ok().filter(|n| *n > 0)
-                .and_then(|n| n.checked_mul(unit)).and_then(|ms| at.checked_add(ms)).ok_or(usage)?;
+            let end = number.parse::<i64>().ok().filter(|n| *n > 0).and_then(|n| n.checked_mul(unit)).and_then(|ms| at.checked_add(ms)).ok_or(usage)?;
             VaultShare::Until(end)
         }
         _ => return Err(usage.into()),
@@ -3997,8 +4127,14 @@ fn parse_vault_share(args: &[String], at: i64) -> Result<Request, String> {
 fn print_vault(v: &olo_armada_proto::VaultSnapshot) {
     use olo_armada_proto::VaultStorage;
     match v.storage {
-        VaultStorage::Moving => { println!("Armada is moving this host’s Vault."); return; }
-        VaultStorage::Unavailable => { println!("The Vault service is unavailable."); return; }
+        VaultStorage::Moving => {
+            println!("Armada is moving this host’s Vault.");
+            return;
+        }
+        VaultStorage::Unavailable => {
+            println!("The Vault service is unavailable.");
+            return;
+        }
         _ => {}
     }
     if let Some(became) = v.became_shared.as_ref().filter(|b| !b.shell_told) {
@@ -4016,24 +4152,38 @@ fn print_vault(v: &olo_armada_proto::VaultSnapshot) {
         println!("  Request {} from {} (run {}) for {} {} with {} ({}, {})", q.id, q.handle, q.spawn, q.repo, q.tag, q.item_id, q.role.name(), q.fingerprint);
         println!("  SHA256 {}   Expires {} UTC", q.digest, clock_of(q.expires));
     }
-    let rows: Vec<[String; 10]> = v.items.iter().map(|it| {
-        let or_dash = |s: &Option<String>| s.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or("–").to_owned();
-        let shared = match it.share {
-            _ if !v.shared_with_project => "Lead only".into(),
-            VaultShare::On => "On".into(),
-            VaultShare::Until(end) if end > at => format!("Until {} {}", day_of(end), clock_of(end)),
-            _ => "Off".into(),
-        };
-        let key = match it.key_use {
-            None => "",
-            Some(VaultKeyUse::Inactive) => "Inactive",
-            Some(VaultKeyUse::Ssh) => "SSH",
-            Some(VaultKeyUse::Signing(role)) => role.name(),
-        };
-        let ask = it.ask_before_signing.map_or("", |ask| if ask { "On" } else { "Off" });
-        [it.item_id.clone(), it.title.clone(), shared, key.into(), ask.into(), it.tags.join(", "), or_dash(&it.username), or_dash(&it.url),
-         if it.added_by_agent { format!("agent {}", it.created_by) } else { it.created_by.clone() }, day_of(it.created_at)]
-    }).collect();
+    let rows: Vec<[String; 10]> = v
+        .items
+        .iter()
+        .map(|it| {
+            let or_dash = |s: &Option<String>| s.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or("–").to_owned();
+            let shared = match it.share {
+                _ if !v.shared_with_project => "Lead only".into(),
+                VaultShare::On => "On".into(),
+                VaultShare::Until(end) if end > at => format!("Until {} {}", day_of(end), clock_of(end)),
+                _ => "Off".into(),
+            };
+            let key = match it.key_use {
+                None => "",
+                Some(VaultKeyUse::Inactive) => "Inactive",
+                Some(VaultKeyUse::Ssh) => "SSH",
+                Some(VaultKeyUse::Signing(role)) => role.name(),
+            };
+            let ask = it.ask_before_signing.map_or("", |ask| if ask { "On" } else { "Off" });
+            [
+                it.item_id.clone(),
+                it.title.clone(),
+                shared,
+                key.into(),
+                ask.into(),
+                it.tags.join(", "),
+                or_dash(&it.username),
+                or_dash(&it.url),
+                if it.added_by_agent { format!("agent {}", it.created_by) } else { it.created_by.clone() },
+                day_of(it.created_at),
+            ]
+        })
+        .collect();
     let heads = ["ID", "TITLE", "SHARED (UTC)", "KEY USE", "ASK", "TAGS", "USERNAME", "FOR", "ADDED BY", "ADDED (UTC)"];
     let caps = [usize::MAX, 32, usize::MAX, 10, 3, 32, 28, 36, 20, usize::MAX];
     let cut = |text: &str, cap: usize| if text.chars().count() > cap { format!("{}…", text.chars().take(cap - 1).collect::<String>()) } else { text.to_owned() };
@@ -4340,10 +4490,9 @@ mod tests {
             let args: Vec<_> = format!("vault share web one two {options}").split_whitespace().map(str::to_owned).collect();
             parse_vault_share(&args, 42)
         };
-        for (options, expected) in [
-            ("", VaultShare::On), ("--off", VaultShare::Off), ("--for 15m", VaultShare::Until(900_042)),
-            ("--for 60m", VaultShare::Until(3_600_042)), ("--for 2d", VaultShare::Until(172_800_042)),
-        ] {
+        for (options, expected) in
+            [("", VaultShare::On), ("--off", VaultShare::Off), ("--for 15m", VaultShare::Until(900_042)), ("--for 60m", VaultShare::Until(3_600_042)), ("--for 2d", VaultShare::Until(172_800_042))]
+        {
             let Request::VaultShare { tree_id, item_ids, share } = parse(options).unwrap() else { panic!() };
             assert_eq!(tree_id, "web");
             assert_eq!(item_ids, ["one", "two"]);
@@ -4361,8 +4510,7 @@ mod tests {
 
     #[test]
     fn managed_integration_lead_can_prepare_sign_in_without_a_token() {
-        let add = ["mcp", "add", "website", "linear", "--url", "https://issues.example/mcp",
-                   "--auth", "oauth", "--harnesses", "claude,codex"];
+        let add = ["mcp", "add", "website", "linear", "--url", "https://issues.example/mcp", "--auth", "oauth", "--harnesses", "claude,codex"];
         let request = serde_json::to_value(parse(&add).unwrap()).unwrap();
         assert_eq!(request["params"]["scope"], "project");
         assert_eq!(request["params"]["tree_id"], "website");
@@ -4372,17 +4520,38 @@ mod tests {
     #[test]
     fn managed_integration_scope_survives_the_wire_and_server_arguments() {
         use olo_armada_proto::integrations::{Change, Mcp, Scope, Selection, Skill, Transport};
-        let args = ["mcp", "add", "notes", "--project", "website", "--project", "shop", "--command", "notes",
-            "--env", "KEY=website=a:token,shop=b:secret", "--harnesses", "codex", "--", "--project", "other"];
+        let args = [
+            "mcp",
+            "add",
+            "notes",
+            "--project",
+            "website",
+            "--project",
+            "shop",
+            "--command",
+            "notes",
+            "--env",
+            "KEY=website=a:token,shop=b:secret",
+            "--harnesses",
+            "codex",
+            "--",
+            "--project",
+            "other",
+        ];
         let wire = serde_json::to_vec(&parse(&args).unwrap()).unwrap();
-        let Request::Manage { tree_id, selection: Selection::Projects(ids), change: Change::Server(Mcp::Add {
-            transport: Transport::Stdio { args, env_bindings, .. }, .. }), .. } = serde_json::from_slice(&wire).unwrap() else { panic!() };
+        let Request::Manage { tree_id, selection: Selection::Projects(ids), change: Change::Server(Mcp::Add { transport: Transport::Stdio { args, env_bindings, .. }, .. }), .. } =
+            serde_json::from_slice(&wire).unwrap()
+        else {
+            panic!()
+        };
         assert_eq!(tree_id, "website");
         assert_eq!(ids, ["website", "shop"]);
         assert_eq!(env_bindings["KEY"].by_project["shop"].0, "b");
         assert_eq!(args, ["--project", "other"]);
-        assert!(matches!(parse(&["skill", "assign", "shop", "notes", "--global", "--harnesses", "pi"]),
-            Ok(Request::Manage { scope: Scope::Project, selection: Selection::Global, change: Change::Skill(Skill::Assign { .. }), .. })));
+        assert!(matches!(
+            parse(&["skill", "assign", "shop", "notes", "--global", "--harnesses", "pi"]),
+            Ok(Request::Manage { scope: Scope::Project, selection: Selection::Global, change: Change::Skill(Skill::Assign { .. }), .. })
+        ));
         assert!(parse(&["skill", "remove", "notes", "--global", "--project", "shop"]).is_err());
         assert!(parse(&["mcp", "list", "--global", "--global"]).is_err());
     }
@@ -4403,8 +4572,7 @@ mod tests {
                 assert_eq!(serde_json::to_value(parse(&words).unwrap()).unwrap()["params"]["scope"], "host");
             }
         }
-        assert!(matches!(parse(&["skill", "import", "demo", "--host", "--from", "source", "--harnesses", "codex"]),
-            Ok(Request::Skill { scope: Scope::Host, change: Skill::Import { .. }, .. })));
+        assert!(matches!(parse(&["skill", "import", "demo", "--host", "--from", "source", "--harnesses", "codex"]), Ok(Request::Skill { scope: Scope::Host, change: Skill::Import { .. }, .. })));
         let args = ["mcp", "add", "demo", "--host", "--command", "server", "--harnesses", "codex", "--", "--host", "localhost"];
         let Request::Mcp { scope: Scope::Host, change: Mcp::Add { transport: Transport::Stdio { args, .. }, .. }, .. } = parse(&args).unwrap() else { panic!() };
         assert_eq!(args, ["--host", "localhost"]);
@@ -4425,6 +4593,28 @@ mod tests {
         assert!(matches!(parse(&["goal", "show", "orchard", "picker"]), Ok(Request::VerbGoal { action: GoalAction::Show, .. })));
         assert!(parse(&["goal", "clear", "orchard", "picker", "Count pears"]).is_err());
         assert!(parse(&["goal", "set", "orchard", "picker", "clear"]).is_err());
+    }
+
+    /// `oa tell` to one session of an agent goes to that session or nowhere. (Fault: with its
+    /// id left out, or two given, the message went to whichever session runs, and nothing was
+    /// said of it.)
+    #[test]
+    fn oa_tell_takes_one_session_and_its_id() {
+        let session = |rest: &[&str]| match parse(&[&["tell", "site/b-1", "Stop"], rest].concat()) {
+            Ok(Request::Tell { target_session_id, .. }) => Ok(target_session_id),
+            Err(why) => Err(why),
+            other => panic!("{rest:?}: {other:?}"),
+        };
+        assert_eq!(session(&[]), Ok(None));
+        for flag in ["--to-session", "--reply-to"] {
+            assert_eq!(session(&[flag, "s-1"]), Ok(Some("s-1".into())));
+            for no_id in [&[flag][..], &[flag, "--no-reply"], &[flag, ""]] {
+                assert!(session(no_id).is_err(), "{no_id:?}");
+            }
+        }
+        for two in [["--to-session", "s-1", "--to-session", "s-1"], ["--to-session", "s-1", "--reply-to", "s-2"]] {
+            assert!(session(&two).is_err(), "{two:?}");
+        }
     }
 
     /// `oa pin answer` takes an answer whose words begin with "--" as the answer, and
@@ -4478,8 +4668,30 @@ mod tests {
     #[test]
     fn oa_agent_add_and_set_take_an_entry_whole_and_refuse_what_they_dont_take() {
         let words = [
-            "agent", "add", "website", "b-1", "--cli", "codex", "--cwd", "/srv/site", "--env", "API_TOKEN=a=b", "--env", "REGION=eu", "--deny-tool", "Agent",
-            "--deny-tool", "Workflow", "--token-pool", "off", "--start", "--", "--model", "x", "--tools", "Read",
+            "agent",
+            "add",
+            "website",
+            "b-1",
+            "--cli",
+            "codex",
+            "--cwd",
+            "/srv/site",
+            "--env",
+            "API_TOKEN=a=b",
+            "--env",
+            "REGION=eu",
+            "--deny-tool",
+            "Agent",
+            "--deny-tool",
+            "Workflow",
+            "--token-pool",
+            "off",
+            "--start",
+            "--",
+            "--model",
+            "x",
+            "--tools",
+            "Read",
         ];
         match parse(&words) {
             Ok(Request::AgentUpsert { manifest: m, start_now }) => {
@@ -4618,7 +4830,7 @@ mod tests {
             });
             let request = parse_request(&line.split_whitespace().map(String::from).collect::<Vec<_>>()).unwrap();
             let envelope = RpcEnvelope { id: 1, caller: CallerContext::default(), request };
-            let answer = send_with_files(&sock, &envelope, Vec::new()).unwrap();
+            let answer = send_with_files(&sock, &envelope, Vec::new(), None).unwrap();
             assert!(matches!(server.join().unwrap(), Request::DaemonStatus));
             assert_eq!(answer.error_code.as_deref(), Some("host_too_old"));
             let message = answer.error.unwrap();
@@ -4670,17 +4882,22 @@ mod tests {
                         asked.push(rpc.request);
                     }
                 });
-                let answer = send_with_files(&sock, &RpcEnvelope { id: 1, caller: CallerContext::default(), request }, Vec::new()).unwrap();
+                let answer = send_with_files(&sock, &RpcEnvelope { id: 1, caller: CallerContext::default(), request }, Vec::new(), None).unwrap();
                 drop(std::os::unix::net::UnixStream::connect(&sock).unwrap());
                 let _ = done.send((answer, server.join().unwrap()));
             });
             finished.recv_timeout(std::time::Duration::from_secs(60)).expect("oa and the fake host still at it after 60 s, or one of them failed (above)")
         };
         let line = |line: &str| parse_request(&line.split_whitespace().map(String::from).collect::<Vec<_>>()).unwrap();
-        let manifest = |accent: Option<&str>| Request::TreeCreate { manifest: serde_json::from_value(serde_json::json!({ "tree_id": "shop", "name": "Shop", "root_cwd": "/srv/shop", "accent": accent })).unwrap() };
+        let manifest = |accent: Option<&str>| Request::TreeCreate {
+            manifest: serde_json::from_value(serde_json::json!({ "tree_id": "shop", "name": "Shop", "root_cwd": "/srv/shop", "accent": accent })).unwrap(),
+        };
         for request in [line("project accent shop teal"), line("project accent shop none"), line("project create Shop --folder /srv/shop --make-folder --accent pink"), manifest(Some("teal"))] {
             let (answer, asked) = ask(false, request);
-            assert_eq!((answer.error_code.as_deref(), answer.error.as_deref()), (Some("host_too_old"), Some("This host’s Armada is older than accent colours. Update Olo Agent Armada on the host and try again.")));
+            assert_eq!(
+                (answer.error_code.as_deref(), answer.error.as_deref()),
+                (Some("host_too_old"), Some("This host’s Armada is older than accent colours. Update Olo Agent Armada on the host and try again."))
+            );
             assert!(matches!(asked[..], [Request::DaemonStatus]), "sent to an older host: {asked:?}");
         }
         let (_, asked) = ask(false, manifest(Some("None")));
@@ -4690,7 +4907,10 @@ mod tests {
         let (_, asked) = ask(false, line("project create Shop --folder /srv/shop --make-folder"));
         assert!(matches!(&asked[..], [Request::ProjectCreate { make_folder: true, accent: None, .. }]), "a project with no colour, held back: {asked:?}");
         let (_, asked) = ask(true, line("project accent shop teal"));
-        assert!(matches!(&asked[..], [Request::DaemonStatus, Request::ProjectEdit { tree_id, name: None, root_cwd: None, accent: Some(accent), .. }] if tree_id == "shop" && accent == "teal"), "{asked:?}");
+        assert!(
+            matches!(&asked[..], [Request::DaemonStatus, Request::ProjectEdit { tree_id, name: None, root_cwd: None, accent: Some(accent), .. }] if tree_id == "shop" && accent == "teal"),
+            "{asked:?}"
+        );
     }
 
     /// `oa project create`, `rename`, `folder` and `accent` take each of their options once,
@@ -4781,6 +5001,7 @@ mod tests {
                 place: None,
                 about: None,
                 files: vec!["plan.txt".into()],
+                reply_to: None,
             },
         };
         // (The daemon: each request read, answered with `answer` where there is one, the
@@ -4803,7 +5024,7 @@ mod tests {
             })
         };
         let asked = serve(vec![None]);
-        let said = send_with_files(&sock, &send, vec!["plan.txt".into()]).expect_err("no answer, taken for one");
+        let said = send_with_files(&sock, &send, vec!["plan.txt".into()], Some("id-b-1")).expect_err("no answer, taken for one");
         assert!(said.contains("may or may not have been taken") && said.contains("b-1's folder (plan.txt)"), "{said}");
         assert_eq!(asked.join().unwrap().len(), 1);
         daemon.set_nonblocking(true).unwrap();
@@ -4811,11 +5032,20 @@ mod tests {
         daemon.set_nonblocking(false).unwrap();
 
         let asked = serve(vec![Some(r#"{"id":1,"ok":false,"error":"no","error_code":"refused"}"#), Some(r#"{"id":2,"ok":true}"#)]);
-        assert!(!send_with_files(&sock, &send, vec!["plan.txt".into()]).unwrap().ok);
+        assert!(!send_with_files(&sock, &send, vec!["plan.txt".into()], Some("id-b-1")).unwrap().ok);
         match asked.join().unwrap().as_slice() {
-            [Request::Send { .. }, Request::PastedRemove { tree_id, handle, names, all: false }] => assert_eq!((tree_id.as_str(), handle.as_str(), names.as_slice()), ("site", "b-1", &["plan.txt".to_owned()][..])),
+            [Request::Send { .. }, Request::PastedRemove { tree_id, handle, agent_id, names, all: false }] => {
+                assert_eq!((tree_id.as_str(), handle.as_str(), agent_id.as_deref(), names.as_slice()), ("site", "b-1", Some("id-b-1"), &["plan.txt".to_owned()][..]))
+            }
             other => panic!("{other:?}"),
         }
+        // (By an older daemon, which would take them from whoever has the name: left there.)
+        let asked = serve(vec![Some(r#"{"id":1,"ok":false,"error":"no","error_code":"refused"}"#)]);
+        assert!(!send_with_files(&sock, &send, vec!["plan.txt".into()], None).unwrap().ok);
+        assert_eq!(asked.join().unwrap().len(), 1);
+        daemon.set_nonblocking(true).unwrap();
+        assert!(daemon.accept().is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock), "taken away by the name alone");
+        daemon.set_nonblocking(false).unwrap();
 
         // (A pin's press with files, `oa pin press --attach`: taken away from its owner's
         // folder where it is refused, as a message's are; and where no answer came, said.)
@@ -4826,23 +5056,32 @@ mod tests {
             request: Request::PinAction { tree_id: "site".into(), name: "bug".into(), action: "send".into(), values: serde_json::Value::Null, attached: Some(attached), grid: None, ticked: None },
         };
         let asked = serve(vec![Some(r#"{"id":1,"ok":false,"error":"no","error_code":"pin_owner_changed"}"#), Some(r#"{"id":2,"ok":true}"#)]);
-        assert!(!send_with_files(&sock, &press, vec!["shot.png".into()]).unwrap().ok);
+        assert!(!send_with_files(&sock, &press, vec!["shot.png".into()], Some("id-b-2")).unwrap().ok);
         match asked.join().unwrap().as_slice() {
-            [Request::PinAction { .. }, Request::PastedRemove { tree_id, handle, names, all: false }] => assert_eq!((tree_id.as_str(), handle.as_str(), names.as_slice()), ("site", "b-2", &["shot.png".to_owned()][..])),
+            [Request::PinAction { .. }, Request::PastedRemove { tree_id, handle, agent_id, names, all: false }] => {
+                assert_eq!((tree_id.as_str(), handle.as_str(), agent_id.as_deref(), names.as_slice()), ("site", "b-2", Some("id-b-2"), &["shot.png".to_owned()][..]))
+            }
             other => panic!("{other:?}"),
         }
         let asked = serve(vec![None]);
-        let said = send_with_files(&sock, &press, vec!["shot.png".into()]).expect_err("no answer, taken for one");
+        let said = send_with_files(&sock, &press, vec!["shot.png".into()], Some("id-b-2")).expect_err("no answer, taken for one");
         assert!(said.contains("the press may or may not have been taken") && said.contains("b-2's folder (shot.png)") && said.contains("`oa pin list site`"), "{said}");
         assert_eq!(asked.join().unwrap().len(), 1);
     }
 
     /// `oa activity TREE --kind` with no kind is refused: it listed every kind, as if no
-    /// `--kind` had been given.
+    /// `--kind` had been given. One it doesn't know is refused with those there are, each of
+    /// which it takes.
     #[test]
     fn activity_kind_with_no_kind_is_refused() {
         let args = |rest: &[&str]| ["activity", "site"].iter().chain(rest).map(|s| (*s).to_owned()).collect::<Vec<String>>();
         assert!(parse_request(&args(&["--archived", "--kind"])).is_err_and(|e| e.contains("--kind takes a kind")));
+        let refused = parse_request(&args(&["--kind", "messages"])).unwrap_err();
+        let named: Vec<&str> = refused.split_once(": ").unwrap().1.split([',', ' ']).filter(|w| !matches!(*w, "" | "or")).collect();
+        assert!(named.contains(&"message"), "{refused}");
+        for kind in named {
+            assert!(parse_request(&args(&["--kind", kind])).is_ok(), "{kind}");
+        }
         match parse_request(&args(&["--kind", "pin", "--archived"])) {
             Ok(Request::ActivityList { kinds, archived, .. }) => assert_eq!((kinds, archived), (vec![ActivityKind::Pin], true)),
             other => panic!("{other:?}"),
@@ -4945,6 +5184,8 @@ mod tests {
             counted_to: None,
             kept_unread: false,
             uncounted: false,
+            message: None,
+            between_agents: false,
             file: None,
         };
         let said = olo_armada_proto::activity::reference("site", "Site “2”", &item, Some("build-1"));

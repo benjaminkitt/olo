@@ -1,0 +1,211 @@
+app Fieldbook {
+    title "Fieldbook"
+    icon "otalk-fieldbook"
+
+    keep outings: List<Outing> = sampleOutings() "Bird counts and notes for each outing"
+    keep lastOuting = outings.count - 1 "The last outing you opened"
+
+    state current = lastOuting
+    state page = 0
+    state speciesKey = ""
+    state browsing = false
+    state site = ""
+    state day = ""
+    state todayText = ""
+    state editing = false
+    state formNumber = 0
+    state selected: Int? = none
+    state original = Draft()
+    state draft = Draft()
+    state focusCount = false
+    state countInvalid = false
+    state removed: Sighting? = none
+    state pending: Route? = none
+
+    on key(k) for line fieldbook.keys {
+        if k.again { return }
+        if k.name == "Escape" { pending = none; return }
+        if pending != none || !k.ctrl { return }
+        if k.name == "s" { save() }
+        if k.name == "n" && !browsing { request(.newSighting) }
+    }
+
+    on undo for line fieldbook.remove { restore() }
+
+    view for lines fieldbook.outings, fieldbook.log {
+        Workspace(balance: .even) {
+            if browsing { outingBar() } else { logBar(outings[current]) }
+            Pane(.list, disabled: pending != none) {
+                if browsing {
+                    outingList()
+                } else {
+                    let rows = outings[current].log
+                    if page == 0 { sightings(rows) } else { totals(counts(rows)) }
+                    if removed != none {
+                        Toolbar() {
+                            Text("Sighting removed.", id: "removed")
+                            Button("Undo", id: "undo", press: restore)
+                        }
+                    }
+                }
+            }
+            Pane(.detail, active: editing || !window.compact) {
+                if let next = pending { confirm(next) }
+                if browsing { outingForm() } else { sightingForm() }
+            }
+        }
+    }
+}
+
+view logBar(outing: Outing) for lines fieldbook.log, fieldbook.counts {
+    Toolbar(scope: .list, disabled: pending != none) {
+        Button("Outings", id: "outings", press: () => request(.outings))
+        Text(outing.site, style: .heading, id: "site-name", name: "Site")
+        Text(outing.day.show("%d %b %Y"), id: "outing-date", name: "Date")
+        if outing.sample { Text("Sample", id: "sample", style: .caption) }
+        Text(plural(outing.log.sum(of: s => s.birds), "bird", "birds"), id: "birds", name: "Birds")
+        Choices(["Sightings", "Totals"], page, id: "page", name: "Show", change: i => page = i)
+        if window.compact && (selected != none || !draft.species.is_empty || changed()) {
+            Button("Resume", id: "resume", press: () => editing = true)
+        }
+        Button("New Sighting", id: "new-sighting", short: "New", press: () => request(.newSighting))
+    }
+}
+
+view sightings(rows: List<Sighting>) for lines fieldbook.log, fieldbook.correct {
+    ItemList(id: "sightings-{current}", name: "Sightings") {
+        if rows.is_empty {
+            EmptyState() {
+                Text("No sightings yet", id: "empty-log", style: .heading)
+                Text("Choose New Sighting to log a bird.", id: "first-sighting")
+            }
+        }
+        for row in rows.reversed() {
+            ListItem(id: "sighting-{current}-{row.number}", name: row.species, value: "{row.birds}",
+                selected: selected == row.number, press: () => request(.edit(row))) {
+                Column(grow: 1) {
+                    Text(row.species, emphasis: true)
+                    if !row.note.is_empty { Text(row.note, style: .caption) }
+                }
+                Text("{row.birds}", digits: true)
+            }
+        }
+    }
+}
+
+view totals(ranked: List<Count>) for line fieldbook.counts {
+    let labels = ranked.map(t => t.species)
+    let amounts = ranked.map(t => t.birds)
+    let keys = labels.map(s => s.lower)
+    Breakdown(labels, amounts, id: "totals-{current}", name: "Birds by species",
+        unit: "", empty: "No species counted yet.", keys: keys, selected_key: speciesKey,
+        select_key: key => {
+            if let i = keys.index_of(key) { request(.repeat(labels[i])) }
+        })
+}
+
+view sightingForm() for lines fieldbook.log, fieldbook.correct, fieldbook.limits {
+    Form(away: pending != none) {
+        Labeled("Species", id: "species-label") {
+            Field(draft.species, id: "species-{formNumber}", focus: !focusCount,
+                change: t => {
+                    draft.species = t
+                    editing = true
+                    if !speciesKey.is_empty && t.trim().lower != speciesKey { speciesKey = "" }
+                }, enter: save)
+            if !lineFits(draft.species.trim(), 96) {
+                Problem("Use up to 96 characters on one line.", id: "species-limit")
+            }
+        }
+        Labeled("Count", id: "count-label") {
+            Stepper(draft.count, from: 1, to: 999, id: "count-{formNumber}", name: "Count", focus: focusCount,
+                edit: n => {
+                    countInvalid = n == none
+                    if let value = n { draft.count = value }
+                    editing = true
+                }, enter: save)
+            if countInvalid { Problem("Enter 1 to 999.", id: "count-error") }
+        }
+        Labeled("Note", id: "note-label") {
+            Field(draft.note, id: "note-{formNumber}", hint: "Optional",
+                change: t => { draft.note = t; editing = true }, enter: save)
+            if !lineFits(draft.note, 160) { Problem("Use up to 160 characters on one line.", id: "note-limit") }
+        }
+        if full() {
+            if outings.sum(of: o => o.log.count) >= 2048 {
+                Problem("Fieldbook has 2,048 sightings. Remove one to add another.", id: "full-book")
+            } else {
+                Problem("This outing has 512 sightings. Start another outing.", id: "full-log")
+            }
+        }
+        ActionBar() {
+            Button("Back", kind: .back, id: "back", press: () => editing = false)
+            if selected != none {
+                Button("Remove", kind: .destructive, id: "remove", press: () => request(.remove))
+                Button("Save Changes", kind: .main, id: "save", short: "Save", disabled: !canSave(), press: save)
+            } else {
+                Button("Add Sighting", kind: .main, id: "add", short: "Add", disabled: !canSave(), press: save)
+            }
+        }
+    }
+}
+
+view outingBar() for line fieldbook.outings {
+    Toolbar(scope: .list, disabled: pending != none) {
+        Button("Back to Log", id: "return", short: "Log", press: () => request(.sightings))
+        Text("Outings", style: .heading, id: "outings-heading")
+        if window.compact {
+            if changed() {
+                Button("Resume", id: "resume", press: () => editing = true)
+            } else {
+                Button("New Outing", id: "new-outing", short: "New", press: () => editing = true)
+            }
+        }
+    }
+}
+
+view outingList() for line fieldbook.outings {
+    ItemList(id: "visits", name: "Outings") {
+        for i in newest() {
+            let o = outings[i]
+            ListItem(id: "outing-{i}", name: "{o.site}, {o.day.iso}", selected: current == i,
+                press: () => request(.open(i))) {
+                Text(o.site)
+                if o.sample { Text("Sample", id: "sample-{i}", style: .caption) }
+                Text(o.day.show("%d %b %Y"), id: "day-{i}", digits: true)
+            }
+        }
+    }
+}
+
+view outingForm() for lines fieldbook.outings, fieldbook.limits {
+    let d = outingDate()
+    let name = site.trim()
+    let atLimit = outings.count >= 128 && (if let date = d { matchingOuting(date) == none } else { false })
+    Form(away: pending != none) {
+        Labeled("Site", id: "site-label") {
+            Field(site, id: "site", focus: true, change: t => { site = t; editing = true }, enter: save)
+            if !lineFits(name, 96) { Problem("Use up to 96 characters on one line.", id: "site-limit") }
+        }
+        Labeled("Date", id: "date-label") {
+            Field(day, id: "date", change: t => { day = t; editing = true }, enter: save)
+            if d == none { Problem("Enter a date such as 2026-12-24.", id: "date-error") }
+        }
+        if atLimit { Problem("Choose one of the 128 saved outings.", id: "outing-limit") }
+        ActionBar() {
+            Button("Back", kind: .back, id: "back", press: () => editing = false)
+            Button("Start Outing", kind: .main, id: "start", short: "Start",
+                disabled: name.is_empty || !lineFits(name, 96) || d == none || atLimit, press: save)
+        }
+    }
+}
+
+view confirm(next: Route) for lines fieldbook.remove, fieldbook.draft {
+    if next == .remove {
+        Confirmation("Remove this sighting?", "Remove", id: "confirm-remove", cancel_label: "Cancel",
+            detail: "Your unsaved changes will be lost.", accept: () => follow(next), cancel: () => pending = none)
+    } else {
+        Confirmation("Discard your draft?", "Discard", id: "confirm-discard", cancel_label: "Keep Editing",
+            accept: () => follow(next), cancel: () => pending = none)
+    }
+}

@@ -785,6 +785,19 @@ pub trait ExportMem: Renderer {
         format: Fourcc,
     ) -> Result<Self::TextureMapping, Self::Error>;
 
+    /// Try to read straight into the matching rectangle of a shared-memory
+    /// buffer. On false the caller must overwrite the rectangle by other
+    /// means before releasing the buffer to the client.
+    #[cfg(feature = "wayland_frontend")]
+    fn copy_framebuffer_to_shm(
+        &mut self,
+        _target: &Self::Framebuffer<'_>,
+        _region: Rectangle<i32, BufferCoord>,
+        _buffer: &wl_buffer::WlBuffer,
+    ) -> bool {
+        false
+    }
+
     /// Copies the contents of the passed texture.
     /// *Note*: This function may change or invalidate the current bind.
     ///

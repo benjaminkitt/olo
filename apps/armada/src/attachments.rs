@@ -342,22 +342,21 @@ impl ArmadaApp {
         match msg {
             AttachMsg::Choose(of) => {
                 let Some((key, _)) = self.draft_owner_of(from) else { return };
+                self.coming(from, &key);
+                cx.invalidate();
                 let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
                 let to = cx.messenger();
                 olo_kit::file_panel::show("Attach Files", olo_kit::file_panel::FilePanel::open(home).multiple(), move |answer| {
                     let chosen = match answer.result {
                         olo_kit::file_panel::PanelResult::Chosen(path) => vec![path],
                         olo_kit::file_panel::PanelResult::Several(paths) => paths,
-                        olo_kit::file_panel::PanelResult::Cancelled => return,
+                        olo_kit::file_panel::PanelResult::Cancelled => Vec::new(),
                     };
                     to.send(Msg::Attach(AttachMsg::Chosen(of, key, chosen)));
                 });
             }
             // (To the draft it was chosen for: kept with it where another is in the bar.)
-            AttachMsg::Chosen(_, key, paths) => {
-                self.message_attach(from, &key, paths.into_iter().map(Attached::file).collect());
-                cx.invalidate();
-            }
+            AttachMsg::Chosen(_, key, paths) => self.files_came(from, &key, paths.into_iter().map(Attached::file).collect(), cx),
             // (Anywhere on the bar. What it takes none of now, or can't be sent, isn't
             // attached, and its line says why: a folder, as a pin's block says it.)
             AttachMsg::Dropped(_, paths) => {
@@ -378,6 +377,8 @@ impl ArmadaApp {
             }
             AttachMsg::Paste(of) => {
                 let Some((key, _)) = self.draft_owner_of(from) else { return };
+                self.coming(from, &key);
+                cx.invalidate();
                 let to = cx.messenger();
                 crate::transfers::read_files_or_picture(move |held| {
                     to.send(Msg::Attach(AttachMsg::Pasted(of, key, held)));
@@ -387,10 +388,9 @@ impl ArmadaApp {
                 let files = match held {
                     Clipboard::Files(paths) => paths.into_iter().map(Attached::file).collect(),
                     Clipboard::Picture { mime, bytes } => vec![Attached::picture(&mime, bytes)],
-                    Clipboard::Text(_) | Clipboard::TextTooLarge | Clipboard::Nothing => return,
+                    Clipboard::Text(_) | Clipboard::TextTooLarge | Clipboard::Nothing => Vec::new(),
                 };
-                self.message_attach(from, &key, files);
-                cx.invalidate();
+                self.files_came(from, &key, files, cx);
             }
             // (The bar's field has the keyboard's paste of its own.)
             AttachMsg::Keyboard(..) => {}

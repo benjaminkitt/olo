@@ -1,0 +1,157 @@
+app Notebook {
+    title "Research Notebook"
+    icon "styled-edit"
+    width 800
+    height 580
+    opens "onote"
+    also_opens "md"
+
+    state tabs: List<Tab> = [Tab(key: 1, title: "Untitled 1")]
+    state current = 0
+    state serial = 1
+    state panel = ""
+    state problem = ""
+    state chosen = 0
+    state reveal = 0
+    state request = 0
+    state attaching = false
+    state confirm = false
+
+    on open for line notebook.tabs { restoreTabs() }
+    on open_file(file) for line notebook.open { start load(file) }
+    on drop(files) for lines notebook.sources, notebook.open {
+        let asSource = attaching
+        attaching = false
+        for f in files {
+            if asSource { start attach(f, tabs[current].key) } else { start load(f) }
+        }
+    }
+    on key(k) for line notebook.keys {
+        if k.ctrl {
+            match k.name {
+                "n" => newTab()
+                "o" => openFile()
+                "s" => { start save(tabs[current].key, k.shift, false) }
+                "f" => show("search")
+                _ => {}
+            }
+        } else if k.name == "Escape" { show("") }
+    }
+
+    view for line notebook.tabs {
+        let tab = tabs[current]
+        Workspace() {
+            Toolbar() {
+                Button("New", id: "new", press: () => newTab())
+                CommandMenu("File", id: "file") { fileButtons(tab) }
+                Space()
+                Button("Search", id: "search", selected: panel == "search", press: () => toggle("search"))
+                Button("Sources", id: "sources-button", selected: panel == "sources", press: () => toggle("sources"))
+            }
+            Pane(.document) {
+                TabBar(id: "documents", name: "Tabs") {
+                    for i, t in tabs {
+                        Button(title(t), selected: i == current, id: "tab-{t.key}", press: () => switchTo(i))
+                    }
+                    Space()
+                    Button("Close", id: "close", press: () => closeTab())
+                }
+                if confirm {
+                    Confirmation("Closing this tab will discard your edits.", "Discard", id: "close-warning", cancel_label: "Cancel",
+                        cancel: () => confirm = false, accept: () => removeTab())
+                }
+                writingPane()
+            }
+            sidePane()
+            if problem != "" { Text(problem, name: "File status") }
+        }
+    }
+}
+
+record Tab {
+    key: Int
+    title: Text
+    page: Page = Page()
+    dirty: Bool = false
+}
+
+action restoreTabs() for line notebook.tabs {
+    if tabs.is_empty { newTab() }
+    current = max(0, min(current, tabs.count - 1))
+    for t in tabs { serial = max(serial, t.key) }
+}
+
+fn title(t: Tab) -> Text for line notebook.tabs {
+    if t.dirty { "{t.title} *" } else { t.title }
+}
+
+view fileButtons(tab: Tab) for lines notebook.open, notebook.save {
+    Button("Open…", id: "open", press: () => openFile())
+    Button("Save", id: "save", press: () => { start save(tab.key, false, false) })
+    saveCopies(tab)
+}
+
+view saveCopies(tab: Tab) for line notebook.save {
+    Button("Save As…", id: "save-as", press: () => { start save(tab.key, true, false) })
+    Button("Export…", id: "export", press: () => { start save(tab.key, true, true) })
+}
+
+view writingPane() for line notebook.tabs {
+    for i, t in tabs {
+        Editor(t.page.body, id: "body-{t.key}", name: if i == current { "Document" } else { "Tab {t.key}" },
+            away: i != current, focus: i == current && panel == "", hint: "Write in Markdown",
+            reveal: if i == current { reveal } else { 0 }, reveal_id: if i == current { request } else { 0 },
+            change: text => changeBody(i, text))
+    }
+}
+
+view sidePane() for lines notebook.tabs, notebook.sources, notebook.search {
+    if panel == "search" || panel == "sources" {
+        Pane(.inspector) {
+            if panel == "search" {
+                results()
+            } else {
+                sources(tabs[current].page)
+            }
+        }
+    }
+}
+
+action show(name: Text) for line notebook.tabs {
+    stopSearch()
+    panel = name
+    confirm = false
+    if panel == "search" { search() }
+}
+
+action toggle(name: Text) for line notebook.tabs {
+    show(if panel == name { "" } else { name })
+}
+
+action switchTo(i: Int) for line notebook.tabs {
+    current = i
+    problem = ""
+    reveal = 0
+    chosen = 0
+    show("")
+}
+
+action newTab() for line notebook.tabs {
+    serial += 1
+    tabs.add(Tab(key: serial, title: "Untitled {serial}"))
+    switchTo(tabs.count - 1)
+}
+
+action closeTab() for line notebook.tabs {
+    if tabs[current].dirty {
+        show("")
+        confirm = true
+    } else { removeTab() }
+}
+
+action removeTab() for line notebook.tabs {
+    let key = tabs[current].key
+    tabs.remove(at: current)
+    files.remove(key)
+    if tabs.is_empty { newTab() } else { switchTo(min(current, tabs.count - 1)) }
+}

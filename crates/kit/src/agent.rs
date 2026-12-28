@@ -168,14 +168,14 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
     // Text cut short to fit is read whole: a node named by what shows of
     // it ("Quarterly rep…") has its whole name, and one no node names is
     // a label of its own.
-    let mut cuts: Vec<(Bounds<Pixels>, SharedString, bool)> = cx.cut_texts().into_iter().map(|(b, full)| (b, full, false)).collect();
+    let mut cuts: Vec<(Bounds<Pixels>, SharedString, bool)> = cx.agent_cut_texts().into_iter().map(|(b, full)| (b, full, false)).collect();
     for (i, n) in cx.agent_nodes().into_iter().enumerate() {
         let text = |s: &Option<SharedString>| s.as_ref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         // What shows of it: its bounds in what clips it (a scroll view's,
         // which stays).
         let at = n.bounds;
         let shown = n.clip.map_or(at, |c| at.intersect(&c));
-        let offscreen = n.bounds.size.width > px(0.0) && n.bounds.size.height > px(0.0) && (shown.size.width <= px(0.0) || shown.size.height <= px(0.0));
+        let offscreen = !n.bounds.is_empty() && !shown.has_device_pixels(cx.scale_factor());
         let b = if offscreen { at } else { shown };
         // A clipped password must not come back as a separate full label.
         let password = n.role == "PasswordInput";
@@ -203,6 +203,9 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
             focused: n.focused,
             checked: n.checked,
             selected: n.selected,
+            row: n.row,
+            rows: n.rows,
+            busy: n.busy,
             minimized: n.minimized,
             ..Default::default()
         });
@@ -281,7 +284,7 @@ fn field_labels(surface: u32) -> Option<Vec<FieldLabel>> {
                     .into_iter()
                     .filter_map(|n| {
                         let shown = n.clip.map_or(n.bounds, |clip| n.bounds.intersect(&clip)).intersect(&viewport);
-                        (n.enabled && matches!(n.role, "TextInput" | "PasswordInput" | "MultilineTextInput") && shown.size.width > px(0.) && shown.size.height > px(0.)).then(|| FieldLabel {
+                        (n.enabled && matches!(n.role, "TextInput" | "PasswordInput" | "MultilineTextInput") && shown.has_device_pixels(cx.scale_factor())).then(|| FieldLabel {
                             role: n.role.into(),
                             name: n.name.map(|name| name.trim().to_owned()),
                             focused: n.focused,
@@ -576,6 +579,251 @@ pub(crate) fn init() {
 mod tests {
     use super::*;
     use olo_interface::{point, size};
+
+    #[test]
+    fn the_agent_tree_and_tips_follow_each_whole_pixel_of_a_scroll() {
+        use crate::{Cx, Element, InteractiveElement as _, ParentElement as _, ScrollHandle, Styled as _, View, WindowOptions, canvas, div, lint};
+
+        struct Cards {
+            list: ScrollHandle,
+            send: mpsc::Sender<&'static str>,
+            disabled: bool,
+            origin: f32,
+            leading: f32,
+            horizontal: bool,
+        }
+        impl View for Cards {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let first = canvas(|g, bounds| g.note_cut("First card".into(), bounds)).size_full();
+                let row = |name: &'static str| {
+                    let clicked = self.send.clone();
+                    div().id(name).agent("Button", name).w(px(32.)).h(px(32.)).flex_shrink_0().on_click(move |_, _| {
+                        let _ = clicked.send(name);
+                    })
+                };
+                let list = div().flex().w(px(32.)).h(px(32.)).track_scroll(&self.list);
+                let list = if self.horizontal { list.flex_row().overflow_x_scroll().left(px(self.origin)) } else { list.flex_col().overflow_y_scroll().top(px(self.origin)) };
+                let spacer = div().w(px(self.leading)).h(px(self.leading)).flex_shrink_0();
+                let list = list.absolute().agent("List", "Deck").child(spacer).child(row("First").child(first)).child(row("Second").disabled(self.disabled));
+                div().size_full().relative().child(list)
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        for horizontal in [false, true] {
+            let (send, clicked) = mpsc::channel();
+            let window = crate::open_window(WindowOptions::new("Cards", 320., 160.), move |_| Cards { list: ScrollHandle::new(), send, disabled: false, origin: 0., leading: 0., horizontal });
+            let click = |at| {
+                let target = if horizontal { point(px(at), px(8.)) } else { point(px(8.), px(at)) };
+                for down in [true, false] {
+                    lint::drawn(&window, move |cx| cx.headless_button(target, crate::MouseButton::Left, down)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+                }
+                lint::drawn(&window, |_| ());
+                clicked.try_iter().collect::<Vec<_>>()
+            };
+            let mut errors = Vec::new();
+            for scale in [1., 1.25, 1.5, 1.75, 2.] {
+                lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+                lint::until_drawn(&window, "the new card scale", move |_, cx| cx.scale_factor() == scale);
+                // At 1.5×, adding 58 physical pixels and 32 points differs from
+                // converting their total back to points. The last card owns the edge.
+                for (leading, left, visible, disabled) in [(0., 0.25, 0., false), (0., 0.75, 1., false), (0., 0., 0., false), (0., 0., 0., true), (58., 0., 0., false), (58., 0., 0., true)] {
+                    window.update(move |cards, cx| {
+                        cards.leading = leading / scale;
+                        cards.origin = if left == 0. && leading == 0. { 8. / scale } else { 0. };
+                        cards.disabled = disabled;
+                        cx.invalidate();
+                    });
+                    lint::drawn(&window, |_| ());
+                    window.update(move |cards, cx| {
+                        let offset = px(-32. + (left - leading) / scale);
+                        cards.list.set_offset(cx, if horizontal { point(offset, px(0.)) } else { point(px(0.), offset) });
+                        cx.invalidate();
+                    });
+                    let (nodes, cut) = lint::drawn(&window, |cx| (tree(cx).nodes, cx.agent_cut_texts()));
+                    let card = |name| nodes.iter().find(|n| n.name.as_deref() == Some(name)).unwrap();
+                    let first = card("First");
+                    let second = card("Second");
+                    let list = card("Deck");
+                    let origin = if horizontal { list.x } else { list.y };
+                    let extent = |node: &UiNode| if horizontal { node.width } else { node.height };
+                    // Click between the raw edge and the one shown on screen.
+                    let at = origin + (left + visible) / (2. * scale);
+                    let expected: &[&str] = if disabled {
+                        &[]
+                    } else if visible == 0. {
+                        &["Second"]
+                    } else {
+                        &["First"]
+                    };
+                    let hits = click(at);
+                    let tip = cut.iter().any(|(_, label)| label.as_ref() == "First card");
+                    if hits != expected || first.offscreen != (visible == 0.) || tip != (visible > 0.) {
+                        errors.push(format!(
+                            "{left}px after {leading}px at {scale}×, horizontal {horizontal}, disabled {disabled}, clicks {hits:?}, offscreen {}, extent {}, tip {tip}",
+                            first.offscreen,
+                            extent(first)
+                        ));
+                    }
+                    if !first.offscreen {
+                        assert!((extent(first) * scale - visible).abs() < 0.01);
+                    }
+                    assert!((extent(second) * scale - (32. * scale - visible)).abs() < 0.01, "{second:?}");
+                }
+            }
+            window.close();
+            assert!(errors.is_empty(), "{errors:#?}");
+        }
+    }
+
+    #[test]
+    fn decorative_elements_leave_drawing_and_layout_review_intact() {
+        use crate::{
+            Child, Cx, Element, InteractiveElement as _, ParentElement as _, Styled as _, View, WindowOptions, div, lint,
+            widgets::{StringView, TextField, text_field},
+        };
+
+        const LABEL: &str = "Recording in the north studio";
+        struct Mixer {
+            field: Child<TextField>,
+            decorative: bool,
+        }
+        impl View for Mixer {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let mut row = div().flex().w(px(96.)).agent("Group", "Details").child(StringView::new(LABEL).cut(true));
+                let mut field = self.field.element();
+                if self.decorative {
+                    row = row.agent_hidden();
+                    field = field.agent_hidden();
+                }
+                div().size_full().flex().flex_col().child(row).child(div().h(px(32.)).child(field))
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(WindowOptions::new("Mixer", 320., 160.), |cx| Mixer { field: text_field(cx, |field| field.name("Track")), decorative: false });
+        for decorative in [false, true, false] {
+            window.update(move |mixer, cx| {
+                mixer.decorative = decorative;
+                mixer.field.update(cx, |field, cx| field.set_text(if decorative { "Piano" } else { "Cello" }, cx));
+                cx.invalidate();
+            });
+            lint::drawn(&window, move |cx| {
+                let (controls, ancestry) = cx.review_controls();
+                assert_eq!(controls.len(), ancestry.len());
+                assert!(cx.cut_texts().iter().any(|(_, text)| text.as_ref() == LABEL));
+                let exposed = tree(cx).nodes;
+                for name in ["Details", LABEL, "Track"] {
+                    assert!(controls.iter().any(|n| n.name.as_ref().is_some_and(|text| text.as_ref() == name)), "{name}");
+                    assert_eq!(exposed.iter().any(|n| n.name.as_deref() == Some(name)), !decorative, "{name}");
+                }
+            });
+        }
+        window.close();
+    }
+
+    #[test]
+    fn a_keyed_row_keeps_its_visibility_when_the_child_view_refreshes() {
+        use crate::{
+            Child, Cx, Element, InteractiveElement as _, ParentElement as _, Styled as _, View, WindowOptions, div, lint,
+            widgets::{TextField, text_field},
+        };
+        use std::rc::Rc;
+
+        struct Mixer {
+            field: Rc<Child<TextField>>,
+            decorative: bool,
+            nested: bool,
+        }
+        impl View for Mixer {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let field = self.field.clone();
+                let decorative = self.decorative;
+                let nested = self.nested;
+                olo_interface::uniform_rows(2, px(32.), move |range| {
+                    range
+                        .map(|i| {
+                            let row = || if decorative { field.element().agent_hidden() } else { field.element() };
+                            match (nested, i) {
+                                (true, 0) => div().id(i).child(row()),
+                                (false, 1) => row().id(i),
+                                _ => div().id(i),
+                            }
+                        })
+                        .collect()
+                })
+                .row_key_by::<Mixer>(|m, _| m.decorative as u64 + 2 * m.nested as u64)
+                .w_full()
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(WindowOptions::new("Mixer", 320., 160.), |cx| Mixer { field: Rc::new(text_field(cx, |field| field.name("Track"))), decorative: false, nested: false });
+        for (decorative, nested) in [(false, false), (true, false), (false, false), (true, true), (false, false)] {
+            window.update(move |mixer, cx| {
+                mixer.decorative = decorative;
+                mixer.nested = nested;
+                cx.invalidate();
+            });
+            lint::drawn(&window, |_| ());
+            window.update(move |mixer, cx| {
+                mixer.field.update(cx, |field, cx| field.set_text(if decorative { "Piano" } else { "Cello" }, cx));
+            });
+            lint::drawn(&window, move |cx| {
+                assert!(cx.review_controls().0.iter().any(|n| n.name.as_ref().is_some_and(|name| name.as_ref() == "Track")));
+                assert_eq!(tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some("Track")), !decorative);
+            });
+        }
+        window.close();
+    }
+
+    #[test]
+    fn an_active_row_can_differ_from_the_selection_or_still_be_loading() {
+        use crate::{Cx, Element, InteractiveElement as _, ParentElement as _, Styled as _, View, WindowOptions, div, lint};
+
+        struct Results;
+        impl View for Results {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .h(px(80.))
+                            .agent("List", "Jobs")
+                            .agent_position(Some(7), 200)
+                            .child(div().h(px(24.)).agent("ListItem", "Pump").agent_position(Some(6), 200).agent_selected(Some(true)))
+                            .child(div().h(px(24.)).agent("ListItem", "Filter").agent_position(Some(7), 200).agent_selected(Some(false))),
+                    )
+                    .child(div().h(px(40.)).agent("List", "Parts").agent_position(Some(20), 20).agent_busy(true))
+                    .child(div().h(px(24.)).agent("Label", "Ready"))
+            }
+        }
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(WindowOptions::new("Work", 320., 200.), |_| Results);
+        lint::settle(&window);
+        let nodes = lint::nodes(&window);
+        let named = |name| nodes.iter().find(|n| n.name.as_deref() == Some(name)).unwrap();
+        let jobs = named("Jobs");
+        assert_eq!((jobs.row, jobs.rows, jobs.busy), (Some(7), Some(200), false));
+        let pump = named("Pump");
+        assert_eq!((pump.row, pump.rows, pump.selected), (Some(6), Some(200), Some(true)));
+        let filter = named("Filter");
+        assert_eq!((filter.row, filter.rows, filter.selected), (Some(7), Some(200), Some(false)));
+        let parts = named("Parts");
+        assert_eq!((parts.row, parts.rows, parts.busy), (None, Some(20), true));
+        let ready = named("Ready");
+        assert_eq!((ready.row, ready.rows, ready.busy), (None, None, false));
+        window.close();
+    }
 
     #[test]
     fn invocation_uses_the_current_window_menu() {

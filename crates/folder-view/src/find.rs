@@ -132,6 +132,7 @@ pub struct FindWin {
     mode: usize,
     everything: bool,
     pub results: Vec<find::Hit<Entry>>,
+    launcher_generation: u64,
     /// The mode the current results were found with.
     shown_mode: find::Mode,
     pub list: ListModel,
@@ -170,6 +171,7 @@ impl FindWin {
             mode: 0,
             everything: false,
             results: Vec::new(),
+            launcher_generation: olo_xdg::experimental::generation(),
             shown_mode: find::Mode::Names,
             list: ListModel::new(false),
             running: false,
@@ -284,10 +286,11 @@ impl FindWin {
     }
 
     /// Results came: `done` once the search is over.
-    pub fn found(&mut self, generation: u64, hits: Vec<find::Hit<Entry>>, done: bool, cx: &mut Cx<Self>) {
+    pub fn found(&mut self, generation: u64, mut hits: Vec<find::Hit<Entry>>, done: bool, cx: &mut Cx<Self>) {
         if generation != self.generation {
             return;
         }
+        fs::refresh_launchers(hits.iter_mut().map(|h| &mut h.entry));
         self.results.extend(hits);
         if done {
             self.running = false;
@@ -311,6 +314,9 @@ impl FindWin {
         });
         if self.results.len() != before {
             self.list.state_mut().selected.clear();
+        }
+        if changed {
+            fs::refresh_launchers(self.results.iter_mut().map(|h| &mut h.entry));
         }
         if changed || self.results.len() != before {
             cx.invalidate();
@@ -408,6 +414,9 @@ impl View for FindWin {
     }
 
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        if !crate::holder().accepts_file_command(olo_kit::agent::invoking()) {
+            return false;
+        }
         self.run(command, cx);
         true
     }
@@ -422,6 +431,11 @@ impl View for FindWin {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        let generation = olo_xdg::experimental::generation();
+        if self.launcher_generation != generation {
+            self.launcher_generation = generation;
+            fs::refresh_launchers(self.results.iter_mut().map(|h| &mut h.entry));
+        }
         self.poll_while_running(cx);
         self.tell_app(cx.surface_id());
         let contents = self.shown_mode != find::Mode::Names;

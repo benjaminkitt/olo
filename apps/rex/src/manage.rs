@@ -43,8 +43,7 @@ use crate::{
     ui::Feedback,
 };
 
-/// The longest line a client may say (a `show` or a `do`: a few hundred
-/// bytes at most).
+/// One line can include a 24 KiB otalk prompt and its JSON escapes.
 const LONGEST_ASK: usize = 64 * 1024;
 /// How many clients are answered at once: Preferences, and an agent or
 /// two.
@@ -141,6 +140,7 @@ impl Asked {
         let known = |host: &str| hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.contains_key(host);
         let no_host = |host: &str| Err((olo_kit::tr!("No host “{}”", host).to_string(), None));
         let went: Result<(), (String, Option<String>)> = match &self.what {
+            Do::Otalk(request) => crate::otalk::open(hub.clone(), (**request).clone()).map_err(|reason| ("Couldn’t open the agent picker".into(), Some(reason))),
             Do::Connect { host } if known(host) => {
                 hub.connect_host(host);
                 Ok(())

@@ -2,7 +2,7 @@
 //! its channel, authenticatorGetInfo, a key agreement, and whether it
 //! holds a credential of Olo's (one made up: none).
 //!
-//! `cargo run -p olo-fido --example info`
+//! `jato dev run -p olo-fido --example info`
 
 use std::{sync::atomic::AtomicBool, time::Duration};
 

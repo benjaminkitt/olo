@@ -1,0 +1,477 @@
+fn startVisit(place: Text, date: Text) {
+    click("Outings")
+    fill("Site", with: place)
+    fill("Date", with: date)
+    click("Start Outing")
+}
+
+check fieldbook.outings "Reopen a previous outing with its own log." {
+    expect screen.text("Site") == "Union Bay"
+    expect screen.has("Sample")
+    expect screen.text("Birds") == "34 birds"
+    click("Outings")
+    click("Carkeek Park, 2026-12-19")
+    expect screen.text("Birds") == "11 birds"
+    expect screen.has("Bald eagle")
+    expect !screen.has("Mallard")
+    restart()
+    expect screen.text("Site") == "Carkeek Park"
+    expect screen.text("Date") == "19 Dec 2026"
+}
+
+check fieldbook.outings "Reject an impossible date and match a site only on the same day." {
+    click("Outings")
+    fill("Site", with: "  North Marsh ")
+    fill("Date", with: "2026-02-29")
+    press("Enter")
+    expect screen.has("Enter a date such as 2026-12-24.")
+    fill("Date", with: "2026-12-24")
+    click("Start Outing")
+    expect screen.text("Site") == "North Marsh"
+    expect !screen.has("Sample")
+    fill("Species", with: "Rail")
+    press("Enter")
+    startVisit("North Marsh", "2026-12-18")
+    expect screen.has("No sightings yet")
+    startVisit(" north MARSH ", "2026-12-24")
+    expect screen.text("Birds") == "1 bird"
+    click("Outings")
+    expect screen.names("ListItem") == ["North Marsh, 2026-12-24", "Union Bay, 2026-12-23", "Carkeek Park, 2026-12-19", "North Marsh, 2026-12-18"]
+}
+
+check fieldbook.outings "Reopen each day at one site after a correction and a removal." {
+    startVisit("  北岸  ", "2028-02-29")
+    fill("Species", with: " Green heron ")
+    click("Increase Count")
+    fill("Note", with: " 入り江 🪶 ")
+    click("Add Sighting")
+    fill("Species", with: "GREEN HERON")
+    click("Add Sighting")
+    startVisit("北岸", "2028-03-01")
+    fill("Species", with: "Green heron")
+    for i in 0..<4 { click("Increase Count") }
+    click("Add Sighting")
+    restart()
+    expect screen.text("Date") == "01 Mar 2028"
+    expect screen.text("Birds") == "5 birds"
+    click("Outings")
+    click("北岸, 2028-02-29")
+    click("Totals")
+    expect screen.text("Green heron") == "3"
+    click("Sightings")
+    click("Green heron")
+    expect screen.text("Note") == " 入り江 🪶 "
+    click("Increase Count")
+    click("Save Changes")
+    restart()
+    expect screen.text("Date") == "29 Feb 2028"
+    click("Totals")
+    expect screen.text("Green heron") == "4"
+    click("Sightings")
+    click("GREEN HERON")
+    click("Remove")
+    expect screen.has("Undo")
+    click("Outings")
+    click("北岸, 2028-03-01")
+    expect !screen.has("Undo")
+    expect screen.text("Birds") == "5 birds"
+    startVisit("北岸", "2028-02-29")
+    restart()
+    expect screen.text("Birds") == "3 birds"
+    click("Green heron")
+    expect screen.text("Note") == " 入り江 🪶 "
+}
+
+check fieldbook.log "Add two sightings without carrying the count or note forward." {
+    startVisit("Ship Canal", "2026-12-24")
+    expect screen.has("No sightings yet")
+    click("Totals")
+    expect screen.text("Birds by species") == "No species counted yet."
+    click("Sightings")
+    fill("Species", with: "  Common loon  ")
+    click("Increase Count")
+    click("Increase Count")
+    click("Decrease Count")
+    fill("Note", with: "Diving by the locks")
+    press("Enter")
+    expect screen.text("Species") == ""
+    expect screen.text("Count") == "1"
+    expect screen.text("Note") == ""
+    type("Double-crested cormorant")
+    click("Add Sighting")
+    expect screen.text("Birds") == "3 birds"
+    restart()
+    expect screen.names("ListItem") == ["Double-crested cormorant", "Common loon"]
+    click("Common loon")
+    expect screen.text("Count") == "2"
+    expect screen.text("Note") == "Diving by the locks"
+}
+
+check fieldbook.counts "Count every bird once and choose a species without adding it." {
+    click("Totals")
+    expect screen.names("ListItem") == ["American coot", "Mallard", "Gadwall", "Song sparrow", "Belted kingfisher", "Great blue heron"]
+    expect screen.text("American coot") == "17"
+    expect screen.text("Mallard") == "9"
+    click("American coot")
+    expect screen.text("Species") == "American coot"
+    expect screen.text("Count") == "1"
+    expect screen.checked("American coot")
+    expect screen.text("Birds") == "34 birds"
+    fill("Species", with: " AMERICAN COOT ")
+    expect screen.checked("American coot")
+    click("Add Sighting")
+    expect screen.text("Birds") == "35 birds"
+    expect screen.text("American coot") == "18"
+    expect screen.text("Species") == ""
+    expect !screen.checked("American coot")
+    click("American coot")
+    expect screen.text("Species") == "American coot"
+    expect !screen.has("AMERICAN COOT")
+}
+
+check fieldbook.counts "A different species clears the selection without choosing another total." {
+    click("Totals")
+    click("Mallard")
+    expect screen.checked("Mallard")
+    fill("Species", with: "Gadwall")
+    expect !screen.checked("Mallard")
+    expect !screen.checked("Gadwall")
+    fill("Species", with: "")
+    expect !screen.checked("Mallard")
+    expect screen.text("Birds") == "34 birds"
+}
+
+check fieldbook.correct "Correct one of two flocks without moving it or changing the other." {
+    click("Mallard")
+    expect screen.text("Count") == "3"
+    fill("Species", with: "Gadwall")
+    click("Decrease Count")
+    fill("Note", with: "White wing patches")
+    click("Save Changes")
+    expect screen.text("Birds") == "33 birds"
+    click("Totals")
+    expect screen.text("Mallard") == "6"
+    expect screen.text("Gadwall") == "6"
+    expect !screen.checked("Gadwall")
+    expect screen.names("ListItem").take(3) == ["American coot", "Gadwall", "Mallard"]
+    restart()
+    expect screen.names("ListItem").take(4) == ["Gadwall", "American coot", "Belted kingfisher", "Gadwall"]
+    click("Gadwall", at: 2)
+    expect screen.text("Count") == "2"
+    expect screen.text("Note") == "White wing patches"
+    click("Mallard")
+    expect screen.text("Count") == "6"
+}
+
+check fieldbook.remove "Remove a saved sighting in one step and undo it while editing another." {
+    let order = screen.names("ListItem")
+    resize(330, 207)
+    click("Mallard")
+    click("Remove")
+    expect !screen.has("Remove this sighting?")
+    expect screen.has("Sighting removed.")
+    expect screen.has("Undo")
+    expect screen.text("Birds") == "31 birds"
+    resize(840, 560)
+    click("Gadwall")
+    fill("Note", with: "Wigeon nearby")
+    click("Remove")
+    expect screen.has("Your unsaved changes will be lost.")
+    click("Cancel")
+    expect screen.text("Note") == "Wigeon nearby"
+    click("Undo")
+    expect screen.names("ListItem") == order
+    expect screen.text("Birds") == "34 birds"
+    expect screen.text("Note") == "Wigeon nearby"
+    expect !screen.has("Undo")
+    click("Save Changes")
+    click("Gadwall")
+    expect screen.text("Note") == "Wigeon nearby"
+    click("Remove")
+    expect screen.has("Undo")
+    restart()
+    expect screen.text("Birds") == "30 birds"
+    expect !screen.has("Gadwall")
+    expect !screen.has("Undo")
+}
+
+check fieldbook.remove "Confirm discarding a correction and restore the saved sighting in a small window." {
+    resize(330, 207)
+    click("Gadwall")
+    fill("Species", with: "Wigeon")
+    click("Increase Count")
+    fill("Note", with: "By the pier")
+    click("Remove")
+    expect screen.has("Remove this sighting?")
+    expect screen.has("Your unsaved changes will be lost.")
+    press("Escape")
+    expect screen.text("Species") == "Wigeon"
+    expect screen.text("Count") == "5"
+    expect screen.text("Note") == "By the pier"
+    click("Remove")
+    click("confirm-remove/accept")
+    expect screen.text("Birds") == "30 birds"
+    expect !screen.has("Gadwall")
+    expect screen.has("Undo")
+    click("Undo")
+    expect screen.text("Birds") == "34 birds"
+    click("Gadwall")
+    expect screen.text("Count") == "4"
+    expect screen.text("Note") == "Feeding along the far shore"
+}
+
+check fieldbook.remove "Keep Undo through browsing and retire it after a saved correction." {
+    click("Mallard")
+    click("Remove")
+    click("Outings")
+    click("Back to Log")
+    expect screen.has("Undo")
+    click("Gadwall")
+    click("Increase Count")
+    click("Save Changes")
+    expect !screen.has("Undo")
+    expect screen.text("Birds") == "32 birds"
+}
+
+check fieldbook.remove "Keep Undo after saving an unchanged sighting." {
+    click("Mallard")
+    click("Remove")
+    expect screen.has("Undo")
+    click("Gadwall")
+    press("Ctrl+S")
+    expect screen.has("Undo")
+    expect screen.text("Species") == "Gadwall"
+    click("Increase Count")
+    click("Decrease Count")
+    fill("Species", with: " Gadwall ")
+    press("Enter")
+    expect screen.has("Undo")
+    click("Undo")
+    expect screen.text("Birds") == "34 birds"
+    fill("Note", with: " Feeding along the far shore ")
+    click("Save Changes")
+    click("Gadwall")
+    expect screen.text("Note") == " Feeding along the far shore "
+}
+
+check fieldbook.remove "Keep Undo until the new sighting is saved." {
+    click("Mallard")
+    click("Remove")
+    expect screen.has("Undo")
+    click("Gadwall")
+    press("Ctrl+S")
+    click("New Sighting")
+    expect screen.text("Species") == ""
+    expect screen.text("Count") == "1"
+    click("Totals")
+    click("Mallard")
+    expect screen.has("Undo")
+    click("Add Sighting")
+    expect !screen.has("Undo")
+    expect screen.text("Mallard") == "7"
+    expect screen.text("Birds") == "32 birds"
+}
+
+check fieldbook.draft "Protect an unfinished correction when a total or another outing is chosen." {
+    click("Gadwall")
+    fill("Note", with: "At the point")
+    click("Totals")
+    click("American coot")
+    expect screen.has("Discard your draft?")
+    press("Escape")
+    expect screen.text("Note") == "At the point"
+    click("Outings")
+    click("Keep Editing")
+    expect screen.text("Count") == "4"
+    click("Mallard")
+    click("Discard")
+    expect screen.text("Species") == "Mallard"
+    expect screen.text("Count") == "1"
+    click("Sightings")
+    click("Gadwall")
+    expect screen.text("Note") == "Feeding along the far shore"
+}
+
+check fieldbook.draft "Resume a species chosen from Totals before editing the count." {
+    resize(330, 207)
+    click("Totals")
+    click("Mallard")
+    click("Back")
+    expect screen.has("Resume")
+    click("Resume")
+    expect screen.text("Species") == "Mallard"
+    expect screen.text("Count") == "1"
+    press("Ctrl+S")
+    click("Back")
+    expect screen.text("Birds") == "35 birds"
+    expect !screen.has("Resume")
+}
+
+check fieldbook.draft "Continue a long draft after resizing and returning to the log." {
+    fill("Species", with: "Northern rough-winged swallow")
+    fill("Note", with: "Under the pedestrian bridge, close to the north bank")
+    resize(330, 207)
+    expect screen.text("Species") == "Northern rough-winged swallow"
+    expect !screen.has("Outings")
+    click("Back")
+    expect screen.has("Outings")
+    click("Resume")
+    dark()
+    resize(1260, 204)
+    expect screen.text("Note") == "Under the pedestrian bridge, close to the north bank"
+    resize(840, 560)
+    click("Add Sighting")
+    expect screen.text("Birds") == "35 birds"
+}
+
+check fieldbook.outings "Start an outing in a small tile and return to the log." {
+    resize(330, 207)
+    click("Outings")
+    click("New Outing")
+    fill("Site", with: "Eagle Point")
+    click("Start Outing")
+    fill("Species", with: "Black oystercatcher")
+    press("Enter")
+    click("Back")
+    expect screen.text("Site") == "Eagle Point"
+    expect screen.text("Birds") == "1 bird"
+    click("Black oystercatcher")
+    click("Back")
+    click("New Sighting")
+    expect screen.text("Species") == ""
+    click("Back")
+    click("Totals")
+    click("Black oystercatcher")
+    expect screen.text("Count") == "1"
+}
+
+check fieldbook.limits "Reject a multiline name and a long note before saving." {
+    fill("Species", with: "Red\nKite")
+    press("Enter")
+    expect screen.has("species-limit")
+    fill("Species", with: "鳥".repeated(times: 97))
+    expect screen.has("species-limit")
+    fill("Species", with: "オオバン")
+    fill("Note", with: "x".repeated(times: 161))
+    press("Ctrl+S")
+    expect screen.has("note-limit")
+    expect screen.text("Birds") == "34 birds"
+    fill("Note", with: "北岸")
+    press("Enter")
+    click("Totals")
+    expect screen.text("オオバン") == "1"
+    click("オオバン")
+    expect screen.text("Species") == "オオバン"
+}
+
+check fieldbook.keys "Log a single bird with the keyboard and avoid a duplicate on Enter." {
+    click("Gadwall")
+    press("Ctrl+N")
+    type("Northern flicker")
+    press("Ctrl+S")
+    expect screen.text("Birds") == "35 birds"
+    press("Enter")
+    expect screen.text("Birds") == "35 birds"
+    expect screen.text("Species") == ""
+}
+
+check fieldbook.draft "Keep an unfinished outing when browsing a saved one." {
+    resize(330, 207)
+    click("Outings")
+    click("New Outing")
+    fill("Site", with: "Shilshole Bay")
+    click("Back")
+    click("Carkeek Park, 2026-12-19")
+    click("Keep Editing")
+    expect screen.text("Site") == "Shilshole Bay"
+    click("Back")
+    click("Resume")
+    click("Start Outing")
+    click("Back")
+    expect screen.text("Site") == "Shilshole Bay"
+    expect screen.has("No sightings yet")
+}
+
+check fieldbook.limits "Reject pasted line breaks in sites, species and notes." {
+    for code in ["%C2%85", "%E2%80%A8", "%E2%80%A9"] {
+        let split = code.from_address
+        click("Outings")
+        fill("Site", with: "North{split}Shore")
+        press("Ctrl+S")
+        expect screen.has("site-limit")
+        fill("Site", with: "")
+        click("Back to Log")
+        fill("Species", with: "Common{split}loon")
+        press("Ctrl+S")
+        expect screen.has("species-limit")
+        fill("Species", with: "Common loon")
+        fill("Note", with: "By the pier{split}Flying north")
+        press("Ctrl+S")
+        expect screen.has("note-limit")
+        fill("Note", with: "")
+        fill("Species", with: "")
+        expect screen.text("Birds") == "34 birds"
+    }
+}
+
+check fieldbook.limits "An invalid count blocks Save until the next correction." {
+    click("Gadwall")
+    fill("Count", with: "999")
+    fill("Count", with: "1000")
+    expect screen.has("Enter 1 to 999.")
+    press("Ctrl+S")
+    expect screen.text("Species") == "Gadwall"
+    expect screen.text("Birds") == "34 birds"
+    click("Remove")
+    expect screen.has("Your unsaved changes will be lost.")
+    click("Cancel")
+    expect screen.has("Enter 1 to 999.")
+    fill("Count", with: "4")
+    expect !screen.has("Enter 1 to 999.")
+    click("Remove")
+    expect !screen.has("Remove this sighting?")
+    expect screen.has("Undo")
+    expect screen.text("Birds") == "30 birds"
+    click("Undo")
+    expect screen.text("Birds") == "34 birds"
+}
+
+check fieldbook.limits "An invalid count by itself is an unsaved edit." {
+    click("Gadwall")
+    fill("Count", with: "")
+    click("Remove")
+    expect screen.has("Your unsaved changes will be lost.")
+    click("confirm-remove/accept")
+    expect screen.has("Undo")
+    expect !screen.has("Enter 1 to 999.")
+    expect screen.text("Count") == "1"
+    click("Undo")
+    click("Gadwall")
+    expect screen.text("Count") == "4"
+    fill("Count", with: "")
+    click("New Sighting")
+    expect screen.has("Discard your draft?")
+    click("Discard")
+    expect screen.text("Count") == "1"
+    expect !screen.has("Enter 1 to 999.")
+}
+
+check fieldbook.limits "Type 1 again after clearing a field that held 1." {
+    fill("Species", with: "Robin")
+    fill("Count", with: "")
+    press("Enter")
+    expect screen.has("Enter 1 to 999.")
+    fill("Count", with: "1")
+    expect !screen.has("Enter 1 to 999.")
+    click("Add Sighting")
+    expect screen.text("Birds") == "35 birds"
+}
+
+check fieldbook.limits "A valid maximum saves once." {
+    click("Gadwall")
+    fill("Count", with: "999")
+    click("Save Changes")
+    expect screen.text("Birds") == "1029 birds"
+    expect screen.text("Species") == ""
+    expect screen.text("Count") == "1"
+}

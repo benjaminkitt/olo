@@ -2,7 +2,7 @@
 //! measure the kit's frames on (`OLO_FRAME_PHASES=1`), a small change in
 //! a big window.
 //!
-//!     cargo run --release -p olo-interface --example cards -- [COUNT]
+//!     jato dev run --release -p olo-interface --example cards -- [COUNT]
 
 use olo_interface::{Bounds, ControlState, Cx, Element, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Styled as _, View, WindowSpec, control_canvas, div, fill, px, rgb};
 

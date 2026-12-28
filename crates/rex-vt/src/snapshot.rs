@@ -1,6 +1,6 @@
 //! Incremental `GHOSTSNP` binary snapshot decoder and encoder over `libghostty-vt`.
 
-use std::{borrow::Cow, ffi::c_void, ptr, sync::Arc};
+use std::{borrow::Cow, ffi::c_void, ptr, sync::{Arc, Mutex}};
 
 use crate::{
     error::{VtError, check},
@@ -29,9 +29,16 @@ pub struct SnapshotFramer {
     page_budget: u64,
     records: u32,
     complete: bool,
+    ready: Option<usize>,
+    history_pages: usize,
 }
 
 impl SnapshotFramer {
+    /// End of the renderable prefix of a framed GHOSTSNP snapshot.
+    pub fn ready_end(&self) -> Option<usize> {
+        self.ready
+    }
+
     pub fn advance(&mut self, bytes: &[u8]) -> Result<Option<usize>, VtError> {
         use crate::limits;
         const ENVELOPE: &[u8] = b"GHOSTSNP\x01\x00";
@@ -82,6 +89,9 @@ impl SnapshotFramer {
                             return Err(VtError::LimitExceeded);
                         }
                         self.page_budget += charge;
+                        if self.ready.is_some() {
+                            self.history_pages += 1;
+                        }
                     }
                 }
                 2 => {
@@ -100,6 +110,8 @@ impl SnapshotFramer {
                         return Err(VtError::LimitExceeded);
                     }
                 }
+                5 if self.ready.is_none() => self.ready = Some(end),
+                5 => return Err(VtError::InvalidValue),
                 6 => {
                     self.complete = true;
                     self.end = end;
@@ -140,6 +152,10 @@ impl<'a> Decoder<'a> {
         let mut raw = ptr::null_mut();
         // SAFETY: bytes owns or borrows a stable slice until Drop; shared keeps the allocator live.
         check(unsafe { ffi::ghostty_snapshot_decoder_new_buf(shared.budget.raw(), &mut raw, bytes.as_ptr(), bytes.len()) })?;
+        Self::configure(raw, bytes, shared, compress, image_limit)
+    }
+
+    fn configure(raw: ffi::GhosttySnapshotDecoder, bytes: Cow<'a, [u8]>, shared: Arc<Shared>, compress: bool, image_limit: Option<u64>) -> Result<Self, VtError> {
         if raw.is_null() {
             return Err(VtError::InvalidValue);
         }
@@ -307,6 +323,82 @@ impl SnapshotDecoder {
     }
 }
 
+/// A live terminal can change between calls to append. The reader never
+/// waits for network input under the terminal lock. The decoder is dropped
+/// before the last reference to its callback context.
+pub struct LiveSnapshot {
+    decoder: Decoder<'static>,
+    source: Arc<Mutex<Source>>,
+    framing: SnapshotFramer,
+    steps: usize,
+}
+
+struct Source {
+    bytes: Vec<u8>,
+    offset: usize,
+}
+
+unsafe extern "C" fn read_source(data: *mut c_void, dest: *mut u8, capacity: usize, read: *mut usize) -> bool {
+    // SAFETY: LiveSnapshot retains this Arc through decoder_free. Ghostty
+    // calls synchronously during ready and next, providing both outputs.
+    let Ok(mut src) = (unsafe { &*data.cast::<Mutex<Source>>() }).lock() else { return false };
+    let remaining = &src.bytes[src.offset..];
+    let n = capacity.min(remaining.len());
+    // SAFETY: io.h guarantees capacity writable bytes separate from our Vec.
+    unsafe {
+        ptr::copy_nonoverlapping(remaining.as_ptr(), dest, n);
+        *read = n;
+    }
+    src.offset += n;
+    true
+}
+
+impl LiveSnapshot {
+    pub fn begin(prefix: Vec<u8>) -> Result<(GhosttyTerminal, Self), VtError> {
+        let mut framing = SnapshotFramer::default();
+        if framing.advance(&prefix)?.is_some() || framing.ready != Some(prefix.len()) {
+            return Err(VtError::InvalidValue);
+        }
+        crate::sys::init()?;
+        let shared = Shared::new();
+        let mut raw = ptr::null_mut();
+        let source = Arc::new(Mutex::new(Source { bytes: prefix, offset: 0 }));
+        let reader = ffi::GhosttyReader { read: Some(read_source), userdata: Arc::as_ptr(&source).cast_mut().cast() };
+        // SAFETY: the allocator and callback context outlive the decoder.
+        check(unsafe { ffi::ghostty_snapshot_decoder_new(shared.budget.raw(), &mut raw, reader) })?;
+        let mut decoder = Decoder::configure(raw, Cow::Borrowed(&[]), shared, true, None)?;
+        let terminal = decoder.ready()?;
+        Ok((terminal, Self { decoder, source, framing, steps: 0 }))
+    }
+
+    /// Pass complete transport blocks, which can split a record anywhere.
+    /// True means FINISH was validated at the exact end of the last block.
+    /// On any error discard the decoder. The live terminal remains usable.
+    pub fn append(&mut self, block: &[u8]) -> Result<bool, VtError> {
+        let complete = {
+            let mut src = self.source.lock().unwrap();
+            if self.framing.complete || block.len() > MAX_SNAPSHOT_BYTES - src.bytes.len() {
+                return Err(VtError::InvalidValue);
+            }
+            src.bytes.extend_from_slice(block);
+            let end = self.framing.advance(&src.bytes)?;
+            if end.is_some_and(|n| n != src.bytes.len()) {
+                return Err(VtError::InvalidValue);
+            }
+            end.is_some()
+        };
+        // Each complete history page guarantees at least one step. An
+        // interleaved image can consume that step. Drain the rest at FINISH.
+        while complete || self.steps < self.framing.history_pages {
+            if self.decoder.next()?.is_none() {
+                return if complete { Ok(true) } else { Err(VtError::InvalidValue) };
+            }
+            self.steps += 1;
+        }
+        Ok(false)
+    }
+}
+
 pub struct StreamingSnapshotResult {
     pub terminal: GhosttyTerminal,
     /// Exact byte offset inside the supplied buffer where post-snapshot live VT
@@ -338,6 +430,35 @@ pub fn try_decode_snapshot_prefix(buf: &[u8], compress_history: bool, kitty_stor
 #[cfg(test)]
 mod limits_tests {
     use super::*;
+
+    #[test]
+    fn history_appends_to_the_live_resized_terminal_and_keeps_images() {
+        let mut source = GhosttyTerminal::new(80, 24).unwrap();
+        for n in 0..2000 {
+            source.vt_write(format!("row {n}\r\n").as_bytes());
+        }
+        source.vt_write(b"\x1b_Ga=t,f=24,s=1,v=1,i=10;ESIz\x1b\\");
+        let bytes = source.encode_snapshot().unwrap();
+        let mut f = SnapshotFramer::default();
+        assert_eq!(f.advance(&bytes).unwrap(), Some(bytes.len()));
+        let (prefix, tail) = bytes.split_at(f.ready_end().unwrap());
+        assert!(prefix.len() < tail.len());
+        assert!(LiveSnapshot::begin(prefix[..prefix.len() - 1].to_vec()).is_err());
+        let (mut live, mut history) = LiveSnapshot::begin(prefix.to_vec()).unwrap();
+        let (mut full, _) = SnapshotDecoder::decode_all(bytes.clone(), true, None).unwrap();
+        for t in [&mut live, &mut full] {
+            t.vt_write(b"more live output");
+            t.resize(80, 28, 8, 16).unwrap();
+        }
+        for (n, chunk) in tail.chunks(997).enumerate() {
+            assert_eq!(history.append(chunk).unwrap(), (n + 1) * 997 >= tail.len());
+        }
+        assert_eq!(live.memory_usage().image_bytes, 3);
+        assert_eq!(live.size(), full.size());
+        assert_eq!(live.scrollbar().history_rows(), full.scrollbar().history_rows());
+        assert_eq!(live.format(crate::FormatKind::Plain, true, true), full.format(crate::FormatKind::Plain, true, true));
+        assert!(history.append(&[0]).is_err());
+    }
 
     #[test]
     fn page_reservations_and_announced_history_are_bounded_before_decode() {

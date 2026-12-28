@@ -1,0 +1,234 @@
+#!/usr/bin/python3
+"""Build programs for tsession and the checks that run them.
+
+    tools/dev/dev-build -p app_server -p olo-bus -p olo-deskcalc
+
+For ordinary package builds, Jato exports the programs to keep compiler
+results reusable between tests and builds. Other builds use Cargo's JSON
+output. Keep programs in target/jato-dev or, with Cargo, target/debug.
+CARGO_TARGET_DIR moves both.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def command(args, cwd=ROOT):
+    """Use Cargo's development profile for tests that need optimized dependencies."""
+    runner = ["jato", "dev"] if shutil.which("jato") else ["cargo"]
+    # Passwords migrations and Preferences backups run Argon2 repeatedly.
+    # Without optimized dependencies these tests can hit their 75 s limit.
+    if runner[0] == "jato" and args[0] == "test" and "--cargo-profile" not in args:
+        parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+        parser.add_argument("-p", "--package", action="append", default=[])
+        parser.add_argument("--workspace", action="store_true")
+        parser.add_argument("--manifest-path")
+        options, _ = parser.parse_known_args(args[1:])
+        root = not options.manifest_path or (Path(cwd) / options.manifest_path).resolve() == ROOT / "Cargo.toml"
+        if (root and options.workspace) or {"olo-passwords", "olo-preferences"}.intersection(options.package):
+            args = ["test", "--cargo-profile", *args[1:]]
+    return [*runner, *args]
+
+
+def artifacts(args, *, cwd=ROOT, env=None, libraries=False):
+    """Return Cargo's executable artifacts. Print diagnostics even on failure."""
+    cmd = [*command(args, cwd), "--message-format=json"]
+    print("+", *cmd, file=sys.stderr, flush=True)
+    result = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, text=True)
+    found = []
+    for line in result.stdout.splitlines():
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            print(line, file=sys.stderr)
+            continue
+        if msg.get("reason") == "compiler-message":
+            print(msg["message"]["rendered"], end="", file=sys.stderr)
+        elif msg.get("reason") == "compiler-artifact":
+            if msg.get("executable") or libraries and {"cdylib", "staticlib"}.intersection(msg["target"]["kind"]):
+                found.append(msg)
+    result.check_returncode()
+    return found
+
+
+def test_artifacts(selection):
+    """Pair test programs with the shared library Cargo built for their package."""
+    built = artifacts(["test", "--no-run", *selection], libraries=True)
+    # Cargo can put a package's cdylib and its tests in separate output directories.
+    libraries = {m["manifest_path"]: path for m in built if not m["executable"] and "cdylib" in m["target"]["kind"]
+                 for path in m["filenames"] if path.endswith(".so")}
+    return [dict(m, cdylib=libraries.get(m["manifest_path"])) for m in built if m["executable"]]
+
+
+def workspace_binaries(selected=None):
+    """Read declared binaries and the ones Cargo discovers under src."""
+    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text()).get("workspace", {})
+    for pattern in workspace.get("members", ()):
+        for manifest in ROOT.glob(pattern + "/Cargo.toml"):
+            data = tomllib.loads(manifest.read_text())
+            if "package" not in data:
+                continue
+            name = data["package"]["name"]
+            if selected is not None and name not in selected:
+                continue
+            folder = manifest.parent
+            bins = data.get("bin", [])
+            names = [b["name"] for b in bins]
+            if data["package"].get("autobins", True):
+                # A declared binary can rename an automatic target, as
+                # olo-system does with src/bin/udisks_fake.rs.
+                declared = {folder / b["path"] for b in bins if "path" in b}
+                names.extend(p.stem for p in (folder / "src/bin").glob("*.rs") if p not in declared)
+                names.extend(p.parent.name for p in (folder / "src/bin").glob("*/main.rs") if p not in declared)
+                main = folder / "src/main.rs"
+                if main not in declared and main.is_file():
+                    names.append(name)
+            yield data, folder.relative_to(ROOT), names
+
+
+def owners():
+    """Map each binary to its package and the folder that owns it."""
+    programs = {}
+    for data, folder, names in workspace_binaries():
+        for binary in names:
+            programs.setdefault(binary, (data["package"]["name"], folder))
+    return programs
+
+
+def export_names(args):
+    """Use Cargo's full artifact list unless every selected program is known."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    parser.add_argument("-p", "--package", action="append")
+    parser.add_argument("-j", "--jobs")
+    parser.add_argument("-q", "--quiet", action="store_true")
+    for flag in ("--locked", "--offline", "--frozen"):
+        parser.add_argument(flag, action="store_true")
+    try:
+        options, other = parser.parse_known_args(args)
+    except argparse.ArgumentError:
+        return None
+    if other or not options.package:
+        return None
+    selected = set(options.package)
+    found, required = set(), set()
+    for data, _, names in workspace_binaries(selected):
+        package = data["package"]["name"]
+        if (not names or data.get("lib", {}).get("crate-type")
+                or any(b.get("required-features") for b in data.get("bin", []))
+                or package in found or required.intersection(names)):
+            return None
+        found.add(package)
+        required.update(names)
+    return required if found == selected else None
+
+
+def export_programs(args, target):
+    if Path.cwd() != ROOT or os.environ.get("CARGO_BUILD_TARGET"):
+        return None
+    cmd = command(["build", *args])
+    if cmd[0] != "jato" or not (required := export_names(args)):
+        return None
+    exports = runpy.run_path(ROOT / "tools/dev/dev-artifacts")
+    if not exports["supports_export"]():
+        return None
+    target.mkdir(parents=True, exist_ok=True)
+    output = target / "jato-dev"
+    # Stage on the destination filesystem. Jato gives us independent files,
+    # so replacing the old programs needs no second copy.
+    with tempfile.TemporaryDirectory(dir=output if output.is_dir() else target) as scratch:
+        destination = Path(scratch) / "bin"
+        print("+", *cmd, "--export-executables", destination, file=sys.stderr, flush=True)
+        programs = exports["export_executables"](cmd, destination, required, cwd=ROOT)
+        output.mkdir(exist_ok=True)
+        for name, path in programs.items():
+            path.replace(output / name)
+    return output
+
+
+def bin_dir(root=ROOT):
+    target = Path(os.environ.get("TSESSION_TARGET") or os.environ.get("CARGO_TARGET_DIR") or Path(root) / "target").absolute()
+    if profile := os.environ.get("TSESSION_PROFILE"):
+        return target / profile
+    try:
+        profile = (target / ".olo-dev-profile").read_text().strip()
+        if profile in ("debug", "jato-dev") and (target / profile).is_dir():
+            return target / profile
+    except FileNotFoundError:
+        pass
+    return target / ("jato-dev" if (target / "jato-dev").is_dir() else "debug")
+
+
+def keep(source, dest):
+    """Keep a separate inode so touching the copy cannot change Jato's timestamps."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if source.name == dest.name and source.parent.samefile(dest.parent):
+        return
+    with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
+        tmp = Path(folder) / dest.name
+        shutil.copy2(source, tmp)
+        tmp.replace(dest)
+
+
+def optimized_build(args):
+    """Cargo puts both release and bench builds in the release directory."""
+    for i, flag in enumerate(args):
+        if flag == "--":
+            break
+        # Cargo accepts -qr and -vvr. Stop at short options that take
+        # values so the r in -pserver or -Ftrace stays part of the name.
+        if flag == "--release" or re.match(r"-[^-pFjCZ]*r", flag):
+            return True
+        if flag == "--profile" and i + 1 < len(args):
+            flag += "=" + args[i + 1]
+        if flag in ("--profile=release", "--profile=bench"):
+            return True
+    return False
+
+
+def main():
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--target-dir")
+    options, args = parser.parse_known_args()
+    target = Path(options.target_dir or os.environ.get("CARGO_TARGET_DIR") or ROOT / "target").absolute()
+    # Measurements can request the optimized profile without publishing
+    # a partial build in the folder that the desktop watches for upgrades.
+    optimized = optimized_build(args)
+    # Jato owns its target and rejects --target-dir. Cargo reads this
+    # setting both when invoked directly and when Jato falls back to it.
+    env = None
+    if optimized or options.target_dir:
+        env = dict(os.environ, CARGO_TARGET_DIR=str(target / "dev-opt-target" if optimized else target))
+    output = None if optimized or options.target_dir else export_programs(args, target)
+    if not output:
+        for msg in artifacts(["build", *args], cwd=Path.cwd(), env=env, libraries=True):
+            files = [msg["executable"]] if msg["executable"] else [f for f in msg["filenames"] if f.endswith(".so")]
+            for name in files:
+                src = Path(name)
+                examples = "example" in msg["target"]["kind"]
+                folder = src.parent.parent if examples else src.parent
+                output = target / ("dev-opt" if optimized or folder.name == "release" else folder.name)
+                keep(src, (output / "examples" if examples else output) / src.name)
+    if not output:
+        sys.exit("dev-build: the build produced no program or shared library")
+    if output.name in ("debug", "jato-dev"):
+        # Publish the profile only after every program has been copied.
+        with tempfile.TemporaryDirectory(dir=target) as folder:
+            profile = Path(folder) / "profile"
+            profile.write_text(output.name + "\n")
+            profile.replace(target / ".olo-dev-profile")
+    print(output)
+
+
+if __name__ == "__main__":
+    main()

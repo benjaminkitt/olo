@@ -1,13 +1,15 @@
 //! A backup restored while the desktop runs, by the programs a person has:
 //! `olo-preferences --import` beside a headless app_server, which writes its
 //! settings again when it gets the backup's, and is started once more after
-//! that. Live: it needs `olo-app-server` built beside `olo-preferences`.
+//! that.
 
 #[path = "../../../tools/dev/test_child.rs"]
 mod test_child;
 #[allow(dead_code)] // (Only the folder with a short name is used.)
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[path = "../../../tools/dev/test_live.rs"]
+mod test_live;
 
 use std::{
     io::{BufRead as _, BufReader},
@@ -28,9 +30,9 @@ const OLD: &str = r#"{"keyboard":{"layout":"de","layout_from_computer":false,"co
 
 /// app_server's program. None, and that is said: it isn't there.
 fn app_server() -> Option<PathBuf> {
-    let app_server = Path::new(env!("CARGO_BIN_EXE_olo-preferences")).with_file_name("olo-app-server");
+    let app_server = test_live::sibling(Path::new(env!("CARGO_BIN_EXE_olo-preferences")), "olo-app-server");
     if !app_server.is_file() {
-        println!("not tried: olo-app-server is missing beside olo-preferences. Run jato build -p app_server");
+        println!("not tried: {} is missing. run tools/dev/test-changed for this module", app_server.display());
         return None;
     }
     Some(app_server)

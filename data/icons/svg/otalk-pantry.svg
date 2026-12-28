@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- A glass pantry jar with a red enamel lid. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round}</style>
+<defs>
+<radialGradient id="shadow"><stop offset="0" stop-opacity=".45"/><stop offset=".65" stop-opacity=".3"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<linearGradient id="glass"><stop offset="0" stop-color="#8da9c6"/><stop offset=".15" stop-color="#f5feff"/><stop offset=".41" stop-color="#d4f2fa"/><stop offset=".8" stop-color="#88b7d2"/><stop offset=".96" stop-color="#c7edfa"/><stop offset="1" stop-color="#6997ba"/></linearGradient>
+<linearGradient id="grain"><stop offset="0" stop-color="#e98b12"/><stop offset=".2" stop-color="#ffcd40"/><stop offset=".52" stop-color="#ffaf0e"/><stop offset=".88" stop-color="#d46406"/><stop offset="1" stop-color="#ea8b12"/></linearGradient>
+<linearGradient id="top" x2=".45" y2="1"><stop offset="0" stop-color="#ffdc5a"/><stop offset="1" stop-color="#ffed8c"/></linearGradient>
+<linearGradient id="lip"><stop offset="0" stop-color="#be2024"/><stop offset=".24" stop-color="#ff5941"/><stop offset=".54" stop-color="#e42119"/><stop offset=".9" stop-color="#991725"/><stop offset="1" stop-color="#e73326"/></linearGradient>
+<linearGradient id="lid" x2=".6" y2="1"><stop offset="0" stop-color="#ff9980"/><stop offset=".53" stop-color="#ff5948"/><stop offset="1" stop-color="#f03225"/></linearGradient>
+<linearGradient id="paper" x2="1" y2=".25"><stop offset="0" stop-color="#fffffe"/><stop offset=".55" stop-color="#fff9e5"/><stop offset="1" stop-color="#ead59f"/></linearGradient>
+</defs>
+<ellipse class="from48" cx="33" cy="55" rx="28" ry="8.5" fill="url(#shadow)"/>
+<path class="o" fill="url(#glass)" d="M14 15H50V20C50 23 55 22 55 28V52A23 8.28 0 0 1 9 52V28C9 22 14 23 14 20Z"/>
+<path fill="#507393" opacity=".65" d="M14 16H50V21A18 6.48 0 0 1 14 21Z"/>
+<path fill="url(#grain)" d="M11 30H53V50A21 7.56 0 0 1 11 50Z"/>
+<ellipse fill="url(#top)" cx="32" cy="30" rx="21" ry="7.56"/>
+<path class="from48" fill="none" stroke="#c55c00" stroke-linecap="round" stroke-width="1.6" opacity=".5" d="M14 39l2 1M15 44l-1 2M18 50l2 1M20 46l2-2M25 53l2 1M35 53l2-2M40 55l2-1M45 51l1-2M48 44l2-1M49 38l1 1M18 30l2 1M24 27l2-1M26 33l-2 1M32 30l2 1M38 26l-2 1M41 33l2-1M47 29l-2-1"/>
+<path class="from48" fill="url(#paper)" d="M21 36Q21 34 23 34.5Q35 36.8 46 33Q48 32.4 48 34.5V46Q48 48 46 48.6Q35 52.4 23 50Q21 49.6 21 47.6Z"/>
+<path class="h from48" stroke-width="2.6" stroke-opacity=".74" d="M16 28Q14 29 14 32V48"/>
+<path class="h from48" stroke-width="1.1" stroke-opacity=".68" d="M17 54Q24 57.8 39 56.7M51 25Q53.8 27 53.8 30V46"/>
+<path class="o" fill="url(#lip)" d="M11 11A21 7.56 0 0 1 53 11V17A21 7.56 0 0 1 11 17Z"/>
+<ellipse fill="url(#lid)" cx="32" cy="11" rx="21" ry="7.56"/>
+<path class="h from48" stroke-width="1.2" stroke-opacity=".82" d="M14 12A18 6.6 0 0 1 40 5.6M12 12C15 17 28 20 42 17.2"/>
+</svg>

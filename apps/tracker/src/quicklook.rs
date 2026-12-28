@@ -6,6 +6,7 @@
 //! once, as Quick Look does on the Mac; anything more is Viewer's job.
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex,
@@ -20,11 +21,11 @@ use olo_kit::{
     theme,
     widgets::Button,
 };
-use olo_kit_base::metrics as m;
+use olo_kit_base::{files::Identity, metrics as m};
 pub use olo_preview::edit::EditEvent;
 use olo_preview::{
     Body, Item,
-    edit::{Editor, Op},
+    edit::{Editor, Leaf, Op},
     kit::{PreviewEvent, PreviewView},
 };
 use olo_theme::mix;
@@ -73,6 +74,14 @@ pub enum QuickMsg {
     RemoteListing(u64, Result<Body, String>),
     /// The opener label ("Open with …") resolved off the UI thread for `generation`.
     OpenerReady(u64, Option<String>),
+    /// The destination of a local picture, before starting its load.
+    Picture {
+        visit: u64,
+        load: u64,
+        key: Option<Destination>,
+    },
+    /// Another visit wrote this picture.
+    Written(u64, Identity),
     /// A reply from the picture editor for this load generation.
     Edited(u64, EditEvent),
     /// A drag out of it is over.
@@ -143,6 +152,12 @@ impl OpenerWorker {
                         st = cv.wait(st).unwrap_or_else(|e| e.into_inner());
                     }
                 };
+                if is_editable_entry(&job.1) {
+                    to.send(QuickMsg::Picture { visit: job.0, load: job.0, key: destination(&job.1.path) });
+                    if fast_opener_name(&job.1).is_some() {
+                        continue;
+                    }
+                }
                 let opener = fs::opener_name(&job.1);
                 to.send(QuickMsg::OpenerReady(job.0, opener));
             }
@@ -212,6 +227,116 @@ fn remote_listing_body(entries: Vec<Entry>) -> Body {
     Body::Listing { items, note }
 }
 
+/// A turn replaces the final name, even if it is a link. Follow only the
+/// folder's links so that two spellings of that folder share the writer.
+type Destination = (u64, u64, std::ffi::OsString);
+
+fn destination(path: &std::path::Path) -> Option<Destination> {
+    use std::os::unix::fs::MetadataExt as _;
+    let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+    let dir = std::fs::metadata(folder).ok()?;
+    Some((dir.dev(), dir.ino(), path.file_name()?.to_owned()))
+}
+
+type Visit = (olo_kit::WindowId, u64);
+
+/// Windows can go away between Shown and Saved. The worker owns the
+/// last reply, so even a turn from a closed window can refresh its successor.
+#[derive(Default)]
+struct Rotations {
+    watching: HashMap<Visit, Watch>,
+    current: Option<(Leaf, Identity)>,
+    #[cfg(test)]
+    hold_notice: Option<std::sync::mpsc::Sender<QuickMsg>>,
+    writer: Option<(Visit, Editor)>,
+    pending: Option<u64>,
+}
+
+static PICTURES: std::sync::LazyLock<Mutex<HashMap<Destination, Rotations>>> = std::sync::LazyLock::new(Default::default);
+
+struct Watch {
+    to: Messenger<QuickMsg>,
+    // Which entry the writer had when this window joined it.
+    from: Option<(Leaf, Identity)>,
+}
+
+struct Picture {
+    key: Destination,
+    visit: Visit,
+    displayed: Option<(Leaf, Identity)>,
+    refreshing: Option<Identity>,
+}
+
+impl Picture {
+    fn watch(key: Destination, generation: u64, cx: &Cx<QuickLook>) -> Self {
+        let visit = (cx.window_id(), generation);
+        let mut pictures = PICTURES.lock().unwrap();
+        let turns = pictures.entry(key.clone()).or_default();
+        turns.watching.insert(visit, Watch { to: cx.messenger(), from: turns.current });
+        Self { key, visit, displayed: None, refreshing: None }
+    }
+
+    fn shown(&mut self, entry: Option<(Leaf, Identity)>) {
+        self.displayed = entry;
+        // A link to the saved file does not make it the entry we wrote.
+        if let Some(saved) = self.refreshing.take()
+            && matches!(entry, Some((Leaf::File(id), file)) if id == saved && file == saved)
+        {
+            let mut pictures = PICTURES.lock().unwrap();
+            let turns = pictures.get_mut(&self.key).expect("this picture is open");
+            turns.watching.get_mut(&self.visit).expect("watching").from = entry;
+        }
+    }
+
+    fn retire_failed_writer(&self) {
+        let mut pictures = PICTURES.lock().unwrap();
+        let turns = pictures.get_mut(&self.key).expect("this picture is open");
+        if turns.pending.is_none() && turns.writer.as_ref().is_some_and(|(owner, _)| *owner == self.visit) {
+            turns.writer = None;
+        }
+    }
+
+    fn finished(key: &Destination, visit: Visit, id: u64, written: Option<Identity>) {
+        let mut pictures = PICTURES.lock().unwrap();
+        let turns = pictures.get_mut(key).expect("a write keeps the picture");
+        if turns.pending == Some(id) {
+            turns.pending = None;
+            // A returning window may already have queued a turn on the
+            // old preview. Keep its editor through the refresh.
+            if written.is_none() && !turns.watching.contains_key(&visit) {
+                turns.writer = None;
+            }
+        }
+        if let Some(file) = written {
+            turns.current = Some((Leaf::File(file), file));
+            for (&watch, watcher) in &turns.watching {
+                if watch != visit {
+                    #[cfg(test)]
+                    if let Some(held) = turns.hold_notice.take() {
+                        held.send(QuickMsg::Written(watch.1, file)).unwrap();
+                        continue;
+                    }
+                    watcher.to.send(QuickMsg::Written(watch.1, file));
+                }
+            }
+        }
+        if turns.pending.is_none() && turns.watching.is_empty() {
+            pictures.remove(key);
+        }
+    }
+}
+
+impl Drop for Picture {
+    fn drop(&mut self) {
+        let mut pictures = PICTURES.lock().unwrap();
+        let turns = pictures.get_mut(&self.key).expect("this picture is open");
+        turns.watching.remove(&self.visit);
+        if turns.watching.is_empty() && turns.pending.is_none() {
+            pictures.remove(&self.key);
+        }
+    }
+}
+
 pub struct QuickLook {
     /// The folder or Find window (or the desktop) whose selection shows.
     pub source: u64,
@@ -227,10 +352,11 @@ pub struct QuickLook {
     /// (suppresses pop-out button jump during initial load and retarget).
     opener_pending: bool,
     opener_worker: OpenerWorker,
-    /// Rotating the picture (made at the first turn).
-    editor: Option<Editor>,
-    /// The entry is a picture that can be written back.
-    editable: bool,
+    /// This visit's subscription to turns of this picture.
+    picture: Option<Picture>,
+    /// The last save this visit asked for, until it answers.
+    pending: Option<u64>,
+    load: u64,
     /// The last rotation couldn't be saved.
     failed: Option<String>,
     /// What the picture is ("JPEG image"), kept for the note as it turns.
@@ -249,11 +375,12 @@ impl QuickLook {
     /// after a moment with a spinner if that is slow.
     pub fn new(source: u64, entry: Entry, generation: u64, cx: &mut Cx<Self>) -> QuickLook {
         cx.hold_commit(olo_preview::SLOW);
+        let editable = is_editable_entry(&entry);
         let src = load_source(&entry);
         let preview = match &src {
             LoadSource::Local(local) => {
                 let it = item_at(&entry, local.clone());
-                cx.new_view(|cx| PreviewView::new(it, generation, false, cx))
+                cx.new_view(|cx| if editable { PreviewView::new_pending(it, generation, false, cx) } else { PreviewView::new(it, generation, false, cx) })
             }
             LoadSource::RemoteFile(_) | LoadSource::RemoteDir(_) => {
                 let it = item(&entry);
@@ -263,6 +390,9 @@ impl QuickLook {
         cx.subscribe(&preview, |q: &mut QuickLook, e: &PreviewEvent, cx| {
             if *e == PreviewEvent::Shown {
                 q.shown = true;
+                if let Some(picture) = &mut q.picture {
+                    picture.shown(q.preview.read(cx).shown_picture());
+                }
                 q.fit(cx);
             }
             cx.invalidate();
@@ -284,14 +414,12 @@ impl QuickLook {
             });
         });
         let opener_worker = OpenerWorker::new(cx.messenger());
-        let (opener, opener_pending) = match fast_opener_name(&entry) {
-            Some(v) => (v, false),
-            None => {
-                opener_worker.request(generation, entry.clone());
-                (None, true)
-            }
-        };
-        let editable = is_editable_entry(&entry);
+        let opener = fast_opener_name(&entry);
+        let opener_pending = opener.is_none();
+        if opener_pending || editable {
+            opener_worker.request(generation, entry.clone());
+        }
+        let opener = opener.flatten();
         let focus = FocusHandle::new();
         focus.focus(cx);
         // (A field in the preview gives the keyboard back here.)
@@ -309,8 +437,9 @@ impl QuickLook {
             opener,
             opener_pending,
             opener_worker,
-            editor: None,
-            editable,
+            picture: None,
+            pending: None,
+            load: u64::MAX,
             failed: None,
             what: String::new(),
             shown: false,
@@ -347,14 +476,21 @@ impl QuickLook {
     /// Show another item in the same window (what's shown stays until it
     /// comes, so stepping through a folder doesn't flash).
     pub fn retarget(&mut self, source: u64, entry: Entry, generation: u64, cx: &mut Cx<Self>) {
+        self.picture = None;
+        self.shown = false;
+        self.pending = None;
         self.remote_cancel.store(true, Ordering::Release);
         self.remote_wake.wake();
         self.remote_cancel = Arc::new(AtomicBool::new(false));
         self.remote_wake = Arc::new(CancelWake::new());
         self.source = source;
         self.generation = generation;
+        let editable = is_editable_entry(&entry);
         let src = load_source(&entry);
         match &src {
+            // Keep the previous body until the picture arrives. Ignore
+            // any late reply from the previous item's load.
+            LoadSource::Local(_) if editable => self.supersede(cx),
             LoadSource::Local(local) => {
                 let it = item_at(&entry, local.clone());
                 self.preview.update(cx, |p, cx| p.retarget(it, generation, cx));
@@ -365,24 +501,15 @@ impl QuickLook {
                 Self::spawn_remote(src, generation, self.remote_cancel.clone(), self.remote_wake.clone(), cx);
             }
         }
-        match fast_opener_name(&entry) {
-            Some(v) => {
-                self.opener_worker.cancel_pending();
-                self.opener = v;
-                self.opener_pending = false;
-            }
-            None => {
-                // Show neutral "Open" while resolving the new file's opener so
-                // a live button never labels an image with the prior file's app.
-                self.opener = None;
-                self.opener_pending = true;
-                self.opener_worker.request(generation, entry.clone());
-            }
+        let opener = fast_opener_name(&entry);
+        self.opener_pending = opener.is_none();
+        self.opener = opener.flatten();
+        if self.opener_pending || editable {
+            self.opener_worker.request(generation, entry.clone());
+        } else {
+            self.opener_worker.cancel_pending();
         }
-        // A rotation still being written finishes on its own thread.
-        self.editor = None;
         self.failed = None;
-        self.editable = is_editable_entry(&entry);
         cx.set_window_title(window_title(&entry));
         self.entry = entry;
         cx.invalidate();
@@ -401,31 +528,113 @@ impl QuickLook {
     /// Turn the picture a quarter and save it in place; the result comes
     /// back to [`QuickLook::edited`].
     pub fn rotate(&mut self, right: bool, cx: &mut Cx<Self>) {
-        if !self.editable {
+        let (to, generation) = (cx.messenger(), self.generation);
+        self.turn(right, cx, move |event| {
+            to.send(QuickMsg::Edited(generation, event));
+        });
+    }
+
+    fn turn(&mut self, right: bool, cx: &mut Cx<Self>, reply: impl Fn(EditEvent) + Send + 'static) {
+        // Until Shown the body can still belong to the previous visit.
+        // A failed turn can also leave the old pixels over a new file.
+        if !self.shown {
             return;
         }
-        if self.editor.is_none() {
-            let Some(Body::Image { full, .. }) = self.preview.read(cx).body() else { return };
-            let full = *full;
-            self.what = self.preview.read(cx).note().split(", ").next().unwrap_or_default().to_owned();
-            let (to, generation) = (cx.messenger(), self.generation);
-            self.editor = Some(Editor::new(self.entry.path.clone(), (full[0] as u32, full[1] as u32), move |ev| {
-                to.send(QuickMsg::Edited(generation, ev));
-            }));
+        let Some(picture) = &self.picture else { return };
+        let preview = self.preview.read(cx);
+        let Some(Body::Image { full, .. }) = preview.body() else { return };
+        let mut pictures = PICTURES.lock().unwrap();
+        let turns = pictures.get_mut(&picture.key).expect("this picture is open");
+        let visit = picture.visit;
+        if turns.writer.as_ref().is_none_or(|(owner, _)| *owner != visit) {
+            let key = picture.key.clone();
+            let send = move |event| match event {
+                EditEvent::Saved { id, identity, .. } => {
+                    reply(event);
+                    Picture::finished(&key, visit, id, identity);
+                }
+                EditEvent::SaveFailed { id, .. } => {
+                    // Clear the registry's pending save before the window
+                    // decides whether this editor is still needed.
+                    Picture::finished(&key, visit, id, None);
+                    reply(event);
+                }
+                _ => reply(event),
+            };
+            self.what = preview.note().split(", ").next().unwrap_or_default().to_owned();
+            let path = self.entry.path.clone();
+            let entry = picture.displayed;
+            let Some((leaf, shown)) = entry else { return };
+            match &mut turns.writer {
+                Some((owner, editor)) => {
+                    *owner = visit;
+                    editor.path = path;
+                    // A save may already be on disk while its reply is
+                    // still pending. Have the worker check that case.
+                    let check = if entry == turns.watching[&visit].from || entry == turns.current { None } else { entry };
+                    editor.revisit(check, send);
+                }
+                None => {
+                    turns.current = entry;
+                    for watcher in turns.watching.values_mut() {
+                        watcher.from = entry;
+                    }
+                    turns.writer = Some((visit, Editor::of_entry(path, (full[0] as u32, full[1] as u32), shown, leaf, send)));
+                }
+            }
         }
-        let e = self.editor.as_mut().expect("made");
+        let (_, e) = turns.writer.as_mut().expect("made");
         e.push(if right { Op::RotateRight } else { Op::RotateLeft });
-        self.failed = e.save(self.entry.path.clone()).err().map(|reason| format!("“{}” couldn't be saved: {reason}", self.entry.path.file_name().unwrap_or_default().to_string_lossy()));
+        match e.save_turn(None) {
+            Ok(id) => {
+                turns.pending = Some(id);
+                self.pending = Some(id);
+                self.failed = None;
+            }
+            Err(reason) => self.failed = Some(format!("“{}” couldn't be saved: {reason}", self.entry.path.file_name().unwrap_or_default().to_string_lossy())),
+        }
+        drop(pictures);
         cx.invalidate();
+    }
+
+    /// Invalidate even a load whose reply is already in the inbox. Visit
+    /// numbers count up. Extra loads in a visit count down from the other end.
+    fn supersede(&mut self, cx: &mut Cx<Self>) {
+        self.load -= 1;
+        self.preview.update(cx, |p, cx| {
+            p.stop(cx);
+            p.generation = self.load;
+        });
+    }
+
+    fn refresh(&mut self, cx: &mut Cx<Self>) {
+        self.supersede(cx);
+        let it = item(&self.entry);
+        self.preview.update(cx, |p, cx| p.retarget(it, self.load, cx));
     }
 
     /// Apply a current editor reply. True when the picture turned.
     fn edited(&mut self, event: EditEvent, cx: &mut Cx<Self>) -> bool {
-        let Some(e) = &mut self.editor else { return false };
-        e.handle(&event);
+        if let EditEvent::Saved { id, .. } | EditEvent::SaveFailed { id, .. } = &event
+            && self.pending == Some(*id)
+        {
+            self.pending = None;
+            if matches!(event, EditEvent::SaveFailed { .. }) {
+                if let Some(picture) = self.picture.take() {
+                    picture.retire_failed_writer();
+                }
+                // Start again from the file on disk, including any save by
+                // another visit while we were busy. Wait for a fresh click.
+                self.shown = false;
+                self.supersede(cx);
+                let (path, visit, load) = (self.entry.path.clone(), self.generation, self.load);
+                cx.work(move || destination(&path), move |key| QuickMsg::Picture { visit, load, key });
+            }
+        }
         let turned = match event {
             EditEvent::Shown { image, full, .. } => {
                 let note = format!("{}, {} × {}", self.what, full[0] as u32, full[1] as u32);
+                self.supersede(cx);
                 self.preview.update(cx, |p, cx| p.show_edited(image, full, note, cx));
                 true
             }
@@ -445,7 +654,7 @@ impl QuickLook {
 
     /// A rotation is being worked out or written.
     fn busy(&self) -> bool {
-        self.editor.as_ref().is_some_and(|e| e.busy || e.saving)
+        self.pending.is_some()
     }
 
     /// The window size that suits what is shown, within the screen and
@@ -455,7 +664,7 @@ impl QuickLook {
         let p = self.preview.read(cx);
         let (w, h) = p.ideal_size(screen, FOOTER, Some(olo_kit::screen_room()));
         // Room for the note beside the rotate buttons.
-        let min = if self.editable && p.is_image() { 460 } else { 0 };
+        let min = if self.picture.is_some() && p.is_image() { 460 } else { 0 };
         (w.max(min.min(screen.map_or(u32::MAX, |s| s.0))), h)
     }
 
@@ -608,6 +817,27 @@ impl View for QuickLook {
                     cx.invalidate();
                 }
             }
+            QuickMsg::Picture { visit, load, key } => {
+                if visit == self.generation {
+                    // Subscribe before the first read. A save can finish
+                    // between that read and its delivery to this window.
+                    self.picture = key.map(|k| Picture::watch(k, visit, cx));
+                    let it = item(&self.entry);
+                    self.preview.update(cx, |p, cx| p.retarget(it, load, cx));
+                }
+            }
+            QuickMsg::Written(generation, file) => {
+                // Our own pending turn will either supersede this save or
+                // reread the file on failure.
+                if generation == self.generation
+                    && self.pending.is_none()
+                    && self.preview.read(cx).shown_file() != Some(file)
+                    && let Some(picture) = &mut self.picture
+                {
+                    picture.refreshing = Some(file);
+                    self.refresh(cx);
+                }
+            }
             QuickMsg::Edited(generation, event) => {
                 if generation == self.generation && self.edited(event, cx) {
                     self.fit(cx);
@@ -619,6 +849,7 @@ impl View for QuickLook {
     }
 
     fn window_closing(&mut self, cx: &mut Cx<Self>) {
+        self.picture = None;
         self.remote_cancel.store(true, Ordering::Release);
         self.remote_wake.wake();
         self.opener_worker.shutdown();
@@ -629,6 +860,9 @@ impl View for QuickLook {
     /// Its menu's commands (it has no bar: their keys, the command
     /// palette and agents choose them).
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        if !olo_folder_view::holder().accepts_file_command(olo_kit::agent::invoking()) {
+            return false;
+        }
         match command {
             // What's selected of a text; with nothing selected (and for
             // a picture, a film, anything else), the file itself, as
@@ -693,7 +927,7 @@ impl View for QuickLook {
         let pw = m::CONTROL_HEIGHT + 4.0;
         // (Not for a broken link or while opener resolution is still in flight.)
         let pop = !self.entry.is_dir && !self.entry.broken && !self.opener_pending && self.opener.as_deref() != Some("Viewer");
-        let rotate = self.editable && self.preview.read(cx).is_image();
+        let rotate = self.shown && self.picture.is_some() && self.preview.read(cx).is_image();
         let note = match &self.failed {
             Some(why) => why.clone(),
             None if self.busy() => "Rotating…".into(),
@@ -1198,6 +1432,451 @@ mod tests {
     }
 
     #[test]
+    fn quick_look_saves_both_turns_when_revisiting_a_picture_during_a_save() {
+        revisit_picture(Return::Turn);
+    }
+
+    #[test]
+    fn quick_look_leaves_a_replacement_alone_while_the_first_save_reply_is_pending() {
+        revisit_picture(Return::Replaced);
+    }
+
+    #[test]
+    fn quick_look_rotation_refreshes_a_revisited_picture_without_another_turn() {
+        revisit_picture(Return::Look);
+    }
+
+    #[test]
+    fn quick_look_rotation_queues_a_turn_through_a_folder_link() {
+        revisit_picture(Return::Alias);
+    }
+
+    #[test]
+    fn quick_look_rotation_queues_a_turn_in_the_next_window() {
+        revisit_picture(Return::Reopen);
+    }
+
+    #[test]
+    fn a_turn_queued_before_the_save_notice_reaches_the_window() {
+        revisit_picture(Return::ClickFirst);
+    }
+
+    #[test]
+    fn a_turn_during_the_returning_visits_reload() {
+        revisit_picture(Return::NoticeFirst);
+    }
+
+    #[test]
+    fn a_failed_turn_keeps_the_refresh_and_the_next_turn_can_retry() {
+        revisit_picture(Return::Retry);
+    }
+
+    #[test]
+    fn no_turn_on_the_previous_visits_pixels() {
+        revisit_picture(Return::BeforeShown);
+    }
+
+    #[test]
+    fn a_retained_editor_checks_the_link_on_return() {
+        revisit_picture(Return::MovedLink);
+    }
+
+    #[test]
+    fn a_retained_editor_checks_the_picture_on_return() {
+        revisit_picture(Return::MovedFile);
+    }
+
+    #[test]
+    fn a_refresh_reads_the_link_it_shows() {
+        revisit_picture(Return::WrittenLink);
+    }
+
+    #[test]
+    fn a_save_between_folder_lookup_and_load_allows_the_next_turn() {
+        revisit_picture(Return::SavedBeforeLoad);
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Return {
+        WrittenLink,
+        SavedBeforeLoad,
+        MovedLink,
+        MovedFile,
+        BeforeShown,
+        ClickFirst,
+        NoticeFirst,
+        Retry,
+        Turn,
+        Replaced,
+        Look,
+        Alias,
+        Reopen,
+    }
+
+    fn revisit_picture(how: Return) {
+        use std::sync::mpsc;
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let pixels = image::RgbaImage::from_fn(3, 2, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
+        let picture = |name: &str| {
+            let path = dir.path().join(name);
+            pixels.save(&path).unwrap();
+            let mut e = entry(path.to_str().unwrap(), name, false, 1);
+            e.kind = Kind::Image;
+            e
+        };
+        let move_back = matches!(how, Return::MovedLink | Return::MovedFile);
+        let saved_path = dir.path().join("saved.png");
+        let replace_after_save = how == Return::Replaced || move_back;
+        let (first, other) = (picture("first.png"), picture("other.png"));
+        let start = first.clone();
+        let window = olo_kit::open_window(window_options("Quick Look".into()), move |cx| QuickLook::new(1, start, 1, cx));
+        let loaded = |window: &olo_kit::WindowHandle<QuickLook>, generation| {
+            olo_kit::lint::until_drawn(window, "picture loaded", move |q, cx| q.preview.read(cx).generation == generation && q.preview.read(cx).shown_file().is_some());
+        };
+        loaded(&window, 1);
+        // Hold the worker before the write, or after it has published the
+        // first turn but before Quick Look hears that the save finished.
+        let (held, ready) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let swap = (how == Return::Retry).then(|| {
+            let replacement = dir.path().join("replacement.png");
+            image::RgbaImage::new(5, 4).save(&replacement).unwrap();
+            (replacement, first.path.clone())
+        });
+        let (saved, written) = mpsc::channel();
+        window.update(move |q, cx| {
+            let to = cx.messenger();
+            q.turn(true, cx, move |event| {
+                let published = match &event {
+                    EditEvent::Shown { .. } => false,
+                    EditEvent::Saved { .. } => true,
+                    _ => panic!("first rotation failed: {event:?}"),
+                };
+                if published == replace_after_save {
+                    held.send(()).unwrap();
+                    wait.recv_timeout(HANG_GUARD).expect("release the first save");
+                }
+                if published && let Some((other, name)) = &swap {
+                    // Another program published after the first turn. The
+                    // queued second turn must leave its file alone.
+                    std::fs::rename(other, name).unwrap();
+                }
+                to.send(QuickMsg::Edited(1, event));
+                if published {
+                    saved.send(()).unwrap();
+                }
+            });
+        });
+        ready.recv_timeout(HANG_GUARD).expect("the first rotation");
+        let replacement = image::RgbaImage::from_pixel(5, 4, image::Rgba([11u8, 22, 33, 255]));
+        let window = if how == Return::Reopen {
+            window.close();
+            let item = first.clone();
+            olo_kit::open_window(window_options("Quick Look".into()), move |cx| QuickLook::new(1, item, 3, cx))
+        } else {
+            let next = other.clone();
+            window.update(move |q, cx| q.retarget(1, next, 2, cx));
+            loaded(&window, 2);
+            window.update(|q, cx| q.rotate(false, cx));
+            olo_kit::lint::until_drawn(&window, "the other picture saved", |q, _| !q.busy());
+            assert_eq!(image::open(other.path).unwrap().to_rgba8(), image::imageops::rotate270(&pixels));
+
+            if move_back {
+                std::fs::rename(&first.path, &saved_path).unwrap();
+                if how == Return::MovedLink {
+                    std::os::unix::fs::symlink(&saved_path, &first.path).unwrap();
+                } else {
+                    replacement.save(&first.path).unwrap();
+                }
+            } else if replace_after_save {
+                let path = dir.path().join("replacement.png");
+                replacement.save(&path).unwrap();
+                std::fs::rename(path, &first.path).unwrap();
+            }
+            let mut back = first.clone();
+            if how == Return::SavedBeforeLoad {
+                let key = destination(&back.path);
+                release.send(()).unwrap();
+                written.recv_timeout(HANG_GUARD).unwrap();
+                // The worker drops the last sender when its editor retires.
+                assert_eq!(written.recv_timeout(HANG_GUARD), Err(mpsc::RecvTimeoutError::Disconnected));
+                window.update(move |q, cx| {
+                    q.opener_worker = OpenerWorker { inner: Default::default() };
+                    q.retarget(1, back, 3, cx);
+                    q.message(QuickMsg::Picture { visit: 3, load: 3, key }, cx);
+                });
+                loaded(&window, 3);
+                window.update(|q, cx| q.rotate(true, cx));
+                olo_kit::lint::until_drawn(&window, "the next turn", |q, _| q.shown && !q.busy());
+                window.close();
+                assert_eq!(image::open(first.path).unwrap().to_rgba8(), image::imageops::rotate180(&pixels), "a save during lookup blocked the next turn");
+                return;
+            }
+            if how == Return::BeforeShown {
+                // Deliver the folder lookup ourselves, then press Rotate
+                // before this visit can receive its first picture.
+                let key = destination(&back.path);
+                let (sent, attempt) = mpsc::channel();
+                window.update(move |q, cx| {
+                    q.opener_worker = OpenerWorker { inner: Default::default() };
+                    q.retarget(1, back, 3, cx);
+                    q.message(QuickMsg::Picture { visit: 3, load: 3, key }, cx);
+                    assert!(!q.shown && q.preview.read(cx).is_image());
+                    q.rotate(true, cx);
+                    sent.send(q.pending).unwrap();
+                });
+                let pending = attempt.recv_timeout(HANG_GUARD).unwrap();
+                release.send(()).unwrap();
+                written.recv_timeout(HANG_GUARD).unwrap();
+                olo_kit::lint::until_drawn(&window, "the returning visit", |q, _| q.shown && !q.busy());
+                window.close();
+                assert_eq!(pending, None, "a turn on the old picture reached the returning picture's editor");
+                assert_eq!(image::open(&first.path).unwrap().to_rgba8(), image::imageops::rotate90(&pixels));
+                return;
+            }
+            if how == Return::Alias {
+                let link = dir.path().join("alias");
+                std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+                back.path = link.join("first.png");
+            }
+            window.update(move |q, cx| q.retarget(1, back, 3, cx));
+            window
+        };
+        let visible = Identity::of(&std::fs::metadata(&first.path).unwrap());
+        loaded(&window, 3);
+        if how == Return::WrittenLink {
+            let (sent, notice) = mpsc::channel();
+            window.update(move |q, _| {
+                let picture = q.picture.as_ref().unwrap();
+                PICTURES.lock().unwrap().get_mut(&picture.key).unwrap().hold_notice = Some(sent);
+                release.send(()).unwrap();
+            });
+            let msg = notice.recv_timeout(HANG_GUARD).unwrap();
+            let saved = Identity::at(&first.path).unwrap().unwrap();
+            std::fs::rename(&first.path, &saved_path).unwrap();
+            std::os::unix::fs::symlink(&saved_path, &first.path).unwrap();
+            window.update(move |q, cx| q.message(msg, cx));
+            olo_kit::lint::until_drawn(&window, "saved picture through a link", move |q, cx| q.preview.read(cx).shown_file() == Some(saved));
+            std::fs::rename(saved_path, &first.path).unwrap();
+            window.update(|q, cx| q.rotate(true, cx));
+            olo_kit::lint::until_drawn(&window, "turn on the replaced link", |q, _| q.shown && !q.busy());
+            window.close();
+            assert_eq!(Identity::at(&first.path).unwrap(), Some(saved), "the turn replaced the original file under the link's name");
+            assert_eq!(image::open(first.path).unwrap().to_rgba8(), image::imageops::rotate90(&pixels));
+            return;
+        }
+        if move_back {
+            // The same file the worker wrote is back, but this visit
+            // showed another entry before the click.
+            std::fs::rename(saved_path, &first.path).unwrap();
+        }
+        if how == Return::Look {
+            release.send(()).unwrap();
+            written.recv_timeout(HANG_GUARD).expect("the first save");
+            let saved = Identity::at(&first.path).unwrap().unwrap();
+            assert_ne!(saved, visible);
+            olo_kit::lint::until_drawn(&window, "the completed save", move |q, cx| q.preview.read(cx).shown_file() == Some(saved));
+            let shown = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|q: &mut QuickLook, cx| q.preview.read(cx).shown_file()).unwrap());
+            window.close();
+            assert_eq!(shown, Some(saved), "the preview still shows the file from before the turn");
+            return;
+        }
+        if matches!(how, Return::ClickFirst | Return::NoticeFirst) {
+            window.update(move |q, cx| {
+                // Take the notice on the sending thread so we can put the
+                // click on either side of it in the same window turn.
+                let picture = q.picture.as_ref().unwrap();
+                let (sent, notice) = mpsc::channel();
+                PICTURES.lock().unwrap().get_mut(&picture.key).unwrap().hold_notice = Some(sent);
+                release.send(()).unwrap();
+                let msg = notice.recv_timeout(HANG_GUARD).unwrap();
+                if how == Return::NoticeFirst {
+                    q.message(msg, cx);
+                    q.rotate(true, cx);
+                } else {
+                    q.rotate(true, cx);
+                    q.message(msg, cx);
+                }
+            });
+        } else {
+            window.update(|q, cx| q.rotate(true, cx));
+            // If the second turn started from scratch, let it finish first.
+            olo_kit::lint::until_drawn(&window, "the second turn queued or saved", |q, _| q.pending == Some(1) || !q.busy());
+            release.send(()).unwrap();
+        }
+        written.recv_timeout(HANG_GUARD).expect("the first save");
+        olo_kit::lint::until_drawn(&window, "both turns handled", |q, _| q.shown && !q.busy());
+        if how == Return::Retry {
+            let replacement = Identity::at(&first.path).unwrap().unwrap();
+            assert_eq!(image::image_dimensions(&first.path).unwrap(), (5, 4));
+            let refreshed = olo_kit::lint::drawn(&window, |cx| {
+                cx.update_main_view(|q: &mut QuickLook, cx| {
+                    assert!(q.failed.is_some());
+                    q.preview.read(cx).shown_file()
+                })
+                .unwrap()
+            });
+            assert_ne!(refreshed, Some(visible), "the failed turn lost the pending refresh");
+            olo_kit::lint::until_drawn(&window, "replacement loaded", move |q, cx| q.preview.read(cx).shown_file() == Some(replacement));
+            window.update(|q, cx| q.rotate(true, cx));
+            olo_kit::lint::until_drawn(&window, "retry answered", |q, _| !q.busy());
+            window.close();
+            assert_eq!(image::image_dimensions(&first.path).unwrap(), (4, 5));
+            return;
+        }
+        let (failed, shown) = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|q: &mut QuickLook, cx| (q.failed.is_some(), q.preview.read(cx).shown_file())).unwrap());
+        window.close();
+        let result = image::open(first.path).unwrap().to_rgba8();
+        if move_back {
+            assert_eq!(result, image::imageops::rotate90(&pixels), "the editor reused a turn from another entry");
+            assert!(failed);
+        } else if replace_after_save {
+            assert_eq!(result, replacement, "the old edits overwrote the replacement");
+            assert_eq!(shown, Some(visible), "the old edits replaced the new preview");
+            assert!(failed);
+        } else {
+            assert_eq!(result, image::imageops::rotate180(&pixels));
+            assert!(!failed);
+        }
+    }
+
+    #[test]
+    fn quick_look_rotation_never_edits_a_replacement_before_the_first_turn() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("before.png");
+        let other = dir.path().join("after.png");
+        image::RgbaImage::new(3, 2).save(&path).unwrap();
+        let mut picture = entry(path.to_str().unwrap(), "before.png", false, 1);
+        picture.kind = Kind::Image;
+        let window = olo_kit::open_window(window_options("Quick Look".into()), move |cx| QuickLook::new(1, picture, 1, cx));
+        olo_kit::lint::until_drawn(&window, "old picture", |q, cx| q.preview.read(cx).shown_file().is_some());
+        image::RgbaImage::new(5, 4).save(&other).unwrap();
+        std::fs::rename(other, &path).unwrap();
+        window.update(|q, cx| q.rotate(true, cx));
+        olo_kit::lint::until_drawn(&window, "turn answered", |q, _| !q.busy());
+        window.close();
+        assert_eq!(image::image_dimensions(path).unwrap(), (5, 4));
+    }
+
+    #[test]
+    fn a_click_during_changed_does_not_rotate_an_unseen_file() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        let other = dir.path().join("b.png");
+        image::RgbaImage::new(3, 2).save(&path).unwrap();
+        let mut picture = entry(path.to_str().unwrap(), "a.png", false, 1);
+        picture.kind = Kind::Image;
+        let window = olo_kit::open_window(window_options("Quick Look".into()), move |cx| QuickLook::new(1, picture, 1, cx));
+        olo_kit::lint::until_drawn(&window, "the first picture", |q, cx| q.shown && q.preview.read(cx).shown_file().is_some());
+        image::RgbaImage::new(5, 4).save(&other).unwrap();
+        std::fs::rename(other, &path).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let (sent, events) = std::sync::mpsc::channel();
+        window.update(move |q, cx| q.turn(true, cx, move |event| sent.send(event).unwrap()));
+        let failed = loop {
+            let event = events.recv_timeout(HANG_GUARD).unwrap();
+            if matches!(event, EditEvent::SaveFailed { why: olo_preview::edit::SaveWhy::Changed, .. }) {
+                break event;
+            }
+            assert!(matches!(event, EditEvent::Failed(_)));
+        };
+        window.update(move |q, cx| {
+            q.message(QuickMsg::Edited(1, failed), cx);
+            // The replacement cannot be delivered until this turn ends.
+            assert!(q.preview.read(cx).is_image());
+            q.rotate(true, cx);
+        });
+        olo_kit::lint::until_drawn(&window, "replacement shown", |q, _| q.shown && !q.busy());
+        assert_eq!(image::image_dimensions(&path).unwrap(), (5, 4), "a click on the old preview edited a different file");
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        window.update(|q, cx| q.rotate(true, cx));
+        olo_kit::lint::until_drawn(&window, "deliberate turn of the replacement", |q, _| !q.busy());
+        window.close();
+        assert_eq!(image::image_dimensions(&path).unwrap(), (4, 5));
+    }
+
+    #[test]
+    fn moving_the_target_over_the_displayed_link_before_rotate() {
+        turn_link(true);
+    }
+
+    #[test]
+    fn a_different_link_to_the_same_target_before_rotate() {
+        turn_link(false);
+    }
+
+    fn turn_link(move_file: bool) {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("link.png");
+        let target = dir.path().join("original.png");
+        image::RgbaImage::new(3, 2).save(&target).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let mut picture = entry(path.to_str().unwrap(), "link.png", false, 1);
+        picture.kind = Kind::Image;
+        let window = olo_kit::open_window(window_options("Quick Look".into()), move |cx| QuickLook::new(1, picture, 1, cx));
+        olo_kit::lint::until_drawn(&window, "the linked picture", |q, cx| q.shown && q.preview.read(cx).shown_file().is_some());
+        let new = if move_file {
+            target.clone()
+        } else {
+            let link = dir.path().join("next.png");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            link
+        };
+        std::fs::rename(new, &path).unwrap();
+        let leaf = || Identity::of(&std::fs::symlink_metadata(&path).unwrap());
+        let before = leaf();
+        window.update(|q, cx| q.rotate(true, cx));
+        olo_kit::lint::until_drawn(&window, "first turn answered", |q, _| q.shown && !q.busy());
+        assert_eq!(leaf(), before, "the entry changed between display and the first turn");
+        assert_eq!(image::image_dimensions(&path).unwrap(), (3, 2));
+        // A fresh turn on the new entry replaces that entry alone.
+        window.update(|q, cx| q.rotate(true, cx));
+        olo_kit::lint::until_drawn(&window, "turn of the new entry", |q, _| !q.busy());
+        window.close();
+        assert!(!path.is_symlink());
+        assert_eq!(image::image_dimensions(path).unwrap(), (2, 3));
+        if !move_file {
+            assert_eq!(image::image_dimensions(target).unwrap(), (3, 2));
+        }
+    }
+
+    #[test]
+    fn quick_look_rotation_discards_a_late_load_from_the_same_visit() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.png");
+        image::RgbaImage::new(3, 2).save(&path).unwrap();
+        let mut picture = entry(path.to_str().unwrap(), "old.png", false, 1);
+        picture.kind = Kind::Image;
+        let window = olo_kit::open_window(window_options("Quick Look".into()), move |cx| QuickLook::new(1, picture, 1, cx));
+        olo_kit::lint::until_drawn(&window, "old picture", |q, cx| q.preview.read(cx).shown_file().is_some());
+        let (sent, late) = std::sync::mpsc::channel();
+        window.update(move |q, cx| {
+            let p = q.preview.read(cx);
+            let Some(Body::Image { image, full, note }) = p.body() else { panic!("no picture") };
+            sent.send((p.generation, Body::Image { image: image.clone(), full: *full, note: note.clone() })).unwrap();
+            q.rotate(true, cx);
+        });
+        let (generation, body) = late.recv_timeout(HANG_GUARD).unwrap();
+        olo_kit::lint::until_drawn(&window, "picture turned", |q, _| !q.busy());
+        let size = olo_kit::lint::drawn(&window, move |cx| {
+            cx.update_main_view(move |q: &mut QuickLook, cx| {
+                q.preview.update(cx, move |p, cx| p.show_body(generation, body, cx));
+                let Some(Body::Image { full, .. }) = q.preview.read(cx).body() else { panic!("no picture") };
+                *full
+            })
+            .unwrap()
+        });
+        window.close();
+        assert_eq!(size, [2.0, 3.0]);
+    }
+
+    #[test]
     fn quick_look_ignores_picture_replies_from_an_earlier_visit_to_the_same_file() {
         let _lint = olo_kit::lint::Lint::new();
         let dir = tempfile::tempdir().unwrap();
@@ -1216,17 +1895,17 @@ mod tests {
         let loaded = |generation| {
             olo_kit::lint::until_drawn(&window, "picture loaded", move |q, cx| {
                 let p = q.preview.read(cx);
-                q.shown && p.generation == generation && matches!(p.body(), Some(Body::Image { .. }))
+                q.shown && p.generation == generation && p.shown_file().is_some() && matches!(p.body(), Some(Body::Image { .. }))
             });
         };
         let rotate_and_hold = |times| {
             let (tx, rx) = std::sync::mpsc::channel();
             window.update(move |q, cx| {
-                q.editor = Some(Editor::new(q.entry.path.clone(), (30, 10), move |ev| {
-                    let _ = tx.send(ev);
-                }));
                 for _ in 0..times {
-                    q.rotate(true, cx);
+                    let tx = tx.clone();
+                    q.turn(true, cx, move |ev| {
+                        let _ = tx.send(ev);
+                    });
                 }
             });
             let deadline = std::time::Instant::now() + HANG_GUARD;

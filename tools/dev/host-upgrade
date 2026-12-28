@@ -118,6 +118,7 @@ import stat
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 HOME = os.path.expanduser("~")
 LINKS = os.path.join(HOME, ".local/share/olo/rex-link")
@@ -155,7 +156,7 @@ def fnv(parts):
 def put(path, data, mode, dry):
     """`data` at `path`, whole or not at all; whether it changed."""
     try:
-        if open(path, "rb").read() == data and (os.stat(path).st_mode & 0o777) == mode:
+        if Path(path).read_bytes() == data and (os.stat(path).st_mode & 0o777) == mode:
             return False
     except OSError:
         pass
@@ -746,6 +747,7 @@ def upgrade_armada_skills(src, dry):
     desktop_ok = os.path.isfile(os.path.join(HOME, ".local/share/olo/desktop/bin/olo-screen"))
     sources = [
         ("olo-agent-armada", os.path.join(src, ".claude/skills/olo-agent-armada/SKILL.md")),
+        ("otalk", os.path.join(src, ".claude/skills/otalk/SKILL.md")),
     ]
     if desktop_ok:
         sources.append(("olo-screens", os.path.join(src, "apps/screen/SKILL.md")))
@@ -753,13 +755,17 @@ def upgrade_armada_skills(src, dry):
     for name, src_path in sources:
         if not os.path.isfile(src_path):
             continue
-        data = open(src_path, "rb").read()
+        data = Path(src_path).read_bytes()
         for base in ARMADA_SKILL_DIRS:
-            dst = os.path.join(base, name, "SKILL.md")
-            if not os.path.isfile(dst) or os.path.islink(dst):
+            folder = Path(base) / name
+            if any(part.is_symlink() for part in (folder, folder.parent, folder.parent.parent)):
                 continue
+            dst = folder / "SKILL.md"
             try:
-                cur = open(dst, "rb").read()
+                info = dst.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 1 << 20:
+                    continue
+                cur = dst.read_bytes()
             except OSError:
                 continue
             if OLO_SKILL_MARKER not in cur or cur == data:

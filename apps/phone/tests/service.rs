@@ -1,8 +1,9 @@
 //! Run the Phone service tests on a private bus with stand-in phones,
-//! mail and browsers. Build the BlueZ stand-in beside olo-phone with
-//! `jato build -p olo-system --bin phone-standin`. Set `OLO_TEST_BUS`
-//! to the private bus address for this command only.
-//! `jato test -p olo-phone --test service -- --ignored --skip a_browser`.
+//! mail and browsers. The live checks in `tools/dev/test-changed` build
+//! `phone-standin` and provide it in the test's private helper folder.
+//! For a direct test, put that program in `$OLO_LIVE_TARGET/debug` and
+//! set `OLO_TEST_BUS` to the private bus address for this command only.
+//! `jato dev test -p olo-phone --test service -- --ignored --skip a_browser`.
 //!
 //! Each browser runs in a separate process so the service can tell
 //! which screen it belongs to from its `OLO_SCREEN` environment variable.
@@ -19,6 +20,8 @@ use serde_json::{Value, json};
 
 #[path = "../../../tools/dev/test_dir.rs"]
 pub mod test_dir;
+#[path = "../../../tools/dev/test_live.rs"]
+mod test_live;
 
 fn home() -> tempfile::TempDir {
     let scratch = test_dir::with_limit("phone-", 107 - "/run/olo-phone.sock".len());
@@ -35,7 +38,7 @@ fn test_bus() -> Option<String> {
 }
 
 fn phone_standin(phone: &Path) -> Option<PathBuf> {
-    let path = phone.with_file_name("phone-standin");
+    let path = test_live::sibling(phone, "phone-standin");
     if !path.is_file() {
         eprintln!("not tried: {} is missing", path.display());
         return None;

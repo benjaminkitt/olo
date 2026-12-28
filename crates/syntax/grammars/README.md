@@ -12,6 +12,10 @@ checked in so that a build needs neither tree-sitter's CLI nor Node):
 - `alloy`: the Go-targeting Alloy programming language (`.al`). The highlighting
   grammar follows its lexer, including nested string interpolations, and groups
   declarations and calls for colouring.
+- `crumpet`: Crumpet 2 source (`.crum`). A `.sig` file that starts with
+  a declaration, import or line comment can also be a Crumpet interface.
+  The colours distinguish named arguments, capability lists and function
+  calls. The parser accepts incomplete expressions while typing.
 - `ebnf`: production names, references, terminals and nested comments in EBNF,
   including the notation used in Alloy’s `docs/GRAMMAR.ebnf`.
 - `gitignore`: Git's ignore files and the many kept in their form
@@ -19,12 +23,16 @@ checked in so that a build needs neither tree-sitter's CLI nor Node):
 - `gitattributes`: `.gitattributes`.
 - `dotenv`: `.env`, `.env.local`.
 - `gherkin`: `.feature` (Cucumber, SpecFlow, Reqnroll), English keywords.
+- `ply` reads Ply (`.ply`, including `.checks.ply`) and otalk (`.otalk`).
+  Both languages use the string, interpolation and literal forms in
+  `crates/otalk-lang/src/lex.rs`. A `.ply` file whose first line reads
+  `ply` is a Polygon File Format mesh. Olo skips it.
 - `udev`: udev's rules.
 
-After changing a `grammar.js`: `tools/dev/grammars` (it runs
-`tree-sitter generate` in each, with the CLI of the `tree-sitter` crate's
-version, and keeps only what a build needs), then the crate's tests
-(`jato test -p olo-syntax`), which parse a sample of each with no error.
+After changing a `grammar.js`, run `tools/dev/grammars`. It runs
+`tree-sitter generate` with the CLI version that matches the `tree-sitter`
+crate and keeps only the files the build needs. Run
+`jato dev test -p olo-syntax` to check that each grammar parses its sample.
 `tools/dev/grammars parse NAME FILE` prints a file's tree.
 
 **Another's, as it publishes it:**

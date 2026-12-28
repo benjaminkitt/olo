@@ -3,8 +3,14 @@ use crate::geometry::Size;
 use crate::style::AvailableSpace;
 use crate::tree::{LayoutInput, LayoutOutput, RunMode, SizingMode};
 
-/// The number of cache entries for each node in the tree
-const CACHE_SIZE: usize = 9;
+#[cfg(all(feature = "alloc", not(feature = "std")))]
+use alloc::boxed::Box;
+
+/// Olo: eight entries plus the first measurement fit in the original cache.
+const INLINE: usize = 8;
+/// A flex item measured along both axes can need more than nine distinct inputs.
+#[cfg(any(feature = "std", feature = "alloc"))]
+const EXTRA: usize = 16;
 
 /// Olo: what a node's layout was worked out in, besides its known size
 /// and the space it had: its parent's size (what its percentages are
@@ -55,16 +61,48 @@ pub(crate) struct CacheEntry<T> {
     content: T,
 }
 
-/// A cache for caching the results of a sizing a Grid Item or Flexbox Item
+impl<T> CacheEntry<T> {
+    /// Olo: an automatic dimension can measure the same as an explicit one
+    /// while leaving a percentage child without a size to resolve against.
+    /// Match definite constraints exactly. Two nearby widths can each
+    /// be within an epsilon of a third without matching each other.
+    fn matches(
+        &self,
+        context: CacheContext,
+        known: Size<Option<f32>>,
+        space: Size<AvailableSpace>,
+    ) -> bool {
+        self.context == context
+            && self.known_dimensions == known
+            && (known.width.is_some() || self.available_space.width == space.width)
+            && (known.height.is_some() || self.available_space.height == space.height)
+    }
+}
+
+type Measurement = Option<CacheEntry<Size<f32>>>;
+
+/// Olo: a column can measure a child several times with the same known
+/// width but different parent sizes and sizing modes. Let those answers
+/// coexist. Overwriting one slot per width constraint made each level
+/// repeat the work of every level below it.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+enum Measurements {
+    /// The first nine results fit inline. On the tenth miss, reserve
+    /// the first key to detect a repeating sequence of measurements.
+    Inline { first: Measurement, next: u8, displaced: bool },
+    /// Only nodes that needed the displaced measurement again get more room.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    Extended { more: Box<[Measurement; EXTRA]>, next: u8 },
+}
+
+/// Cached measurements and final layout for one node.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Cache {
-    /// The cache entry for the node's final layout
     final_layout_entry: Option<CacheEntry<LayoutOutput>>,
-    /// The cache entries for the node's preliminary size measurements
-    measure_entries: [Option<CacheEntry<Size<f32>>>; CACHE_SIZE],
-    /// Tracks if all cache entries are empty
-    is_empty: bool,
+    measure_entries: [Measurement; INLINE],
+    measurements: Measurements,
 }
 
 impl Default for Cache {
@@ -76,70 +114,10 @@ impl Default for Cache {
 impl Cache {
     /// Create a new empty cache
     pub const fn new() -> Self {
-        Self { final_layout_entry: None, measure_entries: [None; CACHE_SIZE], is_empty: true }
-    }
-
-    /// Return the cache slot to cache the current computed result in
-    ///
-    /// ## Caching Strategy
-    ///
-    /// We need multiple cache slots, because a node's size is often queried by it's parent multiple times in the course of the layout
-    /// process, and we don't want later results to clobber earlier ones.
-    ///
-    /// The two variables that we care about when determining cache slot are:
-    ///
-    ///   - How many "known_dimensions" are set. In the worst case, a node may be called first with neither dimension known, then with one
-    ///     dimension known (either width of height - which doesn't matter for our purposes here), and then with both dimensions known.
-    ///   - Whether unknown dimensions are being sized under a min-content or a max-content available space constraint (definite available space
-    ///     shares a cache slot with max-content because a node will generally be sized under one or the other but not both).
-    ///
-    /// ## Cache slots:
-    ///
-    /// - Slot 0: Both known_dimensions were set
-    /// - Slots 1-4: 1 of 2 known_dimensions were set and:
-    ///   - Slot 1: width but not height known_dimension was set and the other dimension was either a MaxContent or Definite available space constraintraint
-    ///   - Slot 2: width but not height known_dimension was set and the other dimension was a MinContent constraint
-    ///   - Slot 3: height but not width known_dimension was set and the other dimension was either a MaxContent or Definite available space constraintable space constraint
-    ///   - Slot 4: height but not width known_dimension was set and the other dimension was a MinContent constraint
-    /// - Slots 5-8: Neither known_dimensions were set and:
-    ///   - Slot 5: x-axis available space is MaxContent or Definite and y-axis available space is MaxContent or Definite
-    ///   - Slot 6: x-axis available space is MaxContent or Definite and y-axis available space is MinContent
-    ///   - Slot 7: x-axis available space is MinContent and y-axis available space is MaxContent or Definite
-    ///   - Slot 8: x-axis available space is MinContent and y-axis available space is MinContent
-    #[inline]
-    fn compute_cache_slot(known_dimensions: Size<Option<f32>>, available_space: Size<AvailableSpace>) -> usize {
-        use AvailableSpace::{Definite, MaxContent, MinContent};
-
-        let has_known_width = known_dimensions.width.is_some();
-        let has_known_height = known_dimensions.height.is_some();
-
-        // Slot 0: Both known_dimensions were set
-        if has_known_width && has_known_height {
-            return 0;
-        }
-
-        // Slot 1: width but not height known_dimension was set and the other dimension was either a MaxContent or Definite available space constraint
-        // Slot 2: width but not height known_dimension was set and the other dimension was a MinContent constraint
-        if has_known_width && !has_known_height {
-            return 1 + (available_space.height == MinContent) as usize;
-        }
-
-        // Slot 3: height but not width known_dimension was set and the other dimension was either a MaxContent or Definite available space constraint
-        // Slot 4: height but not width known_dimension was set and the other dimension was a MinContent constraint
-        if has_known_height && !has_known_width {
-            return 3 + (available_space.width == MinContent) as usize;
-        }
-
-        // Slots 5-8: Neither known_dimensions were set and:
-        match (available_space.width, available_space.height) {
-            // Slot 5: x-axis available space is MaxContent or Definite and y-axis available space is MaxContent or Definite
-            (MaxContent | Definite(_), MaxContent | Definite(_)) => 5,
-            // Slot 6: x-axis available space is MaxContent or Definite and y-axis available space is MinContent
-            (MaxContent | Definite(_), MinContent) => 6,
-            // Slot 7: x-axis available space is MinContent and y-axis available space is MaxContent or Definite
-            (MinContent, MaxContent | Definite(_)) => 7,
-            // Slot 8: x-axis available space is MinContent and y-axis available space is MinContent
-            (MinContent, MinContent) => 8,
+        Self {
+            final_layout_entry: None,
+            measure_entries: [None; INLINE],
+            measurements: Measurements::Inline { first: None, next: 0, displaced: false },
         }
     }
 
@@ -166,38 +144,22 @@ impl Cache {
         match run_mode {
             RunMode::PerformLayout => self
                 .final_layout_entry
-                .filter(|entry| {
-                    let cached_size = entry.content.size;
-                    entry.context == context
-                        && (known_dimensions.width == entry.known_dimensions.width
-                        || known_dimensions.width == Some(cached_size.width))
-                        && (known_dimensions.height == entry.known_dimensions.height
-                            || known_dimensions.height == Some(cached_size.height))
-                        && (known_dimensions.width.is_some()
-                            || entry.available_space.width.is_roughly_equal(available_space.width))
-                        && (known_dimensions.height.is_some()
-                            || entry.available_space.height.is_roughly_equal(available_space.height))
-                })
+                .as_ref()
+                .filter(|entry| entry.matches(context, known_dimensions, available_space))
                 .map(|e| e.content),
             RunMode::ComputeSize => {
-                for entry in self.measure_entries.iter().flatten() {
-                    let cached_size = entry.content;
-
-                    if entry.context == context
-                        && (known_dimensions.width == entry.known_dimensions.width
-                        || known_dimensions.width == Some(cached_size.width))
-                        && (known_dimensions.height == entry.known_dimensions.height
-                            || known_dimensions.height == Some(cached_size.height))
-                        && (known_dimensions.width.is_some()
-                            || entry.available_space.width.is_roughly_equal(available_space.width))
-                        && (known_dimensions.height.is_some()
-                            || entry.available_space.height.is_roughly_equal(available_space.height))
-                    {
-                        return Some(LayoutOutput::from_outer_size(cached_size));
-                    }
-                }
-
-                None
+                let other: &[Measurement] = match &self.measurements {
+                    Measurements::Inline { displaced: true, .. } => &[],
+                    Measurements::Inline { first, .. } => core::slice::from_ref(first),
+                    #[cfg(any(feature = "std", feature = "alloc"))]
+                    Measurements::Extended { more, .. } => &more[..],
+                };
+                self.measure_entries
+                    .iter()
+                    .map_while(Option::as_ref)
+                    .chain(other.iter().map_while(Option::as_ref))
+                    .find(|entry| entry.matches(context, known_dimensions, available_space))
+                    .map(|entry| LayoutOutput::from_outer_size(entry.content))
             }
             RunMode::PerformHiddenLayout => None,
         }
@@ -223,19 +185,94 @@ impl Cache {
         run_mode: RunMode,
         layout_output: LayoutOutput,
     ) {
+        if run_mode == RunMode::ComputeSize {
+            let tail: &mut [Measurement] = match &mut self.measurements {
+                Measurements::Inline { displaced: true, .. } => &mut [],
+                Measurements::Inline { first, .. } => core::slice::from_mut(first),
+                #[cfg(any(feature = "std", feature = "alloc"))]
+                Measurements::Extended { more, .. } => &mut more[..],
+            };
+            let mut entries = self.measure_entries.iter_mut().chain(tail).flatten();
+            if let Some(old) = entries.find(|e| e.matches(context, known_dimensions, available_space)) {
+                *old = CacheEntry { context, known_dimensions, available_space, content: layout_output.size };
+                return;
+            }
+        }
+        self.insert_after_miss(context, known_dimensions, available_space, run_mode, layout_output)
+    }
+
+    /// TaffyView calls this only after a lookup misses.
+    pub(crate) fn insert_after_miss(
+        &mut self,
+        context: CacheContext,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+        run_mode: RunMode,
+        layout_output: LayoutOutput,
+    ) {
         match run_mode {
             RunMode::PerformLayout => {
-                self.is_empty = false;
+                // Start counting misses again after each layout so a
+                // series of resizes alone never triggers an allocation.
+                match &mut self.measurements {
+                    Measurements::Inline { next, displaced, .. } => {
+                        *next = 0;
+                        *displaced = false;
+                    }
+                    #[cfg(any(feature = "std", feature = "alloc"))]
+                    Measurements::Extended { .. } => {}
+                }
                 self.final_layout_entry = Some(CacheEntry { context, known_dimensions, available_space, content: layout_output })
             }
             RunMode::ComputeSize => {
-                self.is_empty = false;
-                let cache_slot = Self::compute_cache_slot(known_dimensions, available_space);
-                self.measure_entries[cache_slot] =
-                    Some(CacheEntry { context, known_dimensions, available_space, content: layout_output.size });
+                self.store_measurement(CacheEntry { context, known_dimensions, available_space, content: layout_output.size });
             }
             RunMode::PerformHiddenLayout => {}
         }
+    }
+
+    fn store_measurement(&mut self, entry: CacheEntry<Size<f32>>) {
+        match &mut self.measurements {
+            Measurements::Inline { first, next, displaced } => {
+                // On a second pass, cycle through the eight slots after
+                // the first. A build without an allocator uses all nine.
+                if *next as usize > INLINE {
+                    *displaced = cfg!(any(feature = "std", feature = "alloc"));
+                    *next = if *displaced { 1 } else { 0 };
+                }
+                #[cfg(any(feature = "std", feature = "alloc"))]
+                if *displaced
+                    && matches!(first, Some(old) if old.matches(entry.context, entry.known_dimensions, entry.available_space))
+                {
+                    self.measurements = Self::extend(entry);
+                    return;
+                }
+                if *next == 0 {
+                    *first = Some(entry);
+                } else {
+                    self.measure_entries[*next as usize - 1] = Some(entry);
+                }
+                *next += 1;
+            }
+            #[cfg(any(feature = "std", feature = "alloc"))]
+            Measurements::Extended { more, next } => {
+                let index = *next as usize;
+                if index < INLINE {
+                    self.measure_entries[index] = Some(entry);
+                } else {
+                    more[index - INLINE] = Some(entry);
+                }
+                *next = ((index + 1) % (INLINE + EXTRA)) as u8;
+            }
+        }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[cold]
+    fn extend(entry: CacheEntry<Size<f32>>) -> Measurements {
+        let mut more = Box::new([None; EXTRA]);
+        more[0] = Some(entry);
+        Measurements::Extended { more, next: (INLINE + 1) as u8 }
     }
 
     /// Olo: forgets the final layout kept, so the next is worked out again
@@ -247,18 +284,16 @@ impl Cache {
 
     /// Clear all cache entries and reports clear operation outcome ([`ClearState`])
     pub fn clear(&mut self) -> ClearState {
-        if self.is_empty {
+        if self.is_empty() {
             return ClearState::AlreadyEmpty;
         }
-        self.is_empty = true;
-        self.final_layout_entry = None;
-        self.measure_entries = [None; CACHE_SIZE];
+        *self = Self::new();
         ClearState::Cleared
     }
 
     /// Returns true if all cache entries are None, else false
     pub fn is_empty(&self) -> bool {
-        self.final_layout_entry.is_none() && !self.measure_entries.iter().any(|entry| entry.is_some())
+        self.final_layout_entry.is_none() && matches!(self.measurements, Measurements::Inline { first: None, .. })
     }
 }
 
@@ -268,4 +303,55 @@ pub enum ClearState {
     Cleared,
     /// Everything was already cleared
     AlreadyEmpty,
+}
+
+#[test]
+fn replacing_a_measurement_keeps_the_other_parent_size() {
+    let mut cache = Cache::new();
+    let mode = RunMode::ComputeSize;
+    let space = Size { width: AvailableSpace::MaxContent, height: AvailableSpace::MaxContent };
+    let parent = CacheContext { parent_size: Size { width: Some(240.0), height: None }, ..CacheContext::NONE };
+    let original = LayoutOutput::from_outer_size(Size { width: 120.0, height: 10.0 });
+    cache.store(Size::NONE, space, mode, original);
+    for height in [20.0, 40.0, 60.0] {
+        let result = LayoutOutput::from_outer_size(Size { width: 120.0, height });
+        cache.store_in(parent, Size::NONE, space, mode, result);
+        assert_eq!(cache.get_in(parent, Size::NONE, space, mode).unwrap().size, result.size);
+        assert_eq!(cache.get(Size::NONE, space, mode).unwrap().size, original.size);
+    }
+}
+
+#[test]
+fn replacing_a_nearby_measurement_updates_its_constraints() {
+    let mut cache = Cache::new();
+    let mode = RunMode::ComputeSize;
+    let space = |width| Size { width: AvailableSpace::Definite(width), height: AvailableSpace::MaxContent };
+    let left = 0.5;
+    let right = left + f32::EPSILON;
+    for (width, height) in [(left + f32::EPSILON / 2.0, 10.0), (left, 20.0), (right, 60.0)] {
+        let result = LayoutOutput::from_outer_size(Size { width, height });
+        cache.store(Size::NONE, space(width), mode, result);
+    }
+    assert_eq!(cache.get(Size::NONE, space(left), mode).unwrap().size.height, 20.0);
+    assert_eq!(cache.get(Size::NONE, space(right), mode).unwrap().size.height, 60.0);
+}
+
+#[test]
+fn a_resize_cannot_reveal_an_old_answer_for_an_adjacent_width() {
+    let mut cache = Cache::new();
+    let measure = RunMode::ComputeSize;
+    let space = |width| Size { width: AvailableSpace::Definite(width), height: AvailableSpace::MaxContent };
+    let size = |width, height| LayoutOutput::from_outer_size(Size { width, height });
+    let left = 0.5;
+    let middle = left + f32::EPSILON / 2.0;
+    let right = left + f32::EPSILON;
+    for (width, height) in [(10.0, 10.0), (left, 10.0), (right, 60.0), (middle, 30.0), (right, 20.0)] {
+        cache.store(Size::NONE, space(width), measure, size(width, height));
+    }
+    cache.store(Size::NONE, space(10.0), RunMode::PerformLayout, size(10.0, 10.0));
+    for width in [11.0, 12.0] {
+        cache.store(Size::NONE, space(width), measure, size(width, 15.0));
+    }
+    assert_eq!(cache.get(Size::NONE, space(right), measure).unwrap().size.height, 20.0);
+    assert_eq!(cache.get(Size::NONE, space(middle), measure).unwrap().size.height, 30.0);
 }

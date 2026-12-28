@@ -403,6 +403,89 @@ mod tests {
         style
     }
 
+    /// A block first measures its child with an automatic height. Once
+    /// that same height is definite, the grandchild can resolve its 50%.
+    #[test]
+    fn a_percentage_resolves_when_the_measured_height_becomes_definite() {
+        let mut layout = Layout::new();
+        let rem = px(16.0);
+        let leaf = layout_add(&mut layout, &style(div().flex().h(px(40.0))), rem);
+        let mut wrap = |element, child| {
+            let id = layout_add(&mut layout, &style(element), rem);
+            layout.set_children(id, &[child]);
+            id
+        };
+        let half = wrap(div().flex().flex_col().h(crate::relative(0.5)), leaf);
+        let full = wrap(div().flex().flex_col().h_full(), half);
+        let block = wrap(div().min_w_0().min_h_0(), full);
+        let column = wrap(div().flex().flex_col().w_full(), block);
+        let root = wrap(div().flex().flex_col().size_full(), column);
+        for width in [400.0, 300.0, 400.0] {
+            layout.compute(root, size(px(width).into(), px(400.0).into()), 1.0, |_, _, _| Size::default());
+            assert_eq!(layout.placed(full, 1.0).0.size.height, px(40.0));
+            assert_eq!(layout.placed(half, 1.0).0.size.height, px(20.0));
+        }
+    }
+
+    /// Repeated measurements of the same leaf once doubled with each
+    /// nested column. Alternating the axes also exercises both automatic
+    /// minimum sizes when the text wraps.
+    #[test]
+    fn nested_flex_containers_reuse_measurements_across_sizing_passes() {
+        let build = |alternate: bool, automatic: bool| {
+            let mut layout = Layout::new();
+            let rem = px(16.0);
+            let mut chain = vec![layout.add(&style(div().flex()), rem, 1.0, Some(1))];
+            for i in 0..10 {
+                let group = if alternate && i % 2 == 0 { div().flex().flex_row() } else { div().flex().flex_col() };
+                let group = if automatic { group } else { group.min_w_0().min_h_0() };
+                let id = layout_add(&mut layout, &style(group), rem);
+                layout.set_children(id, &[chain[i]]);
+                chain.push(id);
+            }
+            let root = layout_add(&mut layout, &style(div().flex().flex_col().size_full().p(px(12.0))), rem);
+            layout.set_children(root, &[*chain.last().unwrap()]);
+            chain.push(root);
+            (layout, chain)
+        };
+        let draw = |(layout, chain): &mut (Layout<u32>, Vec<LayoutId>), width: f32, text: f32| {
+            let mut calls = 0;
+            layout.compute(*chain.last().unwrap(), size(px(width).into(), px(560.0).into()), 1.0, |_, known, space| {
+                calls += 1;
+                let w = known.width.map(f32::from).unwrap_or_else(|| match space.width {
+                    AvailableSpace::Definite(w) => w.0.clamp(41.0, text),
+                    AvailableSpace::MinContent => 41.0,
+                    AvailableSpace::MaxContent => text,
+                });
+                size(px(w), known.height.unwrap_or(px(17.0 * (text / w.max(1.0)).ceil().clamp(1.0, 6.0))))
+            });
+            assert!(calls <= 64, "{calls} measurements of one text leaf at width {width}");
+            chain.iter().map(|&id| layout.placed(id, 1.0)).collect::<Vec<_>>()
+        };
+        for (alternate, automatic) in [(false, false), (true, false), (true, true)] {
+            let mut kept = build(alternate, automatic);
+            for (width, text, edited) in [(840.0, 725.0, false), (330.0, 725.0, false), (840.0, 725.0, false), (840.0, 864.0, true)] {
+                if edited {
+                    kept.0.mark_dirty(kept.1[0]);
+                }
+                let placed = draw(&mut kept, width, text);
+                assert_eq!(placed, draw(&mut build(alternate, automatic), width, text));
+            }
+        }
+    }
+
+    #[test]
+    fn replacing_a_cached_measurement_returns_the_latest_size() {
+        let mut cache = taffy::Cache::new();
+        let mode = taffy::RunMode::ComputeSize;
+        let space = TaffySize { width: TaffyAvailableSpace::MaxContent, height: TaffyAvailableSpace::MaxContent };
+        for height in [20.0, 40.0, 60.0] {
+            let result = taffy::LayoutOutput::from_outer_size(TaffySize { width: 120.0, height });
+            cache.store(TaffySize::NONE, space, mode, result);
+            assert_eq!(cache.get(TaffySize::NONE, space, mode).unwrap().size, result.size);
+        }
+    }
+
     /// A tree kept between layouts comes out as a new one would. A
     /// window's tool bar, and under it a side bar beside a column: a
     /// part that takes what's left, and a fixed-height block holding
@@ -573,11 +656,11 @@ mod tests {
         }
     }
 
-    /// What laying out and rounding a window's worth of nodes costs (a
-    /// column of 300 rows, each a row of five boxes in a box: 1,801
-    /// nodes, one row changed each time, as a list does when a row's
-    /// text changes): `jato test --release -p olo-interface
-    /// rounding_cost -- --ignored --nocapture`.
+    /// Measure layout and rounding for 1,801 nodes in a column of
+    /// 300 rows. One row changes each time, as when its text changes.
+    /// Build with `jato dev test --release -p olo-interface --lib --no-run`.
+    /// To keep Jato's observer out of the measurement, run the reported
+    /// test executable directly with `rounding_cost --ignored --nocapture`.
     #[test]
     #[ignore]
     fn rounding_cost() {

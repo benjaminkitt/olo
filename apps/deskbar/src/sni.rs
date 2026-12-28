@@ -14,18 +14,22 @@
 //! kept per desktop entry until the program leaves the bus.
 
 use std::{
-    collections::HashMap,
-    sync::{Arc, mpsc},
+    collections::{HashMap, HashSet},
+    sync::{Arc, OnceLock, mpsc},
+    time::{Duration, Instant},
 };
 
 use olo_kit::RenderImage;
 use zbus::{
     blocking::Connection,
-    message::Header,
-    object_server::SignalEmitter,
+    message::{Header, Sequence},
+    names::{InterfaceName, MemberName},
+    object_server::{DispatchResult2, Interface, SignalEmitter},
     zvariant::{OwnedValue, Value},
 };
 
+const DBUS: &str = "org.freedesktop.DBus";
+const DBUS_PATH: &str = "/org/freedesktop/DBus";
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 const ITEM: &str = "org.kde.StatusNotifierItem";
@@ -134,13 +138,51 @@ pub enum Do {
     Chosen(i32),
 }
 
+/// The watcher and worker share a registration. Reusing a bus name
+/// or an object path creates a new one, even if the old owner is alive.
+struct Registration {
+    bus: String,
+    path: String,
+    at: Sequence,
+    // An app can register a service from a different connection.
+    // GetAll's reply identifies the connection exporting the item.
+    owner: OnceLock<String>,
+}
+
+impl Registration {
+    fn key(&self) -> String {
+        format!("{}{}", self.bus, self.path)
+    }
+
+    fn same_item(&self, other: &Self) -> bool {
+        self.bus == other.bus && self.path == other.path
+    }
+
+    fn accepts(&self, sender: &str) -> bool {
+        self.owner.get_or_init(|| sender.to_owned()) == sender
+    }
+
+    fn lost(&self, name: &str, old: &str, at: Sequence) -> bool {
+        // The same connection may have reclaimed and registered the name.
+        if self.at >= at {
+            return false;
+        }
+        match self.owner.get() {
+            Some(owner) => owner == old && (name == old || self.bus == name),
+            None => self.bus == name,
+        }
+    }
+}
+
+type Items = Arc<olo_sync::Mutex<Vec<Arc<Registration>>>>;
+
 enum Event {
-    Registered {
-        bus: String,
-        path: String,
+    Registered(Arc<Registration>),
+    Gone {
+        name: String,
+        old: String,
+        at: Sequence,
     },
-    /// A bus name (an app) went away.
-    Gone(String),
     /// An item (or its menu) changed: the signal's sender and path.
     Changed {
         sender: String,
@@ -149,19 +191,20 @@ enum Event {
     },
     /// An item's properties, read.
     Read {
-        key: String,
+        registration: Arc<Registration>,
         owner: String,
         item: Box<Item>,
         menu_path: Option<String>,
     },
     /// An item's menu, read.
     Menu {
-        key: String,
+        registration: Arc<Registration>,
         entries: Vec<Entry>,
     },
     Do(String, Do),
     /// A launcher badge's update: who sent it, its app's URI, what changed.
     Badge {
+        at: Sequence,
         sender: String,
         app: String,
         props: HashMap<String, OwnedValue>,
@@ -186,9 +229,38 @@ impl Host {
 }
 
 /// `org.kde.StatusNotifierWatcher`: where items register.
+#[derive(Clone)]
 struct Watcher {
     tx: mpsc::Sender<Event>,
-    items: Arc<olo_sync::Mutex<Vec<String>>>,
+    items: Items,
+    at: Sequence,
+}
+
+impl Watcher {
+    fn new(tx: mpsc::Sender<Event>, items: Items) -> Self {
+        Self { tx, items, at: Sequence::default() }
+    }
+
+    fn record(&self, bus: String, path: String, at: Sequence) -> (Arc<Registration>, bool) {
+        let owner = if bus.starts_with(':') { OnceLock::from(bus.clone()) } else { OnceLock::new() };
+        let registration = Arc::new(Registration { bus, path, at, owner });
+        let mut items = self.items.lock().unwrap();
+        if let Some(old) = items.iter_mut().find(|r| r.same_item(&registration)) {
+            if old.at < at {
+                *old = registration.clone();
+            }
+            (registration, false)
+        } else {
+            items.push(registration.clone());
+            (registration, true)
+        }
+    }
+
+    fn announced(&self, key: &str, at: Sequence) {
+        let (bus, path) = split_key(key);
+        let (registration, _) = self.record(bus, path, at);
+        let _ = self.tx.send(Event::Registered(registration));
+    }
 }
 
 #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
@@ -197,22 +269,18 @@ impl Watcher {
     /// `/StatusNotifierItem`), or its object's path on the caller's
     /// connection (Ayatana's).
     async fn register_status_notifier_item(&self, service: String, #[zbus(header)] header: Header<'_>, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) {
-        let sender = header.sender().map(|s| s.to_string()).unwrap_or_default();
-        let (bus, path) = if service.starts_with('/') { (sender, service) } else { (service, ITEM_PATH.to_owned()) };
-        let key = format!("{bus}{path}");
-        let new = {
-            let mut items = self.items.lock().unwrap();
-            let new = !items.contains(&key);
-            if new {
-                items.push(key.clone());
-            }
-            new
+        let (bus, path) = if service.starts_with('/') {
+            let Some(sender) = header.sender() else { return };
+            (sender.to_string(), service)
+        } else {
+            (service, ITEM_PATH.to_owned())
         };
+        let (registration, new) = self.record(bus, path, self.at);
         if new {
-            let _ = Self::status_notifier_item_registered(&emitter, &key).await;
+            let _ = Self::status_notifier_item_registered(&emitter, &registration.key()).await;
             let _ = self.registered_status_notifier_items_changed(&emitter).await;
         }
-        let _ = self.tx.send(Event::Registered { bus, path });
+        let _ = self.tx.send(Event::Registered(registration));
     }
 
     async fn register_status_notifier_host(&self, _service: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) {
@@ -221,7 +289,7 @@ impl Watcher {
 
     #[zbus(property)]
     fn registered_status_notifier_items(&self) -> Vec<String> {
-        self.items.lock().unwrap().clone()
+        self.items.lock().unwrap().iter().map(|item| item.key()).collect()
     }
 
     #[zbus(property)]
@@ -244,6 +312,63 @@ impl Watcher {
     async fn status_notifier_host_registered(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
+// The generated interface passes only the header to the method. Keep
+// the call's receive position on a copy of the watcher so we can order
+// it against NameOwnerChanged on the same connection.
+struct OrderedWatcher(Watcher);
+
+#[zbus::export::async_trait::async_trait]
+impl Interface for OrderedWatcher {
+    fn name() -> InterfaceName<'static> {
+        Watcher::name()
+    }
+
+    fn spawn_tasks_for_methods(&self) -> bool {
+        false
+    }
+
+    fn call<'a>(&'a self, server: &'a zbus::ObjectServer, conn: &'a zbus::Connection, msg: &'a zbus::Message, name: MemberName<'a>) -> DispatchResult2<'a> {
+        if name.as_str() != "RegisterStatusNotifierItem" {
+            return self.0.call(server, conn, msg, name);
+        }
+        let watcher = Watcher { at: msg.recv_position(), ..self.0.clone() };
+        DispatchResult2::Async(Box::pin(async move {
+            match watcher.call(server, conn, msg, name) {
+                DispatchResult2::Async(reply) => reply.await,
+                _ => Err(zbus::fdo::Error::UnknownMethod("RegisterStatusNotifierItem".into())),
+            }
+        }))
+    }
+
+    fn call_mut<'a>(&'a mut self, server: &'a zbus::ObjectServer, conn: &'a zbus::Connection, msg: &'a zbus::Message, name: MemberName<'a>) -> DispatchResult2<'a> {
+        self.0.call_mut(server, conn, msg, name)
+    }
+
+    async fn get(&self, name: &str, server: &zbus::ObjectServer, conn: &zbus::Connection, header: Option<&Header<'_>>, emitter: &SignalEmitter<'_>) -> Option<zbus::fdo::Result<OwnedValue>> {
+        self.0.get(name, server, conn, header, emitter).await
+    }
+
+    async fn get_all(&self, server: &zbus::ObjectServer, conn: &zbus::Connection, header: Option<&Header<'_>>, emitter: &SignalEmitter<'_>) -> zbus::fdo::Result<HashMap<String, OwnedValue>> {
+        self.0.get_all(server, conn, header, emitter).await
+    }
+
+    async fn set_mut(
+        &mut self,
+        name: &str,
+        value: &Value<'_>,
+        server: &zbus::ObjectServer,
+        conn: &zbus::Connection,
+        header: Option<&Header<'_>>,
+        emitter: &SignalEmitter<'_>,
+    ) -> Option<zbus::fdo::Result<()>> {
+        self.0.set_mut(name, value, server, conn, header, emitter).await
+    }
+
+    fn introspect_to_writer(&self, writer: &mut dyn std::fmt::Write, level: usize) {
+        self.0.introspect_to_writer(writer, level);
+    }
+}
+
 /// Be the session's watcher and host (on `address`, a test's bus, or the
 /// session's), telling `changed` the items each time they change. The bus
 /// is reached on the worker, so a slow one holds up nothing.
@@ -256,7 +381,8 @@ pub fn start(address: Option<String>, changed: impl Fn(Tray) + Send + 'static) -
             Some(a) => zbus::blocking::connection::Builder::address(a.as_str()),
             None => zbus::blocking::connection::Builder::session(),
         };
-        let conn = match builder.and_then(|b| b.serve_at(WATCHER_PATH, Watcher { tx: tx.clone(), items: items.clone() })).and_then(|b| b.build()) {
+        let watcher = Watcher::new(tx.clone(), items.clone());
+        let conn = match builder.and_then(|b| b.serve_at(WATCHER_PATH, OrderedWatcher(watcher.clone()))).and_then(|b| b.build()) {
             Ok(c) => c,
             Err(e) => return tracing::warn!("tray: no D-Bus for other programs' tray icons: {e}"),
         };
@@ -266,40 +392,36 @@ pub fn start(address: Option<String>, changed: impl Fn(Tray) + Send + 'static) -
             // Another desktop's watcher: be one of its hosts.
             _ => {
                 tracing::info!("tray: another StatusNotifierWatcher is running; hosting its items");
-                follow_other_watcher(&conn, &tx);
+                follow_other_watcher(&conn, watcher);
             }
         }
         let name = format!("org.kde.StatusNotifierHost-{}", std::process::id());
         let _ = conn.request_name(name.as_str());
         listen(&conn, &tx);
-        run(conn, rx, tx, items, changed);
+        run(conn, rx, tx, items, changed, listen_badges);
     });
     host
 }
 
 /// Another program is the watcher: take its items, and the ones that
 /// register with it from now on.
-fn follow_other_watcher(conn: &Connection, tx: &mpsc::Sender<Event>) {
+fn follow_other_watcher(conn: &Connection, watcher: Watcher) {
     let host = format!("org.kde.StatusNotifierHost-{}", std::process::id());
     let _ = conn.call_method(Some(WATCHER), WATCHER_PATH, Some(WATCHER), "RegisterStatusNotifierHost", &(host,));
-    let registered: Vec<String> = conn
-        .call_method(Some(WATCHER), WATCHER_PATH, Some("org.freedesktop.DBus.Properties"), "Get", &(WATCHER, "RegisteredStatusNotifierItems"))
-        .ok()
-        .and_then(|m| m.body().deserialize::<OwnedValue>().ok())
-        .and_then(|v| <Vec<String>>::try_from(v).ok())
-        .unwrap_or_default();
-    for key in registered {
-        let (bus, path) = split_key(&key);
-        let _ = tx.send(Event::Registered { bus, path });
+    if let Ok(reply) = conn.call_method(Some(WATCHER), WATCHER_PATH, Some("org.freedesktop.DBus.Properties"), "Get", &(WATCHER, "RegisteredStatusNotifierItems"))
+        && let Ok(value) = reply.body().deserialize::<OwnedValue>()
+        && let Ok(keys) = Vec::<String>::try_from(value)
+    {
+        for key in keys {
+            watcher.announced(&key, reply.recv_position());
+        }
     }
     let Ok(rule) = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(WATCHER).and_then(|r| r.member("StatusNotifierItemRegistered")).map(|r| r.build()) else { return };
     let Ok(signals) = zbus::blocking::MessageIterator::for_match_rule(rule, conn, Some(64)) else { return };
-    let tx = tx.clone();
     let _ = std::thread::Builder::new().name("tray-watcher".into()).spawn(move || {
         for m in signals.flatten() {
             if let Ok(key) = m.body().deserialize::<String>() {
-                let (bus, path) = split_key(&key);
-                let _ = tx.send(Event::Registered { bus, path });
+                watcher.announced(&key, m.recv_position());
             }
         }
     });
@@ -314,7 +436,7 @@ fn split_key(key: &str) -> (String, String) {
     }
 }
 
-/// Follow items' and menus' change signals, and apps leaving the bus.
+/// Follow items' and menus' change signals.
 fn listen(conn: &Connection, tx: &mpsc::Sender<Event>) {
     for (interface, menu) in [(ITEM, false), (MENU, true)] {
         let Ok(rule) = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(interface).map(|r| r.build()) else { continue };
@@ -329,39 +451,66 @@ fn listen(conn: &Connection, tx: &mpsc::Sender<Event>) {
             }
         });
     }
-    if let Ok(rule) = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(LAUNCHER).and_then(|r| r.member("Update")).map(|r| r.build())
-        && let Ok(signals) = zbus::blocking::MessageIterator::for_match_rule(rule, conn, Some(256))
-    {
-        let tx = tx.clone();
-        let _ = std::thread::Builder::new().name("tray-badges".into()).spawn(move || {
-            for m in signals.flatten() {
-                let sender = m.header().sender().map(|s| s.to_string()).unwrap_or_default();
-                if let Ok((app, props)) = m.body().deserialize::<(String, HashMap<String, OwnedValue>)>() {
-                    let _ = tx.send(Event::Badge { sender, app, props });
+}
+
+/// Keep one reader for the life of the connection. Retry only the bus
+/// calls, so an exit and a directly addressed update stay in wire order.
+struct BadgeFeed {
+    exits: Option<zbus::MatchRule<'static>>,
+    update: zbus::MatchRule<'static>,
+}
+
+fn listen_badges(conn: &Connection, tx: mpsc::Sender<Event>) -> zbus::Result<BadgeFeed> {
+    let signal = || zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal);
+    let gone = signal().sender(DBUS)?.path(DBUS_PATH)?.interface(DBUS)?.member("NameOwnerChanged")?.build();
+    let update = signal().interface(LAUNCHER)?.member("Update")?.build();
+    let messages = zbus::blocking::MessageIterator::from(conn);
+    let (exits, updates) = (gone.clone(), update.clone());
+    std::thread::Builder::new().name("tray-badges".into()).spawn(move || {
+        for m in messages.flatten() {
+            let header = m.header();
+            let Some(sender) = header.sender() else { continue };
+            if sender.as_str() == DBUS && exits.matches(&m).unwrap_or(false) {
+                if let Ok((name, old, _)) = m.body().deserialize::<(String, String, String)>()
+                    && !old.is_empty()
+                {
+                    let _ = tx.send(Event::Gone { name, old, at: m.recv_position() });
                 }
-            }
-        });
-    }
-    let Ok(dbus) = zbus::blocking::fdo::DBusProxy::new(conn) else { return };
-    let Ok(changes) = dbus.receive_name_owner_changed() else { return };
-    let tx = tx.clone();
-    let _ = std::thread::Builder::new().name("tray-names".into()).spawn(move || {
-        for change in changes {
-            if let Ok(args) = change.args()
-                && args.new_owner().is_none()
+            } else if updates.matches(&m).unwrap_or(false)
+                && let Ok((app, props)) = m.body().deserialize::<(String, HashMap<String, OwnedValue>)>()
             {
-                let _ = tx.send(Event::Gone(args.name().to_string()));
+                let _ = tx.send(Event::Badge { at: m.recv_position(), sender: sender.to_string(), app, props });
             }
         }
-    });
+    })?;
+    Ok(BadgeFeed { exits: Some(gone), update })
+}
+
+impl BadgeFeed {
+    /// Install the exit match once. A failed Update subscription needs
+    /// another snapshot because senders can disappear between attempts.
+    fn snapshot(&mut self, conn: &Connection) -> zbus::Result<(Sequence, HashSet<String>)> {
+        let dbus = zbus::blocking::fdo::DBusProxy::new(conn)?;
+        if let Some(rule) = &self.exits {
+            dbus.add_match_rule(rule.clone())?;
+            self.exits = None;
+        }
+        let reply = conn.call_method(Some(DBUS), DBUS_PATH, Some(DBUS), "ListNames", &())?;
+        let names: Vec<String> = reply.body().deserialize()?;
+        Ok((reply.recv_position(), names.into_iter().filter(|name| name.starts_with(':')).collect()))
+    }
+
+    fn subscribe(&self, conn: &Connection) -> zbus::Result<()> {
+        zbus::blocking::fdo::DBusProxy::new(conn)?.add_match_rule(self.update.clone())?;
+        Ok(())
+    }
 }
 
 /// What the worker knows of an item.
 struct Known {
     item: Item,
-    bus: String,
-    path: String,
-    /// The bus name its signals come from (`bus` may be a well-known one).
+    registration: Arc<Registration>,
+    /// The unique bus name that answered GetAll.
     owner: String,
     menu_path: Option<String>,
 }
@@ -375,24 +524,97 @@ fn badges_path() -> std::path::PathBuf {
     olo_xdg::state_runtime_dir().join(format!("badges-{}.json", olo_xdg::display_name()))
 }
 
-/// The badges a Deskbar before this one kept, of the programs still on
-/// the bus (a sender's name is its own for as long as the bus runs: one
-/// that has gone took its badge with it).
-fn kept_badges(conn: &Connection) -> Vec<Badge> {
-    let kept: Vec<Badge> = std::fs::read(badges_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    let there = |name: &str| {
-        conn.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "NameHasOwner", &(name,))
-            .ok()
-            .and_then(|r| r.body().deserialize::<bool>().ok())
-            .unwrap_or(false)
-    };
-    kept.into_iter().filter(|b| !b.sender.is_empty() && there(&b.sender)).collect()
+/// Keep the desktop entry's spelling for lookup. Older versions stored
+/// separate badges for spellings that match the same Deskbar row.
+fn badge_app(uri: &str) -> &str {
+    let mut app = uri.trim();
+    while let Some((scheme, id)) = app.split_once("://")
+        && scheme.eq_ignore_ascii_case("application")
+    {
+        app = id.trim();
+    }
+    while let Some((id, ext)) = app.rsplit_once('.')
+        && ext.eq_ignore_ascii_case("desktop")
+    {
+        app = id.trim();
+    }
+    app
 }
 
-fn run(conn: Connection, rx: mpsc::Receiver<Event>, tx: mpsc::Sender<Event>, registered: Arc<olo_sync::Mutex<Vec<String>>>, changed: impl Fn(Tray)) {
+impl Badge {
+    fn active(&self) -> bool {
+        self.count.is_some_and(|n| n > 0) || self.progress.is_some() || self.urgent
+    }
+}
+
+// A replacement bus can assign the same unique name to another app.
+fn save_badges(bus: &str, badges: &[Badge]) {
+    olo_kit::store::save_bytes(badges_path(), serde_json::to_vec(&(bus, badges)).unwrap_or_default());
+}
+
+/// The first active badge from a live sender owns the row. Save any
+/// cleanup now so a later restart cannot bring back a discarded owner.
+fn kept_badges(bus: &str, live: &HashSet<String>) -> Vec<Badge> {
+    let Some((saved_bus, mut kept)): Option<(String, Vec<Badge>)> = olo_kit::store::load(&badges_path()) else { return Vec::new() };
+    if saved_bus != bus {
+        save_badges(bus, &[]);
+        return Vec::new();
+    }
+    let mut seen = HashSet::new();
+    let mut changed = false;
+    kept.retain_mut(|b| {
+        let app = badge_app(&b.app);
+        if app.is_empty() || !b.active() || !live.contains(&b.sender) || !seen.insert(app.to_ascii_lowercase()) {
+            changed = true;
+            return false;
+        }
+        if app != b.app {
+            b.app = app.to_owned();
+            changed = true;
+        }
+        true
+    });
+    if changed {
+        save_badges(bus, &kept);
+    }
+    kept
+}
+
+/// Retire the registration that lost its owner. The watcher may
+/// already have replaced it while GetAll or the exit was in flight.
+fn retire(conn: &Connection, items: &Items, known: &mut Vec<Known>, name: &str, old: &str, at: Sequence) -> bool {
+    let mut gone = Vec::new();
+    items.lock().unwrap().retain(|r| {
+        if !r.lost(name, old, at) {
+            return true;
+        }
+        gone.push(r.key());
+        false
+    });
+    if !gone.is_empty() {
+        unregistered(conn, &gone);
+    }
+    let before = known.len();
+    known.retain(|k| !k.registration.lost(name, old, at));
+    known.len() != before
+}
+
+fn run(
+    conn: Connection,
+    rx: mpsc::Receiver<Event>,
+    tx: mpsc::Sender<Event>,
+    registered: Items,
+    changed: impl Fn(Tray),
+    mut listen: impl FnMut(&Connection, mpsc::Sender<Event>) -> zbus::Result<BadgeFeed>,
+) {
     let mut known: Vec<Known> = Vec::new();
-    let mut badges: Vec<Badge> = kept_badges(&conn);
-    let mut kept = badges.clone();
+    let bus = conn.server_guid();
+    let mut feed: Option<BadgeFeed> = None;
+    let mut retry = Some(Instant::now());
+    let mut delay = Duration::from_secs(1);
+    let mut since = None;
+    let mut badges = Vec::new();
+    let current = |registration: &Arc<Registration>| registered.lock().unwrap().iter().any(|item| Arc::ptr_eq(item, registration));
     let mut serial = 0u64;
     // What apps say is waiting in them (a count, or urgency), told to the
     // notification service too, which keeps it with their notifications
@@ -413,91 +635,136 @@ fn run(conn: Connection, rx: mpsc::Receiver<Event>, tx: mpsc::Sender<Event>, reg
             waiting = Some(now);
         }
     };
-    tell_waiting(&badges);
-    let mut publish = |known: &[Known], badges: &[Badge]| {
-        tell_waiting(badges);
-        // (Kept for the Deskbar after this one, as they change.)
-        if kept != badges {
-            olo_kit::store::save_bytes(badges_path(), serde_json::to_vec(badges).unwrap_or_default());
-            kept = badges.to_vec();
+    let mut shown = Vec::new();
+    let mut publish = |known: &[Known], badges: &[Badge], icons_changed: bool| {
+        if !icons_changed && shown == badges {
+            return;
         }
+        shown = badges.to_vec();
         changed(Tray { items: known.iter().map(|k| k.item.clone()).collect(), badges: badges.to_vec() });
     };
-    // (What was kept shows at once: its rows' dots, before any news.)
-    if !badges.is_empty() {
-        publish(&known, &badges);
-    }
-    for event in rx {
+    loop {
+        // Keep serving icons and direct updates between attempts.
+        // Once subscribed the worker sleeps until the next event.
+        if retry.is_some_and(|at| at <= Instant::now()) {
+            let result = (|| {
+                let feed = match &mut feed {
+                    Some(feed) => feed,
+                    slot @ None => slot.insert(listen(&conn, tx.clone())?),
+                };
+                let (at, live) = feed.snapshot(&conn)?;
+                if since.is_none() {
+                    since = Some(at);
+                    badges = kept_badges(bus, &live);
+                    tell_waiting(&badges);
+                } else {
+                    // ListNames has no counts. Keep the first cutoff and
+                    // any direct changes received since that reply.
+                    let count = badges.len();
+                    badges.retain(|b| live.contains(&b.sender));
+                    if badges.len() != count {
+                        save_badges(bus, &badges);
+                        tell_waiting(&badges);
+                    }
+                }
+                // Show what the live senders already reported even if
+                // the bus refuses the match for future updates.
+                publish(&known, &badges, false);
+                feed.subscribe(&conn)
+            })();
+            retry = result.err().map(|e| {
+                if since.is_none() {
+                    // No sender has been confirmed yet. Clear stale rows
+                    // in Notifications but keep the cache for the retry.
+                    tell_waiting(&badges);
+                }
+                tracing::warn!("tray: cannot follow launcher badges and exits, retrying in {delay:?}: {e}");
+                let retry = Instant::now() + delay;
+                delay = (delay * 2).min(Duration::from_secs(30));
+                retry
+            });
+            continue;
+        }
+        let event = if let Some(at) = retry {
+            match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                Ok(event) => event,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            let Ok(event) = rx.recv() else { break };
+            event
+        };
         match event {
-            Event::Registered { bus, path } => read(&conn, &tx, bus, path),
-            Event::Read { key, owner, mut item, menu_path } => {
+            Event::Registered(registration) => {
+                if current(&registration) {
+                    read(&conn, &tx, registration);
+                }
+            }
+            Event::Read { registration, owner, mut item, menu_path } => {
+                if !current(&registration) || !registration.accepts(&owner) {
+                    continue;
+                }
                 serial += 1;
                 item.serial = serial;
-                match known.iter_mut().find(|k| k.item.key == key) {
-                    Some(k) => {
-                        // Keep the menu read until the new one comes.
-                        if k.menu_path == menu_path {
-                            item.menu = k.item.menu.take();
-                        }
-                        if k.item.icon == item.icon && k.item.pixmaps == item.pixmaps {
-                            item.serial = k.item.serial;
-                        }
-                        k.item = *item;
-                        k.owner = owner;
-                        k.menu_path = menu_path.clone();
-                    }
-                    None => {
-                        let (bus, path) = split_key(&key);
-                        known.push(Known { item: *item, bus, path, owner, menu_path: menu_path.clone() });
-                    }
+                if let Some(menu) = &menu_path {
+                    read_menu(&conn, &tx, owner.clone(), menu.clone(), registration.clone());
                 }
-                if let Some(menu) = menu_path
-                    && let Some(k) = known.iter().find(|k| k.item.key == key)
+                let mut new = Known { item: *item, registration, owner, menu_path };
+                if let Some(k) = known.iter_mut().find(|k| k.item.key == new.item.key) {
+                    if k.owner == new.owner && k.menu_path == new.menu_path {
+                        new.item.menu = k.item.menu.take();
+                    }
+                    if k.item.icon == new.item.icon && k.item.pixmaps == new.item.pixmaps {
+                        new.item.serial = k.item.serial;
+                    }
+                    *k = new;
+                } else {
+                    known.push(new);
+                }
+                publish(&known, &badges, true);
+            }
+            Event::Menu { registration, entries } => {
+                if current(&registration)
+                    && let Some(k) = known.iter_mut().find(|k| Arc::ptr_eq(&k.registration, &registration))
                 {
-                    read_menu(&conn, &tx, key, k.bus.clone(), menu);
-                }
-                publish(&known, &badges);
-            }
-            Event::Menu { key, entries } => {
-                if let Some(k) = known.iter_mut().find(|k| k.item.key == key) {
                     k.item.menu = Some(entries);
-                    publish(&known, &badges);
+                    publish(&known, &badges, true);
                 }
             }
-            Event::Badge { sender, app, props } => {
-                let app = app.trim_start_matches("application://").trim_end_matches(".desktop").to_owned();
-                let i = match badges.iter().position(|b| b.app == app) {
-                    Some(i) => i,
-                    None => {
-                        badges.push(Badge { app, ..Default::default() });
-                        badges.len() - 1
-                    }
-                };
-                update_badge(&mut badges[i], sender, &props);
-                badges.retain(|b| b.count.is_some() || b.progress.is_some() || b.urgent);
-                publish(&known, &badges);
+            Event::Badge { at, sender, app, props } => {
+                if since.is_some_and(|first| at > first) && receive_badge(&mut badges, sender, &app, &props) {
+                    save_badges(bus, &badges);
+                    tell_waiting(&badges);
+                    publish(&known, &badges, false);
+                }
             }
             Event::Changed { sender, path, menu } => {
-                for k in known.iter().filter(|k| k.owner == sender || k.bus == sender) {
-                    if menu && k.menu_path.as_deref() == Some(path.as_str()) {
-                        read_menu(&conn, &tx, k.item.key.clone(), k.bus.clone(), path.clone());
-                    } else if !menu && k.path == path {
-                        read(&conn, &tx, k.bus.clone(), k.path.clone());
+                for k in known.iter().filter(|k| k.owner == sender) {
+                    let expected = if menu { k.menu_path.as_deref() } else { Some(k.registration.path.as_str()) };
+                    if expected != Some(path.as_str()) {
+                        continue;
+                    }
+                    let live = registered.lock().unwrap().iter().find(|r| r.same_item(&k.registration) && r.owner.get().is_none_or(|o| *o == sender)).cloned();
+                    let Some(registration) = live else { continue };
+                    if menu && Arc::ptr_eq(&k.registration, &registration) {
+                        read_menu(&conn, &tx, k.owner.clone(), path.clone(), registration);
+                    } else {
+                        // If a repeat registration failed its first read,
+                        // get the current properties and menu together.
+                        read(&conn, &tx, registration);
                     }
                 }
             }
-            Event::Gone(name) => {
-                let before = known.len();
-                let gone: Vec<String> = known.iter().filter(|k| k.bus == name || k.owner == name).map(|k| k.item.key.clone()).collect();
-                known.retain(|k| k.bus != name && k.owner != name);
-                registered.lock().unwrap().retain(|r| !gone.contains(r) && !r.starts_with(&format!("{name}/")) && *r != name);
-                let badges_before = badges.len();
-                badges.retain(|b| b.sender != name);
-                if known.len() != before {
-                    unregistered(&conn, &gone);
+            Event::Gone { name, old, at } => {
+                let icons_changed = retire(&conn, &registered, &mut known, &name, &old, at);
+                let badges_changed = remove_badges(&mut badges, &name);
+                if badges_changed {
+                    save_badges(bus, &badges);
+                    tell_waiting(&badges);
                 }
-                if known.len() != before || badges.len() != badges_before {
-                    publish(&known, &badges);
+                if icons_changed || badges_changed {
+                    publish(&known, &badges, icons_changed);
                 }
             }
             Event::Do(key, what) => {
@@ -509,11 +776,46 @@ fn run(conn: Connection, rx: mpsc::Receiver<Event>, tx: mpsc::Sender<Event>, reg
     }
 }
 
+/// A desktop entry identifies a row. Only the connection that posted an
+/// active badge may change it or the waiting items it contains.
+fn receive_badge(badges: &mut Vec<Badge>, sender: String, app: &str, props: &HashMap<String, OwnedValue>) -> bool {
+    let app = badge_app(app);
+    if app.is_empty() || !sender.starts_with(':') {
+        return false;
+    }
+    if let Some(i) = badges.iter().position(|b| b.app.eq_ignore_ascii_case(app)) {
+        if badges[i].sender != sender {
+            return false;
+        }
+        let before = badges[i].clone();
+        update_badge(&mut badges[i], props);
+        if badges[i] == before {
+            return false;
+        }
+        if !badges[i].active() {
+            badges.remove(i);
+        }
+    } else {
+        let mut b = Badge { app: app.to_owned(), sender, ..Default::default() };
+        update_badge(&mut b, props);
+        if !b.active() {
+            return false;
+        }
+        badges.push(b);
+    }
+    true
+}
+
+fn remove_badges(badges: &mut Vec<Badge>, sender: &str) -> bool {
+    let before = badges.len();
+    badges.retain(|b| b.sender != sender);
+    badges.len() != before
+}
+
 /// Apply a launcher Update's properties to `b`: each only changes what it
 /// names (`count` with `count-visible`, `progress` with
 /// `progress-visible`, `urgent`, an Olo app's what-waits-where).
-fn update_badge(b: &mut Badge, sender: String, props: &HashMap<String, OwnedValue>) {
-    b.sender = sender;
+fn update_badge(b: &mut Badge, props: &HashMap<String, OwnedValue>) {
     let get = |key: &str| props.get(key).and_then(|v| v.try_clone().ok());
     let visible = |key: &str| get(key).and_then(|v| bool::try_from(v).ok());
     let count = get("count").and_then(|v| i64::try_from(v.try_clone().ok()?).ok().or_else(|| i32::try_from(v).ok().map(i64::from)));
@@ -533,18 +835,18 @@ fn update_badge(b: &mut Badge, sender: String, props: &HashMap<String, OwnedValu
 
 /// Tell the bus `keys` are gone (the watcher's signal and property).
 fn unregistered(conn: &Connection, keys: &[String]) {
-    let Ok(watcher) = conn.object_server().interface::<_, Watcher>(WATCHER_PATH) else { return };
+    let Ok(watcher) = conn.object_server().interface::<_, OrderedWatcher>(WATCHER_PATH) else { return };
     let emitter = watcher.signal_emitter().clone();
     for key in keys {
         let _ = zbus::block_on(Watcher::status_notifier_item_unregistered(&emitter, key));
     }
-    let _ = zbus::block_on(watcher.get().registered_status_notifier_items_changed(&emitter));
+    let _ = zbus::block_on(watcher.get().0.registered_status_notifier_items_changed(&emitter));
 }
 
 /// Do `what` to item `k`, on a thread of its own (the app may be slow to
 /// answer).
 fn act(conn: &Connection, k: &Known, what: Do) {
-    let (conn, bus, path, menu) = (conn.clone(), k.bus.clone(), k.path.clone(), k.menu_path.clone());
+    let (conn, bus, path, menu) = (conn.clone(), k.owner.clone(), k.registration.path.clone(), k.menu_path.clone());
     let _ = std::thread::Builder::new().name("tray-act".into()).spawn(move || {
         let r = match what {
             Do::Activate(at) => conn.call_method(Some(bus.as_str()), path.as_str(), Some(ITEM), "Activate", &at).map(drop),
@@ -669,22 +971,17 @@ fn strip_markup(s: &str) -> String {
 }
 
 /// Read an item's properties, on a thread of its own.
-fn read(conn: &Connection, tx: &mpsc::Sender<Event>, bus: String, path: String) {
+fn read(conn: &Connection, tx: &mpsc::Sender<Event>, registration: Arc<Registration>) {
     let (conn, tx) = (conn.clone(), tx.clone());
     let _ = std::thread::Builder::new().name("tray-read".into()).spawn(move || {
-        let props =
-            conn.call_method(Some(bus.as_str()), path.as_str(), Some("org.freedesktop.DBus.Properties"), "GetAll", &(ITEM,)).and_then(|m| m.body().deserialize::<HashMap<String, OwnedValue>>());
-        let props = match props {
-            Ok(p) => p,
+        let (bus, path) = (&registration.bus, &registration.path);
+        let reply = match conn.call_method(Some(bus.as_str()), path.as_str(), Some("org.freedesktop.DBus.Properties"), "GetAll", &(ITEM,)) {
+            Ok(reply) => reply,
             Err(e) => return tracing::debug!("tray: can't read {bus}{path}: {e}"),
         };
-        let owner = if bus.starts_with(':') {
-            bus.clone()
-        } else {
-            conn.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "GetNameOwner", &(bus.as_str(),))
-                .and_then(|m| m.body().deserialize::<String>())
-                .unwrap_or_else(|_| bus.clone())
-        };
+        let Ok(props) = reply.body().deserialize::<HashMap<String, OwnedValue>>() else { return };
+        // GetNameOwner after GetAll could already name a different app.
+        let Some(owner) = reply.header().sender().map(|s| s.to_string()) else { return };
         let (mut item, menu_path) = item_of(format!("{bus}{path}"), &props);
         item.program = conn
             .call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "GetConnectionUnixProcessID", &(owner.as_str(),))
@@ -697,12 +994,12 @@ fn read(conn: &Connection, tx: &mpsc::Sender<Event>, bus: String, path: String) 
         if item.title.is_empty() && item.program.is_empty() {
             item.title = string(&props, "Id");
         }
-        let _ = tx.send(Event::Read { key: item.key.clone(), owner, item: Box::new(item), menu_path });
+        let _ = tx.send(Event::Read { registration, owner, item: Box::new(item), menu_path });
     });
 }
 
 /// Read an item's menu, on a thread of its own.
-fn read_menu(conn: &Connection, tx: &mpsc::Sender<Event>, key: String, bus: String, menu: String) {
+fn read_menu(conn: &Connection, tx: &mpsc::Sender<Event>, bus: String, menu: String, registration: Arc<Registration>) {
     let (conn, tx) = (conn.clone(), tx.clone());
     let _ = std::thread::Builder::new().name("tray-menu".into()).spawn(move || {
         type Node = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
@@ -710,9 +1007,9 @@ fn read_menu(conn: &Connection, tx: &mpsc::Sender<Event>, key: String, bus: Stri
         match layout {
             Ok((_, (_, _, children))) => {
                 let entries = children.iter().filter_map(|c| entry(c)).collect();
-                let _ = tx.send(Event::Menu { key, entries });
+                let _ = tx.send(Event::Menu { registration, entries });
             }
-            Err(e) => tracing::debug!("tray: can't read {key}'s menu: {e}"),
+            Err(e) => tracing::debug!("tray: can't read {bus}{menu}: {e}"),
         }
     });
 }
@@ -849,26 +1146,613 @@ mod tests {
     }
 
     #[test]
+    fn a_launcher_badge_and_its_waiting_rows_belong_to_one_sender() {
+        let props = |count: i64, waits: &'static str| HashMap::from([("count".into(), OwnedValue::from(count)), ("olo-waits".into(), OwnedValue::try_from(Value::from(waits)).unwrap())]);
+        let mut badges = Vec::new();
+        let uri = "application://notes.desktop";
+        receive_badge(&mut badges, ":1.5".into(), uri, &props(1, r#"[{"what":"Unread","place":"Inbox","shows":[]}]"#));
+        assert_eq!(badges[0].waits.len(), 1);
+        let original = badges.clone();
+        receive_badge(&mut badges, ":1.6".into(), uri, &props(3, "[]"));
+        assert_eq!(badges, original, "another sender replaced the badge and its waiting rows");
+        receive_badge(&mut badges, ":1.6".into(), "Notes", &props(0, "[]"));
+        assert_eq!(badges, original, "another sender cleared the badge");
+        for app in [" application://notes.desktop ", "application://notes .desktop", "APPLICATION://Notes.DESKTOP"] {
+            receive_badge(&mut badges, ":1.6".into(), app, &props(2, "[]"));
+            assert_eq!(badges, original, "another spelling created a second badge for {app}");
+        }
+        remove_badges(&mut badges, ":1.6");
+        assert_eq!(badges, original, "an unrelated exit cleared the badge");
+        receive_badge(&mut badges, ":1.5".into(), uri, &props(2, "[]"));
+        assert_eq!(badges[0].count, Some(2));
+        remove_badges(&mut badges, ":1.5");
+        assert!(badges.is_empty());
+        receive_badge(&mut badges, ":1.7".into(), uri, &props(4, "[]"));
+        assert_eq!(badges[0].count, Some(4));
+        assert!(badges[0].waits.is_empty());
+    }
+
+    const GUARD: std::time::Duration = std::time::Duration::from_secs(30);
+
+    // The worker reads a private socket. Relay its events by hand so a
+    // property reply can reach it after the owner has gone.
+    struct Peer {
+        conn: Connection,
+        calls: mpsc::Receiver<zbus::Message>,
+        registrations: mpsc::Receiver<Event>,
+        events: mpsc::Receiver<Event>,
+        worker: mpsc::Sender<Event>,
+        trays: mpsc::Receiver<Tray>,
+        items: Items,
+    }
+
+    impl Peer {
+        fn start() -> Self {
+            Self::start_with(listen_badges)
+        }
+
+        fn start_with(listen: impl FnMut(&Connection, mpsc::Sender<Event>) -> zbus::Result<BadgeFeed> + Send + 'static) -> Self {
+            use zbus::blocking::connection::Builder;
+            let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+            let (worker, work) = mpsc::channel();
+            let (post, events) = mpsc::channel();
+            let (register, registrations) = mpsc::channel();
+            let (publish, trays) = mpsc::channel();
+            let items = Arc::new(olo_sync::Mutex::new(Vec::new()));
+            let registered = items.clone();
+            std::thread::spawn(move || {
+                let watcher = OrderedWatcher(Watcher::new(register, registered.clone()));
+                let desk = Builder::async_io_unix_stream(a).p2p().method_timeout(GUARD).serve_at(WATCHER_PATH, watcher).unwrap().build().unwrap();
+                run(desk, work, post, registered, |tray| publish.send(tray).unwrap(), listen);
+            });
+            let messages = Builder::async_io_unix_stream(b).server(zbus::Guid::generate()).unwrap().p2p().build_message_iterator().unwrap();
+            let conn = Connection::from(&messages);
+            let (send, calls) = mpsc::channel();
+            std::thread::spawn(move || {
+                for call in messages.flatten() {
+                    if call.message_type() == zbus::message::Type::MethodCall && send.send(call).is_err() {
+                        break;
+                    }
+                }
+            });
+            Peer { conn, calls, registrations, events, worker, trays, items }
+        }
+
+        fn call(&self, member: &str) -> zbus::Message {
+            let call = self.calls.recv_timeout(GUARD).unwrap_or_else(|e| panic!("waiting for {member}: {e}"));
+            assert_eq!(call.header().member().unwrap().as_str(), member);
+            call
+        }
+
+        fn subscribe(&self, member: &str) {
+            let add = self.call("AddMatch");
+            assert!(add.body().deserialize::<String>().unwrap().contains(member));
+            self.conn.reply(&add.header(), &()).unwrap();
+        }
+
+        fn refuse(&self, call: zbus::Message) {
+            self.conn.reply_error(&call.header(), "org.freedesktop.DBus.Error.Failed", &"Try again").unwrap();
+        }
+
+        fn list(&self, names: &[&str]) {
+            self.conn.reply(&self.call("ListNames").header(), &names).unwrap();
+        }
+
+        fn ready(&self) {
+            self.subscribe("NameOwnerChanged");
+            self.list(&[":1.5"]);
+            self.subscribe("Update");
+        }
+
+        fn owner(&self, name: &str, old: &str, new: &str) {
+            let signal = zbus::Message::signal("/org/freedesktop/DBus", DBUS, "NameOwnerChanged").unwrap().sender(DBUS).unwrap().build(&(name, old, new)).unwrap();
+            self.conn.send(&signal).unwrap();
+        }
+
+        fn badge(&self, count: i64) {
+            let body = ("application://notes.desktop", HashMap::from([("count", Value::from(count))]));
+            let signal = zbus::Message::signal("/notes", LAUNCHER, "Update").unwrap().sender(":1.5").unwrap().destination(":1.1").unwrap().build(&body).unwrap();
+            self.conn.send(&signal).unwrap();
+        }
+
+        fn forward_through_exit(&self, name: &str) {
+            loop {
+                let event = self.events.recv_timeout(GUARD).expect("exit on the tray connection");
+                let last = matches!(&event, Event::Gone {name:n,..} if n == name);
+                self.worker.send(event).unwrap();
+                if last {
+                    return;
+                }
+            }
+        }
+
+        fn read(&self, bus: &str) -> Event {
+            self.read_as(bus, ":1.5", "Notes")
+        }
+
+        fn read_as(&self, bus: &str, sender: &str, title: &str) -> Event {
+            self.register(bus, sender);
+            self.answer_read(sender, title)
+        }
+
+        fn register(&self, bus: &str, sender: &str) {
+            let call = zbus::Message::method_call(WATCHER_PATH, "RegisterStatusNotifierItem").unwrap().interface(WATCHER).unwrap().sender(sender).unwrap().build(&bus).unwrap();
+            self.conn.send(&call).unwrap();
+            self.worker.send(self.registrations.recv_timeout(GUARD).expect("registration")).unwrap();
+        }
+
+        fn answer_read(&self, sender: &str, title: &str) -> Event {
+            self.answer_get(self.call("GetAll"), sender, title, None)
+        }
+
+        fn answer_get(&self, get: zbus::Message, sender: &str, title: &str, menu: Option<&str>) -> Event {
+            let mut props = HashMap::from([("Title", Value::from(title))]);
+            if let Some(path) = menu {
+                props.insert("Menu", Value::from(zbus::zvariant::ObjectPath::try_from(path).unwrap()));
+            }
+            self.conn.send(&zbus::Message::method_return(&get.header()).unwrap().sender(sender).unwrap().build(&props).unwrap()).unwrap();
+            self.conn.reply(&self.call("GetConnectionUnixProcessID").header(), &0u32).unwrap();
+            self.events.recv_timeout(GUARD).expect("item properties")
+        }
+
+        fn answer_layout(&self, path: &str, label: &str) -> Event {
+            let get = self.call("GetLayout");
+            assert_eq!(get.header().path().unwrap().as_str(), path);
+            let props = HashMap::from([("label", Value::from(label))]);
+            let child = Value::from((7i32, props, Vec::<Value>::new()));
+            let root = (0i32, HashMap::<String, Value>::new(), vec![child]);
+            self.conn.reply(&get.header(), &(1u32, root)).unwrap();
+            self.events.recv_timeout(GUARD).expect("menu layout")
+        }
+
+        fn finish(self) -> Vec<Tray> {
+            drop(self.worker);
+            let mut out = vec![];
+            loop {
+                match self.trays.recv_timeout(GUARD) {
+                    Ok(tray) => out.push(tray),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(e) => panic!("waiting for the tray to finish: {e}"),
+                }
+            }
+            olo_kit::store::flush();
+            out
+        }
+    }
+
+    fn private_tray(test: impl FnOnce()) {
+        let dir = crate::test_dir::new("tray-");
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("XDG_RUNTIME_DIR", dir.path());
+        })
+        .is_none()
+        {
+            test();
+        }
+    }
+
+    #[test]
+    fn a_restarted_bus_cannot_give_a_saved_badge_to_a_reused_name() {
+        private_tray(|| {
+            let peer = Peer::start();
+            let badge = Badge { app: "notes".into(), count: Some(7), sender: ":1.5".into(), ..Default::default() };
+            save_badges(zbus::Guid::generate().as_str(), &[badge]);
+            olo_kit::store::flush();
+            peer.ready();
+            let trays = peer.finish();
+            assert!(trays.iter().all(|t| t.badges.is_empty()), "a different app inherited the old badge");
+        });
+    }
+
+    #[test]
+    fn a_direct_clear_after_list_names_precedes_the_next_exit() {
+        private_tray(|| {
+            let peer = Peer::start();
+            let badge = Badge { app: "notes".into(), count: Some(7), sender: ":1.5".into(), ..Default::default() };
+            save_badges(peer.conn.server_guid(), &[badge]);
+            olo_kit::store::flush();
+            peer.subscribe("NameOwnerChanged");
+            peer.badge(9);
+            peer.list(&[":1.5"]);
+            peer.badge(0);
+            peer.owner(":1.6", ":1.6", "");
+            peer.forward_through_exit(":1.6");
+            peer.subscribe("Update");
+            let trays = peer.finish();
+            let counts: Vec<_> = trays.iter().map(|t| t.badges.first().and_then(|b| b.count)).collect();
+            assert_eq!(counts, [Some(7), None]);
+        });
+    }
+
+    #[test]
+    fn a_late_property_reply_cannot_bring_back_an_icon_after_exit() {
+        private_tray(|| {
+            let peer = Peer::start();
+            peer.ready();
+            let late = peer.read(":1.5");
+            peer.owner(":1.5", ":1.5", "");
+            peer.forward_through_exit(":1.5");
+            peer.worker.send(late).unwrap();
+            assert!(peer.finish().iter().all(|t| t.items.is_empty()));
+        });
+    }
+
+    #[test]
+    fn a_name_handoff_removes_the_previous_icon_while_its_owner_is_still_running() {
+        private_tray(|| {
+            let peer = Peer::start();
+            peer.ready();
+            let name = "org.example.Notes";
+            peer.worker.send(peer.read(name)).unwrap();
+            assert_eq!(peer.trays.recv_timeout(GUARD).unwrap().items[0].title, "Notes");
+            peer.owner(name, ":1.5", ":1.6");
+            peer.owner(":1.7", ":1.7", "");
+            peer.forward_through_exit(":1.7");
+            assert!(peer.finish().last().is_some_and(|t| t.items.is_empty()));
+        });
+    }
+
+    #[test]
+    fn transient_badge_setup_failures_retry_with_fresh_owners_and_one_reader() {
+        private_tray(|| {
+            let peer = Peer::start();
+            let old = Badge { app: "notes".into(), count: Some(7), sender: ":1.6".into(), ..Default::default() };
+            save_badges(peer.conn.server_guid(), &[old]);
+            olo_kit::store::flush();
+            peer.subscribe("NameOwnerChanged");
+            peer.refuse(peer.call("ListNames"));
+            peer.list(&[":1.6"]);
+            peer.refuse(peer.call("AddMatch"));
+            peer.list(&[":1.5"]);
+            peer.subscribe("Update");
+            peer.badge(4);
+            peer.owner(":1.5", ":1.5", "");
+            peer.forward_through_exit(":1.5");
+            let trays = peer.finish();
+            let counts: Vec<_> = trays.iter().map(|t| t.badges.first().and_then(|b| b.count)).collect();
+            assert_eq!(counts, [Some(7), None, Some(4), None]);
+        });
+    }
+
+    #[test]
+    fn a_delayed_handoff_leaves_the_next_owners_registration_and_icon() {
+        private_tray(|| {
+            let name = "org.example.Notes";
+            let results = [false, true].map(|reply_first| {
+                let peer = Peer::start();
+                peer.ready();
+                let public = Watcher::new(mpsc::channel().0, peer.items.clone());
+                peer.worker.send(peer.read(name)).unwrap();
+                assert_eq!(peer.trays.recv_timeout(GUARD).unwrap().items[0].title, "Notes");
+                peer.owner(name, ":1.5", ":1.6");
+                let gone = peer.events.recv_timeout(GUARD).unwrap();
+                let reply = peer.read_as(name, ":1.6", "Calendar");
+                for event in if reply_first { [reply, gone] } else { [gone, reply] } {
+                    peer.worker.send(event).unwrap();
+                }
+                let trays = peer.finish();
+                let titles: Vec<_> = trays.last().unwrap().items.iter().map(|i| i.title.clone()).collect();
+                (public.registered_status_notifier_items(), titles)
+            });
+            let expected = (vec![format!("{name}{ITEM_PATH}")], vec![String::from("Calendar")]);
+            assert_eq!(results, [expected.clone(), expected]);
+        });
+    }
+
+    #[test]
+    fn a_second_connection_can_register_the_service_exporting_the_icon() {
+        private_tray(|| {
+            let name = "org.example.Notes";
+            for gone in [":1.6", ":1.5", name] {
+                let peer = Peer::start();
+                peer.ready();
+                let public = Watcher::new(mpsc::channel().0, peer.items.clone());
+                peer.register(name, ":1.6");
+                peer.worker.send(peer.answer_read(":1.5", "Notes")).unwrap();
+                peer.owner(gone, if gone == name { ":1.5" } else { gone }, "");
+                peer.forward_through_exit(gone);
+                let trays = peer.finish();
+                let titles: Vec<_> = trays.iter().map(|t| t.items.first().map(|i| i.title.as_str())).collect();
+                if gone == ":1.6" {
+                    assert_eq!(titles, [Some("Notes")]);
+                    assert_eq!(public.registered_status_notifier_items(), [format!("{name}{ITEM_PATH}")]);
+                } else {
+                    assert_eq!(titles, [Some("Notes"), None]);
+                    assert!(public.registered_status_notifier_items().is_empty());
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn reclaiming_a_name_before_an_earlier_exit_is_processed_keeps_the_new_icon() {
+        private_tray(|| {
+            let peer = Peer::start();
+            peer.ready();
+            let name = "org.example.Notes";
+            let public = Watcher::new(mpsc::channel().0, peer.items.clone());
+            peer.worker.send(peer.read(name)).unwrap();
+            assert_eq!(peer.trays.recv_timeout(GUARD).unwrap().items[0].title, "Notes");
+            peer.owner(name, ":1.5", "");
+            let gone = peer.events.recv_timeout(GUARD).unwrap();
+            peer.owner(name, "", ":1.5");
+            let fresh = peer.read_as(name, ":1.5", "New notes");
+            peer.worker.send(gone).unwrap();
+            peer.worker.send(fresh).unwrap();
+            let trays = peer.finish();
+            assert_eq!(public.registered_status_notifier_items(), [format!("{name}{ITEM_PATH}")]);
+            assert_eq!(trays.last().unwrap().items[0].title, "New notes");
+        });
+    }
+
+    #[test]
+    fn an_icon_can_change_after_a_repeat_registration_fails_to_read_it() {
+        private_tray(|| {
+            for (name, menu) in [("org.example.Notes", None), (":1.5", None), (ITEM_PATH, None), ("org.example.Notes", Some("/Menu"))] {
+                let peer = Peer::start();
+                peer.ready();
+                let change = || Event::Changed { sender: ":1.5".into(), path: menu.unwrap_or(ITEM_PATH).into(), menu: menu.is_some() };
+                let get = |title: &str| peer.answer_get(peer.call("GetAll"), ":1.5", title, menu);
+                peer.register(name, ":1.5");
+                peer.worker.send(get("Notes")).unwrap();
+                assert_eq!(peer.trays.recv_timeout(GUARD).unwrap().items[0].title, "Notes");
+                if let Some(path) = menu {
+                    peer.worker.send(peer.answer_layout(path, "Open")).unwrap();
+                    assert_eq!(peer.trays.recv_timeout(GUARD).unwrap().items[0].menu.as_ref().unwrap()[0].label, "Open");
+                }
+                peer.worker.send(change()).unwrap();
+                let late = menu.map_or_else(|| get("Old notes"), |path| peer.answer_layout(path, "Old action"));
+                peer.register(name, ":1.5");
+                peer.refuse(peer.call("GetAll"));
+                peer.worker.send(late).unwrap();
+                peer.worker.send(change()).unwrap();
+                peer.worker.send(get("Two notes")).unwrap();
+                if let Some(path) = menu {
+                    peer.worker.send(peer.answer_layout(path, "Open latest")).unwrap();
+                }
+                let trays = peer.finish();
+                assert_eq!(trays.len(), if menu.is_some() { 2 } else { 1 }, "a stale reply repainted the icon");
+                assert_eq!(trays[0].items[0].title, "Two notes");
+                if menu.is_some() {
+                    assert_eq!(trays[1].items[0].menu.as_ref().unwrap()[0].label, "Open latest");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_live_badge_appears_while_the_update_match_is_refused() {
+        private_tray(|| {
+            let peer = Peer::start();
+            let badge = Badge { app: "notes".into(), count: Some(7), sender: ":1.5".into(), ..Default::default() };
+            save_badges(peer.conn.server_guid(), std::slice::from_ref(&badge));
+            olo_kit::store::flush();
+            peer.subscribe("NameOwnerChanged");
+            peer.list(&[":1.5"]);
+            peer.refuse(peer.call("AddMatch"));
+            let retry = peer.call("ListNames");
+            let shown = peer.trays.try_recv().ok().map(|t| t.badges);
+            peer.conn.reply(&retry.header(), &[":1.5"].as_slice()).unwrap();
+            peer.refuse(peer.call("AddMatch"));
+            let later = peer.finish();
+            assert_eq!(shown, Some(vec![badge]));
+            assert!(later.is_empty(), "the retry drew the same count twice");
+        });
+    }
+
+    #[test]
+    fn a_failed_first_list_clears_attention_but_keeps_the_cache_for_recovery() {
+        use olo_protocol::notifications::Attention;
+        private_tray(|| {
+            let peer = Peer::start();
+            let old = Badge { app: "notes".into(), count: Some(7), sender: ":1.6".into(), ..Default::default() };
+            let live = Badge { app: "mail".into(), count: Some(4), sender: ":1.5".into(), ..Default::default() };
+            let saved = vec![old, live.clone()];
+            save_badges(peer.conn.server_guid(), &saved);
+            let stale = Attention { app: "notes".into(), count: 7, urgent: false, waits: vec![] };
+            olo_kit::store::save_bytes(Attention::path(), serde_json::to_vec(&[stale]).unwrap());
+            olo_kit::store::flush();
+            peer.subscribe("NameOwnerChanged");
+            peer.refuse(peer.call("ListNames"));
+            let retry = peer.call("ListNames");
+            olo_kit::store::flush();
+            let waiting: Vec<Attention> = olo_kit::store::load(&Attention::path()).unwrap();
+            let (bus, cached): (String, Vec<Badge>) = olo_kit::store::load(&badges_path()).unwrap();
+            assert_eq!(bus, peer.conn.server_guid());
+            peer.refuse(retry);
+            peer.list(&[":1.5"]);
+            peer.subscribe("Update");
+            let trays = peer.finish();
+            let restored: Vec<Attention> = olo_kit::store::load(&Attention::path()).unwrap();
+            assert_eq!(waiting, []);
+            assert_eq!(cached, saved);
+            assert_eq!(restored, [Attention { app: "mail".into(), count: 4, urgent: false, waits: vec![] }]);
+            assert_eq!(trays.len(), 1);
+            assert_eq!(trays[0].badges, [live]);
+        });
+    }
+
+    #[test]
+    fn a_refused_update_match_does_not_leave_a_dead_sender_in_attention() {
+        use olo_protocol::notifications::Attention;
+        private_tray(|| {
+            let peer = Peer::start();
+            let badge = Badge { app: "notes".into(), count: Some(7), sender: ":1.5".into(), ..Default::default() };
+            save_badges(peer.conn.server_guid(), &[badge]);
+            let old = Attention { app: "notes".into(), count: 7, urgent: false, waits: vec![] };
+            olo_kit::store::save_bytes(Attention::path(), serde_json::to_vec(&[old]).unwrap());
+            olo_kit::store::flush();
+            peer.subscribe("NameOwnerChanged");
+            peer.list(&[]);
+            peer.refuse(peer.call("AddMatch"));
+            // Until this reply, the only snapshot is the first one.
+            let retry = peer.call("ListNames");
+            olo_kit::store::flush();
+            let waiting: Vec<Attention> = olo_kit::store::load(&Attention::path()).unwrap();
+            peer.refuse(retry);
+            peer.finish();
+            assert_eq!(waiting, []);
+        });
+    }
+
+    #[test]
+    fn a_direct_clear_survives_a_failed_update_match_and_a_fresh_list() {
+        private_tray(|| {
+            let peer = Peer::start();
+            let badge = Badge { app: "notes".into(), count: Some(7), sender: ":1.5".into(), ..Default::default() };
+            save_badges(peer.conn.server_guid(), &[badge]);
+            olo_kit::store::flush();
+            peer.subscribe("NameOwnerChanged");
+            peer.list(&[":1.5"]);
+            peer.refuse(peer.call("AddMatch"));
+            peer.badge(0);
+            peer.owner(":1.6", ":1.6", "");
+            peer.forward_through_exit(":1.6");
+            peer.list(&[":1.5"]);
+            peer.subscribe("Update");
+            let bus = peer.conn.server_guid().to_owned();
+            let trays = peer.finish();
+            assert!(trays.last().is_none_or(|t| t.badges.is_empty()), "the retry restored the cleared count");
+            assert!(kept_badges(&bus, &HashSet::from([":1.5".into()])).is_empty(), "the next Deskbar would restore it");
+        });
+    }
+
+    #[test]
+    fn a_failed_reader_spawn_leaves_the_tray_serving_icons_until_retry() {
+        private_tray(|| {
+            let (registered, wait) = mpsc::channel();
+            let mut first = true;
+            let peer = Peer::start_with(move |conn, tx| {
+                if std::mem::take(&mut first) {
+                    wait.recv_timeout(GUARD).unwrap();
+                    return Err(std::io::Error::other("no thread available").into());
+                }
+                listen_badges(conn, tx)
+            });
+            peer.register(":1.5", ":1.5");
+            registered.send(()).unwrap();
+            // The worker starts reading the icon during backoff.
+            let get = peer.call("GetAll");
+            peer.ready();
+            peer.worker.send(peer.answer_get(get, ":1.5", "Notes", None)).unwrap();
+            peer.owner(":1.5", ":1.5", "");
+            peer.forward_through_exit(":1.5");
+            let trays = peer.finish();
+            assert_eq!(trays[0].items[0].title, "Notes");
+            assert!(trays.last().unwrap().items.is_empty());
+        });
+    }
+
+    fn saved_badge(conn: &Connection, app: &str, count: i64) -> Badge {
+        let wait = olo_protocol::notifications::Waits { what: format!("Note {count}"), ..Default::default() };
+        Badge { app: app.into(), count: Some(count), sender: conn.unique_name().unwrap().to_string(), waits: vec![wait], ..Default::default() }
+    }
+
+    fn with_badge_senders(test: impl FnOnce(Connection, Connection, Connection, Connection)) {
+        use crate::power_test::{Broker, in_sandbox};
+        if in_sandbox("badges", &[]) {
+            let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap();
+            let _bus = Broker::start(&address);
+            let connect = || zbus::blocking::connection::Builder::address(address.as_str()).unwrap().build().unwrap();
+            test(connect(), connect(), connect(), connect());
+        }
+    }
+
+    #[test]
+    #[ignore = "live: private launcher senders with olo-bus and bubblewrap"]
+    fn restored_badges_keep_the_first_live_owner_across_spellings() {
+        with_badge_senders(|desk, a, b, c| {
+            let first = saved_badge(&a, "notes", 1);
+            let second = saved_badge(&b, "Notes", 2);
+            let old = [first.clone(), second.clone()];
+            save_badges(desk.server_guid(), &old);
+            olo_kit::store::flush();
+            let (tx, _rx) = mpsc::channel();
+            let mut feed = listen_badges(&desk, tx).unwrap();
+            let (_, owners) = feed.snapshot(&desk).unwrap();
+            feed.subscribe(&desk).unwrap();
+            let mut badges = kept_badges(desk.server_guid(), &owners);
+            let restored = badges.clone();
+
+            let count = |n: i64| HashMap::from([("count".into(), OwnedValue::from(n))]);
+            receive_badge(&mut badges, second.sender, "application://Notes.desktop", &count(0));
+            remove_badges(&mut badges, &first.sender);
+            let next = saved_badge(&c, "notes", 3);
+            assert!(receive_badge(&mut badges, next.sender.clone(), "application://notes.desktop", &count(3)), "a cleared duplicate blocked the next owner");
+            assert_eq!(badges[0].sender, next.sender);
+            assert!(badges[0].waits.is_empty());
+            assert_eq!(restored, [first]);
+            olo_kit::store::flush();
+            let (_, saved): (String, Vec<Badge>) = olo_kit::store::load(&badges_path()).unwrap();
+            assert_eq!(saved, restored);
+            assert!(kept_badges(desk.server_guid(), &HashSet::new()).is_empty());
+            olo_kit::store::flush();
+            assert!(kept_badges(desk.server_guid(), &owners).is_empty());
+        });
+    }
+
+    #[test]
+    #[ignore = "live: private launcher senders with olo-bus and bubblewrap"]
+    fn restored_owner_precedes_updates_queued_during_startup() {
+        with_badge_senders(|desk, a, b, c| {
+            let first = saved_badge(&a, "notes", 1);
+            save_badges(desk.server_guid(), &[first]);
+            olo_kit::store::flush();
+            let (tx, rx) = mpsc::channel();
+            let mut feed = listen_badges(&desk, tx).unwrap();
+            let (_, owners) = feed.snapshot(&desk).unwrap();
+            feed.subscribe(&desk).unwrap();
+            // Hold the saved file read until the competing update, exit and handoff are queued.
+            let next = || rx.recv_timeout(crate::power_test::HANG_GUARD).unwrap();
+            let post = |conn: &Connection, n: i64| {
+                let props = HashMap::from([("count", Value::from(n))]);
+                conn.emit_signal(None::<&str>, "/notes", LAUNCHER, "Update", &("application://notes.desktop", props)).unwrap();
+                next()
+            };
+            let competing = post(&b, 2);
+            a.close().unwrap();
+            let exit = next();
+            let handoff = post(&c, 3);
+
+            let mut badges = kept_badges(desk.server_guid(), &owners);
+            for event in [competing, exit, handoff] {
+                match event {
+                    Event::Badge { sender, app, props, .. } => {
+                        receive_badge(&mut badges, sender, &app, &props);
+                    }
+                    Event::Gone { name: sender, .. } => {
+                        remove_badges(&mut badges, &sender);
+                    }
+                    _ => panic!("unexpected tray event"),
+                }
+            }
+            assert_eq!(badges.len(), 1);
+            assert_eq!(badges[0].count, Some(3), "the competing update took the saved owner's badge before its exit");
+            assert_eq!(badges[0].sender, c.unique_name().unwrap().as_str());
+        });
+    }
+
+    #[test]
     fn badges_follow_updates() {
         let props = |pairs: &[(&str, Value<'static>)]| pairs.iter().map(|(k, v)| ((*k).to_owned(), OwnedValue::try_from(v.clone()).unwrap())).collect::<HashMap<_, _>>();
         let mut b = Badge { app: "slack".into(), ..Default::default() };
-        update_badge(&mut b, ":1.5".into(), &props(&[("count", Value::from(3i64)), ("count-visible", Value::from(true))]));
+        update_badge(&mut b, &props(&[("count", Value::from(3i64)), ("count-visible", Value::from(true))]));
         assert_eq!(b.count, Some(3));
         // A progress alone keeps the count.
-        update_badge(&mut b, ":1.5".into(), &props(&[("progress", Value::from(0.4f64)), ("progress-visible", Value::from(true))]));
+        update_badge(&mut b, &props(&[("progress", Value::from(0.4f64)), ("progress-visible", Value::from(true))]));
         assert_eq!((b.count, b.progress), (Some(3), Some(0.4)));
-        update_badge(&mut b, ":1.5".into(), &props(&[("count-visible", Value::from(false)), ("urgent", Value::from(true))]));
+        update_badge(&mut b, &props(&[("count-visible", Value::from(false)), ("urgent", Value::from(true))]));
         assert_eq!((b.count, b.urgent), (None, true));
         // Zero unread is no count.
-        update_badge(&mut b, ":1.5".into(), &props(&[("count", Value::from(0i64)), ("count-visible", Value::from(true))]));
+        update_badge(&mut b, &props(&[("count", Value::from(0i64)), ("count-visible", Value::from(true))]));
         assert_eq!(b.count, None);
         // An Olo app's what-waits-where, kept until it says again.
         let w = r#"[{"what":"Claude Code needs your answer","place":"Fix login","shows":["--show-shell","9"]}]"#;
-        update_badge(&mut b, ":1.5".into(), &props(&[("count", Value::from(1i64)), ("olo-waits", Value::from(w))]));
+        update_badge(&mut b, &props(&[("count", Value::from(1i64)), ("olo-waits", Value::from(w))]));
         assert_eq!(b.waits.iter().map(|w| (w.place.as_str(), w.shows.clone())).collect::<Vec<_>>(), [("Fix login", vec!["--show-shell".to_owned(), "9".to_owned()])]);
-        update_badge(&mut b, ":1.5".into(), &props(&[("urgent", Value::from(false))]));
+        update_badge(&mut b, &props(&[("urgent", Value::from(false))]));
         assert_eq!(b.waits.len(), 1);
-        update_badge(&mut b, ":1.5".into(), &props(&[("count", Value::from(0i64)), ("olo-waits", Value::from("[]"))]));
+        update_badge(&mut b, &props(&[("count", Value::from(0i64)), ("olo-waits", Value::from("[]"))]));
         assert!(b.waits.is_empty());
     }
 

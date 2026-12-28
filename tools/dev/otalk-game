@@ -1,0 +1,675 @@
+#!/usr/bin/python3
+"""Play Sam on a private Olo desktop and change a course in the open window.
+
+Use /usr/bin/python3 and a matching otalk and tsession build. The default run
+also reviews the layered game in all three themes at five scales.
+"""
+
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import select
+import shutil
+import tempfile
+import time
+
+from PIL import Image
+
+
+layouts = runpy.run_path(str(Path(__file__).with_name("otalk-layouts")))
+dev = layouts["otalk"]
+save, visible, control = layouts["save"], layouts["visible"], layouts["control"]
+LAYER = dev["ROOT"] / "data/otalk/layers/sam-trails.otalk"
+LEFT, RIGHT, SPACE, PAUSE, RESTART, ENTER, FOUR = 105, 106, 57, 25, 19, 28, 5
+BARK, MUTE, ESCAPE = 48, 50, 1
+
+
+def check(condition, problem):
+    if not condition:
+        raise RuntimeError(problem)
+
+
+def find(nodes, name):
+    return next((n for n in nodes if n.get("name") == name and not n.get("offscreen")), None)
+
+
+def paws(nodes):
+    x, y = find(nodes, "Sam")["value"].split(",")
+    return int(x), int(y)
+
+
+def sky_gaps(path, window, field, scale):
+    """Count exposed playfield pixels under Sam’s opaque 640 × 360 sky."""
+    x, y = ((window["content"][a] - window["frame"][a] + field[a]) * scale for a in ("x", "y"))
+    w, h = (field[a] * scale for a in ("width", "height"))
+    inset = 2 * int(scale)  # paint_well draws two lines on each side.
+    side = (w - (h - 2 * inset) * 640 / 360) / 2
+    check(side > inset + 4 and h > 2 * inset + 4, f"Expected side borders around the sky in {path}.")
+    # The window crop and content can round separately at fractional scales.
+    left, right = round(x + side) + 2, round(x + w - side) - 2
+    top, bottom = round(y + inset) + 2, round(y + h - inset) - 2
+    with Image.open(path) as image:
+        pixels = image.load()
+        mid = round(y + h / 2)
+        # Sample both borders so the check works with the night tint too.
+        blue = pixels[round(x + side / 2), mid][:3]
+        check(blue == pixels[round(x + w - side / 2), mid][:3], f"Different playfield borders in {path}.")
+        return [(col, row) for row in range(top, bottom) for col in range(left, right) if pixels[col, row][:3] == blue]
+
+
+def verify_kite(path, window, node):
+    # The menu tree alone cannot tell whether a custom Sprite painted any pixels.
+    x, y = (round(window["content"][a] - window["frame"][a] + node[a]) for a in ("x", "y"))
+    colors = ((94, 226, 236), (255, 195, 61), (233, 105, 59))
+    with Image.open(path) as image:
+        crop = image.crop((x, y, x + round(node["width"]), y + round(node["height"])))
+        pixels = crop.convert("RGB").getcolors(crop.width * crop.height)
+        for color in colors:
+            count = sum(n for n, p in pixels if all(abs(a - b) <= 10 for a, b in zip(p, color)))
+            check(count >= 4, f"Missing kite color {color} in {path}.")
+
+
+def menu_padding(path, origin, item, scale):
+    """Measure the full ink of Change Game, including the descender in the g."""
+    x, y = (round((start + item[axis]) * scale) for start, axis in zip(origin, ("x", "y")))
+    width, height = (round(item[key] * scale) for key in ("width", "height"))
+    with Image.open(path) as image:
+        # The space between the label and the submenu arrow has no ink.
+        gap = x + 3 * width // 4
+        top = bottom = y + height // 2
+        pixels = image.load()
+        fill = pixels[gap, top][:3]
+        while top > 0 and pixels[gap, top - 1][:3] == fill:
+            top -= 1
+        while bottom + 1 < image.height and pixels[gap, bottom + 1][:3] == fill:
+            bottom += 1
+        check(abs(bottom - top + 1 - height) <= 1, f"Missing Change Game highlight in {path}.")
+
+        def ink(row):
+            return any(max(abs(a - b) for a, b in zip(pixels[col, row], fill)) > 64
+                       for col in range(x + width // 16, gap))
+
+        rows = [row for row in range(top, bottom + 1) if ink(row)]
+        check(rows, f"Missing Change Game text in {path}.")
+        above, below = rows[0] - top, bottom - rows[-1]
+        check(min(above, below) > 0 and abs(above - below) <= 1,
+              f"Change Game has {above} px above and {below} px below the text in {path}.")
+        return dict(above=above, below=below)
+
+
+def other_menu_findings(reviews, current, measured):
+    for review in reviews:
+        if review is current:
+            continue
+        for issue in review["findings"]:
+            if issue["level"] == "error":
+                continue
+            covered = (measured is not None and review["surface"] == measured
+                       and issue["kind"] == "off-centre" and issue["text"].startswith("“Change Game” "))
+            yield issue["text"], covered
+
+
+def check_shutdown(folder):
+    for name in ("otalk.log", "otalk-calculator.log"):
+        path = folder / name
+        leaks = path.read_bytes().count(b"Memory block wasn't deallocated")
+        check(not leaks, f"{name} reported {leaks} GPU allocations left on exit.")
+
+
+class Game(layouts["Layouts"]):
+    def close_window(self, pid, window):
+        # The compositor forgets a window before the app releases its GPU resources.
+        fd = os.pidfd_open(pid)
+        try:
+            wait = select.poll()
+            wait.register(fd, select.POLLIN)
+            self.ipc("close", id=window)
+            check(wait.poll(10000), f"Process {pid} did not exit after its window closed.")
+        finally:
+            os.close(fd)
+
+    def game(self, what, test, *, focused=True, timeout=8):
+        deadline = time.monotonic() + timeout
+        tree = []
+        while time.monotonic() < deadline:
+            try:
+                window, tree = self.inspect()
+                if window and window["focused"] == focused and find(tree, "Sam") and test(tree):
+                    current = window["id"], window["surface"], window["pid"]
+                    check(self.identity in (None, current), "The game switched to a different window.")
+                    self.identity = current
+                    return window, tree
+            except (FileNotFoundError, ConnectionError, TimeoutError):
+                pass
+            time.sleep(.012)
+        save(self.root / "last-tree.json", tree)
+        raise TimeoutError(f"Sam did not reach {what}.")
+
+    def button(self, name):
+        return self.game(name, lambda tree: control(tree, "Button", name))
+
+    def click(self, name):
+        window, tree = self.button(name)
+        item = control(tree, "Button", name)
+        c = window["content"]
+        check(visible(item, c), f"Cannot reach {name}.")
+        self.kit("click", round(c["x"] + item["x"] + item["width"] / 2),
+                 round(c["y"] + item["y"] + item["height"] / 2))
+
+    def key(self, key):
+        self.ipc("synthetic", events=[dict(type="key", key=key, pressed=down) for down in (True, False)])
+
+    @contextlib.contextmanager
+    def hold(self, key):
+        self.ipc("synthetic", events=[dict(type="key", key=key, pressed=True)])
+        try:
+            yield
+        finally:
+            self.ipc("synthetic", events=[dict(type="key", key=key, pressed=False)])
+
+    def run_to(self, target, direction=RIGHT):
+        with self.hold(direction):
+            self.game(f"x {target}", lambda tree: paws(tree)[0] >= target if direction == RIGHT else paws(tree)[0] <= target)
+        # Give Sam time to slow down, then check key-up stopped him.
+        time.sleep(.2)
+        _, tree = self.button("Pause")
+        at = paws(tree)
+        time.sleep(.15)
+        _, tree = self.button("Pause")
+        check(paws(tree) == at, f"Sam kept moving after key-up at {at}.")
+        return at
+
+    def picture(self, case, *, size="840x560", mode="light"):
+        self.out = self.root / case
+        self.out.mkdir(exist_ok=True)
+        window, tree = self.record("game", size, mode, self.scale, True)
+        report = self.summary[-1]
+        check(self.identity == (window["id"], window["surface"], window["pid"]), "Sam’s original window closed.")
+        for item in ("Sam", "Olo dunes", "Hearts", "Rings"):
+            if not visible(find(tree, item), window["content"]):
+                report["errors"].append(f"Missing or clipped {item}.")
+        for labels in (("Biscuit Bay", "Windmill Pass", "Sunset Run", "Kite Hollow"), ("Start", "Resume")):
+            if not visible(control(tree, "Button", *labels), window["content"]):
+                report["errors"].append(f"Cannot reach {' or '.join(labels)}.")
+        if find(tree, "Resume") and not visible(control(tree, "Button", "Restart"), window["content"]):
+            report["errors"].append("Cannot restart the paused game.")
+        path = self.out / (report["case"] + ".png")
+        if case in ("blur", "layered") and size == "330x207" and (field := find(tree, "Olo dunes")):
+            gaps = sky_gaps(path, window, field, self.scale)
+            report["sky_gaps"] = len(gaps)
+            if gaps:
+                report["errors"].append(f"The playfield shows through the sky at {len(gaps)} pixels, starting at {gaps[0]}.")
+        report.update(window=window["id"], surface=window["surface"], paws=paws(tree))
+        save(self.root / "summary.json", self.summary)
+        return window, tree, path
+
+    def jump(self, peak, case):
+        self.key(SPACE)
+        self.game("a jump", lambda tree: paws(tree)[1] < peak)
+        self.key(PAUSE)
+        _, tree = self.button("Resume")
+        check(paws(tree)[1] < peak, f"The {case} jump did not reach {peak}.")
+        self.picture(case)
+        self.key(PAUSE)
+        self.game("a landing", lambda tree: paws(tree)[1] == 298 and control(tree, "Button", "Pause"))
+
+    def lose_focus(self):
+        # Keep both windows open. Closing the other app would skip the
+        # actual Super+Tab path back to Sam.
+        calc_host = self.scratch / "otalk-calculator"
+        calc_host.symlink_to(dev["PROGRAM"].resolve())
+        pid = int(self.kit("run", calc_host, "--profile", self.scratch / "other", "demo", "calculator").split()[-1])
+
+        def expression(value):
+            self.pid = pid
+            try:
+                window, nodes = self.wait_for("DeskCalc to show " + value, lambda w, n:
+                    (entry := control(n, "TextInput", "Expression")) and entry.get("focused")
+                    and entry.get("value", "") == value, seconds=20)
+                return window
+            finally:
+                self.pid = self.identity[2]
+
+        def away(value):
+            self.kit("key", 125, 15)  # Super+Tab
+            self.game("a pause on blur", lambda n: control(n, "Button", "Resume"), focused=False)
+            check(expression(value)["id"] == calc["id"], "Super+Tab missed the original DeskCalc window.")
+
+        def back():
+            self.kit("key", 125, 15)
+            _, tree = self.button("Resume")
+            return paws(tree)
+
+        self.game("a focus pause", lambda n: control(n, "Button", "Resume"), focused=False, timeout=20)
+        calc = expression("")
+        try:
+            self.kit("type", "123")
+            expression("123")
+            back()
+            self.picture("blur")
+            self.picture("blur", size="330x207")
+            self.settled("840x560", "light", self.scale)
+            self.key(PAUSE)
+            self.button("Pause")
+            away("123")
+            self.key(LEFT)
+            self.key(10)  # 9 goes before the 3.
+            expression("1293")
+            x, _ = back()
+            at, _ = self.run_to(x + 32)
+            self.key(PAUSE)
+            self.button("Resume")
+            self.run_to(at - 24, LEFT)
+            for jump in (103, SPACE):  # Up or Space on the first press back
+                away("1293")
+                _, y = back()
+                self.key(jump)
+                self.game("a jump on return", lambda n: paws(n)[1] < y - 30)
+                self.game("a landing", lambda n: paws(n)[1] == y and control(n, "Button", "Pause"))
+        finally:
+            self.close_window(pid, calc["id"])
+
+
+    def dedication(self, mode):
+        first, tree = self.button("Start")
+        here = paws(tree)
+        self.out = self.root / "dedication"
+        self.out.mkdir(exist_ok=True)
+        check(self.menu(invoke_window=dict(surface=first["surface"], command="about-app"))["ok"],
+              "File did not offer About in Sam’s window.")
+        self.wait_for("Sir Samwise’s portrait", lambda w, n: find(n, "For Sir Samwise") and find(n, "Back"))
+        for size in ("330x207", "840x560"):
+            window, nodes = self.record("dedication", size, mode, self.scale, True)
+            for label in ("For Sir Samwise", "In loving memory, 2026", "Portrait of Sir Samwise", "Back"):
+                if not visible(find(nodes, label), window["content"]):
+                    self.summary[-1]["errors"].append(f"Missing or clipped {label}.")
+            check(first["surface"] == window["surface"], "About replaced the game window.")
+        self.key(ESCAPE)
+        check(paws(self.button("Start")[1]) == here, "Back moved Sam.")
+
+    def sounds(self):
+        log = self.scratch / "desks" / self.name / "olo-fakesound.log"
+
+        def streams():
+            return log.read_text().count("48000 Hz")
+
+        self.key(MUTE)
+        self.button("Sound Off")
+        before = streams()
+        drains = log.read_text().count("drained")
+        self.key(BARK)
+        self.game("a silent bark", lambda tree: find(tree, "Bark"))
+        self.game("the end of the wave", lambda tree: not find(tree, "Bark"))
+        check(streams() == before, "Muted Sam sent a sound.")
+        self.key(MUTE)
+        self.button("Sound On")
+        self.game("the end of the chime", lambda _: streams() > before and log.read_text().count("drained") > drains)
+        heard = streams()
+        check(heard > before, "Unmuting Sam did not play the chime.")
+        self.key(BARK)
+        self.game("a second bark", lambda tree: find(tree, "Bark"))
+        self.game("a bark on the test speaker", lambda _: streams() > heard)
+        self.key(PAUSE)
+        self.button("Resume")
+        self.picture("bark")
+        self.key(2)
+        self.button("Start")
+
+    def checks(self, action, enabled):
+        report = self.cli("check", "sam")
+        save(self.root / f"{action}.checks.json", report)
+        results = report["evidence"]
+        check(results and not report.get("issue") and all(r["status"] == "passed" for r in results),
+              f"Sam’s saved checks failed after {action}.")
+        check(any(r["rule"] == "sam.kites" for r in results) == enabled, f"Unexpected kite check after {action}.")
+        access = self.cli("access", "sam")
+        check(not access["requests"] and not any(access["layers"].values()), f"Unexpected access after {action}.")
+
+    def layer(self, action):
+        enabled = action != "disable"
+        target = LAYER if action == "add" else "sam-trails"
+        result = self.cli("layer", "sam", action, target)
+        save(self.root / f"{action}.json", result)
+        check(result["generation"] > self.generation, f"{action} reused the previous installation.")
+        self.generation = result["generation"]
+        self.checks(action, enabled)
+        self.key(FOUR)
+        stage = "Kite Hollow" if enabled else "Biscuit Bay"
+        self.game(stage, lambda tree: find(tree, stage) and bool(find(tree, "Lift kite")) == enabled
+                  and control(tree, "Button", "Start") and paws(tree) == (62, 298))
+        window, tree, path = self.picture(action)
+        if enabled:
+            verify_kite(path, window, find(tree, "Lift kite"))
+
+    def play(self):
+        self.button("Start")
+        self.picture("opening", size="opening")
+        self.picture("ready")
+        # Before the first click, key-up must still reach the playfield.
+        self.run_to(88)
+        self.key(2)  # Choose level 1 again.
+        self.button("Start")
+        self.sounds()
+        self.click("Start")
+        self.button("Pause")
+        check(110 <= self.run_to(110)[0] < 190, "Unexpected first run.")
+        self.game("the first ring", lambda tree: (find(tree, "Rings") or {}).get("value") == "1")
+        self.run_to(80, LEFT)
+        self.jump(200, "jump")
+        self.lose_focus()
+        self.key(RESTART)
+        self.game("restart", lambda tree: paws(tree) == (62, 298) and control(tree, "Button", "Pause"))
+        self.layer("add")
+        self.key(ENTER)
+        self.button("Pause")
+        x, y = self.run_to(275)
+        check(260 <= x <= 330 and y == 298, f"Sam missed the launch kite at {x}, {y}.")
+        self.jump(110, "lift")
+        with self.hold(RIGHT):
+            self.key(SPACE)
+            self.game("the far dune", lambda tree: paws(tree)[0] > 545 and paws(tree)[1] == 298)
+        self.key(PAUSE)
+        self.button("Resume")
+        self.picture("crossing")
+        self.layer("disable")
+        self.layer("enable")
+
+    def checkpoints(self):
+        # Add shortcuts only to this disposable copy. The game still
+        # runs its own input, physics, collision and finish sequence.
+        def client(op, **extra):
+            msg = dict(op=op, app="sam", version=1, id="positions-" + op, **extra)
+            response = self.cli("client", data=json.dumps(msg) + "\n")
+            check(response["ok"], f"{op} failed: {response.get('error')}")
+            return response
+
+        base = client("discover")["revision"]
+        anchor = "if k.ctrl || k.alt || k.super { return }"
+        tests = """
+        if k.name == "c" { chooseLevel(0); dog = Dog(x: 619, y: 274); tick = 87; return }
+        if k.name == "s" { chooseLevel(0); dog = Dog(x: 1994, y: 286); tick = 97; return }
+        if k.name == "f" { chooseLevel(2); dog = Dog(x: 2574, y: 292); return }
+        if k.name == "v" { chooseLevel(0); dog = Dog(x: 1240, y: 302); tick = 30; return }
+        if k.name == "x" { chooseLevel(0); dog = Dog(x: 338, y: 298); bowls = [at(355, 298)]; hearts = 2; return }
+        if k.name == "z" { chooseLevel(1); dog = Dog(x: 1270, y: 180); rings = [11]; return }
+        if k.name == "g" {
+            chooseLevel(1)
+            home = at(2418, 200)
+            dog = Dog(x: 2040, y: 395, vy: 8, grounded: false, grace: 0)
+            celebrate(.full, at(2040, 232))
+            return
+        }
+"""
+        proposal = client("batch", base=base, expect=[], edits=[
+            dict(edit="replace", path="app.otalk", old=anchor, new=anchor + tests)])["result"]
+        check(proposal["valid"], f"Checkpoint edit failed. {proposal.get('error')}")
+        client("apply", base=base, draft=proposal["draft"])
+        self.key(46)  # C
+        self.game("a crouching cat", lambda tree: find(tree, "Cat") and paws(tree) == (619, 274))
+        self.key(BARK)
+        self.game("a bark on the way to the cat", lambda tree: find(tree, "Bark"))
+        self.game("a fleeing cat", lambda tree: find(tree, "Sparkle") and find(tree, "Cat"))
+        self.game("a clear path", lambda tree: not find(tree, "Cat"))
+        self.key(31)  # S
+        self.game("a raised acorn", lambda tree: find(tree, "Squirrel"))
+        self.key(ENTER)
+        self.game("the acorn in flight", lambda tree: find(tree, "Acorn"))
+        self.key(PAUSE)
+        self.button("Resume")
+        self.picture("acorn")
+        self.key(47)  # V
+        self.game("a later dune", lambda tree: paws(tree) == (1240, 302))
+        before = self.button("Start")[1]
+        self.run_to(1190, LEFT)
+        self.key(PAUSE)
+        _, after = self.button("Resume")
+        check(int(find(after, "Olo dunes")["value"]) < int(find(before, "Olo dunes")["value"]), "The camera did not look back.")
+        self.picture("west")
+        self.key(45)  # X
+        self.game("a full bowl", lambda tree: paws(tree)[0] == 338 and find(tree, "Water bowl"))
+        self.key(ENTER)
+        self.game("half a heart", lambda tree: find(tree, "Empty bowl") and find(tree, "Hearts")["value"] == "2.5")
+        time.sleep(.1)
+        self.key(PAUSE)
+        self.button("Resume")
+        self.snapshot("splash", "light", "840x560", "Empty bowl", "Reward", "Resume")
+        self.key(44)  # Z
+        self.game("a pizza", lambda tree: find(tree, "Pizza"))
+        with self.hold(RIGHT):
+            self.game("a banked life", lambda tree: find(tree, "Extra life"))
+        self.key(PAUSE)
+        self.button("Resume")
+        for size in ("840x560", "330x207"):
+            self.snapshot("1up", "light", size, "Extra life", "Resume")
+        self.key(33)  # F
+        self.game("the last flag", lambda tree: paws(tree) == (2574, 292))
+        with self.hold(RIGHT):
+            self.game("the rising flag", lambda tree: 80 < int(find(tree, "Finish")["value"]) < 145)
+        self.key(PAUSE)
+        _, sliding = self.button("Resume")
+        check(80 < int(find(sliding, "Finish")["value"]) < 150, "Sam missed the slide.")
+        self.snapshot("slide", "light", "840x560", "Finish", "Resume")
+        speaker = self.scratch / "desks" / self.name / "olo-fakesound.log"
+        before_landing = len(speaker.read_bytes())
+        self.key(PAUSE)
+        self.game("the final landing", lambda tree: paws(tree) == (2628, 292) and find(tree, "Next Level"))
+        self.snapshot("sit", "light", "840x560", "Finish", "Next Level")
+        self.game("an audible finish tune", lambda _: re.search(rb"rms [1-9]", speaker.read_bytes()[before_landing:]))
+        check("clipped" not in speaker.read_text(), "The game clipped a sample.")
+        self.key(FOUR)
+        self.button("Start")
+
+    def snapshot(self, case, mode, size, *labels):
+        self.out = self.root / case
+        self.out.mkdir(exist_ok=True)
+        win, tree = self.record("game", size, mode, self.scale, True)
+        check(self.identity == (win["id"], win["surface"], win["pid"]), "The scene changed windows.")
+        for label in ("Sam", "Hearts", "Rings", *labels):
+            check(visible(find(tree, label), win["content"]), f"Missing or clipped {label} in {case}.")
+        save(self.root / "summary.json", self.summary)
+
+    def scenes(self, mode):
+        for key, scene, label in ((46, "cat", "Cat"), (31, "squirrel", "Squirrel"),
+                                  (3, "mill", "Windmill Pass"), (4, "sunset", "Sunset Run"),
+                                  (45, "water", "Water bowl"), (44, "pizza", "Pizza")):
+            self.key(key)
+            self.game(scene, lambda tree: find(tree, label) and find(tree, "Start"))
+            for size in ("330x207", "840x560"):
+                self.snapshot(scene, mode, size, label, "Start")
+        # A saved checkpoint from version 2 can lie past the pole.
+        # Let the next step make Sam fall and return to the last dune.
+        self.key(34)  # G
+        self.game("the old checkpoint", lambda tree: paws(tree) == (2040, 395) and find(tree, "Start"))
+        self.key(ENTER)
+        self.game("a landing before the pole", lambda tree: paws(tree) == (2132, 200) and find(tree, "Hearts")["value"] == "2")
+        self.key(PAUSE)
+        _, paused = self.button("Resume")
+        check(not find(paused, "Reward") and not find(paused, "Pizza! Hearts full."), "The old health reward survived the fall.")
+        check(paws(paused) == (2132, 200) and not find(paused, "Next Level"), "A fall finished the course.")
+        for size in ("330x207", "840x560"):
+            self.snapshot("checkpoint", mode, size, "Finish", "Resume")
+        self.key(FOUR)
+        self.game("the kites", lambda tree: find(tree, "Lift kite"))
+
+    def title_tab(self, mode):
+        """Open the game commands without requesting an agent session."""
+        def until(what, sample):
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                try:
+                    if result := sample():
+                        return result
+                except (FileNotFoundError, ConnectionError):
+                    pass
+                time.sleep(.03)
+            raise TimeoutError(f"Missing {what} in the window menu.")
+
+        def middle(bounds):
+            return (round(bounds["x"] + bounds["width"] / 2),
+                    round(bounds["y"] + bounds["height"] / 2))
+
+        def popup(label, selected=False):
+            for tree in self.menu(tree=True):
+                item = find(tree["nodes"], label)
+                if (item and item["role"] == "MenuItem" and item["enabled"]
+                        and (not selected or item.get("selected"))
+                        and self.menu(window_picture=tree["surface"]).get("ready")):
+                    return tree, item
+
+        def capture(name, tree):
+            reviews = self.menu(review_menus=True)
+            review = next(r for r in reviews if r.get("surface") == tree["surface"] and not r.get("resizing"))
+            label = f"{mode}-{self.scale:g}-{name}"
+            save(folder / f"{label}.json", tree)
+            save(folder / f"{label}.review.json", reviews)
+            path = folder / f"{label}.png"
+            self.ipc("screenshot", path=str(path), as_shown=True)
+            errors = [f["text"] for r in reviews for f in r["findings"] if f["level"] == "error"]
+            # The generic review measures capitals. Keep its findings alongside
+            # the actual space above and below the highlighted label.
+            padding = menu_padding(path, (x, y), item, self.scale) if name == "commands" else None
+            other = list(other_menu_findings(reviews, review, parent if padding else None))
+            unresolved = sum(not covered for _, covered in other)
+            self.summary.append(dict(app="title-tab", case=label, findings=len(review["findings"]),
+                                     padding_px=padding, other_advisories=[text for text, _ in other],
+                                     unresolved_advisories=unresolved, errors=errors))
+            save(self.root / "summary.json", self.summary)
+            return [n.get("name") for n in tree["nodes"] if n["role"] == "MenuItem"]
+
+        folder = self.root / "title-tab"
+        folder.mkdir(exist_ok=True)
+        window, _ = self.settled("840x560", mode, self.scale)
+        commands = self.menu(menus_window=window["surface"])["entries"]
+        check(any(e["command"] == "otalk-ask" and e["path"] == ["Game"] and e["enabled"] for e in commands),
+              "Sam did not publish the game authoring commands.")
+        x, y = middle(window["tab_frame"])
+        self.kit("click", x, y, "right")
+        pid = until("the palette process", lambda: next((pid for pid, name in self.ipc("layer_clients")["clients"]
+                                                      if name == "window-menu"), None))
+        check(Path(f"/proc/{pid}/exe").samefile(dev["PROGRAM"].with_name("olo-palette")), "Unexpected window menu process.")
+        original = self.pid
+        self.pid = pid
+        try:
+            tree, item = until("Change Game", lambda: popup("Change Game"))
+            parent = tree["surface"]
+            labels = capture("parent", tree)
+            check(labels.count("Change Game") == 1 and "Change App" not in labels, f"Unexpected game menu {labels}.")
+            dx, dy = middle(item)
+            self.kit("move", x + dx, y + dy)
+            until("the highlighted Change Game item", lambda: popup("Change Game", selected=True))
+            self.kit("key", RIGHT)
+            tree, _ = until("the game submenu", lambda: popup("Ask for a Change…"))
+            items = capture("commands", tree)
+            check(items == ["Ask for a Change…", "Edit Source…", "Show Rules…", "Rule for Control",
+                            "Manage Layers…", "Review Access…"], f"Unexpected Change Game commands {items}.")
+            self.kit("key", 1)  # Escape closes the submenu.
+            if popup("Change Game"):
+                self.kit("key", 1)
+        finally:
+            self.pid = original
+        self.button("Start")
+
+    def exercise(self, args):
+        self.summary = []
+        self.identity = None
+        self.root = self.out
+        self.words = {}
+        self.scale = 1
+        for name in ("TSESSION_SETTINGS", "TSESSION_GPU", "DBUS_SESSION_BUS_ADDRESS", "DBUS_STARTER_ADDRESS"):
+            self.env.pop(name, None)
+        self.env.update(OLO_LANGUAGE="en", OLO_DATA=str(dev["ROOT"] / "data"),
+                        OLO_REX_MANAGE_SOCK=str(self.scratch / "no-management"))
+        installed = self.cli("demo", "sam", "--no-open")["installed"]
+        check([r["id"] for r in installed] == ["sam"], "Sam needs a fresh profile.")
+        self.generation = installed[0]["generation"]
+        self.checks("base", False)
+        try:
+            self.kit("start", "2560x1600", "--owner", os.getpid(), "--scale", self.scale, "--home", self.scratch / "home")
+            self.appearance("light")
+            speaker = self.scratch / "speaker.sock"
+            self.kit("run", "olo-fakesound", speaker)
+            limit = time.monotonic() + 8
+            while not speaker.is_socket() and time.monotonic() < limit:
+                time.sleep(.02)
+            check(speaker.is_socket(), "The private test speaker did not start.")
+            self.pid = int(self.kit("run", f"PULSE_SERVER=unix:{speaker}", "otalk", "--profile", self.profile, "open", "sam").split()[-1])
+            self.play()
+            if args.scenes:
+                self.checkpoints()
+            sizes = ["840x560", "480x480", "330x207", "408x204"]
+            if args.tiles:
+                self.gap = min(self.ipc("get_settings")["settings"]["tiling"]["gap"], 200)
+                sizes.extend(layouts["TILES"])
+            for scale in ((1,) if args.quick else layouts["SCALES"]):
+                if scale != self.scale:
+                    self.kit("scale", scale)
+                    self.scale = scale
+                for mode in (("light",) if args.quick else layouts["THEMES"]):
+                    self.appearance(mode)
+                    for size in sizes:
+                        self.picture("layered", size=size, mode=mode)
+                    self.dedication(mode)
+                    if args.scenes:
+                        self.scenes(mode)
+                    if args.menus:
+                        self.title_tab(mode)
+            self.close_window(self.pid, self.identity[0])
+            self.identity = None
+        except Exception:
+            with contextlib.suppress(OSError, RuntimeError):
+                self.kit("shot", self.root / "failure.png")
+            raise
+        finally:
+            try:
+                if self.identity:
+                    with contextlib.suppress(OSError, RuntimeError):
+                        self.ipc("close", id=self.identity[0])
+                        until = time.monotonic() + 3
+                        while self.windows() and time.monotonic() < until:
+                            time.sleep(.05)
+            finally:
+                self.kit("stop")
+            for name in ("otalk.log", "otalk-calculator.log", "olo-fakesound.log"):
+                log = self.scratch / "desks" / self.name / name
+                if log.is_file():
+                    shutil.copyfile(log, self.root / name)
+        check_shutdown(self.root)
+        count = sum(bool(r["errors"] or r["findings"] or r.get("unresolved_advisories")) for r in self.summary)
+        others = sum(len(r.get("other_advisories", [])) for r in self.summary)
+        note = "advisory" if others == 1 else "advisories"
+        print(f"{len(self.summary)} pictures, {count} with findings and {others} {note} on other surfaces. "
+              f"See {self.root}/summary.json.")
+        return bool(count)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, help="new directory for pictures, reviews and check results")
+    parser.add_argument("--quick", action="store_true", help="run the game and check only light mode at 1×")
+    parser.add_argument("--tiles", action="store_true", help="also capture all six desktop tiling layouts")
+    parser.add_argument("--scenes", action="store_true", help="use a local test edit to reach the animals and finish pole")
+    parser.add_argument("--menus", action="store_true", help="open Change Game on the title tab with the matching olo-palette")
+    args = parser.parse_args()
+    if not dev["PROGRAM"].is_file():
+        parser.error(f"Build {dev['PROGRAM']} before testing Sam.")
+    if args.menus:
+        palette = dev["PROGRAM"].with_name("olo-palette")
+        sibling = dev["PROGRAM"].with_name("olo-app-server").resolve().with_name("olo-palette")
+        if not palette.is_file() or not sibling.is_file() or not palette.samefile(sibling):
+            parser.error("Place the matching olo-palette next to olo-app-server before testing the title tab.")
+    if args.out:
+        out = args.out.resolve()
+        out.mkdir(mode=0o700)
+    else:
+        out = Path(tempfile.mkdtemp(prefix="otalk-game-", dir="/var/tmp"))
+    print(f"Reports and pictures in {out}", flush=True)
+    with tempfile.TemporaryDirectory(prefix="g", dir="/var/tmp") as root:
+        return Game(Path(root), out).exercise(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

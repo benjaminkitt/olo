@@ -370,7 +370,7 @@ fn one_line(text: &str) -> String {
 
 /// When a comment was written (or deleted), as the pane says it: the time today, else the
 /// day.
-fn when_said(at_ms: i64) -> String {
+pub(crate) fn when_said(at_ms: i64) -> String {
     olo_kit::when::short(at_ms.div_euclid(1000), olo_kit::when::now(), olo_kit::when::twenty_four_hour())
 }
 
@@ -1595,18 +1595,7 @@ fn comment_head(head: Head) -> Element {
         let p = theme::palette();
         let y = b.center().y;
         let slate = crate::badges::slate();
-        if head.agent {
-            let mark = style::snap(g, Bounds::new(point(b.left(), y - px(MARK / 2.0)), size(px(MARK), px(MARK))));
-            let fill = olo_theme::mix(p.panel_background, slate, if p.mode == ThemeMode::Dark { 0.45 } else { 0.55 });
-            olo_kit::review::own_grid(g, mark);
-            g.paint_quad(olo_kit::fill(mark, style::c(fill)).corner_radii(px(3.0)));
-            let initial: String = head.by.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            style::label(g, mark.center().x, mark.center().y, style::Align::Center, initial, MARK * 0.6, style::ui_font(FontWeight::BOLD), style::c(ink_over(fill)));
-        } else {
-            // (No tip of its own: their name is beside it.)
-            let someone = olo_kit::person::Someone { handle: head.handle.clone().into(), name: head.by.clone().into(), tip: Default::default() };
-            olo_kit::person::mark(g, point(b.left() + px(MARK / 2.0), y), MARK, &someone, Tone::Note.fill(&p));
-        }
+        author_mark(g, point(b.left(), y), head.agent, &head.handle, &head.by, Tone::Note.fill(&p));
         // (All on the name's baseline.)
         let baseline = style::baseline_at(g, y, style::PLAIN_SIZE);
         let quiet = style::secondary_text(&p);
@@ -1632,15 +1621,34 @@ fn comment_head(head: Head) -> Element {
     .into_element()
 }
 
+/// The mark of who wrote something, [`MARK`] across, its left side's middle at `at`, on
+/// `ground`: a person's as the sidebar has it, an agent's a square slate plate with its name's
+/// first letter.
+pub(crate) fn author_mark(g: &mut Painter, at: Point<Pixels>, agent: bool, handle: &str, name: &str, ground: olo_theme::Rgba) {
+    if !agent {
+        // (No tip of its own: their name is beside it.)
+        let someone = olo_kit::person::Someone { handle: handle.to_owned().into(), name: name.to_owned().into(), tip: Default::default() };
+        olo_kit::person::mark(g, point(at.x + px(MARK / 2.0), at.y), MARK, &someone, ground);
+        return;
+    }
+    let p = theme::palette();
+    let mark = style::snap(g, Bounds::new(point(at.x, at.y - px(MARK / 2.0)), size(px(MARK), px(MARK))));
+    let fill = olo_theme::mix(p.panel_background, crate::badges::slate(), if p.mode == ThemeMode::Dark { 0.45 } else { 0.55 });
+    olo_kit::review::own_grid(g, mark);
+    g.paint_quad(olo_kit::fill(mark, style::c(fill)).corner_radii(px(3.0)));
+    let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+    style::label(g, mark.center().x, mark.center().y, style::Align::Center, initial, MARK * 0.6, style::ui_font(FontWeight::BOLD), style::c(ink_over(fill)));
+}
+
 /// The ink of a letter on a mark filled with `fill`: near black or white, whichever reads
 /// better on it.
-fn ink_over(fill: olo_theme::Rgba) -> olo_theme::Rgba {
+pub(crate) fn ink_over(fill: olo_theme::Rgba) -> olo_theme::Rgba {
     const INK: olo_theme::Rgba = [0x14, 0x14, 0x14, 0xFF];
     if olo_theme::contrast(INK, fill) >= olo_theme::contrast(olo_theme::WHITE, fill) { INK } else { olo_theme::WHITE }
 }
 
 /// How many comments are new, `figure` on a slate disc, said to agents as `said`.
-fn count_disc(figure: String, said: String) -> Element {
+pub(crate) fn count_disc(figure: String, said: String) -> Element {
     let key = style::key(("pin-count-disc", &figure));
     let w = style::count_width(&figure);
     let (shown, value): (SharedString, SharedString) = (figure.into(), said.into());
@@ -1689,26 +1697,7 @@ fn receipt_line(state: ReceiptState, said: String) -> Element {
     let row = 15.0;
     let mark = canvas(move |g, b| {
         let p = theme::palette();
-        let ink = style::secondary_text(&p);
-        let center = point(b.left() + px(MARK_MIDDLE), b.top() + px(row / 2.0));
-        match state {
-            ReceiptState::Delivered => style::check_mark(g, Bounds::centered_at(center, size(px(7.0), px(5.5))), ink),
-            ReceiptState::Waiting => olo_kit::widgets::paint_busy(g, center, 9.0),
-            ReceiptState::NotDelivered => style::cross_mark(g, Bounds::centered_at(center, size(px(6.0), px(6.0))), failed_ink(&p)),
-            ReceiptState::Kept => {
-                // (A tray, two lines in it: what is kept there.)
-                let r = style::snap(g, Bounds::centered_at(center, size(px(8.0), px(7.0))));
-                let line = style::hairline(g);
-                style::fill_rect(g, Bounds::new(point(r.left(), r.bottom() - line), size(r.size.width, line)), ink);
-                for x in [r.left(), r.right() - line] {
-                    style::fill_rect(g, Bounds::new(point(x, r.top() + px(3.0)), size(line, r.size.height - px(3.0))), ink);
-                }
-                for y in [r.top(), r.top() + px(2.5)] {
-                    let bar = style::snap(g, Bounds::new(point(r.left() + px(2.0), y), size(r.size.width - px(4.0), line)));
-                    style::fill_rect(g, bar, ink);
-                }
-            }
-        }
+        receipt_mark(g, point(b.left() + px(MARK_MIDDLE), b.top() + px(row / 2.0)), state, style::secondary_text(&p), failed_ink(&p));
     })
     .paint_key(style::key(("pin-receipt-mark", state as u8)))
     .w(px(MARKED_WORDS))
@@ -1717,6 +1706,29 @@ fn receipt_line(state: ReceiptState, said: String) -> Element {
     let words = StringView::new(said).small(true).wrap(true).unlabelled();
     let words = if state == ReceiptState::NotDelivered { words.color(failed_ink(&theme::palette())) } else { words.dim(true) };
     div().flex().flex_row().w_full().child(mark).child(div().flex_1().min_w_0().pb(px(1.0)).child(words)).into_element()
+}
+
+/// How far a message went, in a mark centred on `at`, in `ink`, or in `failed` where it wasn't
+/// delivered.
+pub(crate) fn receipt_mark(g: &mut Painter, at: Point<Pixels>, state: ReceiptState, ink: Hsla, failed: Hsla) {
+    match state {
+        ReceiptState::Delivered => style::check_mark(g, Bounds::centered_at(at, size(px(7.0), px(5.5))), ink),
+        ReceiptState::Waiting => olo_kit::widgets::paint_busy(g, at, 9.0),
+        ReceiptState::NotDelivered => style::cross_mark(g, Bounds::centered_at(at, size(px(6.0), px(6.0))), failed),
+        ReceiptState::Kept => {
+            // (A tray, two lines in it: what is kept there.)
+            let r = style::snap(g, Bounds::centered_at(at, size(px(8.0), px(7.0))));
+            let line = style::hairline(g);
+            style::fill_rect(g, Bounds::new(point(r.left(), r.bottom() - line), size(r.size.width, line)), ink);
+            for x in [r.left(), r.right() - line] {
+                style::fill_rect(g, Bounds::new(point(x, r.top() + px(3.0)), size(line, r.size.height - px(3.0))), ink);
+            }
+            for y in [r.top(), r.top() + px(2.5)] {
+                let bar = style::snap(g, Bounds::new(point(r.left() + px(2.0), y), size(r.size.width - px(4.0), line)));
+                style::fill_rect(g, bar, ink);
+            }
+        }
+    }
 }
 
 /// The error ink on a card's paper.

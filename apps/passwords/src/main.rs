@@ -19,12 +19,16 @@ mod allow;
 mod allowed;
 mod cli;
 mod cli_write;
+#[cfg(test)]
+mod draft_test;
 mod edit;
 mod generator;
 mod launch;
 mod lock;
 mod merge;
 mod merge_dialog;
+#[cfg(test)]
+mod panes_test;
 mod passkey;
 mod qr;
 mod questions;
@@ -36,6 +40,8 @@ mod secret_test;
 mod sshkey;
 mod store;
 mod sync;
+#[cfg(test)]
+mod test_app;
 #[cfg(test)]
 mod test_dir;
 mod undo;
@@ -60,15 +66,14 @@ use std::{
 
 use olo_keychain::{Incoming, Request, Response};
 use olo_kit::{
-    ClickEvent, ClipboardItem, Cx, Element, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent, Menu, ParentElement as _, Proxy, SharedString, Styled as _, View, WindowHandle,
-    WindowOptions, div,
+    ClickEvent, Cx, Element, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent, Menu, ParentElement as _, Proxy, SharedString, Styled as _, View, WindowHandle, WindowOptions, div,
     due::Notice,
     instance::{self, Launch},
     metrics as m,
     notify::{Note, Notifier},
     px,
     search::{self, Facet, Needle, Query},
-    widgets::{Alert, AlertFrame, Button, RadioButton, alert, button_row, open_app_alert, paragraph},
+    widgets::{Alert, AlertFrame, Button, RadioButton, alert, button_row, open_app_alert, open_app_alert_escaping, paragraph},
 };
 use olo_protocol::PasswordsSecurity;
 use onepassword::{Item, ItemCategory, ItemFieldType, ItemOverview, ItemState, VaultOverview, totp::Totp};
@@ -180,15 +185,44 @@ pub enum Conn {
     Failed(String),
 }
 
-/// What to do once changes are discarded.
+/// The question whether to discard the draft, while it is up.
+struct Discarding {
+    /// What Discard goes on to.
+    then: Then,
+    question: Question,
+    window: WindowHandle<Alert>,
+}
+
+/// What closes the editor, and goes on once that is done.
 enum Then {
     Select(Option<String>),
+    /// Selected, and in front where one pane shows at a time.
+    Open(String),
+    Edit(String),
     SelectMany(Vec<String>, Option<String>),
     Source(Source),
     /// Back (-1) or Forward (1).
     Go(isize),
     New(ItemCategory),
     Close,
+}
+
+impl Then {
+    /// Goes by the ids that 1Password gave its items, `ids` having each by the
+    /// one before.
+    fn renamed(&mut self, ids: &HashMap<String, String>) {
+        let rename = |id: &mut String| {
+            if let Some(new) = ids.get(id) {
+                id.clone_from(new);
+            }
+        };
+        match self {
+            Then::Select(id) => id.iter_mut().for_each(rename),
+            Then::Open(id) | Then::Edit(id) => rename(id),
+            Then::SelectMany(list, primary) => list.iter_mut().chain(primary).for_each(rename),
+            Then::Source(_) | Then::Go(_) | Then::New(_) | Then::Close => {}
+        }
+    }
 }
 
 /// Saved for an in-place upgrade.
@@ -226,17 +260,17 @@ fn remove_message(removed: &[Linked]) -> String {
     }
 }
 
-/// A key worked on for the editor's SSH key field `field` (of item
-/// `item`: its id, "" for a new one): a key file chosen (to read and open
-/// off the UI thread), a key made, a key file opened.
+/// A key worked on for the SSH key field `field` of editor `editor` (its
+/// number): a key file chosen (to read and open off the UI thread), a key
+/// made, a key file opened.
 enum KeyWork {
     Chosen {
-        item: String,
+        editor: u64,
         field: String,
         path: std::path::PathBuf,
     },
     Made {
-        item: String,
+        editor: u64,
         field: String,
         kind: sshkey::Kind,
         got: Result<String, String>,
@@ -244,12 +278,24 @@ enum KeyWork {
     /// `text`: the file's, kept while it waits for its passphrase; `name`:
     /// the file's, for the item's title if it has none.
     Opened {
-        item: String,
+        editor: u64,
         field: String,
         text: String,
         name: String,
         got: Result<String, sshkey::Refused>,
     },
+}
+
+/// What became of a copy, once the display has answered: it is on the
+/// clipboard, or why it isn't.
+struct Copied {
+    /// What it is ("password").
+    what: String,
+    /// What the status line says of it, taken.
+    said: String,
+    /// A secret: how long it stays.
+    stays: Option<Duration>,
+    result: Result<(), String>,
 }
 
 /// Where the person chose to save a file attached to an item.
@@ -564,6 +610,9 @@ const SYNC_EVERY: Duration = Duration::from_secs(5 * 60);
 const SYNC_AFTER_CHANGE: Duration = Duration::from_secs(3);
 /// How long something said in the status line stays.
 const STATUS_FOR: Duration = Duration::from_secs(6);
+/// How long the store has to answer a Save before a person who is going
+/// elsewhere is asked about it.
+const SAVE_ANSWERED_IN: Duration = Duration::from_secs(1);
 
 /// What the logic wants of the main window's own things (its text
 /// fields, its lists, its scrolls), left here for its views to take as
@@ -584,16 +633,40 @@ pub struct Ui {
     /// it can't be saved is said there).
     pub editor_top: bool,
     pub editor_bottom: bool,
-    /// The editor's fields came or went: counted, and its form is made
-    /// again when this moves.
+    /// Which pane comes in front, where one shows at a time.
+    pub front: Front,
+    /// The editor opened, closed or was changed by something other than
+    /// typing (a field added, a password generated, its item changed
+    /// elsewhere): counted, and its form follows it when this moves.
     pub form: u64,
-    /// A value put in the form from outside (the generator's Use, a key
-    /// made or imported): the field, its text, and whether it's shown.
-    pub form_value: Option<(usize, String, bool)>,
+    /// Its item changed elsewhere: the field being typed in stays where it
+    /// is on the screen.
+    pub followed: bool,
+    /// The first value that both sides changed is shown and takes the
+    /// keyboard.
+    pub first_clash: bool,
     /// The key file's passphrase field takes the keyboard (an import waits
     /// for it), or lets go of what was typed in it.
     pub focus_passphrase: bool,
     pub clear_passphrase: bool,
+}
+
+/// The pane to come in front, of the items' and the item's, where the
+/// window shows one at a time.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Front {
+    /// The one that is.
+    #[default]
+    Kept,
+    /// The item, or the editor in its place.
+    Item,
+    /// The editor, which opened.
+    Editor,
+    /// The one the editor opened over: it was cancelled.
+    Before,
+    /// The items, with the keyboard: the editor's item is no longer there
+    /// to go back to.
+    Items,
 }
 
 /// The filters, and the language they were made in.
@@ -646,12 +719,19 @@ pub struct Passwords {
     pub selected_ids: Vec<String>,
     pub reveal_selection: bool,
     pub search: String,
-    revealed: HashSet<String>,
+    /// The secret fields shown, each by its item and itself.
+    revealed: HashSet<(String, String)>,
     pub editor: Option<Editor>,
+    discarding: Option<Discarding>,
+    /// Where the person goes once the editor's Save is answered, and when
+    /// they are asked if it still isn't.
+    going: Option<(Then, Instant)>,
     /// The editor just opened: its title takes the keyboard.
     pub focus_title: bool,
     /// The editor's field to focus when next drawn (one just added).
     pub focus_field: Option<usize>,
+    /// What the status line said of a Save that waits for an answer.
+    asked: Option<String>,
     pub lock: Lock,
     questions: Questions,
     clients: Clients,
@@ -764,6 +844,26 @@ pub fn names(n: &Needle, name: &str) -> bool {
     !name.is_empty() && (n.starts(&slug(name)) || n.in_text(name))
 }
 
+/// The status line's words for an item saved elsewhere under a draft of it.
+fn changed_elsewhere(title: &str) -> String {
+    olo_kit::tr!("“{}” was changed elsewhere. Your edits are kept.", title)
+}
+
+/// What the status line says of a draft whose item, `title`, has gone.
+fn deleted_elsewhere(title: &str) -> String {
+    olo_kit::tr!("“{}” was deleted elsewhere. Your draft is still open.", title)
+}
+
+/// Why no key was made.
+fn unmade(why: impl std::fmt::Display) -> String {
+    olo_kit::tr!("Couldn’t make the key: {}", why)
+}
+
+/// Why no key was taken from a file.
+fn unread(why: impl std::fmt::Display) -> String {
+    olo_kit::tr!("That file isn’t a key Passwords can import: {}", why)
+}
+
 fn host(url: &str) -> Option<String> {
     let parsed = url::Url::parse(url).or_else(|_| url::Url::parse(&format!("https://{url}"))).ok()?;
     Some(parsed.host_str()?.trim_start_matches("www.").to_string())
@@ -788,6 +888,11 @@ impl Passwords {
         }
         if let Some(w) = &self.merge_window {
             w.messenger().send(());
+        }
+        // (Once a new item is added, Discard would lose only what came after.)
+        if let Some(up) = &self.discarding {
+            let says = self.discard_question();
+            up.window.update(move |alert, cx| alert.set_message(says, cx));
         }
         if !SCHEDULING.swap(true, Ordering::AcqRel) {
             self.proxy.send(Tell::Schedule);
@@ -1068,15 +1173,17 @@ impl Passwords {
             }
         }
         let next_primary = primary.filter(|p| unique.contains(p)).or_else(|| unique.first().cloned());
-        if self.editor.as_ref().is_some_and(|e| e.changed()) && (self.selected != next_primary || self.selected_ids != unique) {
-            if unique.len() <= 1 {
-                self.ask_discard(Then::Select(next_primary));
-            } else {
-                self.ask_discard(Then::SelectMany(unique, next_primary));
+        // (Beside a new item's editor, or one just added that the list doesn't
+        // show yet, the item still selected is a place to go like any other.)
+        let edited = self.editor.as_ref().map(|e| e.item_id());
+        let beside = next_primary.is_some() && edited.is_some_and(|id| id != next_primary.as_deref());
+        let back = unique.len() == 1 && edited.is_some_and(|id| id == next_primary.as_deref());
+        if back || self.selected == next_primary && self.selected_ids == unique && !beside {
+            self.stay();
+        } else {
+            if self.draft_unfinished() {
+                return self.leave_editor(if unique.len() <= 1 { Then::Select(next_primary) } else { Then::SelectMany(unique, next_primary) });
             }
-            return;
-        }
-        if self.selected != next_primary || self.selected_ids != unique {
             self.close_editor();
             self.revealed.clear();
             self.selected = next_primary;
@@ -1118,9 +1225,8 @@ impl Passwords {
     }
 
     pub fn set_source(&mut self, source: Source) {
-        if self.editor.as_ref().is_some_and(|e| e.changed()) {
-            self.ask_discard(Then::Source(source));
-            return;
+        if self.draft_unfinished() {
+            return self.leave_editor(Then::Source(source));
         }
         self.close_editor();
         self.source = source;
@@ -1137,9 +1243,8 @@ impl Passwords {
     /// Back (`by` -1) or Forward (1): where the person was, as it was
     /// (its list, its search, its item), not a visit itself.
     pub fn go(&mut self, by: isize) {
-        if self.editor.as_ref().is_some_and(|e| e.changed()) {
-            self.ask_discard(Then::Go(by));
-            return;
+        if self.draft_unfinished() {
+            return self.leave_editor(Then::Go(by));
         }
         let Some(p) = self.places.go(by) else { return };
         self.close_editor();
@@ -1180,8 +1285,58 @@ impl Passwords {
         self.changed();
     }
 
-    /// Keep the selection if it's still listed, else the first.
+    /// The person comes back to the editor, on their way to another item once
+    /// its Save was answered.
+    fn stay(&mut self) {
+        self.going = None;
+        self.show_edited();
+    }
+
+    /// The person stays in the editor: its item is the one selected. (One just
+    /// added isn't while they are on their way to another.)
+    fn show_edited(&mut self) {
+        if self.on_the_way() {
+            return;
+        }
+        if let Some(id) = self.editor.as_ref().and_then(|e| e.item_id()).filter(|id| self.selected_ids != [*id]).map(str::to_owned) {
+            let added = self.selected.as_ref() != Some(&id);
+            self.show_saved(id, added);
+        }
+    }
+
+    /// Item `id` selected, and in sight in the list: one `added` whatever the
+    /// list was of.
+    fn show_saved(&mut self, id: String, added: bool) {
+        if self.selected.as_deref() != Some(id.as_str()) {
+            self.revealed.clear();
+        }
+        self.selected = Some(id.clone());
+        self.selected_ids = vec![id];
+        self.reveal_selection = true;
+        if added && !self.visible().iter().any(|i| Some(&i.id) == self.selected.as_ref()) {
+            self.source = Source::All;
+            self.set_search(String::new(), true);
+        }
+    }
+
+    /// Whether the editor stays till it is saved or given up: something in it
+    /// could be lost, or the question whether to discard it is up.
+    fn draft_unfinished(&self) -> bool {
+        self.editor.as_ref().is_some_and(|e| self.discarding.is_some() || e.unfinished())
+    }
+
+    /// Whether what is selected is an unfinished draft's: its item, or
+    /// nothing once that was deleted elsewhere.
+    fn draft_is_selected(&self) -> bool {
+        self.draft_unfinished() && self.editor.as_ref().is_some_and(|e| e.gone.is_some() || e.item_id().is_some() && e.item_id() == self.selected.as_deref())
+    }
+
+    /// Keep the selection if it's still listed, else the first. (Not away
+    /// from an unfinished draft, which the person is asked about first.)
     fn keep_selection_listed(&mut self) {
+        if self.draft_is_selected() {
+            return;
+        }
         let visible = self.visible();
         self.selected_ids.retain(|id| visible.iter().any(|i| &i.id == id));
         let keep = self.selected.as_ref().is_some_and(|s| visible.iter().any(|i| &i.id == s));
@@ -1298,15 +1453,40 @@ impl Passwords {
 
     /// Handle the answer with the app locked so a lock or reset cannot
     /// intervene between checking the question and acting on it.
-    fn alert(&mut self, title: &'static str, icon: &'static str, message: String, buttons: &'static [&'static str], on_choose: impl Fn(&mut Passwords, Option<usize>) + Send + Sync + 'static) {
+    fn alert(
+        &mut self,
+        title: &'static str,
+        icon: &'static str,
+        message: String,
+        buttons: &'static [&'static str],
+        on_choose: impl Fn(&mut Passwords, Option<usize>) + Send + Sync + 'static,
+    ) -> WindowHandle<Alert> {
+        self.alert_escaping(title, icon, message, buttons, None, on_choose).1
+    }
+
+    /// [`Self::alert`] whose Escape takes button `escape`.
+    fn alert_escaping(
+        &mut self,
+        title: &'static str,
+        icon: &'static str,
+        message: String,
+        buttons: &'static [&'static str],
+        escape: Option<usize>,
+        on_choose: impl Fn(&mut Passwords, Option<usize>) + Send + Sync + 'static,
+    ) -> (Question, WindowHandle<Alert>) {
         let question = self.questions.begin();
-        let window = open_app_alert(title, icon, &message, buttons, move |choice| {
+        let answered = move |choice| {
             let mut a = app();
             if a.questions.finish(question) {
                 on_choose(&mut a, choice);
             }
-        });
-        self.questions.watch(question, window);
+        };
+        let window = match escape {
+            Some(escape) => open_app_alert_escaping(title, icon, &message, buttons, escape, answered),
+            None => open_app_alert(title, icon, &message, buttons, answered),
+        };
+        self.questions.watch(question, window.clone());
+        (question, window)
     }
 
     /// The store was erased: back to the start.
@@ -2221,6 +2401,7 @@ impl Passwords {
     /// may already be queued on another looper.
     fn close_questions(&mut self) {
         self.questions.retire();
+        self.discarding = None;
         self.lock.cancel();
         self.ui.clear_lock = true;
         self.asking.clear();
@@ -2248,9 +2429,12 @@ impl Passwords {
 
     fn close_store(&mut self, forget: bool) {
         self.retire_questions();
-        let draft = self.editor.take().filter(|e| e.changed()).map(Box::new);
-        self.ui.form_value = None;
+        // (One with a Save on its way too: what comes of that is known only to
+        // the store by then.)
+        let draft = self.editor.take().filter(Editor::unfinished).map(Box::new);
         self.close_editor();
+        // (What it said of an item isn't for after the next unlock.)
+        self.status.clear();
         if let Some(w) = self.problems.take().and_then(|p| p.window) {
             w.close();
         }
@@ -2294,13 +2478,45 @@ impl Passwords {
         self.changed();
     }
 
-    /// A secret on the clipboard, taken off again after the time chosen
-    /// in Preferences ▸ Security.
+    /// A secret put on the clipboard, taken off again after the time chosen
+    /// in Preferences ▸ Security. The status line says so once the display
+    /// has taken it ([`Self::copied`]): it can refuse, and nothing waits for
+    /// its answer.
     pub fn copy_secret(&mut self, what: &str, text: &str) {
-        let seconds = self.security.clear_seconds;
-        olo_kit::copy::secret(text, Duration::from_secs(seconds as u64));
-        self.secret_until = Some(Instant::now() + Duration::from_secs(seconds as u64));
-        self.flash(olo_kit::tr!("Copied {}. It leaves the clipboard in {} seconds.", what, seconds));
+        let seconds = u64::from(self.security.clear_seconds);
+        let clear_after = Duration::from_secs(seconds);
+        self.secret_until = self.secret_until.max(Some(Instant::now() + clear_after));
+        let said = olo_kit::tr!("Copied {}. It leaves the clipboard in {} seconds.", what, seconds);
+        let what = what.strip_prefix("the ").unwrap_or(what);
+        olo_kit::copy::secret(text, clear_after, self.tells_copied(what, said, Some(clear_after)));
+    }
+
+    /// `text`, which is no secret, put on the clipboard. The status line says
+    /// `said` once the display has taken it.
+    fn copy_plain(&mut self, what: &str, said: String, text: String) {
+        olo_kit::copy::plain(text, self.tells_copied(what, said, None));
+    }
+
+    fn tells_copied(&self, what: &str, said: String, stays: Option<Duration>) -> impl FnOnce(std::io::Result<()>) + Send + 'static {
+        let (proxy, what) = (self.proxy.clone(), what.to_owned());
+        move |result| proxy.send(Copied { what, said, stays, result: result.map_err(|e| e.to_string()) })
+    }
+
+    /// The display has answered a copy.
+    fn copied(&mut self, copied: Copied) {
+        let Copied { what, said, stays, result } = copied;
+        if let (Some(stays), Ok(())) = (stays, &result) {
+            // (From now: the copy's own time began as it was taken.)
+            self.secret_until = self.secret_until.max(Some(Instant::now() + stays));
+        }
+        if !self.lock.locked {
+            match result {
+                Ok(()) => self.flash(said),
+                // (Kept until something else is said: the person is still in
+                // the app that was in the way.)
+                Err(why) => self.status.keep(olo_kit::tr!("“{}” couldn’t be copied: {}.", what, why)),
+            }
+        }
         self.changed();
     }
 
@@ -2325,10 +2541,7 @@ impl Passwords {
 
     pub fn copy_field(&mut self, item: &str, field: &str) {
         if let Some(url) = field.strip_prefix("url:") {
-            olo_kit::clipboard::write(ClipboardItem::new_string(url.to_owned()));
-            self.flash("Copied the website.");
-            self.changed();
-            return;
+            return self.copy_plain("website", olo_kit::words::tr("Copied the website.").to_string(), url.to_owned());
         }
         // (Or one worked out from its SSH key: its public key, fingerprint
         // or type.)
@@ -2341,24 +2554,22 @@ impl Passwords {
                 }
             }
             t if edit::concealed(t) || t == ItemFieldType::CreditCardNumber => self.copy_secret(&format!("the {label}"), &f.value),
-            _ => {
-                olo_kit::clipboard::write(ClipboardItem::new_string(f.value.clone()));
-                self.flash(olo_kit::tr!("Copied the {}.", label));
-                self.changed();
-            }
+            _ => self.copy_plain(&label, olo_kit::tr!("Copied the {}.", label), f.value.clone()),
         }
     }
 
-    /// A secret field shown, or hidden again.
-    pub fn toggle_revealed(&mut self, field: String) {
-        if !self.revealed.remove(&field) {
-            self.revealed.insert(field);
+    /// A secret field of `item` shown, or hidden again.
+    pub fn toggle_revealed(&mut self, item: &str, field: &str) {
+        let key = (item.to_owned(), field.to_owned());
+        if !self.revealed.remove(&key) {
+            self.revealed.insert(key);
         }
         self.changed();
     }
 
-    pub fn revealed(&self, field: &str) -> bool {
-        self.revealed.contains(field)
+    /// The fields of `item` that are shown.
+    pub fn revealed(&self, item: &str) -> HashSet<String> {
+        self.revealed.iter().filter(|(of, _)| of == item).map(|(_, field)| field.clone()).collect()
     }
 
     /// The selected item's username, password or one-time code.
@@ -2379,13 +2590,12 @@ impl Passwords {
             None => cli::main_field(&i).map(|f| (cli::reference(&vault, &i, f), if f.title.is_empty() { edit::kind_label(f.field_type).to_lowercase() } else { f.title.clone() })),
         };
         match found {
-            Some((reference, what)) => {
-                olo_kit::clipboard::write(ClipboardItem::new_string(reference));
-                self.flash(olo_kit::tr!("Copied the reference to “{}”’s {}.", i.title, what));
+            Some((reference, what)) => self.copy_plain("reference", olo_kit::tr!("Copied the reference to “{}”’s {}.", i.title, what), reference),
+            None => {
+                self.flash(olo_kit::tr!("“{}” has nothing to refer to.", i.title));
+                self.changed();
             }
-            None => self.flash(olo_kit::tr!("“{}” has nothing to refer to.", i.title)),
         }
-        self.changed();
     }
 
     fn copy_selected(&mut self, kind: &str) {
@@ -2420,6 +2630,10 @@ impl Passwords {
     /// The editor closed (saved, cancelled or overtaken).
     fn close_editor(&mut self) {
         self.editor = None;
+        self.going = None;
+        if let Some(up) = self.discarding.take() {
+            self.questions.close(up.question);
+        }
         self.ui.form += 1;
     }
 
@@ -2432,13 +2646,219 @@ impl Passwords {
         self.editor = Some(editor);
         self.ui.form += 1;
         self.ui.editor_top = true;
+        self.ui.front = Front::Editor;
         self.changed();
     }
 
-    /// The editor's fields came or went: its form made again.
+    /// The editor changed by more than typing: its form follows it.
     fn rebuild_form(&mut self) {
         self.ui.form += 1;
         self.changed();
+    }
+
+    /// The vault New Item goes in: the one looked at, else the first
+    /// (Personal).
+    fn default_vault(&self) -> String {
+        let looked_at = match &self.source {
+            Source::Vault(v) => self.vaults.iter().find(|x| x.id == *v),
+            _ => None,
+        };
+        looked_at.or(self.vaults.first()).map(|v| v.id.clone()).unwrap_or_default()
+    }
+
+    /// The editor's vault, where the one it had is there no more: its item's
+    /// own (which is followed wherever it went), or for a new item New
+    /// Item's.
+    fn settle_vault(&mut self) {
+        let new = self.default_vault();
+        let vaults = &self.vaults;
+        if let Some(e) = self.editor.as_mut().filter(|e| !vaults.iter().any(|v| v.id == e.vault_id)) {
+            e.vault_id = e.base.as_ref().map_or(new, |b| b.vault_id.clone());
+        }
+    }
+
+    /// The editor's item as it is saved now, changed by something other than
+    /// its own Save: what was changed here stays. Whether the status line
+    /// says so.
+    fn follow_saved(&mut self, item: &Item) -> bool {
+        let Some(e) = self.editor.as_mut().filter(|e| e.item_id() == Some(item.id.as_str())) else { return false };
+        let changed = e.changed();
+        if !e.rebase(item) {
+            return false;
+        }
+        self.ui.form += 1;
+        self.ui.followed = true;
+        if changed {
+            self.say_changed_elsewhere(&item.title);
+        }
+        self.settle_import();
+        changed
+    }
+
+    /// A key file that waits for its passphrase goes with its field, or once
+    /// that is no SSH key's.
+    fn settle_import(&mut self) {
+        let Some(e) = self.editor.as_mut() else { return };
+        let Some(Err(said)) = e.key_import.as_ref().map(|k| e.takes(&k.field, ItemFieldType::SshKey)) else { return };
+        e.key_import = None;
+        self.ui.clear_passphrase = true;
+        if let Some(said) = said {
+            self.flash(said);
+        }
+    }
+
+    /// The status line's word that Save waits for an answer, taken back: one
+    /// was given.
+    pub fn asked_no_more(&mut self) {
+        if self.asked.take().is_some_and(|said| self.status.says(&said)) {
+            self.status.clear();
+        }
+    }
+
+    fn say_changed_elsewhere(&mut self, title: &str) {
+        self.flash(changed_elsewhere(title));
+    }
+
+    /// The status line's word that the edits are kept, taken back: one was
+    /// given up for the value saved elsewhere.
+    pub fn kept_no_more(&mut self) {
+        if self.editor.as_ref().and_then(|e| e.saved_title()).is_some_and(|title| self.status.says(&changed_elsewhere(title))) {
+            self.status.clear();
+        }
+    }
+
+    /// The editor's item isn't there any more. An unfinished draft goes on as
+    /// a new item's, with nothing selected in the list; else the editor
+    /// closes. Whether the draft stays.
+    fn part_editor(&mut self) -> bool {
+        if !self.draft_unfinished() {
+            self.close_editor();
+            return false;
+        }
+        let Some(e) = self.editor.as_mut() else { return false };
+        e.part();
+        self.ui.form += 1;
+        let said = e.gone.as_ref().map(|g| deleted_elsewhere(&g.title));
+        self.selected = None;
+        self.selected_ids.clear();
+        self.settle_vault();
+        if let Some(said) = said {
+            self.flash(said);
+        }
+        true
+    }
+
+    /// Says what was done, unless the status line has just said that it took
+    /// the item a draft was open on.
+    fn done(&mut self, text: impl Into<String>) {
+        let took = self.editor.as_ref().and_then(|e| e.gone.as_ref()).is_some_and(|g| self.status.says(&deleted_elsewhere(&g.title)));
+        if !took {
+            self.flash(text);
+        }
+    }
+
+    /// The items are listed again: the editor's may have been changed, moved,
+    /// archived or deleted by another program or a sync.
+    fn follow_listed(&mut self) {
+        let Some(base) = self.editor.as_ref().and_then(|e| e.base.as_ref()) else { return };
+        let (id, was) = (base.id.clone(), (base.updated_at, base.vault_id.clone()));
+        let Some(o) = self.overview(&id).cloned() else {
+            self.part_editor();
+            return;
+        };
+        let archived = o.state == ItemState::Archived;
+        if (o.updated_at, o.vault_id.clone()) != was {
+            match self.details.get(&id).cloned() {
+                Some(item) => {
+                    self.follow_saved(&item);
+                }
+                // (The one selected is asked for already.)
+                None if self.selected.as_ref() != Some(&id) => self.store.send(Job::GetMany(vec![(o.vault_id, id)])),
+                None => {}
+            }
+        }
+        self.follow_archived(archived, &o.title);
+    }
+
+    /// The editor's item is in the Archive now, or out of it: an unfinished
+    /// draft stays, and is saved where the item is.
+    fn follow_archived(&mut self, archived: bool, title: &str) {
+        let Some(e) = self.editor.as_mut() else { return };
+        if !std::mem::replace(&mut e.archived, archived) && archived {
+            if self.draft_unfinished() {
+                self.say_changed_elsewhere(title);
+            } else {
+                self.close_editor();
+            }
+        }
+    }
+
+    /// A Save wasn't made: the item is another one `now`, or isn't there.
+    fn save_refused(&mut self, editor: u64, now: Option<Box<Item>>) {
+        self.unsay_saving();
+        let Some(e) = self.editor.as_mut().filter(|e| e.number == editor) else { return };
+        self.ui.form += 1;
+        match now {
+            Some(now) => {
+                // Saved again with what changed, or the person is asked. (Not
+                // with what was typed since Save was pressed.)
+                let as_pressed = e.saving.as_ref().is_some_and(|s| s.typed == e.typed) && e.key_busy.is_empty();
+                let goes_on = e.refused(&now);
+                if !e.clashes.is_empty() {
+                    self.ui.front = Front::Item;
+                }
+                if goes_on {
+                    // (What Save was pressed on after that one.)
+                    self.send_save();
+                } else if as_pressed {
+                    self.save_editor();
+                } else {
+                    self.say_changed_elsewhere(&now.title);
+                }
+                self.settle_import();
+            }
+            // (1Password gave the item another id while the Save was on its
+            // way: the same again, to that one.)
+            None if e.item_id().is_some_and(|id| e.saving.as_ref().is_some_and(|s| s.sent != id)) => self.send_save(),
+            None => {
+                e.end_save();
+                let parted = e.gone.as_ref().map(|g| deleted_elsewhere(&g.title));
+                if let Some(said) = parted {
+                    self.flash(said);
+                } else if !self.part_editor() {
+                    return;
+                }
+                self.ui.editor_top = true;
+                self.ui.front = Front::Item;
+            }
+        }
+        self.answered(false);
+        self.show_edited();
+    }
+
+    fn unsay_saving(&mut self) {
+        if self.status.says(olo_kit::words::tr("Saving…")) {
+            self.status.clear();
+        }
+    }
+
+    /// `item` in the list and its details, as it is now.
+    fn list_item(&mut self, item: Item, state: ItemState) {
+        let overview = ItemOverview {
+            id: item.id.clone(),
+            title: item.title.clone(),
+            category: item.category,
+            vault_id: item.vault_id.clone(),
+            websites: item.websites.clone(),
+            tags: item.tags.clone(),
+            created_at: item.created_at,
+            updated_at: item.updated_at,
+            state,
+        };
+        self.items.retain(|i| i.id != item.id);
+        self.items.push(overview);
+        self.details.insert(item.id.clone(), item);
+        self.invalidate();
     }
 
     fn new_item(&mut self, category: ItemCategory) {
@@ -2448,18 +2868,38 @@ impl Passwords {
         if self.lock.locked || self.conn != Conn::Ready || self.vaults.is_empty() {
             return;
         }
-        if self.editor.as_ref().is_some_and(|e| e.changed()) {
-            self.ask_discard(Then::New(category));
-            return;
+        if self.draft_unfinished() {
+            return self.leave_editor(Then::New(category));
         }
-        // The vault being looked at, else the first (Personal).
-        let vault = match &self.source {
-            Source::Vault(v) => self.vaults.iter().position(|x| &x.id == v).unwrap_or(0),
-            _ => 0,
-        };
-        self.open_editor(Editor::new_item(category, vault, None));
+        self.open_editor(Editor::new_item(category, self.default_vault(), None));
     }
 
+    /// The item `id` was clicked or opened in the list: it comes in front
+    /// where one pane shows at a time, with the editor left open on it.
+    /// (Only the item selected: the list may have changed since the press,
+    /// and another item be where that was.)
+    pub fn open_item(&mut self, id: &str) {
+        // (Its press asked about the changes to another, or waits for its
+        // Save: that goes on to open it.)
+        if let Some(then) = self.ahead().find(|then| matches!(then, Then::Select(Some(to)) if to == id)) {
+            *then = Then::Open(id.to_owned());
+            return;
+        }
+        if self.selected.as_deref() != Some(id) {
+            return;
+        }
+        match self.editor.as_ref().map(|e| e.item_id() == Some(id)) {
+            Some(true) => self.stay(),
+            Some(false) if self.draft_unfinished() => return self.leave_editor(Then::Open(id.to_owned())),
+            Some(false) => self.close_editor(),
+            None => {}
+        }
+        self.ui.front = Front::Item;
+        self.changed();
+    }
+
+    /// The selected item's editor: the one left open on it, as it was
+    /// left, else a new one.
     pub fn edit_selected(&mut self) {
         if on_screen() {
             return self.flash(SHARED_ONLY);
@@ -2468,15 +2908,38 @@ impl Passwords {
         if self.overview(&item.id).is_some_and(|o| o.state == ItemState::Archived) {
             return;
         }
-        let vault = self.vaults.iter().position(|v| v.id == item.vault_id).unwrap_or(0);
-        let editor = Editor::edit(item, vault);
+        if let Some(editor) = &self.editor {
+            if editor.item_id() == Some(item.id.as_str()) {
+                self.stay();
+                self.ui.front = Front::Item;
+                return self.changed();
+            }
+            if self.draft_unfinished() {
+                let id = item.id.clone();
+                return self.leave_editor(Then::Edit(id));
+            }
+        }
+        let editor = Editor::edit(item);
         self.open_editor(editor);
     }
 
+    /// The editor's Save (or Add). It stays open until the store says it is
+    /// saved, and after that too with what was typed meanwhile.
     pub fn save_editor(&mut self) {
         let Some(editor) = &mut self.editor else { return };
-        if editor.base.is_some() && !editor.changed() {
-            self.close_editor();
+        // (A key on its way into it would be left out: Save is off.)
+        if !editor.key_busy.is_empty() {
+            return;
+        }
+        if editor.saving.is_none() && editor.base.is_some() && !editor.changed() {
+            return self.close_saved();
+        }
+        if let Some(clash) = editor.first_clash() {
+            let name = editor.name_of(clash);
+            self.ui.first_clash = true;
+            let said = olo_kit::tr!("Not saved: choose which “{}” to keep.", name);
+            self.flash(said.clone());
+            self.asked = Some(said);
             self.changed();
             return;
         }
@@ -2487,45 +2950,74 @@ impl Passwords {
             self.changed();
             return;
         }
-        let tag = |name: String, before: Option<Box<onepassword::Item>>| Some(store::Tag { purpose: olo_kit::undo::Purpose::Do, name, before });
-        if let Some(base) = editor.base.clone() {
-            if let Some(item) = editor.to_item(&self.vaults) {
-                let name = olo_kit::tr!("Changes to “{}”", base.title);
-                self.store.send(Job::Put(Box::new(item), tag(name, Some(Box::new(base)))));
-                self.flash("Saving…");
-            }
-        } else if let Some(params) = editor.to_params(&self.vaults) {
-            let name = format!("New “{}”", params.title);
-            self.store.send(Job::Create(Box::new(params), tag(name, None)));
-            self.flash("Saving…");
+        // (Still being saved: what is here now is, after that.)
+        if editor.press_save() {
+            self.send_save();
         }
         self.changed();
     }
 
-    pub fn cancel_editor(&mut self) {
+    /// Everything in the editor is saved: it closes, and the person goes
+    /// where they were going.
+    fn close_saved(&mut self) {
+        let goes = self.answered(true);
         self.close_editor();
+        match goes {
+            Some(then) => self.after_discard(then),
+            None => self.changed(),
+        }
+    }
+
+    /// The editor's Save sent to the store.
+    fn send_save(&mut self) {
+        let Some(editor) = &mut self.editor else { return };
+        let Some(saving) = &editor.saving else { return };
+        let name = match &saving.base {
+            Some(base) => olo_kit::tr!("Changes to “{}”", base.title),
+            None => format!("New “{}”", saving.item.title),
+        };
+        let tag = store::Tag { purpose: olo_kit::undo::Purpose::Do, name, before: None };
+        let Some(job) = editor.save_job(Some(tag)) else { return };
+        self.store.send(job);
+        self.flash("Saving…");
+    }
+
+    pub fn cancel_editor(&mut self) {
+        let gone = self.editor.as_ref().is_some_and(|e| e.gone.is_some());
+        self.close_editor();
+        if gone {
+            self.ui.front = Front::Items;
+            self.keep_selection_listed();
+        } else {
+            // (Not shown yet: nothing to go back from.)
+            self.ui.front = if self.ui.front == Front::Editor { Front::Kept } else { Front::Before };
+        }
         self.changed();
     }
 
     /// The generator, opened for an editor's field (its New).
     pub fn generate_for(&mut self, field: String) {
-        let item = self.editor.as_ref().and_then(|e| e.item_id()).unwrap_or("").to_string();
-        self.open_generator(Some((item, field)));
-    }
-
-    pub fn toggle_edit_reveal(&mut self, i: usize) {
-        let Some(f) = self.editor.as_mut().and_then(|e| e.fields.get_mut(i)) else { return };
-        f.reveal = !f.reveal;
-        self.changed();
-    }
-
-    pub fn remove_edit_field(&mut self, i: usize) {
-        if let Some(e) = self.editor.as_mut()
-            && i < e.fields.len()
-        {
-            e.fields.remove(i);
-            self.rebuild_form();
+        if let Some(e) = &self.editor {
+            self.open_generator(Some((e.number, field)));
         }
+    }
+
+    /// Show or Hide, of the field in the form's row `row`.
+    pub fn toggle_edit_reveal(&mut self, row: u64) {
+        let Some(f) = self.editor.as_mut().and_then(|e| e.fields.iter_mut().find(|f| f.row == row)) else { return };
+        (f.reveal, f.turned) = (!f.reveal, false);
+        self.rebuild_form();
+    }
+
+    pub fn remove_edit_field(&mut self, row: u64) {
+        let Some(e) = self.editor.as_mut() else { return };
+        e.change(|e| e.fields.retain(|f| f.row != row));
+        let answered = e.settle();
+        if answered {
+            self.asked_no_more();
+        }
+        self.settle_import();
+        self.rebuild_form();
     }
 
     /// A field of `kind` added to `section` (a titled one; `None`: the
@@ -2533,60 +3025,91 @@ impl Passwords {
     /// value.
     pub fn add_edit_field(&mut self, kind: ItemFieldType, section: Option<&str>) {
         if let Some(e) = self.editor.as_mut() {
-            let at = e.add_field(kind, section);
-            self.focus_field = Some(at);
+            let row = e.change(|e| {
+                let at = e.add_field(kind, section);
+                e.fields[at].row
+            });
+            self.focus_field = e.fields.iter().position(|f| f.row == row);
             self.rebuild_form();
         }
     }
 
-    pub fn remove_edit_website(&mut self, i: usize) {
-        if let Some(e) = self.editor.as_mut()
-            && i < e.websites.len()
-        {
-            e.websites.remove(i);
+    pub fn remove_edit_website(&mut self, row: u64) {
+        if let Some(e) = self.editor.as_mut() {
+            e.change(|e| e.websites.retain(|w| w.row != row));
             self.rebuild_form();
         }
     }
 
     pub fn add_edit_website(&mut self) {
         if let Some(e) = self.editor.as_mut() {
-            e.websites.push((String::new(), "website".into(), onepassword::AutofillBehavior::AnywhereOnWebsite));
+            e.change(|e| e.websites.push(edit::EditSite::blank()));
             self.rebuild_form();
         }
     }
 
-    /// The generator's Use: its password into the field it was opened
-    /// for (`target`: the item and the field).
-    pub fn use_generated(&mut self, password: String, target: Option<(String, String)>) {
-        let Some((item, field)) = target else { return };
-        let Some(editor) = &mut self.editor else { return };
-        if editor.item_id().unwrap_or("") != item {
-            return;
+    /// The generator's Use: its password into the field it was opened for
+    /// (the editor and the field), if that still takes one. Whether it went
+    /// in; if not, the status line says why.
+    pub fn use_generated(&mut self, password: &str, (number, field): &(u64, String)) -> bool {
+        let takes = match self.editor.as_ref().filter(|e| e.number == *number) {
+            Some(e) => e.takes(field, ItemFieldType::Concealed),
+            None => Err(Some(olo_kit::words::tr("Not used: the item is no longer being edited.").into())),
+        };
+        if let Err(Some(said)) = &takes {
+            self.flash(said.clone());
         }
-        let Some(i) = editor.fields.iter().position(|f| f.id == field) else { return };
-        editor.fields[i].value = password.clone();
-        editor.fields[i].reveal = true;
-        self.ui.form_value = Some((i, password, true));
+        if takes.is_ok() {
+            self.put_value(field, password.to_owned(), true);
+        }
+        self.changed();
+        takes.is_ok()
+    }
+
+    /// `value` into the editor's field `field`, shown or hidden.
+    fn put_value(&mut self, field: &str, value: String, shown: bool) {
+        let Some(e) = self.editor.as_mut() else { return };
+        e.put_value(field, value, shown);
+        if e.settle() {
+            self.asked_no_more();
+        }
+        self.ui.form += 1;
+    }
+
+    /// `work` for the editor's key field `field`, on a worker thread. `why`:
+    /// what is said where there can be no thread.
+    fn start_key(&mut self, field: String, name: &str, why: impl FnOnce(std::io::Error) -> String, work: impl FnOnce() -> KeyWork + Send + 'static) {
+        let Some(e) = self.editor.as_mut() else { return };
+        e.key_busy.push(field);
+        let proxy = self.questions.replies(&self.proxy);
+        if let Err(error) = std::thread::Builder::new().name(name.into()).spawn(move || proxy.send(work())) {
+            e.key_busy.pop();
+            self.show_error(why(error));
+        }
         self.changed();
     }
 
     /// A new SSH key of `kind` in the editor's field `field`: made on a
     /// worker thread (an RSA key of 4096 bits takes a second or more) and
-    /// put there when made, if the editor is still on that item.
+    /// put there when made, if the editor is still open.
     pub fn make_key(&mut self, field: String, kind: sshkey::Kind) {
         let Some(e) = self.editor.as_mut() else { return };
-        if e.key_busy.is_some() {
+        if !e.key_busy.is_empty() {
             return;
         }
-        let item = e.item_id().unwrap_or("").to_owned();
-        e.key_busy = Some(field.clone());
+        if let Err(said) = e.takes(&field, ItemFieldType::SshKey) {
+            return self.key_not_used(said);
+        }
+        let editor = e.number;
         e.key_import = None;
-        let proxy = self.questions.replies(&self.proxy);
-        let spawned = std::thread::Builder::new().name("make-key".into()).spawn(move || proxy.send(KeyWork::Made { item, field, kind, got: sshkey::generate(kind) }));
-        if spawned.is_err()
-            && let Some(e) = self.editor.as_mut()
-        {
-            e.key_busy = None;
+        self.start_key(field.clone(), "make-key", unmade, move || KeyWork::Made { editor, field, kind, got: sshkey::generate(kind) });
+    }
+
+    /// A key that has no field to go in any more, said (`said`: None after
+    /// the person took the field out).
+    fn key_not_used(&mut self, said: Option<String>) {
+        if let Some(said) = said {
+            self.flash(said);
         }
         self.changed();
     }
@@ -2595,15 +3118,14 @@ impl Passwords {
     /// one), imported into the editor's field `field` on a worker thread:
     /// one under a passphrase asks for it under the field.
     pub fn import_key(&mut self, field: String) {
-        let Some(e) = self.editor.as_ref() else { return };
-        let item = e.item_id().unwrap_or("").to_owned();
+        let Some(editor) = self.editor.as_ref().map(|e| e.number) else { return };
         let home = std::env::var_os("HOME").map_or_else(|| std::path::PathBuf::from("/"), std::path::PathBuf::from);
         let ssh = home.join(".ssh");
         let dir = if ssh.is_dir() { ssh } else { home };
         let proxy = self.questions.replies(&self.proxy);
         olo_kit::file_panel::show(olo_kit::words::tr("Import Key File"), olo_kit::file_panel::FilePanel::open(dir), move |answer| {
             if let olo_kit::file_panel::PanelResult::Chosen(path) = answer.result {
-                proxy.send(KeyWork::Chosen { item, field, path });
+                proxy.send(KeyWork::Chosen { editor, field, path });
             }
         });
     }
@@ -2625,23 +3147,15 @@ impl Passwords {
     pub fn open_key_with(&mut self, passphrase: String) {
         let Some(e) = self.editor.as_mut() else { return };
         let Some(import) = e.key_import.as_ref() else { return };
-        if e.key_busy.is_some() || passphrase.is_empty() {
+        if !e.key_busy.is_empty() || passphrase.is_empty() {
             return;
         }
-        let (item, field, text, name) = (e.item_id().unwrap_or("").to_owned(), import.field.clone(), import.text.clone(), import.name.clone());
-        e.key_busy = Some(field.clone());
+        let (editor, field, text, name) = (e.number, import.field.clone(), import.text.clone(), import.name.clone());
         self.ui.clear_passphrase = true;
-        let proxy = self.questions.replies(&self.proxy);
-        let spawned = std::thread::Builder::new().name("open-key".into()).spawn(move || {
+        self.start_key(field.clone(), "open-key", unread, move || {
             let got = sshkey::import(&text, Some(&passphrase));
-            proxy.send(KeyWork::Opened { item, field, text, name, got })
+            KeyWork::Opened { editor, field, text, name, got }
         });
-        if spawned.is_err()
-            && let Some(e) = self.editor.as_mut()
-        {
-            e.key_busy = None;
-        }
-        self.changed();
     }
 
     /// The key file waiting for its passphrase let go of.
@@ -2653,80 +3167,77 @@ impl Passwords {
         self.changed();
     }
 
-    /// What a worker made or opened for a key field, put in the editor if
-    /// it's still on that item.
+    /// What a worker made or opened for a key field, put in the editor it
+    /// was for if that is still open.
     fn key_work(&mut self, work: KeyWork) {
-        let (item, field) = match &work {
-            KeyWork::Chosen { item, field, .. } | KeyWork::Made { item, field, .. } | KeyWork::Opened { item, field, .. } => (item.clone(), field.clone()),
+        let (editor, field) = match &work {
+            KeyWork::Chosen { editor, field, .. } | KeyWork::Made { editor, field, .. } | KeyWork::Opened { editor, field, .. } => (*editor, field.clone()),
         };
-        let Some(e) = self.editor.as_mut().filter(|e| e.item_id().unwrap_or("") == item) else { return };
+        let Some(e) = self.editor.as_mut().filter(|e| e.number == editor) else {
+            // (The Open panel outlives the editor it was opened from.)
+            if matches!(work, KeyWork::Chosen { .. }) && !self.lock.locked {
+                self.key_not_used(Some(olo_kit::words::tr("Not used: the item is no longer being edited.").into()));
+            }
+            return;
+        };
+        if !matches!(work, KeyWork::Chosen { .. })
+            && let Some(done) = e.key_busy.iter().position(|f| *f == field)
+        {
+            e.key_busy.remove(done);
+        }
+        if let Err(said) = e.takes(&field, ItemFieldType::SshKey) {
+            return self.key_not_used(said);
+        }
         let got = match work {
             // (Read and opened off the UI thread: a file can be anywhere.)
             KeyWork::Chosen { path, .. } => {
-                e.key_busy = Some(field.clone());
                 e.key_import = None;
-                let proxy = self.questions.replies(&self.proxy);
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let _ = std::thread::Builder::new().name("open-key".into()).spawn(move || {
+                self.start_key(field.clone(), "open-key", unread, move || {
                     let text = match std::fs::File::open(&path).and_then(|f| {
                         let mut text = String::new();
                         std::io::Read::read_to_string(&mut std::io::Read::take(f, 1 << 20), &mut text).map(|_| text)
                     }) {
                         Ok(text) => text,
-                        Err(e) => return proxy.send(KeyWork::Opened { item, field, text: String::new(), name, got: Err(sshkey::Refused::Unread(e.to_string())) }),
+                        Err(e) => return KeyWork::Opened { editor, field, text: String::new(), name, got: Err(sshkey::Refused::Unread(e.to_string())) },
                     };
                     let got = sshkey::import(&text, None);
-                    proxy.send(KeyWork::Opened { item, field, text, name, got })
+                    KeyWork::Opened { editor, field, text, name, got }
                 });
-                self.changed();
                 return;
             }
-            KeyWork::Made { kind, got, .. } => {
-                e.key_busy = None;
-                match got {
-                    Ok(key) => {
-                        self.flash(olo_kit::tr!("Made a new {} key.", kind.label()));
-                        Ok(key)
-                    }
-                    Err(why) => Err(olo_kit::tr!("Couldn’t make the key: {}", why).to_string()),
+            KeyWork::Made { kind, got, .. } => match got {
+                Ok(key) => {
+                    self.flash(olo_kit::tr!("Made a new {} key.", kind.label()));
+                    Ok(key)
                 }
-            }
-            KeyWork::Opened { text, name, got, .. } => {
-                e.key_busy = None;
-                match got {
-                    Ok(key) => {
-                        e.key_import = None;
-                        // (Named after its file, as it was on disk, when
-                        // nothing else names it yet.)
-                        if e.title.trim().is_empty() && !name.is_empty() {
-                            e.title = name;
-                            self.ui.form += 1;
-                        }
-                        self.flash(olo_kit::words::tr("Imported the key."));
-                        Ok(key)
+                Err(why) => Err(unmade(why)),
+            },
+            KeyWork::Opened { text, name, got, .. } => match got {
+                Ok(key) => {
+                    e.key_import = None;
+                    // (Named after its file, as it was on disk, when
+                    // nothing else names it yet.)
+                    if e.title.trim().is_empty() && !name.is_empty() {
+                        e.change(|e| e.title = name);
                     }
-                    Err(sshkey::Refused::Passphrase { wrong }) => {
-                        e.key_import = Some(edit::KeyImport { field, text, wrong, name });
-                        self.ui.focus_passphrase = true;
-                        self.changed();
-                        return;
-                    }
-                    Err(sshkey::Refused::Unread(why)) => {
-                        e.key_import = None;
-                        Err(olo_kit::tr!("That file isn’t a key Passwords can import: {}", why).to_string())
-                    }
+                    self.flash(olo_kit::words::tr("Imported the key."));
+                    Ok(key)
                 }
-            }
+                Err(sshkey::Refused::Passphrase { wrong }) => {
+                    e.key_import = Some(edit::KeyImport { field, text, wrong, name });
+                    self.ui.focus_passphrase = true;
+                    self.changed();
+                    return;
+                }
+                Err(sshkey::Refused::Unread(why)) => {
+                    e.key_import = None;
+                    Err(unread(why))
+                }
+            },
         };
         match got {
-            Ok(key) => {
-                let Some(e) = self.editor.as_mut() else { return };
-                if let Some(i) = e.fields.iter().position(|f| f.id == field) {
-                    e.fields[i].value = key.clone();
-                    e.fields[i].reveal = false;
-                    self.ui.form_value = Some((i, key, false));
-                }
-            }
+            Ok(key) => self.put_value(&field, key, false),
             Err(why) => self.show_error(why),
         }
         self.changed();
@@ -2738,15 +3249,92 @@ impl Passwords {
         self.save_settings();
     }
 
+    /// The person goes on to `then`, which closes the editor: once its Save
+    /// is answered, if there is nothing else to wait for ([`Self::answered`]).
+    /// Else they are asked about it first.
+    fn leave_editor(&mut self, then: Then) {
+        if self.discarding.is_none() && self.editor.as_ref().is_some_and(Editor::only_saving) {
+            let by = self.going.take().map_or_else(|| Instant::now() + SAVE_ANSWERED_IN, |(_, by)| by);
+            self.going = Some((then, by));
+            self.changed();
+        } else {
+            self.ask_discard(then);
+        }
+    }
+
+    /// The editor's Save was answered, `saved` or not. Where the person goes
+    /// now: the place they were going to, once nothing is left here that
+    /// could be lost; what asked about it is put away. Otherwise they stay,
+    /// and a question that is up does.
+    fn answered(&mut self, saved: bool) -> Option<Then> {
+        match &self.editor {
+            Some(e) if saved && !e.unfinished() => {
+                let asked = self.discarding.take().map(|up| {
+                    self.questions.close(up.question);
+                    up.then
+                });
+                asked.or(self.going.take().map(|(then, _)| then))
+            }
+            // (Another Save goes on: of what Save was pressed on since, or
+            // with what was changed elsewhere.)
+            Some(e) if e.only_saving() => None,
+            _ => {
+                self.going = None;
+                None
+            }
+        }
+    }
+
+    /// Whether the person is on their way out of the editor: its Save is
+    /// waited for, or they are asked about its changes. What is selected is
+    /// still what they are leaving.
+    pub fn on_the_way(&self) -> bool {
+        self.going.is_some() || self.discarding.is_some()
+    }
+
+    /// Where the person goes once the editor is done with.
+    fn ahead(&mut self) -> impl Iterator<Item = &mut Then> {
+        self.going.iter_mut().map(|(then, _)| then).chain(self.discarding.iter_mut().map(|up| &mut up.then))
+    }
+
+    /// Asks before `then`, which closes the editor. Asked about something
+    /// else while the question is up, it comes forward and Discard goes on
+    /// to that: there is never a second one, to be answered once another
+    /// item is edited.
     fn ask_discard(&mut self, then: Then) {
-        let then = Mutex::new(Some(then));
-        self.alert("Passwords", "warning", olo_kit::words::tr("Discard the changes to this item?").into(), &["Keep Editing", "Discard"], move |a, choice| {
-            if choice == Some(1)
-                && let Some(then) = then.lock().unwrap_or_else(|e| e.into_inner()).take()
+        self.going = None;
+        if let Some(up) = &mut self.discarding {
+            up.then = then;
+            olo_kit::raise(Some(&up.window));
+            return;
+        }
+        let message = self.discard_question();
+        // (Return, Escape and the close box all keep the draft.)
+        let (question, window) = self.alert_escaping("Passwords", "warning", message, &["Discard", "Keep Editing"], Some(1), |a, choice| {
+            let up = a.discarding.take();
+            if choice == Some(0)
+                && let Some(up) = up
             {
-                a.after_discard(then);
+                a.after_discard(up.then);
+            } else {
+                // (Where one pane shows at a time it was behind the items,
+                // and nothing there led back to a new item's.)
+                a.ui.front = Front::Item;
+                a.show_edited();
+                a.changed();
             }
         });
+        self.discarding = Some(Discarding { then, question, window });
+    }
+
+    /// Asks about what Discard could lose: an item's changes, or a new item
+    /// whole. (One whose Add has no answer yet is still a new item: it may not
+    /// be added, and nothing else has it.)
+    fn discard_question(&self) -> String {
+        match self.editor.as_ref().and_then(|e| e.saved_title()) {
+            Some(title) => olo_kit::tr!("Discard the changes to “{}”?", title),
+            None => olo_kit::words::tr("Discard the new item?").into(),
+        }
     }
 
     fn show_error(&mut self, message: String) {
@@ -2801,7 +3389,7 @@ impl Passwords {
         let Some(step) = step else { return };
         let purpose = if redo { olo_kit::undo::Purpose::Redo } else { olo_kit::undo::Purpose::Undo };
         let name = step.name.clone();
-        self.store.send(step.change.inverse(|before| Some(store::Tag { purpose, name, before })));
+        self.store.send(step.change.inverse(Some(store::Tag { purpose, name, before: None })));
         self.flash(if redo { "Redoing…" } else { "Undoing…" });
         self.changed();
     }
@@ -2999,6 +3587,14 @@ impl Passwords {
         self.close_editor();
         match then {
             Then::Select(id) => self.select(id),
+            Then::Open(id) => {
+                self.select(Some(id.clone()));
+                self.open_item(&id);
+            }
+            Then::Edit(id) => {
+                self.select(Some(id));
+                self.edit_selected();
+            }
             Then::SelectMany(ids, primary) => self.select_many(ids, primary),
             Then::Source(s) => self.set_source(s),
             Then::Go(by) => self.go(by),
@@ -3063,7 +3659,7 @@ impl Passwords {
         olo_kit::quit();
     }
 
-    pub fn open_generator(&mut self, target: Option<(String, String)>) {
+    pub fn open_generator(&mut self, target: Option<(u64, String)>) {
         if let Some(w) = self.generator.as_ref().filter(|w| w.is_open()) {
             w.messenger().send(GeneratorMsg::Target(target));
             return;
@@ -3085,8 +3681,8 @@ impl Passwords {
 
     /// Ask about unsaved changes before closing the windows.
     pub fn close_requested(&mut self) -> bool {
-        if self.editor.as_ref().is_some_and(|e| e.changed()) {
-            self.ask_discard(Then::Close);
+        if self.draft_unfinished() {
+            self.leave_editor(Then::Close);
             return false;
         }
         self.quit();
@@ -3125,6 +3721,7 @@ impl Passwords {
             Reply::Draft(editor) => {
                 if !self.lock.locked && self.editor.is_none() {
                     self.open_editor(*editor);
+                    self.settle_vault();
                     self.store.send(Job::DraftTaken);
                 }
             }
@@ -3146,9 +3743,15 @@ impl Passwords {
                 for i in self.items.iter_mut().filter(|i| i.id == old) {
                     i.id = new.clone();
                 }
-                if let Some(base) = self.editor.as_mut().and_then(|e| e.base.as_mut()).filter(|b| b.id == old) {
-                    base.id = new;
+                for field in self.revealed(&old) {
+                    self.revealed.remove(&(old.clone(), field.clone()));
+                    self.revealed.insert((new.clone(), field));
                 }
+                let ids = HashMap::from([(old, new)]);
+                if let Some(e) = &mut self.editor {
+                    e.renamed(&ids);
+                }
+                self.ahead().for_each(|then| then.renamed(&ids));
             }
             Reply::Sync(state) => {
                 if let SyncState::Done { problems, .. } = &state {
@@ -3179,27 +3782,35 @@ impl Passwords {
                 self.loading = false;
                 self.serve_waiting();
             }
-            Reply::Vaults { vaults, accounts } => {
+            Reply::Vaults { vaults, accounts, renamed } => {
                 let ids: HashSet<&str> = vaults.iter().map(|v| v.id.as_str()).collect();
                 self.items.retain(|i| ids.contains(i.vault_id.as_str()));
-                if let Source::Vault(v) = &self.source
-                    && !ids.contains(v.as_str())
-                {
-                    // A vault made here, now in 1Password under its id
-                    // there: still the one chosen (the new id of that name).
-                    let was = self.vaults.iter().find(|x| &x.id == v).map(|x| x.title.clone());
-                    let known: HashSet<&str> = self.vaults.iter().map(|x| x.id.as_str()).collect();
-                    let now = was.filter(|_| v.starts_with(vault::LOCAL)).and_then(|t| vaults.iter().find(|x| x.title == t && !known.contains(x.id.as_str())));
-                    self.source = now.map_or(Source::All, |x| Source::Vault(x.id.clone()));
+                // A vault made here, now in 1Password under its id there, is
+                // still the one chosen, or about to be, and the draft's.
+                let follow = |source: &mut Source| {
+                    if let Source::Vault(v) = source {
+                        let v = renamed.get(v).unwrap_or(v);
+                        *source = if ids.contains(v.as_str()) { Source::Vault(v.clone()) } else { Source::All };
+                    }
+                };
+                follow(&mut self.source);
+                for then in self.ahead() {
+                    if let Then::Source(source) = then {
+                        follow(source);
+                    }
+                }
+                if let Some(e) = &mut self.editor {
+                    e.renamed(&renamed);
                 }
                 self.vaults = vaults;
                 self.vault_accounts = accounts;
+                self.settle_vault();
             }
             Reply::Items { vault, items } => {
                 self.items.retain(|i| i.vault_id != vault);
                 // Drop cached secrets for items that changed elsewhere.
                 for item in &items {
-                    if self.details.get(&item.id).is_some_and(|d| d.updated_at != item.updated_at) {
+                    if self.details.get(&item.id).is_some_and(|d| d.updated_at != item.updated_at || d.vault_id != item.vault_id) {
                         self.details.remove(&item.id);
                     }
                 }
@@ -3209,8 +3820,13 @@ impl Passwords {
             }
             Reply::Loaded => {
                 self.loading = false;
+                self.follow_listed();
+                // (The one selected may have been deleted elsewhere.)
+                if self.selected.as_ref().is_some_and(|id| self.overview(id).is_none()) {
+                    self.keep_selection_listed();
+                }
                 // Start on the top row once every vault is in.
-                if self.selected.is_none() {
+                if self.selected.is_none() && !self.draft_is_selected() {
                     let first = self.visible().first().map(|i| i.id.clone());
                     self.selected = first.clone();
                     self.selected_ids = first.into_iter().collect();
@@ -3221,45 +3837,69 @@ impl Passwords {
             }
             Reply::Item(item) => {
                 self.missing.remove(&item.id);
+                self.follow_saved(&item);
                 self.details.insert(item.id.clone(), *item);
             }
             Reply::Missing { item, error } => {
                 self.missing.insert(item, error);
             }
-            Reply::Saved { item, created, tag } => {
+            Reply::Saved { item, created, state, editor, tag } => {
                 if let Some(tag) = &tag
                     && let Some(change) = undo::Change::of_saved(&item, created, tag)
                 {
                     self.history.record(tag.purpose, tag.name.clone(), change);
                 }
-                let overview = ItemOverview {
-                    id: item.id.clone(),
-                    title: item.title.clone(),
-                    category: item.category,
-                    vault_id: item.vault_id.clone(),
-                    websites: item.websites.clone(),
-                    tags: item.tags.clone(),
-                    created_at: item.created_at,
-                    updated_at: item.updated_at,
-                    state: ItemState::Active,
-                };
-                self.items.retain(|i| i.id != item.id);
-                self.items.push(overview);
-                self.invalidate();
-                let title = item.title.clone();
-                self.selected = Some(item.id.clone());
-                self.selected_ids = vec![item.id.clone()];
-                self.reveal_selection = true;
-                self.details.insert(item.id.clone(), *item);
-                if self.editor.as_ref().is_some_and(|e| e.item_id().is_none() == created) {
-                    self.close_editor();
+                let (id, title) = (item.id.clone(), item.title.clone());
+                // An editor's own Save closes it, unless more was typed
+                // since. (Not a login a browser or an app saved meanwhile,
+                // nor another editor's, left before it was saved: the person
+                // stays where they went.)
+                let left = editor.is_some() && self.editor.as_ref().map(|e| e.number) != editor;
+                let (mut next, mut told, mut goes) = (false, false, None);
+                match self.editor.as_mut().filter(|e| Some(e.number) == editor) {
+                    Some(e) => {
+                        next = e.saved(&item);
+                        let stays = e.unfinished();
+                        goes = self.answered(true);
+                        if stays {
+                            self.ui.form += 1;
+                        } else {
+                            self.close_editor();
+                        }
+                    }
+                    None => told = self.follow_saved(&item),
                 }
-                if created && !self.visible().iter().any(|i| Some(&i.id) == self.selected.as_ref()) {
-                    self.source = Source::All;
-                    self.set_search(String::new(), true);
+                self.list_item(*item, state);
+                // (Someone editing another item, or going to one, stays with
+                // that one.)
+                let goes_on = goes.is_some() || self.on_the_way();
+                if !left && !goes_on && self.editor.as_ref().is_none_or(|e| e.item_id() == Some(id.as_str())) {
+                    // (One added is shown once the person stays with it, which
+                    // may be at a later Save's answer.)
+                    let added = created || editor.is_some() && self.selected.as_ref() != Some(&id);
+                    self.show_saved(id, added);
                 }
-                self.flash(format!("Saved “{title}”."));
+                if !told {
+                    self.flash(format!("Saved “{title}”."));
+                }
+                self.settle_import();
+                if next {
+                    self.send_save();
+                }
                 self.changed_here();
+                if let Some(then) = goes {
+                    self.after_discard(then);
+                }
+            }
+            Reply::Stale { editor, now } => self.save_refused(editor, now),
+            Reply::NotSaved { editor, message } => {
+                if let Some(e) = self.editor.as_mut().filter(|e| e.number == editor) {
+                    e.end_save();
+                    self.answered(false);
+                    self.show_edited();
+                }
+                self.unsay_saving();
+                self.show_error(message);
             }
             Reply::OpSaved { item, created, state, tag } => {
                 if let Some(tag) = &tag
@@ -3267,24 +3907,13 @@ impl Passwords {
                 {
                     self.history.record(tag.purpose, tag.name.clone(), change);
                 }
-                let overview = ItemOverview {
-                    id: item.id.clone(),
-                    title: item.title.clone(),
-                    category: item.category,
-                    vault_id: item.vault_id.clone(),
-                    websites: item.websites.clone(),
-                    tags: item.tags.clone(),
-                    created_at: item.created_at,
-                    updated_at: item.updated_at,
-                    state,
-                };
-                self.items.retain(|i| i.id != item.id);
-                self.items.push(overview);
                 let title = item.title.clone();
                 let vault = self.vaults.iter().find(|v| v.id == item.vault_id).map_or_else(String::new, |v| v.title.clone());
-                self.details.insert(item.id.clone(), *item);
-                self.invalidate();
-                self.flash(if created { olo_kit::tr!("op added “{}” to {}.", title, vault) } else { olo_kit::tr!("op changed “{}”.", title) });
+                let told = self.follow_saved(&item);
+                self.list_item(*item, state);
+                if !told {
+                    self.flash(if created { olo_kit::tr!("op added “{}” to {}.", title, vault) } else { olo_kit::tr!("op changed “{}”.", title) });
+                }
                 self.changed_here();
             }
             Reply::BatchDone { message, select, inverse, tag, reveal_vault } => {
@@ -3294,7 +3923,7 @@ impl Passwords {
                 let alive: HashSet<&str> = self.items.iter().map(|i| i.id.as_str()).collect();
                 self.details.retain(|id, _| alive.contains(id.as_str()));
                 self.invalidate();
-                if !select.is_empty() {
+                if !select.is_empty() && !self.draft_is_selected() {
                     if let Some(vault_id) = reveal_vault
                         && !select.iter().any(|id| self.visible().iter().any(|i| &i.id == id))
                     {
@@ -3322,7 +3951,7 @@ impl Passwords {
                     self.keep_selection_listed();
                 }
                 if !message.is_empty() {
-                    self.flash(message);
+                    self.done(message);
                 }
                 self.changed_here();
             }
@@ -3361,16 +3990,14 @@ impl Passwords {
                         self.flash(olo_kit::tr!("Made the vault “{}”.", title));
                     }
                     store::VaultDone::Changed => self.flash(olo_kit::tr!("Saved the vault “{}”.", title)),
-                    store::VaultDone::Deleted { items: 0 } => self.flash(olo_kit::tr!("Deleted the vault “{}”.", title)),
-                    store::VaultDone::Deleted { items: 1 } => self.flash(olo_kit::tr!("Deleted the vault “{}” and its item.", title)),
-                    store::VaultDone::Deleted { items } => self.flash(olo_kit::tr!("Deleted the vault “{}” and its {} items.", title, items)),
+                    store::VaultDone::Deleted { items: 0 } => self.done(olo_kit::tr!("Deleted the vault “{}”.", title)),
+                    store::VaultDone::Deleted { items: 1 } => self.done(olo_kit::tr!("Deleted the vault “{}” and its item.", title)),
+                    store::VaultDone::Deleted { items } => self.done(olo_kit::tr!("Deleted the vault “{}” and its {} items.", title, items)),
                 }
                 self.changed_here();
             }
             Reply::Error(message) => {
-                if self.status.says("Saving…") {
-                    self.status.clear();
-                }
+                self.unsay_saving();
                 self.show_error(message);
             }
             Reply::FileSaved { name } => self.flash(olo_kit::tr!("Saved “{}”.", name)),
@@ -3384,10 +4011,23 @@ impl Passwords {
     /// Once `gone` (listed at `row`) leaves the list, select what took
     /// its place.
     fn after_removal(&mut self, gone: &str, row: Option<usize>) {
+        // (Not a new item's editor, begun while this one was selected.)
+        if self.editor.as_ref().is_some_and(|e| e.item_id() == Some(gone)) {
+            let archived = self.overview(gone).map(|o| o.title.clone());
+            match archived {
+                Some(title) => self.follow_archived(true, &title),
+                None => {
+                    self.part_editor();
+                }
+            }
+            if self.draft_is_selected() {
+                return;
+            }
+        }
         if self.selected.as_deref() != Some(gone) || self.visible().iter().any(|i| i.id == gone) {
             return;
         }
-        self.close_editor();
+        self.revealed.clear();
         let visible = self.visible();
         let next = row.unwrap_or(0).min(visible.len().saturating_sub(1));
         self.selected = visible.get(next).map(|i| i.id.clone());
@@ -3419,21 +4059,29 @@ impl Passwords {
             due.push(self.last_use + Duration::from_secs(self.security.lock_minutes as u64 * 60));
         }
         due.extend(self.status.until());
+        due.extend(self.going.as_ref().map(|(_, by)| *by));
         if self.leaving {
             due.extend(self.secret_until);
         }
         due.into_iter().min()
     }
 
-    /// What's next due has come (the app's looper's timer).
+    /// What's next due has come (the app's looper's timer). In a test it does
+    /// nothing: how fast the computer is would decide what the test sees. One
+    /// that is about a time gives it to [`Self::tick_at`].
     fn tick(&mut self) {
-        self.tick_at(Instant::now());
+        if !cfg!(test) {
+            self.tick_at(Instant::now());
+        }
     }
 
     fn tick_at(&mut self, now: Instant) {
         // Closed with a secret copied: that has left the clipboard now.
         if self.leaving && self.secret_until.is_none_or(|t| now >= t) {
             return self.end();
+        }
+        if let Some((then, _)) = self.going.take_if(|(_, by)| now >= *by) {
+            self.ask_discard(then);
         }
         // (Syncing only when asked: File ▸ Sync Now.)
         let due = self.security.auto_sync && (self.sync_due.is_some_and(|t| now >= t) || self.sync_asked.is_some_and(|t| now >= t + SYNC_EVERY));
@@ -3517,9 +4165,10 @@ impl Passwords {
             .item("Reset Passwords…", "reset")
             .enabled(!self.lock.locked && self.set_up() && !shared)
             .close_quit();
-        let edit = self
-            .history
-            .edit_items(Menu::new("Edit"))
+        // (While an editor is open they would change the item under it: the
+        // steps are kept for when it closes.)
+        let undo = Menu::new("Edit");
+        let edit = if editing { olo_kit::undo::edit_items_named(undo, None, None) } else { self.history.edit_items(undo) }
             .separator()
             .item("Copy Username", "copy:username")
             .key("c")
@@ -3593,30 +4242,30 @@ impl Passwords {
         vec![file, edit, item, view, go]
     }
 
-    /// The item menu, for a right-click on one or more selected items in the list.
+    /// The item menu, for a right-click on one or more selected items in
+    /// the list. With an editor open only its Edit is on, which goes back
+    /// to it (or asks), as only the editor's own buttons are in the pane.
     pub fn item_menu(&self, ids: &[String]) -> Option<Menu> {
         let targets: Vec<ItemOverview> = ids.iter().filter_map(|id| self.overview(id).cloned()).collect();
         if targets.is_empty() {
             return None;
         }
         let shared = on_screen();
+        let editing = self.editor.is_some();
+        let can = !shared && !editing;
         if targets.len() >= 2 {
             let n = targets.len();
             let any_active = targets.iter().any(|t| t.state == ItemState::Active);
             let any_archived = targets.iter().any(|t| t.state == ItemState::Archived);
-            let mut m = Menu::new("Items")
-                .item(olo_kit::words::count(n as u64, "Merge Item…", "Merge {n} Items…"), "merge")
-                .enabled(!shared)
-                .separator()
-                .submenu(self.move_to_submenu(&targets))
-                .enabled(!shared);
+            let mut m =
+                Menu::new("Items").item(olo_kit::words::count(n as u64, "Merge Item…", "Merge {n} Items…"), "merge").enabled(can).separator().submenu(self.move_to_submenu(&targets)).enabled(can);
             if any_archived {
-                m = m.item("Unarchive", "unarchive").enabled(!shared);
+                m = m.item("Unarchive", "unarchive").enabled(can);
             }
             if any_active {
-                m = m.item("Move to Archive", "archive").enabled(!shared);
+                m = m.item("Move to Archive", "archive").enabled(can);
             }
-            m = m.separator().item(olo_kit::words::count(n as u64, "Delete…", "Delete {n} Items…"), "delete").enabled(!shared);
+            m = m.separator().item(olo_kit::words::count(n as u64, "Delete…", "Delete {n} Items…"), "delete").enabled(can);
             return Some(m);
         }
         let o = &targets[0];
@@ -3624,29 +4273,30 @@ impl Passwords {
         // Right-clicking selected it, so its details are on the way;
         // until they arrive the copies stay enabled.
         let details = self.details.get(&o.id);
-        let has = |t: ItemFieldType| details.is_none_or(|d| d.fields.iter().any(|f| f.field_type == t && !f.value.is_empty()));
+        let has = |t: ItemFieldType| !editing && details.is_none_or(|d| d.fields.iter().any(|f| f.field_type == t && !f.value.is_empty()));
         let mut m = Menu::new("Item")
             .item("Copy Username", "copy:username")
-            .enabled(details.is_none_or(|d| d.username().is_some()))
+            .enabled(!editing && details.is_none_or(|d| d.username().is_some()))
             .item("Copy Password", "copy:password")
             .enabled(has(ItemFieldType::Concealed))
             .item("Copy One-Time Password", "copy:otp")
             .enabled(has(ItemFieldType::Totp))
             .item("Copy Reference", "copy:reference")
+            .enabled(!editing)
             .separator()
             .item("Open Website", "open-website")
-            .enabled(!o.websites.is_empty())
+            .enabled(!editing && !o.websites.is_empty())
             .item("Edit", "edit")
             .enabled(!archived && !shared)
             .separator()
             .submenu(self.move_to_submenu(&targets))
-            .enabled(!shared);
+            .enabled(can);
         if archived {
-            m = m.item("Unarchive", "unarchive").enabled(!shared);
+            m = m.item("Unarchive", "unarchive").enabled(can);
         } else {
-            m = m.item("Move to Archive", "archive").enabled(!shared);
+            m = m.item("Move to Archive", "archive").enabled(can);
         }
-        m = m.item("Delete…", "delete").enabled(!shared);
+        m = m.item("Delete…", "delete").enabled(can);
         Some(m)
     }
 
@@ -3654,11 +4304,7 @@ impl Passwords {
         self.last_use = Instant::now();
         match command {
             "quit" | "close" => {
-                if self.editor.as_ref().is_some_and(|e| e.changed()) {
-                    self.ask_discard(Then::Close);
-                } else {
-                    self.quit();
-                }
+                self.close_requested();
             }
             _ if self.lock.locked => {}
             "sync" | "account" | "reset" | "lock" if on_screen() => {}
@@ -3690,6 +4336,7 @@ impl Passwords {
             "delete-vault" => self.confirm_delete_vault(None),
             c if c.starts_with("delete-vault:") => self.confirm_delete_vault(Some(c[13..].to_owned())),
             "undo" | "redo" if on_screen() => self.flash(SHARED_ONLY),
+            "undo" | "redo" if self.editor.is_some() => {}
             "undo" | "redo" => self.undo_redo(command == "redo"),
             c if c.starts_with("copy:") => self.copy_selected(&c[5..]),
             c if c.starts_with("new:") => {
@@ -3763,6 +4410,10 @@ impl Passwords {
                 self.store.send(Job::SaveFile { file, name, to });
                 return;
             }
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<Copied>() {
+            Ok(copied) => return self.copied(*copied),
             Err(m) => m,
         };
         let msg = match msg.downcast::<KeyWork>() {
@@ -4292,8 +4943,11 @@ fn main() {
             search: String::new(),
             revealed: HashSet::new(),
             editor: None,
+            discarding: None,
+            going: None,
             focus_title: false,
             focus_field: None,
+            asked: None,
             main: None,
             generator: None,
             vault_info: None,

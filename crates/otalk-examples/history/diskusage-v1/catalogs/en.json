@@ -1,0 +1,11 @@
+{
+  "collector.label": "Collector",
+  "picker.name": "Volumes",
+  "rescan.label": "Rescan",
+  "start.label": "Scan a Folder…",
+  "stop.label": "Stop",
+  "up.label": "Up",
+  "usage.name": "Folder sizes",
+  "volumes.label": "Volumes",
+  "welcome.content": "Choose what to scan"
+}

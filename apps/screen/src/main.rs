@@ -8,6 +8,7 @@
 mod test_dir;
 
 mod atspi;
+mod choice;
 mod find;
 #[cfg(test)]
 mod hit_tests;

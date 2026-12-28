@@ -59,15 +59,17 @@ pub enum Filter {
     Pins,
     WantsYou,
     AgentsAndJobs,
+    /// Every message: people's, the agents' replies, and those between agents.
+    Messages,
     /// What people did (the person's own too).
     People,
     Archived,
 }
 
-const FILTER_COMMANDS: [&str; 7] = ["activity.all", "activity.files", "activity.pins", "activity.wants", "activity.jobs", "activity.people", "activity.archived"];
+const FILTER_COMMANDS: [&str; 8] = ["activity.all", "activity.files", "activity.pins", "activity.wants", "activity.jobs", "activity.messages", "activity.people", "activity.archived"];
 
 impl Filter {
-    const ALL: [Filter; 7] = [Filter::All, Filter::Files, Filter::Pins, Filter::WantsYou, Filter::AgentsAndJobs, Filter::People, Filter::Archived];
+    const ALL: [Filter; 8] = [Filter::All, Filter::Files, Filter::Pins, Filter::WantsYou, Filter::AgentsAndJobs, Filter::Messages, Filter::People, Filter::Archived];
 
     fn label(self) -> &'static str {
         match self {
@@ -76,6 +78,7 @@ impl Filter {
             Filter::Pins => "Pins",
             Filter::WantsYou => "Wants You",
             Filter::AgentsAndJobs => "Agents & Jobs",
+            Filter::Messages => "Messages",
             Filter::People => "People",
             Filter::Archived => "Archived",
         }
@@ -89,13 +92,14 @@ impl Filter {
             Filter::Pins => Some("pins"),
             Filter::WantsYou => Some("wants-you"),
             Filter::AgentsAndJobs => Some("agents"),
+            Filter::Messages => Some("messages"),
             Filter::People => Some("people"),
             Filter::Archived => Some("archived"),
         }
     }
 
     /// The choice a search's `kind:` makes of `kinds` and the archived, where it makes one
-    /// of the seven (`kind:files,pins` makes none).
+    /// of them (`kind:files,pins` makes none).
     fn of(kinds: &[ActivityKind], archived: bool) -> Option<Filter> {
         // (In any order: `kind:jobs,agents` is Agents & Jobs.)
         let same = |of: Vec<ActivityKind>| of.len() == kinds.len() && of.iter().all(|k| kinds.contains(k));
@@ -110,8 +114,15 @@ impl Filter {
             Filter::Pins => vec![ActivityKind::Pin],
             Filter::WantsYou => vec![ActivityKind::WantsYou],
             Filter::AgentsAndJobs => vec![ActivityKind::Agent, ActivityKind::Job],
+            Filter::Messages => vec![ActivityKind::Message],
             Filter::People => vec![ActivityKind::People],
         }
+    }
+
+    /// Those a host has whose daemon says `status`: an older one keeps no messages.
+    fn of_host(status: Option<&DaemonStatus>) -> impl Iterator<Item = Filter> {
+        let replies = status.is_some_and(|s| s.replies);
+        Filter::ALL.into_iter().filter(move |f| *f != Filter::Messages || replies)
     }
 }
 
@@ -174,6 +185,8 @@ pub struct ActivityPane {
     opening: Vec<Weak<Opening>>,
     /// An item to select once it is listed (a note pressed).
     pub want: Option<u64>,
+    /// The next list goes on till the item wanted is in it, however far down it is.
+    seek: bool,
     /// Remove File… asked of these files (their ids), waiting for the person's word.
     pub confirm: Option<Vec<String>>,
     pub saving: Option<Saving>,
@@ -256,6 +269,7 @@ impl ActivityPane {
             marked: 0,
             opening: Vec::new(),
             want: None,
+            seek: false,
             confirm: None,
             saving: None,
             save_check: None,
@@ -963,6 +977,7 @@ fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::Acti
             ActivityKind::Agent => tr!("{} stopped running", who),
             ActivityKind::Job => tr!("A job ended").to_owned(),
             ActivityKind::People => tr!("{} did something", who),
+            ActivityKind::Message => tr!("{} sent a message", who),
             ActivityKind::Unknown => return None,
         },
         W::PortForwarded { port, person } => tr!("{} forwarded port {} for {}.", who, port, person),
@@ -970,8 +985,9 @@ fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::Acti
         W::PortStopped { port, person } => tr!("{} stopped forwarding port {} for {}.", who, port, person),
         W::Pressed { action, title } => tr!("{} pressed “{}” on the pin “{}”", who, action, title),
         W::Command { handle, text } => tr!("{} gave {} its own command: {}", who, handle, text),
-        W::Message { handle, text } if text.is_empty() => tr!("{} sent {} a message", who, handle),
-        W::Message { handle, text } => tr!("{} told {}: {}", who, handle, text),
+        W::Message { handle: to, text } | W::Replied { to, text } if text.is_empty() => tr!("{} sent {} a message", who, to),
+        W::Message { handle, text } => tr!("{} wrote to {}: {}", who, handle, crate::message_words::first_words(text)),
+        W::Replied { to, text } => tr!("{} replied to {}: {}", who, to, crate::message_words::first_words(text)),
         W::AccountHold { hold } => crate::account_hold_line(hold),
         W::Account { program, step } => account_line(*program, *step, who),
         W::Started { handle } => tr!("{} started {}", who, handle),
@@ -1270,8 +1286,8 @@ impl ArmadaApp {
         let shown = self.activity_shown();
         let chosen = Filter::of(&shown.kinds, shown.archived);
         let mut menu = Menu::new("Show");
-        for (filter, command) in Filter::ALL.into_iter().zip(FILTER_COMMANDS) {
-            menu = menu.item(filter.label(), command).checked(chosen == Some(filter)).enabled(!a.older);
+        for filter in Filter::of_host(self.status.as_ref()) {
+            menu = menu.item(filter.label(), FILTER_COMMANDS[filter as usize]).checked(chosen == Some(filter)).enabled(!a.older);
         }
         menu
     }
@@ -1305,7 +1321,7 @@ impl ArmadaApp {
         // (Read or unread: Mark as Read where any of them is drawn new; else Mark as Unread,
         // of those that aren't what people did.)
         let new = chosen.iter().any(|i| !i.archived && self.activity_drawn_new(i));
-        let unreadable = chosen.iter().any(|i| !i.archived && !is_persons(i));
+        let unreadable = chosen.iter().any(|i| !i.archived && !for_the_record(i));
         let status = self.status.as_ref();
         let marks = status.is_some_and(|s| s.activity_unread);
         let refers = status.is_some_and(|s| s.activity_show);
@@ -1557,7 +1573,8 @@ impl ArmadaApp {
             (true, false) => page_after(&self.activity.items, false),
         };
         // (A sort just chosen: the list asked on till the row it follows is in it.)
-        let reach = self.activity.resort.flatten().filter(|_| !past);
+        // (And one wanted from further down, a message of a conversation: asked on till it is.)
+        let reach = self.activity.resort.flatten().or(self.activity.want.filter(|_| self.activity.seek)).filter(|_| !past);
         let older = !self.status.as_ref().is_some_and(|s| s.activity);
         // (The whole list's counts, for the filters and the heading, with a first page, from
         // a host that has them.)
@@ -1641,6 +1658,7 @@ impl ArmadaApp {
             tree_id: ev.tree_id.clone(),
             tab: MainTab::Pins,
             also: Some((MainTab::Activity, None)),
+            agent: None,
             item_id: name.to_owned(),
             from: ev.handle.clone().unwrap_or_default(),
             title: ev.summary.clone(),
@@ -1667,9 +1685,13 @@ impl ArmadaApp {
         }
         let translate = olo_kit::words::current().code != "en";
         for item in page.items.iter_mut().chain(&mut page.news) {
-            // Account rows also need the local reset time in English.
-            let account = matches!(item.wording.as_deref(), Some(olo_armada_proto::activity::ActivityWording::Account { .. }));
-            if (translate || account) && let Some(line) = translated_activity(item) {
+            // (In English too: an account's row has its reset in local time, and a message's
+            // its words with none of their Markdown marks.)
+            use olo_armada_proto::activity::ActivityWording as W;
+            let ours = matches!(item.wording.as_deref(), Some(W::Account { .. } | W::Message { .. } | W::Replied { .. }));
+            if (translate || ours)
+                && let Some(line) = translated_activity(item)
+            {
                 item.line = line;
                 continue;
             }
@@ -1705,6 +1727,10 @@ impl ArmadaApp {
         pane.more = page.more;
         pane.unseen = page.unseen;
         let was_listed = std::mem::replace(&mut pane.listed, true);
+        if page.newest > pane.newest {
+            // (A conversation may have grown: read again, the one in the preview shown till then.)
+            pane.preview.forget_threads();
+        }
         pane.newest = pane.newest.max(page.newest);
         // (What came since the last list, unseen, of every kind whatever the filter shows:
         // said. Not the first list of a tree: what waited for the person is the tab's count,
@@ -1717,6 +1743,9 @@ impl ArmadaApp {
             pane.want = None;
             self.activity_select(seq, cx);
         }
+        if std::mem::take(&mut self.activity.seek) && self.activity.want.take().is_some() {
+            self.toast = Some((olo_kit::tr!("That message is archived, or the host no longer has it.").to_owned(), true));
+        }
         let (host, tree) = (self.activity.host.clone(), self.activity.tree_id.clone().unwrap_or_default());
         let project = self.trees.iter().find(|t| t.tree_id == tree).map_or_else(|| tree.clone(), |t| crate::projects::name(t).to_owned());
         for item in fresh.into_iter().rev() {
@@ -1728,11 +1757,35 @@ impl ArmadaApp {
                 ActivityTarget::Decision { .. } => Some((MainTab::Board, None)),
                 _ => None,
             };
+            // (A reply to the person, pressed, shows its agent with the messages open at it.)
+            if item.kind == ActivityKind::Message
+                && let (ActivityTarget::Agent { handle }, Some(message)) = (&item.target, &item.message)
+            {
+                let words = match item.wording.as_deref() {
+                    Some(olo_armada_proto::activity::ActivityWording::Replied { text, .. }) => text.clone(),
+                    _ => item.line.clone(),
+                };
+                let arrival = Arrival {
+                    host: host.clone(),
+                    tree_id: tree.clone(),
+                    tab: MainTab::Agent,
+                    also: Some((MainTab::Activity, None)),
+                    agent: Some(handle.clone()),
+                    item_id: message.clone(),
+                    from: handle.clone(),
+                    title: olo_kit::tr!("{} replied", handle),
+                    body: crate::message_words::first_words(&words),
+                    asks: false,
+                };
+                self.arrived(arrival, many_replies, cx);
+                continue;
+            }
             let mut arrival = Arrival {
                 host: host.clone(),
                 tree_id: tree.clone(),
                 tab: MainTab::Activity,
                 also,
+                agent: None,
                 item_id: item.seq.to_string(),
                 from: item.by.clone().unwrap_or_default(),
                 title: item.line.clone(),
@@ -1762,6 +1815,39 @@ impl ArmadaApp {
         self.refresh_activity_paths(false, cx);
         self.activity_seen(cx);
         self.pins_new(page.pins_new, cx);
+        self.replies_came(page.replies_new, cx);
+    }
+
+    /// Activity shown under Messages, message event `seq` selected in it where given.
+    pub(crate) fn activity_messages(&mut self, seq: Option<u64>, cx: &mut Cx<Self>) {
+        self.message(Msg::SelectTab(MainTab::Activity.index()), cx);
+        let query = query_of(Filter::Messages);
+        let listed = |pane: &ActivityPane| seq.is_none_or(|seq| pane.items.iter().any(|i| i.seq == seq));
+        if self.activity.query == query && listed(&self.activity) {
+            if let Some(seq) = seq {
+                self.activity_select(seq, cx);
+            }
+            return;
+        }
+        (self.activity.want, self.activity.seek) = (seq, seq.is_some());
+        if self.activity.query != query {
+            self.activity_search_for(query, cx);
+        } else {
+            self.navigation.cancel_visit();
+            self.activity.wanted += 1;
+            self.activity_ask(false, cx);
+        }
+    }
+
+    /// A message of the conversation in the preview pressed: selected in the list, which goes
+    /// to Messages where it leaves that one out.
+    pub(crate) fn activity_choose_message(&mut self, seq: u64, cx: &mut Cx<Self>) {
+        if self.activity.items.iter().any(|i| i.seq == seq) {
+            self.navigation.cancel_visit();
+            self.activity_select(seq, cx);
+        } else {
+            self.activity_messages(Some(seq), cx);
+        }
     }
 
     /// The tab in front, in the window the person is using: what it lists is seen now,
@@ -1799,6 +1885,22 @@ impl ArmadaApp {
             self.activity_mark_seen(seqs, to, None, under_way, cx);
         }
         self.arrivals_seen(MainTab::Activity, cx);
+    }
+
+    /// The replies of events `seqs` seen in their agent's messages: seen here too, at once.
+    /// (One not listed is off the count as the host hears of it: [`Self::activity_seen_there`].)
+    pub(crate) fn activity_replies_seen(&mut self, seqs: &[u64]) {
+        let mut gone = 0;
+        for item in self.activity.items.iter_mut().filter(|i| !i.kept_unread && i.seqs.iter().any(|seq| seqs.contains(seq))) {
+            gone += u32::from(counted(item));
+            item.seen = true;
+        }
+        self.activity.unseen = self.activity.unseen.saturating_sub(gone);
+    }
+
+    /// The host has heard so: its list and its count are asked for again.
+    pub(crate) fn activity_seen_there(&mut self, cx: &mut Cx<Self>) {
+        self.activity_ask(false, cx);
     }
 
     /// The tab left: its items are no longer drawn new.
@@ -2229,6 +2331,18 @@ impl ArmadaApp {
             this.sync_terminal_for_selected(cx);
             this.message(Msg::SelectTab(MainTab::Agent.index()), cx);
         };
+        // (A message with a person at one end is among its agent's: shown there. Its agent
+        // removed, the preview has all there is of it.)
+        if let (Some(message), ActivityTarget::Agent { handle }) = (&item.message, &item.target)
+            && self.replies_kept()
+        {
+            if self.activity.preview.is_gone(message, self.activity.tree_id.as_deref().unwrap_or_default(), handle, cx) {
+                return;
+            }
+            if !item.between_agents {
+                return self.show_message(handle.clone(), message.clone(), cx);
+            }
+        }
         match item.target {
             ActivityTarget::File { item_id } => self.check_activity_files(FileAction::OpenRow, vec![(item_id, item.file)], cx),
             ActivityTarget::Pin { name } => {
@@ -2571,7 +2685,7 @@ impl ArmadaApp {
     /// people did is never kept unread). Kept unread, an item stays new, and counted, till
     /// the person reads it, opens it or archives it.
     fn activity_mark_read(&mut self, read: bool, cx: &mut Cx<Self>) {
-        let chosen: Vec<u64> = self.activity_chosen().iter().filter(|i| !i.archived && (read || !is_persons(i))).map(|i| i.seq).collect();
+        let chosen: Vec<u64> = self.activity_chosen().iter().filter(|i| !i.archived && (read || !for_the_record(i))).map(|i| i.seq).collect();
         if read {
             self.activity_mark_items_read(&chosen, cx);
             return;
@@ -2802,7 +2916,7 @@ impl ArmadaApp {
                 }
                 "icon" => {
                     let at = style::snap_centred(g, cell.bounds.center(), 16.0, 16.0);
-                    olo_kit::icons::paint_grey(g, at, kind_icon(item.kind));
+                    olo_kit::icons::paint_grey(g, at, icon_of(item));
                 }
                 "What" => {
                     let weight = if new { FontWeight::BOLD } else { FontWeight::NORMAL };
@@ -3051,7 +3165,7 @@ impl ArmadaApp {
         let counts = self.activity.counts.as_ref();
         let of = |kinds: &[ActivityKind]| counts.map(|c| c.kinds.iter().filter(|(k, _)| kinds.contains(k)).map(|(_, n)| *n as usize).sum());
         let mut kind = Facet::new("kind", tr("Kind")).any(tr("All Kinds")).multiple();
-        for filter in &Filter::ALL[1..6] {
+        for filter in Filter::of_host(self.status.as_ref()).filter(|f| !matches!(f, Filter::All | Filter::Archived)) {
             kind = kind.value(filter.kind_word().unwrap_or_default(), tr(filter.label()), of(&filter.kinds()));
         }
         kind = kind.value("archived", tr("Archived"), counts.map(|c| c.archived as usize));
@@ -3099,15 +3213,20 @@ fn slate(p: &olo_theme::Palette) -> olo_theme::Rgba {
     if p.mode == olo_theme::ThemeMode::Dark { [0x8C, 0x9D, 0xB3, 0xFF] } else { [0x5E, 0x6E, 0x84, 0xFF] }
 }
 
-/// The icon of an item's kind, drawn small and grey in the list.
-fn kind_icon(kind: ActivityKind) -> &'static str {
-    match kind {
+/// The icon of an item's kind, drawn small and grey in the list: a message's tells a reply.
+fn icon_of(item: &ActivityItem) -> &'static str {
+    if item.message.is_some() {
+        let reply = matches!(item.wording.as_deref(), Some(olo_armada_proto::activity::ActivityWording::Replied { .. }));
+        return if reply { "message-reply" } else { "message" };
+    }
+    match item.kind {
         ActivityKind::File => "document",
         ActivityKind::Pin => "page-view",
         ActivityKind::WantsYou => "notifications",
         ActivityKind::Agent => "terminal",
         ActivityKind::Job => "process",
         ActivityKind::People => "people",
+        ActivityKind::Message => "message",
         ActivityKind::Unknown => "notifications",
     }
 }
@@ -3121,6 +3240,12 @@ fn who_of(item: &ActivityItem) -> Option<&str> {
 /// Whether an item is a person's doing, shown under Who by their mark and name.
 fn is_persons(item: &ActivityItem) -> bool {
     item.by.is_none() && item.person.is_some()
+}
+
+/// Whether an item is listed for the record alone and never becomes unread: what people did,
+/// and a message that isn't a reply to the person.
+fn for_the_record(item: &ActivityItem) -> bool {
+    is_persons(item) || (item.kind == ActivityKind::Message && item.uncounted)
 }
 
 /// The room a person's mark takes under Who, before their name: the mark, inset as the
@@ -3185,6 +3310,8 @@ fn files_alone(files: Vec<Delivery>, shown: &Shown) -> ActivityPage {
                 kept_unread: false,
                 counted_to: None,
                 uncounted: false,
+                message: None,
+                between_agents: false,
                 file: Some(f),
             }
         })
@@ -3302,13 +3429,20 @@ pub(super) fn visit_page(conn: &ArmadaConn, tree_id: String, shown: Shown, fresh
     }
 }
 
-/// What a note of several new items says.
 /// A note of several of Agent Pins' (pinned, changed, asking): how many, and from whom.
 fn many_pins(arrivals: &[Arrival]) -> (String, String) {
     let (_, body) = many_new(arrivals);
     (olo_kit::words::count(arrivals.len() as u64, "1 new item on Agent Pins", "{n} new items on Agent Pins"), body)
 }
 
+/// A note of several replies of one agent: how many, and the first one's words, which a press
+/// shows.
+fn many_replies(arrivals: &[Arrival]) -> (String, String) {
+    let handle = arrivals[0].from.as_str();
+    (olo_kit::words::fill(&olo_kit::words::count(arrivals.len() as u64, "{} sent 1 reply", "{} sent {n} replies"), &[&handle]), arrivals[0].body.clone())
+}
+
+/// A note of several new items.
 fn many_new(arrivals: &[Arrival]) -> (String, String) {
     let mut from: Vec<&str> = Vec::new();
     for a in arrivals {
@@ -3351,7 +3485,8 @@ pub(crate) mod tests {
             ("dana pressed “Send” on the pin “Notes”", W::Pressed { action: "Send".into(), title: "Notes".into() }),
             ("dana gave studio its own command: check", W::Command { handle: agent(), text: "check".into() }),
             ("dana sent studio a message", W::Message { handle: agent(), text: String::new() }),
-            ("dana told studio: start", W::Message { handle: agent(), text: "start".into() }),
+            ("dana wrote to studio: start", W::Message { handle: agent(), text: "start".into() }),
+            ("dana replied to studio: start", W::Replied { to: agent(), text: "start".into() }),
             ("dana started studio", W::Started { handle: agent() }),
             ("dana paused studio", W::Paused { handle: agent() }),
             ("dana asked studio to wind down and save its work", W::WindDown { handle: agent() }),
@@ -3485,6 +3620,8 @@ pub(crate) mod tests {
             kept_unread: false,
             counted_to: None,
             uncounted: false,
+            message: None,
+            between_agents: false,
             file: None,
         }
     }
@@ -3543,7 +3680,7 @@ pub(crate) mod tests {
         }))
     }
 
-    /// Whether a test's host holds the searches it is asked, till the test lets them go.
+    /// Whether the test host delays a reply until the test lets it go.
     pub(crate) type Held = Arc<(Mutex<bool>, std::sync::Condvar)>;
 
     pub(crate) fn hold(held: &Held, holds: bool) {
@@ -3562,11 +3699,11 @@ pub(crate) mod tests {
         drop(held.1.wait_while(held.0.lock().unwrap(), |holds| *holds).unwrap());
     }
 
-    /// [`marking_window`], a search answered from the items as they are once `held` lets it go.
+    /// [`marking_window`] with a way to delay searches and Mark as Read.
     fn marking_window_held(name: &str, items: Vec<ActivityItem>, held: Held) -> (olo_kit::WindowHandle<ArmadaApp>, std::sync::mpsc::Receiver<Request>, crate::test_dir::TestDir) {
         let host = Mutex::new(items);
         window_on_host(name, move |request| {
-            if matches!(request, Request::ActivitySearch { .. }) {
+            if matches!(request, Request::ActivitySearch { .. } | Request::ActivityMark { unread: Some(false), archived: None, .. }) {
                 let_go(&held);
             }
             Ok(activity_answer(request, &mut host.lock().unwrap()).unwrap_or(ResponseData::Ok))
@@ -3843,7 +3980,7 @@ pub(crate) mod tests {
         ask(&window, |_, cx| cx.headless_active(true));
         assert_eq!(next_mark(&asked), (vec![5, 4, 3], Some(true), None));
         hold(&held, false);
-        assert_eq!(rows_new(&window, "the answer asked for before the look"), new);
+        assert_eq!(rows_settled(&window, "the answer asked for before the look"), new);
         ask(&window, |app, cx| app.activity_ask(false, cx));
         assert_eq!(rows_new(&window, "the list asked again"), new);
         for seen in ["is:seen", "-is:new"] {
@@ -3852,14 +3989,18 @@ pub(crate) mod tests {
         }
         ask(&window, |app, cx| app.activity_search_for("is:new".into(), cx));
         assert_eq!(rows_new(&window, "what is new, after another search"), new);
+        // Ask again while the window still awaits the reply to Mark as Read.
+        hold(&held, true);
         ask(&window, |app, cx| {
             app.activity_select(4, cx);
             app.command("activity.read", cx);
         });
-        assert_eq!(next_mark(&asked), (vec![4], Some(true), Some(false)));
-        assert_eq!(rows_new(&window, "the row read"), vec![(5, true), (4, false), (3, true), (2, true)]);
+        let read = rows_new(&window, "the row read");
         ask(&window, |app, cx| app.activity_ask(false, cx));
-        assert_eq!(rows_new(&window, "the list without it"), vec![(5, true), (3, true), (2, true)]);
+        hold(&held, false);
+        assert_eq!(next_mark(&asked), (vec![4], Some(true), Some(false)));
+        assert_eq!(read, vec![(5, true), (4, false), (3, true), (2, true)]);
+        assert_eq!(rows_settled(&window, "the list without it"), vec![(5, true), (3, true), (2, true)]);
         for tab in [MainTab::Board, MainTab::Activity] {
             ask(&window, move |app, cx| app.message(Msg::SelectTab(tab.index()), cx));
         }

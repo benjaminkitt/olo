@@ -1,0 +1,304 @@
+#!/usr/bin/python3
+"""Measure native file changes and Hours with one and 24 layers on release builds."""
+
+import argparse
+import collections
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import runpy
+import selectors
+import subprocess
+import tempfile
+import time
+
+# otalk-cost pins the pilot to the release profile before loading Session.
+cost = runpy.run_path(str(Path(__file__).with_name("otalk-cost")))
+Session = cost["Session"]
+program = cost["dev"]["PROGRAM"]
+clock = cost["clock"]
+percentiles = cost["percentiles"]
+
+
+def write(path, value):
+    path.write_text(json.dumps(value, indent=2) + "\n")
+
+
+def check(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def idle(pid, seconds, session=None):
+    # Count only the process we launched and its descendants. The session,
+    # compositor, driver and other apps are outside this sample.
+    def sample():
+        result = cost["sample_processes"](pid)
+        check(pid in result, "The workload stopped during the idle sample.")
+        for child, row in result.items():
+            proc = Path(f"/proc/{child}")
+            stat = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+            row["start_tick"] = int(stat[19])
+            # A retiring worker takes its old context-switch total with it.
+            # Match thread IDs and start ticks before taking differences.
+            row.pop("switches")
+            row["threads"] = {}
+            for task in (proc / "task").iterdir():
+                try:
+                    born = (task / "stat").read_text().rsplit(")", 1)[1].split()[19]
+                    status = (task / "status").read_text().splitlines()
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+                counts = [int(line.split()[-1]) for line in status
+                          if line.partition(":")[0] in ("voluntary_ctxt_switches", "nonvoluntary_ctxt_switches")]
+                check(len(counts) == 2, "Missing thread context counters.")
+                row["threads"][f"{task.name}:{born}"] = sum(counts)
+        return result
+
+    if session:
+        # Olo retires unused pool threads after ten seconds.
+        time.sleep(11)
+        session.menu(frames=True)
+    before = sample()
+    start = clock()
+    time.sleep(seconds)
+    stop = clock()
+    after = sample()
+    frames = session.menu(frames=True) if session else []
+    check({p: row["start_tick"] for p, row in before.items()} ==
+          {p: row["start_tick"] for p, row in after.items()}, "The process tree changed while idle.")
+    ticks = sum(after[p]["ticks"] - before[p]["ticks"] for p in before)
+    started = ended = switches = 0
+    for p in before:
+        old, new = before[p]["threads"], after[p]["threads"]
+        started += len(new.keys() - old.keys())
+        ended += len(old.keys() - new.keys())
+        switches += sum(new[t] - old[t] for t in old.keys() & new.keys())
+    return {"from_us": start, "to_us": stop, "ticks_per_second": os.sysconf("SC_CLK_TCK"),
+            "cpu_ticks": ticks, "context_switches": switches if not (started or ended) else None,
+            "retained_thread_switches": switches, "threads_started": started, "threads_ended": ended,
+            "frames": sum(w["frames"] for w in frames) if session else None,
+            "before": before, "after": after}
+
+
+def files(session, binary, count, changed, args):
+    # The example sends one line after its last file change and render.
+    # It blocks on standard input while we measure the idle process.
+    command = [binary, str(count), str(changed), str(args.samples)]
+    with subprocess.Popen(command, cwd=session.scratch, env=session.env, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        try:
+            with selectors.DefaultSelector() as ready:
+                ready.register(child.stdout, selectors.EVENT_READ)
+                check(ready.select(60 + args.samples), "The Files provider did not finish.")
+            first = child.stdout.readline()
+            if not first:
+                raise RuntimeError(child.communicate(timeout=5)[1].decode()[-2000:])
+            result = json.loads(first)
+            rows = result.pop("rows")
+            write(session.out / "rows.json", rows)
+            check((result["files"], result["changed"]) == (count, changed),
+                  "The Files provider opened a different sample.")
+            quiet = idle(child.pid, args.idle)
+            data, errors = child.communicate(b"stop\n", timeout=10)
+        finally:
+            if child.poll() is None:
+                child.kill()
+    write(session.out / "idle.json", quiet)
+    check(child.returncode == 0 and not data, f"Files failed. {errors.decode()[-2000:]}")
+    check([r["index"] for r in rows] == list(range(args.samples)), "Some file bursts are missing.")
+    result = {**result, "idle": quiet,
+              "timings": {k: percentiles(r[k] for r in rows)
+                          for k in ("write_us", "sync_us", "render_us", "total_us", "name_sync_us")},
+              **{k: sum(r[k] for r in rows) for k in ("syncs", "tail_syncs", "renders", "name_notifications", "full_scans")}}
+    check(all(r["renders"] >= 1 for r in rows) and not result["name_notifications"],
+          "A file burst refreshed the wrong projection.")
+    return result
+
+
+def band(hour, advance=0):
+    # Each layer handles a disjoint range. Only one badge is visible for
+    # the four Atlas entries. Edits move its lower bound one minute at a time.
+    lower = hour * 60 + advance
+    upper = (hour + 1) * 60
+    rule = f"hours.band{hour}"
+    layer = {"id": f"band-{hour}", "name": f"Week over {lower} minutes", "app": "hours",
+             "origin": "local", "version": 1, "host": [1, 1], "base": [3, 4]}
+    return f'''// @layer {json.dumps(layer)}
+// @after summary
+let minutes{hour} = rows.sum(of: row => row.minutes)
+if minutes{hour} >= {lower} && minutes{hour} < {upper} && !rows.is_empty {{
+    Text("{{minutes{hour} - {lower}}} min over", name: "Time over threshold", id: "band-{hour}") for line {rule}
+}}
+// @spec
+- Show the minutes over {lower} until this week reaches {upper} minutes. {{{rule}}}
+// @checks
+check {rule} "Show five minutes over {lower}." {{
+    logTime("Dock", "2026-12-21 00:00", "2026-12-21 {hour:02}:{advance+5:02}")
+    expect screen.text("Time over threshold") == "5 min over"
+}}
+'''
+
+
+def frame_marks(session):
+    frames = session.menu(frames=True)
+    check(len(frames) == 1, "Expected a single Hours window.")
+    window = frames[0]
+    marks = window["marks"]
+    check(window["frames"] == len(marks) and marks, "The window trace lost frame samples.")
+    return marks, window["adapter"]
+
+
+def layers(session, count, args):
+    session.cli("init", "atlas")
+    change = session.scratch / "band.otalk"
+    hours = [6] if count == 1 else [6] + [h for h in range(24) if h != 6]
+    for hour in hours:
+        change.write_text(band(hour))
+        session.cli("layer", "hours", "add", change)
+    status = session.cli("status", "hours")
+    expected = [f"band-{h}" for h in hours]
+    check(status["layers"] == expected and not status["disabled"], "The requested layers are not all enabled.")
+    try:
+        session.kit("start", "2560x1600", "--owner", os.getpid())
+        rates = cost["refresh"](session, 120)
+        session.pid = int(session.kit("run", "otalk", "--profile", session.profile, "open",
+                                      "hours", "--timings").split()[-1])
+        timing = session.profile / "hours" / "timings"
+        first = cost["presentation"](timing / "window-1.json", status["revision"])
+        check(first["status"] == "presented", "Hours did not present its first frame.")
+        def verify(advance):
+            def current(nodes):
+                return [n.get("value") for n in nodes if n.get("name") == "Time over threshold"] == [f"{45 - advance} min over"]
+            _, nodes = session.wait(current)
+            check(any(n.get("name") == "Week total" and n.get("value") == "6 h 45" for n in nodes),
+                  "The time log changed during the test.")
+            return len(nodes)
+
+        def invoke(command):
+            reply = session.menu(invoke=f"otalk:{command}")
+            check(reply.get("ok"), f"Hours declined {command}.")
+
+        # Confirm both commands changed the visible week before timing them.
+        controls = verify(0)
+        invoke("previous-week")
+        session.wait(lambda nodes: any(n.get("name") == "Week total" and n.get("value") == "0 h 00" for n in nodes))
+        invoke("next-week")
+        check(verify(0) == controls, "Hours did not return to the original week.")
+        time.sleep(1)
+        session.menu(frames=True)
+        start = clock()
+        for _ in range(args.samples):
+            for command in ("previous-week", "next-week"):
+                invoke(command)
+        verify(0)
+        time.sleep(.4)
+        end = clock()
+        marks, adapter = frame_marks(session)
+        write(session.out / "frames.json", marks)
+        samples = []
+        for index in range(1, args.samples + 1):
+            change.write_text(band(6, index))
+            began, response, _ = cost["measure"](session, change, False)
+            receipt = response["receipt"]
+            check(receipt["layers"] == expected and not receipt["disabled"], "The edit changed another layer.")
+            mark = cost["presentation"](timing / "window-1.json", receipt["revision"])
+            edit, rows = cost["classify"](index, response, began, [mark], [], False)
+            samples.extend(rows)
+            write(session.out / "edits.json", samples)
+            check(edit["status"] == "measured", f"No presented frame for edit {index}.")
+            check(verify(index) == controls, "The visible controls changed during an edit.")
+        quiet = idle(session.pid, args.idle, session)
+        trace = (timing / "jobs-1.jsonl").read_bytes()
+        (session.out / "jobs.jsonl").write_bytes(trace)
+        jobs = [json.loads(line) for line in trace.splitlines()]
+        check([j["sequence"] for j in jobs] == list(range(1, len(jobs)+1)) and all(j["success"] for j in jobs),
+              "The worker trace has a missing or failed turn.")
+        actions = [j for j in jobs if start <= j["dispatched_us"] < end]
+        weeks = [j for j in actions if j["kind"] == "action"]
+        check(len(weeks) == args.samples * 2, "Missing week transitions.")
+        quiet["worker_turns"] = sum(quiet["from_us"] <= j["dispatched_us"] < quiet["to_us"] for j in jobs)
+        write(session.out / "idle.json", quiet)
+        return {"layers": count, "controls": controls, "entries": 4, "refresh_millihertz": rates, "idle": quiet,
+                "turns": dict(collections.Counter(j["kind"] for j in actions)),
+                "week": {k: percentiles(j[k] for j in weeks) for k in ("operation_us", "render_us", "total_us")},
+                "adapter": adapter, "frames": percentiles(m["us"] for m in marks),
+                "layout_paint": percentiles(m["ui_us"] for m in marks),
+                "submit": percentiles(m["submit_us"] for m in marks),
+                "over_120hz": sum(m["us"] > 1_000_000 / 120 for m in marks),
+                "edits_at_least_100ms": sum(s["total_us"] >= 100_000 for s in samples),
+                "edit": {k: percentiles(j[k] for j in samples)
+                         for k in ("compile_us", "check_us", "activation_us", "total_us")}}
+    finally:
+        session.kit("stop")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        "Build the release desktop as for otalk-cost. Build the native example with "
+        "jato dev build --release -p otalk-providers --example burst. "
+        "If the example is in a separate target, pass its executable path with --provider."))
+    parser.add_argument("--samples", type=int, default=20)
+    parser.add_argument("--idle", type=int, default=5, help="seconds without input in each case")
+    parser.add_argument("--part", choices=("all", "files", "layers"), default="all")
+    parser.add_argument("--provider", type=Path, default=program.parent / "examples/burst",
+                        help="path to release/examples/burst if built in a separate target")
+    parser.add_argument("--out", type=Path, help="new report directory")
+    args = parser.parse_args()
+    if not 1 <= args.samples <= 44 or args.idle < 1:
+        parser.error("Choose 1 to 44 samples and at least one idle second.")
+    out = args.out or Path(tempfile.mkdtemp(prefix="otalk-burst-", dir="/var/tmp"))
+    if args.out:
+        out.mkdir(mode=0o700)
+    print(f"Recording in {out}", flush=True)
+    report = {"profile": "release", "architecture": platform.machine(), "os": platform.release(),
+              "cpu": next((line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
+                           if line.startswith("model name")), platform.processor()),
+              "samples_per_case": args.samples, "runs": {}, "failures": {}}
+    cases = []
+    binaries = []
+    if args.part != "layers":
+        provider = args.provider.resolve()
+        check(provider.parts[-3:] == ("release", "examples", "burst"), "Use the release example.")
+        binaries.append(provider)
+        for size in (128, 2048):
+            for changed in (1, 64):
+                cases.append((f"files-{size}-{changed}", files, provider, size, changed))
+    if args.part != "files":
+        binaries.extend(program.parent / name for name in ("otalk", "olo-app-server", "olo-fakesound"))
+        for count in (1, 24):
+            cases.append((f"layers-{count}", layers, count))
+    def hashes():
+        digests = {}
+        for path in binaries:
+            with path.open("rb") as f:
+                digests[path.name] = hashlib.file_digest(f, "sha256").hexdigest()
+        return digests
+
+    report["binaries"] = hashes()
+    for name, run, *params in cases:
+        folder = out / name
+        folder.mkdir()
+        try:
+            with tempfile.TemporaryDirectory(prefix="otb-", dir=os.environ.get("OTWORK", "/var/tmp")) as scratch:
+                result = run(Session(Path(scratch), folder), *params, args)
+            report["runs"][name] = result
+            quiet = result["idle"]
+            check(not quiet["frames"] and not quiet.get("worker_turns"), "An idle window kept rendering or processing work.")
+            if name == "layers-24" and "layers-1" in report["runs"]:
+                check(result["controls"] == report["runs"]["layers-1"]["controls"],
+                      "The cases drew different numbers of controls.")
+            print(name, "complete", flush=True)
+        except (RuntimeError, TimeoutError, OSError, ValueError, subprocess.SubprocessError) as error:
+            report["failures"][name] = str(error)
+            print(name, error, flush=True)
+        write(out / "summary.json", report)
+    check(hashes() == report["binaries"], "The release binaries changed during measurement.")
+    if report["failures"]:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

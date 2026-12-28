@@ -386,6 +386,9 @@ mod tests {
         assert!(again.apps[0].put_off() && again.apps[0].id == 103);
         assert!(again.update(&[badge("olo-slack", 4, true)], 2100, name, &mut id));
         assert!(!again.apps[0].put_off());
+        // Finish the last save before the test folder goes away.
+        olo_kit::store::flush();
+        assert_eq!(WaitingApps::load(Some(path)).remembered, again.apps);
     }
 }
 

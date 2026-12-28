@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Upkeep's steel toolbox and service tag. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round}</style>
+<defs>
+<radialGradient id="shadow"><stop offset="0" stop-opacity=".42"/><stop offset=".6" stop-opacity=".26"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<linearGradient id="end" x2=".2" y2="1"><stop stop-color="#b21920"/><stop offset="1" stop-color="#800a12"/></linearGradient>
+<linearGradient id="front" x2=".73" y2="1"><stop stop-color="#ef3129"/><stop offset="1" stop-color="#bd1117"/></linearGradient>
+<linearGradient id="slope" x2=".32" y2="1"><stop stop-color="#ff6758"/><stop offset="1" stop-color="#ea3327"/></linearGradient>
+<linearGradient id="top" x2=".6" y2="1"><stop stop-color="#ffac94"/><stop offset="1" stop-color="#ff7661"/></linearGradient>
+<linearGradient id="silver" x2=".28" y2="1"><stop stop-color="#ffffff"/><stop offset=".36" stop-color="#e1e9f4"/><stop offset="1" stop-color="#a6b0be"/></linearGradient>
+<linearGradient id="paper" x2=".75" y2="1"><stop stop-color="#fffef9"/><stop offset="1" stop-color="#eddcae"/></linearGradient>
+<clipPath id="case"><path d="M18 60L56.5 50.375Q58 50 58 48.5V30Q58 29 57.5 28L54 21L50 19L10 29L6.8 32.2Q6 33 6 34V53Q6 54 7 54.5Z"/></clipPath>
+</defs>
+<ellipse class="from48" cx="32" cy="55" rx="30" ry="8" fill="url(#shadow)"/>
+<path class="o" fill="url(#end)" d="M18 60L56.5 50.375Q58 50 58 48.5V30Q58 29 57.5 28L54 21L50 19L10 29L6.8 32.2Q6 33 6 34V53Q6 54 7 54.5Z"/>
+<g clip-path="url(#case)">
+<path fill="url(#front)" d="M18 38L58 28V50L18 60Z"/>
+<path fill="url(#slope)" d="M18 39L58 29L54 21L14 31Z"/>
+<path fill="url(#top)" d="M14 31L54 21L50 19L10 29Z"/>
+<path d="M6 36L18 42L58 32" fill="none" stroke="#750a0e" class="i from24"/>
+<path class="h from48" stroke-opacity=".64" d="M7 33.5L18 39L56.5 29.4M14 31L30 27"/>
+<g class="from24" transform="matrix(1 -.25 0 1 18 42)">
+<rect x="8" y="-2.4" width="5.4" height="8.6" rx=".6" fill="#802027"/>
+<rect x="8" y="-3" width="5" height="8" rx=".6" fill="url(#silver)"/>
+<path class="from48" fill="#6f7987" d="M9 1H12V3H9Z"/>
+</g>
+<path class="from96" fill="#d2645b" d="M8 40a1 1 0 1 1 2 0a1 1 0 1 1-2 0M13 42.5a1 1 0 1 1 2 0a1 1 0 1 1-2 0"/>
+</g>
+<g transform="matrix(1 -.25 0 1 17 12.75)">
+<path class="o" fill="#7e8897" d="M0 16L-2 14.5V4.5Q-2-1.5 4-1.5H22Q25-1.5 26.8 .5Q30 1 30 6V16H26L24 14.5V5.5Q24 4 22 4H7Q4 4 4 7V16Z"/>
+<path fill="url(#silver)" d="M0 16V6Q0 0 6 0H24Q30 0 30 6V16H26V7Q26 4 23 4H7Q4 4 4 7V16Z"/>
+<path class="h from48" stroke-width="1.15" d="M2 6Q2 1 6 1H24"/>
+</g>
+<g transform="matrix(1 -.25 0 1 40 35)">
+<path class="o" fill="url(#paper)" d="M5 0H15L20 5V23Q20 25 18 25H2Q0 25 0 23V5Z"/>
+<circle class="from48" cx="10" cy="4.5" r="1.8" fill="#773521"/>
+<path class="upto32" d="M4 14L8.2 18.5L16 8.8" fill="none" stroke="#17973c" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path class="from48" d="M4 14L8.2 18.5L16 8.8" fill="none" stroke="#169b3a" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+<g class="from96" fill="#b49d76"><circle cx="4" cy="22" r="1"/><circle cx="8" cy="22" r="1"/><circle cx="12" cy="22" r="1"/><circle cx="16" cy="22" r="1" fill="#cc261d"/></g>
+</g>
+<g class="from48" fill="none" stroke-linecap="round">
+<path stroke="#643125" stroke-width="2.1" d="M50 36.7C51 31 49 25 46 20.5"/>
+<path stroke="#ffd581" d="M50 36.7C51 31 49 25 46 20.5"/>
+</g>
+</svg>

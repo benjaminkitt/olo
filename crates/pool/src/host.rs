@@ -16,11 +16,11 @@
 //! chose to a host (Sync from Desktop).
 
 use std::{
-    io::Write,
+    io::{ErrorKind, Write},
     os::unix::net::{UnixListener, UnixStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -703,7 +703,10 @@ fn listen(shared: Arc<Shared>, path: PathBuf, take_over: bool) -> std::io::Resul
                     }
                 }
                 quick @ (Ask::Status | Ask::Rename { .. } | Ask::Enable { .. } | Ask::Refresh | Ask::NeverCredits { .. } | Ask::Capture) => {
-                    let said = answer(&shared, quick);
+                    let mut said = answer(&shared, quick);
+                    if !take_over && line.trim() == READY_PROBE {
+                        said["executable"] = executable().unwrap_or(Value::Null);
+                    }
                     reply(&mut stream, said);
                 }
                 slow => {
@@ -746,13 +749,131 @@ pub fn watch_here(mut said: impl FnMut(&str) -> bool) -> Result<(), String> {
     }
 }
 
+/// The longest one asking of the service on this machine takes: a hand-over
+/// may be a minute and a half in answering.
+pub const ASKED_WITHIN: Duration = Duration::from_secs(120);
+
 /// One asking put to the service on this machine, and its answer: what
 /// `olo-pool-host ctl` does with its input.
 pub fn ask_here(line: &str) -> Result<String, String> {
-    let mut stream = UnixStream::connect(socket()).map_err(|e| format!("Token Manager isn’t running here ({e})."))?;
-    stream.write_all(format!("{}\n", line.trim()).as_bytes()).map_err(|e| e.to_string())?;
-    let said = read_said(&stream, Duration::from_secs(120))?;
+    ask_here_within(line, ASKED_WITHIN)
+}
+
+/// [`ask_here`], given up after `within`.
+pub fn ask_here_within(line: &str, within: Duration) -> Result<String, String> {
+    ask_at(&socket(), line, within)
+}
+
+/// The installer asks the new ctl whether it found an owner. The old
+/// service still gets a plain status request. Only connect can establish
+/// that nobody is listening, even if the service closes without a reply.
+pub const OWNER_PROBE: &str = r#"{"do":"status","if_running":true}"#;
+
+/// After start, the candidate ctl compares its executable with the one
+/// serving this socket. Older services answer with ordinary status.
+pub const READY_PROBE: &str = r#"{"do":"status","if_current":true}"#;
+
+// The service may have opened the previous build before the link moved.
+// /proc/self/exe still identifies that file after a rename or replacement.
+fn executable() -> Option<Value> {
+    use std::os::unix::fs::MetadataExt as _;
+    let file = std::fs::metadata("/proc/self/exe").ok()?;
+    Some(json!([file.dev(), file.ino()]))
+}
+
+/// `line` asked at the socket `path`, all of it (the connection, the asking,
+/// the answer) within `within`: a service that is stuck takes no connection
+/// once its queue is full, nor reads what it was sent.
+fn ask_at(path: &Path, line: &str, within: Duration) -> Result<String, String> {
+    let until = Instant::now() + within;
+    let probe = line.trim() == OWNER_PROBE;
+    let mut stream = match connect_by(path, until) {
+        Ok(stream) => stream,
+        Err(e) if probe && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => return Ok("{\"running\":false}\n".into()),
+        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => return Err(LATE.into()),
+        Err(e) => return Err(format!("Token Manager isn’t running here ({e}).")),
+    };
+    let asked = format!("{}\n", if probe { r#"{"do":"status"}"# } else { line.trim() });
+    let mut rest = asked.as_bytes();
+    while !rest.is_empty() {
+        left(until).ok_or(LATE)?;
+        match stream.write(rest) {
+            Ok(0) => return Err(ErrorKind::WriteZero.to_string()),
+            Ok(n) => rest = &rest[n..],
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                use std::os::fd::AsRawFd as _;
+                let mut socket = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+                let ms = left(until).ok_or(LATE)?.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128);
+                // SAFETY: poll has one writable entry and stream keeps its descriptor open.
+                if unsafe { libc::poll(&mut socket, 1, ms as i32) } < 0 {
+                    let e = std::io::Error::last_os_error();
+                    if e.kind() != ErrorKind::Interrupted {
+                        return Err(e.to_string());
+                    }
+                }
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    stream.set_nonblocking(false).map_err(|e| e.to_string())?;
+    let said = read_said(&stream, left(until).ok_or(LATE)?)?;
+    if probe || line.trim() == READY_PROBE {
+        let status = serde_json::from_str::<Value>(&said).ok().filter(|reply| reply["accounts"].is_array()).ok_or("Token Manager here ended before it answered.")?;
+        if probe {
+            return Ok("{\"running\":true}\n".into());
+        }
+        let current = executable().is_some_and(|ours| ours == status["executable"]);
+        return Ok(format!("{{\"current\":{current}}}\n"));
+    }
     if said.trim().is_empty() { Err("Token Manager here ended before it answered.".into()) } else { Ok(format!("{said}\n")) }
+}
+
+/// What is said of an asking its time ran out on.
+const LATE: &str = "It didn’t answer in time.";
+
+/// What is left till `until`: none where nothing is.
+fn left(until: Instant) -> Option<Duration> {
+    Some(until.saturating_duration_since(Instant::now())).filter(|left| !left.is_zero())
+}
+
+/// Connected to the socket `path` by `until`, or `WouldBlock`. (std's
+/// `connect` waits for good where the listener's queue is full.)
+fn connect_by(path: &Path, until: Instant) -> std::io::Result<UnixStream> {
+    use std::os::{
+        fd::{AsRawFd as _, FromRawFd as _},
+        unix::ffi::OsStrExt as _,
+    };
+    // (std's own check that it fits, with the 0 that ends it.)
+    std::os::unix::net::SocketAddr::from_pathname(path)?;
+    // SAFETY: all zeros is an empty address.
+    let mut to: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    to.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    for (to, byte) in to.sun_path.iter_mut().zip(path.as_os_str().as_bytes()) {
+        *to = *byte as libc::c_char;
+    }
+    // SAFETY: a new socket, whose descriptor is the stream's alone.
+    let stream = unsafe {
+        let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        UnixStream::from_raw_fd(fd)
+    };
+    loop {
+        // (Linux ends a connect at the time the socket has for writing.)
+        stream.set_write_timeout(Some(left(until).ok_or(ErrorKind::WouldBlock)?))?;
+        // SAFETY: `to` is a whole address, and its size is given.
+        if unsafe { libc::connect(stream.as_raw_fd(), (&raw const to).cast(), size_of::<libc::sockaddr_un>() as libc::socklen_t) } == 0 {
+            // A blocking send can refill its timeout for each buffer it sends.
+            stream.set_nonblocking(true)?;
+            return Ok(stream);
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
 }
 
 /// The most one asking or answer on the control socket holds: every
@@ -768,15 +889,11 @@ const SAID_WITHIN: Duration = Duration::from_secs(30);
 /// not. What follows the line, if anything, isn't read.
 pub fn read_said(stream: &UnixStream, within: Duration) -> Result<String, String> {
     use std::io::Read as _;
-    let until = std::time::Instant::now() + within;
+    let until = Instant::now() + within;
     let mut said = Vec::new();
     let mut chunk = vec![0u8; 64 << 10];
     loop {
-        let left = until.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() {
-            return Err("It didn’t answer in time.".into());
-        }
-        stream.set_read_timeout(Some(left)).map_err(|e| e.to_string())?;
+        stream.set_read_timeout(Some(left(until).ok_or(LATE)?)).map_err(|e| e.to_string())?;
         match (&mut &*stream).read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => {
@@ -786,8 +903,8 @@ pub fn read_said(stream: &UnixStream, within: Duration) -> Result<String, String
                 }
                 said.extend_from_slice(&chunk[..n]);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return Err("It didn’t answer in time.".into()),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => return Err(LATE.into()),
             Err(e) => return Err(e.to_string()),
         }
         if said.len() > MOST_SAID {
@@ -864,6 +981,125 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(read_said(&b, Duration::from_millis(300)).unwrap_err().contains("in time"));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn setup_requires_the_same_executable_to_answer_the_ready_check() {
+        if std::env::var_os("OLO_TEST_POOL_READY").is_none() {
+            let home = crate::test_dir::new("ready-");
+            test_child::run(
+                std::process::Command::new(std::env::current_exe().unwrap()).current_dir(home.path()).env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("OLO_TEST_POOL_READY", "1"),
+            );
+            return;
+        }
+        let path = std::env::current_dir().unwrap().join("s");
+        let probe = r#"{"do":"status","if_current":true}"#;
+        let check = || ask_at(&path, probe, Duration::from_secs(20));
+        let listener = UnixListener::bind(&path).unwrap();
+        let peer = std::thread::spawn(move || {
+            for reply in [json!({"accounts":[]}), json!({"accounts":[], "executable":[0,0]})] {
+                let (mut connection, _) = listener.accept().unwrap();
+                assert_eq!(read_said(&connection, Duration::from_secs(20)).unwrap(), probe);
+                writeln!(connection, "{reply}").unwrap();
+            }
+        });
+        let replies = [check(), check()];
+        peer.join().unwrap();
+        assert_eq!(replies, [Ok("{\"current\":false}\n".into()), Ok("{\"current\":false}\n".into())]);
+        let shared = Shared::new(Default::default(), None, crate::upstream::Upstreams::fake("http://127.0.0.1:9"), || {});
+        shared.set_hosted();
+        serve_at(shared, path.clone()).unwrap();
+        assert_eq!(check(), Ok("{\"current\":true}\n".into()));
+    }
+
+    #[test]
+    fn setup_only_a_missing_listener_counts_as_an_absent_pool() {
+        let dir = crate::test_dir::new("owner-");
+        let path = dir.path().join("s");
+        let probe = r#"{"do":"status","if_running":true}"#;
+        let check = || ask_at(&path, probe, Duration::from_secs(20));
+        assert_eq!(check(), Ok("{\"running\":false}\n".into()));
+        let listener = UnixListener::bind(&path).unwrap();
+        let peer = std::thread::spawn(move || {
+            let (mut connection, _) = listener.accept().unwrap();
+            assert_eq!(read_said(&connection, Duration::from_secs(20)).unwrap(), r#"{"do":"status"}"#);
+            connection.write_all(b"{\"accounts\":[]}\n").unwrap();
+            let (connection, _) = listener.accept().unwrap();
+            read_said(&connection, Duration::from_secs(20)).unwrap();
+        });
+        assert_eq!(check(), Ok("{\"running\":true}\n".into()));
+        assert!(check().is_err(), "a closed reply is not proof of absence");
+        peer.join().unwrap();
+        assert_eq!(check(), Ok("{\"running\":false}\n".into()));
+    }
+
+    #[test]
+    fn setup_request_writes_cannot_wait_for_a_fresh_timeout_per_buffer() {
+        use std::os::fd::AsRawFd as _;
+        let dir = crate::test_dir::new("deadline-");
+        let path = dir.path().join("s");
+        let listener = UnixListener::bind(&path).unwrap();
+        let writer = connect_by(&path, Instant::now() + Duration::from_secs(20)).unwrap();
+        // SAFETY: writer owns this socket throughout the flag check.
+        let flags = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_GETFL) };
+        assert!(flags >= 0 && flags & libc::O_NONBLOCK != 0, "a write can sleep in the kernel past its deadline");
+        drop(listener.accept().unwrap());
+        drop(writer);
+
+        let drain = std::thread::spawn(move || {
+            use std::io::Read as _;
+            let mut reader = listener.accept().unwrap().0;
+            reader.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            let mut bytes = 0;
+            let mut buf = vec![0; 16 << 10];
+            loop {
+                let n = reader.read(&mut buf).unwrap();
+                if n == 0 {
+                    return bytes;
+                }
+                bytes += n;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let size = 4 << 20;
+        assert_eq!(ask_at(&path, &"x".repeat(size), Duration::from_millis(200)), Err(LATE.into()));
+        let sent = drain.join().unwrap();
+        assert!(sent < size, "a slow reader extended the write to {sent} bytes");
+    }
+
+    /// A service that is stuck: its queue of connections full, or an asking
+    /// longer than its buffer never read. Asking it waited for good, and
+    /// with it Olo Agent Armada's Set Up and `olo-pool-host ctl`.
+    #[test]
+    fn a_service_that_is_stuck_is_given_up_at_the_connection_and_the_asking() {
+        use std::os::fd::AsRawFd as _;
+        let home = crate::test_dir::new("stuck-");
+        let path = home.path().join("s");
+        let listener = UnixListener::bind(&path).unwrap();
+        let asked = |line: String, within: Duration| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let path = path.clone();
+            std::thread::spawn(move || tx.send(ask_at(&path, &line, within)));
+            rx.recv_timeout(Duration::from_secs(75)).expect("asking a stuck service never ended")
+        };
+        assert_eq!(asked("x".repeat(4 << 20), Duration::from_millis(200)), Err(LATE.into()), "never read");
+        drop(listener.accept().unwrap());
+        // (Room for one connection more than none.)
+        // SAFETY: the listener's own descriptor.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        let _first = UnixStream::connect(&path).unwrap();
+        assert_eq!(asked("{}".into(), Duration::from_millis(200)), Err(LATE.into()), "never taken");
+        assert_eq!(asked(OWNER_PROBE.into(), Duration::from_millis(200)), Err(LATE.into()), "a full queue still has an owner");
+        // One that answers is heard, and one that isn't there is said not to run.
+        drop(listener.accept().unwrap());
+        let answers = std::thread::spawn(move || {
+            let mut taken = listener.accept().unwrap().0;
+            assert_eq!(read_said(&taken, Duration::from_secs(75)).unwrap(), "{}");
+            taken.write_all(b"{\"ok\":true}\n").unwrap();
+        });
+        assert_eq!(asked(" {} ".into(), Duration::from_secs(75)), Ok("{\"ok\":true}\n".into()));
+        answers.join().unwrap();
+        assert!(asked("{}".into(), Duration::from_secs(75)).unwrap_err().contains("isn’t running here"));
     }
 
     /// What Rex's installer asks of the program on a host reads as

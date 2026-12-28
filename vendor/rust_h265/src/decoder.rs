@@ -67,6 +67,9 @@ pub struct Frame {
     /// Picture order count: the picture's position in display order within
     /// its coded video sequence. It restarts at every IDR or BLA picture.
     pub pic_order_cnt: i32,
+    /// Presentation time and duration supplied with the first slice,
+    /// in the caller's units. The decoder preserves both in display order.
+    pub timing: Option<(i64, i64)>,
     /// Bit depth of the luma samples: 8, 10, or 12. Chroma samples
     /// normally have the same depth; a stream may code them at a different
     /// one (BitDepthC), and they are stored at that depth.
@@ -146,6 +149,7 @@ struct PictureInProgress {
 /// it lives on the picture's thread.
 struct PictureDecode {
     state: PictureStateEnum,
+    timing: Option<(i64, i64)>,
     /// CABAC context state at the end of the most recently decoded slice
     /// segment, for a following dependent slice segment.
     saved_cabac_state: Option<CabacContexts>,
@@ -170,7 +174,7 @@ impl PictureDecode {
         threads: usize,
     ) -> Result<Frame, DecodeError> {
         with_picture_state!(&mut self.state, |state| fill_undecoded_ctbs(state));
-        with_picture_state!(&mut self.state, |state| {
+        let mut frame = with_picture_state!(&mut self.state, |state| {
             // Per-slice: CUs of slices with deblocking disabled have no
             // boundary strengths, so this only filters enabled slices.
             if let Some(filter) = state.row_filter.take() {
@@ -191,7 +195,9 @@ impl PictureDecode {
                 last_sh.poc,
                 sps.bit_depth_luma,
             )
-        })
+        })?;
+        frame.timing = self.timing;
+        Ok(frame)
     }
 }
 
@@ -308,6 +314,7 @@ fn start_picture_thread(
     poc: i32,
     (sps, pps): (&Arc<Sps>, &Arc<Pps>),
     rows_in_parallel: bool,
+    timing: Option<(i64, i64)>,
 ) -> PictureThread {
     fn in_progress<P: Pixel>(
         st: &mut PictureState<P>,
@@ -349,6 +356,7 @@ fn start_picture_thread(
     let (jobs, receiver) = std::sync::mpsc::channel();
     let decode = PictureDecode {
         state,
+        timing,
         saved_cabac_state: None,
         saved_wpp_cabac_state: None,
         rows_in_parallel,
@@ -1120,6 +1128,7 @@ fn crop_frame<P: Pixel>(
             width: cropped_w,
             height: cropped_h,
             pic_order_cnt: poc,
+            timing: None,
             bit_depth,
             chroma_format_idc,
         });
@@ -1179,6 +1188,7 @@ fn crop_frame<P: Pixel>(
         width: cropped_w,
         height: cropped_h,
         pic_order_cnt: poc,
+        timing: None,
         bit_depth,
         chroma_format_idc,
     })
@@ -1354,7 +1364,17 @@ impl Decoder {
     /// completes in the same call, the later frame is returned by the next
     /// call (or by `flush`), so frames stay in decoding order.
     pub fn decode_nal(&mut self, nal: &NalUnit<'_>) -> Result<Option<Frame>, DecodeError> {
-        let result = self.decode_nal_inner(nal);
+        self.decode_nal_timed(nal, None)
+    }
+
+    /// Like [`Self::decode_nal`], with the packet's presentation time
+    /// and duration. Only the first slice sets [`Frame::timing`].
+    pub fn decode_nal_timed(
+        &mut self,
+        nal: &NalUnit<'_>,
+        timing: Option<(i64, i64)>,
+    ) -> Result<Option<Frame>, DecodeError> {
+        let result = self.decode_nal_inner(nal, timing);
         self.collect_pictures(false);
         // An error from a picture decoded on its own thread (frame
         // threading) comes out after this NAL unit's own error.
@@ -1380,7 +1400,11 @@ impl Decoder {
         }
     }
 
-    fn decode_nal_inner(&mut self, nal: &NalUnit<'_>) -> Result<Option<Frame>, DecodeError> {
+    fn decode_nal_inner(
+        &mut self,
+        nal: &NalUnit<'_>,
+        timing: Option<(i64, i64)>,
+    ) -> Result<Option<Frame>, DecodeError> {
         // Spec 7.4.2.2: a decoder of the base layer ignores NAL units with
         // nuh_layer_id > 0 (the layers of SHVC / MV-HEVC streams, such as
         // the second view of stereo video), parameter sets included.
@@ -1452,7 +1476,7 @@ impl Decoder {
             // picture before it, so its frame need not wait for the next
             // picture.
             NalUnitType::Aud | NalUnitType::Eob => self.end_picture(),
-            t if t.is_vcl() => self.decode_slice(nal, t),
+            t if t.is_vcl() => self.decode_slice(nal, t, timing),
             _ => Ok(None),
         }
     }
@@ -1501,6 +1525,7 @@ impl Decoder {
         &mut self,
         nal: &NalUnit<'_>,
         nut: NalUnitType,
+        timing: Option<(i64, i64)>,
     ) -> Result<Option<Frame>, DecodeError> {
         // first_slice_segment_in_pic_flag is the slice header's first bit.
         if nal.rbsp.first().is_some_and(|b| b & 0x80 != 0) {
@@ -1836,10 +1861,12 @@ impl Decoder {
                     sh.poc,
                     (sps, pps),
                     self.in_flight.is_empty(),
+                    timing,
                 )))
             } else {
                 PictureSide::Local(Box::new(PictureDecode {
                     state: ps_enum,
+                    timing,
                     saved_cabac_state: None,
                     saved_wpp_cabac_state: None,
                     rows_in_parallel: false,

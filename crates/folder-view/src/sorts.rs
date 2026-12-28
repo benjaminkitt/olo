@@ -23,7 +23,7 @@ struct Sorts {
 static SORTS: Mutex<Option<Sorts>> = Mutex::new(None);
 
 fn file() -> std::path::PathBuf {
-    olo_xdg::state_dir().join("tracker").join("sorts.json")
+    crate::settings_file("sorts.json")
 }
 
 fn with<R>(f: impl FnOnce(&mut Sorts) -> R) -> R {

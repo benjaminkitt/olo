@@ -364,6 +364,11 @@ fn parse(plain: &[u8]) -> Checked<Zeroizing<Data>> {
     serde_json::from_slice(plain).map(Zeroizing::new).map_err(|_| Problem::Damaged)
 }
 
+/// What is in the open vault's file.
+pub(super) fn reread(file: &Path, store: &Store, key: &Key) -> io::Result<Zeroizing<Data>> {
+    parse(&store.header.decode(key, &read(file)?)?).map_err(|_| io::ErrorKind::InvalidData.into())
+}
+
 // The offer describes the two files the person saw. If either has
 // changed by the time they answer, ask again before moving anything.
 pub struct Kept {
@@ -572,7 +577,7 @@ impl Vault {
             }
         }
         data.attribute_vaults();
-        let mut vault = Self { key, file, data: std::mem::take(&mut *data), protected: Some(Store { header, _lock: lock }), sync_lost: false };
+        let mut vault = Self::over(Some(Store { header, _lock: lock }), key, file, std::mem::take(&mut *data));
         vault.record_send();
         Ok(vault)
     }

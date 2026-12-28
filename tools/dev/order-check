@@ -4,7 +4,7 @@ their order, auto-tiled windows in their tiles.
 
   order-check
 
-Release builds (`cargo build --release -p app_server -p olo-session -p
+Release builds (`jato dev build --release -p app_server -p olo-session -p
 olo-terminal -p olo-styled-edit`). In a headless session of its own (a
 new name each run, so no shells are left from another): an auto-tiled
 workspace with StyledEdit and three Terminal windows grouped, the last
@@ -24,6 +24,7 @@ import sys
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 TSESSION = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
 NAME = f"orderc{random.randrange(10000)}"
 BINS = ["olo-terminal", "olo-styled-edit"]
@@ -83,7 +84,7 @@ def main():
         # The upgrade: new binaries (the same, as new files), app_server
         # restarted, and what's still old asked after.
         for b in BINS:
-            path = os.path.join(ROOT, "target/release", b)
+            path = os.path.join(TARGET, "release", b)
             subprocess.run(["cp", "--reflink=always", path, path + ".new"], check=True)
             os.replace(path + ".new", path)
         ts("reload", NAME)

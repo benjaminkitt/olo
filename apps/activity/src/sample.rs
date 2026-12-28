@@ -340,6 +340,8 @@ pub struct Control {
     pub want_gpu_clients: Arc<AtomicBool>,
     /// Stop sampling here (the helper measures instead).
     pub paused: Arc<AtomicBool>,
+    /// The owner closed its view while its host is still running.
+    pub stopped: Arc<AtomicBool>,
 }
 
 /// [`Control`]'s settings as a value (what the helper is sent).
@@ -1188,7 +1190,7 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
             let mut owners: (HashMap<u64, i32>, Option<Instant>) = (HashMap::new(), None);
             let mut health_at: Option<(Instant, Vec<Health>)> = None;
             let idle_names = idle_states(&probe.cpus);
-            loop {
+            while !control.stopped.load(Ordering::Relaxed) {
                 if control.paused.load(Ordering::Relaxed) {
                     // The helper measures; start afresh when it stops.
                     prev = None;

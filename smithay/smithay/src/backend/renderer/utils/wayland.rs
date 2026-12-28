@@ -2,8 +2,8 @@
 use crate::wayland::drm_syncobj::{DrmSyncPoint, DrmSyncobjCachedState};
 use crate::{
     backend::renderer::{
-        ContextId, ErasedContextId, ImportAll, Renderer, Texture, buffer_dimensions, buffer_has_alpha,
-        element::RenderElement,
+        ColorSource, ContextId, ErasedContextId, ImportAll, Renderer, SurfaceColor, Texture,
+        buffer_dimensions, buffer_has_alpha, element::RenderElement,
     },
     utils::{Buffer as BufferCoord, Coordinate, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::{
@@ -49,6 +49,9 @@ pub struct RendererSurfaceState {
     pub(crate) textures: HashMap<ErasedContextId, Box<dyn Any>>,
     pub(crate) surface_view: Option<SurfaceView>,
     pub(crate) opaque_regions: Vec<Rectangle<i32, Logical>>,
+    /// (Olo) The colours the buffer is drawn from, as of the last commit
+    /// that had a buffer to draw (`SurfaceColor`).
+    pub(crate) color: Option<ColorSource>,
 }
 
 /// SAFETY: Only thing unsafe here is the `Box<dyn Any>`, which are the textures.
@@ -212,8 +215,17 @@ impl RendererSurfaceState {
             self.damage.add(buffer_damage);
         }
 
-        // if the buffer or our view changed rebuild our opaque regions
-        if new_buffer || surface_view_changed {
+        // (Olo) Other colours change every pixel drawn from the buffer,
+        // also when the client attaches none with them.
+        let color = states.cached_state.get::<SurfaceColor>().current().0;
+        if std::mem::replace(&mut self.color, color) != color {
+            self.damage.add([Rectangle::from_size(buffer_dimensions)]);
+        }
+
+        // A commit can change or clear an opaque hint without attaching
+        // a buffer. XRGB stays opaque regardless of the hint.
+        let has_hint = attrs.opaque_region.is_some() || !self.opaque_regions.is_empty();
+        if new_buffer || surface_view_changed || (self.buffer_has_alpha.unwrap_or(true) && has_hint) {
             self.opaque_regions.clear();
             if !self.buffer_has_alpha.unwrap_or(true) {
                 self.opaque_regions.push(Rectangle::from_size(surface_view.dst))
@@ -664,17 +676,19 @@ where
         return Ok(None);
     }
 
-    for element in render_elements.iter() {
+    for (index, element) in render_elements.iter().enumerate() {
         let element_geometry = element.geometry(scale);
 
-        let element_damage = damage
+        let mut element_damage: Vec<_> = damage
             .iter()
             .filter_map(|d| d.intersection(element_geometry))
-            .map(|mut d| {
-                d.loc -= element_geometry.loc;
-                d
-            })
-            .collect::<Vec<_>>();
+            .collect();
+        if let Some(group) = element.opacity_group() {
+            element_damage = group.clip(element_damage, render_elements[index + 1..].iter(), scale);
+        }
+        for rect in &mut element_damage {
+            rect.loc -= element_geometry.loc;
+        }
 
         if element_damage.is_empty() {
             continue;

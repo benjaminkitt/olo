@@ -16,8 +16,8 @@ one, outside programs). Then each round:
     showing before;
   * upgrades as olo-session does: every Olo binary of the build the
     session runs is touched (so each program sees itself replaced:
-    target/debug, or as tsession is told, `TSESSION_PROFILE` and
-    `CARGO_TARGET_DIR`; touching target/release has the person's own
+    the folder tsession selects from `TSESSION_TARGET` or
+    `CARGO_TARGET_DIR` and `TSESSION_PROFILE`; touching target/release has the person's own
     session offer an upgrade, so run a release build from a copy in
     another target directory), every Olo program of
     this session gets SIGURG and re-executes, and app_server is restarted
@@ -39,15 +39,14 @@ desktop ID selects this session's programs even if another desktop
 uses the same display name and config folder. --self-test checks
 this with two private clients.
 """
-import json, os, shlex, signal, subprocess, sys, time
+import json, os, runpy, shlex, signal, subprocess, sys, time
 
 DESKTOP_ID = "OLO_TEST_DESKTOP_ID"
 HANG_GUARD = 75
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # (As tsession finds the build it runs.)
-TARGET = os.environ.get("CARGO_TARGET_DIR", os.path.join(REPO, "target"))
-BUILD = os.path.join(TARGET, os.environ.get("TSESSION_PROFILE", "debug"))
+BUILD = runpy.run_path(os.path.join(REPO, "tools/dev/dev-build"))["bin_dir"]()
 TS = ["env", "-u", "WAYLAND_DISPLAY", sys.executable, os.path.join(REPO, "tools/dev/tsession")]
 
 

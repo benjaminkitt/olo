@@ -5,7 +5,7 @@
 //! Ignored by default because they invoke the real CLIs against the network.
 //! Run with:
 //!
-//!     OLO_AGENT_CONTEXT_TEST_AUTH_DIR="$TMPDIR/context-test-auth" OLO_AGENT_CONTEXT_LIVE=all jato test -p olo-agent-context --test live -- --ignored --nocapture
+//!     OLO_AGENT_CONTEXT_TEST_AUTH_DIR="$TMPDIR/context-test-auth" OLO_AGENT_CONTEXT_LIVE=all jato dev test -p olo-agent-context --test live -- --ignored --nocapture
 //!
 //! Or pick a subset via `OLO_AGENT_CONTEXT_LIVE=claude,codex,agy`.
 //!

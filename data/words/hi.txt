@@ -133,8 +133,14 @@ other: +{n} और
 1 extent
 1 एक्सटेंट
 
+1 ended job it asked for: its record and its log
+इसका माँगा हुआ 1 पूरा हो चुका जॉब: उसका रिकॉर्ड और उसका लॉग
+
 1 failed
 1 विफल
+
+1 file on its pins: it goes (the pins stay)
+इसके पिन पर 1 फ़ाइल: वह हटाई जाती है (पिन बने रहते हैं)
 
 1 hour
 1 घंटा
@@ -142,11 +148,17 @@ other: +{n} और
 1 hour before
 1 घंटे पहले
 
+1 message it was never given, shown in Activity as not delivered
+1 संदेश जो इसे कभी नहीं मिला, गतिविधि में “नहीं पहुँचाया” के रूप में दिखता है
+
 1 minute
 1 मिनट
 
 1 needs you
 1 को आपकी ज़रूरत है
+
+1 of its pins stops updating itself: its source goes (the pin stays, as it is)
+इसका 1 पिन अब अपने आप अपडेट नहीं होता: उसका स्रोत हटाया जाता है (पिन जैसा है वैसा रहता है)
 
 1 request running
 1 अनुरोध चल रहा है
@@ -291,6 +303,9 @@ other: +{n} और
 
 256 MB a screen
 प्रति स्क्रीन 256 MB
+
+256-bit XChaCha20-Poly1305 + Argon2id across Passwords, Secrets, Token Manager, Preferences, and DiskBackup; SHA-512 release checksums.
+Passwords, Secrets, Token Manager, वरीयताएँ और DiskBackup में 256-बिट XChaCha20-Poly1305 और Argon2id; रिलीज़ के लिए SHA-512 चेकसम।
 
 26 weeks
 26 हफ़्ते
@@ -465,6 +480,9 @@ A battery kept full wears faster: for a computer that's mostly plugged in.
 
 A board's lanes are the list's sections, one for each stage of the work, and last what's done. Drag to-dos between them.
 सूची का हर खंड बोर्ड पर एक कॉलम बनता है। हर कॉलम काम का एक चरण दिखाता है और आखिरी कॉलम में पूरे हुए कार्य रहते हैं। कार्य को खींचकर दूसरे कॉलम में ले जाएँ।
+
+A browser policy explicitly sets PostQuantumKeyAgreementEnabled to false, downgrading HTTPS connections in Chrome/Chromium to classical X25519. Writing Olo's managed policy restores ML-KEM hybrid TLS key exchange.
+ब्राउज़र की एक नीति PostQuantumKeyAgreementEnabled को false करती है, इसलिए Chrome/Chromium के HTTPS कनेक्शन केवल पुराना X25519 इस्तेमाल करते हैं। Olo की प्रबंधित नीति ML-KEM हाइब्रिड TLS कुंजी विनिमय बहाल करती है।
 
 A build of Olo is running. Olo upgrades once it finishes. Click to open Software Update.
 Olo का बिल्ड चल रहा है। इसके पूरा होते ही Olo अपग्रेड होगा। सॉफ़्टवेयर अपडेट खोलने के लिए क्लिक करें।
@@ -648,6 +666,9 @@ A program that asks for more may have as many as this host’s own settings give
 
 A project needs a folder on the host.
 प्रोजेक्ट के लिए होस्ट पर एक फ़ोल्डर चाहिए।
+
+A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
+एक रिकॉर्डिंग पहले से चल रही है।\n\nOlo एक समय में एक ही रिकॉर्डिंग करता है। दूसरी शुरू करने के लिए पहले “रिकॉर्ड करें…” मेनू में “रिकॉर्डिंग बंद करें” चुनें।
 
 A red dot beside a window’s or a tab’s name says something there is unread.
 किसी विंडो या टैब के नाम के पास लाल बिंदु बताता है कि वहाँ कुछ अपठित है।
@@ -963,6 +984,9 @@ Google खाता जोड़ें…
 Add a Kind
 प्रकार जोड़ें
 
+Add a Receiver…
+रिसीवर जोड़ें…
+
 Add a Second Key
 दूसरी कुंजी जोड़ें
 
@@ -1026,8 +1050,14 @@ Added By
 Added by a busy line
 व्यस्त लाइन से बढ़ी देरी
 
+Added to menus
+मेन्यू में है
+
 Added turned off.
 जोड़ा गया, अभी बंद है।
+
+Added {}.
+{} जोड़ा गया।
 
 Added “{}” to the Vault.
 “{}” तिजोरी में जोड़ा गया।
@@ -1226,11 +1256,11 @@ Agents stop being able to read it from the Vault, and an SSH key in it stops sig
 Agree
 सहमत
 
-AirPlay
-AirPlay
+AirPlay & Chromecast
+AirPlay और Chromecast
 
-AirPlay Preferences…
-AirPlay वरीयताएँ…
+AirPlay & Chromecast Preferences…
+AirPlay और Chromecast वरीयताएँ…
 
 AirPlay Settings…
 AirPlay सेटिंग…
@@ -1396,6 +1426,9 @@ Allow {} to add “{}” to {}?
 
 Allow {} to change “{}” in {}?
 {0} को {2} में “{1}” बदलने दें?
+
+Allow {} to control this computer?
+क्या {} को यह कंप्यूटर नियंत्रित करने दें?
 
 Allow {} to delete “{}” from {}?
 {0} को {2} से “{1}” मिटाने दें?
@@ -1570,6 +1603,9 @@ Always light
 
 Always on Top
 हमेशा ऊपर
+
+An SSH key uses a weak legacy algorithm
+एक SSH कुंजी कमज़ोर, पुराना एल्गोरिदम इस्तेमाल करती है
 
 An account can answer again.
 एक खाता फिर से जवाब दे सकता है।
@@ -1856,6 +1892,9 @@ AppImages
 
 Appearance
 दिखावट
+
+Apple AirPlay & AirPods BLE
+Apple AirPlay और AirPods (BLE)
 
 Apple {} GPU
 Apple {} GPU
@@ -3138,6 +3177,9 @@ Can’t sign in
 Cap unwritten data in memory
 मेमोरी में बिना लिखे डेटा की सीमा तय करें
 
+Caps Lock
+Caps Lock
+
 Caps Lock is another Control key
 Caps Lock को दूसरी Control कुंजी बनाएँ
 
@@ -3239,6 +3281,12 @@ Changed both here and in 1Password: 1Password’s version replaces it here, and 
 
 Changed by {} {}
 {} द्वारा {} बदला गया
+
+Changed elsewhere to “{}”.
+कहीं और बदलकर “{}” किया गया।
+
+Changed elsewhere while you were editing.
+आपके बदलाव करते समय इसे कहीं और बदला गया।
 
 Changed elsewhere: Cancel to see it.
 कहीं और बदला गया: देखने के लिए रद्द करें।
@@ -3533,6 +3581,9 @@ dnf के बाहर चुना गया
 Chosen: {} takes it up at its next start.
 चुनी गई: {} अपनी अगली शुरुआत पर इसे आगे बढ़ाएगा।
 
+Chrome Extensions (CRX3) & Telegram
+Chrome एक्सटेंशन (CRX3) और Telegram
+
 Chrome Olo Starts
 Olo कौन-सा Chrome चलाए
 
@@ -3554,6 +3605,12 @@ Chrome होस्ट पर नहीं रखा जा सका। स्�
 Chrome holds it, as it may be harmful: keep it or delete it in Chrome’s Downloads.
 नुकसानदेह होने की आशंका से Chrome ने इसे रोका है। Chrome के डाउनलोड में जाकर इसे रखें या मिटाएँ।
 
+Chrome/Chromium already negotiates ML-KEM hybrid TLS by default; installing Olo's managed policy locks PostQuantumKeyAgreementEnabled on so it cannot silently turn off if an experiment flag resets.
+Chrome/Chromium डिफ़ॉल्ट रूप से पहले ही ML-KEM हाइब्रिड TLS इस्तेमाल करता है। Olo की प्रबंधित नीति PostQuantumKeyAgreementEnabled को लॉक करती है, ताकि प्रयोग वाला फ़्लैग रीसेट होने पर भी यह बंद न हो।
+
+Chrome/Chromium post-quantum TLS policy isn't locked on
+Chrome/Chromium में पोस्ट-क्वांटम TLS चालू पर लॉक नहीं है
+
 Chrome: Bookmarks and History
 Chrome: बुकमार्क और इतिहास
 
@@ -3568,6 +3625,9 @@ Chrome: टैब और विंडो
 
 Chrome: View
 Chrome: दृश्य
+
+Chromecast
+Chromecast
 
 City or region
 शहर या क्षेत्र
@@ -3615,7 +3675,10 @@ Claude Code and Codex use their own sign-ins while it’s off. Nothing is resta
 बंद रहने तक Claude Code और Codex अपने लॉगिन इस्तेमाल करते हैं। कुछ भी रीस्टार्ट नहीं होता।
 
 Clean Up
-साफ़ करें
+व्यवस्थित करें
+
+Clean Up All
+सब व्यवस्थित करें
 
 Clean Up Microphone Sound
 माइक्रोफ़ोन की आवाज़ साफ़ करें
@@ -4487,6 +4550,9 @@ Couldn’t Paste the Picture
 Couldn’t Read Project
 प्रोजेक्ट पढ़ा नहीं जा सका
 
+Couldn’t Read the Messages
+संदेश पढ़े नहीं जा सके
+
 Couldn’t Sign In to {}@{}
 {}@{} में लॉगिन नहीं हो सका
 
@@ -5114,6 +5180,9 @@ Delete “{}” for good? Its attached files can’t come back.
 Delete “{}”? Edit ▸ Undo makes it again until Passwords locks.
 “{}” मिटाएँ? Passwords लॉक होने तक संपादन ▸ पूर्ववत करें से इसे वापस ला सकते हैं।
 
+Deleted elsewhere. Add saves it as a new item.
+कहीं और मिटाया गया। “जोड़ें” इसे नए आइटम के रूप में सहेजता है।
+
 Deleted in 1Password
 1Password में मिटाया गया
 
@@ -5343,8 +5412,11 @@ Discard
 Discard Recording
 रिकॉर्डिंग छोड़ें
 
-Discard the changes to this item?
-इस आइटम में किए बदलाव छोड़ें?
+Discard the changes to “{}”?
+“{}” में किए बदलाव छोड़ें?
+
+Discard the new item?
+नया आइटम छोड़ें?
 
 Disconnect
 डिस्कनेक्ट करें
@@ -5531,6 +5603,9 @@ Documentation
 Documents
 दस्तावेज़
 
+Does nothing
+कुछ नहीं करती
+
 Does “{}” show this number?
 क्या “{}” पर यह संख्या दिख रही है?
 
@@ -5564,11 +5639,17 @@ Done.
 Done: {}
 पूरा हुआ: {}
 
+Don’t Allow
+अनुमति न दें
+
 Don’t Cancel
 रद्द न करें
 
 Don’t Make It
 न बनाएँ
+
+Don’t Reply to {}
+{} को जवाब न दें
 
 Don’t Save
 न सहेजें
@@ -5993,6 +6074,9 @@ Emptying the Trash
 Enable Screen Saver
 स्क्रीनसेवर चालू करें
 
+Enable opportunistic DNS-over-TLS in systemd-resolved (optional).
+systemd-resolved में अवसरवादी DNS-over-TLS चालू करें (वैकल्पिक)।
+
 Enable systemd lingering for {}
 {} के लिए systemd लिंगरिंग चालू करें
 
@@ -6007,6 +6091,9 @@ Encode on:
 
 Encrypt it with a passphrase
 पासफ़्रेज़ से एन्क्रिप्ट करें
+
+Encrypted volume {} uses 128-bit effective symmetric strength (64-bit post-quantum Grover security). Back up with Olo DiskBackup first, then follow the Transition Wizard's offline AES-256-XTS re-encryption guide.
+एन्क्रिप्ट किए गए वॉल्यूम {} की प्रभावी सममित क्षमता 128 बिट है (क्वांटम ग्रोवर एल्गोरिदम के सामने 64 बिट)। पहले Olo DiskBackup से बैकअप लें, फिर बदलाव सहायक की गाइड से इसे ऑफ़लाइन AES-256-XTS में दोबारा एन्क्रिप्ट करें।
 
 End
 समाप्त करें
@@ -6052,6 +6139,9 @@ Ends a turn going on; Codex’s windows reconnect.
 
 Ends:
 समाप्ति:
+
+Enforces strong ciphers and post-quantum ML-KEM / ML-DSA across OpenSSL, GnuTLS, NSS, and OpenSSH.
+OpenSSL, GnuTLS, NSS और OpenSSH में मज़बूत साइफ़र और पोस्ट-क्वांटम ML-KEM और ML-DSA अनिवार्य करती है।
 
 English (Australia)
 अंग्रेज़ी (ऑस्ट्रेलिया)
@@ -6172,6 +6262,9 @@ Esc से खोज साफ़ करें
 
 Esc closes
 Esc बंद करता है
+
+Escape
+Escape
 
 Ethernet
 Ethernet
@@ -6359,6 +6452,12 @@ Everything Else
 Everything else's brightness
 बाकी सामग्री की चमक
 
+Everything in the one you choose is shown until you stop sharing.
+आप जो चुनेंगे, उसमें मौजूद सब कुछ साझा करना बंद करने तक दिखेगा।
+
+Everything in the one you choose is shown.
+आप जो चुनेंगे, उसमें मौजूद सब कुछ दिखेगा।
+
 Everything it needs looked for, in {}.
 {} में सभी ज़रूरी चीज़ें जाँची गईं।
 
@@ -6425,6 +6524,9 @@ Extensions
 Extensions:
 एक्सटेंशन:
 
+External libsecret Apps (Chrome, Slack)
+libsecret वाले बाहरी ऐप (Chrome, Slack)
+
 Extra High
 बहुत अधिक
 
@@ -6448,6 +6550,12 @@ Extreme
 
 FD
 FD
+
+FIDO2 / WebAuthn Passkeys
+FIDO2 / WebAuthn पासकी
+
+FIPS 203 ML-KEM-1024 + HKDF-SHA-384 + 256-bit XChaCha20-Poly1305 on D-Bus between Olo’s own programs. Other apps use the Secret Service’s older encryption, or none if they ask for none.
+Olo के अपने प्रोग्रामों के बीच D-Bus पर ML-KEM-1024 (FIPS 203), HKDF-SHA-384 और 256-बिट XChaCha20-Poly1305। दूसरे ऐप Secret Service का पुराना एन्क्रिप्शन इस्तेमाल करते हैं, या माँगने पर कोई एन्क्रिप्शन नहीं।
 
 FOLDER
 फ़ोल्डर
@@ -6587,6 +6695,9 @@ Fedora {} भी उपलब्ध है। इस अपग्रेड क�
 Fedora {} is out.
 Fedora {} उपलब्ध है।
 
+Fedora's DEFAULT policy already puts X25519MLKEM768, mlkem768x25519-sha256, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled, without breaking web compatibility. Click Ignore if you intentionally want FUTURE.
+Fedora की DEFAULT नीति पहले से X25519MLKEM768, mlkem768x25519-sha256, ML-DSA और 256-बिट AEAD को प्राथमिकता देती है, SHA-1 हस्ताक्षर बंद रखती है और वेब पर कोई रुकावट नहीं डालती। अगर आप जानबूझकर FUTURE इस्तेमाल करते हैं, तो “अनदेखा करें” पर क्लिक करें।
+
 Fedora’s list of releases couldn’t be read: {}
 Fedora के संस्करणों की सूची नहीं पढ़ सके: {}
 
@@ -6670,6 +6781,9 @@ Files with these extensions are this kind wherever Olo looks at them, and open i
 
 Files your agents send, pins they make, and what they need from you appear here.
 आपके एजेंट जो फ़ाइलें भेजते हैं, जो पिन बनाते हैं, और उन्हें आपसे जो चाहिए, वह यहाँ दिखता है।
+
+Files: {}
+फ़ाइलें: {}
 
 File…
 फ़ाइल…
@@ -6824,6 +6938,21 @@ Olo Doctor में ठीक करें…
 Fixed ({})
 ठीक किए गए ({})
 
+Fixed by Apple hardware protocols (HomeKit HAP X25519/Ed25519 and AES-128 RPA, no encryption for a film file).
+Apple के हार्डवेयर प्रोटोकॉल से तय है (HomeKit HAP में X25519/Ed25519 और AES-128 RPA, फ़िल्म की फ़ाइल एन्क्रिप्ट नहीं होती)।
+
+Fixed by Apple hardware protocols (HomeKit HAP X25519/Ed25519 and AES-128 RPA, no encryption for a film file). A receiver from before AirPlay 2 has no encryption for a live screen either: others on the network could see what is played or shown on it.
+Apple के हार्डवेयर प्रोटोकॉल से तय है (HomeKit HAP में X25519/Ed25519 और AES-128 RPA, फ़िल्म की फ़ाइल एन्क्रिप्ट नहीं होती)। AirPlay 2 से पहले के रिसीवर में लाइव स्क्रीन के लिए भी कोई एन्क्रिप्शन नहीं होता: नेटवर्क पर दूसरे लोग देख सकते हैं कि उस पर क्या चलाया या दिखाया जा रहा है।
+
+Fixed by CTAP2 hardware keys and WebAuthn ES256 relying parties (local Olo FIDO seal uses 256-bit XChaCha20-Poly1305).
+CTAP2 हार्डवेयर कुंजियों और ES256 वाली WebAuthn सेवाओं से तय है (Olo की स्थानीय FIDO सील 256-बिट XChaCha20-Poly1305 इस्तेमाल करती है)।
+
+Fixed by Chromium's CRX3 P-256 manifest format and Telegram's MTProto 2.0 servers.
+Chromium के P-256 वाले CRX3 मैनिफ़ेस्ट फ़ॉर्मैट और Telegram के MTProto 2.0 सर्वर से तय है।
+
+Fixed by Google's Cast protocol (TLS with a certificate the receiver signs itself, AES-128-CTR for a live screen, no encryption for a film file). Use a Chromecast only on a network you trust. Another device there could answer in its place and get what you play or show.
+Google के Cast प्रोटोकॉल से तय है (TLS में रिसीवर का ख़ुद हस्ताक्षर किया प्रमाणपत्र, लाइव स्क्रीन के लिए AES-128-CTR, फ़िल्म की फ़ाइल एन्क्रिप्ट नहीं होती)। Chromecast का इस्तेमाल केवल उसी नेटवर्क पर करें जिस पर आप भरोसा करते हैं। वहाँ कोई दूसरा डिवाइस उसकी जगह जवाब दे सकता है और आप जो चलाते या दिखाते हैं, वह उसे मिल सकता है।
+
 Fleet
 बेड़ा
 
@@ -6962,6 +7091,9 @@ For 4 Hours
 For 5 Minutes
 5 मिनट के लिए
 
+For AirPods, set this in Preferences ▸ AirPods.
+AirPods के लिए इसे वरीयताएँ ▸ AirPods में सेट करें।
+
 For Every Link
 हर कनेक्शन पर
 
@@ -6973,6 +7105,9 @@ For ever
 
 For finding out why
 कारण जानने के लिए
+
+For headphones that sense when you wear them. Music plays again when you put them back on.
+उन हेडफ़ोन के लिए जो पहचानते हैं कि आपने उन्हें पहना है। वापस पहनने पर संगीत फिर से बजने लगता है।
 
 For one agent, turn it on in Olo Rex Client’s Agents menu, or in a pane’s, a tab’s or an Activity row’s menu.
 किसी एक एजेंट के लिए इसे Olo Rex Client के एजेंट मेनू में, या किसी पैनल, टैब या गतिविधि की पंक्ति के मेनू में चालू करें।
@@ -7025,8 +7160,14 @@ Forget My Model
 Forget Saved Group
 सहेजा गया समूह हटाएँ
 
+Forgetting…
+भूला जा रहा है…
+
 Forget…
 भूलें…
+
+Forgot {}: add it again to use it.
+{} हट गया। इस्तेमाल के लिए फिर जोड़ें।
 
 Forgot {}: pair with it again to use it.
 {} की पेयरिंग हट गई। इस्तेमाल के लिए फिर पेयर करें।
@@ -7406,6 +7547,9 @@ Google
 Google (8.8.8.8)
 Google (8.8.8.8)
 
+Google Cast (Chromecast)
+Google Cast (Chromecast)
+
 Google Chrome
 Google Chrome
 
@@ -7682,6 +7826,9 @@ Hide Details
 Hide List
 सूची छिपाएँ
 
+Hide Messages
+संदेश छिपाएँ
+
 Hide Others
 बाकी छिपाएँ
 
@@ -7850,6 +7997,15 @@ Humidity
 Humidity and pressure ({})
 नमी और दबाव ({})
 
+Hybrid X25519MLKEM768 key exchange preferred first with 256-bit AES-256-GCM / ChaCha20-Poly1305.
+हाइब्रिड X25519MLKEM768 कुंजी विनिमय को प्राथमिकता मिलती है, साथ में 256-बिट AES-256-GCM या ChaCha20-Poly1305।
+
+Hybrid mlkem768x25519-sha256 and 256-bit AEAD ciphers preferred first, with non-blocking fallback and warning notifications for older hosts or keys.
+हाइब्रिड mlkem768x25519-sha256 और 256-बिट AEAD साइफ़र को प्राथमिकता मिलती है। पुराने होस्ट और कुंजियाँ चेतावनी के साथ काम करती रहती हैं।
+
+Hyper key:
+Hyper कुंजी:
+
 I/O Pressure
 I/O दबाव
 
@@ -7871,8 +8027,14 @@ Imported From
 Imported “{}” into the Vault without its {}.
 “{}” तिजोरी में आयात किया गया, उसके {} के बिना।
 
+Its attached files can’t come back.
+इसकी संलग्न फ़ाइलें वापस नहीं मिलेंगी।
+
 Its menu needs you: slow response
 इसके मेनू को आपकी ज़रूरत है: धीमा जवाब
+
+Keep Mine
+मेरा रखें
 
 Keep less scrollback on this computer?
 इस कंप्यूटर पर कम स्क्रॉल इतिहास रखें?
@@ -7982,6 +8144,9 @@ Ignored ({})
 
 Image
 छवि
+
+Immediately
+तुरंत
 
 Immediately needs a small helper that only the administrator can install. Until it's installed, Immediately restarts or shuts down as Restart and Shut Down do.
 “तुरंत” के लिए छोटा सहायक चाहिए जिसे केवल प्रशासक इंस्टॉल कर सकता है। तब तक तुरंत रीस्टार्ट और शट डाउन सामान्य तरीके से होंगे।
@@ -8444,6 +8609,27 @@ It backs up once the computer is connected by a cable. {}. {}.
 It backs up once the computer is plugged in. {}. {}.
 बिजली जुड़ने पर बैकअप लिया जाएगा। {}। {}।
 
+It can move the pointer and click as you do, until you stop it.
+जब तक आप इसे न रोकें, यह आपकी तरह पॉइंटर चला और क्लिक कर सकता है।
+
+It can move the pointer, click and touch the screen as you do, until you stop it.
+जब तक आप इसे न रोकें, यह आपकी तरह पॉइंटर चला, क्लिक कर और स्क्रीन छू सकता है।
+
+It can touch the screen as you do, until you stop it.
+जब तक आप इसे न रोकें, यह आपकी तरह स्क्रीन छू सकता है।
+
+It can type and touch the screen as you do, until you stop it.
+जब तक आप इसे न रोकें, यह आपकी तरह टाइप कर और स्क्रीन छू सकता है।
+
+It can type as you do, until you stop it.
+जब तक आप इसे न रोकें, यह आपकी तरह टाइप कर सकता है।
+
+It can type, move the pointer and click as you do, until you stop it.
+जब तक आप इसे न रोकें, यह आपकी तरह टाइप कर, पॉइंटर चला और क्लिक कर सकता है।
+
+It can type, move the pointer, click and touch the screen as you do, until you stop it.
+जब तक आप इसे न रोकें, यह आपकी तरह टाइप कर, पॉइंटर चला, क्लिक कर और स्क्रीन छू सकता है।
+
 It can’t be stopped once it has started.
 शुरू होने के बाद इसे रोका नहीं जा सकता।
 
@@ -8702,6 +8888,15 @@ Mail quits once the message being sent has gone.
 Main display only
 केवल मुख्य डिस्प्ले
 
+Message Menu
+संदेश का मेनू
+
+Message to {}
+{} के लिए संदेश
+
+Menu key
+Menu कुंजी
+
 Mirror Preview
 प्रीव्यू उल्टा दिखाएँ
 
@@ -8716,6 +8911,9 @@ Next Camera
 
 Next New Comment
 अगली नई टिप्पणी
+
+Next New Reply
+अगला नया जवाब
 
 Next Pin That Asks
 अगला पिन जो पूछता है
@@ -8756,6 +8954,9 @@ Not delivered: {} have left the project
 Not delivered: {} is a command and takes no messages
 नहीं पहुँचाया: {} एक कमांड है और संदेश नहीं लेता
 
+Not saved: choose which “{}” to keep.
+सहेजा नहीं गया: चुनें कि कौन-सा “{}” रखना है।
+
 Not shown. Agents can sign in through SSH with it once it is shared.
 दिखाई नहीं जाती। साझा किए जाने पर एजेंट इससे SSH पर साइन इन कर सकेंगे।
 
@@ -8767,6 +8968,18 @@ Not shown. Nothing uses it while Key Use is Disabled.
 
 Not shown. Only release signing uses it.
 दिखाई नहीं जाती। इसका उपयोग केवल रिलीज़ पर हस्ताक्षर के लिए होता है।
+
+Not used: the item is no longer being edited.
+इस्तेमाल नहीं हुआ: आइटम का संपादन अब नहीं हो रहा है।
+
+Not used: “{}” is no longer a password field.
+इस्तेमाल नहीं हुआ: “{}” अब पासवर्ड का फ़ील्ड नहीं है।
+
+Not used: “{}” is no longer an SSH key field.
+इस्तेमाल नहीं हुआ: “{}” अब SSH कुंजी का फ़ील्ड नहीं है।
+
+Not used: “{}” was removed elsewhere.
+इस्तेमाल नहीं हुआ: “{}” को कहीं और हटाया गया।
 
 Olo Doctor sets up this key
 Olo Doctor इस कुंजी को सेट करता है
@@ -8837,6 +9050,9 @@ Public Key
 Reading fields…
 फ़ील्ड पढ़ रहे हैं…
 
+Reading the messages…
+संदेश पढ़े जा रहे हैं…
+
 Recorded Conversation · {}
 दर्ज बातचीत · {}
 
@@ -8876,6 +9092,12 @@ Reply withheld
 Reply withheld by the provider
 प्रदाता ने जवाब रोक लिया
 
+Replying to
+जवाब इनको:
+
+Replying to {}: {}
+{} को जवाब: {}
+
 Reported Conversation · {}
 बताई गई बातचीत · {}
 
@@ -8896,6 +9118,30 @@ Enter से ये कुंजियाँ बदलें। ये ऐप �
 
 Reveal
 दिखाएँ
+
+Right Alt
+दायीं Alt
+
+Right Control
+दायीं Control
+
+Right Ctrl
+दायीं Ctrl
+
+Right Option (the Super key)
+दायीं Option (Super कुंजी)
+
+Right Windows key
+दायीं Windows कुंजी
+
+Right ⌃ Control
+दायीं ⌃ Control
+
+Right ⌘ Command
+दायीं ⌘ Command
+
+Right ⌥ Option
+दायीं ⌥ Option
 
 Rotate automatically in tablet mode
 टैबलेट मोड में अपने-आप घुमाएँ
@@ -8926,6 +9172,12 @@ Setting up the Vault service…
 Share For
 इतने समय के लिए साझा करें
 
+Share Screen
+स्क्रीन साझा करें
+
+Share Screen and Control
+स्क्रीन और नियंत्रण साझा करें
+
 Share with project’s agents
 प्रोजेक्ट के एजेंटों के साथ साझा करें
 
@@ -8935,8 +9187,17 @@ Show Comments
 Show Fewer
 कम दिखाएँ
 
+Show Messages
+संदेश दिखाएँ
+
 Show Pins
 पिन दिखाएँ
+
+Show in Activity
+गतिविधि में दिखाएँ
+
+Show in {}
+{} में दिखाएँ
 
 Show the pin
 पिन दिखाएँ
@@ -8945,14 +9206,30 @@ Show {n} More
 one: {n} और दिखाएँ
 other: {n} और दिखाएँ
 
+Show {n} More Lines
+one: {n} और पंक्ति दिखाएँ
+other: {n} और पंक्तियाँ दिखाएँ
+
 Start Recording
 रिकॉर्डिंग शुरू करें
 
 Take Photo
 फ़ोटो लें
 
+Tapped alone:
+सिर्फ़ दबाने पर:
+
 That camera isn’t connected.
 वह कैमरा जुड़ा नहीं है।
+
+That message is archived, or the host no longer has it.
+यह संदेश संग्रहीत है, या होस्ट के पास यह अब नहीं है।
+
+The Hyper key (✦) includes Shift
+Hyper कुंजी (✦) में Shift भी शामिल है
+
+The Hyper key (✦) includes ⇧ Shift
+Hyper कुंजी (✦) में ⇧ Shift भी शामिल है
 
 The Vault service and its passwords and keys stay on this host.
 तिजोरी सेवा, उसके पासवर्ड और कुंजियाँ इस होस्ट पर बने रहेंगे।
@@ -9059,6 +9336,9 @@ Update Olo on this computer to see this item’s other fields here.
 Update Olo on {} to see this item’s other fields here.
 इस आइटम के बाकी फ़ील्ड यहाँ देखने के लिए {} पर Olo अपडेट करें।
 
+Use Saved
+सहेजा हुआ लगाएँ
+
 Vault Details
 तिजोरी विवरण
 
@@ -9090,6 +9370,9 @@ Write a comment…
 Your account can’t read {}.
 आपका खाता {} नहीं पढ़ सकता।
 
+another app was in use
+कोई दूसरा ऐप इस्तेमाल हो रहा था
+
 attachments
 अटैचमेंट
 
@@ -9111,8 +9394,17 @@ can't record
 couldn’t read its attachment “{}”: {}
 उसका अटैचमेंट “{}” पढ़ा नहीं जा सका: {}
 
+last words in its terminal
+अपने टर्मिनल में आख़िरी शब्द
+
+new
+नया
+
 no windows open
 कोई विंडो खुली नहीं
+
+reply to {}
+{} को जवाब
 
 sections
 खंड
@@ -9191,6 +9483,10 @@ other: {n} रुकी हुई डाउनलोड
 one: {n} मिलान
 other: {n} मिलान
 
+{n} messages in this thread
+one: इस बातचीत में {n} संदेश
+other: इस बातचीत में {n} संदेश
+
 {n} new
 one: {n} नया
 other: {n} नए
@@ -9199,9 +9495,21 @@ other: {n} नए
 one: {n} नई टिप्पणी
 other: {n} नई टिप्पणियाँ
 
+{n} new replies
+one: {n} नया जवाब
+other: {n} नए जवाब
+
+{n} new replies out of sight
+one: {n} नया जवाब नज़र से बाहर
+other: {n} नए जवाब नज़र से बाहर
+
 {n} pins changed since you last looked
 one: पिछली बार देखने के बाद से {n} पिन बदला
 other: पिछली बार देखने के बाद से {n} पिन बदले
+
+{n} playing and shown on TVs. Click to pause or stop them.
+one: टीवी पर {n} आइटम चल या दिख रहा है। थामने या बंद करने के लिए क्लिक करें।
+other: टीवी पर {n} आइटम चल या दिख रहे हैं। थामने या बंद करने के लिए क्लिक करें।
 
 {n} updating
 one: {n} अपडेट हो रहा है
@@ -9979,6 +10287,43 @@ other: {n} लेआउट
 one: {n} लेआउट। खोज में कम इस्तेमाल होने वाले भी मिलते हैं।
 other: {n} लेआउट। खोज में कम इस्तेमाल होने वाले भी मिलते हैं।
 
+{} ended jobs it asked for: their records and their logs
+इसके माँगे हुए {} पूरे हो चुके जॉब: उनके रिकॉर्ड और उनके लॉग
+
+{} files on its pins: they go (the pins stay)
+इसके पिन पर {} फ़ाइलें: वे हटाई जाती हैं (पिन बने रहते हैं)
+
+{} is in the middle of a step
+{} एक कदम के बीच में है
+
+{} messages it was never given, shown in Activity as not delivered
+{} संदेश जो इसे कभी नहीं मिले, गतिविधि में “नहीं पहुँचाया” के रूप में दिखते हैं
+
+{} of its pins stop updating themselves: their sources go (the pins stay, as they are)
+इसके {} पिन अब अपने आप अपडेट नहीं होते: उनके स्रोत हटाए जाते हैं (पिन जैसे हैं वैसे रहते हैं)
+
+{} replied
+{} ने जवाब दिया
+
+{} replied to {}: {}
+{} ने {} को जवाब दिया: {}
+
+{} sent a message
+{} ने एक संदेश भेजा
+
+{} sent {n} replies
+one: {} ने {n} जवाब भेजा
+other: {} ने {n} जवाब भेजे
+
+{} to {}
+{} से {} को
+
+{} wrote to {}: {}
+{} ने {} को लिखा: {}
+
+{} → you: message
+{} → आप: संदेश
+
 {} is kept for Olo Rescue. Choose other keys.
 {} Olo Rescue के लिए आरक्षित है। दूसरी कुंजियाँ चुनें।
 
@@ -10026,6 +10371,9 @@ Olo अभी English (US) पर सेट है।
 
 Keep English (US)
 English (US) ही रखें
+
+{}’s replies show here.
+{} के जवाब यहाँ दिखते हैं।
 
 “Release keyboard capture” always needs keys. It still has {}.
 “कीबोर्ड मुक्त करें” के लिए कुंजियाँ हमेशा ज़रूरी हैं। इसमें अब भी {} है।
@@ -10366,17 +10714,23 @@ Lock & presence
 Lock After
 इतनी देर बाद लॉक करें
 
+Lock On Browser PQC
+ब्राउज़र में PQC लॉक करें
+
+Lock PostQuantumKeyAgreementEnabled on via managed browser policy (optional).
+ब्राउज़र की प्रबंधित नीति से PostQuantumKeyAgreementEnabled को चालू पर लॉक करें (वैकल्पिक)।
+
 Lock Screen
 लॉक स्क्रीन
 
 Lock Terminal
 टर्मिनल लॉक करें
 
-Lock after
-इतनी देर बाद लॉक करें
-
 Lock after idle for:
 निष्क्रिय रहने पर लॉक करें:
+
+Lock after the screen saver starts
+स्क्रीनसेवर शुरू होने के इतनी देर बाद लॉक करें
 
 Lock the Screen
 स्क्रीन लॉक करें
@@ -10413,6 +10767,9 @@ Locked: write in the message bar below, or Unlock Terminal
 
 Locks
 लॉक
+
+Locks after {} without use.
+{} की निष्क्रियता के बाद लॉक होता है।
 
 Log Out
 लॉगआउट करें
@@ -10509,6 +10866,9 @@ Looking for network devices…
 
 Looking for phones nearby…
 आसपास के फ़ोन खोजे जा रहे हैं…
+
+Looking for receivers…
+रिसीवर खोजे जा रहे हैं…
 
 Looking for releases in {}…
 {} में संस्करण खोजे जा रहे हैं…
@@ -10759,8 +11119,14 @@ Rex सर्वर प्रबंधित करें…
 Open Token Manager…
 Token Manager खोलें…
 
+Open Transition Wizard…
+बदलाव सहायक खोलें…
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 उसके खाते और सेवा उसकी विंडो में प्रबंधित करें। वहाँ डेस्कटॉप से सिंक करें… आपके खाते ले जाता है।
+
+Managed policy keeps PostQuantumKeyAgreementEnabled on for Chrome/Chromium.
+प्रबंधित नीति Chrome/Chromium में PostQuantumKeyAgreementEnabled को चालू रखती है।
 
 Manage…
 प्रबंधित करें…
@@ -11175,6 +11541,12 @@ Move Group to Window
 
 Move Here
 यहाँ ले जाएँ
+
+Move Icon
+आइकन ले जाएँ
+
+Move Icons
+आइकन ले जाएँ
 
 Move Tab Left
 टैब बाएँ ले जाएँ
@@ -11710,6 +12082,9 @@ Next window to the tile's right
 Next workspace
 अगला कार्यक्षेत्र
 
+Next {}
+अगला बैकअप: {}
+
 Next {}.
 अगला: {}।
 
@@ -11739,6 +12114,9 @@ No Agent Selected
 
 No Agent of {} Has a Screen
 {} के किसी एजेंट की स्क्रीन नहीं है
+
+No AirPlay receivers or Chromecasts answered on this network.
+इस नेटवर्क पर किसी AirPlay रिसीवर या Chromecast ने जवाब नहीं दिया।
 
 No Conversation Yet
 अभी कोई बातचीत नहीं
@@ -11842,8 +12220,8 @@ No Projects Yet
 No Pull Request
 कोई पुल अनुरोध नहीं
 
-No Receivers Paired
-कोई रिसीवर पेयर नहीं है
+No Receivers Added
+कोई रिसीवर नहीं जोड़ा गया
 
 No Reminders
 कोई रिमाइंडर नहीं
@@ -11920,8 +12298,11 @@ No agents
 No agents in this project.
 इस प्रोजेक्ट में कोई एजेंट नहीं है।
 
-No answer came for the message to {} ({}): it may not have been sent, and what you wrote is back in its draft.
-{} को भेजे संदेश का कोई जवाब नहीं आया ({}): हो सकता है वह भेजा न गया हो, और आपने जो लिखा था वह उसके ड्राफ़्ट में वापस है।
+The host didn’t confirm the message to {} ({}): it may not have been sent, and what you wrote is back in its draft.
+होस्ट ने {} को भेजे संदेश की पुष्टि नहीं की ({}): हो सकता है वह भेजा न गया हो, और आपने जो लिखा था वह उसके ड्राफ़्ट में वापस है।
+
+The host didn’t confirm the message to {} ({}): it may not have been sent.
+होस्ट ने {} को भेजे संदेश की पुष्टि नहीं की ({}): हो सकता है वह भेजा न गया हो।
 
 No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back.
 कोई भी ऐप बिना पूछे आइटम नहीं ले सकता। अनुरोध आने पर “हमेशा मंज़ूर करें” चुनें तो उसे स्थायी अनुमति मिलेगी। यहाँ से अनुमति वापस ले सकते हैं।
@@ -12274,6 +12655,9 @@ Not a due: keep the words in its title
 Not a number
 संख्या नहीं है
 
+Not added
+नहीं जोड़ा गया
+
 Not all of it applied: {}.
 कुछ सेटिंग लागू नहीं हुईं: {}।
 
@@ -12432,6 +12816,9 @@ Not saved: {}
 
 Not sent to {} at {}: {}
 {} को {} पर नहीं भेजा गया: {}
+
+Not sent. {}
+भेजा नहीं गया। {}
 
 Not sent: {}
 भेजा नहीं गया: {}
@@ -13009,6 +13396,12 @@ Olo Rex Client {}@{} के रूप में लॉगिन करता ह
 Olo Rex Client: Agents & Sessions
 Olo Rex Client: एजेंट और सत्र
 
+Olo Rex QUIC Host Link
+होस्ट से Olo Rex का QUIC कनेक्शन
+
+Olo Rex SSH Transport
+Olo Rex का SSH ट्रांसपोर्ट
+
 Olo Rex:
 Olo Rex:
 
@@ -13053,6 +13446,9 @@ Olo होस्ट पर खाते के होम में रखा ज
 
 Olo is put under the account’s home on the host, and nowhere else.
 Olo होस्ट पर खाते के होम में रखा जाता है, और कहीं नहीं।
+
+Olo is set to never lock by itself. You can change that in Screen Lock.
+Olo कभी अपने-आप लॉक न होने पर सेट है। इसे “स्क्रीन लॉक” में बदला जा सकता है।
 
 Olo is up to date (looked {}).
 Olo अप टू डेट है ({} जाँचा गया)।
@@ -13119,6 +13515,9 @@ Olo अपने एजेंट कौशल हर एजेंट की श�
 
 Olo upgrades once the build finishes. Your windows stay open.
 बिल्ड पूरा होते ही Olo अपग्रेड होगा। आपकी विंडो खुली रहेंगी।
+
+Olo uses post-quantum encryption
+Olo पोस्ट-क्वांटम एन्क्रिप्शन इस्तेमाल करता है
 
 Olo will download it (about {} MB), install it and reload in place.
 Olo इसे डाउनलोड (लगभग {} MB) और इंस्टॉल करके यहीं रीस्टार्ट होगा।
@@ -13243,9 +13642,6 @@ Olo की विंडो तुरंत बदलेंगी। दूसर
 On
 चालू
 
-On AirPlay
-AirPlay पर
-
 On All Workspaces
 सभी कार्यक्षेत्रों में
 
@@ -13254,6 +13650,9 @@ On Battery
 
 On Custom {}
 कस्टम {} चालू
+
+On TV
+टीवी पर
 
 On This Computer
 इस कंप्यूटर पर
@@ -13795,9 +14194,6 @@ Pair
 Pair a Device
 डिवाइस पेयर करें
 
-Pair a Receiver…
-रिसीवर पेयर करें…
-
 Paired
 पेयर किया हुआ
 
@@ -14116,6 +14512,9 @@ Pause Recording
 Pause Updates
 अपडेट थामें
 
+Pause music when you take your headphones off
+हेडफ़ोन उतारने पर संगीत रोकें
+
 Paused
 रुका हुआ
 
@@ -14259,6 +14658,9 @@ Playback
 Playback Speed
 प्लेबैक गति
 
+Playing
+चल रहा है
+
 Playing the original at {} s.
 मूल आवाज़ {} सेकंड पर चल रही है।
 
@@ -14387,6 +14789,9 @@ Preferences
 
 Preferences…
 वरीयताएँ…
+
+Prefers ML-KEM, ML-DSA, and 256-bit AEAD suites first with SHA-1 signatures disabled while staying compatible with 2048-bit public web certificates.
+ML-KEM, ML-DSA और 256-बिट AEAD को प्राथमिकता देती है। SHA-1 हस्ताक्षर बंद हैं और 2048-बिट वाले सार्वजनिक वेब प्रमाणपत्र काम करते रहते हैं।
 
 Preparing Upload…
 अपलोड की तैयारी…
@@ -14772,6 +15177,9 @@ Range
 
 Rate limited
 बहुत ज़्यादा अनुरोध
+
+Re-enable PostQuantumKeyAgreementEnabled in Chrome/Chromium managed policies.
+Chrome/Chromium की प्रबंधित नीतियों में PostQuantumKeyAgreementEnabled फिर चालू करें।
 
 Reach its local servers
 उसके स्थानीय सर्वर तक पहुँचें
@@ -15812,9 +16220,6 @@ Run Again
 Run again
 फिर से चलाया
 
-Run module
-मॉड्यूल चलाएँ
-
 Run on it with “olo-screen run”
 यहाँ “olo-screen run” से चलाएँ
 
@@ -16308,6 +16713,9 @@ Second:
 Secondary click (three: middle)
 दूसरा क्लिक (तीन उँगलियाँ: बीच का क्लिक)
 
+Secret Service & Keyring Prompts
+Secret Service और कीरिंग के अनुरोध
+
 Section
 खंड
 
@@ -16561,6 +16969,9 @@ Set Background
 Set Model
 मॉडल सेट करें
 
+Set Policy to DEFAULT
+नीति को DEFAULT करें
+
 Set Rex up there if it needs it
 ज़रूरत हो तो वहाँ Rex सेट अप करें
 
@@ -16795,6 +17206,9 @@ Severity
 Shaping
 ट्रैफ़िक नियंत्रण
 
+Shaping {}.
+{} पर ट्रैफ़िक सीमा लागू है।
+
 Share
 साझा करें
 
@@ -16969,9 +17383,6 @@ Show Stopped
 Show Toolbars
 टूलबार दिखाएँ
 
-Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on AirPlay. Play a film from Viewer or Tracker: Play On.
-विंडो का शीर्षक राइट-क्लिक करें या Deskbar में उसकी पंक्ति खोलें और “AirPlay पर दिखाएँ” चुनें। Viewer या Tracker से फ़िल्म चलाने के लिए “यहाँ चलाएँ” चुनें।
-
 Show banners for:
 बैनर दिखाने की अवधि:
 
@@ -17011,14 +17422,14 @@ Show its name
 Show its value
 मान दिखाएँ
 
-Show on AirPlay
-AirPlay पर दिखाएँ
-
 Show on All Workspaces
 सभी कार्यक्षेत्रों में दिखाएँ
 
 Show on Status
 स्थिति में दिखाएँ
+
+Show on TV
+टीवी पर दिखाएँ
 
 Show on all workspaces
 सभी कार्यक्षेत्रों में दिखाएँ
@@ -17064,6 +17475,9 @@ Show what's used, not what's left
 
 Show:
 दिखाएँ:
+
+Showing
+दिख रहा है
 
 Showing its code
 कोड दिख रहा है
@@ -17536,6 +17950,9 @@ Start Terminal Here
 Start Test
 परीक्षण शुरू करें
 
+Start after
+इतनी देर बाद शुरू करें
+
 Start and Stop
 शुरू और बंद
 
@@ -17706,6 +18123,9 @@ Stop All
 Stop Controlling
 नियंत्रण छोड़ें
 
+Stop Deleting
+हटाना रोकें
+
 Stop Ignoring
 अनदेखा करना बंद करें
 
@@ -17714,6 +18134,9 @@ Stop Process
 
 Stop Recording
 रिकॉर्डिंग बंद करें
+
+Stop Remote Control
+रिमोट नियंत्रण रोकें
 
 Stop Saving
 सहेजना रोकें
@@ -17730,6 +18153,9 @@ Stop Screen…
 Stop Sharing
 साझा करना बंद करें
 
+Stop Tidying
+सफ़ाई रोकें
+
 Stop Updating
 अपडेट करना रोकें
 
@@ -17738,6 +18164,9 @@ Stop Updating…
 
 Stop Upload
 अपलोड रोकें
+
+Stop Validating
+जाँच रोकें
 
 Stop and remove system olo-armadad.service
 सिस्टम olo-armadad.service रोकें और हटाएँ
@@ -17869,6 +18298,9 @@ Stretch the charge and keep everyday work responsive.
 
 Stretch the remaining charge while keeping everyday work responsive.
 रोज़मर्रा के काम फुर्तीले रखते हुए बाकी चार्ज ज़्यादा देर चलाएँ।
+
+Strict CNSA 2.0: ML-KEM-1024 key exchange, NIST FIPS 204 ML-DSA-87 certificates, AES-256-GCM-SHA384, and SHA-384 pinning.
+CNSA 2.0 का सख़्त पालन: ML-KEM-1024 कुंजी विनिमय, ML-DSA-87 प्रमाणपत्र (NIST FIPS 204), AES-256-GCM-SHA384 और SHA-384 पिनिंग।
 
 Strikeout
 काटा हुआ टेक्स्ट
@@ -18002,6 +18434,9 @@ Switch the running daemon to the new build
 Switch to Battery Saver:
 बैटरी बचत पर जाएँ:
 
+Switch to DEFAULT
+DEFAULT पर जाएँ
+
 Switch to a woken program at once
 जागे हुए प्रोग्राम को तुरंत चलाएँ
 
@@ -18059,8 +18494,26 @@ Syncing…
 System
 सिस्टम
 
+System DNS queries are sent unencrypted
+सिस्टम की DNS क्वेरी बिना एन्क्रिप्शन के भेजी जाती हैं
+
+System DNS-over-TLS is enabled
+सिस्टम में DNS-over-TLS चालू है
+
 System Font
 सिस्टम फ़ॉन्ट
+
+System crypto policy (FUTURE) blocks 2048-bit web certificates
+सिस्टम की क्रिप्टो नीति (FUTURE) 2048-बिट वेब प्रमाणपत्र रोकती है
+
+System crypto policy ({}) disables post-quantum or strong encryption
+सिस्टम की क्रिप्टो नीति ({}) पोस्ट-क्वांटम या मज़बूत एन्क्रिप्शन बंद करती है
+
+System crypto policy is {}
+सिस्टम की क्रिप्टो नीति {} है
+
+System crypto policy is {} (post-quantum preferred)
+सिस्टम की क्रिप्टो नीति {} है (पोस्ट-क्वांटम को प्राथमिकता)
 
 Systemd Linger:
 systemd लिंगरिंग:
@@ -18684,6 +19137,9 @@ The device didn't connect.
 The disk is full.
 डिस्क भर गई है।
 
+The displays turn off after {}, before the screen saver can lock the screen.
+डिस्प्ले {} बाद बंद हो जाते हैं, इससे पहले कि स्क्रीनसेवर स्क्रीन लॉक कर सके।
+
 The displays' settings are Olo's own again, from when you leave Rescue.
 बचाव मोड छोड़ने पर डिस्प्ले फिर Olo की सेटिंग इस्तेमाल करेंगे।
 
@@ -18933,6 +19389,12 @@ The menu, the running apps, the tray and the clock.
 The message to {} wasn’t sent ({}): what you wrote is back in its draft.
 {} को संदेश नहीं भेजा गया ({}): आपने जो लिखा था वह उसके ड्राफ़्ट में वापस है।
 
+The message to {} wasn’t sent ({}).
+{} को संदेश नहीं भेजा गया ({})।
+
+What you wrote now goes to {}.
+आपने जो लिखा है वह अब {} को जाएगा।
+
 The message wasn’t given to {} ({}): what you wrote is back in its draft.
 संदेश {} को नहीं दिया गया ({}): आपने जो लिखा था वह उसके ड्राफ़्ट में वापस है।
 
@@ -18962,6 +19424,15 @@ The move was given up
 
 The network couldn't be asked for receivers.
 नेटवर्क पर रिसीवर नहीं खोज सके।
+
+The network couldn't be forgotten.
+नेटवर्क भुलाया नहीं जा सका।
+
+The network couldn't be joined.
+नेटवर्क से जुड़ नहीं सके।
+
+The network couldn't be left.
+नेटवर्क से डिस्कनेक्ट नहीं हो सके।
 
 The network failed.
 नेटवर्क विफल रहा।
@@ -19020,9 +19491,6 @@ The packages can’t be read
 
 The pad clicks at {}/{} (all contacts together); with a palm on it, Olo counts the click only if the fingers press that hard alone.
 सभी स्पर्शों का कुल दबाव {}/{} होने पर पैड क्लिक करता है। हथेली टिकी हो तो Olo क्लिक तभी गिनता है जब अकेली उँगलियों से इतना दबाव पड़े।
-
-The pairing with {} couldn't be forgotten: {}.
-{} से पेयरिंग नहीं हटा सके: {}।
 
 The password couldn’t be kept in the keyring ({}).
 पासवर्ड कीरिंग में नहीं रख सके ({})।
@@ -19336,6 +19804,9 @@ There are no links to shape.
 There are no network interfaces.
 कोई नेटवर्क इंटरफ़ेस नहीं है।
 
+There is no active window to record.\n\nOpen or click the window you want to record, then choose Record Active Window again.
+रिकॉर्ड करने के लिए कोई सक्रिय विंडो नहीं है।\n\nजिस विंडो को रिकॉर्ड करना है, उसे खोलें या उस पर क्लिक करें, फिर दोबारा “सक्रिय विंडो रिकॉर्ड करें” चुनें।
+
 There is no journal for this user to read (in /var/log/journal or /run/log/journal).
 इस उपयोगकर्ता के लिए /var/log/journal या /run/log/journal में पढ़ने योग्य जर्नल नहीं है।
 
@@ -19522,14 +19993,17 @@ This computer has no Bluetooth.
 This computer has no battery.
 इस कंप्यूटर में बैटरी नहीं है।
 
-This computer is “{}” to AirPlay receivers.
-AirPlay रिसीवर पर यह कंप्यूटर “{}” नाम से दिखता है।
+This computer is “{}” to receivers.
+रिसीवर पर यह कंप्यूटर “{}” नाम से दिखता है।
 
 This computer is “{}”.
 इस कंप्यूटर का नाम “{}” है।
 
 This computer runs Fedora {}.
 इस कंप्यूटर पर Fedora {} चल रहा है।
+
+This computer uses Fedora's FUTURE crypto policy, which enforces OpenSSL @SECLEVEL=3 (3072-bit RSA minimum) and breaks everyday sites and tools that still serve 2048-bit TLS certificates (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
+यह कंप्यूटर Fedora की FUTURE क्रिप्टो नीति इस्तेमाल करता है। यह OpenSSL @SECLEVEL=3 (कम से कम 3072-बिट RSA) अनिवार्य करती है, इसलिए 2048-बिट TLS प्रमाणपत्र वाली रोज़मर्रा की साइटें और टूल काम नहीं करते (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git)।
 
 This computer's sensor sees when someone is in front of it.
 कंप्यूटर का सेंसर पहचानता है कि कोई इसके सामने है या नहीं।
@@ -19691,6 +20165,9 @@ This host’s Olo Agent Armada is older: only files are shown. To update it, cho
 
 This host’s Olo Agent Armada is older: to send files with a message, update it with {}.
 इस होस्ट का Olo Agent Armada पुराना है: संदेश के साथ फ़ाइलें भेजने के लिए इसे {} से अपडेट करें।
+
+This host’s Olo Agent Armada is older: to send this as a reply, update it with {}. To send it as a message, close the reply.
+इस होस्ट का Olo Agent Armada पुराना है: इसे जवाब के रूप में भेजने के लिए उसे {} से अपडेट करें। इसे संदेश के रूप में भेजने के लिए जवाब बंद करें।
 
 This host’s Olo Agent Armada is older: update it to see its files.
 इस होस्ट का Olo Agent Armada पुराना है: इसकी फ़ाइलें देखने के लिए इसे अपडेट करें।
@@ -19857,9 +20334,6 @@ Three fingers
 
 Three months
 तीन महीने
-
-Three touches type a code
-तीन बार छूकर कोड भरें
 
 Throttled
 गति सीमित हुई
@@ -21355,6 +21829,9 @@ Vault:
 Vaults
 तिजोरियाँ
 
+Vaults, Backups & Releases
+वॉल्ट, बैकअप और रिलीज़
+
 Verify Olo Agent Armada is completely removed
 जाँचें कि Olo Agent Armada पूरी तरह हट गया है
 
@@ -21943,6 +22420,9 @@ Why misses missed
 Wi-Fi
 Wi-Fi
 
+Wi-Fi couldn't be turned on or off.
+Wi-Fi चालू या बंद नहीं हो सका।
+
 Wi-Fi networks
 Wi-Fi नेटवर्क
 
@@ -22376,6 +22856,9 @@ Your palm over the left edge
 Your palm over the right edge
 हथेली दाएँ किनारे पर
 
+Your password can’t be checked here, because this computer also asks “{}”.
+आपका पासवर्ड यहाँ जाँचा नहीं जा सकता, क्योंकि यह कंप्यूटर “{}” भी पूछता है।
+
 Your password couldn’t be checked ({}).
 आपका पासवर्ड जाँच नहीं सके ({})।
 
@@ -22774,6 +23257,9 @@ couldn’t be opened
 couldn’t start: {}
 शुरू नहीं हो सका: {}
 
+creating SSH key: {}
+SSH कुंजी नहीं बन सकी: {}
+
 daemon error
 डेमन त्रुटि
 
@@ -22825,6 +23311,15 @@ earlier lines not shown
 
 empty
 खाली
+
+encoding private key: {}
+निजी कुंजी एन्कोड नहीं हो सकी: {}
+
+encoding public key: {}
+सार्वजनिक कुंजी एन्कोड नहीं हो सकी: {}
+
+encrypting SSH key with passphrase: {}
+पासफ़्रेज़ से SSH कुंजी एन्क्रिप्ट नहीं हो सकी: {}
 
 ended by signal {}
 सिग्नल {} से समाप्त
@@ -23076,8 +23571,17 @@ its clock up to {} MHz
 its disk has {}
 इसकी डिस्क पर {} है
 
+its folder of the daemon’s
+डेमन में इसका फ़ोल्डर
+
+its history in Activity, with its messages and replies, until the project’s retention deletes them
+गतिविधि में इसका इतिहास, इसके संदेशों और जवाबों सहित, जब तक प्रोजेक्ट में उन्हें रखने की अवधि पूरी होने पर वे मिटा न दिए जाएँ
+
 its host answered something else
 इसके होस्ट ने कुछ और उत्तर दिया
+
+its jobs’ logs (jobs)
+इसके जॉब के लॉग (jobs)
 
 its key couldn’t be read
 उसकी कुंजी पढ़ी नहीं जा सकी
@@ -23085,8 +23589,17 @@ its key couldn’t be read
 its ports: {}
 इसके पोर्ट: {}
 
+its record: its settings and what was shared with it
+इसका रिकॉर्ड: इसकी सेटिंग और जो कुछ इसके साथ शेयर किया गया था
+
 its record isn’t there
 इसका रिकॉर्ड वहाँ नहीं है
+
+its rules, as its harness is given them (rules)
+इसके नियम, जैसे वे इसके प्रोग्राम को दिए जाते हैं (rules)
+
+its screens’ state: their browsers’ profiles, sign-ins among them (xdg-state)
+इसकी स्क्रीन की स्थिति: उनके ब्राउज़र की प्रोफ़ाइलें, लॉगिन सहित (xdg-state)
 
 its session has ended.
 इसका सत्र समाप्त हो गया है।
@@ -23094,11 +23607,17 @@ its session has ended.
 its shells have all ended
 इसके सभी शेल बंद हो गए हैं
 
+its temporary folder
+इसका अस्थायी फ़ोल्डर
+
 its turn
 अपनी बारी
 
 its updates are failing
 इसके अपडेट विफल हो रहे हैं
+
+its working folder, {}, and all in it
+इसका कार्य फ़ोल्डर, {}, और उसमें मौजूद सब कुछ
 
 it’s a link, and its name comes from the launcher it leads to
 यह एक लिंक है, और इसका नाम उस लॉन्चर से आता है जिस तक यह ले जाता है
@@ -23680,6 +24199,12 @@ sudo without a password · {} min left · ends {}
 systemd is required on the target host
 लक्ष्य होस्ट पर systemd ज़रूरी है
 
+systemd-resolved currently sends DNS lookups in plaintext UDP/53. Opportunistic DNS-over-TLS upgrades queries to TLS whenever your resolver supports it and falls back on captive portals and LAN DNS (note: a few routers that silently drop port 853 can add a brief initial delay before fallback).
+systemd-resolved अभी DNS क्वेरी UDP/53 पर सादे टेक्स्ट में भेजता है। अवसरवादी DNS-over-TLS आपके DNS सर्वर का समर्थन मिलते ही TLS पर चला जाता है, और लॉगिन पेज वाले नेटवर्क और LAN के DNS पर सादे टेक्स्ट पर लौट आता है। (कुछ राउटर पोर्ट 853 को बिना बताए रोक देते हैं। तब शुरू में थोड़ी देर लग सकती है।)
+
+systemd-resolved encrypts DNS queries over TLS when supported by your resolver.
+आपके DNS सर्वर का समर्थन होने पर systemd-resolved DNS क्वेरी को TLS से एन्क्रिप्ट करता है।
+
 tags
 टैग
 
@@ -23751,6 +24276,9 @@ the desktop stays with its display
 
 the fans {}{}
 पंखे {}{}
+
+the files put for it to read (files)
+इसके पढ़ने के लिए रखी गई फ़ाइलें (files)
 
 the host answered something else than the item
 होस्ट ने आइटम के बजाय कुछ और जवाब दिया
@@ -23848,6 +24376,9 @@ the package {}
 the phone didn't take it: {}
 फ़ोन ने स्वीकार नहीं किया: {}
 
+the pictures of pins drawn for it (pins)
+इसके लिए बनाई गई पिन की तस्वीरें (pins)
+
 the power profiles daemon, through {}
 {} के ज़रिए पावर प्रोफ़ाइल सेवा
 
@@ -23895,6 +24426,15 @@ the unfinished backup
 
 the window server
 विंडो सर्वर
+
+the ~/.ssh of its own an older build gave it (ssh)
+इसका अपना ~/.ssh, जो इसे किसी पुराने संस्करण ने दिया था (ssh)
+
+the ~/.ssh of its own an older build gave it, with 1 private key (ssh)
+इसका अपना ~/.ssh, जो इसे किसी पुराने संस्करण ने दिया था, 1 निजी कुंजी के साथ (ssh)
+
+the ~/.ssh of its own an older build gave it, with {} private keys (ssh)
+इसका अपना ~/.ssh, जो इसे किसी पुराने संस्करण ने दिया था, {} निजी कुंजियों के साथ (ssh)
 
 the {} didn't get going: {}
 {} शुरू नहीं हुआ: {}
@@ -24105,6 +24645,9 @@ what came isn’t what was sent (its SHA-256 differs)
 what holds it back
 क्या रोक रहा है
 
+what {} keeps of its own in the account’s home (its conversations among it)
+{} जो कुछ खाते के होम में खुद रखता है (इसकी बातचीत सहित)
+
 when it yields
 जब वह स्वयं छोड़े
 
@@ -24194,6 +24737,10 @@ other: कैलेंडर में {n} और देखें…
 {n} SSH keys
 one: {n} SSH कुंजी
 other: {n} SSH कुंजियाँ
+
+{n} SSH keys use weak legacy algorithms
+one: {n} SSH कुंजी कमज़ोर, पुराना एल्गोरिदम इस्तेमाल करती है
+other: {n} SSH कुंजियाँ कमज़ोर, पुराने एल्गोरिदम इस्तेमाल करती हैं
 
 {n} Screens Selected
 one: {n} स्क्रीन चुनी गई
@@ -24353,9 +24900,9 @@ other: {} के फ़ोल्डर से {n} फ़ाइलें हट�
 one: {n} फ़ाइल कॉपी करनी है
 other: {n} फ़ाइलें कॉपी करनी हैं
 
-{n} films playing on AirPlay receivers. Click to pause or stop them.
-one: AirPlay रिसीवर पर {n} फ़िल्म चल रही है। थामने या बंद करने के लिए क्लिक करें।
-other: AirPlay रिसीवर पर {n} फ़िल्में चल रही हैं। थामने या बंद करने के लिए क्लिक करें।
+{n} films playing on TVs. Click to pause or stop them.
+one: टीवी पर {n} फ़िल्म चल रही है। थामने या बंद करने के लिए क्लिक करें।
+other: टीवी पर {n} फ़िल्में चल रही हैं। थामने या बंद करने के लिए क्लिक करें।
 
 {n} folder programs
 one: फ़ोल्डर के {n} प्रोग्राम
@@ -24551,10 +25098,6 @@ other: {n} पिन आपकी प्रतीक्षा कर रहे �
 one: {n} पिन आपके उत्तर की प्रतीक्षा कर रहा है
 other: {n} पिन आपके उत्तर की प्रतीक्षा कर रहे हैं
 
-{n} playing and shown on AirPlay receivers. Click to pause or stop them.
-one: AirPlay रिसीवर पर {n} आइटम चल या दिख रहा है। थामने या बंद करने के लिए क्लिक करें।
-other: AirPlay रिसीवर पर {n} आइटम चल या दिख रहे हैं। थामने या बंद करने के लिए क्लिक करें।
-
 {n} ports forwarded here.
 one: {n} पोर्ट यहाँ फ़ॉरवर्ड है।
 other: {n} पोर्ट यहाँ फ़ॉरवर्ड हैं।
@@ -24622,9 +25165,9 @@ other: दूसरे प्रोजेक्टों में {n} स्क
 {n} screens reloaded.
 other: {n} स्क्रीन फिर से लोड हुईं।
 
-{n} screens shown on AirPlay receivers. Click to pause or stop them.
-one: AirPlay रिसीवर पर {n} स्क्रीन दिख रही है। थामने या बंद करने के लिए क्लिक करें।
-other: AirPlay रिसीवर पर {n} स्क्रीन दिख रही हैं। थामने या बंद करने के लिए क्लिक करें।
+{n} screens shown on TVs. Click to pause or stop them.
+one: टीवी पर {n} स्क्रीन दिख रही है। थामने या बंद करने के लिए क्लिक करें।
+other: टीवी पर {n} स्क्रीन दिख रही हैं। थामने या बंद करने के लिए क्लिक करें।
 
 {n} seconds
 one: {n} सेकंड
@@ -24892,6 +25435,9 @@ other: {n} कार्यरत
 {} ago · click a graph for another moment
 {} पहले · दूसरे क्षण के लिए ग्राफ़ पर क्लिक करें
 
+{} already exists; choose a new filename so existing keys are untouched.
+{} पहले से मौजूद है। दूसरा फ़ाइल नाम चुनें ताकि मौजूदा कुंजियाँ न बदलें।
+
 {} and {}
 {} और {}
 
@@ -24903,6 +25449,9 @@ other: {n} कार्यरत
 
 {} and {} more couldn’t be put back in the Trash. Look in “{}”.
 रद्दी में वापस नहीं रखे जा सके: {} और {} और। “{}” में देखें।
+
+{} and {} of time
+{} और {}
 
 {} and {} more stayed in the Trash.
 रद्दी में रह गए: {} और {} और।
@@ -24921,6 +25470,9 @@ other: {n} कार्यरत
 
 {} answering now
 अभी जवाब: {}
+
+{} answers.
+{} जवाब दे रहा है।
 
 {} applications are keeping the display awake.
 {} ऐप डिस्प्ले को जागता रख रहे हैं।
@@ -25035,6 +25587,12 @@ other: {n} कार्यरत
 
 {} copied: 1Password doesn’t let other apps read its archive.
 {} कॉपी हुए। 1Password दूसरे ऐप को अपना संग्रह पढ़ने नहीं देता।
+
+{} couldn't be added: {}.
+{} को जोड़ा नहीं जा सका: {}।
+
+{} couldn't be forgotten: {}.
+{} को हटाया नहीं जा सका: {}।
 
 {} couldn't be found: {}
 {} नहीं मिला: {}
@@ -25380,6 +25938,12 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 
 {} is no longer in this project: nothing can be sent to it.
 {} अब इस प्रोजेक्ट में नहीं है: उसे कुछ नहीं भेजा जा सकता।
+
+This answers an earlier {}, which has left the project. To send it to the new one, close the reply.
+यह पहले वाले {} को जवाब है, जिसने प्रोजेक्ट छोड़ दिया है। इसे नए वाले को भेजने के लिए जवाब बंद करें।
+
+{} has left the project. To send this to {} instead, close the reply.
+{} ने प्रोजेक्ट छोड़ दिया है। इसके बजाय इसे {} को भेजने के लिए जवाब बंद करें।
 
 {} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
 {} का कोटा खत्म हो गया है, और Token Manager में इसकी जगह काम करने वाला उसी तरह का कोई दूसरा खाता नहीं है: एक जोड़ें (“{}”)।
@@ -26027,6 +26591,24 @@ other: {} ने इस होस्ट का स्क्रॉल इति�
 {} wants to run this with sudo{}:
 {} इसे sudo से चलाना चाहता है{}:
 
+{} wants to see a window and control this computer.
+{} कोई विंडो देखना और इस कंप्यूटर को नियंत्रित करना चाहता है।
+
+{} wants to see your screen and control this computer.
+{} आपकी स्क्रीन देखना और इस कंप्यूटर को नियंत्रित करना चाहता है।
+
+{} wants to see your screen or a window and control this computer.
+{} आपकी स्क्रीन या कोई विंडो देखना और इस कंप्यूटर को नियंत्रित करना चाहता है।
+
+{} wants to share a window.
+{} कोई विंडो साझा करना चाहता है।
+
+{} wants to share your screen or a window.
+{} आपकी स्क्रीन या कोई विंडो साझा करना चाहता है।
+
+{} wants to share your screen.
+{} आपकी स्क्रीन साझा करना चाहता है।
+
 {} wants your attention
 {} को आपका ध्यान चाहिए
 
@@ -26294,6 +26876,9 @@ Tailscale पर, {}
 {}, {}% of its life used
 {}, आयु का {}% इस्तेमाल हुआ
 
+{}, {}, {}-bit effective cipher
+{}, {}, प्रभावी {}-बिट साइफ़र
+
 {}. Click to pause or stop.
 {}। थामने या बंद करने के लिए क्लिक करें।
 
@@ -26503,6 +27088,9 @@ Tailscale पर, {}
 
 ~/.ssh/authorized_keys of olo-agent-armada is longer than {} MiB, or not a file, so Set Up neither reads it nor adds your key to it. Make it a file of keys as olo-agent-armada, or take it away.
 olo-agent-armada की ~/.ssh/authorized_keys {} MiB से बड़ी है, या फ़ाइल नहीं है, इसलिए सेट अप न इसे पढ़ता है न आपकी कुंजी इसमें जोड़ता है। olo-agent-armada के रूप में इसे कुंजियों की फ़ाइल बनाएँ, या इसे हटा दें।
+
+~/.ssh/config sets `{}`, which blocks OpenSSH from negotiating mlkem768x25519-sha256. Remove that line or place mlkem768x25519-sha256 first.
+~/.ssh/config में `{}` है, इसलिए OpenSSH mlkem768x25519-sha256 इस्तेमाल नहीं कर सकता। वह पंक्ति हटाएँ या mlkem768x25519-sha256 को सबसे पहले रखें।
 
 ~/Videos/raw, **/*.iso
 ~/Videos/raw, **/*.iso
@@ -26811,6 +27399,9 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 “{}” may have closed: Olo Rex Client couldn’t confirm it.
 “{}” शायद बंद हो गया: Olo Rex Client इसे पुष्ट नहीं कर सका।
 
+“{}” may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
+“{}” शायद अब भी {} के फ़ोल्डर में है। वहाँ चिपकाई गई सभी फ़ाइलें हटाने के लिए {} खोलें और {} चुनें।
+
 “{}” needs you
 “{}” को आपकी ज़रूरत है
 
@@ -26838,8 +27429,14 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 “{}” wants you to sign in before it lets anything through. Click to open its sign-in page.
 “{}” पर नेटवर्क इस्तेमाल करने के लिए लॉगिन चाहिए। लॉगिन पेज खोलने के लिए क्लिक करें।
 
+“{}” was changed elsewhere. Your edits are kept.
+“{}” को कहीं और बदला गया। आपके बदलाव रखे गए हैं।
+
 “{}” was copied to “{}”, but what it came from, “{}”, couldn’t all be removed: {}
 “{}” को “{}” में कॉपी किया गया, लेकिन जहाँ से यह आया, “{}”, वह पूरा नहीं हटाया जा सका: {}
+
+“{}” was deleted elsewhere. Your draft is still open.
+“{}” को कहीं और मिटाया गया। आपका ड्राफ़्ट अब भी खुला है।
 
 “{}” was not imported: {}
 “{}” आयात नहीं हुआ: {}
@@ -26889,6 +27486,9 @@ Checking the focused field…
 
 The field “{}” in “{}” (window {}).
 “{}” फ़ील्ड, “{}” में (विंडो {})।
+
+The file couldn't be read.
+फ़ाइल पढ़ी नहीं जा सकी।
 
 Focus the field on the screen, then check it here.
 स्क्रीन पर फ़ील्ड को फ़ोकस करें, फिर यहाँ उसकी जाँच करें।
@@ -27183,6 +27783,9 @@ cloud {}%
 
 sun {}–{}
 सूर्य {} से {} तक
+
+system randomness failed: {}
+सिस्टम का रैंडम जनरेटर विफल रहा: {}
 
 {} {}
 {} {}
@@ -27966,9 +28569,6 @@ Screen Saver…
 Power…
 पावर…
 
-The screen saver starts after {} of inactivity. It can only lock the screen while it’s running. Both timers start together.
-{} की निष्क्रियता के बाद स्क्रीनसेवर शुरू होता है। यह चलते समय ही स्क्रीन लॉक कर सकता है। दोनों टाइमर एक साथ शुरू होते हैं।
-
 Turn on the screen saver to use its password lock.
 पासवर्ड लॉक के लिए स्क्रीनसेवर चालू करें।
 
@@ -28309,6 +28909,9 @@ Settings file
 Disk space
 डिस्क की जगह
 
+Disk volume {} uses {}-bit encryption
+डिस्क वॉल्यूम {} में {}-बिट एन्क्रिप्शन है
+
 Versions
 संस्करण
 
@@ -28437,6 +29040,9 @@ nothing found
 
 Found on this computer
 इस कंप्यूटर पर मिला
+
+Found {}. Rotating an SSH key requires adding the new public key to GitHub and your servers before retiring the old one. Open the Post-Quantum Transition Wizard to generate a replacement Ed25519 key.
+मिला: {}। SSH कुंजी बदलते समय पहले नई सार्वजनिक कुंजी GitHub और अपने सर्वर पर जोड़ें, फिर पुरानी हटाएँ। पोस्ट-क्वांटम बदलाव सहायक नई Ed25519 कुंजी बनाता है।
 
 Search on Server
 सर्वर पर खोजें
@@ -29345,6 +29951,9 @@ Check the network connection, then try again. If the system's software was updat
 RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
 RPM Fusion के सर्वर व्यस्त हो सकते हैं। बाद में फिर कोशिश करें या इसके बिना आगे बढ़ें। Olo इसके बिना भी चलता है।
 
+RSA keys smaller than 3072 bits still work (Olo warns rather than blocking), but fall short of transition guidance. Replace with Ed25519 when ready.
+3072 बिट से छोटी RSA कुंजियाँ अभी काम करती हैं (Olo रोकता नहीं, चेतावनी देता है), पर बदलाव के दिशानिर्देशों पर खरी नहीं उतरतीं। सुविधा होने पर इन्हें Ed25519 से बदलें।
+
 Finding Olo
 Olo खोजा जा रहा है
 
@@ -29371,6 +29980,9 @@ Try again.
 
 The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
 खुली फ़ाइलों की सीमा नहीं बढ़ सकी ({})। Olo Doctor में इसे बढ़ा सकते हैं।
+
+The link couldn't be connected.
+लिंक कनेक्ट नहीं हो सका।
 
 Try again: this computer has no other login screen, so Olo needs its own.
 फिर कोशिश करें। इस कंप्यूटर पर कोई दूसरी लॉगिन स्क्रीन नहीं है, इसलिए Olo को अपनी स्क्रीन चाहिए।
@@ -29442,7 +30054,7 @@ Fixed.
 समस्या ठीक हो गई।
 
 Applied.
-सुझाव लागू हो गया।
+लागू हो गया।
 
 Fix {} {}
 {} {} ठीक करें
@@ -29632,6 +30244,9 @@ Disk Read
 
 Disk Written
 लेखन
+
+Disk encryption uses a 128-bit cipher
+डिस्क एन्क्रिप्शन 128-बिट साइफ़र इस्तेमाल करता है
 
 Electrical Power
 शक्ति
@@ -31019,6 +31634,24 @@ The fix lets it sleep for this boot.
 An app or display using the second card wakes it.
 कोई ऐप या डिस्प्ले दूसरे कार्ड का इस्तेमाल करता है तो कार्ड स्लीप से जाग जाता है।
 
+An app wants to see a window and control this computer.
+एक ऐप कोई विंडो देखना और इस कंप्यूटर को नियंत्रित करना चाहता है।
+
+An app wants to see your screen and control this computer.
+एक ऐप आपकी स्क्रीन देखना और इस कंप्यूटर को नियंत्रित करना चाहता है।
+
+An app wants to see your screen or a window and control this computer.
+एक ऐप आपकी स्क्रीन या कोई विंडो देखना और इस कंप्यूटर को नियंत्रित करना चाहता है।
+
+An app wants to share a window.
+एक ऐप कोई विंडो साझा करना चाहता है।
+
+An app wants to share your screen or a window.
+एक ऐप आपकी स्क्रीन या कोई विंडो साझा करना चाहता है।
+
+An app wants to share your screen.
+एक ऐप आपकी स्क्रीन साझा करना चाहता है।
+
 The {} graphics card's sleep isn't kept at boot
 कंप्यूटर शुरू होने पर {} ग्राफ़िक्स कार्ड की स्लीप सेटिंग बनी नहीं रहती
 
@@ -31114,6 +31747,12 @@ Intel ग्राफ़िक्स H.264 और HEVC डिकोड नही
 
 Windows' graphics memory stays in memory
 विंडो की ग्राफ़िक्स मेमोरी रैम में रहती है
+
+WireGuard ({}) relies on Curve25519 alone without a 256-bit PresharedKey, leaving recorded traffic vulnerable to quantum decryption. Adding a matching PresharedKey on both ends makes the tunnel post-quantum safe.
+WireGuard ({}) 256-बिट PresharedKey के बिना केवल Curve25519 पर निर्भर है। रिकॉर्ड किया गया ट्रैफ़िक क्वांटम कंप्यूटर से पढ़ा जा सकता है। दोनों सिरों पर एक ही PresharedKey जोड़ने से टनल सुरक्षित हो जाती है।
+
+WireGuard tunnel has no quantum-resistant pre-shared key
+WireGuard टनल में क्वांटम-रोधी प्री-शेयर्ड कुंजी नहीं है
 
 Swap is off, so Intel's graphics driver (xe) has nowhere to move windows' buffers out to.
 स्वैप बंद है, इसलिए Intel का ग्राफ़िक्स ड्राइवर (xe) विंडो के बफ़र उसमें नहीं भेज सकता।
@@ -31350,6 +31989,9 @@ Start “{}”?
 To resume paused or draining agents, choose “{}”.
 रुके हुए या अपना काम पूरा कर रहे एजेंट फिर से चलाने के लिए “{}” चुनें।
 
+To stop it, click the sharing icon in Deskbar and choose Stop Remote Control.
+इसे रोकने के लिए Deskbar में साझाकरण आइकन पर क्लिक करें और “रिमोट नियंत्रण रोकें” चुनें।
+
 The list of stopped agents changed. Choose “{}” again.
 बंद एजेंटों की सूची बदल गई है। फिर से “{}” चुनें।
 
@@ -31401,6 +32043,9 @@ Add a Google, Fastmail or IMAP account to read its mail here.
 
 TLS
 TLS
+
+TLS 1.3 X25519MLKEM768 + 256-bit AEAD, Rex QUIC ML-KEM-1024 + ML-DSA-87, SSH mlkem768x25519-sha256, Secret Service & prompts ML-KEM-1024 + XChaCha20-Poly1305, and 256-bit vaults and backups.
+TLS 1.3 में X25519MLKEM768 और 256-बिट AEAD, Rex QUIC में ML-KEM-1024 और ML-DSA-87, SSH में mlkem768x25519-sha256, Secret Service और अनुरोधों में ML-KEM-1024 और XChaCha20-Poly1305, और 256-बिट वॉल्ट और बैकअप।
 
 STARTTLS
 STARTTLS
@@ -31687,6 +32332,9 @@ Browser इस साइट के प्रमाणपत्र की पु�
 Browser doesn’t trust the issuer of this certificate.
 Browser को इस प्रमाणपत्र के जारीकर्ता पर भरोसा नहीं है।
 
+Browser enforces post-quantum TLS key exchange
+ब्राउज़र पोस्ट-क्वांटम TLS कुंजी विनिमय अनिवार्य करता है
+
 Browser is using the camera and microphone. Click to stop both.
 Browser कैमरे और माइक्रोफ़ोन का इस्तेमाल कर रहा है। दोनों को बंद करने के लिए क्लिक करें।
 
@@ -31698,6 +32346,9 @@ Browser माइक्रोफ़ोन का इस्तेमाल कर
 
 Browser opens only HTML files from this computer.
 Browser इस कंप्यूटर की सिर्फ़ HTML फ़ाइलें खोलता है।
+
+Browser policy disables post-quantum TLS key exchange
+ब्राउज़र की नीति पोस्ट-क्वांटम TLS कुंजी विनिमय बंद करती है
 
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 जब आप इन पेजों पर लौटते हैं, तो Browser इन्हें फिर लोड करता है। मेमोरी कम होने पर वह सोए हुए टैब की मेमोरी पहले भी खाली कर सकता है।
@@ -31855,6 +32506,9 @@ DNS {} · कनेक्शन {} · प्रतीक्षा {} · प्�
 DOM
 DOM
 
+DSA is cryptographically broken and disabled in modern OpenSSH. Generate a replacement Ed25519 key.
+DSA क्रिप्टोग्राफ़ी के स्तर पर टूट चुका है और नए OpenSSH में बंद है। नई Ed25519 कुंजी बनाएँ।
+
 Dark Pages
 गहरे रंग वाले पेज
 
@@ -31950,6 +32604,9 @@ Get Code
 
 HTTPS connection
 HTTPS कनेक्शन
+
+HTTPS, Mail, Calendar & Updates (TLS 1.3)
+HTTPS, Mail, कैलेंडर और अपडेट (TLS 1.3)
 
 Handles
 हैंडल
@@ -32709,6 +33366,12 @@ Disable
 Enable
 चालू करें
 
+Enable Browser PQC
+ब्राउज़र में PQC चालू करें
+
+Enable DNS-over-TLS
+DNS-over-TLS चालू करें
+
 Needs Sign-In
 साइन इन ज़रूरी
 
@@ -33110,6 +33773,9 @@ Change how {} signs in?
 
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
 {} इस होस्ट के सभी प्रोजेक्ट में {} का इस्तेमाल करेगा। चल रहे एजेंट कुछ देर रुककर नए सत्र शुरू करेंगे।
+
+{} with {} ({}-bit key).
+{}, {} ({}-बिट कुंजी)।
 
 Change the account for {}?
 क्या {} का खाता बदलें?
@@ -33668,6 +34334,9 @@ Some runs are unavailable.
 Switch project
 प्रोजेक्ट बदलें
 
+Switch system crypto policy from {} to DEFAULT.
+सिस्टम की क्रिप्टो नीति {} से बदलकर DEFAULT करें।
+
 Unknown result
 अज्ञात नतीजा
 
@@ -33695,6 +34364,12 @@ other: {n} रन लोड हुए
 
 {} on {}
 {} ({})
+
+{} on {} (loading)
+{} ({}, लोड हो रहा है)
+
+{} on {} (paused)
+{} ({}, रुका हुआ)
 
 {} passed
 {} सफल
@@ -33904,6 +34579,24 @@ Between windows
 Choose Current workspace to remove only the workspace rule.
 सिर्फ़ कार्यक्षेत्र का नियम हटाने के लिए “मौजूदा कार्यक्षेत्र” चुनें।
 
+Opacity
+अपारदर्शिता
+
+When active
+सक्रिय होने पर
+
+When not active
+सक्रिय न होने पर
+
+For {}. Full-screen windows, and screenshots and recordings of a single window, don’t use this setting.
+{} के लिए। यह सेटिंग पूरी स्क्रीन वाली विंडो या किसी एक विंडो के स्क्रीनशॉट और रिकॉर्डिंग पर लागू नहीं होती।
+
+Add or select an app to choose how opaque its windows are.
+किसी ऐप की विंडो की अपारदर्शिता तय करने के लिए उसे जोड़ें या चुनें।
+
+Update Olo to choose how opaque an app’s windows are.
+किसी ऐप की विंडो की अपारदर्शिता तय करने के लिए Olo अपडेट करें।
+
 Current workspace
 मौजूदा कार्यक्षेत्र
 
@@ -34000,6 +34693,9 @@ Skip spacing for a single auto-tiled window
 Snap at screen edges
 स्क्रीन के किनारों पर स्नैप करें
 
+Snap to Grid
+ग्रिड पर स्नैप करें
+
 Spacing
 खाली जगह
 
@@ -34075,8 +34771,8 @@ History…
 Keep for:
 इतने समय तक रखें:
 
-Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
-साइन इन के बाद ऐप और व्यवस्थापक के अनुरोधों में कुंजियाँ काम करती हैं। इनसे साइन इन या स्क्रीन अनलॉक नहीं कर सकते।
+A touch of a key you set up stands for your password in apps and administrator prompts. It can’t sign you in or unlock the screen.
+सेट अप की गई कुंजी को छूना ऐप और व्यवस्थापक के अनुरोधों में आपके पासवर्ड की जगह काम करता है। इससे साइन इन या स्क्रीन अनलॉक नहीं कर सकते।
 
 Look for one-time codes in
 एक बार इस्तेमाल होने वाले कोड यहाँ खोजें
@@ -34123,8 +34819,23 @@ Sign-in, screen lock and password prompts
 Sync, clipboard and the op command
 सिंक, क्लिपबोर्ड और op कमांड
 
-Three touches type the key’s one-time code into the active app.
-तीन बार छूने पर कुंजी का एक बार इस्तेमाल होने वाला कोड सक्रिय ऐप में दर्ज होता है।
+Type the key’s code:
+कुंजी का कोड दर्ज करें:
+
+After one touch
+एक बार छूने पर
+
+After two touches in a row
+लगातार दो बार छूने पर
+
+After three touches in a row
+लगातार तीन बार छूने पर
+
+The key types its code like a keyboard, into the active app or on the lock screen. Don’t keep a whole password on the key: anyone who finds the key could type it.
+कुंजी कीबोर्ड की तरह सक्रिय ऐप या लॉक स्क्रीन में अपना कोड दर्ज करती है। कुंजी में पूरा पासवर्ड न रखें: जिसे कुंजी मिले, वह उसे दर्ज कर सकता है।
+
+With one touch, an accidental touch types the code too. On the lock screen, that can count as a wrong password.
+यह विकल्प चुनने पर, गलती से छूने पर भी कोड दर्ज हो जाता है। लॉक स्क्रीन पर इसे गलत पासवर्ड गिना जा सकता है।
 
 Use for
 इस्तेमाल
@@ -34188,6 +34899,9 @@ Agent folder: {}
 
 Allow account MCP servers and connectors
 खाते के MCP सर्वर और कनेक्टर की अनुमति दें
+
+Allow an app to control this computer?
+क्या किसी ऐप को यह कंप्यूटर नियंत्रित करने दें?
 
 Already installed
 पहले से इंस्टॉल है
@@ -34528,6 +35242,9 @@ Settings matching “{}”
 
 Show a red dot for unread items
 बिना पढ़े आइटम पर लाल बिंदु दिखाएँ
+
+Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
+विंडो का शीर्षक राइट-क्लिक करें या Deskbar में उसकी पंक्ति खोलें और “टीवी पर दिखाएँ” चुनें। Viewer या Tracker से फ़िल्म चलाने के लिए “यहाँ चलाएँ” चुनें।
 
 System tools
 सिस्टम टूल
@@ -35298,12 +36015,6 @@ Connected, no router
 sign-in needed
 साइन इन करें
 
-Looking for AirPlay receivers…
-AirPlay रिसीवर खोजे जा रहे हैं…
-
-No AirPlay receivers answered on this network.
-इस नेटवर्क पर किसी AirPlay रिसीवर ने जवाब नहीं दिया।
-
 Above Normal
 सामान्य से अधिक
 
@@ -35631,6 +36342,9 @@ The supervisor hasn’t found anything wrong with this process, and hasn’t cha
 The supervisor is off
 निगरानी बंद है
 
+The system crypto policy in /etc/crypto-policies/config is set to {}. This weakens or disables ML-KEM post-quantum key exchange and modern cipher preferences across OpenSSL, GnuTLS, NSS, and OpenSSH. Switching to DEFAULT restores post-quantum ML-KEM / ML-DSA and 256-bit AEAD priority system-wide without breaking 2048-bit web certificates, and can be undone from Olo Doctor.
+/etc/crypto-policies/config में क्रिप्टो नीति {} है। यह OpenSSL, GnuTLS, NSS और OpenSSH में ML-KEM पोस्ट-क्वांटम कुंजी विनिमय और आधुनिक साइफ़र की प्राथमिकता को कमज़ोर या बंद करती है। DEFAULT पूरे सिस्टम में ML-KEM, ML-DSA और 256-बिट AEAD को फिर प्राथमिकता देती है और 2048-बिट वेब प्रमाणपत्र काम करते रहते हैं। इसे Olo Doctor में पूर्ववत किया जा सकता है।
+
 Touch the pad to see how quickly its reports arrive
 देरी देखने के लिए टचपैड छुएँ
 
@@ -35839,6 +36553,9 @@ Key Use
 
 Key Use:
 कुंजी का उपयोग:
+
+Key filename must use letters, digits, '-', '_' or '.' with no path separators.
+कुंजी के फ़ाइल नाम में केवल अक्षर, अंक, “-”, “_” या “.” हो सकते हैं, पथ विभाजक नहीं।
 
 Key fingerprint (SHA-256)
 कुंजी की फ़िंगरप्रिंट (SHA-256)
@@ -36134,6 +36851,9 @@ Show or Hide Runs
 Stop Auto Answer
 अपने आप जवाब देना रोकें
 
+Stop Backing Up
+बैकअप रोकें
+
 Switch Project
 प्रोजेक्ट बदलें
 
@@ -36337,6 +37057,12 @@ Share Until Tomorrow
 
 Share Until…
 इस समय तक साझा करें…
+
+Share Your Screen
+अपनी स्क्रीन साझा करें
+
+Share and Control Your Screen
+अपनी स्क्रीन साझा और नियंत्रित करें
 
 Share for 1 Hour
 1 घंटे के लिए साझा करें
@@ -37077,6 +37803,12 @@ The accent colour of “{}” wasn’t changed: {}
 {} on {}, {}
 {} ({}), {}
 
+{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.
+{} में पुराना AirPlay है: उस पर दिखाई गई स्क्रीन कुछ सेकंड पीछे रहती है, और नेटवर्क पर दूसरे लोग देख सकते हैं कि उसे क्या भेजा जा रहा है।
+
+Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
+“{}” का इस्तेमाल केवल उसी नेटवर्क पर करें जिस पर आप भरोसा करते हैं। वहाँ कोई दूसरा डिवाइस उसकी जगह जवाब दे सकता है और आप जो चलाते या दिखाते हैं, वह उसे मिल सकता है।
+
 {} changed the accent colour of the project “{}” to {}
 {} ने “{}” प्रोजेक्ट का प्रमुख रंग बदलकर {} किया
 
@@ -37270,8 +38002,14 @@ other: {n} संपादित वीडियो मूल फ़ाइलो
 It closes once it’s sent.
 संदेश भेजे जाने के बाद यह बंद होगा।
 
+It couldn't be disconnected.
+डिस्कनेक्ट नहीं हो सका।
+
 {} · Recorder
 {} · स्क्रीन रिकॉर्डर
+
+{} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
+{} शायद अब भी {} के फ़ोल्डर में हैं। वहाँ चिपकाई गई सभी फ़ाइलें हटाने के लिए {} खोलें और {} चुनें।
 
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
 {} शायद अब भी {} के फ़ोल्डर में हैं: एजेंट ▸ चिपकाई गई फ़ाइलें हटाएँ… उन्हें हटाता है।
@@ -37402,6 +38140,9 @@ Only one person’s Remote Desktop can answer before sign-in on this computer. {
 Switch
 बदलें
 
+Switch Fedora crypto policy from FUTURE back to DEFAULT (keeps ML-KEM & ML-DSA first without breaking developer tools).
+Fedora की क्रिप्टो नीति FUTURE से वापस DEFAULT करें (ML-KEM और ML-DSA की प्राथमिकता बनी रहती है और डेवलपर टूल काम करते हैं)।
+
 Needs Olo’s login screen on this computer.
 इस कंप्यूटर पर Olo की लॉगिन स्क्रीन चाहिए।
 
@@ -37413,6 +38154,9 @@ Play sound on the other device
 
 The connected device didn’t ask for sound when it connected.
 कनेक्ट किए गए डिवाइस ने कनेक्ट होते समय आवाज़ नहीं माँगी।
+
+The connection couldn't be changed.
+कनेक्शन बदला नहीं जा सका।
 
 Share the clipboard’s text
 क्लिपबोर्ड का टेक्स्ट साझा करें
@@ -37785,6 +38529,12 @@ The Trash on this host leads out of your home, so nothing is moved to it from he
 The Trash’s own folders can’t be changed from here.
 रद्दी के अपने फ़ोल्डर यहाँ से नहीं बदले जा सकते।
 
+The VPN couldn't be connected.
+VPN कनेक्ट नहीं हो सका।
+
+The VPN couldn't be removed.
+VPN हटाया नहीं जा सका।
+
 The folder couldn’t be made: {}.
 फ़ोल्डर नहीं बनाया जा सका: {}।
 
@@ -37797,8 +38547,14 @@ The host couldn’t read what was asked of it. Start the download again.
 The host’s list of the items to download is damaged, so nothing was downloaded.
 डाउनलोड किए जाने वाले आइटम की होस्ट की सूची ख़राब है, इसलिए कुछ भी डाउनलोड नहीं हुआ।
 
+The hotspot couldn't be started.
+हॉटस्पॉट शुरू नहीं हो सका।
+
 The record of where “{}” came from is damaged.
 “{}” कहाँ से आया था, इसका रिकॉर्ड ख़राब है।
+
+The screen saver starts after {} without use.
+{} की निष्क्रियता के बाद स्क्रीनसेवर शुरू होता है।
 
 There’s already an item named “{}” in this folder.
 इस फ़ोल्डर में “{}” नाम का आइटम पहले से है।
@@ -37817,6 +38573,9 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 {} पर कुछ नहीं है।
+
+These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
+ये ऐप Secret Service का 1024-बिट Diffie-Hellman कुंजी विनिमय चुनते हैं या कोई एन्क्रिप्शन नहीं। Olo Secrets दोनों स्वीकार करता है ताकि ये काम करते रहें।
 
 This download has more than 100,000 items. Download fewer at a time.
 इस डाउनलोड में 100,000 से ज़्यादा आइटम हैं। एक बार में कम डाउनलोड करें।
@@ -37847,6 +38606,9 @@ Your home folder itself can’t be changed from here.
 
 Your whole home can’t be downloaded at once. Choose the items in it.
 आपका पूरा होम फ़ोल्डर एक साथ डाउनलोड नहीं किया जा सकता। उसके आइटम चुनें।
+
+Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
+आपका ~/.ssh/config पोस्ट-क्वांटम एल्गोरिदम के बिना SSH कुंजी विनिमय तय करता है
 
 {} isn’t in a folder: part of the way there is a file.
 {} किसी फ़ोल्डर में नहीं है: पथ का एक हिस्सा फ़ाइल है।
@@ -37957,3 +38719,122 @@ other: वहाँ इन्हें पढ़ा नहीं जा सक�
 They changed while they were read.
 one: पढ़े जाते समय यह बदल गया।
 other: पढ़े जाते समय ये बदल गए।
+
+Decrease {}
+{} घटाएँ
+
+Increase {}
+{} बढ़ाएँ
+
+Enter a valid date.
+मान्य तारीख डालें।
+
+Use {} or a later date.
+{} या उसके बाद की तारीख चुनें।
+
+Use {} or an earlier date.
+{} या उससे पहले की तारीख चुनें।
+
+Press Enter to use this date.
+इस तारीख का इस्तेमाल करने के लिए Enter दबाएँ।
+
+Marked
+चिह्नित
+
+{n} rows
+one: {n} पंक्ति
+other: {n} पंक्तियाँ
+
+{n} columns
+one: {n} कॉलम
+other: {n} कॉलम
+
+Some unsaved text was lost
+बिना सहेजे कुछ पाठ खो गया
+
+OTalk couldn’t keep every draft while the app was changing.
+ऐप में बदलाव के दौरान OTalk सभी ड्राफ़्ट नहीं रख सका।
+
+unverified
+अपुष्ट
+
+changed
+बदला हुआ
+
+{} unverified
+{} अपुष्ट
+
+{} changed
+{} बदले हुए
+
+{} to review
+{} की जाँच करें
+
+Remove from Collector
+संग्रह-पटल से हटाएँ
+
+Show {}
+{} दिखाएँ
+
+Collector: {}, {}
+संग्रह-पटल: {}, {}
+
+Add again or remove from Collector.
+फिर से जोड़ें या संग्रह-पटल से हटाएँ।
+
+Some items changed. Add them again or remove them (×).
+कुछ आइटम बदल गए हैं। उन्हें फिर से जोड़ें या हटाएँ (×)।
+
+From an older save. Add them again or remove them (×).
+ये आइटम पुराने सहेजे गए सत्र के हैं। इन्हें फिर से जोड़ें या हटाएँ (×)।
+
+it changed since the scan
+स्कैन के बाद आइटम बदल गया है
+
+Experimental
+प्रायोगिक
+
+Enable OTalk
+OTalk चालू करें
+
+New App…
+नया ऐप…
+
+With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
+OTalk का पायलट संस्करण इंस्टॉल होने पर आप इसके ऐप चला सकते हैं और Deskbar मेनू से “नया ऐप…” चुन सकते हैं।
+
+Close all OTalk windows before turning off OTalk.
+OTalk बंद करने से पहले उसकी सभी विंडो बंद करें।
+
+Copied to the clipboard
+क्लिपबोर्ड पर कॉपी किया गया
+
+Couldn’t read recording settings.
+रिकॉर्डिंग की सेटिंग पढ़ी नहीं जा सकीं।
+
+Couldn’t start the recorder.
+रिकॉर्डिंग शुरू नहीं हो सकी।
+
+No screenshot yet
+अभी कोई स्क्रीनशॉट नहीं है
+
+Reading recording settings…
+रिकॉर्डिंग की सेटिंग पढ़ी जा रही हैं…
+
+Recording finished
+रिकॉर्डिंग पूरी हुई
+
+Recording…
+रिकॉर्डिंग जारी है…
+
+Saved and copied to the clipboard
+सहेजा गया और क्लिपबोर्ड पर कॉपी किया गया
+
+Saved. Couldn’t copy to the clipboard.
+सहेजा गया। क्लिपबोर्ड पर कॉपी नहीं हो सका।
+
+Take a screenshot first.
+पहले स्क्रीनशॉट लें।
+
+Taking a screenshot…
+स्क्रीनशॉट लिया जा रहा है…

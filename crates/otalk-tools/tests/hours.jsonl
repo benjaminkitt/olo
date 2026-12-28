@@ -1,0 +1,8 @@
+{"version":1,"id":"weekly-1","app":"hours","op":"discover"}
+{"version":1,"id":"weekly-2","app":"hours","op":"locate","control":"week-total"}
+{"version":1,"id":"weekly-3","app":"hours","op":"rule","rule":"hours.week"}
+{"version":1,"id":"weekly-4","app":"hours","op":"definition","definition":"week"}
+{"version":1,"id":"weekly-5","app":"hours","op":"batch","base":"$base","edits":[{"edit":"write","path":"layers/weekly-totals.otalk","text":"$layer"}],"expect":[{"rule":"hours.week.totals","name":"Changing groups keeps the weekly total.","assertion":"screen.has(\"Harbor total\")"}]}
+{"version":1,"id":"weekly-6","app":"hours","op":"preview","base":"$base","draft":"$draft","fixture":{"rows":{"Project":[{"id":"atlas","name":"Atlas"},{"id":"ferry","name":"Ferry"}],"Entry":[{"id":"monday","project":"atlas","start":1797872400000,"end":1797879600000,"note":"Pier plan","deleted":false},{"id":"tuesday","project":"ferry","start":1797958800000,"end":1797963300000,"note":"","deleted":false},{"id":"wednesday","project":"atlas","start":1798045200000,"end":1798050600000,"note":"","deleted":false},{"id":"thursday","project":"ferry","start":1798131600000,"end":1798138800000,"note":"Review the tide chart","deleted":false}]}},"steps":[{"op":"expect","key":"week-total","text":"6 h 45"}]}
+{"version":1,"id":"weekly-7","app":"hours","op":"apply","base":"$base","draft":"$draft"}
+{"version":1,"id":"weekly-8","app":"hours","op":"check","rules":["hours.week.totals"]}

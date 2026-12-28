@@ -24,6 +24,36 @@ static PROFILE: Mutex<Option<KeyboardProfile>> = Mutex::new(None);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static COMMAND_KEY: AtomicBool = AtomicBool::new(false);
 static APP_ID: OnceLock<String> = OnceLock::new();
+static COMMAND_PROFILE: OnceLock<&'static str> = OnceLock::new();
+
+/// A host can embed another app’s native commands. Resolve those shortcuts
+/// under their original profile while retaining the host’s own identity.
+/// Call once before starting the app.
+pub fn use_command_profile(app: &'static str) {
+    if COMMAND_PROFILE.set(app).is_ok() {
+        GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Only the host knows which app supplied its commands. It handles
+/// both keystrokes of a shortcut in that app’s profile.
+pub fn has_command_profile() -> bool {
+    COMMAND_PROFILE.get().is_some()
+}
+
+fn command_profile() -> &'static str {
+    COMMAND_PROFILE.get().copied().unwrap_or_else(app_id)
+}
+
+fn menu_keys(entry: &app_keys::AppKey, profile: &KeyboardProfile, borrowed: Option<&str>) -> Vec<olo_protocol::Keys> {
+    match (entry.app, borrowed) {
+        (Some(app), Some(owner)) if app == owner => olo_protocol::shortcuts::hosted_keys(entry.id, profile),
+        // Tracker also looks up Quick Look commands. Its preview window
+        // has no menu bar to handle a local two-step shortcut.
+        (Some(_), Some(_)) => working_keys(entry.id, profile).into_iter().filter(|k| k.then.is_none()).collect(),
+        _ => working_keys(entry.id, profile),
+    }
+}
 
 /// The app whose own keys the profile has (its id, "olo.pool").
 pub fn set_app_id(app_id: &str) {
@@ -102,11 +132,11 @@ impl Shortcut {
         Shortcut { shift: true, ..self }
     }
 
-    /// All its keys as the profile's platform writes them: "⌘W",
-    /// "Ctrl+W", "Alt+W".
+    /// All its keys as the profile writes them: "⌘W", "Ctrl+W", "Alt+W";
+    /// the Hyper key's modifiers as ✦ when it has one.
     pub fn label(&self) -> String {
         let p = profile();
-        physical(self, p.command_key).label(p.platform)
+        physical(self, p.command_key).label_in(&p)
     }
 }
 
@@ -176,13 +206,13 @@ impl Groups {
             let profile = profile();
             let letters = letters::current();
             let side = |c| app_side(&c, profile.command_key, raw);
-            for entry in app_keys::APP_KEYS.iter().filter(|e| e.app.is_none_or(|a| a == app_id())) {
-                if entry.app.is_none() && app_keys::app_key(app_id(), entry.command).is_some_and(|e| e.app.is_some()) {
+            for entry in app_keys::APP_KEYS.iter().filter(|e| e.app.is_none_or(|a| a == command_profile())) {
+                if entry.app.is_none() && app_keys::app_key(command_profile(), entry.command).is_some_and(|e| e.app.is_some()) {
                     continue;
                 }
                 // (By the one name of its keys: two groups that begin on
                 // the same keys are one.)
-                for keys in working_keys(entry.id, &profile).into_iter().filter_map(|keys| letters.settled(keys)) {
+                for keys in menu_keys(entry, &profile, COMMAND_PROFILE.get().copied()).into_iter().filter_map(|keys| letters.settled(keys)) {
                     let first = keys.first;
                     let (Some(start), Some((then, together))) = (side(first), keys.seconds()) else { continue };
                     if let (Some(alone), Some(held)) = (side(then), side(together)) {
@@ -224,12 +254,12 @@ pub fn known(command: &str, raw: bool) -> Option<Known> {
     if let Some(known) = map.get(command) {
         return known.clone();
     }
-    let known = app_keys::app_key(app_id(), command).map(|entry| {
+    let known = app_keys::app_key(command_profile(), command).map(|entry| {
         let p = profile();
-        let chords = working_keys(entry.id, &p);
+        let chords = menu_keys(entry, &p, COMMAND_PROFILE.get().copied());
         let keys = chords.iter().find_map(|k| match k.single() {
-            Some(c) => Some((Some(app_side(&c, p.command_key, raw)?), Arc::from(k.label(p.platform)))),
-            None => Some((None, Arc::from(k.label(p.platform)))),
+            Some(c) => Some((Some(app_side(&c, p.command_key, raw)?), Arc::from(k.label_in(&p)))),
+            None => Some((None, Arc::from(k.label_in(&p)))),
         });
         Known { own: entry.app.is_some(), keys }
     });
@@ -285,6 +315,15 @@ pub fn unlisted(command: &str, s: &Shortcut) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hosted_preview_offers_the_next_single_shortcut() {
+        let mut profile = KeyboardProfile::default();
+        profile.shortcuts.insert("quick-look.zoom-in".into(), vec!["Key185 I".into(), "Cmd+Equal".into()]);
+        let entry = app_keys::app_key("olo.tracker", "zoom-in").unwrap();
+        assert_eq!(menu_keys(entry, &profile, None).len(), 2);
+        assert_eq!(menu_keys(entry, &profile, Some("olo.tracker")), vec!["Cmd+Equal".parse::<olo_protocol::Keys>().unwrap()]);
+    }
 
     /// An entry's keys by its id, as an app presses them: Tracker's Go to
     /// File or Folder is ⇧ and the command key with G, whichever app asks.

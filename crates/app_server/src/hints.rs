@@ -1070,7 +1070,7 @@ fn badge(p: &olo_theme::Palette, c: char, s: f64) -> (MemoryRenderBuffer, Size<i
 /// letter is midway. Found by drawing it (`at`, in a cap `size` across,
 /// its face from row `face.0` to `face.1`, `under` rows to keep): the
 /// face's metrics say where capitals stand, not how far one hangs.
-fn cap_raise(label: &str, font: f32, size: (i32, i32), at: (f32, f32), face: (i32, i32), under: i32) -> i32 {
+fn cap_raise(label: &str, font: (f32, f64), size: (i32, i32), at: (f32, f32), face: (i32, i32), under: i32) -> i32 {
     let (w, h) = size;
     let Some(mut probe) = Pixmap::new(w.max(1) as u32, h.max(1) as u32) else { return 0 };
     text::draw(&mut probe, label, at.0, at.1, font, true, [0, 0, 0, 255]);
@@ -1115,8 +1115,8 @@ pub fn key_cap(p: &olo_theme::Palette, c: char, s: f64, pressed: bool) -> Pixmap
     let down = if pressed { 1.0 } else { 0.0 };
     let x = ((w - tw) as f32 / 2.0).round() + down;
     let y = text::top_for_centre(h as f32 / 2.0, size, true) + down;
-    let y = y - cap_raise(&label, size, (w, h), (x, y), (2 * u, h - 2 * u - 1), px(1.0).max(1)) as f32;
-    text::draw(&mut pm, &label, x, y, size, true, p.tab_text_focused);
+    let y = y - cap_raise(&label, (size, s), (w, h), (x, y), (2 * u, h - 2 * u - 1), px(1.0).max(1)) as f32;
+    text::draw(&mut pm, &label, x, y, (size, s), true, p.tab_text_focused);
     pm
 }
 
@@ -1140,7 +1140,7 @@ mod tests {
                 let tw = text::measure(&label, font, true).ceil() as i32;
                 let w = (tw + 2 * px(BADGE_PAD as f64)).max(h);
                 let at = (((w - tw) as f32 / 2.0).round(), text::top_for_centre(h as f32 / 2.0, font, true));
-                let raise = cap_raise(&label, font, (w, h), at, (2 * u, h - 2 * u - 1), px(1.0).max(1));
+                let raise = cap_raise(&label, (font, s), (w, h), at, (2 * u, h - 2 * u - 1), px(1.0).max(1));
                 if "jq".contains(c) {
                     // (As far as it hangs at that size: at 1×, where it
                     // sat on the bevel, a pixel at least.)

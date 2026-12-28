@@ -52,6 +52,7 @@ type ClickFn = Rc<dyn Fn(&(), &mut WindowCx)>;
 pub struct Card {
     id: SharedString,
     title: SharedString,
+    title_icon: Option<&'static str>,
     figure: Option<SharedString>,
     caption: Option<SharedString>,
     whole_title: bool,
@@ -64,7 +65,25 @@ pub struct Card {
 impl Card {
     pub fn new(id: impl Into<SharedString>, title: impl Into<SharedString>) -> Card {
         // (Its title in the language chosen: a literal looked up.)
-        Card { id: id.into(), title: crate::words::of(title), figure: None, caption: None, whole_title: false, selected: false, figure_ink: None, on_click: None, children: SmallVec::new() }
+        Card {
+            id: id.into(),
+            title: crate::words::of(title),
+            title_icon: None,
+            figure: None,
+            caption: None,
+            whole_title: false,
+            selected: false,
+            figure_ink: None,
+            on_click: None,
+            children: SmallVec::new(),
+        }
+    }
+
+    /// Show the resource beside its title when the whole title and
+    /// figure fit. The drawing lines up with the graph’s left edge.
+    pub fn title_icon(mut self, icon: &'static str) -> Self {
+        self.title_icon = Some(icon);
+        self
     }
 
     pub fn figure(mut self, figure: impl Into<SharedString>) -> Self {
@@ -123,9 +142,16 @@ impl ParentElement for Card {
     }
 }
 
+const TITLE_ICON: f32 = 16.;
+
+fn title_icon_offset(title: Pixels, room: Pixels) -> Option<Pixels> {
+    let gap = px(TITLE_ICON + m::TIGHT);
+    (title + gap <= room).then_some(gap)
+}
+
 impl IntoElement for Card {
     fn into_element(self) -> Element {
-        let Card { id, title, figure, caption, whole_title, selected, figure_ink, on_click, children } = self;
+        let Card { id, title, title_icon, figure, caption, whole_title, selected, figure_ink, on_click, children } = self;
         let has_caption = caption.is_some();
         // The inks: the card's, or the selection's.
         let inks = move |p: &olo_theme::Palette| {
@@ -165,7 +191,7 @@ impl IntoElement for Card {
         // The head: laid out with what's under it, so its title starts
         // where they do on whatever device pixel layout puts them.
         let head_h = head(has_caption) - m::CARD_INSET;
-        let head_key = style::key((&title, &figure, &caption, selected, style::ink_key(figure_ink), whole_title));
+        let head_key = style::key((&title, title_icon, &figure, &caption, selected, style::ink_key(figure_ink), whole_title));
         let head = canvas(move |g, inner| {
             let p = theme::palette();
             let (ink, dim) = inks(&p);
@@ -173,7 +199,20 @@ impl IntoElement for Card {
             let title_mid = inner.top() + px(TITLE_ROW / 2.0);
             let figure_w = figure.as_ref().map_or(0.0, |f| f32::from(style::text_width(f.clone(), FIGURE_SIZE, bold.clone())) + m::SPACING);
             let room = (inner.size.width - px(figure_w)).max(px(0.0));
-            let t = style::label_fit(g, inner.left(), title_mid, style::Align::Left, title.clone(), style::PLAIN_SIZE, bold.clone(), ink, room);
+            let mut offset = px(0.);
+            if let Some(icon) = title_icon
+                && let Some(space) = title_icon_offset(style::text_width(title.clone(), style::PLAIN_SIZE, bold.clone()), room)
+                && caption.as_ref().is_none_or(|cap| style::text_width(cap.clone(), style::SMALL_SIZE, plain.clone()) + space <= inner.size.width)
+            {
+                let y = style::baseline_at(g, title_mid, style::PLAIN_SIZE) - px(style::PLAIN_SIZE * style::CAP_HEIGHT / 2.);
+                let rect = style::snap_centred(g, point(inner.left() + px(TITLE_ICON / 2.), y), TITLE_ICON, TITLE_ICON);
+                if crate::icons::paint(g, rect, icon) {
+                    offset = space;
+                }
+            }
+            let left = inner.left() + offset;
+            let room = room - offset;
+            let t = style::label_fit(g, left, title_mid, style::Align::Left, title.clone(), style::PLAIN_SIZE, bold.clone(), ink, room);
             if whole_title && review::recording(g) && style::text_width(title.clone(), style::PLAIN_SIZE, bold.clone()) > room {
                 review::cut_name(g, t, &title);
             }
@@ -184,7 +223,7 @@ impl IntoElement for Card {
                 style::label_on_baseline(g, inner.right(), baseline, style::Align::Right, f.clone(), FIGURE_SIZE, bold.clone(), fink);
             }
             if let Some(cap) = &caption {
-                let r = style::label_fit(g, inner.left(), inner.top() + px(TITLE_ROW + CAPTION_ROW / 2.0), style::Align::Left, cap.clone(), style::SMALL_SIZE, plain.clone(), dim, inner.size.width);
+                let r = style::label_fit(g, left, inner.top() + px(TITLE_ROW + CAPTION_ROW / 2.0), style::Align::Left, cap.clone(), style::SMALL_SIZE, plain.clone(), dim, inner.size.width - offset);
                 g.agent(agent::Node::label(cap.clone(), r));
             }
         })
@@ -501,6 +540,18 @@ pub fn flow_rows(width: f32, n: usize, min_width: f32, max_columns: usize) -> us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_title_drawing_yields_to_the_figure_without_changing_card_width() {
+        let card = Card::new("bandwidth", "Network").figure("533 KB/s");
+        let width = card.title_width();
+        assert_eq!(card.title_icon("network").title_width(), width);
+        for title in [px(20.), px(97.5), px(186.)] {
+            let room = title + px(m::TIGHT + TITLE_ICON);
+            assert_eq!(title_icon_offset(title, room), Some(px(TITLE_ICON + m::TIGHT)));
+            assert_eq!(title_icon_offset(title, room - px(0.5)), None);
+        }
+    }
 
     /// Stacked facts asked for their width by a parent sized by its
     /// content say their own (the narrowest: a label or a value's word

@@ -88,6 +88,7 @@ pub fn agent_rules(state: &std::path::Path, agent_id: &str, cli: CliKind, lead: 
          - Keep to your own folders: your working directory, what your task names, and your own folder in the daemon's state, {own}, where a message too long to give whole and the files people send you are put for you to read (in Claude Code, look there with Read, Glob and Grep, which the daemon allows at once; a shell command there can ask a person); and beside it {pins}, where the daemon puts the pictures of your pins that `oa pin` names, for you to Read. Never another agent's folder, nor anything else of the daemon's ({state}).\n\
          - Your temporary folder is $TMPDIR, your own in the account's ~/tmp: put temporary files there, never in /tmp (memory) or /var/tmp (every account's). What is unused there for 30 days is removed.\n\
          - When your harness refuses something you need, tell your lead with `oa tell` (none: the person you work for, in words): exactly what was refused and why you need it; then wait.\n\
+         - Answer a message with `oa reply ID TEXT`, using the id in its line. A person reads your reply beside their message bar and may never open your terminal, so put the whole answer in it. Reply when you have the answer or the work is done. If that will take a while, first say in one line what you will do. A reply needs no reply, and neither does news.\n\
          - A subagent you start shares your `oa` connection, so keep `oa wait`, `oa inbox` and your lead loop in your own conversation.\n\
          - Never look for another way round a refusal: no other command, script, tool or agent to do what was refused. A command a refusal or `oa --help` names for what you may do is yours to use: that is no way round.",
         own = super::files::files_dir_in(state, agent_id).display(),
@@ -643,6 +644,10 @@ impl ArmadaEngine {
         // (What it says of its conversation is of the run it came from, not of one started
         // while its process is looked for.)
         let run = place.as_ref().map(|place| place.run.clone());
+        let retired = || run.as_ref().is_some_and(|run| self.reporting(me, run).is_none());
+        if retired() {
+            return None;
+        }
         // (By the engine's clock: a box is matched to its request by it, `match_box`.)
         let now = self.clock_at();
         self.hooks.lock().unwrap_or_else(|e| e.into_inner()).entry(key.clone()).or_default().last_report = Some(now);
@@ -653,6 +658,11 @@ impl ArmadaEngine {
             // before: `follow`.)
             if let Some(place) = place {
                 self.conversation_heard(me, sender, place);
+                // Looking up the sender can outlive the terminal. The report keeps its
+                // place in the queue, but it cannot wake or feed a replacement.
+                if retired() {
+                    return None;
+                }
             }
         }
         // (Claude Code's request let go with no answer ends: its call ran (`PostToolUse` of
@@ -681,7 +691,7 @@ impl ArmadaEngine {
             // Its messages go by the typed road, as without them.)
             "SessionStart" if codex => {
                 if report.get("source").and_then(Value::as_str) == Some("compact") {
-                    return self.turn_start_handed(me);
+                    return self.turn_start_handed(me, run.as_ref());
                 }
                 None
             }
@@ -698,7 +708,10 @@ impl ArmadaEngine {
             // (At rest, where it begins afresh or resumed, waiting for its first prompt, and
             // told where its messages will come from.)
             "SessionStart" => {
-                self.hook_began(me, report);
+                self.hook_began(me, report, run.as_ref());
+                if retired() {
+                    return None;
+                }
                 // (Its session begun again after a compaction, manual or automatic: Claude
                 // Code's own word that it compacted, once a compaction. Its screen's line
                 // wasn't read in 2.1.339, and its reminders were never given again.)
@@ -706,11 +719,16 @@ impl ArmadaEngine {
                     self.compacted(me, "hook");
                 }
                 if matches!(report.get("source").and_then(Value::as_str), Some("startup" | "resume" | "clear")) {
-                    self.with_run(&key, |m| {
+                    let rest = |m: &mut super::RunMarks| {
                         m.at_rest = true;
                         m.stop_blocks = 0;
-                    });
-                    self.offer_waiter(&key.0, &key.1);
+                    };
+                    if let Some(run) = &run {
+                        self.with_report_run(&key, run, rest)?;
+                    } else {
+                        self.with_run(&key, rest);
+                    }
+                    self.offer_waiter_for(&key.0, &key.1, true, run.as_ref());
                 }
                 // (One answer, joined: where its messages come from, then its rules, there
                 // being no sandbox. Both inside Claude Code's 10,000 characters: see
@@ -725,7 +743,7 @@ impl ArmadaEngine {
                 }
                 None
             }
-            "PostToolUse" => self.tool_end_handed(me),
+            "PostToolUse" => self.tool_end_handed(me, run.map(|r| r.pty_id)),
             "PermissionRequest" => {
                 let answer = self.hook_allows(me, &key, now, report);
                 // (Let go with no answer: a person's, in its box. The request is its own, the
@@ -765,17 +783,17 @@ impl ArmadaEngine {
                 None
             }
             "Stop" => {
-                self.hook_began(me, report);
+                self.hook_began(me, report, run.as_ref());
                 if let Some(run) = &run {
                     self.conversation_reported(me, report, sender, run);
                 }
-                self.turn_end_handed(me)
+                self.turn_end_handed(me, run.map(|r| r.pty_id))
             }
             // (Its turn ended on an API error, in place of `Stop`: nothing to hand over, and
             // its answer ignored. At its account's rate limit, a person's own messages alone
             // till its screen is read.)
             "StopFailure" => {
-                self.hook_began(me, report);
+                self.hook_began(me, report, run.as_ref());
                 if let Some(run) = &run {
                     self.conversation_reported(me, report, sender, run);
                 }
@@ -796,11 +814,21 @@ impl ArmadaEngine {
             // what auto mode refused in the last is put away; with the fixed line, by what it
             // hands, as every road's hand-over is (`given`).)
             "UserPromptSubmit" => {
+                let prompt = report.get("prompt").and_then(Value::as_str).unwrap_or_default();
                 if let Some(run) = &run {
+                    // The daemon already counted its own fixed line at delivery.
+                    if !prompt.trim().is_empty() && prompt.trim() != super::deliver::FIXED_LINE && !olo_armada_proto::is_own_command(prompt) {
+                        // The hook can arrive before Claude writes the prompt.
+                        // Keep Restore's file position until we find this answer.
+                        self.with_report_run(&key, run, |m| {
+                            if !retired() {
+                                m.prompt.submissions += 1;
+                            }
+                        })?;
+                    }
                     self.conversation_reported(me, report, sender, run);
                 }
                 let typists = self.typists.lock().unwrap_or_else(|e| e.into_inner()).remove(&key).unwrap_or_default();
-                let prompt = report.get("prompt").and_then(Value::as_str).unwrap_or_default();
                 if prompt.trim() != super::deliver::FIXED_LINE {
                     self.refusals_put_away(&me.manifest.tree_id, &me.manifest.handle);
                 }
@@ -1130,7 +1158,7 @@ impl ArmadaEngine {
     /// Its conversation, as a hook names it: begun (no longer one that may never have
     /// been), and its transcript where the record has none. Written only where that
     /// changes something.
-    fn hook_began(&self, me: &StoredAgent, report: &Value) {
+    fn hook_began(&self, me: &StoredAgent, report: &Value, run: Option<&super::follow::ReportRun>) {
         let Some(id) = report.get("session_id").and_then(Value::as_str).filter(|id| plain_id(id)) else { return };
         if me.lineage.conversation_id.as_deref() != Some(id) {
             return;
@@ -1149,15 +1177,19 @@ impl ArmadaEngine {
         if !(me.lineage.fresh_unconfirmed && begun) && !new_path {
             return;
         }
-        let _ = self.db.update_agent(&me.manifest.tree_id, &me.manifest.handle, |now| {
-            if now.lineage.conversation_id.as_deref() == Some(id) {
-                now.lineage.fresh_unconfirmed &= !begun;
-                if now.lineage.transcript_path.is_none() {
-                    now.lineage.transcript_path = transcript.map(str::to_owned);
-                }
+        let saved = self.db.update_agent_if(&me.manifest.tree_id, &me.manifest.handle, |now| {
+            if now.agent_id != me.agent_id || now.lineage.conversation_id.as_deref() != Some(id) || run.is_some_and(|run| self.reporting(me, run).is_none()) {
+                return false;
             }
+            now.lineage.fresh_unconfirmed &= !begun;
+            if now.lineage.transcript_path.is_none() {
+                now.lineage.transcript_path = transcript.map(str::to_owned);
+            }
+            true
         });
-        self.account_conversation(me);
+        if let Ok((now, true)) = saved {
+            self.account_conversation(&now);
+        }
     }
 
     /// Whether `input` (a Read's) names exactly the whole text of one of `me`'s messages,

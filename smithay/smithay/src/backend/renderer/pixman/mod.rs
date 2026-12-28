@@ -595,14 +595,20 @@ impl Frame for PixmanFrame<'_, '_> {
             };
 
             src_image.set_filter(filter, &[])?;
-            src_image.set_repeat(Repeat::None);
 
             let has_alpha = DrmFourcc::try_from(src_image.format())
                 .ok()
                 .map(has_alpha)
                 .unwrap_or(true);
 
-            let op = if has_alpha {
+            // A scaled XRGB edge must stay opaque under the fade. Sampling
+            // transparent black outside the buffer would expose a seam.
+            let faded_xrgb = !has_alpha && alpha < 1.0;
+            src_image.set_repeat(if faded_xrgb { Repeat::Pad } else { Repeat::None });
+
+            // A mask makes even an XRGB source translucent. Src would
+            // discard the background under the masked pixels.
+            let op = if has_alpha || alpha < 1.0 {
                 Operation::Over
             } else {
                 Operation::Src
@@ -1363,6 +1369,52 @@ mod tests {
             image: Mutex::new(image),
             _flipped: false,
         }))
+    }
+
+    #[test]
+    fn window_opacity_blends_xrgb_and_argb_over_the_background() {
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let mut image = renderer
+            .create_buffer(DrmFourcc::Argb8888, (1, 1).into())
+            .unwrap();
+        let mut target = renderer.bind(&mut image).unwrap();
+        let area = Rectangle::from_size((1, 1).into());
+        for (format, source, expected) in [
+            (DrmFourcc::Argb8888, 0xffff0000u32, 128),
+            (DrmFourcc::Argb8888, 0x80800000, 64),
+            (DrmFourcc::Xrgb8888, 0x00ff0000, 128),
+        ] {
+            let red = source.to_ne_bytes();
+            let texture = renderer
+                .import_memory(&red, format, (1, 1).into(), false)
+                .unwrap();
+            let mut frame = renderer
+                .render(&mut target, area.size, Transform::Normal)
+                .unwrap();
+            frame.clear([0.0, 0.0, 1.0, 1.0].into(), &[area]).unwrap();
+            frame
+                .render_texture_from_to(
+                    &texture,
+                    Rectangle::from_size((1.0, 1.0).into()),
+                    area,
+                    &[area],
+                    &[],
+                    Transform::Normal,
+                    0.5,
+                )
+                .unwrap();
+            let _ = frame.finish().unwrap();
+            let pixel = renderer
+                .copy_framebuffer(&target, Rectangle::from_size((1, 1).into()), DrmFourcc::Argb8888)
+                .unwrap();
+            let pixel = u32::from_ne_bytes(renderer.map_texture(&pixel).unwrap().try_into().unwrap());
+            let [alpha, red, green, blue] = pixel.to_be_bytes();
+            assert_eq!((alpha, green), (255, 0), "{format:?}: {pixel:08x}");
+            assert!(
+                red.abs_diff(expected) <= 1 && blue.abs_diff(255 - expected) <= 1,
+                "{format:?}: {pixel:08x}"
+            );
+        }
     }
 
     #[test]

@@ -331,6 +331,10 @@ fn openssh(value: &str) -> Result<String, String> {
     key.to_openssh(ssh_key::LineEnding::LF).map(|t| t.to_string()).map_err(|e| e.to_string())
 }
 
+pub(crate) fn private_key_field(category: ItemCategory, id: &str) -> bool {
+    category == ItemCategory::SshKey && id == "private_key"
+}
+
 /// An item as `op item get --format json` prints it, values included.
 pub fn full(data: &Data, e: &Entry) -> Value {
     let i = &e.item;
@@ -353,7 +357,10 @@ pub fn full(data: &Data, e: &Entry) -> Value {
         let section = f.section_id.as_ref().and_then(|s| i.sections.iter().find(|x| &x.id == s));
         let label = if f.title.is_empty() { f.id.clone() } else { f.title.clone() };
         let path = reference(&vault_title, i, f);
-        let mut x = json!({ "id": f.id, "type": field_type(f.field_type), "label": label, "value": f.value, "reference": path });
+        // Older templates could save the private key as text. Keep it
+        // hidden without making it a key the SSH agent can use.
+        let kind = if private_key_field(i.category, &f.id) && f.field_type != ItemFieldType::SshKey { ItemFieldType::Concealed } else { f.field_type };
+        let mut x = json!({ "id": f.id, "type": field_type(kind), "label": label, "value": f.value, "reference": path });
         if let Some(s) = section {
             x["section"] = json!({ "id": s.id, "label": s.title });
         }
@@ -561,6 +568,18 @@ mod tests {
         data.vaults.push(vault);
         data.entries.push(Entry { item, state: ItemState::Active, remote: None, dirty: false, rev: 1 });
         data
+    }
+
+    #[test]
+    fn an_old_private_key_saved_as_text_stays_hidden() {
+        let mut d = data();
+        let item = &mut d.entries[0].item;
+        item.category = ItemCategory::SshKey;
+        item.fields = vec![ItemField::new("private_key", "private key", ItemFieldType::Text, "fixture"), ItemField::new("public_key", "public key", ItemFieldType::Text, "public")];
+        let fields = &full(&d, &d.entries[0])["fields"];
+        assert_eq!(fields[0]["type"], "CONCEALED");
+        assert_eq!(fields[0]["value"], "fixture");
+        assert_eq!(fields[1]["type"], "STRING");
     }
 
     /// An SSH key as 1Password's `op` gives it: its public key, fingerprint

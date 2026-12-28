@@ -57,6 +57,7 @@ olo-xdg.workspace = true
 olo-fork-settings.workspace = true
 tiny-skia = "0.12"
 cosmic-text = "0.19"
+swash = "0.2.10"
 emojis = "0.9"
 olo-emoji = { path = "../emoji" }
 unicode-segmentation = "1.13"

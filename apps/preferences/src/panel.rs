@@ -41,6 +41,7 @@ pub enum Panel {
     /// Deskbar's live widgets.
     Deskbar,
     Display,
+    Experimental,
     /// What each corner of the screen does (hot_corners.rs).
     HotCorners,
     /// Each GPU's tuning.
@@ -243,7 +244,7 @@ impl Page {
     /// `to_defaults`, or as they were when its window opened), and
     /// nothing else: only what the page shows, never a setting of
     /// another section's that isn't in sight. It's also how the page
-    /// asks whether that would change anything (at every drawing).
+    /// asks whether that would change anything (`would_reset`).
     pub fn reset(self, settings: &mut Settings, from: &Settings, to_defaults: bool) {
         match self {
             // (Its default layout is the computer's: the one Olo has from
@@ -296,6 +297,40 @@ impl Page {
             }
         }
     }
+
+    /// Whether `reset` would change a setting this app_server keeps: the
+    /// page's Defaults and Revert are there for that alone. (Asked at
+    /// every drawing.)
+    fn would_reset(self, settings: &Settings, from: &Settings, to_defaults: bool) -> bool {
+        let mut after = settings.clone();
+        self.reset(&mut after, from, to_defaults);
+        crate::keep_server_support(&mut after, settings);
+        after != *settings
+    }
+}
+
+/// Defaults and Revert can only replace the app rules the user can see.
+/// Keep hidden rules in place so checking for changes preserves list order.
+fn restore_rules(to: &mut olo_protocol::TilingSettings, from: &olo_protocol::TilingSettings, otalk_enabled: bool) {
+    fn visible<T: Clone>(to: &mut Vec<T>, from: &[T], show: impl Fn(&T) -> bool) {
+        let mut saved = from.iter().filter(|rule| show(rule));
+        to.retain_mut(|rule| {
+            if !show(rule) {
+                return true;
+            }
+            let Some(next) = saved.next() else { return false };
+            rule.clone_from(next);
+            true
+        });
+        to.extend(saved.cloned());
+    }
+
+    let show = |id: &str| otalk_enabled || !olo_xdg::experimental::is_otalk_id(id);
+    visible(&mut to.floating_apps, &from.floating_apps, |id| show(id));
+    visible(&mut to.app_workspaces, &from.app_workspaces, |rule| show(&rule.app_id));
+    if let Some(opacity) = &mut to.app_opacity {
+        visible(opacity, from.app_opacities(), |rule| show(&rule.app_id));
+    }
 }
 
 impl Panel {
@@ -312,6 +347,7 @@ impl Panel {
         Panel::DefaultApps,
         Panel::Deskbar,
         Panel::Display,
+        Panel::Experimental,
         Panel::HotCorners,
         Panel::Integrations,
         Panel::Keyboard,
@@ -414,7 +450,7 @@ impl Panel {
         const CAMERA: &[Section] = &[section("General", "camera", Page::Camera)];
         const TELEGRAM: &[Section] = &[section("Account", "integrations", Accounts(&["Telegram"])), section("Notifications", "notifications", Whole(Panel::Notifications))];
         const WEATHER: &[Section] = &[section("Assistant", "ai", Ai(&[ai::Part::Weather]))];
-        const VIEWER: &[Section] = &[section("Default Apps", "default-apps", Whole(Panel::DefaultApps)), section("AirPlay", "airplay", Whole(Panel::AirPlay))];
+        const VIEWER: &[Section] = &[section("Default Apps", "default-apps", Whole(Panel::DefaultApps)), section("AirPlay & Chromecast", "airplay", Whole(Panel::AirPlay))];
         const STYLED_EDIT: &[Section] =
             &[section("Saving", "save-document", Page::StyledEdit), section("Default Apps", "default-apps", Whole(Panel::DefaultApps)), section("Appearance", "appearance", Whole(Panel::Appearance))];
         const DOCTOR: &[Section] = &[section("Performance", "performance", Whole(Panel::Performance)), section("Power", "power", Whole(Panel::Power))];
@@ -424,7 +460,7 @@ impl Panel {
         const SCREENS: &[Section] = &[
             section("History", "agent-screens", Ai(&[ai::Part::Screens])),
             section("Coding Agents", "terminal", Page::Terminal(terminal::Page::Agents)),
-            section("AirPlay", "airplay", Whole(Panel::AirPlay)),
+            section("AirPlay & Chromecast", "airplay", Whole(Panel::AirPlay)),
         ];
         match self {
             Panel::Network => NETWORK,
@@ -535,7 +571,7 @@ impl Panel {
             "bt" => Some(Panel::Bluetooth),
             "airpods" | "airpod" | "headphones" => Some(Panel::AirPods),
             "iphone" | "messages" | "sms" | "codes" | "one-time-codes" | "blueferry" => Some(Panel::Phone),
-            "air-play" | "mirroring" | "screen-mirroring" | "apple-tv" | "tv" => Some(Panel::AirPlay),
+            "air-play" | "mirroring" | "screen-mirroring" | "apple-tv" | "tv" | "chromecast" | "google-cast" | "cast" => Some(Panel::AirPlay),
             "wifi" | "wi-fi" | "networks" => Some(Panel::Network),
             "rdp" | "remote" | "remote-access" | "screen-sharing" => Some(Panel::RemoteDesktop),
             "notification" | "dnd" | "do-not-disturb" => Some(Panel::Notifications),
@@ -585,6 +621,7 @@ impl Panel {
             Panel::DefaultApps => "default-apps",
             Panel::Deskbar => "deskbar",
             Panel::Display => "display",
+            Panel::Experimental => "experimental",
             Panel::HotCorners => "hot-corners",
             Panel::Integrations => "integrations",
             Panel::Keyboard => "keyboard",
@@ -627,7 +664,7 @@ impl Panel {
     pub fn title(self) -> &'static str {
         match self {
             Panel::Ai => "AI",
-            Panel::AirPlay => "AirPlay",
+            Panel::AirPlay => "AirPlay & Chromecast",
             Panel::AirPods => "AirPods",
             Panel::Appearance => "Appearance",
             Panel::Backgrounds => "Backgrounds",
@@ -637,6 +674,7 @@ impl Panel {
             Panel::DefaultApps => "Default Apps",
             Panel::Deskbar => "Deskbar",
             Panel::Display => "Display",
+            Panel::Experimental => "Experimental",
             Panel::HotCorners => "Hot Corners",
             Panel::Integrations => "Integrations",
             Panel::Keyboard => "Keyboard",
@@ -706,6 +744,7 @@ impl Panel {
             // which needs the image model's key.)
             Panel::Deskbar => "deskbar",
             Panel::Display => "display",
+            Panel::Experimental => "experimental",
             Panel::HotCorners => "hot-corners",
             Panel::Integrations => "integrations",
             Panel::Keyboard => "keyboard",
@@ -789,12 +828,19 @@ impl Panel {
             // and why. Leave room for both columns after their translated
             // labels, and let the height follow the display's rows.
             Panel::Display => (1000, 300),
+            Panel::Experimental => (420, 120),
             Panel::Integrations => (540, 344),
-            Panel::Keyboard => (580, 556),
+            // 104 points more than before the Hyper key, so the Shortcuts
+            // tab's list keeps its height: its three rows (98), the profile
+            // box's first row 2 points lower, and section headings as tall
+            // as their Reset link (4).
+            Panel::Keyboard => (580, 660),
             Panel::Language => (446, 222),
             Panel::Network => (504, 456),
             Panel::Notifications => (550, 260),
-            Panel::Performance => (performance::WIDTH as u32, 720),
+            // (728 for the Disks tab, whose section headings are as tall as
+            // their Reset link: `Ui::settings_section`.)
+            Panel::Performance => (performance::WIDTH as u32, 728),
             Panel::Phone => (500, 398),
             Panel::Power => (532, 200),
             Panel::ScreenSaver => (500, 400),
@@ -912,12 +958,11 @@ impl Panel {
                 settings.tiling.main_count = from.tiling.main_count;
                 settings.tiling.smart_gaps = from.tiling.smart_gaps;
                 settings.tiling.snap = from.tiling.snap;
-                settings.tiling.app_workspaces.clone_from(&from.tiling.app_workspaces);
+                restore_rules(&mut settings.tiling, &from.tiling, olo_xdg::experimental::otalk_enabled());
                 settings.tiling.gap = from.tiling.gap;
                 settings.tiling.margin = from.tiling.margin;
                 settings.tiling.default_mode = from.tiling.default_mode;
                 settings.tiling.layout = from.tiling.layout;
-                settings.tiling.floating_apps = from.tiling.floating_apps.clone();
                 settings.tiling.new_window_place = Some(from.tiling.new_window_place());
                 settings.tiling.edge_snap = Some(from.tiling.edge_snap());
             }
@@ -941,6 +986,7 @@ impl Panel {
                 settings.screen_saver.never_fade = from.screen_saver.never_fade;
             }
             Panel::DateTime => settings.clock = from.clock.clone(),
+            Panel::Experimental => settings.otalk_enabled = Some(from.otalk_enabled()),
             Panel::Language => settings.language = from.language.clone(),
             Panel::Deskbar => {
                 if settings.deskbar.spot() != from.deskbar.spot() {
@@ -955,8 +1001,7 @@ impl Panel {
                 *p = olo_protocol::PowerSettings { lock_on_display_off: p.lock_on_display_off, lock_when_away_seconds: p.lock_when_away_seconds, ..from.power.clone() };
             }
             Panel::ScreenSaver => {
-                let saver = &mut settings.screen_saver;
-                *saver = olo_protocol::ScreenSaverSettings { lock: saver.lock, lock_minutes: saver.lock_minutes, ..from.screen_saver.clone() };
+                settings.screen_saver = from.screen_saver.clone();
                 settings.reconcile_saver_corners();
                 // Revert supplies only the actions this pane displaced.
                 // Leave any newer use from Hot Corners alone.
@@ -1163,9 +1208,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
     if page.places_revert()
         && let State::Rex(st) = &mut v.state
     {
-        let mut probe = s.clone();
-        page.reset(&mut probe, &v.opened, false);
-        st.reverts = probe != s;
+        st.reverts = page.would_reset(&s, &v.opened, false);
     }
     let items = {
         let mut ui = Ui::new(cx, &s, &mut v.fields);
@@ -1186,11 +1229,15 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
             (Page::Accounts(tabs), State::Integrations(st)) => integrations::ui_of(&mut ui, st, tabs),
             (Page::Ai(parts), _) => ai::ui_of(&mut ui, parts),
             (Page::Passwords, _) => security::passwords_ui(&mut ui),
-            (Page::Security(_), State::Security(st)) => security::ui(&mut ui, st, power.is_some_and(|p| p.policy.percent.is_some())),
+            (Page::Security(_), State::Security(st)) => security::ui(&mut ui, st, power),
             (Page::Whole(panel), state) => match (panel, state) {
                 (Panel::Appearance, _) => appearance::ui(&mut ui),
                 (Panel::Backgrounds, State::Backgrounds(st)) => workspaces::backgrounds_ui(&mut ui, st),
                 (Panel::Display, State::Display(st)) => display::ui(&mut ui, &outputs, power, &server, st),
+                (Panel::Experimental, _) => {
+                    ui.check("Enable OTalk", ui.s.otalk_enabled(), |s, on| s.otalk_enabled = Some(on));
+                    ui.note("With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.");
+                }
                 (Panel::Keyboard, State::Keyboard(st)) => keyboard::ui(&mut ui, &outputs, power, &server, st),
                 (Panel::Power, State::Power(st)) => power::ui(&mut ui, power, &server, st),
                 (Panel::ScreenSaver, State::ScreenSaver(st)) => screensaver::ui(&mut ui, &server, st, power.is_some_and(|p| p.policy.on_battery)),
@@ -1262,11 +1309,6 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
     {
         (defaults.keyboard.layout, defaults.keyboard.variant) = theirs;
     }
-    let differs = |from: &Settings, to_defaults: bool| {
-        let mut probe = s.clone();
-        page.reset(&mut probe, from, to_defaults);
-        probe != s
-    };
     // (While a shortcut's keys are typed, only Esc is the way out: they'd
     // throw the change away under the hand typing it.)
     let typing = matches!(&v.state, State::Keyboard(k) if k.shortcuts.recording());
@@ -1282,7 +1324,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
     if let State::Keyboard(st) = &mut v.state {
         st.keep_opened_layout(&mut opened.keyboard, &s.keyboard);
     }
-    let (to_defaults, to_opened) = (differs(&defaults, true) && !typing && page.has_defaults(), differs(&opened, false) && !typing);
+    let (to_defaults, to_opened) = (page.would_reset(&s, &defaults, true) && !typing && page.has_defaults(), page.would_reset(&s, &opened, false) && !typing);
     let footer = div()
         .flex()
         .flex_row()
@@ -1298,6 +1340,23 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn experimental_defaults_and_revert_change_only_otalk() {
+        let page = Page::Whole(Panel::Experimental);
+        assert!(page.resettable() && page.has_defaults() && page.needs_server());
+        let defaults = Settings::default();
+        assert!(!defaults.otalk_enabled());
+        let opened = Settings { otalk_enabled: Some(true), ..defaults.clone() };
+        let mut now = opened.clone();
+        now.workspace_count += 1;
+        let edited = now.clone();
+        page.reset(&mut now, &defaults, true);
+        assert_eq!(now.otalk_enabled, Some(false));
+        assert_eq!(now.workspace_count, edited.workspace_count);
+        page.reset(&mut now, &opened, false);
+        assert!(now == edited);
+    }
 
     #[test]
     fn resetting_pool_widgets_keeps_deskbar_position_and_layout_keeps_widgets() {
@@ -1329,6 +1388,38 @@ mod tests {
     }
 
     #[test]
+    fn windows_defaults_and_revert_keep_hidden_otalk_rules() {
+        let id = "olo.otalk.0123456789abcdef01234567";
+        let mut active = olo_protocol::TilingSettings { floating_apps: vec!["olo.mail".into(), id.into(), "olo.tracker".into()], ..Default::default() };
+        active.set_app_workspace("olo.mail", Some(0));
+        active.set_app_workspace(id, Some(1));
+        active.set_app_opacity(id, Some((96, 87)));
+        active.set_app_opacity("olo.mail", Some((100, 80)));
+        let mut opened = active.clone();
+        opened.floating_apps.remove(1);
+        opened.set_app_workspace(id, Some(2));
+        opened.set_app_opacity(id, Some((90, 80)));
+        let mut probe = active.clone();
+        restore_rules(&mut probe, &opened, false);
+        assert_eq!(probe, active);
+
+        restore_rules(&mut active, &Default::default(), false);
+        assert_eq!(active.floating_apps, [id]);
+        assert_eq!(active.app_workspace(id), Some(1));
+        assert_eq!(active.app_workspace("olo.mail"), None);
+        assert_eq!(active.app_opacity(id), (96, 87));
+        assert_eq!(active.app_opacities().len(), 1);
+        restore_rules(&mut active, &opened, false);
+        assert!(active.floating_apps.iter().any(|app| app == id));
+        assert_eq!(active.app_workspace(id), Some(1));
+        assert_eq!(active.app_workspace("olo.mail"), Some(0));
+        assert_eq!(active.app_opacity(id), (96, 87));
+        assert_eq!(active.app_opacity("olo.mail"), (100, 80));
+        restore_rules(&mut active, &opened, true);
+        assert_eq!(active, opened);
+    }
+
+    #[test]
     fn windows_defaults_and_revert_include_tiling_and_app_destinations() {
         let mut opened = Settings::default();
         let t = &mut opened.tiling;
@@ -1339,6 +1430,7 @@ mod tests {
         t.snap = !t.snap;
         t.edge_snap = Some(!t.edge_snap());
         t.app_workspaces.push(olo_protocol::AppWorkspace { app_id: "olo.mail".into(), workspace: 2 });
+        t.set_app_opacity("olo.mail", Some((100, 80)));
         let mut now = opened.clone();
         let defaults = Settings::default();
         Page::Whole(Panel::Windows).reset(&mut now, &defaults, true);
@@ -1403,8 +1495,6 @@ mod tests {
     #[test]
     fn defaults_and_revert_leave_the_screen_lock_and_manager_choices_in_security() {
         let mut settings = Settings::default();
-        settings.screen_saver.lock = true;
-        settings.screen_saver.lock_minutes = 30;
         settings.power.lock_on_display_off = false;
         settings.power.lock_when_away_seconds = 60;
         settings.security.never_lock_by_itself = Some(true);
@@ -1415,7 +1505,7 @@ mod tests {
         let security = settings.clone();
         for defaults in [true, false] {
             settings.security.passwords.clear_seconds = 300;
-            settings.screen_saver.run_minutes = 30;
+            settings.screen_saver.set_run_minutes(30);
             settings.power.wake_on_return = !security.power.wake_on_return;
             for page in [Page::Whole(Panel::ScreenSaver), Page::Whole(Panel::Power), Page::Passwords] {
                 page.reset(&mut settings, &Settings::default(), defaults);
@@ -1434,6 +1524,24 @@ mod tests {
         assert!(settings.security.passwords.unlock_with_screen);
         manager.reset(&mut settings, &security, false);
         assert!(settings == security, "Revert did not restore the manager's settings");
+    }
+
+    /// The saver's password lock is on two pages, and each one's Defaults
+    /// and Revert reach it. Screen Lock leaves the saver's start alone.
+    #[test]
+    fn both_pages_with_the_password_lock_reset_and_revert_it() {
+        let mut opened = Settings::default();
+        opened.screen_saver.lock = true;
+        opened.screen_saver.set_run_minutes(4);
+        opened.screen_saver.set_lock_delay(30);
+        for (page, start) in [(Page::Whole(Panel::ScreenSaver), Settings::default().screen_saver.run_minutes), (Page::Security(security::Tab::ScreenLock), 4)] {
+            let mut settings = opened.clone();
+            page.reset(&mut settings, &Settings::default(), true);
+            let saver = &settings.screen_saver;
+            assert_eq!((saver.lock, saver.lock_delay(), saver.run_minutes, saver.lock_minutes), (false, 0, start, start));
+            page.reset(&mut settings, &opened, false);
+            assert!(settings == opened, "Revert did not restore the password lock");
+        }
     }
 
     /// Defaults goes back to the computer's own layout, keeping the name of

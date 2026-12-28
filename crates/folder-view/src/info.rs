@@ -219,6 +219,7 @@ impl View for InfoWin {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        fs::refresh_launchers([&mut self.entry]);
         // An item's Info follows it: its folder is watched.
         if !self.told {
             self.told = true;

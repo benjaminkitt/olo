@@ -37,6 +37,9 @@
 //! ([`Watch::add`], [`Watch::remove`]); [`Watch::set`] looks only at what
 //! differs from what it followed.
 
+mod saves;
+pub use saves::follow_saves;
+
 use olo_sync::Mutex;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -431,6 +434,10 @@ struct State {
     /// the watch thread (a second follower joining): the next burst
     /// tells them.
     to_tell: HashSet<PathBuf>,
+    /// Report these folders without item names until the next delivery.
+    /// A new watch can miss the first files, including when another
+    /// listener installed it before the watch thread read the events.
+    relist: HashSet<PathBuf>,
 }
 
 /// What a burst of events said.
@@ -442,8 +449,6 @@ struct Burst {
     touched: HashSet<PathBuf>,
     /// Folders that came or went (made, removed, moved in or out).
     moved: Vec<PathBuf>,
-    /// What was watched itself and went: another may have its path by now.
-    went: HashSet<PathBuf>,
     /// The kernel lost count: everything may have changed.
     overflow: bool,
 }
@@ -578,6 +583,7 @@ impl State {
         {
             // (A call owed to those it had isn't for one following it next.)
             self.to_tell.remove(p);
+            self.relist.remove(p);
             self.name_target(p, f.target.as_deref(), None);
             for d in f.dirs.iter().flatten() {
                 self.unwant(d);
@@ -607,6 +613,11 @@ impl State {
         self.name_target(p, named.as_deref(), target.as_deref());
         for d in old.iter().flatten() {
             self.unwant(d);
+        }
+        // Only the first watch hears the items. A link's containing
+        // folder can change while its target stays the same.
+        if was.heard_by[0] != now.heard_by[0] {
+            self.relist.insert(p.to_owned());
         }
         now != was
     }
@@ -750,7 +761,7 @@ impl State {
                             burst.listings.insert(n.clone());
                         }
                         burst.touched.insert(n.clone());
-                        burst.went.insert(n.clone());
+                        self.relist.insert(n.clone());
                         burst.moved.push(n);
                     }
                     continue;
@@ -800,7 +811,7 @@ impl State {
     /// replaced, an item in it changed) or come or gone, in its order, and
     /// then the items that changed in its folders.
     fn calls(&mut self, burst: Burst) -> Vec<(Changed, Vec<PathBuf>)> {
-        let Burst { mut touched, mut moved, went, overflow, listings } = burst;
+        let Burst { mut touched, mut moved, overflow, listings } = burst;
         // (What changed since the last burst read: the told only where
         // still followed, which a watcher's own paths say below.)
         let mut flipped = std::mem::take(&mut self.to_tell);
@@ -836,6 +847,7 @@ impl State {
             self.again(&p);
             flipped.insert(p);
         }
+        let relist = std::mem::take(&mut self.relist);
         let mut out = Vec::new();
         for w in self.watchers.values() {
             let selected = if w.entry_files.is_some() && !overflow { &listings } else { &touched };
@@ -855,10 +867,9 @@ impl State {
             hit.sort_unstable();
             hit.dedup();
             let mut paths: Vec<PathBuf> = hit.into_iter().map(|i| w.paths.list[i].clone()).collect();
-            // The items that changed in folders followed. (Not of one that went: those are
-            // the old one's, and one made again had others before it was watched.)
+            // Supply item names only when the folder watch saw the whole burst.
             if w.entry_files.is_none() && !overflow {
-                paths.extend(touched.iter().filter(|t| t.parent().is_some_and(|d| w.paths.at.contains_key(d) && !went.contains(d)) && !w.paths.at.contains_key(*t)).cloned());
+                paths.extend(touched.iter().filter(|t| t.parent().is_some_and(|d| w.paths.at.contains_key(d) && !relist.contains(d)) && !w.paths.at.contains_key(*t)).cloned());
             }
             out.push((w.changed.clone(), paths));
         }
@@ -970,6 +981,7 @@ fn make_service() -> Option<&'static Service> {
             targets: BTreeMap::new(),
             to_look: Vec::new(),
             to_tell: HashSet::new(),
+            relist: HashSet::new(),
         }),
         wake,
     }));
@@ -1062,16 +1074,16 @@ mod tests {
         let _files = watch([file.clone()], told(tx)).unwrap();
 
         std::fs::write(&file, "second").unwrap();
-        assert_eq!(next(&files), [file.clone()]);
+        assert_eq!(next(&files), std::slice::from_ref(&file));
         assert!(entries.recv_timeout(Duration::from_millis(150)).is_err());
         std::fs::write(&rules, "ignored").unwrap();
-        assert_eq!(next(&entries), [dir.clone()]);
+        assert_eq!(next(&entries), std::slice::from_ref(&dir));
         std::fs::rename(&file, dir.join("renamed")).unwrap();
-        assert_eq!(next(&entries), [dir.clone()]);
+        assert_eq!(next(&entries), std::slice::from_ref(&dir));
         std::fs::remove_file(dir.join("renamed")).unwrap();
-        assert_eq!(next(&entries), [dir.clone()]);
+        assert_eq!(next(&entries), std::slice::from_ref(&dir));
         std::fs::write(&file, "new").unwrap();
-        assert_eq!(next(&entries), [dir.clone()]);
+        assert_eq!(next(&entries), std::slice::from_ref(&dir));
 
         drop((_files, _entries));
     }
@@ -1177,10 +1189,10 @@ mod tests {
         // Gone: watched for from its folder; back, heard, and itself again.
         while rx.recv_timeout(Duration::from_millis(100)).is_ok() {}
         std::fs::remove_file(&file).unwrap();
-        assert_eq!(next(&rx), [file.clone()]);
+        assert_eq!(next(&rx), std::slice::from_ref(&file));
         assert!(watched(&dir) && !watched(&file));
         std::fs::write(&file, "4").unwrap();
-        assert_eq!(next(&rx), [file.clone()]);
+        assert_eq!(next(&rx), std::slice::from_ref(&file));
         assert!(watched(&file) && !watched(&dir));
         drop(w);
     }
@@ -2051,6 +2063,132 @@ mod tests {
         std::fs::write(a.join("v"), "v").unwrap();
         assert_eq!(next(&rx2), [a.clone(), a.join("v")]);
         drop(two);
+    }
+
+    // Run these tests in separate processes so draining the kernel queue
+    // here cannot take events from another test.
+    fn folder_changes(state: &mut State, after_read: impl FnOnce()) -> Vec<PathBuf> {
+        let mut burst = Burst::default();
+        state.read(&mut burst);
+        after_read();
+        let mut calls = state.calls(burst);
+        assert_eq!(calls.len(), 1);
+        calls.pop().unwrap().1
+    }
+
+    #[test]
+    fn a_folder_created_before_its_first_watch_needs_a_listing() {
+        use std::fs;
+        const NAME: &str = "a_folder_created_before_its_first_watch_needs_a_listing";
+        if alone(NAME) {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let shown = root.path().join("shown");
+        let missing = shown.join("missing");
+        let _watch = watch([shown.clone()], |_| {}).unwrap();
+        let mut state = service().unwrap().state.lock().unwrap();
+
+        fs::create_dir(&shown).unwrap();
+        fs::write(shown.join("first"), "").unwrap();
+        // A second listener starts watching the folder midway through the writes.
+        state.follow(&missing);
+        fs::write(shown.join("last"), "").unwrap();
+        assert_eq!(folder_changes(&mut state, || {}), std::slice::from_ref(&shown));
+        state.unfollow(&missing);
+
+        let next = shown.join("next");
+        fs::write(&next, "").unwrap();
+        assert_eq!(folder_changes(&mut state, || {}), [shown, next]);
+        println!("{NAME}: ran alone");
+    }
+
+    #[test]
+    fn a_folder_replaced_as_another_listener_joins_needs_a_listing() {
+        use std::{
+            fs,
+            os::unix::fs::{PermissionsExt, symlink},
+        };
+        const NAME: &str = "a_folder_replaced_as_another_listener_joins_needs_a_listing";
+        // SAFETY: no arguments.
+        if unsafe { libc::geteuid() } == 0 || alone(NAME) {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let files = root.path().join("files");
+        let links = root.path().join("links");
+        let shown = links.join("shown");
+        fs::create_dir(&files).unwrap();
+        fs::create_dir(&links).unwrap();
+        symlink(&files, &shown).unwrap();
+        let _open = Open(vec![links.clone()]);
+        fs::set_permissions(&links, fs::Permissions::from_mode(0o300)).unwrap();
+        let watch = watch([shown.clone()], |_| {}).unwrap();
+        assert!(!watch.covers(&shown) && watch.unwatched([&shown]).is_empty());
+        let mut state = service().unwrap().state.lock().unwrap();
+        for restart in [false, true] {
+            fs::rename(&files, root.path().join(format!("old-{restart}"))).unwrap();
+            fs::create_dir(&files).unwrap();
+            fs::write(files.join("first"), "").unwrap();
+            // A second listener retries the incomplete watch before the burst.
+            state.follow(&shown);
+            state.unfollow(&shown);
+            if restart {
+                // Only the previous listeners missed the first write.
+                state.unfollow(&shown);
+                state.follow(&shown);
+            }
+            fs::write(files.join("last"), "").unwrap();
+            let changed = folder_changes(&mut state, || {});
+            if restart {
+                assert_eq!(changed, [shown.clone(), shown.join("last")]);
+            } else {
+                assert_eq!(changed, std::slice::from_ref(&shown));
+            }
+        }
+        println!("{NAME}: ran alone");
+    }
+
+    #[test]
+    fn a_folder_replaced_after_reading_its_items_needs_a_new_listing() {
+        use std::{fs, os::unix::fs::symlink};
+        const NAME: &str = "a_folder_replaced_after_reading_its_items_needs_a_new_listing";
+        if alone(NAME) {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let files = root.path().join("files");
+        let links = root.path().join("links");
+        let shown = links.join("shown");
+        let link = || {
+            fs::create_dir(&links).unwrap();
+            symlink(&files, &shown).unwrap();
+        };
+        fs::create_dir(&files).unwrap();
+        link();
+        let _watch = watch([shown.clone()], |_| {}).unwrap();
+        let mut state = service().unwrap().state.lock().unwrap();
+
+        // Moving the link's folder preserves the filename from its unchanged target.
+        fs::write(files.join("a"), "").unwrap();
+        fs::rename(&links, root.path().join("old-links")).unwrap();
+        link();
+        assert_eq!(folder_changes(&mut state, || {}), [shown.clone(), shown.join("a")]);
+
+        // Replacing the target schedules another look at the next burst.
+        fs::rename(&files, root.path().join("old")).unwrap();
+        fs::create_dir(&files).unwrap();
+        fs::write(files.join("b"), "").unwrap();
+        assert_eq!(folder_changes(&mut state, || {}), std::slice::from_ref(&shown));
+        fs::remove_file(files.join("b")).unwrap();
+        let changed = folder_changes(&mut state, || {
+            fs::rename(&files, root.path().join("second")).unwrap();
+            fs::create_dir(&files).unwrap();
+            fs::write(files.join("last"), "").unwrap();
+        });
+        // Reporting the old deletion beside the folder would hide "last".
+        assert_eq!(changed, [shown]);
+        println!("{NAME}: ran alone");
     }
 
     /// A folder removed and made again at once, with items of the names it had and others:

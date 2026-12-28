@@ -24,13 +24,15 @@ pub struct Tv {
     /// older (`/play`).
     pub commands: bool,
     /// How long its film plays for before it ends (it says the film is
-    /// ten minutes long, and ends when it's told to here).
+    /// ten minutes long, and ends when it's told to here, which a test
+    /// may change as it plays).
     pub film: Duration,
     /// It fetches the film (one that doesn't never plays).
     pub fetches: bool,
     /// It refuses the film, with this status.
     pub refuses: Option<u16>,
-    /// It closes the session by itself after playing this long.
+    /// It closes the session by itself after playing this long (which a
+    /// test may change too).
     pub leaves: Option<Duration>,
     /// What it was asked, in order.
     pub asked: Vec<String>,
@@ -114,7 +116,7 @@ fn state(name: &str, more: &[(&str, Value)]) -> Value {
 
 /// The film at this address: the whole, bytes 10 to 19 by themselves,
 /// and its kind.
-fn fetch(address: &str) -> Option<(Vec<u8>, Vec<u8>, String)> {
+pub(crate) fn fetch(address: &str) -> Option<(Vec<u8>, Vec<u8>, String)> {
     let (host, path) = address.strip_prefix("http://")?.split_once('/')?;
     let get = |range: &str| -> Option<(String, Vec<u8>)> {
         let mut stream = TcpStream::connect(host).ok()?;
@@ -349,18 +351,24 @@ fn connection(mut stream: TcpStream, tv: Arc<Mutex<Tv>>) {
                             }
                             "setRate" => {
                                 let rate = pl::at(&command, &["rate"]).and_then(pl::number).unwrap_or(0.0);
-                                let (from, film, leaves) = {
+                                let (from, leaves) = {
                                     let tv = tv.lock().unwrap();
-                                    (tv.from.max(0.0), tv.film, tv.leaves)
+                                    (tv.from.max(0.0), tv.leaves)
                                 };
                                 if rate <= 0.0 {
                                     tell(&channel, &state("paused", &[]), true);
                                 } else if fetches {
                                     tell(&channel, &state("playing", &[("position", Value::from(from)), ("duration", Value::from(600.0)), ("rate", Value::from(rate))]), true);
                                     if !std::mem::replace(&mut rolling, true) {
-                                        let (channel, closing) = (channel.clone(), stream.try_clone().ok());
+                                        let (channel, closing, tv, began) = (channel.clone(), stream.try_clone().ok(), tv.clone(), Instant::now());
                                         std::thread::spawn(move || {
-                                            std::thread::sleep(leaves.unwrap_or(film));
+                                            let lasts = || {
+                                                let tv = tv.lock().unwrap();
+                                                tv.leaves.unwrap_or(tv.film)
+                                            };
+                                            while began.elapsed() < lasts() {
+                                                std::thread::sleep(Duration::from_millis(5));
+                                            }
                                             if leaves.is_some() {
                                                 // Someone at the receiver went on to something else.
                                                 if let Some((events, ..)) = channel.lock().unwrap().take() {

@@ -195,6 +195,18 @@ impl Session {
         }
     }
 
+    /// The edit kept across the lock, for the app to go on with. What a
+    /// send that ended after the lock has given an id in 1Password (its
+    /// vault, its item) has it in the edit too, and in the copy kept until
+    /// the app has it: only this opening knows them.
+    pub(super) fn draft(&mut self, vault: &Vault, generation: u64) -> Option<crate::edit::Editor> {
+        let mut editor = self.draft.as_ref()?.restore(vault, generation)?;
+        if editor.renamed(&vault.renamed) {
+            self.draft = vault::draft::Draft::seal(vault, generation, &editor);
+        }
+        Some(editor)
+    }
+
     pub(super) fn retry(&self, vault: &mut Vault) -> bool {
         if let Some((id, key)) = &self.cached
             && vault.id() == *id

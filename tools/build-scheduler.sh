@@ -45,11 +45,7 @@ else
     command -v clang > /dev/null 2>&1 || { echo "build-scheduler: clang is needed (tools/setup.sh installs it)" >&2; exit 1; }
     pkg-config --exists libelf || { echo "build-scheduler: libelf's headers are needed (elfutils-libelf-devel; tools/setup.sh installs them)" >&2; exit 1; }
     mkdir -p "$ROOT"
-    if command -v jato >/dev/null 2>&1; then
-        jato cargo install scx_lavd --version "=$VERSION" --locked --no-track --force --root "$ROOT" --target-dir "$ROOT/build"
-    else
-        cargo install scx_lavd --version "=$VERSION" --locked --no-track --force --root "$ROOT" --target-dir "$ROOT/build"
-    fi
+    cargo install scx_lavd --version "=$VERSION" --locked --no-track --force --root "$ROOT" --target-dir "$ROOT/build"
     echo "$VERSION" > "$ROOT/version"
     # (What building it left: 4 GB, for a program built once.)
     rm -rf "$ROOT/build"

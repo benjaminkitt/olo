@@ -57,6 +57,11 @@ impl Decode {
             terminal.vt_write(&bytes);
             terminal
         };
+        self.publish(pty_id, seq, terminal)
+    }
+
+    pub fn publish(&self, pty_id: String, seq: Option<u64>, terminal: GhosttyTerminal) -> crate::AttachAnswer {
+        use crate::AttachAnswer;
         let Some(slot) = self.ready.upgrade() else { return AttachAnswer::Failed };
         *slot.lock().unwrap() = Some(terminal);
         // The reply carries the position. The window takes the matching
@@ -137,6 +142,9 @@ pub struct TermSync {
     revoked: Arc<AtomicBool>,
     decoding: Arc<Mutex<()>>,
     ready: Option<Arc<Ready>>,
+    // A subsequent explicit refresh can fill missing history even if
+    // the live sequence has not changed. Never rewind a newer screen.
+    pub(super) partial_history: bool,
     /// The agent shown (tree, handle).
     shown: Option<(String, String)>,
     /// Handles can be reused, and two hosts can have the same project.
@@ -353,7 +361,7 @@ impl TermSync {
             // every change. Replacing that copy would lose its viewport and
             // the last complete frame during synchronized output.
             Answer::Snapshot { ref pty_id, seq: Some(seq), .. }
-                if self.at.as_ref().is_some_and(|(pty, at)| pty == pty_id && seq <= *at) => {}
+                if self.at.as_ref().is_some_and(|(pty, at)| pty == pty_id && (seq < *at || (seq == *at && !self.partial_history))) => {}
             Answer::Snapshot { pty_id, seq: Some(seq), bytes } => {
                 self.unnumbered = None;
                 self.refused = false;

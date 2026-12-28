@@ -245,7 +245,14 @@ pub fn owner(cli: CliKind, store: &Store, cwd: &str, conversation_id: &str) -> O
             }
             record
         }
-        CliKind::Antigravity => Some(store.agy_db(conversation_id)).filter(|p| p.is_file()),
+        CliKind::Antigravity => {
+            // Only a missing record can use the old resume fallback. A
+            // dangling link, an unreadable path or an orphan WAL still
+            // needs a decision before handing the ID to agy.
+            let db = store.agy_db(conversation_id);
+            let absent = |p: &Path| fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+            if absent(&db) && absent(&sidecar(&db, "-wal")) { None } else { Some(db) }
+        }
         CliKind::Pi => pi_record(store, conversation_id),
         CliKind::Command => return Owner::Its,
     };
@@ -256,7 +263,7 @@ pub fn owner(cli: CliKind, store: &Store, cwd: &str, conversation_id: &str) -> O
         Names::Folders(folders) if folders.iter().any(|f| same_folder(f, Path::new(cwd))) => Owner::Its,
         Names::Folders(folders) => Owner::Another { folders, record },
         Names::Nothing(why) => Owner::Unknown { record: Some(record), why, refused: false },
-        Names::Refused(why) => Owner::Unknown { record: Some(record), why: why.into(), refused: true },
+        Names::Refused(why) => Owner::Unknown { record: Some(record), why, refused: true },
     }
 }
 
@@ -267,8 +274,8 @@ enum Names {
     Folders(Vec<PathBuf>),
     /// None, or it couldn't be read: why, in words.
     Nothing(String),
-    /// Its first line, which would, doesn't: why, in words ([`codex_line_says`]).
-    Refused(&'static str),
+    /// We found the record but couldn't verify it.
+    Refused(String),
 }
 
 /// What `record`, taken for conversation `id`'s, says.
@@ -277,21 +284,12 @@ fn names(cli: CliKind, store: &Store, record: &Path, id: &str) -> Names {
         // (Its first line, `session_meta`: the session's id and folder.)
         CliKind::Codex => match codex_says(record, id) {
             Ok(Ok(folder)) => vec![folder],
-            Ok(Err(why)) => return Names::Refused(why),
-            Err(_) => return Names::Refused("its record couldn’t be read"),
+            Ok(Err(why)) => return Names::Refused(why.into()),
+            Err(_) => return Names::Refused("its record couldn’t be read".into()),
         },
-        CliKind::Antigravity => match read_agy_db(record, &store.scratch, |c| c.query_row("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'", [], |r| r.get::<_, Vec<u8>>(0))) {
-            Ok(blob) => {
-                let mut uris = Vec::new();
-                file_uris(&blob, &mut uris, 0);
-                // (Each once, in its order: its workspace's folders are named twice over, and
-                // an agent started with `--add-dir` has its record name the added folder
-                // first, its own after it. Its own among them is what counts, wherever it
-                // stands.)
-                let mut seen = HashSet::new();
-                uris.iter().filter_map(|u| uri_path(u)).filter(|f| seen.insert(f.clone())).collect()
-            }
-            Err(why) => return Names::Nothing(format!("its database couldn’t be read ({why})")),
+        CliKind::Antigravity => match agy_folders(record, &store.scratch) {
+            Ok(folders) => folders,
+            Err(why) => return Names::Refused(format!("its database couldn’t be read ({why})")),
         },
         CliKind::Pi => pi_header(record).map(|(_, folder)| folder).into_iter().collect(),
         // (Claude Code's is told by where it is kept: `owner`.)
@@ -488,9 +486,105 @@ fn sidecar(db: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// A file's length, change time and inode: what says it changed.
-fn stamp(path: &Path) -> Option<(u64, i64, i64, u64)> {
-    fs::metadata(path).ok().map(|m| (m.len(), m.mtime(), m.mtime_nsec(), m.ino()))
+// A WAL can be replaced, truncated or rewritten in place. A missing WAL
+// differs from one we cannot read. Check both files even on a cache hit.
+#[derive(PartialEq, Eq)]
+struct Version {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+type Database = (Version, Option<Version>);
+
+// Start refuses any failed read. At turn end, an I/O failure means
+// we cannot yet tell which of the locks belongs to this run.
+#[derive(Debug, thiserror::Error)]
+enum AgyReadError {
+    #[error("it isn’t there")]
+    Unusable,
+    #[error("it changed as it was copied")]
+    Changed,
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+}
+
+fn transient_sqlite_read(error: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::*;
+    matches!(error.sqlite_error_code(), Some(SystemIoFailure | DatabaseBusy | DatabaseLocked | CannotOpen | DiskFull | OutOfMemory | PermissionDenied | OperationInterrupted))
+}
+
+fn database_version(db: &Path) -> Result<Database, AgyReadError> {
+    file_versions(db, AgyReadError::Unusable)
+}
+
+fn verify_database(db: &Path, before: &Database) -> Result<(), AgyReadError> {
+    // A file we opened and then lost can change the set of matching
+    // locks. Leave that turn's ownership check pending.
+    if &file_versions(db, AgyReadError::Changed)? != before {
+        return Err(AgyReadError::Changed);
+    }
+    Ok(())
+}
+
+fn file_versions(db: &Path, missing: AgyReadError) -> Result<Database, AgyReadError> {
+    fn version(path: &Path) -> Result<Option<Version>, AgyReadError> {
+        match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+            Ok(m) if !m.is_file() => return Err(AgyReadError::Unusable),
+            Ok(_) => {}
+        }
+        // The name may have changed since the metadata check. Open
+        // without following links and take the version from the file.
+        let file = open_record(path)?.ok_or(AgyReadError::Changed)?;
+        let m = file.metadata()?;
+        Ok(Some(Version {
+            dev: m.dev(), ino: m.ino(), len: m.len(),
+            mtime: (m.mtime(), m.mtime_nsec()), ctime: (m.ctime(), m.ctime_nsec()),
+        }))
+    }
+    Ok((version(db)?.ok_or(missing)?, version(&sidecar(db, "-wal"))?))
+}
+
+// Cache only the folder names from successful private reads. Every start
+// still checks those names against its own working directory and backs up
+// the conversation. No file copy or SQLite query holds the cache lock.
+fn agy_folders(db: &Path, scratch: &Path) -> Result<Vec<PathBuf>, AgyReadError> {
+    use std::{collections::VecDeque, sync::Mutex};
+    struct Entry {
+        path: PathBuf,
+        version: Database,
+        folders: Vec<PathBuf>,
+    }
+    static RECENT: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
+    let started = std::time::Instant::now();
+    let version = database_version(db)?;
+    let cached = RECENT.lock().unwrap().iter().find(|e| e.path == db && e.version == version).map(|e| e.folders.clone());
+    if let Some(folders) = cached {
+        verify_database(db, &version)?;
+        tracing::debug!(stage = "agy_owner", cached = true, elapsed_us = started.elapsed().as_micros() as u64);
+        return Ok(folders);
+    }
+    let blob = read_agy_copy(db, &version, scratch, |c| c.query_row("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'", [], |r| r.get::<_, Vec<u8>>(0)))?;
+    let mut uris = Vec::new();
+    file_uris(&blob, &mut uris, 0);
+    // An added folder can come before the workspace's own folder.
+    let mut seen = HashSet::new();
+    let folders: Vec<_> = uris.iter().filter_map(|u| uri_path(u)).filter(|f| seen.insert(f.clone())).collect();
+    verify_database(db, &version)?;
+    if !folders.is_empty() && folders.len() <= 128 && folders.iter().map(|f| f.as_os_str().len()).sum::<usize>() <= 64 * 1024 {
+        let mut recent = RECENT.lock().unwrap();
+        recent.retain(|e| e.path != db);
+        recent.truncate(127);
+        recent.push_front(Entry { path: db.to_owned(), version, folders: folders.clone() });
+    }
+    tracing::debug!(stage = "agy_owner", cached = false, elapsed_us = started.elapsed().as_micros() as u64);
+    Ok(folders)
 }
 
 /// What `read` says of an Antigravity database, read from a copy: the `.db` and its `-wal`
@@ -505,29 +599,31 @@ fn stamp(path: &Path) -> Option<(u64, i64, i64, u64)> {
 /// of them while its copy stood. One an earlier daemon left, ending mid-read, goes at the next
 /// read once nothing of it has changed for a minute.
 pub(crate) fn read_agy_db<T>(db: &Path, scratch: &Path, read: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<T>) -> Result<T, String> {
+    database_version(db).and_then(|version| read_agy_copy(db, &version, scratch, read)).map_err(|error| error.to_string())
+}
+
+fn read_agy_copy<T>(db: &Path, before: &Database, scratch: &Path, read: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<T>) -> Result<T, AgyReadError> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let wal = sidecar(db, "-wal");
-    let before = (stamp(db).ok_or("it isn’t there")?, stamp(&wal));
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(scratch).map_err(|e| e.to_string())?;
-    fs::set_permissions(scratch, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(scratch)?;
+    fs::set_permissions(scratch, fs::Permissions::from_mode(0o700))?;
     sweep_left_reads(scratch);
     let dir = scratch.join(format!("read-{}", new_id()));
-    fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| e.to_string())?;
-    let read = || -> Result<T, String> {
-        let copy = |from: &Path, to: &Path| -> Result<(), String> {
-            let mut src = open_quietly(from).map_err(|e| e.to_string())?;
-            let mut dst = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(to).map_err(|e| e.to_string())?;
-            std::io::copy(&mut src, &mut dst).map(|_| ()).map_err(|e| e.to_string())
+    fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    let read = || -> Result<T, AgyReadError> {
+        let copy = |from: &Path, to: &Path| -> Result<(), AgyReadError> {
+            let mut src = open_record(from)?.ok_or(AgyReadError::Changed)?;
+            let mut dst = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(to)?;
+            std::io::copy(&mut src, &mut dst)?;
+            Ok(())
         };
         copy(db, &dir.join("c.db"))?;
         if before.1.is_some() {
             copy(&wal, &dir.join("c.db-wal"))?;
         }
-        if (stamp(db), stamp(&wal)) != (Some(before.0), before.1) {
-            return Err("it changed as it was copied".into());
-        }
-        let conn = rusqlite::Connection::open(dir.join("c.db")).map_err(|e| e.to_string())?;
-        read(&conn).map_err(|e| e.to_string())
+        verify_database(db, before)?;
+        let conn = rusqlite::Connection::open(dir.join("c.db"))?;
+        Ok(read(&conn)?)
     };
     let said = read();
     let _ = fs::remove_dir_all(&dir);
@@ -758,11 +854,14 @@ pub fn held_now(cli: CliKind, store: &Store, cwd: &str, pids: &[u32], recorded: 
         }
         let its = match cli {
             CliKind::Codex => begun_in(&codex_file_says(&opened, &id)?, cwd),
-            _ => match owner(cli, store, cwd, &id) {
-                // (Its folder is in another file of its conversation's, where there is one.)
-                Owner::Unknown { record: Some(record), .. } => fs::File::open(record).map(|_| false)?,
-                of => of == Owner::Its,
+            CliKind::Antigravity => match agy_folders(&store.agy_db(&id), &store.scratch) {
+                Ok(folders) => folders.iter().any(|f| same_folder(f, Path::new(cwd))),
+                Err(AgyReadError::Io(error)) => return Err(error),
+                Err(AgyReadError::Changed) => return Err(std::io::Error::other(AgyReadError::Changed)),
+                Err(AgyReadError::Sqlite(error)) if transient_sqlite_read(&error) => return Err(std::io::Error::other(error)),
+                Err(AgyReadError::Unusable | AgyReadError::Sqlite(_)) => false,
             },
+            _ => false,
         };
         if its {
             let record = (cli == CliKind::Codex).then(|| RecordFile::opened(file, opened));
@@ -1306,6 +1405,74 @@ pub(crate) mod tests {
         crate::engine::tests::TestDir(std::env::temp_dir().join(format!("olo-conversations-test-{}", new_id())))
     }
 
+    #[test]
+    fn an_agy_database_that_disappears_during_verification_defers_proof() {
+        let base = scratch_dir();
+        fs::create_dir_all(&base).unwrap();
+        let db = base.join("a.db");
+        fs::write(&db, b"record").unwrap();
+        let version = database_version(&db).unwrap();
+        fs::rename(&db, base.join("moved")).unwrap();
+        assert!(matches!(verify_database(&db, &version), Err(AgyReadError::Changed)));
+        assert!(matches!(database_version(&db), Err(AgyReadError::Unusable)));
+        std::os::unix::fs::symlink(base.join("moved"), &db).unwrap();
+        assert!(matches!(verify_database(&db, &version), Err(AgyReadError::Unusable)));
+    }
+
+    fn unreadable_held_agy(other: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        let base = scratch_dir();
+        let folder = base.join("site");
+        let cwd = folder.to_str().unwrap();
+        let store = Store::of(&base.join("home"), cwd, &BTreeMap::new(), &base.join("reads"));
+        let hold = |id: &str| {
+            agy_conversation(&store.agy(), id, &[&folder], &base.join("staging"));
+            fs::File::open(store.agy().join("presence").join(format!("{id}.lock"))).unwrap()
+        };
+        let _older = other.then(|| hold("b"));
+        let _saved = hold("a");
+        let db = store.agy_db("a");
+        let held = || held_now(CliKind::Antigravity, &store, cwd, &[std::process::id()], Some("a"))
+            .map(|list| list.into_iter().map(|c| c.id).collect::<Vec<_>>());
+        let all = held().unwrap();
+        assert_eq!(all, if other { vec!["a", "b"] } else { vec!["a"] });
+        let wal = sidecar(&db, "-wal");
+        for file in [&db, &wal] {
+            let mode = file.metadata().unwrap().permissions();
+            fs::set_permissions(file, fs::Permissions::from_mode(0o000)).unwrap();
+            let denied = fs::File::open(file);
+            let during = held();
+            fs::set_permissions(file, mode).unwrap();
+            // A privileged test process may still read a mode 000 file.
+            let Err(error) = denied else { continue };
+            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+            assert!(matches!(&during, Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied), "a partial lock set would consume the resume check: {during:?}");
+            assert_eq!(held().unwrap(), all);
+        }
+        // A link or a pipe cannot prove ownership, even if the link
+        // points back to the valid WAL. Neither should block the next turn.
+        let original = base.join("wal");
+        fs::rename(&wal, &original).unwrap();
+        std::os::unix::fs::symlink(&original, &wal).unwrap();
+        let safe: Vec<_> = all.into_iter().filter(|id| id != "a").collect();
+        assert_eq!(held().unwrap(), safe);
+        fs::remove_file(&wal).unwrap();
+        let path = std::ffi::CString::new(wal.as_os_str().as_bytes()).unwrap();
+        // SAFETY: path names a new entry in the test's private folder.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        assert_eq!(held().unwrap(), safe);
+    }
+
+    #[test]
+    fn an_unreadable_held_agy_record_defers_resume_proof() {
+        unreadable_held_agy(false);
+    }
+
+    #[test]
+    fn an_unreadable_held_agy_record_never_selects_the_other_lock() {
+        unreadable_held_agy(true);
+    }
+
     /// Nothing a read does changes the harness's folder: not a file made beside a database
     /// (a `-shm`, a `-wal`), not a file's time moved, not a byte written. A crashed Antigravity's
     /// conversation, its pages in its `-wal` alone, is read whole from the copy, and the
@@ -1384,6 +1551,56 @@ pub(crate) mod tests {
         assert!(store.codex_sessions().starts_with(folder.join("codex-home")), "{:?}", store.codex_sessions());
         drop(mine);
         assert_eq!(find(CliKind::Codex, &store, &cwd, since, &ours()), Finding::NotYet, "neither held: none is guessed");
+    }
+
+    #[test]
+    #[ignore = "live: release measurement of private DB reads on resume"]
+    fn bench_fast_attach_agy_owner() {
+        let base = scratch_dir();
+        let folder = base.join("work");
+        let store = Store::of(&base.join("home"), folder.to_str().unwrap(), &Default::default(), &base.join("reads"));
+        agy_conversation(&store.agy(), "c-1", &[&folder], &base.join("staging"));
+        let db = store.agy_db("c-1");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch("CREATE TABLE padding(data BLOB); INSERT INTO padding VALUES(zeroblob(67108864));").unwrap();
+        drop(conn);
+        let mut samples = Vec::new();
+        for _ in 0..21 {
+            let start = std::time::Instant::now();
+            assert_eq!(owner(CliKind::Antigravity, &store, folder.to_str().unwrap(), "c-1"), Owner::Its);
+            samples.push(start.elapsed());
+        }
+        let first = samples.remove(0);
+        samples.sort();
+        println!("agy db={} first={first:?} warm_p50={:?} warm_p95={:?}", fs::metadata(&db).unwrap().len(), samples[9], samples[18]);
+    }
+
+    #[test]
+    fn an_unchanged_agy_database_is_read_once_and_a_replaced_wal_is_checked() {
+        let base = scratch_dir();
+        let folder = base.join("work");
+        let other = base.join("other");
+        let reads = base.join("reads");
+        let store = Store::of(&base.join("home"), folder.to_str().unwrap(), &Default::default(), &reads);
+        let make = |root: &Path| agy_conversation(&store.agy(), "c-1", &[root], &base.join("staging"));
+        let read = |root: &Path| owner(CliKind::Antigravity, &store, root.to_str().unwrap(), "c-1");
+        make(&folder);
+        assert_eq!(read(&folder), Owner::Its);
+        // A second copy cannot succeed. The original records have not changed.
+        fs::remove_dir(&reads).unwrap();
+        fs::write(&reads, []).unwrap();
+        assert_eq!(read(&folder), Owner::Its);
+        assert!(matches!(read(&other), Owner::Another { .. }));
+        fs::remove_file(&reads).unwrap();
+        let db = store.agy_db("c-1");
+        let wal = sidecar(&db, "-wal");
+        let version = database_version(&db).unwrap().0;
+        let second = base.join("second");
+        agy_conversation(&second, "c-1", &[&other], &base.join("staging"));
+        fs::rename(second.join("conversations/c-1.db-wal"), wal).unwrap();
+        assert!(database_version(&db).unwrap().0 == version);
+        assert!(matches!(read(&folder), Owner::Another { .. }));
+        assert_eq!(read(&other), Owner::Its);
     }
 
     /// What is copied of a conversation to be read is the daemon's alone: its folder 0700,

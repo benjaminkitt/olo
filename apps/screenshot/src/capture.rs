@@ -2,6 +2,7 @@
 //! (hiding our own window while it is taken), and writing it out.
 
 use std::{
+    fs::{File, Permissions},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -9,6 +10,8 @@ use std::{
 
 use olo_protocol::{Client, Reply, Request, WindowInfo, notifications::FileId};
 use serde::{Deserialize, Serialize};
+
+use crate::recording::{Place, Unfinished};
 
 /// What to take; Screenshot's settings are these plus where to save.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -157,7 +160,7 @@ fn request(client: &mut Client, req: &Request) -> Result<Reply, String> {
     }
 }
 
-fn windows(client: &mut Client) -> Result<Vec<WindowInfo>, String> {
+pub(super) fn windows(client: &mut Client) -> Result<Vec<WindowInfo>, String> {
     match request(client, &Request::ListWindows)? {
         Reply::Windows { windows } => Ok(windows),
         _ => Err("unexpected reply".into()),
@@ -196,10 +199,7 @@ pub fn take(settings: &Settings, hide: bool) -> Result<Shot, String> {
             None
         };
         let png = scratch_path();
-        request(
-            &mut client,
-            &Request::Screenshot { path: png.display().to_string(), output: None, window, border: settings.border, pointer: settings.pointer, format: Default::default(), as_shown: false },
-        )?;
+        request_image(&mut client, settings, window, &png)?;
         let image = image::open(&png).map_err(|e| e.to_string())?.into_rgba8();
         Ok(Shot { png, image: Arc::new(image) })
     })();
@@ -207,6 +207,11 @@ pub fn take(settings: &Settings, hide: bool) -> Result<Shot, String> {
         let _ = request(&mut client, &Request::Activate { id });
     }
     result
+}
+
+pub(super) fn request_image(client: &mut Client, settings: &Settings, window: Option<u64>, png: &Path) -> Result<(), String> {
+    request(client, &Request::Screenshot { path: png.display().to_string(), output: None, window, border: settings.border, pointer: settings.pointer, format: Default::default(), as_shown: false })?;
+    Ok(())
 }
 
 /// A recording started from Screenshot's window: our windows minimized
@@ -268,84 +273,65 @@ pub fn file_name(name: &str, format: Format) -> String {
     format!("{stem}.{}", format.extension())
 }
 
-/// `shot` written as `format` into a file of this save's own in `folder`
-/// (made new, never one that's there: two shortcuts at once each write
-/// their own), whole and synced; that file, and what it is as written,
-/// read from the descriptor it was written through (what its
-/// notification's actions act on, and nothing else, ever). With `over`,
-/// the file it is to replace: private while it is written, then with that
-/// file's permissions (as `olo_xdg::replace_file`).
-fn write_part(shot: &Shot, folder: &Path, format: Format, over: Option<&Path>) -> Result<(PathBuf, FileId), String> {
+pub(super) fn encode<R: std::io::Read>(image: &image::RgbaImage, png: impl FnOnce() -> std::io::Result<R>, format: Format, file: &std::fs::File) -> Result<(), String> {
     use std::io::Write as _;
-    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-    // None: nothing there, or no regular file.
-    let mode_of = || {
-        let Some(over) = over else { return Ok(None) };
-        match std::fs::symlink_metadata(over) {
-            Ok(m) => Ok(m.is_file().then(|| m.permissions().mode() & 0o777)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("{}: {e}", over.display())),
+    let mut w = std::io::BufWriter::new(file);
+    match format {
+        // Already encoded.
+        Format::Png => {
+            let mut png = png().map_err(|e| e.to_string())?;
+            std::io::copy(&mut png, &mut w).map_err(|e| e.to_string())?;
         }
-    };
-    let mode = mode_of()?;
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    for _ in 0..100 {
-        let part = folder.join(format!(".olo-screenshot-{}-{}.part", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        let file = match std::fs::OpenOptions::new().write(true).create_new(true).mode(if mode.is_some() { 0o600 } else { 0o666 }).open(&part) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("{}: {e}", folder.display())),
-        };
-        let written = (|| -> Result<FileId, String> {
-            let mut w = std::io::BufWriter::new(&file);
-            match format {
-                // Already encoded.
-                Format::Png => {
-                    let mut png = std::fs::File::open(&shot.png).map_err(|e| e.to_string())?;
-                    std::io::copy(&mut png, &mut w).map_err(|e| e.to_string())?;
-                }
-                // No alpha: flatten onto white.
-                Format::Jpeg => {
-                    let mut rgb = image::RgbImage::new(shot.image.width(), shot.image.height());
-                    for (d, s) in rgb.pixels_mut().zip(shot.image.pixels()) {
-                        let a = s.0[3] as u32;
-                        *d = image::Rgb(std::array::from_fn(|k| ((s.0[k] as u32 * a + 255 * (255 - a)) / 255) as u8));
-                    }
-                    rgb.write_to(&mut w, format.image_format()).map_err(|e| e.to_string())?;
-                }
-                _ => shot.image.write_to(&mut w, format.image_format()).map_err(|e| e.to_string())?,
+        // No alpha: flatten onto white.
+        Format::Jpeg => {
+            let mut rgb = image::RgbImage::new(image.width(), image.height());
+            for (d, s) in rgb.pixels_mut().zip(image.pixels()) {
+                let a = s.0[3] as u32;
+                *d = image::Rgb(std::array::from_fn(|k| ((s.0[k] as u32 * a + 255 * (255 - a)) / 255) as u8));
             }
-            w.flush().map_err(|e| e.to_string())?;
-            drop(w);
-            // (Asked again: a file made private meanwhile stays so.)
-            if let Some(mode) = mode_of()?.or(mode) {
-                file.set_permissions(std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
-            }
-            file.sync_all().map_err(|e| e.to_string())?;
-            FileId::of_file(&file).ok_or_else(|| "the file written couldn't be looked at".to_owned())
-        })();
-        return match written {
-            Ok(id) => Ok((part, id)),
-            Err(e) => {
-                let _ = std::fs::remove_file(&part);
-                Err(e)
-            }
-        };
+            rgb.write_to(&mut w, format.image_format()).map_err(|e| e.to_string())?;
+        }
+        _ => image.write_to(&mut w, format.image_format()).map_err(|e| e.to_string())?,
     }
-    Err(format!("{}: no free name to write in", folder.display()))
+    w.flush().map_err(|e| e.to_string())?;
+
+    Ok(())
 }
+
+/// `shot` written as `format` into a file of this save's own in the folder
+/// that `place` is in (made new, never one that's there: two shortcuts at
+/// once each write their own), whole and synced. It has the permissions of
+/// the file that it is to replace, given to it by `set`: where that can't be
+/// done, it is an error, and the other file stays as it is.
+fn write_part(shot: &Shot, place: &Place, format: Format, set: impl Fn(&File, Permissions) -> std::io::Result<()>) -> Result<Unfinished, String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (part, file) = place.part()?;
+    encode(&shot.image, || File::open(&shot.png), format, &file)?;
+    if let Some(mode) = place.mode_to_keep()? {
+        set(&file, Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
+    }
+    file.sync_all().map_err(|e| e.to_string())?;
+    Ok(part)
+}
+
+const NOT_SEEN: &str = "the file written couldn't be looked at";
 
 /// Write `shot` to `path` as `format` (an explicit Save: a name the
 /// person gave, put over a file of that name, whose permissions it
-/// keeps), whole or not at all. The file written, as it was written
-/// (whatever has its name since).
-pub fn save(shot: &Shot, path: &Path, format: Format) -> Result<FileId, String> {
-    let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let (part, id) = write_part(shot, folder, format, Some(path))?;
-    std::fs::rename(&part, path).map(|()| id).map_err(|e| {
-        let _ = std::fs::remove_file(&part);
-        format!("{}: {e}", path.display())
-    })
+/// keeps), whole or not at all. Where it went (its folder may have been
+/// renamed meanwhile), and the file as it was written (whatever has its
+/// name since): what its notification's actions act on, and nothing else,
+/// ever.
+pub fn save(shot: &Shot, path: &Path, format: Format) -> Result<(PathBuf, FileId), String> {
+    save_with(shot, path, format, File::set_permissions)
+}
+
+/// [`save`], `set` giving the file its permissions.
+fn save_with(shot: &Shot, path: &Path, format: Format, set: impl Fn(&File, Permissions) -> std::io::Result<()>) -> Result<(PathBuf, FileId), String> {
+    let place = Place::new(path, true)?;
+    let (to, id) = place.put(&mut write_part(shot, &place, format, set)?)?;
+    let id = id.ok_or_else(|| format!("{}: {NOT_SEEN}", to.display()))?;
+    Ok((to, id))
 }
 
 /// Write `shot` as `format` under the first free name in `folder` (a
@@ -353,25 +339,23 @@ pub fn save(shot: &Shot, path: &Path, format: Format) -> Result<FileId, String> 
 /// file: another save taking that name meanwhile, the next. Where it
 /// went, and the file as written.
 pub fn save_new(shot: &Shot, folder: &Path, format: Format) -> Result<(PathBuf, FileId), String> {
-    let (part, id) = write_part(shot, folder, format, None)?;
+    // (Which name, once it's written.)
+    let place = Place::new(&folder.join(file_name("screenshot", format)), false)?;
+    let mut part = write_part(shot, &place, format, File::set_permissions)?;
     let mut from = 1;
     for _ in 0..1000 {
         let (n, stem) = next_name_from(folder, from);
-        let path = folder.join(file_name(&stem, format));
-        match crate::saved::rename_new(&part, &path) {
-            Ok(()) => return Ok((path, id)),
+        let name = file_name(&stem, format);
+        match part.put_at(name.as_ref(), libc::RENAME_NOREPLACE) {
+            Ok(id) => {
+                let path = place.folder_now().unwrap_or_else(|_| folder.to_owned()).join(name);
+                return id.map(|id| (path.clone(), id)).ok_or_else(|| format!("{}: {NOT_SEEN}", path.display()));
+            }
             // (Taken meanwhile: the next number on, never that one again.)
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                from = n + 1;
-                continue;
-            }
-            Err(e) => {
-                let _ = std::fs::remove_file(&part);
-                return Err(format!("{}: {e}", path.display()));
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => from = n + 1,
+            Err(e) => return Err(format!("{}: {e}", folder.join(name).display())),
         }
     }
-    let _ = std::fs::remove_file(&part);
     Err(format!("{}: no free name", folder.display()))
 }
 
@@ -407,9 +391,25 @@ mod tests {
         // (Each wrote its own file first, and none is left.)
         assert!(!std::fs::read_dir(dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".part")));
         // An explicit Save: over the file of its name, said as written.
-        let id = save(&shot, &dir.join("screenshot1.png"), Format::Jpeg).unwrap();
-        assert_eq!(FileId::of(&dir.join("screenshot1.png")), Some(id));
-        assert_ne!(std::fs::read(dir.join("screenshot1.png")).unwrap(), b"someone's");
+        let (to, id) = save(&shot, &dir.join("screenshot1.png"), Format::Jpeg).unwrap();
+        assert_eq!((&to, FileId::of(&to)), (&dir.join("screenshot1.png"), Some(id)));
+        assert_ne!(std::fs::read(&to).unwrap(), b"someone's");
+    }
+
+    /// On a file system that won't have the file's permissions set, a picture can't be made as private as the
+    /// one it is to replace. That one stays, and nothing is left beside it.
+    #[test]
+    fn a_picture_that_cant_be_as_private_replaces_nothing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = crate::test_dir::new("olo-shot-mode-test-");
+        let earlier = folder.path().join("shot.png");
+        std::fs::write(&earlier, b"someone's").unwrap();
+        std::fs::set_permissions(&earlier, Permissions::from_mode(0o400)).unwrap();
+        let shot = Shot { png: "/dev/null".into(), image: Arc::new(image::RgbaImage::new(4, 3)) };
+        let saved = save_with(&shot, &earlier, Format::Jpeg, |_, _| Err(std::io::ErrorKind::PermissionDenied.into()));
+        assert!(saved.is_err(), "{saved:?}");
+        assert_eq!((std::fs::read(&earlier).unwrap(), std::fs::metadata(&earlier).unwrap().permissions().mode() & 0o777), (b"someone's".to_vec(), 0o400));
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1, "nothing else is left");
     }
 
     /// A name is given its format's ending, whatever letters it is in.

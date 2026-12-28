@@ -85,7 +85,7 @@ impl Live {
     }
 
     /// `key`'s pictures are made to fit `size` from now on (the scale
-    /// changed): one comes at once, from its last frame.
+    /// changed). If app_server is writing the frame, ask for a fresh one.
     pub fn set_size(&self, key: &str, size: (u32, u32)) {
         if let Some(s) = self.sizes.lock().unwrap_or_else(|e| e.into_inner()).get_mut(key) {
             *s = size;
@@ -119,12 +119,19 @@ fn run(items: Vec<Item>, stop: &AtomicBool, live: &AtomicBool, sizes: &Mutex<Has
     let mut captures: Vec<(Item, Option<Capture>, Instant)> = items
         .into_iter()
         .map(|item| {
-            let mut c = Capture::new(&item.source, false).ok().map(Capture::in_memory);
-            if let Some(cap) = c.as_mut()
-                && cap.request().is_err()
-            {
-                c = None;
-            }
+            let c = Capture::new(&item.source, false).ok().and_then(|cap| {
+                let mut cap = cap.in_memory();
+                // Pickers never reconnect. Avoid following every other
+                // window's title once per thumbnail.
+                if let Some(list) = cap.state.window_list.take() {
+                    list.stop();
+                    for window in cap.state.toplevels.drain(..) {
+                        window.handle.destroy();
+                    }
+                }
+                cap.request().ok()?;
+                Some(cap)
+            });
             (item, c, Instant::now())
         })
         .collect();
@@ -145,30 +152,37 @@ fn run(items: Vec<Item>, stop: &AtomicBool, live: &AtomicBool, sizes: &Mutex<Has
                 *capture = None;
                 continue;
             }
-            match cap.poll() {
-                Ok(Some(Ok(()))) => {
-                    if let Some(p) = shrink(cap, want, &mut frame) {
-                        shown.insert(item.key.clone(), want);
-                        send(Picture { key: item.key.clone(), width: p.0, height: p.1, bgra: p.2 });
-                    }
+            let finished = match cap.poll() {
+                Ok(Some(result)) => {
                     *next = Instant::now() + item.every;
+                    result.is_ok()
                 }
-                Ok(Some(Err(_))) => *next = Instant::now() + item.every,
-                Ok(None) => {}
-                Err(_) => *capture = None,
-            }
-            // The scale changed: this size again, from the last frame.
-            if shown.get(&item.key).is_some_and(|s| *s != want)
-                && let Some(cap) = capture.as_ref()
+                Ok(None) => false,
+                Err(_) => {
+                    *capture = None;
+                    continue;
+                }
+            };
+            let resized = shown.get(&item.key).is_some_and(|s| *s != want);
+            if cap.waiting() {
+                if !resized || !looking {
+                    continue;
+                }
+                // A still window may never change. Ask for a whole
+                // frame at once instead of reading a buffer in use.
+                if cap.anew().is_err() || cap.stopped() {
+                    *capture = None;
+                    continue;
+                }
+                shown.remove(&item.key);
+                *next = Instant::now();
+            } else if (finished || resized)
                 && let Some(p) = shrink(cap, want, &mut frame)
             {
                 shown.insert(item.key.clone(), want);
                 send(Picture { key: item.key.clone(), width: p.0, height: p.1, bgra: p.2 });
             }
-            if let Some(cap) = capture.as_mut()
-                && !cap.waiting()
-                && looking
-            {
+            if looking {
                 if Instant::now() >= *next {
                     let _ = cap.request();
                 } else {
@@ -232,4 +246,41 @@ fn shrink(cap: &Capture, (w, h): (u32, u32), frame: &mut Vec<u8>) -> Option<(u32
         px[3] = 255;
     }
     Some((tw, th, out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shrink;
+    use crate::{Capture, Target, tests::capture};
+
+    #[test]
+    fn a_scale_change_never_reads_a_partly_repainted_frame() {
+        let (mut cap, _server) = capture();
+        let mut frame = Vec::new();
+        let paint = |cap: &mut Capture, rows: std::ops::Range<usize>, value| {
+            let (_, Target::Shm(map), _) = cap.buffer.as_mut().unwrap() else { unreachable!() };
+            map[rows.start * 16..rows.end * 16].as_chunks_mut::<4>().0.fill([value, value, value, 255]);
+        };
+        let finish = |cap: &mut Capture, result| {
+            cap.state.frame = Some(result);
+            cap.poll().unwrap().unwrap()
+        };
+        cap.request().unwrap();
+        paint(&mut cap, 0..4, 10);
+        finish(&mut cap, Ok(())).unwrap();
+        assert_eq!(shrink(&cap, (2, 2), &mut frame).unwrap().2, [10, 10, 10, 255].repeat(4));
+
+        cap.request().unwrap();
+        paint(&mut cap, 0..2, 20);
+        assert!(cap.poll().unwrap().is_none());
+        assert!(shrink(&cap, (4, 4), &mut frame).is_none(), "the new top rows were mixed with the old bottom rows");
+        assert!(cap.copy_into(&mut frame, 16).is_err());
+        assert!(finish(&mut cap, Err("interrupted".into())).is_err());
+        assert!(shrink(&cap, (4, 4), &mut frame).is_none(), "the failed frame was still incomplete");
+
+        cap.request().unwrap();
+        paint(&mut cap, 0..4, 30);
+        finish(&mut cap, Ok(())).unwrap();
+        assert_eq!(shrink(&cap, (4, 4), &mut frame).unwrap().2, [30, 30, 30, 255].repeat(16));
+    }
 }

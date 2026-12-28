@@ -124,8 +124,13 @@ impl<C> History<C> {
     /// Only the steps `keep` says can still be taken back (or done again):
     /// what the rest would act on is gone.
     pub fn retain(&mut self, mut keep: impl FnMut(&C) -> bool) {
-        self.undo.retain(|s| keep(&s.change));
-        self.redo.retain(|s| keep(&s.change));
+        self.retain_mut(|change| keep(change));
+    }
+
+    /// Trim a batch on either stack and drop it if nothing remains.
+    pub fn retain_mut(&mut self, mut keep: impl FnMut(&mut C) -> bool) {
+        self.undo.retain_mut(|s| keep(&mut s.change));
+        self.redo.retain_mut(|s| keep(&mut s.change));
     }
 
     /// The step Undo takes back next, and the one Redo does again.

@@ -2,7 +2,7 @@
 //! 1. With an isolating `olo-screen` stand-in that honours `OLO_SCREENS_STATE` and
 //!    `XDG_RUNTIME_DIR` (the real `olo-screen` binary itself is tested end-to-end in
 //!    `apps/screen/tests/screens_state_isolation.rs` using `CARGO_BIN_EXE_olo-screen`, so
-//!    `jato test -p olo-armadad` and `jato test -p olo-screen` each pass standalone in any
+//!    `jato dev test -p olo-armadad` and `jato dev test -p olo-screen` each pass standalone in any
 //!    order), two agents keep same-named screens (`same`) isolated from each other and from
 //!    the account's own screens folder (`$HOME/.local/state/olo/screens`), across `list`,
 //!    `rename`, and `stop`.
@@ -255,7 +255,7 @@ fn write_runtime_screen(rt: &Path, name: &str, pid: i32, started: u64) {
 }
 
 /// Install a self-contained isolating `olo-screen` stand-in into `desktop/bin/olo-screen`
-/// so `jato test -p olo-armadad` never depends on another package's build artifacts.
+/// so `jato dev test -p olo-armadad` never depends on another package's build artifacts.
 /// Supports `list`, `rename NAME TITLE`, and `stop NAME` honouring `OLO_SCREENS_STATE` and
 /// `XDG_RUNTIME_DIR/olo-screens`, and carries the `OLO_SCREENS_STATE` marker probed by
 /// `ScreenManager`. (The real `olo-screen` binary is tested directly in

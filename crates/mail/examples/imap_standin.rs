@@ -2,7 +2,7 @@
 //! links with no account of anyone's (the phone service's tests use the
 //! same one in process):
 //!
-//!     cargo run --release -p olo-mail --example imap_standin < FIFO
+//!     jato dev run --release -p olo-mail --example imap_standin < FIFO
 //!
 //! It prints its address (for `OLO_MAIL_IMAP`; any address and the
 //! password "standin" sign in), then delivers, as a new message in the

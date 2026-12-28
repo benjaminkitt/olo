@@ -377,6 +377,7 @@ dependencies = [
  "smithay",
  "smithay-drm-extras",
  "smol",
+ "swash",
  "tempfile",
  "thiserror 1.0.69",
  "tiny-skia 0.12.0",
@@ -4605,8 +4606,6 @@ dependencies = [
 [[package]]
 name = "grammers-tl-gen"
 version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf49f6769cffae7ea376669f3073c70eeb16ccc38f00ff019394069f3d401a4c"
 dependencies = [
  "grammers-tl-parser",
 ]
@@ -6116,6 +6115,7 @@ dependencies = [
  "defmt",
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
@@ -8032,26 +8032,38 @@ dependencies = [
 name = "olo-airplay"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "aes-gcm",
  "chacha20poly1305",
+ "ctr",
  "curve25519-dalek",
  "ed25519-dalek",
  "fast_image_resize",
  "getrandom 0.3.4",
  "hkdf",
  "libc",
+ "md-5 0.11.0",
  "num-bigint 0.4.8",
  "olo-capture",
  "olo-crash",
  "olo-kit-base",
+ "olo-pqc",
  "olo-protocol",
  "olo-system",
  "olo-video",
  "olo-xdg",
+ "openh264",
+ "opus-decoder",
  "pipewire",
  "plist",
+ "rustls",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.11.1",
+ "tempfile",
+ "wayland-protocols 0.32.13",
+ "wayland-server",
  "zeroize",
 ]
 
@@ -9051,6 +9063,7 @@ dependencies = [
  "libloading",
  "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]
@@ -9313,6 +9326,7 @@ dependencies = [
 name = "olo-lock"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "olo-crash",
  "olo-kit",
  "olo-login-key",
@@ -9523,6 +9537,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "olo-otalk"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "jiff",
+ "libc",
+ "olo-crash",
+ "olo-kit",
+ "olo-protocol",
+ "olo-rex-manage",
+ "olo-screen-pane",
+ "olo-sync",
+ "olo-watch",
+ "olo-xdg",
+ "otalk-check",
+ "otalk-data",
+ "otalk-examples",
+ "otalk-inspector",
+ "otalk-kit",
+ "otalk-lang",
+ "otalk-package",
+ "otalk-providers",
+ "otalk-runtime",
+ "otalk-sandbox",
+ "otalk-share",
+ "otalk-store",
+ "otalk-tools",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "olo-pacman"
 version = "0.1.0"
 dependencies = [
@@ -9723,6 +9771,7 @@ dependencies = [
  "olo-crash",
  "olo-images",
  "olo-kit",
+ "olo-kit-base",
  "olo-print",
  "olo-protocol",
  "olo-sync",
@@ -9733,6 +9782,7 @@ dependencies = [
  "reis",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
  "wayland-client",
@@ -10116,8 +10166,11 @@ dependencies = [
 name = "olo-rex-manage"
 version = "0.1.0"
 dependencies = [
+ "rustix 1.1.5",
  "serde",
  "serde_json",
+ "tempfile",
+ "unicode-properties",
 ]
 
 [[package]]
@@ -10349,6 +10402,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "olo-crash",
+ "olo-kit-base",
  "olo-protocol",
  "olo-system",
  "olo-xdg",
@@ -10887,6 +10941,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "olo-sync",
+ "rustix 1.1.5",
  "tempfile",
  "tracing",
 ]
@@ -11086,6 +11141,239 @@ name = "os_str_bytes"
 version = "6.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2355d85b9a3786f481747ced0e0ff2ba35213a1f9bd406ed906554d7af805a1"
+
+[[package]]
+name = "otalk-check"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "jiff",
+ "otalk-lang",
+ "otalk-runtime",
+ "otalk-sandbox",
+ "otalk-store",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+]
+
+[[package]]
+name = "otalk-data"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "otalk-examples",
+ "otalk-lang",
+ "otalk-store",
+ "rustix 1.1.5",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "otalk-examples"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "otalk-check",
+ "otalk-lang",
+ "otalk-package",
+ "otalk-runtime",
+ "otalk-spec",
+ "otalk-store",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "otalk-inspector"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "olo-calendar",
+ "olo-kit",
+ "olo-todo",
+ "otalk-providers",
+ "otalk-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "otalk-kit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "getrandom 0.4.3",
+ "image",
+ "libc",
+ "olo-activity",
+ "olo-agent-screen",
+ "olo-disk-usage",
+ "olo-kit",
+ "olo-protocol",
+ "olo-rex-client",
+ "olo-rex-link",
+ "olo-rex-manage",
+ "olo-rex-term",
+ "olo-rex-vt",
+ "olo-screenshot",
+ "olo-tracker",
+ "olo-watch",
+ "olo-xdg",
+ "otalk-check",
+ "otalk-data",
+ "otalk-lang",
+ "otalk-package",
+ "otalk-runtime",
+ "otalk-sandbox",
+ "otalk-tools",
+ "pulseaudio",
+ "rustix 1.1.5",
+ "serde",
+ "serde_json",
+ "stacker",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "otalk-lang"
+version = "0.1.0"
+dependencies = [
+ "otalk-spec",
+ "serde",
+]
+
+[[package]]
+name = "otalk-package"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "olo-files",
+ "olo-watch",
+ "olo-xdg",
+ "otalk-lang",
+ "otalk-spec",
+ "rustix 1.1.5",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "otalk-providers"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-io",
+ "jiff",
+ "olo-app",
+ "olo-calendar",
+ "olo-file-index",
+ "olo-mail",
+ "olo-todo",
+ "olo-watch",
+ "otalk-lang",
+ "otalk-runtime",
+ "rustix 1.1.5",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "otalk-runtime"
+version = "0.1.0"
+dependencies = [
+ "indexmap 2.14.2",
+ "jiff",
+ "olo-theme",
+ "otalk-lang",
+ "serde",
+ "serde_json",
+ "smallvec",
+]
+
+[[package]]
+name = "otalk-sandbox"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "libc",
+ "otalk-lang",
+ "otalk-runtime",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "otalk-share"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "olo-files",
+ "olo-net",
+ "olo-pqc",
+ "otalk-package",
+ "rustix 1.1.5",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "otalk-spec"
+version = "0.1.0"
+
+[[package]]
+name = "otalk-store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "getrandom 0.4.3",
+ "jiff",
+ "otalk-lang",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+]
+
+[[package]]
+name = "otalk-tools"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "getrandom 0.4.3",
+ "hex",
+ "olo-files",
+ "otalk-check",
+ "otalk-examples",
+ "otalk-lang",
+ "otalk-package",
+ "otalk-spec",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+]
 
 [[package]]
 name = "owned_ttf_parser"
@@ -12138,6 +12426,15 @@ name = "psl-types"
 version = "2.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33cb294fe86a74cbcf50d4445b37da762029549ebeea341421c7c70370f86cac"
+
+[[package]]
+name = "psm"
+version = "0.1.24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "200b9ff220857e53e184257720a14553b2f4aa02577d2ed9842d45d4b9654810"
+dependencies = [
+ "cc",
+]
 
 [[package]]
 name = "pulldown-cmark"
@@ -14497,6 +14794,19 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "stacker"
+version = "0.1.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "707f49d46706bacf8a2b00d51dace3f9de527c13eec3778f570c411f89e69967"
+dependencies = [
+ "cc",
+ "cfg-if",
+ "libc",
+ "psm",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "static_assertions"

@@ -6,7 +6,7 @@
 //! soft key is never in a release one); it refuses without
 //! `OLO_FIDO_SOFT`, so it never seals with a key that's plugged in.
 //!
-//! `OLO_FIDO_SOFT=FILE XDG_CONFIG_HOME=DIR cargo run -p olo-fido --example soft-set-up [PASSWORD]`
+//! `OLO_FIDO_SOFT=FILE XDG_CONFIG_HOME=DIR jato dev run -p olo-fido --example soft-set-up [PASSWORD]`
 
 use std::sync::atomic::AtomicBool;
 

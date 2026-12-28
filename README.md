@@ -336,7 +336,7 @@ Every app shares the same Rust widget kit, keyboard profiles, light, dark, and n
 </tr>
 </table>
 
-Also included: **To-Do**, **Phone** (iPhone and Android over Bluetooth), **Telegram**, **Weather**, **Screenshot** and MP4 screen recording, **DiskBackup**, **Drive Setup**, **Disk Usage**, **OS Updates** (DNF5 and pacman), **Log Viewer**, **Speed Test**, **Kache**, **DeskCalc**, **Viewer**, **Notifications**, and 29 **Preferences** panels.
+Also included: **Browser**, **To-Do**, **Phone** (iPhone and Android over Bluetooth), **Telegram**, **Weather**, **Screenshot** and MP4 screen recording, **DiskBackup**, **Drive Setup**, **Disk Usage**, **OS Updates** (DNF5 and pacman), **Log Viewer**, **Speed Test**, **Kache**, **DeskCalc**, **Viewer**, **Notifications**, and 29 **Preferences** panels.
 
 ## User’s Guide
 
@@ -379,6 +379,8 @@ Build from source on Fedora 44/45 (Workstation or Silverblue), Arch Linux, or Ca
 git clone https://github.com/benmyles/olo && cd olo && tools/setup.sh
 ```
 
-What is known, planned and being worked on is in [GitHub issues](https://github.com/benmyles/olo/issues). Each issue we track carries an `olo:` label that says where it stands, such as `olo: designing`, `olo: in progress` or `olo: released`. What the next release brings is in the open `Next release` [milestone](https://github.com/benmyles/olo/milestones). When a release ships, its `Next release` milestone is renamed to the release's tag and closed. To contribute, work in your own fork and open a pull request against `benmyles/olo`.
+Follow [GitHub issues](https://github.com/benmyles/olo/issues) for known problems and planned work. Labels such as `olo: designing`, `olo: in progress` and `olo: released` show where an issue stands. When a release ships, the open `Next release` [milestone](https://github.com/benmyles/olo/milestones) takes the release tag as its name and closes.
+
+Outside contributors can work in a fork and open a pull request against `benmyles/olo`. The lead integrates the parts Olo needs and coordinates any follow-up changes. The Olo team works in one shared checkout, usually on `main`. The lead reviews and commits locally on the working branch. See the [development workflow](.claude/skills/olo-development/SKILL.md) for working with agents.
 
 Read [docs/HACKING.md](docs/HACKING.md) for layout rules, headless testing (`tools/dev/tsession`), and release publishing, [The Olo Book](docs/OLO-BOOK.md) for the Rust kits, [docs/journal](docs/journal) for visual change history, and [docs/BRAND.md](docs/BRAND.md) for brand assets. Olo is released under the MIT License ([LICENSE](LICENSE)).

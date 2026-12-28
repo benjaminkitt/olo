@@ -154,40 +154,90 @@ if not asked then
 end
 local action, a = asked()
 
-local function base64_of(path)
-  local b = rex.exec({ "sh", "-c", 'base64 < "$1" | tr -d "\n"', "sh", here_path(path) })
-  if not (b and b.ok) then fail("couldn't read " .. path .. " to send it to the Olo desktop", 1) end
-  return b.stdout or ""
+local function base64_of(path, remove)
+  local ok, b = pcall(rex.exec, { "sh", "-c", 'base64 < "$1"', "sh", here_path(path) })
+  if remove then os.remove(path) end
+  if not (ok and b and b.ok) then fail("couldn't read " .. path .. " to send it to the Olo desktop", 1) end
+  return (b.stdout or ""):gsub("[\r\n]", "")
 end
+-- op parses octal after stripping any 0o prefixes. Give chmod the
+-- digits alone so a leading plus never means "add these permissions".
+local function file_mode(value)
+  if not value then return nil end
+  local i = 1
+  while value:sub(i, i + 1) == "0o" do i = i + 2 end
+  return value:sub(i):match("^%+?0*([0-7]?[0-7]?[0-7])$")
+end
+local force, mode = false, "600"
+local option_error
 -- op's standard input (kept by `olo`) and the files its flags read are
 -- this host's: sent with it, as the desktop takes nothing of its own
 -- for a host (`bridge::OpCarry`).
 if cmd == "op" then
-  local stdin = os.getenv("OLO_BRIDGE_STDIN")
-  -- (The file is `olo`'s to put away where it says so; an `olo` from
-  -- before that left it to this script, and during an upgrade the two
-  -- are replaced a moment apart.)
-  if stdin and stdin ~= "" then
-    a.stdin = base64_of(stdin)
-    if os.getenv("OLO_BRIDGE_STDIN_KEPT") ~= "1" then os.remove(stdin) end
-    -- (So the desktop was sent something that may be made into
-    -- something: see `ask`.)
-  end
-  local reads = { ["-i"] = true, ["--in-file"] = true, ["--template"] = true, ["--env-file"] = true }
-  local files, i = {}, 1
+  -- Match op's Args::parse. A value can look like a switch, and the
+  -- last spelling of --force decides whether to replace a host file.
+  local switches = { f = "force", h = "help", n = "no-newline", v = "version" }
+  local names = "reveal otp force no-newline no-masking raw help version debug no-color iso-timestamps cache include-archive all favorite long dry-run archive no-warning strict"
+  for name in names:gmatch("%S+") do switches[name] = name end
+  local values = {}
+  local flags = "account format vault current-vault destination-vault categories category fields tags template title url env-file file-mode in-file i out-file o"
+  for name in flags:gmatch("%S+") do values[name] = true end
+  local reads = { i = true, ["in-file"] = true, template = true, ["env-file"] = true }
+  local paths, i = {}, 1
   while i <= #args and args[i] ~= "--" do
-    local name, value = args[i]:match("^(%-%-?[%w-]+)=(.*)$")
-    name = name or args[i]
-    if reads[name] then
-      if not value then
-        i = i + 1
-        value = args[i]
+    local flag = args[i]:match("^%-%-?(.+)$")
+    if flag then
+      local name, value = flag:match("^([^=]*)=(.*)$")
+      name = name or flag
+      local switch = switches[name]
+      if switch then
+        local setting = (value or "true"):lower()
+        local archive = switch == "include-archive" and (setting == "0" or setting == "1" or setting == "yes" or setting == "no")
+        if setting ~= "true" and setting ~= "false" and not archive then
+          option_error = "--" .. switch .. " needs true or false"
+          break
+        end
+        if switch == "force" then force = setting == "true" end
+      elseif values[name] then
+        local attached = value ~= nil
+        if not value then
+          i = i + 1
+          value = args[i]
+        end
+        if value and reads[name] then paths[#paths + 1] = value end
+        if name == "format" then
+          local format = (value or ""):lower()
+          if format ~= "human" and format ~= "json" then
+            option_error = "--format needs human or json"
+            break
+          end
+        elseif name == "file-mode" then
+          mode = file_mode(value)
+          -- Even an older desktop must be able to read its copy.
+          -- Leave malformed values for op to check when it uses the mode.
+          if mode then args[i] = attached and "--file-mode=0600" or "0600" end
+        end
+      elseif name ~= "generate-password" and name ~= "ssh-generate-key" then
+        option_error = "unknown option " .. args[i]:match("^[^=]*")
+        break
       end
-      if value then files[value] = base64_of(value) end
     end
     i = i + 1
   end
-  if next(files) then a.files = files end
+  -- Older copies of olo leave a named input file for Lua to remove,
+  -- even when a bad option means we won't read it.
+  local stdin = os.getenv("OLO_BRIDGE_STDIN")
+  if stdin and stdin ~= "" then
+    local remove = os.getenv("OLO_BRIDGE_STDIN_KEPT") ~= "1"
+    if not option_error then a.stdin = base64_of(stdin, remove)
+    elseif remove then os.remove(stdin) end
+  end
+  if not option_error and #paths > 0 then
+    a.files = {}
+    for _, path in ipairs(paths) do a.files[path] = base64_of(path) end
+  end
+elseif cmd == "screen" or cmd == "get" or cmd == "fetch" or cmd == "agent" then
+  force, mode = true, "644"
 end
 
 local session, block = os.getenv("REX_SESSION"), os.getenv("REX_BLOCK")
@@ -207,6 +257,11 @@ end
 app = shown or app
 if not app then fail("no Olo desktop is connected to this Rex server now (open this host in Olo's Rex)", 69) end
 
+-- With no desktop, the host's op gets the original pipe. Otherwise
+-- reject bad options here. The shell left stdin alone, and an older
+-- desktop could accept the option and overwrite a file with empty input.
+if option_error then fail(option_error) end
+
 -- (69 says the desktop wasn't asked, and the caller may do it here
 -- instead. Once the desktop has answered at all it has the request: an
 -- answer lost after that says nothing of whether it was done, and a
@@ -218,9 +273,10 @@ if not app then fail("no Olo desktop is connected to this Rex server now (open t
 -- The other commands' first asking stays 69: a link opened twice is
 -- better than one not opened.)
 local asked_once = false
-local function ask(name, with)
+local function ask(name, with, on_loss)
   local r, why = rex.call("client.perform", { client_id = app, action = name, args = with, session_id = session, block_id = block, timeout_ms = 30000 })
   if not r then
+    if on_loss then on_loss() end
     if asked_once or cmd == "op" then fail("the Olo desktop was asked and its answer was lost (" .. fmt_err(why) .. "): whether it was done isn't known; nothing more was done here", 75) end
     fail(fmt_err(why), 69)
   end
@@ -253,32 +309,151 @@ if cmd == "run" then
 end
 while r.pending do r = ask("olo.wait", { id = r.pending }) end
 
--- A picture comes in pieces of base64 (a request through Rex has a
--- size): each is written beside where the picture goes and decoded by
--- the host's own `base64`. (Decoded here, letter by letter, a piece of
--- 600 kB overflowed this Lua's stack.)
+-- Ask for one piece at a time. Decoding a 600 kB piece byte by byte
+-- exhausted the stack in Rex's Lua.
+local function transfer(f, part, draft, discard)
+  local offset = 0
+  repeat
+    local piece = ask("olo.file", { id = f.id, offset = offset }, discard)
+    if not piece.ok or type(piece.base64) ~= "string" or type(piece.done) ~= "boolean" or type(piece.count) ~= "number"
+        or piece.count < 0 or (piece.count == 0 and not piece.done) then
+      return nil, "the desktop didn't send the whole file"
+    end
+    local b64, err = io.open(part, "wb")
+    if not b64 then return nil, err end
+    local wrote, why = b64:write(piece.base64)
+    local closed, close_err = b64:close()
+    if not wrote or not closed then return nil, why or close_err end
+    local decoded = rex.exec({ "sh", "-c", 'umask 077 && base64 -d < "$1" >> "$2"', "sh", part, draft })
+    if not (decoded and decoded.ok) then return nil, "base64 couldn't decode the file" end
+    offset = offset + piece.count
+  until piece.done
+  local file, err = io.open(draft, "rb")
+  if not file then return nil, err end
+  local size = file:seek("end")
+  file:close()
+  if size ~= offset or (f.size and size ~= f.size) then return nil, "the file arrived incomplete" end
+  return true
+end
+
+-- Even with --force, don't open a pipe or replace a device with a file.
+-- Replacing an ordinary link leaves its target alone.
+local function destination(path)
+  local check = rex.exec({ "sh", "-c", [[
+    if [ -L "$1" ]; then
+      if [ ! -e "$1" ] || [ -f "$1" ] || [ -d "$1" ]; then echo link; fi
+    elif [ ! -e "$1" ]; then echo new
+    elif [ -f "$1" ]; then
+      if [ -s "$1" ]; then echo file; else echo empty; fi
+    fi]], "sh", path })
+  if check and check.ok then return (check.stdout or ""):match("^%w+") end
+end
+
+-- Several saves can see the same empty file. Lock its directory from
+-- the final check through any rollback. The shell closes the descriptor
+-- on exit, so the lock needs no file of its own.
+local function replace_empty(draft, here)
+  local swap = rex.exec({ "sh", "-c", [[
+    empty_file() {
+      # stat without -L reports the link itself. A regular file's mode starts with hex 8.
+      meta=$(stat -c '%f:%s' "$1") || return 1
+      case "$meta" in 8???:0) return 0 ;; *) return 1 ;; esac
+    }
+    identity() { stat -c '%d:%i:%f:%s:%y' "$1"; }
+    unchanged() {
+      [ -n "$digest" ] && [ "$(identity "$1")" = "$ours" ] &&
+        current=$(sha256sum < "$1") && [ "$current" = "$digest" ]
+    }
+    exchange() { mv --exchange --no-copy -T "$1" "$2"; }
+    ours=$(identity "$1") || { echo failed; exit; }
+    # A write-only draft can still be published. Keep it if rollback can't verify its bytes.
+    digest=$(sha256sum < "$1") || digest=
+    {
+      flock -w 5 9 || { echo failed; exit; }
+      empty_file "$2" || { echo refused; exit; }
+      if exchange "$1" "$2"; then
+        # A writer outside the bridge can change the file despite the lock.
+        if empty_file "$1"; then echo saved; exit; fi
+      elif unchanged "$1"; then
+        echo failed
+        exit
+      elif [ "$(identity "$2")" != "$ours" ]; then
+        exit 1
+      fi
+      # mv can be interrupted after the swap. Check what came back even on error.
+      exchange "$1" "$2"
+      if unchanged "$1"; then echo refused; fi
+    } 9<"${2%/*}/" || echo failed]], "sh", draft, here })
+  local result = swap and swap.ok and (swap.stdout or ""):match("^%w+")
+  if result == "saved" then return true end
+  if result == "failed" then return nil, "couldn't create the file without replacing another one" end
+  local why = "the file changed during the transfer"
+  if result == "refused" then return nil, why end
+  -- A failed rollback can leave someone else's bytes at the draft path.
+  return nil, why .. " (" .. draft .. ")", true
+end
+
+local function publish(f, draft, here, target)
+  if f.to then
+    local changed = rex.exec({ "chmod", mode, draft })
+    if not (changed and changed.ok) then return nil, "couldn't set the file mode" end
+    -- Claim a free name in one step.
+    if target == "new" then
+      local linked = rex.exec({ "link", draft, here })
+      if linked and linked.ok then return true end
+      return nil, "couldn't create the file without replacing another one"
+    elseif target == "empty" then
+      return replace_empty(draft, here)
+    elseif cmd == "op" and not destination(here) then
+      return nil, "the file changed during the transfer"
+    end
+  end
+  local ok, err = os.rename(draft, here)
+  return ok, err
+end
+
+local function save(f, here)
+  -- Keep both the encoded piece and the draft private. A draft beside
+  -- its destination can be renamed even if the bridge runs on tmpfs.
+  local parent = here:match("^(.*/)[^/]+$")
+  if not parent then return nil, "missing file name" end
+  local target
+  if f.to then
+    if not mode then return nil, "invalid file mode" end
+    if not force or cmd == "op" then
+      target = destination(here)
+      if not target then return nil, "write failed" end
+      if force then target = "force"
+      elseif target ~= "new" and target ~= "empty" then return nil, "file exists, use --force to replace it" end
+    end
+  end
+  local made = rex.exec({ "sh", "-c", 'umask 077 && mkdir -p "$1" && mktemp -d "$1.olo-XXXXXXXX"', "sh", parent })
+  if not (made and made.ok and made.stdout and made.stdout ~= "") then return nil, "couldn't create a temporary folder" end
+  local folder = made.stdout:gsub("\n$", "")
+  local part, draft = folder .. "/piece", folder .. "/file"
+  local keep
+  local function discard()
+    os.remove(part)
+    if not keep then os.remove(draft) end
+    os.remove(folder)
+  end
+  local ok, err = transfer(f, part, draft, discard)
+  if ok then ok, err, keep = publish(f, draft, here, target) end
+  discard()
+  return ok, err
+end
+
 local out = r.stdout or ""
 local dir = os.getenv("OLO_BRIDGE_DIR") or "/var/tmp/olo-rex-bridge"
--- What the command printed that isn't text (a document's bytes), after
--- its text.
-local printed = {}
--- (`op`'s: whether it may replace a file with something in it, and the
--- mode it gives one, as `op` itself would here.)
-local force, mode = false, "600"
--- (A screen's picture, fetched desktop file, or saved subagent scrollback: saved there,
--- over one there before, readable by the user.)
-if cmd == "screen" or cmd == "get" or cmd == "fetch" or cmd == "agent" then force, mode = true, "644" end
-if cmd == "op" then
-  for i, x in ipairs(args) do
-    if x == "--" then break end
-    if x == "--force" or x == "-f" or x == "--force=true" then force = true end
-    mode = x:match("^%-%-file%-mode=(%d+)$") or (x == "--file-mode" and args[i + 1]) or mode
-  end
+local failed = false
+local function report(path, why)
+  failed = true
+  io.stderr:write("olo: couldn't write " .. path .. " (" .. (why or "write failed") .. ")\n")
 end
+-- Print binary output after the text, once the paths in it are local.
+local printed = {}
 for _, f in ipairs(r.files or {}) do
   local name = (f.path:match("([^/]+)$") or "picture.png"):gsub("[^%w%._-]", "_")
-  -- (A file the command here asked for, `op read -o FILE` or `olo get`: if the
-  -- destination is an existing directory, write inside it using the leaf name.)
   local here = f.to and here_path(f.to) or dir .. "/" .. name
   if f.to and (cmd == "get" or cmd == "fetch") then
     local is_dir = rex.exec({ "sh", "-c", '[ -d "$1" ]', "sh", here })
@@ -287,72 +462,40 @@ for _, f in ipairs(r.files or {}) do
     end
   end
   if f.stdout then here = dir .. "/stdout." .. f.id end
-  local part = dir .. "/" .. f.id .. ".b64"
-  local tmp_dst = dir .. "/" .. f.id .. ".tmp"
-  local ready = true
-  if f.to then
-    local existing = io.open(here, "rb")
-    local size = existing and existing:seek("end") or 0
-    if existing then existing:close() end
-    if size > 0 and not force then
-      io.stderr:write("olo: " .. f.to .. " already exists and isn't empty: not replaced (--force replaces it)\n")
-      ready = false
-    else
-      local made = rex.exec({ "sh", "-c", 'mkdir -p "$(dirname "$1")" && umask 077 && rm -f "$2" && : > "$2"', "sh", here, tmp_dst })
-      ready = made and made.ok
-    end
-  else
-    local made = rex.exec({ "sh", "-c", 'umask 077 && rm -f "$1" && : > "$1"', "sh", tmp_dst })
-    ready = made and made.ok
+  local ok, err = save(f, here)
+  -- Older desktops printed the private draft's path instead of the host name.
+  if cmd == "op" and f.to and (out == f.path .. "\n" or out:match("^/[^\n]*/olo%-rex%-op%-%x+/out%-%d+\n$")) then
+    out = ok and here .. "\n" or ""
   end
-  if ready then
-    local offset, ok = 0, true
-    repeat
-      local piece = ask("olo.file", { id = f.id, offset = offset })
-      local b64 = io.open(part, "wb")
-      b64:write(piece.base64 or "")
-      b64:close()
-      local decoded = rex.exec({ "sh", "-c", 'base64 -d "$1" >> "$2"', "sh", part, tmp_dst })
-      ok = decoded and decoded.ok
-      offset = offset + (piece.count or 0)
-    until not ok or piece.done or (piece.count or 0) == 0
-    os.remove(part)
-    if ok then
-      if f.to then rex.exec({ "chmod", mode, tmp_dst }) end
-      local moved = rex.exec({ "sh", "-c", 'if [ -L "$2" ]; then rm -f "$2"; fi && mv -f "$1" "$2"', "sh", tmp_dst, here })
-      ok = moved and moved.ok
-    else
-      os.remove(tmp_dst)
+  if not ok then
+    report(f.to or here, err)
+  elseif f.stdout then
+    printed[#printed + 1] = here
+  elseif cmd ~= "op" and not (cmd == "agent" and (f.path == here or out:sub(1, 1) == "{")) then
+    -- The hub already resolved the paths in an agent's JSON answer.
+    local at, to = out:find(f.path, 1, true)
+    while at do
+      out = out:sub(1, at - 1) .. here .. out:sub(to + 1)
+      at, to = out:find(f.path, at + #here, true)
     end
-    if ok and f.stdout then
-      printed[#printed + 1] = here
-    elseif ok then
-      -- Replace desktop path with local path in human output, NEVER corrupting JSON keys/strings
-      -- when `f.to` was already resolved by the hub (e.g. `olo agent stop --save out --json`).
-      if not (cmd == "agent" and (f.path == here or out:sub(1, 1) == "{")) then
-        local at, to = out:find(f.path, 1, true)
-        while at do
-          out = out:sub(1, at - 1) .. here .. out:sub(to + 1)
-          at, to = out:find(f.path, at + #here, true)
-        end
-      end
-    else
-      io.stderr:write("olo: couldn't decode " .. here .. " (is `base64` on this host?)\n")
-    end
-  elseif not f.to then
-    io.stderr:write("olo: couldn't write " .. here .. "\n")
   end
 end
-io.write(out)
+if not io.write(out) then report("standard output") end
 for _, p in ipairs(printed) do
-  local bytes = io.open(p, "rb")
-  if bytes then
-    io.write(bytes:read("*a") or "")
-    bytes:close()
+  local file, err = io.open(p, "rb")
+  if file then
+    local bytes, why = file:read("*a")
+    file:close()
+    if not bytes or not io.write(bytes) then report("standard output", why) end
+  else
+    report("standard output", err)
   end
   os.remove(p)
 end
-io.stdout:flush()
-io.stderr:write(r.stderr or "")
+if not io.stdout:flush() then report("standard output") end
+if r.stderr and r.stderr ~= "" then
+  if not io.stderr:write(r.stderr) or not io.stderr:flush() then failed = true end
+end
 local code = type(r.data) == "table" and tonumber(r.data.code) or nil
-os.exit(r.ok and 0 or ((code and code ~= 0) and code or 1))
+if not r.ok then os.exit((code and code ~= 0) and code or 1) end
+os.exit(failed and 1 or 0)

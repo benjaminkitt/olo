@@ -278,6 +278,24 @@ impl TextView {
         self.scroll.scroll_to_bottom(cx);
     }
 
+    /// Save a byte selection and the scroll offset in logical points.
+    /// The owner can restore them after replacing the window on upgrade.
+    pub fn reading_position(&self) -> (Range<usize>, [f32; 2]) {
+        let offset = self.scroll.offset();
+        (self.selected.clone(), [offset.x.into(), offset.y.into()])
+    }
+
+    /// Restore a position only for the same document. The scroller clamps
+    /// it to the visible range after measuring at the current scale.
+    pub fn restore_reading_position(&mut self, (selection, [x, y]): (Range<usize>, [f32; 2]), cx: &mut Cx<Self>) {
+        if self.text.get(selection.clone()).is_some() && x.is_finite() && y.is_finite() {
+            self.selected = selection;
+            self.anchor = None;
+            self.scroll.set_offset_once_laid_out(cx, point(px(x), px(y)));
+            cx.notify();
+        }
+    }
+
     pub fn selected_text(&self) -> &str {
         self.text.get(self.selected.clone()).unwrap_or("")
     }

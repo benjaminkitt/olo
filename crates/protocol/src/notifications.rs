@@ -20,10 +20,19 @@ pub const CONTROL: &str = "com.olodesktop.Notifications1";
 /// Older releases stored mute rules and history under this sender name.
 pub const TOKEN_MANAGER_SENDER: &str = "Token Pool";
 
-/// A sender's name as a person reads it: Token Manager for the name its
-/// notifications are still sent and filed under, any other name as it is.
+/// What `olo-airplay` sends its notifications as, a Chromecast's too:
+/// releases before Chromecasts stored mute rules and history under it.
+pub const AIRPLAY_SENDER: &str = "AirPlay";
+
+/// A sender's name as a person reads it: the one of today for Token
+/// Manager and for AirPlay & Chromecast, whose notifications are still
+/// sent and filed under an older one; any other name as it is.
 pub fn shown_sender(stored: &str) -> &str {
-    if stored == TOKEN_MANAGER_SENDER { "Token Manager" } else { stored }
+    match stored {
+        TOKEN_MANAGER_SENDER => "Token Manager",
+        AIRPLAY_SENDER => "AirPlay & Chromecast",
+        _ => stored,
+    }
 }
 
 /// The option a StyledEdit notice's click and its Show button start
@@ -59,7 +68,7 @@ pub struct NotificationSettings {
     /// midnight, local time; the end may be the next morning).
     pub schedule: Option<(u16, u16)>,
     /// Do Not Disturb while the screen is shared (`SharingState`, or
-    /// shown live on an AirPlay receiver) or recorded (a recording going
+    /// shown live on a television) or recorded (a recording going
     /// on the display), and stricter: errors wait in the history too, and
     /// banners on screen when it starts go.
     pub while_sharing: bool,

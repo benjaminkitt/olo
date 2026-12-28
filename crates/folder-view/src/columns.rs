@@ -22,7 +22,7 @@ use olo_theme::mix;
 
 use crate::{
     FolderAsk, ask,
-    folder::{FolderMsg, FolderWin, mods, plain_extra},
+    folder::{EntryIdentity, FolderMsg, FolderWin, mods, plain_extra},
     fs::{self, Entry, Kind},
     items,
 };
@@ -87,6 +87,15 @@ fn dragged_width(from: f32, by: f32) -> u16 {
 fn width_of(dir: &std::path::Path) -> f32 {
     crate::widths::of(dir).map_or_else(column_width, f32::from)
 }
+
+// A hosted browser can share space with other controls. Keep room
+// for both names, unless even two minimum columns would need scrolling.
+fn paired_width(visible: f32, scale: f32) -> Option<f32> {
+    // Keep the last resize handle clear of the window frame.
+    let half = ((visible - m::WINDOW_INSET) * scale / 2.).floor() / scale;
+    (half >= f32::from(TrackerSettings::COLUMN_WIDTH_LEAST)).then_some(half)
+}
+
 /// The preview's image (or icon) box.
 const PREVIEW_IMAGE: f32 = 200.0;
 const PREVIEW_ICON: f32 = 96.0;
@@ -101,6 +110,7 @@ const DRAG_SLOP: f32 = 3.0;
 pub struct Cols {
     /// Across the columns.
     scroll: ScrollHandle,
+    visible_width: Pixels,
     /// Down each column, by its folder.
     lists: HashMap<PathBuf, ScrollHandle>,
     press: Option<ColPress>,
@@ -143,9 +153,10 @@ impl FolderWin {
     fn fit_columns(&mut self, cx: &mut Cx<Self>) {
         let (shows, scale) = (f32::from(cx.viewport_size().width), cx.scale_factor());
         let n = 1 + self.panes.len();
+        let paired = if n >= 2 && crate::holder().hosted() { paired_width(f32::from(self.cols.visible_width), scale) } else { None };
         self.cols.widths = (0..n)
             .map(|k| {
-                let w = width_of(self.column(k).0);
+                let w = crate::widths::of(self.column(k).0).map_or_else(|| paired.map_or_else(column_width, |limit| column_width().min(limit)), f32::from);
                 let w = if shows > 0.0 { w.min((shows - BESIDE).max(f32::from(TrackerSettings::COLUMN_WIDTH_LEAST))) } else { w };
                 (w * scale).round() / scale
             })
@@ -288,6 +299,9 @@ impl ColGeo {
 
 struct ColPress {
     col: usize,
+    dir: PathBuf,
+    item: Option<(PathBuf, EntryIdentity)>,
+    stamp: u64,
     row: Option<usize>,
     at: Point<Pixels>,
     button: MouseButton,
@@ -296,6 +310,27 @@ struct ColPress {
     /// The second press of a double click: it opens at its release,
     /// unless dragged.
     opens: bool,
+}
+
+impl ColPress {
+    fn refresh(&mut self, view: &FolderWin) -> bool {
+        if view.view != crate::ViewMode::Columns || self.col > view.panes.len() {
+            return false;
+        }
+        let (dir, entries, _) = view.column(self.col);
+        if dir != self.dir {
+            return false;
+        }
+        let Some((path, identity)) = &self.item else {
+            // A band remembers row numbers from one listing.
+            return self.row.is_none() && self.stamp == view.stamp;
+        };
+        let matches = |e: &Entry| e.path == *path && EntryIdentity::from(e) == *identity;
+        if !self.row.and_then(|i| entries.get(i)).is_some_and(matches) {
+            self.row = entries.iter().position(matches);
+        }
+        self.row.is_some()
+    }
 }
 
 impl FolderWin {
@@ -309,11 +344,27 @@ impl FolderWin {
         }
     }
 
-    fn column_mut(&mut self, k: usize) -> (&mut Vec<Entry>, &mut ListState) {
+    pub(crate) fn begin_active_selection(&mut self) -> (&mut Vec<Entry>, &mut ListState) {
+        if self.view != crate::ViewMode::Columns {
+            self.cancel_restored_selection();
+            return self.current_mut();
+        }
+        if self.active_pane().is_none() {
+            self.active = 0;
+        }
+        self.begin_column_selection(self.active)
+    }
+
+    // A new choice supersedes any pending selection here or below.
+    // Parent columns may still be waiting to highlight this folder.
+    fn begin_column_selection(&mut self, k: usize) -> (&mut Vec<Entry>, &mut ListState) {
         if k == 0 {
+            self.pending_select.clear();
             (&mut self.entries, &mut self.list)
         } else {
             let p = &mut self.panes[k - 1];
+            p.first = false;
+            self.pending_select.retain(|(dir, _)| !fs::starts_with_dir(dir, &p.path));
             (&mut p.entries, &mut p.list)
         }
     }
@@ -322,7 +373,7 @@ impl FolderWin {
     /// column.
     pub fn choose(&mut self, k: usize, row: usize) {
         let hidden = self.hidden;
-        let (entries, list) = self.column_mut(k);
+        let (entries, list) = self.begin_column_selection(k);
         let Some(e) = entries.get(row).cloned() else { return };
         list.select(row);
         self.active = k;
@@ -389,7 +440,7 @@ impl FolderWin {
             // follows a selection of several).
             "down" | "up" | "home" | "end" if shift => {
                 if let Some(next) = to {
-                    self.column_mut(k).1.move_to(next, true);
+                    self.begin_column_selection(k).1.move_to(next, true);
                     self.panes.truncate(k);
                     self.reveal_row(k, next, 0.0, cx);
                 }
@@ -415,7 +466,7 @@ impl FolderWin {
                 }
             }
             "left" if k > 0 => {
-                self.panes[k - 1].list.selected.clear();
+                self.begin_column_selection(k).1.selected.clear();
                 self.panes.truncate(k);
                 self.active = k - 1;
             }
@@ -443,6 +494,9 @@ impl FolderWin {
     /// columns are scrolled to, not where it was last drawn (its rows are
     /// drawn only when they change). None before it's laid out.
     fn col_geo(&self, k: usize) -> Option<ColGeo> {
+        if k > self.panes.len() {
+            return None;
+        }
         let (path, entries, _) = self.column(k);
         let down = self.cols.lists.get(path)?;
         let b = down.bounds();
@@ -459,6 +513,9 @@ impl FolderWin {
 
     /// What shows of column `k`'s content, in the content.
     fn column_shown(&self, k: usize) -> Option<Bounds<Pixels>> {
+        if k > self.panes.len() {
+            return None;
+        }
         let down = self.cols.lists.get(self.column(k).0)?;
         Some(Bounds { origin: point(px(0.0), -down.offset().y), size: down.bounds().size })
     }
@@ -473,8 +530,12 @@ impl FolderWin {
     /// shows.
     fn column_band_rect(&self, k: usize) -> Option<Bounds<Pixels>> {
         let (_, from, _, now) = self.cols.band.as_ref().filter(|(c, ..)| *c == k)?;
+        let press = self.cols.press.as_ref()?;
+        if press.stamp != self.stamp || k > self.panes.len() || self.column(k).0 != press.dir {
+            return None;
+        }
         let g = self.col_geo(k)?;
-        let x = self.cols.press.as_ref().map_or(now.x, |p| p.at.x);
+        let x = press.at.x;
         let (s, e) = (point(x - g.origin.x, *from + px(m::TIGHT)), point(now.x - g.origin.x, now.y - g.origin.y));
         let r = Bounds::from_corners(point(s.x.min(e.x), s.y.min(e.y)), point(s.x.max(e.x), s.y.max(e.y)));
         Some(r.intersect(&self.column_shown(k)?))
@@ -556,6 +617,10 @@ impl FolderWin {
     }
 
     fn column_press(&mut self, k: usize, e: &MouseDownEvent, cx: &mut Cx<Self>) {
+        self.cols.end_press();
+        if k > self.panes.len() {
+            return;
+        }
         if self.editing.is_some() {
             self.end_rename(true, cx);
         }
@@ -576,22 +641,38 @@ impl FolderWin {
             let base = self.column(k).2.band(mods(&e.modifiers));
             self.cols.band = Some((k, e.position.y - g.top, base, e.position));
         }
-        self.cols.press = Some(ColPress { col: k, row, at: e.position, button: e.button, mods: e.modifiers, dragging: false, opens });
+        self.remember_column_press(k, row, e, opens);
         cx.invalidate();
     }
 
+    fn remember_column_press(&mut self, k: usize, row: Option<usize>, e: &MouseDownEvent, opens: bool) {
+        self.begin_column_selection(k);
+        let (dir, entries, _) = self.column(k);
+        let item = row.and_then(|i| entries.get(i)).map(|e| (e.path.clone(), EntryIdentity::from(e)));
+        self.cols.press = Some(ColPress { col: k, dir: dir.to_owned(), item, stamp: self.stamp, row, at: e.position, button: e.button, mods: e.modifiers, dragging: false, opens });
+    }
+
+    fn take_column_press(&mut self) -> Option<ColPress> {
+        let mut press = self.cols.press.take()?;
+        if !press.refresh(self) {
+            self.cols.band = None;
+            return None;
+        }
+        Some(press)
+    }
+
     fn column_move(&mut self, e: &MouseMoveEvent, cx: &mut Cx<Self>) {
-        let drags = self.drags_out();
-        let Some(press) = &mut self.cols.press else { return };
-        if e.pressed_button.is_none() {
+        if e.pressed_button.is_none() || self.cols.press.as_ref().is_none_or(|p| p.dragging) {
             return;
         }
-        let (k, at) = (press.col, press.at);
-        let moved = (e.position - at).magnitude() >= DRAG_SLOP as f64;
-        match press.row {
-            Some(row) if moved && !press.dragging && drags => {
-                press.dragging = true;
-                let ask = press.button == MouseButton::Right;
+        let Some(mut press) = self.take_column_press() else { return };
+        let (k, at, button, row) = (press.col, press.at, press.button, press.row);
+        let drag = row.is_some() && (e.position - at).magnitude() >= DRAG_SLOP as f64 && self.drags_out();
+        press.dragging = drag;
+        self.cols.press = Some(press);
+        match row {
+            Some(row) if drag => {
+                let ask = button == MouseButton::Right;
                 if !self.column(k).2.selected.contains(&row) {
                     self.choose(k, row);
                 }
@@ -614,7 +695,7 @@ impl FolderWin {
                 items::start(cx, self.id, d, || FolderMsg::DragOver);
                 cx.invalidate();
             }
-            None if press.button == MouseButton::Left => {
+            None if button == MouseButton::Left => {
                 self.column_band(e.position, cx);
                 cx.invalidate();
             }
@@ -638,7 +719,7 @@ impl FolderWin {
         let selected = base.over(first..end.max(first));
         let ends = (first < end).then(|| if here >= from { (first, end - 1) } else { (end - 1, first) });
         let changed = self.column(k).2.selected != selected;
-        let (_, list) = self.column_mut(k);
+        let (_, list) = self.begin_column_selection(k);
         if changed {
             if let Some((a, b)) = ends {
                 list.anchor = Some(a);
@@ -665,8 +746,23 @@ impl FolderWin {
         }
     }
 
+    pub(super) fn select_for_column_menu(&mut self, col: usize, row: Option<usize>) {
+        match row {
+            Some(row) if !self.column(col).2.selected.contains(&row) => self.choose(col, row),
+            Some(_) => {
+                self.begin_column_selection(col);
+                self.active = col;
+            }
+            None => {
+                self.begin_column_selection(col).1.selected.clear();
+                self.panes.truncate(col);
+                self.active = col;
+            }
+        }
+    }
+
     fn column_release(&mut self, e: &MouseUpEvent, cx: &mut Cx<Self>) {
-        let Some(press) = self.cols.press.take() else { return };
+        let Some(press) = self.take_column_press() else { return };
         self.cols.band = None;
         if press.dragging {
             cx.invalidate();
@@ -683,26 +779,18 @@ impl FolderWin {
         match (press.button, press.row) {
             (MouseButton::Left, _) if moved => {}
             (MouseButton::Left, Some(row)) if press.mods.control || press.mods.platform || press.mods.shift => {
-                self.column_mut(col).1.click(row, mods(&press.mods));
+                self.begin_column_selection(col).1.click(row, mods(&press.mods));
                 self.active = col;
                 self.panes.truncate(col);
             }
             (MouseButton::Left, Some(row)) => self.choose(col, row),
             (MouseButton::Left, None) => {
-                self.column_mut(col).1.selected.clear();
+                self.begin_column_selection(col).1.selected.clear();
                 self.panes.truncate(col);
                 self.active = col;
             }
             (MouseButton::Right, row) => {
-                match row {
-                    Some(row) if !self.column(col).2.selected.contains(&row) => self.choose(col, row),
-                    Some(_) => self.active = col,
-                    None => {
-                        self.column_mut(col).1.selected.clear();
-                        self.panes.truncate(col);
-                        self.active = col;
-                    }
-                }
+                self.select_for_column_menu(col, row);
                 self.context_menu(row.is_some(), e.position, cx);
             }
             _ => {}
@@ -773,7 +861,10 @@ impl FolderWin {
                 self.col_focus = Some(focus);
                 let mut x = -f32::from(self.cols.scroll.offset().x);
                 let right = self.col_left((self.active + 2).min(n)).max(if self.active + 1 >= n { total } else { 0.0 });
-                let left = self.col_left(self.active);
+                // In a narrow host keep the opened folder in view. The
+                // parent can slide partway off the left edge.
+                let first = if crate::holder().hosted() { (self.active + 1).min(n - 1) } else { self.active };
+                let left = self.col_left(first);
                 if right - x > width {
                     x = right - width;
                 }
@@ -828,13 +919,17 @@ impl FolderWin {
                 .child(olo_kit::canvas(move |g, b| draw_preview(g, &e, b)).paint_key(key).size_full())
         });
         let rest = div().flex_1().h_full().relative().children(preview_el).child(past);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(div().flex_1().min_h_0().relative().bg(style::c(p.document_background)).overflow_x_scroll().track_scroll(&self.cols.scroll).child(row.child(rest).children(lines)))
-            .child(div().w_full().h(px(SCROLL_BAR)).relative().child(ScrollBar::horizontal(&self.cols.scroll)))
-            .into_any_element()
+        let mut columns = div().flex_1().min_h_0().relative().bg(style::c(p.document_background)).overflow_x_scroll().track_scroll(&self.cols.scroll).child(row.child(rest).children(lines));
+        if crate::holder().hosted() {
+            columns = columns.on_bounds_changed(cx.listener(|w: &mut Self, b: &Bounds<Pixels>, cx| {
+                if w.cols.visible_width != b.size.width {
+                    w.cols.visible_width = b.size.width;
+                    w.col_focus = None;
+                    cx.invalidate();
+                }
+            }));
+        }
+        div().size_full().flex().flex_col().child(columns).child(div().w_full().h(px(SCROLL_BAR)).relative().child(ScrollBar::horizontal(&self.cols.scroll))).into_any_element()
     }
 
     fn column_element(&mut self, k: usize, cx: &mut Cx<Self>) -> Element {
@@ -991,6 +1086,16 @@ fn draw_preview(g: &mut Painter, e: &Entry, rect: Bounds<Pixels>) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_host_can_show_two_default_columns_without_clipping_their_labels() {
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let column = paired_width(331., scale).unwrap();
+            assert!(column * 2. <= 331. - m::WINDOW_INSET && column * 2. > 329. - m::WINDOW_INSET);
+            assert_eq!((column * scale).round(), column * scale);
+            assert_eq!(paired_width(279., scale), None);
+        }
+    }
+
     /// A line dragged sizes the column it comes after, alone: point for
     /// point, so the line stays under the pointer. Whole points, and never
     /// past the least and the most.
@@ -1020,5 +1125,81 @@ mod tests {
         assert_eq!(column_width(), f32::from(TrackerSettings::COLUMN_WIDTH_LEAST));
         assert!(follow_settings(&saved(TrackerSettings::COLUMN_WIDTH)));
         assert_eq!(column_width(), 220.0);
+    }
+
+    #[test]
+    fn a_menu_press_keeps_its_target_across_a_new_listing() {
+        crate::test_language::in_language("en", || {
+            let scratch = crate::test_dir::new("tracker-press-");
+            let root = scratch.path().to_owned();
+            let archive = root.join("Archive");
+            let notes = root.join("Notes");
+            let reports = root.join("Reports");
+            std::fs::create_dir(&archive).unwrap();
+            std::fs::write(&notes, "Draft").unwrap();
+            let listing = vec![fs::entry(&archive).unwrap(), fs::entry(&notes).unwrap()];
+            std::fs::create_dir_all(reports.join("January")).unwrap();
+            let added = crate::watch::Change::Item { dir: root.clone(), path: reports.clone(), entry: fs::entry(&reports) };
+            let built = root.clone();
+            let (send, receive) = std::sync::mpsc::channel();
+            let mut lint = olo_kit::lint::Lint::new();
+            lint.tree_after(
+                &olo_kit::WindowOptions::new("Files", 820.0, 380.0),
+                move |cx| FolderWin::new(1, built.clone(), crate::ViewMode::Columns, false, cx),
+                move |view, cx| {
+                    view.history.push(reports.join("January"));
+                    view.listed(&root, view.root_generation, Ok(listing), None, None, None);
+                    view.request(None);
+                    view.go(1, cx);
+                    view.list.select_all(2);
+                    let down = MouseDownEvent { button: MouseButton::Right, ..Default::default() };
+                    view.remember_column_press(0, Some(1), &down, false);
+                    view.apply(&[added], cx);
+                    let press = view.take_column_press().unwrap();
+                    view.select_for_column_menu(press.col, press.row);
+                    send.send((press.row, view.selected_paths(), view.pending_select.is_empty())).unwrap();
+                },
+            );
+            assert_eq!(receive.try_recv().unwrap(), (Some(2), vec![archive, notes], true));
+        });
+    }
+
+    #[test]
+    fn presses_and_bands_end_when_their_targets_go_away() {
+        crate::test_language::in_language("en", || {
+            let scratch = crate::test_dir::new("tracker-press-");
+            let root = scratch.path().to_owned();
+            let child = root.join("Archive");
+            let note = child.join("Notes");
+            std::fs::create_dir(&child).unwrap();
+            std::fs::write(&note, "Draft").unwrap();
+            let entry = fs::entry(&note).unwrap();
+            std::fs::rename(&note, child.join("Original")).unwrap();
+            std::fs::write(&note, "Draft").unwrap();
+            let replacement = fs::entry(&note).unwrap();
+            let (send, receive) = std::sync::mpsc::channel();
+            let mut lint = olo_kit::lint::Lint::new();
+            lint.tree_after(
+                &olo_kit::WindowOptions::new("Files", 820.0, 380.0),
+                move |cx| FolderWin::new(1, root.clone(), crate::ViewMode::Columns, false, cx),
+                move |view, _| {
+                    let down = MouseDownEvent { button: MouseButton::Left, ..Default::default() };
+                    view.open_column(0, child.clone(), false);
+                    let generation = view.panes[0].generation;
+                    view.listed(&child, generation, Ok(vec![entry.clone()]), None, None, None);
+                    view.remember_column_press(1, Some(0), &down, true);
+                    view.listed(&child, generation, Ok(vec![replacement]), None, None, None);
+                    let replaced = view.take_column_press().is_none();
+                    view.remember_column_press(1, None, &down, false);
+                    view.listed(&child, generation, Ok(vec![]), None, None, None);
+                    let band = view.take_column_press().is_none();
+                    view.listed(&child, generation, Ok(vec![entry]), None, None, None);
+                    view.remember_column_press(1, Some(0), &down, false);
+                    view.listed(&child, generation, Err("Moved".into()), None, None, None);
+                    send.send((replaced, band, view.take_column_press().is_none())).unwrap();
+                },
+            );
+            assert_eq!(receive.try_recv().unwrap(), (true, true, true));
+        });
     }
 }

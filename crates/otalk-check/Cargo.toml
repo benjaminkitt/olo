@@ -1,0 +1,19 @@
+[package]
+name = "otalk-check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+otalk-lang = { path = "../otalk-lang" }
+otalk-runtime = { path = "../otalk-runtime" }
+otalk-sandbox = { path = "../otalk-sandbox" }
+jiff = "0.2"
+otalk-store = { path = "../otalk-store" }
+schemars = "1.2"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+hex = "0.4"

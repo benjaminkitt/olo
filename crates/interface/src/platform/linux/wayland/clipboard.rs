@@ -11,7 +11,11 @@ use wayland_client::{
     protocol::{wl_data_offer::WlDataOffer, wl_data_source::WlDataSource},
 };
 
-use crate::{ClipboardItem, WaylandClientStatePtr, clipboard::ReadError};
+use super::client::OnClipboard;
+use crate::{
+    ClipboardItem, WaylandClientStatePtr,
+    clipboard::{ReadError, Withdrawal, Written},
+};
 
 /// Text mime types that we'll offer to other programs.
 pub(crate) use crate::clipboard::TEXT_TYPES as TEXT_MIME_TYPES;
@@ -20,19 +24,49 @@ pub(crate) const FILE_LIST_MIME_TYPE: &str = "text/uri-list";
 pub(crate) struct Clipboard {
     connection: Connection,
     loop_handle: LoopHandle<'static, WaylandClientStatePtr>,
-    self_mime: String,
 
     // Internal clipboard
     selection: Option<Selection>,
+    /// Copies the compositor hasn't answered yet, in the order they were
+    /// asked for.
+    asked: Vec<Asked>,
+    copies: u64,
+    /// What waits for them, each by the number of the last one it waits for.
+    waiting: Vec<(u64, Waiting)>,
 
     // External clipboard
     cached_read: Option<ClipboardItem>,
     current_offer: Option<DataOffer<WlDataOffer>>,
 }
 
+/// A copy of this program's: on the clipboard from when the compositor has
+/// taken it until it cancels its source.
 struct Selection {
     source: WlDataSource,
-    item: ClipboardItem,
+    copy: Written,
+    /// The type only this copy is offered as, which says the offer that
+    /// comes back is of this one.
+    mime: String,
+}
+
+/// Run once those copies are answered.
+type Waiting = Box<dyn FnOnce(OnClipboard<'_>)>;
+
+/// Told whether a copy was taken.
+pub(crate) type Then = Box<dyn FnOnce(bool)>;
+
+struct Asked {
+    number: u64,
+    selection: Selection,
+    then: Then,
+}
+
+/// What a source's end means.
+pub(crate) struct Cancelled {
+    /// Whoever asked for a copy that wasn't taken, to be told.
+    pub refused: Option<Then>,
+    /// Nothing of this program's is on the clipboard, or may be yet.
+    pub over: bool,
 }
 
 pub(crate) trait ReceiveData {
@@ -73,19 +107,70 @@ impl<T: ReceiveData> DataOffer<T> {
 
 impl Clipboard {
     pub fn new(connection: Connection, loop_handle: LoopHandle<'static, WaylandClientStatePtr>) -> Self {
-        Self { connection, loop_handle, self_mime: format!("pid/{}", std::process::id()), selection: None, cached_read: None, current_offer: None }
+        Self { connection, loop_handle, selection: None, asked: Vec::new(), copies: 0, waiting: Vec::new(), cached_read: None, current_offer: None }
     }
 
-    pub fn set(&mut self, source: WlDataSource, item: ClipboardItem) {
-        self.selection = Some(Selection { source, item });
+    /// The type of its own the next copy is offered as.
+    pub fn next_mime(&mut self) -> String {
+        self.copies += 1;
+        format!("pid/{}/{}", std::process::id(), self.copies)
     }
 
+    /// The compositor was asked to put `copy` on the clipboard, offered as
+    /// `mime` too. What was there before stays this program's until it
+    /// answers ([`Self::answered`], [`Self::cancelled`]). The copy's number.
+    pub fn ask(&mut self, source: WlDataSource, copy: Written, mime: String, then: Then) -> u64 {
+        self.asked.push(Asked { number: self.copies, selection: Selection { source, copy, mime }, then });
+        self.copies
+    }
+
+    /// The compositor has seen to copy `number`, and hasn't said it is over:
+    /// it is on the clipboard. (Not where it doesn't say so (`says`: Olo's
+    /// does, olo-copy-answers-v1) and no offer of it came back.) Who to
+    /// tell, and what.
+    pub fn answered(&mut self, number: u64, says: bool) -> Option<(Then, bool)> {
+        let at = self.asked.iter().position(|a| a.number == number)?;
+        let Asked { selection, then, .. } = self.asked.remove(at);
+        let taken = says || self.current_offer.as_ref().is_some_and(|o| o.has_mime_type(&selection.mime));
+        if taken {
+            // (The one before was cancelled for it, and has gone.)
+            self.selection = Some(selection);
+        } else {
+            selection.source.destroy();
+        }
+        Some((then, taken))
+    }
+
+    /// The compositor has gone: whoever waits for its answer, to be told no.
+    pub fn never_answered(&mut self) -> Vec<Then> {
+        self.asked.drain(..).map(|a| a.then).collect()
+    }
+
+    /// Whether it isn't known yet which copy of ours is on the clipboard.
+    pub fn copies_asked(&self) -> bool {
+        !self.asked.is_empty()
+    }
+
+    /// Keeps `f` until the copies asked for so far are answered
+    /// ([`Self::wait_over`]).
+    pub fn after_copies(&mut self, f: Waiting) {
+        self.waiting.push((self.copies, f));
+    }
+
+    /// What waits no longer.
+    pub fn wait_over(&mut self) -> Vec<Waiting> {
+        let next = self.asked.first().map_or(u64::MAX, |a| a.number);
+        self.waiting.extract_if(.., |(last, _)| *last < next).map(|(_, f)| f).collect()
+    }
+
+    /// Whether anything of ours is on the clipboard, or may be yet.
     pub fn has_source(&self) -> bool {
-        self.selection.is_some()
+        self.selection.is_some() || !self.asked.is_empty()
     }
 
-    fn item(&self) -> Option<&ClipboardItem> {
-        self.selection.as_ref().map(|selection| &selection.item)
+    /// Every copy of ours the compositor may still ask for.
+    fn selections(&self) -> impl DoubleEndedIterator<Item = &Selection> {
+        self.selection.iter().chain(self.asked.iter().map(|a| &a.selection))
     }
 
     pub fn set_offer(&mut self, data_offer: Option<DataOffer<WlDataOffer>>) {
@@ -93,49 +178,42 @@ impl Clipboard {
         self.current_offer = data_offer;
     }
 
-    pub fn self_mime(&self) -> String {
-        self.self_mime.clone()
+    /// Olo: what's on the clipboard if it's ours. (Not a copy that has no
+    /// answer yet: read once it has, [`Self::after_copies`].)
+    pub fn own(&self) -> Option<Written> {
+        self.selection.as_ref().map(|s| s.copy.clone())
     }
 
-    /// Olo: what's on the clipboard if it's ours (as `read` gives it then).
-    pub fn own(&self) -> Option<ClipboardItem> {
-        self.current_offer.as_ref().filter(|o| o.has_mime_type(&self.self_mime)).and_then(|_| self.item().cloned())
-    }
-
-    /// Olo: whether the clipboard is still ours, holding `item`.
-    pub fn holds(&self, item: &ClipboardItem) -> bool {
-        self.current_offer.as_ref().is_some_and(|o| o.has_mime_type(&self.self_mime)) && self.contents_are(item)
-    }
-
-    /// Olo: whether what we last put on the clipboard is `item` (with no
-    /// window, no offer of our own comes back to say it's still there).
-    pub fn contents_are(&self, item: &ClipboardItem) -> bool {
-        self.item() == Some(item)
-    }
-
-    /// Takes away this program's current copy and destroys its source.
-    pub fn forget(&mut self) {
-        if let Some(selection) = self.selection.take() {
-            selection.source.destroy();
-        }
+    /// Takes a matching selection off, if it is ours and there. Whether it was.
+    pub fn withdraw(&mut self, which: &Withdrawal) -> bool {
+        let Some(selection) = self.selection.take_if(|s| which.matches(&s.copy)) else { return false };
+        selection.source.destroy();
         self.cached_read = None;
+        true
     }
 
-    /// Retires the cancelled source and says whether it was the current copy.
-    pub fn cancelled(&mut self, source: &WlDataSource) -> bool {
-        if self.selection.as_ref().is_some_and(|selection| &selection.source == source) {
-            self.forget();
+    /// Retires the cancelled source: the copy on the clipboard, for
+    /// something copied since, or one that wasn't taken.
+    pub fn cancelled(&mut self, source: &WlDataSource) -> Cancelled {
+        source.destroy();
+        let mut refused = None;
+        let ours = if self.selection.as_ref().is_some_and(|s| &s.source == source) {
+            self.selection = None;
+            self.cached_read = None;
+            true
+        } else if let Some(at) = self.asked.iter().position(|a| &a.selection.source == source) {
+            refused = Some(self.asked.remove(at).then);
             true
         } else {
-            source.destroy();
             false
-        }
+        };
+        Cancelled { refused, over: ours && !self.has_source() }
     }
 
     pub fn send(&self, source: &WlDataSource, mime_type: String, fd: OwnedFd) {
         // After a replacement, a pending Send for the old source closes its pipe.
-        let selection = self.selection.as_ref().filter(|selection| &selection.source == source);
-        if let Some(bytes) = selection.and_then(|selection| selection.item.bytes_for(&mime_type)) {
+        let selection = self.selections().find(|selection| &selection.source == source);
+        if let Some(bytes) = selection.and_then(|selection| selection.copy.item.bytes_for(&mime_type)) {
             self.send_internal(fd, bytes);
         }
     }
@@ -143,12 +221,12 @@ impl Clipboard {
     /// Olo: the types what's on the clipboard is offered as (ours: what
     /// we put on it).
     pub fn types(&self) -> Vec<String> {
+        if let Some(ours) = &self.selection {
+            return ours.copy.item.mime_types(&TEXT_MIME_TYPES);
+        }
         let Some(offer) = self.current_offer.as_ref() else {
             return Vec::new();
         };
-        if offer.has_mime_type(&self.self_mime) {
-            return self.item().map(|c| c.mime_types(&TEXT_MIME_TYPES)).unwrap_or_default();
-        }
         offer.mime_types().iter().filter(|t| !t.starts_with("pid/")).cloned().collect()
     }
 
@@ -157,10 +235,10 @@ impl Clipboard {
     /// program that never finishes writing is given up on after a few
     /// seconds, not waited for on the UI thread).
     pub fn receive(&self, mime: &str, max_bytes: usize) -> Option<crate::ClipboardReceipt> {
-        let offer = self.current_offer.as_ref()?;
-        if offer.has_mime_type(&self.self_mime) {
-            return Some(crate::ClipboardReceipt::Ready(self.item()?.bytes_for_at_most(mime, max_bytes)));
+        if let Some(ours) = &self.selection {
+            return Some(crate::ClipboardReceipt::Ready(ours.copy.item.bytes_for_at_most(mime, max_bytes)));
         }
+        let offer = self.current_offer.as_ref()?;
         if !offer.has_mime_type(mime) {
             return None;
         }
@@ -226,13 +304,15 @@ fn read_within(mut fd: filedescriptor::FileDescriptor, limit: std::time::Duratio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::Read as _, os::unix::net::UnixStream, time::Duration};
+    use std::{cell::RefCell, io::Read as _, os::unix::net::UnixStream, rc::Rc, time::Duration};
     use wayland_client::{Proxy as _, protocol::wl_data_device_manager::WlDataDeviceManager};
 
     struct Fixture {
         clipboard: Clipboard,
         event_loop: calloop::EventLoop<'static, WaylandClientStatePtr>,
-        sources: [WlDataSource; 2],
+        sources: [WlDataSource; 3],
+        /// What the copies were told, by their text.
+        told: Rc<RefCell<Vec<(String, bool)>>>,
         _peer: UnixStream,
     }
 
@@ -244,10 +324,37 @@ mod tests {
             let handle = queue.handle();
             let registry = connection.display().get_registry(&handle, ());
             let manager: WlDataDeviceManager = registry.bind(1, 3, &handle, ());
-            let sources = [manager.create_data_source(&handle, ()), manager.create_data_source(&handle, ())];
+            let sources = std::array::from_fn(|_| manager.create_data_source(&handle, ()));
             let event_loop = calloop::EventLoop::try_new().unwrap();
             let clipboard = Clipboard::new(connection, event_loop.handle());
-            Self { clipboard, event_loop, sources, _peer: peer }
+            Self { clipboard, event_loop, sources, told: Rc::default(), _peer: peer }
+        }
+
+        /// Asks for a copy of `text`: its number.
+        fn copy(&mut self, source: &WlDataSource, text: &str) -> u64 {
+            self.copy_written(source, Written::new(ClipboardItem::new_string(text.into())), text)
+        }
+
+        fn copy_written(&mut self, source: &WlDataSource, copy: Written, name: &str) -> u64 {
+            let (told, name) = (self.told.clone(), name.to_owned());
+            let mime = self.clipboard.next_mime();
+            self.clipboard.ask(source.clone(), copy, mime, Box::new(move |taken| told.borrow_mut().push((name, taken))))
+        }
+
+        /// Olo's compositor has answered copy `number`, and tells whoever asked.
+        fn answer(&mut self, number: u64) {
+            if let Some((then, taken)) = self.clipboard.answered(number, true) {
+                then(taken);
+            }
+        }
+
+        /// The compositor cancels `source`, and whoever asked for it is told.
+        fn cancel(&mut self, source: &WlDataSource) -> Cancelled {
+            let mut ended = self.clipboard.cancelled(source);
+            if let Some(then) = ended.refused.take() {
+                then(false);
+            }
+            ended
         }
 
         fn ask(&self, source: &WlDataSource) -> UnixStream {
@@ -271,13 +378,15 @@ mod tests {
     #[test]
     fn a_late_send_closes_while_the_original_write_and_current_source_keep_their_bytes() {
         let mut fixture = Fixture::new();
-        let [first, second] = fixture.sources.clone();
+        let [first, second, _] = fixture.sources.clone();
 
-        fixture.clipboard.set(first.clone(), ClipboardItem::new_string("first copy".into()));
+        let copy = fixture.copy(&first, "first copy");
+        fixture.answer(copy);
         let queued = fixture.ask(&first);
-        fixture.clipboard.set(second.clone(), ClipboardItem::new_string("second copy".into()));
+        let copy = fixture.copy(&second, "second copy");
+        assert!(!fixture.cancel(&first).over);
+        fixture.answer(copy);
         let late = fixture.ask(&first);
-        assert!(!fixture.clipboard.cancelled(&first));
         assert!(fixture.clipboard.has_source());
         let current = fixture.ask(&second);
         fixture.dispatch();
@@ -285,25 +394,90 @@ mod tests {
         assert_eq!(read(queued), b"first copy");
         assert_eq!(read(current), b"second copy");
         assert_eq!(read(late), b"", "the old source served a different copy");
-        assert!(fixture.clipboard.cancelled(&second));
+        assert!(fixture.cancel(&second).over);
         assert!(!fixture.clipboard.has_source());
         assert!(read(fixture.ask(&second)).is_empty());
     }
 
+    /// A copy the compositor refuses is told so, and leaves the one before it
+    /// on the clipboard, to be pasted and taken off. What waited to know goes
+    /// on then, though a later copy still has no answer. One that something
+    /// else took the place of before its answer came isn't said to be there
+    /// either.
     #[test]
-    fn withdrawal_retires_the_source_and_drops_its_payload() {
+    fn a_refused_copy_leaves_the_one_before_it_to_be_pasted_and_withdrawn() {
         let mut fixture = Fixture::new();
-        let source = fixture.sources[0].clone();
-        let item = ClipboardItem::new_string("copy to withdraw".into());
-        fixture.clipboard.set(source.clone(), item.clone());
-        assert!(fixture.clipboard.contents_are(&item));
+        let [first, refused, lost] = fixture.sources.clone();
+        let copy = fixture.copy(&first, "first");
+        fixture.answer(copy);
 
-        fixture.clipboard.forget();
+        let copy = fixture.copy(&refused, "refused");
+        fixture.clipboard.after_copies(Box::new(|_| ()));
+        let later = fixture.copy(&lost, "lost");
+        assert!(fixture.clipboard.wait_over().is_empty(), "nothing waits for the answer");
+        assert!(!fixture.cancel(&refused).over);
+        fixture.answer(copy);
+        assert_eq!(*fixture.told.borrow(), [("first".to_owned(), true), ("refused".to_owned(), false)]);
+        assert_eq!(fixture.clipboard.wait_over().len(), 1, "held up by a copy asked for later");
+        let item = ClipboardItem::new_string("first".into());
+        assert_eq!(fixture.clipboard.own().map(|w| w.item), Some(item.clone()));
+        let pasted = fixture.ask(&first);
+        fixture.dispatch();
+        assert_eq!(read(pasted), b"first");
+        assert!(fixture.clipboard.withdraw(&Withdrawal::Item(item)), "left on the clipboard past its time");
 
-        assert!(!source.is_alive());
+        assert!(fixture.cancel(&lost).over);
+        fixture.answer(later);
+        assert_eq!(fixture.told.borrow().last(), Some(&("lost".to_owned(), false)));
+    }
+
+    /// Where nothing says that a copy was refused, one is on the clipboard
+    /// only if it was offered back. (Fault: a copy an app_server from before
+    /// it said so had refused was called copied, and Quit waited for it for
+    /// good.)
+    #[test]
+    fn a_copy_refused_without_a_word_is_known_by_its_offer() {
+        let mut fixture = Fixture::new();
+        let [taken, refused, _] = fixture.sources.clone();
+        for (source, back) in [(taken, true), (refused, false)] {
+            let copy = fixture.copy(&source, "copy");
+            if back {
+                let mut offer = DataOffer::new(WlDataOffer::inert(fixture.clipboard.connection.backend().downgrade()));
+                offer.add_mime_type(fixture.clipboard.asked[0].selection.mime.clone());
+                fixture.clipboard.set_offer(Some(offer));
+            }
+            let (_, told) = fixture.clipboard.answered(copy, false).unwrap();
+            assert_eq!((told, source.is_alive()), (back, back));
+            fixture.clipboard.withdraw(&Withdrawal::Item(ClipboardItem::new_string("copy".into())));
+            assert!(!fixture.clipboard.has_source(), "Quit waits for a copy that is on no clipboard");
+        }
+    }
+
+    #[test]
+    fn an_older_timer_cannot_withdraw_an_identical_secret_copied_again() {
+        let mut fixture = Fixture::new();
+        let [first, second, _] = fixture.sources.clone();
+        let make = || Written::new(ClipboardItem::new_string("example code".into()).and_data("x-kde-passwordManagerHint", &b"secret"[..]));
+        let one = make();
+        let earlier = Withdrawal::Write(one.id);
+        let n1 = fixture.copy_written(&first, one, "first");
+        fixture.answer(n1);
+        let two = make();
+        let later = Withdrawal::Write(two.id);
+        let n2 = fixture.copy_written(&second, two, "second");
+        fixture.cancel(&first);
+        fixture.answer(n2);
+
+        assert!(!fixture.clipboard.withdraw(&earlier), "the first timer claimed the second copy");
+        assert!(second.is_alive());
+        let current = fixture.ask(&second);
+        fixture.dispatch();
+        assert_eq!(read(current), b"example code");
+        assert!(fixture.clipboard.withdraw(&later));
+        assert!(!second.is_alive());
         assert!(!fixture.clipboard.has_source());
-        assert!(!fixture.clipboard.contents_are(&item));
-        assert!(read(fixture.ask(&source)).is_empty());
+        assert!(!fixture.clipboard.withdraw(&later));
+        assert!(read(fixture.ask(&second)).is_empty());
     }
 
     #[test]

@@ -338,7 +338,7 @@ pub struct GoTo<N: Names> {
 impl<N: Names> GoTo<N> {
     pub fn new(base: PathBuf, text: String, on_go: Box<dyn Fn(PathBuf) + Send>, cx: &mut Cx<Self>) -> GoTo<N> {
         let typed = !text.is_empty();
-        let field = text_field(cx, |f| f.hint("A path: /…, ~/…, rex://host/… or a name here").name("Go to").with_text(text));
+        let field = text_field(cx, |f| f.hint("A path: /…, ~/…, rex://host/… or a name here").name("Go to").trim_pasted_line_endings().with_text(text));
         if typed {
             field.update(cx, |f, cx| f.caret_to_end(cx));
         } else {
@@ -666,6 +666,37 @@ mod tests {
             chosen.push(replies.recv_timeout(guard).unwrap());
         }
         assert!(chosen.contains(&raw) && chosen.contains(&twin), "{chosen:?}");
+    }
+
+    #[test]
+    fn pasting_a_path_and_pressing_return_keeps_only_the_spaces_in_the_name() {
+        let _lint = crate::lint::Lint::new();
+        let dir = crate::test_dir::new("go-to-paste-");
+        let plain = dir.path().join("Draft");
+        let spaced = dir.path().join("Draft ");
+        std::fs::write(&plain, "plain").unwrap();
+        std::fs::write(&spaced, "spaced").unwrap();
+        let uri = files::file_uri(&plain);
+        let guard = crate::lint::DRAWN_GUARD;
+        for (text, expected) in
+            [(uri.clone(), &plain), (plain.display().to_string(), &plain), (format!("{uri} "), &spaced), (spaced.display().to_string(), &spaced), (files::file_uri(&spaced), &spaced)]
+        {
+            for ending in ["", "\n", "\r\n"] {
+                let (send, replies) = std::sync::mpsc::channel();
+                let window = open::<Plain>(dir.path().to_owned(), "Draft", move |path| send.send(path).unwrap());
+                let pasted = format!("{text}{ending}");
+                crate::lint::drawn(&window, move |cx| {
+                    cx.update_main_view(|v: &mut GoTo<Plain>, cx| {
+                        v.field.update(cx, |f, cx| {
+                            f.select_all_text(cx);
+                            f.insert(&pasted, cx);
+                        });
+                    });
+                });
+                crate::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(guard).unwrap();
+                assert_eq!(replies.recv_timeout(guard).unwrap(), *expected, "{text:?} with ending {ending:?}");
+            }
+        }
     }
 
     #[test]

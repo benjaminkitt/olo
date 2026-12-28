@@ -11,7 +11,7 @@ and apps").
 
 An Agent Screen of its own (`olo-screen start readme --size 3840x2160
 --scale 2`: a whole headless Olo desktop, Deskbar and Tracker's desktop
-included), from this tree's release build (target/release/olo-screen, so
+included), from this tree's dev build (olo-screen, so
 the screen runs the build's app_server and apps), with a runtime folder
 of its own (none of the person's screens are seen or touched) and a
 sample home folder (`fixture-home`, with some of Olo's wallpapers in its
@@ -23,9 +23,13 @@ crop of it), lossless. Apps that would show this computer's own
 (the journal, processes, devices, accounts) are left out or run on their
 demo data. Look at every picture before committing it.
 
-Build first: `jato build --release --workspace`, or picture a release's
-own build (OLO_SHOTS_BUILD, below). Run with /usr/bin/python3 (it has
-PIL).
+Use an existing release build (`OLO_SHOTS_BUILD` below) or build the
+screen and the apps in the scenes you select. For the Tracker scene,
+run the following command.
+
+  tools/dev/dev-build -p olo-screen -p olo-session -p app_server -p olo-wlproxy -p olo-bus -p olo-portal -p olo-notifications -p olo-deskbar -p olo-tracker
+
+Run the script with /usr/bin/python3 (it has PIL).
 
 What the pictures show is nobody's: each app runs on its demo (Rex's
 hosts and agents, Token Manager's accounts, Calendar's and To-Do's month,
@@ -50,7 +54,7 @@ Monitor, the Log Viewer, OS Updates, DriveSetup and Passwords have no
 demo here: they are left out, never pictured on this computer's own.
 
 In the environment:
-  OLO_SHOTS_BUILD=DIR       the build pictured (default target/release)
+  OLO_SHOTS_BUILD=DIR       the build pictured (default dev build)
   OLO_SHOTS_OUT=DIR         where the pictures go (default docs/img)
   OLO_SHOTS_EMOJI_FONT=FILE an emoji font for the screen, where the
                             computer has none (a server)
@@ -67,6 +71,7 @@ In the environment:
                             are then the scene's own, in the other mode
 """
 
+import runpy
 import json
 import os
 import shutil
@@ -76,12 +81,12 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# The build the pictures are of: this tree's release build, or another
+# The build the pictures are of: this tree's dev build, or another
 # (OLO_SHOTS_BUILD: a release's own, `/var/tmp/olo-release/target/release`
 # where tools/publish-release.sh built it, so no second workspace build
 # is made for pictures). Where they go: docs/img, or OLO_SHOTS_OUT (to
 # look at them before any replaces one that is there).
-RELEASE = os.environ.get("OLO_SHOTS_BUILD") or os.path.join(ROOT, "target/release")
+RELEASE = os.environ.get("OLO_SHOTS_BUILD") or str(runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]())
 OUT = os.environ.get("OLO_SHOTS_OUT") or os.path.join(ROOT, "docs/img")
 # Each scene in its other mode (the website's pictures in both), never
 # over docs/img's own.

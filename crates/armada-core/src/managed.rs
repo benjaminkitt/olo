@@ -558,7 +558,7 @@ fn configure(cli: CliKind, root: &Path, cfg: &mut PtySpawnConfig, store: &mut St
             _ => return Err(Override),
         }
     }
-    skills::install(&folder, carried).map_err(|_| Retry)?;
+    skills::install_selected(&folder, carried).map_err(|_| Retry)?;
     store.managed(cli, root);
     Ok(())
 }

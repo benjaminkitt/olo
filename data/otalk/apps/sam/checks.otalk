@@ -1,0 +1,715 @@
+check sam.move "A run crosses the first ring." {
+    click("Start")
+    hold("Right", 320ms)
+    expect screen.text("Sam") == "134, 298"
+    expect screen.text("Rings") == "1"
+    expect !screen.has("ring-0")
+    hold("Left", 160ms)
+    expect screen.text("Sam") == "113, 298"
+    expect screen.text("Rings") == "1"
+}
+check sam.jump "Jump onto the first shelf." {
+    click("Start")
+    press("Space")
+    hold("Right", 320ms)
+    expect screen.text("Sam") == "134, 173"
+    hold("Right", 320ms)
+    expect screen.text("Sam") == "214, 211"
+    expect screen.text("Rings") == "2"
+}
+check sam.keys "Release the arrow before a pause." {
+    hold("Right", 320ms)
+    wait(160ms)
+    expect screen.text("Sam") == "142, 298"
+    press("p")
+    expect screen.has("Paused")
+    wait(500ms)
+    expect screen.text("Sam") == "142, 298"
+}
+check sam.pause "Leave the window in midair and resume once." {
+    press("Enter")
+    press("Space")
+    wait(160ms)
+    leave()
+    expect screen.has("Paused")
+    expect screen.text("Sam") == "62, 211"
+    wait(320ms)
+    click("Resume")
+    wait(160ms)
+    expect screen.text("Sam") == "62, 173"
+    press("r")
+    expect screen.text("Sam") == "62, 298"
+}
+check sam.pickups "Toast restores one heart and cannot be eaten twice." {
+    given hearts = 1
+    hold("Right", 880ms)
+    expect screen.text("Hearts") == "2"
+    expect !screen.has("toast-0")
+    hold("Left", 800ms)
+    expect screen.text("Hearts") == "2"
+}
+check sam.hearts "A fall takes one heart and returns Sam to safety." {
+    hold("Right", 2000ms)
+    expect screen.text("Hearts") == "2"
+    expect screen.text("Sam") == "62, 298"
+}
+check sam.toasters "Hit the side of a toaster." {
+    given dog = Dog(x: 1140, y: 302)
+    click("Start")
+    wait(128ms)
+    expect screen.text("Hearts") == "2"
+}
+check sam.levels "Finish the final dune." {
+    given level = courses.count - 1
+    given dog = Dog(x: courses[level].finish - 10, y: courses[level].land.filter(p => !p.floating).last?.top ?? 298.0)
+    hold("Right", 160ms)
+    expect screen.has("Good dog!")
+    wait(1500ms)
+    expect screen.has("You won!")
+    expect screen.has("Play Again")
+    expect screen.has("Finish")
+    click("Play Again")
+    expect screen.has("Biscuit Bay")
+    expect screen.text("Rings") == "0"
+    expect screen.text("Hearts") == "3"
+}
+
+check sam.toasters "A pounce bounces Sam back up." {
+    given dog = Dog(x: 1160, y: 246, vy: 8, grounded: false, grace: 0)
+    click("Start")
+    wait(32ms)
+    expect screen.text("Hearts") == "3"
+    expect screen.has("glint")
+    expect screen.text("Sam") == "1160, 241"
+}
+
+check sam.hearts "Losing the last heart stops play until a fresh run." {
+    given hearts = 1
+    given dog = Dog(x: 442, y: 395, vy: 8, grounded: false, grace: 0)
+    click("Start")
+    wait(32ms)
+    expect screen.has("Out of hearts")
+    hold("Right", 320ms)
+    expect screen.text("Hearts") == "0"
+    click("Play Again")
+    expect screen.text("Hearts") == "3"
+    expect screen.text("Sam") == "62, 298"
+}
+
+check sam.levels "Cross course 1 without a fall." {
+    given level = 0
+    click("Start")
+    for stretch in [576ms, 864ms, 1232ms, 544ms, 880ms, 816ms, 784ms, 720ms, 1040ms, 832ms, 720ms] {
+        press("Space")
+        hold("Right", stretch)
+    }
+    wait(1500ms)
+    expect screen.text("Hearts") == "3"
+    expect screen.has("Next Level")
+    click("Next Level")
+    expect screen.has("Windmill Pass")
+    expect screen.text("Hearts") == "3"
+}
+
+check sam.levels "Cross course 2 without a fall." {
+    given level = 1
+    click("Start")
+    for stretch in [560ms, 1008ms, 544ms, 608ms, 720ms, 816ms, 576ms, 880ms, 560ms, 1232ms, 1664ms, 720ms] {
+        press("Space")
+        hold("Right", stretch)
+    }
+    wait(1500ms)
+    expect screen.text("Hearts") == "3"
+    expect screen.has("Next Level")
+    click("Next Level")
+    expect screen.has("Sunset Run")
+    expect screen.text("Hearts") == "3"
+}
+
+check sam.levels "Cross course 3 without a fall." {
+    given level = 2
+    click("Start")
+    for stretch in [672ms, 1488ms, 2704ms, 656ms, 1968ms, 928ms, 1760ms, 720ms] {
+        press("Space")
+        hold("Right", stretch)
+    }
+    wait(1500ms)
+    expect screen.text("Hearts") == "3"
+    expect screen.has("You won!") || screen.has("Next Level")
+}
+
+check sam.jump "Leap a few steps beyond the edge of a dune." {
+    hold("Right", 1504ms)
+    expect (screen.number("Olo dunes") ?? 0.0) > 0
+    press("Up")
+    hold("Right", 320ms)
+    expect screen.text("Sam") == "510, 176"
+    expect screen.text("Hearts") == "3"
+}
+
+check sam.jump "Queue the next jump before touching down." {
+    click("Start")
+    press("Space")
+    wait(672ms)
+    press("Space")
+    wait(80ms)
+    expect screen.text("Sam") == "62, 277"
+}
+
+check sam.pause "Restart while a jump is in progress." {
+    hold("Right", 480ms)
+    press("Space")
+    wait(64ms)
+    press("Escape")
+    expect screen.has("Resume")
+    click("Restart")
+    hold("Right", 320ms)
+    expect screen.text("Sam") == "134, 298"
+    expect screen.text("Rings") == "1"
+}
+
+check sam.choose "A fresh level starts with three hearts and no rings." {
+    given hearts = 1
+    hold("Right", 320ms)
+    expect screen.text("Rings") == "1"
+    press("2")
+    expect screen.text("Level") == "Windmill Pass"
+    expect screen.text("Rings") == "0"
+    expect screen.text("Hearts") == "3"
+    expect screen.has("Start")
+    press("0")
+    expect screen.text("Level") == "Windmill Pass"
+    click("stage-2")
+    expect screen.text("Level") == "Sunset Run"
+    press("1")
+    expect screen.text("Level") == "Biscuit Bay"
+}
+
+check sam.keys "Use arrows, Up and Space immediately after switching back." {
+    hold("Right", 320ms)
+    leave()
+    expect screen.has("Resume")
+    come_back()
+    hold("Left", 320ms)
+    expect screen.has("Pause")
+    expect (screen.number("Sam") ?? 900.0) < 100
+    wait(128ms)
+    leave()
+    come_back()
+    press("Up")
+    wait(160ms)
+    expect screen.text("Sam") == "65, 211"
+    wait(720ms)
+    leave()
+    come_back()
+    press("Space")
+    wait(160ms)
+    expect screen.text("Sam") == "65, 211"
+}
+
+check sam.move "Jump back over the first gap, collect the ring once and return to the start." {
+    given dog = Dog(x: 520, y: 274)
+    given tick = 120
+    click("Start")
+    expect screen.text("Olo dunes") == "296"
+    press("Space")
+    hold("Left", 832ms)
+    expect screen.text("Sam") == "320, 298"
+    expect screen.text("Olo dunes") == "0"
+    expect screen.text("Hearts") == "3"
+    hold("Left", 1440ms)
+    expect screen.text("Sam") == "24, 298"
+    expect !screen.has("ring-0")
+    hold("Right", 560ms)
+    expect !screen.has("ring-0")
+}
+
+check sam.bark "Bark in both directions. A held B makes one wave." {
+    press("b")
+    wait(16ms)
+    expect screen.text("Bark") == "88, 274"
+    press("b")
+    wait(48ms)
+    expect screen.text("Bark") == "112, 274"
+    wait(400ms)
+    expect !screen.has("Bark")
+    hold("Left", 32ms)
+    press("Space")
+    press("b")
+    wait(16ms)
+    expect screen.text("Bark") == "33, 263"
+    hold("b", 1s)
+    expect !screen.has("Bark")
+}
+
+check sam.bark "A bark can be queued during recovery. Pause freezes a flying bark." {
+    press("b")
+    wait(368ms)
+    expect !screen.has("Bark")
+    press("b")
+    wait(96ms)
+    expect screen.has("Bark")
+    leave()
+    wait(500ms)
+    expect screen.text("Bark") == "88, 274"
+    click("Restart")
+    expect !screen.has("Bark")
+}
+
+check sam.cats "A close bark sends the cat running before it can hit Sam." {
+    given dog = Dog(x: 678, y: 274)
+    expect screen.has("cat-0")
+    press("b")
+    wait(16ms)
+    expect !screen.has("Bark")
+    expect screen.has("cat-0")
+    expect screen.text("Hearts") == "3"
+    wait(600ms)
+    expect !screen.has("cat-0")
+    hold("Right", 1440ms)
+    expect screen.text("Hearts") == "2"
+    hold("Right", 640ms)
+    expect !screen.has("cat-0")
+    press("1")
+    expect screen.text("Hearts") == "3"
+}
+
+check sam.cats "A crouching cat springs up, then lands at the end of its patrol." {
+    given dog = Dog(x: 615, y: 274)
+    given tick = 101
+    click("Start")
+    wait(208ms)
+    expect screen.text("cat-0") == "775, 244"
+    wait(192ms)
+    expect screen.text("cat-0") == "800, 274"
+}
+
+check sam.cats "A side hit costs one heart and gives Sam time to escape." {
+    given dog = Dog(x: 682, y: 274)
+    click("Start")
+    wait(16ms)
+    expect screen.text("Hearts") == "2"
+    expect screen.has("Safe")
+    hold("Right", 240ms)
+    expect screen.text("Hearts") == "2"
+}
+
+check sam.cats "Sam can bounce on a cat." {
+    given dog = Dog(x: 680, y: 236, vy: 7, grounded: false, grace: 0)
+    click("Start")
+    wait(32ms)
+    expect screen.text("Sam") == "680, 233"
+    expect screen.has("Sparkle")
+    expect screen.text("Hearts") == "3"
+}
+
+check sam.squirrels "A squirrel winds up, throws and loses the acorn when Sam barks." {
+    given dog = Dog(x: 2010, y: 286)
+    given tick = 98
+    click("Start")
+    expect screen.has("squirrel-1")
+    expect !screen.has("Acorn")
+    wait(32ms)
+    expect screen.text("Acorn") == "2114, 244"
+    press("b")
+    wait(144ms)
+    expect !screen.has("Acorn")
+    expect !screen.has("Bark")
+    wait(640ms)
+    expect !screen.has("squirrel-1")
+    expect screen.text("Hearts") == "3"
+}
+
+check sam.squirrels "A leftward acorn can hit Sam well outside the squirrel’s reach." {
+    given dog = Dog(x: 1950, y: 286)
+    given tick = 291
+    click("Start")
+    expect screen.has("Acorn")
+    wait(160ms)
+    expect screen.text("Hearts") == "2"
+    expect screen.has("Safe")
+}
+
+check sam.finish "Catch the pole in the air, slide down, land, trot and sit." {
+    given dog = Dog(x: 2129, y: 191, grounded: false, grace: 0)
+    hold("Right", 160ms)
+    expect screen.has("Good dog!")
+    expect !screen.has("Next Level")
+    expect (screen.number("Finish") ?? 0.0) > 80
+    press("p")
+    expect screen.has("Resume")
+    wait(500ms)
+    expect (screen.number("Finish") ?? 999.0) < 110
+    click("Resume")
+    wait(576ms)
+    expect screen.text("Finish") == "150"
+    expect screen.text("Sam") == "2130, 286"
+    wait(900ms)
+    expect screen.text("Sam") == "2178, 286"
+    expect screen.has("Next Level")
+}
+
+check sam.sound "Bark, mute, jump and restart with sound off." {
+    press("b")
+    wait(16ms)
+    let heard = sounds.count()
+    expect sounds.count() > 0
+    press("m")
+    expect screen.has("Sound Off")
+    press("Space")
+    wait(160ms)
+    expect sounds.count() == heard
+    press("r")
+    expect screen.has("Sound Off")
+    click("Sound Off")
+    expect sounds.count() > heard
+    expect screen.has("Sound On")
+}
+
+check sam.about "Read the dedication and return to the same game." {
+    hold("Right", 320ms)
+    about_app()
+    resize(330, 207)
+    expect screen.has("For Sir Samwise")
+    expect screen.has("portrait")
+    expect screen.has("In loving memory, 2026")
+    expect !screen.has("Sam")
+    wait(1s)
+    click("Back")
+    expect screen.text("Sam") == "134, 298"
+    expect screen.text("Rings") == "1"
+    expect screen.has("Pause")
+    press("p")
+    about_app()
+    press("Escape")
+    expect screen.has("Resume")
+}
+
+check sam.pizza "The high slice heals a hurt dog and leaves the shelf empty." {
+    given level = 1
+    given hearts = 1
+    given halfHeart = true
+    given dog = Dog(x: 1345, y: 180)
+    expect screen.has("Pizza")
+    click("Start")
+    wait(16ms)
+    expect !screen.has("Pizza")
+    expect screen.text("Hearts") == "3"
+    expect screen.text("Reward") == "♥♥♥"
+    expect !screen.has("Extra life")
+    hold("Left", 176ms)
+    hold("Right", 272ms)
+    expect !screen.has("Pizza")
+    expect !screen.has("Extra life")
+}
+
+check sam.pizza "A fall clears the pizza reward even if Sam pauses at the checkpoint." {
+    resize(1280, 800)
+    press("2")
+    click("Start")
+    for stretch in [560ms, 1008ms, 544ms, 608ms, 720ms, 1088ms, 816ms] {
+        press("Space")
+        hold("Right", stretch)
+    }
+    wait(304ms)
+    expect screen.text("Hearts") == "3"
+    expect screen.has("Pizza! Hearts full.")
+    expect screen.text("Reward") == "♥♥♥"
+    wait(16ms)
+    press("p")
+    expect screen.has("Paused")
+    expect screen.text("Sam") == "1067, 266"
+    expect screen.text("Hearts") == "2"
+    expect !screen.has("Pizza! Hearts full.")
+    expect !screen.has("Reward")
+}
+
+check sam.pizza "At full health one slice banks a 1UP. Restart clears it." {
+    given level = 1
+    given dog = Dog(x: 1345, y: 180)
+    click("Start")
+    wait(16ms)
+    expect screen.text("Reward") == "1UP"
+    resize(330, 207)
+    expect screen.has("Extra life")
+    expect !screen.has("Pizza")
+    wait(800ms)
+    expect !screen.has("Reward")
+    expect screen.has("Extra life")
+    press("r")
+    expect !screen.has("Extra life")
+}
+
+check sam.pizza "A saved life restores Sam at his last checkpoint with the rings he collected." {
+    given level = 1
+    given oneUp = true
+    given atePizza = true
+    given hearts = 1
+    given halfHeart = true
+    given rings = [0, 1]
+    given home = Spot(x: 1067, y: 266)
+    given dog = Dog(x: 1370, y: 395, vy: 8, grounded: false, grace: 0)
+    click("Start")
+    wait(16ms)
+    expect screen.text("Sam") == "1067, 266"
+    expect screen.text("Rings") == "2"
+    expect screen.text("Hearts") == "3"
+    expect !screen.has("Extra life")
+    expect !screen.has("Pizza")
+    expect screen.has("Safe")
+    expect screen.has("Pause")
+}
+
+check sam.pizza "Next Level carries the saved life across the finish line." {
+    given level = 1
+    given oneUp = true
+    given dog = Dog(x: 2330, y: 200)
+    hold("Right", 1600ms)
+    click("Next Level")
+    expect screen.has("Sunset Run")
+    expect screen.has("Extra life")
+}
+
+check sam.water "Two bowls make a whole heart. A used bowl stays empty." {
+    given bowls = [Spot(x: 190, y: 298), Spot(x: 355, y: 298)]
+    given toast = [0]
+    given hearts = 2
+    given dog = Dog(x: 174, y: 298)
+    click("Start")
+    expect screen.count("Water bowl") == 2
+    wait(16ms)
+    expect screen.text("Hearts") == "2.5"
+    expect screen.text("Reward") == "+½♥"
+    expect screen.count("Empty bowl") == 1
+    wait(1152ms)
+    expect screen.text("Hearts") == "2.5"
+    press("Space")
+    wait(800ms)
+    expect screen.text("Hearts") == "2.5"
+    hold("Right", 736ms)
+    expect screen.text("Hearts") == "3"
+    expect screen.count("Empty bowl") == 2
+    hold("Left", 720ms)
+    expect screen.count("Empty bowl") == 2
+}
+
+check sam.water "A playful splash at full health leaves water for later." {
+    given bowls = [Spot(x: 355, y: 298)]
+    given dog = Dog(x: 338, y: 298)
+    click("Start")
+    wait(16ms)
+    expect screen.has("Water bowl")
+    expect sounds.count() == 3
+    wait(576ms)
+    expect sounds.count() == 9
+    wait(1s)
+    expect sounds.count() == 9
+    expect screen.text("Hearts") == "3"
+    expect !screen.has("Reward")
+}
+
+check sam.water "Jump over a bowl, then run through it on the way back." {
+    given bowls = [Spot(x: 110, y: 298)]
+    given hearts = 1
+    click("Start")
+    press("Space")
+    hold("Right", 624ms)
+    expect screen.text("Hearts") == "1"
+    hold("Left", 880ms)
+    expect screen.has("Empty bowl")
+    expect screen.text("Hearts") == "1.5"
+}
+
+check sam.pause "P at the title leaves the game ready." {
+    press("p")
+    wait(200ms)
+    expect screen.has("Start")
+}
+
+check sam.pause "P leaves the final score on screen." {
+    given level = courses.count - 1
+    given rings = [0, 1, 2]
+    given total = 11
+    given dog = Dog(x: courses[level].finish - 10, y: courses[level].land.filter(p => !p.floating).last?.top ?? 298.0)
+    hold("Right", 1500ms)
+    expect screen.has("You won!")
+    expect screen.text("Total rings") == "14"
+    press("p")
+    expect screen.has("You won!")
+    expect screen.text("Total rings") == "14"
+}
+
+check sam.pause "P leaves the next level waiting." {
+    given level = 1
+    given dog = Dog(x: 2329, y: 200, vx: 4)
+    hold("Right", 1500ms)
+    expect screen.has("Next Level")
+    press("p")
+    expect screen.has("Next Level")
+}
+
+check sam.pause "P leaves Play Again in place after a loss." {
+    given hearts = 1
+    given dog = Dog(x: 450, y: 395, vy: 8, grounded: false, grace: 0)
+    press("Enter")
+    wait(128ms)
+    expect screen.has("Play Again")
+    press("p")
+    expect screen.has("Play Again")
+}
+
+check sam.water "A fall that ends the game clears the splash reward." {
+    given bowls = [Spot(x: 364, y: 298), Spot(x: 1310, y: 302)]
+    given hearts = 1
+    given halfHeart = true
+    given dog = Dog(x: 363, y: 298)
+    hold("Right", 16ms)
+    expect screen.text("Hearts") == "1"
+    expect screen.text("Reward") == "+½♥"
+    hold("Right", 864ms)
+    expect screen.text("Hearts") == "0"
+    expect screen.has("Out of hearts")
+    wait(2s)
+    expect !screen.has("Reward")
+}
+
+check sam.hearts "The safety star disappears when Sam loses his last heart." {
+    given dog = Dog(x: 1050, y: 302)
+    given bowls = [Spot(x: 338, y: 298), Spot(x: 1310, y: 302)]
+    given home = Spot(x: 1012, y: 302)
+    given hearts = 2
+    hold("Left", 800ms)
+    expect screen.text("Hearts") == "1"
+    expect screen.has("Safe")
+    hold("Left", 800ms)
+    expect screen.text("Hearts") == "0"
+    expect screen.has("Out of hearts")
+    wait(2s)
+    expect !screen.has("Safe")
+}
+
+check sam.hearts "Sam still has to reach the flag after a fall in Biscuit Bay." {
+    given dog = Dog(x: 1898, y: 286)
+    press("Space")
+    wait(704ms)
+    hold("Left", 640ms)
+    expect screen.text("Hearts") == "2"
+    expect screen.text("Sam") == "1908, 286"
+    expect screen.has("Safe")
+    hold("Right", 1200ms)
+    wait(1500ms)
+    expect screen.has("Next Level")
+}
+
+check sam.pizza "A 1UP corrects an old Windmill Pass checkpoint beyond the flag." {
+    given level = 1
+    given hearts = 1
+    given oneUp = true
+    given home = at(2418, 200)
+    given dog = Dog(x: 2040, y: 395, vy: 8, grounded: false, grace: 0)
+    click("Start")
+    wait(48ms)
+    expect screen.text("Sam") == "2132, 200"
+    expect screen.text("Hearts") == "3"
+    expect screen.has("Safe")
+    expect !screen.has("Extra life")
+}
+
+check sam.hearts "A fall on Sunset Run keeps Sam in play." {
+    given level = 2
+    given dog = Dog(x: 2414, y: 290, vx: -4, vy: 4, grounded: false, grace: 0)
+    hold("Left", 640ms)
+    expect screen.text("Hearts") == "2"
+    wait(1500ms)
+    expect screen.has("Pause")
+    expect !screen.has("You won!")
+}
+
+check sam.hearts "Raising a dune lifts Sam and his checkpoint with it." {
+    given home = at(1012, 334)
+    given dog = Dog(x: 988, y: 334)
+    given rings = [0, 10]
+    given bowls = [at(338, 298), at(1310, 302)]
+    click("Start")
+    wait(1s)
+    expect screen.text("Hearts") == "3"
+    expect screen.text("Sam") == "988, 302"
+    hold("Left", 800ms)
+    wait(1s)
+    expect screen.text("Hearts") == "2"
+    expect screen.text("Sam") == "1012, 302"
+    expect screen.text("Rings") == "2"
+}
+
+check sam.hearts "When a dune disappears, Sam can still use the previous checkpoint." {
+    given home = at(1012, 302)
+    given dog = Dog(x: 1415, y: 306)
+    given rings = [0, 10]
+    given bowls = [at(338, 298), at(1310, 302)]
+    click("Start")
+    wait(1s)
+    expect screen.text("Hearts") == "3"
+    expect screen.text("Sam") == "1012, 302"
+    expect screen.text("Rings") == "2"
+}
+
+check sam.keys "Space starts the next course with a jump." {
+    given dog = Dog(x: 2130, y: 286)
+    hold("Right", 1600ms)
+    expect screen.has("Next Level")
+    press("Space")
+    wait(160ms)
+    expect screen.has("Windmill Pass")
+    expect screen.text("Sam") == "62, 211"
+}
+
+check sam.keys "Up starts a new run with a jump after the last heart." {
+    hold("Right", 2s)
+    hold("Right", 2s)
+    hold("Right", 2s)
+    hold("Right", 2s)
+    expect screen.has("Out of hearts")
+    press("Up")
+    wait(160ms)
+    expect screen.text("Hearts") == "3"
+    expect screen.text("Rings") == "0"
+    expect screen.text("Sam") == "62, 211"
+}
+
+check sam.pizza "A 1UP returns Sam to the dune even when a toaster is overhead." {
+    given level = 2
+    given hearts = 1
+    given oneUp = true
+    given home = at(1243, 273)
+    given dog = Dog(x: 1243, y: 273)
+    given tick = 360
+    given bowls = [at(211, 298), at(1814, 278)]
+    hold("Left", 576ms)
+    press("Space")
+    hold("Left", 592ms)
+    expect screen.text("Hearts") == "3"
+    expect !screen.has("Extra life")
+    expect screen.has("Safe")
+    expect screen.text("Sam") == "1243, 273"
+    wait(160ms)
+    expect screen.text("Sam") == "1243, 273"
+}
+
+check sam.pizza "A side hit spends the 1UP before Sam collects a ring at the checkpoint." {
+    given level = 1
+    given oneUp = true
+    given atePizza = true
+    given hearts = 1
+    given halfHeart = true
+    given rings = [0, 1]
+    given home = at(1067, 266)
+    given dog = Dog(x: 1249, y: 266)
+    click("Start")
+    wait(16ms)
+    expect screen.text("Sam") == "1067, 266"
+    expect screen.text("Hearts") == "3"
+    expect !screen.has("Extra life")
+    expect screen.text("Rings") == "2"
+    wait(16ms)
+    expect screen.text("Rings") == "3"
+}

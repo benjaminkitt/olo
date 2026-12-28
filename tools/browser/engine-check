@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import runpy
 import shlex
-import shutil
 import subprocess
 import tempfile
 
@@ -40,7 +39,7 @@ def main():
 
     target = Path(os.environ.get("CARGO_TARGET_DIR", HERE.parent.parent / "target")).resolve()
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), LADYBIRD_SOURCE_DIR=str(src),
-               VCPKG_ROOT=str(src / "Build/vcpkg"), JATO_CACHE_TESTS="0")
+               VCPKG_ROOT=str(src / "Build/vcpkg"))
     env.setdefault("CC", "clang")
     env.setdefault("CXX", "clang++")
     with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as links:
@@ -48,11 +47,15 @@ def main():
         for key, path in [("LIBRARY_PATH", links), ("LD_LIBRARY_PATH", build / "vcpkg_installed/x64-linux/lib")]:
             env[key] = os.pathsep.join(filter(None, [str(path), env.get(key)]))
 
-        tool = "jato" if shutil.which("jato") else "cargo"
-        result = subprocess.run([tool, "test", "--locked", "--release", "--target", "x86_64-unknown-linux-gnu",
-                                 "--no-fail-fast", "--lib", "-p", "libhttp_rust", "-p", "requestserver_service"],
-                                cwd=src, env=env)
-        raise SystemExit(result.returncode)
+        build_tests = runpy.run_path(HERE.parent / "dev/dev-build")["artifacts"]
+        args = ["test", "--locked", "--no-run", "--target", "x86_64-unknown-linux-gnu",
+                "--lib", "-p", "libhttp_rust", "-p", "requestserver_service"]
+        # Each suite starts outside Jato's observer, with its usual privileges.
+        tests = [m for m in build_tests(args, cwd=src, env=env) if m["profile"]["test"]]
+        if len(tests) != 2:
+            raise SystemExit("Expected the HTTP and RequestServer test programs")
+        results = [subprocess.run([m["executable"]], cwd=Path(m["manifest_path"]).parent, env=env) for m in tests]
+        raise SystemExit(int(any(r.returncode for r in results)))
 
 
 if __name__ == "__main__":

@@ -57,7 +57,7 @@ fn panels() -> Vec<Panel> {
         .collect();
     vec![
         Panel::icons(skies),
-        Panel::plot("Temperature (°C)", 110.0, Scale::new(|v| format!("{v:.0}°")))
+        Panel::plot("Temperature (°C)", 110.0, Scale::new(|v| format!("{}°", v.round() as i32)))
             .track(Track::line("Temperature", orange, temp))
             .track(Track::line("Dew point", teal, dew).thin())
             .guide(0.0, "Freezing"),
@@ -81,7 +81,7 @@ impl View for Example {
             .flex_col()
             .gap(px(m::SPACING))
             .p(px(m::SPACING))
-            .child(StringView::new("Two days, made up. Hover the chart for every value at an hour.").dim(true))
+            .child(StringView::new("Sample forecast. Move across the chart to read each hour.").dim(true))
             .child(div().flex_1().min_h_0().child(ScrollView::new(&self.scroll).child(div().p(px(m::SPACING)).child(chart))))
     }
 }

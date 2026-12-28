@@ -50,22 +50,27 @@ impl<R: Read + Seek> ReadBox<&mut R> for EdtsBox {
     fn read_box(reader: &mut R, size: u64) -> Result<Self> {
         let start = box_start(reader)?;
 
+        // Olo: an edit list can follow padding. Check each child against
+        // the remaining bytes, including boxes with a large size header.
         let mut edts = EdtsBox::new();
-
-        let header = BoxHeader::read(reader)?;
-        let BoxHeader { name, size: s } = header;
-        if s > size {
-            return Err(Error::InvalidData(
-                "edts box contains a box with a larger size than it",
-            ));
+        let end = start
+            .checked_add(size)
+            .ok_or(Error::InvalidData("invalid edts size"))?;
+        while reader.stream_position()? < end {
+            let BoxHeader { name, size } = BoxHeader::read(reader)?;
+            let body = reader.stream_position()?;
+            if size < HEADER_SIZE || body > end || size - HEADER_SIZE > end - body {
+                return Err(Error::InvalidData("invalid box size inside edts"));
+            }
+            if name == BoxType::ElstBox {
+                if edts.elst.is_some() || size < HEADER_SIZE + HEADER_EXT_SIZE + 4 {
+                    return Err(Error::InvalidData("duplicate or incomplete edit list"));
+                }
+                edts.elst = Some(ElstBox::read_box(reader, size)?);
+            } else {
+                skip_box(reader, size)?;
+            }
         }
-
-        if let BoxType::ElstBox = name {
-            let elst = ElstBox::read_box(reader, s)?;
-            edts.elst = Some(elst);
-        }
-
-        skip_bytes_to(reader, start + size)?;
 
         Ok(edts)
     }

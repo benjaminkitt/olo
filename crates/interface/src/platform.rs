@@ -78,6 +78,42 @@ pub(crate) fn natural_swiping() -> bool {
     NATURAL_SWIPING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+pub(crate) const WHEEL_NOTCH: f32 = 48.;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum WheelPass {
+    Input,
+    Turn,
+    /// Older Wayland pointers count whole detents after speed scaling.
+    Detents,
+    /// Explicit point distances from headless input.
+    Points,
+    /// Check whether an earlier turn would now land on a row view.
+    Probe,
+}
+
+impl WheelPass {
+    pub(crate) fn wayland(v120: bool) -> Self {
+        if v120 { Self::Turn } else { Self::Detents }
+    }
+}
+
+pub(crate) type WheelTurn = Box<dyn Fn(&crate::ScrollWheelEvent, WheelPass) -> bool>;
+
+// The server scales the 120ths of a turn before it sends them. A slow
+// notch and part of a faster one can have exactly the same distance.
+static WHEEL_UNITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(120);
+
+/// Tell row scrollers how far one notch travels at the desktop's wheel speed.
+pub fn set_wheel_speed(speed: f64) {
+    let units = (speed.clamp(0.25, 4.) * 120.).round() as u32;
+    WHEEL_UNITS.store(units.max(1), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn wheel_notch() -> f32 {
+    WHEEL_UNITS.load(std::sync::atomic::Ordering::Relaxed) as f32 / 120. * WHEEL_NOTCH
+}
+
 /// Whether the GPU device was lost (a driver reset): nothing more can be
 /// drawn with it, and the program starts again with its state.
 pub fn gpu_device_lost() -> bool {
@@ -521,6 +557,9 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// the step just handed out drew nothing in its frame: what took it
     /// draws from another thread.
     fn hold_wheel(&self) {}
+
+    /// A stage can consume a wheel turn before the platform eases it.
+    fn on_wheel_turn(&self, _turn: Option<WheelTurn>) {}
 
     /// Olo: asks for a frame `after` from now unless one is drawn
     /// before then: the stage kept one back for its looper's answer to

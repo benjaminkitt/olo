@@ -19,9 +19,19 @@ use olo_kit_base::tracker::RexPath;
 
 use crate::{Entry, SavedWindow, ToHub, appimages, archives, backups, ops::CancelWake, rex, thumbs};
 
-pub struct Tracker;
+pub struct Tracker {
+    pub hosted: bool,
+}
 
 impl Holder for Tracker {
+    fn hosted(&self) -> bool {
+        self.hosted
+    }
+
+    fn register(&self, id: u64, to: olo_kit::Messenger<olo_folder_view::folder::FolderMsg>) {
+        crate::to_hub(ToHub::Pane(id, to));
+    }
+
     fn ask(&self, ask: FolderAsk) {
         crate::to_hub(ToHub::Asked(ask));
     }

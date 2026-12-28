@@ -85,7 +85,7 @@ own summed thresholds. A palm can still make the pad buzz, but the
 click it would have sent no longer arrives. Light can't make clicks
 lighter than the driver's; Firm makes them firmer while a palm rests.
 
-Tests: `cargo test -p app_server touch_filter` runs the plugin in Lua
+`jato dev test -p app_server touch_filter` runs the plugin in Lua
 (mlua) against scripted frames, with a stand-in for libinput's plugin
 API. `examples/touch_filter_probe.rs` loads plugins into a libinput path
 context on a real device (root, read-only) and prints what comes out.
@@ -268,7 +268,7 @@ the size rule and the model.
 `src/default_model.rs`; Ben, 2026-11-03: "make this one that you're
 improving from my data the new default/untrained model"). It's the
 hand-written baseline trained on every run the trainer has kept
-(`make_default_model`, `cargo test --release -p olo-palm
+(`make_default_model`, `jato dev test --profile release -p olo-palm
 make_default_model -- --ignored --nocapture`, which writes the file), so
 it runs before anyone trains (the Touch tab's check is on by default),
 training starts from it, and the person's model is kept only if it
@@ -535,7 +535,7 @@ from the device as Preferences' trainer would, 102 contacts):
   contacts, were all classified correctly. It also kept all 200
   simulated still fingertips in a separate check. `an_m1_pads_palms_are_left_out`
   replays the recording through the Lua filter.
-- Regenerate the weights with `jato test --release -p olo-palm
+- Regenerate the weights with `jato dev test --profile release -p olo-palm
   make_macbook_spi_model -- --ignored --nocapture`, then format
   `crates/palm/src/kind/macbook_spi_model.rs` with rustfmt. Contacts
   that start together are sorted by tracking ID before the split.

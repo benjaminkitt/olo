@@ -12,7 +12,7 @@
 //! view takes as it says what it shows.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -29,7 +29,7 @@ use olo_kit::{
     style::{self, c},
     theme, when,
     widgets::{
-        ArrowButton, Button, CheckBox, Column, ColumnListView, ListModel, MenuField, ScrollView, Sidebar, StringView, TextControl, TextField, TextFieldEvent, button_row,
+        ArrowButton, Button, CheckBox, Column, ColumnListView, ListModel, MenuField, SCROLL_BAR, ScrollView, Sidebar, StringView, TextControl, TextField, TextFieldEvent, button_row,
         sidebar::{self, Row},
         text_field,
     },
@@ -38,8 +38,8 @@ use olo_kit::{
 use onepassword::{ItemCategory, ItemField, ItemFieldType, ItemOverview, ItemState};
 
 use crate::{
-    Accounts, Conn, Passwords, Source, app,
-    edit::{self, EditForm, Slot},
+    Accounts, Conn, Front, Passwords, Source, app,
+    edit::{self, Clash, EditForm, Keep, Slot},
     lock::Finger,
     recovery::{Cleanup, Panel},
     store::{Open, SyncState},
@@ -98,8 +98,9 @@ const LIST_WIDTH: f32 = 290.0;
 /// points across, the sources and the items alone more than a third of a
 /// screen).
 const DETAIL_LEAST: f32 = 280.0;
-/// The least the search field keeps in the toolbar.
-const SEARCH_LEAST: f32 = 140.0;
+/// The least the search field keeps in the toolbar. (At 140 it ran 8 points
+/// into the window's edge beside the German buttons, in the narrowest window.)
+const SEARCH_LEAST: f32 = 100.0;
 /// The sources show as a list beside the items in a window at least this
 /// tall; in a shorter one, in the menu over the items.
 const SOURCES_ROOM: f32 = 420.0;
@@ -142,6 +143,14 @@ fn detail_width(width: f32, height: f32, e: f32) -> f32 {
         Panes::One => 0.0,
     };
     width - beside - 2.0 * m::SPACING - 2.0 * e
+}
+
+/// `pane` less its scroll bar, while what `scroll` holds is taller than
+/// its room (as `ScrollView::auto_hide` shows the bar, read in the same
+/// body). A line of a public key was made as long as the pane without its
+/// bar and lost its last characters, which are what tells keys apart.
+fn beside_bar(pane: f32, scroll: &ScrollHandle) -> f32 {
+    if scroll.max_offset().height > px(0.5) { pane - SCROLL_BAR } else { pane }
 }
 const ITEM_ROW: f32 = 42.0;
 const STATUS_HEIGHT: f32 = 22.0;
@@ -387,6 +396,12 @@ pub struct MainView {
     /// is the one in front, a way back to the items over it.
     one: bool,
     item_alone: bool,
+    /// An editor was open as it last showed, and which pane that opened
+    /// over, to go back to when it is cancelled (`item_alone`'s).
+    editing: bool,
+    over_item: bool,
+    /// The row last pressed, and the item that was in it.
+    pressed: Option<(usize, String)>,
     /// A panel's, in a short window (`panel`).
     panel_scroll: ScrollHandle,
 }
@@ -452,6 +467,9 @@ impl MainView {
             wake: Due::default(),
             one: false,
             item_alone: false,
+            editing: false,
+            over_item: false,
+            pressed: None,
             panel_scroll: ScrollHandle::new(),
         }
     }
@@ -776,6 +794,11 @@ impl MainView {
             _ => None,
         };
         self.wake.at(said_again, cx, |_, cx| cx.invalidate());
+        // (In a narrow window what was just said has the whole bar until it
+        // goes. A problem with the sync stays beside it.)
+        let small = |text: &SharedString| f32::from(style::text_width(text.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + 1.0;
+        let right = right.map(|(text, bad, more)| (SharedString::from(text), bad, more));
+        let right = right.filter(|(text, bad, _)| *bad || a.status.text().is_none() || small(&left) + m::SPACING + small(text) <= f32::from(cx.viewport_size().width) - 2.0 * m::SPACING);
         let status_left = canvas({
             let left = left.clone();
             move |g, b| {
@@ -794,8 +817,7 @@ impl MainView {
         let mut status = div().relative().flex().flex_row().items_center().gap(px(m::SPACING)).h(px(STATUS_HEIGHT)).px(px(m::SPACING)).flex_shrink_0().child(bar).child(status_left);
         if let Some((text, bad, more)) = right {
             let clickable = more.is_some() || review_click;
-            let text: SharedString = text.into();
-            let width = f32::from(style::text_width(text.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + 1.0;
+            let width = small(&text);
             let label = text.clone();
             let el = canvas(move |g, b| {
                 let p = theme::palette();
@@ -829,10 +851,7 @@ impl MainView {
         // a time, the items first, an item chosen in front of them with a
         // way back (as Phone's conversations do).
         let shape = panes_for(f32::from(cx.viewport_size().width), f32::from(cx.viewport_size().height));
-        self.one = shape == Panes::One;
-        if !self.one || a.selected.is_none() {
-            self.item_alone = false;
-        }
+        self.bring_front(a, shape == Panes::One, cx);
         let column = if shape == Panes::One { f32::from(cx.viewport_size().width) - 2.0 * m::SPACING } else { LIST_WIDTH };
         let lead = (shape != Panes::All).then(|| self.source_menu(a));
         let items = self.items(a, column, shape == Panes::All, lead, cx);
@@ -854,9 +873,14 @@ impl MainView {
                 }
                 row.child(div().w(px(LIST_WIDTH)).h_full().flex_shrink_0().child(items)).child(detail)
             }
+            // (Each pane comes in front under the pointer that clicked the
+            // other: a double click's second press isn't for what is there
+            // now. It copied a field, opened a website or began an edit.)
             Panes::One if self.item_alone => {
                 let back = ArrowButton::back("Back to the Items").on_click(cx.listener(|v: &mut MainView, _: &ClickEvent, cx| {
                     v.item_alone = false;
+                    // (Return and the arrows go on from the item just left.)
+                    v.list.focus(cx);
                     cx.invalidate();
                 }));
                 // (Beside it, where it goes back to: the source the items
@@ -872,6 +896,8 @@ impl MainView {
                     div().flex().flex_row().items_center().gap(px(m::TIGHT)).h(px(m::CONTROL_HEIGHT)).child(back).child(div().flex_1().min_w_0().child(StringView::new(source).bold(true).cut(true)));
                 row.child(
                     div()
+                        .id("passwords-item-pane")
+                        .guards_clicks()
                         .flex_1()
                         .min_w_0()
                         .h_full()
@@ -882,7 +908,7 @@ impl MainView {
                         .child(div().flex_1().min_h_0().child(&self.detail)),
                 )
             }
-            Panes::One => row.child(div().flex_1().min_w_0().h_full().child(items)),
+            Panes::One => row.child(div().id("passwords-items-pane").guards_clicks().flex_1().min_w_0().h_full().child(items)),
         };
         div()
             .size_full()
@@ -1061,6 +1087,10 @@ impl MainView {
                     })
                     .collect(),
             );
+            // (Not the item both clicks of two were on: another has its row.)
+            if self.pressed.as_ref().is_some_and(|(row, id)| visible.get(*row).is_none_or(|i| i.id != *id)) {
+                self.list.cancel_pending_open();
+            }
             self.rows = visible.clone();
         }
         let empty = if a.loading {
@@ -1098,7 +1128,7 @@ impl MainView {
         .no_header()
         .row_height(ITEM_ROW)
         .empty_text(empty)
-        .on_select(cx.listener(|v: &mut MainView, _: &(), cx| {
+        .on_select(cx.listener(|v: &mut MainView, _: &(), _| {
             let (rows, cursor) = {
                 let s = v.list.state();
                 (s.selected.iter().copied().collect::<Vec<usize>>(), s.cursor)
@@ -1106,16 +1136,35 @@ impl MainView {
             let ids: Vec<String> = rows.iter().filter_map(|&r| v.rows.get(r).map(|i| i.id.clone())).collect();
             let primary = cursor.and_then(|r| v.rows.get(r).map(|i| i.id.clone())).or_else(|| ids.first().cloned());
             if !ids.is_empty() {
-                let single = ids.len() == 1;
                 app().select_many(ids, primary);
-                // (One at a time: a single item chosen comes in front.)
-                if v.one && single {
-                    v.item_alone = true;
-                    cx.invalidate();
-                }
             }
         }))
-        .on_open(|_: &usize, _| app().open_website())
+        // (One at a time, a click or Return brings the item in front, the
+        // one already selected too. Selecting alone doesn't: the arrows go
+        // on through the list. The item pressed, not one that has taken its
+        // row since.)
+        .on_press(cx.asks(|v: &mut MainView, &(row, _): &(usize, Point<Pixels>), _| {
+            v.pressed = v.rows.get(row).map(|i| (row, i.id.clone()));
+            false
+        }))
+        .on_click(cx.listener(|v: &mut MainView, &row: &usize, _| {
+            if v.rows.get(row).is_some_and(|i| v.pressed.as_ref().is_some_and(|(_, id)| *id == i.id)) {
+                v.open_row(row);
+            }
+        }))
+        .on_open(cx.listener(|v: &mut MainView, &row: &usize, _| {
+            if v.one {
+                return v.open_row(row);
+            }
+            // (Not of the item left, still the one selected after the first
+            // click of two on another, also if a Save refused since keeps the
+            // person there.)
+            let mut a = app();
+            let selected = v.rows.get(row).is_some_and(|i| a.selected.as_ref() == Some(&i.id));
+            if selected && !a.on_the_way() {
+                a.open_website();
+            }
+        }))
         .on_context(cx.listener(|v: &mut MainView, &(row, at): &(usize, Point<Pixels>), cx| {
             let ids: Vec<String> = {
                 let s = v.list.state();
@@ -1128,11 +1177,12 @@ impl MainView {
             if ids.is_empty() {
                 return;
             }
-            let primary = v.rows.get(row).map(|i| i.id.clone());
+            // (The press selected the row by now, unless the person is
+            // asked about changes to another item first: no menu then, of an
+            // item that isn't the one chosen.)
             let shown = {
-                let mut a = app();
-                a.select_many(ids.clone(), primary);
-                a.item_menu(&ids)
+                let a = app();
+                ids.iter().all(|id| a.selected_ids.contains(id)).then(|| a.item_menu(&ids)).flatten()
             };
             if let Some(m) = shown {
                 menu::context_menu(cx, m, at, |cmd, _| app().command(cmd));
@@ -1152,6 +1202,56 @@ impl MainView {
             .child(div().relative().flex_1().min_h_0().mt(px(m::SPACING)).child(list).child(grid))
             .into_any_element()
     }
+
+    /// The item of `row`, in front of the list where one pane shows at a
+    /// time.
+    fn open_row(&self, row: usize) {
+        let Some(item) = self.rows.get(row) else { return };
+        let mut a = app();
+        // (Beside a new item's editor too: the item still selected is shown
+        // only once that closes.)
+        if self.one || a.editor.is_some() {
+            a.open_item(&item.id);
+        }
+    }
+
+    /// Which of the list and the item is in front, where one pane shows at
+    /// a time (`one`). An editor comes in front as it opens, and is still
+    /// there when the window narrows round it; cancelled, it goes back to
+    /// the pane it opened over.
+    fn bring_front(&mut self, a: &mut Passwords, one: bool, cx: &mut Cx<Self>) {
+        let editor = a.editor.as_ref();
+        let in_front = self.item_alone;
+        match std::mem::take(&mut a.ui.front) {
+            Front::Kept => {}
+            Front::Item => self.item_alone = true,
+            Front::Editor => {
+                // (One opened in place of another goes back past both.)
+                if !(self.editing && in_front) {
+                    self.over_item = if self.one { in_front } else { editor.is_some_and(|e| e.base.is_some()) };
+                }
+                self.item_alone = true;
+            }
+            Front::Items => {
+                self.item_alone = false;
+                self.list.focus(cx);
+            }
+            Front::Before => {
+                self.item_alone &= self.over_item;
+                // (Return and the arrows go on from the item selected.)
+                if one && in_front && !self.item_alone {
+                    self.list.focus(cx);
+                }
+            }
+        }
+        if !one {
+            self.item_alone = editor.is_some();
+        } else if a.selected.is_none() && editor.is_none() {
+            self.item_alone = false;
+        }
+        self.one = one;
+        self.editing = editor.is_some();
+    }
 }
 
 impl View for MainView {
@@ -1162,7 +1262,6 @@ impl View for MainView {
         self.detail.update(cx, |detail, cx| {
             if locked {
                 detail.form = None;
-                detail.reveals.clear();
             }
             cx.invalidate();
         });
@@ -1466,7 +1565,7 @@ fn one_time_code(f: &ItemField) -> Option<String> {
 }
 
 /// How a field's value reads.
-fn shown(f: &ItemField, revealed: bool) -> (String, bool) {
+pub(crate) fn shown(f: &ItemField, revealed: bool) -> (String, bool) {
     let masked = || agent::MASKED.to_owned();
     match f.field_type {
         ItemFieldType::Concealed | ItemFieldType::SshKey if !revealed => (masked(), true),
@@ -1511,12 +1610,16 @@ pub enum DetailMsg {
 /// The selected item (or the editor): its header, fields, websites,
 /// notes, tags and dates.
 pub struct Detail {
-    /// The editor's text fields, made for the app's editor as its fields
-    /// were when the app's count of them (`Ui::form`) was `form_rev`.
+    /// The editor's text fields, as the app's editor was when its count of
+    /// changes (`Ui::form`) was `form_rev`.
     form: Option<EditForm>,
     form_rev: u64,
-    /// Which of the form's secrets show, as the fields have it.
-    reveals: Vec<bool>,
+    /// Where each part of the form is in what scrolls: its top and bottom.
+    spots: HashMap<Slot, (Pixels, Pixels)>,
+    /// The part being typed in, to stay where it is on the screen as the
+    /// form is next laid out; and the one to scroll to then.
+    hold: Option<Slot>,
+    show: Option<Slot>,
     /// The field the pointer is over: its Copy (and Show) show.
     hover: Option<String>,
     /// The field pressed, and where: released there it's a click, moved
@@ -1526,14 +1629,26 @@ pub struct Detail {
     editor_scroll: ScrollHandle,
     /// The next second, while a one-time code counts down.
     wake: Due,
-    /// How wide the item's pane's content is (`detail_width`), as its
-    /// rows are made: where a long value wraps.
+    /// How wide the item's pane's content is (`detail_width`, beside its
+    /// scroll bar), as its rows are made: where a long value wraps.
     width: f32,
 }
 
 impl Detail {
     pub fn new(_: &mut Cx<Detail>) -> Detail {
-        Detail { form: None, form_rev: 0, reveals: Vec::new(), hover: None, press: None, scroll: ScrollHandle::new(), editor_scroll: ScrollHandle::new(), wake: Due::default(), width: 0.0 }
+        Detail {
+            form: None,
+            form_rev: 0,
+            spots: HashMap::new(),
+            hold: None,
+            show: None,
+            hover: None,
+            press: None,
+            scroll: ScrollHandle::new(),
+            editor_scroll: ScrollHandle::new(),
+            wake: Due::default(),
+            width: 0.0,
+        }
     }
 
     /// The passphrase typed for a key file being imported, tried.
@@ -1545,35 +1660,98 @@ impl Detail {
 
     /// Something was typed in the editor's field `slot`: into the editor.
     pub fn typed(&mut self, slot: Slot, cx: &mut Cx<Self>) {
-        let Some(text) = self.form.as_ref().and_then(|f| f.field(slot)).map(|f| f.read(cx).text().to_owned()) else { return };
+        let Some(form) = &self.form else { return };
+        let Some(text) = form.field(slot).map(|f| f.read(cx).text().to_owned()) else { return };
         let mut a = app();
-        // (Not what was typed in a form that has gone since.)
-        if self.form_rev != a.ui.form {
+        // (Not what was typed for an editor that has gone since.)
+        let Some(ed) = a.editor.as_mut().filter(|e| e.number == form.editor) else { return };
+        // (Put there by the app, which has it already.)
+        if ed.text(slot) == Some(text.as_str()) {
             return;
         }
-        if let Some(ed) = a.editor.as_mut() {
-            slot.put(ed, text);
+        // What the pane shows of a value beside its field: a secret's Show,
+        // on while there is something to show; under an SSH key, what it
+        // is. (Nothing else typed says the pane again: the field draws it.)
+        let shows = match slot {
+            Slot::Value(row) => ed.fields.iter().find(|f| f.row == row).is_some_and(|f| f.kind == ItemFieldType::SshKey || edit::concealed(f.kind) && f.value.is_empty() != text.is_empty()),
+            _ => false,
+        };
+        ed.change(|e| slot.put(e, text));
+        // (Typed to be the same as the one saved: nothing to ask of it.)
+        let answered = ed.settle();
+        if answered {
+            a.asked_no_more();
+        }
+        if answered || shows {
+            cx.invalidate();
+        }
+    }
+
+    /// Which of two values to keep, answered under the field.
+    pub fn keep(&mut self, what: &Clash, keep: Keep, cx: &mut Cx<Self>) {
+        let mut a = app();
+        // (Asked about another value by now, which isn't drawn yet: that one
+        // is still to be chosen.)
+        let drawn = self.form_rev == a.ui.form;
+        let Some(e) = a.editor.as_mut().filter(|e| drawn && e.clashes.contains(what)) else { return a.changed() };
+        match keep {
+            Keep::Mine => e.clashes.retain(|c| c != what),
+            Keep::Saved => e.take_saved(what),
+            Keep::Both => e.keep_both(),
+        }
+        let (Some(slot), Some(form)) = (e.slot_of(what), self.form.as_mut().filter(|f| f.editor == e.number)) else { return };
+        if keep != Keep::Mine {
+            form.put_back(e, slot, cx);
+        }
+        if let Some(f) = form.field(slot) {
+            f.focus(cx);
+        }
+        a.asked_no_more();
+        if keep == Keep::Saved {
+            a.kept_no_more();
+        }
+        a.changed();
+    }
+
+    /// Part `slot` of the form was laid out at `b`.
+    pub fn placed(&mut self, slot: Slot, b: &Bounds<Pixels>, cx: &mut Cx<Self>) {
+        let scroll = &self.editor_scroll;
+        let top = b.origin.y - scroll.bounds().origin.y - scroll.offset().y;
+        let span = (top, top + b.size.height);
+        let was = self.spots.insert(slot, span);
+        if self.show == Some(slot) {
+            self.editor_scroll.reveal(cx, span.0 - px(m::SPACING), span.1 + px(m::SPACING));
+        } else if self.hold == Some(slot)
+            && self.show.is_none()
+            && let Some((was, _)) = was
+        {
+            self.editor_scroll.scroll_by(cx, point(px(0.0), was - top));
         }
     }
 
     /// What the app wants of the pane's own things, done: the editor's
-    /// form made for its fields as they are now, its secrets shown or
-    /// hidden, a value put in, and where it's scrolled.
+    /// form as its fields are now, its secrets shown or hidden, and where
+    /// it's scrolled.
     fn take_asks(&mut self, a: &mut Passwords, cx: &mut Cx<Self>) {
+        (self.hold, self.show) = (None, None);
+        let followed = std::mem::take(&mut a.ui.followed);
         if self.form_rev != a.ui.form {
             self.form_rev = a.ui.form;
-            self.form = a.editor.as_ref().map(|e| EditForm::new(e, cx));
-            self.reveals = a.editor.as_ref().map(|e| e.fields.iter().map(|f| f.reveal).collect()).unwrap_or_default();
+            match (&mut a.editor, &mut self.form) {
+                (Some(e), Some(form)) if form.editor == e.number => {
+                    self.hold = if followed { form.focused(e, cx) } else { None };
+                    form.follow(e, cx);
+                }
+                (editor, form) => {
+                    *form = editor.as_ref().map(|e| EditForm::new(e, cx));
+                    self.spots.clear();
+                }
+            }
+            if let Some(e) = &mut a.editor {
+                e.shown = None;
+            }
             self.hover = None;
             self.press = None;
-        }
-        if let Some((i, text, shown)) = a.ui.form_value.take()
-            && let Some(form) = &self.form
-        {
-            form.set_value(i, &text, shown, cx);
-            if let Some(r) = self.reveals.get_mut(i) {
-                *r = shown;
-            }
         }
         if let Some(form) = &self.form {
             if std::mem::take(&mut a.ui.clear_passphrase) {
@@ -1583,13 +1761,19 @@ impl Detail {
                 form.passphrase.focus(cx);
             }
         }
-        if let (Some(e), Some(form)) = (&a.editor, &self.form) {
-            for (i, f) in e.fields.iter().enumerate() {
-                if self.reveals.get(i).is_some_and(|r| *r != f.reveal) {
-                    form.reveal(i, f.reveal, cx);
-                    self.reveals[i] = f.reveal;
-                }
+        if std::mem::take(&mut a.ui.first_clash)
+            && let (Some(e), Some(form)) = (&a.editor, &self.form)
+            && let Some(slot) = e.first_clash().and_then(|c| e.slot_of(c))
+        {
+            if let Some(f) = form.field(slot) {
+                f.focus(cx);
             }
+            // (Where it is now; and once it is laid out again, if that
+            // moves or grows it.)
+            if let Some((top, bottom)) = self.spots.get(&slot) {
+                self.editor_scroll.reveal(cx, *top - px(m::SPACING), *bottom + px(m::SPACING));
+            }
+            self.show = Some(slot);
         }
         if std::mem::take(&mut a.ui.editor_top) {
             self.editor_scroll.set_offset(cx, point(px(0.0), px(0.0)));
@@ -1663,6 +1847,7 @@ impl Detail {
         let (click_id, click_name) = (id.clone(), file_name.clone());
         let mut row = div()
             .id(SharedString::from(format!("row-{key}")))
+            .guards_clicks()
             .relative()
             .w_full()
             .h(px(FILE_ROW))
@@ -1804,6 +1989,7 @@ impl Detail {
         let click_value = value.clone();
         let mut row = div()
             .id(SharedString::from(format!("field-{key}")))
+            .guards_clicks()
             .relative()
             .w_full()
             .h(px(height))
@@ -1875,9 +2061,9 @@ impl Detail {
             // came, and the text under it moved. Opus's look, 2026-11-24.)
             let mut buttons = div().absolute().right(px(m::WINDOW_INSET)).top(px(FIELD_LABEL_Y - olo_kit::widgets::SMALL_BUTTON_HEIGHT / 2.0)).flex().flex_row().gap(px(m::STACK));
             if secret {
-                let k = key.clone();
+                let (k, it) = (key.clone(), item.to_owned());
                 buttons = buttons.child(
-                    Button::new(if revealed { "Hide" } else { "Show" }).id(format!("show-{key}")).small().min_width(FIELD_BUTTON).on_click(move |_: &ClickEvent, _| app().toggle_revealed(k.clone())),
+                    Button::new(if revealed { "Hide" } else { "Show" }).id(format!("show-{key}")).small().min_width(FIELD_BUTTON).on_click(move |_: &ClickEvent, _| app().toggle_revealed(&it, &k)),
                 );
             }
             let (k, it) = (key.clone(), item.to_owned());
@@ -1920,7 +2106,6 @@ impl View for Detail {
         // How wide the pane's content is, as the main view shares the
         // window (`panes_for`).
         let pane = detail_width(f32::from(cx.viewport_size().width), f32::from(cx.viewport_size().height), e);
-        self.width = pane;
         if a.editor.is_some() && self.form.is_some() {
             let focus_title = std::mem::take(&mut a.focus_title);
             let focus_field = a.focus_field.take();
@@ -1945,7 +2130,7 @@ impl View for Detail {
                     Some((f.id.clone(), a.overview(id)?.title.clone()))
                 })
                 .collect();
-            let content = edit::view(editor, form, &vaults, pane - 2.0 * m::WINDOW_INSET, &same_key, cx);
+            let content = edit::view(editor, form, self.form_rev, &vaults, beside_bar(pane, &self.editor_scroll) - 2.0 * m::WINDOW_INSET, &same_key, cx);
             drop(a);
             let view = ScrollView::new(&self.editor_scroll).border(false).auto_hide(true).child(div().p(px(m::WINDOW_INSET)).child(content));
             return well(e, p.document_background, view);
@@ -2091,11 +2276,13 @@ impl View for Detail {
                 .child(div().px(px(m::WINDOW_INSET)).pt(px(m::SPACING)).child(StringView::new(text).wrap(true).color(color)));
             return well(e, p.document_background, content);
         };
+        let pane = beside_bar(pane, &self.scroll);
+        self.width = pane;
         // What the search looks for, marked; and with `section:` or
         // `field:`, only the sections and fields it asks for.
         let searched = a.search.clone();
         let query = Rc::new(Query::parse(&searched, &search::keys(&a.facets_rc())));
-        let revealed: HashSet<String> = item.fields.iter().filter(|f| a.revealed(&f.id)).map(|f| f.id.clone()).collect();
+        let revealed = a.revealed(&id);
         let locked = a.lock.locked;
         // (Which of its files are here, to save; the rest come with the
         // next sync.)

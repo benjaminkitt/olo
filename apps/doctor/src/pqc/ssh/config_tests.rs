@@ -130,7 +130,7 @@ fn repeated_includes_share_one_scan_budget() {
     let counts = |server| {
         let mut scan = ConfigScan::default();
         let mut result = PqcAudit::default();
-        check_with_config(&test_roots(dir.path(), server, false), &mut result, &mut scan);
+        check_with_config(&test_roots(dir.path(), server, false), &mut result, &mut scan, SSH_CHECK_GUARD);
         assert!(result.os_protected.is_empty());
         assert_eq!(result.os_upgrades.len(), if server { 2 } else { 1 });
         scan

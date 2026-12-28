@@ -178,6 +178,17 @@ pub struct Snapshot {
     pub seq: u64,
 }
 
+impl Snapshot {
+    /// The renderable prefix must belong to one complete capture.
+    pub fn ready_end(&self) -> Option<usize> {
+        let mut framing = olo_rex_vt::SnapshotFramer::default();
+        if framing.advance(&self.bytes).ok()?? != self.bytes.len() {
+            return None;
+        }
+        framing.ready_end()
+    }
+}
+
 /// How long [`PtySession::snapshot`] waits for a program in the middle of writing a sequence
 /// to finish it (half a colour, half a character: libghostty encodes no screen then).
 pub const SNAPSHOT_WAIT: Duration = Duration::from_secs(1);
@@ -210,9 +221,12 @@ enum Hand {
     Held,
 }
 
-/// Last applied PTY dimensions: `(cols, rows, cell_px)` where `cell_px` is `None` for an
-/// adopted PTY until an explicit resize sets it.
-type PtySize = (u16, u16, Option<(u16, u16)>);
+struct PtySize {
+    /// A failed kernel resize leaves Ghostty and the PTY on different grids.
+    grid: Option<(u16, u16)>,
+    /// An adopted PTY has no known cell size until the first explicit resize.
+    cell_px: Option<(u16, u16)>,
+}
 
 /// One live PTY session with its own `GhosttyTerminal` and strictly ordered writer.
 pub struct PtySession {
@@ -757,7 +771,7 @@ impl PtySession {
             input_seen: Mutex::new(Vec::new()),
             typist,
             copy,
-            size: Mutex::new((cols, rows, cell_px)),
+            size: Mutex::new(PtySize { grid: Some((cols, rows)), cell_px }),
             lived,
             drawn,
             typed_drawn,
@@ -1057,9 +1071,23 @@ impl PtySession {
     /// each time its agent was selected or the app connected again, and a shell drawing
     /// its line again under the person's typing left stray letters.)
     pub fn resize(&self, cols: u16, rows: u16, cell_w: u16, cell_h: u16) -> io::Result<()> {
+        self.resize_if(cols, rows, cell_w, cell_h, || true)
+    }
+
+    /// Check the view after earlier resizes finish. A newer attach that
+    /// arrives during this one will resize last, without holding a lock
+    /// shared with unrelated terminals.
+    pub fn resize_if(&self, cols: u16, rows: u16, cell_w: u16, cell_h: u16, current: impl FnOnce() -> bool) -> io::Result<()> {
+        self.resize_with(cols, rows, cell_w, cell_h, current, |w, h| self.pty.resize(cols, rows, w, h))
+    }
+
+    fn resize_with(&self, cols: u16, rows: u16, cell_w: u16, cell_h: u16, current: impl FnOnce() -> bool, apply: impl FnOnce(u16, u16) -> io::Result<()>) -> io::Result<()> {
         let mut size = self.size.lock().unwrap_or_else(|e| e.into_inner());
-        let next_cell = if cell_w == 0 || cell_h == 0 { size.2 } else { Some((cell_w, cell_h)) };
-        if *size == (cols, rows, next_cell) {
+        if !current() {
+            return Ok(());
+        }
+        let next_cell = if cell_w == 0 || cell_h == 0 { size.cell_px } else { Some((cell_w, cell_h)) };
+        if size.grid == Some((cols, rows)) && size.cell_px == next_cell {
             return Ok(());
         }
         let (cell_w, cell_h) = next_cell.unwrap_or((8, 16));
@@ -1067,16 +1095,20 @@ impl PtySession {
         // of its own does: a program that draws again at once for its new size is read
         // into a screen of that size. Told first, a quick repaint could be read into the
         // old one.)
-        if let Ok(mut t) = self.term.lock() {
+        {
+            let mut t = self.term.lock().map_err(|_| io::Error::other("terminal lock poisoned"))?;
             let (c, r) = (cols.max(20), rows.max(5));
-            if t.resize(c, r, cell_w as u32, cell_h as u32).is_ok() {
-                let seq = self.seq.fetch_add(1, Ordering::AcqRel) + 1;
-                t.changed();
-                broadcast(&self.subscribers, PtyEvent::Resized { pty_id: self.pty_id.clone(), tree_id: self.tree_id.clone(), handle: self.handle.clone(), seq, cols: c, rows: r });
-            }
+            // Ghostty checks the axis and cell limits before changing the grid.
+            t.resize(c, r, cell_w as u32, cell_h as u32).map_err(|error| match error {
+                olo_rex_vt::VtError::LimitExceeded | olo_rex_vt::VtError::InvalidValue => io::Error::new(io::ErrorKind::InvalidInput, error),
+                other => io::Error::other(other),
+            })?;
+            let seq = self.seq.fetch_add(1, Ordering::AcqRel) + 1;
+            t.changed();
+            broadcast(&self.subscribers, PtyEvent::Resized { pty_id: self.pty_id.clone(), tree_id: self.tree_id.clone(), handle: self.handle.clone(), seq, cols: c, rows: r });
         }
-        self.pty.resize(cols, rows, cell_w, cell_h)?;
-        *size = (cols, rows, Some((cell_w, cell_h)));
+        apply(cell_w, cell_h).inspect_err(|_| size.grid = None)?;
+        *size = PtySize { grid: Some((cols, rows)), cell_px: Some((cell_w, cell_h)) };
         Ok(())
     }
 
@@ -1086,12 +1118,20 @@ impl PtySession {
     /// (Each colour `[r, g, b]`; `palette` the sixteen ANSI ones, fewer leaving the rest
     /// as they are.)
     pub fn set_colors(&self, foreground: [u8; 3], background: [u8; 3], cursor: Option<[u8; 3]>, palette: &[[u8; 3]]) -> io::Result<()> {
+        self.set_colors_if(foreground, background, cursor, palette, || true)
+    }
+
+    /// Recheck the visit after waiting for the terminal lock.
+    pub fn set_colors_if(&self, foreground: [u8; 3], background: [u8; 3], cursor: Option<[u8; 3]>, palette: &[[u8; 3]], current: impl FnOnce() -> bool) -> io::Result<()> {
         let rgb = |[r, g, b]: [u8; 3]| olo_rex_vt::Rgb::new(r, g, b);
         let mut theme = olo_rex_vt::TerminalTheme { foreground: rgb(foreground), background: rgb(background), cursor: cursor.map(rgb), ..Default::default() };
         for (slot, color) in theme.palette.iter_mut().zip(palette.iter().take(16)) {
             *slot = rgb(*color);
         }
         let mut term = self.term.lock().map_err(|_| io::Error::other("the terminal's lock is poisoned"))?;
+        if !current() {
+            return Ok(());
+        }
         term.apply_theme(&theme).map_err(|e| io::Error::other(e.to_string()))?;
         term.changed();
         Ok(())
@@ -2835,6 +2875,36 @@ mod tests {
         let mut cfg = run_of(script);
         cfg.cwd = std::env::temp_dir();
         (Live(PtyManager::new().spawn("site".into(), "lead".into(), &cfg, Some(tx)).unwrap()), events)
+    }
+
+    #[test]
+    fn a_failed_kernel_resize_allows_returning_to_the_previous_grid() {
+        let (session, _events) = preview_session("read line");
+        let pty = &session.0;
+        pty.resize(80, 24, 10, 18).unwrap();
+        let failed = pty.resize_with(100, 30, 11, 19, || true, |_, _| Err(io::Error::from_raw_os_error(libc::EIO)));
+        assert_eq!(failed.unwrap_err().raw_os_error(), Some(libc::EIO));
+        pty.resize(80, 24, 0, 0).unwrap();
+        assert_eq!(pty.term.lock().unwrap().size(), (80, 24));
+    }
+
+    #[test]
+    fn a_grid_rejected_by_ghostty_leaves_the_pty_size_alone() {
+        use std::os::fd::AsRawFd as _;
+        let (session, _events) = preview_session("read line");
+        let pty = &session.0;
+        let size = || {
+            let mut ws = libc::winsize { ws_row: 0, ws_col: 0, ws_xpixel: 0, ws_ypixel: 0 };
+            // SAFETY: the master stays open and ws holds the complete result.
+            assert_eq!(unsafe { libc::ioctl(pty.pty.master.as_raw_fd(), libc::TIOCGWINSZ as _, &mut ws) }, 0);
+            (ws.ws_col, ws.ws_row, ws.ws_xpixel, ws.ws_ypixel)
+        };
+        pty.resize(80, 24, 8, 16).unwrap();
+        for _ in 0..2 {
+            let result = pty.resize(1024, 512, 8, 16);
+            assert_eq!(size(), (80, 24, 640, 384));
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        }
     }
 
     fn through(events: &mpsc::Receiver<PtyEvent>, suffix: &[u8]) -> u64 {

@@ -4,7 +4,7 @@
 use std::sync::{Arc, OnceLock};
 
 use olo_kit::SharedString;
-use olo_protocol::{PasswordManager, Settings};
+use olo_protocol::{PasswordManager, PowerStatus, Settings};
 use olo_sync::Mutex;
 use serde::Deserialize;
 
@@ -44,7 +44,11 @@ impl Tab {
                     s.security.never_lock_by_itself = Some(!from.security.automatic_locking());
                 }
                 s.screen_saver.lock = from.screen_saver.lock;
-                s.screen_saver.lock_minutes = from.screen_saver.lock_minutes;
+                // (Set only where it differs. Settings from an older Olo can
+                // hold the same delay in other minutes.)
+                if s.screen_saver.lock_delay() != from.screen_saver.lock_delay() {
+                    s.screen_saver.set_lock_delay(from.screen_saver.lock_delay());
+                }
                 s.power.lock_on_display_off = from.power.lock_on_display_off;
                 s.power.lock_when_away_seconds = from.power.lock_when_away_seconds;
             }
@@ -112,13 +116,11 @@ pub fn open_lock_settings(ui: &mut Ui) {
     ui.button("Screen Lock…", |_, _| crate::prefs().handle_args(&["security".into(), "--tab".into(), "Screen Lock".into()]));
 }
 
-/// `battery` is true when this computer has a battery (app_server's
-/// power status reports its charge).
-pub fn ui(ui: &mut Ui, st: &mut State, battery: bool) {
+pub fn ui(ui: &mut Ui, st: &mut State, power: Option<&PowerStatus>) {
     ui.small_notes(true);
     let items = ui.collect(|ui| match st.tab {
         Tab::SignIn => sign_in(ui, st),
-        Tab::ScreenLock => screen_lock(ui, st.sensor.get().copied(), battery),
+        Tab::ScreenLock => screen_lock(ui, st.sensor.get().copied(), power),
         Tab::Manager => password_manager(ui, st),
         Tab::Codes => {
             crate::phone::codes(ui);
@@ -197,7 +199,9 @@ fn sign_in(ui: &mut Ui, st: &mut State) {
     security_keys::ui(ui, &mut st.keys);
 }
 
-fn screen_lock(ui: &mut Ui, sensor: Option<Option<bool>>, battery: bool) {
+fn screen_lock(ui: &mut Ui, sensor: Option<Option<bool>>, status: Option<&PowerStatus>) {
+    // (A computer with a battery reports its charge.)
+    let (battery, on_battery) = status.map_or((false, false), |p| (p.policy.percent.is_some(), p.policy.on_battery));
     let supported = ui.s.security.never_lock_by_itself.is_some();
     let automatic = ui.s.security.automatic_locking();
     ui.ruled_section("Automatic Locking", |ui| {
@@ -221,23 +225,17 @@ fn screen_lock(ui: &mut Ui, sensor: Option<Option<bool>>, battery: bool) {
     ui.ruled_section("Screen Saver", |ui| {
         let runs = saver.enabled && saver.run_minutes > 0;
         let message = if runs {
-            olo_kit::tr!("The screen saver starts after {} of inactivity. It can only lock the screen while it’s running. Both timers start together.", crate::power::minutes_text(saver.run_minutes))
+            olo_kit::tr!("The screen saver starts after {} without use.", crate::power::minutes_text(saver.run_minutes))
         } else {
             olo_kit::words::tr("Turn on the screen saver to use its password lock.").to_owned()
         };
         ui.action_row(message, Button::new("Screen Saver…").on_click(|_, _| crate::prefs().open("screensaver")));
-        ui.enabled_if(automatic && runs, |ui| {
-            ui.check("Password lock", saver.lock, |s, on| s.screen_saver.lock = on);
-            ui.enabled_if(saver.lock, |ui| {
-                crate::screensaver::minutes_slider_from(ui, "lock-minutes", "Lock after", saver.run_minutes.max(1), saver.lock_minutes, |s, v| s.screen_saver.lock_minutes = v)
-            });
-        });
-        // The slider can show the saver start instead of the saved lock time.
+        crate::screensaver::password_lock(ui, on_battery);
         let defaults = olo_protocol::ScreenSaverSettings::default();
-        if automatic && (saver.lock, saver.lock_minutes) != (defaults.lock, defaults.lock_minutes) {
+        if automatic && (saver.lock, saver.lock_delay()) != (defaults.lock, defaults.lock_delay()) {
             ui.section_reset("Screen Saver", move |s| {
                 s.screen_saver.lock = defaults.lock;
-                s.screen_saver.lock_minutes = defaults.lock_minutes;
+                s.screen_saver.set_lock_delay(defaults.lock_delay());
             });
         }
     });

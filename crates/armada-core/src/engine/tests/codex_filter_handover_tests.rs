@@ -276,6 +276,7 @@ impl FilterRig {
                 place: None,
                 about: None,
                 files: Vec::new(),
+                reply_to: None,
             },
         );
         assert!(reply.ok, "human_send failed: {:?}", reply.error);
@@ -304,6 +305,7 @@ impl FilterRig {
                 place: None,
                 about: None,
                 files: Vec::new(),
+                reply_to: None,
             },
         );
         assert!(reply.ok, "peer_send failed: {:?}", reply.error);
@@ -343,7 +345,8 @@ fn first_trigger_starts_fresh_codex_session_preserving_settings_inbox_and_remind
     rig.start_builder(manifest);
     let old_pty = rig.eng.ptys.get("site", "builder").unwrap().pty_id.clone();
 
-    // Seed a standing reminder (pinned) and a queued inbox message before triggering the filter banner.
+    // The first run already received this reminder. If it starts out queued,
+    // the watch can type it while the stand-in draws the draft.
     let reminder_item = rig
         .eng
         .db
@@ -357,12 +360,11 @@ fn first_trigger_starts_fresh_codex_session_preserving_settings_inbox_and_remind
             },
             true,
             InboxKind::Reminder,
-            None,
+            Some(olo_armada_proto::DeliveryRoad::Typed),
             &crate::db::EntryOf::default(),
         )
         .unwrap();
-    // Mark reminder already delivered once in run 1 so it stays pinned as a standing reminder.
-    rig.eng.db.confirm_given(std::slice::from_ref(&reminder_item.id)).unwrap();
+    assert!(reminder_item.delivered_at.is_some());
 
     // Hold run 1 behind a draft while queueing an ordinary message so the message stays
     // queued in SQLite right up to the moment the live Daybreak banner triggers handover.

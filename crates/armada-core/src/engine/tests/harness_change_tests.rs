@@ -3,6 +3,8 @@ use olo_armada_proto::harness_change::{HandoverChoice, HarnessChoice, HarnessEff
 use olo_armada_proto::{ConversationChange, ConversationUnsure};
 use std::path::Path;
 
+mod run_lifecycle;
+
 const RECORDED: &str = "recorded-conversation";
 const REPORTED: &str = "reported-conversation";
 
@@ -138,15 +140,6 @@ fn pause() -> (Box<dyn FnOnce() + Send>, std::sync::mpsc::Receiver<()>, std::syn
 }
 
 const REACHED_WITHIN: Duration = Duration::from_secs(60);
-
-/// A place in the engine a test holds, let go as this ends.
-struct Release<'a>(&'a deliver::AgentHold);
-
-impl Drop for Release<'_> {
-    fn drop(&mut self) {
-        self.0.let_go();
-    }
-}
 
 /// Every change of b-1's record is refused until [`allow_saves`].
 fn refuse_saves(eng: &ArmadaEngine) {
@@ -595,7 +588,7 @@ fn harness_fix1_failed_wait_save_does_not_hold_a_conversation() {
     let stored = eng.db.get_agent("site", "b-1").unwrap();
     let sql = rusqlite::Connection::open(eng.db.path()).unwrap();
     sql.execute_batch("CREATE TRIGGER fail_wait BEFORE UPDATE ON agents WHEN NEW.handle = 'b-1' BEGIN SELECT RAISE(ABORT, 'failed save'); END;").unwrap();
-    let failed = eng.start_after_shared_server(stored, Duration::from_secs(60), &caller, None, &actor);
+    let failed = eng.start_after_shared_server(stored, Duration::from_secs(60), &caller, None, &actor, None);
     sql.execute_batch("DROP TRIGGER fail_wait").unwrap();
     assert!(failed.is_err());
     let resumed = start(&eng, "fork-one");
@@ -922,6 +915,13 @@ fn harness_fix2_branch_timer_cannot_mark_the_replacement_unsure() {
     assert!(now.lineage.unsure.is_none(), "{:?}", now.lineage.unsure);
 }
 
+fn save_held_resume(eng: &ArmadaEngine, agent: &StoredAgent, held: &[crate::conversations::HeldConversation], run: &follow::ReportRun) -> Option<StoredAgent> {
+    let mut read = LookRead::for_pty(agent, &run.pty_id);
+    let now = eng.held_at_turn_end(agent, held, Some((RECORDED, &mut read)), run);
+    read.resume.as_ref()?;
+    eng.save_look(now.unwrap_or_else(|| agent.clone()), &mut read)
+}
+
 #[test]
 fn harness_fix2_retired_pty_cannot_follow_same_conversation() {
     let (eng, dir) = test_engine();
@@ -937,8 +937,8 @@ fn harness_fix2_retired_pty_cannot_follow_same_conversation() {
     let active = run_of(&eng).unwrap();
     assert_ne!(retired.pty_id, active.pty_id);
     assert_eq!(now.lineage.conversation_id.as_deref(), Some(RECORDED));
-    assert!(eng.held_at_turn_end(&now, &held_open(&eng, &[RECORDED]), Some(RECORDED), &retired).is_none());
-    assert!(eng.held_at_turn_end(&now, &held_open(&eng, &[RECORDED]), Some(RECORDED), &active).unwrap().lineage.resume_verified);
+    assert!(save_held_resume(&eng, &now, &held_open(&eng, &[RECORDED]), &retired).is_none());
+    assert!(save_held_resume(&eng, &now, &held_open(&eng, &[RECORDED]), &active).unwrap().lineage.resume_verified);
 }
 
 #[test]
@@ -1843,9 +1843,13 @@ fn probed(answer: &str, script: &str) -> String {
 /// it the one its folder's `hold-too` names, where that is there), and ends once there is an
 /// `end` in its folder.
 fn draws_and_holds() -> String {
+    draws_and_holds_with_probe("exit 2")
+}
+
+fn draws_and_holds_with_probe(answer: &str) -> String {
     let holds = "( while [ ! -f \"$PWD/hold\" ]; do sleep 0.05; done; if [ -f \"$PWD/hold-too\" ]; then exec 4<\"$(cat \"$PWD/hold-too\")\"; fi; exec 3<\"$(cat \"$PWD/hold\")\"; : > \"$PWD/holding\"; exec sleep 3600 ) &";
     let ends = "( while [ ! -f \"$PWD/end\" ]; do sleep 0.05; done; kill 0 ) &";
-    probed("exit 2", &format!("{holds}\n{ends}\n{SHOWS}"))
+    probed(answer, &format!("{holds}\n{ends}\n{SHOWS}"))
 }
 
 /// The stand-in opens `record`, as a harness does the conversation it is in.
@@ -2033,7 +2037,7 @@ fn harness_fix6_a_refused_import_leaves_a_waiting_start() {
     neighbour(&eng, CliKind::Claude, &work);
     assert!(choose(&eng, "fork-one", Some(REPORTED)).ok);
     let caller = CallerContext::operator();
-    let waiting = eng.start_after_shared_server(eng.db.get_agent("site", "b-1").unwrap(), Duration::from_secs(60), &caller, None, &eng.actor_of(&caller, None));
+    let waiting = eng.start_after_shared_server(eng.db.get_agent("site", "b-1").unwrap(), Duration::from_secs(60), &caller, None, &eng.actor_of(&caller, None), None);
     assert!(waiting.is_ok(), "{waiting:?}");
     let waits = || {
         let now = eng.db.get_agent("site", "b-1").unwrap();
@@ -2050,14 +2054,13 @@ fn harness_fix6_a_refused_import_leaves_a_waiting_start() {
 
 #[test]
 fn harness_fix6_the_watch_records_a_conversation_no_other_agent_has() {
-    let mut outcomes = Vec::new();
-    // Codex, as its run begins, its conversation chosen for fork-one meanwhile. Antigravity,
-    // at a turn's end past its first moments, while an import for fork-one copies it. And
-    // Antigravity's own, found then, no one else in it.
-    for (cli, taken) in [(CliKind::Codex, true), (CliKind::Antigravity, true), (CliKind::Antigravity, false)] {
+    // Codex discovers the rollout after another agent chooses it or reserves it for import.
+    // Antigravity checks for an import at the end of its turn.
+    for (cli, taken, reserved) in [(CliKind::Codex, true, false), (CliKind::Codex, true, true), (CliKind::Antigravity, true, true), (CliKind::Antigravity, false, false)] {
         let (eng, dir) = test_engine();
         let _stop = StopFixture(&eng);
-        let work = with_fake_claude(&eng, &dir, &draws_and_holds(), Default::default(), vec![]);
+        let script = if cli == CliKind::Codex && reserved { draws_and_holds_with_probe("echo 'codex-cli 0.174.0'; exit 0") } else { draws_and_holds() };
+        let work = with_fake_claude(&eng, &dir, &script, Default::default(), vec![]);
         eng.agy_auth.override_cli(cli, dir.join("fake-claude"));
         eng.db.update_agent("site", "b-1", |agent| agent.manifest.cli = cli).unwrap();
         neighbour(&eng, cli, &work);
@@ -2067,22 +2070,36 @@ fn harness_fix6_the_watch_records_a_conversation_no_other_agent_has() {
         assert!(started.ok, "{started:?}");
         until("its prompt is seen", 30, &|| state_of(&eng) == AgentState::Idle);
         let store = eng.store_of(&eng.db.get_agent("site", "b-1").unwrap().manifest);
-        let mut importing = None;
+        let _importing = reserved.then(|| eng.claim_conversation(&mut eng.lock_conversation_starts(), cli, REPORTED, ("site".into(), "fork-one".into())));
         let record = if cli == CliKind::Codex {
             let path = store.codex_sessions().join(format!("2026/12/23/rollout-2026-12-23T00-00-00-{REPORTED}.jsonl"));
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, format!("{}\n", serde_json::json!({"type":"session_meta","payload":{"id":REPORTED,"cwd":work}}))).unwrap();
-            let chosen = choose(&eng, "fork-one", Some(REPORTED));
-            assert!(chosen.ok, "{chosen:?}");
+            if reserved {
+                assert!(eng.db.get_agent("site", "b-1").unwrap().lineage.started_with.unwrap().codex_hooks);
+                let report = serde_json::json!({"hook_event_name":"SessionStart","source":"startup","session_id":REPORTED,"transcript_path":path});
+                hooked(&eng, &agent_caller(&eng, "site", "b-1"), cli, report);
+                assert!(eng.db.get_agent("site", "b-1").unwrap().lineage.conversation_id.is_none());
+            } else {
+                let chosen = choose(&eng, "fork-one", Some(REPORTED));
+                assert!(chosen.ok, "{chosen:?}");
+            }
             path
         } else {
             // (Past its first moments, when it is looked for at each look.)
             eng.with_run(&("site".to_owned(), "b-1".to_owned()), |marks| marks.since = marks.since.checked_sub(CONVERSATION_LOOKED_FOR_AT_START).unwrap());
             agy_record(&eng, &dir, &work, REPORTED, false);
-            importing = taken.then(|| eng.claim_conversation(&mut eng.lock_conversation_starts(), cli, REPORTED, ("site".into(), "fork-one".into())));
             store.agy().join("presence").join(format!("{REPORTED}.lock"))
         };
-        holds(&work, &record);
+        if cli == CliKind::Codex {
+            // Wait for the watch to discover the open rollout, even if the hook already declined it.
+            eng.found_hold.hold(("site".into(), "b-1".into()));
+            let _held = Release(&eng.found_hold);
+            holds(&work, &record);
+            assert!(eng.found_hold.reached(60));
+        } else {
+            holds(&work, &record);
+        }
         show(&work, 1, working);
         until("its turn is under way", 30, &|| state_of(&eng) == AgentState::Working);
         show(&work, 2, at_rest);
@@ -2090,10 +2107,9 @@ fn harness_fix6_the_watch_records_a_conversation_no_other_agent_has() {
         let recorded = eng.db.get_agent("site", "b-1").unwrap().lineage.conversation_id;
         let unrecorded = events_of(&eng, EventKind::DaemonNotice).into_iter().find(|event| event.handle.as_deref() == Some("b-1") && event.payload["conversation_unsure"] == true);
         let whose = unrecorded.is_some_and(|event| event.payload["why"].as_str().unwrap().contains("site/fork-one"));
-        outcomes.push((cli, recorded, whose));
-        drop(importing);
+        assert_eq!(recorded.as_deref(), (!taken).then_some(REPORTED), "{cli:?}, reserved {reserved}");
+        assert_eq!(whose, taken, "{cli:?}, reserved {reserved}");
     }
-    assert_eq!(outcomes, [(CliKind::Codex, None, true), (CliKind::Antigravity, None, true), (CliKind::Antigravity, Some(REPORTED.to_owned()), false)]);
 }
 
 #[test]
@@ -2164,13 +2180,13 @@ fn harness_fix6_an_ended_runs_resume_is_not_called_unproven() {
             let eng = &*eng;
             let look = scope.spawn(move || {
                 crate::engine::follow::BEFORE_UNPROVEN_TOLD.with(|hook| *hook.borrow_mut() = Some(telling));
-                eng.held_at_turn_end(&agent, &[], Some(RECORDED), run.as_ref().unwrap());
+                save_held_resume(eng, &agent, &[], run.as_ref().unwrap())
             });
             arrival.recv_timeout(REACHED_WITHIN).unwrap();
             stop(eng, "b-1");
             assert!(start(eng, "b-1").ok);
             release.send(()).unwrap();
-            look.join().unwrap();
+            assert!(look.join().unwrap().is_none());
         });
         outcomes.push(("replaced as it was told", unproven(&eng)));
     }
@@ -2570,7 +2586,7 @@ fn harness_fix7_an_import_that_fails_leaves_a_waiting_start() {
     claude_record(&eng, &work, RECORDED);
     current(&eng, RECORDED);
     let caller = CallerContext::operator();
-    let waiting = eng.start_after_shared_server(eng.db.get_agent("site", "b-1").unwrap(), Duration::from_secs(60), &caller, None, &eng.actor_of(&caller, None));
+    let waiting = eng.start_after_shared_server(eng.db.get_agent("site", "b-1").unwrap(), Duration::from_secs(60), &caller, None, &eng.actor_of(&caller, None), None);
     assert!(waiting.is_ok(), "{waiting:?}");
     let waits = || {
         let now = eng.db.get_agent("site", "b-1").unwrap();
@@ -2646,7 +2662,7 @@ fn harness_fix7_a_run_that_ended_is_not_said_to_hold_nothing() {
         let (agent, run) = (eng.db.get_agent("site", "b-1").unwrap(), run_of(&eng));
         let ending = Arc::clone(&eng);
         crate::engine::follow::BEFORE_UNPROVEN_TOLD.with(|hook| *hook.borrow_mut() = Some(Box::new(move || ends_by_itself(&ending))));
-        eng.held_at_turn_end(&agent, &[], Some(RECORDED), run.as_ref().unwrap());
+        save_held_resume(&eng, &agent, &[], run.as_ref().unwrap());
         outcomes.push(("as it was told", unproven(&eng)));
     }
     assert_eq!(outcomes, [("as what it held was read", 0), ("as it was told", 0)]);
@@ -3209,7 +3225,7 @@ fn harness_fix8_a_waiting_start_ends_in_the_save_that_takes_its_place() {
         claude_record(&eng, &work, REPORTED);
         current(&eng, RECORDED);
         let caller = CallerContext::operator();
-        let waiting = eng.start_after_shared_server(eng.db.get_agent("site", "b-1").unwrap(), Duration::from_secs(60), &caller, None, &eng.actor_of(&caller, None));
+        let waiting = eng.start_after_shared_server(eng.db.get_agent("site", "b-1").unwrap(), Duration::from_secs(60), &caller, None, &eng.actor_of(&caller, None), None);
         assert!(waiting.is_ok(), "{waiting:?}");
         let ask = || if how == "imported" { import(&eng, "b-1", &work) } else { choose(&eng, "b-1", Some(REPORTED)) };
         refuse_saves(&eng);
@@ -3601,9 +3617,9 @@ fn harness_fix9_a_runs_end_leaves_a_branchs_other_half_its_turn() {
             })
         };
         probed.recv_timeout(REACHED_WITHIN).unwrap();
-        let ended = eng.ptys.get("site", "b-1").unwrap().pty_id.clone();
+        let ended = eng.ptys.get("site", "b-1").unwrap();
         ends_by_itself(&eng);
-        eng.run_ended("site", "b-1", &ended);
+        eng.run_ended(&ended);
         go_on.send(()).unwrap();
         left.join().unwrap();
     });
@@ -4583,7 +4599,9 @@ fn harness_fix12_a_turn_is_read_on_once_its_rollout_can_be_looked_at_again() {
     readable(record.parent().unwrap(), true);
     let meanwhile = state_of(&eng);
     tell(&record, &turn[1..]);
-    until("its turn's end is told", 30, &|| state_of(&eng) == AgentState::Idle);
+    // The watch saves Idle before it appends the event with the final words.
+    until("its turn's end is told", 30, &|| !words_told(&eng).is_empty());
+    assert_eq!(state_of(&eng), AgentState::Idle);
     assert_eq!((meanwhile, words_told(&eng)), (AgentState::Working, vec!["Its own words.".to_owned()]));
 }
 

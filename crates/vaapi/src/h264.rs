@@ -301,6 +301,11 @@ impl H264 {
         self.since_key = 0;
     }
 
+    /// The last picture encoded again, as it is in the input surface.
+    pub fn again(&mut self) -> Result<(Vec<u8>, bool), String> {
+        if self.frame == 0 { Err("no picture yet".into()) } else { self.encode_input() }
+    }
+
     /// The input surface, filled, encoded.
     fn encode_input(&mut self) -> Result<(Vec<u8>, bool), String> {
         let key = self.since_key == 0 || self.since_key >= self.gop;

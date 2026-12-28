@@ -5,12 +5,8 @@
 //! Linux of its machine, whatever is installed there), whatever computer
 //! the app itself is built for.
 //!
-//! Each is one `cargo build` of that package for its target, in a
-//! folder of its own under the target folder (shared by every profile:
-//! the helper is the same for a dev build of the app and a release
-//! one), linked by the toolchain's own linker. The targets are in
-//! `rust-toolchain.toml`, so rustup has them. A failed build for either
-//! target stops the app's build.
+//! Cargo builds the helper with the toolchain's linker for the targets
+//! in `rust-toolchain.toml`. A failed build stops the app's build.
 //!
 //! The helper's own link over UDP (its `quic` feature) brings TLS,
 //! whose ciphers are C, and keeping files in step (`sync`) brings zstd,
@@ -62,12 +58,8 @@ fn main() {
         println!("cargo:rerun-if-changed={}", root.join(changed).display());
     }
     println!("cargo:rerun-if-env-changed=OLO_REX_LINK_SKIP");
-    println!("cargo:rerun-if-env-changed=OLO_RELEASE_TAG");
     println!("cargo:rerun-if-env-changed=OLO_RELEASE_VERSION");
-    // (OUT_DIR is under TARGET/PROFILE/build, however cargo lays that
-    // folder out: the helper's own folder is beside the profiles'.)
-    let profile = out.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "build")).and_then(Path::parent).unwrap_or(&out);
-    let target = profile.parent().unwrap_or(profile).join("rex-link");
+    let target = carried::target_dir(&out, "rex-link");
     let skip = std::env::var_os("OLO_REX_LINK_SKIP").is_some();
     let zig = !skip && Command::new("zig").arg("version").output().is_ok_and(|o| o.status.success());
     if !zig && !skip {
@@ -91,37 +83,6 @@ fn main() {
     println!("cargo:rustc-env=OLO_REX_LINK_SYNC={}", u8::from(zig));
 }
 
-/// zig as the C compiler and the archiver for the host's machine: cc's
-/// own `--target=` is dropped (zig doesn't take the target as Rust
-/// names it), and zig's checks for undefined behaviour are left out
-/// (their handlers aren't linked: `__ubsan_handle_*` undefined
-/// otherwise).
-///
-/// They are kept in `dir`, the folder of the build they are for, and not in this
-/// script's own: the script is run once for a build and once for a check (`cargo
-/// clippy`), each with a folder of its own, and the compiler's path is part of what
-/// cargo makes the C again for. Named by this script's folder, the C and everything
-/// over it were built again each time a check followed a build or a build a check, and
-/// what one run carried was not what the other left on disk.
-fn wrappers(dir: &Path, triple: &str) -> std::io::Result<(PathBuf, PathBuf)> {
-    use std::os::unix::fs::PermissionsExt;
-    let zig_target = triple.replace("-unknown", "");
-    let (cc, ar) = (dir.join(format!("zcc-{zig_target}")), dir.join(format!("zar-{zig_target}")));
-    let script = format!("#!/bin/sh\nfor a in \"$@\"; do shift; case \"$a\" in --target=*) ;; *) set -- \"$@\" \"$a\";; esac; done\nexec zig cc -target {zig_target} -fno-sanitize=undefined \"$@\"\n");
-    std::fs::create_dir_all(dir)?;
-    for (file, text) in [(&cc, script.as_str()), (&ar, "#!/bin/sh\nexec zig ar \"$@\"\n")] {
-        // (Left alone where it is there: another run of this script may be using it.)
-        if std::fs::read_to_string(file).is_ok_and(|there| there == text) {
-            continue;
-        }
-        let new = file.with_extension(format!("{}.new", std::process::id()));
-        std::fs::write(&new, text)?;
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
-        std::fs::rename(&new, file)?;
-    }
-    Ok((cc, ar))
-}
-
 /// `zig_home`: where Zig keeps its caches (`carried::zig_home`).
 fn build(root: &Path, target: &Path, triple: &str, quic: bool, zig_home: Option<&Path>) -> Vec<u8> {
     let mut cargo = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
@@ -132,53 +93,10 @@ fn build(root: &Path, target: &Path, triple: &str, quic: bool, zig_home: Option<
     // (The agents service, `agents`, is in every build: all Rust, it
     // needs no C compiler for the host's machine. `move` has it.)
     cargo.args(["--features", if quic { "quic,sync,move,screens" } else { "agents" }]);
-    // (What this build was told is not for that one: its flags, its
-    // target folder, the profile it is built in.)
-    for (name, _) in std::env::vars() {
-        if name == "RUSTFLAGS"
-            || name == "CARGO_TARGET_DIR"
-            || name == "CC"
-            || name == "CFLAGS"
-            || name == "AR"
-            || name == "CARGO_BUILD_TARGET"
-            // (Nor what `cargo clippy` runs the compiler through: under it this was
-            // another build of the same sources.)
-            || name == "RUSTC_WORKSPACE_WRAPPER"
-            || name == "CLIPPY_ARGS"
-            || name == "CLIPPY_CONF_DIR"
-            || name.starts_with("CARGO_PROFILE_")
-            || name.starts_with("CARGO_CFG_")
-            || name.starts_with("CARGO_FEATURE_")
-        {
-            cargo.env_remove(name);
-        }
+    carried::configure(&mut cargo, root, "olo-rex-link", triple, zig_home, quic.then_some(target));
+    cargo.env("CARGO_RESOLVER_FEATURE_UNIFICATION", "selected").env("CARGO_PROFILE_RELEASE_DEBUG", "0").env("CARGO_PROFILE_RELEASE_STRIP", "symbols").env("CARGO_PROFILE_RELEASE_PANIC", "abort");
+    if !carried::in_development() {
+        cargo.env("CARGO_PROFILE_RELEASE_LTO", "fat").env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1");
     }
-    // (No path of this computer goes to a host in it: the folders its
-    // sources are read from are named as anybody's would be, which
-    // also makes the same helper of the same sources wherever they
-    // are checked out.)
-    let mut flags = vec!["-Clinker=rust-lld".to_owned(), format!("--remap-path-prefix={}=/olo", root.display())];
-    for (var, named) in [("HOME", "/home"), ("CARGO_HOME", "/cargo"), ("RUSTUP_HOME", "/rustup")] {
-        if let Some(dir) = std::env::var_os(var).filter(|dir| !dir.is_empty()) {
-            flags.push(format!("--remap-path-prefix={}={named}", Path::new(&dir).display()));
-        }
-    }
-    if quic {
-        let (cc, ar) = wrappers(target, triple).unwrap_or_else(|e| panic!("couldn't prepare Zig for olo-rex-link on {triple}: {e}"));
-        carried::zig_caches(&mut cargo, zig_home, "olo-rex-link", &triple.replace("-unknown", "")).unwrap_or_else(|e| panic!("couldn't prepare Zig for olo-rex-link on {triple}: {e}"));
-        let under = triple.replace('-', "_");
-        // (And no path of this computer in what the C compiler writes.)
-        cargo.env(format!("CC_{under}"), cc).env(format!("AR_{under}"), ar).env(format!("CFLAGS_{under}"), format!("-ffile-prefix-map={}=/olo", root.display()));
-    }
-    cargo
-        // (This workspace unifies features across all its packages:
-        // the helper takes only its own.)
-        .env("CARGO_RESOLVER_FEATURE_UNIFICATION", "selected")
-        .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))
-        .env("CARGO_PROFILE_RELEASE_DEBUG", "0")
-        .env("CARGO_PROFILE_RELEASE_STRIP", "symbols")
-        .env("CARGO_PROFILE_RELEASE_PANIC", "abort")
-        .env("CARGO_PROFILE_RELEASE_LTO", "fat")
-        .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1");
     carried::build(&mut cargo, "olo-rex-link", triple, &target.join(triple).join("release/olo-rex-link"))
 }

@@ -28,6 +28,8 @@ mod split;
 
 /// In a buffer's recipe, the temporary pool or params object.
 const TEMP: u32 = u32::MAX;
+const SHORTCUT_MANAGER: &str = "zwp_keyboard_shortcuts_inhibit_manager_v1";
+const SHORTCUT_INHIBITOR: &str = "zwp_keyboard_shortcuts_inhibitor_v1";
 /// The hello on a connection to app_server, and its answer (with pids).
 pub const HELLO: &[u8; 4] = b"TBPX";
 pub const HELLO_LEN: usize = 16;
@@ -127,6 +129,12 @@ enum Extra {
     PointerShape {
         seat: Parent,
     },
+    /// The program can release the seat and keep the inhibitor. Only
+    /// the app_server that sent `active` has granted it the keyboard.
+    ShortcutInhibitor {
+        seat: Parent,
+        active: bool,
+    },
     Token {
         done: bool,
     },
@@ -179,6 +187,27 @@ impl Obj {
     fn live(&self) -> bool {
         !self.zombie && !self.destroyed && !self.unsent && !self.left
     }
+
+    fn binding(&self, id: u32) -> Parent {
+        Parent { id, seq: self.seq, iface: self.iface, version: self.version, global: self.global }
+    }
+
+    /// A side can lack the manager the program knows from its main
+    /// connection. Keep the bind and its inhibitors for the next screen.
+    /// The inhibitor can outlive its manager, so use its saved binding.
+    fn waiting_for_shortcuts(&self, globals: &[Global]) -> bool {
+        let global = match self.iface.name {
+            SHORTCUT_MANAGER => self.global,
+            SHORTCUT_INHIBITOR => self.parent.and_then(|p| p.global),
+            _ => return false,
+        };
+        globals.iter().any(|g| Some(g.name) == global && g.up.is_none())
+    }
+
+    fn end_inhibition(&mut self, id: u32) -> Option<Msg> {
+        let Extra::ShortcutInhibitor { active, .. } = &mut self.x else { return None };
+        std::mem::take(active).then(|| Msg::new(id, event(self.iface, "inactive"), vec![]))
+    }
 }
 
 #[derive(Clone)]
@@ -186,7 +215,10 @@ struct Global {
     /// The name the program knows it by.
     name: u32,
     iface: &'static Interface,
+    /// Minimum version for a replacement. A side keeps the version from the split.
     version: u32,
+    /// Highest version we can bind on this app_server, including during replay.
+    up_version: u32,
     /// Its name on the app_server we're connected to.
     up: Option<u32>,
 }
@@ -490,6 +522,10 @@ impl Client {
         let Some(obj) = self.objs.get(&msg.id) else { return };
         let iface = obj.iface;
         let desc = &iface.requests[msg.op as usize];
+        if desc.is_destructor && self.side.is_some() && obj.waiting_for_shortcuts(&self.globals) {
+            self.forget(msg.id, true);
+            return;
+        }
         let mut doomed = obj.zombie;
         for (i, t) in desc.signature.iter().enumerate() {
             if let ArgumentType::Object(null) = t {
@@ -526,7 +562,7 @@ impl Client {
             return;
         }
         if let Some(new) = new {
-            let parent = self.objs.get(&msg.id).map(|p| Parent { id: msg.id, seq: p.seq, iface: p.iface, version: p.version, global: p.global });
+            let parent = self.objs.get(&msg.id).map(|p| p.binding(msg.id));
             if let Some(o) = self.objs.get_mut(&new) {
                 o.create = msg.dup().ok().map(|mut m| {
                     // `record` translated `wl_registry.bind`'s global name to
@@ -539,6 +575,9 @@ impl Client {
                     m
                 });
                 o.parent = parent;
+                if self.side.is_some() && o.waiting_for_shortcuts(&self.globals) {
+                    return;
+                }
             }
         }
         // The scale held for a surface this shows is the program's now.
@@ -607,6 +646,11 @@ impl Client {
                 "xdg_activation_token_v1" => Extra::Token { done: false },
                 "wl_buffer" => self.buffer_recipe(msg),
                 "wp_cursor_shape_device_v1" if name == "get_pointer" => self.objs.get(&msg.uint(1)).and_then(|pointer| pointer.parent).map_or(Extra::None, |seat| Extra::PointerShape { seat }),
+                SHORTCUT_INHIBITOR => {
+                    let seat = msg.uint(2);
+                    let Some(o) = self.objs.get(&seat).filter(|o| o.iface.name == "wl_seat") else { return false };
+                    Extra::ShortcutInhibitor { seat: o.binding(seat), active: false }
+                }
                 _ => Extra::None,
             };
             self.objs.get_mut(&new).unwrap().x = x;
@@ -618,10 +662,10 @@ impl Client {
                     o.global = Some(msg.uint(0));
                 }
                 let Some(g) = self.globals.iter().find(|g| g.name == msg.uint(0)) else { return false };
-                if g.iface.name.as_bytes() != msg.str(1) || msg.uint(2) > g.version {
+                if g.iface.name.as_bytes() != msg.str(1) || msg.uint(2) > g.up_version {
                     return false;
                 }
-                let Some(up) = g.up else { return false };
+                let Some(up) = g.up else { return self.side.is_some() && g.iface.name == SHORTCUT_MANAGER };
                 msg.args[0] = Arg::Uint(up);
             }
             ("wl_surface", _) => {
@@ -681,9 +725,14 @@ impl Client {
                 }
             }
             ("wl_shm_pool", "resize") => {
-                if let Some(Extra::Pool { size }) = self.objs.get_mut(&msg.id).map(|o| &mut o.x) {
-                    *size = msg.int(0);
+                let new_size = msg.int(0);
+                let Some(Extra::Pool { size }) = self.objs.get_mut(&msg.id).map(|o| &mut o.x) else { return true };
+                if new_size <= 0 || new_size < *size {
+                    // Let app_server report the protocol error. Keep the
+                    // previous size for replaying the pool and its buffers.
+                    return true;
                 }
+                *size = new_size;
             }
             ("zwp_linux_buffer_params_v1", "add") => {
                 if let (Ok(m), Some(Extra::Params { adds, .. })) = (msg.dup(), self.objs.get_mut(&msg.id).map(|o| &mut o.x)) {
@@ -893,8 +942,7 @@ impl Client {
         }
     }
 
-    /// The program destroyed a zombie, which app_server never had: answer
-    /// for it.
+    /// The program destroyed an object app_server never had. Answer for it.
     fn forget(&mut self, id: u32, by_client: bool) {
         self.unlink(id);
         self.held.remove(&id);
@@ -930,6 +978,7 @@ impl Client {
             "xdg_popup" => Some(ev("popup_done", vec![])),
             "wl_data_source" | "zwp_primary_selection_source_v1" | "ext_data_control_source_v1" | "zwlr_data_control_source_v1" => Some(ev("cancelled", vec![])),
             "zwp_locked_pointer_v1" => Some(ev("unlocked", vec![])),
+            SHORTCUT_INHIBITOR => o.end_inhibition(id),
             // A lease is the old app_server's; tablets, tools and pads come
             // again (announced anew) from the next.
             "wp_drm_lease_v1" => Some(ev("finished", vec![])),
@@ -1192,7 +1241,7 @@ impl Client {
                     Some(g) => g.name,
                     None => {
                         let name = self.global_name(up);
-                        self.globals.push(Global { name, iface: known, version, up: Some(up) });
+                        self.globals.push(Global { name, iface: known, version, up_version: version, up: Some(up) });
                         name
                     }
                 };
@@ -1279,6 +1328,11 @@ impl Client {
             ("xdg_activation_token_v1", "done") => {
                 if let Some(Extra::Token { done }) = self.objs.get_mut(&msg.id).map(|o| &mut o.x) {
                     *done = true;
+                }
+            }
+            (SHORTCUT_INHIBITOR, "active" | "inactive") => {
+                if let Some(Extra::ShortcutInhibitor { active, .. }) = self.objs.get_mut(&msg.id).map(|o| &mut o.x) {
+                    *active = name == "active";
                 }
             }
             ("wl_seat", "capabilities") => self.seat_capabilities(msg.id, msg.uint(0)),
@@ -1482,7 +1536,12 @@ impl Client {
             o.left = false;
         }
         if replaying {
-            // Lost mid-replay: the program was already told.
+            // The program already heard what ended on the old screen.
+            // The new one can grant the keyboard before replay finishes.
+            let ended: Vec<_> = self.objs.iter_mut().filter_map(|(&id, o)| o.end_inhibition(id)).collect();
+            for msg in ended {
+                self.send_down(msg);
+            }
             return true;
         }
         // Input leaves, and what was said of it was that app_server's.
@@ -1565,7 +1624,11 @@ impl Client {
                 // The keyboard was the program's own only with that
                 // app_server. The next one says `active` if it is again,
                 // and nothing at all where the person refuses.
-                "zwp_keyboard_shortcuts_inhibitor_v1" => self.send_down(Msg::new(id, event(iface, "inactive"), vec![])),
+                SHORTCUT_INHIBITOR => {
+                    if let Some(msg) = o.end_inhibition(id) {
+                        self.send_down(msg);
+                    }
+                }
                 _ if id >= SERVER_START => self.zombify(id),
                 _ => {}
             }
@@ -1634,8 +1697,10 @@ impl Client {
         // Match surviving globals in their previous upstream order (not client
         // name order, which can invert after a hotplug + restart when a new
         // monitor reuses a lower client name than a surviving one).
-        let mut olds: Vec<usize> = (0..self.globals.len()).filter(|&i| self.globals[i].up.is_some()).collect();
-        olds.sort_by_key(|&i| (self.globals[i].up.unwrap(), self.globals[i].name));
+        // A side keeps the names the main connection advertised at the
+        // split. Match what its last screen lacked after the survivors.
+        let mut olds: Vec<usize> = (0..self.globals.len()).filter(|&i| self.side.is_some() || self.globals[i].up.is_some()).collect();
+        olds.sort_by_key(|&i| (self.globals[i].up.is_none(), self.globals[i].up, self.globals[i].name));
         for g in &mut self.globals {
             g.up = None;
         }
@@ -1651,7 +1716,10 @@ impl Client {
                 Some(at) => {
                     let i = olds.remove(at);
                     self.globals[i].up = Some(up);
-                    self.globals[i].version = version;
+                    self.globals[i].up_version = version;
+                    if self.side.is_none() {
+                        self.globals[i].version = version;
+                    }
                 }
                 None => added.push((up, iface, version)),
             }
@@ -1672,7 +1740,7 @@ impl Client {
         }
         for (up, iface, version) in added {
             let name = self.global_name(up);
-            self.globals.push(Global { name, iface, version, up: Some(up) });
+            self.globals.push(Global { name, iface, version, up_version: version, up: Some(up) });
             for &r in &registries {
                 self.send_down(Msg::new(r, event(reg, "global"), vec![Arg::Uint(name), Arg::Str(Some(iface.name.as_bytes().to_vec())), Arg::Uint(version)]));
             }
@@ -1785,7 +1853,7 @@ impl Client {
         if caps & TOUCH == 0 {
             return;
         }
-        let (now, still): (Vec<(u32, u32)>, Vec<(u32, u32)>) = std::mem::take(&mut self.waiting_touch).into_iter().partition(|&(_, s)| s == seat);
+        let (now, still) = std::mem::take(&mut self.waiting_touch).into_iter().partition(|&(_, s)| s == seat);
         self.waiting_touch = still;
         for (id, _) in now {
             let Some(o) = self.objs.get_mut(&id) else { continue };
@@ -1815,6 +1883,9 @@ impl Client {
     /// Make one object again (or give up on it).
     fn replay_create(&mut self, id: u32) {
         let o = &self.objs[&id];
+        if self.side.is_some() && o.waiting_for_shortcuts(&self.globals) {
+            return;
+        }
         let (mut recipe, parent): (Vec<Msg>, Option<Parent>) = match (&o.x, &o.create) {
             (Extra::Buffer { recipe, via, .. }, _) if !recipe.is_empty() => (recipe.iter().filter_map(|m| m.dup().ok()).collect(), via.or(o.parent)),
             (_, Some(create)) => (create.dup().into_iter().collect(), o.parent),
@@ -1862,6 +1933,12 @@ impl Client {
         {
             // The recipe's pool or params, freed by its last step.
             self.temps.insert(t, (iface, Temp::Other));
+        }
+        if let Extra::ShortcutInhibitor { seat, .. } = self.objs[&id].x {
+            let Some(seat_id) = self.replay_parent(seat, &mut before, &mut after, &mut temps) else {
+                return self.abandon_recipe(id, first_temp);
+            };
+            recipe[0].args[2] = Arg::Object(seat_id);
         }
         if let Some(seat) = shape_seat {
             let Some(seat_id) = self.replay_parent(seat, &mut before, &mut after, &mut temps) else {
@@ -1934,7 +2011,7 @@ impl Client {
         if let Some(iface) = iface {
             if iface.name == "wl_registry" {
                 let g = self.globals.iter().find(|g| g.name == m.uint(0))?;
-                if g.iface.name.as_bytes() != m.str(1) || m.uint(2) > g.version {
+                if g.iface.name.as_bytes() != m.str(1) || m.uint(2) > g.up_version {
                     return None;
                 }
                 m.args[0] = Arg::Uint(g.up?);
@@ -2670,6 +2747,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_shm_pool_replays_only_its_last_valid_size() {
+        for bad in [0, -1, 6144] {
+            let (client, down, up, disp, reg) = setup_live_with_registry();
+            let mut p = Input { client, down, up, kinds: HashMap::from([(1, disp), (2, reg)]), heard: Vec::new() };
+            p.bind(b"wl_shm", 1, 3);
+            let (fd, _) = UnixStream::pair().unwrap();
+            p.program(vec![p.req(3, "create_pool", vec![Arg::NewId(4), Arg::Fd(fd.into()), Arg::Int(4096)])]);
+            p.program(vec![
+                p.req(4, "resize", vec![Arg::Int(8192)]),
+                p.req(4, "resize", vec![Arg::Int(bad)]),
+                p.req(4, "create_buffer", vec![Arg::NewId(5), Arg::Int(4096), Arg::Int(1), Arg::Int(1), Arg::Int(4), Arg::Uint(1)]),
+            ]);
+            let pool = p.kinds[&4];
+            let resizes = |msgs: &[Msg]| msgs.iter().filter(|m| m.id == 4 && m.op == request(pool, "resize")).map(|m| m.int(0)).collect::<Vec<_>>();
+            p.client.up.as_mut().unwrap().flush().unwrap();
+            let live = drain_messages(&mut p.up, |id| p.kinds[&id]);
+            assert_eq!(resizes(&live), [8192, bad]);
+
+            // Restart before the client hears the error. The buffer gets
+            // a temporary pool of its own when the proxy recreates it.
+            let mut next = restart_with_globals(&mut p.client, 102, disp, reg, &[(3, b"wl_shm", 1)]);
+            let replay = drain_messages(&mut next, |id| p.kinds.get(&id).copied().unwrap_or(pool));
+            let sizes = replay.iter().filter(|m| m.id == 3 && m.op == request(p.kinds[&3], "create_pool")).map(|m| m.int(2)).collect::<Vec<_>>();
+            assert_eq!((sizes, resizes(&replay)), (vec![4096, 8192], vec![8192]));
+        }
+    }
+
     /// When app_server goes away, the program hears its input leave only
     /// surfaces it still has. A surface it destroyed while focused gets
     /// no leave from app_server, and once its delete_id has come,
@@ -2730,13 +2835,16 @@ mod tests {
     /// are asked again.) The window went on taking Olo's keys for its own.
     #[test]
     fn keyboard_capture_ends_with_the_app_server_that_gave_it() {
-        let mut p = Input::new();
-        p.bind(b"zwp_keyboard_shortcuts_inhibit_manager_v1", 1, 7);
-        p.program(vec![p.make("create_surface", 8)]);
-        p.program(vec![p.req(7, "inhibit_shortcuts", vec![Arg::NewId(9), Arg::Object(8), Arg::Object(4)])]);
-        p.server(vec![p.ev(9, "active", vec![])]);
-        let told: Vec<u16> = p.restart().iter().filter(|m| m.id == 9).map(|m| m.op).collect();
-        assert_eq!(told, [event(p.kinds[&9], "inactive")]);
+        for phase in [Phase::Live, Phase::Configure] {
+            let mut p = Input::new();
+            p.bind(b"zwp_keyboard_shortcuts_inhibit_manager_v1", 1, 7);
+            p.program(vec![p.make("create_surface", 8)]);
+            p.program(vec![p.req(7, "inhibit_shortcuts", vec![Arg::NewId(9), Arg::Object(8), Arg::Object(4)])]);
+            p.client.phase = phase;
+            p.server(vec![p.ev(9, "active", vec![])]);
+            let told: Vec<u16> = p.restart().iter().filter(|m| m.id == 9).map(|m| m.op).collect();
+            assert_eq!(told, [event(p.kinds[&9], "inactive")]);
+        }
     }
 
     /// When app_server goes away, only a device the program still has

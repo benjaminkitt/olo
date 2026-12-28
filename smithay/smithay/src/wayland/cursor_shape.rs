@@ -124,7 +124,7 @@ use wayland_server::{Dispatch, DisplayHandle, backend::GlobalId};
 
 use crate::input::SeatHandler;
 use crate::input::WeakSeat;
-use crate::input::pointer::{CursorIcon, CursorImageStatus, PointerHandle};
+use crate::input::pointer::{CursorIcon, CursorImageStatus, PointerHandle, PointerRc};
 use crate::input::tablet::TabletSeatHandler;
 use crate::utils::Serial;
 use crate::wayland::seat::{WaylandFocus, pointer::allow_setting_cursor};
@@ -195,27 +195,21 @@ where
                 cursor_shape_device,
                 pointer,
             } => {
-                let handle = match PointerHandle::from_resource(&pointer) {
-                    Some(handle) => handle,
-                    None => return,
-                };
-
-                let Some(seat) = state
-                    .seat_state()
-                    .seats
-                    .iter()
-                    .find(|seat| seat.get_pointer().map(|h| h == handle).unwrap_or(false))
-                    .cloned()
-                else {
-                    return;
-                };
-
-                data_init.init(
-                    cursor_shape_device,
-                    CursorShapeDeviceUserData(CursorShapeDeviceUserDataInner::Pointer {
+                // A seat can lose its pointer before this request arrives.
+                // Even an inert wl_pointer needs a device the client can destroy.
+                let device = PointerHandle::<D>::from_resource(&pointer).and_then(|handle| {
+                    let seat = state
+                        .seat_state()
+                        .seats
+                        .iter()
+                        .find(|seat| seat.get_pointer().as_ref() == Some(&handle))?;
+                    Some(CursorShapeDeviceUserDataInner::Pointer {
                         seat: seat.downgrade(),
-                    }),
-                );
+                        pointer: std::sync::Arc::downgrade(&handle.arc),
+                    })
+                });
+                let data = device.unwrap_or(CursorShapeDeviceUserDataInner::Inert);
+                data_init.init(cursor_shape_device, CursorShapeDeviceUserData(data));
             }
             ManagerRequest::GetTabletToolV2 {
                 cursor_shape_device,
@@ -240,8 +234,12 @@ pub struct CursorShapeDeviceUserData<D: SeatHandler>(CursorShapeDeviceUserDataIn
 
 #[derive(Debug, Clone)]
 pub(crate) enum CursorShapeDeviceUserDataInner<D: SeatHandler> {
-    /// The device was created for the pointer.
-    Pointer { seat: WeakSeat<D> },
+    Inert,
+    /// A replacement pointer on the same seat gets its own device.
+    Pointer {
+        seat: WeakSeat<D>,
+        pointer: std::sync::Weak<PointerRc<D>>,
+    },
     /// The device was created for the tablet tool.
     Tablet(Weak<ZwpTabletToolV2>),
 }
@@ -268,7 +266,8 @@ where
                 shape: WEnum::Value(shape),
             } => {
                 match &self.0 {
-                    CursorShapeDeviceUserDataInner::Pointer { seat } => {
+                    CursorShapeDeviceUserDataInner::Inert => {}
+                    CursorShapeDeviceUserDataInner::Pointer { seat, pointer } => {
                         let Some(seat) = seat.upgrade() else {
                             return;
                         };
@@ -279,7 +278,9 @@ where
                             return;
                         };
 
-                        if !allow_setting_cursor(&handle, Serial(serial), &resource.id()) {
+                        if !std::ptr::eq(pointer.as_ptr(), std::sync::Arc::as_ptr(&handle.arc))
+                            || !allow_setting_cursor(&handle, Serial(serial), &resource.id())
+                        {
                             return;
                         }
 

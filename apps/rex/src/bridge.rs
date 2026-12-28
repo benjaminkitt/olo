@@ -68,22 +68,29 @@ pub fn ensure_local_bin_dir() -> Option<PathBuf> {
             }
         }
     }
-    let write_if_changed = |name: &str, body: &str, exec: bool| {
+    let write_if_changed = |name: &str, body: &str, exec: bool| -> std::io::Result<()> {
         let path = dir.join(name);
         if std::fs::read_to_string(&path).ok().as_deref() != Some(body) {
-            let tmp = dir.join(format!(".{name}.tmp.{}", std::process::id()));
-            if std::fs::write(&tmp, body).is_ok() {
+            let tmp = dir.join(format!(".{name}.tmp.{}", uuid::Uuid::new_v4().simple()));
+            let install = || {
+                std::fs::write(&tmp, body)?;
                 if exec {
-                    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+                    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
                 }
-                let _ = std::fs::rename(&tmp, &path);
-            }
+                std::fs::rename(&tmp, &path)
+            };
+            install().inspect_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+            })?;
         } else if exec {
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
         }
+        Ok(())
     };
-    write_if_changed("olo", SKILL_OLO, true);
-    write_if_changed("olo.lua", SKILL_LUA, false);
+    // The shell leaves stdin alone on invalid switches. Lua must know to reject them.
+    if write_if_changed("olo.lua", SKILL_LUA, false).is_ok() {
+        let _ = write_if_changed("olo", SKILL_OLO, true);
+    }
     // Olo's helper beside it: `olo agent` asks this computer's agents
     // service through it (`bridge_olo.sh`), as on any host.
     if let Some(helper) = crate::activity_watch::local_helper_path() {
@@ -203,39 +210,96 @@ pub struct OpCarry {
     /// The host's path for each file the command writes, and where it
     /// is written here.
     pub outputs: Vec<(String, PathBuf)>,
+    writes_output: bool,
     pub dir: PathBuf,
 }
 
 /// `op`'s flags that read a file, and those that write one.
 const OP_READS: [&str; 4] = ["i", "in-file", "template", "env-file"];
 const OP_WRITES: [&str; 2] = ["o", "out-file"];
+/// Switches and optional recipes never consume the next argument (apps/op's Args::parse).
+const OP_STANDALONE: &[&str] = &[
+    "reveal",
+    "otp",
+    "force",
+    "f",
+    "no-newline",
+    "n",
+    "no-masking",
+    "raw",
+    "help",
+    "h",
+    "version",
+    "v",
+    "debug",
+    "no-color",
+    "iso-timestamps",
+    "cache",
+    "include-archive",
+    "all",
+    "favorite",
+    "long",
+    "dry-run",
+    "archive",
+    "no-warning",
+    "strict",
+    "generate-password",
+    "ssh-generate-key",
+];
 
 impl OpCarry {
     pub fn of(args: &[String], payload: &Value, dir: PathBuf) -> Result<OpCarry, String> {
         use base64::Engine as _;
         let decode = |b64: &str| base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()).map_err(|e| format!("a file sent oddly: {e}"));
-        // (Any `run` before `--`, which flags' values may stand before:
-        // `olo-op` refuses it exactly too, knowing its own flags.)
-        if args.iter().take_while(|a| *a != "--").any(|a| a == "run") {
-            return Err("`op run` isn't carried to the Olo desktop: its command would run there. Run the command here with the values from `olo op read` or `olo op inject`.".into());
-        }
         let stdin = match payload.get("stdin").and_then(Value::as_str) {
             Some(b64) => Some(decode(b64)?),
             None => None,
         };
         let files = payload.get("files").and_then(Value::as_object);
         let (mut out, mut outputs, mut made) = (Vec::with_capacity(args.len()), Vec::new(), false);
-        let mut it = args.iter().peekable();
+        let mut words = Vec::new();
+        let mut help = false;
+        let mut it = args.iter();
         while let Some(a) = it.next() {
-            let flag = a.strip_prefix("--").or_else(|| a.strip_prefix('-').filter(|f| !f.is_empty()));
-            let (name, attached) = match flag.map(|f| f.split_once('=').map_or((f, None), |(k, v)| (k, Some(v)))) {
-                Some((name, attached)) if OP_READS.contains(&name) || OP_WRITES.contains(&name) => (name, attached),
-                _ => {
-                    out.push(a.clone());
-                    continue;
+            if a == "--" {
+                out.push(a.clone());
+                out.extend(it.cloned());
+                break;
+            }
+            let Some(flag) = a.strip_prefix("--").or_else(|| a.strip_prefix('-').filter(|f| !f.is_empty())) else {
+                if words.is_empty() && a == "run" {
+                    return Err("`op run` isn't carried to the Olo desktop: its command would run there. Run the command here with the values from `olo op read` or `olo op inject`.".into());
                 }
+                words.push(a.as_str());
+                out.push(a.clone());
+                continue;
             };
-            let Some(value) = attached.map(str::to_owned).or_else(|| it.next().cloned()) else {
+            let (name, attached) = flag.split_once('=').map_or((flag, None), |(k, v)| (k, Some(v)));
+            if OP_STANDALONE.contains(&name) {
+                if matches!(name, "help" | "h") {
+                    help = attached.is_none_or(|v| v.eq_ignore_ascii_case("true"));
+                }
+                out.push(a.clone());
+                continue;
+            }
+            // A value can itself look like a file option or the end of options.
+            let value = attached.or_else(|| it.next().map(String::as_str));
+            if value == Some("") || (!OP_READS.contains(&name) && !OP_WRITES.contains(&name)) {
+                // Only the host file gets the requested mode. Leave invalid modes
+                // for op to diagnose on commands that use them.
+                if name == "file-mode" && value.is_some_and(|v| u32::from_str_radix(v.trim_start_matches("0o"), 8).is_ok_and(|mode| mode <= 0o777)) {
+                    out.push("--file-mode=0600".into());
+                } else {
+                    out.push(a.clone());
+                    if attached.is_none()
+                        && let Some(value) = value
+                    {
+                        out.push(value.to_owned());
+                    }
+                }
+                continue;
+            }
+            let Some(value) = value else {
                 return Err(format!("{a} needs a file"));
             };
             if !made {
@@ -246,16 +310,18 @@ impl OpCarry {
             }
             let here = dir.join(format!("{}-{}", if OP_READS.contains(&name) { "in" } else { "out" }, out.len()));
             if OP_READS.contains(&name) {
-                let b64 = files.and_then(|f| f.get(&value)).and_then(Value::as_str).ok_or_else(|| format!("the host's file {value} wasn't sent with the request"))?;
+                let b64 = files.and_then(|f| f.get(value)).and_then(Value::as_str).ok_or_else(|| format!("the host's file {value} wasn't sent with the request"))?;
                 use std::os::unix::fs::OpenOptionsExt;
                 let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&here).map_err(|e| e.to_string())?;
                 std::io::Write::write_all(&mut f, &decode(b64)?).map_err(|e| e.to_string())?;
             } else {
-                outputs.push((value, here.clone()));
+                outputs.push((value.to_owned(), here.clone()));
             }
             out.push(format!("--{name}={}", here.display()));
         }
-        Ok(OpCarry { args: out, stdin, outputs, dir })
+        // Only these commands call Output::claim, and only the last -o wins.
+        let writes_output = !help && matches!(words.as_slice(), ["inject"] | ["read", _] | ["document", "get", _] | ["item", "template", "get", _]);
+        Ok(OpCarry { args: out, stdin, outputs, writes_output, dir })
     }
 }
 
@@ -430,14 +496,28 @@ async fn run_op(op: &Path, carry: &OpCarry, host_label: &str) -> BridgeResponse 
         Ok(o) => o,
         Err(e) => return BridgeResponse::err(format!("failed to invoke olo-op: {e}")),
     };
-    let mut carried: Vec<Carried> = carry.outputs.iter().filter_map(|(to, here)| Some(Carried { path: to.clone(), to: Some(to.clone()), stdout: false, bytes: std::fs::read(here).ok()? })).collect();
-    let stdout = match String::from_utf8(o.stdout) {
+    let mut carried = Vec::new();
+    let mut stdout = match String::from_utf8(o.stdout) {
         Ok(text) => Some(text),
         Err(e) => {
             carried.push(Carried { path: "stdout".into(), to: None, stdout: true, bytes: e.into_bytes() });
             None
         }
     };
+    if o.status.success()
+        && carry.writes_output
+        && let Some((to, here)) = carry.outputs.last()
+    {
+        let bytes = match std::fs::read(here) {
+            Ok(bytes) => bytes,
+            Err(e) => return BridgeResponse::err(format!("{}{to}: {e}\n", String::from_utf8_lossy(&o.stderr))),
+        };
+        // read and inject print the path they wrote. Never search arbitrary output for paths.
+        if stdout.as_deref().and_then(|s| s.strip_suffix('\n')) == Some(here.to_string_lossy().as_ref()) {
+            stdout = Some(format!("{to}\n"));
+        }
+        carried.push(Carried { path: to.clone(), to: Some(to.clone()), stdout: false, bytes });
+    }
     BridgeResponse { ok: o.status.success(), stdout, stderr: Some(String::from_utf8_lossy(&o.stderr).into_owned()), data: Some(json!({ "code": o.status.code() })), carried }
 }
 
@@ -520,13 +600,12 @@ pub async fn handle_bridge_request(
             };
             let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
             let dir = runtime.join(format!("olo-rex-op-{}", uuid::Uuid::new_v4().simple()));
-            let carry = match OpCarry::of(&req.args, &req.payload, dir) {
-                Ok(c) => c,
-                Err(e) => return BridgeResponse::err(format!("Olo Bridge: {e}")),
+            let answer = match OpCarry::of(&req.args, &req.payload, dir.clone()) {
+                Ok(carry) => run_op(&op_bin, &carry, host_label).await,
+                Err(e) => BridgeResponse::err(format!("Olo Bridge: {e}")),
             };
-            let answer = run_op(&op_bin, &carry, host_label).await;
-            // (Its folder, with what the host sent, gone with the run.)
-            let _ = std::fs::remove_dir_all(&carry.dir);
+            // An error in a later argument can leave an earlier input on disk.
+            let _ = std::fs::remove_dir_all(dir);
             answer
         }
         "screen" => {
@@ -972,13 +1051,14 @@ mkdir -p "$SKILL_DIR"
 cat <<'OLO_SKILL_EOF' > "$SKILL_DIR/.SKILL.md.tmp.$$"
 {SKILL}OLO_SKILL_EOF
 mv -f "$SKILL_DIR/.SKILL.md.tmp.$$" "$SKILL_DIR/SKILL.md"
+cat <<'OLO_SKILL_EOF' > "$SKILL_DIR/.olo.lua.tmp.$$"
+{SKILL_LUA}OLO_SKILL_EOF
+[ ! -d "$SKILL_DIR/olo.lua" ]
+mv -f "$SKILL_DIR/.olo.lua.tmp.$$" "$SKILL_DIR/olo.lua"
 cat <<'OLO_SKILL_EOF' > "$SKILL_DIR/.olo.tmp.$$"
 {SKILL_OLO}OLO_SKILL_EOF
 chmod +x "$SKILL_DIR/.olo.tmp.$$"
 mv -f "$SKILL_DIR/.olo.tmp.$$" "$SKILL_DIR/olo"
-cat <<'OLO_SKILL_EOF' > "$SKILL_DIR/.olo.lua.tmp.$$"
-{SKILL_LUA}OLO_SKILL_EOF
-mv -f "$SKILL_DIR/.olo.lua.tmp.$$" "$SKILL_DIR/olo.lua"
 mkdir -p "$HOME/.local/bin"
 if [ ! -e "$HOME/.local/bin/olo" ] || [ -L "$HOME/.local/bin/olo" ]; then
   ln -sf "$SKILL_DIR/olo" "$HOME/.local/bin/olo"
@@ -1055,17 +1135,18 @@ pub fn install_commands_script() -> String {
         r#"set -eu
 DIR="$HOME/{COMMANDS_DIR}"
 mkdir -p "$DIR"
-cat <<'OLO_COMMANDS_EOF' > "$DIR/.olo.tmp.$$"
-{SKILL_OLO}OLO_COMMANDS_EOF
-chmod +x "$DIR/.olo.tmp.$$"
-mv -f "$DIR/.olo.tmp.$$" "$DIR/olo"
 cat <<'OLO_COMMANDS_EOF' > "$DIR/.olo.lua.tmp.$$"
 {SKILL_LUA}OLO_COMMANDS_EOF
+[ ! -d "$DIR/olo.lua" ]
 mv -f "$DIR/.olo.lua.tmp.$$" "$DIR/olo.lua"
 cat <<'OLO_COMMANDS_EOF' > "$DIR/.olo-desktop-command.tmp.$$"
 {SHIM}OLO_COMMANDS_EOF
 chmod +x "$DIR/.olo-desktop-command.tmp.$$"
 mv -f "$DIR/.olo-desktop-command.tmp.$$" "$DIR/olo-desktop-command"
+cat <<'OLO_COMMANDS_EOF' > "$DIR/.olo.tmp.$$"
+{SKILL_OLO}OLO_COMMANDS_EOF
+chmod +x "$DIR/.olo.tmp.$$"
+mv -f "$DIR/.olo.tmp.$$" "$DIR/olo"
 mkdir -p "$HOME/.local/bin"
 if [ ! -e "$HOME/.local/bin/olo" ] || [ -L "$HOME/.local/bin/olo" ]; then
   ln -sf "$DIR/olo" "$HOME/.local/bin/olo"
@@ -1285,6 +1366,77 @@ mod tests {
         assert_eq!(to, "out.json");
         assert!(here.starts_with(&dir) && c.args.contains(&format!("--o={}", here.display())));
     }
+
+    #[test]
+    fn op_only_carries_files_named_by_options() {
+        let scratch = crate::test_dir::new("op-flags-");
+        let carry = |args: &[&str]| OpCarry::of(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &Value::Null, scratch.path().join("carry"));
+        for args in [&["inject", "--", "-i", "from", "--out-file=to"][..], &["--account", "-i", "inject", "--vault", "--template"], &["--account", "--file-mode=0200", "inject", "--", "-o"]] {
+            let c = carry(args).unwrap();
+            assert_eq!(c.args, args);
+            assert!(c.outputs.is_empty());
+        }
+        for flag in ["--strict=false", "-f", "--no-warning", "--generate-password", "--ssh-generate-key"] {
+            assert!(carry(&["inject", flag, "-i", "missing"]).is_err(), "{flag}");
+        }
+        assert!(carry(&["--account", "--", "run", "--", "id"]).is_err());
+        assert!(carry(&["inject", "--file-mode=888"]).unwrap().args.contains(&"--file-mode=888".into()));
+    }
+
+    #[tokio::test]
+    async fn op_carries_only_the_final_output_in_a_readable_private_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = crate::test_dir::new("op-draft-");
+        let op = scratch.path().join("op");
+        // Like op, set the requested mode while the writer still has the file open.
+        std::fs::write(
+            &op,
+            r#"#!/bin/sh
+set -eu
+mode=600
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        --file-mode) shift; mode=$1 ;;
+        --file-mode=*) mode=${1#*=} ;;
+        --o=*|--out-file=*) file=${1#*=} ;;
+    esac
+    shift
+done
+{ chmod "$mode" "$file"; printf 'payload'; } > "$file"
+printf '%s\n' "$file"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&op, std::fs::Permissions::from_mode(0o700)).unwrap();
+        for (i, args) in
+            [vec!["inject", "-o", "result", "--file-mode=0200"], vec!["read", "REF", "-o", "ignored", "--file-mode", "000", "--out-file=result", "--file-mode", "+644"]].into_iter().enumerate()
+        {
+            let c = OpCarry::of(&args.into_iter().map(String::from).collect::<Vec<_>>(), &Value::Null, scratch.path().join(i.to_string())).unwrap();
+            let r = run_op(&op, &c, "test").await;
+            assert!(r.ok, "{r:?}");
+            assert_eq!(r.carried.len(), 1, "{r:?}");
+            assert_eq!(r.carried[0].to.as_deref(), Some("result"));
+            assert_eq!(r.carried[0].bytes, b"payload");
+            assert_eq!(r.stdout.as_deref(), Some("result\n"));
+            assert_eq!(std::fs::metadata(&c.outputs.last().unwrap().1).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    #[tokio::test]
+    async fn op_reports_a_missing_output_only_when_the_command_writes_one() {
+        let scratch = crate::test_dir::new("op-missing-");
+        for (command, expected) in [("inject", false), ("read REF -h=false", false), ("document get ID", false), ("item template get login", false), ("inject -h", true), ("item list", true)] {
+            let args = format!("{command} -o result").split_whitespace().map(String::from).collect::<Vec<_>>();
+            let c = OpCarry::of(&args, &Value::Null, scratch.path().join("carry")).unwrap();
+            let r = run_op(Path::new("/bin/true"), &c, "test").await;
+            assert_eq!(r.ok, expected, "{command}: {r:?}");
+            if !expected {
+                assert!(r.stderr.unwrap().contains("result"));
+            }
+            let failure = run_op(Path::new("/bin/false"), &c, "test").await;
+            assert_eq!(failure.data.unwrap()["code"], 1);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1460,6 +1612,24 @@ mod present_tests {
 #[cfg(test)]
 mod commands_tests {
     use super::*;
+
+    #[test]
+    fn a_failed_lua_update_keeps_the_previous_commands() {
+        for (dir, script) in [(".claude/skills/olo-rex-bridge", generate_remote_skill_install_script()), (COMMANDS_DIR, install_commands_script())] {
+            let home = crate::test_dir::new("op-install-");
+            let bin = home.path().join(dir);
+            std::fs::create_dir_all(&bin).unwrap();
+            for name in ["olo", "olo-desktop-command", "olo.lua"] {
+                std::fs::write(bin.join(name), "old").unwrap();
+            }
+            let fail = r#"mv() { case "$3" in */olo.lua) exit 23 ;; esac; command mv "$@"; }"#;
+            let result = std::process::Command::new("sh").arg("-c").arg(format!("{fail}\n{script}")).env("HOME", home.path()).env("PATH", "/usr/bin:/bin").output().unwrap();
+            assert_eq!(result.status.code(), Some(23));
+            for name in ["olo", "olo-desktop-command", "olo.lua"] {
+                assert!(std::fs::read(bin.join(name)).unwrap() == b"old", "{dir}/{name}");
+            }
+        }
+    }
 
     /// The desktop commands as a host has them: installed the way they
     /// are over SSH (into a scratch home, its shells' startup files
@@ -1652,6 +1822,28 @@ mod commands_tests {
         inject.stdin.take().unwrap().write_all(template.as_bytes()).unwrap();
         assert!(inject.wait().unwrap().success());
         assert_eq!(logged(), format!("sent: {template}\n"));
+        // An edit reads a JSON template from the pipe unless --template names a file.
+        for (args, expected) in [
+            (&["item", "edit", "ID", "--dry-run"][..], "{}"),
+            (&["item", "edit", "ID", "--template", "file"], ""),
+            (&["item", "edit", "-", "--template=file"], ""),
+            (&["--vault", "--template", "item", "edit", "ID"], "{}"),
+            // A bad option must leave the pipe untouched, even if the writer keeps it open.
+            (&["inject", "--format", "--force=false"], ""),
+            (&["inject", "--format"], ""),
+            (&["item", "edit", "ID", "--format=invalid"], ""),
+            (&["inject", "--typo", "--force=false"], ""),
+            (&["inject", "--format", "JsOn"], "{}"),
+            (&["inject", "--format=HUMAN"], "{}"),
+            (&["inject", "--account", "--format=invalid"], "{}"),
+            (&["inject", "--", "--typo"], "{}"),
+        ] {
+            std::fs::write(&log, "").unwrap();
+            let mut child = stand_in(args).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(b"{}").unwrap();
+            assert!(child.wait().unwrap().success());
+            assert_eq!(logged(), format!("sent: {expected}\n"), "{args:?}");
+        }
         // More than the desktop is sent (1 MiB): the host's own op, given all of it; the desktop isn't asked.
         let _ = std::fs::remove_file(&log);
         let big = "x".repeat(1_200_000);

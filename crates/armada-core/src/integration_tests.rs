@@ -359,7 +359,16 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
             if anothers {
                 another_projects_skill(&eng, &dir);
             }
-            for (had, has, cleared) in [("", "link", true), ("link", "", true), ("link", "link", true), ("link", "link, repository", true), ("link", "link elsewhere", true), ("link, repository", "", false), ("link, repository away", "", false), ("link elsewhere", "", false)] {
+            for (had, has, cleared) in [
+                ("", "link", true),
+                ("link", "", true),
+                ("link", "link", true),
+                ("link", "link, repository", true),
+                ("link", "link elsewhere", true),
+                ("link, repository", "", false),
+                ("link, repository away", "", false),
+                ("link elsewhere", "", false),
+            ] {
                 site_with(had);
                 // (Nothing is asked of it before the move, or it would know the way.)
                 let held = Held::open(&site.join("work")).unwrap();
@@ -686,7 +695,10 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
     /// name at a time. For each by `..`, every other was gone through.)
     #[test]
     fn a_codex_start_does_a_little_for_each_folder_above_its_own() {
-        use crate::folder_brings::{By, Held, tests::{as_asked, gone_over}};
+        use crate::folder_brings::{
+            By, Held,
+            tests::{as_asked, gone_over},
+        };
         use crate::harness::{CodexAccount, codex_picker_keys_in_start};
         let (eng, dir) = two_projects();
         let mut codex = another_projects_skill(&eng, &dir);
@@ -775,6 +787,36 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
         let mut args = vec!["codex".into()];
         eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), &mut args).unwrap();
         assert!(args[2].starts_with("skills.config=") && args[2].contains("ours"), "{args:?}");
+    }
+
+    #[test]
+    fn an_existing_otalk_import_remains_manageable() {
+        let (eng, dir) = two_projects();
+        let who = CallerContext::operator();
+        let source = dir.join("source");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("SKILL.md"), "Project instructions").unwrap();
+        let run = |change| ask(&eng, &who, Request::Skill { scope: Scope::Project, tree_id: "website".into(), change });
+        let import = |name: &str| Skill::Import { name: name.into(), source: source.display().to_string(), harnesses: vec![CliKind::Claude], preview: false };
+
+        // Recreate an entry imported before Olo started shipping otalk.
+        let Some(ResponseData::ManagedSkills(mut saved)) = run(import("previous")).data else { panic!() };
+        let mut row = saved.skills.pop().unwrap();
+        let folder = Path::new(&row.copies[0].folder);
+        fs::rename(folder.join(&row.name), folder.join("otalk")).unwrap();
+        row.name = "otalk".into();
+        eng.db.save_integration(&row.id, &row.projects, "skill", &row.name, Some(&row)).unwrap();
+
+        let show = || {
+            let Some(ResponseData::ManagedSkills(value)) = run(Skill::Show { name: "otalk".into() }).data else { panic!() };
+            value.preview.unwrap()
+        };
+        assert_eq!(show(), "Project instructions");
+        fs::write(source.join("SKILL.md"), "Revised instructions").unwrap();
+        assert!(run(Skill::Update { name: "otalk".into(), preview: false }).ok);
+        assert_eq!(show(), "Revised instructions");
+        assert!(run(Skill::Remove { name: "otalk".into() }).ok);
+        assert!(!run(import("otalk")).ok);
     }
 
     #[test]

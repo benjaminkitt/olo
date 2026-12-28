@@ -8,6 +8,13 @@ license.workspace = true
 name = "olo-lock"
 path = "src/main.rs"
 
+# A PAM module the tests load, built with them. (Another name than
+# olo-system's and olo-login's: Cargo puts every package's in one folder.)
+[[example]]
+name = "pam_asks_lock"
+path = "../../tools/dev/pam_asks.rs"
+crate-type = ["cdylib"]
+
 [dependencies]
 olo-crash.workspace = true
 olo-login-key = { path = "../../crates/login-key" }
@@ -20,4 +27,5 @@ olo-system.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+libc = "0.2"
 olo-kit = { workspace = true, features = ["lint"] }

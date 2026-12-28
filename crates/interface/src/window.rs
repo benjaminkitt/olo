@@ -708,6 +708,18 @@ fn flush_all(looper: &mut Looper) {
     }
 }
 
+#[derive(Clone, Copy)]
+enum TreeScope {
+    Agents,
+    Drawing,
+}
+
+impl TreeScope {
+    fn skips(self, node: &Node) -> bool {
+        node.style.visibility == crate::Visibility::Hidden || matches!(self, Self::Agents) && (node.agent_hidden || node.view_agent_hidden)
+    }
+}
+
 impl WindowCore {
     /// The looper took what it was sent and has nothing for the stage to
     /// show for it (now): a frame the stage kept back for its answer
@@ -1158,7 +1170,7 @@ impl WindowCore {
         listing.wheel.clear();
         listing.scrollers.clear();
         listing.watchers.clear();
-        listing.layers.push(Layer { id: 0, parent: 0, viewport: window, max: Size::default(), view: self.size, axes: (false, false), at: Default::default(), set: false });
+        listing.layers.push(Layer { id: 0, rows: None, parent: 0, viewport: window, max: Size::default(), view: self.size, axes: (false, false), at: Default::default(), set: false });
         // (What the listing doesn't reach, held by something hidden or
         // cut away whole, is in no place in it: a place kept from the
         // list before was another node's in this one, and its next
@@ -1276,7 +1288,8 @@ impl WindowCore {
                     let index = out.layers.len() as u32;
                     let scrolls = (node.style.overflow.x == crate::Overflow::Scroll, node.style.overflow.y == crate::Overflow::Scroll);
                     let (at, set) = ((handle.offset(), handle.0.epoch.get()), handle.0.set.take());
-                    out.layers.push(Layer { id: handle.id(), parent: layer, viewport: inner, max: handle.max_offset(), view: node.bounds.size, axes: scrolls, at, set });
+                    let rows = handle.0.rows.borrow().clone();
+                    out.layers.push(Layer { id: handle.id(), rows, parent: layer, viewport: inner, max: handle.max_offset(), view: node.bounds.size, axes: scrolls, at, set });
                     out.wheel.push(WheelRegion { layer, rect: inner, kind: WheelKind::Scroller(index) });
                     out.scrollers.insert(handle.id(), id);
                     // (Scrolled across, what its sides cut changes as it
@@ -1331,9 +1344,9 @@ impl WindowCore {
     /// What agents read under a node: `shift` is how far it shows from
     /// where it's laid out (what holds it scrolled), `clip` what can be
     /// seen there, in the window.
-    fn agent_nodes(&self, id: NodeId, clip: Bounds<Pixels>, shift: Point<Pixels>, out: &mut Vec<crate::agent::Node>) {
+    fn agent_nodes(&self, scope: TreeScope, id: NodeId, clip: Bounds<Pixels>, shift: Point<Pixels>, out: &mut Vec<crate::agent::Node>) {
         let Some(node) = self.nodes.get(id) else { return };
-        if node.style.visibility == crate::Visibility::Hidden {
+        if scope.skips(node) {
             return;
         }
         // (`agent_sources` walks as this does: keep the two in step.)
@@ -1352,6 +1365,9 @@ impl WindowCore {
                 focused: node.focused,
                 checked: agent.checked,
                 selected: agent.selected,
+                row: agent.row,
+                rows: agent.rows,
+                busy: agent.busy,
                 minimized: false,
                 clip: Some(clip),
             });
@@ -1371,20 +1387,20 @@ impl WindowCore {
             None => clip,
         };
         let shift = match &node.scroll {
-            Some(handle) => shift + handle.0.shown.get(),
+            Some(handle) => shift + handle.drawn_offset(self.gfx.scale_factor),
             None => shift,
         };
         for child in &node.children {
-            self.agent_nodes(*child, inner, shift, out);
+            self.agent_nodes(scope, *child, inner, shift, out);
         }
     }
 
     /// The element each of `agent_nodes`' nodes comes from, in the same
     /// order: an element that says what it is, or the drawing that said
     /// it holds the thing.
-    fn agent_sources(&self, id: NodeId, out: &mut Vec<NodeId>) {
+    fn agent_sources(&self, scope: TreeScope, id: NodeId, out: &mut Vec<NodeId>) {
         let Some(node) = self.nodes.get(id) else { return };
-        if node.style.visibility == crate::Visibility::Hidden {
+        if scope.skips(node) {
             return;
         }
         if node.inter.as_ref().is_some_and(|i| i.agent.is_some()) {
@@ -1394,7 +1410,7 @@ impl WindowCore {
             out.extend(std::iter::repeat_n(id, notes.agent.len()));
         }
         for child in &node.children {
-            self.agent_sources(*child, out);
+            self.agent_sources(scope, *child, out);
         }
     }
 
@@ -1410,9 +1426,9 @@ impl WindowCore {
 
     /// The texts that don't show in full under a node, where what
     /// shows of each is in the window: `clip` is what can be seen there.
-    fn cut_texts(&self, id: NodeId, clip: Bounds<Pixels>, shift: Point<Pixels>, out: &mut Vec<(Bounds<Pixels>, SharedString)>) {
+    fn cut_texts(&self, scope: TreeScope, id: NodeId, clip: Bounds<Pixels>, shift: Point<Pixels>, out: &mut Vec<(Bounds<Pixels>, SharedString)>) {
         let Some(node) = self.nodes.get(id) else { return };
-        if node.style.visibility == crate::Visibility::Hidden {
+        if scope.skips(node) {
             return;
         }
         if let Some(notes) = &node.notes {
@@ -1420,7 +1436,7 @@ impl WindowCore {
             for (b, full, if_cut) in &notes.cuts {
                 let b = Bounds { origin: b.origin + moved, size: b.size };
                 let seen = b.intersect(&clip);
-                if seen.size.width <= px(0.) || seen.size.height <= px(0.) {
+                if !seen.has_device_pixels(self.gfx.scale_factor) {
                     continue;
                 }
                 // (A pixel's grace: a label flush against its clip
@@ -1437,11 +1453,11 @@ impl WindowCore {
             None => clip,
         };
         let shift = match &node.scroll {
-            Some(handle) => shift + handle.0.shown.get(),
+            Some(handle) => shift + handle.drawn_offset(self.gfx.scale_factor),
             None => shift,
         };
         for child in &node.children {
-            self.cut_texts(*child, inner, shift, out);
+            self.cut_texts(scope, *child, inner, shift, out);
         }
     }
 
@@ -1858,9 +1874,13 @@ impl<'a> WindowCx<'a> {
         }
         // A busy looper tries to draw between messages. Keep the hit
         // targets for input already queued, or a press can select the
-        // row moving into place. Later input can't put this draw off.
+        // row moving into place. On a retry, a second press can already
+        // be waiting behind the first release. Keep its targets too,
+        // without extending the wait for a continuous scroll.
         if self.core.flush_after == 0 {
             self.core.flush_after = self.core.pace.targeted.load(std::sync::atomic::Ordering::Acquire);
+        } else if self.core.answered < self.core.pace.last_action.load(std::sync::atomic::Ordering::Acquire) {
+            return false;
         }
         if self.core.answered < self.core.flush_after {
             return false;
@@ -2022,9 +2042,9 @@ impl<'a> WindowCx<'a> {
                 && let Some(node) =
                     self.core.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.core.is_attached(*id)).map(|(id, _)| id)
             {
-                let waiting = self.core.pending_focus;
+                let waiting = (self.core.pending_focus, self.core.pending_focus_handle);
                 self.focus_node(Some(node));
-                self.core.pending_focus = waiting;
+                (self.core.pending_focus, self.core.pending_focus_handle) = waiting;
             }
             // (What takes typing, made again or turned off or on: the
             // input method told.)
@@ -2356,7 +2376,9 @@ impl<'a> WindowCx<'a> {
         match found {
             Some(node) => self.focus_node(Some(node)),
             None => {
+                // (The last to ask gets it: one waiting by its handle doesn't, any more.)
                 self.core.pending_focus = Some(view);
+                self.core.pending_focus_handle = None;
                 self.core.invalidate_view(view);
             }
         }
@@ -2369,7 +2391,11 @@ impl<'a> WindowCx<'a> {
         match found {
             Some(node) => self.focus_node(Some(node)),
             None => {
+                // (The last to ask gets it. A view that asked before it, shown in the same
+                // pass, took it: Armada's messages, opened at one from Activity, left the
+                // keyboard with the bar under them.)
                 self.core.pending_focus_handle = Some(handle);
+                self.core.pending_focus = None;
                 self.core.needs_commit = true;
             }
         }
@@ -2465,7 +2491,8 @@ impl<'a> WindowCx<'a> {
     /// reaching further ends where they do. A field for words calls this
     /// as its caret moves, while it has the keyboard, so app_server's
     /// accents can check that a held letter went in, and that nothing is
-    /// selected after it. A password field never calls it.
+    /// selected after it. A password field never calls it, nor does one
+    /// holding a secret the person has shown.
     pub fn set_ime_surrounding(&mut self, text: &str, caret: usize, anchor: usize) {
         let caret = caret.min(text.len());
         let mut start = caret.saturating_sub(SURROUNDING);
@@ -2845,9 +2872,9 @@ impl<'a> WindowCx<'a> {
         over
     }
 
-    /// Whatever is pressed let go of, unclicked (each drawn as no longer
-    /// pressed): a release that will never come.
-    fn release_presses(&mut self) {
+    /// Cancel the window's pending clicks without activating any control.
+    /// Use this when a drag or another window takes the release.
+    pub fn release_presses(&mut self) {
         for (id, _) in std::mem::take(&mut self.core.pressed) {
             if let Some(node) = self.core.nodes.get_mut(id)
                 && node.pressed
@@ -2863,6 +2890,15 @@ impl<'a> WindowCx<'a> {
     #[doc(hidden)]
     pub fn presses_held(&self) -> usize {
         self.core.pressed.len()
+    }
+
+    /// What the input method was last told of the element with the
+    /// keyboard: what the element is for (None where it takes no typing),
+    /// and the text around its caret, if it is offered any. For a test
+    /// that a secret stays out of it.
+    #[doc(hidden)]
+    pub fn input_method_told(&self) -> (Option<crate::TextPurpose>, Option<String>) {
+        (self.core.text_input_told.flatten().map(|(_, purpose)| purpose), self.core.ime_surrounding.as_ref().map(|c| c.text.clone()))
     }
 
     /// The window's clock ticks now, in a window with no display: it
@@ -3329,10 +3365,14 @@ impl<'a> WindowCx<'a> {
     /// is, in painting order, where it is now and what shows of it.
     /// This is the window's tree itself, kept: nothing is drawn for it.
     pub fn agent_nodes(&self) -> Vec<crate::agent::Node> {
+        self.controls(TreeScope::Agents)
+    }
+
+    fn controls(&self, scope: TreeScope) -> Vec<crate::agent::Node> {
         let mut out = Vec::new();
         if let Some(root) = self.core.root {
             let window = Bounds { origin: Point::default(), size: self.core.size };
-            self.core.agent_nodes(root, window, Point::default(), &mut out);
+            self.core.agent_nodes(scope, root, window, Point::default(), &mut out);
         }
         out
     }
@@ -3343,9 +3383,18 @@ impl<'a> WindowCx<'a> {
     /// layout review (a line a tab view holds is in its pane, wherever it
     /// is laid out).
     pub fn agent_lineages(&self) -> Vec<Vec<u64>> {
+        self.control_lineages(TreeScope::Agents)
+    }
+
+    /// Layout and text review include decorative controls and their ancestry.
+    pub fn review_controls(&self) -> (Vec<crate::agent::Node>, Vec<Vec<u64>>) {
+        (self.controls(TreeScope::Drawing), self.control_lineages(TreeScope::Drawing))
+    }
+
+    fn control_lineages(&self, scope: TreeScope) -> Vec<Vec<u64>> {
         let Some(root) = self.core.root else { return Vec::new() };
         let mut sources = Vec::new();
-        self.core.agent_sources(root, &mut sources);
+        self.core.agent_sources(scope, root, &mut sources);
         sources.into_iter().map(|id| self.core.lineage(id)).collect()
     }
 
@@ -3394,7 +3443,7 @@ impl<'a> WindowCx<'a> {
     pub fn focus_agent_node(&mut self, index: usize) -> bool {
         let Some(root) = self.core.root else { return false };
         let mut sources = Vec::new();
-        self.core.agent_sources(root, &mut sources);
+        self.core.agent_sources(TreeScope::Agents, root, &mut sources);
         let mut at = sources.get(index).copied();
         while let Some(id) = at {
             let Some(node) = self.core.nodes.get(id) else { return false };
@@ -3416,10 +3465,19 @@ impl<'a> WindowCx<'a> {
     /// Every text that doesn't show in full: where what shows of it is,
     /// and the whole of it.
     pub fn cut_texts(&self) -> Vec<(Bounds<Pixels>, SharedString)> {
+        self.cuts(TreeScope::Drawing)
+    }
+
+    /// Full labels for the agent tree, excluding decorative subtrees.
+    pub fn agent_cut_texts(&self) -> Vec<(Bounds<Pixels>, SharedString)> {
+        self.cuts(TreeScope::Agents)
+    }
+
+    fn cuts(&self, scope: TreeScope) -> Vec<(Bounds<Pixels>, SharedString)> {
         let mut out = Vec::new();
         if let Some(root) = self.core.root {
             let window = Bounds { origin: Point::default(), size: self.core.size };
-            self.core.cut_texts(root, window, Point::default(), &mut out);
+            self.core.cut_texts(scope, root, window, Point::default(), &mut out);
         }
         out
     }

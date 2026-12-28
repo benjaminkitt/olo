@@ -49,14 +49,18 @@ impl Change {
         if created { Some(Change::Created(Box::new(item.clone()))) } else { tag.before.clone().map(|before| Change::Edited { before, after: Box::new(item.clone()) }) }
     }
 
-    /// The job that takes it back, its reply tagged `tag` (given, for an
-    /// edit, the item as it is now: the one to go back to after).
-    pub fn inverse(self, tag: impl FnOnce(Option<Box<Item>>) -> Option<Tag>) -> Job {
+    /// The job that takes it back, its reply tagged `tag`. An edit is taken
+    /// back from the item as it is by then: what was changed since stays.
+    /// (One that moved the item gave it another id: that is the one there.)
+    pub fn inverse(self, tag: Option<Tag>) -> Job {
         match self {
-            Change::Edited { before, after } => Job::Put(before, tag(Some(after))),
-            Change::Created(item) => Job::Delete { vault: item.vault_id.clone(), item: item.id.clone(), tag: tag(None) },
-            Change::Deleted(item) => Job::Create(Box::new(params_of(&item)), tag(None)),
-            Change::Batch(steps) => Job::ApplySteps { steps, tag: tag(None) },
+            Change::Edited { mut before, after } => {
+                before.id.clone_from(&after.id);
+                Job::Put { base: after, item: before, editor: None, tag }
+            }
+            Change::Created(item) => Job::Delete { vault: item.vault_id.clone(), item: item.id.clone(), tag },
+            Change::Deleted(item) => Job::Create { params: Box::new(params_of(&item)), editor: None, tag },
+            Change::Batch(steps) => Job::ApplySteps { steps, tag },
         }
     }
 }

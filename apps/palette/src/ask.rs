@@ -226,6 +226,10 @@ mod tests {
     #[test]
     fn snippets_are_coloured() {
         use olo_kit::code::Class;
+        for name in ["ply", "otalk", "crumpet", "crum"] {
+            let lines = colour(name, "// Preview");
+            assert_eq!(lines, [vec![(0..10, Class::Comment)]], "{name}");
+        }
         let lines = colour("bash", "# list them\nss -tulpn | grep \"LISTEN\"");
         assert_eq!(lines.len(), 2);
         assert!(lines[0].iter().any(|(r, c)| *c == Class::Comment && r.start == 0), "{lines:?}");

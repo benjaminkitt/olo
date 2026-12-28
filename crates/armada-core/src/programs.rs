@@ -519,7 +519,7 @@ impl ArmadaEngine {
         if !self.host_sync.enabled() || (!startup && (!self.skills_written || !self.host_sync.release().is_release)) {
             return (false, None);
         }
-        let carried = crate::skills::carried(self.screens.bin_dir().is_some());
+        let carried = self.account_skills();
         let mut places = std::collections::BTreeMap::new();
         let mut include = |cli, folders: Vec<PathBuf>| {
             for path in folders {
@@ -557,10 +557,10 @@ impl ArmadaEngine {
         let mut changed = false;
         let mut first = None;
         for (folder, cli) in places {
-            match crate::skills::install(&folder, &carried) {
-                Ok(written) => {
+            match crate::skills::install_selected(&folder, &carried) {
+                Ok((written, withdrawn)) => {
                     self.programs.failed.lock().unwrap().remove(&folder);
-                    changed |= !written.is_empty();
+                    changed |= withdrawn || !written.is_empty();
                 }
                 Err(why) => {
                     first.get_or_insert(why);
@@ -612,6 +612,16 @@ mod tests {
         fs::remove_file(&blocked).unwrap();
         assert_eq!(engine.refresh_program_skills(true), (true, None));
         assert_eq!(fs::read_to_string(blocked.join("skills/olo-agent-armada/SKILL.md")).unwrap(), ARMADA.text);
+        assert_eq!(engine.refresh_program_skills(true), (false, None));
+        let settings = home.join(".config/olo/app_server.json");
+        fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        fs::write(&settings, r#"{"otalk_enabled":true}"#).unwrap();
+        assert_eq!(engine.refresh_program_skills(true), (true, None));
+        let optional = local.join("skills/otalk/SKILL.md");
+        assert_eq!(fs::read_to_string(&optional).unwrap(), crate::skills::OTALK.text);
+        fs::write(&settings, r#"{"otalk_enabled":false}"#).unwrap();
+        assert_eq!(engine.refresh_program_skills(true), (true, None));
+        assert!(!optional.exists());
         assert_eq!(engine.refresh_program_skills(true), (false, None));
         assert_eq!(stamp(&custom), installed);
         assert_eq!(fs::read_to_string(shared).unwrap(), "personal");

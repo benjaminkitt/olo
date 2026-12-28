@@ -142,8 +142,35 @@ struct Found {
     offered: Vec<(SharedString, String, Offered)>,
 }
 
+/// A scan can still be running when Experimental changes the list of apps.
+#[derive(Default)]
+struct Scan {
+    generation: u64,
+    found: Option<Found>,
+}
+
+impl Scan {
+    fn changed(&mut self, generation: u64) -> bool {
+        if self.generation == generation {
+            return false;
+        }
+        self.generation = generation;
+        self.found = None;
+        true
+    }
+
+    fn finish(&mut self, generation: u64, found: Found) -> bool {
+        if self.generation != generation {
+            return false;
+        }
+        self.found = Some(found);
+        true
+    }
+}
+
 /// What the panel asks of the worker.
 enum Job {
+    Refresh,
     /// Built-in kind (box, row) opens in app.
     Default(usize, usize, String),
     /// The kind as it was when the person chose an app for it.
@@ -169,12 +196,12 @@ pub struct State {
     types: std::rc::Rc<crate::windows::AppList>,
     kinds: ListModel,
     selected: Option<OwnKind>,
-    found: Arc<Mutex<Option<Found>>>,
+    scan: Arc<Mutex<Scan>>,
     tx: mpsc::Sender<Job>,
     name: Child<TextField>,
     extensions: Child<TextField>,
-    /// The app a new kind opens in (an index into `every`).
-    new_app: usize,
+    /// Keep the chosen app when a rescan changes the order of the list.
+    new_app: Option<String>,
     /// The kind the Open With tab shows, by its name and type (gone: the
     /// first of its type, else the first of `offered`), and its apps'
     /// list.
@@ -207,7 +234,7 @@ impl State {
     }
 
     pub fn new(cx: &mut olo_kit::Cx<PanelView>) -> State {
-        let found: Arc<Mutex<Option<Found>>> = Arc::default();
+        let scan = Arc::new(Mutex::new(Scan { generation: olo_xdg::experimental::generation(), ..Default::default() }));
         let (tx, rx) = mpsc::channel::<Job>();
         let name = crate::form::text_field(cx, |f| f.hint("Game saves").name("Name"));
         let extensions = crate::form::text_field(cx, |f| f.hint("sav, sv2").name("Extensions"));
@@ -220,11 +247,11 @@ impl State {
             types: crate::windows::AppList::new(cx, "Find a file type or extension…"),
             kinds: ListModel::new(false),
             selected: None,
-            found: found.clone(),
+            scan: scan.clone(),
             tx,
             name,
             extensions,
-            new_app: 0,
+            new_app: None,
             offer_kind: None,
             offers: ListModel::new(false),
         };
@@ -236,19 +263,24 @@ impl State {
             let own = vec![(OwnKind { name: olo_kit::words::tr("Game saves").into(), extensions: vec!["sav".into(), "sv2".into()], mime: "application/x-olo-kind-sav".into() }, row.clone())];
             let kinds: Vec<OwnKind> = own.iter().map(|(k, _)| k.clone()).collect();
             let offered = kinds_offered(&kinds).into_iter().map(|(n, t)| (n, t, Offered { set: false, apps: apps.clone() })).collect();
-            *found.lock().unwrap() = Some(Found { builtin: KINDS.iter().map(|(_, kinds)| kinds.iter().map(|_| row.clone()).collect()).collect(), own, every: apps, offered });
+            scan.lock().unwrap().found = Some(Found { builtin: KINDS.iter().map(|(_, kinds)| kinds.iter().map(|_| row.clone()).collect()).collect(), own, every: apps, offered });
             return st;
         }
         let proxy = olo_kit::proxy();
         let _ = std::thread::Builder::new().name("default-apps".into()).spawn(move || {
-            *found.lock().unwrap() = Some(work_out());
-            proxy.send(Msg::Redraw);
+            let refresh = || {
+                let generation = olo_xdg::experimental::generation();
+                let found = work_out();
+                if scan.lock().unwrap().finish(generation, found) {
+                    proxy.send(Msg::Redraw);
+                }
+            };
+            refresh();
             while let Ok(job) = rx.recv() {
                 if let Err(e) = run(job) {
                     tracing::warn!("default apps: {e}");
                 }
-                *found.lock().unwrap() = Some(work_out());
-                proxy.send(Msg::Redraw);
+                refresh();
             }
         });
         st
@@ -334,6 +366,7 @@ fn run(job: Job) -> std::io::Result<()> {
         choices.save().map(drop)
     };
     match job {
+        Job::Refresh => {}
         Job::Default(b, k, id) => default(KINDS[b].1[k].types, &id)?,
         Job::OwnDefault(k, id) => {
             if mime::own_kinds().contains(&k) {
@@ -373,7 +406,15 @@ fn run(job: Job) -> std::io::Result<()> {
 }
 
 pub fn ui(ui: &mut Ui, st: &mut State) {
-    let Some(found) = st.found.lock().unwrap().clone() else {
+    let found = {
+        let mut scan = st.scan.lock().unwrap();
+        if scan.changed(olo_xdg::experimental::generation()) {
+            st.offers.state_mut().selected.clear();
+            let _ = st.tx.send(Job::Refresh);
+        }
+        scan.found.clone()
+    };
+    let Some(found) = found else {
         return ui.add(EmptyState::new("Looking for apps…").icon("default-apps"));
     };
     let items = ui.collect(|ui| match st.tab {
@@ -499,17 +540,19 @@ fn own_kinds(ui: &mut Ui, st: &State, found: &Found) {
         ui.add(TextControl::new(ui.cx, &st.name).label("Name:").divider(divider).width(width));
         ui.add(TextControl::new(ui.cx, &st.extensions).label("Extensions:").divider(divider).width(width));
         let names: Vec<SharedString> = found.every.iter().map(|a| a.name.clone().into()).collect();
-        let choose = ui.on_view(|v, i: &usize, cx| {
+        let chosen = found.every.iter().position(|app| Some(&app.id) == st.new_app.as_ref()).unwrap_or(0);
+        let ids: Vec<_> = found.every.iter().map(|app| app.id.clone()).collect();
+        let choose = ui.on_view(move |v, i: &usize, cx| {
             if let Some(st) = state_of(v) {
-                st.new_app = *i;
+                st.new_app = ids.get(*i).cloned();
             }
             cx.notify();
         });
         if !names.is_empty() {
-            ui.add(MenuField::new("new-kind-app", names, st.new_app.min(found.every.len() - 1)).label("Opens in:").divider(divider).width(width).on_change(choose));
+            ui.add(MenuField::new("new-kind-app", names, chosen).label("Opens in:").divider(divider).width(width).on_change(choose));
         }
         ui.note("Assigning an existing extension moves it to this kind.");
-        let every = found.every.clone();
+        let chosen = found.every.get(chosen).map(|app| app.id.clone());
         // (Live once there is a name and an extension to add: with both
         // empty it looked ready and did nothing. QA 009.)
         let ready = !st.name.read(ui.cx).text().trim().is_empty() && !extensions_of(st.extensions.read(ui.cx).text()).is_empty();
@@ -520,8 +563,7 @@ fn own_kinds(ui: &mut Ui, st: &State, found: &Found) {
             if name.is_empty() || extensions.is_empty() {
                 return;
             }
-            let app = every.get(st.new_app).map(|a| a.id.clone());
-            let _ = st.tx.send(Job::AddKind { name, extensions, app });
+            let _ = st.tx.send(Job::AddKind { name, extensions, app: chosen.clone() });
             st.name.update(cx, |f, cx| f.set_text(String::new(), cx));
             st.extensions.update(cx, |f, cx| f.set_text(String::new(), cx));
         });
@@ -639,6 +681,25 @@ mod tests {
     use super::*;
     use std::{fs, process::Command};
 
+    #[test]
+    fn changing_otalk_retires_cached_apps_and_in_flight_scans() {
+        let mut scan = Scan::default();
+        let first = scan.generation;
+        assert!(scan.finish(first, Found::default()));
+        assert!(!scan.changed(first));
+        assert!(scan.found.is_some());
+        assert!(scan.changed(1));
+        assert!(scan.found.is_none());
+        let enabled = scan.generation;
+        assert!(scan.finish(enabled, Found::default()));
+        assert!(scan.changed(2));
+        assert!(scan.found.is_none());
+        assert!(!scan.finish(enabled, Found::default()));
+        assert!(!scan.finish(first, Found::default()));
+        assert!(scan.found.is_none());
+        assert!(scan.finish(scan.generation, Found::default()));
+    }
+
     /// The Default Apps pane drawn headlessly after `change` has had its
     /// state and what its worker found, and what it shows then.
     fn drawn_after(change: impl FnOnce(&mut State, &mut Found) + Send + 'static) -> Vec<olo_kit::commands::UiNode> {
@@ -652,8 +713,8 @@ mod tests {
             move |cx| crate::PanelView::new(panel, olo_protocol::Settings::default(), cx),
             |v, cx| {
                 let crate::panel::State::DefaultApps(st) = &mut v.state else { panic!("not the Default Apps pane") };
-                let found = st.found.clone();
-                change(st, found.lock().unwrap().as_mut().unwrap());
+                let scan = st.scan.clone();
+                change(st, scan.lock().unwrap().found.as_mut().unwrap());
                 cx.notify();
             },
         )

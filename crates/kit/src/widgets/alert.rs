@@ -327,6 +327,20 @@ fn explanation_height(text: &str, width: f32) -> f32 {
     (lines as f32 * style::PLAIN_SIZE * style::LINE_HEIGHT + gaps as f32 * QUESTION_GAP).ceil()
 }
 
+/// A question in bold, wrapped to the width it's given: the first part of a [`message`], and
+/// the title of a dialog that sets its own text out where that is too long for the one line
+/// of [`alert_title`].
+pub fn question(text: impl Into<SharedString>) -> Element {
+    div().relative().w_full().line_height(olo_interface::relative(style::LINE_HEIGHT)).font_weight(FontWeight::BOLD).child(text.into())
+}
+
+/// The height of [`question`] wrapped to `width`.
+pub fn question_height(text: &str, width: f32) -> f32 {
+    let mut wrapper = olo_interface::text_system().line_wrapper(style::ui_font(FontWeight::BOLD), px(style::PLAIN_SIZE));
+    let lines: usize = text.split('\n').map(|line| 1 + wrapper.wrap_line(&[olo_interface::LineFragment::text(line)], px(width)).count()).sum();
+    (lines as f32 * style::PLAIN_SIZE * style::LINE_HEIGHT).ceil()
+}
+
 /// An alert's message: where it is a question and what it means, a blank
 /// line between ("Restart the Window Server?\n\nThe screen goes blank
 /// …"), the question in bold and the rest under it, [`QUESTION_GAP`]
@@ -338,14 +352,7 @@ fn explanation_height(text: &str, width: f32) -> f32 {
 pub fn message(text: impl Into<SharedString>) -> Element {
     let text: SharedString = crate::words::of(text);
     match text.split_once("\n\n") {
-        Some((question, rest)) => div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(div().relative().w_full().line_height(olo_interface::relative(style::LINE_HEIGHT)).font_weight(FontWeight::BOLD).child(question.to_owned()))
-            .child(div().h(px(QUESTION_GAP)).flex_shrink_0())
-            .child(explanation(rest))
-            .into_element(),
+        Some((asked, rest)) => div().w_full().flex().flex_col().child(question(asked.to_owned())).child(div().h(px(QUESTION_GAP)).flex_shrink_0()).child(explanation(rest)).into_element(),
         None => explanation(&text),
     }
 }
@@ -353,11 +360,7 @@ pub fn message(text: impl Into<SharedString>) -> Element {
 /// The height of [`message`] wrapped to `width`.
 pub fn message_height(text: &str, width: f32) -> f32 {
     match text.split_once("\n\n") {
-        Some((question, rest)) => {
-            let mut wrapper = olo_interface::text_system().line_wrapper(style::ui_font(FontWeight::BOLD), px(style::PLAIN_SIZE));
-            let lines: usize = question.split('\n').map(|line| 1 + wrapper.wrap_line(&[olo_interface::LineFragment::text(line)], px(width)).count()).sum();
-            (lines as f32 * style::PLAIN_SIZE * style::LINE_HEIGHT).ceil() + QUESTION_GAP + explanation_height(rest, width)
-        }
+        Some((asked, rest)) => question_height(asked, width) + QUESTION_GAP + explanation_height(rest, width),
         None => explanation_height(text, width),
     }
 }
@@ -687,7 +690,15 @@ pub fn open_alert(cx: &mut WindowCx, title: &str, icon: &str, message: &str, but
 /// Opens a BAlert as [`open_alert`] does whose button `keeps` answers and leaves it open
 /// (Copy Link, beside the OK that closes it: copied, the alert still says what it was
 /// about). `on_choose` hears that button each time it is pressed.
-pub fn open_alert_keeping(cx: &mut WindowCx, title: &str, icon: &str, message: &str, buttons: &[&str], keeps: usize, on_choose: impl Fn(&Option<usize>, &mut WindowCx) + 'static) -> Option<LocalWindow<Alert>> {
+pub fn open_alert_keeping(
+    cx: &mut WindowCx,
+    title: &str,
+    icon: &str,
+    message: &str,
+    buttons: &[&str],
+    keeps: usize,
+    on_choose: impl Fn(&Option<usize>, &mut WindowCx) + 'static,
+) -> Option<LocalWindow<Alert>> {
     let (options, mut alert) = alert(title, icon, message, buttons, None, Chosen::Owner(cx.window_id(), Rc::new(on_choose)));
     alert.keeps = Some(keeps);
     // (Escape takes the default, the button that closes it: the first, as it is elsewhere,
@@ -1090,7 +1101,16 @@ impl Drop for Opening {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn open_app(title: &str, icon: &str, message: &str, buttons: &[&str], place: Option<crate::RaisePlace>, on_choose: Arc<dyn Fn(Option<usize>) + Send + Sync>, chain: Option<AlertChain>, no_parent: bool) -> WindowHandle<Alert> {
+fn open_app(
+    title: &str,
+    icon: &str,
+    message: &str,
+    buttons: &[&str],
+    place: Option<crate::RaisePlace>,
+    on_choose: Arc<dyn Fn(Option<usize>) + Send + Sync>,
+    chain: Option<AlertChain>,
+    no_parent: bool,
+) -> WindowHandle<Alert> {
     let (title, icon, message) = (title.to_owned(), icon.to_owned(), message.to_owned());
     let buttons: Vec<String> = buttons.iter().map(|b| b.to_string()).collect();
     // (Sized here: text is measured on any thread.)
@@ -1125,6 +1145,16 @@ fn open_app(title: &str, icon: &str, message: &str, buttons: &[&str], place: Opt
 /// to something that can't be taken back ("Delete", then "Deny": both
 /// keys deny, the click deletes).
 pub fn open_app_alert_escaping(title: &str, icon: &str, message: &str, buttons: &[&str], escape: usize, on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> WindowHandle<Alert> {
+    app_choice(title, icon, message, buttons, escape, false, on_choose)
+}
+
+/// Ask the person to approve a permission. The alert has no agent commands.
+/// Put Cancel last so both Return and Escape leave permissions unchanged.
+pub fn open_protected_alert(title: &str, icon: &str, message: &str, buttons: &[&str], on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> WindowHandle<Alert> {
+    app_choice(title, icon, message, buttons, buttons.len().saturating_sub(1), true, on_choose)
+}
+
+fn app_choice(title: &str, icon: &str, message: &str, buttons: &[&str], escape: usize, protected: bool, on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> WindowHandle<Alert> {
     let (title, icon, message) = (title.to_owned(), icon.to_owned(), message.to_owned());
     let buttons: Vec<String> = buttons.iter().map(|b| b.to_string()).collect();
     let on_choose: Arc<dyn Fn(Option<usize>) + Send + Sync> = Arc::new(on_choose);
@@ -1132,6 +1162,9 @@ pub fn open_app_alert_escaping(title: &str, icon: &str, message: &str, buttons: 
     let (options, _) = alert(&title, &icon, &message, &labels, None, Chosen::App(on_choose.clone()));
     crate::open_window(options, move |cx| {
         cx.activate_window();
+        if protected {
+            crate::agent::protect(cx, true);
+        }
         let labels: Vec<&str> = buttons.iter().map(String::as_str).collect();
         let mut alert = alert(&title, &icon, &message, &labels, None, Chosen::App(on_choose)).1;
         alert.escape = escape;

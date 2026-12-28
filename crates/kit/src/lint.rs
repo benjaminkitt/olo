@@ -85,7 +85,7 @@ pub fn frame_scroll(id: olo_interface::WindowId) -> Option<(Point<Pixels>, olo_i
 /// The scales every window is checked at.
 pub const SCALES: &[f32] = &[1.0, 1.5, 2.0];
 
-/// How long a window is waited for (to take a scale, to follow a click).
+/// How long a menu is waited for ([`Lint::menu_reviews`]).
 const WAIT: Duration = Duration::from_secs(5);
 
 /// The looks every window is checked in: the default theme, light and
@@ -191,13 +191,27 @@ impl Default for Lint {
     }
 }
 
-/// Has `f` run on the window's looper, and waits for what it gives.
+/// Has `f` run on the window's looper, and waits for what it gives. None:
+/// the window has closed. One that doesn't answer by the hang guard fails
+/// the test.
+#[track_caller]
 pub(crate) fn on<V: View, R: Send + 'static>(window: &WindowHandle<V>, f: impl FnOnce(&mut WindowCx) -> R + Send + 'static) -> Option<R> {
+    on_within(window, DRAWN_GUARD, f)
+}
+
+/// [`on`], with a hang guard of `guard`.
+#[track_caller]
+fn on_within<V: View, R: Send + 'static>(window: &WindowHandle<V>, guard: Duration, f: impl FnOnce(&mut WindowCx) -> R + Send + 'static) -> Option<R> {
     let (tx, rx) = mpsc::channel();
     window.with(move |cx| {
         let _ = tx.send(f(cx));
     });
-    rx.recv_timeout(WAIT).ok()
+    match rx.recv_timeout(guard) {
+        Ok(given) => Some(given),
+        Err(mpsc::RecvTimeoutError::Disconnected) => None,
+        // (Taken for a closed one, a slow window read as an empty one.)
+        Err(mpsc::RecvTimeoutError::Timeout) => panic!("hit the hang guard: the window didn't answer within {guard:?}"),
+    }
 }
 
 /// What `read` finds in the window once it has drawn what changed. `read`
@@ -242,7 +256,9 @@ pub fn until_drawn<V: View>(window: &WindowHandle<V>, what: &str, ready: impl Fn
     let (tx, rx) = mpsc::channel();
     let waiting = Arc::new(AtomicBool::new(true));
     let asked = waiting.clone();
-    window.with(move |cx| ask(Box::new(ready), tx, asked, cx));
+    // The worker may already have updated the view while the window
+    // still shows the previous frame. Wait for that first draw too.
+    window.with(move |cx| cx.flush_then(move |cx| ask(Box::new(ready), tx, asked, cx)));
     if let Err(e) = rx.recv_timeout(DRAWN_GUARD) {
         waiting.store(false, Ordering::Relaxed);
         match e {
@@ -492,10 +508,10 @@ pub fn follow(mut child: std::process::Child, guard: Duration, mut line: impl Fn
 }
 
 /// Waits until `done` says so of the window (asked on its looper, a few
-/// milliseconds apart); whether it did in time.
+/// milliseconds apart); whether it did by the hang guard.
 fn until<V: View>(window: &WindowHandle<V>, done: impl Fn(&mut WindowCx) -> bool + Send + Sync + Clone + 'static) -> bool {
     let began = Instant::now();
-    while began.elapsed() < WAIT {
+    while began.elapsed() < DRAWN_GUARD {
         let done = done.clone();
         if on(window, move |cx| done(cx)) == Some(true) {
             return true;
@@ -508,6 +524,7 @@ fn until<V: View>(window: &WindowHandle<V>, done: impl Fn(&mut WindowCx) -> bool
 /// The window drawn at the size it has come to rest at: one that sizes
 /// itself to what it shows asks for that size and is given it, a turn
 /// or two later.
+#[track_caller]
 pub fn settle<V: View>(window: &WindowHandle<V>) {
     // Laid out at a size that stays, and nothing it asked for still to
     // come: a window that fits what it shows asks for a size once its
@@ -517,10 +534,11 @@ pub fn settle<V: View>(window: &WindowHandle<V>) {
     // by a quiet spell: two reads alike 4 ms apart were once taken for
     // settled on a busy machine, and DiskBackup's window was checked at
     // its old height; so was one whose resize took longer than the hold
-    // (`RESIZE_WAIT`). (`SETTLE_MOST`: only for one that never settles.)
+    // (`RESIZE_WAIT`). (The hang guard only ends a test whose window never
+    // settles.)
     let mut last = None;
     let since = Instant::now();
-    while since.elapsed() < SETTLE_MOST {
+    while since.elapsed() < DRAWN_GUARD {
         let now = on(window, |cx| {
             let drawn = cx.flush_now();
             (cx.viewport_size(), !drawn || cx.commit_held() || cx.resize_pending())
@@ -532,11 +550,11 @@ pub fn settle<V: View>(window: &WindowHandle<V>) {
         last = (!waiting).then_some(size);
         std::thread::sleep(SETTLE_POLL);
     }
+    panic!("hit the hang guard waiting for the window to settle");
 }
 
-/// How often [`settle`] looks, and for how long at most.
+/// How often [`settle`] looks.
 const SETTLE_POLL: Duration = Duration::from_millis(4);
-const SETTLE_MOST: Duration = Duration::from_secs(20);
 
 /// The window's tabs, as agents find them: each one's name, its middle,
 /// and whether it's the one showing; only those that can be chosen (a tab
@@ -552,7 +570,8 @@ fn tabs<V: View>(window: &WindowHandle<V>) -> Vec<(String, Point<Pixels>, bool)>
 }
 
 /// What `window` shows, as agents read it (`agent::tree`): for a test that presses what
-/// a window drew where it drew it.
+/// a window drew where it drew it. Nothing, once the window has closed.
+#[track_caller]
 pub fn nodes<V: View>(window: &WindowHandle<V>) -> Vec<UiNode> {
     on(window, |cx| crate::agent::tree(cx).nodes).unwrap_or_default()
 }
@@ -562,9 +581,7 @@ pub fn nodes<V: View>(window: &WindowHandle<V>) -> Vec<UiNode> {
 fn click_tab<V: View>(window: &WindowHandle<V>, name: &str, at: Point<Pixels>) -> bool {
     on(window, move |cx| cx.headless_click(at));
     let name = name.to_owned();
-    let shown = until(window, move |cx| {
-        cx.flush_now() && crate::agent::tree(cx).nodes.iter().any(|n| n.role == "Tab" && n.selected == Some(true) && n.name.as_deref() == Some(name.as_str()))
-    });
+    let shown = until(window, move |cx| cx.flush_now() && crate::agent::tree(cx).nodes.iter().any(|n| n.role == "Tab" && n.selected == Some(true) && n.name.as_deref() == Some(name.as_str())));
     settle(window);
     shown
 }
@@ -598,7 +615,7 @@ fn check<V: View>(window: &WindowHandle<V>, dark: bool) -> (Vec<(String, String)
             let _ = tx.send((errors, over, slack, lowest));
         });
     });
-    rx.recv_timeout(WAIT).expect("the window answered the layout review")
+    rx.recv_timeout(DRAWN_GUARD).expect("the window answered the layout review")
 }
 
 impl Lint {
@@ -646,7 +663,7 @@ impl Lint {
             let window = crate::open_window(options.clone(), build.clone());
             for &scale in SCALES {
                 on(&window, move |cx| cx.set_headless_scale(scale));
-                until(&window, move |cx| cx.scale_factor() == scale);
+                assert!(until(&window, move |cx| cx.scale_factor() == scale), "hit the hang guard waiting for the window to take {scale}×");
                 settle(&window);
                 // (As tall as the window is with what it shows now: one
                 // that sizes itself to what it shows has.)
@@ -732,7 +749,12 @@ impl Lint {
         let window = crate::open_window(options.clone(), build);
         on(&window, |cx| cx.set_headless_scale(1.0));
         settle(&window);
-        window.update(change);
+        // A panic on the window looper can leave the test with an
+        // empty tree. Require the change to finish on that looper.
+        if on(&window, move |cx| cx.update_main_view(change)).flatten().is_none() {
+            window.close();
+            panic!("the window did not finish the test change");
+        }
         settle(&window);
         let after = nodes(&window);
         window.close();
@@ -850,6 +872,56 @@ pub fn assert_clean(what: &str, found: &[Found]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn until_drawn_reads_the_frame_for_the_latest_change() {
+        struct Notice {
+            failed: bool,
+            drawn: bool,
+        }
+        impl View for Notice {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> olo_interface::Element {
+                self.drawn = self.failed;
+                olo_interface::div()
+            }
+        }
+
+        let _lint = Lint::new();
+        let w = crate::open_window(WindowOptions::new("Fare", 320., 240.), |_| Notice { failed: false, drawn: false });
+        drawn(&w, |_| ());
+        let (send, receive) = mpsc::channel();
+        w.update(|view, cx| {
+            view.failed = true;
+            cx.invalidate();
+        });
+        until_drawn(&w, "the error", move |view, _| {
+            if !view.failed {
+                return false;
+            }
+            let _ = send.send(view.drawn);
+            true
+        });
+        w.close();
+        assert!(receive.try_recv().unwrap(), "The view reported the error before its frame changed");
+    }
+
+    #[test]
+    #[should_panic(expected = "the window did not finish the test change")]
+    fn tree_after_fails_the_test_when_the_window_change_panics() {
+        struct Empty;
+        impl View for Empty {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> olo_interface::Element {
+                olo_interface::div()
+            }
+        }
+
+        let mut lint = Lint::new();
+        lint.tree_after(&WindowOptions::new("Files", 320., 240.), |_| Empty, |_, _| panic!("the Back button is disabled"));
+    }
 
     /// Whether the test `test` set this program up: it started it marked
     /// in `flag`, or [`own_program_with`] there started it in turn. Any
@@ -1002,6 +1074,38 @@ mod tests {
         let app = olo_xdg::state_dir().join("made-up-app");
         std::fs::create_dir_all(&app).unwrap();
         std::fs::write(app.join("kept"), "kept").unwrap();
+    }
+
+    /// A window too busy to answer fails the test that reads it, and says
+    /// so. Before, it read as a window with nothing in it, and the test
+    /// failed for a word it didn't find, or passed. One that has closed
+    /// still reads as empty.
+    #[test]
+    fn a_window_that_doesnt_answer_isnt_taken_for_an_empty_one() {
+        struct Words;
+        impl View for Words {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> olo_interface::Element {
+                olo_interface::IntoElement::into_element(crate::widgets::StringView::new("Ready"))
+            }
+        }
+        let _lint = Lint::new();
+        let window = crate::open_window(WindowOptions::new("Busy", 200.0, 100.0), |_| Words);
+        settle(&window);
+        let reads = |guard| on_within(&window, guard, |cx| crate::agent::tree(cx).nodes);
+        // (Held till the test lets it go, so no wait is long enough.)
+        let (release, held) = mpsc::channel::<()>();
+        window.with(move |_| _ = held.recv());
+        let said = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reads(Duration::from_millis(1)))).map(|nodes| nodes.map(|n| n.len()));
+        release.send(()).unwrap();
+        let said = said.expect_err("a busy window was read");
+        let said = said.downcast_ref::<String>().expect("why it failed");
+        assert!(said.contains("the window didn't answer"), "{said}");
+        assert!(nodes(&window).iter().any(|n| n.name.as_deref() == Some("Ready")), "the window, no longer busy");
+        window.close();
+        settle(&window);
+        assert!(nodes(&window).is_empty(), "the window has closed");
     }
 
     fn shown(tab: &str, height: f32, lowest: f32, slack: f32) -> Shown {

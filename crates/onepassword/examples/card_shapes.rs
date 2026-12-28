@@ -4,7 +4,7 @@
 //! anything else as it is: "NN/NNNN"), never a value, a title or a name.
 //! The 1Password app asks the person to allow it first.
 //!
-//!   cargo run -p olo-onepassword --example card_shapes
+//!   jato dev run -p olo-onepassword --example card_shapes
 
 use onepassword::{Client, ItemCategory};
 use serde_json::Value;

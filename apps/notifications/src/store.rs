@@ -1260,20 +1260,24 @@ mod tests {
         assert_eq!(unread(&h), vec![3, 7]);
     }
 
+    /// What was turned off for an app holds once a release has given it
+    /// another name, and what it sent before is still its own.
     #[test]
-    fn token_manager_keeps_its_sender_across_an_upgrade() {
-        use olo_protocol::notifications::{AppNotifications, NotificationSettings, TOKEN_MANAGER_SENDER, shown_sender};
+    fn a_renamed_app_keeps_its_sender_across_an_upgrade() {
+        use olo_protocol::notifications::{AIRPLAY_SENDER, AppNotifications, NotificationSettings, TOKEN_MANAGER_SENDER, shown_sender};
 
-        let old = r#"{"apps":{"Token Pool":{"banners":false,"sounds":false,"history":false}}}"#;
-        let mut settings: NotificationSettings = serde_json::from_str(old).unwrap();
-        assert!(settings.app_via(TOKEN_MANAGER_SENDER, None).blocked());
-        let saved = settings.apps.get_mut("Token Pool").unwrap();
-        saved.history = true;
-        assert_eq!(settings.app_via(TOKEN_MANAGER_SENDER, None), AppNotifications { banners: false, sounds: false, history: true });
-        let mut history = History::load(None);
-        history.put(Entry { app: "Token Pool".into(), ..entry(1, "Quota") });
-        assert_eq!(same_as(&history, &[], TOKEN_MANAGER_SENDER, "Quota", "", 2), [1]);
-        assert_eq!(shown_sender(TOKEN_MANAGER_SENDER), "Token Manager");
+        for (stored, sender, shown) in [("Token Pool", TOKEN_MANAGER_SENDER, "Token Manager"), ("AirPlay", AIRPLAY_SENDER, "AirPlay & Chromecast")] {
+            let old = serde_json::json!({ "apps": { stored: { "banners": false, "sounds": false, "history": false } } });
+            let mut settings: NotificationSettings = serde_json::from_value(old).unwrap();
+            assert!(settings.app_via(sender, None).blocked());
+            let saved = settings.apps.get_mut(stored).unwrap();
+            saved.history = true;
+            assert_eq!(settings.app_via(sender, None), AppNotifications { banners: false, sounds: false, history: true });
+            let mut history = History::load(None);
+            history.put(Entry { app: stored.into(), ..entry(1, "Quota") });
+            assert_eq!(same_as(&history, &[], sender, "Quota", "", 2), [1]);
+            assert_eq!(shown_sender(sender), shown);
+        }
     }
 
     /// A window's app is a notification's by its desktop entry or its

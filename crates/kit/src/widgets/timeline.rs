@@ -10,8 +10,8 @@
 //! days, with strips of pictures or wind arrows between them, the nights
 //! shaded, the present marked, spans named across all of it (an
 //! assistant's "a good time to run"), and one line under the pointer
-//! through every panel, with a readout of every track's value then. It is
-//! one drawing: hovering draws only it again, nothing else.
+//! through every panel. Moving the pointer redraws the chart. A short
+//! window shows the readings nearest the pointer in legend order.
 //!
 //! Times are seconds (Unix time); `local` turns one into the place's own
 //! clock (seconds from its 1970-01-01 midnight), for the hours and day
@@ -62,6 +62,12 @@ pub struct Track {
     pub right: bool,
     /// How its values read, when not as its scale's.
     pub say: Option<Say>,
+}
+
+struct TrackSummary {
+    first: usize,
+    lowest: (f64, f64),
+    highest: (f64, f64),
 }
 
 impl Track {
@@ -123,6 +129,52 @@ impl Track {
     pub fn say(mut self, f: impl Fn(f64) -> String + 'static) -> Self {
         self.say = Some(Rc::new(f));
         self
+    }
+
+    fn color_at(&self, i: usize) -> Hsla {
+        match &self.mark {
+            Mark::Columns { colors: Some(colors) } => colors.get(i).copied().unwrap_or(self.color),
+            _ => self.color,
+        }
+    }
+
+    fn formatter<'a>(&'a self, left: &'a Scale, right: Option<&'a Scale>) -> &'a Say {
+        let scale = if self.right { right.unwrap_or(left) } else { left };
+        self.say.as_ref().unwrap_or(&scale.say)
+    }
+
+    fn low(&self, i: usize) -> Option<f64> {
+        if let Mark::Ranges { lows, .. } = &self.mark {
+            return lows.get(i).copied().filter(|v| v.is_finite());
+        }
+        None
+    }
+
+    fn reading(&self, i: usize, left: &Scale, right: Option<&Scale>) -> String {
+        let say = self.formatter(left, right);
+        let value = say(self.points[i].1);
+        match self.low(i) {
+            Some(low) => crate::tr!("From {} to {}", say(low), value),
+            None => value,
+        }
+    }
+
+    fn summary(&self, start: f64, end: f64, step: f64) -> Option<TrackSummary> {
+        let mut points = self.points.iter().copied().enumerate().filter(|(_, (time, v))| v.is_finite() && *time + step > start && *time < end);
+        let (first, (time, value)) = points.next()?;
+        let low = self.low(first).unwrap_or(value);
+        let mut lowest = (time, low.min(value));
+        let mut highest = (time, low.max(value));
+        for (i, (time, value)) in points {
+            let low = self.low(i).unwrap_or(value);
+            if low.min(value) < lowest.1 {
+                lowest = (time, low.min(value));
+            }
+            if low.max(value) > highest.1 {
+                highest = (time, low.max(value));
+            }
+        }
+        Some(TrackSummary { first, lowest, highest })
     }
 
     /// Its point for time `t`: a column's whose step holds it, else the
@@ -522,6 +574,11 @@ impl IntoElement for Timeline {
                 paint_axis(g, y, plots, start, end, now, &*local, true, true);
                 y += px(AXIS + GAP);
             }
+            let sample = hover.filter(|p| p.x >= plots.left() && p.x < plots.right()).map(|p| {
+                let t = start + (f32::from(p.x - plots.left()) / width) as f64 * span;
+                (p, start + ((t - start) / step).floor() * step)
+            });
+            let mut lines = Vec::new();
             // Each plot's area, for the shading, spans and the pointer's
             // line drawn over all of them.
             let mut areas: Vec<Bounds<Pixels>> = Vec::new();
@@ -595,6 +652,15 @@ impl IntoElement for Timeline {
                         // the scale's end isn't cut in half.)
                         let h = (f32::from(area.size.height) - 2.0 * PAD).max(1.0);
                         let y_in = move |v: f64, (lo, hi): (f64, f64)| area.bottom() - px(PAD + ((v - lo) / (hi - lo)).clamp(0.0, 1.0) as f32 * h);
+                        let track_scale = |t: &Track| if t.right { right_ends.map_or((lo, hi), |(a, b, _)| (a, b)) } else { (lo, hi) };
+                        if let Some((_, at)) = sample {
+                            for tr in tracks {
+                                let Some(i) = tr.at(at + step / 2.0, step) else { continue };
+                                let v = tr.points[i].1;
+                                let value = tr.reading(i, left, right.as_ref());
+                                lines.push(super::charts::Reading { color: tr.color_at(i), y: y_in(v, track_scale(tr)), name: tr.name.clone(), value: value.into() });
+                            }
+                        }
                         // Ticks of the left scale, and their values.
                         let mut v = lo;
                         while v <= hi + tick * 1e-6 {
@@ -631,9 +697,9 @@ impl IntoElement for Timeline {
                             // them, the first named on top.
                             let order = tracks.iter().filter(|t| !matches!(t.mark, Mark::Line { .. })).chain(tracks.iter().rev().filter(|t| matches!(t.mark, Mark::Line { .. })));
                             for t in order {
-                                let scale = if t.right { right_ends.map_or((lo, hi), |(a, b, _)| (a, b)) } else { (lo, hi) };
+                                let scale = track_scale(t);
                                 match &t.mark {
-                                    Mark::Columns { colors } => {
+                                    Mark::Columns { .. } => {
                                         // (Standing on the bottom when the scale starts at nothing.)
                                         let floor = if scale.0 >= 0.0 { area.bottom() } else { y_in(0.0f64.min(scale.1), scale) };
                                         for (i, &(pt, v)) in t.points.iter().enumerate() {
@@ -646,7 +712,7 @@ impl IntoElement for Timeline {
                                             let (l, r) = (snap_x(pt), snap_x(pt + step));
                                             // A device pixel between columns, when there's room.
                                             let r = if f32::from(r - l) * s >= 4.0 { r - px(1.0 / s) } else { r };
-                                            let color = colors.as_ref().and_then(|c| c.get(i).copied()).unwrap_or(t.color);
+                                            let color = t.color_at(i);
                                             style::fill_rect(g, Bounds::from_corners(point(l, top), point(r, floor)), color);
                                         }
                                     }
@@ -721,12 +787,10 @@ impl IntoElement for Timeline {
                         let reads: Vec<String> = tracks
                             .iter()
                             .filter_map(|t| {
-                                let say = |v: f64| t.say.as_ref().map(|f| f(v)).unwrap_or_else(|| if t.right { right.as_ref().map(|r| (r.say)(v)).unwrap_or_default() } else { (left.say)(v) });
-                                let shown: Vec<(f64, f64)> = t.points.iter().copied().filter(|(pt, v)| v.is_finite() && *pt + step > start && *pt < end).collect();
-                                let first = shown.first()?;
-                                let lowest = shown.iter().copied().fold(*first, |a, b| if b.1 < a.1 { b } else { a });
-                                let highest = shown.iter().copied().fold(*first, |a, b| if b.1 > a.1 { b } else { a });
-                                Some(format!("{}: {} at first, lowest {} ({}), highest {} ({})", t.name, say(first.1), say(lowest.1), when(local(lowest.0)), say(highest.1), when(local(highest.0))))
+                                let say = t.formatter(left, right.as_ref());
+                                let TrackSummary { first, lowest, highest } = t.summary(start, end, step)?;
+                                let first = t.reading(first, left, right.as_ref());
+                                Some(format!("{}: {} at first, lowest {} ({}), highest {} ({})", t.name, first, say(lowest.1), when(local(lowest.0)), say(highest.1), when(local(highest.0))))
                             })
                             .collect();
                         crate::agent::record(
@@ -785,28 +849,19 @@ impl IntoElement for Timeline {
                 let x = snap_x(a);
                 // Its name at its start, on a ground of its own, as far as
                 // it needs (into the hours after, if it's short).
-                let room = (snap_x(z) - x).max(px(160.0)).min(first.right() - x - px(4.0));
+                let pad = px(olo_kit_base::metrics::TIGHT);
+                let room = (snap_x(z) - x).max(px(160.0)).min(first.right() - x - pad * 2.0);
                 let w = style::text_width(sp.name.clone(), style::SMALL_SIZE, bold.clone()).min(room);
-                match rows.iter().position(|taken| x >= *taken + px(4.0)) {
+                match rows.iter().position(|taken| x >= *taken + pad) {
                     Some(row) if room > px(24.0) => {
                         let top = first.top() + px(row as f32 * SPAN_ROW);
-                        rows[row] = x + w + px(6.0);
-                        let ground = style::snap(g, Bounds::from_corners(point(x, top), point(x + w + px(6.0), top + px(SPAN_ROW - 1.0))));
+                        let ground = style::snap(g, Bounds::from_corners(point(x, top), point(x + w + pad * 2.0, top + px(SPAN_ROW - 1.0))));
+                        rows[row] = ground.right();
                         style::fill_rect(g, ground, accent.opacity(0.85));
                         // (Placed by its hours over the plot, not beside
                         // the scale's numbers: not held level with them.)
                         crate::review::own_grid(g, ground);
-                        let r = style::label_fit(
-                            g,
-                            x + px(3.0),
-                            top + px((SPAN_ROW - 1.0) / 2.0),
-                            style::Align::Left,
-                            sp.name.clone(),
-                            style::SMALL_SIZE,
-                            bold.clone(),
-                            style::ink_on(p.hues.yellow),
-                            room,
-                        );
+                        let r = style::label_fit(g, ground.left() + pad, ground.center().y, style::Align::Left, sp.name.clone(), style::SMALL_SIZE, bold.clone(), style::ink_on(p.hues.yellow), room);
                         crate::agent::record(g, agent::Node::label(said, r));
                     }
                     _ => crate::agent::record(g, agent::Node::label(said, Bounds::from_corners(point(x, first.top()), point(snap_x(z), first.bottom())))),
@@ -820,41 +875,16 @@ impl IntoElement for Timeline {
             }
             // The pointer: a line through every plot at its step, and
             // every track's value then.
-            if let Some(pos) = hover.filter(|pos| pos.x >= plots.left() && pos.x < plots.right()) {
-                let t = start + (f32::from(pos.x - plots.left()) / width) as f64 * span;
-                let at = start + ((t - start) / step).floor() * step;
+            if let Some((pos, at)) = sample {
                 let x = x_of(at + step / 2.0);
                 let line = style::c(olo_theme::mix(p.document_text, p.document_background, 0.35));
                 for area in &areas {
                     style::vline(g, x, area.top(), area.bottom(), line);
                 }
-                let mut lines: Vec<(Hsla, String)> = Vec::new();
-                for panel in panels.iter() {
-                    if let Kind::Plot { tracks, left, right, .. } = &panel.kind {
-                        for tr in tracks {
-                            let Some(i) = tr.at(at + step / 2.0, step) else { continue };
-                            let v = tr.points[i].1;
-                            let say = tr.say.as_ref().map(|f| f(v)).unwrap_or_else(|| if tr.right { right.as_ref().map(|r| (r.say)(v)).unwrap_or_default() } else { (left.say)(v) });
-                            let text = match &tr.mark {
-                                Mark::Ranges { lows, .. } => match lows.get(i).filter(|l| l.is_finite()) {
-                                    Some(&l) => {
-                                        let low = tr.say.as_ref().map(|f| f(l)).unwrap_or_else(|| (left.say)(l));
-                                        format!("{}: {low} to {say}", tr.name)
-                                    }
-                                    None => format!("{}: {say}", tr.name),
-                                },
-                                _ => format!("{}: {say}", tr.name),
-                            };
-                            lines.push((tr.color, text));
-                        }
-                    }
-                }
-                // Kept inside what shows of the chart (it may be taller than its
-                // scroll view); only while hovered, so scrolling alone never
-                // draws it again.
                 let shown = g.node_state::<State>().shown;
-                let inside = Bounds::from_corners(point(rect.left(), rect.top().max(shown.top())), point(rect.right(), rect.bottom().min(shown.bottom())));
-                super::charts::readout(g, inside, pos, &lines, when(local(at)));
+                if let Some(inside) = readout_room(&areas, shown) {
+                    super::charts::readout(g, inside, pos, &lines, when(local(at)));
+                }
             }
         })
         .paint_key(style::key((key, crate::words::current().code, crate::clock::twenty_four_hour())))
@@ -890,6 +920,13 @@ impl IntoElement for Timeline {
 /// each side (the scales' numbers).
 fn plots_of(rect: Bounds<Pixels>) -> Bounds<Pixels> {
     Bounds { origin: point(rect.left() + px(GUTTER), rect.top()), size: size((rect.size.width - px(2.0 * GUTTER)).max(px(1.0)), rect.size.height) }
+}
+
+// The readout can span panels. Leave the axis, scale labels and the
+// strips above and below the plots visible.
+fn readout_room(areas: &[Bounds<Pixels>], shown: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+    let room = areas.first()?.union(areas.last()?).intersect(&shown);
+    (!room.is_empty()).then_some(room)
 }
 
 /// A day's name over its stretch of the axis, `room` wide: whole ("Sun
@@ -1006,6 +1043,44 @@ fn arrow(g: &mut Painter, c: Point<Pixels>, from: f64, color: Hsla) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_columns_reading_has_the_color_of_that_column() {
+        let yellow = olo_interface::hsla(0.16, 1., 0.5, 1.);
+        let red = olo_interface::red();
+        let t = Track::columns("UV", yellow, vec![(0., 8.), (1., 5.)]).colors(vec![red]);
+        assert_eq!(t.color_at(0), red);
+        assert_eq!(t.color_at(1), yellow);
+    }
+
+    #[test]
+    fn both_ends_of_a_range_use_the_tracks_units() {
+        let degrees = Scale::new(|v| format!("{v}°"));
+        let height = Scale::new(|v| format!("{v} m"));
+        let t = Track::ranges("Clouds", olo_interface::hsla(0.0, 0.0, 0.0, 1.0), vec![(0.0, 250.0), (1.0, 500.0)], vec![110.0, f64::NAN]).on_right();
+        assert_eq!(t.reading(0, &degrees, Some(&height)), crate::tr!("From {} to {}", "110 m", "250 m"));
+        assert_eq!(t.reading(1, &degrees, Some(&height)), "500 m");
+        assert_eq!(t.reading(0, &degrees, None), crate::tr!("From {} to {}", "110°", "250°"));
+        let summary = t.summary(0., 2., 1.).unwrap();
+        assert_eq!((summary.first, summary.lowest, summary.highest), (0, (0., 110.), (1., 500.)));
+        assert_eq!(t.summary(1., 2., 1.).unwrap().lowest, (1., 500.));
+        let custom = t.say(|v| format!("~{v}"));
+        assert_eq!(custom.reading(0, &degrees, Some(&height)), crate::tr!("From {} to {}", "~110", "~250"));
+    }
+
+    #[test]
+    fn the_readout_keeps_the_hours_and_scale_labels_clear() {
+        // The example's wind strip starts at 460. Using the whole chart
+        // let the last reading cover the 6 PM label below that strip.
+        let band = |top, height| Bounds::new(point(px(70.0), px(top)), size(px(606.0), px(height)));
+        let plots = [band(112.0, 110.0), band(248.0, 100.0), band(374.0, 80.0)];
+        let whole = Bounds::new(point(px(26.0), px(62.0)), size(px(694.0), px(456.0)));
+        assert_eq!(readout_room(&plots, whole), Some(band(112.0, 342.0)));
+        let scrolled = band(290.0, 58.0);
+        assert_eq!(readout_room(&plots, scrolled), Some(scrolled));
+        assert!(readout_room(&plots, band(460.0, 58.0)).is_none());
+        assert!(readout_room(&[], whole).is_none());
+    }
 
     /// A day's name whole or its weekday alone, never cut; a guide's word
     /// over its line, under it near the plot's top, nowhere where neither

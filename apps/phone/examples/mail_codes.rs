@@ -3,7 +3,7 @@
 //! looks like one that carries a code, read (read only: nothing is
 //! marked or changed) and given to `codes::find_mail`.
 //!
-//!     cargo run --release -p olo-phone --example mail_codes [MONTHS] [--misses]
+//!     jato dev run --release -p olo-phone --example mail_codes [MONTHS] [--misses]
 //!
 //! It prints, for each sender's domain, how many messages had a code
 //! found and how many didn't, and, with `--misses`, each miss: its

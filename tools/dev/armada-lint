@@ -34,9 +34,10 @@
 #
 # The daemon keeps its state under $HOME/.armada-lint (the lint's made-up home, or any
 # scratch home: never the person's own daemon, whose socket is elsewhere); its agents are
-# shells that print a line now and then. The programs (olo-armada, olo-armadad and oa:
-# `jato build -p olo-armada -p olo-armadad`) are ARMADA_BIN's (a build's folder), else
-# those beside the `olo-armada` on the PATH. The daemon and oa are the ones the app
+# shells that print a line now and then. Build olo-armada, olo-armadad and oa with
+# `tools/dev/dev-build -p olo-armada -p olo-armadad`. The lint looks in
+# ARMADA_BIN, then in the target and profile selected for tsession. Otherwise it looks
+# beside the `olo-armada` on PATH. The daemon and oa are the ones the app
 # carries for this machine where the build made them (crates/armadad-carried: static,
 # what a host is given; with this computer's own build the app offers "Daemon update
 # ready" in every picture, as it does for a host set up by an earlier release). What runs the app gives it
@@ -142,9 +143,20 @@ if ! made_up_home; then
   fi
   exit 1
 fi
-bin=${ARMADA_BIN:-$(dirname "$(command -v olo-armada)")}
+if [ -n "${ARMADA_BIN:-}" ]; then
+  bin=$ARMADA_BIN
+elif [ -n "${TSESSION_TARGET:-}${CARGO_TARGET_DIR:-}${TSESSION_PROFILE:-}" ]; then
+  bin=$(/usr/bin/python3 -I -c 'import runpy, sys; print(runpy.run_path(sys.argv[1])["bin_dir"]())' "$(dirname "$0")/dev-build") || exit 1
+else
+  bin=$(dirname "$(command -v olo-armada)")
+fi
 host="$bin"
-carried="$bin/../armadad/$(uname -m)-unknown-linux-musl/$(uname -m)-unknown-linux-musl/release"
+case "${bin##*/}" in
+  debug|jato-dev) daemon_dir=armadad-dev ;;
+  dev-opt) daemon_dir=dev-opt-target/armadad ;;
+  *) daemon_dir=armadad ;;
+esac
+carried="$bin/../$daemon_dir/$(uname -m)-unknown-linux-musl/$(uname -m)-unknown-linux-musl/release"
 [ -x "$carried/olo-armadad" ] && [ -x "$carried/oa" ] && host="$carried"
 state="$HOME/.armada-lint"
 export OLO_ARMADA_STATE_DIR="$state"
@@ -166,7 +178,7 @@ if [ "${ARMADA_LINT_SEED:-full}" = screens ]; then
   unset OLO_SCREENS_STATE OLO_SCREENS_STATE_FOR
 fi
 ended() {
-  # (Run by hand with no ARMADA_BIN, its oa is the one beside the PATH's olo-armada, which
+  # (Run by hand with neither build path set, its oa is the one beside the PATH's olo-armada, which
   # an installed desktop may not have: said, not left silent with the jobs running.)
   [ -x "$host/oa" ] || echo "armada-lint: no oa in $host: its jobs aren't cancelled (ARMADA_BIN names a build's folder)" >&2
   "$host/oa" stop website lead --tree >/dev/null 2>&1
@@ -252,6 +264,24 @@ b-check | triage)
 esac
 while :; do sleep 3600; done
 EOF
+fi
+# (ARMADA_LINT_REPLIES set: two Claude Code agents more, b-refunds and b-help (below), each
+# answering what it is sent by its own `oa reply`: the messages over their bars, Activity's
+# Messages. b-refunds is made the project's lead, whom Status and Agent Pins write to. Their
+# stand-in is tools/dev/armada-lint-replies, which says in a folder made for this seed that
+# it has answered. Every other agent has the stand-in above, ARMADA_LINT_REFUSED's too.)
+if [ -n "${ARMADA_LINT_REPLIES:-}" ]; then
+  answered=$(mktemp -d "$HOME/src/website/.armada-lint/answered.XXXXXX")
+  others="$HOME/src/website/.armada-lint/bin/claude-of-the-others"
+  mv "$HOME/src/website/.armada-lint/bin/claude" "$others"
+  cat >"$HOME/src/website/.armada-lint/bin/claude" <<EOF
+#!/bin/sh
+case "\$OLO_ARMADA_AGENT" in
+b-refunds | b-help) exec "$(cd "$(dirname "$0")" && pwd)/armada-lint-replies" "$host/oa" "$answered" ;;
+esac
+exec "$others"
+EOF
+  chmod +x "$HOME/src/website/.armada-lint/bin/claude"
 fi
 # (Antigravity's, in place of its plain one: tools/dev/armada-lint-agy draws its line at its
 # usage limit as 1.5.26 drew it, again at each width its terminal is given, and types
@@ -717,13 +747,36 @@ if [ -n "${ARMADA_LINT_REFUSED:-}" ]; then
     exit 1
   fi
 fi
+if [ -n "${ARMADA_LINT_REPLIES:-}" ]; then
+  asks() { # WHO WORDS
+    if ! ARMADA_BIN="$host" "$(dirname "$0")/armada-people" does "$1" send '{"selector":{"tree_id":"website","handles":["b-refunds"]},"text":"'"$2"'","envelope":{"envelope":"human","user":{"handle":"'"$1"'","email":"","display_name":"'"$1"'","auth_level":{"kind":"local_peer","uid":0}}},"pin":false,"place":"Olo Agent Armada"}' >>"$state/people.log" 2>&1; then
+      failed=$((failed + 1))
+      echo "armada-lint: failed: $1's message to b-refunds" >&2
+    fi
+  }
+  oa agent add website b-refunds --cli claude --cwd "$cwd" --parent lead --tag builder --start
+  oa agent add website b-help --cli claude --cwd "$cwd" --parent lead --tag builder --start
+  asks dana "Are the refund endpoints ready for b-web to call?"
+  asks sam "Which card did the failing test use?"
+  asks dana "Can a customer get a refund after the payout has gone?"
+  # (All answered before the last is sent, which waits: a view drawn sooner shows no reply.)
+  # shellcheck disable=SC2016
+  if ! given 10 120 sh -c '[ -e "$1/b-refunds.answered" ] && [ -e "$1/b-help.answered" ]' - "$answered"; then
+    unmet=$((unmet + 1))
+    echo "armada-lint: b-refunds and b-help hadn't answered their messages in $held_for" >&2
+  fi
+  asks dana "Yes, leave it to b-help. Is the test suite green?"
+  # (Whom Status's bar and Agent Pins' write to: the seed's own lead is a command, which
+  # takes no messages.)
+  oa tree adopt website b-refunds
+fi
 # (And one of Antigravity's out of quota, its line on its screen: its stand-in, above.)
 oa agent add website b-research --cli agy --cwd "$cwd" --parent lead --tag researcher --start
 # (Olo's skills, written by this build's own `oa skill` in the made-up home alone: the
 # daemon is no account's own, so it writes none itself, and the account's ~/.claude and
 # ~/.agents are never written.)
 skills_as() { # HARNESS FOLDER STATE
-  rm -rf "$2/olo-agent-armada" "$2/olo-screens"
+  rm -rf "$2/olo-agent-armada" "$2/olo-screens" "$2/otalk"
   [ "$3" = none ] && return
   words=$(env -u CLAUDE_CONFIG_DIR -u CODEX_HOME "$host/oa" skill install "$1" 2>&1 >/dev/null) || {
     failed=$((failed + 1))

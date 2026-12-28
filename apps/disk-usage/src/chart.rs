@@ -38,18 +38,26 @@ pub struct Geometry {
     /// The middle circle's radius; each ring is `ring` wide.
     pub hub: f32,
     pub ring: f32,
+    rings: usize,
 }
 
 impl Geometry {
     /// The chart in a circle of `radius`, its middle `least_hub` across
     /// at the least (room for its words).
     pub fn fit(center: Point<Pixels>, radius: f32, least_hub: f32) -> Geometry {
+        Self::fit_rings(center, radius, least_hub, RINGS)
+    }
+
+    /// In a shallow folder, let the outermost visible ring reach the edge.
+    pub fn fit_rings(center: Point<Pixels>, radius: f32, least_hub: f32, rings: usize) -> Geometry {
+        let rings = rings.clamp(1, RINGS);
+        let count = rings as f32;
         // The middle a little wider than a ring, as Haiku has it; on a
         // small chart, the rings narrower so the middle keeps its least
         // (each a point wide at the least). In the 600 × 440 window, its
         // words ran out of a middle of 30.
-        let ring = (radius / (RINGS as f32 + 1.4)).min(((radius - least_hub) / RINGS as f32).max(1.0)).floor();
-        Geometry { center, hub: radius - ring * RINGS as f32, ring }
+        let ring = (radius / (count + 1.4)).min(((radius - least_hub) / count).max(1.0)).floor();
+        Geometry { center, hub: radius - ring * count, ring, rings }
     }
 
     pub fn inner(&self, ring: usize) -> f32 {
@@ -65,7 +73,7 @@ impl Geometry {
             return Some((0, 0.0));
         }
         let ring = ((r - self.hub) / self.ring).floor() as usize + 1;
-        if ring > RINGS {
+        if ring > self.rings {
             return None;
         }
         Some((ring, angle(dx, dy)))
@@ -83,7 +91,10 @@ fn angle(x: f32, y: f32) -> f32 {
 const HUES: [Hue; 7] = [Hue::Blue, Hue::Yellow, Hue::Green, Hue::Red, Hue::Purple, Hue::Orange, Hue::Teal];
 
 /// The slices for `folder`, through `rings` rings, in `p`'s hues.
-pub fn layout(tree: &Tree, folder: NodeId, p: &Palette, rings: usize) -> Vec<Slice> {
+pub fn layout(tree: &Tree, folder: NodeId, p: &Palette, rings: usize, hosted: bool) -> Vec<Slice> {
+    // With night light the gray in a blue folder can cancel out its hue.
+    // Keep a file distinct while still showing which folder it belongs to.
+    let gray = if hosted && p.is_dark() { 0.18 } else { 0.55 };
     let hue = |i: usize| p.hue(HUES[i % HUES.len()]);
     let mut out = Vec::new();
     let total = tree.nodes[folder as usize].size.max(1) as f64;
@@ -91,20 +102,20 @@ pub fn layout(tree: &Tree, folder: NodeId, p: &Palette, rings: usize) -> Vec<Sli
     let mut start = 0.0f32;
     for (i, child) in tree.children(folder, min.max(1)).into_iter().enumerate() {
         let sweep = (tree.nodes[child as usize].size as f64 / total * TAU as f64) as f32;
-        place(tree, child, 1, rings, start, sweep, hue(i), min.max(1), p, &mut out);
+        place(tree, child, 1, rings, start, sweep, hue(i), min.max(1), p, gray, &mut out);
         start += sweep;
     }
     out
 }
 
 #[allow(clippy::too_many_arguments)]
-fn place(tree: &Tree, node: NodeId, ring: usize, rings: usize, start: f32, sweep: f32, base: Rgba, min: u64, p: &Palette, out: &mut Vec<Slice>) {
+fn place(tree: &Tree, node: NodeId, ring: usize, rings: usize, start: f32, sweep: f32, base: Rgba, min: u64, p: &Palette, gray: f32, out: &mut Vec<Slice>) {
     let n = &tree.nodes[node as usize];
     // Softer with each ring outwards (toward the ground it sits on);
     // files greyer.
     let mut color = mix(base, p.document_background, 0.16 * (ring - 1) as f32);
     if !n.dir {
-        color = mix(color, p.hue(Hue::Gray), 0.55);
+        color = mix(color, p.hue(Hue::Gray), gray);
     }
     out.push(Slice { node, ring, start, end: start + sweep, color: c(color) });
     if ring >= rings || !n.dir || n.size == 0 {
@@ -113,7 +124,7 @@ fn place(tree: &Tree, node: NodeId, ring: usize, rings: usize, start: f32, sweep
     let mut at = start;
     for child in tree.children(node, min) {
         let s = (tree.nodes[child as usize].size as f64 / n.size as f64 * sweep as f64) as f32;
-        place(tree, child, ring + 1, rings, at, s, base, min, p, out);
+        place(tree, child, ring + 1, rings, at, s, base, min, p, gray, out);
         at += s;
     }
 }
@@ -140,7 +151,7 @@ fn lighter(color: Hsla) -> Hsla {
 /// tessellate or rasterise); the slices are one layer and the lines over
 /// them another, so the scene orders two things, not hundreds.
 pub fn paint(gx: &mut Painter, g: &Geometry, slices: &[Slice], hover: Option<usize>, selected: Option<NodeId>, line: Hsla) {
-    let reach = px(g.inner(RINGS) + g.ring + 1.0);
+    let reach = px(g.inner(g.rings) + g.ring + 1.0);
     let bounds = Bounds::from_corners(point(g.center.x - reach, g.center.y - reach), point(g.center.x + reach, g.center.y + reach));
     gx.paint_layer(bounds, |gx| {
         for (i, s) in slices.iter().enumerate() {
@@ -172,6 +183,31 @@ pub fn paint(gx: &mut Painter, g: &Geometry, slices: &[Slice], hover: Option<usi
     });
 }
 
+/// Keep the selected slice the same colour as its bar in the list.
+pub fn outline(gx: &mut Painter, g: &Geometry, s: &Slice) {
+    let width = f32::from(style::hairline(gx));
+    let inner = g.inner(s.ring);
+    let sweep = s.end - s.start;
+    if g.ring < 4. * width {
+        return;
+    }
+    // Two edges would meet in a narrow slice. A full circle has no seam.
+    let sides = sweep * inner >= 6. * width && sweep < TAU - 0.0001;
+    for (inset, color) in [(0., c(olo_theme::BLACK)), (width, c(olo_theme::WHITE))] {
+        let (r0, r1) = (inner + inset, inner + g.ring - inset);
+        let cut = if sides { (inset + 0.5 * width) / r0 } else { 0. };
+        let start = s.start + cut;
+        let arc = sweep - 2. * cut;
+        gx.paint_sector(g.center, px(r0), px(r0 + width), start, arc, color);
+        gx.paint_sector(g.center, px(r1 - width), px(r1), start, arc, color);
+        if sides {
+            for angle in [start, start + arc] {
+                gx.paint_segment(at(g, r0, angle), at(g, r1, angle), px(width), false, color);
+            }
+        }
+    }
+}
+
 /// The middle: the folder itself, a hairline round it.
 pub fn paint_hub(gx: &mut Painter, g: &Geometry, fill: Hsla, line: Hsla) {
     let w = style::hairline(gx);
@@ -187,7 +223,7 @@ pub fn to_pos(g: &Geometry, ring: usize, a: f32) -> Point<Pixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scan::{Node, ROOT};
+    use crate::scan::ROOT;
     use olo_kit::{point, px};
 
     fn pos2(x: f32, y: f32) -> Point<Pixels> {
@@ -195,23 +231,32 @@ mod tests {
     }
 
     fn tree(sizes: &[(u64, bool, u32)]) -> Tree {
-        let mut t = Tree::new(std::path::Path::new("/x"));
-        for (i, &(size, dir, parent)) in sizes.iter().enumerate() {
-            let id = (i + 1) as NodeId;
-            t.nodes.push(Node { name: format!("n{id}").into(), size, parent, dir, files: 1, children: Vec::new(), unreadable: false, gone: false });
-            t.nodes[parent as usize].children.push(id);
-        }
-        t.nodes[ROOT as usize].size = t.nodes[ROOT as usize].children.iter().map(|&c| t.nodes[c as usize].size).sum();
-        t
+        Tree::sample(std::path::Path::new("/x"), sizes.iter().enumerate().map(|(i, &(size, dir, parent))| (format!("n{}", i + 1), size, dir, parent)))
+    }
+
+    #[test]
+    fn files_in_a_dark_map_keep_their_parent_hue() {
+        let t = tree(&[(100, true, ROOT), (100, false, 1)]);
+        let p = Palette::dark();
+        let standalone = layout(&t, ROOT, &p, RINGS, false);
+        let hosted = layout(&t, ROOT, &p, RINGS, true);
+        assert_eq!(hosted[0], standalone[0]);
+        assert_ne!(hosted[1].color, hosted[0].color);
+        let blue = |slice: &Slice| {
+            let ink = olo_kit::Rgba::from(slice.color);
+            ink.b - ink.r
+        };
+        assert!(blue(&hosted[1]) > blue(&standalone[1]));
+        assert!(blue(&hosted[1]) > blue(&hosted[0]) * 0.6);
     }
 
     #[test]
     fn slices_share_the_circle_by_size() {
         // A folder of 300 (with a file of 100 in it) and a file of 100.
         let t = tree(&[(100, false, 0), (300, true, 0), (100, false, 2)]);
-        let s = layout(&t, ROOT, &Palette::light(), RINGS);
+        let s = layout(&t, ROOT, &Palette::light(), RINGS, false);
         assert_eq!(s.len(), 3);
-        assert_eq!(layout(&t, ROOT, &Palette::light(), 1), [s[0].clone(), s[2].clone()], "the list alone keeps the same first-ring colours");
+        assert_eq!(layout(&t, ROOT, &Palette::light(), 1, true), [s[0].clone(), s[2].clone()], "the list alone keeps the same first-ring colours");
         assert_eq!((s[0].node, s[0].ring), (2, 1), "largest first");
         assert!((s[0].end - TAU * 0.75).abs() < 1e-4);
         assert_eq!((s[1].node, s[1].ring), (3, 2));
@@ -224,6 +269,11 @@ mod tests {
         assert_eq!(hit(&s, &g, pos2(100.0 - g.hub - 2.0, 100.0 - 1.0)), Some(2));
         assert_eq!(g.at(pos2(100.0, 100.0)), Some((0, 0.0)));
         assert_eq!(g.at(pos2(300.0, 100.0)), None);
+        let fitted = Geometry::fit_rings(g.center, 90., 30., 2);
+        for (i, slice) in s.iter().enumerate() {
+            let center = to_pos(&fitted, slice.ring, (slice.start + slice.end) / 2.);
+            assert_eq!(hit(&s, &fitted, center), Some(i));
+        }
     }
 
     #[test]
@@ -241,8 +291,19 @@ mod tests {
     }
 
     #[test]
+    fn the_outer_ring_fills_the_hosted_chart_and_responds_to_its_edge() {
+        for (depth, count) in [(0, 1), (1, 1), (2, 2), (RINGS, RINGS), (usize::MAX, RINGS)] {
+            let g = Geometry::fit_rings(pos2(0., 0.), 149.5, 40., depth);
+            assert!(g.hub >= 40.);
+            assert_eq!(g.inner(count) + g.ring, 149.5);
+            assert_eq!(g.at(pos2(149., 0.)).unwrap().0, count);
+            assert_eq!(g.at(pos2(150., 0.)), None);
+        }
+    }
+
+    #[test]
     fn tiny_slices_are_left_out() {
         let t = tree(&[(1_000_000, false, 0), (10, false, 0)]);
-        assert_eq!(layout(&t, ROOT, &Palette::light(), RINGS).len(), 1);
+        assert_eq!(layout(&t, ROOT, &Palette::light(), RINGS, false).len(), 1);
     }
 }

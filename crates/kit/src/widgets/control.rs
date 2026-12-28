@@ -17,6 +17,45 @@ use olo_interface::{Bounds, ClickEvent, CursorStyle, Element, ElementId, Interac
 
 pub use olo_interface::{ControlState, DISABLED_OPACITY};
 
+// Sliders and scroll bars keep more than a pressed appearance. Only
+// the control tracking the primary button needs a cancellation callback.
+#[derive(Clone, Copy)]
+struct Tracking {
+    node: olo_interface::NodeRef,
+    cancel: fn(&mut WindowCx),
+}
+
+pub(super) fn track_pointer(cx: &mut WindowCx, cancel: fn(&mut WindowCx)) {
+    if let Some(node) = cx.listener_node() {
+        *cx.window_state::<Option<Tracking>>() = Some(Tracking { node, cancel });
+    }
+}
+
+pub(super) fn end_tracking(cx: &mut WindowCx) {
+    let node = cx.listener_node();
+    cx.window_state::<Option<Tracking>>().take_if(|held| Some(held.node) == node);
+}
+
+/// Wait for a held button, slider or scroll bar before replacing controls.
+pub fn pointer_held(cx: &mut WindowCx) -> bool {
+    if cx.presses_held() != 0 {
+        return true;
+    }
+    let Some(held) = *cx.window_state::<Option<Tracking>>() else { return false };
+    let mut present = false;
+    cx.with_node(held.node, |_| present = true);
+    present
+}
+
+/// The window lost the release. Stop tracking without clicking, moving
+/// the thumb or asking an arrow to scroll again.
+pub fn cancel_pointer(cx: &mut WindowCx) {
+    cx.release_presses();
+    if let Some(held) = cx.window_state::<Option<Tracking>>().take() {
+        cx.with_node(held.node, held.cancel);
+    }
+}
+
 type Paint = Rc<dyn Fn(&mut Painter, Bounds<Pixels>, ControlState)>;
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut WindowCx)>;
 

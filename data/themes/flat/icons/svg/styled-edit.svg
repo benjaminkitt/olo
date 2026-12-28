@@ -1,9 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <!-- StyledEdit (Flat: seen straight on, plain faces). -->
 <style>.o{paint-order:stroke;stroke:none}</style>
-<path fill="none" stroke="#c3ccd9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 5H36L47 16V56Q47 59 44 59H12Q9 59 9 56V8Q9 5 12 5Z"/>
-<path fill="#f8fafc" d="M12 5H36L47 16V56Q47 59 44 59H12Q9 59 9 56V8Q9 5 12 5Z"/>
-<path fill="#cbd5e1" d="M36 5V14Q36 16 38 16H47Z"/>
+<path class="upto16" fill="#94a3b8" d="M11 4H36L48 16V57Q48 60 45 60H11Q8 60 8 57V7Q8 4 11 4Z"/>
+<path class="upto16" fill="#f8fafc" d="M12 8H36V16H44V56H12Z"/>
+<path class="from24 upto24" fill="#94a3b8" d="M11 5.33H37.33L48 16V55.67Q48 58.67 45 58.67H11Q8 58.67 8 55.67V8.33Q8 5.33 11 5.33Z"/>
+<path class="from24 upto24" fill="#f8fafc" d="M10.67 8H37.33V16H45.33V56H10.67Z"/>
+<path class="from32 upto32" fill="#94a3b8" d="M11 4H36L48 16V57Q48 60 45 60H11Q8 60 8 57V7Q8 4 11 4Z"/>
+<path class="from32 upto32" fill="#f8fafc" d="M10 6H36V16H46V58H10Z"/>
+<path class="from48" fill="none" stroke="#c3ccd9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 5H36L47 16V56Q47 59 44 59H12Q9 59 9 56V8Q9 5 12 5Z"/>
+<path class="from48" fill="#f8fafc" d="M12 5H36L47 16V56Q47 59 44 59H12Q9 59 9 56V8Q9 5 12 5Z"/>
+<path class="from48" fill="#cbd5e1" d="M36 5V14Q36 16 38 16H47Z"/>
 <path class="from24" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M16 24L38 24"/>
 <path class="from24" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M16 31L38 31"/>
 <path class="from24" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M16 38L38 38"/>

@@ -134,7 +134,6 @@ fn join_new_session_keyring() {
 
 #[ignore = "live: secrets, a private bus daemon"]
 #[test]
-#[ignore]
 fn takes_over_from_a_running_gnome_keyring() {
     let bus = std::env::var("KEYRING_TEST_BUS").expect("KEYRING_TEST_BUS (see the top)");
     assert!(bus.contains("/olo-dev/"), "not a private test bus: {bus}");

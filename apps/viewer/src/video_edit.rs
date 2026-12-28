@@ -450,7 +450,7 @@ fn export_row(
     // (What the put, or the look at its folder, refused.)
     let refused = |why: Refused| match why {
         Refused::NoSafeNew => RowEnd::Failed(words.because(olo_kit::widgets::Reason::NoSafeNewFile)),
-        Refused::Failed { error, .. } => RowEnd::Failed(words.io(to, &error)),
+        Refused::Failed { error, put, .. } => RowEnd::Failed(words.io(put.as_ref().map_or(to, |(path, _)| path), &error)),
         _ => RowEnd::Failed(words.io(to, &std::io::ErrorKind::AlreadyExists.into())),
     };
     // (The folder is looked at first, even when the video is unchanged,
@@ -513,7 +513,7 @@ fn export_new(
     progress: &dyn Fn(f32),
 ) -> Result<(PathBuf, Identity), String> {
     let names = edited_names(src, opts.format.extension()).take(NAMES_TRIED);
-    let saved = save_copy(src, source, names, 0o666, cancel, |held, out, first| olo_video::export::export_into(held, src, out, first, edit, opts, cancel, progress).map(|_| ()))?;
+    let saved = save_copy(src, source, names, 0o666, cancel, &entry::System, |held, out, first| olo_video::export::export_into(held, src, out, first, edit, opts, cancel, progress).map(|_| ()))?;
     progress(1.0);
     Ok(saved)
 }
@@ -531,7 +531,7 @@ pub(super) fn trim_new(src: &Path, source: Option<Identity>, from: f64, to: f64,
         name.push(".mp4");
         src.with_file_name(name)
     });
-    let (path, identity) = save_copy(src, source, names, 0o600, cancel, |held, out, _| olo_video::trim::trim_into(held, out, from, to, cancel).map(|_| ()))?;
+    let (path, identity) = save_copy(src, source, names, 0o600, cancel, &entry::System, |held, out, _| olo_video::trim::trim_into(held, out, from, to, cancel).map(|_| ()))?;
     // Viewer opens the copy. Check that the name still holds it after the folder sync.
     if Identity::at(&path).map_err(|e| format!("{}: {e}", path.display()))? != Some(identity) {
         return Err(olo_kit::tr!("“{}” changed outside this window.", crate::file_name(&path)));
@@ -547,6 +547,7 @@ fn save_copy(
     mut names: impl Iterator<Item = PathBuf>,
     mode: u32,
     cancel: &AtomicBool,
+    calls: &dyn entry::Calls,
     write: impl FnOnce(&Path, std::fs::File, &Path) -> Result<(), String>,
 ) -> Result<(PathBuf, Identity), String> {
     let said = |at: &Path, e: std::io::Error| format!("{}: {e}", at.display());
@@ -574,7 +575,7 @@ fn save_copy(
     // (What the put, or the look at its folder, refused.)
     let refused = |why: Refused| match why {
         Refused::NoSafeNew => olo_kit::tr!("New files can’t be saved in “{}” without the risk of replacing another file.", crate::file_name(folder)),
-        Refused::Failed { error, .. } => said(&first, error),
+        Refused::Failed { error, put, .. } => said(put.as_ref().map_or(&first, |(path, _)| path), error),
         _ => said(&first, std::io::ErrorKind::AlreadyExists.into()),
     };
     // (The folder is looked at first, even when the video is unchanged,
@@ -604,8 +605,10 @@ fn save_copy(
     // (Each name made just before it is tried, and a cancel ends the
     // tries.)
     let tried = std::iter::once(first.clone()).chain(names).filter_map(|n| n.file_name().map(|n| n.to_os_string())).take_while(|_| !cancelled());
-    match entry.put_new_first(draft, tried, &entry::System) {
+    match entry.put_new_first(draft, tried, calls) {
         Ok(name) => Ok((src.with_file_name(name), identity)),
+        // Once the copy has a name, report it even if Cancel arrived during the folder sync.
+        Err(why @ Refused::Failed { put: Some(_), .. }) => Err(refused(why)),
         Err(_) if cancelled() => Err("cancelled".into()),
         Err(why) => Err(refused(why)),
     }
@@ -739,6 +742,7 @@ impl Doc {
         }
         // (Read on a worker: a video on a slow disk holds up no frame.)
         self.opening_video = true;
+        cx.invalidate();
         let (load, path) = (self.load_id, self.path.clone());
         cx.work(move || open_to_edit(&path), move |opened| DocMsg::VideoOpened(load, opened));
     }
@@ -750,6 +754,7 @@ impl Doc {
             return;
         }
         self.opening_video = false;
+        cx.invalidate();
         let Content::Other(prev) = &self.content else { return };
         if self.video_edit.is_some() || !prev.read(cx).is_video() {
             return;
@@ -758,6 +763,9 @@ impl Doc {
             Ok(opened) => opened,
             Err(e) => return self.error(format!("Olo can’t edit this video.\n\n{e}"), cx),
         };
+        if Some(opened.source) != self.shown_file(cx) {
+            return self.error(olo_kit::tr!("“{}” changed outside this window.", crate::file_name(&self.path)), cx);
+        }
         let duration = prev.read(cx).duration().unwrap_or(0.0);
         // (Its pictures and waveform are made as it's first drawn, for the
         // window's scale: `video_edit_area`.)
@@ -773,7 +781,6 @@ impl Doc {
         let h = (f32::from(now.height) + TIMELINE_H + BAR_H).min(room);
         let w = f32::from(now.width).max(640.0);
         cx.resize_window(size(px(w), px(h)));
-        cx.invalidate();
     }
 
     /// Playing into what's cut: on from where it's kept again (or stopped
@@ -1619,6 +1626,45 @@ impl View for ExportPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mp4_regression_sync_failure_names_the_copy_that_was_published() {
+        use std::{ffi::OsStr, io, os::fd::BorrowedFd};
+        struct NoSync<'a>(&'a AtomicBool, bool);
+        impl entry::Calls for NoSync<'_> {
+            fn rename(&self, dir: BorrowedFd, from: &OsStr, to: &OsStr, how: entry::How) -> io::Result<()> {
+                entry::System.rename(dir, from, to, how)
+            }
+            fn link(&self, dir: BorrowedFd, from: &OsStr, to: &OsStr) -> io::Result<()> {
+                entry::System.link(dir, from, to)
+            }
+            fn unlink(&self, dir: BorrowedFd, name: &OsStr) -> io::Result<()> {
+                entry::System.unlink(dir, name)
+            }
+            fn fsync(&self, _: BorrowedFd) -> io::Result<()> {
+                self.0.store(self.1, Ordering::Relaxed);
+                Err(io::Error::from_raw_os_error(libc::EIO))
+            }
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        for late_cancel in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let src = dir.path().join("Trip.mp4");
+            let first = dir.path().join("Trip (trimmed).mp4");
+            let second = dir.path().join("Trip (trimmed) (2).mp4");
+            crate::key_tests::video_fixture(&src);
+            std::fs::write(&first, b"earlier copy").unwrap();
+            let cancel = AtomicBool::new(false);
+            let names = [first.clone(), second.clone()].into_iter();
+            let error =
+                save_copy(&src, Identity::at(&src).unwrap(), names, 0o600, &cancel, &NoSync(&cancel, late_cancel), |held, out, _| olo_video::trim::trim_into(held, out, 0.0, 1.0, &cancel).map(|_| ()))
+                    .unwrap_err();
+            assert_eq!(std::fs::read(first).unwrap(), b"earlier copy");
+            assert!(second.is_file());
+            assert!(error.contains("Trip (trimmed) (2).mp4"), "{error}");
+            assert!(error.contains(&io::Error::from_raw_os_error(libc::EIO).to_string()), "{error}");
+        }
+    }
 
     fn edits() -> Edits {
         Edits { trim: (1.0, 9.0), cuts: Vec::new(), crop: None, mute: false, marks: Vec::new() }

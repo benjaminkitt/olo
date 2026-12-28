@@ -110,7 +110,7 @@ impl Edit {
         let x = |i| width(&self.text[..i], font, false) - offset;
         let range = self.range();
         let y = text::top_for_centre(h as f32 / 2., font, false);
-        text::draw(&mut words, &self.text, -offset as f32, y, font, false, p.document_text);
+        text::draw(&mut words, &self.text, -offset as f32, y, (font, layout.scale), false, p.document_text);
         if range.is_empty() {
             fill(&mut words, x(self.caret), 0, line, h, p.document_text);
         } else {
@@ -118,7 +118,7 @@ impl Edit {
             let right = x(range.end).min(field.w);
             if right > left {
                 fill(&mut words, left, 0, right - left, h, p.list_selected_background);
-                text::draw(&mut words, &self.text[range.clone()], x(range.start) as f32, y, font, false, p.list_selected_item_text);
+                text::draw(&mut words, &self.text[range.clone()], x(range.start) as f32, y, (font, layout.scale), false, p.list_selected_item_text);
             }
         }
         image.draw_pixmap(field.x, field.y + 3 * line, words.as_ref(), &PixmapPaint::default(), Transform::identity(), None);

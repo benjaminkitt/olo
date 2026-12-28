@@ -36,6 +36,13 @@ impl Questions {
         self.windows.remove(&question).is_some()
     }
 
+    /// Puts `question` away with no answer.
+    pub fn close(&mut self, question: Question) {
+        if let Some(close) = self.windows.remove(&question) {
+            close();
+        }
+    }
+
     /// File panels and background work can outlive the open store too.
     pub fn replies(&self, proxy: &Proxy) -> Proxy {
         let (proxy, generation) = (proxy.clone(), self.generation);

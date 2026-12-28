@@ -68,17 +68,7 @@ pub fn file(shape: Shape) -> Vec<u8> {
 /// Write the cursors into `cursors` (the theme's folder of them,
 /// `icon_theme.rs`) using the files accepted by the theme worker.
 pub fn write_cursors(cursors: &Path, look: &crate::cursor::Look) -> io::Result<()> {
-    crate::icon_theme::generated_dir(cursors)?;
-    let mut written: Vec<&str> = Vec::new();
-    for name in NAMES {
-        let Ok(icon) = CursorIcon::from_str(name) else { continue };
-        let at = cursors.join(name);
-        match look.file(icon) {
-            Some(theirs) => link(&at, theirs)?,
-            None => put(&at, &file(crate::cursor::shape_for(icon)))?,
-        }
-        written.push(name);
-    }
+    let written = write_named_cursors(cursors, look, &NAMES)?;
     // The old names, each to the first CSS name that has it.
     let mut linked: Vec<&str> = Vec::new();
     for name in NAMES {
@@ -92,6 +82,22 @@ pub fn write_cursors(cursors: &Path, look: &crate::cursor::Look) -> io::Result<(
         }
     }
     Ok(())
+}
+
+/// Write the requested CSS cursors and return the names that were written.
+pub(super) fn write_named_cursors<'a>(cursors: &Path, look: &crate::cursor::Look, names: &[&'a str]) -> io::Result<Vec<&'a str>> {
+    crate::icon_theme::generated_dir(cursors)?;
+    let mut written: Vec<&str> = Vec::new();
+    for &name in names {
+        let Ok(icon) = CursorIcon::from_str(name) else { continue };
+        let at = cursors.join(name);
+        match look.file(icon) {
+            Some(theirs) => link(&at, theirs)?,
+            None => put(&at, &file(crate::cursor::shape_for(icon)))?,
+        }
+        written.push(name);
+    }
+    Ok(written)
 }
 
 /// `path` a link to `to`, unless it is one.

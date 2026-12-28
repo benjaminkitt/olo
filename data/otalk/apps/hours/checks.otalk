@@ -1,0 +1,104 @@
+fn logTime(project: Text, start: Text, end: Text) {
+    click("New Entry")
+    fill("Project", with: project)
+    fill("Start", with: start)
+    fill("End", with: end)
+    click("Save Entry")
+}
+
+check hours.week "An empty week fills as you log entries." {
+    expect screen.has("No entries this week.")
+    logTime("Orchard", "2026-12-21 09:00", "2026-12-21 11:00")
+    logTime("Orchard", "2026-12-21 11:30", "2026-12-21 12:45")
+    expect screen.text("Week total") == "3 h 15"
+    click("Next")
+    expect screen.text("Week total") == "0 h 00"
+    click("Previous")
+    expect screen.text("Week total") == "3 h 15"
+}
+
+check hours.duration "A Sunday shift counts toward two weeks." {
+    logTime("Gate", "2026-12-27 23:15", "2026-12-28 02:30")
+    expect screen.text("Week total") == "0 h 45"
+    click("Next")
+    expect screen.text("Week total") == "2 h 30"
+}
+
+check hours.entry "Correct the end time and change the project." {
+    logTime("Mill", "2026-12-23 13:00", "2026-12-23 12:00")
+    expect screen.has("The end must come after the start.")
+    fill("End", with: "2026-12-23 13:45")
+    click("Save Entry")
+    fill("Project", with: "West pier")
+    click("Save Entry")
+    expect screen.has("Wed 13:00 West pier")
+    expect screen.text("Week total") == "0 h 45"
+}
+
+check hours.draft "Keep the private note while changing window size." {
+    click("New Entry")
+    fill("Project", with: "Cove")
+    fill("End", with: "")
+    fill("Note", with: "Check the tide.")
+    resize(364, 263)
+    expect screen.text("Note") == "Check the tide."
+    resize(840, 560)
+    expect screen.text("Project") == "Cove"
+    expect screen.has("end-new")
+    expect screen.text("End") == ""
+    resize(660, 648)
+    expect screen.text("Note") == "Check the tide."
+    expect screen.text("Week total") == "0 h 00"
+}
+
+check hours.delete "Restore a deleted entry with its original time." {
+    logTime("Bay", "2026-12-23 12:45", "2026-12-23 13:15")
+    click("Delete")
+    expect screen.text("Week total") == "0 h 00"
+    click("Deleted")
+    click("Wed 12:45 Bay")
+    click("Restore Entry")
+    expect screen.text("Week total") == "0 h 30"
+}
+
+check hours.open "Keep the draft open when another app asks for an entry." {
+    logTime("Home", "2026-12-23 12:45", "2026-12-23 13:15")
+    click("New Entry")
+    fill("Note", with: "Paused")
+    offers.use("openEntry", with: ["missing"])
+    expect screen.text("Note") == "Paused"
+    expect screen.has("Save or discard your draft to open another entry.")
+}
+
+check hours.keys "Log an hour using the keyboard." {
+    press("Ctrl+N")
+    fill("Project", with: "Workshop")
+    press("Ctrl+S")
+    expect screen.text("Week total") == "1 h 00"
+}
+
+check hours.entry "Choose an existing project with a long name." {
+    logTime("South channel survey and lighthouse restoration", "2026-12-21 09:00", "2026-12-21 10:00")
+    logTime("Bay", "2026-12-22 09:00", "2026-12-22 10:00")
+    click("Choose…")
+    click("Choose South channel survey and lighthouse restoration")
+    click("Save Entry")
+    expect screen.has("Tue 09:00 South channel survey and lighthouse restoration")
+}
+
+check hours.entry "Return from a small entry form without losing the note." {
+    logTime("Station", "2026-12-21 09:00", "2026-12-21 11:00")
+    resize(330, 207)
+    fill("Note", with: "South bank")
+    fill("End", with: "2026-12-21 08:00")
+    click("Save Entry")
+    expect screen.has("The end must come after the start.")
+    click("Dismiss")
+    expect screen.text("Note") == "South bank"
+    fill("End", with: "2026-12-21 10:00")
+    click("Save Entry")
+    click("Back to Log")
+    expect screen.text("Week total") == "1 h 00"
+    click("Mon 09:00 Station")
+    expect screen.text("Note") == "South bank"
+}

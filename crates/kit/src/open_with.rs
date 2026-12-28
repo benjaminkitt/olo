@@ -17,7 +17,10 @@ use std::path::PathBuf;
 
 use olo_interface::{Child, ClickEvent, Cx, Element, InteractiveElement as _, KeyDownEvent, ParentElement as _, SharedString, Styled as _, View, div, px};
 use olo_kit_base::metrics as m;
-use olo_xdg::open::{self, Handler};
+use olo_xdg::{
+    experimental,
+    open::{self, Handler},
+};
 
 use crate::{
     WindowOptions,
@@ -139,13 +142,15 @@ pub struct OpenWithWin {
     /// Every app (None: still reading them), and those the typing finds.
     apps: Option<Vec<AppRow>>,
     shown: Vec<usize>,
+    generation: u64,
+    reselect: Option<String>,
     always: bool,
 }
 
 #[derive(Clone)]
 pub enum OpenWithMsg {
     /// Every app, read.
-    Apps(Vec<AppRow>),
+    Apps(u64, Vec<AppRow>),
     /// A row chosen.
     Selected,
     Always(bool),
@@ -162,20 +167,31 @@ impl OpenWithWin {
             TextFieldEvent::Entered => w.open(cx),
             TextFieldEvent::Typed(_) => {}
         });
-        // (Every desktop entry is read: on a worker.)
-        cx.work(|| open::every_app().iter().filter_map(AppRow::of).collect::<Vec<_>>(), OpenWithMsg::Apps);
-        OpenWithWin { paths, kind, field, list: ListModel::new(false), apps: None, shown: Vec::new(), always: false }
+        let generation = Self::load(cx);
+        OpenWithWin { paths, kind, field, list: ListModel::new(false), apps: None, shown: Vec::new(), generation, reselect: None, always: false }
+    }
+
+    fn load(cx: &mut Cx<Self>) -> u64 {
+        let generation = experimental::generation();
+        cx.work(|| open::every_app().iter().filter_map(AppRow::of).collect::<Vec<_>>(), move |apps| OpenWithMsg::Apps(generation, apps));
+        generation
     }
 
     /// The apps whose names have every word typed, the first chosen.
     fn filter(&mut self, cx: &mut Cx<Self>) {
         let typed = self.field.read(cx).text().to_lowercase();
         let words: Vec<&str> = typed.split_whitespace().collect();
-        self.shown = self.apps.iter().flatten().enumerate().filter(|(_, a)| words.iter().all(|w| a.name.to_lowercase().contains(w))).map(|(i, _)| i).collect();
-        self.list.state_mut().selected.clear();
-        if !self.shown.is_empty() {
-            self.list.state_mut().select(0);
-            self.list.reveal(cx, 0);
+        let apps = self.apps.as_deref().unwrap_or_default();
+        self.shown = apps.iter().enumerate().filter(|(_, a)| words.iter().all(|w| a.name.to_lowercase().contains(w))).map(|(i, _)| i).collect();
+        self.list.cancel_row_press();
+        self.list.state_mut().remap_rows(|_| None);
+        let at = match self.reselect.take() {
+            Some(id) => self.shown.iter().position(|&i| apps[i].id == id),
+            None => (!self.shown.is_empty()).then_some(0),
+        };
+        if let Some(row) = at {
+            self.list.state_mut().select(row);
+            self.list.reveal(cx, row);
         }
         cx.invalidate();
     }
@@ -199,6 +215,9 @@ impl OpenWithWin {
 
     /// Open with the app chosen (and, Always, make it the kind's).
     fn open(&mut self, cx: &mut Cx<Self>) {
+        if self.generation != experimental::generation() {
+            return;
+        }
         let Some(app) = self.chosen() else { return };
         open_with(app.id, self.kind.clone(), self.paths.clone(), self.always);
         cx.close_window();
@@ -210,7 +229,10 @@ impl View for OpenWithWin {
 
     fn message(&mut self, message: OpenWithMsg, cx: &mut Cx<Self>) {
         match message {
-            OpenWithMsg::Apps(apps) => {
+            OpenWithMsg::Apps(generation, apps) => {
+                if generation != self.generation || generation != experimental::generation() {
+                    return;
+                }
                 self.apps = Some(apps);
                 self.filter(cx);
             }
@@ -225,6 +247,18 @@ impl View for OpenWithWin {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        if self.generation != experimental::generation() {
+            // Keep the search and follow the app by ID. A held press must
+            // never transfer to the app that takes its place.
+            if self.apps.is_some() {
+                self.reselect = self.chosen().map(|app| app.id);
+            }
+            self.list.cancel_row_press();
+            self.list.state_mut().remap_rows(|_| None);
+            self.apps = None;
+            self.shown.clear();
+            self.generation = Self::load(cx);
+        }
         let looking = self.apps.is_none();
         let list = ColumnListView::new(cx, "open-with-apps", &self.list, vec![Column::new("App", 120.0)], self.shown.len(), |w: &OpenWithWin, cell, g| {
             let Some(app) = w.shown.get(cell.row).and_then(|&i| w.apps.as_ref()?.get(i)) else { return };
@@ -266,4 +300,44 @@ impl View for OpenWithWin {
                     .child(Button::new("Open").default(true).enabled(can_open).min_width(80.0).on_click(cx.msg::<ClickEvent>(OpenWithMsg::Open))),
             )
     }
+}
+
+#[cfg(all(test, feature = "lint"))]
+#[test]
+fn ui_lint_open_with_keeps_the_search_and_never_moves_a_choice_to_another_app() {
+    use crate::lint;
+    let scratch = crate::test_dir::new("open-with-");
+    let test = std::thread::current().name().unwrap().to_owned();
+    if lint::own_program_with(&test, |child| {
+        let home = scratch.path();
+        let apps = home.join("applications");
+        std::fs::create_dir(&apps).unwrap();
+        for (id, name) in [("olo.otalk.notebook", "A"), ("writer", "B")] {
+            std::fs::write(apps.join(format!("{id}.desktop")), format!("[Desktop Entry]\nType=Application\nName=ChoiceFixture {name}\nExec=writer %f\n")).unwrap();
+        }
+        child.env("HOME", home).env("XDG_DATA_HOME", home).env("XDG_DATA_DIRS", home.join("other")).env("XDG_CACHE_HOME", home.join("cache"));
+        child.env_remove("OLO_SOCKET").env_remove("WAYLAND_DISPLAY");
+    })
+    .is_some()
+    {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    let window = crate::open_window(window_options(), |cx| OpenWithWin::new("text/plain".into(), vec!["Notes".into()], cx));
+    lint::drawn(&window, |cx| cx.headless_text_input(olo_interface::TextInputEvent::Insert("ChoiceFixture".into())));
+    let expect = |count, selected: Option<&'static str>| {
+        lint::until_drawn(&window, "the filtered Open With choices", move |w, _| {
+            w.generation == experimental::generation() && w.shown.len() == count && w.chosen().as_ref().map(|a| a.id.as_str()) == selected
+        });
+    };
+    expect(1, Some("writer.desktop"));
+    experimental::set_otalk_enabled(true);
+    olo_interface::refresh_all_windows();
+    expect(2, Some("writer.desktop"));
+    lint::drawn(&window, |cx| cx.headless_key("up")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+    expect(2, Some("olo.otalk.notebook.desktop"));
+    experimental::set_otalk_enabled(false);
+    olo_interface::refresh_all_windows();
+    expect(1, None);
+    window.close();
 }

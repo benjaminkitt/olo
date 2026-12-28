@@ -2,16 +2,19 @@
 """What Olo's helper on a host (olo-rex-link) costs by itself: the instructions of its own threads (perf stat
 --no-scale) for 1,000 letters typed one after another, each answered before the next; for 50 lines ended (an Enter,
 then 400 ms, as someone reading: the helper looks at the terminal then and says how it reads); and at rest for 6 s
-after. Against the stand-in server of the helper's own tests (cargo test -p olo-rex-link builds it), three runs.
+after. Each of the three runs uses the stand-in server from the helper's tests.
 
-    helper-cost.py [HELPER] [LABEL]     HELPER: a release build of it (default: this tree's,
-                                        cargo build --release -p olo-rex-link); to compare, build the one before
-                                        (git stash, build, copy the file aside) and run both."""
+    jato dev test --cargo-profile -p olo-rex-link --test through --no-run
+    jato dev build --release -p olo-rex-link
+    helper-cost.py [HELPER] [LABEL]
+
+HELPER defaults to this checkout's release binary. To compare builds, pass the path and label of each one."""
 import glob, json, os, struct, subprocess, sys, time
 R3 = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-HELPER = sys.argv[1] if len(sys.argv) > 1 else f"{R3}/target/release/olo-rex-link"
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", f"{R3}/target"))
+HELPER = sys.argv[1] if len(sys.argv) > 1 else f"{TARGET}/release/olo-rex-link"
 LABEL = sys.argv[2] if len(sys.argv) > 2 else "this tree's"
-standin = max((p for p in glob.glob(f"{R3}/target/debug/build/olo-rex-link/*/out/through-*") if not p.endswith(".d")), key=os.path.getmtime)
+standin = max((p for p in glob.glob(f"{glob.escape(TARGET)}/debug/build/olo-rex-link/*/out/through-*") if not p.endswith(".d")), key=os.path.getmtime)
 env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "OLO_SOCKET")} | {"OLO_REX_LINK_STANDIN": "--reads --slow-ms 0"}
 def frame(text):
     b = text.encode(); head = bytes([0x81, 0x80 | len(b)]) if len(b) < 126 else bytes([0x81, 0x80 | 126]) + struct.pack(">H", len(b))

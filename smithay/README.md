@@ -32,6 +32,11 @@ What Olo changed, so far (see "Every frame on time" in
   frees the output for another lock window. When app_server publishes
   a panel again after the lid opens, the locker can cover the new
   global while its previous window closes.
+- A zero or negative size in `wl_shm_pool.resize` ends only the
+  requesting client's connection. Smithay used to report the error
+  and then try to resize the pool anyway. A size of zero aborted
+  app_server. The `out_of_sight` tests check that a second client
+  stays connected and that a pool can grow to fit a new buffer.
 - When a client destroys a window icon's buffer before the icon,
   upstream sends the fatal `no_buffer` error. Olo drops that buffer,
   keeps the icon's name and other sizes, and warns once per icon.
@@ -108,6 +113,9 @@ What Olo changed, so far (see "Every frame on time" in
   what would repeat is kept where every key reaches a client
   (`KeyboardTarget for WlSurface`). app_server's `key_repeat.rs` is the
   timer (HACKING, "Key repeat").
+- If a seat has lost its pointer, `wp_cursor_shape_manager_v1.get_pointer`
+  returns an inert device. The client can still destroy it. A replacement
+  pointer on that seat gets its own shape device.
 - A popup's pointer grab, replaced, ends the keyboard's grab only once
   the popups have gone (`PopupPointerGrab::unset`). Upstream ends it
   whenever the keyboard's grab has the replaced grab's serial, which a
@@ -138,6 +146,13 @@ What Olo changed, so far (see "Every frame on time" in
   afresh for the one that serves it now. A text-input made after its
   client has the keyboard is entered at once if served
   (`add_instance`).
+- When a client destroys its active text input, the seat releases it
+  even if the keyboard never sent `leave`. A second input in the same
+  window can take over. Closing a spare input leaves the active one
+  alone. Without this, opening Notebook after Hours could turn one
+  `insert_text` into separate keystrokes. One Undo then removed only
+  the last word. The `accents` test covers two inputs in one window.
+  `tools/dev/otalk-layouts hours notebook` checks successive clients.
 - A toplevel says whether its client has an xdg-decoration object for
   it now (`ToplevelSurface::has_decoration`). A null buffer resets the
   decoration mode settled with that object, but the object stays.
@@ -165,8 +180,11 @@ What Olo changed, so far (see "Every frame on time" in
   stopped or been destroyed. A frame asked for just before the session's
   destroy then failed, though the protocol says that the destroy doesn't
   affect it. And a client whose shared window had closed was
-  disconnected at its third frame (`DuplicateFrame`), because a destroyed
-  frame is only cleared from the sessions still listed.
+  disconnected at its third frame (`DuplicateFrame`) when the compositor
+  lost track of its stopped session.
+- Each capture frame has a weak link to its session. Destroying the frame
+  frees the slot even if app_server rejected the share before listing it.
+  A viewer can request another frame before it hears `stopped`.
 - The capture session made from a cursor session outlives it, so it
   still hears of a new buffer size, the cursor session stays listed for
   it, and the handler hears when it is destroyed
@@ -182,3 +200,22 @@ What Olo changed, so far (see "Every frame on time" in
   whose client exported nothing, and `revoke` ends it. app_server hands
   one to the program that asks about keyboard capture, so the question
   opens over the window it is about (HACKING, "Keyboard capture").
+- `ExportMem::copy_framebuffer_to_shm` reads part of a framebuffer
+  straight into a client's shared-memory buffer, where upstream only
+  reads into a buffer of the driver's. The software GLES renderer does it
+  for an offscreen texture, if the pool is ordinary shared memory sealed
+  against shrinking (`Pool::sealed_len`). Everything else answers false,
+  and the caller copies the rows (HACKING, "Capture").
+- `OutputDamageTracker::shows_picture` says whether what one tracker last
+  drew is the picture another describes: the same visible elements, with
+  the same commits, placement and opacity, at the same size and scale,
+  over the same background. An element that reads what is behind it never
+  matches. app_server asks before it reads a headless screen share from
+  the display's texture (HACKING, "Capture"). If `damage_output` finds
+  damage, `shows_picture` answers false until that tracker has drawn
+  again, and it then draws the whole picture.
+- A commit that changes a surface's colours (`SurfaceColor`) damages its
+  whole buffer, also when it attaches none. Before, the display and its
+  shares kept the old colours until the program next drew. The surface's
+  render element takes its colours from `RendererSurfaceState`, which
+  also keeps the damage.

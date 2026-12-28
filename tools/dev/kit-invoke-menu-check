@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise kit invocation over the commands socket in a private Wayland session.
 
-Build the fixture with jato test -p olo-kit --test invoke_menu --no-run.
+Build the fixture with jato dev test -p olo-kit --test invoke_menu --no-run.
 Pass the fixture executable printed by that command to this check.
 """
 

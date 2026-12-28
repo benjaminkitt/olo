@@ -1,0 +1,166 @@
+use super::*;
+use crate::lint::{DRAWN_GUARD, Lint, drawn};
+
+struct LiveRows {
+    list: ListModel,
+    ranks: [u32; 3],
+}
+
+impl View for LiveRows {
+    type Message = ();
+
+    fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        self.list.sort_rows(cx, self.ranks.len(), |row, _| SortKey::Rank(self.ranks[row]));
+        let columns = [Column::new("Name", 120.0), Column::new("Rank", 80.0)];
+        let list = ColumnListView::new(cx, "live-rows", &self.list, columns, self.ranks.len(), |v: &Self, cell, g| {
+            let row = v.list.app_row(cell.row);
+            if cell.column == 0 {
+                let name = ["Kim", "Sam", "Zoe"][row];
+                cell.link(g, name, name, name);
+            } else {
+                cell.text(g, v.ranks[row].to_string());
+            }
+        })
+        .on_open(|row, cx| cx.window_state::<Vec<usize>>().push(*row))
+        .on_link(|(row, _), cx| cx.window_state::<Vec<usize>>().push(*row));
+        div().size_full().child(list)
+    }
+}
+
+fn live_rows() -> crate::WindowHandle<LiveRows> {
+    crate::open_window(crate::WindowOptions::new("Names", 320.0, 160.0), |_| {
+        let list = ListModel::new(true);
+        list.state_mut().sort = Some((1, true));
+        list.select_row(0);
+        LiveRows { list, ranks: [1, 2, 3] }
+    })
+}
+
+#[test]
+fn a_held_press_never_selects_or_opens_the_replacement_row() {
+    let _lint = Lint::new();
+    let window = live_rows();
+    // Hold the button on Kim while the ranks change. With no
+    // change in rank, cancel the press explicitly.
+    let press = |clicks, link, swap: Option<(usize, usize)>| {
+        let at = drawn(&window, move |cx| {
+            cx.update_main_view(|v: &mut LiveRows, _| {
+                let row = v.list.shown_row(0).unwrap();
+                let mut at = v.list.row_bounds(row).center();
+                if link {
+                    at.x = v.list.first_link(row).unwrap().1.x + px(2.0);
+                }
+                at
+            })
+            .unwrap()
+        });
+        if clicks > 1 {
+            for down in [true, false] {
+                drawn(&window, move |cx| cx.headless_clicks(at, MouseButton::Left, down, Default::default(), 1)).recv_timeout(DRAWN_GUARD).unwrap();
+            }
+        }
+        let button = |down| drawn(&window, move |cx| cx.headless_clicks(at, MouseButton::Left, down, Default::default(), clicks)).recv_timeout(DRAWN_GUARD).unwrap();
+        button(true);
+        window.update(move |v, cx| {
+            if let Some((a, b)) = swap {
+                v.ranks.swap(a, b);
+            } else {
+                v.list.cancel_row_press();
+            }
+            cx.invalidate();
+        });
+        button(false);
+        drawn(&window, |cx| {
+            let selected = cx.update_main_view(|v: &mut LiveRows, _| v.list.selected_row()).unwrap();
+            (selected, std::mem::take(cx.window_state::<Vec<usize>>()))
+        })
+    };
+    for (clicks, link) in [(1, false), (2, false), (1, true)] {
+        assert_eq!(press(clicks, link, Some((0, 1))), (Some(0), vec![]));
+    }
+    // Kim stays in the middle while Sam and Zoe trade places.
+    assert_eq!(press(2, false, Some((1, 2))), (Some(0), vec![1]));
+    assert_eq!(press(1, true, Some((1, 2))), (Some(0), vec![1]));
+    assert_eq!(press(1, true, None), (Some(0), vec![]));
+    window.close();
+}
+
+#[test]
+fn a_selection_band_keeps_the_same_rows_when_they_move() {
+    let _lint = Lint::new();
+    let window = live_rows();
+    let at = drawn(&window, |cx| cx.update_main_view(|v: &mut LiveRows, _| v.list.row_bounds(1).center()).unwrap());
+    let moved = point(at.x + px(15.0), at.y);
+    let shift = crate::Modifiers { shift: true, ..Default::default() };
+    drawn(&window, move |cx| cx.headless_button_with(at, MouseButton::Left, true, shift)).recv_timeout(DRAWN_GUARD).unwrap();
+    window.update(|v, cx| {
+        v.ranks.swap(0, 2);
+        cx.invalidate();
+    });
+    drawn(&window, move |cx| cx.headless_move(moved, Some(MouseButton::Left), shift)).recv_timeout(DRAWN_GUARD).unwrap();
+    drawn(&window, move |cx| cx.headless_button(moved, MouseButton::Left, false)).recv_timeout(DRAWN_GUARD).unwrap();
+    let selected = drawn(&window, |cx| cx.update_main_view(|v: &mut LiveRows, _| v.list.selected_rows()).unwrap());
+    window.close();
+    assert_eq!(selected, [1, 0]);
+}
+
+#[test]
+fn moving_the_pressed_row_erases_an_already_drawn_band_before_release() {
+    use olo_kit_base::layout_review::Parts;
+    let _lint = Lint::new();
+    let original = theme::palette();
+    for (_, palette) in crate::lint::looks() {
+        theme::set_palette(palette);
+        let window = live_rows();
+        for &scale in crate::lint::SCALES {
+            drawn(&window, move |cx| cx.set_headless_scale(scale));
+            crate::lint::until_drawn(&window, "the list at the new scale", move |_, cx| cx.scale_factor() == scale);
+            let at = drawn(&window, |cx| cx.update_main_view(|v: &mut LiveRows, _| v.list.row_bounds(0).center()).unwrap());
+            let to = point(at.x + px(40.0), at.y + px(24.0));
+            drawn(&window, move |cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(DRAWN_GUARD).unwrap();
+            // Record only what repaints. A full refresh would erase a stale band.
+            drawn(&window, move |cx| {
+                cx.set_paint_ext(Some(Box::new(Parts::default())));
+                cx.headless_move(to, Some(MouseButton::Left), Default::default())
+            })
+            .recv_timeout(DRAWN_GUARD)
+            .unwrap();
+            let before = drawn(&window, |cx| cx.set_paint_ext(Some(Box::new(Parts::default()))).unwrap().downcast::<Parts>().unwrap());
+            let band = before.fills.iter().find(|f| (f.rect.width() - 40.0).abs() < 0.1 && (f.rect.height() - 24.0).abs() < 0.1).expect("painted selection band");
+            window.update(|v, cx| {
+                v.ranks.swap(0, 2);
+                cx.invalidate();
+            });
+            let after = drawn(&window, |cx| cx.set_paint_ext(None).unwrap().downcast::<Parts>().unwrap());
+            assert!(after.scrolls.iter().any(|r| r.contains(band.rect.center())), "the overlay still shows the old band");
+            assert!(!after.fills.iter().any(|f| f.rect == band.rect));
+            drawn(&window, move |cx| cx.headless_button(to, MouseButton::Left, false)).recv_timeout(DRAWN_GUARD).unwrap();
+        }
+        window.close();
+    }
+    theme::set_palette(original);
+}
+
+#[test]
+fn a_column_divider_keeps_dragging_when_the_rows_change() {
+    let _lint = Lint::new();
+    let window = live_rows();
+    let heading = || drawn(&window, |cx| crate::agent::tree(cx).nodes.into_iter().find(|n| n.role == "ColumnHeader").unwrap());
+    let name = heading();
+    let at = point(px(name.x + name.width), px(name.y + name.height / 2.0));
+    let drag = |from, to| {
+        drawn(&window, move |cx| cx.headless_button(from, MouseButton::Left, true)).recv_timeout(DRAWN_GUARD).unwrap();
+        window.update(|v, cx| {
+            v.list.cancel_row_press();
+            v.ranks.swap(0, 1);
+            cx.invalidate();
+        });
+        drawn(&window, move |cx| cx.headless_move(to, Some(MouseButton::Left), Default::default())).recv_timeout(DRAWN_GUARD).unwrap();
+        drawn(&window, move |cx| cx.headless_button(to, MouseButton::Left, false)).recv_timeout(DRAWN_GUARD).unwrap();
+    };
+    drag(at, point(at.x + px(30.0), at.y));
+    assert_eq!(heading().width, name.width + 30.0);
+    drag(point(px(name.x + 20.0), at.y), point(px(name.x + 280.0), at.y));
+    assert_eq!(heading().name.as_deref(), Some(crate::words::tr("Rank")));
+    window.close();
+}

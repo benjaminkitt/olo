@@ -22,6 +22,9 @@
 mod capture;
 mod procs;
 mod term;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_pid.rs"]
+mod test_pid;
 
 use std::collections::HashMap;
 
@@ -265,20 +268,38 @@ impl Main {
 
     fn end_selected(&mut self, force: bool) {
         let Some(p) = self.process_list.state().single().and_then(|i| self.processes.get(i)).cloned() else { return };
-        self.note = Some(match procs::end(p.pid, force) {
-            Ok(()) if force => (format!("{} ({}) was made to quit.", p.name, p.pid), false),
-            Ok(()) => (format!("{} ({}) was asked to quit.", p.name, p.pid), false),
-            Err(e) => (format!("{} ({}) wasn't ended: {e}", p.name, p.pid), true),
+        let ended = procs::end(p.id, force);
+        if let Ok(false) = ended {
+            // (Its row goes now, not when the list is next read.)
+            let others = self.processes.iter().filter(|other| other.id != p.id).cloned().collect();
+            self.found(others);
+        }
+        self.note = Some(match ended {
+            Ok(true) if force => (format!("{} ({}) was made to quit.", p.name, p.id.pid), false),
+            Ok(true) => (format!("{} ({}) was asked to quit.", p.name, p.id.pid), false),
+            Ok(false) => (format!("{} ({}) has already quit.", p.name, p.id.pid), false),
+            Err(e) => (format!("{} ({}) wasn't ended: {e}", p.name, p.id.pid), true),
         });
     }
 
     /// The processes as just found: the selection stays with its process
-    /// as the order changes.
+    /// as the order changes, and goes with it.
     fn found(&mut self, found: Vec<procs::Proc>) {
-        let pid = self.process_list.state().single().and_then(|i| self.processes.get(i)).map(|p| p.pid);
+        let chosen = self.process_list.state().single().and_then(|i| self.processes.get(i)).map(|p| p.id);
+        // (A button held on the chosen row chooses that row again as it is
+        // let go of, whichever process has come to its place.)
+        if !self.processes.iter().map(|p| p.id).eq(found.iter().map(|p| p.id)) {
+            self.process_list.let_go();
+        }
         self.processes = found;
-        if let Some(at) = pid.and_then(|pid| self.processes.iter().position(|p| p.pid == pid)) {
-            self.process_list.state_mut().select(at);
+        let Some(chosen) = chosen else { return };
+        let mut state = self.process_list.state_mut();
+        match self.processes.iter().position(|p| p.id == chosen) {
+            Some(at) => state.select(at),
+            None => {
+                state.selected.clear();
+                (state.anchor, state.cursor) = (None, None);
+            }
         }
     }
 }
@@ -463,7 +484,7 @@ impl Screen {
         let list = ColumnListView::new(cx, "rescue-processes", &main.process_list, columns, main.processes.len(), move |screen: &Screen, cell, g| {
             let Some(p) = processes_of(screen).get(cell.row) else { return };
             let text = match cell.column {
-                0 => p.pid.to_string(),
+                0 => p.id.pid.to_string(),
                 1 => format!("{:.0}%", p.cpu),
                 2 => procs::memory(p.memory),
                 _ => p.name.clone(),
@@ -472,7 +493,7 @@ impl Screen {
         })
         // (A row is drawn again when what it says changes: every two
         // seconds, most rows' CPU.)
-        .row_key(move |screen, row| processes_of(screen).get(row).map_or(0, |p| style::key((p.pid, &p.name, (p.cpu.round() as i32), procs::memory(p.memory)))))
+        .row_key(move |screen, row| processes_of(screen).get(row).map_or(0, |p| style::key((p.id.pid, &p.name, (p.cpu.round() as i32), procs::memory(p.memory)))))
         .empty_text("Looking…")
         .type_select(move |screen, row| processes_of(screen).get(row).map_or(String::new(), |p| p.name.clone()).into())
         .on_select(cx.msg(ScreenMsg::Selected));

@@ -1,0 +1,216 @@
+//! A fixed minute for previews. No sampler, helper or network client runs.
+
+use olo_kit::{Cx, View, WindowOptions, metrics as m};
+use olo_theme::Hue;
+
+use crate::{
+    Activity, Msg, Route, Shared,
+    details::{Details, Limit, OpenFile, Region, Thread},
+    inspector::{self, Inspector, Seen},
+    sample::{Battery, Connection, Disk, Gpu, GpuClient, Group, Interface, Pressure, Proc, Sample, Source, System, Unit, Volume},
+};
+
+const MIB: u64 = 1024 * 1024;
+
+fn details(p: &Proc) -> Details {
+    let threads = (0..p.threads)
+        .map(|i| Thread {
+            tid: if i == 0 { p.pid } else { 100 * p.pid + i as i32 },
+            start: p.start,
+            name: if i == 0 { p.name.clone() } else { format!("Worker {i}") },
+            state: if i == 0 { p.state } else { 'S' },
+            ticks: (p.cpu_time * 100.) as u64 / u64::from(p.threads),
+            core: (i % 4) as i32,
+            nice: 0,
+        })
+        .collect();
+    let folder = "/home/example/Documents";
+    let file = format!("{folder}/Coast.txt");
+    Details {
+        pid: p.pid,
+        exe: Some(format!("/apps/{}", p.name)),
+        cwd: Some(folder.into()),
+        command: vec![p.name.clone()],
+        threads,
+        files: Some(vec![OpenFile { fd: 3, kind: "File".into(), target: file.clone(), mode: "r".into() }]),
+        memory: Some(vec![("Rss".into(), p.memory), ("Pss".into(), p.memory), ("Private_Clean".into(), p.memory - MIB), ("Private_Dirty".into(), MIB)]),
+        regions: Some(vec![Region { path: file, count: 1, size: MIB, perms: "r--".into() }, Region { path: "[heap]".into(), count: 1, size: p.memory - MIB, perms: "rw-".into() }]),
+        environment: Some(vec![("HOME".into(), "/home/example".into()), ("LANG".into(), "de_DE.UTF-8".into())]),
+        limits: vec![Limit { name: "Max open files".into(), resource: None, soft: "1024".into(), hard: "4096".into(), units: "files".into() }],
+        affinity: Some(vec![0, 1, 2, 3]),
+        policy: "Normal".into(),
+        ..Default::default()
+    }
+}
+
+impl Activity {
+    /// The example knows only the processes in its own table. It never
+    /// asks a live inspector or the kernel about a number from that table.
+    pub(super) fn inspect_example(&mut self, process: crate::Id, tab: usize) {
+        let Some(proc) = self.proc(process) else { return };
+        let name = proc.name.clone();
+        let details = details(proc);
+        let seen = Seen::of(&self.processes, &self.system, process);
+        let mut shared = Shared::new(self.settings.clone(), Route::Example);
+        shared.supervisor = self.supervisor.clone().into();
+        let Some(browser) = &mut self.browser else { return };
+        browser.examples.retain(|(_, w)| w.is_open());
+        if let Some((_, window)) = browser.examples.iter().find(|(id, _)| *id == process) {
+            if tab != 0 {
+                window.messenger().send(inspector::Msg::Tab(tab));
+            }
+            olo_kit::raise(Some(window));
+            return;
+        }
+        let width = olo_kit::widgets::tabs_width(&inspector::TABS) + 2. * m::WINDOW_INSET;
+        let options = WindowOptions::new(format!("{name} ({}) · Example data", process.pid), width.max(620.), 520.).min_size(crate::MIN_WIDTH, crate::MIN_HEIGHT);
+        let window = olo_kit::open_window(options, move |cx| {
+            let mut inspector = Inspector::new(process, name, tab, shared, None, cx);
+            inspector.message(inspector::Msg::Seen(Box::new(seen)), cx);
+            inspector.message(inspector::Msg::Details(Ok(Box::new(details))), cx);
+            inspector
+        });
+        browser.examples.push((process, window));
+    }
+}
+
+fn processes() -> Vec<Proc> {
+    // A process's 100% is one core. The four cores together show 38%.
+    let programs =
+        [("Map Studio", 56., 1280), ("Sound Desk", 36., 960), ("Atlas", 24., 768), ("Photo Album", 16., 580), ("Sketch", 8., 448), ("Postbox", 8., 300), ("Calendar", 4., 192), ("Timer", 0., 80)];
+    programs
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, cpu, memory))| Proc {
+            pid: 101 + i as i32,
+            ppid: 1,
+            name: name.into(),
+            user: "example".into(),
+            uid: 1000,
+            cpu,
+            memory: memory * MIB,
+            threads: 9 - i as u32,
+            state: if i == 0 { 'R' } else { 'S' },
+            nice: 0,
+            cpu_time: 10. * cpu,
+            started: 1800.,
+            start: 180_000,
+            read: Some(if i == 1 { 3_200_000. } else { 0. }),
+            written: Some(if i == 0 { 245_000. } else { 0. }),
+            sent: Some(if i == 2 { 27_000. } else { 0. }),
+            received: Some(if i == 2 { 519_000. } else { 0. }),
+            gpus: vec![(i == 0).then_some(18.)],
+            command: name.into(),
+            program: Default::default(),
+        })
+        .collect()
+}
+
+fn system() -> System {
+    System {
+        host: "example".into(),
+        kernel: "Linux".into(),
+        model: "Example notebook".into(),
+        uptime: 10_800.,
+        boot: 1_798_111_200,
+        load: [1.52, 1.28, 1.17],
+        cores: 4,
+        cpu_model: "4 cores".into(),
+        memory: [("MemTotal", 8192), ("MemAvailable", 3584), ("Cached", 1024), ("SwapTotal", 2048)].into_iter().map(|(k, n)| (k.to_owned(), n * MIB)).collect(),
+        pressure: vec![Pressure { resource: "memory".into(), some: [0.4, 0.6, 0.5], full: Some([0., 0., 0.]) }],
+        disks: vec![Disk { name: "sda".into(), model: "Example SSD".into(), size: 512_000_000_000, iops: 481., latency_ms: 0.12, ..Default::default() }],
+        volumes: vec![Volume { mount: "/".into(), device: "/dev/sda1".into(), kind: "ext4".into(), size: Some(510_000_000_000), free: Some(221_000_000_000), read_only: false }],
+        interfaces: vec![Interface { name: "wlan0".into(), up: true, addresses: vec!["192.0.2.12".into()], mtu: 1500, received: 736 * MIB, sent: 46 * MIB, ..Default::default() }],
+        gpus: vec![Gpu { prefix: "gpu".into(), name: "Integrated graphics".into(), driver: "Example".into(), memory_used: 240 * MIB, memory_limit: 1024 * MIB, ..Default::default() }],
+        gpu_clients: Some(vec![GpuClient { pid: 101, name: "Map Studio".into(), memory: 240 * MIB, busy: Some(18.), ..Default::default() }]),
+        battery: Some(Battery { status: "Discharging".into(), capacity: 78., health: "Good".into(), cycles: 52, energy: 39., full: 50., design: 52., watts: 9.8, volts: 12., model: "Example".into() }),
+        open_files: (624, 1_048_576),
+        ..Default::default()
+    }
+}
+
+pub(super) fn populate(app: &mut Activity, cx: &mut Cx<Activity>) {
+    use Group::{Cpus, Disks, Gpu, Main, Network, Sensors};
+    use Hue::{Blue, Brown, Gray, Green, Orange, Pink, Purple, Red, Teal, Yellow};
+    use Unit::{Bytes, Celsius, Count, Load, PerSecond, Percent, Rate, Watts};
+    let series = [
+        ("cpu", "CPU", Percent, Blue, Main, 38.),
+        ("cpu-user", "User", Percent, Green, Main, 30.),
+        ("cpu-system", "System", Percent, Red, Main, 8.),
+        ("cpu-iowait", "I/O wait", Percent, Orange, Main, 2.),
+        ("cpu0", "CPU 1", Percent, Blue, Cpus, 42.),
+        ("cpu1", "CPU 2", Percent, Red, Cpus, 35.),
+        ("cpu2", "CPU 3", Percent, Green, Cpus, 27.),
+        ("cpu3", "CPU 4", Percent, Orange, Cpus, 48.),
+        ("load", "Load", Load, Purple, Main, 1.52),
+        ("processes", "Processes", Count, Red, Main, 8.),
+        ("threads", "Threads", Count, Blue, Main, 44.),
+        ("switches", "Context switches", PerSecond, Gray, Main, 1840.),
+        ("interrupts", "Interrupts", PerSecond, Teal, Main, 481.),
+        ("faults", "Page faults", PerSecond, Yellow, Main, 65.),
+        ("memory", "Memory", Bytes, Red, Main, 4608. * MIB as f64),
+        ("cached", "Cached", Bytes, Green, Main, 1024. * MIB as f64),
+        ("swap", "Swap", Bytes, Orange, Main, 0.),
+        ("disk-read", "Read", Rate, Brown, Main, 3_200_000.),
+        ("disk-write", "Written", Rate, Pink, Main, 245_000.),
+        ("disk:sda:read", "sda read", Rate, Blue, Disks, 3_200_000.),
+        ("disk:sda:write", "sda written", Rate, Red, Disks, 245_000.),
+        ("disk:sda:busy", "sda busy", Percent, Green, Disks, 5.8),
+        ("net-rx", "Network in", Rate, Teal, Main, 519_000.),
+        ("net-tx", "Network out", Rate, Purple, Main, 27_000.),
+        ("net:wlan0:rx", "wlan0 in", Rate, Teal, Network, 519_000.),
+        ("net:wlan0:tx", "wlan0 out", Rate, Brown, Network, 27_000.),
+        ("gpu-busy", "GPU", Percent, Purple, Gpu, 18.),
+        ("gpu-memory", "Graphics memory", Bytes, Teal, Gpu, 240. * MIB as f64),
+        ("battery", "Charge", Percent, Green, Main, 78.),
+        ("battery-power", "Battery power", Watts, Yellow, Main, 9.8),
+        ("temperature", "Processor", Celsius, Orange, Sensors, 49.),
+    ];
+    let sources = series.iter().map(|&(key, name, unit, color, group, _)| Source { key: key.into(), name: name.into(), unit, color, group, max: (unit == Percent).then_some(100.) });
+    app.take_sources(sources.collect(), false);
+    app.supervisor.running = true;
+    let connections =
+        vec![Connection { proto: "TCP".into(), local: "192.0.2.12:57432".into(), remote: "198.51.100.40:443".into(), state: "ESTABLISHED".into(), pid: Some(103), process: "Atlas".into() }];
+    app.take_sample(Sample { at: 0., values: series.iter().map(|s| s.5).collect(), system: Box::new(system()), processes: Some(processes()), connections: Some(connections) }, false, cx);
+    // Fix the clock at the latest reading. The example never ticks.
+    app.settings.smooth = false;
+    let now = app.t();
+    app.last = Some(now);
+    for (history, (key, _, unit, _, _, last)) in app.history.iter_mut().zip(series) {
+        let mut value = last;
+        let mut seed = match key {
+            "disk-read" | "disk:sda:read" => 7,
+            "disk-write" | "disk:sda:write" => 9,
+            "net-rx" | "net:wlan0:rx" => 11,
+            "net-tx" | "net:wlan0:tx" => 13,
+            "cpu" | "cpu0" | "cpu1" | "cpu2" | "cpu3" | "cpu-system" | "cpu-user" => 2,
+            _ => key.bytes().map(u32::from).sum::<u32>(),
+        };
+        let history = std::rc::Rc::make_mut(history);
+        for ago in 1..=60 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let delta = f64::from(seed >> 16) / 65535. - 0.5;
+            let change = match unit {
+                Count => 0.,
+                Bytes | Celsius => 0.025,
+                Rate => 0.85,
+                _ if key == "battery" => 0.,
+                _ => 0.28,
+            };
+            value += last * change * delta + (last - value) * 0.16;
+            value = value.clamp(0., if unit == Percent { 100. } else { f64::MAX });
+            history.push_front((now - f64::from(ago), value));
+        }
+    }
+    app.message(
+        Msg::Frames(
+            crate::demo_frames(),
+            false,
+            olo_protocol::PointerHealth { reports_second: 998, gaps_minute: 3, longest_gap_us: 31_000, interval_us: 1_000 },
+            crate::demo_touch(),
+            olo_protocol::InputActivity { clicks_minute: 42, scrolls_minute: 1280, gestures_minute: 7, keys_minute: 310 },
+        ),
+        cx,
+    );
+    app.message(Msg::Model(true, Some(Box::new(olo_complete::protocol::demo_stats()))), cx);
+}

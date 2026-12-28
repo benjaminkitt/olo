@@ -24,6 +24,7 @@
 //! - `olo-pool-host --version`.
 
 use std::io::Read as _;
+use std::time::{Duration, Instant};
 
 use olo_token_pool::{clients, codex_daemon, gateway, host, intercept, model::Provider};
 
@@ -163,6 +164,11 @@ fn main() -> std::process::ExitCode {
 /// the pool); a host without systemd has none to start or stop here.
 fn service(what: &str) -> std::process::ExitCode {
     const UNIT: &str = "olo-pool.service";
+    const STATUS: &str = "{\"do\":\"status\"}";
+    // What it has to listen once started, and then to answer how it stands. (Olo Agent Armada
+    // waits two minutes for all of this.)
+    const LISTENS_WITHIN: Duration = Duration::from_secs(10);
+    const ANSWERS_WITHIN: Duration = Duration::from_secs(30);
     let systemctl = |args: &[&str]| -> Option<(bool, String)> {
         let mut cmd = std::process::Command::new("systemctl");
         cmd.arg("--user").args(args);
@@ -213,16 +219,17 @@ fn service(what: &str) -> std::process::ExitCode {
     }
     // (Started: a moment for it to listen, so it's said answering.)
     if matches!(what, "start" | "restart") && error.is_none() {
-        for _ in 0..40 {
-            if host::ask_here("{\"do\":\"status\"}").is_ok() {
+        let until = Instant::now() + LISTENS_WITHIN;
+        while let Some(left) = until.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()) {
+            if host::ask_here_within(STATUS, left).is_ok() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(250));
+            std::thread::sleep(Duration::from_millis(250));
         }
     }
     let shown = systemctl(&["show", UNIT, "--property=LoadState,UnitFileState,ActiveState,SubState,MainPID,ExecMainStartTimestamp"]).map(|(_, said)| said).unwrap_or_default();
     let property = |name: &str| shown.lines().find_map(|l| l.strip_prefix(name).and_then(|v| v.strip_prefix('='))).unwrap_or_default().to_owned();
-    let answers = host::ask_here("{\"do\":\"status\"}").is_ok();
+    let answers = host::ask_here_within(STATUS, ANSWERS_WITHIN).is_ok();
     let said = serde_json::json!({
         "unit": property("LoadState") == "loaded",
         "enabled": property("UnitFileState"),

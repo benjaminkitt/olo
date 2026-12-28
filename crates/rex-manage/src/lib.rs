@@ -91,6 +91,14 @@
 //! {"do":{"id":6,"what":{"show_account":{"host":"3f2a…"}}}}
 //! {"do":{"id":7,"what":{"account":"check"}}}
 //! ```
+//!
+//! Since protocol 5, [`Do::Otalk`] opens a local agent chooser. The
+//! person reviews the text and chooses whether to start an agent.
+//! `done` acknowledges the chooser request only.
+//!
+//! ```json
+//! {"do":{"id":1,"what":{"otalk":{"title":"Hours","prompt":"Add weekly totals.","folder":"/home/rae/Hours"}}}}
+//! ```
 
 use std::{
     io::{BufRead as _, BufReader, Write as _},
@@ -100,6 +108,9 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+mod otalk;
+pub use otalk::{Otalk, choose_otalk_agent, choose_otalk_agent_at};
+
 /// The protocol's number, said in `hello`. Counted up when a client
 /// built for the one before could no longer make sense of a page, or
 /// an app of the one before of what a client asks: 2 has the `host` and
@@ -108,8 +119,9 @@ use serde::{Deserialize, Serialize};
 /// first four pages only); 3 has `account`, `carry`, `repos`, `setup`
 /// and `move`, the app's other windows of a host (an app of 2 is asked
 /// for none of them); 4 adds `backup_restore` for restoring files from a
-/// host's cloud backups directly on the host.
-pub const PROTOCOL: u32 = 4;
+/// host's cloud backups directly on the host. Version 5 adds the local
+/// otalk agent chooser.
+pub const PROTOCOL: u32 = 5;
 
 /// Where the socket is: `OLO_REX_MANAGE_SOCK` where that is set (a test
 /// desktop's own), else `olo-rex-manage.sock` in the runtime folder.
@@ -522,6 +534,8 @@ pub enum Do {
     },
     /// What the `backup_restore` window asks: a `BackupRestoreDo` of `olo-rex-panels`.
     BackupRestore(serde_json::Value),
+    /// Open the local chooser with a draft for the person to review.
+    Otalk(Box<Otalk>),
 }
 
 /// A connection to the app, as a client has it: what it says is read by

@@ -1,0 +1,19 @@
+[package]
+name = "otalk-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+otalk-lang = { path = "../otalk-lang" }
+anyhow.workspace = true
+getrandom = "0.4"
+jiff = "0.2"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json.workspace = true
+sha2 = "0.11"
+rusqlite = { version = "0.39", features = ["bundled", "backup"] }
+
+[dev-dependencies]
+tempfile = "3"

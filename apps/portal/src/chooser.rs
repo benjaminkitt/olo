@@ -16,7 +16,7 @@ use olo_kit::{
     theme,
     widgets::{Button, Column, ColumnListView, ListModel, button_row},
 };
-use olo_xdg::desktop_entry;
+use olo_xdg::{desktop_entry, experimental};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use crate::{
@@ -33,26 +33,31 @@ pub struct Offer {
     /// What kind of app it is ("Web Browser"), if it says.
     pub kind: String,
     pub icon: String,
+    otalk: bool,
 }
 
-/// The apps `ids` names (desktop entry ids), as Olo shows them. It reads
-/// every entry: call it off the UI thread.
-pub fn offers(ids: &[String]) -> Vec<Offer> {
-    let all = desktop_entry::all();
+// Keep the full request so an open chooser can follow the switch in
+// either direction without touching the filesystem on the UI thread.
+fn candidates(ids: &[String]) -> Vec<Offer> {
+    candidates_among(ids, &desktop_entry::all_with_otalk(true))
+}
+
+fn candidates_among(ids: &[String], all: &[desktop_entry::DesktopEntry]) -> Vec<Offer> {
     ids.iter()
-        .map(|id| match desktop_entry::find_among(&all, id) {
+        .map(|id| match desktop_entry::find_among_with_otalk(all, id, true) {
             // Olo's own (`olo.viewer`, the entries olo-session writes), by
             // Olo's name and icon.
             e if let Some((name, icon)) = id.starts_with("olo.").then(|| olo_xdg::apps::our_app(id)).flatten() => {
-                Offer { id: id.clone(), name: name.into(), kind: e.and_then(|e| e.generic_name.clone()).unwrap_or_default(), icon: icon.into() }
+                Offer { id: id.clone(), name: name.into(), kind: e.and_then(|e| e.generic_name.clone()).unwrap_or_default(), icon: icon.into(), otalk: false }
             }
             Some(e) => Offer {
                 id: id.clone(),
                 name: e.name.clone(),
                 kind: e.generic_name.clone().or_else(|| e.comment.clone()).unwrap_or_default(),
                 icon: e.icon.clone().filter(|i| !i.is_empty()).unwrap_or_else(|| "application".into()),
+                otalk: e.is_otalk() || experimental::is_otalk_id(id),
             },
-            None => Offer { id: id.clone(), name: id.rsplit('.').next().unwrap_or(id).to_owned(), kind: String::new(), icon: "application".into() },
+            None => Offer { id: id.clone(), name: id.rsplit('.').next().unwrap_or(id).to_owned(), kind: String::new(), icon: "application".into(), otalk: experimental::is_otalk_id(id) },
         })
         .collect()
 }
@@ -66,8 +71,8 @@ pub struct Ask {
     pub offers: Vec<Offer>,
     /// The app chosen last time, if any.
     pub last: String,
-    /// The answer: the app's id, or None if cancelled.
-    pub reply: async_channel::Sender<Option<String>>,
+    /// The selected app, or None if cancelled.
+    pub reply: async_channel::Sender<Option<Offer>>,
 }
 
 pub struct AppChooser {
@@ -90,6 +95,14 @@ pub fn what(filename: &str, uri: &str) -> String {
     }
 }
 
+// The setting can change between the click and the portal's reply.
+fn choice(chosen: Option<Offer>, otalk: bool) -> (u32, HashMap<String, OwnedValue>) {
+    match chosen.filter(|app| !app.otalk || otalk) {
+        Some(app) => (0, HashMap::from([("choice".to_owned(), OwnedValue::try_from(Value::from(app.id)).expect("a string"))])),
+        None => (1, HashMap::new()),
+    }
+}
+
 #[zbus::interface(name = "org.freedesktop.impl.portal.AppChooser")]
 impl AppChooser {
     async fn choose_application(
@@ -102,21 +115,18 @@ impl AppChooser {
         #[zbus(object_server)] server: &zbus::ObjectServer,
     ) -> (u32, HashMap<String, OwnedValue>) {
         let what = what(&string(&options, "filename"), &string(&options, "uri"));
-        let offers = blocking::unblock(move || offers(&choices)).await;
+        let offers = blocking::unblock(move || candidates(&choices)).await;
         let (tx, rx) = async_channel::bounded(1);
         let request = crate::portal::RequestObject { handle: handle.to_string(), to_ui: self.to_ui.clone() };
         let _ = server.at(handle.as_ref(), request).await;
         (self.to_ui)(ToUi::Choose(Ask { request: handle.to_string(), parent: parent_window, what, offers, last: string(&options, "last_choice"), reply: tx }));
         let chosen = rx.recv().await.ok().flatten();
         let _ = server.remove::<crate::portal::RequestObject, _>(handle.as_ref()).await;
-        match chosen {
-            Some(id) => (0, HashMap::from([("choice".to_owned(), OwnedValue::try_from(Value::from(id)).expect("a string"))])),
-            None => (1, HashMap::new()),
-        }
+        choice(chosen, experimental::otalk_enabled())
     }
 
     async fn update_choices(&self, handle: OwnedObjectPath, choices: Vec<String>) {
-        let offers = blocking::unblock(move || offers(&choices)).await;
+        let offers = blocking::unblock(move || candidates(&choices)).await;
         (self.to_ui)(ToUi::Offers(handle.to_string(), offers));
     }
 
@@ -128,9 +138,11 @@ impl AppChooser {
 
 /// The chooser on screen.
 pub struct Dialog {
-    answer: Answer<Option<String>>,
+    answer: Answer<Option<Offer>>,
     what: String,
     offers: Vec<Offer>,
+    shown: Vec<usize>,
+    otalk: bool,
     last: String,
     list: ListModel,
 }
@@ -149,26 +161,54 @@ fn first(offers: &mut [Offer], last: &str) {
 }
 
 /// Opens the chooser.
-pub fn open(mut ask: Ask) -> WindowHandle<Dialog> {
+pub fn open(ask: Ask) -> WindowHandle<Dialog> {
     let options = ui::over(WindowOptions::new("Open With", SIZE.0, SIZE.1).min_size(340.0, 240.0).dialog(), &ask.parent);
     ui::open(options, move |cx| {
-        first(&mut ask.offers, &ask.last);
-        let list = ListModel::new(false);
-        list.state_mut().select(0);
-        list.focus(cx);
-        Dialog { answer: Answer::new(ask.reply, None), what: ask.what, offers: ask.offers, last: ask.last, list }
+        let dialog = Dialog::new(ask, experimental::otalk_enabled());
+        dialog.list.focus(cx);
+        dialog
     })
 }
 
 impl Dialog {
-    fn chosen(&self) -> Option<String> {
-        let at = self.list.state().single();
-        at.and_then(|i| self.offers.get(i)).map(|o| o.id.clone())
+    fn new(ask: Ask, otalk: bool) -> Self {
+        let mut dialog = Self { answer: Answer::new(ask.reply, None), what: ask.what, offers: Vec::new(), shown: Vec::new(), otalk, last: ask.last, list: ListModel::new(false) };
+        dialog.update(Some(ask.offers), otalk);
+        dialog
+    }
+
+    fn row(&self, at: usize) -> Option<&Offer> {
+        self.offers.get(*self.shown.get(at)?)
+    }
+
+    fn update(&mut self, offers: Option<Vec<Offer>>, otalk: bool) {
+        let select_first = self.shown.is_empty() || offers.is_some() && self.otalk == otalk;
+        let chosen = self.list.state().single().and_then(|i| self.row(i)).map(|o| o.id.clone());
+        if let Some(offers) = offers {
+            self.offers = offers;
+            first(&mut self.offers, &self.last);
+        }
+        self.otalk = otalk;
+        self.shown.clear();
+        self.shown.extend(self.offers.iter().enumerate().filter_map(|(i, o)| (otalk || !o.otalk).then_some(i)));
+        // A held click must not move to a different app when a row disappears.
+        self.list.cancel_row_press();
+        let at = chosen.and_then(|id| self.shown.iter().position(|&i| self.offers[i].id == id));
+        self.list.state_mut().remap_rows(|_| at);
+        if at.is_none() && select_first && !self.shown.is_empty() {
+            self.list.state_mut().select(0);
+        }
     }
 
     /// Answered (None: cancelled); the window goes.
-    fn finish(&mut self, chosen: Option<String>, cx: &mut Cx<Self>) {
-        self.answer.give(chosen);
+    fn finish(&mut self, chosen: Option<usize>, cx: &mut Cx<Self>) {
+        let answer = if let Some(row) = chosen {
+            let Some(offer) = self.row(row).filter(|o| !o.otalk || experimental::otalk_enabled()) else { return };
+            Some(offer.clone())
+        } else {
+            None
+        };
+        self.answer.give(answer);
         cx.close_window();
     }
 }
@@ -178,15 +218,15 @@ impl View for Dialog {
 
     /// The apps offered changed: shown, the selection kept.
     fn message(&mut self, Offers(offers): Offers, cx: &mut Cx<Self>) {
-        let chosen = self.chosen();
-        self.offers = offers;
-        first(&mut self.offers, &self.last);
-        let at = chosen.and_then(|id| self.offers.iter().position(|o| o.id == id)).unwrap_or(0);
-        self.list.state_mut().select(at);
+        self.update(Some(offers), experimental::otalk_enabled());
         cx.invalidate();
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        let otalk = experimental::otalk_enabled();
+        if self.otalk != otalk {
+            self.update(None, otalk);
+        }
         // What is opened, on one line (cut short if it must be).
         let head = format!("Open “{}” with:", self.what);
         let heading = canvas({
@@ -203,26 +243,21 @@ impl View for Dialog {
         // (The last column fills what the first leaves.)
         let width = SIZE.0 - 2.0 * m::WINDOW_INSET;
         let columns = [Column::new("Name", (width * 0.5).round()), Column::new("Kind", 100.0)];
-        let list = ColumnListView::new(cx, "chooser", &self.list, columns, self.offers.len(), |d: &Dialog, cell, g| {
-            let Some(o) = d.offers.get(cell.row) else { return };
+        let list = ColumnListView::new(cx, "chooser", &self.list, columns, self.shown.len(), |d: &Dialog, cell, g| {
+            let Some(o) = d.row(cell.row) else { return };
             match cell.column {
                 0 => cell.icon_text(g, &o.icon, "application", o.name.clone()),
                 _ => cell.text(g, o.kind.clone()),
             }
         })
         .empty_text("No apps open this.")
-        .type_select(|d: &Dialog, i| SharedString::from(d.offers.get(i).map(|o| o.name.clone()).unwrap_or_default()))
-        .on_open(cx.listener(|d: &mut Dialog, i: &usize, cx| {
-            let id = d.offers.get(*i).map(|o| o.id.clone());
-            if id.is_some() {
-                d.finish(id, cx);
-            }
-        }))
+        .type_select(|d: &Dialog, i| SharedString::from(d.row(i).map(|o| o.name.clone()).unwrap_or_default()))
+        .on_open(cx.listener(|d: &mut Dialog, i: &usize, cx| d.finish(Some(*i), cx)))
         .on_select(cx.listener(|_: &mut Dialog, _: &(), cx| cx.invalidate()));
-        let chosen = self.chosen();
+        let chosen = self.list.state().single();
         let cancel = Button::new("Cancel").on_click(cx.listener(|d: &mut Dialog, _: &ClickEvent, cx| d.finish(None, cx)));
         let open = Button::new("Open").default(true).enabled(chosen.is_some()).on_click(cx.listener(|d: &mut Dialog, _: &ClickEvent, cx| {
-            let chosen = d.chosen();
+            let chosen = d.list.state().single();
             if chosen.is_some() {
                 d.finish(chosen, cx);
             }
@@ -248,8 +283,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_visible_chooser_keeps_its_selection_and_refuses_a_hidden_answer() {
+        let copy = desktop_entry::DesktopEntry { id: "copy".into(), name: "My notebook".into(), otalk_launcher: true, ..Default::default() };
+        let offers = candidates_among(&["olo.otalk.packages".into(), "reader".into(), "copy".into()], &[copy]);
+        let (reply, _rx) = async_channel::bounded(1);
+        let ask = Ask { request: String::new(), parent: String::new(), what: "Notes".into(), offers, last: "copy".into(), reply };
+        let mut dialog = Dialog::new(ask, false);
+        assert_eq!(dialog.row(0).unwrap().id, "reader");
+        assert!(dialog.row(1).is_none());
+        dialog.update(None, true);
+        let selected = dialog.list.state().single().unwrap();
+        assert_eq!(dialog.row(selected).unwrap().id, "reader");
+        assert_eq!(string(&choice(dialog.row(selected).cloned(), false).1, "choice"), "reader");
+        assert_eq!(dialog.row(0).unwrap().id, "copy");
+        let held = dialog.row(0).cloned();
+        dialog.list.state_mut().select(0);
+        dialog.update(None, false);
+        assert!(dialog.list.state().single().is_none());
+        assert_eq!(dialog.row(0).unwrap().id, "reader");
+        let (status, answer) = choice(held, false);
+        assert_eq!(status, 1);
+        assert!(answer.is_empty());
+    }
+
+    #[test]
     fn the_default_comes_first() {
-        let offer = |id: &str| Offer { id: id.into(), name: id.into(), kind: String::new(), icon: String::new() };
+        let offer = |id: &str| Offer { id: id.into(), name: id.into(), kind: String::new(), icon: String::new(), otalk: false };
         let mut offers = vec![offer("a"), offer("b"), offer("olo.viewer"), offer("c")];
         first(&mut offers, "olo.viewer");
         assert_eq!(offers.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["olo.viewer", "a", "b", "c"]);

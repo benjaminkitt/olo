@@ -1,0 +1,119 @@
+record Portion {
+    entry: Id<Entry>
+    project: Id<Project>
+    name: Text
+    day: Date
+    begins: Text
+    minutes: Int
+}
+
+record Group { title: Text, rows: List<Portion>, date: Date? = none }
+
+fn weekOf(day: Date) -> Date for line hours.week { day.plus(days: 1 - day.weekday) }
+
+action moveWeek(days: Int) for line hours.week {
+    if draft != none { message = "Save or discard your draft to change weeks."; return }
+    monday = monday.plus(days: days)
+    choosing = false
+    deleted = false
+    selected = entries().last?.id
+    message = ""
+}
+
+fn entries() -> List<Entry> for line hours.week {
+    Entry.between(from: monday.start, to: monday.plus(days: 7).start)
+        .filter(e => e.deleted == deleted).sorted(by: e => e.start)
+}
+
+// @id duration
+fn portions(log: List<Entry>) -> List<Portion> for line hours.duration {
+    var result: List<Portion> = []
+    for e in log {
+        let name = Project.get(e.project)?.name ?? "Unavailable project"
+        for i in 0..<7 {
+            let day = monday.plus(days: i)
+            let from = if e.start > day.start { e.start } else { day.start }
+            let next = day.plus(days: 1).start
+            let to = if e.end < next { e.end } else { next }
+            if to > from {
+                result.add(Portion(entry: e.id, project: e.project, name: name, day: day,
+                    begins: from.show("%H:%M"), minutes: (to - from).minutes.floor()))
+            }
+        }
+    }
+    result
+}
+// @end
+
+fn elapsed(minutes: Int) -> Text for line hours.duration {
+    let hours = minutes / 60
+    let rest = minutes % 60
+    "{hours} h {"{rest}".pad(2, with: "0")}"
+}
+
+// @id week
+fn week(rows: List<Portion>) -> List<Group> for line hours.week {
+    var groups: List<Group> = []
+    for day in rows.map(r => r.day).unique().sorted() {
+        groups.add(Group(title: day.show("%A"), rows: rows.filter(r => r.day == day), date: day))
+    }
+    groups
+}
+// @end
+
+// @id weekday
+fn weekday(day: Date) -> Text for line hours.week { day.show("%a") }
+// @end
+
+view log(rows: List<Portion>) for lines hours.week, hours.delete {
+    Section() {
+        Toolbar() {
+            if deleted {
+                Text("Deleted entries", id: "deleted-title", style: .heading)
+                backToLog()
+            } else {
+                Button("New Entry", id: "new-entry", disabled: draft != none, press: () => newEntry())
+                Button("Deleted", id: "deleted", disabled: draft != none, press: () => { deleted = true; selected = none })
+                Space()
+                // @anchor summary
+            }
+        }
+        ItemList(id: "week", name: "Entries", density: .compact) {
+            if rows.is_empty {
+                EmptyState() {
+                    Icon("datetime")
+                    if deleted {
+                        Text("No deleted entries this week.", id: "no-deleted", style: .heading)
+                    } else {
+                        Text("No entries this week.", id: "no-entries", style: .heading)
+                        if draft == none {
+                            Text("Choose New Entry to log time.", id: "new-entry-help")
+                        }
+                    }
+                }
+            }
+            for group in week(rows) {
+                ListItem() {
+                    if let date = group.date && group.title == date.show("%A") {
+                        Text(date.show("%A"), id: "day-title-{date.iso}", style: .heading)
+                    } else {
+                        Text(group.title, style: .heading)
+                    }
+                    Text(elapsed(group.rows.sum(of: r => r.minutes)), emphasis: true, digits: true,
+                        id: "subtotal-{group.rows[0].entry}-{group.rows[0].day.iso}", name: "{group.title} total")
+                }
+                for row in group.rows {
+                    let day = weekday(row.day)
+                    ListItem(lead: true, selected: row.entry == selected,
+                        id: "row-{row.entry}-{row.day.iso}", name: "{day} {row.begins} {row.name}",
+                        press: () => select(row.entry)) {
+                        Text(weekday(row.day), id: "day-label-{row.entry}-{row.day.iso}")
+                        Text(row.name)
+                        Text(row.begins, digits: true)
+                        Text(elapsed(row.minutes), digits: true)
+                    }
+                }
+            }
+        }
+    }
+}

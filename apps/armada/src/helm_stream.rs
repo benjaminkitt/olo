@@ -55,6 +55,14 @@ struct Screen {
 impl State {
     fn notify(&mut self, tile: Option<&Tile>) {
         for (&id, window) in &mut self.windows {
+            if window.background && !window.queued && tile.is_some() && window.shown.as_ref() == tile
+                && tile.and_then(|key| self.screens.get(key)).is_some_and(|s| s.frame.is_some())
+            {
+                // One wake per visible tile and watch. The window reads
+                // the latest revision only if its attach is still cold.
+                window.queued = true;
+                window.to.send(Msg::Preview(id, self.watch));
+            }
             if !window.background && !window.queued && tile.is_none_or(|t| window.tiles.contains(t)) {
                 window.queued = true;
                 window.to.send(Msg::Helm(Message::Frames(id)));
@@ -84,6 +92,9 @@ impl State {
         let same = !self.windows.is_empty() && self.tiles.len() == tiles.len() && self.tiles.iter().all(|tile| tiles.contains(tile));
         if !same {
             self.watch += 1;
+            for window in self.windows.values_mut().filter(|w| w.background) {
+                window.queued = false;
+            }
             self.ready = false;
             self.tiles.clone_from(&tiles);
             self.screens.retain(|key, s| self.detailed && self.tiles.contains(key) && s.frame.is_some());
@@ -276,6 +287,9 @@ impl Lease {
         let window = state.windows.get_mut(&self.id).unwrap();
         if window.tiles != tiles || window.shown != shown || window.presence != presence {
             window.tiles = tiles;
+            if window.shown != shown {
+                window.queued = false;
+            }
             window.shown = shown;
             window.presence = presence;
             state.arrange(&self.channel.write);
@@ -322,6 +336,16 @@ impl Lease {
             window.tiles = tiles.to_vec();
             state.arrange(&self.channel.write);
         }
+    }
+
+    pub fn arrived(&self, id: u64, watch: u64, tile: &Tile) -> Option<Arc<Frame>> {
+        let state = self.channel.state.lock().unwrap();
+        if self.id != id || !state.ready || state.lost || state.watch != watch
+            || state.windows.get(&id)?.shown.as_ref() != Some(tile)
+        {
+            return None;
+        }
+        state.screens.get(tile)?.frame.clone().filter(|f| f.watch == watch)
     }
 
     pub fn received(&self, id: u64) -> bool {

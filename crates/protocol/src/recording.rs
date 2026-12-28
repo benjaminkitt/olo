@@ -4,7 +4,10 @@
 //! `--stop`, `--pause` and `--resume`, Deskbar's tray (a dot while
 //! recording, Pause and Stop Recording) and agents.
 
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -111,15 +114,34 @@ pub fn path_for(display: &str) -> PathBuf {
     crate::runtime::state_dir().join(format!("recording-{display}.json"))
 }
 
-/// The recording going on `display`, if one is: its process is there, and
-/// is the one that said so (where the status says when it started).
+fn read_on(display: &str) -> io::Result<Option<Going>> {
+    let g: Going = serde_json::from_slice(&std::fs::read(path_for(display))?)?;
+    // A killed recorder keeps its PID and start time until its parent
+    // reaps it. Read the state and start together. The name can contain
+    // ')', so fields 3 and 22 are the first and twentieth after the last ')'.
+    let stat = std::fs::read(format!("/proc/{}/stat", g.pid))?;
+    let stat = String::from_utf8_lossy(&stat);
+    let (_, rest) = stat.rsplit_once(')').ok_or(io::ErrorKind::InvalidData)?;
+    let mut fields = rest.split_ascii_whitespace();
+    if matches!(fields.next(), Some("Z" | "X" | "x")) {
+        return Ok(None);
+    }
+    let start = fields.nth(18).and_then(|s| s.parse::<u64>().ok()).ok_or(io::ErrorKind::InvalidData)?;
+    Ok((g.start == 0 || g.start == start).then_some(g))
+}
+
+/// The recording on this program's display. A missing status or an exited
+/// recorder means there is none. Other read errors reach the caller.
+pub fn try_going() -> io::Result<Option<Going>> {
+    match read_on(&this_display()) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) => Ok(None),
+        result => result,
+    }
+}
+
+/// The live recording on `display`, if its status can be read.
 pub fn going_on(display: &str) -> Option<Going> {
-    let g: Going = serde_json::from_slice(&std::fs::read(path_for(display)).ok()?).ok()?;
-    let there = match g.start {
-        0 => Path::new(&format!("/proc/{}", g.pid)).exists(),
-        start => crate::program::started(i32::try_from(g.pid).ok()?).ok()? == Some(start),
-    };
-    there.then_some(g)
+    read_on(display).ok().flatten()
 }
 
 /// The recording going on this program's display.

@@ -893,6 +893,9 @@ mod tests {
     #[test]
     fn a_markdown_saves_pictures_are_the_ones_its_note_read() {
         use std::os::unix::ffi::OsStrExt as _;
+        if crate::pictures::tests::own_cache("saving::tests::a_markdown_saves_pictures_are_the_ones_its_note_read").is_some() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let (printer, other) = (std::fs::read(PRINTER).unwrap(), other_picture());
         let from = dir.path().join("from");

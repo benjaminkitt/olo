@@ -223,9 +223,13 @@ facing not angled". Each thing is seen straight on, in plain faces: no
 outlines, no gradients, no soft shadow; a few clear colours from one
 small palette (`forms.py`'s: blue, red, amber, green, purple and a
 slate grey in steps); corners rounded; a white thing (a page, a cloud,
-a white phone) with a thin grey rim so it shows on a white window. The
-same rules as every drawing hold: the 64 grid, the thing within 2 to
-62, a fifth of the canvas covered at 16 pixels, detail that a size
+a white phone) with a thin grey rim so it shows on a white window. A
+page's rim is a 1 px darker grey (`#94a3b8`) at 16, 24, and 32 pixels
+(scaling to about 1.17-1.25 px at intermediate sizes 20, 28, and 40 px;
+`page` in `forms.py` draws both), since the thin one can't be seen on a
+white list row. The same rules as every drawing hold: the 64 grid, the
+thing within
+2 to 62, a fifth of the canvas covered at 16 pixels, detail that a size
 can't show left out there (`from24`, `from32`). They are made by
 `tools/dev/flaticons` (`make.py write`), from forms shared across the
 set (a page with its folded corner, a folder, a screen on its stand, a

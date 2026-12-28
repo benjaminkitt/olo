@@ -29,4 +29,5 @@ nvml-wrapper = "0.13"
 tracing.workspace = true
 
 [dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }
 tempfile = "3"

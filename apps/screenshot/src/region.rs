@@ -432,9 +432,9 @@ fn loupe(g: &mut Painter, b: Bounds<Pixels>, image: &image::RgbaImage, p: Point<
 /// Freezes every output and lets the person drag out a part, or pick a
 /// colour (`pick`): runs until they're done.
 fn freeze(cut: Arc<Mutex<Option<Cut>>>, pick: Option<Arc<Mutex<Option<[u8; 3]>>>>) {
-    // (The notification of the picture before is not in what is frozen:
-    // saved.rs.)
-    crate::saved::put_away();
+    // Hide the last banner before freezing the screen. This starts a
+    // worker, so the kit must finish changing the environment first.
+    olo_kit::before_connecting(crate::saved::put_away);
     olo_kit::run(APP_ID, move |app| {
         let mut outputs: Vec<Option<String>> = olo_kit::display_names().into_iter().flatten().map(Some).collect();
         if outputs.is_empty() {
@@ -497,7 +497,7 @@ pub fn run(to: Option<(&Path, capture::Format)>) -> Result<Option<(PathBuf, olo_
     crop.save_with_format(&png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
     let shot = Shot { png: png.clone(), image: Arc::new(crop) };
     let r = match to {
-        Some((path, format)) => capture::save(&shot, path, format).map(|id| (path.to_path_buf(), id)),
+        Some((path, format)) => capture::save(&shot, path, format),
         None => capture::save_new(&shot, &settings.folder(), settings.format),
     };
     let _ = std::fs::remove_file(&png);

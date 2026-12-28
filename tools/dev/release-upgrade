@@ -79,8 +79,11 @@ def prepare(upcoming, source):
 def build(source, target, tag, commit):
     """In the build container. Never mix the old tree or target with the candidate."""
     version = f"{tag[1:11]}-{commit[:8]}"
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    # The container mounts a fresh folder at /upgrade. A random source
+    # path here changed the inputs of every crate between releases.
+    root = target.parent.absolute() / "src-old"
+    root.mkdir(mode=0o700, parents=True)
+    try:
         with tarfile.open(source) as tree:
             require(tree.pax_headers.get("comment") == commit, "Wrong source for the old release")
             tree.extractall(root, filter="data")
@@ -88,8 +91,9 @@ def build(source, target, tag, commit):
         for package in PACKAGES:
             args.extend(["-p", package])
         env = dict(os.environ, CARGO_TARGET_DIR=str(root / "target"), OLO_RELEASE_TAG=tag,
-                   OLO_RELEASE_VERSION=version, JATO_DIRECT_EXEC="0", JATO_DIRECT_TEST="0")
-        subprocess.run(["jato", *args], cwd=root, env=env, check=True)
+                   OLO_RELEASE_VERSION=version)
+        cargo = ["jato", "cargo"] if shutil.which("jato") else ["cargo"]
+        subprocess.run([*cargo, *args], cwd=root, env=env, check=True)
         binary = target / "bin"
         binary.mkdir(parents=True)
         for name in PROGRAMS:
@@ -99,6 +103,8 @@ def build(source, target, tag, commit):
         for folder in ("fonts", "brand", "icons", "themes", "words"):
             shutil.copytree(root / "data" / folder, data / folder)
         (data / "version").write_text(version + "\n")
+    finally:
+        shutil.rmtree(root)
     print("Rebuilt", tag, commit, version, flush=True)
 
 

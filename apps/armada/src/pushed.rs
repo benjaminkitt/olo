@@ -34,11 +34,11 @@ pub(crate) struct Pushed {
     /// When the project shown was chosen: what was asked before that is of an earlier visit,
     /// to it or to another.
     chosen: u64,
-    /// Of the project shown, since it was chosen: its board, pins (pushed, or listed as
-    /// `pins_loaded` says) and vault, its jobs loaded from `JobsLoaded`, and each of its
-    /// agents, by id.
+    /// Updates to the active project since the window chose it.
     board: u64,
+    // A push carries both lists. A read can refresh either one on its own.
     pins: u64,
+    pin_bands: u64,
     vault: u64,
     jobs: u64,
     agents: HashMap<String, u64>,
@@ -64,7 +64,7 @@ impl Pushed {
             ServerPush::TreesUpdated(_) => self.trees = n,
             ServerPush::ScrollbackChanged { .. } => self.scrollback = n,
             ServerPush::BoardUpdated { tree_id, .. } if ours(tree_id) => self.board = n,
-            ServerPush::PinsUpdated { tree_id, .. } if ours(tree_id) => self.pins = n,
+            ServerPush::PinsUpdated { tree_id, .. } if ours(tree_id) => (self.pins, self.pin_bands) = (n, n),
             ServerPush::VaultUpdated(vault) if ours(&vault.tree_id) => self.vault = n,
             ServerPush::AgentUpdated(view) if ours(&view.tree_id) => {
                 self.agents.insert(view.agent_id.clone(), n);
@@ -109,6 +109,10 @@ impl Pushed {
         self.pins > asked
     }
 
+    pub(crate) fn pin_bands_since(&self, asked: u64) -> bool {
+        self.pin_bands > asked
+    }
+
     /// Whether the active project's vault was pushed since a request asked at `asked`.
     pub(crate) fn vault_since(&self, asked: u64) -> bool {
         self.vault > asked
@@ -140,6 +144,10 @@ impl Pushed {
         self.pins = self.pins.max(asked);
     }
 
+    pub(crate) fn pin_bands_loaded(&mut self, asked: u64) {
+        self.pin_bands = self.pin_bands.max(asked);
+    }
+
     /// Record that a `JobList` issued at `asked` succeeded and applied to the active project.
     pub(crate) fn jobs_loaded(&mut self, asked: u64) {
         self.jobs = self.jobs.max(asked);
@@ -159,7 +167,7 @@ impl Pushed {
     /// what was asked before is of an earlier visit, to this one too.
     pub(crate) fn project_left(&mut self) {
         self.chosen = self.ask();
-        (self.board, self.pins, self.vault, self.jobs) = (0, 0, 0, 0);
+        (self.board, self.pins, self.pin_bands, self.vault, self.jobs) = (0, 0, 0, 0, 0);
         self.agents.clear();
     }
 }
@@ -256,7 +264,7 @@ impl ArmadaApp {
     /// if its own is shown again: the pushes of that earlier visit are no longer counted, and
     /// coming back asks for a listing of its own. (Applied, such a listing took away a pin
     /// pushed after it was asked, and what was written in that pin.)
-    pub(crate) fn as_pushed_since(&self, listed: &mut FullSnapshot, asked: u64) -> bool {
+    pub(crate) fn as_pushed_since(&mut self, listed: &mut FullSnapshot, asked: u64) -> bool {
         let pushed = &self.pushed;
         if asked < pushed.chosen {
             return false;
@@ -303,10 +311,12 @@ impl ArmadaApp {
         if since(pushed.board) {
             listed.board.clone_from(&self.board);
         }
-        if since(pushed.pins) {
+        if pushed.pins_since(asked) {
             listed.pins.clone_from(&self.pins);
-            listed.pin_bands.clone_from(&self.pin_bands);
             listed.pins_failed = self.pins_pane.unsure;
+        }
+        if pushed.pin_bands_since(asked) {
+            listed.pin_bands.clone_from(&self.pin_bands);
         }
         if since(pushed.vault) {
             listed.vault = self.vault.clone();
@@ -317,6 +327,11 @@ impl ArmadaApp {
             listed.jobs_kept = true;
         }
         listed.agents = self.merge_listed_agents(std::mem::take(&mut listed.agents), asked);
+        // apply_snapshot installs the bands only when it accepts the pins.
+        // A separate PinList also calls pins_loaded, but carries no bands.
+        if !listed.pins_failed {
+            self.pushed.pin_bands_loaded(asked);
+        }
         true
     }
 

@@ -221,6 +221,28 @@ impl super::Context {
         };
         log::debug!("{:?}", capabilities2_khr.surface_capabilities);
 
+        Ok(self.surface(
+            khr_swapchain,
+            raw,
+            fullscreen_exclusive_ext.full_screen_exclusive_supported != 0,
+        ))
+    }
+
+    /// Olo: for tests of what has a window's surface: one of no window,
+    /// which never has an image (`Frame::is_lost`). The context must have
+    /// been made to present (`ContextDesc::presentation`).
+    #[doc(hidden)]
+    pub fn surface_of_no_window(&self) -> super::Surface {
+        let device = self.device.swapchain.clone().unwrap();
+        self.surface(device, vk::SurfaceKHR::null(), false)
+    }
+
+    fn surface(
+        &self,
+        device: ash::khr::swapchain::Device,
+        raw: vk::SurfaceKHR,
+        full_screen_exclusive: bool,
+    ) -> super::Surface {
         let semaphore_create_info = vk::SemaphoreCreateInfo::default();
         let next_semaphore = unsafe {
             self.device
@@ -229,8 +251,8 @@ impl super::Context {
                 .unwrap()
         };
 
-        Ok(super::Surface {
-            device: khr_swapchain,
+        super::Surface {
+            device,
             raw,
             frames: Vec::new(),
             next_semaphore,
@@ -242,8 +264,8 @@ impl super::Context {
                 color_space: crate::ColorSpace::Srgb,
             },
             invalid_extent: false,
-            full_screen_exclusive: fullscreen_exclusive_ext.full_screen_exclusive_supported != 0,
-        })
+            full_screen_exclusive,
+        }
     }
 
     pub fn destroy_surface(&self, surface: &mut super::Surface) {

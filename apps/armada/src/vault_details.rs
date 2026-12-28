@@ -107,6 +107,8 @@ pub(crate) enum DetailsMsg {
     /// A secret read: the read's number, the field's key, and its value with how long a
     /// copy of it stays.
     Secret(u64, String, Purpose, Result<(SecretText, u32), String>),
+    /// The clipboard has the field labelled so, for this many seconds, or why it hasn't.
+    Copied(String, u32, Result<(), String>),
     Act(Stamp, String, Act),
     Retry,
     SplitMoved,
@@ -556,7 +558,10 @@ impl ArmadaApp {
                 match got {
                     Ok((value, seconds)) => {
                         if purpose == Purpose::Copy {
-                            self.copy_vault_secret(&label, &value, seconds, cx);
+                            let to = cx.messenger();
+                            olo_kit::copy::secret(value.as_str(), std::time::Duration::from_secs(u64::from(seconds)), move |went| {
+                                to.send(Msg::VaultDetails(DetailsMsg::Copied(label, seconds, went.map_err(|e| e.to_string()))));
+                            });
                         } else {
                             self.vault_pane.details.revealed.insert(key, value);
                         }
@@ -568,6 +573,10 @@ impl ArmadaApp {
                 }
                 cx.invalidate();
             }
+            DetailsMsg::Copied(label, seconds, went) => match went {
+                Ok(()) => self.say(olo_kit::tr!("Copied “{}”. It leaves the clipboard in {} seconds.", label, seconds), false, cx),
+                Err(e) => self.say(olo_kit::tr!("“{}” couldn’t be copied: {}.", label, e), true, cx),
+            },
             DetailsMsg::Act(of, id, act) => {
                 if self.vault_details_stamp().as_ref() == Some(&of) {
                     self.vault_details_act(&id, act, cx);
@@ -960,11 +969,6 @@ impl ArmadaApp {
         let Some(number) = self.vault_pane.details.read_begun(key, Purpose::Copy) else { return };
         let key = key.to_owned();
         cx.work(move || Ok((value, clear_after())), move |got| Msg::VaultDetails(DetailsMsg::Secret(number, key, Purpose::Copy, got)));
-    }
-
-    fn copy_vault_secret(&mut self, label: &str, value: &SecretText, seconds: u32, cx: &mut Cx<Self>) {
-        olo_kit::copy::secret(value.as_str(), std::time::Duration::from_secs(u64::from(seconds)));
-        self.say(olo_kit::tr!("Copied “{}”. It leaves the clipboard in {} seconds.", label, seconds), false, cx);
     }
 
     /// An attachment saved where Activity saves what this host sends (in Downloads, under

@@ -194,11 +194,15 @@ pub type Counted = (Vec<Proc>, HashMap<i32, u64>, HashMap<i32, (u64, u64)>);
 
 /// Every process: its counters now, and how it looked.
 pub fn processes(before: Before, elapsed: f64, users: &HashMap<u32, String>, page: u64, hz: f64, known: &mut Known) -> Counted {
+    processes_in(Path::new("/proc"), before, elapsed, users, page, hz, known)
+}
+
+fn processes_in(root: &Path, before: Before, elapsed: f64, users: &HashMap<u32, String>, page: u64, hz: f64, known: &mut Known) -> Counted {
     let mut list = Vec::new();
     let mut ticks = HashMap::new();
     let mut io = HashMap::new();
     let (mut stat_buf, mut io_buf) = (Vec::new(), Vec::new());
-    for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+    for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
         let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) else { continue };
         let dir = e.path();
         let Some(n) = read_record(&dir.join("stat"), &mut stat_buf) else { continue };
@@ -216,16 +220,19 @@ pub fn processes(before: Before, elapsed: f64, users: &HashMap<u32, String>, pag
         let t = num(f[11]) + num(f[12]);
         let nice = f[16].parse().unwrap_or(0);
         let threads = num(f[17]) as u32;
-        let started = num(f[19]) as f64 / hz;
+        let start_ticks = num(f[19]);
+        let started = start_ticks as f64 / hz;
         let rss = num(f[21]) * page;
         ticks.insert(pid, t);
-        let cpu = before.ticks.get(&pid).map_or(0.0, |&p| t.saturating_sub(p) as f64 / hz / elapsed * 100.0);
-        let start_ticks = num(f[19]);
+        // An exec keeps the counters. A new process with the same pid starts over.
+        let previous = known.by_pid.get_mut(&pid).filter(|k| k.start == start_ticks);
+        let same = previous.is_some() && start_ticks != 0;
+        let cpu = before.ticks.get(&pid).filter(|_| same).map_or(0.0, |&p| t.saturating_sub(p) as f64 / hz / elapsed * 100.0);
         // As it was when last seen: the same process, running the same
         // program (one that starts another in its place keeps its pid: the
         // kernel's name for it says so, or where its arguments are does).
         let arguments = olo_protocol::program::arguments_at(&f);
-        let kept = known.by_pid.get_mut(&pid).filter(|k| k.start == start_ticks && k.name.starts_with(comm) && (k.arguments == arguments || state == 'Z'));
+        let kept = previous.filter(|k| k.name.starts_with(comm) && (k.arguments == arguments || state == 'Z'));
         // Its I/O, where it may be read.
         let io_tried = before.with_io && !kept.as_ref().is_some_and(|k| k.io_hidden);
         let counted = io_tried.then(|| read_record(&dir.join("io"), &mut io_buf)).flatten().map(|n| {
@@ -234,7 +241,7 @@ pub fn processes(before: Before, elapsed: f64, users: &HashMap<u32, String>, pag
             (field("read_bytes:"), field("write_bytes:"))
         });
         let io_hidden = io_tried && counted.is_none();
-        let (read_rate, write_rate) = match (counted, before.io.get(&pid)) {
+        let (read_rate, write_rate) = match (counted, before.io.get(&pid).filter(|_| same)) {
             (Some((r, w)), Some(&(r0, w0))) => (Some(r.saturating_sub(r0) as f64 / elapsed), Some(w.saturating_sub(w0) as f64 / elapsed)),
             (Some(_), None) => (Some(0.0), Some(0.0)),
             _ => (None, None),
@@ -624,6 +631,28 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_process_with_the_same_number_starts_with_no_rates() {
+        let dir = crate::test_dir::new("rates-");
+        let pid = dir.path().join("4242");
+        std::fs::create_dir(&pid).unwrap();
+        let (mut ticks, mut io, mut known) = (HashMap::new(), HashMap::new(), Known::default());
+        let mut sample = |name: &str, start, cpu, read, written| {
+            let stat = format!("4242 ({name}) S{} {cpu}{} {start} 0 1\n", " 0".repeat(10), " 0".repeat(7));
+            std::fs::write(pid.join("stat"), stat).unwrap();
+            std::fs::write(pid.join("io"), format!("read_bytes: {read}\nwrite_bytes: {written}\n")).unwrap();
+            let before = Before { ticks: &ticks, io: &io, with_io: true };
+            let (list, now, bytes) = processes_in(dir.path(), before, 1.0, &HashMap::new(), 4096, 100.0, &mut known);
+            (ticks, io) = (now, bytes);
+            let p = &list[0];
+            (p.cpu, p.read, p.written)
+        };
+        assert_eq!(sample("same", 100, 10, 1000, 3000), (0.0, Some(0.0), Some(0.0)));
+        assert_eq!(sample("same", 101, 60, 8000, 4000), (0.0, Some(0.0), Some(0.0)));
+        // An exec changes the program but keeps the counters.
+        assert_eq!(sample("other", 101, 85, 8500, 5000), (25.0, Some(500.0), Some(1000.0)));
+    }
 
     /// A script that starts another in its place, through the same
     /// interpreter, is listed as that one from the next look: which of

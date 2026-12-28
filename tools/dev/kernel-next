@@ -46,12 +46,13 @@ kernel/bbr3/CHECKED by hand, with the run's date in the commit.
 
 Needs: dnf5, rpm2cpio and cpio, depmod, this computer's make and
 compiler, qemu-system-x86_64 with /dev/kvm, and the two programs the
-guest runs: `jato build --release -p olo-system --example kbench` and
-`jato build --release -p olo-net --example tcp-flow`.
+guest runs. Build them with `tools/dev/dev-build --profile release -p olo-system --example kbench` and
+`tools/dev/dev-build --profile release -p olo-net --example tcp-flow`.
 """
 
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -59,7 +60,8 @@ import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 GUEST = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/kvm-guest")]
-KBENCH = os.path.join(ROOT, "target/release/examples/kbench")
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR") or os.path.join(ROOT, "target"))
+KBENCH = os.path.join(TARGET, "dev-opt/examples/kbench")
 PACKAGES = ["kernel-core", "kernel-modules-core", "kernel-modules", "kernel-modules-extra", "kernel-devel"]
 SCRATCH = "/var/tmp/olo-kernel-next"
 
@@ -235,20 +237,22 @@ def patch(release, tree):
 
 def services(release, tree):
     headers = os.path.join(tree, "usr/src/kernels", release)
-    builder = "jato" if shutil.which("jato") else "cargo"
-    out = run(
-        [builder, "test", "-p", "olo-bbr3", "-p", "olo-gpu-memory", "-p", "olo-gpu-pages", "--", "--ignored", "builds_for_the_kernel_an_update_brings"],
-        cwd=ROOT,
-        env={**os.environ, "OLO_NEXT_KERNEL": f"{release}={headers}"},
-    )
-    passed = out.stdout.count("builds_for_the_kernel_an_update_brings ... ok")
-    good = out.returncode == 0 and passed == 3
+    # A cached test result cannot qualify a new set of kernel headers.
+    build = runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))
+    args = ["test", "--no-run", "-p", "olo-bbr3", "-p", "olo-gpu-memory", "-p", "olo-gpu-pages"]
+    env = dict(os.environ, OLO_NEXT_KERNEL=f"{release}={headers}")
+    passed = 0
+    for m in build["artifacts"](args):
+        if not m["profile"]["test"]:
+            continue
+        out = run([m["executable"], "--ignored", "builds_for_the_kernel_an_update_brings"],
+                  cwd=os.path.dirname(m["manifest_path"]), env=env)
+        if out.returncode:
+            print((out.stdout + out.stderr)[-1200:])
+            return False
+        passed += out.stdout.count("builds_for_the_kernel_an_update_brings ... ok")
+    good = passed == 3
     print(f"  {'ok ' if good else 'NOT'} olo-bbr3, olo-gpu-memory and olo-gpu-pages build for it themselves ({passed} of 3)")
-    # (olo_gpu_pages is then loaded only into a build on its list, which
-    # a kernel not yet run can't be on: `tools/dev/gpu-pages-check
-    # --qualify` once it runs, before anyone is offered it there.)
-    if not good:
-        print((out.stdout + out.stderr)[-1200:])
     return good
 
 
@@ -267,9 +271,9 @@ def main():
     if release == running and not opt("--release"):
         print(f"The newest kernel Fedora has is the running one ({running}): nothing to check.")
         return 0
-    for needed in (KBENCH, os.path.join(ROOT, "target/release/examples/tcp-flow")):
+    for package, needed in (("olo-system", KBENCH), ("olo-net", os.path.join(TARGET, "dev-opt/examples/tcp-flow"))):
         if not os.path.isfile(needed):
-            sys.exit(f"kernel-next: no {needed}: jato build --release -p olo-system --example kbench; jato build --release -p olo-net --example tcp-flow")
+            sys.exit(f"kernel-next: no {needed}. Run `tools/dev/dev-build --profile release -p {package} --example {os.path.basename(needed)}`.")
     ours = tree is None
     if ours:
         tree = fetch(release, testing)

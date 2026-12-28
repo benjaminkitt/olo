@@ -31,11 +31,12 @@ and checks the window's title each time.
 import json, os, shutil, signal, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 TS = [sys.executable, os.path.join(ROOT, "tools/dev/tsession")]
 N = "agtitle"
 SCRATCH = f"/var/tmp/olo-agent-title-{os.getpid()}"
 HOME = os.path.join(SCRATCH, "home")
-BIN = os.path.join(ROOT, "target/release/olo-terminal")
+BIN = os.path.join(TARGET, "release/olo-terminal")
 COPY = os.path.join(SCRATCH, "olo-terminal")
 # (Not the session's 17893.)
 PORT = 17993
@@ -97,7 +98,7 @@ print(r["result"]["content"][0]["text"])
 
 def main():
     if not os.path.exists(BIN):
-        sys.exit("build first: cargo build --release -p olo-terminal")
+        sys.exit("build first: jato dev build --release -p olo-terminal")
     os.makedirs(HOME, exist_ok=True)
     subprocess.run(["cp", "--reflink=auto", BIN, COPY], check=True)
     client = os.path.join(SCRATCH, "client.py")

@@ -4,7 +4,7 @@ while its other window stays behind (SCREEN-ONE-WINDOW, 2026-12-02).
 
   one-window-check [--keep] [--shots DIR]
 
-Uses dev builds (`jato build -p app_server -p olo-wlproxy -p olo-session
+Uses dev builds (`tools/dev/dev-build -p app_server -p olo-wlproxy -p olo-session
 -p olo-chrome`). Starts two headless sessions under olo-session (`A` at
 2× scale for the person's display, `B` at 1× scale for an agent screen),
 opens two windows of one Chrome process on `A` pointing at local pages
@@ -25,6 +25,7 @@ whose title mirrors what is typed into their input field, then checks:
 
 Exits 1 on any failure.
 """
+import runpy
 import http.server
 import json
 import os
@@ -203,7 +204,7 @@ def main():
         a_proxied = proxied_socket(A)
         b_proxied = proxied_socket(B)
         rdir = session_env(A).get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-        chrome_bin = os.path.join(ROOT, "target/debug/olo-chrome")
+        chrome_bin = str(runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]() / "olo-chrome")
         common_args = [
             "GTK_A11Y=none",
             "NO_AT_BRIDGE=1",

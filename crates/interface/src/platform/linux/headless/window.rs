@@ -27,6 +27,7 @@ use crate::{
 
 #[derive(Default)]
 struct Callbacks {
+    turn: Option<crate::platform::WheelTurn>,
     input: Option<Box<dyn FnMut(PlatformInput)>>,
     active: Option<Box<dyn FnMut(bool)>>,
     resize: Option<Box<dyn FnMut(Size<Pixels>, f32)>>,
@@ -259,7 +260,18 @@ impl PlatformWindow for HeadlessWindow {
         self.tell_size();
     }
 
+    fn on_wheel_turn(&self, turn: Option<crate::platform::WheelTurn>) {
+        self.state.borrow_mut().callbacks.turn = turn;
+    }
+
     fn headless_input(&self, input: PlatformInput) {
+        if let PlatformInput::ScrollWheel(event) = &input
+            && event.kind == crate::ScrollKind::Wheel
+            && !matches!(event.touch_phase, crate::TouchPhase::Ended)
+            && self.state.borrow().callbacks.turn.as_ref().is_some_and(|turn| turn(event, crate::platform::WheelPass::Points))
+        {
+            return;
+        }
         let callback = self.state.borrow_mut().callbacks.input.take();
         if let Some(mut callback) = callback {
             callback(input);

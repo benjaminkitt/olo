@@ -1,6 +1,43 @@
-#!/usr/bin/env bash
-# Ladybird's license generator also calls Cargo to read the package graph.
-if command -v jato >/dev/null; then
-    exec jato cargo "$@"
-fi
-exec cargo "$@"
+#!/usr/bin/python3
+"""Build Ladybird's Rust libraries and leave them where CMake links them."""
+import os
+from pathlib import Path
+import runpy
+import shutil
+import sys
+
+args = sys.argv[1:]
+if not shutil.which("jato") or args[:1] not in (["build"], ["check"], ["test"], ["bench"], ["run"], ["clippy"]):
+    # Ladybird's license generator also calls Cargo to read the package graph.
+    os.execvp("cargo", ["cargo", *args])
+if args[0] != "build":
+    os.execvp("jato", ["jato", "dev", *args])
+
+
+def option(name, default):
+    for index, arg in enumerate(args):
+        if arg == name:
+            return args[index + 1]
+        if arg.startswith(name + "="):
+            return arg.split("=", 1)[1]
+    return default
+
+
+build = runpy.run_path(Path(__file__).resolve().parents[1] / "dev/dev-build")
+target = Path(option("--target-dir", os.environ.get("CARGO_TARGET_DIR", "target")))
+profile = option("--profile", "release" if "--release" in args else "debug")
+output = target / option("--target", "") / ("debug" if profile == "dev" else profile)
+# CMake selects the profile. Jato can replace the private artifacts on
+# the next invocation, before Ninja has linked the first library.
+# Only the copy CMake receives belongs in its target directory.
+if "--target-dir" in args:
+    at = args.index("--target-dir")
+    del args[at:at + 2]
+args = [a for a in args if not a.startswith("--target-dir=")]
+if "--release" not in args and not option("--profile", None):
+    args.append("--cargo-profile")
+for artifact in build["artifacts"](args, cwd=Path.cwd(), libraries=True):
+    for name in artifact["filenames"]:
+        path = Path(name)
+        if path.suffix in (".a", ".so") or name == artifact["executable"]:
+            build["keep"](path, output / path.name)

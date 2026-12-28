@@ -1,0 +1,14 @@
+{
+  "amount.hint": "Amount",
+  "amount.name": "Amount",
+  "choose.content": "Choose an amount",
+  "examples.name": "Quick conversions",
+  "measurement.name": "Measurement",
+  "number-error.content": "Enter a number.",
+  "number-error.name": "Input error",
+  "range-error.content": "Enter a value within ±1 million.",
+  "range-error.name": "Input error",
+  "result.name": "Result",
+  "swap.label": "Swap",
+  "swap.tip": "Swap the units and keep the amount."
+}

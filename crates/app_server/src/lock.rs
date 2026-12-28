@@ -146,6 +146,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.lock.locked = true;
         self.saver_locking();
         self.swipe_interrupted();
+        // The rest of a security key's code isn't typed over the cover.
+        self.security_key_taps.stopped();
         // Cancel any two-key shortcut group waiting for its second key so the
         // first key typed into the password box starts nothing, and clear any
         // window-owned group whose first key was forwarded to it.
@@ -450,14 +452,28 @@ impl<B: Backend + 'static> SessionLockHandler for AnvilState<B> {
     fn unlock(&mut self) {
         info!("unlocked");
         self.lock.locked = false;
+        self.security_key_taps.stopped();
         self.screen_opened();
         self.lock.surfaces.clear();
         // (Its lock screen leaves now: the next lock starts another,
         // without taking this one's leaving for a crash.)
         self.lock.locker = None;
-        let focus = self.lock.focus_before.take().filter(smithay::utils::IsAlive::alive);
-        let keyboard = self.seat.get_keyboard().unwrap();
-        keyboard.set_focus(self, focus, SERIAL_COUNTER.next_serial());
+        // A layer can give up the keyboard or lose its display while
+        // locked. The front window may have withdrawn its buffer too.
+        let before = self.lock.focus_before.take();
+        let had_layer = matches!(before, Some(KeyboardFocusTarget::LayerSurface(_)));
+        let focus = before.filter(smithay::utils::IsAlive::alive).filter(|target| match target {
+            KeyboardFocusTarget::LayerSurface(layer) => self.restore_layer_keyboard(layer),
+            _ => true,
+        });
+        if had_layer && focus.is_none() && !crate::rescue::active() {
+            self.focus_front_drawn(None);
+        } else {
+            self.seat.get_keyboard().unwrap().set_focus(self, focus, SERIAL_COUNTER.next_serial());
+        }
+        // (Input leaves a saver started on purpose running for its first
+        // moments. Its lock would come again at the next look.)
+        self.stop_screen_saver();
         self.power_activity();
         if let Some(p) = marker() {
             let _ = std::fs::remove_file(p);

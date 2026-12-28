@@ -1088,7 +1088,10 @@ pub(crate) fn take(stream: UnixStream, what: &Download, conflicts: impl FnOnce(&
     };
     let disk = disk.map_err(|e| not_here(dest, &e))?;
     let folder = held.fd.try_clone().map_err(|e| not_here(dest, &e))?;
-    for roots in skip.chunks(wire::SKIPPED_AT_ONCE) {
+    let batch = wire::SKIPPED_AT_ONCE;
+    #[cfg(test)]
+    let batch = crate::home_ops::tests::batch_limit(batch, crate::home_ops::tests::SKIP_ROOTS);
+    for roots in skip.chunks(batch) {
         say(&mut to, &Ask::Skip { roots: roots.to_vec() })?;
     }
     say(&mut to, &Ask::Start)?;

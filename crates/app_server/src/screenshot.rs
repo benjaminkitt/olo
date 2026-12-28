@@ -18,7 +18,10 @@ use std::{
 
 use olo_protocol::{ImageFormat, Reply};
 use smithay::{
-    backend::renderer::{Color32F, ExportMem, ImportAll, ImportMem, Offscreen, Renderer, element::AsRenderElements},
+    backend::renderer::{
+        Color32F, ExportMem, ImportAll, ImportMem, Offscreen, Renderer,
+        element::{AsRenderElements, Kind},
+    },
     desktop::{Space, space::SpaceElement},
     output::Output,
     utils::{Logical, Point, Rectangle},
@@ -259,7 +262,7 @@ pub fn start<R, T>(
     renderer: &mut R,
     output: &Output,
     space: &Space<WindowElement>,
-    overlays: Vec<CustomRenderElements<R>>,
+    mut overlays: Vec<CustomRenderElements<R>>,
     overview: Option<&crate::overview::Overview>,
     clear_color: Color32F,
     locked: bool,
@@ -271,17 +274,35 @@ where
     R::TextureId: Clone + Send + 'static,
     R::Error: std::fmt::Display,
 {
-    let scale = output.current_scale().fractional_scale();
+    let icon = shape.filter(|_| shot.pointer && !locked);
+    let source = if shot.window.is_none() && icon.is_some() { crate::render::mirror_source(output) } else { None };
+    let scene = source.as_ref().unwrap_or(output);
+    let scale = scene.current_scale().fractional_scale();
+    let area = space.output_geometry(scene).unwrap_or_default();
+    // Fit and clip the pointer with the windows. Even at 1x it can
+    // extend into a mirror's margins if the save worker adds it later.
+    let fitted = source.as_ref().is_some_and(|s| crate::capture::size(s) != crate::capture::size(output));
+    if fitted && let Some(icon) = icon.filter(|_| area.to_f64().contains(pointer)) {
+        let (buffer, image) = crate::cursor::buffer(icon, scale);
+        let hotspot = Point::from((f64::from(image.hotspot.0), f64::from(image.hotspot.1)));
+        let corner = (pointer - area.loc.to_f64()).to_physical(scale) - hotspot;
+        let size = (image.size.0 as i32, image.size.1 as i32);
+        let Some(cursor) = crate::render::picture(renderer, corner, &buffer, size, None, Kind::Cursor) else {
+            return Pending { shot, readback: Err("could not draw the pointer".into()), cursor: None };
+        };
+        overlays.insert(0, CustomRenderElements::Pointer(cursor.into()));
+    }
     let started = match shot.window {
         _ if shot.window.is_some() && locked => Err("the screen is locked".to_owned()),
         Some(id) => capture_window(renderer, space, id, scale, shot.border),
-        None => crate::render::capture_start(renderer, output, space, overlays, overview, clear_color, locked).map(|r| (r, space.output_geometry(output).unwrap_or_default())),
+        None => crate::render::capture_start(renderer, output, space, overlays, overview, clear_color, locked).map(|r| (r, area)),
     };
     let mut cursor = None;
     let readback = started.map(|(r, rect)| {
-        // Where the pointer is in the picture, in pixels (if it's in it).
-        let at = (pointer - rect.loc.to_f64()).to_physical(scale);
-        cursor = shape.filter(|_| shot.pointer && !locked && rect.to_f64().contains(pointer)).map(|icon| (at, crate::cursor::image(icon, scale)));
+        if !fitted && let Some(icon) = icon.filter(|_| rect.to_f64().contains(pointer)) {
+            let at = (pointer - rect.loc.to_f64()).to_physical(scale);
+            cursor = Some((at, crate::cursor::image(icon, scale)));
+        }
         r
     });
     Pending { shot, readback, cursor }
@@ -448,7 +469,7 @@ fn unpremultiply(img: &mut image::RgbaImage) {
 
 /// The pointer (premultiplied, as `img` is) over `img`.
 fn draw_cursor(img: &mut image::RgbaImage, at: Point<f64, smithay::utils::Physical>, c: &crate::cursor::Image) {
-    let (x0, y0) = (at.x.round() as i64 - i64::from(c.hotspot.0), at.y.round() as i64 - i64::from(c.hotspot.1));
+    let (x0, y0) = ((at.x - f64::from(c.hotspot.0)).round() as i64, (at.y - f64::from(c.hotspot.1)).round() as i64);
     for y in 0..i64::from(c.size.1) {
         for x in 0..i64::from(c.size.0) {
             let (dx, dy) = (x0 + x, y0 + y);
@@ -474,6 +495,17 @@ fn draw_cursor(img: &mut image::RgbaImage, at: Point<f64, smithay::utils::Physic
 mod tests {
     use super::*;
     use std::{io::BufRead, os::fd::AsRawFd, time::Instant};
+
+    #[test]
+    fn a_screenshot_rounds_the_cursor_corner() {
+        // At 1.5x the crosshair's corner is at (-13.5, -13.5). Mark only its hotspot.
+        let mut cursor = crate::cursor::Image { size: (33, 33), hotspot: (15, 15), rgba: vec![0; 33 * 33 * 4] };
+        let at = (15 * 33 + 15) * 4;
+        cursor.rgba[at..at + 4].fill(255);
+        let mut image = image::RgbaImage::new(4, 4);
+        draw_cursor(&mut image, (1.5, 1.5).into(), &cursor);
+        assert_eq!(image.get_pixel(1, 1).0, [255; 4]);
+    }
 
     #[test]
     fn a_pending_picture_ends_with_its_display() {
@@ -568,7 +600,7 @@ mod tests {
             state.rebind_keys();
             state.press_physical(&[29, 56, 21]); // Ctrl+Alt+Y
             assert!(state.keymap.chord_waiting().is_some());
-            state.start_screen_saver(true);
+            state.start_screen_saver(crate::saver::Start::Test);
             let shot = state.ipc.shots_for(&rig.panels[0]).pop().expect("Flip requested a desktop picture");
             let token = shot.withdrawn.unwrap();
             let path = shot.path;

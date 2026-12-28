@@ -5,7 +5,7 @@ session.
 
   chord-check [--release] [--keep]
 
-Dev builds (`jato build -p app_server -p olo-palette -p olo-kache -p
+Dev builds (`tools/dev/dev-build -p app_server -p olo-palette -p olo-kache -p
 olo-weather`), or with --release the release ones. In a session of its
 own (a new name each run, a scratch home under $TMPDIR or /var/tmp, removed after;
 --keep leaves both for a look), Kache and Weather with made-up data.
@@ -30,6 +30,7 @@ windows are read back:
 Exits 1 on a mismatch.
 """
 
+import runpy
 import json
 import os
 import random
@@ -42,7 +43,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TSESSION = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
 NAME = f"chordc{random.randrange(10000)}"
 HOME = os.path.join(os.environ.get("TMPDIR", "/var/tmp"), f"olo-chord-check-{NAME}")
-PROFILE = "release" if "--release" in sys.argv else "debug"
+BUILT = runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]()
+PROFILE = "release" if "--release" in sys.argv else BUILT.name
 FAILED = []
 SETTLING_HANG_GUARD = 60
 TSESSION_HANG_GUARD = 90
@@ -155,7 +157,7 @@ def main():
     try:
         print(ts("start", NAME, "2560x1600", "--home", HOME, "--owner", os.getpid()).strip().splitlines()[-1])
         for app, var in (("olo-kache", "OLO_KACHE_DEMO"), ("olo-weather", "OLO_WEATHER_DEMO")):
-            ts("run", NAME, f"{var}=1", os.path.join(ROOT, "target", PROFILE, app))
+            ts("run", NAME, f"{var}=1", str(BUILT.parent / PROFILE / app))
         until(lambda: len(wins()) >= 2, 30)
         ids = {w["app_id"]: i for i, w in wins().items()}
         if len(ids) < 2:

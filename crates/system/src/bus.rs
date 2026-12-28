@@ -43,6 +43,29 @@ where
     reply.body().deserialize()
 }
 
+/// As [`call`], but the bus isn't to start `dest` for it: None while it
+/// isn't running.
+pub(crate) fn call_if_running<B, R>(conn: &Connection, dest: &str, path: &str, iface: &str, method: &str, body: &B) -> Result<Option<R>>
+where
+    B: serde::Serialize + DynamicType,
+    R: for<'d> serde::Deserialize<'d> + zvariant::Type,
+{
+    use zbus::proxy::{CacheProperties, MethodFlags};
+    let service = zbus::blocking::proxy::Builder::<zbus::blocking::Proxy>::new(conn).destination(dest)?.path(path)?.interface(iface)?.cache_properties(CacheProperties::No).build()?;
+    let answer = service.inner().call_with_flags(method, MethodFlags::NoAutoStart.into(), body);
+    // (zbus keeps the connection's time limit in `call_method` only.)
+    let late = async {
+        let Some(limit) = conn.inner().method_timeout() else { return std::future::pending().await };
+        async_io::Timer::after(limit).await;
+        Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into())
+    };
+    match zbus::block_on(futures_lite::future::or(answer, late)) {
+        // (Nobody has its name, as the different buses say it.)
+        Err(zbus::Error::MethodError(name, ..)) if ["ServiceUnknown", "NameHasNoOwner"].iter().any(|n| name.as_str() == format!("org.freedesktop.DBus.Error.{n}")) => Ok(None),
+        answer => answer,
+    }
+}
+
 /// Read property `name` of `iface` on `path`.
 pub fn property<T>(conn: &Connection, dest: &str, path: &str, iface: &str, name: &str) -> Result<T>
 where

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Experimental. A glass flask with a green solution. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round}</style>
+<defs>
+<radialGradient id="shadow"><stop offset="0" stop-opacity=".4"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<linearGradient id="glass">
+<stop offset="0" stop-color="#79accd"/><stop offset=".22" stop-color="#d9f3ff"/><stop offset=".38" stop-color="#fbfdff"/><stop offset=".7" stop-color="#b1d9f1"/><stop offset="1" stop-color="#6495bd"/>
+</linearGradient>
+<linearGradient id="liquid" x1="14" y1="33" x2="42" y2="56" gradientUnits="userSpaceOnUse">
+<stop offset="0" stop-color="#98ed59"/><stop offset=".55" stop-color="#4fcd3b"/><stop offset="1" stop-color="#139239"/>
+</linearGradient>
+<linearGradient id="surface" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#d4ff99"/><stop offset="1" stop-color="#76df4a"/>
+</linearGradient>
+</defs>
+<ellipse class="from48" cx="33" cy="56" rx="30" ry="8" fill="url(#shadow)"/>
+<path class="o" fill="url(#glass)" d="M24 10H40V22Q40 24 41 25.5L56 48Q57 49.5 57 51C57 56.4 45.8 60 32 60S7 56.4 7 51Q7 49.5 8 48L23 25.5Q24 24 24 22Z"/>
+<path fill="url(#liquid)" d="M19 36H45L54 49.5C57 54 45 58 32 58S7 54 10 49.5Z"/>
+<ellipse cx="32" cy="36" rx="13" ry="4.6" fill="url(#surface)"/>
+<g fill="#f5ffcb">
+<circle cx="35" cy="47" r="3"/>
+<circle class="from32" cx="29" cy="52" r="1.5"/>
+<circle class="from48" cx="31" cy="42.5" r="1.2"/>
+</g>
+<g fill="#69ce3e">
+<circle cx="29" cy="30" r="2.7"/>
+<circle class="from32" cx="35" cy="24" r="1.9"/>
+</g>
+<path class="h" stroke-width="2.6" stroke-opacity=".8" d="M28 13V22Q28 25 26 28L15 48"/>
+<path class="h from48" stroke-width="1" stroke-opacity=".75" d="M14 51Q17 54 25 55M38 15V22Q38 24 40 27L49 41"/>
+<path class="o" fill="url(#glass)" d="M21 8A11 4 0 0 1 43 8V12A11 4 0 0 1 21 12Z"/>
+<ellipse cx="32" cy="8" rx="11" ry="4" fill="#f8fdff"/>
+<ellipse cx="32" cy="8" rx="8" ry="2.6" fill="#40759e"/>
+<path class="from48" fill="#83b2d0" d="M24.6 9Q32 6 39.4 9Q32 12.2 24.6 9"/>
+</svg>

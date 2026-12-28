@@ -201,7 +201,7 @@ impl Rig {
         // marks: none of them is the scratch server's or its children's.
         // Likewise strip any desktop-bridge dirs from the inherited PATH so
         // the scratch Rex server starts with a clean systemd-like base PATH
-        // even when `jato test` runs inside a desktop-connected Rex pane.)
+        // even when the tests run inside a desktop-connected Rex pane.)
         for (name, _) in std::env::vars_os() {
             if name.to_str().is_some_and(|n| n.starts_with("CLAUDE") || n.starts_with("CODEX") || n == "AI_AGENT") {
                 cmd.env_remove(name);

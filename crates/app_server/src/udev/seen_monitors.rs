@@ -85,12 +85,13 @@ impl SeenMonitors {
     /// anyway (`olo_protocol::display_key`), so it isn't kept.
     pub(super) fn saw(&mut self, connector: &str, who: &Who, modes: &[DrmMode]) {
         let (make, model, serial) = who.clone();
-        let named = !olo_protocol::is_connector_key(&olo_protocol::display_key(connector, &make, &model, &serial));
+        let key = olo_protocol::display_key(connector, &make, &model, &serial);
+        let named = !olo_protocol::is_connector_key(&key);
         let card = self.connectors.get(connector).and_then(|s| s.card);
         let seen = Seen { card, make, model, serial, modes: modes_of(modes) };
         let mut next = self.connectors.clone();
         next.retain(|c, s| {
-            if c == connector || (&s.make, &s.model, &s.serial) == (&seen.make, &seen.model, &seen.serial) {
+            if c == connector || (named && !s.modes.is_empty() && olo_protocol::display_key(c, &s.make, &s.model, &s.serial) == key) {
                 // A monitor can move. Its old connector keeps its name.
                 *s = Seen { card: s.card, ..Seen::default() };
             }
@@ -115,9 +116,18 @@ impl SeenMonitors {
         }
     }
 
+    /// Older files can name one monitor twice if the EDID strings had
+    /// different padding. Never guess a key another display already uses.
+    pub(super) fn recall_if_free<B: crate::state::Backend>(&self, connector: &str, modes: &[DrmMode], state: &crate::state::AnvilState<B>) -> Option<Who> {
+        let who = self.recall(connector, modes)?;
+        let key = olo_protocol::display_key(connector, &who.0, &who.1, &who.2);
+        let mut connected = state.space.outputs().chain(&state.mirrors).chain(&state.displays_off).chain(&state.lid_hidden).chain(&state.remote_desktop.hidden);
+        (!connected.any(|o| crate::desktop::display_key(o) == key)).then_some(who)
+    }
+
     /// The monitor last seen on `connector`, if the connector lists the
     /// same modes now as it did for that monitor.
-    pub(super) fn recall(&self, connector: &str, modes: &[DrmMode]) -> Option<Who> {
+    fn recall(&self, connector: &str, modes: &[DrmMode]) -> Option<Who> {
         let seen = self.connectors.get(connector)?;
         (!seen.modes.is_empty() && seen.modes == modes_of(modes)).then(|| (seen.make.clone(), seen.model.clone(), seen.serial.clone()))
     }
@@ -131,6 +141,53 @@ mod tests {
         let mut m: drm_ffi::drm_mode_modeinfo = unsafe { std::mem::zeroed() };
         (m.clock, m.hdisplay, m.vdisplay, m.vrefresh) = (clock, w, h, 60);
         DrmMode::from(m)
+    }
+
+    #[test]
+    fn a_monitor_that_moves_keeps_one_trimmed_key() {
+        let scratch = crate::test_panels::test_dir::new("monitors.");
+        let path = scratch.path().join("monitors.json");
+        let mut monitors = SeenMonitors::load(Some(path.clone()));
+        let modes = [mode(1920, 1080, 148_500)];
+        assert_eq!(monitors.output_name("DP-1", 2), "DP-1");
+        monitors.saw("DP-1", &("AAA".into(), "Screen".into(), "123 ".into()), &modes);
+        let moved = ("AAA".into(), " Screen".into(), "123".into());
+        monitors.saw("DP-2", &moved, &modes);
+        let mut next = SeenMonitors::load(Some(path));
+        assert_eq!(next.recall("DP-1", &modes), None);
+        assert_eq!(next.recall("DP-2", &modes), Some(moved));
+        assert_eq!(next.output_name("DP-1", 0), "DP-1-card0");
+    }
+
+    #[test]
+    fn a_cached_monitor_cannot_take_a_live_displays_key() {
+        use crate::test_panels::{Rig, isolated};
+
+        isolated("udev::seen_monitors::tests::a_cached_monitor_cannot_take_a_live_displays_key", || {
+            let mut rig = Rig::start();
+            let live = rig.attach_as("DP-2", 1920, 1080, ("AAA", "Screen", "123"));
+            let path = std::env::temp_dir().join("monitors.json");
+            let modes = [mode(1920, 1080, 148_500)];
+            let who = ("AAA".into(), "Screen".into(), "123 ".into());
+            let mut monitors = SeenMonitors::load(Some(path.clone()));
+            monitors.saw("DP-1", &who, &modes);
+            // A previous version could store the same monitor on both ports.
+            monitors.connectors.insert("DP-2".into(), monitors.connectors["DP-1"].clone());
+            monitors.save();
+            let next = SeenMonitors::load(Some(path));
+            assert_eq!(next.recall_if_free("DP-1", &modes, &rig.state), None);
+            rig.state.space.unmap_output(&live);
+            rig.state.mirrors.push(live.clone());
+            assert_eq!(next.recall_if_free("DP-1", &modes, &rig.state), None);
+            rig.state.mirrors.clear();
+            rig.state.lid_hidden.push(live.clone());
+            assert_eq!(next.recall_if_free("DP-1", &modes, &rig.state), None);
+            rig.state.lid_hidden.clear();
+            rig.state.remote_desktop.hidden.push(live.clone());
+            assert_eq!(next.recall_if_free("DP-1", &modes, &rig.state), None);
+            super::super::unmap_display(&mut rig.state, &live);
+            assert_eq!(next.recall_if_free("DP-1", &modes, &rig.state), Some(who));
+        });
     }
 
     #[test]

@@ -176,7 +176,7 @@ impl Line {
 /// `ask_password` on a thread of its own: whether it had a password.
 fn ask() -> Asked {
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || tx.send(ask_password(&Props::default(), "", |_| true).map(|p| p.is_some())));
+    std::thread::spawn(move || tx.send(ask_password(&Props::default(), |_| Ok(())).map(|p| p.is_some())));
     rx
 }
 

@@ -13,10 +13,16 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use crate::{Bounds, Pixels, Point, Size, WindowCx, point, px};
+
+mod rows;
+pub(crate) use rows::Rows;
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -83,6 +89,8 @@ impl FocusHandle {
 pub struct ScrollHandle(pub(crate) Rc<Shared>);
 
 pub(crate) struct Shared {
+    pub(crate) rows: RefCell<Option<Arc<Rows>>>,
+    pub(crate) rows_changed: Cell<bool>,
     pub(crate) id: u64,
     /// Where it's scrolled to, within its ends.
     pub(crate) offset: Cell<Point<Pixels>>,
@@ -126,6 +134,8 @@ impl ScrollHandle {
     pub fn new() -> ScrollHandle {
         ScrollHandle(Rc::new(Shared {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
+            rows: RefCell::default(),
+            rows_changed: Cell::default(),
             offset: Cell::default(),
             shown: Cell::default(),
             max: Cell::default(),
@@ -140,6 +150,60 @@ impl ScrollHandle {
             to_across: Cell::new(None),
             children: RefCell::default(),
         }))
+    }
+
+    /// Set a constant row pitch in device pixels while building the view.
+    /// Pass zero to restore ordinary wheel scrolling.
+    pub fn wheel_row_pitch(&self, pitch: i32) {
+        self.set_rows((pitch > 0).then_some(Rows::Fixed(pitch)));
+    }
+
+    /// Supply measured vertical stops in device pixels, from zero through
+    /// the maximum scroll offset. An empty slice turns this off.
+    pub fn wheel_row_starts(&self, starts: Arc<[i32]>) {
+        if let Some(Rows::Starts(previous)) = self.0.rows.borrow().as_deref()
+            && Arc::ptr_eq(previous, &starts)
+        {
+            return;
+        }
+        self.set_rows(Rows::measured(starts));
+    }
+
+    fn set_rows(&self, rows: Option<Rows>) {
+        let mut previous = self.0.rows.borrow_mut();
+        if previous.as_deref() != rows.as_ref() {
+            *previous = rows.map(Arc::new);
+            self.0.rows_changed.set(true);
+        }
+    }
+
+    /// Vertical offset for an arrow or a page click on a bar with
+    /// fixed or measured rows. A page keeps one row in view where it can.
+    pub fn measured_row_offset(&self, forward: bool, page: bool, scale: f32) -> Option<Pixels> {
+        let rows = self.0.rows.borrow();
+        let rows = rows.as_deref()?;
+        let pixels = |v: Pixels| (v.0 * scale).round() as i32;
+        let (view, end) = (pixels(self.bounds().size.height), pixels(self.max_offset().height));
+        if !rows.valid(view, end) {
+            return None;
+        }
+        let before = |y: i32| match rows {
+            Rows::Fixed(pitch) => y.saturating_sub(1).clamp(0, end) / pitch * pitch,
+            Rows::Starts(starts) => starts[starts.partition_point(|&s| s < y).saturating_sub(1)],
+        };
+        let after = |y: i32| match rows {
+            Rows::Fixed(_) if y < 0 => 0,
+            Rows::Fixed(pitch) => (y / pitch * pitch).saturating_add(*pitch).min(end),
+            Rows::Starts(starts) => starts[starts.partition_point(|&s| s <= y).min(starts.len() - 1)],
+        };
+        let at = pixels(-self.offset().y);
+        let mut next = if forward { after(at) } else { before(at) };
+        if page {
+            // Measure from the edge of the current row, even after a drag.
+            let first = if forward { before(next) } else { after(next) };
+            next = if forward { next.max(before(first.saturating_add(view))) } else { next.min(after(first.saturating_sub(view))) };
+        }
+        Some(px(-(next as f32) / scale))
     }
 
     /// Which scroller it is: part of the key of a drawing made from it
@@ -165,6 +229,14 @@ impl ScrollHandle {
     /// 2026-11-28). The same as the offset at rest.
     pub fn visual_offset(&self) -> Point<Pixels> {
         self.0.shown.get()
+    }
+
+    // The stage moves each scroller by whole device pixels, including
+    // during a glide. Hits, tips and agent bounds need that same shift.
+    pub(crate) fn drawn_offset(&self, scale: f32) -> Point<Pixels> {
+        let shown = self.visual_offset();
+        let snap = |v: Pixels| px((v.0 * scale).round() / scale);
+        point(snap(shown.x), snap(shown.y))
     }
 
     /// How far it scrolls, each way.
@@ -403,6 +475,53 @@ mod tests {
         h.0.bounds.set(Bounds { origin: point(px(10.), px(20.)), size: size(px(200.), px(view)) });
         *h.0.children.borrow_mut() = (0..20).map(|i| Bounds { origin: point(px(0.), px(i as f32 * 30.)), size: size(px(200.), px(30.)) }).collect();
         h
+    }
+
+    #[test]
+    fn a_measured_arrow_or_page_moves_towards_the_click_even_from_a_partial_row() {
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let h = handle(202. / scale, 120. / scale);
+            assert_eq!(h.measured_row_offset(true, false, scale), None);
+            h.wheel_row_starts(Arc::from([0, 40, 84, 120, 160, 202]));
+            let go = |at: i32, forward, page| {
+                h.0.offset.set(point(px(0.), px(-(at as f32) / scale)));
+                (-h.measured_row_offset(forward, page, scale).unwrap().0 * scale).round() as i32
+            };
+            assert_eq!(go(0, true, false), 40);
+            assert_eq!(go(30, true, false), 40);
+            assert_eq!(go(30, true, true), 84);
+            assert_eq!(go(40, true, true), 120);
+            assert_eq!(go(97, false, false), 84);
+            assert_eq!(go(97, false, true), 40);
+            assert_eq!(go(202, true, true), 202);
+            assert_eq!(go(0, false, true), 0);
+            h.0.max.set(size(px(0.), px(99. / scale)));
+            assert_eq!(h.measured_row_offset(false, true, scale), None);
+        }
+    }
+
+    #[test]
+    fn constant_pitch_scrollbars_land_on_the_same_edges_as_measured_rows() {
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            for view in [30., 60., 75., 90.] {
+                let fixed = handle(180. / scale, view / scale);
+                let measured = handle(180. / scale, view / scale);
+                fixed.wheel_row_pitch(30);
+                measured.wheel_row_starts(Arc::from([0, 30, 60, 90, 120, 150, 180]));
+                for at in [0, 1, 20, 30, 65, 140, 179, 180] {
+                    let offset = point(px(0.), px(-(at as f32) / scale));
+                    fixed.0.offset.set(offset);
+                    measured.0.offset.set(offset);
+                    for forward in [false, true] {
+                        for page in [false, true] {
+                            assert_eq!(fixed.measured_row_offset(forward, page, scale), measured.measured_row_offset(forward, page, scale), "at {at}, view {view}, forward {forward}, page {page}");
+                        }
+                    }
+                }
+                fixed.wheel_row_pitch(31);
+                assert_eq!(fixed.measured_row_offset(false, true, scale), None);
+            }
+        }
     }
 
     #[test]

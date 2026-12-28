@@ -997,16 +997,15 @@ fn draw_outline(
         TextRendering::Unhinted => (None, true),
         TextRendering::Hinted => (None, false),
     };
-    let across = if lcd.is_some() { 3.0 } else { 1.0 };
     let mut path = kurbo::BezPath::new();
-    let mut pen = Pen { path: &mut path, x: f64::from(params.subpixel_variant.x) / f64::from(SUBPIXEL_VARIANTS_X) * across, across };
+    let mut pen = Pen { path: &mut path, x: f64::from(params.subpixel_variant.x) / f64::from(SUBPIXEL_VARIANTS_X) };
     match hinting {
         Some(hinting) if !unhinted => glyph.draw(DrawSettings::hinted(hinting, false), &mut pen).ok()?,
         _ => glyph.draw(DrawSettings::unhinted(Ppem::new(ppem), location), &mut pen).ok()?,
     };
     let darken = darkening(params.font_size.0) * params.scale_factor;
     let reach = f64::from(darken / 2.0);
-    let path = if darken > 0.0 { embolden(&path, reach) } else { path };
+    let mut path = if darken > 0.0 { embolden(&path, reach) } else { path };
     // (The box of what's filled, emboldened: a pixel the outline reaches
     // outside the grid would leave its row's coverage unsummed, a grey
     // bar across the glyph.)
@@ -1014,17 +1013,20 @@ fn draw_outline(
     // Whole pixels, and for LCD glyphs one more each side, where the
     // filter spreads them.
     let spread = if lcd.is_some() { 1.0 } else { 0.0 };
-    let (x0, x1) = ((b.x0 / across).floor() - spread, (b.x1 / across).ceil() + spread);
+    let (x0, x1) = (b.x0.floor() - spread, b.x1.ceil() + spread);
     let (y0, y1) = (b.y0.floor(), b.y1.ceil());
     let (width, height) = ((x1 - x0) as u16, (y1 - y0) as u16);
     if width == 0 || height == 0 {
         return None;
     }
-    let samples = (f64::from(width) * across) as u16;
-    let coverage = fill(raster, &path, (-x0 * across, -y0), samples.into(), height.into());
-    let pixels = match lcd {
-        Some(layout) => lcd_filter(&coverage, width.into(), height.into(), layout),
-        None => coverage,
+    // Grow strokes in device pixels. Stretching first would give the
+    // uprights only a third of the extra width.
+    let pixels = if let Some(layout) = lcd {
+        path.apply_affine(kurbo::Affine::scale_non_uniform(3., 1.));
+        let coverage = fill(raster, &path, (-x0 * 3., -y0), usize::from(width) * 3, height.into());
+        lcd_filter(&coverage, width.into(), height.into(), layout)
+    } else {
+        fill(raster, &path, (-x0, -y0), width.into(), height.into())
     };
     Some((Bounds { origin: point(DevicePixels(x0 as i32), DevicePixels(y0 as i32)), size: size(DevicePixels(width.into()), DevicePixels(height.into())) }, pixels))
 }
@@ -1259,17 +1261,15 @@ fn embolden(path: &kurbo::BezPath, r: f64) -> kurbo::BezPath {
     out
 }
 
-/// An outline into a path, y down, `x` pixels to the right, stretched
-/// `across` times as wide.
+/// An outline in device pixels, y down, `x` pixels to the right.
 struct Pen<'a> {
     path: &'a mut kurbo::BezPath,
     x: f64,
-    across: f64,
 }
 
 impl Pen<'_> {
     fn at(&self, x: f32, y: f32) -> (f64, f64) {
-        (f64::from(x) * self.across + self.x, -f64::from(y))
+        (f64::from(x) + self.x, -f64::from(y))
     }
 }
 
@@ -1550,6 +1550,44 @@ mod tests {
         eprintln!("a new line laid out in {best:.2} µs");
     }
 
+    /// The LCD filter redistributes ink across a row but preserves its sum.
+    /// Compare the uprights and crossbar of the same 24-pixel H with and
+    /// without darkening, so the face's own stroke widths cancel out.
+    #[test]
+    fn lcd_darkening_grows_both_stems_equally() {
+        let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fonts/NotoSans[wght].ttf")).unwrap();
+        let font = FontRef::new(&data).unwrap();
+        let outlines = font.outline_glyphs();
+        let glyph_id = GlyphId(font.charmap().map('H').unwrap().to_u32());
+        let mut raster = ab_glyph_rasterizer::Rasterizer::new(0, 0);
+        for layout in [SubpixelLayout::Rgb, SubpixelLayout::Bgr] {
+            for x in 0..SUBPIXEL_VARIANTS_X {
+                let mut widths = |scale| {
+                    let params = RenderGlyphParams {
+                        font_id: FontId(0),
+                        glyph_id,
+                        font_size: px(24.0 / scale),
+                        subpixel_variant: point(x, 0),
+                        scale_factor: scale,
+                        is_emoji: false,
+                        rendering: TextRendering::Subpixel(layout),
+                    };
+                    let (bounds, pixels) = draw_outline(&outlines, &Location::default(), None, &mut raster, &params, 24.0).unwrap();
+                    let (w, h) = (bounds.size.width.0 as usize, bounds.size.height.0 as usize);
+                    let coverage = |i| pixels[4 * i..4 * i + 3].iter().map(|&c| f32::from(c)).sum::<f32>() / (3.0 * 255.0);
+                    let uprights = (0..w).map(|col| coverage(w * (h / 4) + col)).sum::<f32>() / 2.0;
+                    let crossbar = (0..h).map(|row| coverage(w * row + w / 2)).sum::<f32>();
+                    (uprights, crossbar)
+                };
+                let (v, h) = widths(1.0);
+                let (vv, hh) = widths(2.0);
+                let (vertical, horizontal) = (vv - v, hh - h);
+                let expected = 2.0 * darkening(12.0).max(0.0);
+                assert!((vertical - horizontal).abs() < 0.015 && (horizontal - expected).abs() < 0.015, "{layout:?} variant {x}, vertical {vertical}, horizontal {horizontal}, expected {expected}");
+            }
+        }
+    }
+
     /// A glyph with sharp corners (w, v, A), emboldened as small text
     /// is, never spills out of its bitmap: a pixel its outline doesn't
     /// touch stays empty, at every size, scale and subpixel offset. (A
@@ -1583,7 +1621,7 @@ mod tests {
                         let (b, pixels) = draw_outline(&outlines, &Location::default(), None, &mut raster, &params, ppem).expect("drawn");
                         // The outline as drawn: placed and emboldened alike.
                         let mut path = kurbo::BezPath::new();
-                        let mut pen = Pen { path: &mut path, x: f64::from(x) / f64::from(SUBPIXEL_VARIANTS_X), across: 1.0 };
+                        let mut pen = Pen { path: &mut path, x: f64::from(x) / f64::from(SUBPIXEL_VARIANTS_X) };
                         glyph.draw(DrawSettings::unhinted(Ppem::new(ppem), &Location::default()), &mut pen).expect("an outline");
                         let path = embolden(&path, f64::from(darkening(points) * scale / 2.0));
                         let (w, h) = (b.size.width.0 as usize, b.size.height.0 as usize);
@@ -1623,7 +1661,7 @@ mod tests {
                     continue;
                 };
                 let mut path = kurbo::BezPath::new();
-                let mut pen = Pen { path: &mut path, x: 0.3, across: 1.0 };
+                let mut pen = Pen { path: &mut path, x: 0.3 };
                 glyph.draw(DrawSettings::unhinted(Ppem::new(ppem), &Location::default()), &mut pen).expect("an outline");
                 let path = embolden(&path, 0.05);
                 let b = path.control_box();

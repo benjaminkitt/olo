@@ -144,13 +144,21 @@ impl TerminalView {
     pub(crate) fn begin_attach(&mut self, pty: Option<&str>, picture: Option<&Picture>, cx: &mut Cx<Self>) {
         self.empty(cx);
         self.hold_input(pty, true);
-        let Some(picture) = picture else { return };
+        if let (Some(pty), Some(picture)) = (pty, picture) {
+            self.show_picture(pty, picture, cx);
+        }
+    }
+
+    pub(crate) fn show_picture(&mut self, pty: &str, picture: &Picture, cx: &mut Cx<Self>) {
+        if !self.blank || self.held.as_ref().is_none_or(|keys| keys.pty != pty) {
+            return;
+        }
         let theme = themes::resolve_theme(&self.look, &theme::palette());
         let Some(frame) = rows(picture, &theme) else { return };
         self.drawn.get_mut().frame = frame;
         self.cols = picture.cols;
         self.rows = picture.rows;
-        self.held_rev = self.held_rev.wrapping_add(1);
+        tracing::debug!(stage = "terminal_preview", cols = self.cols, rows = self.rows);
         cx.invalidate();
     }
 

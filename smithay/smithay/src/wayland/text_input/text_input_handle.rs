@@ -473,28 +473,19 @@ where
 
     fn destroyed(&self, state: &mut D, _client: ClientId, text_input: &ZwpTextInputV3) {
         let destroyed_id = text_input.id();
-        let deactivate_im = {
+        {
             let mut inner = self.handle.inner.lock().unwrap();
             inner.instances.retain(|inst| inst.instance.id() != destroyed_id);
-            let destroyed_focused = inner
-                .focus
-                .as_ref()
-                .map(|focus| focus.id().same_client_as(&destroyed_id))
-                .unwrap_or(true);
-
-            // Deactivate IM when we either lost focus entirely or destroyed text-input for the
-            // currently focused client.
-            destroyed_focused
-                && !inner
-                    .instances
-                    .iter()
-                    .any(|inst| inst.instance.id().same_client_as(&destroyed_id))
-        };
-
-        if deactivate_im {
-            self.input_method_handle.deactivate_input_method(state);
-            state.deactivated();
+            // (Olo) A client can quit before the keyboard sends leave.
+            // Its active ID would block every subsequent field's commit.
+            if inner.active_text_input_id.as_ref() != Some(&destroyed_id) {
+                return;
+            }
+            inner.active_text_input_id = None;
         }
+
+        self.input_method_handle.deactivate_input_method(state);
+        state.deactivated();
     }
 }
 

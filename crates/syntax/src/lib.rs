@@ -48,22 +48,26 @@ mod kept {
 
     unsafe extern "C" {
         fn tree_sitter_alloy() -> *const ();
+        fn tree_sitter_crumpet() -> *const ();
         fn tree_sitter_dotenv() -> *const ();
         fn tree_sitter_ebnf() -> *const ();
         fn tree_sitter_gherkin() -> *const ();
         fn tree_sitter_gitattributes() -> *const ();
         fn tree_sitter_gitignore() -> *const ();
         fn tree_sitter_just() -> *const ();
+        fn tree_sitter_ply() -> *const ();
         fn tree_sitter_udev() -> *const ();
     }
 
     pub const ALLOY: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_alloy) };
+    pub const CRUMPET: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_crumpet) };
     pub const DOTENV: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_dotenv) };
     pub const EBNF: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_ebnf) };
     pub const GHERKIN: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_gherkin) };
     pub const GITATTRIBUTES: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_gitattributes) };
     pub const GITIGNORE: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_gitignore) };
     pub const JUST: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_just) };
+    pub const PLY: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_ply) };
     pub const UDEV: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_udev) };
 }
 
@@ -418,7 +422,7 @@ const DEVICETREE_VALUES: &str = "
 ";
 
 /// Every language Olo colours, by its id.
-pub static LANGUAGES: [Language; 79] = [
+pub static LANGUAGES: [Language; 82] = [
     lang!("alloy", "Alloy", kept::ALLOY, include_str!("../queries/alloy.scm"),
         aliases: [], ext: ["al"], files: [], run: []),
     lang!("apex", "Apex", tree_sitter_sfapex::apex::LANGUAGE, tree_sitter_sfapex::apex::HIGHLIGHTS_QUERY,
@@ -440,6 +444,8 @@ pub static LANGUAGES: [Language; 79] = [
         aliases: [], ext: ["cmake", "cmake.in"], files: ["CMakeLists.txt"], run: []),
     lang!("cpp", "C++", tree_sitter_cpp::LANGUAGE, joined(&[tree_sitter_c::HIGHLIGHT_QUERY, tree_sitter_cpp::HIGHLIGHT_QUERY]),
         aliases: ["c++", "cxx", "cc"], ext: ["cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "h++", "ipp", "tpp", "tcc", "txx", "inl", "ixx", "cppm", "ino"], files: [], run: []),
+    lang!("crumpet", "Crumpet", kept::CRUMPET, include_str!("../queries/crumpet.scm"),
+        aliases: ["crumpet2"], ext: ["crum"], files: [], run: ["crumpet"]),
     lang!("csharp", "C#", tree_sitter_c_sharp::LANGUAGE, tree_sitter_c_sharp::HIGHLIGHTS_QUERY,
         aliases: ["c#", "cs"], ext: ["cs", "csx", "cake"], files: [], run: []),
     lang!("css", "CSS", tree_sitter_css::LANGUAGE, tree_sitter_css::HIGHLIGHTS_QUERY,
@@ -532,12 +538,16 @@ pub static LANGUAGES: [Language; 79] = [
         aliases: ["ml"], ext: ["ml", "mll", "mly"], files: [], run: ["ocaml"]),
     lang!("ocaml-interface", "OCaml Interface", tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE, tree_sitter_ocaml::HIGHLIGHTS_QUERY,
         aliases: ["mli"], ext: ["mli"], files: [], run: []),
+    lang!("otalk", "otalk", kept::PLY, include_str!("../queries/ply.scm"),
+        aliases: [], ext: ["otalk"], files: [], run: ["otalk"]),
     lang!(first_wins "pascal", "Pascal", tree_sitter_pascal::LANGUAGE, include_str!("../queries/pascal.scm"),
         aliases: ["delphi", "objectpascal"], ext: ["pas", "pp", "dpr", "lpr"], files: [], run: []),
     lang!("perl", "Perl", ts_parser_perl::LANGUAGE, ts_parser_perl::HIGHLIGHTS_QUERY,
         aliases: ["pl"], ext: ["pl", "pm", "pod", "t", "psgi", "plx"], files: ["cpanfile"], run: ["perl"]),
     lang!("php", "PHP", tree_sitter_php::LANGUAGE_PHP, tree_sitter_php::HIGHLIGHTS_QUERY,
         aliases: [], ext: ["php", "phtml", "php3", "php4", "php5", "php7", "phps", "phpt"], files: [], run: ["php"]),
+    lang!("ply", "Ply", kept::PLY, include_str!("../queries/ply.scm"),
+        aliases: ["ply3", "checks.ply"], ext: ["ply"], files: [], run: ["ply"]),
     lang!("powershell", "PowerShell", tree_sitter_powershell::LANGUAGE, tree_sitter_powershell::HIGHLIGHTS_QUERY,
         aliases: ["ps1", "pwsh", "posh"], ext: ["ps1", "psm1", "psd1"], files: [], run: ["pwsh", "powershell"]),
     lang!("properties", "Properties", tree_sitter_properties::LANGUAGE, joined(&[tree_sitter_properties::HIGHLIGHTS_QUERY, PROPERTIES_KEYS]),
@@ -633,6 +643,11 @@ pub fn detect(path: &Path, first: &str) -> Option<&'static Language> {
     let lower = name.to_ascii_lowercase();
     for (dot, _) in lower.match_indices('.') {
         let ext = &lower[dot + 1..];
+        // Both ASCII and binary Polygon File Format meshes start with
+        // a line containing only “ply”.
+        if ext == "ply" && first.split(['\r', '\n']).next().is_some_and(|line| line.trim_start_matches('\u{feff}').trim().eq_ignore_ascii_case("ply")) {
+            return None;
+        }
         if let Some(id) = shared(ext, path, first) {
             return by_id(id);
         }
@@ -655,8 +670,10 @@ fn like(pattern: &str, name: &str) -> bool {
 /// An extension two languages share: which one this file is, by its
 /// first line or where it is.
 fn shared(ext: &str, path: &Path, first: &str) -> Option<&'static str> {
-    let first = first.trim_start();
+    let first = first.trim_start_matches('\u{feff}').trim_start();
     Some(match ext {
+        // Crumpet interfaces share .sig with detached signatures.
+        "sig" if matches!(first.split_whitespace().next(), Some("fn" | "type" | "use" | "test")) || first.starts_with("//") => "crumpet",
         // MATLAB's begin with a comment or a definition; Objective-C's
         // with `#import`, `//`, `@interface`.
         "m" if first.starts_with('%') || first.starts_with("function") || first.starts_with("classdef") => "matlab",
@@ -1057,8 +1074,12 @@ impl Highlighter {
 }
 
 #[cfg(test)]
+mod crumpet_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    mod ply;
 
     /// Parses `text` as `lang` at once (as a worker would).
     fn parsed(lang: &'static Language, text: &str) -> Highlighter {
@@ -1146,6 +1167,7 @@ fn render<T>(delay: int[1..20]) -> str {
             ("clojure", "; c\n(defn f [x] (str \"a\" x))\n", &[("; c\n", Comment), ("\"a\"", String)]),
             ("cmake", "# c\nproject(olo)\nset(X \"y\")\n", &[("# c", Comment), ("\"y\"", String)]),
             ("cpp", "class A { public: int x; };\nint f() { return 1; } // c\n", &[("class", Keyword), ("f", Function), ("// c", Comment)]),
+            ("crumpet", "// minutes\nfn hours(m: int) -> int => m / 60\n", &[("// minutes", Comment), ("fn", Keyword), ("hours", Function), ("int", Type), ("60", Number)]),
             ("csharp", "class A { void F() { return; } } // c\n", &[("class", Keyword), ("F", Function), ("// c", Comment)]),
             ("css", "/* c */\na.b { color: red; width: 2px; }\n", &[("/* c */", Comment), ("a", Tag), ("2", Number)]),
             ("dart", "// c\nvoid main() { var s = 'x'; }\n", &[("// c", Comment), ("'x'", String)]),
@@ -1233,9 +1255,27 @@ fn render<T>(delay: int[1..20]) -> str {
             ("objc", "// c\n#import <Foundation/Foundation.h>\nint main(void) { return 0; }\n", &[("// c", Comment), ("return", Keyword), ("main", Function)]),
             ("ocaml", "(* c *)\nlet f x = \"s\"\n", &[("(* c *)", Comment), ("let", Keyword), ("\"s\"", String)]),
             ("ocaml-interface", "(* c *)\nval f : int -> int\n", &[("(* c *)", Comment), ("val", Keyword)]),
+            ("otalk", "app Clock { on open { tick() } view { Text(\"Noon\") } }", &[("app", Keyword), ("Clock", Type), ("on", Keyword), ("open", Function), ("tick", Function), ("\"Noon\"", String)]),
             ("pascal", "program P;\n// c\nprocedure Hello;\nbegin\n  WriteLn('hi');\nend;\nbegin\n  Hello;\nend.\n", &[("// c", Comment), ("begin", Keyword), ("'hi'", String), ("Hello", Function)]),
             ("perl", "# c\nsub hello { my $x = \"s\"; return 1; }\n", &[("# c", Comment), ("sub", Keyword), ("\"s\"", String), ("hello", Function)]),
             ("php", "<?php // c\nfunction f() { echo 'x'; } ?>\n", &[("function", Keyword), ("'x'", String), ("f", Function), ("// c", Comment)]),
+            (
+                "ply",
+                "/// Count presses\napp Tally { state total = 0\n action add() { total += 1 }\n view { Button(\"{total}\", press: () => add()) } }\ncheck tally.up \"Count one\" { expect true }\n",
+                &[
+                    ("/// Count presses", Comment),
+                    ("app", Keyword),
+                    ("Tally", Type),
+                    ("state", Keyword),
+                    ("0", Number),
+                    ("action", Keyword),
+                    ("add", Function),
+                    ("press", Attribute),
+                    ("check", Keyword),
+                    ("expect", Keyword),
+                    ("true", Constant),
+                ],
+            ),
             ("powershell", "# c\nfunction F { Write-Host \"hi\" }\n", &[("# c", Comment), ("\"hi\"", String), ("function", Keyword)]),
             ("properties", "# c\napp.name = Olo\n", &[("# c", Comment), ("app", Attribute), ("name", Attribute), ("Olo", String)]),
             ("proto", "// c\nsyntax = \"proto3\";\noption java_package = \"x\";\nmessage M { string name = 1; }\n", &[("// c", Comment), ("\"x\"", String), ("message", Keyword), ("M", Type)]),
@@ -1289,7 +1329,7 @@ fn render<T>(delay: int[1..20]) -> str {
                 }
             }
             // The grammars of Olo's own read their samples whole.
-            if matches!(*id, "alloy" | "dotenv" | "ebnf" | "gherkin" | "gitattributes" | "gitignore" | "udev") {
+            if matches!(*id, "alloy" | "crumpet" | "dotenv" | "ebnf" | "gherkin" | "gitattributes" | "gitignore" | "otalk" | "ply" | "udev") {
                 let tree = h.tree.as_ref().unwrap();
                 if tree.root_node().has_error() {
                     wrong.push(format!("{id}: its sample isn't read whole: {}", tree.root_node().to_sexp()));
@@ -1370,6 +1410,11 @@ fn render<T>(delay: int[1..20]) -> str {
     fn files_found_by_name_extension_place_or_first_line() {
         let d = |p: &str, first: &str| detect(Path::new(p), first).map(|l| l.id);
         assert_eq!(d("src/main.rs", ""), Some("rust"));
+        assert_eq!(d("api.sig", "fn minutes(hour: int) -> int"), Some("crumpet"));
+        assert_eq!(d("api.sig", "\u{feff}  // Interface"), Some("crumpet"));
+        assert_eq!(d("package.sig", "-----BEGIN PGP SIGNATURE-----"), None);
+        assert_eq!(d("package.sig", ""), None);
+        assert_eq!(d("run", "#!/usr/bin/env -S crumpet run"), Some("crumpet"));
         assert_eq!(d("a/Makefile", ""), Some("make"));
         assert_eq!(d("Dockerfile.dev", ""), Some("dockerfile"));
         assert_eq!(d("x.HPP", ""), Some("cpp"));
@@ -1381,7 +1426,11 @@ fn render<T>(delay: int[1..20]) -> str {
         assert_eq!(d("notes.txt", "hello"), None);
         // What was asked for by name (Ben, 2026-12-02).
         for (name, id) in [
+            ("examples/arrival.CRUM", "crumpet"),
             ("examples/pricing.al", "alloy"),
+            ("apps/tally.ply", "ply"),
+            ("tests/tally.checks.PLY", "ply"),
+            ("apps/hours/app.otalk", "otalk"),
             ("docs/GRAMMAR.ebnf", "ebnf"),
             ("login.feature", "gherkin"),
             ("Olo.slnx", "xml"),
@@ -1423,6 +1472,8 @@ fn render<T>(delay: int[1..20]) -> str {
         assert_eq!(d("data/udev/70-olo-displays.rules", "# Olo"), Some("udev"));
         assert_eq!(d("data/polkit/49-olo-power-now.rules", "// Olo"), Some("javascript"));
         assert_eq!(by_name("py").map(|l| l.id), Some("python"));
+        assert_eq!(by_name("crum").map(|l| l.id), Some("crumpet"));
+        assert_eq!(by_name("Crumpet").map(|l| l.id), Some("crumpet"));
         assert_eq!(by_name("C++").map(|l| l.id), Some("cpp"));
         assert_eq!(by_name("Shell").map(|l| l.id), Some("bash"));
         assert_eq!(by_name("rs").map(|l| l.id), Some("rust"));

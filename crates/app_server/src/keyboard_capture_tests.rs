@@ -158,6 +158,49 @@ fn every_key_but_olos_own_reaches_the_window_that_captured() {
     });
 }
 
+/// Ctrl+Alt+Backspace ends the session and Ctrl+Alt+F5 switches to a text
+/// console, and neither does with ⌘ held, by itself or as well. On a Mac
+/// profile, where ⌘ is passed on as Ctrl, ⌥⌘⌫ ended the session at once
+/// with work unsaved, and so did ⌃⌥⌘⌫ where no shortcut had it.
+#[test]
+fn an_emergency_exit_is_pressed_without_command() {
+    isolated("input_handler::keyboard_capture_tests::an_emergency_exit_is_pressed_without_command", || {
+        let mut rig = Rig::start();
+        let mut window = Window::framed(&mut rig, 0);
+        focus(&mut rig, 0);
+        let exits = |rig: &mut Rig, platform, keys: &str| {
+            let mut settings = rig.state.settings.clone();
+            settings.keyboard.profile = KeyboardProfile::builtin(platform);
+            settings.keyboard.profile.shortcuts.insert("swap-main".into(), vec![]);
+            rig.state.set_settings(settings);
+            let mut out = None;
+            for (key, pressed) in strokes(&keys.parse::<Chord>().unwrap().physical()) {
+                match rig.state.physical_key(key, pressed, super::InputTime::now()) {
+                    super::KeyAction::None => {}
+                    action => out = Some(action),
+                }
+            }
+            out
+        };
+        for platform in [Platform::Mac, Platform::Windows] {
+            for keys in ["Alt+Cmd+Backspace", "Ctrl+Alt+Cmd+Backspace", "Alt+Cmd+F5", "Ctrl+Alt+Cmd+F5"] {
+                assert!(exits(&mut rig, platform, keys).is_none(), "{platform:?}: {keys}");
+            }
+            assert!(matches!(exits(&mut rig, platform, "Ctrl+Alt+F5"), Some(super::KeyAction::VtSwitch(5))), "{platform:?}");
+        }
+        assert!(matches!(exits(&mut rig, Platform::Windows, "Ctrl+Alt+Backspace"), Some(super::KeyAction::Quit)));
+
+        // The same for a window that captured the keyboard, which gets the
+        // keys that are no exit.
+        let _inhibitor = window.inhibit_shortcuts(&mut rig);
+        allow(&mut rig);
+        window.take_strokes(&mut rig);
+        assert!(exits(&mut rig, Platform::Mac, "Ctrl+Alt+Cmd+F5").is_none());
+        assert_eq!(window.take_strokes(&mut rig), strokes(&"Ctrl+Alt+Cmd+F5".parse::<Chord>().unwrap().physical()));
+        assert!(matches!(exits(&mut rig, Platform::Mac, "Ctrl+Alt+F5"), Some(super::KeyAction::VtSwitch(5))));
+    });
+}
+
 /// Release gives the keyboard back at once, with every key up that the
 /// window saw go down: Ctrl held down in a virtual machine turns each
 /// letter typed there next into a command. The keyboard is Olo's until the
@@ -218,6 +261,47 @@ fn release_lasts_until_the_person_comes_back_to_the_window() {
         gone(&mut rig, palette, PALETTE_LAYER);
         focus(&mut rig, 0);
         assert_eq!((states(&mut rig), notices().len()), (vec![State::Captured], 1));
+    });
+}
+
+/// With a Hyper key, the notice says the keys that release the keyboard as
+/// they are pressed, and they release it. The window hears the modifiers
+/// the Hyper key stands for, and nothing of the key itself: left with one
+/// down, or with Caps Lock on, a virtual machine takes what is typed there
+/// next for something else.
+#[test]
+fn the_hyper_key_releases_the_keyboard() {
+    isolated("input_handler::keyboard_capture_tests::the_hyper_key_releases_the_keyboard", || {
+        const CAPS: u32 = 58;
+        let mut rig = Rig::start();
+        let mut settings = rig.state.settings.clone();
+        settings.keyboard.profile.hyper = shortcuts::Hyper { key: shortcuts::HyperKey::CapsLock, ..Default::default() };
+        rig.state.set_settings(settings);
+        let mut guest = Window::framed(&mut rig, 0);
+        focus(&mut rig, 0);
+        let _inhibitor = guest.inhibit_shortcuts(&mut rig);
+        notices();
+        allow(&mut rig);
+        rig.until("it isn't captured", |rig| states(rig) == [State::Captured]);
+        assert_eq!(notices(), [Indicator::KeyboardCaptured { keys: "✦ Esc".into() }]);
+        guest.take_strokes(&mut rig);
+
+        rig.state.press_physical(&[CAPS]);
+        assert_eq!(guest.take_strokes(&mut rig), [], "the Hyper key alone");
+        rig.state.press_physical(&[CAPS, A]);
+        assert_eq!(guest.take_strokes(&mut rig), [(CTRL, true), (ALT, true), (SUPER, true), (A, true), (A, false), (SUPER, false), (ALT, false), (CTRL, false)]);
+        rig.state.press_physical(&[CAPS, ESC]);
+        assert_eq!(states(&mut rig), [State::Released]);
+        let mut down = std::collections::BTreeSet::new();
+        for (key, pressed) in guest.take_strokes(&mut rig) {
+            assert!(![CAPS, ESC].contains(&key));
+            if pressed {
+                down.insert(key);
+            } else {
+                down.remove(&key);
+            }
+        }
+        assert!(down.is_empty(), "left down: {down:?}");
     });
 }
 
@@ -404,6 +488,39 @@ fn the_last_program_s_end_is_told() {
             told.is_some_and(|told| matches!(serde_json::from_str(&told).unwrap(), Reply::Event { event: Event::KeyboardCapture { apps } } if apps.is_empty()))
         });
         process.wait().unwrap();
+    });
+}
+
+/// Rescue called a program by its app id for as long as it was up, and sent
+/// the person to the menu of a tab that the window had given up. Neither
+/// comes with an answer, a key or another window in front.
+#[test]
+fn a_late_name_and_a_tab_that_goes_are_told() {
+    isolated("input_handler::keyboard_capture_tests::a_late_name_and_a_tab_that_goes_are_told", || {
+        let entries = std::path::Path::new(&std::env::var_os("XDG_DATA_HOME").unwrap()).join("applications");
+        std::fs::create_dir_all(&entries).unwrap();
+        std::fs::write(entries.join("olo.test.touch-0.desktop"), "[Desktop Entry]\nType=Application\nName=Virtual Machines\nExec=true\n").unwrap();
+        let mut rig = Rig::start();
+        let mut events = rig.request_ok(Request::SubscribeTo { events: vec![EventKind::KeyboardCapture] });
+        let mut line = String::new();
+        let mut told = |rig: &mut Rig, never: &str, name: &str, has_tab: bool| {
+            rig.until(never, |rig| {
+                rig.state.tick();
+                // (A read with nothing there keeps what it had of a line.)
+                let _ = events.read_line(&mut line);
+                if !line.ends_with('\n') {
+                    return false;
+                }
+                let told = serde_json::from_str(&std::mem::take(&mut line)).unwrap();
+                matches!(told, Reply::Event { event: Event::KeyboardCapture { apps } } if apps.iter().any(|a| (&*a.name, a.has_tab) == (name, has_tab)))
+            });
+        };
+        let mut guest = Window::framed(&mut rig, 0);
+        focus(&mut rig, 0);
+        let _inhibitor = guest.inhibit_shortcuts(&mut rig);
+        told(&mut rig, "the name in its desktop entry was told to nobody", "Virtual Machines", true);
+        guest.drop_decoration(&mut rig);
+        told(&mut rig, "nobody was told that it has no tab now", "Virtual Machines", false);
     });
 }
 

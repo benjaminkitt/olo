@@ -1,0 +1,317 @@
+app Upkeep {
+    title "Upkeep"
+    icon "otalk-upkeep"
+
+    keep jobs: List<Job> "Jobs, service dates and intervals"
+    keep serial = 0 "The last job number assigned"
+    keep lastJob = 0 "The last job you opened"
+
+    state windowJob = 0
+    state detail = false
+    state editing = false
+    state historyOpen = false
+    state changedDate = false
+    state done: Date? = none
+    state draft = Draft()
+    state original = Draft()
+    state editingJob: Job? = none
+    state stale = false
+    state attempted = false
+    state formNumber = 0
+    state pending: Route? = none
+    state recent: Undo? = none
+
+    on open for line upkeep.list {
+        if serial == 0 {
+            jobs = examples(today()).sorted(by: j => j.name.lower).sorted(by: j => due(j))
+            serial = jobs.map(j => j.number).max ?? 0
+            lastJob = jobs.first?.number ?? 0
+        } else {
+            detail = lastJob != 0
+        }
+        windowJob = lastJob
+    }
+
+    on updated for lines upkeep.list, upkeep.edit, upkeep.draft, upkeep.undo {
+        // The shared jobs can change while a window holds a draft.
+        if editing && draft.number != 0 { windowJob = draft.number }
+        let job = current()
+        stale = editing && draft.number != 0 && job != editingJob
+        if stale { pending = none }
+        if job == none {
+            if windowJob != 0 { pending = none }
+            windowJob = lastJob
+            changedDate = false
+            done = none
+            historyOpen = false
+        }
+        if let next = pending {
+            match next {
+                .open(number) => { if !jobs.any(j => j.number == number) { pending = none } }
+                _ => {}
+            }
+        }
+        if let saved = recent {
+            let currentJob = jobs.find(j => j.number == saved.job.number)
+            if currentJob != saved.after || (saved.change != .added && taken(saved.job.name, saved.job.number)) {
+                recent = none
+            }
+        }
+    }
+
+    on key(k) for line upkeep.keys {
+        if k.again { return }
+        if k.name == "Escape" {
+            if pending != none { pending = none }
+            else if editing { request(.cancel) }
+            else if historyOpen { historyOpen = false }
+            else { detail = false }
+            return
+        }
+        if pending != none || !k.ctrl || k.alt || k.shift { return }
+        match k.name {
+            "n" => request(.create)
+            "e" => { if !editing && !jobs.is_empty { request(.edit) } }
+            "s" => save()
+            "Enter" => markDone()
+            _ => {}
+        }
+    }
+
+    on undo for line upkeep.undo when canUndo() { restore() }
+
+    on close for lines upkeep.undo, upkeep.log {
+        recent = none
+        if done != none && done == current()?.history.last {
+            done = none
+            changedDate = false
+        }
+    }
+
+    view for lines upkeep.list, upkeep.log {
+        Workspace(balance: .even, density: .compact) {
+            Toolbar(scope: .list, disabled: pending != none) {
+                Text("Jobs", id: "jobs-title", style: .heading)
+                Button("New Job", id: "new-job", press: () => request(.create))
+            }
+            Pane(.list, disabled: pending != none) {
+                jobList()
+            }
+            if editing || !jobs.is_empty {
+                Pane(.detail, active: detail || editing || pending != none || !window.compact) {
+                    if let next = pending { confirm(next) }
+                    if editing {
+                        jobForm()
+                    } else if let job = current() {
+                        if historyOpen { history(job) }
+                        logService(job)
+                    }
+                }
+            }
+            if !editing && !historyOpen && pending == none {
+                if let saved = recent { undoBar(saved.change) }
+            }
+        }
+    }
+}
+
+view jobList() for line upkeep.list {
+    let now = today()
+    let next = now.month_start.plus(months: 1)
+    let starts = [0, position(now, ""), position(next, "")].unique().filter(i => i < jobs.count)
+    let count = jobs.count + starts.count
+    if count > 64 {
+        let selected = jobs.position(j => j.number == windowJob) ?? 0
+        let row = selected + starts.count(where: i => i <= selected)
+        Rows(count, name: "Jobs", id: "jobs", height: 26, bring: row,
+            row: i => jobRow(i, starts, now))
+    } else {
+        ItemList(id: "jobs", name: "Jobs") {
+            if jobs.is_empty {
+                EmptyState() {
+                    Text("No jobs yet", id: "empty", style: .title)
+                    Text("Choose New Job to set the first due date.", id: "empty-help")
+                }
+            }
+            for i in 0..<count { jobRow(i, starts, now) }
+        }
+    }
+}
+
+view jobRow(row: Int, starts: List<Int>, now: Date) for line upkeep.list {
+    var index = row
+    var heading = false
+    for start in starts {
+        if index == start { heading = true }
+        else if index > start { index -= 1 }
+    }
+    let job = jobs[index]
+    let day = due(job)
+    let section = group(day, now)
+    if heading {
+        if section == 0 {
+            Text("Overdue", id: "late-heading", style: .heading)
+        } else if section == 1 {
+            Text("This Month", id: "month-heading", style: .heading)
+        } else {
+            Text("Later", id: "later-heading", style: .heading)
+        }
+    } else {
+        ListItem(id: "job-{job.number}", name: job.name, value: day.iso,
+            selected: if editing { job.number == draft.number } else { job.number == windowJob },
+            state: if section == 0 { .warning } else { .normal },
+            press: () => showJob(job.number)) {
+            Text(job.name, tip: job.name)
+            if job.sample { Text("Sample", id: "sample-{job.number}", style: .caption) }
+            if section == 0 {
+                Text(plural(day.days_until(now), "day late", "days late"), id: "late-{job.number}")
+            } else if day == now {
+                Text("Today", id: "today-{job.number}")
+            } else {
+                Text(day.show("%d %b %Y"), id: "due-{job.number}", digits: true)
+            }
+        }
+    }
+}
+
+action showJob(number: Int) for lines upkeep.list, upkeep.draft {
+    if number == windowJob && !editing {
+        detail = true
+        historyOpen = false
+    } else {
+        request(.open(number))
+    }
+}
+
+view logService(job: Job) for lines upkeep.log, upkeep.due, upkeep.history {
+    let selected = doneOn()
+    let last = job.history.last
+    let marks = if job.history.count > 512 { job.history.drop(job.history.count - 512) } else { job.history }
+    Form(away: pending != none || historyOpen, density: .compact, labels: .beside) {
+        Toolbar() {
+            Text(job.name, name: "Job", id: "job-name", style: .heading, tip: job.name)
+            if job.unit == .weeks {
+                Text(plural(job.interval, "week", "weeks"), id: "weeks", name: "Interval")
+            } else {
+                Text(plural(job.interval, "month", "months"), id: "months", name: "Interval")
+            }
+            Button("History", id: "history", disabled: job.history.is_empty, press: () => { historyOpen = true; detail = true })
+        }
+        if !window.short {
+            Property("Due", due(job).iso, id: "current-due")
+            if let day = last { Property("Last done", day.iso, id: "last-done") }
+        }
+        Labeled("Done on", id: "done-label") {
+            DatePicker(selected, id: "done-{job.number}-{formNumber}", latest: today(),
+                marks: marks, mark: "Done", change: chooseDate)
+            if let day = selected {
+                if day == last && recent?.change != .logged {
+                    Help("Already recorded.", id: "duplicate-date")
+                } else if day < (last ?? day) {
+                    Problem("Choose a date after the last service.", id: "earlier")
+                }
+            }
+        }
+        if window.short && !changedDate {
+            Property("Due", due(job).iso, id: "current-due", result: true)
+        } else if let day = selected {
+            if day <= today() && day >= (last ?? day) {
+                Property("Next due", nextDate(day, job.interval, job.unit).iso, id: "next", result: true)
+            }
+        }
+        ActionBar() {
+            Button("Back", id: "back", kind: .back, press: () => detail = false)
+            Button("Edit", id: "edit", press: () => request(.edit))
+            Button("Mark Done", id: "mark", kind: .main, disabled: !canLog(job), press: markDone)
+        }
+    }
+}
+
+action chooseDate(day: Date?) for line upkeep.log {
+    changedDate = true
+    done = day
+    detail = true
+}
+
+view history(job: Job) for line upkeep.history {
+    Toolbar(away: pending != none) {
+        Text(job.name, name: "Job", id: "history-job", style: .heading, tip: job.name)
+        Text(plural(job.history.count, "service", "services"), name: "History", id: "history-count")
+    }
+    Rows(job.history.count, id: "log-{job.number}", name: "Service history", height: 24, away: pending != none,
+        row: i => service(job, job.history.count - i - 1))
+    ActionBar(away: pending != none) {
+        Button("Back", id: "history-back", press: () => historyOpen = false)
+    }
+}
+
+view service(job: Job, index: Int) for line upkeep.history {
+    let day = job.history[index]
+    ListItem() {
+        Text(day.show("%d %b %Y"), id: "service-{job.number}-{day.iso}", mono: true)
+        if index < job.sampleDates {
+            Text("Sample", id: "sample-{job.number}-{day.iso}", style: .caption)
+        }
+    }
+}
+
+view jobForm() for lines upkeep.create, upkeep.names, upkeep.edit {
+    let last = editingJob?.history.last
+    let issue = nameIssue()
+    Form(away: pending != none, density: .compact, labels: .beside) {
+        Labeled("Job", id: "name-label") {
+            Field(draft.name, id: "name-{formNumber}", focus: true, change: text => draft.name = text, enter: save)
+            if stale {
+                Problem("This job changed in another window. Choose Cancel to see the latest jobs.", id: "stale-job")
+            } else if issue == .format {
+                Problem("Use up to 80 characters on one line.", id: "bad-name")
+            } else if issue == .missing {
+                if attempted || !draft.name.is_empty { Problem("Enter a job name.", id: "missing-name") }
+            } else if issue == .duplicate {
+                Problem("A job already has this name.", id: "duplicate-name")
+            }
+        }
+        Labeled("Every", id: "interval-label") {
+            Stepper(draft.interval, from: 1, to: 120, id: "interval-{formNumber}", name: "Interval", change: n => draft.interval = n, enter: save)
+            Choices(["Weeks", "Months"], if draft.unit == .weeks { 0 } else { 1 }, name: "Unit", id: "unit",
+                presentation: .menu, change: i => draft.unit = if i == 0 { .weeks } else { .months })
+        }
+        if let day = last {
+            if !window.short { Property("Last done", day.iso, id: "edit-last") }
+            Property("Next due", nextDate(day, draft.interval, draft.unit).iso, id: "edit-next", result: true)
+        } else {
+            Labeled("First due", id: "first-label") {
+                DatePicker(draft.first, id: "first-{formNumber}", change: day => draft.first = day)
+            }
+        }
+        ActionBar() {
+            Button("Cancel", id: "cancel", press: () => request(.cancel))
+            if draft.number != 0 {
+                Button("Delete", id: "delete", kind: .destructive, disabled: stale, press: () => request(.delete))
+            }
+            Button("Save Job", short: "Save", id: "save", kind: .main, disabled: !canSave(issue), press: save)
+        }
+    }
+}
+
+view confirm(next: Route) for lines upkeep.delete, upkeep.draft {
+    if next == .delete {
+        Confirmation("Delete this job and its history?", "Delete", id: "delete-job",
+            detail: original.name, cancel_label: "Cancel", accept: () => follow(next), cancel: () => pending = none)
+    } else {
+        Confirmation("Discard your changes?", "Discard", id: "discard",
+            cancel_label: "Keep Editing", accept: () => follow(next), cancel: () => pending = none)
+    }
+}
+
+view undoBar(change: Change) for line upkeep.undo {
+    Toolbar() {
+        match change {
+            .added => Text("Job added.", id: "added")
+            .edited => Text("Job updated.", id: "edited")
+            .logged => Text("Service recorded.", id: "logged")
+            .deleted => Text("Job deleted.", id: "deleted")
+        }
+        Button("Undo", id: "undo", disabled: !canUndo(), press: restore)
+    }
+}
