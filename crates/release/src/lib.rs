@@ -1149,7 +1149,7 @@ pub fn place_prefix(olo: &Path, prefix: &Path, retire: &[String], release: Optio
 pub struct Placement {
     prefix: PathBuf,
     version: String,
-    share_lock: std::fs::File,
+    share_lock: browser::InstallLock,
     browser: Option<browser::Pending>,
 }
 
@@ -1159,11 +1159,11 @@ impl Placement {
 
         let err = |e: std::io::Error| format!("{}: {e}", prefix.join("share/olo").display());
         let share_lock = browser::install_dir(prefix).map_err(err)?;
-        match share_lock.try_lock() {
-            Ok(()) => {}
+        let share_lock = match browser::InstallLock::take(share_lock) {
+            Ok(lock) => lock,
             Err(TryLockError::WouldBlock) => return Err(PlacementError::Busy),
             Err(TryLockError::Error(error)) => return Err(err(error).into()),
-        }
+        };
         let version = version_of(olo);
         let browser = browser::begin(olo, &share_lock, &version)?;
         Ok(Self { prefix: prefix.to_owned(), version, share_lock, browser })
