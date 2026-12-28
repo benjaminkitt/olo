@@ -319,11 +319,14 @@ def refuse(why: str) -> None:
     sys.exit(1)
 
 def prior_failures(path):
+    record = path.with_suffix(".build.json")
+    if not record.exists():
+        record = built_at
     try:
-        previous = json.loads(built_at.read_text())
+        previous = json.loads(record.read_text())
         text = path.read_text(errors="replace")
-        if path.stat().st_mtime_ns < built_at.stat().st_mtime_ns:
-            sys.exit("test-budget: the failure log predates the last build")
+        if path.stat().st_mtime_ns < record.stat().st_mtime_ns:
+            sys.exit("test-budget: the failure log predates its build")
     except (OSError, ValueError) as error:
         sys.exit(f"test-budget: cannot check the previous run ({error})")
     head = previous.get("head")
@@ -527,6 +530,13 @@ if compiled:
 if wall > budget:
     print(f"test-budget: {wall:.0f} s, over the goal of {budget} s by {wall - budget:.0f} s")
 if failing:
+    if not retry:
+        # A later package build can fail after the retry passes. Preserve
+        # the full build's record alongside its log across further attempts.
+        try:
+            os.link(built_at, out.with_suffix(".build.json"))
+        except OSError as error:
+            print(f"test-budget: could not keep a separate build record ({error})")
     print("test-budget: " + "; ".join(failing) + f" (output {out})")
     sys.exit(1)
 if retry:

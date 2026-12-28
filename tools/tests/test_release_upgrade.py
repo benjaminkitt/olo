@@ -11,6 +11,29 @@ UPGRADE = TOOLS / "dev/release-upgrade"
 
 
 class UpgradeTest(unittest.TestCase):
+    def test_local_container_labels_only_change_for_rootless_podman_on_selinux(self):
+        script = (TOOLS / "publish-release.sh").read_text()
+        local = script[script.index("elif $DOCKER --version"):script.index("# Podman gives a container")]
+        probe = """
+set -eu
+engine() { if [ "$1" = --version ]; then echo "$NAME"; else echo "$SECURITY"; fi; }
+id() { echo 1000; }
+DOCKER=engine
+CONTAINER_OPTS=()
+if false; then :
+""" + local + """
+echo "${CONTAINER_OPTS[*]}"
+"""
+        for name, security, flags in [
+            ("podman", "true true", "--security-opt label=disable"),
+            ("podman", "false true", ""),
+            ("podman", "true false", ""),
+            ("docker", "true true", ""),
+        ]:
+            with self.subTest(name=name, security=security):
+                out = subprocess.check_output(["bash", "-c", probe], env=dict(os.environ, NAME=name, SECURITY=security), text=True)
+                self.assertEqual(out.strip(), flags)
+
     def test_release_snapshot_keeps_the_leads_index_and_refuses_an_attached_branch(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

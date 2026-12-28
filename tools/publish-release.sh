@@ -496,6 +496,12 @@ if [ -n "$MACHINE" ]; then
     JATO_BUDGET=(-e "JATO_MAX_SIZE=${RELEASE_JATO_GB}GiB")
 elif $DOCKER --version 2>/dev/null | grep -qi podman && [ "$(id -u)" != 0 ]; then
     USERNS=(--userns=keep-id)
+    # The Git store and Cargo registry are shared with the host. Leave
+    # their labels alone. Rootless Podman can run these release containers
+    # under the caller's label, as it does for the VM's shared directories.
+    if [ "$($DOCKER info --format '{{.Host.Security.Rootless}} {{.Host.Security.SELinuxEnabled}}' 2>/dev/null)" = "true true" ]; then
+        CONTAINER_OPTS+=(--security-opt label=disable)
+    fi
 fi
 # Podman gives a container the caller's proxy settings (HTTPS_PROXY and
 # the rest) unless told not to. One on this computer's own loopback (an

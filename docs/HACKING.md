@@ -10385,9 +10385,10 @@ If a full local release run finishes with named failures and only
 tests or their tooling need fixes, the lead can reuse the passing
 results. Review every change since that run first. Add
 `--retry-failed=/var/tmp/olo-test-budget-….out` to the publisher's
-command with the actual output path from the failure report. It uses
-the latest build record in the same release checkout, checks the test
-program list and filters the live pass to the failed names with
+command with the actual output path from the failure report. Keep
+the full run’s `.build.json` beside its log. If that file is absent,
+the runner checks the latest build record in the same release checkout.
+It checks the test program list and filters the live pass to the failed names with
 `--exact`. Each must pass in its original program. Cargo still starts
 programs that have their own runner. Record both commits and the retry
 results. Use a full run after app or library changes, an interrupted

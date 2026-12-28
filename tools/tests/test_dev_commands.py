@@ -276,10 +276,13 @@ exit "${STATUS:-0}"
                 "test result: FAILED. 1 passed\nerror: test failed, to rerun pass `-p demo --lib`\n"
                 "Doc-tests demo\ntest result: ok. 0 passed\nerror: 1 target failed:\n    `-p demo --lib`\n")
 
-        def retry(text, expected_error=None):
+        def retry(text, expected_error=None, *, archived=False):
             clean = hashlib.sha256(b"\0").hexdigest()
-            previous.write_text(json.dumps(dict(head="old", profile=[], changes=clean, programs={str(binary): []})))
-            log.write_text(text)
+            if not archived:
+                previous.write_text(json.dumps(dict(head="old", profile=[], changes=clean, programs={str(binary): []})))
+                log.write_text(text)
+                if expected_error is None:
+                    os.link(previous, log.with_suffix(".build.json"))
             return self.commands(self.tools / "test-budget", ["--repo", self.root, "--retry-failed", log], True, expected_error=expected_error)
 
         for text, message in [(full.split("Doc-tests")[0], "completed workspace run"),
@@ -290,6 +293,7 @@ exit "${STATUS:-0}"
         build, live = retry(full)
         self.assertEqual(build, "jato cargo test --workspace --no-run")
         self.assertTrue(live.endswith("--report-time --exact checks::one"), live)
+        self.assertEqual(retry(full, archived=True)[0], build)
 
     def test_carried_check_runs_the_executable_reported_by_the_build(self):
         def intercept(args, **kwargs):
