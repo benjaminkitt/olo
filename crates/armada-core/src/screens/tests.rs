@@ -14,7 +14,7 @@ fn issue209_session_start_accepts_non_utf8_process_name() {
 fn issue209_prefix_child_accepts_relative_tmpdir() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("scratch")).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
+    let child = olo_armada_proto::fds::command(std::env::current_exe().unwrap())
         .args(["--exact", "screens::tests::issue209_test_engine_ignores_inherited_screen_prefix", "--nocapture"])
         .current_dir(root.path())
         .env("TMPDIR", "scratch")
@@ -61,7 +61,7 @@ fn issue209_test_engine_ignores_inherited_screen_prefix() {
     std::fs::create_dir_all(inherited.join("bin")).unwrap();
     let inherited = inherited.canonicalize().unwrap();
     std::fs::write(inherited.join("bin/olo-screen"), b"sentinel").unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
+    let child = olo_armada_proto::fds::command(std::env::current_exe().unwrap())
         .args(args)
         .current_dir(&root)
         .env(MARKER, std::process::id().to_string())
@@ -98,7 +98,7 @@ fn prepare_compositor(path: &Path) {
     std::fs::copy("/usr/bin/sleep", path).unwrap();
     // The session shell cannot retry ETXTBSY for its child. Once the
     // kernel runs this copy, all inherited writers have closed.
-    assert!(spawn_copied(Command::new(path).arg("0")).wait().unwrap().success());
+    assert!(spawn_copied(olo_armada_proto::fds::command(path).arg("0")).wait().unwrap().success());
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn issue209_stopped_compositor_wait_is_an_interrupted_update() {
     std::fs::copy("/bin/sh", &session).unwrap();
     prepare_compositor(&compositor);
     let mut child = spawn_copied(
-            Command::new(&session)
+            olo_armada_proto::fds::command(&session)
                 .args(["-c", "\"$1\" 20 & child=$!; trap 'printf hup > \"$2\"' HUP; trap 'kill \"$child\"; wait \"$child\"; exit 0' TERM; printf ready > \"$3\"; while kill -0 \"$child\" 2>/dev/null; do wait \"$child\" || :; done", "fixture"])
                 .arg(&compositor)
                 .arg(&heard)
@@ -172,7 +172,7 @@ fn issue209_session_name_follows_the_legacy_executable() {
     prepare_compositor(&compositor);
     let capture = |program: &Path, preferred: &str, inherited: &str| {
         let mut child = spawn_copied(
-            Command::new(program)
+            olo_armada_proto::fds::command(program)
                 .args(["-c", "\"$1\" 15 & child=$!; trap 'kill \"$child\"; wait \"$child\"; exit 0' TERM; wait \"$child\"", "fixture"])
                 .arg(&compositor)
                 .env("XDG_RUNTIME_DIR", dir.path())
