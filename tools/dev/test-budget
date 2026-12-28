@@ -2,7 +2,7 @@
 """The whole suite, every test forced to run, its time beside the five-minute goal.
 
   tools/dev/test-budget [--seconds N] [--release] [--keep] [--repo PATH]
-                        [--build-only | --run-only]
+                        [--build-only | --run-only | --retry-failed FILE]
   tools/dev/test-budget --read OUTPUT
 
 The release suite needs a fresh result for every test, even in the dev
@@ -24,6 +24,11 @@ it also fails if Cargo recompiles a crate before the first test starts
 or a test program changes. A combined run reports any extra compilation
 and includes it in the measured time. Rustdoc compiles doctests as it
 runs them.
+
+After a complete suite and test-only fixes, --retry-failed FILE takes
+the previous run's .out file. It checks the workspace selection again,
+then runs the failed tests by exact name. Each must pass in its own
+original program. The report covers this retry alone.
 
 --repo PATH tests the tree at PATH (a release's copy) with this program
 (else the tree it is in). Its tests start with Olo's own number of open
@@ -180,8 +185,9 @@ if "--seconds" in sys.argv:
     budget = int(option("--seconds"))
 build_only = "--build-only" in sys.argv
 run_only = "--run-only" in sys.argv
-if build_only and run_only:
-    sys.exit("test-budget: --build-only or --run-only, not both")
+retry_log = option("--retry-failed")
+if sum((build_only, run_only, retry_log is not None)) > 1:
+    sys.exit("test-budget: choose one of --build-only, --run-only and --retry-failed")
 if not (repo / "Cargo.toml").is_file():
     sys.exit(f"test-budget: {repo} isn't a Cargo workspace (--repo)")
 
@@ -312,6 +318,39 @@ def refuse(why: str) -> None:
     print(f"test-budget: the timed run builds nothing, and {why}: nothing was run")
     sys.exit(1)
 
+def prior_failures(path):
+    try:
+        previous = json.loads(built_at.read_text())
+        text = path.read_text(errors="replace")
+        if path.stat().st_mtime_ns < built_at.stat().st_mtime_ns:
+            sys.exit("test-budget: the failure log predates the last build")
+    except (OSError, ValueError) as error:
+        sys.exit(f"test-budget: cannot check the previous run ({error})")
+    head = previous.get("head")
+    if (not head or previous.get("profile") != profile or previous.get("retry")
+            or previous.get("changes") != hashlib.sha256(b"\0").hexdigest()
+            or git("merge-base", head, "HEAD").decode().strip() != head):
+        sys.exit("test-budget: need a full build from a clean ancestor in the same profile")
+    tests, failed, unnamed, names, took, last = judge(text)
+    programs = {str((repo / p).resolve()) for p in names if p and not p.startswith("doc:")}
+    if not programs or programs != set(previous.get("programs", {})):
+        sys.exit("test-budget: the log does not cover the previous build's test programs")
+    # With --no-fail-fast Cargo reports every failing target at the end,
+    # after the doctests. A partial log cannot establish what passed.
+    targets = {p for p, _ in failed}
+    summary = re.fullmatch(r"error: (\d+) targets? failed:", last or "")
+    trailer = text.rsplit(last, 1)[-1].splitlines() if last else []
+    complete = (summary and int(summary[1]) == len(targets)
+                and sum(line.strip().startswith("`-p ") for line in trailer) == len(targets))
+    if (not failed or unnamed or not any(p.startswith("doc:") for p in took)
+            or any(p not in took or p.startswith("doc:") or not re.fullmatch(r"[\w:]+", name) for p, name in failed)
+            or not complete):
+        sys.exit("test-budget: need a completed workspace run with named test failures only")
+    print(f"test-budget: retrying {len(failed)} failures from {len(tests)} tests at {head} ({path})")
+    return programs, failed
+
+retry_programs, retry = prior_failures(Path(retry_log)) if retry_log is not None else (None, [])
+
 # (What it builds is not the suite's time: in a release's fresh checkout
 # that is minutes of compiling, and the goal is about the run.)
 if not run_only:
@@ -330,9 +369,13 @@ if not run_only:
     if not programs:
         print(f"test-budget: the build named no test program (output {build_log})")
         sys.exit(1)
+    if retry and set(programs) != retry_programs:
+        sys.exit("test-budget: the program selection changed since the full run")
     head, changes, files = tree()
     made = {"head": head, "changes": changes, "seconds": round(build, 1), "profile": profile,
             "programs": {p: identity(p) for p in programs}, "files": files}
+    if retry:
+        made["retry"] = retry
     with tempfile.NamedTemporaryFile(mode="w", dir=target, delete=False) as record:
         json.dump(made, record)
         record.write("\n")
@@ -403,8 +446,9 @@ launch = ["/usr/bin/env", "-u", "XDG_CONFIG_HOME", "-u", "XDG_STATE_HOME",
 config = 'target."cfg(unix)".runner=' + json.dumps(launch, separators=(",", ":"))
 output_log = private_log(".out", "wb", buffering=0)
 out = Path(output_log.name)
+filters = ["--exact", *sorted({name for _, name in retry})] if retry else []
 run = subprocess.Popen(
-    [*runner, *profile, "--workspace", "--no-fail-fast", "--config", config, "--", "-Z", "unstable-options", "--report-time"],
+    [*runner, *profile, "--workspace", "--no-fail-fast", "--config", config, "--", "-Z", "unstable-options", "--report-time", *filters],
     cwd=repo, env=live_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     start_new_session=True,
 )
@@ -461,6 +505,11 @@ text = out.read_text(errors="replace")
 tests, failed, unnamed, names, took, last_error = judge(text)
 slowest = sorted(((s, v, n, p) for (p, n), (s, v) in tests.items()), reverse=True)[:20]
 failing = failures(failed, unnamed, names, run.returncode, last_error)
+for program, name in retry:
+    if tests.get((program, name), (0, ""))[1] != "ok":
+        failing.append(f"{name} did not pass in {Path(program).name}")
+    else:
+        print(f"test-budget: passed {name} in {Path(program).name}")
 
 print(f"test-budget: {len(tests)} tests, {wall:.1f} s to run (the goal is {budget} s; {build:.0f} s to build), load {before} -> {after}; of {cores} cores the suite used {own_cores:.1f} on average and everything else {others_cores:.1f}; {limits}")
 print("slowest 20 tests:")
@@ -480,10 +529,13 @@ if wall > budget:
 if failing:
     print("test-budget: " + "; ".join(failing) + f" (output {out})")
     sys.exit(1)
-print(f"test-budget: green, {wall:.0f} s; the goal is {budget} s")
+if retry:
+    print(f"test-budget: all {len(retry)} exact retries passed in {wall:.1f} s")
+else:
+    print(f"test-budget: green, {wall:.0f} s; the goal is {budget} s")
 if keep:
     with out.open("a") as log:
-        log.write(PASSED)
+        log.write("test-budget: exact retries passed\n" if retry else PASSED)
 else:
     out.unlink(missing_ok=True)
     if build_log:

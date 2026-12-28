@@ -10381,6 +10381,18 @@ original home and cache. Only the caller can read the logs in
 `/var/tmp`. The publisher builds release artifacts in the container
 after the suite passes.
 
+If a full local release run finishes with named failures and only
+tests or their tooling need fixes, the lead can reuse the passing
+results. Review every change since that run first. Add
+`--retry-failed=/var/tmp/olo-test-budget-….out` to the publisher's
+command with the actual output path from the failure report. It uses
+the latest build record in the same release checkout, checks the test
+program list and filters the live pass to the failed names with
+`--exact`. Each must pass in its original program. Cargo still starts
+programs that have their own runner. Record both commits and the retry
+results. Use a full run after app or library changes, an interrupted
+run or a change in test targets. Packaging and upgrade checks always run.
+
 The report lists the slowest tests and programs and compares the total
 with the five-minute goal. Exceeding that goal alone doesn't fail a run
 (Ben, 2026-12-10). A build failure, failed test or program, or timeout

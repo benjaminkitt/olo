@@ -5,7 +5,7 @@
 # make sure you always run it in the background so you can move on with
 # work instead of waiting for a slow upload").
 #
-#   tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image]
+#   tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image] [--retry-failed=FILE]
 #   tools/publish-release.sh --choose-only
 #
 # NOTES.md: the release's notes, beginning with a concise 1-3 sentence
@@ -131,7 +131,8 @@
 #     automatically for me"). OLO_NO_HOST_UPGRADE=1 leaves the host be.
 #     What it couldn't do is said in the log and doesn't undo the publish.
 set -euo pipefail
-USAGE="usage: tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image] | --choose-only"
+USAGE="usage: tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image] [--retry-failed=FILE] | --choose-only"
+RETRY_ARGS=()
 CHOOSE_ONLY=0
 DRY=0
 FROM_NOTHING=0
@@ -148,6 +149,7 @@ else
             --dry-run) DRY=1 ;;
             --from-nothing) FROM_NOTHING=1 ;;
             --new-image) NEW_IMAGE=1 ;;
+            --retry-failed=?*) RETRY_ARGS=(--retry-failed "$(realpath -e -- "${arg#*=}")") ;;
             *) echo "publish-release: $arg? $USAGE" >&2; exit 2 ;;
         esac
     done
@@ -1087,7 +1089,10 @@ fi
 lap "container image"
 # test-budget separates its untimed build from the timed run. Let it
 # finish before starting any release compilers on the same machine.
-SUITE=$(suite 2>> "$LOG") || suite_failed "the release suite failed$CACHE_SAID (see $LOG)" "$SUITE"
+if [ "${#RETRY_ARGS[@]}" -gt 0 ] && [ -n "$MACHINE" ]; then
+    fail "A retry needs the local checkout that ran the full release suite."
+fi
+SUITE=$(suite "${RETRY_ARGS[@]}" 2>> "$LOG") || suite_failed "the release suite failed$CACHE_SAID (see $LOG)" "$SUITE"
 while IFS= read -r line; do
     case $line in "test-budget: "*) say "$line" ;; *) printf '%s\n' "$line" >> "$LOG" ;; esac
 done <<< "$SUITE"

@@ -1,6 +1,7 @@
 """Test Cargo command selection without building a project or starting a desktop."""
 
 from itertools import product
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -77,7 +78,7 @@ class TestRunners(unittest.TestCase):
                         export(["jato", "dev", "build"], folder, [one.name], cwd=self.root)
                     run.assert_called_once()
 
-    def commands(self, tool, args, jato, phases=((),)):
+    def commands(self, tool, args, jato, phases=((),), *, expected_error=None):
         # Only the stand-ins are on PATH. A release run records the test
         # program on disk, so let the driver stand in for that file too.
         log = self.root / "commands"
@@ -118,6 +119,11 @@ PY
 esac
 case "$*" in
     *--no-run) echo "Executable unittests lib.rs ($0)" ;;
+    *--report-time*--exact*)
+        echo "Running unittests lib.rs ($0)"
+        echo "test checks::one ... ok"
+        echo "test result: ok. 1 passed"
+        ;;
     *--test-threads=1*) echo "running 2 tests"; echo "test change ... ok"; echo "test save ... ok" ;;
     *) echo "test demo ... ok" ;;
 esac
@@ -137,6 +143,10 @@ esac
                            JATO_CACHE_DIR=str(self.root / "cache"), OLO_RELEASE_TAG="test-tag")
             for phase in phases:
                 run = subprocess.run([sys.executable, tool, *args, *phase], cwd=self.root, env=env, capture_output=True, text=True)
+                if expected_error is not None:
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertIn(expected_error, run.stdout + run.stderr)
+                    continue
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             return log.read_text().splitlines()
         finally:
@@ -253,6 +263,33 @@ exit "${STATUS:-0}"
                     "/usr/bin/env", "-u", "XDG_CONFIG_HOME", "-u", "XDG_STATE_HOME", "-u", "XDG_CACHE_HOME",
                     "-u", "XDG_DATA_HOME", f"HOME={home}", f"XDG_RUNTIME_DIR={home}/run",
                 ])
+
+    def test_release_retry_requires_a_complete_run_and_a_pass_in_the_original_program(self):
+        git = self.root / "git"
+        git.write_text('#!/bin/sh\ncase "$1" in rev-parse|merge-base) echo old ;; esac\n')
+        git.chmod(0o700)
+        previous = self.root / "target/test-budget-built.json"
+        log = self.root / "previous.out"
+        binary = self.root / "jato"
+        full = (f"Running unittests lib.rs ({binary})\n"
+                "test checks::one ... FAILED\ntest checks::two ... ok\n"
+                "test result: FAILED. 1 passed\nerror: test failed, to rerun pass `-p demo --lib`\n"
+                "Doc-tests demo\ntest result: ok. 0 passed\nerror: 1 target failed:\n    `-p demo --lib`\n")
+
+        def retry(text, expected_error=None):
+            clean = hashlib.sha256(b"\0").hexdigest()
+            previous.write_text(json.dumps(dict(head="old", profile=[], changes=clean, programs={str(binary): []})))
+            log.write_text(text)
+            return self.commands(self.tools / "test-budget", ["--repo", self.root, "--retry-failed", log], True, expected_error=expected_error)
+
+        for text, message in [(full.split("Doc-tests")[0], "completed workspace run"),
+                              (full.replace(str(binary), "other"), "does not cover"),
+                              (full.replace("checks::one", "checks::gone"), "did not pass")]:
+            with self.subTest(message=message):
+                retry(text, message)
+        build, live = retry(full)
+        self.assertEqual(build, "jato cargo test --workspace --no-run")
+        self.assertTrue(live.endswith("--report-time --exact checks::one"), live)
 
     def test_carried_check_runs_the_executable_reported_by_the_build(self):
         def intercept(args, **kwargs):
