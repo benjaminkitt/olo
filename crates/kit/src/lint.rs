@@ -247,17 +247,32 @@ pub const DRAWN_GUARD: Duration = Duration::from_secs(60);
 /// worker sends the view (a file loaded), by what the window does, not
 /// by a sleep. `what` names it if the hang guard ends the test.
 pub fn until_drawn<V: View>(window: &WindowHandle<V>, what: &str, ready: impl Fn(&mut V, &mut Cx<V>) -> bool + Send + 'static) {
+    let answer = after_draw(window, Instant::now() + DRAWN_GUARD, move |cx| cx.update_main_view(|v, cx| ready(v, cx)).filter(|done| *done));
+    match answer {
+        Ok(_) => {}
+        Err(mpsc::RecvTimeoutError::Timeout) => panic!("hit the hang guard waiting for {what}"),
+        Err(mpsc::RecvTimeoutError::Disconnected) => panic!("the window closed while waiting for {what}"),
+    }
+}
+
+/// Read the first frame that satisfies `ready`. A dropped callback
+/// means the window closed, which can be expected during a tab walk.
+fn after_draw<V: View, R: Send + 'static>(
+    window: &WindowHandle<V>,
+    deadline: Instant,
+    ready: impl Fn(&mut WindowCx) -> Option<R> + Send + 'static,
+) -> Result<R, mpsc::RecvTimeoutError> {
     // (Asked where the flush ends, and again only where the next one
     // ends: nothing is queued between, so a window waiting on a worker
     // sleeps till something comes. Once the test stops waiting, it is
     // asked no more.)
-    type Ready<V> = Box<dyn Fn(&mut V, &mut Cx<V>) -> bool>;
-    fn ask<V: View>(ready: Ready<V>, tx: mpsc::Sender<()>, waiting: Arc<AtomicBool>, cx: &mut WindowCx) {
+    type Ready<R> = Box<dyn Fn(&mut WindowCx) -> Option<R>>;
+    fn ask<R: Send + 'static>(ready: Ready<R>, tx: mpsc::Sender<R>, waiting: Arc<AtomicBool>, cx: &mut WindowCx) {
         if !waiting.load(Ordering::Relaxed) {
             return;
         }
-        if cx.update_main_view(|v, cx| ready(v, cx)) == Some(true) {
-            let _ = tx.send(());
+        if let Some(result) = ready(cx) {
+            let _ = tx.send(result);
         } else {
             cx.after_flush(move |cx| ask(ready, tx, waiting, cx));
         }
@@ -268,13 +283,11 @@ pub fn until_drawn<V: View>(window: &WindowHandle<V>, what: &str, ready: impl Fn
     // The worker may already have updated the view while the window
     // still shows the previous frame. Wait for that first draw too.
     window.with(move |cx| cx.flush_then(move |cx| ask(Box::new(ready), tx, asked, cx)));
-    if let Err(e) = rx.recv_timeout(DRAWN_GUARD) {
+    let result = rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    if result.is_err() {
         waiting.store(false, Ordering::Relaxed);
-        match e {
-            mpsc::RecvTimeoutError::Timeout => panic!("hit the hang guard waiting for {what}"),
-            mpsc::RecvTimeoutError::Disconnected => panic!("the window closed while waiting for {what}"),
-        }
     }
+    result
 }
 
 /// Runs the test `test` (its path in the test program, `module::tests::
@@ -429,104 +442,132 @@ pub struct Hung(pub &'static str);
 /// awaited: a program that closes its output and stays, or one that ends
 /// while a process it started holds its output or errors, meets the guard
 /// too.
-pub fn follow(mut child: std::process::Child, guard: Duration, mut line: impl FnMut(&str)) -> Result<Followed, Hung> {
-    /// What is heard from the program: a line it wrote, the end of its
-    /// output, its errors once they close, its end (or why it can't be
-    /// heard).
-    enum Heard {
-        Line(String),
-        Said,
-        Errors(String),
-        Ended(std::io::Result<()>),
+pub fn follow(child: std::process::Child, guard: Duration, mut line: impl FnMut(&str)) -> Result<Followed, Hung> {
+    use std::io::{Read as _, Write as _};
+    use std::os::fd::AsRawFd as _;
+
+    struct Program(std::process::Child);
+    impl Drop for Program {
+        fn drop(&mut self) {
+            // Also release the waiter if a line callback panics.
+            if !matches!(self.0.try_wait(), Ok(Some(_))) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
     }
-    let (tx, heard) = mpsc::channel();
-    let out = child.stdout.take().expect("follow: the program's output piped");
-    std::thread::spawn({
-        let tx = tx.clone();
-        move || {
-            let mut out = std::io::BufReader::new(out);
-            let mut line = Vec::new();
-            while std::io::BufRead::read_until(&mut out, b'\n', &mut line).is_ok_and(|n| n > 0) {
-                let text = String::from_utf8_lossy(&line).trim_end_matches(['\n', '\r']).to_owned();
-                if tx.send(Heard::Line(text)).is_err() {
-                    return;
+
+    let mut program = Program(child);
+    let mut out = program.0.stdout.take().expect("follow: the program's output piped");
+    let mut err = program.0.stderr.take();
+    let (notice, mut wake) = std::io::pipe().expect("follow: a pipe for the exit notice");
+    let watch = |fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    let mut fds = [watch(out.as_raw_fd()), watch(err.as_ref().map_or(-1, |e| e.as_raw_fd())), watch(notice.as_raw_fd())];
+    for pipe in &fds[..2] {
+        if pipe.fd >= 0 {
+            // SAFETY: out and err own the read ends throughout the call.
+            let flags = unsafe { libc::fcntl(pipe.fd, libc::F_GETFL) };
+            if flags < 0 || unsafe { libc::fcntl(pipe.fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+                return Err(Hung("for a pipe that could not be made nonblocking"));
+            }
+        }
+    }
+
+    // Read both pipes here. A descendant may keep either writer open
+    // after the program exits, so no other thread should wait for EOF.
+    std::thread::scope(|scope| {
+        let mut program = program;
+        let id = program.0.id();
+        let mut waiter = Some(scope.spawn(move || {
+            let ended = loop {
+                // SAFETY: waitid writes to this thread's siginfo. WNOWAIT
+                // leaves the child for the caller to reap.
+                let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+                if unsafe { libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOWAIT) } == 0 {
+                    break true;
                 }
-                line.clear();
-            }
-            let _ = tx.send(Heard::Said);
-        }
-    });
-    let mut errors = match child.stderr.take() {
-        Some(mut err) => {
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                let mut said = Vec::new();
-                let _ = std::io::Read::read_to_end(&mut err, &mut said);
-                let _ = tx.send(Heard::Errors(String::from_utf8_lossy(&said).into_owned()));
-            });
-            None
-        }
-        None => Some(String::new()),
-    };
-    let id = child.id();
-    std::thread::spawn(move || {
-        let ended = loop {
-            // SAFETY: an all-zero siginfo_t is valid, and waitid only
-            // writes into it.
-            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-            // SAFETY: `info` is writable for the call.
-            if unsafe { libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOWAIT) } == 0 {
-                break Ok(());
-            }
-            let e = std::io::Error::last_os_error();
-            if e.kind() != std::io::ErrorKind::Interrupted {
-                break Err(e);
-            }
-        };
-        let _ = tx.send(Heard::Ended(ended));
-    });
-    // (The program this test started, and nothing else: it is reaped only
-    // here.)
-    let mut give_up = |waited| {
-        let _ = child.kill();
-        let _ = child.wait();
-        Err(Hung(waited))
-    };
-    let (mut closed, mut ended) = (false, false);
-    while !(closed && ended && errors.is_some()) {
-        match heard.recv_timeout(guard) {
-            Ok(Heard::Line(said)) => line(&said),
-            Ok(Heard::Said) => closed = true,
-            Ok(Heard::Errors(said)) => errors = Some(said),
-            Ok(Heard::Ended(Ok(()))) => ended = true,
-            // (Its end can't be heard, so `child.wait` could wait past
-            // any guard.)
-            Ok(Heard::Ended(Err(_))) => return give_up("for its end, which couldn't be waited for"),
-            Err(_) => {
-                return give_up(match (closed, ended) {
+                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                    break false;
+                }
+            };
+            let _ = wake.write_all(&[1]);
+            ended
+        }));
+
+        let (mut pending, mut errors) = (Vec::new(), Vec::new());
+        let mut buffer = [0; 8192];
+        let mut by = Instant::now() + guard;
+        while fds.iter().any(|p| p.fd >= 0) {
+            let left = by.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Hung(match (fds[0].fd < 0, waiter.is_none()) {
                     (false, false) => "for a line",
                     (true, false) => "for it to end, its output closed",
                     (false, true) => "for its output to close, after it ended (a process it started has it?)",
                     (true, true) => "for its errors to close, after it ended (a process it started has them?)",
-                });
+                }));
+            }
+            let ms = left.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32;
+            // SAFETY: fds holds the three live readers or -1 for a closed pipe.
+            if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) } < 0 {
+                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(Hung("for the program's output or exit"));
+            }
+            if fds[2].revents != 0 {
+                fds[2].fd = -1;
+                if !waiter.take().unwrap().join().unwrap() {
+                    return Err(Hung("for its end, which couldn't be waited for"));
+                }
+                by = Instant::now() + guard;
+            }
+
+            // One chunk per ready pipe lets the other stream and the
+            // deadline make progress even if a writer never pauses.
+            for (i, pipe) in fds[..2].iter_mut().enumerate() {
+                if pipe.revents == 0 {
+                    continue;
+                }
+                let read = if i == 0 { out.read(&mut buffer) } else { err.as_mut().unwrap().read(&mut buffer) };
+                let n = match read {
+                    Ok(n) => n,
+                    Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => continue,
+                    Err(_) => return Err(Hung("for a readable pipe")),
+                };
+                if n == 0 {
+                    pipe.fd = -1;
+                    if i == 0 && !pending.is_empty() {
+                        line(String::from_utf8_lossy(&pending).trim_end_matches('\r'));
+                    }
+                    by = Instant::now() + guard;
+                } else if i == 1 {
+                    errors.extend_from_slice(&buffer[..n]);
+                } else {
+                    for part in buffer[..n].split_inclusive(|b| *b == b'\n') {
+                        pending.extend_from_slice(part);
+                        if part.ends_with(b"\n") {
+                            line(String::from_utf8_lossy(&pending).trim_end_matches(['\n', '\r']));
+                            pending.clear();
+                            by = Instant::now() + guard;
+                        }
+                    }
+                }
             }
         }
-    }
-    let status = child.wait().expect("follow: the program's end, heard");
-    Ok(Followed { status, errors: errors.unwrap_or_default() })
+        let status = program.0.wait().expect("follow: the program's end, heard");
+        Ok(Followed { status, errors: String::from_utf8_lossy(&errors).into_owned() })
+    })
 }
 
 /// Whether the window met the condition before the deadline. A window
 /// that closes first returns None.
-fn until<V: View>(window: &WindowHandle<V>, deadline: Instant, done: impl Fn(&mut WindowCx) -> bool + Send + Sync + Clone + 'static) -> Option<bool> {
-    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-        let done = done.clone();
-        if on_within(window, left, move |cx| done(cx))? {
-            return Some(true);
-        }
-        std::thread::sleep(Duration::from_millis(3).min(deadline.saturating_duration_since(Instant::now())));
+fn until<V: View>(window: &WindowHandle<V>, deadline: Instant, done: impl Fn(&mut WindowCx) -> bool + Send + 'static) -> Option<bool> {
+    match after_draw(window, deadline, move |cx| done(cx).then_some(())) {
+        Ok(()) => Some(true),
+        Err(mpsc::RecvTimeoutError::Timeout) => Some(false),
+        Err(mpsc::RecvTimeoutError::Disconnected) => None,
     }
-    Some(false)
 }
 
 /// The window drawn at the size it has come to rest at: one that sizes
@@ -539,33 +580,22 @@ pub fn settle<V: View>(window: &WindowHandle<V>) {
 
 #[track_caller]
 fn settle_by<V: View>(window: &WindowHandle<V>, deadline: Instant) -> Option<()> {
-    // Laid out at a size that stays, and nothing it asked for still to
-    // come: a window that fits what it shows asks for a size once its
-    // content says how tall it is (on the looper, before the next `on`),
-    // and has it when the display thread answers, which takes as long as
-    // the machine takes; meanwhile its frames are held. By what's so, not
-    // by a quiet spell: two reads alike 4 ms apart were once taken for
-    // settled on a busy machine, and DiskBackup's window was checked at
-    // its old height; so was one whose resize took longer than the hold
-    // (`RESIZE_WAIT`). (The hang guard only ends a test whose window never
-    // settles.)
+    // A fitted window can ask for a new height during layout. Read
+    // its size on two separate turns after the display has answered.
     let mut last = None;
-    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-        let (size, waiting) = on_within(window, left, |cx| {
-            let drawn = cx.flush_now();
-            (cx.viewport_size(), !drawn || cx.commit_held() || cx.resize_pending())
-        })?;
-        if !waiting && last == Some(size) {
+    while Instant::now() < deadline {
+        let size = match after_draw(window, deadline, |cx| (!cx.commit_held() && !cx.resize_pending()).then(|| cx.viewport_size())) {
+            Ok(size) => size,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+        };
+        if last == Some(size) {
             return Some(());
         }
-        last = (!waiting).then_some(size);
-        std::thread::sleep(SETTLE_POLL.min(deadline.saturating_duration_since(Instant::now())));
+        last = Some(size);
     }
     panic!("hit the hang guard waiting for the window to settle");
 }
-
-/// How often [`settle`] looks.
-const SETTLE_POLL: Duration = Duration::from_millis(4);
 
 // Preferences opens each sidebar section separately. Visit the tabs
 // inside that section without switching to another one along the way.
@@ -604,7 +634,7 @@ fn click_tab<V: View>(window: &WindowHandle<V>, name: &str, at: Point<Pixels>) -
         Err(mpsc::RecvTimeoutError::Timeout) => panic!("the display didn't queue the click on tab {name}"),
     }
     let name = name.to_owned();
-    let shown = until(window, deadline, move |cx| cx.flush_now() && crate::agent::tree(cx).nodes.iter().any(|n| page_tab(n) && n.selected == Some(true) && n.name.as_deref() == Some(name.as_str())))?;
+    let shown = until(window, deadline, move |cx| crate::agent::tree(cx).nodes.iter().any(|n| page_tab(n) && n.selected == Some(true) && n.name.as_deref() == Some(name.as_str())))?;
     if shown {
         settle_by(window, deadline)?;
     }
@@ -1192,25 +1222,30 @@ mod tests {
     /// awaited.
     #[test]
     fn a_program_is_followed_to_its_end_and_reaped() {
+        use std::io::Write as _;
         use std::process::{Command, Stdio};
-        let child = Command::new("/bin/sh").args(["-c", "echo one; exec >&-; sleep 0.2; echo two >&2; exit 3"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let child = Command::new("/bin/sh").args(["-c", r"printf 'one\r\nlast\377'; exec >&-; sleep 0.2; echo two >&2; exit 3"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let mut lines = Vec::new();
         let followed = follow(child, HANG_GUARD, |line| lines.push(line.to_owned())).unwrap();
-        assert_eq!((lines, followed.status.code(), followed.errors.as_str()), (vec!["one".to_owned()], Some(3), "two\n"));
+        assert_eq!((lines, followed.status.code(), followed.errors.as_str()), (vec!["one".to_owned(), "last\u{fffd}".to_owned()], Some(3), "two\n"));
 
         // (The test holds the output's other end, as a process the program
         // started would.)
-        let (out, held) = std::io::pipe().unwrap();
-        let mut child = Command::new("/bin/true").stdout(held.try_clone().unwrap()).spawn().unwrap();
+        let (out, mut held) = std::io::pipe().unwrap();
+        let (err, mut held_errors) = std::io::pipe().unwrap();
+        let mut child = Command::new("/bin/true").stdout(held.try_clone().unwrap()).stderr(held_errors.try_clone().unwrap()).spawn().unwrap();
         child.stdout = Some(std::process::ChildStdout::from(std::os::fd::OwnedFd::from(out)));
+        child.stderr = Some(std::process::ChildStderr::from(std::os::fd::OwnedFd::from(err)));
         let id = child.id();
         // (Its output can't close while the test holds it, so its end is
         // the first thing heard; then nothing is, and the guard ends it.
         // Short, as what it ends is the point.)
         const OUTPUT_HANG_GUARD: Duration = Duration::from_secs(2);
         let hung = follow(child, OUTPUT_HANG_GUARD, |_| {});
-        drop(held);
         assert!(matches!(hung, Err(Hung(waited)) if waited.starts_with("for its output to close, after it ended")), "{hung:?}");
+        for pipe in [&mut held, &mut held_errors] {
+            assert_eq!(pipe.write(b"x").unwrap_err().kind(), std::io::ErrorKind::BrokenPipe, "follow left a reader behind");
+        }
         // SAFETY: an all-zero siginfo_t is valid, and waitid only writes
         // into it.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
