@@ -772,11 +772,11 @@ mod tests {
 
     /// Waits until `window` has closed.
     fn closes<V: View>(window: &WindowHandle<V>) {
-        let guard = std::time::Instant::now() + WAIT;
-        while window.is_open() {
-            assert!(std::time::Instant::now() < guard, "the window stayed open");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let (ended, closed) = mpsc::channel();
+        window.looper().on_end(move || {
+            let _ = ended.send(());
+        });
+        closed.recv_timeout(WAIT).expect("the window stayed open");
     }
 
     /// The first sign-in the host is asked to end, from what it was asked.

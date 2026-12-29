@@ -284,7 +284,7 @@ impl ActivityPane {
             saving: Vec::new(),
             save_check: None,
             presence_pending: BTreeMap::new(),
-            saved: Saved::load_at(saved_at),
+            saved: Saved::opening(saved_at, cx),
             checked: None,
             asking: false,
             asks: 0,
@@ -564,6 +564,8 @@ pub enum ActivityMsg {
     CancelRemove,
     Progress(Arc<AtomicBool>, Progress),
     Stop(Arc<AtomicBool>),
+    /// The index read on a worker while the window opened.
+    PathsLoaded(SavedWriter, SavedPaths),
     /// One file saved and recorded, as the rest go on.
     Saved(SavedReceipt),
     /// Saving ended, with the actual folder used or why it stopped short.
@@ -661,12 +663,23 @@ impl<'de> serde::Deserialize<'de> for SavedPath {
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-struct SavedPaths {
+pub(crate) struct SavedPaths {
     #[serde(default)]
     hosts: BTreeMap<String, BTreeMap<String, BTreeMap<String, SavedPath>>>,
 }
 
 impl SavedPaths {
+    fn read(path: &Path) -> std::io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        #[cfg(test)]
+        crate::picture_window::saved_io_test::reach(path);
+        let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        serde_json::from_reader(std::io::BufReader::new(file)).map_err(std::io::Error::other)
+    }
+
     fn put(&mut self, key: &SavedKey, path: PathBuf) {
         self.hosts.entry(key.host.clone()).or_default().entry(key.tree.clone()).or_default().insert(key.item.clone(), SavedPath(path));
     }
@@ -694,9 +707,38 @@ impl Saved {
         state.join("armada").join("saved.json")
     }
 
-    fn load_at(path: PathBuf) -> Saved {
-        let saved = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Saved { path, ..saved }
+    fn opening(path: PathBuf, cx: &mut Cx<ArmadaApp>) -> Self {
+        let saved = Self { path, ..Self::default() };
+        let writer = saved.writer();
+        cx.work(
+            move || {
+                let paths = writer.file().paths.clone();
+                (writer, paths)
+            },
+            |(writer, paths)| Msg::Activity(ActivityMsg::PathsLoaded(writer, paths)),
+        );
+        saved
+    }
+
+    #[cfg(test)]
+    fn load_at(path: PathBuf) -> Self {
+        let mut saved = Self { path, ..Self::default() };
+        saved.paths = saved.writer().file().paths.clone();
+        saved
+    }
+
+    fn loaded(&mut self, writer: SavedWriter, mut paths: SavedPaths) -> bool {
+        if paths.hosts.is_empty() || self.writer.get().is_none_or(|current| !Arc::ptr_eq(&current.0, &writer.0)) {
+            return false;
+        }
+        // A receipt can reach the window before the startup read does.
+        for key in self.revisions.keys() {
+            if let Some(path) = self.get(&key.host, &key.tree, &key.item) {
+                paths.put(key, path.clone());
+            }
+        }
+        self.paths = paths;
+        true
     }
 
     /// The save workers share a writer. The looper uses its own copy of the paths.
@@ -710,7 +752,8 @@ impl Saved {
     }
 
     pub(crate) fn revision(&self, key: &SavedKey) -> u64 {
-        self.revisions.get(key).copied().unwrap_or_default()
+        // A preview made before the index arrived has revision zero.
+        self.revisions.get(key).copied().unwrap_or_else(|| u64::from(self.get(&key.host, &key.tree, &key.item).is_some()))
     }
 
     pub(crate) fn missing(&self, key: &SavedKey) -> bool {
@@ -769,11 +812,30 @@ impl Saved {
 pub(crate) struct SavedWriter(Arc<Mutex<SavedFile>>);
 
 impl SavedWriter {
+    /// The startup read and the first save use the same lock. Whichever
+    /// worker gets there first loads the earlier paths before any write.
+    fn file(&self) -> std::sync::MutexGuard<'_, SavedFile> {
+        let mut file = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if file.revision == 0 {
+            if !file.path.as_os_str().is_empty() {
+                match SavedPaths::read(&file.path) {
+                    Ok(paths) => file.paths = paths,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    // Keep new paths in this window without overwriting a
+                    // saved.json we couldn't read.
+                    Err(_) => file.path.clear(),
+                }
+            }
+            file.revision = 1;
+        }
+        file
+    }
+
     /// Called on a save worker. The lock covers the new entry and its replacement of saved.json.
     pub(crate) fn record(&self, key: SavedKey, path: PathBuf) -> SavedReceipt {
         #[cfg(test)]
         crate::picture_window::saved_io_test::reach(&path);
-        let mut file = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut file = self.file();
         file.paths.put(&key, path.clone());
         file.revision += 1;
         file.keep();
@@ -2710,6 +2772,15 @@ impl ArmadaApp {
                     }
                 }
             }
+            ActivityMsg::PathsLoaded(writer, paths) => {
+                if self.activity.saved.loaded(writer, paths) {
+                    let mut keys = self.activity_file_keys();
+                    keys.extend(self.pin_file_keys_shown());
+                    self.check_saved_paths(keys, false, cx);
+                    self.update_picture_windows();
+                    cx.invalidate();
+                }
+            }
             ActivityMsg::Saved(receipt) => {
                 self.activity.saved.recorded(receipt);
                 self.update_picture_windows();
@@ -2721,7 +2792,7 @@ impl ArmadaApp {
                 self.update_picture_windows();
                 match (ended, saving.picture) {
                     (SavingEnd::Failed(why), Some(window)) => {
-                        window.send(crate::picture_window::PictureMsg::Failed(why));
+                        self.picture_save_failed(&saving.host, window, why, cx);
                         cx.invalidate();
                     }
                     _ if self.leaving_host() || saving.host != self.activity.host || saving.host != self.host_key() => {}
@@ -6008,6 +6079,69 @@ pub(crate) mod tests {
         let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
         // SAFETY: name points to a NUL-terminated pathname in this test's private folder.
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    }
+
+    #[test]
+    fn opening_activity_keeps_earlier_saves_and_accepts_a_save_while_reading_them() {
+        use crate::{
+            config::{AppFiles, Settings},
+            picture_window::saved_io_test,
+            projects::test_host::{WAIT, ask},
+        };
+        use std::{sync::mpsc, thread};
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("activity-startup");
+        let index = dir.join("saved.json");
+        let mut files = AppFiles::of_a_test();
+        files.activity_saved = index.clone();
+        let prior = dir.join("first.png");
+        std::fs::write(&index, serde_json::to_vec(&serde_json::json!({"hosts":{"h":{"t":{"one":prior, "two":prior}}}})).unwrap()).unwrap();
+        let (reading, release) = saved_io_test::hold(index.clone());
+        let (started, ready) = mpsc::channel();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Armada", 1060., 680.), move |cx| {
+            started.send(thread::current().id()).unwrap();
+            ArmadaApp::with_files(None, Settings { config: Default::default(), unread: None }, files, cx)
+        });
+        let looper = ready.recv_timeout(WAIT).unwrap();
+        let reader = reading.recv_timeout(WAIT).unwrap();
+        if reader == looper {
+            release.send(()).unwrap();
+            window.close();
+            panic!("the Armada window read saved.json on its own looper");
+        }
+
+        let second = dir.join("second.png");
+        let path = second.clone();
+        let saving = saved_io_test::watch(path.clone());
+        ask(&window, move |app, cx| {
+            let writer = app.activity.saved.writer();
+            cx.work(move || writer.record(SavedKey { host: "h".into(), tree: "t".into(), item: "two".into() }, path), |receipt| Msg::Activity(ActivityMsg::Saved(receipt)));
+        });
+        saving.recv_timeout(WAIT).unwrap();
+        saved_io_test::unwatch(&second);
+        release.send(()).unwrap();
+        olo_kit::lint::until_drawn(&window, "both saved paths in Activity", move |app, _| {
+            app.activity.saved.get("h", "t", "one").is_some() && app.activity.saved.get("h", "t", "two") == Some(&second)
+        });
+        let disk = Saved::load_at(index);
+        assert_eq!(disk.get("h", "t", "one"), Some(&prior));
+        assert_eq!(disk.get("h", "t", "two"), Some(&dir.join("second.png")));
+        window.close();
+    }
+
+    #[test]
+    fn a_save_keeps_an_unreadable_index_for_recovery() {
+        let dir = crate::test_dir::TestDir::new("saved-unreadable");
+        let index = dir.join("saved.json");
+        let incomplete = br#"{"hosts":{"h":{"t":{"old":"/saved/first""#;
+        std::fs::write(&index, incomplete).unwrap();
+        let mut saved = Saved::load_at(index.clone());
+        let path = dir.join("new.png");
+        let receipt = saved.writer().record(SavedKey { host: "h".into(), tree: "t".into(), item: "new".into() }, path.clone());
+        saved.recorded(receipt);
+        assert_eq!(saved.get("h", "t", "new"), Some(&path));
+        assert_eq!(std::fs::read(index).unwrap(), incomplete);
     }
 
     #[test]
