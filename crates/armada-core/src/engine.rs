@@ -8016,18 +8016,23 @@ impl ArmadaEngine {
             Request::Last { tree_id, handle } => self.last(caller, &tree_id, &handle),
 
             Request::Watch { tree_id, since, role_cursor, kinds, timeout_secs, limit, ack_seq, auto_ack, handles, full } => {
-                // Explicit acknowledgement (`oa watch --ack SEQ`) advances the durable role cursor.
-                if let (Some(role), Some(ack)) = (&role_cursor, ack_seq) {
-                    let cur = self.db.get_role_cursor(&tree_id, role).map_err(dbe)?;
-                    if ack > cur {
-                        let _ = self.db.set_role_cursor(&tree_id, role, ack);
-                    }
+                let unsaved = |e: crate::db::DbError| {
+                    let (code, why) = e.refusal();
+                    (code, format!("Couldn't save the watch cursor. {why}"))
+                };
+                if let (Some(role), Some(ack)) = (&role_cursor, ack_seq)
+                    && !self.db.acknowledge_watch(&tree_id, role, ack).map_err(unsaved)?
+                {
+                    return Err(("invalid_cursor".into(), format!("Can't acknowledge event {ack}. It is past the last event in this project.")));
                 }
+                // SQLite stores signed event numbers. A larger --since
+                // still asks past the end, never before the first event.
                 let start_seq = match (since, &role_cursor) {
                     (Some(s), _) => s,
                     (None, Some(role)) => self.db.get_role_cursor(&tree_id, role).map_err(dbe)?,
                     (None, None) => 0,
-                };
+                }
+                .min(i64::MAX as u64);
                 let deadline = Instant::now() + Duration::from_secs(timeout_secs.min(120));
                 // (How far it has looked: past what its asker isn't given.)
                 let mut looked = start_seq;
@@ -8074,7 +8079,7 @@ impl ArmadaEngine {
                             && let Some(ref role) = role_cursor
                             && new_cursor > start_seq
                         {
-                            let _ = self.db.set_role_cursor(&tree_id, role, new_cursor);
+                            self.db.set_role_cursor(&tree_id, role, new_cursor).map_err(unsaved)?;
                         }
                         return Ok(ResponseData::Events { cursor: new_cursor, standing_boxes, waiting_for_lead, events });
                     }
