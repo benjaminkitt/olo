@@ -37,7 +37,7 @@ mod test_dir;
 /// the test calls it hung.
 const HANG_GUARD: Duration = Duration::from_secs(75);
 
-/// What the stand-in sends for any document.
+/// What the stand-in sends for an ordinary document.
 const DOCUMENT: &str = "the document";
 
 /// A folder of this run's own, with room for its socket's name.
@@ -69,7 +69,7 @@ type Hold = Option<(Sender<()>, Receiver<()>)>;
 
 /// The stand-in records requests for references, documents and items. It returns
 /// values from `secrets` or the reference in brackets, and `DOCUMENT` for
-/// any document. Only attachments exist on `op://dev/files`. It also
+/// ordinary documents. Only attachments exist on `op://dev/files`. It also
 /// answers list and get requests and returns an SSH item after a change.
 /// Its socket listens before op starts so op never launches Passwords.
 /// Dropping the stand-in ends its thread.
@@ -99,10 +99,10 @@ impl Passwords {
                     continue;
                 }
                 let reply = match serde_json::from_str(&line) {
-                    Ok(Request::Cli { query: CliQuery::Resolve { ref references } }) if references.iter().any(|r| r.starts_with("op://dev/files/")) => {
+                    Ok(Request::Cli { query: CliQuery::Resolve { ref references, .. } }) if references.iter().any(|r| r.starts_with("op://dev/files/")) => {
                         Response::Error { message: format!("{}: no field of that name", references[0]) }
                     }
-                    Ok(Request::Cli { query: CliQuery::Resolve { ref references } }) => {
+                    Ok(Request::Cli { query: CliQuery::Resolve { ref references, .. } }) => {
                         log.lock().unwrap().extend(references.iter().cloned());
                         let values = references.iter().map(|r| serde_json::Value::String(secrets.get(r).cloned().unwrap_or_else(|| format!("[{r}]")))).collect();
                         Response::Cli { json: serde_json::Value::Array(values) }
@@ -116,7 +116,13 @@ impl Passwords {
                     Ok(Request::Cli { query: CliQuery::FileGet { ref reference } }) if reference.contains("/gone.pem") => Response::Error { message: "gone.pem: no file of that name".into() },
                     Ok(Request::Cli { query: CliQuery::DocumentGet { ref item, .. } }) => {
                         log.lock().unwrap().push(format!("document {item}"));
-                        Response::Cli { json: serde_json::json!({ "content": base64::engine::general_purpose::STANDARD.encode(DOCUMENT) }) }
+                        let json = match item.as_str() {
+                            "incomplete" => serde_json::json!({}),
+                            "wrong-type" => serde_json::json!({"content": false}),
+                            "empty" => serde_json::json!({"content": ""}),
+                            _ => serde_json::json!({"content": base64::engine::general_purpose::STANDARD.encode(DOCUMENT)}),
+                        };
+                        Response::Cli { json }
                     }
                     Ok(Request::Cli { query: CliQuery::Delete { archive, .. } }) => {
                         log.lock().unwrap().push(if archive { "archive" } else { "delete" }.into());
@@ -746,6 +752,23 @@ fn op_read_says_an_attachment_has_not_come_yet() {
         assert!(!output.status.success() && output.stdout.is_empty(), "{name}");
         assert!(stderr(&output).contains(says), "{name}: {}", stderr(&output));
     }
+}
+
+#[test]
+fn document_get_needs_content_before_replacing_a_saved_copy() {
+    let dir = scratch();
+    let passwords = Passwords::start(dir.path(), &[]);
+    let path = dir.path().join("saved");
+    std::fs::write(&path, "previous copy").unwrap();
+    let get = |name: &str| op(&passwords, dir.path(), &[], &["document", "get", name, "-f", "-o", "saved"], "");
+    for name in ["incomplete", "wrong-type"] {
+        let out = get(name);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{name}: {out:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"previous copy");
+    }
+    let out = get("empty");
+    assert!(out.status.success(), "{out:?}");
+    assert!(std::fs::read(&path).unwrap().is_empty());
 }
 
 /// What op can't do as asked stops it with an error that says why,

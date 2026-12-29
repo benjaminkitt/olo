@@ -9506,9 +9506,12 @@ dependencies = [
  "libc",
  "olo-crash",
  "olo-keychain",
+ "olo-onepassword",
+ "olo-rex-client",
  "olo-xdg",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
