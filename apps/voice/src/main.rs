@@ -340,9 +340,11 @@ fn service() -> ExitCode {
             // linked too.)
             state.echo_cancelling = state.running && config.speakers.is_some() && !engine.stats.echo_lost.load(Relaxed);
             state.error = None;
-            let was = state.active;
+            // Take the stop before checking for a new reader. A later
+            // stop wakes us and stays pending until the next pass.
+            let ended = engine.stats.recording_ended.swap(false, std::sync::atomic::Ordering::Acquire);
             state.active = engine.stats.active.load(Relaxed);
-            *reset_pending = !state.active && (was || *reset_pending);
+            *reset_pending = !state.active && (ended || *reset_pending);
             let listed = devices.as_ref().filter(|_| state.running);
             // Ours, once it's there, is where recordings come from. (Not
             // for a service asked to quit, which gives the default back: a
