@@ -65,6 +65,43 @@ fn platform_keys_supplement_native_keys_on_only_the_named_profile() {
 }
 
 #[test]
+fn shared_window_and_tab_shortcuts_keep_the_rex_action_and_respect_edits() {
+    for (key, event_name, owner, shared, action) in [
+        ("shift+cmd+w", "cmd-shift-w", "app.close", "app.close-window", "client.window.close"),
+        ("shift+cmd+[", "cmd-shift-[", "rex.prev-tab", "app.previous-tab", "client.tab.previous"),
+        ("shift+cmd+]", "cmd-shift-]", "rex.next-tab", "app.next-tab", "client.tab.next"),
+    ] {
+        let layout = WorkspaceKeys::parse(vec![extra(action, key, owner)]).unwrap();
+        let request = Request::with_workspace(&mac(), olo_kit_base::keys::generation(), Some(&layout));
+        let extras = request.layers.last().unwrap();
+        let mut received = extras.bindings.clone();
+        for row in &mut received {
+            row.source = Some(extras.name.clone());
+        }
+        let mut engine = KeymapEngine::new(&received, &[], &[]);
+        engine.use_desktop(&request.resolved(&received));
+        assert!(matches!(engine.handle_key(&event(event_name).keystroke, false), KeyMatch::Execute { action: actual, .. } if actual == action), "{key}");
+        if owner == "app.close" {
+            let mut menus = [Menu::new("Rex").item("Close Window", "close")];
+            engine.apply_desktop(&mut menus);
+            let item = menus[0].find_action("close").unwrap();
+            let expected = "Shift+Cmd+W".parse::<Chord>().unwrap().label_in(&mac());
+            assert_eq!(item.keys.as_ref().map(ToString::to_string), Some(expected));
+            assert!(item.shortcut.is_none());
+        }
+        for id in [owner, shared] {
+            for keys in [vec![], vec!["Cmd+F8".into()]] {
+                let mut profile = mac();
+                profile.shortcuts.insert(id.into(), keys);
+                assert!(layout.authored(&profile).is_empty(), "{id}");
+            }
+        }
+        let unrelated = WorkspaceKeys::parse(vec![extra("pane.zoom", key, owner)]).unwrap();
+        assert!(unrelated.authored(&mac()).is_empty(), "{key}");
+    }
+}
+
+#[test]
 fn edited_duals_and_other_commands_keep_their_prefixes() {
     let mut profile = mac();
     let layout = alternatives();
