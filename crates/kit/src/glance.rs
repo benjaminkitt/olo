@@ -1636,10 +1636,12 @@ mod tests {
         use olo_protocol::glance as g;
 
         const CHILD: &str = "OLO_TEST_GLANCE_CLOCK";
-        if std::env::var_os(CHILD).is_none() {
+        const TEST: &str = "glance::tests::a_provider_changes_clocks_with_deskbar";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_GLANCE_PARENT", test: TEST, args: &["--exact", TEST, "--nocapture"] };
+        if !invocation.is_child() {
             let root = crate::test_dir::new("clk");
-            let result = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "glance::tests::a_provider_changes_clocks_with_deskbar", "--nocapture"])
+            let result = invocation
+                .prepare(&mut std::process::Command::new(std::env::current_exe().unwrap()))
                 .env(CHILD, root.path())
                 .env("OLO_SOCKET", root.path().join("s"))
                 .env_remove("OLO_LANGUAGE")
@@ -1650,6 +1652,7 @@ mod tests {
             return;
         }
 
+        crate::theme::enable_test_server();
         let root = std::path::PathBuf::from(std::env::var_os(CHILD).unwrap());
         let server = UnixListener::bind(root.join("s")).unwrap();
         std::thread::spawn(move || {

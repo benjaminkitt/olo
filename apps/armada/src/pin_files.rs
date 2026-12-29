@@ -442,9 +442,6 @@ pub(crate) mod tests {
     use sha2::Digest as _;
     use std::path::{Path, PathBuf};
 
-    /// Where the test run again in a process of its own has its home.
-    const CHILD_HOME: &str = "OLO_ARMADA_TEST_PIN_FILES_HOME";
-
     /// A file of pin docs's.
     fn file(key: &str, name: &str, bytes: &[u8], note: &str) -> PinFile {
         let sha256 = sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
@@ -455,12 +452,13 @@ pub(crate) mod tests {
     /// state) is a folder of the test's: that home, there, where the test goes on; none
     /// here, once that run has passed.
     pub(crate) fn in_a_home_of_its_own(name: &str) -> Option<std::path::PathBuf> {
-        if let Some(home) = std::env::var_os(CHILD_HOME) {
-            return Some(home.into());
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_PIN_FILES_HOME", test: name, args: &[name, "--exact", "--nocapture", "--test-threads", "1"] };
+        if invocation.is_child() {
+            return Some(std::env::var_os("HOME").unwrap().into());
         }
         let home = crate::test_dir::TestDir::new("pin-files-home");
         let mut run = std::process::Command::new(std::env::current_exe().unwrap());
-        run.args([name, "--exact", "--nocapture", "--test-threads", "1"]).env(CHILD_HOME, &*home).env("HOME", &*home);
+        invocation.prepare(&mut run).env("HOME", &*home);
         for (variable, folder) in [("XDG_CONFIG_HOME", "config"), ("XDG_STATE_HOME", "state"), ("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache")] {
             run.env(variable, home.join(folder));
         }

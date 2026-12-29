@@ -4609,24 +4609,10 @@ mod tests {
 
     #[test]
     fn the_vault_explanation_fits_the_passwords_tab_in_a_horizontal_third() {
-        const CASE: &str = "OLO_ARMADA_PASSWORDS_TILE_TEST";
-        let language = std::env::var(CASE).ok();
-        if language.is_none() {
-            let test = "screens_tab::tests::the_vault_explanation_fits_the_passwords_tab_in_a_horizontal_third";
-            for language in ["de", "ru"] {
-                let run = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", test, "--nocapture", "--test-threads", "1"])
-                    .env(CASE, language)
-                    .env("OLO_LANGUAGE", language)
-                    .output()
-                    .unwrap();
-                let out = String::from_utf8_lossy(&run.stdout);
-                assert!(run.status.success() && out.contains("1 passed"), "{language}: {out}{}", String::from_utf8_lossy(&run.stderr));
-            }
-            return;
-        }
+        let test = "screens_tab::tests::the_vault_explanation_fits_the_passwords_tab_in_a_horizontal_third";
+        let Some(language) = crate::projects::test_host::alone_in_each(&["de", "ru"], test) else { return };
         let mut lint = olo_kit::lint::Lint::new();
-        assert_eq!(olo_kit::words::current().code, language.as_deref().unwrap());
+        assert_eq!(olo_kit::words::current().code, language);
         let title = olo_kit::tr!("Passwords Come from the Vault");
         let detail = crate::vault_tab::VaultReach::Project.screens();
         let options = olo_kit::WindowOptions::new("Screen Passwords", 690.0, 132.0);

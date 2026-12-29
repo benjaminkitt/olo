@@ -19,6 +19,10 @@ use std::{
 use olo_kit::RenderImage;
 use olo_xdg::file;
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
 /// A picture decoded on a worker (sent to the app).
 pub struct Loaded(pub PathBuf, pub Result<Arc<RenderImage>, String>);
 
@@ -728,21 +732,15 @@ pub(crate) mod tests {
     }
 
     fn own_cache_with(test: &str, configure: impl FnOnce(&mut std::process::Command, &Path)) -> Option<tempfile::TempDir> {
-        const CHILD: &str = "OLO_TEST_OWN_CACHE";
-        if std::env::var(CHILD).as_deref() == Ok(test) {
+        let invocation = test_invocation::Invocation { marker: "OLO_TEST_OWN_CACHE", test, args: &["--exact", test, "--test-threads=1"] };
+        if invocation.is_child() {
             return None;
         }
         let dir = crate::test_dir::new("se-cache-");
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        command
-            .args(["--exact", test, "--test-threads=1"])
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", dir.path())
-            .env("XDG_CACHE_HOME", dir.path().join("cache"))
-            .env("TMPDIR", dir.path())
-            .env(CHILD, test);
+        command.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", dir.path()).env("XDG_CACHE_HOME", dir.path().join("cache")).env("TMPDIR", dir.path());
         configure(&mut command, dir.path());
+        invocation.prepare(&mut command);
         let (ran, log, _) = finish_child(command, test);
         assert!(ran.success() && log.contains("1 passed"), "{test} in its own cache: {log}");
         Some(dir)

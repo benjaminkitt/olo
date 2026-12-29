@@ -336,18 +336,31 @@ pub(crate) mod test_host {
         alone_with(language, test, |_| ())
     }
 
+    /// Starts one copy per language. Each child reads its own language at startup.
+    pub(crate) fn alone_in_each(languages: &[&str], test: &str) -> Option<String> {
+        for language in languages {
+            if alone_in(language, test) {
+                let selected = std::env::var("OLO_LANGUAGE").unwrap();
+                assert!(languages.contains(&selected.as_str()));
+                return Some(selected);
+            }
+        }
+        None
+    }
+
     /// [`alone_in`], its process set up by `with` first (an environment of its own).
     pub(crate) fn alone_with(language: &str, test: &str, with: impl FnOnce(&mut tokio::process::Command)) -> bool {
-        const CASE: &str = "OLO_ARMADA_TEST_ALONE";
-        if std::env::var(CASE).as_deref() == Ok(test) {
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_ALONE", test, args: &["--exact", test, "--nocapture", "--test-threads", "1"] };
+        if invocation.is_child() {
             return true;
         }
         // (A child that hangs starting or ending is ended by the hang guard, which only ends
         // a broken run: `kill_on_drop`, as the timeout drops it.)
         const HANG_GUARD: Duration = Duration::from_secs(75);
         let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
-        child.args(["--exact", test, "--nocapture", "--test-threads", "1"]).env(CASE, test).env("OLO_LANGUAGE", language).kill_on_drop(true);
+        child.env("OLO_LANGUAGE", language).kill_on_drop(true);
         with(&mut child);
+        invocation.prepare(child.as_std_mut());
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let out = runtime
             .block_on(async { tokio::time::timeout(HANG_GUARD, child.output()).await })

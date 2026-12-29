@@ -87,6 +87,9 @@ mod terminal_work;
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+#[cfg(test)]
 mod test_dir;
 mod transfers;
 mod transport;
@@ -11697,19 +11700,22 @@ mod tree_rows {
     #[test]
     fn command_and_terminal_badges_use_the_selected_language() {
         const CASE: &str = "OLO_ARMADA_TEST_BADGE_LANGUAGE";
+        const TEST: &str = "tree_rows::command_and_terminal_badges_use_the_selected_language";
         const BADGE_HANG_GUARD: Duration = Duration::from_secs(60);
-        let Ok(language) = std::env::var(CASE) else {
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_BADGE_PARENT", test: TEST, args: &["--exact", TEST, "--nocapture"] };
+        if !invocation.is_child() {
             for language in ["en", "de"] {
-                let out = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", "tree_rows::command_and_terminal_badges_use_the_selected_language", "--nocapture"])
-                    .env(CASE, language)
-                    .env("OLO_LANGUAGE", language)
-                    .output()
-                    .unwrap();
-                assert!(out.status.success(), "{language}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                let out = invocation.prepare(&mut std::process::Command::new(std::env::current_exe().unwrap())).env(CASE, language).env("OLO_LANGUAGE", language).output().unwrap();
+                assert!(
+                    out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+                    "{language}: {}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
             }
             return;
-        };
+        }
+        let language = std::env::var(CASE).unwrap();
         let _lint = olo_kit::lint::Lint::new();
         assert_eq!(olo_kit::words::current().code, language);
         let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), |cx| {
@@ -12982,16 +12988,7 @@ mod tree_rows {
     /// headless program starts), and the other tests read English.
     #[test]
     fn the_jobs_list_holds_a_longer_languages_words_whole() {
-        const CASE: &str = "OLO_ARMADA_TEST_IN_GERMAN";
-        if std::env::var_os(CASE).is_none() {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "tree_rows::the_jobs_list_holds_a_longer_languages_words_whole", "--nocapture", "--test-threads", "1"])
-                .env(CASE, "1")
-                .env("OLO_LANGUAGE", "de")
-                .output()
-                .unwrap();
-            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            assert!(out.status.success() && said.contains("1 passed"), "in German: {said}");
+        if !crate::projects::test_host::alone_in("de", "tree_rows::the_jobs_list_holds_a_longer_languages_words_whole") {
             return;
         }
         let _lint = olo_kit::lint::Lint::new();
@@ -13033,16 +13030,7 @@ mod tree_rows {
     /// a process of its own, as the jobs list's German is.
     #[test]
     fn armadas_own_words_read_in_german() {
-        const CASE: &str = "OLO_ARMADA_TEST_WORDS_IN_GERMAN";
-        if std::env::var_os(CASE).is_none() {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "tree_rows::armadas_own_words_read_in_german", "--nocapture", "--test-threads", "1"])
-                .env(CASE, "1")
-                .env("OLO_LANGUAGE", "de")
-                .output()
-                .unwrap();
-            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            assert!(out.status.success() && said.contains("1 passed"), "in German: {said}");
+        if !crate::projects::test_host::alone_in("de", "tree_rows::armadas_own_words_read_in_german") {
             return;
         }
         let _lint = olo_kit::lint::Lint::new();
@@ -13239,16 +13227,7 @@ mod tree_rows {
     /// the window's other German is.
     #[test]
     fn armadas_cells_and_sentences_read_in_german() {
-        const CASE: &str = "OLO_ARMADA_TEST_CELLS_IN_GERMAN";
-        if std::env::var_os(CASE).is_none() {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "tree_rows::armadas_cells_and_sentences_read_in_german", "--nocapture", "--test-threads", "1"])
-                .env(CASE, "1")
-                .env("OLO_LANGUAGE", "de")
-                .output()
-                .unwrap();
-            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            assert!(out.status.success() && said.contains("1 passed"), "in German: {said}");
+        if !crate::projects::test_host::alone_in("de", "tree_rows::armadas_cells_and_sentences_read_in_german") {
             return;
         }
         let _lint = olo_kit::lint::Lint::new();
@@ -13409,16 +13388,7 @@ mod tree_rows {
     /// lost.) Run alone, in a process of its own, as the jobs list's German is.
     #[test]
     fn the_connections_failure_reads_in_german_where_it_is_shown() {
-        const CASE: &str = "OLO_ARMADA_TEST_CONNECTION_IN_GERMAN";
-        if std::env::var_os(CASE).is_none() {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "tree_rows::the_connections_failure_reads_in_german_where_it_is_shown", "--nocapture", "--test-threads", "1"])
-                .env(CASE, "1")
-                .env("OLO_LANGUAGE", "de")
-                .output()
-                .unwrap();
-            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            assert!(out.status.success() && said.contains("1 passed"), "in German: {said}");
+        if !crate::projects::test_host::alone_in("de", "tree_rows::the_connections_failure_reads_in_german_where_it_is_shown") {
             return;
         }
         let _lint = olo_kit::lint::Lint::new();
@@ -14319,15 +14289,17 @@ mod tree_rows {
     /// own too, found-1 r1.)
     #[test]
     fn the_update_lines_and_the_notice_stand_whole_in_every_language() {
-        if let Ok(code) = std::env::var(IN_LANGUAGE) {
-            return update_lines_whole_in(&code);
+        const TEST: &str = "tree_rows::the_update_lines_and_the_notice_stand_whole_in_every_language";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_NOTICE_PARENT", test: TEST, args: &["--exact", TEST, "--nocapture", "--test-threads=1"] };
+        if invocation.is_child() {
+            return update_lines_whole_in(&std::env::var(IN_LANGUAGE).unwrap());
         }
         let me = std::env::current_exe().expect("the test's own program");
         let failed: Vec<String> = olo_kit::words::LANGUAGES
             .iter()
             .filter_map(|language| {
-                let run = std::process::Command::new(&me)
-                    .args(["--exact", "tree_rows::the_update_lines_and_the_notice_stand_whole_in_every_language", "--nocapture", "--test-threads=1"])
+                let run = invocation
+                    .prepare(&mut std::process::Command::new(&me))
                     .env(IN_LANGUAGE, language.code)
                     // (Else the kit takes the settings' language as a window opens.)
                     .env("OLO_LANGUAGE", language.code)
@@ -22699,30 +22671,32 @@ mod command_keys {
     /// The keys of the run of `test` this is, Olo Agent Armada's id and that platform's
     /// profile set. Run each profile in its own process.
     pub(crate) fn keys_of_run(test: &str) -> Option<Platform> {
-        if let Ok(keys) = std::env::var(KEYS) {
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_KEYS_PARENT", test, args: &["--exact", test, "--nocapture", "--test-threads", "1"] };
+        if invocation.is_child() {
+            let keys = std::env::var(KEYS).unwrap();
             let platform = Platform::ALL.into_iter().find(|p| p.name() == keys).unwrap();
             olo_kit_base::keys::set_app_id("olo.armada");
             olo_kit_base::keys::set(&KeyboardProfile::builtin(platform));
             return Some(platform);
         }
         for keys in Platform::ALL.map(|p| p.name()) {
-            let (status, said) = run_of(test, keys);
+            let (status, said) = run_of(&invocation, keys);
             assert!(status.success() && said.contains("1 passed"), "with {keys}'s keys: {said}");
         }
         None
     }
 
-    /// Runs `test` again in a child process with `keys`' profile, and returns how the
+    /// Runs the test again in a child process with `keys`' profile, and returns how the
     /// child ended and what it printed. One hang guard covers the child's end and both
     /// of its pipes: a child still running then, or one that can't be waited for, is
     /// killed and reaped before the test fails.
-    fn run_of(test: &str, keys: &str) -> (std::process::ExitStatus, String) {
+    fn run_of(invocation: &crate::test_invocation::Invocation<'_>, keys: &str) -> (std::process::ExitStatus, String) {
         use std::{io::Read, process::Stdio, time::Instant};
         const HANG_GUARD: Duration = Duration::from_secs(75);
         let deadline = Instant::now() + HANG_GUARD;
         let left = || deadline.saturating_duration_since(Instant::now());
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", test, "--nocapture", "--test-threads", "1"])
+        let mut child = invocation
+            .prepare(&mut std::process::Command::new(std::env::current_exe().unwrap()))
             .env(KEYS, keys)
             .env("OLO_LANGUAGE", "en")
             .stdin(Stdio::null())

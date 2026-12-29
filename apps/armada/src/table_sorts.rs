@@ -204,15 +204,17 @@ const IN_LANGUAGE: &str = "OLO_ARMADA_TEST_TITLES_IN_LANGUAGE";
 /// pool's "Req/hr" read "Req…" and a pin's "Points", 56 points wide, "Poi…": request 99.)
 #[test]
 fn ui_lint_each_tables_titles_stand_whole_sorted_by_them() {
-    if let Ok(code) = std::env::var(IN_LANGUAGE) {
-        return titles_whole_in(&code);
+    const TEST: &str = "table_sorts::ui_lint_each_tables_titles_stand_whole_sorted_by_them";
+    let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_TITLES_PARENT", test: TEST, args: &["--exact", TEST, "--nocapture", "--test-threads=1"] };
+    if invocation.is_child() {
+        return titles_whole_in(&std::env::var(IN_LANGUAGE).unwrap());
     }
     let me = std::env::current_exe().expect("the test's own program");
     let failed: Vec<String> = olo_kit::words::LANGUAGES
         .iter()
         .filter_map(|language| {
-            let run = std::process::Command::new(&me)
-                .args(["--exact", "table_sorts::ui_lint_each_tables_titles_stand_whole_sorted_by_them", "--nocapture", "--test-threads=1"])
+            let run = invocation
+                .prepare(&mut std::process::Command::new(&me))
                 .env(IN_LANGUAGE, language.code)
                 // (Else the kit takes the settings' language as a window opens.)
                 .env("OLO_LANGUAGE", language.code)

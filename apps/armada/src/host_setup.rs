@@ -8338,7 +8338,10 @@ esac
     #[test]
     fn nothing_sent_a_host_is_in_the_persons_language() {
         const CASE: &str = "OLO_ARMADA_TEST_SENT_IN_GERMAN";
-        if let Some(out) = std::env::var_os(CASE) {
+        const TEST: &str = "host_setup::tests::nothing_sent_a_host_is_in_the_persons_language";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_SENT_PARENT", test: TEST, args: &["--exact", TEST, "--nocapture", "--test-threads", "1"] };
+        if invocation.is_child() {
+            let out = std::env::var_os(CASE).unwrap();
             let _lint = olo_kit::lint::Lint::new();
             assert_eq!(olo_kit::words::tr("Cancel"), "Abbrechen", "not in German: no German catalog in Olo's data?");
             assert_ne!(olo_kit::words::tr("Verify olo-armadad is healthy"), "Verify olo-armadad is healthy", "a step's title isn't German");
@@ -8348,12 +8351,7 @@ esac
         }
         let base = crate::test_dir::TestDir::new("sent-in-german");
         let out = base.join("sent");
-        let run = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "host_setup::tests::nothing_sent_a_host_is_in_the_persons_language", "--nocapture", "--test-threads", "1"])
-            .env(CASE, &out)
-            .env("OLO_LANGUAGE", "de")
-            .output()
-            .unwrap();
+        let run = invocation.prepare(&mut Command::new(std::env::current_exe().unwrap())).env(CASE, &out).env("OLO_LANGUAGE", "de").output().unwrap();
         let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
         assert!(run.status.success() && said.contains("1 passed"), "in German: {said}");
         let german: Vec<(String, String)> = std::fs::read_to_string(&out).unwrap().split('\u{0}').map(|one| one.split_once('\u{1}').map(|(n, t)| (n.to_owned(), t.to_owned())).unwrap()).collect();

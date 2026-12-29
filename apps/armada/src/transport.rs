@@ -4603,18 +4603,17 @@ mod tests {
             ssh_key::{certificate, private::Ed25519Keypair},
         };
 
-        const CHILD_HOME: &str = "OLO_ARMADA_TEST_KNOWN_HOSTS_HOME";
-        let Some(home) = std::env::var_os(CHILD_HOME).map(PathBuf::from) else {
-            let home = crate::test_dir::TestDir::new("host-policy");
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "transport::tests::revoked_or_unreadable_host_keys_need_no_trust_decision", "--nocapture"])
-                .env(CHILD_HOME, &*home)
-                .env("HOME", &*home)
-                .status()
-                .unwrap();
-            assert!(status.success(), "Armada's isolated known_hosts check failed");
+        const TEST: &str = "transport::tests::revoked_or_unreadable_host_keys_need_no_trust_decision";
+        let mut folder = None;
+        if olo_kit::lint::own_program_with(TEST, |child| {
+            let home = folder.insert(crate::test_dir::TestDir::new("host-policy"));
+            child.env_clear().current_dir(&**home).env("HOME", &**home).env("TMPDIR", &**home);
+        })
+        .is_some()
+        {
             return;
-        };
+        }
+        let home = std::env::current_dir().unwrap();
         let path = known_hosts_file();
         assert_eq!(path, home.join(".ssh/known_hosts"));
         std::fs::create_dir(path.parent().unwrap()).unwrap();

@@ -122,16 +122,10 @@ mod tests {
 
     #[test]
     fn dates_one_road_headings_under_us_time() {
-        const CASE: &str = "OLO_TEST_DAY_HEADINGS";
-        if std::env::var_os(CASE).is_none() {
-            let result = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "when::tests::dates_one_road_headings_under_us_time", "--nocapture"])
-                .env(CASE, "1")
-                .env("TZ", "UTC")
-                .env_remove("LC_ALL")
-                .env("LC_TIME", "en_US.UTF-8")
-                .output()
-                .unwrap();
+        const TEST: &str = "when::tests::dates_one_road_headings_under_us_time";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_DAY_HEADINGS", test: TEST, args: &["--exact", TEST, "--nocapture"] };
+        if !invocation.is_child() {
+            let result = invocation.prepare(&mut std::process::Command::new(std::env::current_exe().unwrap())).env("TZ", "UTC").env_remove("LC_ALL").env("LC_TIME", "en_US.UTF-8").output().unwrap();
             assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"), "{result:?}");
             return;
         }
@@ -171,10 +165,12 @@ mod tests {
         // The catalog and time zone belong to the process. Keep the
         // other kit tests in their original language.
         const CASE: &str = "OLO_TEST_WHEN_LANGUAGE";
-        let Ok(lang) = std::env::var(CASE) else {
+        const TEST: &str = "when::tests::dates_use_the_catalog_and_the_selected_clock";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_WHEN_PARENT", test: TEST, args: &["--exact", TEST, "--nocapture"] };
+        if !invocation.is_child() {
             for lang in ["en", "en_GB", "de", "ja", "ko", "zh-Hans"] {
-                let result = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", "when::tests::dates_use_the_catalog_and_the_selected_clock", "--nocapture"])
+                let result = invocation
+                    .prepare(&mut std::process::Command::new(std::env::current_exe().unwrap()))
                     .env(CASE, lang)
                     .env("TZ", "UTC")
                     .env_remove("LC_ALL")
@@ -184,7 +180,8 @@ mod tests {
                 assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"), "{lang}: {result:?}");
             }
             return;
-        };
+        }
+        let lang = std::env::var(CASE).unwrap();
         crate::words::set(if lang == "en_GB" { "en" } else { &lang });
         let at = |y, m, d, hour| chrono::Utc.with_ymd_and_hms(y, m, d, hour, 21, 9).unwrap().timestamp();
         let friday = at(2026, 12, 18, 15);

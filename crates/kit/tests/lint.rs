@@ -34,6 +34,8 @@
 
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
 
 use olo_kit::{
     Child, Cx, Element, ParentElement as _, Styled as _, View, WindowOptions, div,
@@ -2826,19 +2828,13 @@ impl View for TakesFiles {
 /// own: that folder, there, where the test goes on; none here, once that run has passed (the
 /// folder removed).
 fn in_a_home_of_its_own(name: &str) -> Option<std::path::PathBuf> {
-    const CHILD_HOME: &str = "OLO_KIT_TEST_HOME";
-    if let Some(home) = std::env::var_os(CHILD_HOME) {
-        return Some(home.into());
+    let invocation = test_invocation::Invocation { marker: "OLO_KIT_TEST_HOME", test: name, args: &[name, "--exact", "--nocapture", "--test-threads", "1"] };
+    if invocation.is_child() {
+        return Some(std::env::var_os("HOME").unwrap().into());
     }
     let scratch = test_dir::new("kit-");
     let home = scratch.path();
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([name, "--exact", "--nocapture", "--test-threads", "1"])
-        .env(CHILD_HOME, home)
-        .env("HOME", home)
-        .env("XDG_CACHE_HOME", home.join("cache"))
-        .output()
-        .unwrap();
+    let out = invocation.prepare(&mut std::process::Command::new(std::env::current_exe().unwrap())).env("HOME", home).env("XDG_CACHE_HOME", home.join("cache")).output().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && said.contains("1 passed"), "{name}, in a home of its own:\n{said}");
     None

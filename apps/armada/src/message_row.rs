@@ -2412,7 +2412,7 @@ mod tests {
     /// third (407 pt content) the pair shows with no overlap or crowding.
     #[test]
     fn history_buttons_give_way_at_least_width_in_en_de_and_ru() {
-        use crate::projects::test_host::{alone_in, drawn_at};
+        use crate::projects::test_host::{alone_in_each, drawn_at};
         let check = |lang: &str| {
             let _lint = olo_kit::lint::Lint::new();
             let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
@@ -2466,14 +2466,10 @@ mod tests {
             assert!(f.width >= 80.0, "{lang}: field too narrow at vertical third ({})", f.width);
             window.close();
         };
-        if std::env::var("OLO_ARMADA_TEST_ALONE").is_ok() {
-            let lang = std::env::var("OLO_LANGUAGE").unwrap_or_else(|_| "en".into());
+        if let Some(lang) = alone_in_each(&["de", "ru"], "message_row::tests::history_buttons_give_way_at_least_width_in_en_de_and_ru") {
             check(&lang);
             return;
         }
         check("en");
-        for lang in ["de", "ru"] {
-            assert!(!alone_in(lang, "message_row::tests::history_buttons_give_way_at_least_width_in_en_de_and_ru"));
-        }
     }
 }

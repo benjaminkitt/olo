@@ -1153,16 +1153,7 @@ mod tests {
     /// pressed.)
     #[test]
     fn a_kinds_own_words_are_the_persons_language_and_its_data_never_is() {
-        const CASE: &str = "OLO_ARMADA_TEST_KIND_WORDS_IN_GERMAN";
-        if std::env::var_os(CASE).is_none() {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "pins::blocks::tests::a_kinds_own_words_are_the_persons_language_and_its_data_never_is", "--nocapture", "--test-threads", "1"])
-                .env(CASE, "1")
-                .env("OLO_LANGUAGE", "de")
-                .output()
-                .unwrap();
-            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            assert!(out.status.success() && said.contains("1 passed"), "in German: {said}");
+        if !crate::projects::test_host::alone_in("de", "pins::blocks::tests::a_kinds_own_words_are_the_persons_language_and_its_data_never_is") {
             return;
         }
         let _lint = olo_kit::lint::Lint::new();

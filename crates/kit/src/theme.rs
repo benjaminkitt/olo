@@ -119,8 +119,16 @@ fn apply_usable(areas: Vec<UsableArea>) {
 // A cold palette can set the language for the whole test process. Only
 // tests with private servers should read desktop settings or OLO_LANGUAGE.
 #[cfg(test)]
+static TEST_SERVER: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+#[cfg(test)]
+pub(crate) fn enable_test_server() {
+    TEST_SERVER.set(()).unwrap();
+}
+
+#[cfg(test)]
 fn has_test_server() -> bool {
-    std::env::var_os("OLO_TEST_THEME_WATCH").is_some() || std::env::var_os("OLO_TEST_GLANCE_CLOCK").is_some()
+    TEST_SERVER.get().is_some()
 }
 
 fn desktop_settings() -> Option<Settings> {
@@ -416,17 +424,23 @@ mod tests {
     const TEST_GUARD: Duration = Duration::from_secs(30);
 
     fn in_private_session(cases: &[&str], body: impl FnOnce(&str, PathBuf)) {
-        in_session("OLO_TEST_THEME_WATCH", cases, &[], body);
+        in_session("OLO_TEST_THEME_WATCH", cases, &[], |case, socket| {
+            enable_test_server();
+            body(case, socket);
+        });
     }
 
     fn in_session(marker: &str, cases: &[&str], environment: &[(&str, &str)], body: impl FnOnce(&str, PathBuf)) {
-        let Ok(case) = std::env::var(marker) else {
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_THEME_PARENT", test, args: &["--exact", test, "--nocapture"] };
+        if !invocation.is_child() {
             for case in cases {
                 let dir = tempfile::tempdir().unwrap();
-                let output = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+                let output = invocation
+                    .prepare(cmd.env_clear())
                     .current_dir(dir.path())
-                    .env_clear()
                     .envs(environment.iter().copied())
                     .env(marker, case)
                     .env("HOME", dir.path())
@@ -440,7 +454,8 @@ mod tests {
                 assert!(output.status.success() && report.contains("test result: ok. 1 passed;"), "{case}: {report}{}", String::from_utf8_lossy(&output.stderr));
             }
             return;
-        };
+        }
+        let case = std::env::var(marker).unwrap();
         std::thread::spawn(|| {
             std::thread::sleep(TEST_GUARD);
             std::process::exit(2);
@@ -520,7 +535,7 @@ mod tests {
 
     #[test]
     fn kit_tests_ignore_the_desktop_they_inherit() {
-        let german = [("OLO_LANGUAGE", "de"), ("LC_ALL", "de_DE.UTF-8")];
+        let german = [("OLO_LANGUAGE", "de"), ("LC_ALL", "de_DE.UTF-8"), ("OLO_TEST_THEME_WATCH", "stale"), ("OLO_TEST_GLANCE_CLOCK", "stale")];
         in_session("OLO_TEST_INHERITED_DESKTOP", &["German desktop"], &german, |_, socket| {
             let listener = UnixListener::bind(&socket).unwrap();
             let server = std::thread::spawn(move || {

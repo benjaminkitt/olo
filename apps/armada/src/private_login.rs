@@ -341,18 +341,24 @@ fn private_bytes_never_go_with_a_window_on_move_or_reload() {
     const HANG_GUARD: Duration = Duration::from_secs(75);
     // TerminalView reads the dump setting once per process.
     #[cfg(debug_assertions)]
-    if std::env::var_os("ARMADA_TEST_LOGIN_DUMP").is_none() {
+    const TEST: &str = "private_login::private_bytes_never_go_with_a_window_on_move_or_reload";
+    #[cfg(debug_assertions)]
+    let invocation = crate::test_invocation::Invocation { marker: "ARMADA_TEST_LOGIN_DUMP", test: TEST, args: &["--exact", TEST] };
+    #[cfg(debug_assertions)]
+    if !invocation.is_child() {
         use tokio::io::AsyncReadExt as _;
-        const TEST: &str = "private_login::private_bytes_never_go_with_a_window_on_move_or_reload";
         let home = crate::test_dir::TestDir::new("login");
         let dump = home.join("screen.json");
         let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
-        command.args(["--exact", TEST])
-            .env_clear().current_dir(&*home)
-            .env("HOME", &*home).env("TMPDIR", &*home)
-            .env("CODEX_HOME", home.join("codex")).env("CLAUDE_CONFIG_DIR", home.join("claude"))
+        invocation.prepare(command.as_std_mut().env_clear());
+        command
+            .current_dir(&*home)
+            .env("HOME", &*home)
+            .env("TMPDIR", &*home)
+            .env("CODEX_HOME", home.join("codex"))
+            .env("CLAUDE_CONFIG_DIR", home.join("claude"))
             .env("XDG_RUNTIME_DIR", &*home)
-            .env("ARMADA_TEST_LOGIN_DUMP", "1").env("OLO_ARMADA_TERM_DUMP", &dump)
+            .env("OLO_ARMADA_TERM_DUMP", &dump)
             .stdout(std::process::Stdio::piped());
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         runtime.block_on(async {
