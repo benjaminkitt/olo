@@ -1118,6 +1118,62 @@ impl EcStorm {
     }
 }
 
+/// Terminal's shells belong to olo-termd. The window's PID alone
+/// can't tell Supervisor which shell has the keyboard.
+#[derive(Serialize, Deserialize)]
+pub struct TerminalTab {
+    display: String,
+    terminal: (i32, u64),
+    shell: (i32, u64),
+}
+
+impl TerminalTab {
+    fn path() -> std::io::Result<(String, std::path::PathBuf)> {
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = crate::runtime::dir();
+        let meta = std::fs::symlink_metadata(&dir)?;
+        let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
+        let name = olo_xdg::display_name();
+        if name.is_empty() || !meta.is_dir() || meta.uid() != rustix::process::getuid().as_raw() || meta.mode() & 0o077 != 0 {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Ok((display, dir.join(format!("olo-terminal-tab-{name}.json"))))
+    }
+
+    /// Publish a tab change from Terminal's worker. A shell that exited
+    /// before the worker got here leaves no selection.
+    pub fn publish(shell: Option<i32>) -> std::io::Result<()> {
+        let (display, path) = Self::path()?;
+        let pid = std::process::id() as i32;
+        let identity = |pid| crate::program::started(pid).ok().flatten().map(|start| (pid, start));
+        if let (Some(terminal), Some(shell)) = (identity(pid), shell.and_then(identity)) {
+            let tab = Self { display, terminal, shell };
+            return olo_xdg::replace_file(&path, &serde_json::to_vec(&tab)?);
+        }
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    }
+
+    /// Only a live Terminal and its original shell on this display count.
+    pub fn shell_for(pid: i32, start: u64) -> Option<(i32, u64)> {
+        use std::{
+            io::Read as _,
+            os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
+        };
+        let (display, path) = Self::path().ok()?;
+        let file = std::fs::File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.uid() != rustix::process::getuid().as_raw() || meta.len() > 1024 {
+            return None;
+        }
+        let tab: Self = serde_json::from_reader(file.take(1024)).ok()?;
+        let alive = |(pid, start)| crate::program::started(pid).ok() == Some(Some(start));
+        (tab.display == display && tab.terminal == (pid, start) && alive(tab.terminal) && alive(tab.shell)).then_some(tab.shell)
+    }
+}
+
 impl SupervisorState {
     pub fn path() -> std::path::PathBuf {
         crate::runtime::dir().join("olo-supervisor.json")

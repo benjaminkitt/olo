@@ -574,6 +574,8 @@ pub(crate) struct TermWin {
     titled: Option<Instant>,
     title_due: bool,
     focused: bool,
+    /// A new window assumes focus until the kit first tells us.
+    focus_known: bool,
     /// Its tabs' groups (`Tab::group`): each one's tabs side by side,
     /// in the order they first come (`tidy`).
     groups: Vec<Group>,
@@ -609,6 +611,7 @@ impl TermWin {
             titled: None,
             title_due: false,
             focused: true,
+            focus_known: false,
             groups,
             tiled: false,
             tile_groups: Vec::new(),
@@ -794,9 +797,10 @@ impl TermWin {
     }
 
     fn set_focused(&mut self, focused: bool) {
-        if focused == self.focused {
+        if self.focus_known && focused == self.focused {
             return;
         }
+        self.focus_known = true;
         if focused {
             self.tab().report_focus(true);
         } else {
@@ -1986,6 +1990,9 @@ impl Terminal {
         t.leave_active_tab();
         t.tabs.push(tab);
         t.active = t.tabs.len() - 1;
+        if t.focused {
+            t.tab().report_focus(true);
+        }
         self.auto_group(cx, to);
         cx.redraw(to);
         cx.activate(to);
@@ -3994,6 +4001,7 @@ fn main() {
         // started a Terminal of its own, and agents' titles never arrived
         // ("Terminal isn't answering").
         instance::listen(APP_ID, olo_kit::proxy());
+        session::report_selection();
         sudo::listen(olo_kit::proxy());
         let proxy = olo_kit::proxy();
         let look = olo_kit::theme::palette();

@@ -61,7 +61,16 @@ pub const DELEGATE_CONF_TEXT: &str = "# Olo: its login divides a login session i
 /// The group a process is in, as the kernel says it (`/proc/PID/cgroup`,
 /// the one hierarchy's line): a path from the mount, "/user.slice/…".
 pub fn of(pid: u32) -> Option<String> {
-    parse(&fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?).map(str::to_owned)
+    read_group(pid).ok().flatten()
+}
+
+/// Read the process's group. A failed read leaves its membership unknown.
+pub fn read_group(pid: u32) -> std::io::Result<Option<String>> {
+    match fs::read_to_string(format!("/proc/{pid}/cgroup")) {
+        Ok(text) => Ok(parse(&text).map(str::to_owned)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// This process's group.

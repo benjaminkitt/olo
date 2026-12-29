@@ -2210,6 +2210,56 @@ mod tests {
     }
 
     #[test]
+    fn terminal_tells_supervisor_which_tab_has_the_keyboard() {
+        use olo_protocol::{performance::TerminalTab, program::started};
+        use std::{
+            os::unix::fs::PermissionsExt as _,
+            process::{Command, Stdio},
+        };
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        if olo_kit::lint::own_program_with("view::tests::terminal_tells_supervisor_which_tab_has_the_keyboard", |child| {
+            child.env("XDG_RUNTIME_DIR", dir.path()).env("WAYLAND_DISPLAY", "test-terminal");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let runtime = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
+        crate::session::report_selection();
+        let (changed, heard) = mpsc::channel();
+        let _watch = olo_kit::watch::watch([runtime], move |_| {
+            let _ = changed.send(());
+        })
+        .unwrap();
+        let me = std::process::id() as i32;
+        let start = started(me).unwrap().unwrap();
+        let mut shell = Command::new("/usr/bin/cat").stdin(Stdio::piped()).spawn().unwrap();
+        let other = shell.id() as i32;
+        let link = Link::test_offline();
+        let tabs = [me, other].map(|pid| {
+            let (session, _) = mouse_link_session_on(&link);
+            session.shared.pid.store(pid, Ordering::Relaxed);
+            Tab::new(session)
+        });
+        let mut window = TermWin::new(tabs.into(), 0, None, Vec::new());
+        let visible = |wanted| {
+            let end = std::time::Instant::now() + Duration::from_secs(3);
+            while TerminalTab::shell_for(me, start).map(|(pid, _)| pid) != wanted {
+                heard.recv_timeout(end.saturating_duration_since(std::time::Instant::now())).expect("waiting for Terminal's selected tab");
+            }
+        };
+        window.set_focused(true);
+        visible(Some(me));
+        window.select(1);
+        visible(Some(other));
+        window.set_focused(false);
+        visible(None);
+        drop(shell.stdin.take());
+        assert!(shell.wait().unwrap().success());
+    }
+
+    #[test]
     fn terminal_switching_tabs_releases_the_pressed_button_in_the_original_shell() {
         let (link, input) = Link::test_recording();
         let (a, drawn) = mouse_link_session_on(&link);

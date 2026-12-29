@@ -49,6 +49,45 @@ pub enum TermEvent {
 /// An event from shell `.0` (its id: tabs move between windows).
 pub struct Message(pub u64, pub TermEvent);
 
+/// The shell can attach after its tab gets the keyboard. Match changes
+/// by tab so a late focus loss from another window can't clear this one.
+enum TabChange {
+    Focused,
+    Left,
+    Attached,
+}
+
+type TabEvent = (std::sync::Weak<io::Shared>, TabChange);
+static SELECTION: OnceLock<mpsc::Sender<TabEvent>> = OnceLock::new();
+
+pub(crate) fn report_selection() {
+    let (tx, rx) = mpsc::channel::<TabEvent>();
+    let worker = std::thread::Builder::new().name("terminal selection".into()).spawn(move || {
+        let mut current = std::sync::Weak::<io::Shared>::new();
+        for (tab, change) in rx {
+            match change {
+                TabChange::Focused => current = tab,
+                _ if !current.ptr_eq(&tab) => continue,
+                TabChange::Left => current = std::sync::Weak::new(),
+                TabChange::Attached => {}
+            }
+            let shell = current.upgrade().and_then(|tab| tab.shell());
+            if let Err(e) = olo_protocol::performance::TerminalTab::publish(shell) {
+                tracing::warn!("Terminal couldn't report its selected shell to Supervisor: {e}");
+            }
+        }
+    });
+    if worker.is_ok() {
+        let _ = SELECTION.set(tx);
+    }
+}
+
+fn selected(tab: &Arc<io::Shared>, change: TabChange) {
+    if let Some(tx) = SELECTION.get() {
+        let _ = tx.send((Arc::downgrade(tab), change));
+    }
+}
+
 /// Terminal looks at the tabs' titles again soon (`retitle_soon`): a
 /// shell printing needn't ask (12 times a second for an agent's spinner,
 /// each a wake of Terminal's own thread for nothing).
@@ -463,6 +502,7 @@ impl Session {
     }
 
     pub fn report_focus(&self, focused: bool) {
+        selected(&self.shared, if focused { TabChange::Focused } else { TabChange::Left });
         self.edit_grid(GridEdit::Focus(focused));
         if self.input_mode().contains(TermMode::FOCUS_IN_OUT) {
             self.write(if focused { b"\x1b[I".to_vec() } else { b"\x1b[O".to_vec() });
@@ -729,6 +769,7 @@ impl Source {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        selected(&self.shared, TabChange::Left);
         // The shell stays with olo-termd unless `hang_up` said otherwise.
         self.link.forget(self.id);
     }
@@ -774,6 +815,7 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                 match chunk {
                     Chunk::Attached { pid, pty, replay } => {
                         shared.pid.store(pid, Ordering::Relaxed);
+                        selected(&source.shared, TabChange::Attached);
                         *shared.pty.lock().unwrap() = pty;
                         *shared.images.lock().unwrap() = Default::default();
                         // (What it says of where it is, said again by
