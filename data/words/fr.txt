@@ -32313,8 +32313,8 @@ Browser et Ladybird se mettent à jour ensemble.
 Browser and services
 Browser et services
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser vous demande où enregistrer chaque fichier. Le sélecteur s’ouvre dans votre dossier Téléchargements.
+Browser saves downloads in your Downloads folder.
+Browser enregistre les fichiers téléchargés dans votre dossier Téléchargements.
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 Pour déplacer Browser, fermez ses fenêtres privées et celles des autres profils.
@@ -32483,6 +32483,12 @@ Fermez un autre onglet pour libérer de la mémoire, puis rechargez cette page.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 Fermer « {} » ? Vous risquez de perdre les modifications non enregistrées. Les autres onglets utilisant le même processus resteront ouverts.
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+Une autre instance de Browser utilise ce profil. Fermez-la, puis rechargez la page.
+
+Closing this window will stop this profile’s unfinished downloads.
+Si vous fermez cette fenêtre, les téléchargements en cours pour ce profil s’arrêteront.
 
 Closing Browser now will stop unfinished downloads.
 Si vous fermez Browser maintenant, les téléchargements en cours s’arrêteront.
@@ -32742,8 +32748,8 @@ Nouvelle fenêtre privée
 No bookmarks yet.
 Aucun signet pour le moment.
 
-No downloads yet.
-Aucun téléchargement pour le moment.
+No downloads to show.
+Aucun téléchargement à afficher.
 
 No matching passkey was found.
 Aucune clé d’accès correspondante.

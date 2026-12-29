@@ -76,9 +76,15 @@ fn next_id() -> u64 {
 }
 
 enum Open {
-    New(Vec<String>, Option<olo_browser_engine::Verification>),
+    New { urls: Vec<String>, check: Option<olo_browser_engine::Verification>, refused_file: bool },
     Restore(Window),
     Moved(Box<Tab>),
+}
+
+impl Open {
+    fn pages(urls: Vec<String>) -> Self {
+        Self::New { urls, check: None, refused_file: false }
+    }
 }
 
 enum AppEvent {
@@ -203,7 +209,7 @@ impl Application {
             }
             AppEvent::Private(folder) => {
                 let profile = self.profile(folder, true);
-                self.open(profile, Open::New(Vec::new(), None));
+                self.open(profile, Open::pages(Vec::new()));
             }
             AppEvent::Tasks(profile) => {
                 if let Some(manager) = self.managers.get(&profile.number).filter(|m| m.is_open()) {
@@ -351,6 +357,7 @@ struct Browser {
 
 impl Browser {
     fn new(id: u64, profile: Arc<Profile>, open: Open, cx: &mut Cx<Self>) -> Self {
+        let refused_file = matches!(&open, Open::New { refused_file: true, .. });
         let (mut tabs, selected) = match open {
             Open::Restore(window) => {
                 if let Some(store) = &profile.store {
@@ -370,7 +377,7 @@ impl Browser {
                 tab.visible_frame = false;
                 (vec![*tab], 0)
             }
-            Open::New(urls, mut check) => {
+            Open::New { urls, mut check, .. } => {
                 let mut tabs = Vec::new();
                 for url in urls.into_iter().take(512) {
                     let mut tab = Tab::blank(profile.number, id);
@@ -475,7 +482,7 @@ impl Browser {
             suggestion: 0,
             scroll: Default::default(),
             failure_scroll: Default::default(),
-            status: String::new(),
+            status: if refused_file { tr("Browser opens only HTML files from this computer.").to_owned() } else { String::new() },
             site_alert: None,
             checking: None,
             library,
@@ -776,8 +783,9 @@ impl View for Browser {
             Msg::InspectorReload(id, run, view, session) => {
                 if let Some(tab) = self.tabs.iter().find(|tab| tab.id == id && tab.on(run) && tab.view == view && tab.inspector.as_ref().is_some_and(|inspector| inspector.session == session))
                     && tab.can_reload_live()
+                    && let Some(action) = tab.reload_command(false)
                 {
-                    let _ = tab.post(&self.profile, next_id(), Action::Reload { bypass: false });
+                    let _ = tab.post(&self.profile, next_id(), action);
                 }
             }
             Msg::InspectorClosed(session) => {
@@ -1082,7 +1090,7 @@ fn run() -> std::io::Result<()> {
     // Start Page reads no engine files. A named profile acquires its
     // format marker under the engine worker's lease.
     if let [start] = starts.as_mut_slice()
-        && let Open::New(urls, check) = &mut start.open
+        && let Open::New { urls, check, .. } = &mut start.open
         && !urls.is_empty()
         && let Ok(root) = profile::engine_directory()
     {

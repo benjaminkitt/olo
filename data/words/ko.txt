@@ -31996,8 +31996,8 @@ Browser와 Ladybird는 함께 업데이트됩니다.
 Browser and services
 Browser 및 서비스
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser는 파일마다 저장할 위치를 묻습니다. 파일 패널은 다운로드 폴더에서 열립니다.
+Browser saves downloads in your Downloads folder.
+Browser는 다운로드한 파일을 다운로드 폴더에 저장합니다.
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 비공개 창과 다른 프로필의 창을 닫으면 Browser를 이동할 수 있습니다.
@@ -32166,6 +32166,12 @@ Close another tab to free memory, then reload this page.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 “{}” 탭을 닫을까요? 저장하지 않은 작업을 잃을 수 있습니다. 같은 프로세스를 쓰는 다른 탭은 계속 열려 있습니다.
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+다른 Browser에서 이 프로필을 사용하고 있습니다. 해당 Browser를 종료한 다음 페이지를 다시 로드하세요.
+
+Closing this window will stop this profile’s unfinished downloads.
+이 창을 닫으면 이 프로필에서 완료되지 않은 다운로드가 중단됩니다.
 
 Closing Browser now will stop unfinished downloads.
 지금 Browser를 닫으면 진행 중인 다운로드가 중지됩니다.
@@ -32425,8 +32431,8 @@ New Private Window
 No bookmarks yet.
 아직 북마크가 없습니다.
 
-No downloads yet.
-아직 다운로드한 파일이 없습니다.
+No downloads to show.
+표시할 다운로드가 없습니다.
 
 No matching passkey was found.
 일치하는 패스키가 없습니다.

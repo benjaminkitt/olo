@@ -31996,8 +31996,8 @@ Browser と Ladybird は一緒に更新されます。
 Browser and services
 Browser とサービス
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser はファイルごとに保存先を確認します。ファイルパネルには最初に「ダウンロード」フォルダーが表示されます。
+Browser saves downloads in your Downloads folder.
+Browser はダウンロードしたファイルを「ダウンロード」フォルダに保存します。
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 プライベートウィンドウと他のプロファイルのウィンドウを閉じると、Browser を移動できます。
@@ -32166,6 +32166,12 @@ Close another tab to free memory, then reload this page.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 「{}」を閉じますか？未保存の作業内容が失われることがあります。プロセスを共有する他のタブは開いたままです。
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+別の Browser がこのプロファイルを使用しています。そちらを終了してからページを再読み込みしてください。
+
+Closing this window will stop this profile’s unfinished downloads.
+このウィンドウを閉じると、このプロファイルで完了していないダウンロードが停止します。
 
 Closing Browser now will stop unfinished downloads.
 今 Browser を閉じると、進行中のダウンロードが停止します。
@@ -32425,8 +32431,8 @@ New Private Window
 No bookmarks yet.
 ブックマークはまだありません。
 
-No downloads yet.
-ダウンロードはまだありません。
+No downloads to show.
+表示するダウンロードはありません。
 
 No matching passkey was found.
 一致するパスキーがありません。

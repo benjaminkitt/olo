@@ -109,8 +109,16 @@ impl Request {
     }
 
     fn start(self, folder: Folder, cwd: Option<&std::path::Path>) -> Start {
-        let urls = self.addresses.iter().filter_map(|arg| session::launch_address(arg, cwd)).collect();
-        Start { folder, private: self.private, open: Open::New(urls, None) }
+        let mut urls = Vec::new();
+        let mut refused_file = false;
+        for address in self.addresses {
+            if let Some(url) = session::launch_address(&address, cwd) {
+                urls.push(url);
+            } else if session::launch_file(&address) {
+                refused_file = true;
+            }
+        }
+        Start { folder, private: self.private, open: Open::New { urls, check: None, refused_file } }
     }
 }
 
@@ -127,7 +135,7 @@ pub fn initial(home: &Home) -> io::Result<Vec<Start>> {
                 Err(e) => eprintln!("Browser could not restore its windows. {e}"),
             }
         }
-        return Ok(vec![Start { folder: home.select(None)?, private: false, open: Open::New(Vec::new(), None) }]);
+        return Ok(vec![Start { folder: home.select(None)?, private: false, open: Open::pages(Vec::new()) }]);
     }
     if args == ["profiles", "list"] {
         println!("{}", serde_json::to_string(&home.list()?)?);
@@ -221,6 +229,19 @@ fn restore(text: &str, home: &Home, moving: bool) -> io::Result<Vec<Start>> {
         }
     }
     Ok(starts)
+}
+
+#[test]
+fn a_launch_with_an_unsupported_file_explains_the_refusal() {
+    let Some(opened) =
+        crate::window_test::open_with("launch::a_launch_with_an_unsupported_file_explains_the_refusal", |folder| Request::parse(&["/srv/notes.txt".into()]).unwrap().start(folder, None).open)
+    else {
+        return;
+    };
+    let names: Vec<_> = olo_kit::lint::drawn(&opened.window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter_map(|n| n.name).collect();
+    opened.close();
+    assert!(names.iter().any(|s| s == "Browser opens only HTML files from this computer."), "{names:?}");
+    assert!(!names.iter().any(|s| s.starts_with("Search ")), "{names:?}");
 }
 
 #[test]

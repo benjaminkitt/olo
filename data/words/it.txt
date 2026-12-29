@@ -32314,8 +32314,8 @@ Browser e Ladybird si aggiornano insieme.
 Browser and services
 Browser e servizi
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser chiede dove salvare ogni file. La finestra si apre nella cartella Download.
+Browser saves downloads in your Downloads folder.
+Browser salva i file scaricati nella cartella Download.
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 Per spostare Browser, chiudi le finestre private e quelle degli altri profili.
@@ -32484,6 +32484,12 @@ Chiudi un’altra scheda per liberare memoria, poi ricarica questa pagina.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 Chiudere “{}”? Potresti perdere le modifiche non salvate. Le altre schede che usano lo stesso processo resteranno aperte.
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+Un’altra istanza di Browser usa questo profilo. Chiudila, poi ricarica la pagina.
+
+Closing this window will stop this profile’s unfinished downloads.
+Se chiudi questa finestra, i download in corso per questo profilo si interromperanno.
 
 Closing Browser now will stop unfinished downloads.
 Se chiudi Browser adesso, i download in corso si interromperanno.
@@ -32743,8 +32749,8 @@ Nuova finestra privata
 No bookmarks yet.
 Nessun segnalibro.
 
-No downloads yet.
-Nessun download.
+No downloads to show.
+Nessun download da mostrare.
 
 No matching passkey was found.
 Nessuna passkey corrispondente.

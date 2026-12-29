@@ -32310,8 +32310,8 @@ Browser और Ladybird एक साथ अपडेट होते हैं�
 Browser and services
 Browser और सेवाएँ
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser पूछता है कि हर फ़ाइल कहाँ सहेजनी है। फ़ाइल पैनल आपके डाउनलोड फ़ोल्डर में खुलता है।
+Browser saves downloads in your Downloads folder.
+Browser डाउनलोड की गई फ़ाइलें आपके डाउनलोड फ़ोल्डर में सहेजता है।
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 Browser को ले जाने के लिए उसकी निजी विंडो और दूसरी प्रोफ़ाइलों की विंडो बंद करें।
@@ -32480,6 +32480,12 @@ Close another tab to free memory, then reload this page.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 “{}” बंद करें? जो काम आपने सहेजा नहीं है वह खो सकता है। इसी प्रक्रिया के दूसरे टैब खुले रहेंगे।
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+Browser की दूसरी प्रति इस प्रोफ़ाइल का उपयोग कर रही है। उसे बंद करके पेज फिर से लोड करें।
+
+Closing this window will stop this profile’s unfinished downloads.
+यह विंडो बंद करने पर इस प्रोफ़ाइल के अधूरे डाउनलोड रुक जाएँगे।
 
 Closing Browser now will stop unfinished downloads.
 अभी Browser बंद करने पर अधूरे डाउनलोड रुक जाएँगे।
@@ -32739,8 +32745,8 @@ New Private Window
 No bookmarks yet.
 अभी कोई बुकमार्क नहीं।
 
-No downloads yet.
-अभी तक कोई डाउनलोड नहीं।
+No downloads to show.
+दिखाने के लिए कोई डाउनलोड नहीं है।
 
 No matching passkey was found.
 कोई मेल खाती पासकी नहीं मिली।

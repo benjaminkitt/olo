@@ -10663,7 +10663,7 @@ Browser (Private)
 Browser Task Manager
 Browser and Ladybird update together.
 Browser and services
-Browser asks where to save each file. The file panel starts in your Downloads folder.
+Browser saves downloads in your Downloads folder.
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 Browser can be moved once its private windows are closed.
 Browser can be moved once the windows of its other profiles are closed.
@@ -10720,6 +10720,8 @@ Clipboard access
 Close Find
 Close another tab to free memory, then reload this page.
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+Closing this window will stop this profile’s unfinished downloads.
 Closing Browser now will stop unfinished downloads.
 Complete
 Compositor
@@ -10806,7 +10808,7 @@ More Cards…
 Mute Tab
 New Private Window
 No bookmarks yet.
-No downloads yet.
+No downloads to show.
 No matching passkey was found.
 No recent pages.
 No renderer

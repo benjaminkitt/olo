@@ -31996,8 +31996,8 @@ Browser 和 Ladybird 會一起更新。
 Browser and services
 Browser 和服務
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser 會詢問每個檔案的儲存位置。檔案面板預設會開啟下載項目檔案夾。
+Browser saves downloads in your Downloads folder.
+Browser 會將下載的檔案儲存在「下載項目」檔案夾中。
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 關閉私密視窗和其他設定檔的視窗後即可移動 Browser。
@@ -32166,6 +32166,12 @@ Close another tab to free memory, then reload this page.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 要關閉「{}」嗎？未儲存的變更可能會遺失。共用此程序的其他分頁會保持開啟。
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+另一個 Browser 執行個體正在使用此個人檔案。請先關閉該執行個體，再重新載入頁面。
+
+Closing this window will stop this profile’s unfinished downloads.
+關閉此視窗會停止這個個人檔案中尚未完成的下載。
 
 Closing Browser now will stop unfinished downloads.
 現在關閉 Browser 會停止尚未完成的下載。
@@ -32425,8 +32431,8 @@ New Private Window
 No bookmarks yet.
 還沒有書籤。
 
-No downloads yet.
-尚無下載項目。
+No downloads to show.
+沒有可顯示的下載項目。
 
 No matching passkey was found.
 找不到相符的通行密鑰。

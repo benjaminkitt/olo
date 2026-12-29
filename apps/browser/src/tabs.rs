@@ -252,6 +252,12 @@ impl Tab {
         if self.start_page() {
             return tr("Start Page").into();
         }
+        if self.url().starts_with("file:")
+            && (self.record.title.is_empty() || self.record.title == self.url())
+            && let Some(name) = crate::ui::filename(self.url())
+        {
+            return name;
+        }
         if !self.record.title.is_empty() {
             return clean_title(&self.record.title);
         }
@@ -288,9 +294,26 @@ impl Tab {
         profile.send(self.run, Some(self.id), self.view, request, action)
     }
 
+    pub fn activity(&self) -> &'static str {
+        match self.error {
+            Some(PageError::MemoryLimit) => tr("Out of memory"),
+            Some(_) => tr("Stopped"),
+            None => self.life.label(),
+        }
+    }
+
+    pub fn status(&self) -> Option<String> {
+        if self.error.is_some() {
+            return Some(self.activity().to_owned());
+        }
+        self.protect().map(|reason| format!("{} · {reason}", self.activity()))
+    }
+
     pub fn protect(&self) -> Option<&'static str> {
         if self.life == Life::Discarded {
             None
+        } else if self.error.is_some() {
+            Some(self.activity())
         } else if self.hidden.is_none() {
             Some(tr("Visible"))
         } else if self.record.keep_awake {
@@ -315,6 +338,8 @@ impl Tab {
             Some(tr("Unsaved changes"))
         } else if self.state.loading || self.view == 0 {
             Some(tr("Loading…"))
+        } else if self.record.address().is_none() && self.committed.starts_with("file:") {
+            Some(tr("On this computer"))
         } else if self.record.address().is_none() {
             Some(tr("Cannot restore this page"))
         } else {

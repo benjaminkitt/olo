@@ -32938,8 +32938,8 @@ Browser и Ladybird обновляются вместе.
 Browser and services
 Browser и службы
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser спрашивает, куда сохранить каждый файл. Сначала в окне выбора открывается папка загрузок.
+Browser saves downloads in your Downloads folder.
+Browser сохраняет скачанные файлы в папке «Загрузки».
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 Чтобы переместить Browser, закройте приватные окна и окна других профилей.
@@ -33108,6 +33108,12 @@ Close another tab to free memory, then reload this page.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 Закрыть вкладку «{}»? Несохранённые изменения могут пропасть. Другие вкладки в том же процессе останутся открыты.
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+Этот профиль используется в другой копии Browser. Закройте её и перезагрузите страницу.
+
+Closing this window will stop this profile’s unfinished downloads.
+При закрытии этого окна незавершённые загрузки в этом профиле остановятся.
 
 Closing Browser now will stop unfinished downloads.
 Если закрыть Browser сейчас, незавершённые загрузки остановятся.
@@ -33367,8 +33373,8 @@ New Private Window
 No bookmarks yet.
 Закладок пока нет.
 
-No downloads yet.
-Загрузок пока нет.
+No downloads to show.
+Нет загрузок для показа.
 
 No matching passkey was found.
 Подходящий ключ доступа не найден.

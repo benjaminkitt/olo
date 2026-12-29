@@ -65,6 +65,26 @@ pub fn dark_desktop() -> bool {
     OPTIONS.read().unwrap().dark
 }
 
+#[test]
+fn a_darkened_local_page_has_a_check_mark_without_a_site_to_edit() {
+    let Some(opened) = crate::window_test::open("preferences::a_darkened_local_page_has_a_check_mark_without_a_site_to_edit") else { return };
+    opened.commit("file:///srv/notes.html", "Notes");
+    for (dark, auto, expected) in [(true, true, true), (false, true, false), (true, false, false)] {
+        {
+            let mut settings = OPTIONS.write().unwrap();
+            settings.dark = dark;
+            settings.browser.auto_dark = Some(auto);
+        }
+        let mark = opened.with(|browser, _| {
+            let menu = browser.more_menu();
+            let item = menu.find_action("darken-site").unwrap();
+            (item.checked, item.enabled)
+        });
+        assert_eq!(mark, (expected, false));
+    }
+    opened.close();
+}
+
 pub fn page_theme(exceptions: Arc<Vec<String>>) -> PageTheme {
     let options = OPTIONS.read().unwrap();
     PageTheme { dark: options.dark, force_dark: options.dark && options.browser.auto_dark.unwrap_or(true), exceptions }

@@ -104,7 +104,8 @@ impl Question {
             Self::ClearSite(_) => tr("Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.").into(),
             Self::Forget { .. } => tr("Browser will remove your recent pages and history suggestions. Bookmarks will stay.").into(),
             Self::Chrome(url, _) => url[url::Position::BeforePath..].to_owned(),
-            Self::QuitDownloads(_) => tr("Closing Browser now will stop unfinished downloads.").into(),
+            Self::QuitDownloads(crate::closing::DownloadCheck::BeforeQuit(_)) => tr("Closing Browser now will stop unfinished downloads.").into(),
+            Self::QuitDownloads(crate::closing::DownloadCheck::LastWindow(_)) => tr("Closing this window will stop this profile’s unfinished downloads.").into(),
         }
     }
 

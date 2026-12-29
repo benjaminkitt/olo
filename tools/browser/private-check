@@ -372,7 +372,10 @@ def exercise(desk, server, destination):
         return hub_lasted
 
     def remains():
-        return [p.relative_to(runtime) for p in runtime.rglob("OloProfile")]
+        # A session can still contain a late startup.lock after removal
+        # has reached its profile marker.
+        root = runtime / f"olo-browser-private-{os.getuid()}"
+        return [p.relative_to(runtime) for p in root.iterdir()] if root.is_dir() else []
 
     def keep(burst):
         """Open a page that sets this round's cookie, and return Browser's PID."""
@@ -450,7 +453,7 @@ def exercise(desk, server, destination):
         pid = start(True, "")
         if reason == "close":
             desk.shot(destination / "journal.png")
-        if not remains():
+        if not any((runtime / item / "Profile/OloProfile").is_file() for item in remains()):
             raise RuntimeError("The private page did not create its temporary profile")
         end(pid, reason)
         if reason != "both" and remains():

@@ -67,7 +67,7 @@ impl Browser {
             }
             Change::AppOpenUrlInNewWindow { url, .. } => {
                 if let Some(url) = session::address(&url) {
-                    app(AppEvent::Open(self.profile.clone(), Open::New(vec![url.into()], None)));
+                    app(AppEvent::Open(self.profile.clone(), Open::pages(vec![url.into()])));
                 }
             }
             Change::AppDisplayErrorDialog { message } | Change::Error { message } => {
@@ -262,6 +262,9 @@ impl Browser {
         current.generation += 1;
         current.icon = None;
         current.committed = current.state.url.clone();
+        if current.committed.starts_with("file:") && current.state.title.is_empty() {
+            current.record.title.clear();
+        }
         current.adopting_view = false;
         current.sync_inspector_reload();
         current.login.navigate(&current.origin(), current.generation, cx);
@@ -387,8 +390,8 @@ impl Browser {
                 }
                 self.checkpoint();
             }
-            Change::ViewLinkHover { url } if active => self.status = session::clean_title(&url),
-            Change::ViewLinkUnhover if active => self.status.clear(),
+            Change::ViewLinkHover { url } if active && self.showing_page() => self.page.link = Some(session::clean_title(&url)),
+            Change::ViewLinkUnhover if active => self.page.link = None,
             Change::ViewReleaseInput { input_id } | Change::ViewFinishHandlingMouseEvent { input_id } | Change::ViewFinishHandlingKeyEvent { input_id } => {
                 // The hub can finish and then release the same input.
                 // Neither reply acknowledges a later key in the batch.
@@ -618,6 +621,34 @@ impl crate::Page {
 mod tests {
     use super::*;
     use crate::window_test;
+
+    #[test]
+    fn downloads_puts_away_the_link_preview_even_if_the_page_replies_late() {
+        const LINK: &str = "https://example.org/next";
+        let Some(opened) = window_test::open("events::tests::downloads_puts_away_the_link_preview_even_if_the_page_replies_late") else { return };
+        opened.commit("https://example.org/", "Ridge");
+        let hover = || {
+            opened.with(|browser, cx| {
+                let event = Event { id: Some(browser.tab().id), view: 7, change: Change::ViewLinkHover { url: LINK.into() } };
+                browser.event(3, event, cx);
+            })
+        };
+        let preview = || olo_kit::lint::drawn(&opened.window, |cx| olo_kit::review::drawn_lines(cx).iter().any(|(text, ..)| text == LINK));
+        hover();
+        assert!(preview());
+        opened.with(|browser, cx| {
+            browser.perform("downloads", cx);
+        });
+        let covering = preview();
+        hover();
+        let late = preview();
+        opened.with(|browser, cx| {
+            browser.perform("dismiss", cx);
+        });
+        let back = preview();
+        opened.close();
+        assert!(!covering && !late && !back, "covered {covering}, late {late}, back on the page {back}");
+    }
 
     #[test]
     fn a_finished_related_view_can_reload_and_go_back_on_adoption() {

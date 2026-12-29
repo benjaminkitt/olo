@@ -32309,8 +32309,8 @@ Browser en Ladybird worden samen bijgewerkt.
 Browser and services
 Browser en diensten
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser vraagt waar u elk bestand wilt bewaren. Het bestandsvenster opent in Downloads.
+Browser saves downloads in your Downloads folder.
+Browser bewaart gedownloade bestanden in uw map Downloads.
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 Sluit de privévensters en de vensters van de andere profielen om Browser te verplaatsen.
@@ -32479,6 +32479,12 @@ Sluit een ander tabblad om geheugen vrij te maken en laad deze pagina opnieuw.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 “{}” sluiten? U kunt niet-bewaard werk verliezen. Andere tabbladen die dit proces delen, blijven open.
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+Een ander exemplaar van Browser gebruikt dit profiel. Sluit dat exemplaar en laad de pagina opnieuw.
+
+Closing this window will stop this profile’s unfinished downloads.
+Als u dit venster sluit, stoppen de lopende downloads van dit profiel.
 
 Closing Browser now will stop unfinished downloads.
 Als u Browser nu sluit, stoppen lopende downloads.
@@ -32738,8 +32744,8 @@ Nieuw privévenster
 No bookmarks yet.
 Nog geen bladwijzers.
 
-No downloads yet.
-Nog geen downloads.
+No downloads to show.
+Geen downloads om weer te geven.
 
 No matching passkey was found.
 Geen passende passkey gevonden.

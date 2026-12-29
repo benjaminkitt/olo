@@ -48,11 +48,11 @@ impl DownloadCheck {
             };
             return (words::count(exit.approved.len() as u64, "1 file", "{n} files"), Some(outcome));
         }
-        let mut text = format!("{} · {}", words::count(count, "1 file", "{n} files"), files::format_size(received));
-        if let Some(size) = total.filter(|&size| size > 0) {
-            text.push_str(&format!(" / {}", files::format_size(size)));
-        }
-        (text, None)
+        let size = match total.filter(|&size| size > 0) {
+            Some(total) => files::format_progress(received.min(total), total),
+            None => files::format_size(received),
+        };
+        (format!("{} · {size}", words::count(count, "1 file", "{n} files")), None)
     }
 }
 

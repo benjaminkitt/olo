@@ -32309,8 +32309,8 @@ Browser und Ladybird werden zusammen aktualisiert.
 Browser and services
 Browser und Dienste
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser fragt bei jeder Datei nach dem Speicherort. Der Dateidialog öffnet zuerst Ihren Downloads-Ordner.
+Browser saves downloads in your Downloads folder.
+Browser speichert heruntergeladene Dateien im Ordner „Downloads“.
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 Browser lässt sich erst verschieben, wenn die privaten Fenster und die Fenster anderer Profile geschlossen sind.
@@ -32479,6 +32479,12 @@ Schließen Sie einen anderen Tab, um Speicher freizugeben, und laden Sie diese S
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 „{}“ schließen? Nicht gespeicherte Änderungen können verloren gehen. Andere Tabs im selben Prozess bleiben geöffnet.
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+Eine andere Instanz von Browser verwendet dieses Profil. Schließen Sie die andere Browser-Instanz und laden Sie die Seite neu.
+
+Closing this window will stop this profile’s unfinished downloads.
+Wenn Sie dieses Fenster schließen, werden die laufenden Downloads dieses Profils gestoppt.
 
 Closing Browser now will stop unfinished downloads.
 Wenn Sie Browser jetzt schließen, brechen die laufenden Downloads ab.
@@ -32738,8 +32744,8 @@ Neues privates Fenster
 No bookmarks yet.
 Noch keine Lesezeichen.
 
-No downloads yet.
-Noch keine Downloads.
+No downloads to show.
+Keine Downloads zum Anzeigen.
 
 No matching passkey was found.
 Kein passender Passkey gefunden.

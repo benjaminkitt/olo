@@ -16,6 +16,7 @@ pub struct Page {
     measured: Cell<Option<(u64, Viewport, f64)>>,
     window_size: Cell<Option<olo_kit::Size<Pixels>>>,
     pub redisplay: bool,
+    pub link: Option<String>,
     pub hz: f64,
     bounds: Cell<Bounds<Pixels>>,
     pressed: u8,
@@ -43,6 +44,7 @@ impl Page {
     }
 
     pub fn reset(&mut self) {
+        self.link = None;
         self.pressed = 0;
         self.preedit.clear();
         self.redisplay = false;
@@ -272,6 +274,9 @@ impl Browser {
     }
 
     pub fn cancel_input(&mut self, cx: &mut Cx<Self>) {
+        if self.page.link.take().is_some() {
+            cx.invalidate();
+        }
         if self.page.focus.is_focused(cx) {
             cx.set_ime_surrounding_text(None);
         }
