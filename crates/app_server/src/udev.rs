@@ -2337,6 +2337,28 @@ impl Unidentified {
     }
 }
 
+type MonitorFields = (Option<String>, Option<String>, Option<String>);
+
+// Use the same names at hotplug and when the EDID comes late. A missing
+// serial number doesn't replace the driver's make with the raw PNP id.
+fn monitor_identity(drm: Option<MonitorFields>, sysfs: impl FnOnce() -> Option<olo_system::edid::Edid>) -> Option<(String, String, String)> {
+    if let Some((Some(make), Some(model), Some(serial))) = drm {
+        return Some((make, model, serial));
+    }
+    let edid = sysfs();
+    if drm.is_none() && edid.is_none() {
+        return None;
+    }
+    let (mut make, mut model, mut serial) = drm.unwrap_or_default();
+    if let Some(edid) = edid {
+        make = make.or(Some(edid.maker));
+        model = model.or(edid.model);
+        serial = serial.or(edid.serial);
+    }
+    let unknown = || "Unknown".to_owned();
+    Some((make.unwrap_or_else(unknown), model.unwrap_or_else(unknown), serial.unwrap_or_else(unknown)))
+}
+
 struct BackendData {
     pending_outputs: PendingOutputs,
     surfaces: HashMap<crtc::Handle, SurfaceData>,
@@ -2386,6 +2408,10 @@ const LOOKS_AFTER_LEAVING: [Duration; 4] = [Duration::from_millis(1500), Duratio
 /// it is set up by its connector alone.
 const IDENTIFY_WAIT: Duration = Duration::from_secs(3);
 const IDENTIFY_INTERVAL: Duration = Duration::from_millis(100);
+
+fn next_identity_probe(elapsed: Duration) -> Option<Duration> {
+    (elapsed < IDENTIFY_WAIT).then(|| IDENTIFY_INTERVAL.min(IDENTIFY_WAIT - elapsed))
+}
 
 #[derive(Debug, thiserror::Error)]
 enum DeviceAddError {
@@ -2507,7 +2533,7 @@ fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet,
 
 #[derive(Default)]
 struct OutputSetup {
-    /// Desktop connectors whose setup started without publishing an output.
+    /// Connectors waiting for a CRTC or for a mode the driver accepts.
     awaiting_retry: std::collections::HashSet<connector::Handle>,
 }
 
@@ -2528,8 +2554,8 @@ impl OutputSetup {
     // connected. Keep the original deadline, then let a mode change
     // restart setup as it would after a rejected mode.
     fn probe_failed(&mut self, waits: &mut HashMap<connector::Handle, Instant>, handle: connector::Handle, elapsed: Duration) -> TimeoutAction {
-        if elapsed < IDENTIFY_WAIT {
-            return TimeoutAction::ToDuration(IDENTIFY_INTERVAL.min(IDENTIFY_WAIT - elapsed));
+        if let Some(delay) = next_identity_probe(elapsed) {
+            return TimeoutAction::ToDuration(delay);
         }
         waits.remove(&handle);
         self.awaiting_retry.insert(handle);
@@ -2546,6 +2572,10 @@ impl OutputSetup {
 
     fn scan_action(&mut self, change: ConnectorChange, connector: connector::Handle, crtc: Option<crtc::Handle>, modes: &[DrmMode]) -> Option<ConnectorAction> {
         match change {
+            ConnectorChange::Connected if crtc.is_none() => {
+                self.awaiting_retry.insert(connector);
+                None
+            }
             ConnectorChange::Connected => crtc.map(ConnectorAction::Connect),
             ConnectorChange::Disconnected => {
                 self.forget(connector);
@@ -2817,6 +2847,24 @@ fn prepare_output(
     Some((output, selected, native))
 }
 
+// The driver may reject a fallback mode before the EDID arrives. Only
+// an accepted mode gets to set the scale for a new monitor.
+fn initialize_at_scale<T, E>(
+    output: &Output,
+    settings: &mut olo_protocol::Settings,
+    rescue: Option<&mut crate::rescue::Rescue>,
+    keep: bool,
+    key: &str,
+    fitted: Option<f64>,
+    initialize: impl FnOnce() -> Result<T, E>,
+) -> Result<(T, bool), E> {
+    let initialized = initialize()?;
+    let changed = crate::desktop::settle_scale(settings, rescue, keep, key, &output.name(), fitted);
+    let scale = settings.display.scale_for(key, &output.name());
+    output.change_current_state(None, None, Some(smithay::output::Scale::Fractional(scale)), None);
+    Ok((initialized, changed))
+}
+
 /// The window layout and Wayland clients can both start using the
 /// output as soon as we publish it. Wait for the driver to accept it.
 fn initialize_and_publish<B: Backend + 'static, T, E>(
@@ -2986,9 +3034,8 @@ impl AnvilState<UdevData> {
         let drm = device.drm_output_manager.device();
         let shown = |name: &str| device.surfaces.values().map(|s| &s.output).find(|o| o.name() == name).cloned();
         let told = device.unidentified.told(shown, |handle, output| {
-            let who = display_info::for_connector(drm, handle)
-                .and_then(|i| Some((i.make()?, i.model()?, i.serial()?)))
-                .or_else(|| output.user_data().get::<crate::power::DrmConnector>()?.edid().map(|e| (e.maker, e.model.unwrap_or_default(), e.serial.unwrap_or_default())))?;
+            let info = display_info::for_connector(drm, handle).map(|i| (i.make(), i.model(), i.serial()));
+            let who = monitor_identity(info, || output.user_data().get::<crate::power::DrmConnector>()?.edid())?;
             // (The modes listed now. Those it was set up with may be the
             // kernel's own, for a monitor without an EDID.)
             Some((who, handle, drm.get_connector(handle, false).ok().map(|c| c.modes().to_vec())))
@@ -3115,13 +3162,16 @@ impl AnvilState<UdevData> {
         // after the wait but its connector lists that monitor's modes
         // (`seen_monitors`).
         let mut recalled = None;
-        let told = display_info.is_some() || edid.is_some();
+        let identity = monitor_identity(display_info.map(|i| (i.make(), i.model(), i.serial())), || edid);
+        let told = identity.is_some();
         if !told && !internal {
             let since = *device.identifying.entry(connector.handle()).or_insert_with(Instant::now);
-            if since.elapsed() < IDENTIFY_WAIT {
+            if let Some(delay) = next_identity_probe(since.elapsed()) {
                 let handle = connector.handle();
-                let _ = self.handle.insert_source(Timer::from_duration(IDENTIFY_INTERVAL), move |_, _, data| data.identify_again(node, handle, crtc, since));
-                return None;
+                match self.handle.insert_source(Timer::from_duration(delay), move |_, _, data| data.identify_again(node, handle, crtc, since)) {
+                    Ok(_) => return None,
+                    Err(err) => warn!(connector = output_name, "Couldn't schedule another EDID check: {err}"),
+                }
             }
             // Leases use bare connector names, which can also belong to
             // desktop monitors on other cards.
@@ -3141,14 +3191,9 @@ impl AnvilState<UdevData> {
         let drm_device = device.drm_output_manager.device();
         device.identifying.remove(&connector.handle());
 
-        let make = display_info.as_ref().and_then(|info| info.make()).or_else(|| edid.as_ref().map(|e| e.maker.clone())).unwrap_or_else(|| "Unknown".into());
-
-        let model = display_info.as_ref().and_then(|info| info.model()).or_else(|| edid.as_ref().and_then(|e| e.model.clone())).unwrap_or_else(|| "Unknown".into());
-
-        let serial_number = display_info.as_ref().and_then(|info| info.serial()).or_else(|| edid.as_ref().and_then(|e| e.serial.clone())).unwrap_or_else(|| "Unknown".into());
         // (No EDID: the monitor last seen on the connector, if it lists that
         // monitor's modes.)
-        let (make, model, serial_number) = recalled.clone().unwrap_or((make, model, serial_number));
+        let (make, model, serial_number) = recalled.clone().or(identity).unwrap_or_else(|| ("Unknown".into(), "Unknown".into(), "Unknown".into()));
 
         if non_desktop {
             info!("Connector {} is non-desktop, setting up for leasing", output_name);
@@ -3178,17 +3223,9 @@ impl AnvilState<UdevData> {
             let x = self.space.outputs().filter_map(|o| self.space.output_geometry(o)).map(|g| g.loc.x + g.size.w).max().unwrap_or(0);
             let position = (x, 0).into();
 
-            // A display Olo hasn't used before: the scale for its size (a
-            // 14" 1080p panel: 1.25×), kept in its settings
-            // (`AnvilState::settle_scale`). The GPU's device is held here,
-            // so the settings are saved and told once the loop is idle.
             let fitted = olo_protocol::fitted_scale((native.size.w, native.size.h), (phys_w as i32, phys_h as i32));
-            if crate::desktop::settle_scale(&mut self.settings, self.rescue.as_mut(), self.keeps_displays, &key, &output.name(), fitted) {
-                self.handle.insert_idle(|state| state.settings_changed());
-            }
-            let scale = self.settings.display.scale_for(&key, &output.name());
             let transform = crate::desktop::rotation_transform(self.settings.display.rotation_for(&key, &output.name()));
-            output.change_current_state(None, Some(transform), Some(smithay::output::Scale::Fractional(scale)), Some(position));
+            output.change_current_state(None, Some(transform), None, Some(position));
 
             output.user_data().insert_if_missing(|| UdevOutputId { crtc, device_id: node });
             output.user_data().insert_if_missing(|| port);
@@ -3261,19 +3298,21 @@ impl AnvilState<UdevData> {
             }
 
             let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
-            let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
+            let mut renderer = self.backend_data.gpus.single_renderer(&render_node).inspect_err(|err| warn!("Couldn't initialize a renderer on {render_node}: {err}")).ok()?;
             let initialized = initialize_and_publish::<UdevData, _, _>(&mut device.output_setup, handle, &self.display_handle, &mut self.space, &output, || {
-                device.drm_output_manager.lock().initialize_output::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(
-                    crtc,
-                    drm_mode,
-                    &[handle],
-                    &output,
-                    Some(planes),
-                    &mut renderer,
-                    &DrmOutputRenderElements::default(),
-                )
+                initialize_at_scale(&output, &mut self.settings, self.rescue.as_mut(), self.keeps_displays, &key, fitted, || {
+                    device.drm_output_manager.lock().initialize_output::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(
+                        crtc,
+                        drm_mode,
+                        &[handle],
+                        &output,
+                        Some(planes),
+                        &mut renderer,
+                        &DrmOutputRenderElements::default(),
+                    )
+                })
             });
-            let drm_output = match initialized {
+            let (drm_output, scale_changed) = match initialized {
                 Ok(drm_output) => drm_output,
                 Err(err) => {
                     warn!("Failed to initialize drm output: {}", err);
@@ -3281,6 +3320,9 @@ impl AnvilState<UdevData> {
                 }
             };
 
+            if scale_changed {
+                self.handle.insert_idle(|state| state.settings_changed());
+            }
             let disable_direct_scanout = std::env::var("ANVIL_DISABLE_DIRECT_SCANOUT").is_ok();
 
             let dmabuf_feedback = drm_output.with_compositor(|compositor| {
@@ -5222,6 +5264,60 @@ mod tests {
             assert!(info(&rig).modes.contains(&configured_mode(native.into()).mode.unwrap()));
             modes.committed(&output, active.into());
             assert!(rig.state.configure_output("DP-2", configured_mode(native.into())).is_err());
+        });
+    }
+
+    #[test]
+    fn a_monitor_without_a_serial_has_the_same_name_after_a_late_edid() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("udev::tests::a_monitor_without_a_serial_has_the_same_name_after_a_late_edid", || {
+            let mut rig = Rig::start();
+            let output = rig.attach_sized("DP-1", 1920, 1080);
+            let drm = (Some("PNP(AOC)".into()), Some("Panel".into()), None);
+            let sysfs = || Some(olo_system::edid::Edid { maker: "AOC".into(), model: Some("Panel".into()), serial: None });
+            let (make, model, serial) = super::monitor_identity(Some(drm), sysfs).unwrap();
+            rig.state.display_identified(&output, make, model, serial);
+            assert_eq!(crate::desktop::display_identity(&output), ("PNP(AOC)".into(), "Panel".into(), "Unknown".into()));
+            assert_eq!(crate::desktop::display_key(&output), "DP-1");
+        });
+    }
+
+    #[test]
+    fn a_display_waiting_for_a_crtc_can_use_the_one_its_sibling_frees() {
+        let connector = smithay::reexports::drm::control::from_u32(1).unwrap();
+        let crtc = smithay::reexports::drm::control::from_u32(2).unwrap();
+        let mut setup = super::OutputSetup::default();
+        let modes = test_modes();
+        assert_eq!(setup.scan_action(ConnectorChange::Connected, connector, None, &modes), None);
+        assert_eq!(setup.scan_action(ConnectorChange::ModesChanged, connector, Some(crtc), &modes), Some(ConnectorAction::Connect(crtc)));
+    }
+
+    #[test]
+    fn a_rejected_fallback_mode_cannot_set_a_new_monitors_scale() {
+        use crate::test_panels::{Rig, TestBackend, isolated};
+        isolated("udev::tests::a_rejected_fallback_mode_cannot_set_a_new_monitors_scale", || {
+            let mut rig = Rig::start();
+            let mut settings = olo_protocol::Settings::default();
+            let mut setup = super::OutputSetup::default();
+            let connector = smithay::reexports::drm::control::from_u32(1).unwrap();
+            let [fallback, native] = test_modes();
+            let name = "HDMI-A-1";
+            let mut physical = rig.panels[0].physical_properties();
+            physical.size = (309, 174).into();
+            for (mode, outcome) in [(fallback, Err("mode rejected")), (native, Ok(()))] {
+                let (output, _, preferred) = super::prepare_output(&mut setup, connector, name.into(), physical.clone(), &[mode], None, None).unwrap();
+                let fitted = olo_protocol::fitted_scale(preferred.size.into(), physical.size.into());
+                let result = super::initialize_and_publish::<TestBackend, _, _>(&mut setup, connector, &rig.state.display_handle, &mut rig.state.space, &output, || {
+                    super::initialize_at_scale(&output, &mut settings, None, false, name, fitted, || outcome)
+                });
+                assert_eq!(result.map(|(ready, _)| ready), outcome);
+                if outcome.is_err() {
+                    assert!(settings.display.config(name, name).is_none());
+                } else {
+                    assert_eq!(settings.display.scale_for(name, name), 1.25);
+                    assert_eq!(output.current_scale().fractional_scale(), 1.25);
+                }
+            }
         });
     }
 

@@ -104,11 +104,11 @@ where
     /// }
     /// ```
     pub fn scan_connectors(&mut self, drm: &impl ControlDevice) -> std::io::Result<DrmScanResult> {
-        let scan = self.connectors.scan(drm)?;
+        let mut scan = self.connectors.probe(drm, |handle| self.crtc_mapper.crtc_for_connector(&handle).is_none())?;
 
         let removed = scan
             .disconnected
-            .into_iter()
+            .drain(..)
             .map(|info| {
                 let crtc = self.crtc_mapper.crtc_for_connector(&info.handle());
                 (info, crtc)
@@ -116,6 +116,7 @@ where
             .collect();
 
         self.crtc_mapper.map(drm, self.connectors.connectors().values());
+        scan.newly_assigned(|handle| self.crtc_mapper.crtc_for_connector(&handle).is_some());
 
         let added = scan
             .connected
@@ -175,7 +176,7 @@ pub struct DrmScanResult {
     pub connected: Vec<DrmScanItem>,
     /// Connectors that got unplugged since last scan
     pub disconnected: Vec<DrmScanItem>,
-    /// Connectors whose mode list changed while staying connected
+    /// Connected displays with new modes or a newly assigned CRTC
     pub changed: Vec<DrmScanItem>,
 }
 
@@ -205,9 +206,9 @@ pub enum DrmScanEvent {
         /// Crtc that is no longer mapped to this connector
         crtc: Option<crtc::Handle>,
     },
-    /// The connector's mode list changed while staying connected
+    /// A connected display gained a CRTC or its mode list changed
     Changed {
-        /// Info about the connector whose modes changed
+        /// Info about the connector that changed
         connector: connector::Info,
         /// Crtc that is mapped to this connector
         crtc: Option<crtc::Handle>,

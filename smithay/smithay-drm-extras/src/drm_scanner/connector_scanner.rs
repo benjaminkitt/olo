@@ -32,73 +32,125 @@ impl ConnectorScanner {
 
     /// Should be called on every device changed event
     pub fn scan(&mut self, drm: &impl ControlDevice) -> std::io::Result<ConnectorScanResult> {
+        let scan = self.probe(drm, |_| false)?;
+        Ok(ConnectorScanResult { connected: scan.connected, disconnected: scan.disconnected, changed: scan.changed })
+    }
+
+    pub(super) fn probe(&mut self, drm: &impl ControlDevice, waiting: impl Fn(connector::Handle) -> bool) -> std::io::Result<Changes<connector::Info>> {
         let res_handles = drm.resource_handles()?;
-        let connector_handles = res_handles.connectors();
-
-        let mut added = Vec::new();
-        let mut removed = Vec::new();
-        let mut changed = Vec::new();
-
-        for conn in connector_handles
-            .iter()
-            .filter_map(|conn| drm.get_connector(*conn, true).ok())
-        {
-            let curr_state = conn.state();
-
-            use connector::State;
-            if let Some(old) = self.connectors.insert(conn.handle(), conn.clone()) {
-                match (old.state(), curr_state) {
-                    (State::Connected, State::Disconnected) => removed.push(conn),
-                    (State::Disconnected | State::Unknown, State::Connected) => added.push(conn),
-                    //
-                    // Emit Changed when the mode list changes while staying
-                    // connected. This covers the EDID race where the kernel
-                    // initially reports a connector as Connected with an
-                    // empty or fallback mode list (EDID not yet read) and a
-                    // later rescan finds the real modes populated.
-                    (State::Connected, State::Connected) => {
-                        if old.modes() != conn.modes() {
-                            changed.push(conn);
-                        }
-                    }
-                    (State::Disconnected, State::Disconnected) => {}
-                    //
-                    (State::Unknown, _) => {}
-                    (_, State::Unknown) => {}
-                }
-            } else if curr_state == State::Connected {
-                added.push(conn)
-            }
-        }
-
-        // Check for connectors that disappeared entirely (e.g., USB-C dock disconnected while
-        // suspended). These won't be in resource_handles() anymore, so handle them specially.
-        let connector_handles_set: HashSet<_> = connector_handles.iter().copied().collect();
-        let to_remove: Vec<_> = self
-            .connectors
-            .keys()
-            .filter(|handle| !connector_handles_set.contains(handle))
-            .copied()
-            .collect();
-
-        for handle in to_remove {
-            if let Some(info) = self.connectors.remove(&handle) {
-                if info.state() == connector::State::Connected {
-                    removed.push(info);
-                }
-            }
-        }
-
-        Ok(ConnectorScanResult {
-            connected: added,
-            disconnected: removed,
-            changed,
-        })
+        Ok(probe(&mut self.connectors, res_handles.connectors(), |handle| drm.get_connector(handle, true).ok(), connector::Info::state, |old, new| old.modes() == new.modes(), waiting))
     }
 
     /// Get map of all connectors, connected and disconnected ones.
     pub fn connectors(&self) -> &HashMap<connector::Handle, connector::Info> {
         &self.connectors
+    }
+}
+
+pub(super) struct Changes<C> {
+    pub(super) connected: Vec<C>,
+    pub(super) disconnected: Vec<C>,
+    pub(super) changed: Vec<C>,
+    waiting: Vec<(connector::Handle, C)>,
+}
+
+impl<C> Changes<C> {
+    // A sibling's removal can free a CRTC even when this display's
+    // modes stayed the same. A real mode change already has an event.
+    pub(super) fn newly_assigned(&mut self, assigned: impl Fn(connector::Handle) -> bool) {
+        self.changed.extend(self.waiting.drain(..).filter_map(|(handle, conn)| assigned(handle).then_some(conn)));
+    }
+}
+
+// Keep failed reads distinct from vanished connectors. The former are
+// still in the device's list and may answer on the next scan.
+fn probe<C: Clone>(
+    known: &mut HashMap<connector::Handle, C>,
+    handles: &[connector::Handle],
+    mut read: impl FnMut(connector::Handle) -> Option<C>,
+    state: impl Fn(&C) -> connector::State,
+    same_modes: impl Fn(&C, &C) -> bool,
+    waiting: impl Fn(connector::Handle) -> bool,
+) -> Changes<C> {
+    use connector::State;
+    let mut changes = Changes { connected: Vec::new(), disconnected: Vec::new(), changed: Vec::new(), waiting: Vec::new() };
+    for &handle in handles {
+        let Some(conn) = read(handle).or_else(|| known.get(&handle).cloned()) else { continue };
+        let old = known.insert(handle, conn.clone()).filter(|old| state(old) == State::Connected);
+        match (old, state(&conn)) {
+            // The mapper frees the old CRTC as soon as the kernel
+            // reports Unknown. Remove its output before reusing it.
+            (Some(_), State::Disconnected | State::Unknown) => changes.disconnected.push(conn),
+            (Some(old), State::Connected) => {
+                // A later scan can replace the kernel's fallback modes
+                // with the monitor's own once its EDID arrives.
+                if !same_modes(&old, &conn) {
+                    changes.changed.push(conn);
+                } else if waiting(handle) {
+                    changes.waiting.push((handle, conn));
+                }
+            }
+            (_, State::Connected) => changes.connected.push(conn),
+            _ => {}
+        }
+    }
+
+    let present: HashSet<_> = handles.iter().copied().collect();
+    known.retain(|handle, conn| {
+        if present.contains(handle) {
+            return true;
+        }
+        if state(conn) == State::Connected {
+            changes.disconnected.push(conn.clone());
+        }
+        false
+    });
+    changes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use drm::control::{
+        connector::State::{Connected, Disconnected, Unknown},
+        from_u32,
+    };
+
+    #[test]
+    fn an_unknown_connector_releases_its_display_once() {
+        let handle = from_u32(1).unwrap();
+        for gone in [false, true] {
+            let mut known = HashMap::new();
+            let mut scan = |handles: &[connector::Handle], reply| probe(&mut known, handles, |_| reply, |s| *s, |_, _| true, |_| false);
+            assert_eq!(scan(&[handle], Some(Connected)).connected, [Connected]);
+            assert!(scan(&[handle], None).disconnected.is_empty());
+            assert_eq!(scan(&[handle], Some(Unknown)).disconnected.len(), 1);
+            let removal = if gone { scan(&[], None) } else { scan(&[handle], Some(Disconnected)) };
+            assert!(removal.disconnected.is_empty());
+            assert_eq!(scan(&[handle], Some(Connected)).connected, [Connected]);
+        }
+    }
+
+    #[test]
+    fn a_sibling_can_take_a_freed_crtc_without_changing_modes() {
+        let [left, right] = [1, 2].map(|id| from_u32(id).unwrap());
+        let mut known = HashMap::from([(left, (Connected, 1)), (right, (Connected, 2))]);
+        for (released, mode) in [(false, 2), (true, 2), (true, 3)] {
+            let mut changes = probe(
+                &mut known,
+                &[left, right],
+                |handle| Some(if handle == left { (if released { Disconnected } else { Connected }, 1) } else { (Connected, mode) }),
+                |conn| conn.0,
+                |old, new| old.1 == new.1,
+                |handle| handle == right,
+            );
+            changes.newly_assigned(|handle| handle == right && released);
+            if released {
+                assert_eq!(changes.changed, [(Connected, mode)]);
+            } else {
+                assert!(changes.changed.is_empty());
+            }
+        }
     }
 }
 
