@@ -29,7 +29,7 @@ use olo_armada_proto::{DaemonStatus, Request, ResponseData};
 use olo_kit::menu::Menu;
 use olo_kit::search::{Facet, FilterBar, SearchEvent, SearchField, search_field};
 use olo_kit::widgets::{Button, Cell, Column, ColumnListView, ListModel, StringView};
-use olo_kit::{Cx, Element, FontWeight, IntoElement as _, Painter, ParentElement as _, SharedString, Styled as _, View as _, div, metrics as m, px, style, theme};
+use olo_kit::{Cx, Element, FontWeight, InteractiveElement as _, IntoElement as _, Painter, ParentElement as _, SharedString, Styled as _, View as _, div, metrics as m, px, style, theme};
 
 use crate::activity_marks::{self, Marks};
 use crate::arrivals::Arrival;
@@ -1738,6 +1738,7 @@ impl ArmadaApp {
         }
         pane.older = !self.status.as_ref().is_some_and(|s| s.activity);
         pane.total = page.total;
+        pane.unseen = page.unseen;
         if let Some(counts) = page.counts.take() {
             pane.counts = Some(counts);
         }
@@ -1759,7 +1760,6 @@ impl ArmadaApp {
             return;
         }
         pane.more = page.more;
-        pane.unseen = page.unseen;
         let was_listed = std::mem::replace(&mut pane.listed, true);
         if page.newest > pane.newest {
             // (A conversation may have grown: read again, the one in the preview shown till then.)
@@ -3031,11 +3031,6 @@ impl ArmadaApp {
         } else {
             table.into_element()
         };
-        // (Older ones asked for as the list's end comes into view.)
-        if rows > 0 && self.activity.more && !self.activity.asking && self.activity.list.at_end() {
-            self.activity_ask(true, cx);
-        }
-
         let chosen: Vec<ActivityItem> = self.activity_chosen().into_iter().cloned().collect();
         let middle = if show_split {
             let split = self.activity.split.clone();
@@ -3048,6 +3043,18 @@ impl ArmadaApp {
         let heading = div().flex().flex_col().w_full().flex_shrink_0().gap(px(m::TIGHT)).child(head).children(bar);
         let mut page =
             div().size_full().flex().flex_col().gap(px(m::STACK)).child(div().flex().flex_col().w_full().flex_shrink_0().gap(px(self.signing_gap(cx))).child(heading).children(requests)).child(middle);
+        // Only layout knows whether the last row is visible. Before the first
+        // layout the scroll range is zero, even for a full page of items.
+        if rows > 0 && self.activity.more && !behind_sidebar {
+            page = page.on_scroll_of(
+                &self.activity.list.scroll(),
+                cx.listener(|app, _: &olo_kit::Point<olo_kit::Pixels>, cx| {
+                    if app.activity.more && !app.activity.asking && app.activity.list.rows_bounds().size.height > px(0.) && app.activity.list.at_end() {
+                        app.activity_ask(true, cx);
+                    }
+                }),
+            );
+        }
         if let Some(agent) = self.agents.iter().find(|agent| self.selected_agent.as_ref() == Some(&agent.handle) && agent.codex_wait_menu_dismissals != 0) {
             page = page.child(StringView::new(olo_kit::tr!("{} · Faster-model menus dismissed · {}", agent.handle, agent.codex_wait_menu_dismissals)).small(true).dim(true).wrap(true));
         }
@@ -4082,6 +4089,35 @@ pub(crate) mod tests {
     /// Whether `request` asks for the list, or a search of it.
     fn asks_list(request: &Request) -> bool {
         matches!(request, Request::ActivityList { .. } | Request::ActivitySearch { .. })
+    }
+
+    #[test]
+    fn activity_pages_follow_the_scroll_and_update_the_unseen_badge() {
+        use crate::projects::test_host::{WAIT, ask};
+        let _lint = olo_kit::lint::Lint::new();
+        let items = Mutex::new((1..=u64::from(PAGE) * 2 + 1).rev().map(|seq| ActivityItem { seen: true, ..stopped(seq) }).collect::<Vec<_>>());
+        let (window, asked, _dir) = window_on_host("activity-scroll", move |request| {
+            let mut items = items.lock().unwrap();
+            // Another window marked an item on the second page as unread.
+            if matches!(request, Request::ActivityList { before_seq: Some(_), .. } | Request::ActivitySearch { before_seq: Some(_), .. }) {
+                items[PAGE as usize].seen = false;
+                items[PAGE as usize].kept_unread = true;
+            }
+            Ok(activity_answer(request, &mut items).unwrap_or(ResponseData::Ok))
+        });
+        let before = asked.try_iter().filter(asks_list).count();
+        ask(&window, |app, cx| {
+            let at = app.activity.list.rows_bounds().center();
+            cx.headless_wheel(at, olo_kit::point(px(0.), px(6000.)))
+        })
+        .recv_timeout(WAIT)
+        .expect("the wheel reached the list");
+        olo_kit::lint::until_drawn(&window, "the end of the first page", |app, _| app.activity.list.at_end() || app.activity.items.len() > PAGE as usize);
+        no_list_asked(&window, "the page after scrolling to the end");
+        let after = asked.try_iter().filter(asks_list).count();
+        let unseen = ask(&window, |app, _| app.activity_unseen());
+        window.close();
+        assert_eq!((before, after, unseen), (1, 1, 1), "first draw, one scroll, unseen items");
     }
 
     /// A search given another space, or its case changed, asks for the same: the answer on its
