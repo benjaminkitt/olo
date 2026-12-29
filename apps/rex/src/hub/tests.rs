@@ -1280,6 +1280,44 @@ fn child_of(host_key: &str, block_id: &str, cwd: &str) -> crate::subagents::Nati
     }
 }
 
+#[test]
+fn open_in_tracker_asks_for_the_panes_current_folder_and_rechecks_the_host() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, mut wire) = hub.test_requests().await;
+        let key = BlockKey { host_key: "work".into(), session_id: "s1".into(), block_id: "b1".into() };
+        let mut host = host_over_ssh("work", "work", 10, 4);
+        host.control = Some(ctrl);
+        let mut pane = BlockRuntime::new(80, 24, &TerminalTheme::default());
+        pane.pwd = "/cached".into();
+        {
+            let mut state = hub.state.lock().unwrap();
+            state.hosts.insert(key.host_key.clone(), host);
+            state.blocks.insert(key.clone(), Arc::new(Mutex::new(pane)));
+        }
+        let pin = HostPin::MustMatch(hub.tracker_pin("work"));
+        let state = hub.state.clone();
+        let server = tokio::spawn(async move {
+            let active = json!({"foreground":{"pid":12,"name":"vim","cwd":"/live"}, "child":{"pid":11,"name":"sh","cwd":"/shell"}});
+            for (reply, reconnect) in [(active.clone(), false), (json!({}), false), (active, true)] {
+                let (ask, answer) = wire.recv().await.unwrap();
+                assert_eq!(ask["method"], "com.superlogical.terminal.process");
+                assert_eq!(ask["payload"]["session_id"], "s1");
+                assert_eq!(ask["payload"]["block_id"], "b1");
+                if reconnect {
+                    state.lock().unwrap().hosts.get_mut("work").unwrap().screens_conn_id += 1;
+                }
+                answer.send(reply).unwrap();
+            }
+        });
+        for path in [Some("live"), Some("cached"), None] {
+            let opened = hub.tracker_place(&key, pin).await;
+            assert_eq!(opened, path.map(|p| TrackerPlace::There(format!("rex://work/{p}"))));
+        }
+        tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+    });
+}
+
 /// The hub's answer for a pane: its live folder, else its child's
 /// registry folder, else home; and none for a host replaced or
 /// reconnected since the menu was made, a menu that had no pin (it
@@ -1306,26 +1344,27 @@ fn open_in_tracker_is_for_the_host_the_menu_was_made_for() {
         st.blocks.insert(key("dev-box", "b-child"), Arc::new(Mutex::new(BlockRuntime::new(80, 24, &theme))));
         st.subagents.register(child_of("dev-box", "b-child", "/srv/worktrees/child"));
     }
+    let place = |bk: &BlockKey, pin| hub.rt.block_on(hub.tracker_place(bk, pin));
     let pin = hub.tracker_pin("dev-box");
     assert_eq!(pin, Some((22, 7)));
     let made_for = HostPin::MustMatch(pin);
-    assert_eq!(hub.tracker_place(&key("dev-box", "b-lead"), made_for), Some(TrackerPlace::There("rex://dev-box/srv/lead".into())), "the lead's live folder");
-    assert_eq!(hub.tracker_place(&key("dev-box", "b-child"), made_for), Some(TrackerPlace::There("rex://dev-box/srv/worktrees/child".into())), "an exited child's worktree");
-    assert_eq!(hub.tracker_place(&key("dev-box", "b-none"), made_for), Some(TrackerPlace::There("rex://dev-box/~".into())), "home");
-    assert!(matches!(hub.tracker_place(&key("local", "b-none"), HostPin::MustMatch(hub.tracker_pin("local"))), Some(TrackerPlace::Here(_))));
+    assert_eq!(place(&key("dev-box", "b-lead"), made_for), Some(TrackerPlace::There("rex://dev-box/srv/lead".into())), "the lead's live folder");
+    assert_eq!(place(&key("dev-box", "b-child"), made_for), Some(TrackerPlace::There("rex://dev-box/srv/worktrees/child".into())), "an exited child's worktree");
+    assert_eq!(place(&key("dev-box", "b-none"), made_for), Some(TrackerPlace::There("rex://dev-box/~".into())), "home");
+    assert!(matches!(place(&key("local", "b-none"), HostPin::MustMatch(hub.tracker_pin("local"))), Some(TrackerPlace::Here(_))));
     // A menu that had no pin opens nothing: never as if unpinned.
-    assert_eq!(hub.tracker_place(&key("dev-box", "b-lead"), HostPin::MustMatch(None)), None);
+    assert_eq!(place(&key("dev-box", "b-lead"), HostPin::MustMatch(None)), None);
     // A host reached otherwise than over SSH: Tracker can't, so no pin and nothing.
     assert_eq!(hub.tracker_pin("web-box"), None);
-    assert_eq!(hub.tracker_place(&key("web-box", "b-none"), HostPin::Any), None);
+    assert_eq!(place(&key("web-box", "b-none"), HostPin::Any), None);
     // Olo's helper turned off for the host: the same.
     hub.state.lock().unwrap_or_else(|e| e.into_inner()).settings.helper_hosts.insert("dev-box".into(), "off".into());
     assert_eq!(hub.tracker_pin("dev-box"), None);
-    assert_eq!(hub.tracker_place(&key("dev-box", "b-lead"), made_for), None);
+    assert_eq!(place(&key("dev-box", "b-lead"), made_for), None);
     hub.state.lock().unwrap_or_else(|e| e.into_inner()).settings.helper_hosts.remove("dev-box");
     // The host connected again (another connection) or replaced since the menu: nothing.
     hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut("dev-box").unwrap().screens_conn_id = 8;
-    assert_eq!(hub.tracker_place(&key("dev-box", "b-lead"), made_for), None);
+    assert_eq!(place(&key("dev-box", "b-lead"), made_for), None);
     hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut("dev-box").unwrap().screens_conn_id = 0;
     assert_eq!(hub.tracker_pin("dev-box"), None, "disconnected: the menu's item is off");
 }
