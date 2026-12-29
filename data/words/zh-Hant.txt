@@ -37336,6 +37336,9 @@ Stop recording and save the video before restarting?
 Stop recording and save the video before shutting down?
 關機前要停止錄製並儲存影片嗎？
 
+Screenshot can’t find the original file. It may have moved or changed.
+螢幕截圖找不到原始檔案。檔案可能已移動或變更。
+
 Save changes to “{}” before logging out?
 登出前要儲存對「{}」的變更嗎？
 

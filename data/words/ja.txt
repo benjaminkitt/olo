@@ -37336,6 +37336,9 @@ Stop recording and save the video before restarting?
 Stop recording and save the video before shutting down?
 システム終了の前に録画を停止してビデオを保存しますか？
 
+Screenshot can’t find the original file. It may have moved or changed.
+スクリーンショットが元のファイルを見つけられません。ファイルが移動または変更された可能性があります。
+
 Save changes to “{}” before logging out?
 ログアウトする前に「{}」の変更を保存しますか？
 

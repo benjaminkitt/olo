@@ -245,6 +245,63 @@ fn a_discard_is_said_only_when_the_recorder_says_it() {
     }
 }
 
+/// A recorder can still be finishing when its status is unreadable.
+/// Leave it the discard request until it has had a chance to act on it.
+#[test]
+fn discard_survives_an_unreadable_status_while_the_recorder_finishes() {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let status = Status::new();
+    let mut command = Command::new("cat");
+    // SAFETY: only the stand-in recorder ignores SIGTERM. It waits on
+    // stdin until we finish the discard on its behalf.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGTERM, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    let recorder = command.current_dir(status.at("a")).stdin(Stdio::piped()).stdout(File::create(status.beside("lock")).unwrap()).spawn().unwrap();
+    status.say(recorder.id(), None);
+    let path = status.beside("json");
+    let valid = std::fs::read(&path).unwrap();
+    // Supply one status per read. Replacing the pipe wakes the reader
+    // on its next watch, even if it hasn't finished this read yet.
+    let replace = || {
+        let next = status.beside("next");
+        let pipe = CString::new(next.as_os_str().as_bytes()).unwrap();
+        // SAFETY: the path is a live C string in the private directory.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        std::fs::rename(next, &path).unwrap();
+    };
+    replace();
+    let mut discard = status.command(&["--discard"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut read = || {
+        let deadline = Instant::now() + HANG_GUARD;
+        loop {
+            match File::options().write(true).custom_flags(libc::O_NONBLOCK).open(&path) {
+                Ok(writer) => return writer,
+                Err(e) => assert_eq!(e.raw_os_error(), Some(libc::ENXIO)),
+            }
+            assert!(discard.try_wait().unwrap().is_none(), "Discard ended while the recorder still needed its flag");
+            assert!(Instant::now() < deadline, "no status read by the hang guard");
+            std::thread::yield_now();
+        }
+    };
+    for bytes in [valid.as_slice(), b"{"] {
+        let mut writer = read();
+        replace();
+        writer.write_all(bytes).unwrap();
+    }
+    let mut writer = read();
+    std::fs::remove_file(status.beside("discard")).expect("the recorder should still find the flag");
+    assert!(let_go(recorder).success());
+    std::fs::remove_file(&path).unwrap();
+    writer.write_all(&valid).unwrap();
+    drop(writer);
+    let ended = test_child::wait(&mut discard, Instant::now() + HANG_GUARD);
+    assert!(ended.success(), "{:?}", discard.wait_with_output());
+}
+
 /// With no room in the runtime folder a discard fails, and nothing is left
 /// of it that the next `--stop` would lose the recording by.
 #[test]
@@ -1487,6 +1544,31 @@ fn restart_keeps_the_recording_when_the_scale_is_unknown() {
     assert!(status.code() == Some(1) && ran.stdout.is_empty() && !ran.stderr.is_empty(), "{ran:?}");
     assert!(desk.run("b", &["--stop"]).status.success());
     desk.ended(recorder);
+    let video = olo_video::read::Video::open(&desk.at("a/clip.mp4")).unwrap();
+    assert_eq!((video.width, video.height), (120, 100));
+}
+
+/// Restart checked the scale before discarding. The new recorder must
+/// keep the same region if it loses the connection for the second check.
+#[test]
+#[ignore = "live: olo-screenshot on a private desktop, with app_server and olo-bus built"]
+fn restart_keeps_the_checked_scale_when_the_new_recorder_cant_ask() {
+    let mut desk = Desktop::new();
+    desk.session(&["scale", "s", "2"]);
+    let first = desk.record("a", &["--to", "clip.mp4", "--region", "100,50,60,50"]);
+    let socket = desk.at("restart.sock");
+    let server = desk.env.iter().position(|(name, _)| name == "OLO_SOCKET").unwrap();
+    std::os::unix::fs::symlink(&desk.env[server].1, &socket).unwrap();
+    let original = std::mem::replace(&mut desk.env[server].1, socket.to_str().unwrap().into());
+    let mut restart = desk.held(&first, "--restart");
+    desk.ended(first);
+    desk.env[server].1 = original;
+    std::fs::remove_file(socket).unwrap();
+    send(&restart, libc::SIGCONT);
+    let status = test_child::wait(&mut restart, desk.deadline);
+    assert!(status.success(), "{:?}", restart.wait_with_output());
+    desk.until_written("a", || {});
+    assert!(desk.run("b", &["--stop"]).status.success());
     let video = olo_video::read::Video::open(&desk.at("a/clip.mp4")).unwrap();
     assert_eq!((video.width, video.height), (120, 100));
 }

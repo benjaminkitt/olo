@@ -197,18 +197,23 @@ pub fn marks_of(path: &Path) -> Vec<(f64, String)> {
 /// that isn't a regular file is refused before anything is made. A Stop
 /// that comes once the making is done still puts nothing in place.
 pub fn export(src: &Path, dst: &Path, edit: &Edit, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Exported, String> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    // A pipe at the source path must not hold up an export.
+    let source = File::options().read(true).custom_flags(libc::O_NONBLOCK).open(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    export_file(&source, src, dst, edit, opts, cancel, progress)
+}
+
+/// Export the same file the caller used to choose the edit. `src` supplies
+/// its name for errors and for recognizing older screen recordings. Every
+/// pass reads `source`, even if a different video now has that name.
+pub fn export_file(source: &File, src: &Path, dst: &Path, edit: &Edit, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Exported, String> {
     use std::os::{
         fd::AsRawFd as _,
-        unix::{
-            ffi::OsStrExt as _,
-            fs::{OpenOptionsExt as _, PermissionsExt as _},
-        },
+        unix::{ffi::OsStrExt as _, fs::PermissionsExt as _},
     };
     let said = |e: std::io::Error| format!("{}: {e}", dst.display());
     let (folder, name) = split(dst).map_err(said)?;
     let name = std::ffi::CString::new(name.as_bytes()).map_err(|e| said(e.into()))?;
-    // (Not waiting on a pipe at its name.)
-    let source = File::options().read(true).custom_flags(libc::O_NONBLOCK).open(src).map_err(|e| format!("{}: {e}", src.display()))?;
     if !source.metadata().map_err(|e| format!("{}: {e}", src.display()))?.is_file() {
         return Err(format!("{}: not a file Olo can export", src.display()));
     }
@@ -1153,12 +1158,19 @@ mod tests {
             mp4.finish().unwrap();
             path
         };
-        let (src, other) = (make("r.mp4", "of the recording"), make("other.mp4", "of another video"));
+        let (src, other) = (make("Screen Recording 1.mp4", "of the recording"), make("other.mp4", "of another video"));
+        let source = File::open(&src).unwrap();
         let (dst, moved) = (dir.join("e.mp4"), std::sync::Once::new());
         let opts = Options { encoder: Choice::Cpu, ..Options::default() };
         export(&src, &dst, &Edit { mute: true, ..Edit::default() }, &opts, &AtomicBool::new(false), &|_| moved.call_once(|| std::fs::rename(&other, &src).unwrap())).unwrap();
         assert!(moved.is_completed());
         assert_eq!(marks_of(&dst), [(0.0, "of the recording".to_owned())]);
+        // Screenshot has already opened the source to read its duration.
+        // Its old name still tells the Library this is a screen recording.
+        assert!(!crate::made_by_olo(&src));
+        export_file(&source, &src, &dst, &Edit::default(), &opts, &AtomicBool::new(false), &|_| {}).unwrap();
+        assert_eq!(marks_of(&dst), [(0.0, "of the recording".to_owned())]);
+        assert!(crate::made_by_olo(&dst));
     }
 
     thread_local! {

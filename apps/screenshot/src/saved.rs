@@ -63,8 +63,8 @@ const POSTER: u32 = 640;
 /// Posters of recordings no longer kept go once they're this old (the
 /// list keeps a month of what's cleared).
 const POSTERS_KEPT: Duration = Duration::from_secs(31 * 24 * 3600);
-/// Past this many saved files kept, those no longer there (or no longer
-/// that file) go: nothing could be done to them.
+/// Past this many saved files, drop receipts for files known to have
+/// been removed or replaced. Keep them while the drive is unavailable.
 const KEPT: usize = 1000;
 /// And past this many, the oldest: what's kept stays quick to read.
 const KEPT_MOST: usize = 20_000;
@@ -459,7 +459,8 @@ fn read_kept(at: &Path) -> std::io::Result<Vec<Kept>> {
 /// Keeps `path`, just saved by Screenshot as the file `id` (read from
 /// the file it wrote), as one of its own: what its notification's
 /// actions may act on ([`act`]), for as long as it's that file. Past
-/// `KEPT`, those no longer there go (past `KEPT_MOST`, the oldest).
+/// `KEPT`, drop confirmed deletions and replacements. Past `KEPT_MOST`,
+/// drop the oldest receipts.
 /// The receipt its actions carry; None if it couldn't be kept (its
 /// notification then offers nothing that couldn't be done).
 pub fn remember(path: &Path, id: FileId, kind: Kind) -> Option<FileId> {
@@ -478,7 +479,23 @@ fn remember_in((at, lock): &(PathBuf, PathBuf), path: &Path, id: FileId, kind: K
         kept.retain(|k| k.path != path || k.id != id);
         kept.push(Kept { path: path.to_owned(), id, kind });
         if kept.len() > KEPT {
-            kept.retain(|k| k.path == path && k.id == id || FileId::of(&k.path) == Some(k.id));
+            use std::os::unix::fs::MetadataExt as _;
+            let mut devices = std::collections::HashMap::new();
+            kept.retain(|k| {
+                if k.path == path && k.id == id {
+                    return true;
+                }
+                match std::fs::symlink_metadata(&k.path) {
+                    Ok(m) => m.dev() != k.id.0 || (m.is_file() && FileId::of_meta(&m) == k.id),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        // An unplugged drive can leave an empty mount point.
+                        let Some(parent) = k.path.parent() else { return true };
+                        let dev = devices.entry(parent.to_owned()).or_insert_with(|| std::fs::metadata(parent).ok().map(|m| m.dev()));
+                        *dev != Some(k.id.0)
+                    }
+                    Err(_) => true,
+                }
+            });
         }
         if kept.len() > KEPT_MOST {
             kept.drain(..kept.len() - KEPT_MOST);
@@ -528,22 +545,40 @@ fn poster_at(seconds: Option<f64>) -> f64 {
     seconds.map_or(1.0, |s| (s * 0.1).min(1.0))
 }
 
-/// A GIF's frame as it shows `at` seconds in (the last, if it's over
-/// by then), read from `file`.
+/// The Library shows the first frame even when the GIF starts with a zero delay.
+pub(super) fn gif_preview(path: &Path) -> Option<image::RgbaImage> {
+    gif_frame(open_plain(path)?, 0.0)
+}
+
+/// Read through the requested moment, keeping the last frame we can
+/// afford. A GIF with zero delays can have any number of frames at 0.
 fn gif_frame(file: std::fs::File, at: f64) -> Option<image::RgbaImage> {
-    use image::AnimationDecoder as _;
+    use image::{AnimationDecoder as _, ImageDecoder as _};
     let file = std::io::BufReader::new(file);
-    let frames = image::codecs::gif::GifDecoder::new(file).ok()?.into_frames();
+    let mut decoder = image::codecs::gif::GifDecoder::new(file).ok()?;
+    let (w, h) = decoder.dimensions();
+    let pixels = u64::from(w) * u64::from(h);
+    if pixels == 0 || pixels > 16 * 1024 * 1024 || w.max(h) > 16384 {
+        return None;
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    limits.max_alloc = Some(192 * 1024 * 1024);
+    decoder.set_limits(limits).ok()?;
+    // Olo writes at most 50 frames a second. Cap both the number of
+    // frames and the total area composited to make one small preview.
+    let frames = (64 * 1024 * 1024 / pixels).min(64) as usize;
     let mut shown = None;
     let mut start = 0.0;
-    for frame in frames {
+    for frame in decoder.into_frames().take(frames) {
         let Ok(frame) = frame else { break };
-        if shown.is_some() && start > at {
-            break;
-        }
         let (n, d) = frame.delay().numer_denom_ms();
         start += f64::from(n) / f64::from(d.max(1)) / 1000.0;
         shown = Some(frame.into_buffer());
+        if start > at || at == 0.0 {
+            break;
+        }
     }
     shown
 }
@@ -805,27 +840,41 @@ pub fn act_on(args: &[String]) -> i32 {
 /// while it's still that file: anything else is left alone, whoever
 /// asks.
 pub fn act(action: &str, path: &Path, receipt: FileId) -> Result<(), String> {
-    act_in(&record().0, action, path, receipt, reserve_slot)
+    act_in(&record().0, action, path, receipt, reserve_slot, |path| {
+        if !shown_here() {
+            return;
+        }
+        // The notification starts a separate process with no window to
+        // load the language for it.
+        olo_kit::words::start(&olo_kit::settings::current().map(|s| s.language).unwrap_or_default());
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let note = Note::new(olo_kit::style::one_line(&name).into_owned()).body(olo_kit::tr!("Screenshot can’t find the original file. It may have moved or changed."));
+        let notes = Notifier::with_events("Screenshot", ENTRY, |_| {});
+        notes.show(None, note);
+        sent(Some(&notes));
+    })
 }
 
-fn act_in(at: &Path, action: &str, path: &Path, receipt: FileId, slot: impl FnOnce(&Path) -> std::io::Result<(PathBuf, PathBuf)>) -> Result<(), String> {
+fn act_in(at: &Path, action: &str, path: &Path, receipt: FileId, slot: impl FnOnce(&Path) -> std::io::Result<(PathBuf, PathBuf)>, unavailable: impl FnOnce(&Path)) -> Result<(), String> {
     let refused = || format!("{} is not a picture or a recording Screenshot saved (or not that one any more): left alone", path.display());
     if !path.is_absolute() {
         return Err(refused());
     }
     let Some(kind) = kept(at, path, receipt) else { return Err(refused()) };
-    // (Opened by its name below: whoever opens it, now; it's that file
-    // as they're asked.)
-    // (Its own entry, never through a link: Open, Show and Edit look at it as
-    // Copy and Delete do.)
-    let still = || if is_saved(path, receipt) { Ok(()) } else { Err(refused()) };
+    // Only a receipt we issued can put a file's name on the screen.
+    if !is_saved(path, receipt) {
+        if matches!(action, "open" | "show" | "copy" | "delete") || (action == "edit" && kind == Kind::Recording) {
+            unavailable(path);
+        }
+        return Err(refused());
+    }
     match action {
-        "open" => still().and_then(|()| olo_xdg::open::open(&olo_xdg::open::Target::Path(path.to_owned())).map_err(|e| format!("couldn't open {}: {e}", path.display()))),
-        "show" => still().and_then(|()| olo_kit::tracker::open(path).map(|_| ()).map_err(|e| format!("couldn't show {} in Tracker: {e}", path.display()))),
-        "edit" if kind == Kind::Recording => still().and_then(|()| {
+        "open" => olo_xdg::open::open(&olo_xdg::open::Target::Path(path.to_owned())).map_err(|e| format!("couldn't open {}: {e}", path.display())),
+        "show" => olo_kit::tracker::open(path).map(|_| ()).map_err(|e| format!("couldn't show {} in Tracker: {e}", path.display())),
+        "edit" if kind == Kind::Recording => {
             let viewer = olo_xdg::find_program("olo-viewer").ok_or("no Viewer to edit it in")?;
             olo_xdg::open::spawn(&[viewer.into_os_string(), "--edit".into(), path.as_os_str().to_owned()]).map_err(|e| format!("couldn't open the editor: {e}"))
-        }),
+        }
         // (In the Trash, which Tracker restores from.)
         "delete" => trash_saved(path, receipt, slot).map(|_| ()),
         // The file on the clipboard (as a file manager copies it), a
@@ -997,34 +1046,40 @@ mod tests {
         std::fs::write(&shot, b"one").unwrap();
         let a = FileId::of(&shot).unwrap();
         let other = s.0.path().join("notes.txt");
+        let unexpected = |_: &Path| panic!("unexpected warning");
         std::fs::write(&other, b"mine").unwrap();
         assert_eq!(kept(&rec.0, &shot, a), None, "nothing kept yet");
-        assert!(act_in(&rec.0, "delete", &shot, a, s.slot()).is_err() && shot.exists());
+        assert!(act_in(&rec.0, "delete", &shot, a, s.slot(), unexpected).is_err() && shot.exists());
         remember_in(&rec, &shot, a, Kind::Picture).unwrap();
         assert_eq!(kept(&rec.0, &shot, a), Some(Kind::Picture));
         let theirs = FileId::of(&other).unwrap();
-        assert!(act_in(&rec.0, "delete", &other, theirs, s.slot()).is_err() && other.exists(), "never Screenshot's");
-        assert!(act_in(&rec.0, "delete", &shot, theirs, s.slot()).is_err() && shot.exists(), "a receipt for another file");
+        assert!(act_in(&rec.0, "delete", &other, theirs, s.slot(), unexpected).is_err() && other.exists(), "never Screenshot's");
+        assert!(act_in(&rec.0, "delete", &shot, theirs, s.slot(), unexpected).is_err() && shot.exists(), "a receipt for another file");
         // A deleted (to the Trash), and B saved under its name.
         std::fs::rename(&shot, s.0.path().join("trashed.png")).unwrap();
+        let mut warned = None;
+        assert!(act_in(&rec.0, "copy", &shot, a, s.slot(), |p| warned = Some(p.to_owned())).is_err());
+        assert_eq!(warned.as_ref(), Some(&shot));
         std::fs::write(&shot, b"two").unwrap();
         let b = FileId::of(&shot).unwrap();
         assert_ne!(a, b);
         remember_in(&rec, &shot, b, Kind::Picture).unwrap();
         // A's Delete (and Copy, Open, Show) leave B alone…
         for action in ["delete", "copy", "open", "show"] {
-            let r = act_in(&rec.0, action, &shot, a, s.slot());
+            let mut warned = None;
+            let r = act_in(&rec.0, action, &shot, a, s.slot(), |p| warned = Some(p.to_owned()));
             assert!(r.is_err(), "{action} with A's receipt: {r:?}");
+            assert_eq!(warned.as_ref(), Some(&shot), "{action} should explain why it failed");
         }
         assert_eq!(std::fs::read(&shot).unwrap(), b"two");
         assert_eq!(s.names(), ["notes.txt", "screenshot1.png", "trashed.png"], "nothing left aside");
         // …and B's own Delete takes B to the Trash.
-        act_in(&rec.0, "delete", &shot, b, s.slot()).unwrap();
+        act_in(&rec.0, "delete", &shot, b, s.slot(), unexpected).unwrap();
         assert!(!shot.exists() && std::fs::read(s.0.path().join("trash").join("screenshot1.png")).unwrap() == b"two");
         assert_eq!(s.names(), ["notes.txt", "trashed.png"]);
         // Not a whole path, or not something it does.
-        assert!(act_in(&rec.0, "delete", Path::new("screenshot1.png"), b, s.slot()).is_err());
-        assert!(act_in(&rec.0, "edit", &shot, b, s.slot()).is_err(), "a picture isn't edited as a video");
+        assert!(act_in(&rec.0, "delete", Path::new("screenshot1.png"), b, s.slot(), unexpected).is_err());
+        assert!(act_in(&rec.0, "edit", &shot, b, s.slot(), unexpected).is_err(), "a picture isn't edited as a video");
     }
 
     /// Whatever has the file's name as Delete comes to it: moved aside, found not to be the file saved, put
@@ -1169,13 +1224,19 @@ mod tests {
         assert!(written.ends_with('\n'));
         assert_eq!(kept_now(&rec.0, &two), Some((id2, Kind::Recording)));
         assert!(posters_kept(&rec.0).contains(&poster_name(id2)));
-        // Keep the two repaired rows and write rows 3 through 999 together.
-        // Saving at the limit must keep even missing files. The next save
-        // drops them, except for the file whose receipt it issued.
+        // The second file is gone. The third is on an unplugged drive.
         std::fs::remove_file(&two).unwrap();
-        let gone = |i: usize| Kept { path: s.0.path().join(format!("gone{i}.png")), id: FileId(1, i as u64, 0), kind: Kind::Picture };
-        let mut rows = written.into_bytes();
-        for i in 3..1000 {
+        let disk = s.0.path().join("disk");
+        let away = s.0.path().join("away");
+        std::fs::create_dir(&disk).unwrap();
+        let shot = disk.join("photo.png");
+        std::fs::write(&shot, b"photo").unwrap();
+        let receipt = FileId::of(&shot).unwrap();
+        remember_in(&rec, &shot, receipt, Kind::Picture).unwrap();
+        std::fs::rename(&disk, &away).unwrap();
+        let gone = |i: usize| Kept { path: s.0.path().join(format!("gone{i}.png")), id: FileId(id1.0, i as u64, 0), kind: Kind::Picture };
+        let mut rows = std::fs::read(&rec.0).unwrap();
+        for i in 4..1000 {
             serde_json::to_writer(&mut rows, &gone(i)).unwrap();
             rows.push(b'\n');
         }
@@ -1187,14 +1248,16 @@ mod tests {
         save_missing(1000);
         assert_eq!(read_kept(&rec.0).unwrap().len(), 1000);
         save_missing(1001);
-        assert_eq!(read_kept(&rec.0).unwrap().len(), 2);
+        assert_eq!(read_kept(&rec.0).unwrap().len(), 3);
+        std::fs::rename(&away, &disk).unwrap();
+        assert_eq!(kept_now(&rec.0, &shot), Some((receipt, Kind::Picture)));
         save_missing(1002);
         let last = s.0.path().join("last.png");
         std::fs::write(&last, b"3").unwrap();
         let id3 = FileId::of(&last).unwrap();
         remember_in(&rec, &last, id3, Kind::Picture).unwrap();
         let left: Vec<PathBuf> = read_kept(&rec.0).unwrap().into_iter().map(|k| k.path).collect();
-        assert_eq!(left, [one, gone(1001).path, gone(1002).path, last]);
+        assert_eq!(left, [one, shot, gone(1001).path, gone(1002).path, last]);
     }
 
     /// A GIF's picture is the frame that shows the moment asked for (a recording's first frames may be
@@ -1218,6 +1281,21 @@ mod tests {
         let video = s.0.path().join("rec.mp4");
         std::fs::write(&video, b"\0\0\0\x20ftypisom").unwrap();
         assert!(!gif_by_its_bytes(&std::fs::File::open(&video).unwrap()));
+        // Reaching a later colour here would mean reading all those
+        // frames, though the clock never advances.
+        {
+            let mut enc = image::codecs::gif::GifEncoder::new(std::fs::File::create(&path).unwrap());
+            for shade in std::iter::repeat_n(0, 100).chain([255]) {
+                let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([shade, shade, shade, 255]));
+                enc.encode_frame(image::Frame::new(img)).unwrap();
+            }
+        }
+        assert_eq!(at(1.0), Some(0));
+        // A tiny frame can declare a much larger canvas.
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[6..8].copy_from_slice(&u16::MAX.to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        assert!(at(1.0).is_none());
     }
 
     /// What a notification says of a file is read from the file opened once, never through a link and never

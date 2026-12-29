@@ -1051,7 +1051,7 @@ pub fn export(args: &[String]) -> i32 {
         let src = PathBuf::from(option("--export").unwrap_or_default());
         let format = option("--format").map_or(Ok(olo_video::export::Format::Mp4), |f| olo_video::export::Format::parse(f).ok_or("--format is mp4 or gif"))?;
         let number = |flag: &str| args::number::<u32>(args, flag);
-        let (_video, held) = opened(&src)?;
+        let (video, held) = opened(&src)?;
         let seconds = olo_video::read::Video::open(&held)?.seconds();
         let read = |name: &'static str| option(name).map(|v| stretches(v).ok_or_else(|| format!("{name} takes A-B stretches in seconds, B after A"))).transpose();
         let (keep, cut) = (read("--keep")?.unwrap_or_default(), read("--cut")?.unwrap_or_default());
@@ -1091,10 +1091,7 @@ pub fn export(args: &[String]) -> i32 {
         };
         let (dst, made) = match option("--to").map(PathBuf::from) {
             Some(to) => {
-                // (A recording from before Olo marked its own is told by its
-                // name, so that one is opened by it again.)
-                let by_name = !olo_video::made_by_olo(&held) && src.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Screen Recording"));
-                let made = olo_video::export::export(if by_name { &src } else { &held }, &to, &edit, &opts, &STOP, &progress)?;
+                let made = olo_video::export::export_file(&video, &src, &to, &edit, &opts, &STOP, &progress)?;
                 (to, made)
             }
             None => {
@@ -1247,9 +1244,22 @@ fn shown_on(source: &Source, captured: &str) -> Option<String> {
 
 /// The scale of display `name` (pixels a point).
 fn scale_of(name: &str) -> Option<f64> {
-    let reply = olo_protocol::Client::connect().ok()?.request(&olo_protocol::Request::Outputs).ok()?;
+    let mut client = olo_protocol::Client::connect_until(Instant::now() + Duration::from_secs(3)).ok()?;
+    let reply = client.request(&olo_protocol::Request::Outputs).ok()?;
     let olo_protocol::Reply::Outputs { outputs } = reply else { return None };
     outputs.iter().find(|o| o.name == name).map(|o| o.scale).filter(|scale| scale.is_finite() && *scale > 0.0)
+}
+
+/// Restart checks the display before discarding the old recording.
+/// The new recorder can still use that scale if app_server can't answer
+/// a second time. Never use another display's scale.
+const RESTART_SCALE: &str = "OLO_SCREENSHOT_RESTART_SCALE";
+
+fn checked_scale(output: &str) -> Option<f64> {
+    let saved = std::env::var(RESTART_SCALE).ok()?;
+    let (scale, display) = saved.split_once(' ')?;
+    let scale = scale.parse::<f64>().ok()?;
+    (display == output && scale.is_finite() && scale > 0.0).then_some(scale)
 }
 
 /// The scale of the display window `id` is on.
@@ -1494,10 +1504,7 @@ fn record(args: &[String], asked: Asked, controls: bool) -> Result<Option<Made>,
         crop = Some(r);
     }
     let fps = asked.fps.unwrap_or(30).clamp(1, 60);
-    let all = olo_protocol::Client::connect().ok().and_then(|mut c| match c.request(&olo_protocol::Request::GetSettings).ok()? {
-        olo_protocol::Reply::Settings { settings } => Some(settings),
-        _ => None,
-    });
+    let all = olo_kit::settings::current();
     let settings = all.as_ref().map(|s| s.screen_recording.clone());
     // A region picker can outlive the menu. Check the same snapshot used
     // below before opening the capture, camera or microphone.
@@ -1568,7 +1575,7 @@ fn record(args: &[String], asked: Asked, controls: bool) -> Result<Option<Made>,
     }
     let pointer = !has("--no-pointer");
     let mut capture = Capture::new(&source, pointer)?;
-    let scale = if asked.region.is_some() { scale_of(capture.name()).unwrap_or(1.0) } else { 1.0 };
+    let scale = if asked.region.is_some() { scale_of(capture.name()).or_else(|| checked_scale(capture.name())).unwrap_or(1.0) } else { 1.0 };
     if let Some(r) = region {
         // (Before anything says that it records, or is written.)
         crop = Some(on_display(r, &capture, scale)?);
@@ -1789,7 +1796,9 @@ fn wait_finished(g: &Going, recorder: Held) -> bool {
         let _ = ended.send(());
     });
     let deadline = Instant::now() + FINISHING;
-    let finished = || going().is_none_or(|now| (now.pid, now.start) != (g.pid, g.start)) || recorder.ended_within(Duration::ZERO).unwrap_or(false);
+    // A broken status file says nothing about whether the recorder
+    // has seen the discard flag. Leave it for the recorder in that case.
+    let finished = || recorder.ended_within(Duration::ZERO).unwrap_or(false) || read_status().is_ok_and(|status| status.is_none_or(|now| (now.pid, now.start) != (g.pid, g.start)));
     while !finished() {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -2582,6 +2591,7 @@ pub fn restart(of: Option<Id>) -> Did {
     // status from long ago may not say what it was started with, and the
     // display may have been turned since, with the region on it no more.)
     let mut args = g.args.clone();
+    let mut restart_scale = None;
     let could = Asked::for_start(&args).and_then(|asked| {
         // The pointer can move between this check and the new recorder.
         // Give it the very display we checked, even for an older status
@@ -2593,6 +2603,7 @@ pub fn restart(of: Option<Id>) -> Did {
                 // look as though it still fits. Keep the video if we can't tell.
                 let scale = scale_of(capture.name()).ok_or_else(|| format!("can't tell the scale of {}", capture.name()))?;
                 on_display(r, &capture, scale)?;
+                restart_scale = Some(format!("{scale} {}", capture.name()));
             }
             set_display(&mut args, capture.name());
         }
@@ -2609,7 +2620,12 @@ pub fn restart(of: Option<Id>) -> Did {
     // would wait for the new recording's. What it says goes to the journal,
     // `olo_crash::install`.)
     let null = std::process::Stdio::null;
-    let recorder = std::process::Command::new(exe).args(&args).stdin(null()).stdout(null()).stderr(null()).spawn();
+    let mut command = std::process::Command::new(exe);
+    command.env_remove(RESTART_SCALE);
+    if let Some(scale) = restart_scale {
+        command.env(RESTART_SCALE, scale);
+    }
+    let recorder = command.args(&args).stdin(null()).stdout(null()).stderr(null()).spawn();
     let recorder = recorder.map_err(|e| failed(format!("the new one can't be started: {e}")))?;
     let pid = recorder.id();
     match begun(recorder) {

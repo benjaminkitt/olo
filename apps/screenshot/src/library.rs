@@ -37,19 +37,28 @@ const ROW_H: f32 = 48.0;
 #[derive(Clone, Debug)]
 struct Recording {
     path: PathBuf,
+    id: olo_protocol::notifications::FileId,
     name: String,
     bytes: u64,
     modified: SystemTime,
     /// Its length and pixels, once read.
     seconds: Option<f64>,
     pixels: Option<(u32, u32)>,
+    /// A failed read counts too. Retry when the file or the scale changes.
+    preview: Option<(f32, Option<Arc<RenderImage>>)>,
+}
+
+impl Recording {
+    fn same_file(&self, other: &Recording) -> bool {
+        self.id == other.id && self.bytes == other.bytes && self.modified == other.modified
+    }
 }
 
 enum Msg {
     /// The folder's recordings, as listed now.
     Listed(Vec<Recording>),
-    /// What one is: its length and pixels, and its picture for a scale.
-    Read(PathBuf, Option<f64>, Option<(u32, u32)>, Option<(f32, Arc<RenderImage>)>),
+    /// The next few recordings with their lengths, sizes and previews.
+    Read(Vec<Recording>),
     /// The folder changed.
     Changed,
     /// Rename… renamed one.
@@ -64,6 +73,10 @@ pub fn folder() -> PathBuf {
     olo_xdg::user_dir("VIDEOS").unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Videos"))
 }
 
+fn recording_name(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("gif"))
+}
+
 /// The recordings in `dir`: MP4s and GIFs Olo made (its mark in them,
 /// `olo_video::made_by_olo`: renamed, they're still known), and those
 /// named as it names them ("Screen Recording …", made before the mark).
@@ -72,13 +85,17 @@ fn list(dir: &Path) -> Vec<Recording> {
     let mut out: Vec<Recording> = rd
         .flatten()
         .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let ext = Path::new(&name).extension().map(|x| x.to_string_lossy().to_ascii_lowercase());
-            if !matches!(ext.as_deref(), Some("mp4" | "gif")) || !(name.starts_with("Screen Recording") || olo_video::made_by_olo(&e.path())) {
+            let path = e.path();
+            if !recording_name(&path) {
                 return None;
             }
             let md = e.metadata().ok().filter(|m| m.is_file())?;
-            Some(Recording { path: e.path(), name, bytes: md.len(), modified: md.modified().unwrap_or(SystemTime::UNIX_EPOCH), seconds: None, pixels: None })
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !(name.starts_with("Screen Recording") || olo_video::made_by_olo(&path)) {
+                return None;
+            }
+            let id = olo_protocol::notifications::FileId::of_meta(&md);
+            Some(Recording { path, id, name, bytes: md.len(), modified: md.modified().unwrap_or(SystemTime::UNIX_EPOCH), seconds: None, pixels: None, preview: None })
         })
         .collect();
     out.sort_by(|a, b| b.modified.cmp(&a.modified));
@@ -111,7 +128,7 @@ fn when(t: SystemTime) -> String {
 fn read(path: &Path, scale: f32) -> (Option<f64>, Option<(u32, u32)>, Option<Arc<RenderImage>>) {
     let gif = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"));
     let (seconds, picture) = if gif {
-        (None, image::open(path).ok().map(|i| i.into_rgba8()))
+        (None, crate::saved::gif_preview(path))
     } else {
         let input = olo_preview::input::Input::file(path);
         let seconds = olo_preview::video::probe(&input).ok().and_then(|i| i.duration);
@@ -153,30 +170,41 @@ struct Library {
     all: Vec<Recording>,
     /// The rows shown (indexes into `all`), as found and sorted.
     shown: Vec<usize>,
-    pictures: HashMap<PathBuf, (f32, Arc<RenderImage>)>,
-    /// Asked for (a worker reading it), by path, for a scale.
-    asked: HashMap<PathBuf, f32>,
+    reading: bool,
+    scan: std::sync::mpsc::Sender<()>,
     list: ListModel,
     search: Child<TextField>,
-    _watch: Option<olo_kit::watch::Watch>,
-    scale: f32,
 }
 
 impl Library {
     fn new(cx: &mut Cx<Self>) -> Library {
-        let list = ListModel::new(false);
-        list.state_mut().sort = Some((4, false));
         let search = text_field(cx, |f| f.name("Search").hint("Search"));
         cx.subscribe(&search, |l: &mut Library, _: &TextFieldEvent, cx| {
             l.refilter(cx);
             cx.invalidate();
         });
         let to = cx.messenger();
-        let watch = olo_kit::watch::watch([folder()], move |_| {
-            to.send(Msg::Changed);
+        let (scan, requests) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let dir = folder();
+            let changed = to.clone();
+            let _watch = olo_kit::watch::watch([dir.clone()], move |paths| {
+                // A recording in progress writes to a .part file.
+                if paths.len() == 1 || paths.iter().skip(1).any(|p| recording_name(p)) {
+                    changed.send(Msg::Changed);
+                }
+            });
+            while requests.recv().is_ok() {
+                while requests.try_recv().is_ok() {}
+                if !to.send(Msg::Listed(list(&dir))) {
+                    break;
+                }
+            }
         });
-        cx.send(Msg::Changed);
-        Library { history: History::default(), all: Vec::new(), shown: Vec::new(), pictures: HashMap::new(), asked: HashMap::new(), list, search, _watch: watch, scale: 0.0 }
+        let _ = scan.send(());
+        let list = ListModel::new(false);
+        list.state_mut().sort = Some((4, false));
+        Library { history: History::default(), all: Vec::new(), shown: Vec::new(), reading: false, scan, list, search }
     }
 
     /// The rows: those whose name has what's typed, sorted as the header
@@ -204,25 +232,30 @@ impl Library {
         self.shown = shown;
     }
 
-    /// Those not yet read (or read for another scale) read, a worker each
-    /// few at a time.
+    /// Read one batch at a time. A redraw while a worker is reading must
+    /// not start more workers for the rest of the folder.
     fn ask(&mut self, cx: &mut Cx<Self>) {
-        let scale = self.scale;
-        let want: Vec<PathBuf> =
-            self.shown.iter().map(|&i| self.all[i].path.clone()).filter(|p| self.pictures.get(p).is_none_or(|(s, _)| *s != scale) && self.asked.get(p) != Some(&scale)).take(64).collect();
+        if self.reading {
+            return;
+        }
+        let scale = cx.scale_factor();
+        let mut want: Vec<_> = self.shown.iter().map(|&i| &self.all[i]).filter(|r| r.preview.as_ref().is_none_or(|(s, _)| *s != scale)).take(8).cloned().collect();
         if want.is_empty() {
             return;
         }
-        for p in &want {
-            self.asked.insert(p.clone(), scale);
-        }
-        let to = cx.messenger();
-        std::thread::spawn(move || {
-            for p in want {
-                let (seconds, pixels, picture) = read(&p, scale);
-                to.send(Msg::Read(p, seconds, pixels, picture.map(|i| (scale, i))));
-            }
-        });
+        self.reading = true;
+        cx.work(
+            move || {
+                for r in &mut want {
+                    let (seconds, pixels, picture) = read(&r.path, scale);
+                    r.seconds = seconds;
+                    r.pixels = pixels;
+                    r.preview = Some((scale, picture));
+                }
+                want
+            },
+            Msg::Read,
+        );
     }
 
     fn chosen(&self) -> Option<PathBuf> {
@@ -293,34 +326,23 @@ impl View for Library {
     fn message(&mut self, m: Msg, cx: &mut Cx<Self>) {
         match m {
             Msg::Listed(all) => {
-                // (What was read of those still here kept.)
-                let known: HashMap<PathBuf, (Option<f64>, Option<(u32, u32)>)> = self.all.iter().map(|r| (r.path.clone(), (r.seconds, r.pixels))).collect();
-                self.all = all
-                    .into_iter()
-                    .map(|mut r| {
-                        if let Some((s, p)) = known.get(&r.path) {
-                            (r.seconds, r.pixels) = (*s, *p);
-                        }
-                        r
-                    })
-                    .collect();
-                // (A picture let go of takes its texture with it.)
-                let here: std::collections::HashSet<&PathBuf> = self.all.iter().map(|r| &r.path).collect();
-                self.pictures.retain(|p, _| here.contains(p));
+                let mut known: HashMap<_, _> = self.all.drain(..).map(|r| (r.path.clone(), r)).collect();
+                self.all = all.into_iter().map(|r| known.remove(&r.path).filter(|old| old.same_file(&r)).unwrap_or(r)).collect();
                 self.refilter(cx);
             }
-            Msg::Read(path, seconds, pixels, picture) => {
-                self.asked.remove(&path);
-                if let Some(r) = self.all.iter_mut().find(|r| r.path == path) {
-                    r.seconds = seconds.or(r.seconds);
-                    r.pixels = pixels.or(r.pixels);
-                }
-                if let Some(p) = picture {
-                    self.pictures.insert(path, p);
+            Msg::Read(batch) => {
+                self.reading = false;
+                for read in batch {
+                    if let Some(r) = self.all.iter_mut().find(|r| r.path == read.path && r.same_file(&read)) {
+                        *r = read;
+                    }
                 }
                 self.refilter(cx);
             }
-            Msg::Changed => cx.work(|| list(&folder()), Msg::Listed),
+            Msg::Changed => {
+                let _ = self.scan.send(());
+                return;
+            }
             Msg::Renamed { from, to } => self.history.done("Rename", Change::Renamed { from, to }),
             Msg::Turned { purpose, name, done } => match done {
                 Ok(change) => self.history.record(purpose, name, change),
@@ -341,7 +363,6 @@ impl View for Library {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        self.scale = cx.scale_factor();
         self.ask(cx);
         let p = theme::palette();
         let columns = vec![
@@ -360,7 +381,7 @@ impl View for Library {
                     let p = theme::palette();
                     style::fill_rect(g, frame, olo_kit::black());
                     let s = g.scale_factor();
-                    if let Some((_, img)) = l.pictures.get(&r.path).filter(|(made, _)| *made == s) {
+                    if let Some((_, Some(img))) = r.preview.as_ref().filter(|(made, _)| *made == s) {
                         let sz = img.size(0);
                         let (w, h) = (sz.width.0 as f32 / s, sz.height.0 as f32 / s);
                         let at = style::snap(g, Bounds::new(point(frame.center().x - px(w / 2.0), frame.center().y - px(h / 2.0)), size(px(w), px(h))));
@@ -541,6 +562,44 @@ pub fn run(args: &[String]) -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Replacing a recording must drop both a stale picture and a failed
+    /// attempt to read one. The Library stays open across both changes.
+    #[test]
+    fn the_library_updates_a_broken_recording_when_it_is_replaced() {
+        use olo_kit::lint::{Lint, own_program_with, until_drawn};
+        let mut scratch = None;
+        if own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::new("recordings.")).path();
+            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).env("OLO_LANGUAGE", "en");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = Lint::new();
+        let dir = folder();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Screen Recording 1.gif");
+        let part = dir.join(".part");
+        image::RgbaImage::new(40, 24).save(&path).unwrap();
+        let window = olo_kit::open_window(WindowOptions::new("Recordings", 760.0, 520.0), Library::new);
+        let picture = |label: &'static str| {
+            until_drawn(&window, label, move |_, cx| {
+                olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.contains("Screen Recording 1.gif") && name.contains(label)))
+            });
+        };
+        picture("40 × 24");
+        std::fs::write(&part, b"broken").unwrap();
+        std::fs::rename(&part, &path).unwrap();
+        until_drawn(&window, "the old preview to go", |_, cx| {
+            olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.contains("6 bytes") && !name.contains("40 × 24")))
+        });
+        image::RgbaImage::new(64, 48).save_with_format(&part, image::ImageFormat::Gif).unwrap();
+        std::fs::rename(&part, &path).unwrap();
+        picture("64 × 48");
+        window.close();
+    }
 
     #[test]
     fn local_dates_recordings_include_the_year_and_minutes() {

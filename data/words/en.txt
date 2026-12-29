@@ -12443,6 +12443,7 @@ Download the latest Olo Agent Armada AppImage from GitHub Releases.
 Stop recording and save the video before logging out?
 Stop recording and save the video before restarting?
 Stop recording and save the video before shutting down?
+Screenshot can’t find the original file. It may have moved or changed.
 Save changes to “{}” before logging out?
 Save changes to “{}” before restarting?
 Save changes to “{}” before shutting down?
