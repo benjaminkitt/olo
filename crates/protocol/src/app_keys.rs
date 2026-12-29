@@ -198,7 +198,8 @@ pub const APP_KEYS: &[AppKey] = &[
     k("app.next-tab", None, "next-tab", "Next Tab", &["Shift+Cmd+BracketRight"], &["Ctrl+Shift+BracketRight"], &["Alt+Shift+BracketRight"]),
     k("app.previous-tab", None, "previous-tab", "Previous Tab", &["Shift+Cmd+BracketLeft"], &["Ctrl+Shift+BracketLeft"], &["Alt+Shift+BracketLeft"]),
     k("app.close-window", None, "close-window", "Close Window", &["Shift+Cmd+W"], &["Ctrl+Shift+W"], &["Alt+Shift+W"]),
-    k("app.distraction-free", None, "distraction-free", "Hide Panels", &["Ctrl+Cmd+F"], &["F11"], &["Alt+Shift+F"]),
+    // Mac apps receive Ctrl+Cmd+F as Find. Font Book uses Alt+Shift+F for Filters on BeOS.
+    k("app.distraction-free", None, "distraction-free", "Hide Panels", &["F11"], &["F11"], &["F11"]),
     k("app.bigger", None, "bigger", "Bigger text", &["Cmd+Equal"], &["Ctrl+Equal"], &["Alt+Equal"]),
     k("app.smaller", None, "smaller", "Smaller text", &["Cmd+Minus"], &["Ctrl+Minus"], &["Alt+Minus"]),
     k("app.default-size", None, "default-size", "Text at its own size", &["Cmd+0"], &["Ctrl+0"], &["Alt+0"]),

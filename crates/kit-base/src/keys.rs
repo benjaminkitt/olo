@@ -369,6 +369,26 @@ mod tests {
     }
 
     #[test]
+    fn hiding_document_panels_leaves_find_and_font_filters_available() {
+        let binding = |profile: &KeyboardProfile, id: &str| {
+            let chord = working_keys(id, profile).first()?.single()?;
+            app_side(&chord, profile.command_key, false)
+        };
+        for platform in Platform::ALL {
+            let mut profile = KeyboardProfile::builtin(platform);
+            let panels = binding(&profile, "app.distraction-free").unwrap();
+            for id in ["app.find", "font-book.font-filters"] {
+                assert_ne!(panels, binding(&profile, id).unwrap(), "{platform:?} {id}");
+            }
+            // A saved profile can replace the default or clear it entirely.
+            profile.shortcuts.insert("app.distraction-free".into(), vec!["Shift+F11".into()]);
+            assert_eq!(binding(&profile, "app.distraction-free"), Some(panels.shifted()));
+            profile.shortcuts.insert("app.distraction-free".into(), vec![]);
+            assert_eq!(binding(&profile, "app.distraction-free"), None);
+        }
+    }
+
+    #[test]
     fn keys_as_apps_see_them() {
         let c = |s: &str| s.parse::<Chord>().unwrap();
         let s = |key, shift, command, alt| Some(Shortcut { key, shift, command, alt });

@@ -177,7 +177,7 @@ fn workspace_drop_opens_the_exact_path_in_a_new_tab_and_keeps_both_documents_thr
     expect_blank_sheet(w);
     press(w, "redo");
     assert_eq!(read(w, "A1"), "27");
-    press(w, "distraction-free");
+    type_key(w, "f11");
     assert!(!lint::drawn(w, |cx| cx.agent_nodes().iter().any(|n| n.role == "Tab" && n.name.as_ref().is_some_and(|s| s.contains("Count")))));
     let snapshot = on(w, |w, cx| w.save_state(cx)).unwrap();
     w.close();
