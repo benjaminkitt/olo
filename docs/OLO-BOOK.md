@@ -522,8 +522,11 @@ never come.
 - `.focusable()`, `.tab_stop()`, `.focus_within()` (a frame that
   counts the keyboard as its own while something inside has it),
   `.default_key()` (Return's).
-- `.occlude()` keeps the pointer from what's under an element;
-  `.raised()` paints it over its siblings.
+- `.raised()` draws the element above the rest of the window and
+  gives it the first chance to handle a click. A raised list scrolls
+  with its field, even across the edge of a scroll view. The window
+  still clips it. Add `.occlude()` to keep the click from reaching
+  the controls underneath.
 - `cx.stop_propagation()` in a handler keeps what's under from hearing
   the same event.
 - A window that shows another computer asks for every key, Olo's

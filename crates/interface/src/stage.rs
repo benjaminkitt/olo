@@ -95,6 +95,8 @@ pub(crate) struct Layer {
     /// moves with its parent and scrolls nothing itself (its id is 0), and
     /// `viewport`, the window, is where that is, whatever its parent shows.
     pub(crate) raised: bool,
+    /// A raised descendant that moves with this layer. Zero if none.
+    pub(crate) raised_child: u32,
 }
 
 /// Where the wheel means something, in painting order (the last one
@@ -1008,7 +1010,7 @@ impl Stage {
     }
 
     /// The looper's new commit: what it shows from now on.
-    pub(crate) fn commit(self: &Rc<Self>, commit: Commit) {
+    pub(crate) fn commit(self: &Rc<Self>, mut commit: Commit) {
         if self.closed.get() {
             return;
         }
@@ -1023,7 +1025,25 @@ impl Stage {
             let mut told = false;
             let mut row_wheel = false;
             let carry = showing.carry.take();
-            for (index, layer) in commit.layers.iter().enumerate().skip(1).filter(|(_, l)| !l.raised) {
+            let mut scrolling = 0;
+            for index in 1..commit.layers.len() {
+                // Parents precede their children. Record the window clip
+                // once here so each wheel tick can find it directly.
+                commit.layers[index].raised_child = 0;
+                let layer = &commit.layers[index];
+                if layer.raised {
+                    let mut parent = layer.parent;
+                    while parent != 0 {
+                        let ancestor = &mut commit.layers[parent as usize];
+                        if ancestor.raised_child != 0 {
+                            break;
+                        }
+                        ancestor.raised_child = index as u32;
+                        parent = ancestor.parent;
+                    }
+                    continue;
+                }
+                scrolling += 1;
                 row_wheel |= layer.rows.is_some();
                 if carry.is_some_and(|(id, _)| id == layer.id)
                     && !layer.set
@@ -1067,7 +1087,7 @@ impl Stage {
                     window.on_wheel_turn(if row_wheel { Some(Box::new(move |event, pass| weak.upgrade().is_some_and(|s| s.scroll(event, pass) == Wheel::Here))) } else { None });
                 });
             }
-            if showing.scrollers.len() + 1 > commit.layers.iter().filter(|l| !l.raised).count() {
+            if showing.scrollers.len() > scrolling {
                 showing.scrollers.retain(|id, _| commit.layers.iter().any(|l| l.id == *id));
             }
             if told {
@@ -1468,16 +1488,11 @@ fn layer_places_into(layers: &[Layer], scrollers: &FxHashMap<u64, Scroller>, sca
     }
 }
 
-/// Where something changes as layer `i` scrolls: its view, and wherever
-/// what's raised in it can be, which moves with it and lies past it.
+/// A raised list can move beyond the scroller. Its window clip covers
+/// both the old and new position, even while the wheel is coasting.
 fn moves_in(layers: &[Layer], places: &[(Point<ScaledPixels>, Bounds<ScaledPixels>)], i: usize) -> Bounds<ScaledPixels> {
-    let within = |mut at: usize| {
-        while at > i {
-            at = layers[at].parent as usize;
-        }
-        at == i
-    };
-    layers.iter().enumerate().skip(i + 1).filter(|(at, layer)| layer.raised && within(*at)).fold(places[i].1, |all, (at, _)| all.union(&places[at].1))
+    let over = layers[i].raised_child;
+    places[if over == 0 { i } else { over as usize }].1
 }
 
 /// Puts a frame together from what's committed: all of it, or only

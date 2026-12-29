@@ -103,7 +103,8 @@ impl WindowCore {
             None => (at, inner),
         };
         for child in &node.children {
-            self.gather(*child, at, inner, found, raised);
+            // Nested raised elements get their own pass at their own offset.
+            self.gather(*child, at, inner, found, false);
         }
     }
 
@@ -1084,7 +1085,7 @@ impl WindowCx<'_> {
         if to.is_some() {
             self.core.pending_focus_handle = None;
             self.core.pending_focus = None;
-            // (Nor does what stood where it is: given to the new one.)
+            // An explicit focus request wins over a moved handle.
             self.core.moved_focus = None;
         }
         if from == to {

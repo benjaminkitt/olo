@@ -7550,21 +7550,24 @@ it.
   at every pass of every flush, a view turned off was made eight times a
   flush for as long as it stayed off: Neon's review, 2026-11-29;
   `crates/interface/tests/focus_waits.rs`.)
-- What has the keyboard keeps it when its view makes it again in
-  another place (`lost_focus`, by its focus handle, within the pass):
-  what has no key is matched by its place among its siblings, so a line
-  shown again above a list re-makes the list. Gone for good, nothing
-  has it, and the window's fallback takes it; shown again later, it
-  doesn't take it back unasked. (Armada's Vault hid its line while a
-  confirmation was open; cancelled, the list given the keyboard back
-  was made again and the next key went nowhere: its focus check,
-  2026-12-08; `crates/interface/tests/focus_kept.rs`.)
-- A window can keep a child view alive after taking it out of the
-  layout. When a view detaches, the window checks focus after the pass
-  has placed all the views. A control that moved keeps the keyboard.
-  If it left the window, the window clears focus before handling focus
-  requests and the fallback. Otherwise a file manager that Armada put
-  away could still hear Down, and ⌘1 never reached the menu.
+- A control keeps the keyboard when its focus handle moves during a
+  layout pass. For example, a new banner can reuse a list’s node and
+  push the list down. The window follows the list’s handle whether it
+  removed the old node (`lost_focus`) or reused it (`moved_focus`).
+  An explicit focus request takes priority. A row that creates a new
+  handle on every draw can keep focus in place. If the control leaves,
+  the window clears focus and considers pending requests and the
+  fallback. Bringing the control back later does not restore focus.
+  See `crates/interface/tests/focus_kept.rs` and `focus_detached.rs`.
+- A detached form can still receive updates. The window records which
+  nested views missed their `body` updates. When the form returns, the
+  window schedules those views during the same walk that marks the
+  form for painting. Unchanged children keep their existing content.
+- A raised suggestion list scrolls with its field and can extend past
+  the pane. The window clips it at the window edge. Painting, pointer
+  events and the agent tree use the same visible area, including when
+  the field sits inside another raised pane. Use `.occlude()` if a
+  click on the list must stop there.
 - Upgrades: when olo-session signals an upgrade (SIGURG) and the app's
   binary was replaced, or app_server restarts in place, `on_upgrade`'s
   state is saved and the app re-executes (as the new version), finding

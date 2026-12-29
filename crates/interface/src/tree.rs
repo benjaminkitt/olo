@@ -125,6 +125,8 @@ pub(crate) struct Node {
     /// Where what it drew is in the window's list of what shows (behind
     /// what it holds, and over it), if it is.
     pub(crate) slots: [u32; 2],
+    /// The list must reach a raised descendant even when this clip is empty.
+    pub(crate) has_raised: bool,
 }
 
 impl Node {
@@ -200,8 +202,16 @@ impl WindowCore {
             // new look may draw nothing, as a row whose background came
             // with the pointer does once the pointer leaves, and its old
             // drawing would stay on screen.)
+            let view = node.view_root;
             if node.paints() || node.behind.is_some() || node.over.is_some() {
                 self.mark_paint(id);
+            }
+            // Reattaching a form already walks its tree. During that
+            // walk, schedule any child whose body was skipped while hidden.
+            if let Some(view) = view
+                && self.views.get(view).is_some_and(|slot| slot.missed)
+            {
+                self.invalidate_view(view);
             }
         }
     }
@@ -260,6 +270,7 @@ impl WindowCore {
             notes: None,
             paint_dirty: false,
             slots: [u32::MAX; 2],
+            has_raised: false,
         });
         if measured {
             self.layout.set_measured(layout, Some(id));
@@ -300,10 +311,7 @@ impl WindowCore {
                 }
                 self.nodes[root].parent = parent;
                 self.mark_subtree(root, true);
-                // (It may have changed while it wasn't shown, and so may
-                // the views in it.)
                 self.invalidate_view(view);
-                self.invalidate_missed(root);
             }
             return root;
         }
@@ -337,28 +345,13 @@ impl WindowCore {
             notes: None,
             paint_dirty: false,
             slots: [u32::MAX; 2],
+            has_raised: false,
         });
         if let Some(slot) = self.views.get_mut(view) {
             slot.root = Some(root);
         }
         self.invalidate_view(view);
         root
-    }
-
-    /// The views under `id` that changed while they were out of the window
-    /// say what they show now.
-    fn invalidate_missed(&mut self, id: NodeId) {
-        let mut stack: SmallVec<[NodeId; 32]> = SmallVec::new();
-        stack.push(id);
-        while let Some(id) = stack.pop() {
-            let Some(node) = self.nodes.get(id) else { continue };
-            stack.extend(node.children.iter().copied());
-            if let Some(view) = node.view_root
-                && self.views.get(view).is_some_and(|slot| slot.missed)
-            {
-                self.invalidate_view(view);
-            }
-        }
     }
 
     /// Takes a node and all it holds out of the tree. (A view placed in
@@ -545,8 +538,8 @@ impl WindowCore {
             if another {
                 node.hovered = false;
             }
-            // It had the keyboard, and stands for another focus handle now
-            // or for none (`moved_focus`).
+            // A sibling can reuse the list's node while the list
+            // moves elsewhere. Remember the handle across this pass.
             let handle = |i: &Option<Box<Interactivity>>| i.as_ref().and_then(|i| i.focus_handle);
             if self.focus == Some(id)
                 && let Some(was) = handle(&node.inter)

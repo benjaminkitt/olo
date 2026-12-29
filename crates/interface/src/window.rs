@@ -10,6 +10,7 @@
 //! the display thread, which shows it. A burst of messages is one
 //! flush.
 
+use smallvec::SmallVec;
 use std::{
     collections::HashMap,
     sync::Arc,
@@ -283,8 +284,7 @@ pub(crate) struct WindowCore {
     /// What had the keyboard as it was taken out of the tree (by its
     /// focus handle): made again in the same pass, it has it still.
     pub(crate) lost_focus: Option<u64>,
-    /// The element with the keyboard, made another thing in this pass, and
-    /// the focus handle it had: what has that handle now has the keyboard.
+    /// The reused node that had focus, and the handle to follow.
     pub(crate) moved_focus: Option<(NodeId, u64)>,
     /// An element to be given it once it's shown, if nothing has it
     /// then.
@@ -379,9 +379,9 @@ struct Listing {
     motion: Vec<MotionRegion>,
     scrollers: FxHashMap<u64, NodeId>,
     watchers: Vec<(u64, u8, NodeId)>,
-    /// What's raised (`InteractiveElement::raised`), found on the way and
-    /// listed after everything else; None while they're being listed.
-    raised: Option<Vec<(NodeId, u32)>>,
+    /// A raised pane can itself contain a raised list. Visit each
+    /// level in drawing order, including lists discovered along the way.
+    raised: SmallVec<[(NodeId, u32); 4]>,
 }
 
 /// No clip at all, in device pixels.
@@ -952,6 +952,10 @@ impl WindowCore {
         drop(slot);
     }
 
+    fn node_for_focus(&self, handle: u64) -> Option<NodeId> {
+        self.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.is_attached(*id)).map(|(id, _)| id)
+    }
+
     /// The first node under `id` (or it) that can have the keyboard, among
     /// what's shown: none if it or what holds it is hidden (a tab's page
     /// not chosen is laid out all the same), and none in a hidden part of
@@ -1191,29 +1195,60 @@ impl WindowCore {
             motion: Vec::new(),
             scrollers: std::mem::take(&mut self.scrollers),
             watchers: std::mem::take(&mut self.watchers),
-            raised: Some(Vec::new()),
+            raised: SmallVec::new(),
         };
         listing.items.clear();
         listing.layers.clear();
         listing.wheel.clear();
         listing.scrollers.clear();
         listing.watchers.clear();
-        listing.layers.push(Layer { id: 0, rows: None, parent: 0, viewport: window, max: Size::default(), view: self.size, axes: (false, false), at: Default::default(), set: false, raised: false });
+        listing.layers.push(Layer {
+            id: 0,
+            rows: None,
+            parent: 0,
+            viewport: window,
+            max: Size::default(),
+            view: self.size,
+            axes: (false, false),
+            at: Default::default(),
+            set: false,
+            raised: false,
+            raised_child: 0,
+        });
         // (What the listing doesn't reach, held by something hidden or
         // cut away whole, is in no place in it: a place kept from the
         // list before was another node's in this one, and its next
         // drawing went there. Full screen, the Viewer's hidden menu bar
         // took its video's place.)
+        self.raised.clear();
         for (_, node) in self.nodes.iter_mut() {
             node.slots = [UNLISTED; 2];
+            node.has_raised = false;
+            if node.inter.as_ref().is_some_and(|i| i.raised)
+                && let Some(parent) = node.parent
+            {
+                self.raised.push(parent);
+            }
         }
-        self.raised.clear();
+        // Only branches leading to a raised element need to be
+        // visited through an empty clip. Hidden pages still stay hidden.
+        for id in self.raised.drain(..) {
+            let mut parent = Some(id);
+            while let Some(id) = parent {
+                let Some(node) = self.nodes.get_mut(id) else { break };
+                if node.has_raised {
+                    break;
+                }
+                node.has_raised = true;
+                parent = node.parent;
+            }
+        }
         if let Some(root) = self.root {
             let sides = Some((window.left(), window.right()));
             self.collect(root, window, 0, sides, &mut listing);
             // What's raised, over the rest, cut by the window alone: in
             // something that scrolls, in a layer that moves with it.
-            for (id, layer) in listing.raised.take().unwrap_or_default() {
+            while let Some(&(id, layer)) = listing.raised.get(self.raised.len()) {
                 self.raised.push(id);
                 if layer == 0 {
                     self.collect(id, window, 0, sides, &mut listing);
@@ -1231,6 +1266,7 @@ impl WindowCore {
                     at: Default::default(),
                     set: false,
                     raised: true,
+                    raised_child: 0,
                 });
                 self.collect(id, EVERYWHERE, index, None, &mut listing);
             }
@@ -1258,10 +1294,8 @@ impl WindowCore {
             return;
         }
         node.slots = [u32::MAX; 2];
-        if node.inter.as_ref().is_some_and(|i| i.raised)
-            && let Some(raised) = out.raised.as_mut()
-        {
-            raised.push((id, layer));
+        if node.inter.as_ref().is_some_and(|i| i.raised) && self.raised.last() != Some(&id) {
+            out.raised.push((id, layer));
             return;
         }
         if let Some(inter) = &node.inter {
@@ -1321,6 +1355,7 @@ impl WindowCore {
         }
         let count = node.children.len();
         if count > 0 {
+            let has_raised = node.has_raised;
             let (inner, sides) = match node.style.overflow_mask(node.bounds, rem, scale) {
                 Some(mask) => {
                     let mask = mask.scale(scale).bounds;
@@ -1332,12 +1367,24 @@ impl WindowCore {
             // listed where it's laid out, all of it, and the stage shows
             // it from wherever it's scrolled to.
             let (inner, within, sides) = match &node.scroll {
-                Some(handle) if !inner.is_empty() => {
+                Some(handle) if has_raised || !inner.is_empty() => {
                     let index = out.layers.len() as u32;
                     let scrolls = (node.style.overflow.x == crate::Overflow::Scroll, node.style.overflow.y == crate::Overflow::Scroll);
                     let (at, set) = ((handle.offset(), handle.0.epoch.get()), handle.0.set.take());
                     let rows = handle.0.rows.borrow().clone();
-                    out.layers.push(Layer { id: handle.id(), rows, parent: layer, viewport: inner, max: handle.max_offset(), view: node.bounds.size, axes: scrolls, at, set, raised: false });
+                    out.layers.push(Layer {
+                        id: handle.id(),
+                        rows,
+                        parent: layer,
+                        viewport: inner,
+                        max: handle.max_offset(),
+                        view: node.bounds.size,
+                        axes: scrolls,
+                        at,
+                        set,
+                        raised: false,
+                        raised_child: 0,
+                    });
                     out.wheel.push(WheelRegion { layer, rect: inner, kind: WheelKind::Scroller(index) });
                     out.scrollers.insert(handle.id(), id);
                     // (Scrolled across, what its sides cut changes as it
@@ -1348,7 +1395,7 @@ impl WindowCore {
                 }
                 _ => (inner, layer, sides),
             };
-            if !inner.is_empty() {
+            if has_raised || !inner.is_empty() {
                 for i in 0..count {
                     let child = self.nodes[id].children[i];
                     self.collect(child, inner, within, sides, out);
@@ -2090,24 +2137,18 @@ impl<'a> WindowCx<'a> {
             // and dropped when it wasn't there yet, Rescue's terminal had
             // the keyboard on some starts and not on others.)
             if let Some(handle) = self.core.pending_focus_handle
-                && let Some(node) =
-                    self.core.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.core.is_attached(*id)).map(|(id, _)| id)
+                && let Some(node) = self.core.node_for_focus(handle)
             {
                 self.core.pending_focus_handle = None;
                 self.focus_node(Some(node));
             }
-            // (What had the keyboard gave its place to another thing: a
-            // banner shown above a list and made as the list is takes the
-            // list's place, and the list is made again after it. The
-            // keyboard is the list's still, by its focus handle. With the
-            // handle nowhere, what stands there is the same thing with a
-            // new handle, as a row that makes one in each `body`, and keeps
-            // the keyboard. With no handle it takes no keys: nothing has
-            // the keyboard then.)
+            // The list can move when a banner takes its old place.
+            // Follow the list unless something else asked for focus.
+            // A row that creates a fresh handle on each draw keeps focus.
             if let Some((place, handle)) = self.core.moved_focus.take()
                 && self.core.focus.is_none_or(|at| at == place)
             {
-                let made = self.core.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.core.is_attached(*id)).map(|(id, _)| id);
+                let made = self.core.node_for_focus(handle);
                 let renewed = self.core.nodes.get(place).is_some_and(|n| n.inter.as_ref().is_some_and(|i| i.focus_handle.is_some()));
                 if made.is_some() || !renewed {
                     let waiting = (self.core.pending_focus, self.core.pending_focus_handle);
@@ -2123,8 +2164,7 @@ impl<'a> WindowCx<'a> {
             // check, 2026-12-08. Gone for good, nothing has it, as before.)
             if let Some(handle) = self.core.lost_focus.take()
                 && self.core.focus.is_none()
-                && let Some(node) =
-                    self.core.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.core.is_attached(*id)).map(|(id, _)| id)
+                && let Some(node) = self.core.node_for_focus(handle)
             {
                 // (Kept only until what was asked for the keyboard and isn't
                 // made yet is: that still takes it then.)
@@ -2140,8 +2180,7 @@ impl<'a> WindowCx<'a> {
             if self.core.focus.is_none()
                 && !waits_for_body
                 && let Some(handle) = self.core.fallback_focus
-                && let Some(node) =
-                    self.core.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.core.is_attached(*id)).map(|(id, _)| id)
+                && let Some(node) = self.core.node_for_focus(handle)
             {
                 let waiting = (self.core.pending_focus, self.core.pending_focus_handle);
                 self.focus_node(Some(node));
@@ -2492,7 +2531,7 @@ impl<'a> WindowCx<'a> {
     /// Gives the keyboard to the element a focus handle names (once
     /// it's shown, if it isn't yet).
     pub(crate) fn focus_handle(&mut self, handle: u64) {
-        let found = self.core.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.core.is_attached(*id)).map(|(id, _)| id);
+        let found = self.core.node_for_focus(handle);
         match found {
             Some(node) => self.focus_node(Some(node)),
             None => {

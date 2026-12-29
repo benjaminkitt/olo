@@ -24,6 +24,7 @@ fn content(handle: &ScrollHandle) -> Commit {
         at: (Point::default(), 0),
         set: false,
         raised: false,
+        raised_child: 0,
         rows: handle.0.rows.borrow().clone(),
     };
     next.layers.push(Layer { id: 0, rows: None, ..layer.clone() });
