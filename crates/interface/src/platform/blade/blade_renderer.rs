@@ -1747,6 +1747,40 @@ mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
+    fn overlapping_translucent_paths_blend_each_stroke_once() {
+        use crate::{ContentMask, point, px, size, solid_background};
+
+        let context = BladeContext::new().expect("a Vulkan device for the offscreen check");
+        let mut renderer = OffscreenRenderer::new(&context);
+        let mut drawing = Scene::recording();
+        let bounds = Bounds::new(Point::default(), size(px(12.), px(8.)));
+        let clip = bounds.scale(1.);
+        drawing.insert_primitive(Quad { bounds: clip, content_mask: ContentMask { bounds: clip }, background: solid_background(crate::black()), ..Default::default() });
+        for x in [0., 4.] {
+            let mut path = Path::new(point(px(x), px(0.)));
+            path.line_to(point(px(x + 8.), px(0.)));
+            path.line_to(point(px(x + 8.), px(8.)));
+            path.line_to(point(px(x), px(8.)));
+            path.content_mask = ContentMask { bounds };
+            path.color = solid_background(crate::rgba(0xffffff80));
+            drawing.insert_primitive(path.scale(1.));
+        }
+        drawing.seal();
+        let mut scene = Scene::default();
+        scene.append(&drawing, Point::default(), &clip);
+        scene.finish();
+        let frame = renderer.record(&scene, 12, 8);
+        let picture = read_back(&context.gpu, frame).unwrap();
+        let image = image::load_from_memory(&picture.png).unwrap().to_rgba8();
+        // Half-white over black is 128. The second pass brings it to 192.
+        for (x, want) in [(2, 128), (6, 192), (10, 128)] {
+            let got = image.get_pixel(x, 3).0;
+            assert!(got[..3].iter().all(|c| c.abs_diff(want) <= 2), "x={x}, got {got:?}, expected {want}");
+        }
+    }
+
     // At Paint's 1.75× display scale a 64-pixel tile can cover 140
     // device pixels. Some pixel centres land exactly between two texels.
     // Rebuilding an unchanged tile in a new atlas slot moved those edges.
