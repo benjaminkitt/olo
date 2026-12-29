@@ -1047,7 +1047,7 @@ mod tests {
                 projects: vec!["t".into(), "billing".into()],
                 origin: Origin::Imported { source: source.clone() },
                 revision: if i == 0 { "before" } else { "after" }.into(),
-                copies: vec![CopyAt { folder: "state/skills/objects/before".into(), harnesses: harnesses.clone(), conflict: false }],
+                copies: vec![CopyAt { folder: "state/skills/objects/before".into(), folder_bytes: None, harnesses: harnesses.clone(), conflict: false }],
                 files: vec!["SKILL.md".into()],
             };
             Ok(ResponseData::ManagedSkills(Skills { skills: vec![row], agents: vec![], preview: Some("Check ripeness".into()) }))

@@ -12236,20 +12236,34 @@ mod tree_rows {
         });
         assert_eq!(listed(&window).1, None, "a job gone is still chosen");
         assert!(says(&window, "No Job Chosen"));
-        // (Cancel Job…'s confirmation: Return is "Don’t Cancel"'s, nothing asked of the host;
-        // its "Cancel Job" asks, here "Not connected" as no host is. Before, Return cancelled.)
+        window.close();
+
+        // Only a connected Jobs page can ask for cancellation. Keep the
+        // host’s list fixed here so either running job would be cancellable.
+        use crate::projects::test_host::{press_key, watch_calls};
+        let (window, asked, _dir) = app_on_a_host_with_jobs(1060., 680., vec![job("audit", "running", 6), job("build", "running", 2)]);
+        ask(&window, |app, cx| {
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            cx.invalidate();
+        });
+        let cancelled = || asked.try_iter().filter_map(|r| if let Request::JobCancel { job_id } = r { Some(job_id) } else { None }).collect::<Vec<_>>();
         press(&window, "Row", "build");
+        let finished = watch_calls(&window);
         press(&window, "Button", "Cancel Job…");
         assert!(says(&window, "Cancel the job build?"), "Cancel Job… asks nothing");
-        ask(&window, |_, cx| cx.headless_key("enter")).recv_timeout(WAIT).expect("the display thread takes Return");
-        assert_eq!(ask(&window, |app, _| (app.pending_confirm.is_some(), app.toast.clone())), (false, None), "Return cancelled the job");
+        press_key(&window, "enter");
+        finished();
+        assert!(!says(&window, "Cancel the job build?"), "Return left the question open");
+        assert!(cancelled().is_empty(), "Return cancelled a job");
+
         press(&window, "Button", "Cancel Job…");
         let confirm = nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Cancel Job")).expect("the confirmation's Cancel Job");
-        let at = point(px(confirm.x + 12.0), px(confirm.y + confirm.height / 2.0));
-        ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
-        ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).expect("the display thread takes the press");
-        ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(WAIT).expect("the display thread takes the release");
-        assert_eq!(ask(&window, |app, _| app.toast.clone()), Some(("Not connected to olo-armadad.".to_owned(), true)));
+        let at = point(px(confirm.x + confirm.width / 2.), px(confirm.y + confirm.height / 2.));
+        let finished = watch_calls(&window);
+        ask(&window, move |_, cx| cx.headless_click(at)).recv_timeout(WAIT).expect("the confirmation takes the click");
+        finished();
+        assert_eq!(cancelled(), ["build"]);
         window.close();
 
         // (One at a time, in a narrow window: a job chosen is shown in the list's place; back

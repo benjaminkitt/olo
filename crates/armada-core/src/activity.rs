@@ -7255,16 +7255,23 @@ mod tests {
         let pushes = at.eng.subscribe_push();
         at.unlisted(|| {
             ask(&at.eng, &person("kim"), Request::PinRemove { tree_id: "site".into(), name: "build".into() }).unwrap();
-            let changed = |name: &str, made: &str| {
-                let rename = Request::ProjectEdit { tree_id: "site".into(), name: Some(name.into()), root_cwd: None, make_folder: false, accent: None };
-                let make = Request::ProjectCreate { name: made.into(), root_cwd: at._dir.to_string_lossy().into_owned(), make_folder: false, accent: None };
-                for change in [rename, make] {
-                    let why = ask(&at.eng, &person("kim"), change).unwrap_err();
-                    assert!(why.contains("db_error") && why.contains("The change was made") && !why.contains("nothing was changed"), "{why}");
-                }
+            let rename = |name: &str| Request::ProjectEdit { tree_id: "site".into(), name: Some(name.into()), root_cwd: None, make_folder: false, accent: None };
+            let make = |name: &str| Request::ProjectCreate { name: name.into(), root_cwd: at._dir.to_string_lossy().into_owned(), make_folder: false, accent: None };
+            let kept = |change| {
+                let why = ask(&at.eng, &person("kim"), change).unwrap_err();
+                assert!(why.contains("db_error") && why.contains("The change was made") && !why.contains("nothing was changed"), "{why}");
             };
-            changed("Front", "Cellar");
-            at.held(|| changed("Shop Front", "Stock Room"));
+            kept(rename("Front"));
+            kept(make("Cellar"));
+            at.held(|| {
+                // An edit starts an immediate transaction to check the owner. The lock
+                // on the attached database stops it before it can save the new name.
+                let why = ask(&at.eng, &person("kim"), rename("Shop Front")).unwrap_err();
+                assert!(why.contains("busy") && why.contains("nothing was changed"), "{why}");
+                assert_eq!(at.eng.db.get_tree("site").unwrap().name, "Front");
+                kept(make("Stock Room"));
+            });
+            kept(rename("Shop Front"));
         });
         at.settled();
         let each = |trees: Vec<olo_armada_proto::TreeSummary>| trees.into_iter().filter(|t| t.tree_id != "t").map(|t| (t.name, t.pins_wanting)).collect::<Vec<_>>();

@@ -595,10 +595,17 @@ fn a_sign_in_restarts_its_agents_once_for_whoever_started_it() {
         sess
     };
 
+    // Each provider update checks Token Manager after the restart notice.
+    // Finish that lookup before the next sign-in can reach the waiting peer.
+    let pushes = rig.eng.subscribe_push();
+    let updated = || {
+        until("the provider update after sign-in", HANG_GUARD_SECS, &|| pushes.try_iter().any(|p| matches!(p, ServerPush::ProvidersUpdated(_))));
+    };
     sign_in("fake-codex-sign-in", "");
     let first = start("ana");
     until("the sign-in deferred the busy coder's restart", HANG_GUARD_SECS, &|| deferred() == 1);
     assert_eq!(put_down_to().as_deref(), Some("ana"));
+    updated();
     for asked in [Request::AgyLoginPoll { login_id: first.login_id.clone() }, Request::AgyLoginCancel { login_id: first.login_id.clone() }] {
         let reply = ask(&rig.eng, &person("bo"), asked);
         let Some(ResponseData::AgyLoginSession(sess)) = reply.data else { panic!("{reply:?}") };
@@ -614,10 +621,17 @@ fn a_sign_in_restarts_its_agents_once_for_whoever_started_it() {
     sign_in("fake-codex-sign-in-later", &format!("exec 3<>{}\nread -r x <&3\n", shell_quote(&gate.to_string_lossy())));
     let later = start("cy");
     assert_eq!(later.state, AgyLoginState::Starting, "{later:?}");
-    let opened = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&gate);
-    std::io::Write::write_all(&mut opened.expect("the stand-in had ended"), b"go\n").unwrap();
+    // Start can return before the stand-in opens its end of the pipe.
+    until("the delayed sign-in opened its gate", HANG_GUARD_SECS, &|| match std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&gate) {
+        Err(error) if error.raw_os_error() == Some(libc::ENXIO) => false,
+        opened => {
+            opened.unwrap().write_all(b"go\n").unwrap();
+            true
+        }
+    });
     until("the later sign-in deferred one more restart", HANG_GUARD_SECS, &|| deferred() == 2);
     assert_eq!(put_down_to().as_deref(), Some("cy"));
+    updated();
 
     // The same busy agent stays on Token Manager when it serves Codex.
     // This sign-in must leave the earlier, already deferred restart alone.
@@ -643,7 +657,10 @@ fn a_sign_in_restarts_its_agents_once_for_whoever_started_it() {
     });
     sign_in("fake-codex-on-token-manager", &format!("exec 3<>{}\necho https://auth.openai.com/device\nread -r x <&3\n", shell_quote(&gate.to_string_lossy())));
     let approve = |who| {
-        let session = start(who);
+        let initial = start(who);
+        let poll = || rig.eng.agy_auth.poll_login(&initial.login_id).unwrap();
+        until("the stand-in left startup", HANG_GUARD_SECS, &|| poll().state != AgyLoginState::Starting);
+        let session = poll();
         assert_eq!(session.state, AgyLoginState::AwaitingCode, "{session:?}");
         std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&gate).unwrap().write_all(b"go\n").unwrap();
         looked.recv_timeout(Duration::from_secs(HANG_GUARD_SECS)).unwrap();
@@ -661,6 +678,7 @@ fn a_sign_in_restarts_its_agents_once_for_whoever_started_it() {
     proceed.send(()).unwrap();
     let latest = || rig.eng.agy_auth.poll_login(&pooled.login_id).unwrap();
     until("the direct account was installed", HANG_GUARD_SECS, &|| latest().state == AgyLoginState::Completed);
+    updated();
     drop(UnixStream::connect(&socket).unwrap());
     peer.join().unwrap();
     assert_eq!(latest().restarting_agents, Some(0));

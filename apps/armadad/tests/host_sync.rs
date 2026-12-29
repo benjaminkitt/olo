@@ -603,7 +603,10 @@ fn an_official_daemon_replaces_a_forks_screens_of_its_tag_and_version_and_checks
         let mut updates = 0;
         loop {
             match host.next_push(&mut pushes) {
-                ServerPush::ScreensUpdated(_) => updates += 1,
+                ServerPush::ScreenInventoryUpdated(view) => {
+                    assert!(view.complete && view.revision.is_some() && view.screens.is_empty(), "case {case}: expected a complete, numbered, empty screen list, got {view:?}");
+                    updates += 1;
+                }
                 ServerPush::ProvidersUpdated(_) if fails.is_none() => break,
                 ServerPush::PresenceUpdated(people) if people.iter().any(|p| p.handle == "kim") => break,
                 _ => {}
@@ -1156,8 +1159,9 @@ fn issue209_failed_handoff_resumes_screen_retries_and_confirmed_update() {
     let mut pushes = host.subscribe("dana");
     let flag = host.home.join("fail-list");
     std::fs::write(&flag, "").unwrap();
-    let inventory = host.ask(Request::ScreenInventory).unwrap();
-    assert!(matches!(inventory.data, Some(ResponseData::ScreenInventory(inventory)) if !inventory.complete));
+    let Some(ResponseData::ScreenInventory(inventory)) = host.ask(Request::ScreenInventory).unwrap().data else { panic!("expected a screen inventory") };
+    assert!(!inventory.complete);
+    let failed_read = inventory.revision.expect("the failed screen read needs a number");
     let deadline = Instant::now() + Duration::from_secs(4);
     while std::fs::read_to_string(host.home.join("failed-list")).unwrap_or_default().lines().count() < 2 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
@@ -1172,7 +1176,12 @@ fn issue209_failed_handoff_resumes_screen_retries_and_confirmed_update() {
         match pushes.read_line(&mut line) {
             Ok(0) => break,
             Ok(_) => {
-                if matches!(serde_json::from_str::<ServerPush>(&line), Ok(ServerPush::ScreensUpdated(rows)) if rows.iter().any(|s| s.screen_id == "qa" && s.running)) {
+                // A partial inventory can still list qa from the last good read.
+                if let ServerPush::ScreenInventoryUpdated(view) = serde_json::from_str(&line).unwrap()
+                    && view.complete
+                    && view.revision.is_some_and(|read| read > failed_read)
+                    && matches!(view.screens.as_slice(), [screen] if screen.screen_id == "qa" && screen.running)
+                {
                     recovered = true;
                     break;
                 }

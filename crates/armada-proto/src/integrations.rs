@@ -142,6 +142,9 @@ pub enum Origin {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CopyAt {
     pub folder: String,
+    /// The original Unix path when `folder` can only display it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_bytes: Option<Vec<u8>>,
     pub harnesses: Vec<CliKind>,
     pub conflict: bool,
 }

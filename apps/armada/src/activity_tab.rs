@@ -4576,8 +4576,9 @@ pub(crate) mod tests {
     #[test]
     fn no_mark_is_taken_while_an_upgrade_replaces_the_app() {
         use crate::activity_marks::{self, tests::Reopens};
-        use crate::projects::test_host::ask;
+        use crate::projects::test_host::{WAIT, ask};
         let (_lint, _reopens) = (olo_kit::lint::Lint::new(), Reopens);
+        assert!(activity_marks::finish(WAIT), "marks from a previous test are still pending");
         let (window, asked, _dir) = marking_window("activity-upgrading", vec![stopped(3), stopped(2), ActivityItem { seen: true, ..stopped(1) }]);
         let archives = || {
             ask(&window, |app, cx| {
@@ -4586,6 +4587,7 @@ pub(crate) mod tests {
             })
         };
         let rows = || ask(&window, |app, _| app.activity.items.iter().map(|i| (i.seq, i.seen)).collect::<Vec<_>>());
+        activity_marks::upgrade_due();
         assert!(!activity_marks::hold_upgrade(), "nothing is on its way");
         archives();
         ask(&window, |_, cx| cx.headless_active(true));
@@ -6064,6 +6066,9 @@ pub(crate) mod tests {
             app.conn = None;
             app.connecting = true;
             app.tab = MainTab::Activity;
+            // A visible text preview fetches its own copy when the host returns.
+            app.command("preview", cx);
+            assert!(app.activity.split.collapsed(), "View ▸ Hide Preview failed");
             app.activity_select(1, cx);
             let actions = app.activity_item_menu(Menu::new("Item"), ItemPlace::Bar).entries("olo.armada");
             assert!(actions.entries.iter().any(|row| row.command == "activity.visit" && row.enabled));

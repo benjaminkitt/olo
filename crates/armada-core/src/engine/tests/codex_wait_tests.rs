@@ -401,7 +401,7 @@ impl CodexWaitPty {
     }
 
     fn wait_for_redraw_check(&self) {
-        watch_starts(&self.eng, 2);
+        watch_passes(&self.eng, 1);
     }
 
     fn type_choice(&self, writer: Option<&str>, seq: u64, bytes: &[u8]) -> RpcReply {
@@ -443,7 +443,7 @@ impl CodexWaitPty {
     fn close_picker_before_reading_key(&self, mode: &str) {
         let gate = self.dir.join("work/read-key");
         self.draw(mode);
-        until("the picker closed before the shortcut was read", HANG_GUARD_SECS, &|| gate.exists() && self.visible(|screen| screen.contains("Ask Codex to do anything")));
+        until("the picker closed before the shortcut was read", HANG_GUARD_SECS, &|| gate.exists() && self.visible(empty_prompt_drawn));
         self.wait_for_redraw_check();
         assert_eq!(self.count(), 0, "the watcher counted a shortcut Codex hasn't read");
         std::os::unix::net::UnixStream::connect(gate).unwrap();
@@ -500,6 +500,11 @@ impl Drop for CodexWaitPty {
     }
 }
 
+// The PTY can split the prompt across reads. The shortcut hint comes last.
+fn empty_prompt_drawn(screen: &str) -> bool {
+    screen.contains("Ask Codex to do anything") && screen.trim_end().ends_with("? for shortcuts")
+}
+
 fn faster_model_snapshot() -> &'static str {
     SNAPSHOT.split_once("\n---\n").unwrap().1
 }
@@ -554,7 +559,7 @@ fn codex_changes_effort_only_at_an_empty_prompt_and_keeps_it_for_restart() {
     let changed = std::thread::spawn(move || {
         // (Opens once Codex reads the screen to draw.)
         let mut pipe = std::fs::OpenOptions::new().write(true).open(&efforts).unwrap();
-        watch_starts(&eng, 2);
+        watch_passes(&eng, 1);
         let asked = eng.db.get_agent("site", "builder").unwrap().state.on_box();
         let reply = ask(&eng, &person("dana"), Request::DaemonScrollback { lines: 25_000, lower: false });
         pipe.write_all(&menu).unwrap();
@@ -1165,9 +1170,7 @@ fn codex_faster_model_one_stray_digit_is_erased_if_the_picker_closed() {
     let rig = CodexWaitPty::new(CliKind::Codex, true, faster_model_snapshot(), false);
     until("Codex at its empty composer", HANG_GUARD_SECS, &|| matches!(rig.state(), AgentState::Idle));
     rig.close_picker_before_reading_key("race");
-    until("Codex processed Backspace and redrew its empty composer", HANG_GUARD_SECS, &|| {
-        rig.keys().len() >= 2 && rig.visible(|screen| screen.contains("Ask Codex to do anything"))
-    });
+    until("Codex processed Backspace and redrew its empty composer", HANG_GUARD_SECS, &|| rig.keys().len() >= 2 && rig.visible(empty_prompt_drawn));
     assert_eq!(rig.all_queued_bytes(), b"2\x7f");
     assert!(std::fs::read(rig.dir.join("work/composer")).unwrap().is_empty());
     assert_eq!(rig.count(), 0);

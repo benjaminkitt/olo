@@ -6627,12 +6627,12 @@ done"#
         for as_dedicated in [false, true] {
             let step = StepAction::CleanTempByAge { target_user: DEFAULT_HOST_USER.into(), as_dedicated, days: TEMP_DAYS };
             let preview = render_step_script(&step, true, true);
-            assert_eq!(preview, render_step_script(&step, true, false));
+            let command = render_step_script(&step, true, false);
+            assert_eq!(preview, command);
             let host = FakeHost::new("confirm-days", 0);
-            host.file("status", r#"{"temp_clean_days":0}"#);
-            let (runner, line) = host.given(&preview);
+            let (runner, line) = host.given(&command);
             assert_eq!(runner.exec(&line, None, HANG_GUARD, |_| {}).unwrap().exit_code, 0);
-            assert_eq!(host.asked("unlimited oa "), ["unlimited oa status --json", "unlimited oa temp"]);
+            assert_eq!(host.asked("unlimited oa "), [format!("unlimited oa temp clean --if-unset --days {TEMP_DAYS}")]);
         }
     }
 

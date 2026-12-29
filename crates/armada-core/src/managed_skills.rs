@@ -143,8 +143,18 @@ fn readers(row: &Installed) -> Vec<CliKind> {
     result
 }
 
+fn copy_folder(copy: &CopyAt) -> &Path {
+    match &copy.folder_bytes {
+        Some(bytes) => Path::new(std::ffi::OsStr::from_bytes(bytes)),
+        None => Path::new(&copy.folder),
+    }
+}
+
 fn location(state: &Path, row: &Installed, harnesses: Vec<CliKind>) -> CopyAt {
-    CopyAt { folder: object(state, row).parent().unwrap().to_string_lossy().into_owned(), harnesses, conflict: false }
+    let path = object(state, row);
+    let folder = path.parent().unwrap();
+    let folder_bytes = folder.to_str().is_none().then(|| folder.as_os_str().as_bytes().to_vec());
+    CopyAt { folder: folder.to_string_lossy().into_owned(), folder_bytes, harnesses, conflict: false }
 }
 
 // Check both the index and HEAD. A user may have staged a formerly
@@ -192,13 +202,14 @@ impl ArmadaEngine {
         }
         let tree = row.projects.first().map_or("", String::as_str);
         let location = location(&self.state_dir, &row, readers(&row));
-        if !row.copies.is_empty() && row.copies.iter().all(|c| c.folder == location.folder) {
+        if !row.copies.is_empty() && row.copies.iter().all(|c| copy_folder(c) == copy_folder(&location)) {
             return Ok(());
         }
-        // A daemon started with a relative --state-dir already saved this
-        // revision. Its source may have changed or disappeared since then.
+        // Older daemons saved a relative path or only its display text.
+        // Verify the revision in this daemon's own store before updating the row.
         if let [copy] = row.copies.as_slice()
-            && Path::new(&copy.folder).is_relative()
+            && copy.folder_bytes.is_none()
+            && (Path::new(&copy.folder).is_relative() || location.folder_bytes.is_some() && copy.folder == location.folder)
             && check(&row, &object(&self.state_dir, &row)).is_ok()
         {
             row.copies = vec![location];
@@ -209,8 +220,9 @@ impl ArmadaEngine {
             .copies
             .iter()
             .filter_map(|c| {
-                let path = Path::new(&c.folder).join(&row.name);
-                (roots.iter().any(|r| [".agents/skills", ".claude/skills"].iter().any(|d| r.join(d) == Path::new(&c.folder))) && fs::canonicalize(&path).as_ref().ok() == Some(&path)).then_some(path)
+                let folder = copy_folder(c);
+                let path = folder.join(&row.name);
+                (roots.iter().any(|r| [".agents/skills", ".claude/skills"].iter().any(|d| r.join(d) == folder)) && fs::canonicalize(&path).as_ref().ok() == Some(&path)).then_some(path)
             })
             .collect();
         // If every copy was edited, recover the original revision from

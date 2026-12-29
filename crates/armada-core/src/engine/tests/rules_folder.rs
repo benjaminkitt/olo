@@ -766,10 +766,28 @@ fn rules_that_cant_be_named_to_the_program_go_with_the_first_message() {
     std::env::set_current_dir(&here).unwrap();
     let eng = ArmadaEngine::open_in("state".into(), base.join("armadad.sock"), base.join("home"), "olo-agent-armada".into(), run.clone()).unwrap();
     let host = Host::of(eng, base.to_path_buf(), None);
-    let folders = host.begin().unwrap();
-    let due = host.eng.with_run(&("site".into(), "qa".into()), |run| run.rules_due);
-    host.stop();
-    assert!(due && folders.len() == 1 && folders[0].starts_with(&run), "due with its first message: {due}, given: {folders:?}");
+    let mut row = host.eng.db.all_skills().unwrap().pop().unwrap();
+    let saved = here.join("state/skills/objects").join(&row.revision);
+    let other = base.join("\u{fffd}/state/skills/objects").join(&row.revision).join("notes/SKILL.md");
+    write(&other, "another installation");
+    fs::remove_dir_all(base.join("work/source")).unwrap();
+    for legacy in [false, true] {
+        if legacy {
+            // The previous registry kept only the display name. The source has gone.
+            row.copies[0].folder_bytes = None;
+            host.eng.db.save_integration(&row.id, &row.projects, "skill", &row.name, Some(&row)).unwrap();
+            host.eng.migrate_skills().unwrap();
+        }
+        let kept = host.eng.db.all_skills().unwrap().pop().unwrap();
+        assert_eq!(kept.copies[0].folder_bytes.as_deref(), Some(saved.as_os_str().as_bytes()));
+        let folders = host.begin().unwrap();
+        let notes = folders.first().map(|f| read(f.join(".agents/skills/notes/SKILL.md")));
+        let due = host.eng.with_run(&("site".into(), "qa".into()), |run| run.rules_due);
+        host.stop();
+        assert!(due && folders.len() == 1 && folders[0].starts_with(&run), "due with its first message: {due}, given: {folders:?}");
+        assert_eq!(notes.as_deref(), Some("one"));
+        assert_eq!(read(&other), "another installation");
+    }
     let agent = host.eng.db.get_agent("site", "qa").unwrap().agent_id;
     assert!(!here.join("state/agents").join(agent).join("rules").exists(), "a folder was made for rules that are given another way");
 }
