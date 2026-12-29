@@ -78,7 +78,7 @@ use smithay::{
     },
     utils::{DeviceFd, IsAlive, Logical, Monotonic, Point, Scale, Time},
     wayland::{
-        dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
+        dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         drm_lease::{DrmLease, DrmLeaseBuilder, DrmLeaseHandler, DrmLeaseRequest, DrmLeaseState, LeaseRejected},
         drm_syncobj::{DrmSyncobjHandler, DrmSyncobjState, supports_syncobj_eventfd},
         presentation::Refresh,
@@ -115,7 +115,7 @@ struct UdevOutputId {
 pub struct UdevData {
     pub session: LibSeatSession,
     dh: DisplayHandle,
-    dmabuf_state: Option<(DmabufState, DmabufGlobal)>,
+    dmabuf_state: (DmabufState, Option<DmabufGlobal>),
     /// Clients' new buffers, checked off the loop (`dmabuf_check`).
     dmabuf_checks: Option<crate::dmabuf_check::Checks>,
     syncobj_state: Option<DrmSyncobjState>,
@@ -236,7 +236,7 @@ impl UdevData {
 
 impl DmabufHandler for AnvilState<UdevData> {
     fn dmabuf_state(&mut self) -> &mut DmabufState {
-        &mut self.backend_data.dmabuf_state.as_mut().unwrap().0
+        &mut self.backend_data.dmabuf_state.0
     }
 
     fn dmabuf_imported(&mut self, _global: &DmabufGlobal, dmabuf: Dmabuf, notifier: ImportNotifier) {
@@ -256,7 +256,11 @@ impl AnvilState<UdevData> {
     /// Import a checked buffer, tell the client whether it is good, and let
     /// its commits waiting for that through.
     fn dmabuf_checked(&mut self, dmabuf: Dmabuf, notifier: ImportNotifier, ok: bool, gate: Option<crate::dmabuf_check::Gate>) {
-        let imported = ok && self.backend_data.gpus.single_renderer(&self.backend_data.primary_gpu).and_then(|mut renderer| renderer.import_dmabuf(&dmabuf, None)).is_ok();
+        // The worker checks the primary GPU alone. Smithay's MultiRenderer
+        // can import another GPU's layout on that GPU and copy from it.
+        let gpus = &mut self.backend_data.gpus;
+        let can_import = ok || gpus.devices().is_ok_and(|mut devices| devices.nth(1).is_some());
+        let imported = can_import && gpus.single_renderer(&self.backend_data.primary_gpu).and_then(|mut renderer| renderer.import_dmabuf(&dmabuf, None)).is_ok();
         if let Some(checks) = &self.backend_data.dmabuf_checks {
             checks.bound();
         }
@@ -1654,7 +1658,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
             let (thread_senders, thread_receivers) = (Some((events, requests)), Some((events_in, requests_in)));
             let data = UdevData {
                 dh: display_handle.clone(),
-                dmabuf_state: None,
+                dmabuf_state: (DmabufState::new(), None),
                 dmabuf_checks: None,
                 syncobj_state: None,
                 session,
@@ -1878,48 +1882,49 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
             // Screen captures draw into dmabufs of what the primary GPU renders.
             state.captures.dma = crate::capture::dma_constraints(primary_gpu, AsRef::<GlesRenderer>::as_ref(&renderer).egl_context().dmabuf_render_formats());
 
-            // init dmabuf support with format list from our primary gpu
-            let dmabuf_formats = renderer.dmabuf_formats();
-            let default_feedback = DmabufFeedbackBuilder::new(primary_gpu.dev_id(), dmabuf_formats).build().unwrap();
-            let mut dmabuf_state = DmabufState::new();
-            let global = dmabuf_state.create_global_with_default_feedback::<AnvilState<UdevData>>(&drm_display_handle, &default_feedback);
-            state.backend_data.dmabuf_state = Some((dmabuf_state, global));
-            let egl_display = AsRef::<GlesRenderer>::as_ref(&renderer).egl_context().display().clone();
-            let (checked, answers) = smithay::reexports::calloop::channel::channel();
-            let node = primary_gpu.dev_path_with_type(smithay::backend::drm::NodeType::Render).or_else(|| primary_gpu.dev_path());
-            state.backend_data.dmabuf_checks = Some(crate::dmabuf_check::Checks::new(egl_display, node, checked));
-            let _ = state.handle.insert_source(answers, |event, _, state: &mut AnvilState<UdevData>| {
-                use crate::dmabuf_check::Answer;
-                match event {
-                    smithay::reexports::calloop::channel::Event::Msg(Answer::Checked { id, ok }) => {
-                        if let Some((dmabuf, notifier, gate)) = state.backend_data.dmabuf_checks.as_mut().and_then(|c| c.finish(id)) {
-                            state.dmabuf_checked(dmabuf, notifier, ok, Some(gate));
+            if let Some(default_feedback) = primary_feedback(primary_gpu.dev_id(), renderer.dmabuf_formats()).and_then(build_feedback) {
+                let (dmabuf_state, global) = &mut state.backend_data.dmabuf_state;
+                *global = Some(dmabuf_state.create_global_with_default_feedback::<AnvilState<UdevData>>(&drm_display_handle, &default_feedback));
+                let egl_display = AsRef::<GlesRenderer>::as_ref(&renderer).egl_context().display().clone();
+                let (checked, answers) = smithay::reexports::calloop::channel::channel();
+                let node = primary_gpu.dev_path_with_type(smithay::backend::drm::NodeType::Render).or_else(|| primary_gpu.dev_path());
+                let registered = state.handle.insert_source(answers, |event, _, state: &mut AnvilState<UdevData>| {
+                    use crate::dmabuf_check::Answer;
+                    match event {
+                        smithay::reexports::calloop::channel::Event::Msg(Answer::Checked { id, ok }) => {
+                            if let Some((dmabuf, notifier, gate)) = state.backend_data.dmabuf_checks.as_mut().and_then(|c| c.finish(id)) {
+                                state.dmabuf_checked(dmabuf, notifier, ok, Some(gate));
+                            }
                         }
-                    }
-                    smithay::reexports::calloop::channel::Event::Msg(Answer::Bind) => {
-                        let data = &mut state.backend_data;
-                        if let Some(checks) = &data.dmabuf_checks {
-                            let (gpus, primary) = (&mut data.gpus, data.primary_gpu);
-                            checks.bind_renderer(|| {
-                                if let Ok(mut renderer) = gpus.single_renderer(&primary) {
-                                    let _ = smithay::backend::renderer::Renderer::cleanup_texture_cache(&mut renderer);
-                                    let _ = AsMut::<GlesRenderer>::as_mut(&mut renderer).with_context(|gl| unsafe { gl.Finish() });
-                                }
-                            });
+                        smithay::reexports::calloop::channel::Event::Msg(Answer::Bind) => {
+                            let data = &mut state.backend_data;
+                            if let Some(checks) = &data.dmabuf_checks {
+                                let (gpus, primary) = (&mut data.gpus, data.primary_gpu);
+                                checks.bind_renderer(|| {
+                                    if let Ok(mut renderer) = gpus.single_renderer(&primary) {
+                                        let _ = smithay::backend::renderer::Renderer::cleanup_texture_cache(&mut renderer);
+                                        let _ = AsMut::<GlesRenderer>::as_mut(&mut renderer).with_context(|gl| unsafe { gl.Finish() });
+                                    }
+                                });
+                            }
                         }
+                        smithay::reexports::calloop::channel::Event::Closed => {}
                     }
-                    smithay::reexports::calloop::channel::Event::Closed => {}
+                });
+                match registered {
+                    Ok(_) => state.backend_data.dmabuf_checks = Some(crate::dmabuf_check::Checks::new(egl_display, node, checked)),
+                    Err(err) => warn!("Couldn't register the dma-buf check worker: {err}"),
                 }
-            });
+            }
 
             let gpus = &mut state.backend_data.gpus;
-            state.backend_data.backends.iter_mut().for_each(|(node, backend_data)| {
+            state.backend_data.backends.values_mut().for_each(|backend_data| {
                 // Update the per drm surface dmabuf feedback
                 backend_data.surfaces.values_mut().for_each(|surface_data| {
                     surface_data.dmabuf_feedback = surface_data
                         .dmabuf_feedback
                         .take()
-                        .or_else(|| surface_data.drm_output.with_compositor(|compositor| get_surface_dmabuf_feedback(primary_gpu, surface_data.render_node, *node, gpus, compositor.surface())));
+                        .or_else(|| surface_data.drm_output.with_compositor(|compositor| get_surface_dmabuf_feedback(primary_gpu, surface_data.render_node, gpus, compositor.surface())));
                 });
             });
 
@@ -2400,10 +2405,20 @@ enum DeviceAddError {
     PrimaryGpuMissing,
 }
 
+// Wayland requires a nonempty main tranche. Use the same rule for the
+// global and for each output.
+fn primary_feedback(device: libc::dev_t, formats: FormatSet) -> Option<DmabufFeedbackBuilder> {
+    formats.iter().next()?;
+    Some(DmabufFeedbackBuilder::new(device, formats))
+}
+
+fn build_feedback(builder: DmabufFeedbackBuilder) -> Option<DmabufFeedback> {
+    builder.build().inspect_err(|err| warn!("Couldn't create the dma-buf format table: {err}")).ok()
+}
+
 fn get_surface_dmabuf_feedback(
     primary_gpu: DrmNode,
     render_node: Option<DrmNode>,
-    scanout_node: DrmNode,
     gpus: &mut GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
     surface: &DrmSurface,
 ) -> Option<SurfaceDmabufFeedback> {
@@ -2416,8 +2431,7 @@ fn get_surface_dmabuf_feedback(
         None
     };
     let planes = Planes {
-        device: surface.device_fd().dev_id().unwrap(),
-        node: scanout_node.dev_id(),
+        device: surface.device_fd().dev_id().inspect_err(|err| warn!("Couldn't identify the scanout device: {err}")).ok()?,
         formats: surface.plane_info().formats.iter().copied().chain(surface.planes().overlay.iter().flat_map(|p| p.formats.iter().copied())).collect(),
     };
     surface_dmabuf_feedback(primary_gpu.dev_id(), primary_formats, composer, planes)
@@ -2435,7 +2449,6 @@ struct Composer {
 /// A display's planes, for what its windows are offered.
 struct Planes {
     device: libc::dev_t,
-    node: libc::dev_t,
     formats: FormatSet,
 }
 
@@ -2443,8 +2456,7 @@ struct Planes {
 /// first: while they're composed, and when one could go on a plane. `None`
 /// where the primary GPU takes no buffers: a list has to have its layouts.
 fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet, composer: Option<Composer>, planes: Planes) -> Option<SurfaceDmabufFeedback> {
-    primary_formats.iter().next()?;
-    let builder = DmabufFeedbackBuilder::new(primary_gpu, primary_formats.clone());
+    let builder = primary_feedback(primary_gpu, primary_formats.clone())?;
 
     // A display on a GPU apps don't draw with, whose driver reads a
     // linear buffer only where its rows are a length it takes (NVIDIA's):
@@ -2460,12 +2472,20 @@ fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet,
         && composer.device != primary_gpu
         && composer.linear_rows > 1
     {
-        let feedback = builder.build().unwrap();
+        let feedback = build_feedback(builder)?;
         return Some(SurfaceDmabufFeedback { render_feedback: feedback.clone(), scanout_feedback: feedback });
     }
 
     let (render_device, render_formats) = composer.map(|c| (c.device, c.formats)).unzip();
-    let render_formats = render_formats.unwrap_or_default();
+    // Smithay rejects a FourCC outside the global's list before it
+    // tries any GPU. Other layouts of those same formats are valid.
+    let render_formats = match render_formats {
+        Some(formats) if render_device != Some(primary_gpu) => {
+            let codes = primary_formats.iter().map(|format| format.code).collect::<std::collections::HashSet<_>>();
+            formats.iter().filter(|format| codes.contains(&format.code)).copied().collect::<FormatSet>()
+        }
+        formats => formats.unwrap_or_default(),
+    };
     let all_render_formats = primary_formats.iter().chain(render_formats.iter()).copied().collect::<FormatSet>();
 
     // We limit the scan-out tranche to formats we can also render from
@@ -2473,17 +2493,14 @@ fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet,
     // the supplied buffer can not be scanned out directly
     let planes_formats = planes.formats.intersection(&all_render_formats).copied().collect::<FormatSet>();
 
-    let render_feedback = if let Some(render_device) = render_device {
-        builder.clone().add_preference_tranche(render_device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats.clone(), 3u32..=6).build().unwrap()
-    } else {
-        builder.clone().build().unwrap()
-    };
-
-    let scanout_feedback = builder
-        .add_preference_tranche(planes.device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout, planes_formats, 4u32..=6)
-        .add_preference_tranche(planes.node, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats, 4u32..=6)
-        .build()
-        .unwrap();
+    let mut render = builder.clone();
+    let mut scanout = builder.add_preference_tranche(planes.device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout, planes_formats, 4u32..=6);
+    if let Some(device) = render_device {
+        render = render.add_preference_tranche(device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats.clone(), 3u32..=6);
+        scanout = scanout.add_preference_tranche(device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats, 4u32..=6);
+    }
+    let render_feedback = build_feedback(render)?;
+    let scanout_feedback = build_feedback(scanout)?;
 
     Some(SurfaceDmabufFeedback { render_feedback, scanout_feedback })
 }
@@ -3269,7 +3286,7 @@ impl AnvilState<UdevData> {
             let dmabuf_feedback = drm_output.with_compositor(|compositor| {
                 compositor.set_debug_flags(self.backend_data.debug_flags);
 
-                get_surface_dmabuf_feedback(self.backend_data.primary_gpu, device.render_node, node, &mut self.backend_data.gpus, compositor.surface())
+                get_surface_dmabuf_feedback(self.backend_data.primary_gpu, device.render_node, &mut self.backend_data.gpus, compositor.surface())
             });
 
             let surface = SurfaceData {
@@ -6045,13 +6062,7 @@ mod tests {
     fn on_nvidias_display(linear_rows: u32) -> super::SurfaceDmabufFeedback {
         use super::{Composer, Fourcc, Modifier, Planes};
         let planes = formats(&[(Fourcc::Argb8888, &[Modifier::Nvidia_16bx2_block_four_gob]), (Fourcc::Xrgb8888, &[Modifier::Nvidia_16bx2_block_four_gob])]);
-        super::surface_dmabuf_feedback(
-            INTEL,
-            intel_formats(),
-            Some(Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows }),
-            Planes { device: NVIDIA_CARD, node: NVIDIA_CARD, formats: planes },
-        )
-        .unwrap()
+        super::surface_dmabuf_feedback(INTEL, intel_formats(), Some(Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows }), Planes { device: NVIDIA_CARD, formats: planes }).unwrap()
     }
 
     /// Apps draw with Intel's GPU and the display is on NVIDIA's: they're
@@ -6100,7 +6111,20 @@ mod tests {
         let tranche = |device, flags: TrancheFlags, of: super::FormatSet| (device, flags.bits(), of.iter().filter(|f| f.code == Fourcc::Argb8888).copied().collect::<Vec<_>>());
         let intel = tranche(INTEL, TrancheFlags::Sampling, intel_formats());
         assert_eq!(offered(&render_feedback), [tranche(NVIDIA, TrancheFlags::Sampling, nvidia_formats()), intel.clone()]);
-        assert_eq!(offered(&scanout_feedback), [tranche(NVIDIA_CARD, TrancheFlags::Scanout, tiled), tranche(NVIDIA_CARD, TrancheFlags::Sampling, nvidia_formats()), intel]);
+        assert_eq!(offered(&scanout_feedback), [tranche(NVIDIA_CARD, TrancheFlags::Scanout, tiled), tranche(NVIDIA, TrancheFlags::Sampling, nvidia_formats()), intel]);
+    }
+
+    #[test]
+    fn a_secondary_gpu_only_offers_fourccs_the_global_accepts() {
+        let feedback = on_nvidias_display(1);
+        let global = intel_formats();
+        for list in [&feedback.render_feedback, &feedback.scanout_feedback] {
+            for tranche in heard(list, 6).tranches {
+                for format in tranche.formats {
+                    assert!(global.iter().any(|f| f.code == format.code), "advertised {format:?} would disconnect its client");
+                }
+            }
+        }
     }
 
     /// Nor does the primary GPU's own display change, however long its
@@ -6108,7 +6132,7 @@ mod tests {
     #[test]
     fn the_primary_gpus_own_display_offers_its_planes_first() {
         use super::{Composer, Fourcc, Modifier, Planes};
-        let planes = Planes { device: NVIDIA_CARD, node: NVIDIA_CARD, formats: formats(&[(Fourcc::Xrgb8888, &[Modifier::Nvidia_16bx2_block_four_gob, Modifier::Linear])]) };
+        let planes = Planes { device: NVIDIA_CARD, formats: formats(&[(Fourcc::Xrgb8888, &[Modifier::Nvidia_16bx2_block_four_gob, Modifier::Linear])]) };
         let composer = Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows: 32 };
         let feedback = super::surface_dmabuf_feedback(NVIDIA, nvidia_formats(), Some(composer), planes).unwrap();
         let scanout = heard(&feedback.scanout_feedback, 6).tranches;
@@ -6123,7 +6147,7 @@ mod tests {
         use super::{Composer, FormatSet, Planes};
         for linear_rows in [1, 32] {
             let composer = Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows };
-            let planes = Planes { device: NVIDIA_CARD, node: NVIDIA_CARD, formats: nvidia_formats() };
+            let planes = Planes { device: NVIDIA_CARD, formats: nvidia_formats() };
             assert!(super::surface_dmabuf_feedback(INTEL, FormatSet::default(), Some(composer), planes).is_none(), "rows of {linear_rows}");
         }
     }
@@ -6198,7 +6222,7 @@ mod tests {
             },
             |_, &mut (), _| {},
             |state| {
-                let feedback = super::DmabufFeedbackBuilder::new(0, vec![]).build().unwrap();
+                let feedback = super::primary_feedback(INTEL, intel_formats()).and_then(super::build_feedback).unwrap();
                 let mut dmabuf_state = super::DmabufState::new();
                 let global = dmabuf_state.create_global_with_default_feedback::<DmabufTestServer>(&state.display_handle, &feedback);
                 state.dmabuf_state = Some((dmabuf_state, global));

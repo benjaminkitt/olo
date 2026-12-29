@@ -1361,6 +1361,11 @@ impl<B: Backend + 'static> AnvilState<B> {
                     None => Reply::Error { message: format!("no display {name:?}") },
                 }
             }
+            // The destination can disappear after a client lists workspaces.
+            // Refuse before recording Undo or moving windows to a different workspace.
+            Request::MoveWorkspace { index, .. } | Request::MoveToWorkspace { index, .. } | Request::MoveWorkspace { to_index: Some(index), .. } if index >= self.settings.workspace_count.max(1) => {
+                Reply::Error { message: format!("no workspace at index {index}") }
+            }
             Request::MoveWorkspace { output, index, to, to_index } => {
                 let find = |name: &str| self.space.outputs().find(|o| o.name() == name).cloned();
                 match (find(&output), find(&to)) {

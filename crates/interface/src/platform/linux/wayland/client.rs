@@ -2027,21 +2027,6 @@ delegate_noop!(WaylandClientStatePtr: ignore wl_subcompositor::WlSubcompositor);
 delegate_noop!(WaylandClientStatePtr: ignore wl_subsurface::WlSubsurface);
 delegate_noop!(WaylandClientStatePtr: ignore zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1);
 
-/// Olo: an external picture's buffer (`Window::set_external_buffer`):
-/// its id, told to its owner when the compositor lets it go.
-pub(crate) struct ExternalRelease {
-    pub id: u64,
-    pub released: std::sync::Arc<dyn Fn(u64) + Send + Sync>,
-}
-
-impl Dispatch<wl_buffer::WlBuffer, ExternalRelease> for WaylandClientStatePtr {
-    fn event(_: &mut Self, _: &wl_buffer::WlBuffer, event: wl_buffer::Event, data: &ExternalRelease, _: &Connection, _: &QueueHandle<Self>) {
-        if let wl_buffer::Event::Release = event {
-            (data.released)(data.id);
-        }
-    }
-}
-
 impl Dispatch<WlCallback, ()> for WaylandClientStatePtr {
     fn event(_: &mut WaylandClientStatePtr, _: &wl_callback::WlCallback, _: wl_callback::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }

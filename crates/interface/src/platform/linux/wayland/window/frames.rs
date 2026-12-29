@@ -79,27 +79,51 @@ struct Import {
     frame: Mutex<Option<ExternalFrame>>,
 }
 
+enum Attachment {
+    Frame { _frame: ExternalFrame },
+    Screen { id: u64, released: Arc<dyn Fn(u64) + Send + Sync> },
+}
+
+impl Drop for Attachment {
+    fn drop(&mut self) {
+        // ExternalFrame returns its own buffer on drop.
+        if let Self::Screen { id, released } = self {
+            released(*id);
+        }
+    }
+}
+
 #[derive(Default)]
 struct InUse {
-    frame: Option<ExternalFrame>,
+    attachment: Option<Attachment>,
     retired: bool,
 }
 
 // Wayland holds the user data until the buffer is destroyed, even after
 // its surface goes away. Keep a separate credit for each attachment.
 #[derive(Default)]
-struct Consumer(Mutex<InUse>);
+pub(super) struct Consumer(Mutex<InUse>);
+
+pub(super) fn hold_picture(buffer: &wl_buffer::WlBuffer, picture: crate::ExternalBuffer) -> bool {
+    let mut use_ = buffer.data::<Consumer>().unwrap().0.lock().unwrap();
+    if use_.attachment.is_some() {
+        // The same memory is still in use. Return its id only once.
+        return false;
+    }
+    use_.attachment = Some(Attachment::Screen { id: picture.id, released: picture.released });
+    true
+}
 
 impl Dispatch<wl_buffer::WlBuffer, Consumer> for WaylandClientStatePtr {
     fn event(_: &mut Self, buffer: &wl_buffer::WlBuffer, event: wl_buffer::Event, data: &Consumer, _: &Connection, _: &QueueHandle<Self>) {
         if let wl_buffer::Event::Release = event {
             let mut use_ = data.0.lock().unwrap();
-            let frame = use_.frame.take();
+            let attachment = use_.attachment.take();
             if use_.retired {
                 buffer.destroy();
             }
             drop(use_);
-            drop(frame);
+            drop(attachment);
         }
     }
 }
@@ -149,9 +173,9 @@ pub(super) struct Frames {
     size: Option<[u32; 2]>,
 }
 
-fn retire(buffer: wl_buffer::WlBuffer) {
+pub(super) fn retire(buffer: wl_buffer::WlBuffer) {
     let mut use_ = buffer.data::<Consumer>().unwrap().0.lock().unwrap();
-    if use_.frame.is_some() {
+    if use_.attachment.is_some() {
         use_.retired = true;
     } else {
         buffer.destroy();
@@ -257,7 +281,7 @@ impl External {
     fn submit(&mut self, buffer: wl_buffer::WlBuffer) {
         let mut frame = self.frames.next.take().unwrap();
         let mut use_ = buffer.data::<Consumer>().unwrap().0.lock().unwrap();
-        if use_.frame.is_some() {
+        if use_.attachment.is_some() {
             drop(use_);
             frame.reject();
             return;
@@ -273,7 +297,7 @@ impl External {
         let id = frame.buffer.id;
         let submitted = frame.submitted.take();
         let mut presentation = frame.presentation.take();
-        use_.frame = Some(frame);
+        use_.attachment = Some(Attachment::Frame { _frame: frame });
         drop(use_);
         self.surface.attach(Some(&buffer), 0, 0);
         self.surface.damage_buffer(x, y, width, height);
@@ -356,7 +380,7 @@ mod tests {
                 place: Some(crate::Bounds::new(crate::point(7, 9), crate::size(5, 4))),
                 imported: Vec::new(),
                 frames: Frames::default(),
-                shown: None,
+                pending: None,
                 attached: false,
             };
             (Self { client, queue, peer, parent, shm, dma }, external)
@@ -538,6 +562,55 @@ mod tests {
         assert!(display.client.protocol_error().is_none());
     }
 
+    #[test]
+    fn a_released_screen_buffer_is_never_reattached_or_returned_twice() {
+        let (mut display, mut external) = Display::open();
+        let surface = external.surface.id().protocol_id();
+        let (tx, rx) = mpsc::channel();
+        external.pending = Some(buffer(1, 272, true, tx.clone()));
+        external.attach(Some(&display.dma), &display.queue.handle());
+        let id = display.messages().into_iter().find(|(to, op, _)| *to == surface && *op == wl_surface::REQ_ATTACH_OPCODE).unwrap().2[0];
+        display.event(id, wl_buffer::EVT_RELEASE_OPCODE);
+        assert_eq!(rx.try_recv(), Ok(1));
+        external.hide();
+        // Placing the screen again cannot reuse a picture the producer
+        // may already be drawing into.
+        external.attach(Some(&display.dma), &display.queue.handle());
+        assert!(!display.messages().contains(&(surface, wl_surface::REQ_ATTACH_OPCODE, vec![id, 0, 0])));
+        let (next, released) = mpsc::channel();
+        external.pending = Some(buffer(1, 272, true, next));
+        external.attach(Some(&display.dma), &display.queue.handle());
+        display.event(id, wl_buffer::EVT_RELEASE_OPCODE);
+        assert_eq!(released.try_recv(), Ok(1));
+        external.destroy();
+        assert!(released.try_recv().is_err() && rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn busy_screen_buffers_outlive_eviction_and_surface_close() {
+        let (mut display, mut external) = Display::open();
+        let surface = external.surface.id().protocol_id();
+        let (tx, rx) = mpsc::channel();
+        let mut ids = Vec::new();
+        for key in 1..=super::super::EXTERNAL_KEEP as u64 + 1 {
+            external.pending = Some(buffer(key, 272, true, tx.clone()));
+            external.attach(Some(&display.dma), &display.queue.handle());
+            let sent = display.messages();
+            assert!(!sent.iter().any(|(id, op, _)| ids.contains(id) && *op == wl_buffer::REQ_DESTROY_OPCODE));
+            let id = sent.iter().find(|(to, op, _)| *to == surface && *op == wl_surface::REQ_ATTACH_OPCODE).unwrap().2[0];
+            ids.push(id);
+        }
+        external.destroy();
+        assert!(rx.try_recv().is_err());
+        assert!(!display.messages().iter().any(|(id, op, _)| ids.contains(id) && *op == wl_buffer::REQ_DESTROY_OPCODE));
+        for (i, id) in ids.into_iter().enumerate().rev() {
+            display.event(id, wl_buffer::EVT_RELEASE_OPCODE);
+            assert_eq!(rx.try_recv(), Ok(i as u64 + 1));
+            assert!(display.messages().contains(&(id, wl_buffer::REQ_DESTROY_OPCODE, vec![])));
+        }
+        assert!(rx.try_recv().is_err());
+    }
+
     /// The engine and an Agent Screen keep the layouts they were told of.
     /// Once the desktop moves to another GPU, asking for one of those can
     /// end the program's connection, and every window with it.
@@ -557,16 +630,22 @@ mod tests {
             let refused = tx.clone();
             ExternalBuffer { refused: Some(Arc::new(move |id| refused.send(id + 100).unwrap())), ..buffer(id, 272, true, tx.clone()) }
         };
-        external.shown = Some(shown(1, &tx));
+        external.pending = Some(shown(1, &tx));
         external.attach(Some(&display.dma), &display.queue.handle());
-        assert!(create(&mut display), "a layout it takes");
+        let sent = display.messages();
+        let surface = external.surface.id().protocol_id();
+        let id = sent.iter().find(|(to, op, _)| *to == surface && *op == wl_surface::REQ_ATTACH_OPCODE).unwrap().2[0];
+        display.event(id, wl_buffer::EVT_RELEASE_OPCODE);
+        assert_eq!(rx.try_recv(), Ok(1));
 
         // The desktop's feedback now names another GPU's layout alone.
         display.dma.known.replace(Dmabufs::new("/nonexistent"));
         display.dma.known.borrow_mut().add(XR24, 9);
+        external.pending = Some(shown(1, &tx));
         external.attach(Some(&display.dma), &display.queue.handle());
+        assert!(display.messages().contains(&(surface, wl_surface::REQ_ATTACH_OPCODE, vec![id, 0, 0])));
         assert!(external.attached && rx.try_recv().is_err(), "a buffer made before can still be shown");
-        external.shown = Some(shown(2, &tx));
+        external.pending = Some(shown(2, &tx));
         external.attach(Some(&display.dma), &display.queue.handle());
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [102, 2], "the screen's owner is told, then gets it back");
         display.submit(&mut external, frame(3, &tx));

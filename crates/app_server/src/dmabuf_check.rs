@@ -181,7 +181,8 @@ impl Drop for Image {
 
 /// What the worker tells the loop.
 pub enum Answer {
-    /// Buffer `id` was checked: whether the driver took it.
+    /// Whether the primary EGL display could import buffer `id`. Smithay
+    /// can also import it on another GPU and copy it to the primary.
     Checked { id: u64, ok: bool },
     /// Buffers wait to be freed, the renderer having let them go, but no
     /// buffer came in since: a bind in the renderer is wanted
