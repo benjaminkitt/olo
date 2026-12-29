@@ -173,6 +173,8 @@ pub enum TerminalEvent {
     /// stops is stopped all the same (Olo Agent Armada's Auto Approve countdown, as Rex
     /// Terminal's), the key itself kept from the program.
     Refused,
+    /// Ctrl+C for the numbered run on screen while its output catches up.
+    Interrupt { pty: String, key: olo_armada_proto::PtyKey },
     /// The Agent window owns the confirmation for the selected run.
     AskUnlock,
     /// Unlocked (`false`) or locked again (`true`) by the person.
@@ -1250,6 +1252,15 @@ impl TerminalView {
     /// [`Self::send_bytes`], with the key the bytes are for, if they are a key's.
     fn send_typed(&mut self, bytes: Vec<u8>, key: Option<olo_armada_proto::PtyKey>, cx: &mut Cx<Self>) {
         if bytes.is_empty() || !self.may_send(Sent::Typed) {
+            return;
+        }
+        if let Some(key) = &key
+            && key.ctrl
+            && !key.shift
+            && !key.alt
+            && key.key == "c"
+            && self.interrupt_while_behind(key, cx)
+        {
             return;
         }
         if self.pastes.waiting() {

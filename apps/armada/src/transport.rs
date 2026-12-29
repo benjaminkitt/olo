@@ -1648,10 +1648,11 @@ impl Hearing {
 /// between two; at rest, waits on `rx` alone. Ends when the app lets go, closing the
 /// channel (its reader ends with it), or when the host does.
 fn say_places(mut stream: std::os::unix::net::UnixStream, rx: &std::sync::mpsc::Receiver<olo_armada_proto::presence::PresenceSays>) {
-    use olo_armada_proto::presence::{PLACES_PUSHED_EVERY_MS, PresenceSays};
+    use olo_armada_proto::presence::{PLACES_PUSHED_EVERY_MS, PresenceSays, SAYS_LINE_MOST};
     let every = Duration::from_millis(PLACES_PUSHED_EVERY_MS);
     let mut last: Option<std::time::Instant> = None;
-    while let Ok(mut line) = rx.recv() {
+    let mut bytes = [0; SAYS_LINE_MOST];
+    'places: while let Ok(mut line) = rx.recv() {
         // (Within the least time of the last: what else comes till then, the latest.)
         if matches!(line, PresenceSays::Place { .. }) && let Some(due) = last.map(|at| at + every) {
             loop {
@@ -1676,8 +1677,27 @@ fn say_places(mut stream: std::os::unix::net::UnixStream, rx: &std::sync::mpsc::
                 }
             }
         }
-        let Ok(line) = serde_json::to_string(&line) else { continue };
-        if stream.write_all(format!("{line}\n").as_bytes()).is_err() {
+        // The daemon counts the newline and closes the channel on overflow.
+        // Preserve the visit so it still retires any previous quick answer.
+        // Omit whole fields. A prefix could identify another project.
+        let len = loop {
+            let mut room = &mut bytes[..SAYS_LINE_MOST - 1];
+            if serde_json::to_writer(&mut room, &line).is_ok() {
+                break SAYS_LINE_MOST - 1 - room.len();
+            }
+            match &mut line {
+                PresenceSays::Viewing { showing, .. } if showing.is_some() => *showing = None,
+                PresenceSays::Place { place } | PresenceSays::Viewing { place, .. } if place.agent.is_some() => {
+                    place.agent = None;
+                    place.typing = None;
+                    place.unlocked = false;
+                }
+                PresenceSays::Place { place } | PresenceSays::Viewing { place, .. } if place.tree_id.is_some() => *place = Default::default(),
+                _ => continue 'places,
+            }
+        };
+        bytes[len] = b'\n';
+        if stream.write_all(&bytes[..=len]).is_err() {
             break;
         }
         last = Some(std::time::Instant::now());
@@ -5008,6 +5028,40 @@ mod tests {
         drop(out);
         say_places(write, &rx);
         assert!(matches!(serde_json::from_str(&lines.next().unwrap().unwrap()), Ok(PresenceSays::Place { .. })));
+    }
+
+    #[test]
+    fn oversized_places_keep_the_presence_channel_and_visit_order() {
+        use olo_armada_proto::presence::{Place, PlaceTab, PresenceSays, SAYS_LINE_MOST};
+        let (out, rx) = PresenceOut::heard();
+        let (writer, reader) = std::os::unix::net::UnixStream::pair().unwrap();
+        reader.set_read_timeout(Some(Duration::from_secs(75))).unwrap();
+        let here = Place { tree_id: Some("𐐀".repeat(40)), agent: Some("ana".into()), tab: Some(PlaceTab::Agent), ..Default::default() };
+        let long = Place { tree_id: Some("site".repeat(SAYS_LINE_MOST)), ..here.clone() };
+        let showing = olo_armada_proto::quick::Showing { view_seq: 4, question_id: "one".into(), pty_id: "term".into() };
+        out.say(long.clone());
+        out.visit(1, long, 1, Some(showing.clone()));
+        out.visit(1, here.clone(), 2, Some(olo_armada_proto::quick::Showing { question_id: "\\".repeat(SAYS_LINE_MOST / 2), ..showing.clone() }));
+        out.visit(1, here.clone(), 3, Some(showing.clone()));
+        drop(out);
+        say_places(writer, &rx);
+        let lines: Vec<_> = BufReader::new(reader)
+            .lines()
+            .map(|line| {
+                let line = line.unwrap();
+                assert!(line.len() < SAYS_LINE_MOST, "the daemon closes the channel at {} bytes including the newline", line.len() + 1);
+                serde_json::from_str::<PresenceSays>(&line).unwrap()
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                PresenceSays::Place { place: Place::default() },
+                PresenceSays::Viewing { place: Place::default(), visit: 1, showing: None },
+                PresenceSays::Viewing { place: here.clone(), visit: 2, showing: None },
+                PresenceSays::Viewing { place: here, visit: 3, showing: Some(showing) },
+            ]
+        );
     }
 
     #[test]

@@ -820,15 +820,16 @@ fn one_attach_waits_at_a_time_whatever_is_pushed_meanwhile() {
     let first = attachment();
     // (20 MiB, more than is kept, in 64 KiB writes after the snapshot that will come.)
     let chunk = vec![b'y'; 64 << 10];
-    let last = (20 << 20) / chunk.len() as u64;
-    for seq in 1..=last {
+    push(&window, output("a", "p1", 1, b"!"));
+    let last = 1 + (20 << 20) / chunk.len() as u64;
+    for seq in 2..=last {
         let pushed = output("a", "p1", seq, &chunk);
         window.update(move |app, cx| app.message(Msg::Push(Box::new(pushed)), cx));
     }
     assert_eq!(attachment(), first, "asked again while one waited");
     assert_eq!(host.attaches_in(2, Duration::ZERO), 1);
     host.snapshot(0, "p1", "so far", 0);
-    assert_eq!(copy_comes_to(&window, "so far"), "so far", "the screen that came wasn't shown");
+    assert_eq!(copy_comes_to(&window, "so far!"), "so far!", "the screen lost the first change or applied bytes after the gap");
     assert_eq!(host.attaches(2), 2, "what was let go of was never asked for again");
     let second = attachment();
     assert_ne!(first, second);
@@ -2661,6 +2662,33 @@ mod clipboard {
         let write = writer.recv_timeout(WAIT).unwrap();
         assert_eq!((write.pty_id.as_deref(), write.bytes.as_slice()), (Some("a2"), b"z".as_slice()));
         assert_eq!(ask(&w, |app, _| app.term_sync.attachment()), asked, "the listing asked for the terminal again");
+        w.close();
+    }
+
+    #[test]
+    fn control_c_interrupts_only_the_visible_run_while_output_is_missing() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (w, mut host, _dir) = window("gap-interrupt", &["a"]);
+        let writer = start(&w);
+        host.attaches(1);
+        host.snapshot(0, "a", "busy", 1);
+        answered_all(&w);
+        push(&w, output("a", "a", 3, b"more"));
+        host.attaches(2);
+        text(&w, "unfinished");
+        ask(&w, |app, cx| app.terminal.update(cx, |t, _| *t.redraw_time.as_mut().unwrap() += Duration::from_secs(3)));
+        press(&w, "ctrl-c");
+        let write = writer.try_recv().expect("Ctrl+C waited for the missing output");
+        assert_eq!(write.pty_id.as_deref(), Some("a"));
+        assert_eq!(write.bytes, b"\x03");
+        assert!(matches!(&write.keys[..], [key] if key.ctrl && key.key == "c"));
+
+        // The old screen can still be visible when the list names a new run.
+        ask(&w, |app, _| app.agents[0].pty_id = Some("replacement".into()));
+        press(&w, "ctrl-c");
+        host.snapshot(1, "replacement", "ready", 1);
+        answered_all(&w);
+        assert!(writer.try_recv().is_err(), "input escaped to a replacement terminal");
         w.close();
     }
 

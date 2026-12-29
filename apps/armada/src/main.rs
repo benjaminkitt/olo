@@ -3788,26 +3788,34 @@ impl ArmadaApp {
             }
         }
         // (Refused, the pane says when it is shown, quietly, over the empty screen.)
-        let waiting = if self.term_sync.refused() {
-            self.current_agent_ref().map(|a| olo_kit::tr!("{}’s screen is shown when its program next writes.", a.handle))
-        } else {
-            None
-        };
-        self.terminal.update(cx, |t, cx| t.set_waiting(waiting, cx));
+        let waiting = if self.term_sync.refused() { self.current_agent_ref().map(|a| olo_kit::tr!("{}’s screen is shown when its program next writes.", a.handle)) } else { None };
+        self.terminal.update(cx, |t, cx| {
+            t.missing_output(self.term_sync.missed());
+            t.set_waiting(waiting, cx);
+        });
+    }
+
+    fn visible_terminal(&self) -> Option<(&str, &str)> {
+        let (tree, handle) = self.term_sync.shown()?;
+        if self.term_sync.denied() || self.active_tree.as_deref() != Some(tree) || self.agent_in_front() != Some(handle) {
+            return None;
+        }
+        Some((tree, handle))
     }
 
     // The list can be ahead of the screen or behind it. A notice has
     // a grid too, but only a live attachment has a destination.
     fn agent_terminal_target(&self) -> Option<(&str, &str, &str)> {
-        let (tree, handle) = self.term_sync.shown()?;
-        if self.term_sync.denied() || self.active_tree.as_deref() != Some(tree) || self.agent_in_front() != Some(handle) {
-            return None;
-        }
+        let (tree, handle) = self.visible_terminal()?;
         Some((tree, handle, self.term_sync.input_pty()?))
     }
 
     fn write_terminal(&self, bytes: Vec<u8>, typed: bool, prediction: u64, keys: Vec<olo_armada_proto::PtyKey>) -> bool {
-        let Some((tree, handle, pty)) = self.agent_terminal_target() else { return false };
+        let Some(target) = self.agent_terminal_target() else { return false };
+        self.write_to_run(target, bytes, typed, prediction, keys)
+    }
+
+    fn write_to_run(&self, (tree, handle, pty): (&str, &str, &str), bytes: Vec<u8>, typed: bool, prediction: u64, keys: Vec<olo_armada_proto::PtyKey>) -> bool {
         // (Its program has ended: what is typed or pasted reaches nothing there.)
         if self.shown_over() {
             return false;
@@ -8751,6 +8759,16 @@ impl ArmadaApp {
                     && a.auto_answer.as_ref().is_some_and(|t| t.approval_id == approval_id && t.request == request)
                 {
                     self.run_daemon_action(Request::AgentAutoAnswerHold { tree_id: a.tree_id, handle: a.handle, approval_id, request }, "", cx);
+                }
+            }
+            Msg::Terminal(TerminalEvent::Interrupt { pty, key }) => {
+                // The list and the screen must still name the run that
+                // received the key. The host checks the PTY again at write.
+                if let Some((tree, handle)) = self.visible_terminal()
+                    && self.term_sync.missed().or_else(|| self.term_sync.input_pty()) == Some(pty.as_str())
+                    && self.current_agent_ref().is_some_and(|a| a.state.is_live() && a.pty_id.as_ref() == Some(&pty))
+                {
+                    self.write_to_run((tree, handle, &pty), vec![3], true, 0, vec![key]);
                 }
             }
             // (A key pressed over its terminal while Auto Approve counts stops it, as in Rex

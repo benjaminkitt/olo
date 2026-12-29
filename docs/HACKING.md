@@ -61475,10 +61475,13 @@ in it is a fixture, a demo or a painted stand-in):
   terminal, its message bar: said as it starts and after
   `TYPING_QUIET_MS` of quiet, never a key), its terminal unlocked;
   never as the pointer moves, at most one each `PLACES_PUSHED_EVERY_MS`,
-  the latest. The daemon bounds the channel: a line past
-  `SAYS_LINE_MOST` closes it, a name past `PLACE_NAME_MOST` and an
-  unknown tree or agent are no place. It keeps it in memory, never as an
-  event: a person is listed once (`PresenceEntry`), with each app of
+  the latest. The daemon closes the channel on a line longer than
+  `SAYS_LINE_MOST` (1,024 bytes including the newline). To fit that
+  limit, `say_places` drops the quick answer target, then the agent
+  details, then the whole place as needed. It keeps the visit number
+  and never shortens an ID. The daemon ignores unknown projects and
+  agents and names longer than `PLACE_NAME_MOST`. It keeps presence
+  in memory. Each person has one entry (`PresenceEntry`), with each app of
   theirs a place of its own (`places`, an older app reading
   `focused_agent`), pushed to people's apps as `PresenceUpdated` (an
   arrival or a leaving at once, a move at most each 250 ms, by a short
@@ -61863,9 +61866,10 @@ in it is a fixture, a demo or a painted stand-in):
   attach. An attach worker decodes
   the agent's snapshot. If the copy already includes that change, the
   pane keeps its screen and scroll position. Until it has a base, or
-  after a gap, it keeps up to 8 MiB of changes. It installs a snapshot
-  only if it can replay all later changes in order. Only one attach
-  waits at a time. If the host sends the same incomplete base again,
+  after a gap, it keeps up to 8 MiB of changes. It saves the first
+  change after the request and the newest changes that fit. It can
+  then replay each change in order up to the first missing number.
+  Only one attach waits at a time. If the host sends the same incomplete base again,
   the next push triggers a retry.
 
   During synchronized output (DEC mode 2026), `TerminalView` saves
@@ -61993,16 +61997,16 @@ in it is a fixture, a demo or a painted stand-in):
     measures the link anew. The daemon forgets the measure of a
     terminal that was in step for 45 s, or that is asked for as another
     run.
-  - `TermSync` shows every snapshot that is newer than the screen, also
-    where a change after it is missing, and then asks again. Changes can
-    come faster than snapshots over a link that never fills the output
-    lane: 3 MiB a second for the 4 s a snapshot takes is more than the
-    8 MiB the app keeps (`KEPT_MOST`). Such a copy is not whole
-    (`attached_pty` is none), and nothing is sent to its program. An
-    agent's pane holds what is typed meanwhile for up to 2 s from the
-    first key, and sends it once the copy of the same run is whole
-    (`TerminalView::hold_input`). A job's terminal holds nothing: it
-    takes no typing until its copy is whole (`set_nothing_reads`).
+  - `TermSync` shows each newer snapshot and asks again if a change
+    is missing. At 3 MiB a second, a four-second wait exceeds the
+    8 MiB buffer. While the terminal catches up, the agent's pane
+    holds typing for up to two seconds from the first key. It sends
+    the line only if the same run catches up within that time.
+    Ctrl+C cancels the held line and can interrupt the program on
+    screen while output catches up. Typing must be allowed, and the
+    agent list must still identify the same live terminal. The host
+    checks the terminal ID again before it writes. Job terminals
+    accept no input until their copy is current.
   - An agent can stop while its app is behind on it. The host then has
     no terminal to answer the attach with (`no_live_pty`), and the app
     keeps the last whole screen it has (`TermSync::gone`). A listing of
