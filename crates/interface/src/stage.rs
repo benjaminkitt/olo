@@ -91,6 +91,10 @@ pub(crate) struct Layer {
     /// The looper moved it (a view scrolled to, a scroll bar dragged)
     /// since it last said: otherwise the display thread's own stands.
     pub(crate) set: bool,
+    /// Something raised in what scrolls (`InteractiveElement::raised`): it
+    /// moves with its parent and scrolls nothing itself (its id is 0), and
+    /// `viewport`, the window, is where that is, whatever its parent shows.
+    pub(crate) raised: bool,
 }
 
 /// Where the wheel means something, in painting order (the last one
@@ -884,7 +888,8 @@ impl Stage {
             for (i, layer) in commit.layers.iter().enumerate().skip(1) {
                 let Some(scroller) = showing.scrollers.get_mut(&layer.id) else { continue };
                 if scroller.elastic.scroll(&mut scroller.offset, Point::default(), event.kind, event.touch_phase) {
-                    moved = Some(moved.map_or(places[i].1, |m| m.union(&places[i].1)));
+                    let here = moves_in(&commit.layers, &places, i);
+                    moved = Some(moved.map_or(here, |m| m.union(&here)));
                 }
             }
         } else {
@@ -953,7 +958,7 @@ impl Stage {
                 }
                 whose = Wheel::Here;
                 if scroller.elastic.scroll(&mut scroller.offset, d, event.kind, event.touch_phase) {
-                    moved = Some(places[index as usize].1);
+                    moved = Some(moves_in(&commit.layers, &places, index as usize));
                 }
                 break;
             }
@@ -1018,7 +1023,7 @@ impl Stage {
             let mut told = false;
             let mut row_wheel = false;
             let carry = showing.carry.take();
-            for (index, layer) in commit.layers.iter().enumerate().skip(1) {
+            for (index, layer) in commit.layers.iter().enumerate().skip(1).filter(|(_, l)| !l.raised) {
                 row_wheel |= layer.rows.is_some();
                 if carry.is_some_and(|(id, _)| id == layer.id)
                     && !layer.set
@@ -1062,7 +1067,7 @@ impl Stage {
                     window.on_wheel_turn(if row_wheel { Some(Box::new(move |event, pass| weak.upgrade().is_some_and(|s| s.scroll(event, pass) == Wheel::Here))) } else { None });
                 });
             }
-            if showing.scrollers.len() + 1 > commit.layers.len() {
+            if showing.scrollers.len() + 1 > commit.layers.iter().filter(|l| !l.raised).count() {
                 showing.scrollers.retain(|id, _| commit.layers.iter().any(|l| l.id == *id));
             }
             if told {
@@ -1230,7 +1235,7 @@ impl Stage {
                 // device pixel: the frames it's paced by are the ones
                 // drawn, and it's a handful at the end.)
                 if moving || device(shown, commit.scale) != device(scroller.shown, commit.scale) {
-                    moved.push(places[i].1);
+                    moved.push(moves_in(&commit.layers, &places, i));
                 }
                 told |= shown != scroller.shown;
                 scroller.shown = shown;
@@ -1450,6 +1455,10 @@ fn layer_places_into(layers: &[Layer], scrollers: &FxHashMap<u64, Scroller>, sca
         }
         // (A layer comes after the one it's in.)
         let (parent_shift, parent_clip) = places.get(layer.parent as usize).copied().unwrap_or((nowhere, EVERYTHING));
+        if layer.raised {
+            places.push((parent_shift, layer.viewport));
+            continue;
+        }
         let viewport = Bounds { origin: layer.viewport.origin + parent_shift, size: layer.viewport.size };
         let offset = scrollers.get(&layer.id).map(|s| device(s.shown, scale)).unwrap_or_default();
         places.push((parent_shift + offset, viewport.intersect(&parent_clip)));
@@ -1457,6 +1466,18 @@ fn layer_places_into(layers: &[Layer], scrollers: &FxHashMap<u64, Scroller>, sca
     if places.is_empty() {
         places.push((nowhere, EVERYTHING));
     }
+}
+
+/// Where something changes as layer `i` scrolls: its view, and wherever
+/// what's raised in it can be, which moves with it and lies past it.
+fn moves_in(layers: &[Layer], places: &[(Point<ScaledPixels>, Bounds<ScaledPixels>)], i: usize) -> Bounds<ScaledPixels> {
+    let within = |mut at: usize| {
+        while at > i {
+            at = layers[at].parent as usize;
+        }
+        at == i
+    };
+    layers.iter().enumerate().skip(i + 1).filter(|(at, layer)| layer.raised && within(*at)).fold(places[i].1, |all, (at, _)| all.union(&places[at].1))
 }
 
 /// Puts a frame together from what's committed: all of it, or only
@@ -1596,7 +1617,7 @@ fn damage(before: &Commit, now: &Commit, scrollers: &FxHashMap<u64, Scroller>, i
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{ContentMask, Hsla, Quad, Shadow, scene::Sector};
 
@@ -1634,6 +1655,16 @@ mod tests {
             answered: 0,
             marks: Vec::new(),
         }
+    }
+
+    /// A window's list put together as a frame is, each scroller where
+    /// the looper has it.
+    pub(crate) fn frame(items: &[Item], layers: &[Layer], scale: f32) -> Scene {
+        let commit = Commit { scale, layers: layers.to_vec(), ..commit(items.to_vec()) };
+        let scrollers = layers.iter().map(|l| (l.id, Scroller { shown: l.at.0, ..Default::default() })).collect();
+        let mut scene = Scene::default();
+        assemble(&commit, &scrollers, &mut scene, None);
+        scene
     }
 
     #[cfg(target_os = "linux")]

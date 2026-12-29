@@ -23,6 +23,9 @@ use crate::{
     window::WindowCore,
 };
 
+/// No clip at all, in points.
+const ANYWHERE: Bounds<Pixels> = Bounds { origin: Point { x: Pixels(-1.0e7), y: Pixels(-1.0e7) }, size: crate::Size { width: Pixels(2.0e7), height: Pixels(2.0e7) } };
+
 // Hit the center of the device pixel under the pointer. Reversing a
 // scroll can move an exact edge a fraction into the preceding row.
 // The event still carries the original coordinates.
@@ -48,11 +51,12 @@ impl WindowCore {
         if let Some(root) = self.root {
             let at = at.map(|v| hit_coordinate(v, self.gfx.scale_factor));
             let window = Bounds { origin: Point::default(), size: self.size };
-            // (What's raised is over the rest: gathered after it.)
-            let mut raised = Vec::new();
-            self.gather(root, at, window, &mut found, Some(&mut raised));
-            for (id, at) in raised {
-                self.gather(id, at, window, &mut found, None);
+            self.gather(root, at, window, &mut found, false);
+            // (What's raised is over the rest: gathered after it, and by
+            // itself, as it may lie past what cuts everything else there.)
+            for id in self.raised.iter().filter(|id| window.contains(&at) && self.is_shown(**id)) {
+                let shift = self.shift_at(*id);
+                self.gather(*id, crate::point(at.x - shift.x, at.y - shift.y), ANYWHERE, &mut found, true);
             }
         }
         // (Gathered in painting order: what's painted last is on top.)
@@ -63,15 +67,12 @@ impl WindowCore {
         found
     }
 
-    fn gather(&self, id: NodeId, at: Point<Pixels>, clip: Bounds<Pixels>, found: &mut Vec<NodeId>, mut raised: Option<&mut Vec<(NodeId, Point<Pixels>)>>) {
+    fn gather(&self, id: NodeId, at: Point<Pixels>, clip: Bounds<Pixels>, found: &mut Vec<NodeId>, raised: bool) {
         let Some(node) = self.nodes.get(id) else { return };
         if node.style.visibility == crate::Visibility::Hidden || !node.reach.contains(&at) {
             return;
         }
-        if node.inter.as_ref().is_some_and(|i| i.raised)
-            && let Some(raised) = raised.as_deref_mut()
-        {
-            raised.push((id, at));
+        if !raised && node.inter.as_ref().is_some_and(|i| i.raised) {
             return;
         }
         if under_pointer(&node.bounds, at)
@@ -97,12 +98,12 @@ impl WindowCore {
         let (at, inner) = match &node.scroll {
             Some(handle) => {
                 let shown = handle.drawn_offset(self.gfx.scale_factor);
-                (crate::point(at.x - shown.x, at.y - shown.y), Bounds { origin: crate::point(crate::px(-1.0e7), crate::px(-1.0e7)), size: crate::size(crate::px(2.0e7), crate::px(2.0e7)) })
+                (crate::point(at.x - shown.x, at.y - shown.y), ANYWHERE)
             }
             None => (at, inner),
         };
         for child in &node.children {
-            self.gather(*child, at, inner, found, raised.as_deref_mut());
+            self.gather(*child, at, inner, found, raised);
         }
     }
 

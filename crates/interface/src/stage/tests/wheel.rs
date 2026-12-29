@@ -23,6 +23,7 @@ fn content(handle: &ScrollHandle) -> Commit {
         axes: (false, true),
         at: (Point::default(), 0),
         set: false,
+        raised: false,
         rows: handle.0.rows.borrow().clone(),
     };
     next.layers.push(Layer { id: 0, rows: None, ..layer.clone() });
@@ -299,4 +300,24 @@ fn a_half_turn_then_one_and_a_half_keep_measured_rows_aligned() {
     assert_eq!(offset(&stage, &handle), 168.);
     report_turn(&stage, i32::MIN);
     assert_eq!(offset(&stage, &handle), 0.);
+}
+
+/// What is raised in a scroller moves with it on the display thread, so
+/// the wheel draws the window again past the scroller's own edge.
+#[test]
+fn what_is_raised_past_a_scrollers_edge_is_drawn_again_as_it_scrolls() {
+    let (_owner, stage) = surface();
+    let handle = ScrollHandle::new();
+    let mut next = content(&handle);
+    let window = rect(0., 0., 200., 300.);
+    next.layers.push(Layer { id: 0, rows: None, parent: 1, viewport: window, raised: true, ..next.layers[1].clone() });
+    stage.commit(next);
+    {
+        let mut drawn = stage.showing.borrow_mut();
+        drawn.dirty = false;
+        drawn.damage.clear();
+    }
+    wheel(&stage, 48.);
+    let drawn = stage.showing.borrow().damage.iter().copied().reduce(|a, b| a.union(&b));
+    assert_eq!(drawn, Some(window));
 }

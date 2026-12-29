@@ -555,13 +555,15 @@ impl WindowCore {
             {
                 self.moved_focus = Some((id, was));
             }
+            let raised = |i: &Option<Box<Interactivity>>| i.as_ref().is_some_and(|i| i.raised);
+            let raised_changed = raised(&node.inter) != raised(&inter);
             node.inter = inter;
             if another {
                 self.left_behind.extend(left);
                 self.hovered.retain(|n| *n != id);
                 self.hover_stale = true;
             }
-            if motion_changed || watches_changed {
+            if motion_changed || watches_changed || raised_changed {
                 self.reshaped();
             }
             if heard != hears {
@@ -987,28 +989,43 @@ impl WindowCore {
             path.push(id);
             at = self.nodes.get(id).and_then(|n| n.parent);
         }
+        let band = |from: Pixels, to: Pixels, by: Pixels, scrolls: bool| -> (Pixels, Pixels) {
+            let (from, to) = (from - by, to - by);
+            if !scrolls || !banded {
+                return (from, to);
+            }
+            (px(((from.0 / VISIBLE_BAND).floor() - 1.0) * VISIBLE_BAND), px(((to.0 / VISIBLE_BAND).ceil() + 1.0) * VISIBLE_BAND))
+        };
         let mut visible = Bounds { origin: point(px(0.), px(0.)), size: self.size };
+        // What's raised is cut by the window alone, which is so far off
+        // where it's laid out, by all that scrolls round it.
+        let mut shift = Point::default();
+        let mut scrolls = (false, false);
+        let raised = |id: NodeId| self.nodes[id].inter.as_ref().is_some_and(|i| i.raised);
+        let whole = |shift: Point<Pixels>, scrolls: (bool, bool)| {
+            let (left, right) = band(px(0.), self.size.width, shift.x, scrolls.0);
+            let (top, bottom) = band(px(0.), self.size.height, shift.y, scrolls.1);
+            Bounds::from_corners(point(left, top), point(right, bottom))
+        };
         for id in path.iter().rev() {
             let node = &self.nodes[*id];
+            if raised(*id) {
+                visible = whole(shift, scrolls);
+            }
             if let Some(mask) = node.style.overflow_mask(node.bounds, self.gfx.rem_size, self.gfx.scale_factor) {
                 visible = visible.intersect(&mask.bounds);
             }
             if let Some(handle) = &node.scroll {
                 let offset = handle.offset();
                 let max = handle.max_offset();
-                let band = |from: Pixels, to: Pixels, by: Pixels, scrolls: bool| -> (Pixels, Pixels) {
-                    let (from, to) = (from - by, to - by);
-                    if !scrolls || !banded {
-                        return (from, to);
-                    }
-                    (px(((from.0 / VISIBLE_BAND).floor() - 1.0) * VISIBLE_BAND), px(((to.0 / VISIBLE_BAND).ceil() + 1.0) * VISIBLE_BAND))
-                };
                 let (left, right) = band(visible.left(), visible.right(), offset.x, max.width > px(0.));
                 let (top, bottom) = band(visible.top(), visible.bottom(), offset.y, max.height > px(0.));
                 visible = Bounds::from_corners(point(left, top), point(right, bottom));
+                shift += offset;
+                scrolls = (scrolls.0 || max.width > px(0.), scrolls.1 || max.height > px(0.));
             }
         }
-        visible
+        if raised(id) { whole(shift, scrolls) } else { visible }
     }
 
     /// What draws by what can be seen of it, and can now be seen

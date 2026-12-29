@@ -163,6 +163,8 @@ pub(crate) struct WindowCore {
     pub(crate) motion: Arc<Vec<MotionRegion>>,
     pub(crate) all_motion: bool,
     pub(crate) scrollers: FxHashMap<u64, NodeId>,
+    /// What's raised, in painting order, as last listed.
+    pub(crate) raised: Vec<NodeId>,
     pub(crate) watchers: Vec<(u64, u8, NodeId)>,
     /// Scrollers that moved (and which ways), whose listeners and watchers haven't heard.
     pub(crate) scroll_changed: Vec<(u64, u8)>,
@@ -794,6 +796,7 @@ impl WindowCore {
             items: Vec::new(),
             items_stale: true,
             layers: Vec::new(),
+            raised: Vec::new(),
             wheel: Vec::new(),
             motion: Arc::default(),
             all_motion: false,
@@ -1195,7 +1198,7 @@ impl WindowCore {
         listing.wheel.clear();
         listing.scrollers.clear();
         listing.watchers.clear();
-        listing.layers.push(Layer { id: 0, rows: None, parent: 0, viewport: window, max: Size::default(), view: self.size, axes: (false, false), at: Default::default(), set: false });
+        listing.layers.push(Layer { id: 0, rows: None, parent: 0, viewport: window, max: Size::default(), view: self.size, axes: (false, false), at: Default::default(), set: false, raised: false });
         // (What the listing doesn't reach, held by something hidden or
         // cut away whole, is in no place in it: a place kept from the
         // list before was another node's in this one, and its next
@@ -1204,12 +1207,32 @@ impl WindowCore {
         for (_, node) in self.nodes.iter_mut() {
             node.slots = [UNLISTED; 2];
         }
+        self.raised.clear();
         if let Some(root) = self.root {
             let sides = Some((window.left(), window.right()));
             self.collect(root, window, 0, sides, &mut listing);
-            // What's raised, over the rest, cut by the window alone.
+            // What's raised, over the rest, cut by the window alone: in
+            // something that scrolls, in a layer that moves with it.
             for (id, layer) in listing.raised.take().unwrap_or_default() {
-                self.collect(id, window, layer, if layer == 0 { sides } else { None }, &mut listing);
+                self.raised.push(id);
+                if layer == 0 {
+                    self.collect(id, window, 0, sides, &mut listing);
+                    continue;
+                }
+                let index = listing.layers.len() as u32;
+                listing.layers.push(Layer {
+                    id: 0,
+                    rows: None,
+                    parent: layer,
+                    viewport: window,
+                    max: Size::default(),
+                    view: self.size,
+                    axes: (false, false),
+                    at: Default::default(),
+                    set: false,
+                    raised: true,
+                });
+                self.collect(id, EVERYWHERE, index, None, &mut listing);
             }
         }
         let Listing { items, layers, wheel, motion, scrollers, watchers, .. } = listing;
@@ -1314,7 +1337,7 @@ impl WindowCore {
                     let scrolls = (node.style.overflow.x == crate::Overflow::Scroll, node.style.overflow.y == crate::Overflow::Scroll);
                     let (at, set) = ((handle.offset(), handle.0.epoch.get()), handle.0.set.take());
                     let rows = handle.0.rows.borrow().clone();
-                    out.layers.push(Layer { id: handle.id(), rows, parent: layer, viewport: inner, max: handle.max_offset(), view: node.bounds.size, axes: scrolls, at, set });
+                    out.layers.push(Layer { id: handle.id(), rows, parent: layer, viewport: inner, max: handle.max_offset(), view: node.bounds.size, axes: scrolls, at, set, raised: false });
                     out.wheel.push(WheelRegion { layer, rect: inner, kind: WheelKind::Scroller(index) });
                     out.scrollers.insert(handle.id(), id);
                     // (Scrolled across, what its sides cut changes as it
@@ -1374,6 +1397,7 @@ impl WindowCore {
         if scope.skips(node) {
             return;
         }
+        let clip = self.clip_at(node, clip);
         // (`agent_sources` walks as this does: keep the two in step.)
         let shown = |b: Bounds<Pixels>| Bounds { origin: b.origin + shift, size: b.size };
         // What it is itself, if it says.
@@ -1457,6 +1481,12 @@ impl WindowCore {
         self.pointer.since(self.mouse_from).unwrap_or(self.mouse)
     }
 
+    /// What can be seen where a node is, in the window: `clip`, what holds
+    /// it leaves, or the whole window for what's raised.
+    fn clip_at(&self, node: &crate::tree::Node, clip: Bounds<Pixels>) -> Bounds<Pixels> {
+        if node.inter.as_ref().is_some_and(|i| i.raised) { Bounds { origin: Point::default(), size: self.size } } else { clip }
+    }
+
     /// The texts that don't show in full under a node, where what
     /// shows of each is in the window: `clip` is what can be seen there.
     fn cut_texts(&self, scope: TreeScope, id: NodeId, clip: Bounds<Pixels>, shift: Point<Pixels>, out: &mut Vec<(Bounds<Pixels>, SharedString)>) {
@@ -1464,6 +1494,7 @@ impl WindowCore {
         if scope.skips(node) {
             return;
         }
+        let clip = self.clip_at(node, clip);
         if let Some(notes) = &node.notes {
             let moved = point(node.bounds.origin.x - node.painted_at.x, node.bounds.origin.y - node.painted_at.y) + shift;
             for (b, full, if_cut) in &notes.cuts {

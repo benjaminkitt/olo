@@ -36,6 +36,8 @@ mod painter;
 mod path_builder;
 mod platform;
 mod raise;
+#[cfg(test)]
+mod raised_tests;
 pub use raise::{RaiseGroup, RaisePlace};
 mod scene;
 #[cfg(test)]
