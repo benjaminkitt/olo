@@ -7008,6 +7008,7 @@ To the previous display
 To use it again, quit Armada and rename it back to {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+To watch this screen live on “{}”, choose {}.
 To {}
 To {}.
 To-Do

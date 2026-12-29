@@ -21145,6 +21145,9 @@ Pour l’utiliser, activez l’assistant de frappe d’Olo dans Préférences �
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 Pour suivre un agent du projet, ouvrez Écrans d’agents dans Olo Agent Armada.
 
+To watch this screen live on “{}”, choose {}.
+Pour voir cet écran en direct sur « {} », choisissez « {} ».
+
 To {}
 Vers {}
 

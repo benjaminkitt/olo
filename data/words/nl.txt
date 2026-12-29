@@ -21145,6 +21145,9 @@ Zet Olo’s typhulp aan in Voorkeuren ▸ Olo Rex Client om die te gebruiken.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 Open Agentschermen in Olo Agent Armada om een agent van een project te volgen.
 
+To watch this screen live on “{}”, choose {}.
+Kies ‘{1}’ om dit scherm op ‘{0}’ live te bekijken.
+
 To {}
 Naar {}
 

@@ -21145,6 +21145,9 @@ Um sie zu verwenden, schalten Sie Olos Tipphilfe unter Einstellungen ▸ Olo R
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 Öffnen Sie „Agenten-Bildschirme“ in Olo Agent Armada, um einen Projektagenten zu sehen.
 
+To watch this screen live on “{}”, choose {}.
+Um diesen Bildschirm auf „{}“ live zu sehen, wählen Sie „{}“.
+
 To {}
 Auf {}
 

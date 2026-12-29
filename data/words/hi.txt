@@ -21145,6 +21145,9 @@ To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 प्रोजेक्ट के किसी एजेंट को देखने के लिए Olo Agent Armada में एजेंट स्क्रीन खोलें.
 
+To watch this screen live on “{}”, choose {}.
+“{}” पर इस स्क्रीन को लाइव देखने के लिए “{}” चुनें।
+
 To {}
 {} को
 

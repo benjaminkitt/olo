@@ -1354,6 +1354,7 @@ struct CancelSlot {
 
 struct StreamControl {
     stream_id: usize,
+    remedy: Remedy,
     stop: Arc<AtomicBool>,
     stop_lock: Mutex<()>,
     stop_cvar: Condvar,
@@ -1372,10 +1373,11 @@ struct StreamControl {
 }
 
 impl StreamControl {
-    fn new(explicit_control_ack: bool) -> Arc<StreamControl> {
+    fn new(explicit_control_ack: bool, remedy: Remedy) -> Arc<StreamControl> {
         static NEXT_STREAM: AtomicUsize = AtomicUsize::new(1);
         Arc::new(StreamControl {
             stream_id: NEXT_STREAM.fetch_add(1, Ordering::Relaxed),
+            remedy,
             stop: Arc::new(AtomicBool::new(false)),
             stop_lock: Mutex::new(()),
             stop_cvar: Condvar::new(),
@@ -1979,13 +1981,19 @@ fn run_session(
                                 false
                             }
                         };
+                        let message = {
+                            let mut info = info.lock().unwrap_or_else(|e| e.into_inner());
+                            if was_control_flow {
+                                info.controlled = false;
+                            }
+                            ctrl.remedy.live_error(&info.id.location, st.message)
+                        };
                         if was_control_flow {
-                            info.lock().unwrap_or_else(|e| e.into_inner()).controlled = false;
-                            ctrl.push_event(LiveEvent::Control { held: false, reason: Some(st.message) });
+                            ctrl.push_event(LiveEvent::Control { held: false, reason: Some(message) });
                         } else {
-                            saw_error_status = Some(st.message.clone());
-                            ctrl.push_event(LiveEvent::Failed(st.message.clone()));
-                            ctrl.push_event(LiveEvent::Status(LiveStatus::Disconnected(st.message)));
+                            saw_error_status = Some(message.clone());
+                            ctrl.push_event(LiveEvent::Failed(message.clone()));
+                            ctrl.push_event(LiveEvent::Status(LiveStatus::Disconnected(message)));
                         }
                     } else if st.message.is_empty() || st.message.eq_ignore_ascii_case("ready") {
                         ctrl.push_event(LiveEvent::Status(LiveStatus::Streaming));
@@ -3238,7 +3246,7 @@ impl ScreenSource for StreamScreenSource {
 
     fn watch_live(&self, _modifiers: Vec<u64>, on_event: Box<dyn Fn(LiveEvent) + Send + Sync>) -> Box<dyn LiveHandle> {
         let explicit_ack = self.info.lock().unwrap_or_else(|e| e.into_inner()).capabilities.explicit_control_ack;
-        let ctrl = StreamControl::new(explicit_ack);
+        let ctrl = StreamControl::new(explicit_ack, self.remedy);
         *self.active.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctrl.clone());
 
         let deliver_ctrl = ctrl.clone();
@@ -5935,17 +5943,72 @@ mod tests {
         );
     }
 
-    /// A host that truly lacks it is still refused, after asking, in the words of what
-    /// mends it there: Olo Agent Armada's Set Up Agent Screens, which its tab offers.
+    fn check_app_remedy(test: &str, check: impl Fn()) {
+        if crate::private_test_process_with(test, "pane-remedy-", |cmd| {
+            cmd.env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        }) {
+            return;
+        }
+        for language in ["en", "de"] {
+            olo_kit::words::set(language);
+            check();
+        }
+    }
+
     #[test]
     fn a_host_that_still_cannot_is_refused_with_its_apps_remedy() {
+        check_app_remedy(concat!(module_path!(), "::a_host_that_still_cannot_is_refused_with_its_apps_remedy"), check_stop_refusal);
+    }
+
+    fn check_stop_refusal() {
         let opener = MockOpener::with_commands(vec![Ok(CommandOutput { status: 0, stdout: BEFORE_SET_UP.into(), stderr: String::new() })]);
         let cache = Arc::new(HostProtocolCache::fixed(HostCapabilities::parse_protocol_json(BEFORE_SET_UP).unwrap()));
         let mut info = remote_info("qa");
         info.started_ms = Some(1_700_000_042_000);
         let source = StreamScreenSource::with_host_cache(info, opener.clone(), cache).with_remedy(Remedy::SetUpAgentScreens);
-        assert_eq!(source.stop().unwrap_err(), "Set Up Agent Screens on “Dev Box” again to stop a screen from here.");
+        let expected = olo_kit::tr!("Set Up Agent Screens on “{}” again to stop a screen from here.", "Dev Box");
+        if olo_kit::words::current().code == "de" {
+            assert!(!expected.starts_with("Set Up Agent Screens"));
+        }
+        assert_eq!(source.stop().unwrap_err(), expected);
         assert_eq!(*opener.cmd_calls.lock().unwrap(), vec![vec!["--protocol"]], "asked, and no stop sent");
+    }
+
+    #[test]
+    fn live_status_uses_the_apps_remedy_for_an_old_host() {
+        check_app_remedy(concat!(module_path!(), "::live_status_uses_the_apps_remedy_for_an_old_host"), check_live_refusal);
+    }
+
+    fn check_live_refusal() {
+        let old_host = "Update Olo on this host to watch its screens live.";
+        let menu = olo_kit::words::menu_path(&["Armada", "Set Up This Host Again…"]);
+        let armada = olo_kit::tr!("To watch this screen live on “{}”, choose {}.", "Dev Box", menu);
+        if olo_kit::words::current().code == "de" {
+            assert!(!armada.starts_with("To watch this screen live"));
+        }
+        for (remedy, message, expected) in
+            [(Remedy::SetUpAgentScreens, old_host, armada.as_str()), (Remedy::UpdateOlo, old_host, old_host), (Remedy::SetUpAgentScreens, "Screen unavailable", "Screen unavailable")]
+        {
+            let (opener, mut hosts) = MockOpener::with_host_timeout(1, crate::test_wait::HANG_GUARD);
+            let mut host = hosts.remove(0);
+            let source = StreamScreenSource::new(remote_info("qa"), opener).with_remedy(remedy);
+            let (tx, rx) = channel();
+            let _handle = source.watch_live(
+                Vec::new(),
+                Box::new(move |event| {
+                    let _ = tx.send(event);
+                }),
+            );
+            write_server_msg(&mut host, &ServerMsg::Status(StreamStatus { message: message.into(), reconnecting: false, error: true })).unwrap();
+            let LiveEvent::Failed(reason) = rx.recv_timeout(crate::test_wait::HANG_GUARD).expect("waiting for the stream error") else {
+                panic!("expected a failed stream");
+            };
+            assert_eq!(reason, expected);
+            let LiveEvent::Status(LiveStatus::Disconnected(reason)) = rx.recv_timeout(crate::test_wait::HANG_GUARD).expect("waiting for disconnection") else {
+                panic!("expected the disconnected status");
+            };
+            assert_eq!(reason, expected);
+        }
     }
 
     #[test]

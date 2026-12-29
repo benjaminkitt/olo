@@ -21031,6 +21031,9 @@ To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 若要查看專案中的代理，請在 Olo Agent Armada 中開啟「代理螢幕」。
 
+To watch this screen live on “{}”, choose {}.
+若要即時查看「{}」上的這個螢幕，請選擇「{}」。
+
 To {}
 到 {}
 

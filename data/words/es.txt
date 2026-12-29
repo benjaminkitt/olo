@@ -21145,6 +21145,9 @@ Para usarlo, activa el asistente de escritura de Olo en Preferencias ▸ Olo R
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 Para ver a un agente del proyecto, abre Pantallas de agentes en Olo Agent Armada.
 
+To watch this screen live on “{}”, choose {}.
+Para ver esta pantalla en directo en «{}», elige «{}».
+
 To {}
 En {}
 

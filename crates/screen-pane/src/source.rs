@@ -187,6 +187,18 @@ pub enum Refusal {
 }
 
 impl Remedy {
+    /// Older helpers report a refused live stream as text, without an error code.
+    pub(crate) fn live_error(self, location: &ScreenLocation, message: String) -> String {
+        if self == Self::SetUpAgentScreens
+            && message == "Update Olo on this host to watch its screens live."
+            && let Some(host) = location.host_label()
+        {
+            let menu = olo_kit::words::menu_path(&["Armada", "Set Up This Host Again…"]);
+            return olo_kit::tr!("To watch this screen live on “{}”, choose {}.", host, menu);
+        }
+        message
+    }
+
     /// Why `what` is refused on `host`, and what mends it: a whole sentence for each
     /// remedy and each refusal, so that a translator can order each one as a whole (one
     /// made of parts, "… again to" and "stop a screen from here", can't be).
