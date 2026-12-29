@@ -656,13 +656,8 @@ impl Session {
         }
     }
 
-    /// The shell's working directory (used for layout persistence and Undo
-    /// Close Tab): where it last said it is, where its process doesn't
-    /// follow it (`said`: its word stands while a program of its runs,
-    /// an editor during a save), else its `/proc/{shell}/cwd`, falling
-    /// back to the requested spawn directory only until `olo-termd`
-    /// attaches and supplies a live shell PID. No foreground probe: it's
-    /// the shell's own.
+    /// The shell's directory for the saved layout and Undo Close Tab.
+    /// Only an unattached tab falls back to its requested directory.
     pub fn cwd(&self) -> Option<PathBuf> {
         let shell = self.shared.shell().filter(|&p| p > 0);
         // (Its process's folder read once, for both: a window of shells
@@ -670,7 +665,8 @@ impl Session {
         // layout.)
         let now = shell.and_then(|_| self.shared.shell_cwd());
         // (Only a folder that can be handed on and kept: `representable`.)
-        self.said_cwd(now.as_deref()).or_else(|| resolve_shell_cwd(shell, self.exited.is_some(), self.spawn_cwd.as_deref(), |_| now.clone())).filter(|p| crate::said::representable(p))
+        let reported = self.exited.is_none().then(|| reported_cwd(&self.shared, now.as_deref(), proc_exe)).flatten();
+        reported.or_else(|| resolve_shell_cwd(shell, self.exited.is_some(), self.spawn_cwd.as_deref(), |_| now.clone())).filter(|p| crate::said::representable(p))
     }
 
     /// The tab's active working directory (where Cmd+T and Cmd+N open):
@@ -681,7 +677,7 @@ impl Session {
     /// requested spawn directory while waiting for `olo-termd` to
     /// attach). Never calls `stat(2)` on user mounts.
     pub fn foreground_cwd(&self) -> Option<PathBuf> {
-        Self::active_cwd(&self.shared, self.shared.foreground(), self.exited.is_some(), self.spawn_cwd.as_deref())
+        Self::active_cwd(&self.shared, self.shared.foreground(), self.exited.is_some(), self.spawn_cwd.as_deref(), proc_exe)
     }
 
     pub fn new_shell_here(&self) -> Start {
@@ -689,7 +685,7 @@ impl Session {
             return Start::Pinned(dir);
         }
         let fg = self.shared.foreground();
-        let cwd = Self::active_cwd(&self.shared, fg, self.exited.is_some(), self.spawn_cwd.as_deref());
+        let cwd = Self::active_cwd(&self.shared, fg, self.exited.is_some(), self.spawn_cwd.as_deref(), proc_exe);
         if self.exited.is_none()
             && (cwd.is_none() || fg != self.shared.shell())
             && let Some(dir) = fg.and_then(|pid| self.shared.pin_ambiguous_cwd(pid))
@@ -699,14 +695,14 @@ impl Session {
         Start::Spawn { command: None, cwd }
     }
 
-    fn active_cwd(shared: &io::Shared, fg: Option<libc::pid_t>, exited: bool, spawn: Option<&std::path::Path>) -> Option<PathBuf> {
+    fn active_cwd(shared: &io::Shared, fg: Option<libc::pid_t>, exited: bool, spawn: Option<&std::path::Path>, executable: fn(libc::pid_t) -> Option<PathBuf>) -> Option<PathBuf> {
         let shell = shared.shell();
         // (Read once each: the shell's folder is wanted by both.)
         let now = shell.and_then(|_| shared.shell_cwd());
         if !exited
             && shell.is_some()
             && fg == shell
-            && let Some(dir) = shared.said.lock().unwrap().followed(now.as_deref())
+            && let Some(dir) = reported_cwd(shared, now.as_deref(), executable)
         {
             return Some(dir);
         }
@@ -715,10 +711,10 @@ impl Session {
 
     /// Resolve a bare path away from the window and emulator loopers.
     pub(crate) fn resolve_link(&self, lookup: PathLookup) {
-        self.resolve_link_with(lookup, io::Shared::foreground);
+        self.resolve_link_with(lookup, io::Shared::foreground, proc_exe);
     }
 
-    pub(crate) fn resolve_link_with(&self, lookup: PathLookup, foreground: fn(&io::Shared) -> Option<libc::pid_t>) {
+    pub(crate) fn resolve_link_with(&self, lookup: PathLookup, foreground: fn(&io::Shared) -> Option<libc::pid_t>, executable: fn(libc::pid_t) -> Option<PathBuf>) {
         let shared = self.shared.clone();
         let spawn_cwd = self.spawn_cwd.clone();
         let exited = self.exited.is_some();
@@ -728,28 +724,13 @@ impl Session {
         if std::thread::Builder::new()
             .name("terminal link".into())
             .spawn(move || {
-                let cwd = || Self::active_cwd(&shared, foreground(&shared), exited, spawn_cwd.as_deref());
+                let cwd = || Self::active_cwd(&shared, foreground(&shared), exited, spawn_cwd.as_deref(), executable);
                 proxy.send(Message(id, TermEvent::LinkResolved(lookup.resolve(cwd, std::path::Path::exists))));
             })
             .is_err()
         {
             self.proxy.send(Message(id, TermEvent::LinkResolved(unavailable)));
         }
-    }
-
-    /// Where the shell says it is (`said::Said`), where that's to be
-    /// followed: its process read (`now`) where it was when it first said,
-    /// never seen elsewhere. Only the shell's own word is kept, so it
-    /// stands while a program of its runs (the shell can't move then).
-    fn said_cwd(&self, now: Option<&std::path::Path>) -> Option<PathBuf> {
-        if self.exited.is_some() {
-            return None;
-        }
-        let mut said = self.shared.said.lock().unwrap();
-        if !said.has_word() {
-            return None;
-        }
-        said.followed(now)
     }
 
     /// The foreground program's name, when it isn't the shell.
@@ -885,6 +866,29 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
             exited(code);
         })
         .expect("shell output thread");
+}
+
+fn proc_exe(pid: libc::pid_t) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+/// A background job can print a folder, exit and leave its output in
+/// the PTY. Only external brush needs a report that differs from its
+/// process directory. Olo's own brush changes directory at the prompt.
+fn reported_cwd(shared: &io::Shared, now: Option<&std::path::Path>, executable: fn(libc::pid_t) -> Option<PathBuf>) -> Option<PathBuf> {
+    let dir = {
+        let mut said = shared.said.lock().unwrap();
+        if !said.has_word() {
+            return None;
+        }
+        said.followed(now)?
+    };
+    if Some(dir.as_path()) == now {
+        return Some(dir);
+    }
+    let program = executable(shared.shell()?)?;
+    let name = program.file_name()?;
+    (name == "brush" || name == "brush (deleted)").then_some(dir)
 }
 
 fn is_live_proc_cwd(path: &std::path::Path) -> bool {
@@ -1023,6 +1027,55 @@ mod tests {
         on_wakeup(&session, &drawn, || {});
         let term = session.term.lock();
         assert_eq!(term.grid().display_offset(), 1, "synchronized output ran ahead of the earlier keyboard scroll");
+    }
+
+    #[test]
+    fn a_finished_background_job_cannot_choose_the_next_tabs_folder() {
+        use std::{fs::File, io::Read, os::fd::AsRawFd, path::Path};
+
+        struct Reap(libc::pid_t);
+        impl Drop for Reap {
+            fn drop(&mut self) {
+                // SAFETY: only the child we started, never reaped elsewhere.
+                unsafe {
+                    libc::kill(self.0, libc::SIGKILL);
+                    libc::waitpid(self.0, std::ptr::null_mut(), 0);
+                }
+            }
+        }
+
+        let root = crate::test_dir::create(Path::new("/var/tmp"), "terminal-writer-", 8);
+        std::fs::create_dir(root.path().join("job")).unwrap();
+        let script = r#"(cd job && printf '\033]7;file://%s\007' "$PWD") & wait; printf '!'; read -r line"#;
+        let command = ["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()];
+        let size = WindowSize { num_cols: 80, num_lines: 24, cell_width: 8, cell_height: 16 };
+        let env = [("HOME".into(), root.path().to_str().unwrap().to_owned())];
+        let pty = crate::pty::Pty::spawn(Some(&command), Some(root.path()), None, size, &env).unwrap();
+        let _child = Reap(pty.pid);
+        let mut master = File::from(pty.master);
+        let mut output = Vec::new();
+        // The parent prints ! after reaping the writer. Delay feeding
+        // the emulator until the writer has gone and the parent is idle.
+        let deadline = Instant::now() + WAKE_GUARD;
+        while !output.ends_with(b"\x07!") {
+            let left = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
+            let mut fd = libc::pollfd { fd: master.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: the PTY master stays open for this call.
+            assert_eq!(unsafe { libc::poll(&mut fd, 1, left) }, 1, "the test shell did not finish the job");
+            let mut buf = [0; 256];
+            let n = master.read(&mut buf).unwrap();
+            assert!(n > 0 && output.len() + n <= 4096);
+            output.extend_from_slice(&buf[..n]);
+        }
+        let start = Start::Attach { id: 1, pid: Some(pty.pid), cwd: None };
+        let link = Link::test_offline();
+        let session = Session::start(Proxy::new(|_| {}), &link, Size { cols: 80, rows: 24 }, (8, 16), crate::colors::Scheme::light(), start);
+        *session.shared.pty.lock().unwrap() = Some(master.into());
+        assert!(session.shared.shell_in_front());
+        io::Feeder::default().feed(&mut session.term.lock(), &session.shared, &output, &mut Vec::new());
+        let Start::Spawn { cwd, .. } = session.new_shell_here() else { panic!("expected a new shell") };
+        assert_eq!(cwd.as_deref(), Some(root.path()));
+        assert_eq!(session.cwd(), cwd);
     }
 
     #[test]

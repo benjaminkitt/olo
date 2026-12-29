@@ -409,14 +409,13 @@ impl Shared {
         Some(dir.into())
     }
 
-    /// Whether the shell itself has the terminal (its process group in
-    /// front: at its prompt), what's printed then its own; unknown, not.
+    /// The current foreground group. A PTY does not identify who
+    /// wrote bytes that were already waiting when we read them.
     pub fn shell_in_front(&self) -> bool {
         self.shell().is_some_and(|shell| self.foreground() == Some(shell))
     }
 
-    /// The shell said where it is with OSC 7 (`uri`): kept only if it's
-    /// the shell's (`said`), with where its process is now.
+    /// Keep an OSC 7 folder hint alongside the shell's current directory.
     pub fn said_osc7(&self, uri: &[u8]) {
         // (Replayed by olo-termd: its word for the shell, whoever has the
         // terminal now; a program in front at attach had it dropped, and
@@ -427,7 +426,7 @@ impl Shared {
         self.said.lock().unwrap().osc7(uri, its, crate::said::here(), cwd.as_deref());
     }
 
-    /// The title changed (None: reset): kept only if it's the shell's.
+    /// The title changed (None means reset). It can also suggest a folder.
     pub fn said_title(&self, title: Option<&str>) {
         let (its, cwd) = (self.shell_in_front(), self.shell_cwd());
         self.said.lock().unwrap().title(title, its, crate::said::here(), cwd.as_deref());

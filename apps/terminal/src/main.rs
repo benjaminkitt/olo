@@ -27,6 +27,9 @@ mod graphics;
 mod groups;
 mod io;
 mod links;
+#[cfg(test)]
+#[allow(dead_code)]
+mod pty;
 mod repos;
 mod said;
 mod session;

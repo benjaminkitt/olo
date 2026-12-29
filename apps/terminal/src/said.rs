@@ -13,10 +13,10 @@
 //! on Fedora and most systems, at every prompt), each only of this
 //! computer and this user, the newer of the two its word.
 //!
-//! Only what the shell itself says: a report is kept only while the
-//! shell has the terminal (a program in front, a nested shell or ssh's
-//! far one, says where *it* is), so the shell's word stands while that
-//! program runs, and after. Only while its process stays where it was
+//! The foreground group rules out a program still in front. It can't
+//! identify the writer of queued output. Terminal checks a divergent
+//! hint against the shell executable before using it, including on
+//! replay. A hint lasts only while the process stays where it was
 //! when it first said where it is: one seen to have moved follows its
 //! `cd`, and from then on `/proc` is what's read, as before (a title set
 //! once and never again says nothing then); where `/proc` can't be read,
