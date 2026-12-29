@@ -1215,6 +1215,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.supersede_waiters(None);
     }
 
+    /// Whether a window or workspace was chosen after `at`.
+    pub(crate) fn chose_since(&self, at: Instant) -> bool {
+        self.launches.choice.is_some_and(|choice| at < choice)
+    }
+
     /// For a desktop launch the request predates the connection. With
     /// no launcher receipt, the connection is the first sign of startup.
     pub(crate) fn interrupted_startup(&mut self, client: &Client) -> bool {
@@ -1378,6 +1383,15 @@ impl<BackendData: Backend> XdgActivationHandler for AnvilState<BackendData> {
                 let launch = self.launches.desktop.remove(i);
                 tracing::debug!(app = %launch.app.id, elapsed = ?now.duration_since(launch.at), "desktop launch activated");
                 self.xdg_activation_state.remove_token(&launch.token);
+            }
+            // Not placed yet: its app's workspace may take it elsewhere,
+            // so place_on_first_content brings it forward again. The token is
+            // spent: a program that started with it passes it on to its
+            // children in its environment, and they must not move the
+            // display later with it.
+            if !window.meta().placed.get() && (handed || token_data.user_data.get::<IssuedToken>().is_some()) {
+                window.meta().asked_for.set(Some(now));
+                self.xdg_activation_state.remove_token(&token);
             }
             // focus_window must not spend a second launch.
             self.launches.restoring = desktop.is_some();

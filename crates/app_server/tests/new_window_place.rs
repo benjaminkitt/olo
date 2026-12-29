@@ -343,6 +343,13 @@ impl App {
     }
 
     fn open_with_token(&mut self, app_id: &str, size: (i32, i32), parent: Option<usize>, token: Option<String>) -> usize {
+        let n = self.begin(app_id, size, parent, token);
+        self.draw(n, size);
+        n
+    }
+
+    /// A window as [`Self::open_with_token`]'s, before its first content.
+    fn begin(&mut self, app_id: &str, size: (i32, i32), parent: Option<usize>, token: Option<String>) -> usize {
         let qh = self.queue.handle();
         let n = self.windows.len();
         let surface = self.client.compositor.as_ref().unwrap().create_surface(&qh, ());
@@ -362,7 +369,7 @@ impl App {
             self.client.activation.as_ref().unwrap().activate(token, &surface);
         }
         self.windows.push(Window { surface, xdg, toplevel, size });
-        self.draw(n, size);
+        self.sync();
         n
     }
 
@@ -769,4 +776,54 @@ fn a_window_in_the_middle_keeps_its_top_once_it_is_in_use() {
     app.draw(window, (300, 250));
     let pressed = server.frame("olo.test.use.middle");
     assert_eq!((pressed.x, pressed.y), (untouched.x, untouched.y), "pressed, it keeps its top and middle across: {untouched:?} to {pressed:?}");
+}
+
+#[test]
+#[ignore = "live: a launch token and an app's own workspace"]
+fn a_handed_token_takes_the_display_to_the_apps_workspace() {
+    const ASSIGNED: &str = "olo.test.nwp.assigned";
+    let server = Server::start("1280x800");
+    let Reply::Settings { mut settings, .. } = server.request(&Request::GetSettings) else { panic!("no settings") };
+    settings.tiling.app_workspaces = vec![olo_protocol::AppWorkspace { app_id: ASSIGNED.into(), workspace: 2 }];
+    assert!(matches!(server.request(&Request::SetSettings { settings }), Reply::Ok));
+    let current = || match server.request(&Request::Workspaces) {
+        Reply::Workspaces { current, .. } => current,
+        other => panic!("no workspaces: {other:?}"),
+    };
+    let token = || match server.request(&Request::ActivationToken) {
+        Reply::ActivationToken { token } => Some(token),
+        other => panic!("no token: {other:?}"),
+    };
+    let mut here = App::connect(&server, "here");
+    here.open("olo.test.nwp.here", (300, 200), None);
+
+    // Started with no click behind it: the window waits on its workspace.
+    App::connect(&server, "quiet").open(ASSIGNED, (300, 200), None);
+    assert_eq!(current(), 0);
+
+    // A window clicked while the program is starting: the display stays
+    // with it.
+    let mut slow = App::connect(&server, "slow");
+    let window = slow.begin(ASSIGNED, (300, 200), None, token());
+    server.click("olo.test.nwp.here", (150., 100.));
+    slow.draw(window, (300, 200));
+    assert_eq!(current(), 0);
+
+    // Started from a notification's action, say: the display follows.
+    let shown = token();
+    let mut asked = App::connect(&server, "asked");
+    asked.open_with_token(ASSIGNED, (300, 200), None, shown.clone());
+    assert_eq!(current(), 2);
+
+    // The token is spent. A program that was started with it hands it on
+    // in its environment, and a child that sends it later does nothing.
+    assert!(matches!(server.request(&Request::SwitchWorkspace { index: 0, output: None }), Reply::Ok));
+    asked.open_with_token(ASSIGNED, (300, 200), None, shown);
+    assert_eq!(current(), 0);
+
+    // A desktop launch's token (from Deskbar, say) leaves the display alone.
+    let app = olo_protocol::launch::DesktopApp { id: ASSIGNED.into(), startup_wm_class: None };
+    let Reply::ActivationToken { token } = server.request(&Request::DesktopActivationToken { app }) else { panic!("no desktop token") };
+    App::connect(&server, "launched").open_with_token(ASSIGNED, (300, 200), None, Some(token));
+    assert_eq!(current(), 0);
 }

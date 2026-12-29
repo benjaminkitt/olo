@@ -180,6 +180,9 @@ pub struct WindowMeta {
     pub returning: std::cell::RefCell<Option<crate::layout::Placement>>,
     /// Output and workspace recorded when a new-window launch was made.
     pub launch_place: RefCell<Option<(String, u32)>>,
+    /// When it asked to come forward with a handed-over token, if that
+    /// was before it was placed: the display goes to it once it is.
+    pub asked_for: Cell<Option<std::time::Instant>>,
     /// Put back where it was: left there at its first size, though it
     /// hangs off the screen, as long as its tab is on it.
     pub put_back: Cell<bool>,
@@ -445,6 +448,7 @@ impl WindowElement {
             owner: std::cell::RefCell::new(None),
             returning: std::cell::RefCell::new(None),
             launch_place: RefCell::new(None),
+            asked_for: Cell::new(None),
             put_back: Cell::new(false),
             slot: Cell::new(0),
             was: Cell::new(0),

@@ -471,6 +471,9 @@ pub(crate) struct WaylandClientState {
     /// Olo: tokens asked for with `Window::activation_token`, by request.
     token_requests: FxHashMap<u64, Box<dyn FnOnce(Option<String>)>>,
     next_token_request: u64,
+    /// Olo: the `XDG_ACTIVATION_TOKEN` this program was started with,
+    /// until its first window uses it.
+    startup_token: Option<String>,
     /// Olo: those waiting for a window's exported handle
     /// (`Window::export_handle`), by its surface.
     export_requests: FxHashMap<ObjectId, Vec<Box<dyn FnOnce(Option<String>)>>>,
@@ -1417,6 +1420,7 @@ impl WaylandClient {
             cursor,
             token_requests: FxHashMap::default(),
             next_token_request: 0,
+            startup_token: std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|t| !t.is_empty()),
             export_requests: FxHashMap::default(),
             event_loop: Some(event_loop),
             command_source: None,
@@ -1661,6 +1665,15 @@ impl LinuxClient for WaylandClient {
         );
         let (window, surface_id) = made?;
         state.windows.insert(surface_id, window.0.clone());
+        // Olo: started from a click (a notification's Show): the first
+        // window asks to come forward with the token handed over, before
+        // it's placed, so the display follows it to its app's workspace.
+        if window.0.toplevel().is_some()
+            && let Some(token) = state.startup_token.take()
+            && let Some(activation) = &state.globals.activation
+        {
+            activation.activate(token, &window.0.surface());
+        }
         // Olo: ScaleProbe::answer() and Mesa's Vulkan swapchain setup run
         // roundtrips on separate Wayland queues, moving any early
         // xdg_surface.configure out of libwayland's C queue and into our main
