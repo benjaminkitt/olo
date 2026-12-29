@@ -1,0 +1,16 @@
+{
+  "actions.label": "프로세스 동작 표시",
+  "all-readings.label": "모든 측정값",
+  "browser.name": "활동",
+  "busiest.label": "가장 바쁜 프로세스 표시",
+  "captions.label": "설명 표시",
+  "compute.label": "CPU 및 메모리",
+  "cores.label": "CPU 코어 표시",
+  "defaults.label": "레이아웃 초기화",
+  "filters.label": "프로세스 필터 표시",
+  "io.label": "네트워크 및 드라이브",
+  "layout-menu.label": "레이아웃",
+  "legends.label": "범례 표시",
+  "navigation.label": "탐색 표시",
+  "show-pulse.label": "네트워크 및 CPU 그래프"
+}

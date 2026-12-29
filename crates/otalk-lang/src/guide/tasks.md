@@ -64,9 +64,9 @@ If the first wake comes 1,270 ms after opening, the window skips beat
 
 Start desktop tasks in response to a user action. The host runs them on
 a worker. A check or isolated preview receives `{}` and opens no window.
-The desktop examples use native views to keep file operations, process
-actions and capture controls in the trusted host. See `otalk guide layout`
-for the events these views send to the script.
+To show a live graph, browser or capture preview, use the controls in
+`otalk guide models`. Choose a task when the script needs the actual
+readings, selected items or a preview token.
 Decode replies with `from_text` and handle cancellation and errors before
 changing the current selection.
 
@@ -76,10 +76,17 @@ changing the current selection.
 | `folder_usage("")` | Pick a folder to measure. The reply includes byte counts, file and folder counts and a partial flag. Pass a subfolder token to measure it. |
 | `file_action(item, "preview")` | Read up to 16 KiB of a text file in the current browser listing. Check `partial` before describing the text as complete. |
 | `file_action(item, "copy")` | Ask for a destination before copying a file of up to 64 MiB. |
-| `activity_snapshot()` | The first sample asks for permission in this window. Each reply contains CPU and memory readings and rows for the user's processes. Stop scheduling requests when the user stops sampling. |
+| `activity_snapshot()` | Olo asks unless the person already allowed these readings. Each reply contains CPU and memory use and the names and IDs of processes owned by the account. Stop when the person declines or stops sampling. |
 | `capture_screen(window, border, pointer, delay)` | Ask for a PNG destination before capturing the screen or active window. The delay is in seconds, from 0 to 30. A successful reply gives the file name, dimensions and a preview token. |
 
-Keep handles in window state. A fresh listing replaces its row tokens.
-The root's parent is empty. A new window or revision must ask for its
-own access. Never store tokens in records or settings. The screenshot
-itself stays outside the interpreter.
+For activity readings, **Allow in This Window** is temporary.
+**Always Allow** covers current and future windows of this installed
+app. Live monitoring and screenshot previews have their own prompts.
+A remembered screenshot preview doesn't provide a file destination.
+See `otalk guide models` for these services. Never approve your own
+request. The person can revoke a permission in **Review Access…**.
+
+Keep file handles in window state. A fresh listing replaces its row
+tokens. The root's parent is empty. Each window and revision needs
+its own file choices. Never store tokens in records or settings.
+The screenshot itself stays outside the interpreter.

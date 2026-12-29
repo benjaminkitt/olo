@@ -7,3 +7,4 @@ Connect to another computer over RDP.
 ## Controls
 - Choose the resolution for your next connection. The first time, Remote Desktop requests 1280 × 800. {rdp.resolution}
 - Fit to window shows the whole desktop. Actual pixels shows it at its original size. The window remembers your choice. {rdp.scale}
+- Choose View Only before connecting to block remote input. The Session menu also sets the bar position, size readout and sign-in tips. {rdp.layout}

@@ -25,13 +25,16 @@ fn acknowledge(flags: &[&str]) -> Result<()> {
 /// Registration offers Open With and leaves the user's defaults alone.
 pub(super) fn document(id: &str) -> Option<(Foundation, &'static str)> {
     Some(match id {
-        "draw" => (Foundation::VectorCanvas, "application/x-olo-draw;"),
-        "recorder" => (Foundation::WaveEditor, "audio/vnd.wave;audio/x-wav;"),
-        "tables" => (Foundation::SheetEditor, "text/csv;"),
-        "compare" => (Foundation::ComparisonView, "inode/directory;text/plain;image/png;image/jpeg;image/gif;image/bmp;image/webp;image/tiff;"),
+        "draw" => (Foundation::VectorCanvas, "application/x-olo-draw;image/svg+xml;"),
+        "recorder" => (Foundation::WaveEditor, "audio/x-olo-recorder;audio/vnd.wave;audio/x-wav;audio/flac;audio/mpeg;audio/aac;audio/mp4;audio/ogg;application/ogg;"),
+        "tables" => (
+            Foundation::SheetEditor,
+            "application/x-olo-tables;text/csv;text/tab-separated-values;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.oasis.opendocument.spreadsheet;",
+        ),
+        "compare" => (Foundation::ComparisonView, "application/x-olo-compare;inode/directory;text/plain;text/x-patch;image/png;image/jpeg;image/gif;image/bmp;image/webp;image/tiff;"),
         "databases" => (Foundation::DatabaseBrowser, "application/vnd.sqlite3;"),
         "fontbook" => (Foundation::FontBrowser, "font/ttf;font/otf;font/collection;"),
-        "paint" => (Foundation::PaintCanvas, "application/x-olo-paint;image/png;"),
+        "paint" => (Foundation::PaintCanvas, "application/x-olo-paint;image/png;image/jpeg;image/webp;image/tiff;image/bmp;image/gif;"),
         _ => return None,
     })
 }
@@ -51,6 +54,36 @@ fn foundation(id: &str, base: &otalk_package::Package) -> Result<Foundation> {
         },
     };
     Ok(if otalk_examples::matches_demo_base(id, base)? { kind } else { Foundation::None })
+}
+
+// A user can edit the main module as well as a layer. Both keep the
+// installed release's host. Verify the published bytes for this exact
+// revision before accepting a file or forwarding a Rex launch.
+pub(super) fn installed_host(profile: &Profile, draft: &otalk_package::Draft) -> Result<Option<(Foundation, otalk_package::Package)>> {
+    let id = draft.base.manifest.id.as_str();
+    if !otalk_examples::DEMOS.contains(&id) {
+        return Ok(None);
+    }
+    let published = profile.registry().installed_base(draft)?;
+    let kind = foundation(id, &published)?;
+    Ok((kind != Foundation::None).then_some((kind, published)))
+}
+
+fn bundled_release(id: &str) -> Result<Option<otalk_package::Package>> {
+    if otalk_examples::DEMOS.contains(&id) {
+        return otalk_examples::demo(id).map(Some);
+    }
+    Ok(otalk_examples::embedded()?.into_iter().find(|p| p.manifest.id == id))
+}
+
+fn recognized_release(id: &str, base: &otalk_package::Package) -> Result<bool> {
+    if id == "hours" && (1..=4).contains(&base.manifest.version) {
+        return Ok(*base == otalk_examples::hours_release(base.manifest.version)?);
+    }
+    if otalk_examples::DEMOS.contains(&id) {
+        return otalk_examples::matches_demo_base(id, base);
+    }
+    Ok(bundled_release(id)?.as_ref() == Some(base))
 }
 
 pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
@@ -97,11 +130,17 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
     let instance = crate::launcher::instance(&profile, id, safe, private);
     let lease = lease(&profile, id, safe)?;
     // Validate file launches before forwarding them to an existing window.
-    let checked = if !files.is_empty() && document(id).is_some() {
+    let documents = !files.is_empty() && document(id).is_some();
+    let checked = if documents || terminal && (!files.is_empty() || quick || link.is_some()) {
         anyhow::ensure!(!safe && !private, "Open files in a regular window of the installed app.");
         let draft = broker::load(&profile, id, false)?;
-        anyhow::ensure!(otalk_examples::matches_demo_base(id, &draft.base)?, "Only the installed app can open these files.");
-        Some(draft)
+        let host = installed_host(&profile, &draft)?;
+        if documents {
+            anyhow::ensure!(host.is_some(), "Only the installed app can open these files.");
+        } else {
+            anyhow::ensure!(matches!(host, Some((Foundation::Rex, _))), "This workspace needs the installed Rex package.");
+        }
+        Some((draft, host))
     } else {
         None
     };
@@ -115,13 +154,20 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
     if olo_kit::instance::forward(&instance, &args) {
         return acknowledge(flags);
     }
-    let draft = match checked {
-        Some(draft) => draft,
-        None => broker::load(&profile, id, safe)?,
+    let (draft, installed) = match checked {
+        Some(pair) => pair,
+        None => {
+            let draft = broker::load(&profile, id, safe)?;
+            let installed = if private || safe { None } else { installed_host(&profile, &draft)? };
+            (draft, installed)
+        }
     };
-    let native = if private || safe { Foundation::None } else { foundation(id, &draft.base)? };
-    anyhow::ensure!(!terminal || args.is_empty() || native == Foundation::Rex, "This workspace needs the installed Rex package.");
-    if native == Foundation::Files {
+    let native = installed.as_ref().map_or(Foundation::None, |(host, _)| *host);
+    let program = otalk_tools::compile(&profile.registry(), &draft)?;
+    let models = (!private && !safe).then(|| Desktop::model_host(&program)).flatten();
+    if native == Foundation::Files
+        || models.is_some() && program.tables.elements.iter().any(|e| otalk_lang::bindings::Control::from_index(e.element) == Some(otalk_lang::bindings::Control::FolderModel))
+    {
         otalk_kit::prepare_folder_previews();
     }
     let registry = profile.registry();
@@ -138,7 +184,6 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
             }
         });
     }
-    let program = otalk_tools::compile(&registry, &draft)?;
     let size = otalk_kit::opening_size(&program);
     let owner = Arc::new(Broker::acquire(&profile)?);
     let updates = offers::Updates::default();
@@ -153,13 +198,22 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
     if safe && !draft.base.manifest.assets.is_empty() {
         desktop = desktop.assets(draft.effective()?.assets);
     }
-    if native != Foundation::None {
-        desktop = desktop.foundation(native, draft.base.clone());
+    if let Some((kind, published)) = installed {
+        desktop = desktop.foundation(kind, published);
+    }
+    if let Some(host) = models {
+        desktop = desktop.document_models(host);
     }
     if profile.fixture()? {
         desktop = desktop.clock(otalk_examples::CLOCK_MS);
     }
     let dir = profile.root.join(id);
+    if !private && !safe {
+        desktop = desktop.remembered_access(olo_kit::app_access::RememberedAccess::open(&dir, &profile.key, id, &draft.base.manifest.publisher));
+    }
+    if !private && !safe && native != Foundation::Rex {
+        desktop = desktop.rex_tools_root(&dir.join("rex-tools"), crate::terminal::launch_tool);
+    }
     if native == Foundation::Rex {
         desktop = desktop.terminal_profile(&dir.join("terminal"), quick && !crate::restarting(), flags.contains(&"--new-window"), link.filter(|_| !crate::restarting()))?;
         crate::rex::program_panels::install()?;
@@ -185,6 +239,9 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
             let app = id.to_owned();
             let started = profile.clone();
             let attempt = std::sync::Mutex::new(attempt);
+            if let Some(latest) = bundled_release(id)? {
+                desktop = desktop.bundled(&registry, latest, recognized_release, otalk_examples::layers().into_iter().chain(otalk_examples::demo_layers()))?;
+            }
             desktop = desktop.authoring(&profile.root, id).rendered(move |revision, success| {
                 if success
                     && let Some(attempt) = attempt.lock().unwrap().take_if(|a| {
@@ -209,14 +266,17 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
             let access_app = id.to_owned();
             let review_app = id.to_owned();
             let review_profile = profile.clone();
-            desktop = desktop.access(
+            desktop = desktop.access_over(
                 move || access_owner.missing_read(&access_app),
-                move |request| {
-                    review_owner.review(crate::permission::Review::for_window(&review_profile, &review_app, &request.operation)?)?;
+                move |request, window| {
+                    review_owner.review_over(crate::permission::Review::for_window(&review_profile, &review_app, &request.operation)?, window)?;
                     Ok(())
                 },
             );
             desktop = desktop.inspection(dir.join("windows"));
+            if document(id).is_some_and(|(kind, _)| native == kind) {
+                desktop = desktop.document_requests(crate::documents::listen(&profile, id)?);
+            }
             if let Some(rx) = offers::listen(&profile, id, updates)? {
                 desktop = desktop.offers(rx);
             }
@@ -296,9 +356,17 @@ mod tests {
             ("rex", Foundation::Rex),
             ("screenshot", Foundation::Capture),
             ("tracker", Foundation::Files),
+            ("draw", Foundation::VectorCanvas),
+            ("recorder", Foundation::WaveEditor),
+            ("tables", Foundation::SheetEditor),
+            ("compare", Foundation::ComparisonView),
+            ("databases", Foundation::DatabaseBrowser),
+            ("fontbook", Foundation::FontBrowser),
+            ("paint", Foundation::PaintCanvas),
         ] {
-            let prior = otalk_package::Package::open(history.join(format!("{id}-v1")))?;
-            for mut base in [prior, otalk_examples::demo(id)?] {
+            let current = otalk_examples::demo(id)?;
+            for version in 1..=current.manifest.version {
+                let mut base = if version == current.manifest.version { current.clone() } else { otalk_package::Package::open(history.join(format!("{id}-v{version}")))? };
                 assert!(foundation(id, &base)? == expected);
                 base.files.get_mut("catalogs/en.json").unwrap().push(b' ');
                 assert!(foundation(id, &base)? == Foundation::None);

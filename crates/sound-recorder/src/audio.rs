@@ -40,11 +40,11 @@ fn wav_error(e: hound::Error) -> String {
     }
 }
 
-fn stride(spec: WavSpec) -> usize {
+pub fn stride(spec: WavSpec) -> usize {
     usize::from(spec.channels * (spec.bits_per_sample / 8))
 }
 
-fn validate(spec: WavSpec) -> Result<()> {
+pub fn validate(spec: WavSpec) -> Result<()> {
     if !(1..=2).contains(&spec.channels)
         || !(1..=384_000).contains(&spec.sample_rate)
         || !matches!((spec.sample_format, spec.bits_per_sample), (SampleFormat::Int, 8 | 16 | 24 | 32) | (SampleFormat::Float, 32))
@@ -76,6 +76,16 @@ impl Take {
 
     /// The process keeps its PID across exec. A normal app launch has
     /// no authority to recover a take from a previous process.
+    pub fn stamp(&self) -> Result<[u8; 24]> {
+        self.file
+            .path()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|id| id.strip_prefix(&prefix()))
+            .and_then(|suffix| suffix.as_bytes().try_into().ok())
+            .ok_or_else(|| tr!("The recording could not be restored.").to_owned())
+    }
+
     pub fn handoff(&self) -> Value {
         let spec = self.spec;
         json!({
@@ -118,43 +128,67 @@ impl Take {
         analyse(WavReader::new(BufReader::new(source)).map_err(error)?, None, progress)
     }
 
+    pub fn read_at(&self, bytes: &mut [u8], offset: usize) -> io::Result<()> {
+        self.file.as_file().read_exact_at(bytes, offset as u64)
+    }
+
     pub fn save(self: &Arc<Self>, frames: Range<usize>, path: &Path, replacing: Option<Identity>, mut progress: impl FnMut(usize, usize) -> Result<()>) -> Result<()> {
         let mut source = Segment::new(self.clone(), frames).map_err(error)?;
-        let dest = Entry::open(path).map_err(error)?.ok_or_else(|| tr!("Choose another name for the recording."))?;
-        // Permission to exchange names in this folder does not imply
-        // permission to write the file. A long save can outlast a change.
-        let check_write = || -> Result<()> {
-            if replacing.is_some() && (!dest.writable() || dest.mode().map_err(error)?.is_some_and(|mode| mode & 0o222 == 0)) {
-                return Err(tr!("This file is read-only. Use Save As to choose another file.").to_owned());
+        publish(path, replacing, |output| {
+            let mut buf = vec![0; BLOCK * 8];
+            let total = source.len() as usize;
+            while source.position < total as u64 {
+                progress(source.position as usize, total)?;
+                let n = source.read(&mut buf).map_err(error)?;
+                if n == 0 {
+                    return Err(tr!("The recording ended before all the samples could be saved.").to_owned());
+                }
+                output.write_all(&buf[..n]).map_err(error)?;
             }
-            Ok(())
-        };
-        check_write()?;
-        let mut draft = dest.draft(0o600).map_err(error)?;
-        let mut buf = vec![0; BLOCK * 8];
-        let total = source.len() as usize;
-        while source.position < total as u64 {
-            progress(source.position as usize, total)?;
-            let n = source.read(&mut buf).map_err(error)?;
-            if n == 0 {
-                return Err(tr!("The recording ended before all the samples could be saved.").to_owned());
-            }
-            draft.write(&buf[..n]).map_err(error)?;
-        }
-        draft.seal(None).map_err(error)?;
-        progress(total, total)?;
-        check_write()?;
-        match replacing {
-            Some(id) => dest.replace(draft, &id, &System),
-            None => dest.put_new(draft, &System),
-        }
-        .map(|_| ())
-        .map_err(|reason| match reason {
-            Refused::Failed { error, .. } => error.to_string(),
-            Refused::Unfinished { displaced, .. } => tr!("Check the files in this folder. A copy remains under “{}”.", displaced.to_string_lossy()),
-            _ => tr!("The destination changed. Choose the file again.").to_owned(),
+            progress(total, total)
         })
+        .map(|_| ())
     }
+}
+
+pub fn publish(path: &Path, replacing: Option<Identity>, write: impl FnOnce(&mut std::fs::File) -> Result<()>) -> Result<Identity> {
+    let dest = Entry::open(path).map_err(error)?.ok_or_else(|| tr!("Choose another name for the recording."))?;
+    // Permission to exchange names in this folder does not imply
+    // permission to write the file. A long save can outlast a change.
+    let check_write = || -> Result<()> {
+        if replacing.is_some() && (!dest.writable() || dest.mode().map_err(error)?.is_some_and(|mode| mode & 0o222 == 0)) {
+            return Err(tr!("This file is read-only. Use Save As to choose another file.").to_owned());
+        }
+        Ok(())
+    };
+    check_write()?;
+    let mut draft = dest.draft(0o600).map_err(error)?;
+    write(&mut draft.file().try_clone().map_err(error)?)?;
+    let id = draft.seal(None).map_err(error)?;
+    check_write()?;
+    match replacing {
+        Some(id) => dest.replace(draft, &id, &System),
+        None => dest.put_new(draft, &System),
+    }
+    .map(|_| id)
+    .map_err(|reason| match reason {
+        Refused::Failed { error, .. } => error.to_string(),
+        Refused::Unfinished { displaced, .. } => tr!("Check the files in this folder. A copy remains under “{}”.", displaced.to_string_lossy()),
+        _ => tr!("The destination changed. Choose the file again.").to_owned(),
+    })
+}
+
+pub fn header(spec: WavSpec, bytes: u64) -> io::Result<Vec<u8>> {
+    if bytes > (u32::MAX - 128) as u64 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut header = Cursor::new(Vec::new());
+    WavWriter::new(&mut header, spec).and_then(WavWriter::finalize).map_err(io::Error::other)?;
+    let mut header = header.into_inner();
+    let n = header.len();
+    header[4..8].copy_from_slice(&((n - 8) as u32 + bytes as u32 + (bytes % 2) as u32).to_le_bytes());
+    header[n - 4..].copy_from_slice(&(bytes as u32).to_le_bytes());
+    Ok(header)
 }
 
 /// Read a WAV header followed by exactly the samples in the selection.
@@ -174,12 +208,7 @@ impl Segment {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let bytes = (frames.len() * width) as u64;
-        let mut header = Cursor::new(Vec::new());
-        WavWriter::new(&mut header, take.spec).and_then(WavWriter::finalize).map_err(io::Error::other)?;
-        let mut header = header.into_inner();
-        let n = header.len();
-        header[4..8].copy_from_slice(&((n - 8) as u32 + bytes as u32 + (bytes % 2) as u32).to_le_bytes());
-        header[n - 4..].copy_from_slice(&(bytes as u32).to_le_bytes());
+        let header = header(take.spec, bytes)?;
         Ok(Self { take, header, start: (frames.start * width) as u64, bytes, position: 0 })
     }
 
@@ -236,10 +265,15 @@ impl Peak {
     }
 }
 
+fn merge_stereo(a: [Peak; 2], b: [Peak; 2]) -> [Peak; 2] {
+    [a[0].merge(b[0]), a[1].merge(b[1])]
+}
+
+#[derive(Clone)]
 pub struct Envelope {
     pub frames: usize,
     step: usize,
-    peaks: Vec<Peak>,
+    peaks: Vec<[Peak; 2]>,
 }
 
 impl Envelope {
@@ -251,52 +285,63 @@ impl Envelope {
         Self { frames: 0, step: step.max(1), peaks: Vec::new() }
     }
 
-    pub fn push(&mut self, frame: Peak) {
+    pub fn push(&mut self, frame: [Peak; 2]) {
         if self.frames.is_multiple_of(self.step) {
             if self.peaks.len() == 65_536 {
                 for i in 0..self.peaks.len() / 2 {
-                    self.peaks[i] = self.peaks[2 * i].merge(self.peaks[2 * i + 1]);
+                    self.peaks[i] = merge_stereo(self.peaks[2 * i], self.peaks[2 * i + 1]);
                 }
                 self.peaks.truncate(self.peaks.len() / 2);
                 self.step *= 2;
             }
             self.peaks.push(frame);
         } else if let Some(last) = self.peaks.last_mut() {
-            *last = last.merge(frame);
+            *last = merge_stereo(*last, frame);
         }
         self.frames += 1;
     }
 
     pub fn peak(&self, range: Range<usize>) -> Peak {
+        let [l, r] = self.stereo(range);
+        l.merge(r)
+    }
+
+    pub fn stereo(&self, range: Range<usize>) -> [Peak; 2] {
         let first = (range.start / self.step).min(self.peaks.len());
         let end = range.end.div_ceil(self.step).min(self.peaks.len());
-        self.peaks[first..end].iter().copied().fold(Peak::default(), Peak::merge)
+        self.peaks[first..end].iter().copied().fold([Peak::default(); 2], merge_stereo)
     }
 
     pub fn preview(&self) -> Self {
         let width = self.peaks.len().div_ceil(2048).max(1);
-        let peaks = self.peaks.chunks(width).map(|chunk| chunk.iter().copied().fold(Peak::default(), Peak::merge)).collect();
+        let peaks = self.peaks.chunks(width).map(|chunk| chunk.iter().copied().fold([Peak::default(); 2], merge_stereo)).collect();
         Self { frames: self.frames, step: self.step * width, peaks }
     }
 }
 
+#[derive(Clone)]
 pub struct Clip {
     pub take: Arc<Take>,
     pub waveform: Envelope,
 }
 
 impl Clip {
+    pub fn read(reader: impl Read, progress: impl FnMut(usize, usize) -> Result<()>) -> Result<Self> {
+        let reader = WavReader::new(BufReader::new(reader.take(MAX_BYTES as u64 + 1_048_576))).map_err(wav_error)?;
+        let take = Take::new(reader.spec())?;
+        let waveform = analyse(reader, Some(&take), progress)?;
+        Ok(Self { take, waveform })
+    }
+
     pub fn open(path: &Path, progress: impl FnMut(usize, usize) -> Result<()>) -> Result<Self> {
         let file = Entry::open_to_read(path).map_err(error)?.ok_or_else(|| tr!("This file no longer exists."))?.read_file().map_err(error)?;
         let before = Identity::of(&file.metadata().map_err(error)?);
         // Bound skipped RIFF chunks as well as the audio data.
-        let reader = WavReader::new(BufReader::new((&file).take(MAX_BYTES as u64 + 1_048_576))).map_err(wav_error)?;
-        let take = Take::new(reader.spec())?;
-        let waveform = analyse(reader, Some(&take), progress)?;
+        let clip = Self::read(&file, progress)?;
         if before != Identity::of(&file.metadata().map_err(error)?) {
             return Err(tr!("This file changed while it was opening. Choose it again.").to_owned());
         }
-        Ok(Self { take, waveform })
+        Ok(clip)
     }
 
     pub fn restore(saved: &Value, progress: impl FnMut(usize, usize) -> Result<()>) -> Result<Self> {
@@ -328,12 +373,16 @@ fn analyse(reader: WavReader<impl Read>, copy: Option<&Take>, mut progress: impl
     }
     let mut wave = Envelope::new(frames.div_ceil(65_536));
     let mut bytes = Vec::with_capacity(BLOCK * stride(spec));
-    let mut frame = Peak::default();
+    let mut frame = [Peak::default(); 2];
     let mut sample = |i: usize, x: f32, bytes: &mut Vec<u8>| -> Result<()> {
         if !x.is_finite() {
             return Err(tr!("This WAV file contains invalid samples.").to_owned());
         }
-        frame = frame.merge(Peak { low: x, high: x });
+        let channel = i % spec.channels as usize;
+        frame[channel] = Peak::default().merge(Peak { low: x, high: x });
+        if spec.channels == 1 {
+            frame[1] = frame[0];
+        }
         if (i + 1).is_multiple_of(spec.channels as usize) {
             wave.push(std::mem::take(&mut frame));
             if wave.frames.is_multiple_of(BLOCK) || wave.frames == frames {

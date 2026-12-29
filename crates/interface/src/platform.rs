@@ -344,6 +344,12 @@ pub(crate) struct AltKeys {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub(crate) enum InputDetail {
+    Key(PhysicalKey),
+    Pen(Option<f32>),
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct PhysicalKey {
     pub code: u32,
     pub alt_as_text: bool,
@@ -427,6 +433,8 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         false
     }
     fn set_title(&mut self, title: &str);
+    /// A server-drawn border while this toplevel is active.
+    fn set_active_border(&self, _color: Option<[u8; 3]>) {}
     /// Olo: keeps the screen from dimming, locking or sleeping while the
     /// window shows (a playing video), until called with `false`.
     fn set_keep_awake(&self, _on: bool) {}
@@ -521,8 +529,8 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         crate::TextRendering::default()
     }
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput)>);
-    /// Supply the hardware key number when the display identifies the key.
-    fn on_input_with_keycode(&self, mut callback: Box<dyn FnMut(PlatformInput, Option<PhysicalKey>)>) {
+    /// Deliver a physical key or pen sample with the event it belongs to.
+    fn on_device_input(&self, mut callback: Box<dyn FnMut(PlatformInput, Option<InputDetail>)>) {
         self.on_input(Box::new(move |input| callback(input, None)));
     }
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
@@ -1287,6 +1295,10 @@ pub(crate) struct WindowParams {
     /// given no parent, and stood in the middle of the screen instead of
     /// over its window (2026-11-26).
     pub opener: Option<WindowId>,
+
+    /// The opener is an explicit parent on another looper. Its looper
+    /// does not own or close this window.
+    pub independent: bool,
 
     /// Arrival number of the output this lock surface covers.
     pub session_lock_output: Option<u64>,

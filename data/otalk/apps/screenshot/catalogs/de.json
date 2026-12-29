@@ -23,9 +23,17 @@
   "long-name.content": "Kürzen Sie den Namen. Er darf mit der Dateiendung höchstens 255 Byte lang sein.",
   "missing-name.content": "Geben Sie einen Namen für das Bildschirmfoto ein.",
   "name-label.label": "Name:",
+  "pointer-preset.label": "Mit Mauszeiger nach 5 Sekunden",
   "pointer.label": "Mauszeiger einschließen",
+  "presets.label": "Voreinstellungen",
   "preview.name": "Letztes Bildschirmfoto",
+  "quick-copy.label": "Schnellkopie",
   "range.content": "Geben Sie eine Verzögerung von 0 bis 60 Sekunden ein.",
+  "screen-preset.label": "Ganzer Bildschirm",
   "seconds.content": "Sekunden",
-  "settings.name": "Einstellungen für Bildschirmfotos"
+  "settings.name": "Einstellungen für Bildschirmfotos",
+  "show-recording.label": "Aufnahmetaste anzeigen",
+  "status-below.label": "Status unter den Einstellungen",
+  "suggestion.label": "Namensvorschlag verwenden",
+  "window-preset.label": "Fenster mit Rahmen"
 }

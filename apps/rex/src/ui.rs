@@ -92,8 +92,8 @@ mod windows;
 #[path = "workspace/actions.rs"]
 pub(crate) mod workspace_actions;
 
-pub(crate) use windows::{open_tool_window, tool_confirmation};
 pub(crate) use providers::{Destination, ProviderError, ProviderRun, request_action};
+pub(crate) use windows::{open_tool_window, tool_confirmation};
 
 pub const APP_ID: &str = "olo.rex";
 const STATUS_ROW_H: f32 = 18.0;
@@ -265,17 +265,11 @@ fn tab_agent_panes(hub: &RexHub, host_key: &str, session_id: &str, w: &olo_rex_c
 /// bar when the sender supplied a usable total.
 fn transfer_said(t: crate::hub::Transfer) -> Element {
     // Limit the filename so Stop stays within reach.
-    let mut row = div()
-        .flex_shrink_0()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(m::TIGHT))
-        .child({
-            // (Its own width, measured: a cut line has none of its own.)
-            let wide = f32::from(style::text_width(t.said.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil().min(260.0);
-            div().w(px(wide)).child(StringView::new(t.said).size(style::SMALL_SIZE).height(m::LABEL_ROW).cut(true))
-        });
+    let mut row = div().flex_shrink_0().flex().flex_row().items_center().gap(px(m::TIGHT)).child({
+        // (Its own width, measured: a cut line has none of its own.)
+        let wide = f32::from(style::text_width(t.said.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil().min(260.0);
+        div().w(px(wide)).child(StringView::new(t.said).size(style::SMALL_SIZE).height(m::LABEL_ROW).cut(true))
+    });
     let amount = if t.total > 0 && t.done <= t.total {
         let fraction = t.done as f32 / t.total as f32;
         let bar = canvas(move |g, b| {
@@ -547,6 +541,9 @@ pub fn init_app(mut settings: Settings, _initial_cwd: Option<String>, _restored:
     })));
     hub.start_screens_service();
     crate::manage::spawn(&hub);
+    if crate::alternate::personal() {
+        return;
+    }
 
     // Named agents may ask for approval. Only an explicit operation
     // should contact one, never the startup diagnostics.
@@ -757,7 +754,7 @@ pub fn move_changed() {
     crate::asks::move_changed();
     crate::manage::changed();
     if matches!(crate::moving::current().map(|m| m.stage), Some(Stage::Done { .. } | Stage::Failed { .. } | Stage::WentBack { .. })) && !crate::manage::shown(olo_rex_manage::Page::Move) {
-        olo_kit::app_menu::open_settings("rex/move");
+        crate::alternate::open_settings("rex/move");
     }
 }
 
@@ -878,10 +875,7 @@ fn open_host_with_tab(hub: &Arc<RexHub>, key: &str, tab: Option<&str>) {
     if !show_host(hub, Some(key), tab) {
         return;
     }
-    olo_kit::app_menu::open_settings(&match tab {
-        Some(tab) => format!("rex/host:{key}:{tab}"),
-        None => format!("rex/host:{key}"),
-    });
+    crate::alternate::open_settings(&format!("rex/{}", olo_rex_manage::host_tab(key, tab)));
 }
 
 /// The account's page shows otherwise (another host, a step begun or
@@ -915,7 +909,7 @@ fn open_server(hub: &Arc<RexHub>, key: &str) {
         return routes::server::open(key, false);
     }
     if managed_host(hub, key).is_some() {
-        olo_kit::app_menu::open_settings(&format!("rex/host:{key}:server"));
+        crate::alternate::open_settings(&format!("rex/{}", olo_rex_manage::host_tab(key, Some("server"))));
     }
 }
 
@@ -926,7 +920,7 @@ fn open_server_for_update(hub: &Arc<RexHub>, key: &str) {
         return routes::server::open(key, true);
     }
     if managed_host(hub, key).is_some() {
-        olo_kit::app_menu::open_settings(&format!("rex/host:{key}:server-update"));
+        crate::alternate::open_settings(&format!("rex/{}", olo_rex_manage::host_tab(key, Some("server-update"))));
     }
 }
 
@@ -1055,7 +1049,7 @@ pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
         // (Preferences ▸ Rex, on Hosts, with this host chosen.)
         HostDo::Permissions => {
             let key = crate::host::current().map(|shown| shown.key).unwrap_or_default();
-            olo_kit::app_menu::open_settings(&format!("rex/host:{key}"));
+            crate::alternate::open_settings(&format!("rex/{}", olo_rex_manage::host_tab(&key, None)));
         }
         // (The host's own Token Manager, in a window of its own.)
         HostDo::OpenPool => {
@@ -1198,7 +1192,7 @@ fn server_do(hub: &Arc<RexHub>, what: crate::server_panel::ServerDo) {
 pub fn open_for_manage(hub: &Arc<RexHub>, window: olo_rex_manage::Window, key: Option<&str>) -> bool {
     use olo_rex_manage::Window;
     if window == Window::AddHost {
-        olo_kit::app_menu::open_settings("rex/add-host");
+        crate::alternate::open_settings("rex/add-host");
         return true;
     }
     let Some(key) = key.filter(|key| far_host(hub, key)) else { return false };
@@ -1457,13 +1451,13 @@ impl Feedback {
 
 /// `--settings`: Rex's settings are the desktop's, Preferences ▸ Rex.
 pub fn open_settings_from_cli() {
-    olo_kit::app_menu::open_settings("rex");
+    crate::alternate::open_settings("rex");
 }
 
 /// `--hosts`, `--diagnostics`, `--qr`: what was a window of the app's is
 /// a section of its pane in Preferences.
 pub fn open_section_from_cli(section: &str) {
-    olo_kit::app_menu::open_settings(&format!("rex/{section}"));
+    crate::alternate::open_settings(&format!("rex/{section}"));
 }
 
 pub fn open_workspace_window(restored: Option<SavedWorkspaceState>) {
@@ -4010,13 +4004,13 @@ impl RexWindow {
                 st.settings.save();
                 cx.invalidate();
             }
-            "app.settings" => olo_kit::app_menu::open_settings("rex"),
+            "app.settings" => crate::alternate::open_settings("rex"),
             // (Keep It Going's settings had a window of the app's own: they
             // are the pane's Agents now, and what asked for the window by
             // its command, a key of the person's or an agent, gets that.)
-            "agent.settings" => olo_kit::app_menu::open_settings("rex/Agents"),
-            "app.hosts" => olo_kit::app_menu::open_settings("rex/hosts"),
-            "app.add_host" => olo_kit::app_menu::open_settings("rex/add-host"),
+            "agent.settings" => crate::alternate::open_settings("rex/Agents"),
+            "app.hosts" => crate::alternate::open_settings("rex/hosts"),
+            "app.add_host" => crate::alternate::open_settings("rex/add-host"),
             "host.manage" => open_host(&hub, &self.active_host),
             "host.move" => open_move(&hub, &self.active_host),
             c if c.starts_with("host.move:") => open_move(&hub, c.trim_start_matches("host.move:")),
@@ -4092,11 +4086,11 @@ impl RexWindow {
             // (The person's repositories: their window in Preferences,
             // and its form for a new one or for the one at a place in
             // the list.)
-            "host.repos" => olo_kit::app_menu::open_settings("rex/repos"),
-            "host.repos.add" => olo_kit::app_menu::open_settings("rex/repos:add"),
+            "host.repos" => crate::alternate::open_settings("rex/repos"),
+            "host.repos.add" => crate::alternate::open_settings("rex/repos:add"),
             c if c.starts_with("host.repos.edit:") => {
                 if let Ok(i) = c.trim_start_matches("host.repos.edit:").parse::<usize>() {
-                    olo_kit::app_menu::open_settings(&format!("rex/repos:edit:{i}"));
+                    crate::alternate::open_settings(&format!("rex/repos:edit:{i}"));
                 }
             }
             c if c.starts_with("host.ready:") => {
@@ -4227,8 +4221,8 @@ impl RexWindow {
             "host.server" => open_server(&hub, &self.active_host),
             // (A host named by its key: for agents, and the window's pictures.)
             c if c.starts_with("host.server:") => open_server(&hub, c.trim_start_matches("host.server:")),
-            "app.forward_port" => olo_kit::app_menu::open_settings("rex/ports"),
-            "app.pair_device" => olo_kit::app_menu::open_settings("rex/remote-access"),
+            "app.forward_port" => crate::alternate::open_settings("rex/ports"),
+            "app.pair_device" => crate::alternate::open_settings("rex/remote-access"),
             "app.quit" => {
                 self.exit_screen_for_navigation(cx);
                 shutdown_app();
@@ -5309,6 +5303,11 @@ impl RexWindow {
         }
         let previous = self.active_session.clone();
         let sess_info = self.resolve_active_session();
+        // Resolving can select a neighbor or clear the last session.
+        // Report the session displayed by this frame.
+        if crate::alternate::profile().is_some() {
+            self.report_session(cx);
+        }
         self.present_pinned_tab(sess_info.as_ref());
         let elsewhere = sess_info.as_ref().and_then(|(_, session)| self.elsewhere(session));
         self.presentation.ghost = elsewhere.is_some();
@@ -5319,7 +5318,7 @@ impl RexWindow {
             let selected = sess_info.as_ref().filter(|_| !self.presentation.ghost && self.active_screen.is_none());
             self.presentation.guide.focus(selected, self.presentation.pinned.is_some(), cx);
         }
-        self.watch_last_tab(sess_info.as_ref());
+        self.watch_last_tab(cx.window_id(), sess_info.as_ref());
         self.note_shown(sess_info.as_ref());
         let mut focus_changed = false;
         let mut active_changed = false;
@@ -5387,9 +5386,7 @@ impl RexWindow {
                     if crate::alternate::profile().is_some() {
                         // Canceling a dialog over this pane does not revisit
                         // its tab. Other activity still becomes read.
-                        let resumed = covered.is_some_and(|previous| {
-                            pane.as_ref().and_then(|key| state.blocks.get(key)).is_some_and(|live| previous.ptr_eq(&Arc::downgrade(live)))
-                        });
+                        let resumed = covered.is_some_and(|previous| pane.as_ref().and_then(|key| state.blocks.get(key)).is_some_and(|live| previous.ptr_eq(&Arc::downgrade(live))));
                         read = state.seen_in_tab(host, session, resumed);
                     } else {
                         state.tab_seen(host, session);
@@ -9013,7 +9010,7 @@ fn render_single_pane(
                         the_hub().split_pane(&hk_ob, &sid_ob, &bid_ob, "right", None);
                     }))
                     .child(Button::new("Connect Remote Host…").on_click(|_, _| {
-                        olo_kit::app_menu::open_settings("rex/hosts");
+                        crate::alternate::open_settings("rex/hosts");
                     })),
             );
     }
@@ -9102,7 +9099,7 @@ fn render_single_pane(
                 bar = bar.child(
                     div()
                         .opacity(if focused { 1.0 } else { quiet_link })
-                        .child(widgets::LinkButton::new(pp).beside(style::PLAIN_SIZE).id(format!("rex-ports-{}", bk.block_id)).on_click(move |_, _| olo_kit::app_menu::open_settings("rex/ports"))),
+                        .child(widgets::LinkButton::new(pp).beside(style::PLAIN_SIZE).id(format!("rex-ports-{}", bk.block_id)).on_click(move |_, _| crate::alternate::open_settings("rex/ports"))),
                 );
             }
             if let Some(zp) = zoom_pill {

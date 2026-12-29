@@ -25,6 +25,7 @@ topics!(
     "basics" => "Packages, modules, functions and values",
     "layout" => "Automatic forms, actions, lists and panes",
     "views" => "Native controls and window events",
+    "models" => "Combine document editors, system monitors and desktop services",
     "icons" => "Icon names for standalone apps and the Olo desktop",
     "games" => "Playfields, sprites, controls and live changes",
     "data" => "Kinds, permissions, offers and lenses",

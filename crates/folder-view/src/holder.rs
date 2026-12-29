@@ -157,6 +157,10 @@ pub trait Holder: Send + Sync + 'static {
     fn thumb(&self, _path: &Path, _of: thumbs::Of, _px: u32, _scale: f32) -> Option<thumbs::Thumb> {
         None
     }
+    /// Get Info asks for project facts on a worker for a local file.
+    fn project_summary(&self, _entry: &Entry, _cancel: &std::sync::atomic::AtomicBool) -> Option<std::sync::Arc<str>> {
+        None
+    }
     /// How many thumbnails have been made ([`thumbs::made`]).
     fn thumbs_made(&self) -> u64 {
         0

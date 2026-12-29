@@ -43,13 +43,15 @@ fn variant(name: &str) -> String {
 fn main() {
     println!("cargo:rerun-if-changed=src/elements.txt");
     println!("cargo:rerun-if-changed=src/library.txt");
+    println!("cargo:rerun-if-changed=src/document_parts.txt");
     // Table edits rerun this generator. Only the language library
     // needs to embed the tables in its binary.
     let elements = fs::read_to_string("src/elements.txt").expect("read src/elements.txt");
     let elements = elements.split_once("# elements\n").expect("control section").1;
+    let parts = fs::read_to_string("src/document_parts.txt").expect("read src/document_parts.txt");
     let library = fs::read_to_string("src/library.txt").expect("read src/library.txt");
     let mut out = String::from("dispatch!(Control, Element, element, elements;\n");
-    for (i, row) in elements.lines().filter(|l| !l.is_empty()).enumerate() {
+    for (i, row) in elements.lines().chain(parts.lines()).filter(|l| !l.is_empty()).enumerate() {
         let name = row.split_once('(').expect("control signature").0;
         writeln!(out, "    {} = {i} => {name:?},", variant(name)).unwrap();
     }

@@ -21,6 +21,7 @@ or host page to show. Its other files have distinct responsibilities.
 | `diagnostics.otalk` | Pages, labels and fields in the selected host’s private report |
 | `preferences.otalk` | Editors for 88 reference settings and the local Undo Close time limit |
 | `themes.otalk` | Palette source, RGB ramps, hue and saturation wheel, lightness, swatches, preview, undo and discard |
+| `session.otalk` | Per-session color picker, saved choices, reset, presets and the window's color roles |
 | `quick-terminal.otalk` | Display, edge, size, controls, colors, the desktop shortcut and whether to hide an inactive terminal |
 | `hosts.otalk` | Available tools, guidance and recovery steps for each connection state |
 
@@ -36,6 +37,41 @@ together. Showing them again returns focus to the last window in use.
 If a confirmation needs an answer, the command leaves the windows alone.
 The Diagnostics window stays private. A Quick Terminal pinned to a screen
 edge has its own shortcut.
+
+## Give each session a color
+
+Choose **View ▸ Session Color…**. The picker changes the active
+window's border, menu highlight and focus rings. Select another
+session to use its own color. Two Rex windows showing the same
+session follow the same choice. **Reset** clears the choice for
+the selected session.
+
+A personal layer can change `session-swatches` and
+`session-window-style`. For example, use
+`WindowStyle(menu_highlight: chosen, active_border: chosen)` to
+keep focus rings in the desktop color. A layer can test
+`chosen.hex` to restrict that behavior to a particular color.
+The picker returns lowercase hexadecimal text. Use `otalk guide rex`
+to test switching sessions in a preview. An opaque session key
+identifies a color choice without exposing the terminal contents.
+
+## Set up a host
+
+Choose **Hosts ▸ Add Host…** or select a remote host and choose
+**Hosts ▸ Set Up This Host’s Account…**. The OTalk client opens its
+own Preferences connection for the selected host. Its profile has
+its own management socket. Switching to a different profile or the
+standalone client cannot answer that request.
+
+The **Host Tools** panel uses the same host selection as the menu.
+For a personal app, `RexHostTool("account")`, `RexSetupTool("setup")`
+and `RexSessionTool("colors")` open specific tools after approval.
+**Open Rex** allows one launch. Choose **Always Allow** if you want
+that tool to open whenever you click its button in this app. Use
+**Change App ▸ Review Access…** to revoke the choice. Each tool has
+its own permission. Opening a tool leaves pairing, running commands
+and changing host permissions up to you. The script cannot set the
+destination or inspect your account details.
 
 ## Sidebar text size
 

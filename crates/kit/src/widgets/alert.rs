@@ -313,15 +313,16 @@ fn explanation(text: &str) -> Element {
 
 /// The height of [`explanation`] wrapped to `width`.
 fn explanation_height(text: &str, width: f32) -> f32 {
+    let rows = |line: &str, width| wrapped_rows(line, width, FontWeight::NORMAL);
     if !lists(text) {
-        return paragraph_height(text, width);
+        return (rows(text, width) as f32 * style::PLAIN_SIZE * style::LINE_HEIGHT).ceil();
     }
     let (mut lines, mut gaps) = (0, 0);
     for each in text.split('\n') {
         match list_item(each) {
-            Some((lead, item)) => lines += lines_of(item, width - lead_width(lead)),
+            Some((lead, item)) => lines += rows(item, width - lead_width(lead)),
             None if each.is_empty() => gaps += 1,
-            None => lines += lines_of(each, width),
+            None => lines += rows(each, width),
         }
     }
     (lines as f32 * style::PLAIN_SIZE * style::LINE_HEIGHT + gaps as f32 * QUESTION_GAP).ceil()
@@ -336,8 +337,7 @@ pub fn question(text: impl Into<SharedString>) -> Element {
 
 /// The height of [`question`] wrapped to `width`.
 pub fn question_height(text: &str, width: f32) -> f32 {
-    let mut wrapper = olo_interface::text_system().line_wrapper(style::ui_font(FontWeight::BOLD), px(style::PLAIN_SIZE));
-    let lines: usize = text.split('\n').map(|line| 1 + wrapper.wrap_line(&[olo_interface::LineFragment::text(line)], px(width)).count()).sum();
+    let lines = wrapped_rows(text, width, FontWeight::BOLD);
     (lines as f32 * style::PLAIN_SIZE * style::LINE_HEIGHT).ceil()
 }
 
@@ -373,7 +373,26 @@ pub fn paragraph_height(text: &str, width: f32) -> f32 {
 
 /// How many lines `text` takes wrapped to `width` in the plain font.
 fn lines_of(text: &str, width: f32) -> usize {
-    let font = style::ui_font(FontWeight::NORMAL);
+    // Standalone labels use the fast width estimate unless a mark or
+    // joiner needs its surrounding glyphs to give it the right width.
+    if !text.is_ascii() && text.chars().any(|c| unicode_normalization::char::is_combining_mark(c) || matches!(c, '\u{200c}' | '\u{200d}')) {
+        return wrapped_rows(text, width, FontWeight::NORMAL);
+    }
+    estimated_rows(text, width, FontWeight::NORMAL)
+}
+
+// Size an alert as it opens from the same runs and line breaks the
+// text view uses. A difference of one glyph can add a whole blank row.
+fn wrapped_rows(text: &str, width: f32, weight: FontWeight) -> usize {
+    let run = olo_interface::TextRun { len: text.len(), font: style::ui_font(weight), color: Default::default(), background_color: None, underline: None, strikethrough: None, size: None };
+    match olo_interface::thread_text_system().shape_text(text.to_owned().into(), px(style::PLAIN_SIZE), &[run], Some(px(width)), None) {
+        Ok(lines) => lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum::<usize>().max(1),
+        Err(_) => estimated_rows(text, width, weight),
+    }
+}
+
+fn estimated_rows(text: &str, width: f32, weight: FontWeight) -> usize {
+    let font = style::ui_font(weight);
     let mut wrapper = olo_interface::text_system().line_wrapper(font, px(style::PLAIN_SIZE));
     text.split('\n').map(|line| 1 + wrapper.wrap_line(&[olo_interface::LineFragment::text(line)], px(width)).count()).sum()
 }
@@ -1145,22 +1164,43 @@ fn open_app(
 /// to something that can't be taken back ("Delete", then "Deny": both
 /// keys deny, the click deletes).
 pub fn open_app_alert_escaping(title: &str, icon: &str, message: &str, buttons: &[&str], escape: usize, on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> WindowHandle<Alert> {
-    app_choice(title, icon, message, buttons, escape, false, on_choose)
+    app_choice(title, icon, message, buttons, AppChoice::Escape(escape), on_choose)
 }
 
 /// Ask the person to approve a permission. The alert has no agent commands.
 /// Put Cancel last so both Return and Escape leave permissions unchanged.
 pub fn open_protected_alert(title: &str, icon: &str, message: &str, buttons: &[&str], on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> WindowHandle<Alert> {
-    app_choice(title, icon, message, buttons, buttons.len().saturating_sub(1), true, on_choose)
+    app_choice(title, icon, message, buttons, AppChoice::Protected(None), on_choose)
 }
 
-fn app_choice(title: &str, icon: &str, message: &str, buttons: &[&str], escape: usize, protected: bool, on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> WindowHandle<Alert> {
+/// Ask for permission over the window the request concerns. Switching
+/// focus while the request is pending cannot redirect the question.
+/// As with [`open_protected_alert`], put Cancel last.
+pub fn open_protected_alert_over(parent: WindowId, title: &str, icon: &str, message: &str, buttons: &[&str], on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> WindowHandle<Alert> {
+    app_choice(title, icon, message, buttons, AppChoice::Protected(Some(parent)), on_choose)
+}
+
+/// Open a protected question over another process's exported window.
+/// The caller keeps that window alive through the decision.
+pub fn open_protected_alert_over_foreign(parent: String, title: &str, icon: &str, message: &str, buttons: &[&str], on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> WindowHandle<Alert> {
+    app_choice(title, icon, message, buttons, AppChoice::Foreign(parent), on_choose)
+}
+
+enum AppChoice {
+    Escape(usize),
+    Protected(Option<WindowId>),
+    Foreign(String),
+}
+
+fn app_choice(title: &str, icon: &str, message: &str, buttons: &[&str], choice: AppChoice, on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> WindowHandle<Alert> {
+    let protected = !matches!(choice, AppChoice::Escape(_));
+    let escape = if let AppChoice::Escape(index) = &choice { *index } else { buttons.len().saturating_sub(1) };
     let (title, icon, message) = (title.to_owned(), icon.to_owned(), message.to_owned());
     let buttons: Vec<String> = buttons.iter().map(|b| b.to_string()).collect();
     let on_choose: Arc<dyn Fn(Option<usize>) + Send + Sync> = Arc::new(on_choose);
     let labels: Vec<&str> = buttons.iter().map(String::as_str).collect();
     let (options, _) = alert(&title, &icon, &message, &labels, None, Chosen::App(on_choose.clone()));
-    crate::open_window(options, move |cx| {
+    let build = move |cx: &mut Cx<Alert>| {
         cx.activate_window();
         if protected {
             crate::agent::protect(cx, true);
@@ -1170,7 +1210,12 @@ fn app_choice(title: &str, icon: &str, message: &str, buttons: &[&str], escape: 
         alert.escape = escape;
         alert.focus.focus(cx);
         alert
-    })
+    };
+    match choice {
+        AppChoice::Protected(Some(id)) => crate::open_window_over(id, options.closes_with_parent(), build),
+        AppChoice::Foreign(handle) => crate::open_window(options.foreign_parent(handle), build),
+        _ => crate::open_window(options, build),
+    }
 }
 
 /// What's to become of changes not saved yet, as [`ask_to_save`] was
@@ -1267,6 +1312,39 @@ pub fn ask_to_save(cx: &mut WindowCx, app: &str, name: &str, leaving: Leaving, t
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "lint")]
+    #[test]
+    fn wrapped_alerts_leave_one_margin_above_the_buttons() {
+        let _lint = crate::lint::Lint::new();
+        let check = |title: &str, question: &str, detail: &str, buttons: &[&str]| {
+            let alert = super::open_app_alert(title, "warning", &format!("{question}\n\n{detail}"), buttons, |_| {});
+            let gap = crate::lint::drawn(&alert, |cx| {
+                let nodes = crate::agent::tree(cx).nodes;
+                let last = nodes.iter().filter(|n| n.role == "Label").map(|n| n.y + n.height).reduce(f32::max).expect("alert text");
+                nodes.iter().find(|n| n.role == "Button").expect("alert buttons").y - last
+            });
+            alert.close();
+            assert!((gap - super::m::WINDOW_INSET).abs() < 3., "{title} left {gap} points below the text");
+        };
+        check(
+            "स्क्रीनशॉट लें?",
+            "“Screenshot” उस स्क्रीन का स्क्रीनशॉट दिखाएगा जिस पर पॉइंटर है। उलटी गिनती 1 सेकंड चलेगी। कॉपी या सेव करने से पहले आप तस्वीर देख सकते हैं।",
+            "यह अनुमति इस ऐप की सभी मौजूदा और नई विंडो पर लागू होती है। ऐप को खोलते ही यह स्क्रीनशॉट ले सकता है।",
+            &["इस विंडो में अनुमति दें", "हमेशा अनुमति दें", "रद्द करें"],
+        );
+        check(
+            "Allow This Edit?",
+            "Tables (otalk) · Window 1 · Tab 1",
+            concat!(
+                "An agent wants to run “Edit Cell” on this document. No file will be saved.\n\n",
+                "Always Allow lets any local client in this account use “Edit Cell” on all documents opened in Tables (otalk), ",
+                "now and on later launches. You can revoke access in Review Access.\n\n",
+                "Cell   \"B2\"\nValue   \"12\"",
+            ),
+            &["Allow Once", "Always Allow", "Cancel"],
+        );
+    }
+
     /// The stripe is darker than the panel in both looks, by about as
     /// much contrast in each (Opus's look, 2026-11-29: by night it was
     /// lighter, and nearly gone).

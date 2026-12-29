@@ -1,0 +1,16 @@
+{
+  "actions.label": "Показать действия с процессами",
+  "all-readings.label": "Все показатели",
+  "browser.name": "Активность",
+  "busiest.label": "Показать самые активные процессы",
+  "captions.label": "Показать описания",
+  "compute.label": "Процессор и память",
+  "cores.label": "Показать ядра процессора",
+  "defaults.label": "Сбросить раскладку",
+  "filters.label": "Показать фильтры процессов",
+  "io.label": "Сеть и диски",
+  "layout-menu.label": "Раскладка",
+  "legends.label": "Показать легенды",
+  "navigation.label": "Показать навигацию",
+  "show-pulse.label": "Графики сети и процессора"
+}

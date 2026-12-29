@@ -44,7 +44,7 @@ use std::sync::Mutex;
 
 use smithay::reexports::wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId, protocol::wl_surface::WlSurface};
 use smithay::utils::IsAlive;
-use smithay::wayland::{Dispatch2, GlobalDispatch2, compositor, shell::xdg::XDG_TOPLEVEL_ROLE};
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
 use tracing::info;
 
 use crate::{
@@ -244,18 +244,6 @@ impl RaiseGroups {
 }
 
 impl<B: Backend> AnvilState<B> {
-    /// The window of `surface`, mapped, parked or waiting for its
-    /// display, if it is an xdg_toplevel's still: else it is left out of
-    /// its group.
-    fn member(&self, surface: &WlSurface) -> Option<WindowElement> {
-        if !surface.is_alive() || compositor::get_role(surface) != Some(XDG_TOPLEVEL_ROLE) {
-            return None;
-        }
-        let find = |list: &[WindowElement]| list.iter().find(|w| w.wl_surface().is_some_and(|s| *s == *surface)).cloned();
-        let found = self.window_for_surface(surface).or_else(|| find(&self.parked.0.borrow())).or_else(|| find(&self.waiting_for_display));
-        found.or_else(|| find(&self.waiting_for_parent)).filter(|w| w.alive())
-    }
-
     /// Whether `w` is a window of a group waiting for `done` or of an act
     /// done and not raised yet: its raise settles where it shows and what
     /// has the keyboard.
@@ -362,7 +350,7 @@ impl<B: Backend> AnvilState<B> {
             return;
         }
         let superseded = std::mem::take(&mut self.raise_groups.superseded);
-        self.raise_groups.superseded = superseded.into_iter().filter(|(s, _)| s.is_alive() && self.member(s).is_none_or(|w| !w.meta().placed.get())).collect();
+        self.raise_groups.superseded = superseded.into_iter().filter(|(s, _)| s.is_alive() && self.registered_toplevel(s).is_none_or(|w| !w.meta().placed.get())).collect();
     }
 
     /// Raises each act whose windows have all been placed (at their first
@@ -384,12 +372,12 @@ impl<B: Backend> AnvilState<B> {
             }
         }
         // Not yet: a window not placed, wherever it is.
-        let waits = |state: &Self, s: &WlSurface| state.member(s).is_some_and(|w| !w.meta().placed.get() && !w.meta().pip.get());
+        let waits = |state: &Self, s: &WlSurface| state.registered_toplevel(s).is_some_and(|w| !w.meta().placed.get() && !w.meta().pip.get());
         let mut raised = false;
         while let Some(i) = self.raise_groups.due.iter().position(|act| !act.places.iter().any(|(_, s)| waits(self, s))) {
             let act = self.raise_groups.due.remove(i);
             self.acts_changed();
-            let windows = act.places.iter().filter_map(|(_, s)| self.member(s)).collect();
+            let windows = act.places.iter().filter_map(|(_, s)| self.registered_toplevel(s)).collect();
             if self.raise_together(windows) {
                 raised = true;
                 let client = act.places.iter().find_map(|(_, s)| s.client());
@@ -498,7 +486,7 @@ impl<B: Backend> AnvilState<B> {
     /// toplevel is made after this (`superseded_tab`). A window made
     /// already keeps the tab it has.
     fn keep_quiet(&mut self, surface: WlSurface, tab: Option<u64>) {
-        if !surface.is_alive() || self.member(&surface).is_some_and(|w| w.meta().placed.get()) {
+        if !surface.is_alive() || self.registered_toplevel(&surface).is_some_and(|w| w.meta().placed.get()) {
             return;
         }
         self.raise_groups.superseded.retain(|(s, _)| s.is_alive());
@@ -671,7 +659,7 @@ impl<B: Backend + 'static> GlobalDispatch2<OloRaiseGroupManagerV1, AnvilState<B>
     /// Only one of Olo's own programs connected straight to app_server:
     /// never through olo-wlproxy, never with a security context.
     fn can_view(&self, client: &Client) -> bool {
-        client.get_data::<ClientState>().is_some_and(|c| c.ours.load(std::sync::atomic::Ordering::Relaxed) && !c.proxied && c.security_context.is_none())
+        crate::state::direct_client(client).is_some_and(|state| state.ours.load(std::sync::atomic::Ordering::Relaxed))
     }
 }
 
@@ -739,7 +727,7 @@ impl<B: Backend + 'static> Dispatch2<OloRaiseGroupV1, AnvilState<B>> for RaiseGr
                 let gone = resource.id();
                 state.raise_groups.waiting.retain(|g| g.id() != gone);
                 // (A surface with no toplevel by now is left out.)
-                places.retain(|(_, s)| state.member(s).is_some());
+                places.retain(|(_, s)| state.registered_toplevel(s).is_some());
                 state.raise_groups.due.push(Act { client: client.id(), order, serial, places });
                 state.raise_due();
             }

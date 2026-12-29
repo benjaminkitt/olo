@@ -94,3 +94,25 @@ fn actual_size_tracks_the_scrolled_origin_at_fractional_scale() {
     assert_eq!(events.recv_timeout(DRAWN_GUARD).unwrap(), Input::Pointer { x: 54, y: 30 });
     window.close();
 }
+
+#[test]
+fn switching_to_view_only_releases_held_input_and_blocks_new_events() {
+    let _lint = lint::Lint::new();
+    let (window, events) = desktop();
+    let picture = drawn(&window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().find(|n| n.role == "Image").unwrap();
+    let at = point(px(picture.x + picture.width / 2.), px(picture.y + picture.height / 2.));
+    drawn(&window, move |cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(DRAWN_GUARD).unwrap();
+    assert!(matches!(events.recv_timeout(DRAWN_GUARD).unwrap(), Input::Button { pressed: true, .. }));
+    window.update(|host, cx| host.0.update(cx, |v, cx| v.set_view_only(true, cx)));
+    assert!(matches!(events.recv_timeout(DRAWN_GUARD).unwrap(), Input::Button { pressed: false, .. }));
+    drawn(&window, move |cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(DRAWN_GUARD).unwrap();
+    drawn(&window, move |cx| cx.headless_move(at, None, Modifiers::default())).recv_timeout(DRAWN_GUARD).unwrap();
+    for down in [true, false] {
+        drawn(&window, move |cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(DRAWN_GUARD).unwrap();
+    }
+    drawn(&window, move |cx| cx.headless_wheel(at, point(px(10.), px(48.)))).recv_timeout(DRAWN_GUARD).unwrap();
+    drawn(&window, |cx| cx.headless_key("ctrl-a")).recv_timeout(DRAWN_GUARD).unwrap();
+    drawn(&window, |_| ());
+    assert!(events.try_recv().is_err());
+    window.close();
+}

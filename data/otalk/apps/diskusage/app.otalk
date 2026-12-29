@@ -8,6 +8,15 @@ app DiskUsage {
     state pending = ""
     state collector = initialCollector()
 
+    keep display = "both" "Show the size list, the rings or both"
+    keep ringCount = 5 "How many levels of folders to show"
+    keep listFirst = false "Place the list before the rings"
+    keep fileCounts = true "Show file counts when the list has room"
+    keep compact = false "Use one row for the Collector"
+    keep pathVisible = true "Show the current folder path"
+    keep detailsVisible = true "Show the path of the selected item"
+    keep showGuide = true "Explain how to use the rings and Collector"
+
     on updated for line diskusage.measure {
         pending = ""
     }
@@ -20,7 +29,22 @@ app DiskUsage {
         }
     }
 
-    view for lines diskusage.measure, diskusage.explore, diskusage.details {
+    action resetDisplay() for line diskusage.display {
+        display = "both"
+        ringCount = 5
+        listFirst = false
+        fileCounts = true
+        compact = false
+        pathVisible = true
+        detailsVisible = true
+        showGuide = true
+        collector = initialCollector()
+    }
+
+    view for lines diskusage.measure, diskusage.explore, diskusage.details, diskusage.display {
+        let style = presentation(display)
+        let depth = visibleLevels(ringCount)
+        displayMenu(style, depth)
         Panel {
             if stage == "volumes" {
                 Text("Choose what to scan", style: .heading, id: "welcome")
@@ -30,7 +54,9 @@ app DiskUsage {
                 }
             } else {
                 navigation()
-                UsageMap(action: pending, collector: collector, change: value => changed(value), id: "usage", name: "Folder sizes")
+                UsageModel(action: pending, collector: collector, change: value => changed(value), id: "usage", name: "Folder sizes") {
+                    scanLayout(style, depth, listFirst, fileCounts, pathVisible, detailsVisible, showGuide, collector, compact)
+                }
             }
         }
     }
@@ -48,6 +74,39 @@ fn working() -> Bool for line diskusage.measure {
     stage == "scanning" || stage == "scanning-inside" || stage == "busy"
 }
 
+fn presentation(choice: Text) -> Text for line diskusage.display {
+    if choice == "list" || choice == "rings" { choice } else { "both" }
+}
+
+fn visibleLevels(count: Int) -> Int for line diskusage.display {
+    if count >= 1 && count <= 5 { count } else { 5 }
+}
+
+// @id display-menu
+view displayMenu(style: Text, depth: Int) for line diskusage.display {
+    Commands("Display", id: "display-menu") {
+        Button("Rings and List", id: "both", selected: style == "both", press: () => display = "both")
+        Button("Rings Only", id: "only-rings", selected: style == "rings", press: () => display = "rings")
+        Button("List Only", id: "only-list", selected: style == "list", press: () => display = "list")
+        Button("List First", id: "list-first", selected: listFirst, disabled: style != "both", press: () => listFirst = !listFirst)
+        Button("Show File Counts", id: "counts", selected: fileCounts, disabled: style == "rings", press: () => fileCounts = !fileCounts)
+        Line()
+        Button("One Ring", id: "one", selected: depth == 1, disabled: style == "list", press: () => ringCount = 1)
+        Button("Three Rings", id: "three", selected: depth == 3, disabled: style == "list", press: () => ringCount = 3)
+        Button("Five Rings", id: "five", selected: depth == 5, disabled: style == "list", press: () => ringCount = 5)
+        Line()
+        Button("Show Folder Path", id: "path", selected: pathVisible, press: () => pathVisible = !pathVisible)
+        Button("Show Item Details", id: "details", selected: detailsVisible, press: () => detailsVisible = !detailsVisible)
+        Button("Show Guide", id: "guide", selected: showGuide, disabled: !collector || style == "list", press: () => showGuide = !showGuide)
+        Button("Compact Collector", id: "compact", selected: compact, disabled: !collector, press: () => compact = !compact)
+        Line()
+        Button("Reset Display", id: "reset-display", press: resetDisplay)
+        // @anchor measurement-commands
+    }
+}
+// @end
+
+// @id navigation-bar
 view navigation() for lines diskusage.explore, diskusage.details {
     Toolbar {
         Button("Volumes", id: "volumes", disabled: stage == "busy", press: () => pending = "volumes")
@@ -61,6 +120,37 @@ view navigation() for lines diskusage.explore, diskusage.details {
         }
     }
 }
+// @end
+
+// @id scan-layout
+view scanLayout(style: Text, depth: Int, reversed: Bool, counts: Bool, path: Bool, details: Bool, hints: Bool,
+    showCollector: Bool, small: Bool) for lines diskusage.display, diskusage.measure, diskusage.details {
+    if path { UsagePath(id: "folder") }
+    measureViews(style, depth, reversed, counts)
+    UsageStatus(id: "progress")
+    if details { UsageDetails(id: "item-details") }
+    if showCollector {
+        if hints && style != "list" { UsageGuide(id: "ring-guide") }
+        UsageCollector(compact: small, id: "collection")
+    }
+}
+// @end
+
+// @id measure-views
+view measureViews(style: Text, depth: Int, reversed: Bool, counts: Bool) for lines diskusage.display, diskusage.explore {
+    if style == "list" {
+        UsageList(files: counts, id: "sizes")
+    } else if style == "rings" {
+        UsageRings(depth: depth, id: "rings-{depth}")
+    } else {
+        UsageSplit(id: "pair") {
+            if reversed { UsageList(files: counts, id: "sizes") }
+            UsageRings(depth: depth, id: "rings-{depth}")
+            if !reversed { UsageList(files: counts, id: "sizes") }
+        }
+    }
+}
+// @end
 
 action changed(value: Text) for lines diskusage.measure, diskusage.details {
     if value == "handled" {

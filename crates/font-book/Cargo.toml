@@ -9,12 +9,21 @@ license.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+blake3 = "1"
+olo-emoji.workspace = true
 olo-kit.workspace = true
+olo-print = { workspace = true, features = ["kit"] }
 olo-xdg.workspace = true
+png = "0.18"
 rustix = { version = "1.1", features = ["fs", "process"] }
 rustybuzz = "0.20"
+serde.workspace = true
 serde_json.workspace = true
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
 swash = "0.2"
 tempfile = "3"
 ttf-parser = "0.25"
+unicode_names2 = "4"
+
+[dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }

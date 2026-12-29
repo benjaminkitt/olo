@@ -48,6 +48,9 @@ fn carrying_eligible_scopes_is_atomic_and_preserves_each_decision() -> Result<()
     db.execute_batch("drop trigger stop_carry")?;
     assert_eq!(store.carry_grants_for(&old, &new, &scopes, 3)?, 3);
     assert_eq!(store.gate_count(), before + 1);
+    // The base write was revoked, the caller is separate and the next
+    // read must remain available to the app after a permission review.
+    assert_eq!(store.always_allowed(&new)?, [(stable.layer.clone(), read.to_string())].into());
     assert_eq!(door.dispatch(&read, 4)?, May::Yes);
     assert_eq!(store.carry_grants_for(&old, &new, &scopes, 5)?, 0);
     assert_eq!(door.dispatch(&read, 5)?, May::Ask);

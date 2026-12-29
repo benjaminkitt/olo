@@ -280,6 +280,28 @@ impl Store {
         Ok(May::Yes)
     }
 
+    /// Labels for Review Access. A caller's permission cannot authorize
+    /// the app itself. Listing current choices never spends a single use.
+    pub fn always_allowed(&self, ready: &Ready) -> Result<BTreeSet<(String, String)>> {
+        ensure!(self.is_live() && self.active(ready)?, "The app has changed. Review the new version.");
+        let c = self.0.gate.decisions.lock().unwrap();
+        let mut query = c.prepare_cached("select scope,key,source,fields from grants where app=? and revision=? and allowed and not once_only and expires is null")?;
+        let mut rows = query.query(params![ready.app, ready.version.id])?;
+        let mut decisions = BTreeSet::new();
+        while let Some(row) = rows.next()? {
+            let scope: Scope = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
+            if !scope.caller.is_empty() {
+                continue;
+            }
+            let key = row.get_ref(1)?.as_str()?;
+            let Some(need) = ready.program.needs.iter().find(|n| n.access.to_string() == key) else { continue };
+            if ready.real(&need.access).to_string() == row.get_ref(2)?.as_str()? && ready.required_fields(&need.access)? == serde_json::from_str::<BTreeSet<String>>(row.get_ref(3)?.as_str()?)? {
+                decisions.insert((scope.layer, key.to_owned()));
+            }
+        }
+        Ok(decisions)
+    }
+
     pub fn next_expiry(&self, ready: &Ready, now: i64) -> Result<Option<i64>> {
         Ok(self
             .0

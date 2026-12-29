@@ -1,0 +1,544 @@
+check rex.layout "A new window follows the saved layout." {
+    expect screen.text("workspace") == "restore"
+    resize(346, 220)
+    expect screen.count("workspace") == 1
+    resize(1280, 800)
+    expect screen.checked("Tabs")
+}
+
+check rex.focus "Leave the Activity list and come back to it." {
+    given layout = workspaceLayout("activity")
+    click("Focus")
+    expect screen.text("workspace") == "focus"
+    expect !screen.checked("Tabs")
+    expect !screen.checked("Status")
+    click("Show Sidebar")
+    expect screen.text("workspace") == "activity"
+}
+
+check rex.chrome "Keep the tabs when hiding the status line." {
+    click("Status")
+    expect !screen.checked("Status")
+    expect screen.checked("Tabs")
+    click("Tabs")
+    expect !screen.checked("Tabs")
+    click("Status")
+    expect screen.checked("Status")
+}
+
+check rex.setup "Move through setup without authorizing anything." {
+    given step = "welcome"
+    expect screen.text("Setup") == "Welcome to Olo Rex Client"
+    expect screen.count("setup-rex") == 1
+    expect screen.text("instructions") == "Choose a look or import settings. Host access is optional."
+    expect screen.has("setup-palette")
+    click("Next")
+    expect screen.text("Setup") == "Make the terminal easy to read"
+    expect screen.has("setup-appearance")
+    expect !screen.has("setup-rex")
+    click("Next")
+    expect screen.has("setup-agents")
+    expect screen.text("instructions") == "Review agent instructions and host access separately. Next grants no access."
+    expect screen.has("setup-permissions")
+    click("Next")
+    expect screen.text("Setup") == "Bring your settings"
+    expect screen.has("setup-migration")
+    expect screen.has("setup-assist")
+    click("Next")
+    click("Back")
+    click("Next")
+    expect screen.text("Setup") == "Connect a device"
+    expect screen.has("setup-devices")
+    click("Next")
+    expect screen.has("setup-shortcuts")
+    click("Return to Import")
+    expect screen.text("Setup") == "Bring your settings"
+    click("Next")
+    click("Next")
+    click("Done")
+    expect !screen.has("Setup")
+    expect screen.count("workspace") == 1
+}
+
+check rex.setup "Review a settings change without losing the workspace." {
+    given migrationStatus = "problems"
+    expect screen.count("migration-shortcuts") == 1
+    expect screen.has("migration-return")
+    expect screen.has("migration-dismiss")
+    expect screen.has("migration-reload")
+    expect screen.text("migration-status") == "Rex found shortcut problems. Open Shortcuts and choose More ▸ Next Problem."
+    expect screen.count("workspace") == 1
+    resize(346, 220)
+    expect screen.text("migration-brief") == "Check Shortcuts ▸ More ▸ Next Problem."
+    expect screen.count("migration-shortcuts") == 1
+    expect screen.count("migration-return") == 1
+    expect screen.count("migration-dismiss") == 1
+    expect screen.count("migration-reload") == 1
+    expect screen.count("workspace") == 1
+    resize(840, 560)
+    expect screen.has("migration-status")
+    expect !screen.has("migration-brief")
+}
+
+check rex.setup "Review shortcuts when the server cannot check changes." {
+    given migrationStatus = "unavailable"
+    expect screen.count("migration-shortcuts") == 1
+    expect !screen.has("migration-reload")
+    expect screen.has("migration-dismiss")
+    expect screen.has("migration-return")
+    expect screen.count("workspace") == 1
+}
+
+check rex.setup "A successful reload clears the shortcut warning." {
+    given migrationStatus = "loaded"
+    expect !screen.has("migration-shortcuts")
+    expect screen.has("migration-reload")
+    expect screen.count("workspace") == 1
+}
+
+check rex.setup "Closing Get Started keeps the page without choosing a tool." {
+    given step = "integrations"
+    click("Close")
+    expect !screen.has("Setup")
+    expect screen.count("workspace") == 1
+    click("Host Tools")
+    expect screen.has("Host tools")
+    expect !screen.has("Setup")
+}
+
+check rex.hosts "Closing the host tools keeps the terminal mounted." {
+    given hostFlags = ["remote","ready","session","ssh","manage","forward","saved"]
+    given hostPage = "ports"
+    expect screen.text("Host status") == "Connected"
+    expect screen.count("workspace") == 1
+    click("Done")
+    expect !screen.has("Host tools")
+    expect screen.count("workspace") == 1
+}
+
+check rex.navigator "Both lists are available in a new window." {
+    expect screen.has("Sessions")
+    expect screen.has("Activity")
+    expect screen.has("Add Host…")
+}
+
+check rex.panes "The tab strip can go away without losing the terminal." {
+    expect screen.has("Session tabs")
+    click("Tabs")
+    expect !screen.has("Session tabs")
+    expect screen.count("workspace") == 1
+}
+
+check rex.panes "Keep the tab position when hiding the strip." {
+    click("Tabs Below")
+    expect screen.checked("Tabs Below")
+    click("Tabs")
+    expect !screen.has("Session tabs")
+    click("Tabs")
+    expect screen.has("Session tabs")
+    expect screen.checked("Tabs Below")
+}
+
+check rex.status "Hiding the status line removes its indicators." {
+    expect screen.has("Terminal Size")
+    click("Status")
+    expect !screen.has("Terminal Size")
+    expect !screen.has("Typing helper")
+}
+
+check rex.menus "Session commands are available in focus mode." {
+    click("Focus")
+    expect screen.has("New Session")
+    expect screen.has("Rename Session…")
+}
+
+check rex.keys "Focus keeps keyboard shortcuts available." {
+    click("Focus")
+    expect screen.has("Shortcuts")
+}
+
+check rex.commands "Custom bindings can be found separately." {
+    expect screen.has("All Commands")
+    expect screen.has("My Changes")
+    expect screen.has("Without Shortcuts")
+}
+
+check rex.reports "Keep the report pages attached to the workspace after a layout change." {
+    expect screen.has("reports-versions")
+    expect screen.has("reports-selected")
+    expect screen.has("reports-server-min")
+    expect screen.has("reports-managed")
+    expect screen.has("reports-streams")
+    click("Focus")
+    resize(346, 220)
+    expect screen.count("reports-api") == 1
+    expect screen.count("reports-warnings") == 1
+    expect screen.count("reports-revision") == 1
+    expect screen.count("reports-rows") == 1
+}
+
+check rex.preferences "Changing the window layout keeps its settings available." {
+    click("Focus")
+    expect screen.has("Tab position")
+    expect screen.has("Window style")
+}
+
+check rex.hosts "Offer new forwards only when connected." {
+    given hostFlags = ["remote", "ready", "ssh", "manage", "session", "forward", "listening"]
+    given hostPage = "ports"
+    expect screen.has("host-routes")
+    expect screen.has("host-forward")
+    expect screen.has("host-stop-forward")
+}
+
+check rex.hosts "Offer temporary forwards only on a usable connection." {
+    given hostFlags = ["remote", "ready", "forward", "session"]
+    given hostPage = "temporary"
+    expect screen.has("host-after")
+    expect screen.has("host-idle")
+    expect !screen.has("host-stop-forward")
+}
+
+check rex.hosts "Keep the old timer buttons away from a reconnecting host." {
+    given hostFlags = ["remote", "retry", "forward"]
+    given hostPage = "temporary"
+    expect !screen.has("host-after")
+    expect !screen.has("host-idle")
+}
+
+check rex.hosts "An interrupted connection keeps the stop action." {
+    given hostFlags = ["remote", "retry", "ssh", "manage", "listening"]
+    given hostPage = "ports"
+    expect screen.has("host-routes")
+    expect screen.has("host-stop-forward")
+    expect !screen.has("host-forward")
+}
+
+check rex.hosts "Editing a disconnected host does not remove it or retry a connection." {
+    given hostFlags = ["remote", "offline", "saved"]
+    given hostPage = "account"
+    expect screen.has("host-edit")
+    expect screen.has("host-remove")
+    expect !screen.has("host-connect")
+}
+
+check rex.hosts "Only saved remote hosts can be edited." {
+    given hostFlags = ["remote", "ready", "ssh"]
+    given hostPage = "account"
+    expect !screen.has("host-edit")
+    expect !screen.has("host-remove")
+}
+
+check rex.hosts "Recovery offers a new attempt while the host waits to reconnect." {
+    given hostFlags = ["remote", "retry", "saved"]
+    given hostPage = "recovery"
+    expect screen.has("host-connect")
+    expect screen.has("host-routes")
+    expect !screen.has("host-remove")
+}
+
+check rex.hosts "Keep a pinned session on its host during recovery." {
+    given hostFlags = ["local", "ready", "pinned", "pair", "package", "restart"]
+    given hostPage = "recovery"
+    expect screen.has("host-diagnostics")
+    expect screen.has("host-restart")
+    expect !screen.has("host-resources")
+    expect !screen.has("host-connect")
+}
+
+check rex.hosts "Show server resources on the local recovery page." {
+    given hostFlags = ["local", "ready", "resources"]
+    given hostPage = "recovery"
+    expect screen.has("host-resources")
+    expect !screen.has("host-restart")
+}
+
+check rex.hosts "Keep local diagnostics off a remote connection." {
+    given hostFlags = ["remote", "ready", "resources"]
+    given hostPage = "recovery"
+    expect screen.has("host-diagnostics")
+    expect !screen.has("host-resources")
+}
+
+check rex.hosts "Inspect the selected server without offering to change it." {
+    given hostFlags = ["local", "ready", "server", "tailnet", "pair", "restart", "package"]
+    given hostPage = "server"
+    expect screen.has("host-details")
+    expect screen.has("host-access")
+    expect screen.has("host-tailnet")
+    expect !screen.has("host-pair")
+    expect !screen.has("host-restart")
+    expect !screen.has("host-update")
+}
+
+check rex.hosts "Show an anonymous listener before other server notices." {
+    given hostFlags = ["remote", "ready", "server", "anonymous", "changes", "older-api"]
+    given hostPage = "server"
+    expect screen.text("Host guidance") == "A listener accepts connections without signing in. Review Device Access before sharing this server."
+    expect !screen.has("host-tailnet")
+}
+
+check rex.hosts "Keep host permissions separate from sound and notifications on this computer." {
+    given hostFlags = ["remote", "saved", "ready", "server"]
+    given hostPage = "permissions"
+    expect screen.has("host-grants")
+    expect screen.has("host-access")
+    expect screen.has("host-sound")
+    expect screen.has("host-notifications")
+    resize(760, 540)
+    expect screen.text("access-sharing") == "Review sound devices and app notifications here. When “Share Screen” opens, choose a window or screen and click “Share”, or click “Cancel”."
+    resize(346, 220)
+    expect !screen.has("access-sharing")
+    expect screen.has("host-grants")
+    expect screen.has("host-access")
+    expect screen.has("host-sound")
+    expect screen.has("host-notifications")
+    expect screen.has("workspace")
+    expect !screen.has("host-restart")
+    expect !screen.has("host-pair")
+    click("Done")
+    expect !screen.has("host-grants")
+}
+
+check rex.hosts "Keep a saved host’s permissions available when its server disconnects." {
+    given hostFlags = ["remote", "saved", "retry", "server"]
+    given hostPage = "permissions"
+    expect screen.has("host-grants")
+    expect !screen.has("host-access")
+}
+
+check rex.hosts "Never substitute this computer’s grants for a temporary host." {
+    given hostFlags = ["remote", "ready", "server"]
+    given hostPage = "permissions"
+    expect !screen.has("host-grants")
+    expect screen.has("host-access")
+}
+
+check rex.hosts "A disconnected server has no live inspection buttons." {
+    given hostFlags = ["remote", "retry", "server", "tailnet"]
+    given hostPage = "server"
+    expect !screen.has("host-details")
+    expect !screen.has("host-access")
+    expect !screen.has("host-tailnet")
+}
+
+check rex.colors "Preview a hex edit without changing the saved colors." {
+    given themePage = "Color"
+    given savedColors = ColorDraft(colors: filled(262, with: "#252525"))
+    given colorDraft = ColorDraft(colors: filled(262, with: "#252525"))
+    given hexDraft = "#252525"
+    resize(760, 540)
+    fill("Hex color", with: "#f1")
+    expect screen.has("Color problem")
+    expect screen.text("Terminal sample") == "#252525"
+    fill("Hex color", with: "#+12345")
+    expect screen.has("Color problem")
+    expect screen.text("Terminal sample") == "#252525"
+    fill("Hex color", with: "#13AB42")
+    expect !screen.has("Color problem")
+    expect screen.text("Terminal sample") == "#13ab42"
+    click("Live preview")
+    expect screen.text("Terminal sample") == "#252525"
+    expect screen.text("RGB channels") == "#13ab42"
+    click("Undo")
+    expect screen.text("RGB channels") == "#252525"
+}
+
+check rex.colors "Keep the hue on black until the lightness changes." {
+    given themePage = "Color"
+    given savedColors = ColorDraft(colors: filled(262, with: "#000000"))
+    given colorDraft = ColorDraft(colors: filled(262, with: "#000000"))
+    given hexDraft = "#000000"
+    resize(560, 220)
+    expect !screen.has("live-preview")
+    expect !screen.has("theme-preview")
+    resize(346, 220)
+    expect screen.has("color-edits")
+    click("HSL")
+    expect screen.has("channel-pair")
+    expect screen.has("Adjust channel")
+    fill("Hue", with: "240")
+    click("Saturation")
+    fill("Saturation", with: "100")
+    expect screen.text("channel-hex") == "#000000"
+    click("Lightness")
+    fill("Lightness", with: "50")
+    expect screen.text("channel-hex") == "#0000ff"
+    expect screen.count("workspace") == 1
+    resize(760, 540)
+    expect screen.has("channel-pair")
+    expect screen.has("Hue and saturation")
+    expect screen.text("channel-hex") == "#0000ff"
+    resize(346, 220)
+    click("undo-ink")
+    expect screen.text("channel-hex") == "#000000"
+}
+
+check rex.colors "Pick a hue on black before raising lightness." {
+    given themePage = "HSL"
+    given savedColors = ColorDraft(colors: filled(262, with: "#000000"))
+    given colorDraft = ColorDraft(colors: filled(262, with: "#000000"))
+    given hexDraft = "#000000"
+    resize(346, 220)
+    fill("Hue and saturation", with: "#0000ff")
+    expect screen.text("channel-hex") == "#000000"
+    expect screen.text("Hue") == "240"
+    click("Lightness")
+    fill("Lightness", with: "50")
+    expect screen.text("channel-hex") == "#0000ff"
+    resize(760, 540)
+    fill("Hue and saturation", with: "#ff0000")
+    expect screen.text("channel-hex") == "#ff0000"
+    click("undo-ink")
+    expect screen.text("channel-hex") == "#0000ff"
+}
+
+check rex.colors "Swap the last two colors and revert both." {
+    given themePage = "Swatches"
+    given swatchPage = 31
+    given colorSlot = 261
+    given savedColors = ColorDraft(colors: filled(261, with: "#111111").with("#e0c030"))
+    given colorDraft = ColorDraft(colors: filled(261, with: "#111111").with("#e0c030"))
+    given hexDraft = "#e0c030"
+    resize(346, 220)
+    expect screen.has("Color 248")
+    expect screen.text("Swatch page") == "32"
+    expect screen.text("swatch-actions") == "Index 255"
+    expect screen.text("Color 255") == "#e0c030"
+    click("Swap")
+    expect screen.text("swap-ink") == "Cancel"
+    click("swap-ink")
+    expect screen.text("Color 255") == "#e0c030"
+    click("Swap")
+    click("Color 254")
+    expect screen.text("swatch-actions") == "Index 255 ↔ 254"
+    click("Swap here")
+    expect screen.text("Color 254") == "#e0c030"
+    expect screen.text("Color 255") == "#111111"
+    click("Revert")
+    expect screen.text("Color 254") == "#111111"
+    expect screen.text("Color 255") == "#e0c030"
+    expect screen.count("workspace") == 1
+}
+
+check rex.colors "Page numbers start at one. Keep the current column when turning a page." {
+    given themePage = "Swatches"
+    given savedColors = ColorDraft(colors: filled(261, with: "#111111").with("#e0c030"))
+    given colorDraft = ColorDraft(colors: filled(261, with: "#111111").with("#e0c030"))
+    given hexDraft = "#111111"
+    resize(760, 540)
+    expect screen.text("Current swatch") == "Background #111111"
+    expect screen.text("Swatch page") == "1"
+    fill("Swatch page", with: "32")
+    expect screen.text("Current swatch") == "Index 248 #111111"
+    press("Shift+Tab")
+    press("Space")
+    expect screen.text("Current swatch") == "Index 255 #e0c030"
+    click("Swap")
+    fill("Swatch page", with: "1")
+    expect screen.text("Current swatch") == "Index 255 ↔ 7 #111111"
+    click("Swap here")
+    expect screen.text("Current swatch") == "Index 7 #e0c030"
+    click("Undo")
+    expect screen.text("Current swatch") == "Index 7 #111111"
+    click("Edit")
+    expect screen.text("Configuration") == "palette = 7=#111111"
+}
+
+check rex.colors "Keep the saved theme actions and preview together on a short tile." {
+    given themePage = "Save"
+    given savedColors = ColorDraft(original: "Wharf", name: "Wharf", colors: filled(262, with: "#111111"))
+    given colorDraft = ColorDraft(original: "Wharf", name: "Wharf", colors: filled(262, with: "#111111"))
+    given hexDraft = "#111111"
+    resize(346, 220)
+    expect screen.has("save-pair")
+    expect screen.has("delete-theme")
+    expect screen.has("save-theme")
+    expect screen.text("Theme name") == "Wharf"
+    expect screen.count("Terminal sample") == 1
+    expect screen.count("workspace") == 1
+    resize(760, 540)
+    expect !screen.has("save-pair")
+    expect screen.count("Terminal sample") == 1
+    resize(346, 220)
+    click("Duplicate")
+    expect !screen.has("delete-theme")
+    expect screen.text("Theme name") == ""
+    expect screen.count("Terminal sample") == 1
+    expect screen.count("workspace") == 1
+}
+
+check rex.colors "Keep an unsaved theme through a short tile and ask before discarding." {
+    given themePage = "Save"
+    given savedColors = ColorDraft(colors: filled(262, with: "#ffffff"))
+    given colorDraft = ColorDraft(colors: filled(262, with: "#151515"))
+    given hexDraft = "#151515"
+    given showSample = false
+    given themeSource = "saved:Old theme"
+    given themeSearch = "Old"
+    expect screen.text("Terminal sample") == "#151515"
+    expect !screen.has("Live preview")
+    fill("Theme name", with: "Signal box")
+    resize(346, 220)
+    expect screen.count("workspace") == 1
+    expect screen.has("Terminal sample")
+    click("close-colors")
+    click("Keep Editing")
+    expect screen.text("Theme name") == "Signal box"
+    click("close-colors")
+    click("Discard")
+    expect !screen.has("Theme name")
+    click("theme-colors")
+    expect screen.has("load-theme")
+    expect !screen.has("undo-ink")
+    expect !screen.has("theme-search")
+    expect screen.count("workspace") == 1
+}
+
+check rex.quick "Choose an edge and display without replacing the terminal." {
+    given quickLoaded = true
+    click("quick-settings")
+    resize(346, 220)
+    expect screen.count("workspace") == 1
+    click("Right")
+    click("Pointer")
+    expect screen.checked("Right")
+    expect screen.checked("Pointer")
+    click("Revert")
+    expect screen.checked("Top")
+    expect screen.checked("Active window")
+    click("quick-done")
+    expect !screen.has("quick-apply")
+    expect screen.count("workspace") == 1
+}
+
+check rex.quick "Keep the percentage choices while moving between pages." {
+    given quickOpen = true
+    given quickLoaded = true
+    given quickPage = 1
+    resize(330, 207)
+    click("Percent of display")
+    expect screen.has("quick-width")
+    expect screen.has("quick-height")
+    click("When inactive")
+    click("Hide when inactive")
+    expect screen.checked("Hide when inactive")
+    click("Size")
+    expect screen.checked("Percent of display")
+    click("Defaults")
+    expect screen.checked("Medium")
+    expect !screen.has("quick-width")
+    click("When inactive")
+    expect !screen.checked("Hide when inactive")
+    expect screen.count("workspace") == 1
+}
+
+check rex.quick "A floating window remembers its size." {
+    given quickLoaded = true
+    given quickOpen = true
+    given quickDraft = QuickLayout(edge: "Free")
+    expect !screen.has("quick-display")
+    click("Size")
+    expect screen.has("quick-free")
+    expect !screen.has("quick-size")
+}

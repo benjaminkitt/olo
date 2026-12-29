@@ -40,7 +40,15 @@ const BTN_RIGHT: u32 = 0x111;
 fn nearest_edges(geo: Rectangle<i32, Logical>, at: Point<f64, Logical>) -> ResizeEdge {
     let fx = ((at.x - f64::from(geo.loc.x)) / f64::from(geo.size.w.max(1))).clamp(0.0, 1.0);
     let fy = ((at.y - f64::from(geo.loc.y)) / f64::from(geo.size.h.max(1))).clamp(0.0, 1.0);
-    let third = |f: f64, low: ResizeEdge, high: ResizeEdge| if f < 1.0 / 3.0 { Some(low) } else if f > 2.0 / 3.0 { Some(high) } else { None };
+    let third = |f: f64, low: ResizeEdge, high: ResizeEdge| {
+        if f < 1.0 / 3.0 {
+            Some(low)
+        } else if f > 2.0 / 3.0 {
+            Some(high)
+        } else {
+            None
+        }
+    };
     match (third(fx, ResizeEdge::LEFT, ResizeEdge::RIGHT), third(fy, ResizeEdge::TOP, ResizeEdge::BOTTOM)) {
         (Some(h), Some(v)) => h | v,
         (Some(h), None) => h,
@@ -448,8 +456,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// app-modal feel). Done wherever a window is raised, and once a turn
     /// for the rest.
     pub fn keep_children_above(&mut self) {
-        use smithay::reexports::wayland_server::Resource;
         use crate::shell::groups::is_parentless_alert;
+        use smithay::reexports::wayland_server::Resource;
         let client = |w: &WindowElement| w.wl_surface().and_then(|s| s.client()).map(|c| c.id());
         // The windows over a parentless alert, its own or theirs, found
         // once, down from each such alert (none, most turns): none of them
@@ -663,14 +671,23 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let free_changed = was.free.replace(free) != Some(free);
             new |= free_changed;
 
-            let bars = map.layers().filter(|l| l.namespace() == "deskbar").map(|l| {
-                let st = l.cached_state();
-                (map.layer_geometry(l), st.anchor, st.exclusive_zone)
-            });
-            if let DeskbarPresence::At(spot, bar) = deskbar_presence(geo, zone, bars)
-                && was.deskbar.replace(spot) != Some(spot)
-            {
-                clear.push((output.clone(), spot, bar, area));
+            // Scaling or moving a display changes all its rectangles,
+            // even when Deskbar has stayed in the same corner.
+            match current_deskbar(&map, geo, zone) {
+                DeskbarPresence::Absent => was.deskbar_absent = true,
+                DeskbarPresence::Transition => {}
+                DeskbarPresence::At(spot, bar) => {
+                    let absent = std::mem::take(&mut was.deskbar_absent);
+                    let last = was.deskbar.replace(spot);
+                    if last != Some(spot) || absent {
+                        let change = match last {
+                            None => EdgeChange::First,
+                            Some(old) if old == spot => EdgeChange::Return,
+                            Some(_) => EdgeChange::Move,
+                        };
+                        clear.push((output.clone(), spot, bar, area, change));
+                    }
+                }
             }
 
             // The inside edge of the reservation bounds the new strip,
@@ -691,14 +708,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     _ => (Rectangle::new((free.loc.x - n, geo.loc.y).into(), (n, geo.size.h).into()), Spot::TopLeft),
                 };
                 // A window placed under Deskbar's column stays in it.
-                clear.push((output.clone(), spot, strip, free));
+                clear.push((output.clone(), spot, strip, free, EdgeChange::Move));
             }
         }
         if moved {
             self.tiling_space_changed();
         }
-        for (output, spot, bar, area) in clear {
-            self.clear_floating_of_deskbar(&output, spot, bar, area);
+        for (output, spot, bar, area, change) in clear {
+            self.clear_floating_of_deskbar(&output, spot, bar, area, change);
         }
         if new {
             self.tell_usable_areas();
@@ -708,10 +725,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// Move covered floating windows clear of this edge. Shrink a
     /// window only if it no longer fits. Tiled and zoomed windows
     /// follow the usable area in `tiling_space_changed`.
-    fn clear_floating_of_deskbar(&mut self, output: &smithay::output::Output, spot: olo_protocol::deskbar::Spot, bar: Rectangle<i32, Logical>, usable: Rectangle<i32, Logical>) {
+    fn clear_floating_of_deskbar(&mut self, output: &smithay::output::Output, spot: olo_protocol::deskbar::Spot, bar: Rectangle<i32, Logical>, usable: Rectangle<i32, Logical>, change: EdgeChange) {
         let all: Vec<WindowElement> = self.space.elements().filter(|w| !self.behind_in_group(w)).cloned().collect();
         for w in all {
-            if w.meta().fullscreen.get()
+            // A new toplevel can be waiting to draw its restored size.
+            // Resizing its empty frame now would ask it to draw 1 × 1.
+            if w.content_size().is_empty()
+                || w.meta().fullscreen.get()
                 || self.is_zoomed(&w)
                 || Self::tiled(&w).is_some()
                 || Self::zoomed_axis(&w).is_some()
@@ -722,12 +742,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 continue;
             }
             let Some(frame) = self.space.element_geometry(&w) else { continue };
-            let check = if w.rolled() {
-                Rectangle::new(frame.loc, smithay::utils::Size::from((frame.size.w, olo_theme::deco::TAB_HEIGHT.min(frame.size.h))))
-            } else {
-                frame
-            };
+            let check = if w.rolled() { Rectangle::new(frame.loc, smithay::utils::Size::from((frame.size.w, olo_theme::deco::TAB_HEIGHT.min(frame.size.h)))) } else { frame };
             let Some(next) = frame_clear_of_deskbar(check, bar, usable, spot) else { continue };
+            // Deskbar can reconnect before or after windows on a reload.
+            // Keep the places people chose if they can still grab the tab.
+            let returning = change == EdgeChange::Return || change == EdgeChange::First && w.meta().was.get() != 0;
+            if returning && !tab_hidden(&w, frame, bar, usable) {
+                continue;
+            }
             let glided = self.gliding(&w);
             self.glide_stop(&w);
             if w.rolled() || next.size == frame.size {
@@ -1028,6 +1050,13 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for TabSlideGrab
     fn unset(&mut self, _data: &mut AnvilState<BackendData>) {}
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EdgeChange {
+    First,
+    Return,
+    Move,
+}
+
 /// Settled placement state of Deskbar on one output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DeskbarPresence {
@@ -1037,6 +1066,48 @@ enum DeskbarPresence {
     Transition,
     /// Active unfolded Deskbar at `Spot` covering global rectangle `bar`.
     At(olo_protocol::deskbar::Spot, Rectangle<i32, Logical>),
+}
+
+fn current_deskbar(map: &smithay::desktop::LayerMap, geo: Rectangle<i32, Logical>, zone: Rectangle<i32, Logical>) -> DeskbarPresence {
+    let bars = map.layers().filter(|l| l.namespace() == "deskbar").map(|l| {
+        let st = l.cached_state();
+        (map.layer_geometry(l), st.anchor, st.exclusive_zone)
+    });
+    deskbar_presence(geo, zone, bars)
+}
+
+fn tab_hidden(w: &WindowElement, frame: Rectangle<i32, Logical>, bar: Rectangle<i32, Logical>, usable: Rectangle<i32, Logical>) -> bool {
+    let tab = if w.decorated() {
+        let (title, content) = (w.window_label(), w.content_size());
+        let tab = w.decoration().tab_layout(&title, content).rect();
+        Rectangle::new(frame.loc + tab.loc, tab.size)
+    } else {
+        Rectangle::new(frame.loc, (frame.size.w, olo_theme::deco::TAB_HEIGHT.min(frame.size.h)).into())
+    };
+    tab.overlaps(bar) && !super::tiling::in_reach(tab, usable)
+}
+
+/// Corner Deskbars reserve no layer edge. When a dialog grows into
+/// one, move it beside the bar. Leave room below a short bar available
+/// and keep deliberate overlaps where the tab is still in reach.
+pub(super) fn clear_after_resize(
+    map: &smithay::desktop::LayerMap,
+    display: Rectangle<i32, Logical>,
+    w: &WindowElement,
+    before: Rectangle<i32, Logical>,
+    frame: Rectangle<i32, Logical>,
+) -> Option<Rectangle<i32, Logical>> {
+    let zone = display_zone(display, map.non_exclusive_zone());
+    let DeskbarPresence::At(spot, bar) = current_deskbar(map, display, zone) else { return None };
+    if !frame.overlaps(bar) {
+        return None;
+    }
+    let deskbars = map.layers().filter(|l| l.namespace() == "deskbar").filter_map(|l| Some((map.layer_geometry(l)?, l.cached_state().exclusive_zone)));
+    let usable = usable_area_with_deskbar(display, zone, deskbars);
+    if before.overlaps(bar) && !tab_hidden(w, frame, bar, usable) {
+        return None;
+    }
+    frame_clear_of_deskbar(frame, bar, usable, spot)
 }
 
 /// Classifies the Deskbar layer surface(s) on an output into a settled
@@ -1106,8 +1177,7 @@ fn deskbar_presence(
 /// Returns `None` when `frame` does not touch `bar`.
 fn frame_clear_of_deskbar(frame: Rectangle<i32, Logical>, bar: Rectangle<i32, Logical>, usable: Rectangle<i32, Logical>, spot: olo_protocol::deskbar::Spot) -> Option<Rectangle<i32, Logical>> {
     use olo_protocol::deskbar::Spot;
-    let overlaps =
-        frame.loc.x < bar.loc.x + bar.size.w && bar.loc.x < frame.loc.x + frame.size.w && frame.loc.y < bar.loc.y + bar.size.h && bar.loc.y < frame.loc.y + frame.size.h;
+    let overlaps = frame.loc.x < bar.loc.x + bar.size.w && bar.loc.x < frame.loc.x + frame.size.w && frame.loc.y < bar.loc.y + bar.size.h && bar.loc.y < frame.loc.y + frame.size.h;
     if !overlaps || usable.size.w <= 0 || usable.size.h <= 0 {
         return None;
     }
@@ -1356,13 +1426,7 @@ mod tests {
             deskbar_presence(geo, r(0, 0, 1280, 770), [(Some(r(0, 770, 172, 30)), Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, ExclusiveZone::Exclusive(30))]),
             DeskbarPresence::At(Spot::Bottom, r(0, 770, 1280, 30))
         );
-        assert_eq!(
-            deskbar_presence(geo, geo, [(Some(r(1280 - DESKBAR_FOLDED, 0, DESKBAR_FOLDED, 26)), Anchor::TOP | Anchor::RIGHT, ExclusiveZone::Neutral)]),
-            DeskbarPresence::Absent
-        );
-        assert_eq!(
-            deskbar_presence(geo, geo, [(Some(r(0, 0, 1280, 30)), Anchor::TOP | Anchor::LEFT, ExclusiveZone::Neutral)]),
-            DeskbarPresence::Transition
-        );
+        assert_eq!(deskbar_presence(geo, geo, [(Some(r(1280 - DESKBAR_FOLDED, 0, DESKBAR_FOLDED, 26)), Anchor::TOP | Anchor::RIGHT, ExclusiveZone::Neutral)]), DeskbarPresence::Absent);
+        assert_eq!(deskbar_presence(geo, geo, [(Some(r(0, 0, 1280, 30)), Anchor::TOP | Anchor::LEFT, ExclusiveZone::Neutral)]), DeskbarPresence::Transition);
     }
 }

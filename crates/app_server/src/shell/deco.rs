@@ -61,6 +61,9 @@ pub struct Decoration {
     pub enabled: bool,
     pub(crate) bundle: Option<super::bundles::Slot>,
     pub focused: bool,
+    /// The toplevel's preferred accent. A background window always
+    /// uses the theme's inactive frame.
+    pub(crate) active_border: Option<[u8; 3]>,
     /// Shift-drag slides the tab along the top edge.
     pub tab_offset: i32,
     pub hover: Part,
@@ -149,7 +152,7 @@ pub struct Decoration {
     asked: Vec<TabKey>,
     frame_ids: Vec<Id>,
     frame_commit: CommitCounter,
-    frame_key: Option<(bool, u64, bool)>,
+    frame_key: Option<(bool, u64, [Rgba; 6])>,
     /// Its window has something unread (`WindowMeta::unread`): room on
     /// the tab for the red dot, drawn over it (`dot_elements`).
     pub dot: bool,
@@ -488,6 +491,7 @@ impl Default for Decoration {
             enabled: false,
             bundle: None,
             focused: false,
+            active_border: None,
             tab_offset: 0,
             hover: Part::None,
             pressed: Part::None,
@@ -798,6 +802,25 @@ impl Decoration {
         }
     }
 
+    /// The accent changes the flat middle and its bevels. Keep the
+    /// theme's outline where it meets the tab. When a person drags a
+    /// tab over a group, the drop target takes precedence.
+    pub(crate) fn frame_colors(&self, palette: &Palette) -> [Rgba; 6] {
+        let mut frame = if self.focused { palette.frame_focused } else { palette.frame_unfocused };
+        if self.target {
+            frame[0] = palette.keyboard_navigation;
+            frame[1] = palette.keyboard_navigation;
+        } else if self.focused
+            && let Some([r, g, b]) = self.active_border
+        {
+            let accent = [r, g, b, 255];
+            frame[1] = mix(accent, [255; 4], 0.44);
+            frame[2] = accent;
+            frame[4] = mix(accent, [0, 0, 0, 255], 0.36);
+        }
+        frame
+    }
+
     pub fn render_elements<R>(
         &mut self,
         renderer: &mut R,
@@ -916,16 +939,12 @@ impl Decoration {
         // Frame: concentric bands out from the content (an outline, the
         // bevel's light, the flat middle and the bevel's shadow, BeOS's five
         // lines), each drawn as four rects.
-        let fkey = (self.focused, generation, self.target);
+        let f = self.frame_colors(&palette);
+        let fkey = (self.focused, generation, f);
         if self.frame_key != Some(fkey) {
             self.frame_key = Some(fkey);
             self.frame_commit.increment();
         }
-        let f = if self.focused { &palette.frame_focused } else { &palette.frame_unfocused };
-        // A group a tab is held over: its outer lines in the focus blue,
-        // as its tabs' outlines are.
-        let lit = [palette.keyboard_navigation, palette.keyboard_navigation, f[2], f[3], f[4], f[5]];
-        let f = if self.target { &lit } else { f };
         let (outline, bevel) = lines(s);
         let rings = [(outline, f[0], f[0]), (bevel, f[1], f[4]), (border - outline - 2 * bevel, f[2], f[2]), (bevel, f[4], f[1])];
         let (x0, y0) = (location.x + content_at.x - border, location.y + frame_top);

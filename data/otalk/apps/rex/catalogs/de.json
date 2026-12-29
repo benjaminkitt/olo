@@ -1,5 +1,13 @@
 {
   "view.label": "Ansicht",
+  "session-color.label": "Sitzungsfarbe…",
+  "session-wait.content": "Wähle eine Sitzung, um ihre Fensterfarbe zu ändern.",
+  "session-cancel.label": "Abbrechen",
+  "session-heading.content": "Sitzungsfarbe",
+  "session-wheel.name": "Farbton und Sättigung der Sitzung",
+  "session-rgb.name": "RGB-Kanäle der Sitzung",
+  "session-reset.label": "Zurücksetzen",
+  "session-done.label": "Fertig",
   "tabs.label": "Tabs",
   "tabs-below.label": "Tabs unten",
   "status.label": "Status",

@@ -1,0 +1,65 @@
+// @layer {"id":"paint-presets","name":"Ink and wash","app":"paint","origin":"olo","version":1,"host":[1,1],"base":[2,2]}
+// @add show-presets
+keep showPresets = true "Show the brush presets beside the canvas"
+// @add preset-tool
+keep presetTool = "" "Tool chosen with Ink and wash"
+// @add preset-size
+keep presetSize = "" "Width chosen with Ink and wash"
+// @add apply-brush
+action applyBrush(name: Text, width: Text) for line paint.presets {
+    presetTool = name
+    presetSize = width
+}
+// @after paint-menu-end
+        Line()
+        Button("Fine ink", id: "ink-menu", press: () => applyBrush("brush", "1"))
+        Button("Broad wash", id: "wash-menu", press: () => applyBrush("airbrush", "49"))
+        Button("Clean edge", id: "erase-menu", press: () => applyBrush("erase", "3"))
+        Line()
+        Button("Show Presets", id: "show-presets", selected: showPresets,
+            press: () => showPresets = !showPresets)
+// @extend brush-plan
+fn brushPlan(chosen: Text, diameter: Text) -> BrushPlan for lines paint.tools, paint.width, paint.presets {
+    let previous = base(chosen, diameter)
+    BrushPlan(tool: if presetTool.is_empty { previous.tool } else { presetTool },
+        width: if presetSize.is_empty { previous.width } else { presetSize }, inkFirst: true)
+}
+// @after choose-paint-tool
+presetTool = ""
+// @after choose-paint-width
+presetSize = ""
+// @after paint-side-panel
+        if showPresets && window.wide {
+            Pane(.inspector, name: "Brush presets", id: "brush-presets") {
+                Text("Brush presets", id: "preset-title", emphasis: true)
+                Button("Fine ink", id: "ink", selected: mode == "brush/1",
+                    press: () => applyBrush("brush", "1"))
+                Button("Broad wash", id: "wash", selected: mode == "airbrush/49",
+                    press: () => applyBrush("airbrush", "49"))
+                Button("Clean edge", id: "erase", selected: mode == "erase/3",
+                    press: () => applyBrush("erase", "3"))
+                Text("Choose a width on the toolbar to adjust the brush.", id: "preset-width")
+            }
+        }
+// @spec
+- Choose a tool and width together in Presets. The menu works in a narrow tile too. {paint.presets}
+// @checks
+check paint.presets "Keep the document visible when the preset panel folds." {
+    resize(1100, 700)
+    expect screen.has("wash")
+    click("wash")
+    expect screen.text("canvas") == "airbrush/49"
+    click("9 px")
+    expect screen.text("canvas") == "airbrush/9"
+    click("Line")
+    expect screen.text("canvas") == "line/9"
+    resize(346, 220)
+    expect !screen.has("wash")
+    click("ink-menu")
+    expect screen.text("canvas") == "brush/1"
+    resize(1100, 700)
+    expect screen.has("wash")
+    click("show-presets")
+    expect !screen.has("wash")
+    expect screen.count("canvas") == 1
+}

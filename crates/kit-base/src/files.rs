@@ -14,7 +14,7 @@ pub fn display_basename(name: &OsStr) -> String {
 /// under it by one of the roads the module describes.
 pub mod entry;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Folder,
     Text,
@@ -37,10 +37,15 @@ pub enum Kind {
     Font,
     /// A backup of Olo's settings (Preferences ▸ Backup).
     SettingsBackup,
+    Drawing,
+    Painting,
+    Workbook,
+    Recording,
+    Comparison,
 }
 
 impl Kind {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 22] = [
         Self::Folder,
         Self::Text,
         Self::Image,
@@ -58,7 +63,18 @@ impl Kind {
         Self::Presentation,
         Self::Font,
         Self::SettingsBackup,
+        Self::Drawing,
+        Self::Painting,
+        Self::Workbook,
+        Self::Recording,
+        Self::Comparison,
     ];
+
+    /// Documents previewed by their editors. Keep these separate from
+    /// ordinary pictures and audio so Quick Look cannot edit the project.
+    pub fn is_project(self) -> bool {
+        matches!(self, Self::Drawing | Self::Painting | Self::Workbook | Self::Recording | Self::Comparison)
+    }
 
     pub fn icon(self) -> &'static str {
         match self {
@@ -77,6 +93,11 @@ impl Kind {
             Kind::Presentation => "presentation",
             Kind::Font => "font",
             Kind::SettingsBackup => "backup",
+            Kind::Drawing => "ruler",
+            Kind::Painting => "image",
+            Kind::Workbook => "spreadsheet",
+            Kind::Recording => "microphone",
+            Kind::Comparison => "query",
         }
     }
 
@@ -104,6 +125,11 @@ impl Kind {
             Kind::Presentation => "Presentation",
             Kind::Font => "Font",
             Kind::SettingsBackup => "Olo Settings Backup",
+            Kind::Drawing => "Drawing",
+            Kind::Painting => "Painting",
+            Kind::Workbook => "Workbook",
+            Kind::Recording => "Audio Project",
+            Kind::Comparison => "Saved Comparison",
         }
     }
 }
@@ -145,6 +171,11 @@ pub fn kind_for_name(name: &str, is_dir: bool, mode: u32) -> Kind {
         "tsv" => Kind::Text,
         "appimage" => Kind::Application,
         "olo-backup" => Kind::SettingsBackup,
+        "olodraw" => Kind::Drawing,
+        "olopaint" => Kind::Painting,
+        "olotables" => Kind::Workbook,
+        "olorec" => Kind::Recording,
+        "olocompare" => Kind::Comparison,
         _ if mode & 0o111 != 0 => Kind::Executable,
         _ => Kind::Document,
     }

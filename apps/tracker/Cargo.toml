@@ -10,6 +10,10 @@ name = "olo-tracker"
 path = "src/main.rs"
 
 [dependencies]
+olo-draw = { path = "../../crates/draw" }
+olo-paint = { path = "../../crates/paint" }
+olo-sound-recorder = { path = "../../crates/sound-recorder" }
+olo-tables = { path = "../../crates/tables" }
 olo-keychain.workspace = true
 olo-archive.workspace = true
 olo-crash.workspace = true

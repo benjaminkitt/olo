@@ -79,3 +79,39 @@ check screenshot.save "Ask for a name if the suggestion was cleared." {
     given nameIssue = "empty"
     expect screen.has("missing-name")
 }
+
+check screenshot.presets "Prepare a capture without taking a picture." {
+    resize(920, 560)
+    expect screen.has("capture-status")
+    expect screen.has("record-screen")
+    fill("Name", with: "Meeting")
+    click("window-preset")
+    expect screen.checked("Capture active window")
+    expect screen.checked("Include window border")
+    click("pointer-preset")
+    expect !screen.checked("Capture active window")
+    expect screen.checked("Include mouse pointer")
+    expect screen.text("Delay") == "5"
+    expect screen.text("Name") == "Meeting"
+    click("show-recording")
+    click("status-below")
+    expect !screen.has("capture-status")
+    expect !screen.has("record-screen")
+    resize(330, 207)
+    expect screen.count("copy-picture") == 1
+    expect screen.has("take-picture")
+    expect screen.has("save-picture")
+    restart()
+    expect !screen.has("record-screen")
+    expect screen.text("Delay") == "5"
+    click("screen-preset")
+    expect !screen.checked("Include mouse pointer")
+    expect screen.text("Delay") == "0"
+}
+
+check screenshot.save "Restore the suggested name after changing the filename." {
+    given proposal = "screenshot7"
+    fill("Name", with: "First draft")
+    click("suggestion")
+    expect screen.text("Name") == "screenshot7"
+}

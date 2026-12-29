@@ -57,7 +57,12 @@ impl Pilot {
 fn tracker_applies_the_saved_view_to_each_new_window() {
     let pilot = Pilot::new();
     pilot.ok("folders", &["demo", "tracker", "--no-open"]);
-    let layout = || pilot.ok("folders", &["preview", "tracker"])["preview"]["view"]["nodes"][0]["props"]["mode"].clone();
+    let layout = || {
+        let preview = pilot.ok("folders", &["preview", "tracker"]);
+        let nodes = preview["preview"]["view"]["nodes"].as_array().unwrap();
+        let folder = nodes.iter().find(|n| n["key"] == "folder").expect("a folder in the new window");
+        folder["props"]["mode"].clone()
+    };
     assert_eq!(layout(), "columns");
     pilot.ok("folders", &["setting", "tracker", "initialView", r#""icons""#]);
     assert_eq!(layout(), "icons");
@@ -211,11 +216,11 @@ fn deskbar_registration_is_explicit_per_profile_and_never_takes_the_default() {
     // Tracker must be able to pass a pair to Compare and distinguish a
     // layered Paint document from the PNG that Paint can also import.
     for (id, names) in [
-        ("compare", &["paths.txt", "a.png"][..]),
-        ("paint", &["layers.olopaint", "a.png"]),
-        ("draw", &["shapes.olodraw"]),
-        ("tables", &["orders.csv"]),
-        ("recorder", &["voice.wav"]),
+        ("compare", &["paths.txt", "a.png", "review.olocompare"][..]),
+        ("paint", &["layers.olopaint", "a.png", "photo.jpg", "art.webp"]),
+        ("draw", &["shapes.olodraw", "icon.svg"]),
+        ("tables", &["orders.csv", "work.olotables", "april.xlsx", "weeks.ods"]),
+        ("recorder", &["voice.wav", "take.olorec", "mix.flac", "words.mp3"]),
         ("databases", &["Library.sqlite", "Library.sqlite3"]),
         ("fontbook", &["Face.ttf", "Family.ttc"]),
     ] {

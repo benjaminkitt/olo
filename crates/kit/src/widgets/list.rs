@@ -860,7 +860,7 @@ impl Cell<'_> {
     /// Its text in `font` and `color`.
     pub fn text_with(&mut self, g: &mut Painter, text: impl Into<SharedString>, font: Font, color: Hsla) {
         let text = text.into();
-        cell_text(g, self.bounds, self.align, text.clone(), font, color);
+        cell_text(g, self.bounds, self.align, text.clone(), font, color, px(0.));
         self.texts.push(text);
     }
 
@@ -868,7 +868,7 @@ impl Cell<'_> {
     /// that says what the cell shows beside it too: "Cedar Market, Teal"
     /// for a project's name drawn after its accent colour's chip.
     pub fn text_read_as(&mut self, g: &mut Painter, text: impl Into<SharedString>, read: impl Into<SharedString>, font: Font, color: Hsla) {
-        cell_text(g, self.bounds, self.align, text.into(), font, color);
+        cell_text(g, self.bounds, self.align, text.into(), font, color, px(0.));
         self.texts.push(read.into());
     }
 
@@ -924,19 +924,23 @@ impl Cell<'_> {
         }
         let rest = Bounds::from_corners(point(at.right() + px(2.0), self.bounds.top()), self.bounds.bottom_right());
         let color = self.text_color;
-        cell_text(g, rest, style::Align::Left, text.clone(), style::ui_font(FontWeight::NORMAL), color);
+        cell_text(g, rest, style::Align::Left, text.clone(), style::ui_font(FontWeight::NORMAL), color, px(0.));
         self.texts.push(text);
     }
 }
 
 /// Text in a cell `b`: inset, kept to `align`'s side, cut short to fit.
-fn cell_text(g: &mut Painter, b: Bounds<Pixels>, align: style::Align, text: SharedString, font: Font, color: Hsla) {
+fn cell_text(g: &mut Painter, b: Bounds<Pixels>, align: style::Align, text: SharedString, font: Font, color: Hsla, shift: Pixels) {
     let inset = px(m::CELL_INSET);
     let x = match align {
+        // The stage shifts rows after snapping their text. Do the same
+        // for a fixed header. With a half-pixel inset, adding the shift
+        // before rounding can move the title a pixel away from its cells.
+        style::Align::Left if shift != px(0.) => style::snap_coord(g, b.left() + inset),
         style::Align::Left => b.left() + inset,
         style::Align::Center => b.center().x,
         style::Align::Right => b.right() - inset,
-    };
+    } + shift;
     style::label_fit(g, x, b.center().y, align, text, style::PLAIN_SIZE, font, color, b.size.width - inset * 2.0);
 }
 
@@ -2234,8 +2238,9 @@ fn header_choices(m: &Model) -> Vec<usize> {
     let bounds = m.scroll.bounds();
     let widths = shown_widths(m, columns);
     let sideways = widths.iter().sum::<f32>() > f32::from(bounds.size.width) + 0.5;
-    let cells = spans(&widths, bounds.left() + m.scroll.offset().x, bounds.right(), sideways);
-    order(m, columns).into_iter().zip(cells).filter_map(|(i, (left, right))| (columns[i].sorts && right > bounds.left() && left < bounds.right()).then_some(i)).collect()
+    let shift = m.scroll.drawn_offset(olo_interface::scale_factor()).x;
+    let cells = spans(&widths, bounds.left(), bounds.right(), sideways);
+    order(m, columns).into_iter().zip(cells).filter_map(|(i, (left, right))| (columns[i].sorts && right + shift > bounds.left() && left + shift < bounds.right()).then_some(i)).collect()
 }
 
 fn header_key(model: &ListModel, handlers: &Handlers, key: &str, cx: &mut WindowCx) {
@@ -2265,12 +2270,24 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
     // What shows of it: above the rows, to the edge they end on, so a
     // column's title keeps to its cells' edge at any scale.
     let shown_of = move |b: Bounds<Pixels>| Bounds::from_corners(b.origin, point(b.right() - px(parts.bar - parts.edge), b.bottom()));
-    let geometry = {
+    let paint_geometry = {
         let (model, columns) = (model.clone(), columns.clone());
         move |b: Bounds<Pixels>| {
             let m = model.0.borrow();
             let shown = shown_of(b);
-            (spans(&shown_widths(&m, &columns), b.left() + m.scroll.offset().x, shown.right(), sideways), order(&m, &columns), shown)
+            let shift = m.scroll.drawn_offset(olo_interface::scale_factor()).x;
+            (spans(&shown_widths(&m, &columns), b.left(), shown.right(), sideways), order(&m, &columns), shown, shift)
+        }
+    };
+    let geometry = {
+        let positions = paint_geometry.clone();
+        move |b| {
+            let (mut cells, order, shown, shift) = positions(b);
+            for (left, right) in &mut cells {
+                *left += shift;
+                *right += shift;
+            }
+            (cells, order, shown)
         }
     };
     // (A title the list sorts by: one held shows it pressed at once; one
@@ -2285,17 +2302,17 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
         let widths: Vec<u32> = shown_widths(&m, columns).iter().map(|w| w.to_bits()).collect();
         style::key((titles, widths, order(&m, columns), m.state.sort, m.header_cursor, pressed, sideways))
     };
-    let (paint_model, paint_columns, paint_geometry) = (model.clone(), columns.clone(), geometry.clone());
+    let (paint_model, paint_columns) = (model.clone(), columns.clone());
     let (down_model, down_columns, down_geometry) = (model.clone(), columns.clone(), geometry.clone());
     let (move_model, move_columns, move_geometry) = (model.clone(), columns.clone(), geometry.clone());
     let (up_model, up_columns, up_geometry, up_handlers, up_id) = (model.clone(), columns.clone(), geometry, handlers.clone(), id.clone());
     canvas(move |g, b| {
         let p = theme::palette();
-        let (spans, order, shown) = paint_geometry(b);
+        let (spans, order, shown, shift) = paint_geometry(b);
         let m = paint_model.0.borrow();
         let sort = m.state.sort;
         let cursor = m.header_cursor.and_then(|at| {
-            let visible = |i: usize| sorts(&paint_columns, order[i]) && spans[i].1 > shown.left() && spans[i].0 < shown.right();
+            let visible = |i: usize| sorts(&paint_columns, order[i]) && spans[i].1 + shift > shown.left() && spans[i].0 + shift < shown.right();
             order.iter().enumerate().find(|&(i, &column)| column == at && visible(i)).or_else(|| order.iter().enumerate().find(|&(i, _)| visible(i))).map(|(_, &column)| column)
         });
         let pressed = if let Some(Drag::Title { column, moved, .. }) = m.drag { Some(column).filter(|&c| moved || sorts(&paint_columns, c)) } else { None };
@@ -2310,7 +2327,7 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
             for (at, &(x0, x1)) in spans.iter().enumerate() {
                 let i = order[at];
                 let col = &paint_columns[i];
-                let r = Bounds::from_corners(point(x0, b.top()), point(x1, b.bottom() - px(1.0)));
+                let r = Bounds::from_corners(point(x0 + shift, b.top()), point(x1 + shift, b.bottom() - px(1.0)));
                 if pressed == Some(i) {
                     style::fill_rect(g, r, style::c(colors.pressed));
                 }
@@ -2323,8 +2340,8 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
                 }
                 let sorted = sort.filter(|(c, _)| *c == i);
                 let font = style::ui_font(if sorted.is_some() { FontWeight::BOLD } else { FontWeight::NORMAL });
-                let text = Bounds::from_corners(r.origin, point(r.right() - px(if sorted.is_some() { SORT_ARROW_ROOM } else { 0.0 }), r.bottom()));
-                cell_text(g, text, col.align, col.title.clone(), font, style::c(p.panel_text));
+                let text = Bounds::from_corners(point(x0, r.top()), point(x1 - px(if sorted.is_some() { SORT_ARROW_ROOM } else { 0.0 }), r.bottom()));
+                cell_text(g, text, col.align, col.title.clone(), font, style::c(p.panel_text), shift);
                 if let Some((_, ascending)) = sorted {
                     let y = style::snap_coord(g, r.center().y);
                     sort_arrow(g, r.right() - px(10.0), y, ascending, style::c(p.panel_text));
@@ -2341,8 +2358,8 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
                 }
                 g.agent(agent::Node { role: "ColumnHeader", name: Some(col.title.clone()), value, bounds: seen, enabled: true, clickable, selected, focused, ..Default::default() });
                 // Each divider resizes the column left of it.
-                if at != last && x1 >= shown.left() && x1 <= shown.right() {
-                    g.set_cursor_style(CursorStyle::ResizeColumn, divider_at(x1, b));
+                if at != last && r.right() >= shown.left() && r.right() <= shown.right() {
+                    g.set_cursor_style(CursorStyle::ResizeColumn, divider_at(r.right(), b));
                 }
             }
         });

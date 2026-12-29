@@ -262,6 +262,13 @@ class PilotTest(unittest.TestCase):
         self.assertTrue(errors(folder, *buttons, dict(folder, role="ScrollBar", enabled=True)))
         self.assertTrue(errors(*buttons))
 
+        area["height"] = 344
+        footer = [dict(b, y=304) for b in buttons]
+        caption = dict(role="Label", name="2560 × 1600 px", x=296, y=271, width=84, height=17)
+        self.assertFalse(errors(folder, caption, *footer))
+        self.assertTrue(errors(folder, dict(caption, y=294), *footer))
+        self.assertTrue(errors(folder, dict(caption, offscreen=True), *footer))
+
     def test_screenshot_save_tracks_the_name_and_extension_in_both_languages(self):
         layouts = script("otalk-layouts")
         area = dict(width=840, height=560)

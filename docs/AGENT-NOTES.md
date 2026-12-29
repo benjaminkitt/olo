@@ -10291,3 +10291,66 @@ For launchers that need built binaries to survive subsequent dev
 commands, use `jato dev build --export-executables DIR -p PKG` (without
 `--message-format`) or `tools/dev/dev-build`, or follow the
 [cache guidance](HACKING.md#keeping-dev-builds-warm).
+
+## QA for an OTalk change and a publisher update (2026-12-29)
+
+Run the staged app in a disposable profile after checking the draft.
+In Listening Log, the checked tree included the formula bar, grid and
+sheet tabs. A form scroller in the inspector left the actual grid with
+zero height. Inspect a visible cell and type into it. Switch to another
+pane, reload and return to the cell. Repeat once while a new permission
+decision is pending. A temporary choice should leave a second window
+waiting for its own answer. **Always Allow** should unlock the same
+service in both windows. Revoke it under **Change App ▸ Review Access…**
+while both editors have unsaved work. Check both drafts after granting
+access again, then close and reopen the app in the same profile.
+
+For a document request, keep a client waiting at a protected question
+in one window. Change the selection, revoke access in the other window
+and answer the old question. The old revision must never authorize the
+edit. Use a fresh profile for the next run. The one-host rule applies
+even when two test desktops point at the same app directory.
+
+To review an older installation, use the exact package under
+`crates/otalk-examples/history` and export the new one with the same
+host's `samples` command. An agent invoking a menu from a test can leave
+the pointer resting exactly over a new dialog's button. Move the
+pointer to the title tab before opening **Change App** as a user would.
+Olo guards a click on a button that appeared under a stationary pointer.
+
+For a saved agent request, verify the draft from the real **Ask for a
+Change** window. Use the named profile with `requests`, `outline`,
+`batch`, `preview` and `reply`. Check the returned ID, effects and
+revision. A checked reply enables comparison without changing the
+running app. A test that waits only for **Refresh Review** can miss the
+successful reply, which already shows **Compare**.
+
+Check an OTalk review on a second display with a document on each
+display. Open **Review Access** on one and **Review Update…** on the
+other. Reload in both orders. Check the Wayland parent, the full frame
+including the title tab, the display and keyboard focus. The saved key
+alone cannot match a dialog whose parent disappeared. The first layout
+of its owner is a safe time to reopen it. Never infer the intended
+owner from the keyboard in a worker.
+
+Move **Ask for a Change** near a corner occupied by Deskbar and continue
+to the agent chooser. The larger window needs room for its frame on
+that display. Check once before a reload and once after. Keep an empty
+surface out of placement calculations until the client provides a real
+size. An early resize request once left DeskCalc at one pixel square.
+Also check a deliberate overlap and a change of display origin. Those
+must preserve the user's placement.
+
+Check a personal Rex tool twice, with Rex closed and with its window
+behind the app. A first launch creates the app's private Rex profile.
+The installer owns the record store in its unpublished directory.
+Asking the live broker to open that store too used to fail before
+the first tool appeared. A test that stopped at Cancel missed this.
+Try it from a 58 byte runtime path too. The app's launch and offer
+sockets both need to fit.
+
+The second click must raise the existing Rex window. Check the focused
+surface on the private desktop, then try a different tool and revoke
+the first one. A background Rex process needs the Wayland activation
+token from the calling window. Keep that token out of script events
+and saved state.

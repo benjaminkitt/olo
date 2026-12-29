@@ -36,6 +36,15 @@ pub fn embedded() -> Result<Vec<Package>> {
     Ok(vec![hours()?, package!("billing", "app.otalk", "invoice.otalk", "checks.otalk", "spec.md"), package!("notebook", "app.otalk", "files.otalk", "search.otalk", "checks.otalk", "spec.md")])
 }
 
+macro_rules! workspace {
+    ($folder:expr) => {
+        package!(@from $folder, "app.otalk", "checks.otalk", "spec.md",
+            "catalogs/es.json", "catalogs/fr.json", "catalogs/hi.json", "catalogs/it.json",
+            "catalogs/ja.json", "catalogs/ko.json", "catalogs/nl.json", "catalogs/pt-BR.json",
+            "catalogs/ru.json", "catalogs/zh-Hans.json", "catalogs/zh-Hant.json")
+    };
+}
+
 macro_rules! standalone {
     ($($id:literal $(=> [$($extra:literal),+ $(,)?])?),+ $(,)? ; workspaces: $($editor:literal),+ $(,)?) => {
         pub const DEMOS: &[&str] = &[$($id),+, $($editor),+];
@@ -44,12 +53,7 @@ macro_rules! standalone {
         pub fn demo(id: &str) -> Result<Package> {
             let package = match id {
                 $($id => package!($id, "app.otalk", "checks.otalk", "spec.md" $(, $($extra),+)?),)+
-                $($editor => package!(
-                    $editor, "app.otalk", "checks.otalk", "spec.md",
-                    "catalogs/es.json", "catalogs/fr.json", "catalogs/hi.json", "catalogs/it.json",
-                    "catalogs/ja.json", "catalogs/ko.json", "catalogs/nl.json", "catalogs/pt-BR.json",
-                    "catalogs/ru.json", "catalogs/zh-Hans.json", "catalogs/zh-Hant.json",
-                ),)+
+                $($editor => workspace!(concat!("../../../data/otalk/apps/", $editor)),)+
                 _ => anyhow::bail!("Choose a demo from {}.", DEMOS.join(", ")),
             };
             checked_demo(id, package)
@@ -58,9 +62,9 @@ macro_rules! standalone {
 }
 
 standalone!(
-    "mixer", "departures", "quiz", "convert", "diskusage", "tracker", "activity", "rdp",
-    "rex" => ["menus.otalk", "navigation.otalk", "panes.otalk", "status.otalk", "preferences.otalk", "commands.otalk", "keys.otalk", "hosts.otalk", "themes.otalk", "quick-terminal.otalk", "diagnostics.otalk"],
-    "calculator", "screenshot",
+    "mixer", "departures", "quiz", "convert",
+    "rex" => ["menus.otalk", "navigation.otalk", "panes.otalk", "status.otalk", "preferences.otalk", "commands.otalk", "keys.otalk", "hosts.otalk", "themes.otalk", "quick-terminal.otalk", "diagnostics.otalk", "session.otalk"],
+    "calculator",
     "pantry" => ["recipes.otalk"],
     "fieldbook" => ["survey.otalk"],
     "clatter",
@@ -70,7 +74,7 @@ standalone!(
         "lab.otalk", "lab-poses.otalk", "treats.otalk", "levels.otalk", "motion.otalk", "sound.otalk", "trail.otalk",
         "treasures.otalk", "assets/sir-samwise.png",
     ];
-    workspaces: "draw", "recorder", "tables", "compare", "databases", "fontbook", "paint",
+    workspaces: "activity","screenshot", "tracker", "diskusage", "rdp", "draw", "recorder", "tables", "compare", "databases", "fontbook", "paint",
 );
 
 fn checked_demo(id: &str, package: Package) -> Result<Package> {
@@ -86,10 +90,26 @@ pub fn matches_demo_base(id: &str, base: &Package) -> Result<bool> {
         return Ok(false);
     }
     let archived = match (id, base.manifest.version) {
+        ("fieldbook", 1) => package!(@from "../history/fieldbook-v1", "app.otalk", "survey.otalk", "checks.otalk", "spec.md"),
+        ("activity", 2) => package!(@from "../history/activity-v2", "app.otalk", "checks.otalk", "spec.md"),
+        ("tracker", 2) => package!(@from "../history/tracker-v2", "app.otalk", "checks.otalk", "spec.md"),
+        ("diskusage", 2) => package!(@from "../history/diskusage-v2", "app.otalk", "checks.otalk", "spec.md"),
+        ("screenshot", 2) => package!(@from "../history/screenshot-v2", "app.otalk", "checks.otalk", "spec.md"),
+        ("rdp", 1) => package!(@from "../history/rdp-v1", "app.otalk", "checks.otalk", "spec.md"),
         ("activity", 1) => package!(@from "../history/activity-v1", "app.otalk", "checks.otalk", "spec.md"),
         ("calculator", 1) => package!(@from "../history/calculator-v1", "app.otalk", "checks.otalk", "spec.md"),
         ("diskusage", 1) => package!(@from "../history/diskusage-v1", "app.otalk", "checks.otalk", "spec.md"),
+        ("compare", 1) => workspace!("../history/compare-v1"),
+        ("databases", 1) => workspace!("../history/databases-v1"),
+        ("draw", 1) => workspace!("../history/draw-v1"),
+        ("fontbook", 1) => workspace!("../history/fontbook-v1"),
+        ("paint", 1) => workspace!("../history/paint-v1"),
+        ("recorder", 1) => workspace!("../history/recorder-v1"),
+        ("tables", 1) => workspace!("../history/tables-v1"),
         ("rex", 1) => package!(@from "../history/rex-v1", "app.otalk", "checks.otalk", "spec.md",
+            "menus.otalk", "navigation.otalk", "panes.otalk", "status.otalk", "preferences.otalk", "commands.otalk",
+            "keys.otalk", "hosts.otalk", "themes.otalk", "quick-terminal.otalk", "diagnostics.otalk"),
+        ("rex", 2) => package!(@from "../history/rex-v2", "app.otalk", "checks.otalk", "spec.md",
             "menus.otalk", "navigation.otalk", "panes.otalk", "status.otalk", "preferences.otalk", "commands.otalk",
             "keys.otalk", "hosts.otalk", "themes.otalk", "quick-terminal.otalk", "diagnostics.otalk"),
         ("screenshot", 1) => package!(@from "../history/screenshot-v1", "app.otalk", "checks.otalk", "spec.md"),
@@ -117,8 +137,23 @@ pub fn layers() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
-pub fn demo_layers() -> [(&'static str, &'static str); 1] {
-    [("sam-trails", include_str!("../../../data/otalk/layers/sam-trails.otalk"))]
+pub fn demo_layers() -> [(&'static str, &'static str); 14] {
+    [
+        ("sam-trails", include_str!("../../../data/otalk/layers/sam-trails.otalk")),
+        ("activity-pulse", include_str!("../../../data/otalk/layers/activity-pulse.otalk")),
+        ("compare-focus", include_str!("../../../data/otalk/layers/compare-focus.otalk")),
+        ("database-workbench", include_str!("../../../data/otalk/layers/database-workbench.otalk")),
+        ("diskusage-monitor", include_str!("../../../data/otalk/layers/diskusage-monitor.otalk")),
+        ("draw-diagrams", include_str!("../../../data/otalk/layers/draw-diagrams.otalk")),
+        ("folder-inspection", include_str!("../../../data/otalk/layers/folder-inspection.otalk")),
+        ("font-proofs", include_str!("../../../data/otalk/layers/font-proofs.otalk")),
+        ("paint-presets", include_str!("../../../data/otalk/layers/paint-presets.otalk")),
+        ("rdp-viewer", include_str!("../../../data/otalk/layers/rdp-viewer.otalk")),
+        ("recorder-dialogue", include_str!("../../../data/otalk/layers/recorder-dialogue.otalk")),
+        ("rex-swatches", include_str!("../../../data/otalk/layers/rex-swatches.otalk")),
+        ("screenshot-copy", include_str!("../../../data/otalk/layers/screenshot-copy.otalk")),
+        ("tables-analysis", include_str!("../../../data/otalk/layers/tables-analysis.otalk")),
+    ]
 }
 
 /// Keep the first three Hours releases byte for byte. The original pilot

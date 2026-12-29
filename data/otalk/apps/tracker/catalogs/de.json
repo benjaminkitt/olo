@@ -1,3 +1,10 @@
 {
-  "folder.name": "Ordner"
+  "compact-nav.label": "Kompakte Navigation",
+  "count-selected.label": "Auswahl zählen",
+  "edit-inline.label": "Ort direkt bearbeiten",
+  "folder.name": "Ordner",
+  "keep-view.label": "Diese Ansicht beibehalten",
+  "layout-menu.label": "Anordnung",
+  "show-inspection.label": "Prüfwerkzeuge anzeigen",
+  "show-space.label": "Freien Speicherplatz anzeigen"
 }

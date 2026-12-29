@@ -12,12 +12,86 @@ check tables.display "Keep the display choice through resizing and reopening." {
     expect screen.text("sheet") == "values"
 }
 
-check tables.edit "Show the hint for the current display when there is room." {
-    resize(904, 596)
-    expect screen.has("Start a formula with =, as in =SUM(A1:A4).")
+check tables.edit "Switch inspectors without losing the formula display." {
     click("Formulas")
-    expect screen.has("Select a cell to see its result below.")
+    click("Format")
+    expect screen.has("font")
+    expect screen.has("numbers")
     resize(346, 220)
-    expect !screen.has("Select a cell to see its result below.")
+    click("Charts")
+    expect screen.text("sheet") == "charts"
+    expect screen.has("chart-settings")
+    expect !screen.has("font")
+    restart()
+    expect screen.checked("Charts")
+    click("Grid")
     expect screen.checked("Formulas")
+    expect screen.text("sheet") == "formulas"
+    click("History")
+    expect screen.has("steps")
+    click("Sheet")
+    expect screen.has("names")
+    expect !screen.has("steps")
+}
+
+check tables.layout "Keep editing space when tools are hidden." {
+    resize(1000, 660)
+    expect screen.has("tools")
+    click("on-right")
+    click("show-tools")
+    click("show-summary")
+    expect !screen.has("tools")
+    expect !screen.has("summary")
+    expect screen.has("cells")
+    restart()
+    expect screen.checked("on-right")
+    expect !screen.has("tools")
+    click("reset-layout")
+    expect !screen.checked("on-right")
+    expect screen.has("tools")
+    expect screen.has("summary")
+    resize(346, 220)
+    expect !screen.has("tools")
+    expect screen.has("sheets")
+}
+
+check tables.formulas "Choosing an aggregate brings the entry row back." {
+    click("show-entry")
+    expect !screen.has("formula")
+    click("use-average")
+    expect screen.has("formula")
+    expect screen.has("quick-average")
+    click("suggest")
+    expect !screen.has("hints")
+    click("colors")
+    restart()
+    expect screen.has("quick-average")
+    expect !screen.checked("colors")
+    click("reset-layout")
+    expect screen.has("quick-sum")
+    expect screen.has("hints")
+}
+
+check tables.data "Offer only the controls for the selected task." {
+    click("Data")
+    expect screen.has("filter")
+    expect screen.has("sort")
+    click("Rules")
+    expect screen.has("validation")
+    expect !screen.has("filter")
+    click("Find")
+    expect screen.has("search")
+    click("Pivot")
+    expect screen.has("groups")
+    expect !screen.has("search")
+    expect screen.count("cells") == 1
+}
+
+check tables.print "Page setup keeps the sheet beside its preview settings." {
+    click("Page")
+    expect screen.has("page-area")
+    expect screen.has("page-headers")
+    click("Grid")
+    expect !screen.has("page-area")
+    expect screen.has("cells")
 }

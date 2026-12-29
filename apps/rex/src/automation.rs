@@ -453,7 +453,7 @@ async fn current_folder(hub: &RexHub, pin: &Source, session: &SessionView) -> Op
     process.into_iter().chain(std::iter::once(cached)).find(|p| p.starts_with('/') && !p.ends_with(" (deleted)") && !p.contains('\0'))
 }
 
-async fn approve(command: &str, host: &Host, folder: Option<&str>, permit: &Permit) -> Result<(), String> {
+async fn approve(parent: olo_kit::WindowId, command: &str, host: &Host, folder: Option<&str>, permit: &Permit) -> Result<(), String> {
     if command.trim().is_empty() || command.contains('\0') {
         return Err("Supply a command line.".into());
     }
@@ -461,7 +461,7 @@ async fn approve(command: &str, host: &Host, folder: Option<&str>, permit: &Perm
     let message = format!("Run this command on {:?} ({:?})?\nFolder: {directory:?}\nCommand: {command:?}", host.name, host.id);
     let (send, receive) = tokio::sync::oneshot::channel();
     let choice = std::sync::Mutex::new(Some(send));
-    let alert = widgets::alert::open_protected_alert("Run Command", "warning", &message, &["Run", "Cancel"], move |button| {
+    let alert = widgets::alert::open_protected_alert_over(parent, "Run Command", "warning", &message, &["Run", "Cancel"], move |button| {
         if let Some(reply) = choice.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = reply.send(button == Some(0));
         }
@@ -507,7 +507,7 @@ async fn create(
         };
         if let Some(line) = &command {
             permit.waiting()?;
-            approve(line, host, folder.as_deref(), &permit).await?;
+            approve(workspace.handle.id(), line, host, folder.as_deref(), &permit).await?;
         }
         if !workspace.handle.is_open() || !pin.current(&hub.state.lock().unwrap_or_else(|e| e.into_inner())) {
             return Err("The window or host changed.".into());

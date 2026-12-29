@@ -214,6 +214,10 @@ struct FloatWindow {
 
 impl FloatWindow {
     fn open(server: &TestServer, title: &str, app_id: &str, w: i32, h: i32) -> Self {
+        Self::opening(server, title, app_id, w, h, |_, _| {})
+    }
+
+    fn opening(server: &TestServer, title: &str, app_id: &str, w: i32, h: i32, before_draw: impl FnOnce(&mut EventQueue<ClientState>, &mut ClientState)) -> Self {
         let stream = UnixStream::connect(&server.wayland).expect("connect wayland");
         let conn = Connection::from_socket(stream).unwrap();
         let mut queue = conn.new_event_queue::<ClientState>();
@@ -237,6 +241,7 @@ impl FloatWindow {
         });
         surface.commit();
         headless::pump_until(server.deadline, &mut queue, &mut app, "window configure", |app| app.configured);
+        before_draw(&mut queue, &mut app);
         let dir = server.dir.path().to_owned();
         let (file, pool, buffer) = make_buffer(&dir, w, h, &shm, &qh);
         surface.attach(Some(&buffer), 0, 0);
@@ -259,19 +264,23 @@ impl FloatWindow {
         let _ = self.queue.dispatch_pending(&mut self.app);
         if let Some((cw, ch)) = self.app.commit_size.take() {
             let (w, h) = if cw > 0 && ch > 0 { (cw, ch) } else { self.default_size };
-            if (w, h) != self.current_size {
-                let qh = self.queue.handle();
-                let (file, pool, buffer) = make_buffer(&self.dir, w, h, self.app.shm.as_ref().unwrap(), &qh);
-                self._file = file;
-                self._pool = pool;
-                self.buffer = buffer;
-                self.current_size = (w, h);
-            }
-            self.surface.attach(Some(&self.buffer), 0, 0);
-            self.surface.commit();
-            let _ = self.queue.flush();
+            self.draw(w, h);
         }
         let _ = &self.conn;
+    }
+
+    fn draw(&mut self, w: i32, h: i32) {
+        if (w, h) != self.current_size {
+            let qh = self.queue.handle();
+            let (file, pool, buffer) = make_buffer(&self.dir, w, h, self.app.shm.as_ref().unwrap(), &qh);
+            self._file = file;
+            self._pool = pool;
+            self.buffer = buffer;
+            self.current_size = (w, h);
+        }
+        self.surface.attach(Some(&self.buffer), 0, 0);
+        self.surface.commit();
+        self.queue.flush().unwrap();
     }
 }
 
@@ -634,6 +643,51 @@ fn deskbar_reaches_the_last_pixel_without_losing_a_row() {
 }
 
 #[test]
+fn deskbar_reconnecting_before_the_first_buffer_preserves_the_window_size() {
+    let server = TestServer::with_screens("2560x1600", &[]);
+    let mut bar = None;
+    let _calc = FloatWindow::opening(&server, "DeskCalc", "olo.test.calc", 392, 333, |queue, app| {
+        bar = Some(FakeLayer::open(&server, Anchor::Top | Anchor::Left, 0, 172, 200));
+        queue.roundtrip(app).unwrap();
+        assert_ne!(app.commit_size, Some((1, 1)), "the compositor shrank DeskCalc before its first buffer");
+    });
+    let frame = find_win(&server, "DeskCalc").frame.unwrap();
+    assert_eq!((frame.width, frame.height), (402, 364));
+    assert!(frame.x >= 176);
+}
+
+#[test]
+fn expanding_a_review_window_stops_at_the_actual_deskbar() {
+    let server = TestServer::with_screens("2560x1600", &[]);
+    let mut bar = FakeLayer::open(&server, Anchor::Top | Anchor::Right, 0, 172, 158);
+    let mut review = FloatWindow::open(&server, "Review", "olo.test.review", 480, 320);
+    let win = find_win(&server, "Review");
+    let place = |x, y| server.place(win.id, Frame { x, y, ..find_win(&server, "Review").frame.unwrap() });
+    let frame = || find_win(&server, "Review").frame.unwrap();
+
+    // OTalk's agent chooser widens a small prompt without a resize request.
+    place(602, 12);
+    review.draw(840, 560);
+    review.queue.roundtrip(&mut review.app).unwrap();
+    let expanded = frame();
+    assert_eq!((expanded.width, expanded.height, expanded.y), (850, 591, 12));
+    assert!(expanded.x + expanded.width <= server.usable_area().width, "{expanded:?}");
+
+    // Below the corner, the same column is free.
+    place(410, 180);
+    review.draw(850, 560);
+    review.queue.roundtrip(&mut review.app).unwrap();
+    assert_eq!((frame().x, frame().y), (410, 180));
+
+    // Growing down into the left corner shifts the window right.
+    bar.set_place(Anchor::Bottom | Anchor::Left, 0, 172, 158);
+    place(12, 12);
+    review.draw(850, 690);
+    review.queue.roundtrip(&mut review.app).unwrap();
+    assert_eq!((frame().x, frame().y), (server.usable_area().x, 12));
+}
+
+#[test]
 fn moving_deskbar_clears_covered_floating_windows_and_leaves_untouched_alone() {
     let server = TestServer::with_screens("2560x1600", &[]);
     let mut deskbar = FakeLayer::open(&server, Anchor::Top | Anchor::Right, 0, 172, 200);
@@ -806,6 +860,7 @@ fn deskbar_restart_at_same_spot_leaves_covered_window_alone() {
     let server = TestServer::with_screens("2560x1600", &[]);
     let deskbar = FakeLayer::open(&server, Anchor::Top | Anchor::Right, 0, 172, 200);
     let mut win = FloatWindow::open(&server, "UnderBar", "olo.test.under", 440, 320);
+    let mut hidden = FloatWindow::open(&server, "Tab", "olo.test.tab", 140, 220);
 
     let id = wait_until(&server, &mut [&mut win], "mapped", |s| s.list_windows().into_iter().find(|w| w.title == "UnderBar" && w.frame.is_some()).map(|w| w.id));
     wait_until(&server, &mut [&mut win], "TopRight active", |s| (s.usable_area().width == 1104).then_some(()));
@@ -822,11 +877,16 @@ fn deskbar_restart_at_same_spot_leaves_covered_window_alone() {
     // Deskbar exits / destroys its layer surface (as on restart or crash), then returns at Top Right.
     deskbar.destroy();
     wait_until(&server, &mut [&mut win], "Deskbar layer gone", |s| (s.usable_area().width == 1280).then_some(()));
+    let tab = find_win(&server, "Tab");
+    server.place(tab.id, Frame { x: 1120, y: 32, ..tab.frame.unwrap() });
+    wait_until(&server, &mut [&mut hidden], "tab where Deskbar will return", |s| (find_win(s, "Tab").tab_frame?.x >= 1108).then_some(()));
 
     let _deskbar_restarted = FakeLayer::open(&server, Anchor::Top | Anchor::Right, 0, 172, 200);
     wait_until(&server, &mut [&mut win], "Deskbar layer back at TopRight", |s| (s.usable_area().width == 1104).then_some(()));
 
     assert_eq!(find_win(&server, "UnderBar").frame.unwrap(), before, "Deskbar restarting at the same spot must not move a window placed under it");
+    let tab = find_win(&server, "Tab").tab_frame.unwrap();
+    assert!(tab.x + tab.width <= server.usable_area().width, "Deskbar hid the entire tab: {tab:?}");
 }
 
 fn with_server(size: &str, check: impl FnOnce(&TestServer)) {

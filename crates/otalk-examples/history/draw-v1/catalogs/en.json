@@ -1,0 +1,12 @@
+{
+  "drawing.name": "Drawing",
+  "snap.label": "Snap to grid",
+  "tool.name": "Drawing tool",
+  "tool.options.0": "Select",
+  "tool.options.1": "Rectangle",
+  "tool.options.2": "Ellipse",
+  "tool.options.3": "Diamond",
+  "tool.options.4": "Line",
+  "tool.options.5": "Arrow",
+  "tool.options.6": "Text"
+}

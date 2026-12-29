@@ -1,5 +1,13 @@
 {
   "view.label": "View",
+  "session-color.label": "Session Color…",
+  "session-wait.content": "Choose a session to change its window color.",
+  "session-cancel.label": "Cancel",
+  "session-heading.content": "Session Color",
+  "session-wheel.name": "Session hue and saturation",
+  "session-rgb.name": "Session RGB channels",
+  "session-reset.label": "Reset",
+  "session-done.label": "Done",
   "tabs.label": "Tabs",
   "tabs-below.label": "Tabs Below",
   "status.label": "Status",

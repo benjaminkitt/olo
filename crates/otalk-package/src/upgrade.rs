@@ -21,8 +21,10 @@ fn text(bytes: Option<&Vec<u8>>) -> Option<String> {
 fn merge_text(name: &str, before: &[u8], local: &[u8], incoming: &[u8]) -> Result<Option<Vec<u8>>> {
     if name == "spec.md" {
         let local = str::from_utf8(local)?;
+        let before = str::from_utf8(before)?;
+        let incoming = str::from_utf8(incoming)?;
         let parsed = Spec::read_with_ranges(local);
-        let result = otalk_spec::merge(&Spec::read(str::from_utf8(before)?), parsed.spec(), &Spec::read(str::from_utf8(incoming)?));
+        let result = otalk_spec::merge(&Spec::read(before), parsed.spec(), &Spec::read(incoming));
         if result.conflicts.is_empty() {
             // Keep local spacing, line endings and untouched rules when a
             // release changes the wording of another rule. Source ranges
@@ -49,7 +51,13 @@ fn merge_text(name: &str, before: &[u8], local: &[u8], incoming: &[u8]) -> Resul
             // A new heading, moved rule or changed structure can require
             // the complete writer. Always check the parsed result.
             if Spec::read(&text) != result.merged {
-                text = result.merged.write();
+                // If the release added a rule, its own spacing and group
+                // breaks are more faithful than the canonical writer.
+                // Preserve any local blank lines around the document.
+                let head = &local[..local.len() - local.trim_start().len()];
+                let tail = &local[local.trim_end().len()..];
+                let spaced = format!("{head}{}{tail}", incoming.trim());
+                text = if Spec::read(&spaced) == result.merged { spaced } else { format!("{head}{}{tail}", result.merged.write().trim()) };
             }
             return Ok(Some(text.into_bytes()));
         }
@@ -130,6 +138,14 @@ pub(crate) fn merge(old: &Package, mut draft: Draft, mut incoming: Package, choi
     for layer in &mut draft.layers {
         if draft.disabled.contains(&layer.info.id) {
             continue;
+        }
+        // An author can try an older layer with the incoming release.
+        // Only this proposal changes. The normal checks still decide
+        // whether the new combination can run.
+        if matches!(choices.get(&format!("test/{}", layer.info.id)), Some(Choice::Take)) && layer.info.base[1] < incoming.manifest.version {
+            let mut info = layer.info.clone();
+            info.base[1] = incoming.manifest.version;
+            *layer = layer.with_header(info)?;
         }
         let mut retained = vec![];
         for edit in &layer.edits {

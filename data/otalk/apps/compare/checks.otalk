@@ -22,3 +22,70 @@ check compare.selection "Recover from a saved mode the window cannot display." {
     expect screen.text("comparison") == "folders"
     expect !screen.checked("Files")
 }
+
+check compare.views "Choose text and image views in a narrow window." {
+    click("Unified")
+    expect screen.text("comparison") == "unified"
+    click("Edit")
+    expect screen.text("comparison") == "edit"
+    click("Merge")
+    expect screen.text("comparison") == "merge"
+    resize(346, 220)
+    click("Images")
+    click("Reveal")
+    expect screen.text("comparison") == "reveal"
+    click("Overlay")
+    expect screen.text("comparison") == "overlay"
+    click("Blink")
+    expect screen.text("comparison") == "blink"
+    click("Difference")
+    restart()
+    expect screen.checked("Images")
+    expect screen.text("comparison") == "difference"
+}
+
+check compare.layout "Choose an arrangement and keep it when changing views." {
+    click("next-view")
+    expect screen.text("comparison") == "edit"
+    expect screen.has("paired-editors")
+    click("stack")
+    expect screen.has("stacked-editors")
+    expect !screen.has("paired-editors")
+    resize(356, 251)
+    expect !screen.has("navigation")
+    expect screen.has("sources")
+    resize(960, 616)
+    expect screen.has("navigation")
+    click("Merge")
+    click("result-first")
+    expect screen.has("merge-actions")
+    expect screen.has("merge-result")
+    click("Images")
+    expect screen.has("stacked-images")
+    click("next-view")
+    expect screen.text("comparison") == "reveal"
+    restart()
+    expect screen.checked("stack")
+    click("reset-layout")
+    expect !screen.checked("stack")
+    expect !screen.checked("result-first")
+}
+
+check compare.controls "Remove and restore optional controls around the document." {
+    click("show-tools")
+    click("show-sources")
+    click("show-navigation")
+    expect !screen.has("comparison-tools")
+    expect !screen.has("sources")
+    expect !screen.has("navigation")
+    click("Folders")
+    resize(346, 220)
+    expect screen.count("comparison-area") == 1
+    restart()
+    expect !screen.checked("show-navigation")
+    click("reset-layout")
+    expect screen.has("comparison-tools")
+    expect screen.has("sources")
+    expect screen.has("navigation")
+    expect screen.text("comparison") == "folders"
+}

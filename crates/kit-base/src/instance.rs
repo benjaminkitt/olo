@@ -62,9 +62,19 @@ pub(crate) fn socket_path(app_id: &str) -> PathBuf {
 }
 
 fn socket_on(app_id: &str, display: &str) -> PathBuf {
-    let rt = olo_xdg::runtime_dir();
+    socket_in(&olo_xdg::runtime_dir(), app_id, display)
+}
+
+fn socket_in(rt: &std::path::Path, app_id: &str, display: &str) -> PathBuf {
     let display = if display.is_empty() { "wayland-0" } else { display };
-    rt.join(format!("{app_id}-{display}.sock"))
+    let path = rt.join(format!("{app_id}-{display}.sock"));
+    if path.as_os_str().len() <= 107 {
+        return path;
+    }
+    // Keep existing launchers on their original paths. A long runtime
+    // directory still needs one distinct socket per app and display.
+    let key = blake3::hash(format!("{app_id}\0{display}").as_bytes());
+    rt.join(format!("i-{}.sock", &key.to_hex()[..24]))
 }
 
 /// Whether a program's first argument asks what it is or does, not for
@@ -360,6 +370,19 @@ mod tests {
 
     fn at(name: &str) -> PathBuf {
         socket_on(&format!("olo-test-{name}-{}", std::process::id()), "test")
+    }
+
+    #[test]
+    fn a_second_launch_can_reach_a_long_profile_name_on_its_own_display() {
+        let root = crate::test_dir::with_limit("launch-", 60);
+        let app = format!("olo.otalk.{}", "b".repeat(64));
+        let path = socket_in(root.path(), &app, "wayland-1");
+        let listening = Listener::bind(path.clone()).expect("open the launch socket");
+        let other = socket_in(root.path(), &app, "wayland-2");
+        assert!(!send(other, &[]));
+        let reading = std::thread::spawn(move || listening.wait().unwrap());
+        assert!(send(path, &["second".into()]));
+        assert_eq!(reading.join().unwrap().args, ["second"]);
     }
 
     /// A waiting service gets one empty open. A missing acknowledgement,

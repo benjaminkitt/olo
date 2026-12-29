@@ -1,0 +1,36 @@
+// @id workspace-reports
+view workspaceReports() for line rex.reports {
+    ReportBook() {
+        ReportPage("Versions", id: "reports-versions") {
+            ReportValue("Olo Rex Client", source: "client", id: "reports-client")
+            ReportValue("Rex server", source: "server", id: "reports-server")
+            ReportValue("Connection", source: "state", id: "reports-state")
+            ReportValue("Stop when empty", source: "exit_empty", id: "reports-exit-empty")
+            ReportValue("Managed device", source: "managed", id: "reports-managed")
+            ReportValue("Settings awaiting restart", source: "restart_count", id: "reports-restart-count")
+        }
+        ReportPage("API", id: "reports-api") {
+            ReportValue("Selected API", source: "api", id: "reports-selected")
+            ReportValue("Server minimum", source: "server_min", id: "reports-server-min")
+            ReportValue("Server maximum", source: "server_max", id: "reports-server-max")
+            ReportValue("Client minimum", source: "client_min", id: "reports-client-min")
+            ReportValue("Client maximum", source: "client_max", id: "reports-client-max")
+        }
+        ReportPage("Workspace", id: "reports-workspace") {
+            ReportValue("Listed sessions", source: "listed_sessions", id: "reports-listed")
+            ReportValue("Loaded sessions", source: "sessions", id: "reports-sessions")
+            ReportValue("Active session revision", source: "session_revision", id: "reports-revision")
+            ReportValue("Tabs", source: "tabs", id: "reports-tabs")
+            ReportValue("Panes", source: "panes", id: "reports-panes")
+            ReportValue("Keyboard diagnostics", source: "warnings", id: "reports-warnings")
+        }
+        ReportPage("Routes", id: "reports-routes") {
+            ReportValue("Control connection resumed", source: "resumed", id: "reports-resumed")
+            ReportValue("Selected stream", source: "stream_state", id: "reports-stream")
+            ReportValue("Rows in last frame", source: "frame_rows", id: "reports-rows")
+            ReportValue("Image placements in last frame", source: "frame_images", id: "reports-images")
+            ReportValue("Terminal streams", source: "routes", id: "reports-streams")
+        }
+    }
+}
+// @end

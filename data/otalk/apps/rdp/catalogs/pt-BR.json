@@ -1,0 +1,20 @@
+{
+  "bar-top.label": "Barra de sessão no topo",
+  "display.name": "Área de trabalho remota",
+  "resolution-label.content.case.0": "Próxima conexão",
+  "resolution-label.content.case.1": "Resolução",
+  "resolution.name": "Resolução",
+  "resolution.options.0": "1280 × 800",
+  "resolution.options.1": "1600 × 900",
+  "resolution.options.2": "1920 × 1080",
+  "scale.name": "Escala",
+  "scale.options.0": "Ajustar à janela",
+  "scale.options.1": "Pixels reais",
+  "session-menu.label": "Sessão",
+  "show-size.label": "Mostrar tamanho da área de trabalho",
+  "show-tips.label": "Mostrar dicas de entrada",
+  "size-label.content.case.0": "Próxima",
+  "size-label.content.case.1": "Tamanho",
+  "view-only.label": "Somente visualização",
+  "viewer-mode.label": "Visualizador compacto"
+}

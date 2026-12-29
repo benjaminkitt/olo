@@ -43,6 +43,64 @@ fn check_path(path: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn update_path(path: &str) -> Result<Option<&str>> {
+    check_path(path)?;
+    ensure!(!path.starts_with("fixtures/"), "Choose a script, layer, catalog or spec.md for this update.");
+    Ok(layer_name(path))
+}
+
+/// Run repairs against a copy with no personal values. Keep the merged
+/// headers and assets, changing only the requested layer bodies.
+pub(crate) fn repair_update(live: &Draft, mut draft: Draft, edits: &[Edit]) -> Result<Draft> {
+    if edits.is_empty() {
+        return Ok(draft);
+    }
+    for edit in edits {
+        match edit {
+            Edit::Write { path, .. } | Edit::Replace { path, .. } => {
+                if let Some(id) = update_path(path)? {
+                    ensure!(!draft.disabled.contains(id) && draft.layers.iter().any(|l| l.info().id == id), "Choose an enabled, installed layer.");
+                } else {
+                    ensure!(draft.base.files.contains_key(path), "Choose a source file in this update.");
+                }
+            }
+            Edit::Check { .. } => {}
+            _ => bail!("An update can only write or replace source and edit checks."),
+        }
+    }
+    let mut isolated = draft.clone();
+    isolated.settings.clear();
+    for layer in &mut isolated.layers {
+        if !layer.info().settings.is_empty() {
+            *layer = layer.with_settings(BTreeMap::new())?;
+        }
+    }
+    let mut changes = Changes { base: draft.expected.clone().context("Install the app first.")?, ..Default::default() };
+    changes.extend(&isolated, edits)?;
+    let repaired = changes.apply(isolated)?;
+    ensure!(draft.layers.len() == repaired.layers.len(), "Keep the installed layers.");
+    for (layer, changed) in draft.layers.iter_mut().zip(repaired.layers) {
+        let mut header = layer.info().clone();
+        header.settings.clear();
+        // A full write can repeat the header returned by update_info,
+        // before test/ID widened its range. Keep the merger's range.
+        if changed.info().base != header.base {
+            let installed = live.layers.iter().find(|l| l.info().id == header.id).context("Choose an installed layer.")?;
+            header.base = installed.info().base;
+        }
+        ensure!(changed.info() == &header, "Keep the layer header. Use a test choice for an older layer.");
+        let (original, body) = layer.source().split_once('\n').context("Missing layer body.")?;
+        let (_, next) = changed.source().split_once('\n').context("Missing layer body.")?;
+        if next != body {
+            let mut replacement = Layer::parse(&format!("{original}\n{next}"))?;
+            replacement.assets.clone_from(&layer.assets);
+            *layer = replacement;
+        }
+    }
+    draft.base.files = repaired.base.files;
+    Ok(draft)
+}
+
 pub(crate) fn read(draft: &Draft, path: &str) -> Result<String> {
     if path == "manifest.json" {
         return Ok(serde_json::to_string_pretty(&draft.base.manifest)?);

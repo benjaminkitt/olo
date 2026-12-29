@@ -1897,3 +1897,78 @@ fn step() -> Int for line countUp { base() + count }
     assert_eq!(registry.status("meter")?.revision, live.revision);
     Ok(())
 }
+
+#[test]
+fn an_author_can_find_the_session_color_hook_without_scanning_terminal_history() -> anyhow::Result<()> {
+    let profile = tempfile::tempdir()?;
+    let registry = otalk_package::Registry::new(profile.path());
+    let receipt = otalk_tools::activate(&registry, &registry.propose(otalk_examples::demo("rex")?)?, "install")?;
+    let client = Client::new(profile.path());
+    let req = json!({"id":"color","app":"rex","version":1,"op":"outline","query":"swatches","base":receipt.revision});
+    let response = success(&client, req.clone());
+    assert_eq!(response.revision, Some(receipt.revision));
+    let found = &response.result;
+    assert_eq!(found["version"], 3);
+    let targets = found["targets"].as_array().unwrap();
+    let swatch = targets.iter().find(|t| t["target"] == "session-swatches").unwrap();
+    assert_eq!(swatch["path"], "session.otalk");
+    assert_eq!(swatch["operation"], "replace");
+    assert!(swatch["source"].as_str().unwrap().contains("SessionSwatch"));
+    assert!(found.get("history").is_none() && found.get("settings").is_none());
+    let mut changed = req;
+    changed["base"] = json!("older");
+    assert_eq!(call(&client, changed).error.unwrap().code, "conflict");
+    Ok(())
+}
+
+#[test]
+fn an_author_can_preview_the_session_preset_from_the_change_guide() -> anyhow::Result<()> {
+    let profile = tempfile::tempdir()?;
+    let registry = otalk_package::Registry::new(profile.path());
+    let live = otalk_tools::activate(&registry, &registry.propose(otalk_examples::demo("rex")?)?, "install")?;
+    let client = Client::new(profile.path());
+    let text = guide("change");
+    let layer = text.lines().skip_while(|l| !l.trim_start().starts_with("// @layer")).take_while(|l| l.starts_with("    ")).map(|l| &l[4..]).collect::<Vec<_>>().join("\n");
+    let mut draft = String::new();
+    for line in text.lines().map(str::trim).filter(|l| l.starts_with("{\"version\"")) {
+        let request: Value = serde_json::from_str(&line.replace("\"$source\"", &json!(layer).to_string()).replace("$base", &live.revision).replace("$draft", &draft))?;
+        match request["op"].as_str() {
+            Some("batch") => {
+                let made = success(&client, request).result;
+                assert_eq!(made["valid"], true, "{}", made["diagnostics"]);
+                draft = made["draft"].as_str().unwrap().to_owned();
+            }
+            Some("preview") => {
+                let tried = success(&client, request).result;
+                assert!(tried["after"]["view"].to_string().contains("#136d76"));
+                assert_eq!(registry.status("rex")?.revision, live.revision);
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    anyhow::bail!("Missing preset preview in the change guide.")
+}
+
+#[test]
+fn the_layout_menu_leads_to_a_working_remembered_choice_in_activity() -> anyhow::Result<()> {
+    let profile = tempfile::tempdir()?;
+    let registry = otalk_package::Registry::new(profile.path());
+    let live = otalk_tools::activate(&registry, &registry.propose(otalk_examples::demo("activity")?)?, "install")?;
+    let client = Client::new(profile.path());
+    let result = success(&client, json!({"version":1,"id":"layout","op":"outline","app":"activity","base":live.revision,"query":"Layout"})).result;
+    assert!(result["targets"].as_array().unwrap().iter().any(|t| t["target"] == "monitor-commands" && t["operation"] == "after" && t["inside"].as_str().is_some_and(|s| s.contains("Layout"))));
+    let guide = guide("layers");
+    let layer = guide.split_once("```otalk\n").unwrap().1.split_once("```").unwrap().0;
+    let made = success(
+        &client,
+        json!({"version":1,"id":"traffic","op":"batch","app":"activity","base":live.revision,
+        "edits":[{"edit":"write","path":"layers/traffic-first.otalk","text":layer}],
+        "expect":[{"rule":"activity.traffic","name":"Keep the traffic view after reopening.","assertion":"screen.has(\"traffic-first\")"}]}),
+    )
+    .result;
+    assert_eq!(made["valid"], true, "{}", made["diagnostics"]);
+    assert_eq!(made["summary"]["new_access"], json!([]));
+    assert_eq!(registry.status("activity")?.revision, live.revision);
+    Ok(())
+}

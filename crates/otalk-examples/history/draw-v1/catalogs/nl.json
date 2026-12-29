@@ -1,0 +1,12 @@
+{
+  "drawing.name": "Tekening",
+  "snap.label": "Uitlijnen op raster",
+  "tool.name": "Tekengereedschap",
+  "tool.options.0": "Selecteren",
+  "tool.options.1": "Rechthoek",
+  "tool.options.2": "Ellips",
+  "tool.options.3": "Ruit",
+  "tool.options.4": "Lijn",
+  "tool.options.5": "Pijl",
+  "tool.options.6": "Tekst"
+}

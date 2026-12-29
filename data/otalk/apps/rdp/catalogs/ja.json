@@ -1,0 +1,20 @@
+{
+  "bar-top.label": "セッションバーを上に表示",
+  "display.name": "リモートデスクトップ",
+  "resolution-label.content.case.0": "次回の接続",
+  "resolution-label.content.case.1": "解像度",
+  "resolution.name": "解像度",
+  "resolution.options.0": "1280 × 800",
+  "resolution.options.1": "1600 × 900",
+  "resolution.options.2": "1920 × 1080",
+  "scale.name": "表示倍率",
+  "scale.options.0": "ウインドウに合わせる",
+  "scale.options.1": "原寸大",
+  "session-menu.label": "セッション",
+  "show-size.label": "デスクトップのサイズを表示",
+  "show-tips.label": "サインインのヒントを表示",
+  "size-label.content.case.0": "次回",
+  "size-label.content.case.1": "サイズ",
+  "view-only.label": "表示のみ",
+  "viewer-mode.label": "コンパクト表示"
+}

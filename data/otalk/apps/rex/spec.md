@@ -12,7 +12,7 @@ Work in local and remote terminals. Each window keeps its own view of the worksp
 - Sessions lists hosts and tabs. Activity shows [program icons](activityPaneMap) beside pane names. On the map, a line under a pane means it’s minimized. {rex.navigator}
 - The cursor has [square](cursorRounded) corners and [moves immediately](cursorGlide). A bar or underline is [2](cursorThickness) pixels thick. {rex.panes}
 - The status line shows where the terminal is running, its folder and size, and the host services that are available. {rex.status}
-- Host Tools follows the selected host. Permissions groups its grants and device policy separately from local sound and notifications. {rex.hosts}
+- Host Tools follows the selected host. Account opens setup for a remote host. Permissions separates host settings from local sound and notifications. {rex.hosts}
 
 - Menus follow the current selection. Changing tabs updates the live tab list. {rex.menus}
 - The app supplies defaults. Your keyboard profile, Rex bindings and saved shortcuts can override them. {rex.keys}
@@ -20,4 +20,5 @@ Work in local and remote terminals. Each window keeps its own view of the worksp
 - Diagnostics shows host versions and routes. Developer mode adds server policy, sessions and frame counts. Reopen to refresh. {rex.reports}
 - Search by page, label or setting ID. Revert undoes edits since opening Preferences. Defaults resets the chosen scope. {rex.preferences}
 - In Theme Colors you can try a palette, swap colors and undo edits. Save and Delete ask for confirmation. {rex.colors}
+- View ▸ Session Color changes this session’s accent in every Rex window. Reset restores the desktop colors. {rex.accent}
 - Quick Terminal Settings controls placement, size and appearance. Set its desktop shortcut in Keyboard. Programs keep running while hidden. {rex.quick}

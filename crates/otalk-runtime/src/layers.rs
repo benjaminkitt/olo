@@ -59,7 +59,7 @@ impl Layers {
 
     pub fn call(&self, p: &Program, caller: Span, target: u32) -> Res<()> {
         let f = &p.funcs[target as usize];
-        if self.owner(caller) != self.owner(f.at) && (!f.captured.is_empty() || f.inputs.iter().any(|t| !p.types.can_be_kept(t))) {
+        if self.owner(caller) != self.owner(f.at) && !p.can_call_across_layers(target) {
             return stop("A function that captures state cannot cross a layer boundary.");
         }
         Ok(())

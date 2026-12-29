@@ -1,0 +1,8 @@
+{
+  "browser.name": "データベース",
+  "previous.label": "前の表示",
+  "view-mode.name": "表示",
+  "view-mode.options.0": "データ",
+  "view-mode.options.1": "スキーマ",
+  "view-mode.options.2": "クエリ"
+}

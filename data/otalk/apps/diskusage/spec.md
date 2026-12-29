@@ -7,3 +7,4 @@ Find what takes up space on a disk and collect items to remove. Sparse files cou
 
 ## Controls
 - Click a ring or open a folder from the list. Click the center or Up to go back. Volumes returns to the picker. {diskusage.explore}
+- Display chooses the rings, the list or both. Set the ring depth, show file counts, move the list first or use a compact Collector. {diskusage.display}

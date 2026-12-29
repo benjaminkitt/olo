@@ -272,6 +272,7 @@ pub(crate) fn list(registry: &Registry) -> Result<Value> {
 fn capabilities() -> Value {
     json!([
         "discover",
+        "outline",
         "requests",
         "reply",
         "guide",
@@ -322,6 +323,93 @@ impl<'a> Inspection<'a> {
         input.revision = self.draft.expected.clone().context("The app is not installed.")?;
         input.schemas = catalog.hashes(&self.program);
         Reviews::current(registry, self.app, &otalk_check::Inputs::new(&self.program, &input))
+    }
+
+    /// A small index for an edit. Skip the record schema, history, live
+    /// settings and proof reports that a full discovery request includes.
+    pub fn outline(&self, query: &str) -> Result<Value> {
+        ensure!(query.len() <= 160 && !query.chars().any(char::is_control), "Use up to 160 bytes of plain text to find an extension point.");
+        let query = query.trim().to_lowercase();
+        let terms: Vec<_> = query.split_whitespace().collect();
+        let matches = |text: &str| {
+            terms.is_empty() || {
+                let folded = text.to_lowercase();
+                terms.iter().all(|term| folded.contains(term))
+            }
+        };
+        let base = &self.draft.base;
+        let mut points = Vec::new();
+        let mut total = 0;
+        for (path, bytes) in &base.files {
+            if !path.ends_with(".otalk") || files::is_checks(path) {
+                continue;
+            }
+            let module = std::str::from_utf8(bytes)?;
+            // Anchors often name an insertion point after the last item
+            // in a menu. Make its enclosing caption searchable too.
+            let mut containers: Vec<(usize, &str)> = Vec::new();
+            for (i, line) in module.lines().enumerate() {
+                let code = line.trim();
+                if code.is_empty() {
+                    continue;
+                }
+                let indent = line.len() - line.trim_start().len();
+                while containers.last().is_some_and(|(col, _)| *col >= indent) {
+                    containers.pop();
+                }
+                let (op, id) = if let Some(id) = line.trim().strip_prefix("// @id ") {
+                    ("replace", id.trim())
+                } else if let Some(id) = line.trim().strip_prefix("// @anchor ") {
+                    ("after", id.trim())
+                } else {
+                    if code.ends_with('{') && !code.starts_with("//") {
+                        containers.push((indent, code));
+                    }
+                    continue;
+                };
+                let def = self.index.definition(id);
+                let body = def.and_then(|d| snippet(&self.effective, &d.at)).unwrap_or_default();
+                let context = if op == "after" { containers.last().map(|(_, code)| *code) } else { None };
+                if !matches(id) && !matches(body) && !matches(path) && !context.is_some_and(matches) {
+                    continue;
+                }
+                total += 1;
+                if points.len() == 32 {
+                    continue;
+                }
+                let mut point = json!({"target":id,"operation":op,"path":path,"line":i+1});
+                if let Some(code) = context {
+                    point["inside"] = json!(&code[..code.floor_char_boundary(240)]);
+                }
+                if let Some(d) = def {
+                    point["name"] = json!(d.name);
+                    if !terms.is_empty() && !body.is_empty() {
+                        point["source"] = json!(&body[..body.floor_char_boundary(560)]);
+                        if body.len() > 560 {
+                            point["truncated"] = true.into();
+                        }
+                    }
+                }
+                points.push(point);
+            }
+        }
+        let spec = Spec::read(&self.effective.spec);
+        let rules = spec
+            .lines()
+            .filter(|line| matches(&line.id) || matches(&line.words()))
+            .take(12)
+            .map(|line| json!({"id":line.id,"text":line.words().chars().take(240).collect::<String>()}))
+            .collect::<Vec<_>>();
+        let layers = self.draft.layers.iter().map(|layer| json!({"id":layer.info().id,"enabled":!self.draft.disabled.contains(&layer.info().id)})).collect::<Vec<_>>();
+        let checks = self
+            .index
+            .checks
+            .iter()
+            .filter(|check| matches(&check.rule) || matches(&check.name))
+            .take(8)
+            .map(|check| json!({"rule":check.rule,"name":check.name,"path":check.at.file,"line":check.at.start.line}))
+            .collect::<Vec<_>>();
+        Ok(json!({"app":self.app,"version":base.manifest.version,"layers":layers,"targets":points,"total_targets":total,"rules":rules,"checks":checks}))
     }
 
     pub fn discover(&self, registry: &Registry, catalog: &Catalog) -> Result<Value> {

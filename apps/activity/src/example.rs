@@ -74,11 +74,13 @@ impl Activity {
     }
 }
 
+/// CPU percentages are per core. These rows add up to 38% of four cores.
+/// Memory is in MiB, as in the sample system counters.
+pub const EXAMPLE_PROCESSES: [(&str, f64, u64); 8] =
+    [("Map Studio", 56., 1280), ("Sound Desk", 36., 960), ("Atlas", 24., 768), ("Photo Album", 16., 580), ("Sketch", 8., 448), ("Postbox", 8., 300), ("Calendar", 4., 192), ("Timer", 0., 80)];
+
 fn processes() -> Vec<Proc> {
-    // A process's 100% is one core. The four cores together show 38%.
-    let programs =
-        [("Map Studio", 56., 1280), ("Sound Desk", 36., 960), ("Atlas", 24., 768), ("Photo Album", 16., 580), ("Sketch", 8., 448), ("Postbox", 8., 300), ("Calendar", 4., 192), ("Timer", 0., 80)];
-    programs
+    EXAMPLE_PROCESSES
         .into_iter()
         .enumerate()
         .map(|(i, (name, cpu, memory))| Proc {
@@ -129,11 +131,13 @@ fn system() -> System {
     }
 }
 
-pub(super) fn populate(app: &mut Activity, cx: &mut Cx<Activity>) {
+type ExampleSource = (&'static str, &'static str, Unit, Hue, Group, f64);
+
+fn sources() -> &'static [ExampleSource] {
     use Group::{Cpus, Disks, Gpu, Main, Network, Sensors};
     use Hue::{Blue, Brown, Gray, Green, Orange, Pink, Purple, Red, Teal, Yellow};
     use Unit::{Bytes, Celsius, Count, Load, PerSecond, Percent, Rate, Watts};
-    let series = [
+    &[
         ("cpu", "CPU", Percent, Blue, Main, 38.),
         ("cpu-user", "User", Percent, Green, Main, 30.),
         ("cpu-system", "System", Percent, Red, Main, 8.),
@@ -165,8 +169,78 @@ pub(super) fn populate(app: &mut Activity, cx: &mut Cx<Activity>) {
         ("battery", "Charge", Percent, Green, Main, 78.),
         ("battery-power", "Battery power", Watts, Yellow, Main, 9.8),
         ("temperature", "Processor", Celsius, Orange, Sensors, 49.),
-    ];
-    let sources = series.iter().map(|&(key, name, unit, color, group, _)| Source { key: key.into(), name: name.into(), unit, color, group, max: (unit == Percent).then_some(100.) });
+    ]
+}
+
+/// One minute of fixed values. An update comparison can draw this sample
+/// without constructing an Activity view or opening a monitor.
+pub struct ExampleSeries {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub values: [f64; 61],
+    pub ceiling: f64,
+    unit: Unit,
+}
+
+impl ExampleSeries {
+    pub fn format(&self, value: f64) -> String {
+        self.unit.format(value)
+    }
+}
+
+pub fn example_series(key: &str) -> Option<&'static ExampleSeries> {
+    static SERIES: std::sync::OnceLock<Vec<ExampleSeries>> = std::sync::OnceLock::new();
+    SERIES
+        .get_or_init(|| {
+            sources()
+                .iter()
+                .map(|&(key, name, unit, _, _, last)| {
+                    let values = minute(key, unit, last);
+                    let ceiling = match unit {
+                        Unit::Percent => 100.,
+                        Unit::Bytes => 8192. * MIB as f64,
+                        _ => values.iter().copied().fold(1., f64::max) * 1.12,
+                    };
+                    ExampleSeries { key, name, values, ceiling, unit }
+                })
+                .collect()
+        })
+        .iter()
+        .find(|s| s.key == key)
+}
+
+fn minute(key: &str, unit: Unit, last: f64) -> [f64; 61] {
+    use Unit::{Bytes, Celsius, Count, Percent, Rate};
+    let mut value = last;
+    let mut seed = match key {
+        "disk-read" | "disk:sda:read" => 7,
+        "disk-write" | "disk:sda:write" => 9,
+        "net-rx" | "net:wlan0:rx" => 11,
+        "net-tx" | "net:wlan0:tx" => 13,
+        "cpu" | "cpu0" | "cpu1" | "cpu2" | "cpu3" | "cpu-system" | "cpu-user" => 2,
+        _ => key.bytes().map(u32::from).sum::<u32>(),
+    };
+    let mut levels = [last; 61];
+    for ago in 1..=60 {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let delta = f64::from(seed >> 16) / 65535. - 0.5;
+        let change = match unit {
+            Count => 0.,
+            Bytes | Celsius => 0.025,
+            Rate => 0.85,
+            _ if key == "battery" => 0.,
+            _ => 0.28,
+        };
+        value += last * change * delta + (last - value) * 0.16;
+        value = value.clamp(0., if unit == Percent { 100. } else { f64::MAX });
+        levels[60 - ago] = value;
+    }
+    levels
+}
+
+pub(super) fn populate(app: &mut Activity, cx: &mut Cx<Activity>) {
+    let series = sources();
+    let sources = series.iter().map(|&(key, name, unit, color, group, _)| Source { key: key.into(), name: name.into(), unit, color, group, max: (unit == Unit::Percent).then_some(100.) });
     app.take_sources(sources.collect(), false);
     app.supervisor.running = true;
     let connections =
@@ -176,30 +250,11 @@ pub(super) fn populate(app: &mut Activity, cx: &mut Cx<Activity>) {
     app.settings.smooth = false;
     let now = app.t();
     app.last = Some(now);
-    for (history, (key, _, unit, _, _, last)) in app.history.iter_mut().zip(series) {
-        let mut value = last;
-        let mut seed = match key {
-            "disk-read" | "disk:sda:read" => 7,
-            "disk-write" | "disk:sda:write" => 9,
-            "net-rx" | "net:wlan0:rx" => 11,
-            "net-tx" | "net:wlan0:tx" => 13,
-            "cpu" | "cpu0" | "cpu1" | "cpu2" | "cpu3" | "cpu-system" | "cpu-user" => 2,
-            _ => key.bytes().map(u32::from).sum::<u32>(),
-        };
+    for (history, &(key, ..)) in app.history.iter_mut().zip(series) {
+        let Some(series) = example_series(key) else { continue };
         let history = std::rc::Rc::make_mut(history);
-        for ago in 1..=60 {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let delta = f64::from(seed >> 16) / 65535. - 0.5;
-            let change = match unit {
-                Count => 0.,
-                Bytes | Celsius => 0.025,
-                Rate => 0.85,
-                _ if key == "battery" => 0.,
-                _ => 0.28,
-            };
-            value += last * change * delta + (last - value) * 0.16;
-            value = value.clamp(0., if unit == Percent { 100. } else { f64::MAX });
-            history.push_front((now - f64::from(ago), value));
+        for (ago, &value) in series.values.iter().rev().enumerate().skip(1) {
+            history.push_front((now - ago as f64, value));
         }
     }
     app.message(

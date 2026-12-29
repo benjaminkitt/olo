@@ -1,0 +1,95 @@
+//! Try both versions inside the review. Each side gets its own sandbox,
+//! example records and controls. Neither side can open a real document.
+
+use super::*;
+use crate::EmbeddedPreview;
+
+struct Side {
+    pane: EmbeddedPreview,
+    visible: bool,
+}
+
+pub(super) struct Comparison {
+    sides: [Side; 2],
+    selected: usize,
+    epoch: u64,
+}
+
+impl Comparison {
+    pub(super) fn new(desktops: [Desktop; 2], epoch: u64, cx: &mut Cx<Updater>) -> Self {
+        let sides = desktops.map(|desktop| {
+            let pane = desktop.embed(
+                move |window: &mut Updater, result, cx| {
+                    if epoch != window.epoch {
+                        return;
+                    }
+                    if let Err(error) = result {
+                        window.error = true;
+                        window.status = error.clone();
+                    }
+                    cx.invalidate();
+                },
+                cx,
+            );
+            Side { pane, visible: false }
+        });
+        Self { sides, selected: 1, epoch }
+    }
+
+    pub(super) fn select(&mut self, index: usize) {
+        if index < self.sides.len() {
+            self.selected = index;
+        }
+    }
+
+    pub(super) fn present(&mut self, index: usize, cx: &mut Cx<Updater>) -> Result<(), String> {
+        let side = &mut self.sides[index];
+        if !side.visible
+            && let Some(result) = side.pane.present(cx)
+        {
+            result?;
+            side.visible = true;
+        }
+        Ok(())
+    }
+
+    pub(super) fn body(&self, cx: &mut Cx<Updater>) -> Element {
+        let single = f32::from(cx.viewport_size().width) < 740.;
+        let labels = ["Current version", "Proposed version"];
+        let mut area = div().flex_1().min_w_0().min_h_0().flex().gap(px(m::SPACING));
+        for (index, side) in self.sides.iter().enumerate() {
+            if single && index != self.selected {
+                continue;
+            }
+            let mut slot = div().flex_1().min_w_0().min_h_0().flex().flex_col().gap(px(m::TIGHT));
+            if single {
+                let field = MenuField::new("preview-side", labels.into_iter().map(olo_kit::words::of).collect(), self.selected).name("Version").on_change(cx.msg_with(|i: &usize| Msg::ShowSide(*i)));
+                slot = slot.child(field)
+            } else {
+                slot = slot.child(StringView::new(labels[index]).bold(true).height(m::LABEL_ROW));
+            }
+            if side.visible {
+                slot = slot.child(side.pane.body());
+            } else {
+                slot = slot.child(side.pane.preparing(None));
+                if side.pane.ready(cx) {
+                    let epoch = self.epoch;
+                    let to = cx.messenger();
+                    cx.after_flush(move |_| {
+                        to.send(Msg::ShowPreview(epoch, index));
+                    });
+                }
+            }
+            area = area.child(slot);
+        }
+        let close = Button::new("Stop Comparing").on_click(cx.msg_with(|_| Msg::Compare));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(m::SPACING))
+            .p(px(m::WINDOW_INSET))
+            .child(area)
+            .child(div().flex().flex_shrink_0().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(StringView::new("The comparison uses example data.").wrap(true))).child(close))
+    }
+}

@@ -1,0 +1,16 @@
+{
+  "actions.label": "顯示程序操作",
+  "all-readings.label": "所有讀數",
+  "browser.name": "活動",
+  "busiest.label": "顯示最忙碌的程序",
+  "captions.label": "顯示說明",
+  "compute.label": "CPU 和記憶體",
+  "cores.label": "顯示 CPU 核心",
+  "defaults.label": "重設佈局",
+  "filters.label": "顯示程序篩選器",
+  "io.label": "網路和磁碟機",
+  "layout-menu.label": "佈局",
+  "legends.label": "顯示圖例",
+  "navigation.label": "顯示導覽",
+  "show-pulse.label": "網路和 CPU 圖表"
+}

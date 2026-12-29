@@ -512,10 +512,14 @@ fn sync_selection(state: &mut olo_kit::list::ListState, selected: &mut Vec<Id>, 
 /// A cell's text, and for a tree's first column how deep it is and
 /// whether it has a triangle (open or not).
 fn cell_text(app: &Activity, r: RowRef, column: usize) -> (String, Option<(u16, Option<bool>)>) {
-    let Some(pr) = app.processes.get(r.index) else { return (String::new(), None) };
+    let Some(pr) = app.processes.get(r.index) else {
+        return (String::new(), None);
+    };
     let unknown = || "—".to_owned();
     let text = match column {
-        0 if app.settings.tree => return (pr.name.clone(), Some((r.depth, r.children.then(|| !app.collapsed.contains(&pr.id()))))),
+        0 if app.settings.tree => {
+            return (pr.name.clone(), Some((r.depth, r.children.then(|| !app.collapsed.contains(&pr.id())))));
+        }
         0 => pr.name.clone(),
         1 => pr.pid.to_string(),
         2 => pr.user.clone(),
@@ -599,7 +603,9 @@ fn list(app: &mut Activity, rows: Rc<Rows>, cx: &mut Cx<Activity>) -> Element {
     let (key_rows, columns_n) = (rows.clone(), columns.len());
     let (names, select_rows, press_rows, open_rows, menu_rows) = (rows.clone(), rows.clone(), rows.clone(), rows.clone(), rows.clone());
     let list = ColumnListView::new(cx, "activity-processes", &app.list, columns, rows.refs.len(), move |app: &Activity, cell, g| {
-        let Some(&r) = cell_rows.refs.get(cell.row) else { return };
+        let Some(&r) = cell_rows.refs.get(cell.row) else {
+            return;
+        };
         let (text, tree) = cell_text(app, r, cell.column);
         if let Some((depth, open)) = tree {
             let x = cell.bounds.left() + px(m::CELL_INSET - 4.0 + depth as f32 * INDENT);
@@ -648,7 +654,9 @@ fn list(app: &mut Activity, rows: Rc<Rows>, cx: &mut Cx<Activity>) -> Element {
     // A press on a tree row's triangle opens or closes it.
     .on_press(cx.asks(move |a: &mut Activity, &(row, at): &(usize, Point<Pixels>), cx| {
         let hit = a.settings.tree && press_rows.refs.get(row).is_some_and(|r| r.children) && triangles.borrow().get(&row).is_some_and(|b| b.contains(&at));
-        let Some(&id) = press_rows.ids.get(row).filter(|_| hit) else { return false };
+        let Some(&id) = press_rows.ids.get(row).filter(|_| hit) else {
+            return false;
+        };
         if !a.collapsed.remove(&id) {
             a.collapsed.insert(id);
         }
@@ -662,7 +670,9 @@ fn list(app: &mut Activity, rows: Rc<Rows>, cx: &mut Cx<Activity>) -> Element {
         }
     }))
     .on_context(cx.listener(move |a: &mut Activity, &(row, at): &(usize, Point<Pixels>), cx| {
-        let Some(&id) = menu_rows.ids.get(row) else { return };
+        let Some(&id) = menu_rows.ids.get(row) else {
+            return;
+        };
         // On a chosen row: for every one chosen; else that row, chosen.
         if !a.selected.contains(&id) {
             a.selected = vec![id];
@@ -680,9 +690,18 @@ fn list(app: &mut Activity, rows: Rc<Rows>, cx: &mut Cx<Activity>) -> Element {
 }
 
 pub fn view(app: &mut Activity, width: f32, cx: &mut Cx<Activity>) -> Element {
-    // The search, its filters and Tree, over the list.
+    let tree = app.browser.as_ref().and_then(|b| b.tree.clone());
+    let layout = tree.as_deref();
+    let parts = |group: &str, defaults: &'static [&'static str]| -> Vec<&str> {
+        match layout {
+            Some(root) => root.find(group).into_iter().flat_map(|p| p.children.iter().map(|c| c.kind.as_str())).collect(),
+            None => defaults.to_vec(),
+        }
+    };
+    let order = parts("ProcessTools", &["ProcessSearch", "ProcessFilters", "ProcessTree"]);
+    let buttons = parts("ProcessActions", &["InspectProcess", "QuitProcess", "ForceQuitProcess"]);
     let facets = facets_now(app, cx);
-    let tree_w = 64.0;
+    let tree_w = if order.contains(&"ProcessTree") { 64.0 } else { 0. };
     let bar_w = FilterBar::width(&app.settings.search, &facets) + m::SPACING + 40.0;
     let one_row = width - bar_w - tree_w - 2.0 * m::SPACING >= 220.0;
     // In a short tile leave room for the rows. The search field offers
@@ -702,17 +721,23 @@ pub fn view(app: &mut Activity, width: f32, cx: &mut Cx<Activity>) -> Element {
             a.store();
             cx.invalidate();
         })));
-    let search = div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(&app.search));
-    let controls = if one_row {
-        search.child(filters.max_width(bar_w)).child(tree)
-    } else if short {
-        search.child(tree)
-    } else {
-        // Under the search, its first menu's text over the list's first
-        // column's (inside the list's two lines of frame), as Logs has it.
-        let indent = olo_kit::search::list_indent(cx);
-        div().flex().flex_col().gap(px(m::SPACING)).child(search.child(tree)).child(div().pl(px(indent)).child(filters.max_width(width - indent)))
-    };
+    let mut filters = Some(filters);
+    let mut tree = Some(tree);
+    let mut row = div().flex().flex_row().items_center().gap(px(m::SPACING));
+    let mut below = None;
+    for part in order {
+        match part {
+            "ProcessSearch" => row = row.child(div().flex_1().min_w_0().child(&app.search)),
+            "ProcessTree" => row = row.children(tree.take()),
+            "ProcessFilters" if one_row => row = row.children(filters.take().map(|f| f.max_width(bar_w))),
+            "ProcessFilters" if !short || layout.is_some_and(|p| p.find("ProcessSearch").is_none()) => {
+                let indent = olo_kit::search::list_indent(cx);
+                below = filters.take().map(|f| div().pl(px(indent)).child(f.max_width((width - indent).max(1.))));
+            }
+            _ => {}
+        }
+    }
+    let controls = div().flex().flex_col().gap(px(m::SPACING)).child(row).children(below);
 
     // Drop filtered selections before building the actions below the list.
     let rows = rows_now(app, cx);
@@ -728,24 +753,74 @@ pub fn view(app: &mut Activity, width: f32, cx: &mut Cx<Activity>) -> Element {
     .into();
     // The buttons act on every process chosen (Inspect on the first).
     let bw = 96.0;
-    let actions = [("Inspect", "inspect"), ("Quit", "quit"), ("Force Quit…", "force-quit")];
-    let buttons_w = actions.iter().map(|(label, _)| button_width(label, false).max(bw)).sum::<f32>() + 2.0 * m::SPACING;
+    let actions = buttons
+        .iter()
+        .filter_map(|&kind| {
+            Some(match kind {
+                "InspectProcess" => ("Inspect", "inspect"),
+                "QuitProcess" => ("Quit", "quit"),
+                "ForceQuitProcess" => ("Force Quit…", "force-quit"),
+                _ => return None,
+            })
+        })
+        .collect::<Vec<_>>();
+    let buttons_w = actions.iter().map(|(label, _)| button_width(label, false).max(bw)).sum::<f32>() + actions.len().saturating_sub(1) as f32 * m::SPACING;
     let summary_w = f32::from(style::text_width(summary.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
     let beside = summary_w + m::SPACING + buttons_w <= width;
-    let summary = StringView::new(summary);
-    let mut foot =
-        if beside { div().flex().flex_row().items_center().justify_between().gap(px(m::SPACING)).child(summary) } else { div().flex().flex_col().gap(px(m::TIGHT)).child(summary.wrap(true)) };
-    if beside || !short {
+    let summary = StringView::new(summary).wrap(!beside).into_element();
+    let show_buttons = beside || !short || layout.is_some_and(|t| t.find("ProcessStatus").is_none());
+    let mut actions = if show_buttons && !actions.is_empty() {
         let sel = app.chosen();
         let ids = ids_text(&sel);
-        let buttons = actions.map(|(label, cmd)| {
+        let buttons = actions.into_iter().map(|(label, cmd)| {
             let command = format!("{cmd}:{ids}");
             Button::new(label).min_width(bw).enabled(!sel.is_empty() && app.route.allows(&command)).on_click(cx.listener(move |a: &mut Activity, _: &ClickEvent, cx| a.run(&command, cx)))
         });
-        foot = foot.child(div().flex().flex_row().flex_wrap().justify_end().gap(px(m::SPACING)).children(buttons));
+        Some(div().flex().flex_row().flex_wrap().justify_end().gap(px(m::SPACING)).children(buttons))
+    } else {
+        None
+    };
+    let mut list = Some(rows);
+    let mut controls = Some(controls);
+    let mut summary = Some(summary);
+    let parts: Vec<_> = layout.into_iter().flat_map(|t| &t.children).filter(|p| p.kind != "MonitorNavigation").collect();
+    let order = if layout.is_some() { parts.iter().map(|p| p.kind.as_str()).collect::<Vec<_>>() } else { vec!["ProcessTools", "ProcessList", "ProcessStatus", "ProcessActions"] };
+    let mut content = div().size_full().flex().flex_col().gap(px(m::SPACING));
+    let mut i = 0;
+    let mut group = 0;
+    while i < order.len() {
+        let kind = order[i];
+        match kind {
+            "ProcessTools" => content = content.children(controls.take()),
+            "ProcessList" => {
+                if let Some(rows) = list.take() {
+                    content = content.child(div().flex_1().min_h_0().child(self::list(app, rows, cx)));
+                }
+            }
+            "ProcessStatus" if beside && order.get(i + 1) == Some(&"ProcessActions") => {
+                content = content.child(div().flex().flex_row().items_center().justify_between().gap(px(m::SPACING)).flex_shrink_0().children(summary.take()).children(actions.take()));
+            }
+            "ProcessStatus" => content = content.children(summary.take()),
+            "ProcessActions" => content = content.children(actions.take()),
+            _ => {
+                let first = i;
+                while i < order.len() && crate::monitor::group(order[i]) != Some(crate::Section::Processes) {
+                    i += 1
+                }
+                if let Some(browser) = app.browser.as_mut() {
+                    if browser.card_scrolls.len() == group {
+                        browser.card_scrolls.push(olo_kit::ScrollHandle::new());
+                    }
+                    let scroll = browser.card_scrolls[group].clone();
+                    content = content.children(crate::sections::alongside_processes(app, &parts[first..i], width, &scroll, cx));
+                    group += 1;
+                }
+                continue;
+            }
+        }
+        i += 1;
     }
-    let list = list(app, rows, cx);
-    div().size_full().flex().flex_col().gap(px(m::SPACING)).child(controls).child(div().flex_1().min_h_0().child(list)).child(foot.flex_shrink_0()).into_any_element()
+    content.into_any_element()
 }
 
 #[cfg(test)]

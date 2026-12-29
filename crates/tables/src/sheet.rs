@@ -1,17 +1,25 @@
 //! A revision shares unchanged rows with its predecessor. Each row keeps its
 //! CSV record so a handoff only has to join the records, even on a large sheet.
 
+mod handoff;
+pub use handoff::HISTORY_LIMIT;
+
 use std::{fmt, sync::Arc};
 
 use olo_kit::undo::{History, Purpose};
 use rpds::RedBlackTreeMapSync as Tree;
 use serde::{Deserialize, Serialize};
 
+use crate::{
+    format::Style,
+    workbook::{Chart, Layout, PageSetup, Pivot, Rule, RuleKind, Workbook},
+};
+
 pub const ROWS: usize = 65_536;
 pub const COLS: usize = 1_024;
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
-const MAX_CELLS: usize = 524_288;
-const MAX_FIELD: usize = 32_768;
+pub const MAX_CELLS: usize = 524_288;
+pub const MAX_FIELD: usize = 32_768;
 const TOO_LARGE: &str = "A sheet can hold 524,288 fields and 8 MiB of CSV text.";
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -54,6 +62,15 @@ pub struct Selection {
 }
 
 impl Selection {
+    pub fn valid(self) -> bool {
+        self.anchor.valid() && self.cursor.valid()
+    }
+
+    pub fn cells(self) -> impl Iterator<Item = Cell> {
+        let (a, b) = self.corners();
+        (a.row..=b.row).flat_map(move |row| (a.col..=b.col).map(move |col| Cell { row, col }))
+    }
+
     pub fn single(at: Cell) -> Self {
         Self { anchor: at, cursor: at }
     }
@@ -79,6 +96,7 @@ impl Selection {
 struct Row {
     cells: Vec<Arc<str>>,
     csv: String,
+    escaped: usize,
 }
 
 #[derive(Clone, Default)]
@@ -86,12 +104,105 @@ pub struct Sheet {
     rows: Tree<usize, Row>,
     pub formulas: Tree<Cell, ()>,
     bytes: usize,
-    fields: usize,
+    escaped: usize,
+    pub fields: usize,
     pub last: Cell,
-    revision: u64,
+    pub name: String,
+    pub layout: Layout,
+    pub page: PageSetup,
+    pub styles: Tree<Cell, Arc<Style>>,
+    pub charts: Vec<Chart>,
+    pub rules: Vec<Rule>,
+    pub pivot: Option<Pivot>,
 }
 
 impl Sheet {
+    fn missing(&self) -> usize {
+        if self.rows.is_empty() { 0 } else { self.last.row + 1 - self.rows.size() }
+    }
+    pub fn stored_fields(&self) -> usize {
+        self.fields + self.missing()
+    }
+    pub fn data_bytes(&self) -> usize {
+        self.escaped + self.missing() * 6
+    }
+    pub fn has_formats(&self) -> bool {
+        !self.styles.is_empty()
+    }
+    pub fn has_extras(&self) -> bool {
+        !self.charts.is_empty() || !self.rules.is_empty() || self.pivot.is_some() || self.page != PageSetup::default()
+    }
+
+    pub fn style(&self, at: Cell) -> Style {
+        self.styles.get(&at).map(|s| s.as_ref().clone()).unwrap_or_default()
+    }
+
+    pub fn set_style(&mut self, range: Selection, style: Style) -> Result<(), String> {
+        if !range.valid() || !style.valid() || range.count() > MAX_CELLS {
+            return Err("Choose a smaller range or a valid cell format.".into());
+        }
+        let clear = style == Style::default();
+        let style = Arc::new(style);
+        for at in range.cells() {
+            if clear {
+                self.styles.remove_mut(&at);
+            } else {
+                if self.styles.size() >= MAX_CELLS && !self.styles.contains_key(&at) {
+                    return Err(TOO_LARGE.into());
+                }
+                self.styles.insert_mut(at, style.clone());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn fit_text(&mut self, row: usize, size: u16) {
+        let height = (olo_kit::style::line_row(f32::from(size)) + 4.) as u16;
+        if height > self.layout.heights.get(&row).copied().unwrap_or(24) {
+            self.layout.heights.insert(row, height);
+        }
+    }
+
+    /// Subtract the selection from each rule. The cells outside it keep
+    /// their validation and conditional formatting in the original order.
+    pub fn remove_rules(&mut self, cut: Selection) {
+        let (a, b) = cut.corners();
+        let mut rules = Vec::new();
+        for rule in &self.rules {
+            let (lo, hi) = rule.range.corners();
+            let top = a.row.max(lo.row);
+            let bottom = b.row.min(hi.row);
+            let left = a.col.max(lo.col);
+            let right = b.col.min(hi.col);
+            if top > bottom || left > right {
+                rules.push(rule.clone());
+                continue;
+            }
+            let mut keep = |anchor, cursor| rules.push(Rule { range: Selection { anchor, cursor }, kind: rule.kind.clone() });
+            if top > lo.row {
+                keep(lo, Cell { row: top - 1, ..hi });
+            }
+            if bottom < hi.row {
+                keep(Cell { row: bottom + 1, ..lo }, hi);
+            }
+            if left > lo.col {
+                keep(Cell { row: top, ..lo }, Cell { row: bottom, col: left - 1 });
+            }
+            if right < hi.col {
+                keep(Cell { row: top, col: right + 1 }, Cell { row: bottom, ..hi });
+            }
+        }
+        self.rules = rules;
+    }
+
+    pub fn validation(&self, at: Cell) -> Option<&RuleKind> {
+        self.rules.iter().rev().find(|r| r.range.contains(at) && r.kind.validates()).map(|r| &r.kind)
+    }
+
+    pub fn populated(&self) -> impl Iterator<Item = (usize, &[Arc<str>])> {
+        self.rows.iter().map(|(&row, record)| (row, record.cells.as_slice()))
+    }
+
     pub fn text(&self, cell: Cell) -> &str {
         self.rows.get(&cell.row).and_then(|row| row.cells.get(cell.col)).map_or("", AsRef::as_ref)
     }
@@ -106,12 +217,20 @@ impl Sheet {
     }
 
     // Preserve trailing empty fields and the widths of ragged CSV records.
-    fn set_row(&mut self, row: usize, cells: Vec<Arc<str>>) -> Result<(), String> {
+    pub fn set_row(&mut self, row: usize, cells: Vec<Arc<str>>) -> Result<(), String> {
         if row >= ROWS || cells.len() > COLS {
             return Err("Tables supports 65,536 rows and 1,024 columns.".into());
         }
         if self.row(row) == cells {
             return Ok(());
+        }
+        if !self.rules.is_empty() {
+            for (col, field) in cells.iter().enumerate() {
+                let at = Cell { row, col };
+                if self.text(at) != field.as_ref() && self.validation(at).is_some_and(|rule| !rule.accepts(field)) {
+                    return Err(olo_kit::tr!("The value in {} doesn’t meet the validation rule.", at));
+                }
+            }
         }
         if cells.iter().any(|field| field.len() > MAX_FIELD || field.contains('\0')) {
             return Err("Cells can hold up to 32 KiB of text and can’t contain a null character.".into());
@@ -127,23 +246,33 @@ impl Sheet {
         if bytes + missing * 3 > MAX_BYTES || fields + missing > MAX_CELLS {
             return Err(TOO_LARGE.into());
         }
-        if let Some(old) = old {
-            for (col, field) in old.cells.iter().enumerate() {
-                if field.starts_with('=') {
+        for col in 0..cells.len().max(old.map_or(0, |r| r.cells.len())) {
+            let before = old.and_then(|r| r.cells.get(col)).is_some_and(|v| v.starts_with('='));
+            let after = cells.get(col).is_some_and(|v| v.starts_with('='));
+            if before != after {
+                if after {
+                    self.formulas.insert_mut(Cell { row, col }, ());
+                } else {
                     self.formulas.remove_mut(&Cell { row, col });
                 }
             }
         }
-        for (col, field) in cells.iter().enumerate() {
-            if field.starts_with('=') {
-                self.formulas.insert_mut(Cell { row, col }, ());
-            }
-        }
+        // Keep the contribution of this CSV record to the JSON archive.
+        // The editor can check recovery space without serializing other rows.
+        let escaped = csv
+            .bytes()
+            .map(|c| match c {
+                b'"' | b'\\' | b'\t' | b'\n' | b'\r' | 8 | 12 => 2,
+                0..=31 => 6,
+                _ => 1,
+            })
+            .sum::<usize>();
+        self.escaped = self.escaped - old.map_or(0, |v| v.escaped) + escaped;
         self.bytes = bytes;
         self.fields = fields;
         self.last.row = height - 1;
         self.last.col = self.last.col.max(cells.len().saturating_sub(1));
-        self.rows.insert_mut(row, Row { cells, csv });
+        self.rows.insert_mut(row, Row { cells, csv, escaped });
         Ok(())
     }
 
@@ -230,7 +359,9 @@ impl Sheet {
             let source = if down { Cell { row: a.row, col: 0 } } else { Cell { row, col: a.col } };
             for (col, value) in fields.iter_mut().enumerate().take(b.col + 1).skip(a.col + usize::from(!down)) {
                 let from = if down { Cell { col, ..source } } else { source };
-                *value = crate::formula::copied(self.text(from), from, Cell { row, col });
+                let to = Cell { row, col };
+                *value = crate::formula::copied(self.text(from), from, to);
+                self.set_style(Selection::single(to), self.style(from))?;
             }
             self.set_row(row, fields)?;
         }
@@ -255,7 +386,7 @@ impl Sheet {
 // The CSV reader skips blank lines. Make those records explicit, leaving
 // line breaks inside quoted fields untouched. Reject unfinished quotes so
 // editing one malformed file can never merge its remaining rows on save.
-fn records(input: &str, delimiter: u8, mut take: impl FnMut(usize, &csv::StringRecord) -> Result<(), String>) -> Result<(), String> {
+pub(crate) fn records(input: &str, delimiter: u8, mut take: impl FnMut(usize, &csv::StringRecord) -> Result<(), String>) -> Result<(), String> {
     if input.len() > MAX_BYTES {
         return Err(TOO_LARGE.into());
     }
@@ -317,42 +448,87 @@ fn records(input: &str, delimiter: u8, mut take: impl FnMut(usize, &csv::StringR
     Ok(())
 }
 
+/// A cell edit can travel across an upgrade as its old fields. Other
+/// revisions keep the whole workbook if it fits the history budget.
+pub struct Revision {
+    book: Workbook,
+    selection: Selection,
+    revision: u64,
+    cells: Option<(usize, Selection)>,
+}
+
 #[derive(Default)]
 pub struct Document {
-    pub sheet: Sheet,
-    pub history: History<(Sheet, Selection)>,
+    pub book: Workbook,
+    pub history: History<Revision>,
+    pub steps: Vec<String>,
+    pub cursor: usize,
     sequence: u64,
+    revision: u64,
     saved: u64,
 }
 
 impl Document {
-    pub fn open(sheet: Sheet, dirty: bool) -> Self {
-        Self { sheet, saved: if dirty { u64::MAX } else { 0 }, ..Self::default() }
+    pub fn from_book(book: Workbook, dirty: bool) -> Self {
+        Self { book, saved: if dirty { u64::MAX } else { 0 }, ..Self::default() }
     }
 
+    pub fn sheet(&self) -> &Sheet {
+        self.book.sheet()
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
     pub fn dirty(&self) -> bool {
-        self.sheet.revision != self.saved
+        self.revision != self.saved
     }
-
     pub fn saved(&mut self) {
-        self.saved = self.sheet.revision;
+        self.saved = self.revision;
     }
 
-    pub fn changed(&mut self, mut next: Sheet, selection: Selection, label: &'static str) {
-        if self.sheet.rows.ptr_eq(&next.rows) {
+    pub fn changed(&mut self, sheet: Sheet, selection: Selection, label: &'static str, edited: Selection) {
+        let old = self.sheet();
+        if old.rows.ptr_eq(&sheet.rows)
+            && old.styles.ptr_eq(&sheet.styles)
+            && old.layout == sheet.layout
+            && old.rules == sheet.rules
+            && old.charts == sheet.charts
+            && old.page == sheet.page
+            && old.pivot == sheet.pivot
+            && old.name == sheet.name
+        {
             return;
         }
+        let mut next = self.book.clone();
+        *next.sheet_mut() = sheet;
+        self.record(next, selection, label, Some(edited));
+    }
+
+    pub fn record(&mut self, next: Workbook, selection: Selection, label: &'static str, edited: Option<Selection>) {
+        let cells = edited.map(|range| (next.active, range));
+        let before = std::mem::replace(&mut self.book, next);
+        self.history.done(label, Revision { book: before, selection, revision: self.revision, cells });
+        self.steps.truncate(self.cursor);
+        self.steps.push(label.to_owned());
+        if self.steps.len() > 100 {
+            self.steps.remove(0);
+        }
+        self.cursor = self.steps.len();
         self.sequence += 1;
-        next.revision = self.sequence;
-        let before = std::mem::replace(&mut self.sheet, next);
-        self.history.done(label, (before, selection));
+        self.revision = self.sequence;
     }
 
     pub fn undo(&mut self, selection: Selection, redo: bool) -> Option<Selection> {
         let step = if redo { self.history.take_redo() } else { self.history.take_undo() }?;
-        let (sheet, before) = step.change;
-        let previous = std::mem::replace(&mut self.sheet, sheet);
-        self.history.record(if redo { Purpose::Redo } else { Purpose::Undo }, step.name, (previous, selection));
+        let Revision { book, selection: before, revision, cells } = step.change;
+        let previous = std::mem::replace(&mut self.book, book);
+        self.history.record(if redo { Purpose::Redo } else { Purpose::Undo }, step.name, Revision { book: previous, selection, revision: self.revision, cells });
+        if redo {
+            self.cursor += 1;
+        } else {
+            self.cursor -= 1;
+        }
+        self.revision = revision;
         Some(before)
     }
 }

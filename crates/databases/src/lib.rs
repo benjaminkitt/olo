@@ -1,8 +1,19 @@
 //! The native SQLite workspace for Databases. Only the selected mode goes to OTalk.
 
+mod composition;
+mod connections;
 mod controls;
 mod db;
+mod design;
 mod editor;
+mod grid;
+mod history;
+mod notebook;
+mod remote;
+mod sql;
+mod state;
+mod tools;
+mod transfer;
 
 use anyhow::Result;
 use olo_kit::{
@@ -37,8 +48,21 @@ impl Drop for Job {
 enum Done {
     Panel(bool, Box<FilePanel>),
     Open(Browser),
-    Page(Browser),
-    Query(Page),
+    Choose(transfer::Pick, &'static str, Box<FilePanel>),
+    Input(transfer::Input),
+    ReadSql(notebook::Draft),
+    SavedSql(String),
+    Published,
+    Copied(olo_kit::ClipboardItem),
+    Report(&'static str, String),
+    Maintained(&'static str, String),
+    Blob(tools::Blob),
+    Links(db::Relationships, bool),
+    Comparison(db::Comparison),
+    Connected(Browser, Option<remote::Connection>, Option<usize>),
+    Staged(db::Group),
+    Page(Browser, bool),
+    Query(notebook::Output, bool),
     Saved(Location),
 }
 
@@ -47,6 +71,7 @@ pub struct Reply(Result<Done>);
 struct Recovery {
     at: Location,
     draft: Option<Change>,
+    design: Option<design::Draft>,
     field: usize,
 }
 
@@ -54,7 +79,18 @@ pub struct Workspace {
     focus: FocusHandle,
     area: Size<Pixels>,
     mode: &'static str,
+    composition: Option<Arc<olo_kit::parts::Part>>,
+    pinned: Option<&'static str>,
     browser: Option<Browser>,
+    remote: Option<remote::Connection>,
+    connections: Vec<connections::Source>,
+    source: Option<usize>,
+    grid: grid::Grid,
+    history: history::History,
+    detail: Child<TextView>,
+    sidebar: olo_kit::widgets::SidePane,
+    focus_mode: bool,
+    revision: u64,
     job: Option<Job>,
     panel: bool,
     asking: bool,
@@ -67,7 +103,8 @@ pub struct Workspace {
     sql: Child<TextField>,
     sql_scroll: ScrollHandle,
     sql_changed: bool,
-    results: Option<Page>,
+    book: notebook::Book,
+    tools: tools::Tools,
     result_rows: ListModel,
     draft: Option<Change>,
     fields: ListModel,
@@ -83,15 +120,7 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(cx: &mut Cx<Self>) -> Self {
-        let sql_scroll = ScrollHandle::new();
-        let sql = cx.new_view(|_| TextField::new().name("SQL query").hint("SELECT …").max_len(4096).multiline(false).scrolled_by(&sql_scroll));
-        cx.subscribe(&sql, |v: &mut Self, e: &TextFieldEvent, cx| {
-            if matches!(e, TextFieldEvent::Changed) {
-                v.results = None;
-                v.sql_changed = !v.sql.read(cx).text().is_empty();
-                cx.invalidate();
-            }
-        });
+        let (sql, sql_scroll) = notebook::editor(cx);
         let value_scroll = ScrollHandle::new();
         let value = cx.new_view(|_| TextField::new().name("Value").max_len(db::MAX_VALUE + 1).multiline(false).scrolled_by(&value_scroll));
         cx.subscribe(&value, |v: &mut Self, e: &TextFieldEvent, cx| {
@@ -104,6 +133,7 @@ impl Workspace {
         for field in [&name, &columns] {
             cx.subscribe(field, |v: &mut Self, e: &TextFieldEvent, cx| {
                 if let Some(Change::Create { name, columns }) = &mut v.draft {
+                    v.revision = v.revision.wrapping_add(1);
                     *name = v.name.read(cx).text().to_owned();
                     *columns = v.columns.read(cx).text().to_owned();
                     if matches!(e, TextFieldEvent::Entered) {
@@ -117,21 +147,33 @@ impl Workspace {
             focus: FocusHandle::new(),
             area: Size::default(),
             mode: "browse",
+            composition: None,
+            pinned: None,
             browser: None,
+            remote: None,
+            connections: Vec::new(),
+            source: None,
+            grid: grid::Grid::new(cx),
+            history: history::History::default(),
+            detail: text_view(cx, |v| v.mono(true).auto_hide(true)),
+            sidebar: olo_kit::widgets::SidePane::new(196., 140.),
+            focus_mode: false,
+            revision: 1,
             job: None,
             panel: false,
             asking: false,
             closing: false,
             objects: ListModel::new(false),
-            rows: ListModel::new(false),
+            rows: ListModel::new(true),
             schema: ListModel::new(false),
             show_sql: false,
             definitions: text_view(cx, |v| v.mono(true).auto_hide(true)),
             sql,
             sql_scroll,
             sql_changed: false,
-            results: None,
-            result_rows: ListModel::new(false),
+            book: notebook::Book::default(),
+            tools: tools::Tools::new(cx),
+            result_rows: ListModel::new(true),
             draft: None,
             fields: ListModel::new(false),
             field: 0,
@@ -152,7 +194,14 @@ impl Workspace {
             _ => "browse",
         };
         if self.mode != mode {
+            if mode != "browse" && self.grid.inline.take().is_some() {
+                self.grid.cell.update(cx, TextField::clear_secret);
+                self.show_field(self.field, cx);
+            }
             self.mode = mode;
+            self.grid.epoch = self.grid.epoch.wrapping_add(1);
+            self.grid.column = 0;
+            self.revision = self.revision.wrapping_add(1);
             if self.draft.is_none() {
                 self.focus_view(cx);
             }
@@ -168,7 +217,7 @@ impl Workspace {
     }
 
     fn focus_view(&self, cx: &mut Cx<Self>) {
-        if self.mode == "query" && self.browser.is_some() {
+        if self.mode == "query" && self.has_part("SqlEditor") {
             self.sql.focus(cx);
         } else {
             self.focus.focus(cx);
@@ -176,33 +225,11 @@ impl Workspace {
     }
 
     pub fn session_blocked(&self, cx: &WindowCx) -> bool {
-        !self.free() || self.sql_changed || self.sql.read(cx).is_composing()
+        !self.free() || self.history.dirty() || self.dirty_sql() || self.sql.read(cx).is_composing()
     }
 
-    /// Native restart state. Never include result pages or a pending write.
-    pub fn snapshot(&self, cx: &WindowCx) -> Value {
-        let (at, draft, field) = match &self.resume {
-            Some(pending) => (Some(&pending.at), &pending.draft, pending.field),
-            None => (self.browser.as_ref().map(|b| &b.at), &self.draft, self.field),
-        };
-        json!({"at":at, "draft":draft, "field":field,
-            "sql":self.sql.read(cx).text(), "changed":self.sql_changed})
-    }
-
-    pub fn restore(&mut self, state: &Value, cx: &mut Cx<Self>) {
-        let Ok(at) = serde_json::from_value::<Location>(state["at"].clone()) else { return };
-        if !self.free() || self.browser.is_some() || !at.file.path.is_absolute() || at.offset > i64::MAX as usize {
-            return;
-        }
-        if let Some(sql) = state["sql"].as_str().filter(|s| s.chars().count() <= 4096) {
-            self.sql_changed = state["changed"].as_bool().unwrap_or(false);
-            self.sql.update(cx, |f, cx| f.set_text(sql, cx));
-        }
-        let draft = serde_json::from_value::<Change>(state["draft"].clone()).ok().filter(|c| !matches!(c, Change::Delete(_)));
-        if draft.is_some() || self.sql_changed {
-            self.resume = Some(Recovery { at: at.clone(), draft, field: state["field"].as_u64().unwrap_or_default() as usize });
-        }
-        self.load(at, cx);
+    fn can_write(&self) -> bool {
+        self.remote.is_none() && self.browser.as_ref().is_some_and(|b| !b.read_only)
     }
 
     fn busy(&self) -> bool {
@@ -210,7 +237,7 @@ impl Workspace {
     }
 
     fn free(&self) -> bool {
-        !self.busy() && self.draft.is_none() && self.resume.is_none()
+        !self.busy() && self.draft.is_none() && self.resume.is_none() && !self.tools.open()
     }
 
     fn run(&mut self, label: &'static str, task: impl FnOnce(&Arc<AtomicBool>) -> Result<Done> + Send + 'static, cx: &mut Cx<Self>) {
@@ -231,7 +258,7 @@ impl Workspace {
 
     pub fn open_files(&mut self, files: Vec<PathBuf>, cx: &mut Cx<Self>) {
         let [path] = files.as_slice() else { return };
-        if self.free() && self.browser.is_none() && path.is_absolute() {
+        if self.can_switch() && self.browser.is_none() && path.is_absolute() {
             self.open_path(path.clone(), false, cx);
         }
     }
@@ -248,10 +275,10 @@ impl Workspace {
     }
 
     fn pick(&mut self, new: bool, cx: &mut Cx<Self>) {
-        if !self.free() {
+        if !self.can_switch() {
             return;
         }
-        let dir = self.browser.as_ref().and_then(|b| b.at.file.path.parent().map(PathBuf::from));
+        let dir = self.browser.as_ref().filter(|_| self.remote.is_none()).and_then(|b| b.at.file.path.parent().map(PathBuf::from));
         self.run(
             "Reading folder…",
             move |_| {
@@ -287,7 +314,22 @@ impl Workspace {
     }
 
     fn load(&mut self, at: Location, cx: &mut Cx<Self>) {
-        self.run("Reading database…", move |stop| db::browse(at.file, &at.name, at.offset, stop).map(Done::Page), cx);
+        let filter = self.grid.filter.clone();
+        let remote = self.remote.clone();
+        self.run(
+            "Reading database…",
+            move |stop| {
+                match remote {
+                    Some(db) => db.browse(&at.name, at.offset, &filter, stop),
+                    None => db::browse_filtered(at.file, &at.name, at.offset, &filter, stop),
+                }
+                .map(|db| {
+                    let same = at.name == db.at.name;
+                    Done::Page(db, same)
+                })
+            },
+            cx,
+        );
     }
 
     fn select_table(&mut self, index: usize, cx: &mut Cx<Self>) {
@@ -299,23 +341,14 @@ impl Workspace {
         if table.name == browser.at.name {
             return;
         }
+        self.grid.reset(cx);
         self.load(Location { name: table.name.clone(), offset: 0, ..browser.at.clone() }, cx);
-    }
-
-    fn read_sql(&mut self, offset: usize, cx: &mut Cx<Self>) {
-        let Some(db) = self.browser.as_ref().filter(|_| self.free() && self.mode == "query") else { return };
-        let sql = self.sql.read(cx).text().to_owned();
-        if sql.trim().is_empty() {
-            return;
-        }
-        let file = db.at.file.clone();
-        self.run("Running query…", move |stop| db::query(&file, &sql, offset, stop).map(Done::Query), cx);
     }
 
     fn visible_page(&self) -> Option<&Page> {
         match self.mode {
             "browse" => self.browser.as_ref()?.page.as_ref(),
-            "query" => self.results.as_ref(),
+            "query" => self.book.result(),
             _ => None,
         }
     }
@@ -330,18 +363,27 @@ impl Workspace {
         }
         let offset = if forward { page.offset + db::PAGE } else { page.offset.saturating_sub(db::PAGE) };
         if self.mode == "query" {
-            self.read_sql(offset, cx);
+            if let Some(out) = self.book.outputs.get(self.book.selected) {
+                self.fetch_query(out.source.clone(), out.plan, offset, true, cx);
+            }
         } else if let Some(browser) = &self.browser {
             self.load(Location { offset, ..browser.at.clone() }, cx);
         }
     }
 
-    fn suggest_sql(&self, cx: &mut Cx<Self>) {
-        if self.sql_changed {
+    fn suggest_sql(&mut self, cx: &mut Cx<Self>) {
+        if self.sql_changed || self.book.editors.len() > 1 || !self.book.editors[0].title.is_empty() {
             return;
         }
         let Some(db) = self.browser.as_ref() else { return };
-        let sql = if db.at.name.is_empty() { "SELECT name, type FROM sqlite_schema ORDER BY name".into() } else { format!("SELECT * FROM \"{}\"", db.at.name.replace('"', "\"\"")) };
+        let sql = if self.remote.is_some() {
+            db.example.clone().unwrap_or_else(|| "SELECT 1".to_owned())
+        } else if db.at.name.is_empty() {
+            "SELECT name, type FROM sqlite_schema ORDER BY name".into()
+        } else {
+            format!("SELECT * FROM \"{}\"", db.at.name.replace('"', "\"\""))
+        };
+        self.book.clear_messages();
         self.sql.update(cx, |f, cx| {
             f.clear_secret(cx);
             f.set_text(sql, cx);
@@ -359,25 +401,47 @@ impl Workspace {
             self.objects.select_row(index);
             self.objects.keep_in_sight(index);
         }
-        self.rows = ListModel::new(false);
+        self.rows = ListModel::new(true);
+        self.rows.state_mut().sort = self.grid.filter.sort;
+        self.grid.applied = self.grid.filter.clone();
+        if browser.page.is_none() && self.grid.filter != db::Filter::default() {
+            self.grid.finding = true;
+        }
         self.row_widths = RefCell::default();
         if opening || !self.sql_changed && changed {
-            self.results = None;
+            self.book.clear_results();
         }
         let definitions = browser.schema.as_ref().map(|s| s.definitions.iter().map(|(_, _, sql)| sql.as_str()).collect::<Vec<_>>().join(";\n\n")).unwrap_or_default();
         self.definitions.update(cx, |v, cx| v.set_text(definitions, None, cx));
+        if let Some(source) = self.source.and_then(|i| self.connections.get_mut(i)) {
+            source.at = browser.at.clone();
+            source.filter = self.grid.applied.clone();
+        } else {
+            self.source = Some(self.connections.len());
+            self.connections.push(connections::Source { at: browser.at.clone(), remote: None, filter: self.grid.applied.clone() });
+        }
+        self.revision = self.revision.wrapping_add(1);
         self.browser = Some(browser);
+        self.rebuild_overlay();
         self.suggest_sql(cx);
-        self.focus_view(cx);
+        if !self.tools.open() {
+            self.focus_view(cx);
+        }
         if let Some(pending) = &self.resume
-            && let Some(draft) = &pending.draft
-            && (!self.browser.as_ref().is_some_and(|b| b.at.same_table(&pending.at)) || !self.valid_draft(draft))
+            && (pending.draft.is_some() || pending.design.is_some())
+            && (!self.browser.as_ref().is_some_and(|b| b.at.same_table(&pending.at) && (pending.design.is_none() || b.schema.is_some()))
+                || pending.draft.as_ref().is_some_and(|draft| !self.valid_draft(draft))
+                || pending.design.as_ref().is_some_and(|form| !self.can_write() || !form.valid()))
         {
             self.error("The table has changed since the window closed. Databases left it untouched.", cx);
             return;
         }
-        if let Some(Recovery { draft: Some(draft), field, .. }) = self.resume.take() {
-            self.start_draft(draft, field, cx);
+        if let Some(pending) = self.resume.take() {
+            if let Some(draft) = pending.draft {
+                self.start_draft(draft, pending.field, cx);
+            } else if let Some(form) = pending.design {
+                self.open_design(form, cx);
+            }
         }
     }
 }
@@ -387,7 +451,10 @@ impl Workspace {
         if self.busy() {
             return None;
         }
-        [&self.sql, &self.value, &self.name, &self.columns].into_iter().find(|f| f.is_focused(cx))
+        if let Some(design) = &self.tools.designer {
+            return [&design.name, &design.default].into_iter().find(|f| f.is_focused(cx));
+        }
+        [&self.sql, &self.value, &self.name, &self.columns, &self.grid.cell, &self.grid.search].into_iter().find(|f| f.is_focused(cx))
     }
 
     fn copy_source(&self, cx: &WindowCx) -> Option<(&Record, &ListModel)> {
@@ -396,17 +463,8 @@ impl Workspace {
             return None;
         }
         let page = self.visible_page()?;
-        let row = page.rows.get(model.selected_row()?)?;
+        let row = self.row_at(model.selected_row()?)?;
         (row.editable() && row.cells.len() == page.columns.len()).then_some((row, model))
-    }
-
-    fn copy_row(&self, cx: &WindowCx) -> bool {
-        let Some((row, model)) = self.copy_source(cx) else { return false };
-        let Some(page) = self.visible_page() else { return false };
-        let columns = page.columns.iter().map(|title| olo_kit::widgets::Column::new(olo_kit::style::one_line(title).into_owned(), 0.)).collect::<Vec<_>>();
-        let text = row.copied(&model.column_order(&columns));
-        olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(text));
-        true
     }
 
     pub fn menus(&self, cx: &WindowCx) -> Vec<Menu> {
@@ -417,13 +475,17 @@ impl Workspace {
             .item("New Database…", "new-database")
             .keyed_as("new")
             .key("n")
-            .enabled(free)
+            .enabled(self.can_switch())
             .item("Open Database…", "open")
             .key("o")
-            .enabled(free)
+            .enabled(self.can_switch())
+            .item("Connect to Server…", "connect")
+            .enabled(self.can_switch())
+            .item("Disconnect", "disconnect")
+            .enabled(loaded && self.can_switch())
             .item("Save", "save")
             .key("s")
-            .enabled(self.can_save())
+            .enabled(self.can_save() || free && self.mode == "query" && self.sql_changed)
             .item("Refresh", "refresh")
             .key("r")
             .enabled(loaded)
@@ -433,36 +495,50 @@ impl Workspace {
         let copy = field.as_ref().is_some_and(|f| !f.selection().is_empty());
         let row_copy = self.copy_source(cx).is_some();
         let definition = free && self.mode == "schema" && self.definitions.is_focused(cx);
-        let edit = undo::edit_items_named(Menu::new("Edit"), field.as_ref().filter(|f| f.can_undo()).map(|_| ""), field.as_ref().filter(|f| f.can_redo()).map(|_| ""))
+        let detail = (self.tools.open() || self.history.showing) && self.detail.is_focused(cx);
+        let operation = free && self.history.showing && self.history.selection.as_ref().and_then(ListModel::selected_row).is_some();
+        let mut undo_name = field.as_ref().filter(|f| f.can_undo()).map(|_| "");
+        let mut redo_name = field.as_ref().filter(|f| f.can_redo()).map(|_| "");
+        if free && field.is_none() && !self.history.detached {
+            undo_name = self.history.undo_name();
+            redo_name = self.history.redo_name();
+        }
+        let edit = undo::edit_items_named(Menu::new("Edit"), undo_name, redo_name)
             .separator()
             .item("Cut", "cut")
             .key("x")
             .enabled(copy)
             .item(if row_copy { "Copy Row" } else { "Copy" }, "copy")
             .key("c")
-            .enabled(copy || row_copy || definition && !self.definitions.read(cx).selected_text().is_empty())
+            .enabled(copy || row_copy || operation || detail && !self.detail.read(cx).selected_text().is_empty() || definition && !self.definitions.read(cx).selected_text().is_empty())
             .item("Paste", "paste")
             .key("v")
-            .enabled(field.is_some() && olo_kit::clipboard::has_text())
+            .enabled(if field.is_some() { olo_kit::clipboard::has_text() } else { self.writable() && grid::can_paste() })
             .separator()
             .item("Select All", "select-all")
             .key("a")
-            .enabled(definition || field.is_some_and(|f| !f.text().is_empty()));
+            .enabled(definition || detail || field.is_some_and(|f| !f.text().is_empty()) || free && self.visible_page().is_some())
+            .separator()
+            .item("Find…", "find")
+            .key("f")
+            .enabled(loaded && self.mode == "browse" && self.has_part("TableFilter"))
+            .item("Clear Filter", "clear-filter")
+            .enabled(loaded && self.mode == "browse" && self.grid.finding);
         let row = self.selected().is_some();
         let writable = self.writable();
         let table = Menu::new("Table")
             .item("New Table…", "new-table")
-            .enabled(loaded)
+            .enabled(loaded && self.can_write())
             .separator()
             .item("Add Row…", "add-row")
             .enabled(writable)
+            .item("Edit Cell", "edit-cell")
+            .enabled(writable && row)
             .item("Edit Row…", "edit-row")
             .enabled(writable && row)
             .item("Delete Row…", "delete-row")
             .enabled(writable && row)
             .separator()
-            .item("Run Query", "run-query")
-            .enabled(loaded && self.mode == "query" && !self.sql.read(cx).text().trim().is_empty())
             .item("Stop", "stop")
             .enabled(self.job.is_some());
         let view = Menu::new("View")
@@ -476,11 +552,28 @@ impl Workspace {
             .checked(self.mode == "query")
             .enabled(free)
             .separator()
+            .item("Pin View", "pin-view")
+            .checked(self.pinned == Some(self.mode))
+            .enabled(free)
+            .item("Pinned View", "pinned-view")
+            .enabled(free && self.pinned.is_some_and(|mode| mode != self.mode))
+            .separator()
             .item("Previous Page", "previous-page")
             .enabled(free && self.visible_page().is_some_and(|p| p.offset > 0))
             .item("Next Page", "next-page")
             .enabled(free && self.visible_page().is_some_and(|p| p.more));
-        vec![file, edit, view, table]
+        let view = view.separator().item(if self.sidebar.collapsed() { "Show Sidebar" } else { "Hide Sidebar" }, "sidebar").enabled(loaded);
+        let transaction = Menu::new("Transaction")
+            .item("Begin Transaction", "begin")
+            .enabled(loaded && self.can_write() && !self.history.active)
+            .item("Review Changes…", "review")
+            .enabled(free && self.history.active)
+            .separator()
+            .item("Commit…", "commit")
+            .enabled(free && self.can_write() && self.history.dirty() && !self.history.detached)
+            .item("Roll Back…", "rollback")
+            .enabled(free && self.history.active);
+        olo_kit::menu::with_command_profile(vec![file, edit, view, table, self.sql_menu(cx), transaction, self.tools_menu()], "olo.databases")
     }
 
     fn stop(&self, cx: &mut Cx<Self>) {
@@ -503,7 +596,29 @@ impl View for Workspace {
             .flex_col()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|v, event: &KeyDownEvent, cx| {
-                if event.keystroke.key == "escape" && (v.job.is_some() || v.draft.is_some()) {
+                let key = &event.keystroke;
+                if v.mode == "query" && v.sql.is_focused(cx) && !v.sql.read(cx).is_composing() && (key.modifiers.control || key.modifiers.platform) {
+                    match key.key.as_str() {
+                        "enter" => {
+                            cx.stop_propagation();
+                            v.run_sql(key.modifiers.shift, cx);
+                            return;
+                        }
+                        "space" => {
+                            cx.stop_propagation();
+                            v.complete_sql(cx);
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                if key.key == "escape" && v.tools.open() && !v.busy() {
+                    v.hide_tools(cx);
+                    cx.stop_propagation();
+                } else if key.key == "escape" && v.history.showing && v.free() {
+                    v.command("back-review", cx);
+                    cx.stop_propagation();
+                } else if key.key == "escape" && (v.job.is_some() || v.draft.is_some()) {
                     cx.stop_propagation();
                     if v.job.is_some() {
                         v.stop(cx);
@@ -523,11 +638,19 @@ impl View for Workspace {
 
     fn message(&mut self, Reply(reply): Reply, cx: &mut Cx<Self>) {
         let close = std::mem::take(&mut self.closing);
+        let loading = self.job.as_ref().is_some_and(|j| j.label == "Reading database…");
+        let querying = self.job.as_ref().is_some_and(|j| j.label == "Running query…");
+        let copying_rows = !self.history.showing && self.job.as_ref().is_some_and(|j| j.label == "Copying…");
         let stopped = self.job.take().is_some_and(|job| job.stop.load(Ordering::Relaxed));
+        if loading && (stopped || reply.is_err()) && self.browser.is_some() {
+            self.grid.restore_filter(self.grid.applied.clone(), cx);
+            self.rows.state_mut().sort = self.grid.filter.sort;
+        }
         match reply {
             Ok(Done::Saved(at)) => {
+                self.history = history::History::default();
                 self.clear_draft(cx);
-                self.results = None;
+                self.book.clear_results();
                 if let Some(b) = self.browser.as_mut() {
                     b.page = None;
                     b.schema = None;
@@ -536,18 +659,56 @@ impl View for Workspace {
                 self.choose("browse", cx);
                 self.load(at, cx);
             }
-            _ if stopped => {
-                self.sync_table();
-            }
-            Ok(Done::Panel(new, panel)) => self.show_picker(new, *panel, cx),
-            Ok(Done::Query(results)) => {
-                self.result_rows = ListModel::new(false);
-                self.result_widths = RefCell::default();
-                self.results = Some(results);
+            Ok(Done::SavedSql(name)) => {
+                let current = &mut self.book.editors[self.book.active];
+                current.title = name;
+                current.dirty = false;
+                self.sql_changed = false;
+                self.revision = self.revision.wrapping_add(1);
                 self.focus_view(cx);
             }
-            Ok(Done::Page(browser)) => self.install(browser, false, cx),
-            Ok(Done::Open(browser)) => self.install(browser, true, cx),
+            Ok(Done::Maintained(title, text)) => {
+                // VACUUM can assign new row IDs. Clear all references to
+                // the old rows even if the user stops the subsequent read.
+                self.book.clear_results();
+                self.report(title, text, cx);
+                if let Some(db) = &mut self.browser {
+                    db.page = None;
+                    db.schema = None;
+                    let at = db.at.clone();
+                    self.load(at, cx);
+                }
+            }
+            Ok(Done::Published) => self.hide_tools(cx),
+            Ok(Done::Report(title, text)) => self.report(title, text, cx),
+            _ if stopped => {
+                self.sync_table();
+                if querying {
+                    self.focus_view(cx);
+                }
+            }
+            Ok(Done::Copied(item)) => olo_kit::clipboard::write(item),
+            Ok(Done::Choose(pick, title, panel)) => self.show_file(pick, title, *panel, cx),
+            Ok(Done::Input(input)) => self.map_columns(Some(input), None, cx),
+            Ok(Done::ReadSql(draft)) => self.add_editor(draft, cx),
+            Ok(Done::Blob(blob)) => self.set_blob(blob, cx),
+            Ok(Done::Links(links, follow)) => self.show_links(links, follow, cx),
+            Ok(Done::Comparison(comparison)) => self.show_comparison(comparison, cx),
+            Ok(Done::Panel(new, panel)) => self.show_picker(new, *panel, cx),
+            Ok(Done::Query(out, paging)) => self.show_output(out, paging, cx),
+            Err(e) if querying => self.sql_error(&e, cx),
+            Ok(Done::Page(browser, same)) => {
+                if !same {
+                    self.grid.reset(cx);
+                }
+                self.install(browser, false, cx);
+            }
+            Ok(Done::Open(browser)) => self.attach(browser, None, None, cx),
+            Ok(Done::Connected(browser, remote, index)) => self.attach(browser, remote, index, cx),
+            Ok(Done::Staged(group)) => {
+                self.hide_tools(cx);
+                self.stage(group, true, cx);
+            }
             Err(e) => {
                 self.sync_table();
                 // SQLite repeats its message in the underlying error code.
@@ -562,21 +723,84 @@ impl View for Workspace {
         }
         if close {
             cx.request_close();
+        } else if copying_rows {
+            // A long copy replaced the focused grid with the progress view.
+            // Give the selection its keyboard back when the grid returns.
+            let model = if self.mode == "query" { &self.result_rows } else { &self.rows };
+            model.focus(cx);
         }
         cx.invalidate();
     }
 
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        if self.tools_command(command, cx) {
+            return true;
+        }
         match command {
             "new-database" => self.pick(true, cx),
             "open" => self.pick(false, cx),
+            "connect" => self.connect_remote(cx),
+            "disconnect" => self.disconnect(cx),
+            "sidebar" => {
+                self.sidebar.set_collapsed(!self.sidebar.collapsed());
+                cx.invalidate();
+            }
+            "begin" if self.free() && self.can_write() && !self.history.active => {
+                self.history.active = true;
+                self.history_changed(cx);
+            }
+            "review" if self.free() && self.history.active => {
+                self.history.showing = true;
+                self.history_changed(cx);
+            }
+            "back-review" => {
+                self.history.showing = false;
+                self.focus_view(cx);
+                cx.invalidate();
+            }
+            "copy-operation" => return self.copy_operation(cx),
+            "copy" if self.history.showing && (!self.detail.is_focused(cx) || self.detail.read(cx).selected_text().is_empty()) => return self.copy_operation(cx),
+            "commit" => self.finish(true, cx),
+            "rollback" => self.finish(false, cx),
+            "undo" | "undo-change" if self.active(cx).is_none() => self.undo_batch(false, cx),
+            "redo" | "redo-change" if self.active(cx).is_none() => self.undo_batch(true, cx),
+            "find" if self.free() && self.mode == "browse" && self.has_part("TableFilter") => {
+                self.grid.finding = true;
+                self.grid.search.focus(cx);
+                cx.invalidate();
+            }
+            "find-table" => self.search(cx),
+            "clear-filter" if self.free() => {
+                self.grid.reset(cx);
+                self.refresh_grid(cx);
+            }
+            "filter-value" => self.filter_value(cx),
+            "edit-cell" => self.edit_cell(cx),
+            "paste" if self.active(cx).is_none() && self.writable() => self.paste_grid(cx),
+            "select-all" if self.free() && self.active(cx).is_none() && self.visible_page().is_some() => {
+                let model = if self.mode == "query" { &self.result_rows } else { &self.rows };
+                model.state_mut().select_all(self.visible_page().unwrap().rows.len());
+                model.focus(cx);
+                cx.invalidate();
+            }
             "refresh" if self.free() => {
                 if let Some(b) = &self.browser {
-                    self.results = None;
+                    self.book.clear_results();
                     self.load(b.at.clone(), cx);
                 }
             }
             "new-table" => self.new_table(cx),
+            "copy" | "select-all" if self.detail.is_focused(cx) && (self.history.showing || self.tools.open()) => {
+                if command == "select-all" {
+                    self.detail.update(cx, TextView::select_all);
+                } else {
+                    let text = self.detail.read(cx).selected_text();
+                    if text.is_empty() {
+                        return false;
+                    }
+                    olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(text.to_owned()));
+                }
+            }
             "copy" | "select-all" if self.free() && self.mode == "schema" && self.definitions.is_focused(cx) => {
                 if command == "select-all" {
                     self.definitions.update(cx, TextView::select_all);
@@ -588,14 +812,44 @@ impl View for Workspace {
                     olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(text.to_owned()));
                 }
             }
-            "copy-row" => return self.copy_row(cx),
-            "copy" if self.active(cx).is_none() => return self.copy_row(cx),
+            "copy-row" => return self.copy_grid(cx),
+            "copy" if self.active(cx).is_none() => return self.copy_grid(cx),
             "add-row" => self.edit(false, cx),
             "edit-row" => self.edit(true, cx),
             "delete-row" => self.delete(cx),
+            "save" if self.grid.inline.is_some() => self.save_inline(cx),
+            "save" if self.free() && self.mode == "query" => self.request_file(transfer::Pick::SaveSql, cx),
             "save" => self.save(cx),
             "stop" => self.stop(cx),
-            "run-query" => self.read_sql(0, cx),
+            "run-query" => self.run_sql(false, cx),
+            "plan" => self.run_sql(true, cx),
+            "new-query" => self.add_editor(notebook::Draft::default(), cx),
+            "close-query" => self.close_editor(self.book.active, cx),
+            "complete" => self.complete_sql(cx),
+            "result-query" => self.open_result_query(cx),
+            "format" if self.free() && self.mode == "query" && self.has_part("SqlEditor") => {
+                let formatted = sql::formatted(self.sql.read(cx).text());
+                if formatted.len() > notebook::SQL_LIMIT {
+                    self.error("Use one statement of at most 32 KiB.", cx);
+                } else {
+                    self.sql.update(cx, |f, cx| f.replace_all(&formatted, cx));
+                    self.sql.focus(cx);
+                }
+            }
+            command if command.starts_with("sql-history-") => {
+                if let Some(text) = command[12..].parse::<usize>().ok().and_then(|i| self.book.history.get(i)).cloned() {
+                    self.add_editor(notebook::Draft { text, dirty: true, ..Default::default() }, cx);
+                }
+            }
+            "pin-view" if self.free() => {
+                self.pinned = (self.pinned != Some(self.mode)).then_some(self.mode);
+                cx.invalidate();
+            }
+            "pinned-view" if self.free() => {
+                if let Some(mode) = self.pinned {
+                    self.choose(mode, cx);
+                }
+            }
             "previous-page" => self.turn_page(false, cx),
             "next-page" => self.turn_page(true, cx),
             "browse" if self.free() => self.choose("browse", cx),
@@ -641,7 +895,7 @@ impl View for Workspace {
             self.stop(cx);
             return false;
         }
-        if self.draft.is_none() && self.resume.is_none() && !self.sql_changed {
+        if self.resume.is_none() && self.recovery_revision(cx).is_none() {
             return true;
         }
         cx.defer_close();
@@ -659,11 +913,11 @@ impl Workspace {
         if self.busy() {
             return;
         }
-        let edit = self.draft.is_some() || self.resume.as_ref().is_some_and(|p| p.draft.is_some());
-        let message = match (edit, self.sql_changed) {
-            (true, true) => "Discard the unfinished edit and the SQL query?",
-            (true, false) => "Discard the unfinished edit?",
-            _ => "Discard the SQL query?",
+        let edit = self.history.dirty() || self.design_dirty(cx) || self.draft.is_some() || self.resume.as_ref().is_some_and(|p| p.draft.is_some());
+        let message = match (edit, self.dirty_sql()) {
+            (true, true) => "Discard all pending changes and unsaved queries?",
+            (true, false) => "Discard all pending changes?",
+            _ => "Discard all unsaved queries?",
         };
         self.closing = close;
         let answer = cx.listener(move |v, choice: &Option<usize>, cx| {
@@ -671,8 +925,11 @@ impl Workspace {
             v.closing = false;
             if *choice == Some(0) {
                 v.resume = None;
+                v.tools.designer = None;
+                v.history = history::History::default();
                 v.clear_draft(cx);
                 v.sql_changed = false;
+                v.book = notebook::Book::default();
                 v.sql.update(cx, TextField::clear_secret);
                 if close {
                     cx.request_close();

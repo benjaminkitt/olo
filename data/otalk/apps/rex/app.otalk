@@ -66,7 +66,21 @@ app Rex {
         if index >= 0 && index < pages.count { hostPage = pages[index] }
     }
 
-    action receive(event: Text) for lines rex.layout, rex.setup, rex.chrome, rex.hosts, rex.panes, rex.colors, rex.quick {
+    action receive(event: Text) for lines rex.layout, rex.setup, rex.chrome, rex.hosts, rex.panes, rex.colors, rex.quick, rex.accent {
+        if event == "session-colors" {
+            quickOpen = false
+            hostPage = ""
+            pauseSetup()
+            waitingForSession = sessionKey.is_empty
+            editingAccent = !waitingForSession
+            return
+        }
+        if event.starts_with("session:") { receiveSession(event.drop(8)); return }
+        if event.starts_with("session-color:") { receiveAccent(event.drop(14)); return }
+        if event == "quick-open" || event == "hosts:open" || event == "hosts:permissions"
+            || event.starts_with("theme-editor:") || (event.starts_with("setup:") && event != "setup:") {
+            closeAccent()
+        }
         if event.starts_with("migration:") {
             if event == "migration:idle" { migrationStatus = ""; return }
             if migrationStatus.is_empty && step == "migrate" { pauseSetup() }
@@ -157,17 +171,22 @@ app Rex {
         if layout.navigation == "focus" { select(previous) } else { select("focus") }
     }
 
-    view for lines rex.layout, rex.focus, rex.chrome, rex.setup, rex.hosts, rex.panes, rex.colors, rex.quick {
+    view for lines rex.layout, rex.focus, rex.chrome, rex.setup, rex.hosts, rex.panes, rex.colors, rex.quick, rex.accent {
+        if let chosen = sessionAccent() { sessionWindowStyle(chosen) }
         Commands("View", id: "view") {
             Button(if layout.navigation == "focus" { "Show Sidebar" } else { "Focus" },
                 id: "focus", selected: layout.navigation == "focus", press: () => toggleFocus())
             Button("Tabs", id: "tabs", selected: layout.tabs, press: () => layout.tabs = !layout.tabs)
             Button("Tabs Below", id: "tabs-below", selected: tabsBelow, press: () => tabsBelow = !tabsBelow)
-            Button("Host Tools", id: "host-tools", selected: !hostPage.is_empty, press: () => toggleHosts())
+            Button("Host Tools", id: "host-tools", selected: !hostPage.is_empty, press: () => { closeAccent(); toggleHosts() })
             Button("Quick Terminal Settings", id: "quick-settings", selected: quickOpen, press: () => {
+                closeAccent()
                 if quickOpen { quickOpen = false } else { showQuick() }
             })
-            Button("Theme Colors", id: "theme-colors", selected: !quickOpen && !themePage.is_empty && step.is_empty && hostPage.is_empty, press: () => {
+            Button("Session Color…", id: "session-color", selected: editingAccent,
+                disabled: sessionKey.is_empty, press: toggleAccent)
+            Button("Theme Colors", id: "theme-colors", selected: !editingAccent && !quickOpen && !themePage.is_empty && step.is_empty && hostPage.is_empty, press: () => {
+                closeAccent()
                 quickOpen = false
                 toggleColors()
             })
@@ -175,7 +194,7 @@ app Rex {
         }
         Column() {
             if !step.is_empty && !setupPane { setupStrip() }
-            if !migrationStatus.is_empty && step.is_empty && hostPage.is_empty && themePage.is_empty && !quickOpen {
+            if !migrationStatus.is_empty && step.is_empty && hostPage.is_empty && themePage.is_empty && !quickOpen && !editingAccent && !waitingForSession {
                 migrationReview()
             }
             if !hostPage.is_empty {
@@ -191,10 +210,19 @@ app Rex {
                     }
                 }
             }
-            if quickOpen { quickSettings() }
+            if waitingForSession {
+                Toolbar(density: .compact) {
+                    Text("Choose a session to change its window color.", id: "session-wait")
+                    Button("Cancel", id: "session-cancel", press: closeAccent)
+                }
+            } else if editingAccent && !sessionKey.is_empty { accentEditor() }
+            else if quickOpen { quickSettings() }
             else if !themePage.is_empty && step.is_empty && hostPage.is_empty { themeEditor() }
             TerminalLayout(navigation: layout.navigation, setup: step, resume: setupEntry(step, pausedSetup), name: "Workspace",
                 value: layout.navigation, id: "workspace", change: event => receive(event)) {
+                if !accentRequest.is_empty {
+                    RexSessionColor(accentRequest.take(32), accentRequest.drop(33))
+                }
                 if !step.is_empty && setupPane {
                     PaneContent("setup", id: "guide-pane") { setupPage() }
                 }
@@ -239,11 +267,11 @@ view migrationReview() for line rex.setup {
         Toolbar(density: .compact) {
             if resumeFirst { resumeSetupTool() }
             if review {
-                TerminalTool("shortcuts", name: "Shortcuts…", id: "migration-shortcuts")
+                RexSessionTool("shortcuts", name: "Shortcuts…", id: "migration-shortcuts")
             }
             if retryFirst { reloadSettingsTool() }
             Space()
-            TerminalTool("migration-dismiss", name: "Dismiss", id: "migration-dismiss")
+            RexSetupTool("migration-dismiss", name: "Dismiss", id: "migration-dismiss")
             if !resumeFirst { resumeSetupTool() }
             if !retryFirst && migrationStatus != "unavailable" { reloadSettingsTool() }
         }
@@ -252,11 +280,11 @@ view migrationReview() for line rex.setup {
 // @end
 
 view resumeSetupTool() for line rex.setup {
-    TerminalTool("migration-return", name: "Return to Setup", id: "migration-return", disabled: migrationStatus == "checking")
+    RexSetupTool("migration-return", name: "Return to Setup", id: "migration-return", disabled: migrationStatus == "checking")
 }
 
 view reloadSettingsTool() for line rex.setup {
-    TerminalTool("migration-reload", name: "Reload Settings", id: "migration-reload", disabled: migrationStatus == "checking")
+    RexSetupTool("migration-reload", name: "Reload Settings", id: "migration-reload", disabled: migrationStatus == "checking")
 }
 
 fn migrationBrief(status: Text) -> Text for line rex.setup {
@@ -283,20 +311,28 @@ fn migrationMessage(status: Text) -> Text for line rex.setup {
     }
 }
 
-view setupTools() for line rex.setup {
-    if step == "welcome" { TerminalTool("palette", name: "Command Palette…", id: "setup-palette") }
-    if step == "styling" { TerminalTool("appearance", name: "Appearance…", id: "setup-appearance") }
+// @id guide-tools
+view guideTools(step: Text) for line rex.setup {
+    if step == "welcome" { RexSessionTool("palette", name: "Command Palette…", id: "setup-palette") }
+    if step == "styling" { RexSetupTool("appearance", name: "Appearance…", id: "setup-appearance") }
     if step == "integrations" {
-        TerminalTool("agents", name: "Set Up Coding Agents…", id: "setup-agents")
-        TerminalTool("permissions", name: "Host Permissions…", id: "setup-permissions")
+        RexSetupTool("agents", name: "Set Up Coding Agents…", id: "setup-agents")
+        RexSetupTool("permissions", name: "Host Permissions…", id: "setup-permissions")
     }
     if step == "migrate" {
-        TerminalTool("migration", name: "Import Settings…", id: "setup-migration")
-        TerminalTool("migration-agent", name: "Ask an Agent…", id: "setup-assist")
+        RexSetupTool("migration", name: "Import Settings…", id: "setup-migration")
+        RexSetupTool("migration-agent", name: "Ask an Agent…", id: "setup-assist")
     }
-    if step == "devices" { TerminalTool("devices", name: "Pair a Device…", id: "setup-devices") }
+    if step == "devices" { RexSetupTool("devices", name: "Pair a Device…", id: "setup-devices") }
     if step == "finish" {
-        TerminalTool("shortcuts", name: "Shortcuts…", id: "setup-shortcuts")
+        RexSessionTool("shortcuts", name: "Shortcuts…", id: "setup-shortcuts")
+    }
+}
+// @end
+
+view setupTools() for line rex.setup {
+    guideTools(step)
+    if step == "finish" {
         Button("Return to Import", id: "review-import", press: () => {
             clearSetupExamples()
             step = "migrate"

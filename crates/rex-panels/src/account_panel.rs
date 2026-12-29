@@ -486,7 +486,7 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&Ac
         .flex()
         .flex_row()
         .gap(px(m::TIGHT))
-        .child(div().w(px(title_w)).child(StringView::new("Component").bold(true)))
+        .child(div().w(px(title_w)).child(StringView::new("Component").bold(true).cut(true)))
         .child(div().flex_1().child(StringView::new("Status").bold(true)))
         .child(div().w(px(wide)).child(StringView::new("Action").bold(true)));
     let mut rows = vec![heading.into_element(), separator().into_element()];
@@ -502,7 +502,7 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&Ac
                 .items_center()
                 .gap(px(m::TIGHT))
                 .child(lamp(r.lamp))
-                .child(div().w(px(title_w)).flex_shrink_0().child(StringView::new(olo_kit::words::tr(item.title()).to_string())))
+                .child(div().w(px(title_w)).flex_shrink_0().child(StringView::new(olo_kit::words::tr(item.title()).to_string()).cut(true)))
                 .child(div().flex_1().min_w_0().child(StringView::new(r.said.clone()).dim(true).cut_words(true)));
             // (A row as tall with a button as without: what is under
             // it never moves when its button goes.)

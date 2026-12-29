@@ -17,6 +17,8 @@ use serde::Serialize;
 
 use super::{Cancellation, Choices};
 
+const READ: &str = "activity:snapshot";
+const READ_LABEL: &str = "CPU, memory and process readings";
 const INTERVAL: Duration = Duration::from_millis(200);
 const MAX_ROWS: usize = 512;
 const MAX_PROCESSES: usize = 4096;
@@ -25,7 +27,7 @@ const UNAVAILABLE: &str = "Couldn’t read CPU or memory use.";
 
 #[derive(Default)]
 pub(super) struct Samples {
-    approved: bool,
+    approved: Option<u64>,
     previous: Option<Reading>,
 }
 
@@ -81,8 +83,9 @@ impl<'a> Prompt<'a> {
         if cancel.stop.load(Ordering::Acquire) || pending()?.is_some() {
             return Err("Another question is still open.");
         }
+        let parent = cancel.parent.ok_or("The permission window closed.")?;
         let (send, reply) = mpsc::channel();
-        let handle = olo_kit::widgets::alert::open_protected_alert(title, icon, message, buttons, move |choice| {
+        let handle = olo_kit::widgets::alert::open_protected_alert_over(parent, title, icon, message, buttons, move |choice| {
             let _ = send.send(choice);
         });
         // The window looper can cancel while the alert opens.
@@ -108,48 +111,75 @@ impl Drop for Prompt<'_> {
 }
 
 pub(super) fn snapshot(choices: &mut Choices) -> Result<String, String> {
+    snapshot_at(choices, Path::new("/proc"), std::thread::sleep)
+}
+
+fn snapshot_at(choices: &mut Choices, root: &Path, wait: impl FnOnce(Duration)) -> Result<String, String> {
     let cancel = &choices.cancel;
+    let access = &choices.remembered;
+    let epoch = access.epoch(READ);
+    let stopped = || cancel.stop.load(Ordering::Acquire) || cancel.stop_desktop.load(Ordering::Acquire) || access.epoch(READ) != epoch;
     let result = if choices.private {
         Err("Activity is unavailable in a private window.")
-    } else if cancel.stop.load(Ordering::Acquire) {
+    } else if stopped() {
         Ok(Snapshot { cancelled: true, ..Default::default() })
     } else {
         choices.activity.try_lock().map_err(|_| "An activity sample is already in progress.").and_then(|mut samples| {
-            if !samples.approved {
-                let prompt = Prompt::open(
-                    cancel,
-                    "Allow activity readings?",
-                    "activity",
-                    &format!("The otalk app “{}” can read CPU and memory use and the names and IDs of your processes. It can take more readings until you close this window.", choices.app),
-                    &["Allow", "Cancel"],
-                )?;
-                if !matches!(prompt.reply.recv(), Ok(Some(0))) || cancel.stop.load(Ordering::Acquire) {
+            if samples.approved != Some(epoch) {
+                *samples = Samples::default();
+                if !access.allows(READ) {
+                    let enabled = access.enabled();
+                    let (message, buttons): (String, &[&str]) = if enabled {
+                        let question = olo_kit::tr!("“{}” can read CPU and memory use and the names and IDs of your processes.", choices.app);
+                        (format!("{}\n\n{}", question, olo_kit::tr!("Always Allow applies to all current and future windows of this app.")), &["Allow in This Window", "Always Allow", "Cancel"])
+                    } else {
+                        (
+                            format!("The otalk app “{}” can read CPU and memory use and the names and IDs of your processes. It can take more readings until you close this window.", choices.app),
+                            &["Allow", "Cancel"],
+                        )
+                    };
+                    let prompt = Prompt::open(cancel, "Allow activity readings?", "activity", &message, buttons)?;
+                    let reply = prompt.reply.recv();
+                    drop(prompt);
+                    match reply {
+                        Ok(Some(0)) => {}
+                        Ok(Some(1)) if enabled && !stopped() => {
+                            access.remember_at(READ, READ_LABEL, epoch).map_err(|_| "Couldn’t save this permission.")?;
+                        }
+                        _ => return Ok(Snapshot { cancelled: true, ..Default::default() }),
+                    }
+                }
+                if stopped() {
                     return Ok(Snapshot { cancelled: true, ..Default::default() });
                 }
                 choices.used_desktop.store(true, Ordering::Release);
-                samples.approved = true;
+                samples.approved = Some(epoch);
             }
-            samples.read(Path::new("/proc"), cancel)
+            let sample = samples.read(root, &stopped, wait);
+            if stopped() {
+                *samples = Samples::default();
+            }
+            sample
         })
     };
-    let report = if cancel.stop.load(Ordering::Acquire) { Snapshot { cancelled: true, ..Default::default() } } else { result.unwrap_or_else(|error| Snapshot { error, ..Default::default() }) };
+    let report = if stopped() { Snapshot { cancelled: true, ..Default::default() } } else { result.unwrap_or_else(|error| Snapshot { error, ..Default::default() }) };
     serde_json::to_string(&report).map_err(|e| e.to_string())
 }
 
 impl Samples {
-    fn read(&mut self, root: &Path, cancel: &Cancellation) -> Result<Snapshot, &'static str> {
+    fn read(&mut self, root: &Path, stopped: &dyn Fn() -> bool, wait: impl FnOnce(Duration)) -> Result<Snapshot, &'static str> {
         let uid = rustix::process::getuid();
-        if !self.approved || uid != rustix::process::geteuid() {
+        if self.approved.is_none() || stopped() || uid != rustix::process::geteuid() {
             return Err(UNAVAILABLE);
         }
         let uid = uid.as_raw();
         let before = match self.previous.take() {
             Some(previous) if previous.at.elapsed() <= Duration::from_secs(3) => previous,
-            _ => scan(root, uid, cancel, None)?.0,
+            _ => scan(root, uid, stopped, None)?.0,
         };
         // A first reading needs an interval too. No timer runs between requests.
-        std::thread::sleep(INTERVAL.saturating_sub(before.at.elapsed()));
-        let (now, mut sample) = scan(root, uid, cancel, Some(&before))?;
+        wait(INTERVAL.saturating_sub(before.at.elapsed()));
+        let (now, mut sample) = scan(root, uid, stopped, Some(&before))?;
         let info = prefix(File::open(root.join("meminfo")).map_err(|_| UNAVAILABLE)?, 4096).map_err(|_| UNAVAILABLE)?;
         (sample.total, sample.memory) = memory(&info).ok_or(UNAVAILABLE)?;
         self.previous = Some(now);
@@ -233,8 +263,8 @@ fn percent(ticks: u64, elapsed: u64) -> u64 {
     ((u128::from(ticks.min(elapsed)) * 100 + u128::from(elapsed / 2)) / u128::from(elapsed)) as u64
 }
 
-fn scan(root: &Path, uid: u32, cancel: &Cancellation, before: Option<&Reading>) -> Result<(Reading, Snapshot), &'static str> {
-    if cancel.stop.load(Ordering::Acquire) {
+fn scan(root: &Path, uid: u32, stopped: &dyn Fn() -> bool, before: Option<&Reading>) -> Result<(Reading, Snapshot), &'static str> {
+    if stopped() {
         return Err(UNAVAILABLE);
     }
     let at = Instant::now();
@@ -251,7 +281,7 @@ fn scan(root: &Path, uid: u32, cancel: &Cancellation, before: Option<&Reading>) 
     }
     let page = rustix::param::page_size() as u64;
     for (index, entry) in fs::read_dir(root).map_err(|_| UNAVAILABLE)?.enumerate() {
-        if cancel.stop.load(Ordering::Acquire) {
+        if stopped() {
             return Err(UNAVAILABLE);
         }
         if index >= MAX_ENTRIES || reading.ticks.len() >= MAX_PROCESSES || at.elapsed() >= Duration::from_secs(1) {
@@ -307,7 +337,8 @@ mod tests {
 
     #[test]
     fn two_readings_omit_other_accounts_and_distinguish_reused_pids() {
-        let dir = tempfile::tempdir().unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in("/var/tmp").unwrap();
         let root = dir.path();
         let uid = rustix::process::getuid().as_raw();
         for pid in 10..=12 {
@@ -318,18 +349,43 @@ mod tests {
             fs::write(d.join("stat"), stat(pid, 8, 7)).unwrap();
             fs::write(d.join("cmdline"), "private arguments").unwrap();
         }
-        let cancel = Cancellation::default();
         fs::write(root.join("stat"), "cpu  20 0 0 80 0 0 0 0").unwrap();
-        let before = scan(root, uid, &cancel, None).unwrap().0;
-        fs::write(root.join("stat"), "cpu  60 0 0 140 0 0 0 0").unwrap();
-        fs::write(root.join("10/stat"), stat(10, 90, 9)).unwrap();
-        fs::write(root.join("11/stat"), stat(11, 28, 7)).unwrap();
-        let (_, snapshot) = scan(root, uid, &cancel, Some(&before)).unwrap();
-        assert_eq!(snapshot.cpu, 40);
-        assert_eq!(snapshot.rows.iter().map(|p| (p.pid, p.cpu)).collect::<Vec<_>>(), [(11, 20), (10, 0)]);
-        assert!(!serde_json::to_string(&snapshot).unwrap().contains("private arguments"));
-        cancel.cancel();
-        assert!(scan(root, uid, &cancel, Some(&before)).is_err());
+        fs::write(root.join("meminfo"), "MemTotal: 4096 kB\nMemAvailable: 1024 kB").unwrap();
+        let access = olo_kit::app_access::RememberedAccess::open(root, "test", "monitor", "example");
+        let mut choices = Choices::new(Cancellation::default());
+        choices.remembered = access.clone();
+        let value = |s: String| serde_json::from_str::<serde_json::Value>(&s).unwrap();
+        // No parent window can answer. A grant for the native inspector
+        // cannot authorize an app to read process names.
+        access.remember("activity:live", "Live process monitoring").unwrap();
+        let denied = value(snapshot_at(&mut choices, root, |_| panic!("unapproved read")).unwrap());
+        assert_eq!(denied["rows"], serde_json::json!([]));
+        access.remember(READ, READ_LABEL).unwrap();
+        let sample = snapshot_at(&mut choices, root, |_| {
+            fs::write(root.join("stat"), "cpu  60 0 0 140 0 0 0 0").unwrap();
+            fs::write(root.join("10/stat"), stat(10, 90, 9)).unwrap();
+            fs::write(root.join("11/stat"), stat(11, 28, 7)).unwrap();
+        })
+        .unwrap();
+        assert!(!sample.contains("private arguments"));
+        let report = value(sample);
+        assert_eq!(report["cpu"], 40);
+        let rows = report["rows"].as_array().unwrap();
+        assert_eq!(rows.iter().map(|r| (r["pid"].as_u64().unwrap(), r["cpu"].as_u64().unwrap())).collect::<Vec<_>>(), [(11, 20), (10, 0)]);
+
+        let interrupted = value(
+            snapshot_at(&mut choices, root, |_| {
+                fs::write(root.join("stat"), "cpu  90 0 0 210 0 0 0 0").unwrap();
+                access.revoke(READ).unwrap();
+            })
+            .unwrap(),
+        );
+        assert_eq!(interrupted["cancelled"], true);
+        assert_eq!(interrupted["rows"], serde_json::json!([]));
+        let denied = value(snapshot_at(&mut choices, root, |_| panic!("revoked read")).unwrap());
+        assert!(!denied["error"].as_str().unwrap().is_empty());
+        assert_eq!(denied["rows"], serde_json::json!([]));
+        assert!(access.allows("activity:live"));
     }
 
     #[test]
@@ -344,6 +400,6 @@ mod tests {
         let stopped = value(snapshot(&mut choices).unwrap());
         assert_eq!(stopped["cancelled"], true);
         assert_eq!(stopped["error"], "");
-        assert!(!choices.activity.lock().unwrap().approved);
+        assert!(choices.activity.lock().unwrap().approved.is_none());
     }
 }

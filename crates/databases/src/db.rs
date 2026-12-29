@@ -81,6 +81,10 @@ impl File {
         Self::at(&path.canonicalize()?)
     }
 
+    fn read_only(&self) -> Result<bool> {
+        Ok(fs::symlink_metadata(&self.path)?.permissions().readonly())
+    }
+
     fn verify(&self) -> Result<()> {
         ensure!(&Self::at(&self.path)? == self, "Another file has replaced this database. Open it again.");
         Ok(())
@@ -106,6 +110,7 @@ impl File {
     fn connect(&self, write: bool, stop: &Arc<AtomicBool>) -> Result<Connection> {
         check_stop(stop)?;
         self.verify()?;
+        ensure!(!write || !self.read_only()?, "This database is read-only.");
         let access = if write { OpenFlags::SQLITE_OPEN_READ_WRITE } else { OpenFlags::SQLITE_OPEN_READ_ONLY };
         let db = Connection::open_with_flags(&self.path, access | OpenFlags::SQLITE_OPEN_NOFOLLOW | OpenFlags::SQLITE_OPEN_PRIVATE_CACHE)?;
         self.verify()?;
@@ -178,7 +183,7 @@ impl Location {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum Kind {
     Default,
     Null,
@@ -189,14 +194,14 @@ pub enum Kind {
     Preview,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct Cell {
     pub kind: Kind,
     pub text: String,
 }
 
 impl Cell {
-    fn read(raw: ValueRef<'_>, remaining: &mut usize) -> Self {
+    pub(super) fn read(raw: ValueRef<'_>, remaining: &mut usize) -> Self {
         use std::fmt::Write as _;
         let room = MAX_VALUE.min(*remaining);
         let (kind, text) = match raw {
@@ -227,10 +232,20 @@ impl Cell {
 
     pub fn display(&self) -> String {
         let short = || {
-            let end = self.text.floor_char_boundary(self.text.len().min(256));
-            let mut label = self.text[..end].replace(['\n', '\r', '\t', '\0'], " ");
-            if end != self.text.len() {
-                label.push('…');
+            use std::fmt::Write as _;
+            let mut label = String::with_capacity(self.text.len().min(256));
+            for ch in self.text.chars() {
+                if label.len() >= 256 {
+                    label.push('…');
+                    break;
+                }
+                match ch {
+                    '\n' | '\r' | '\t' => label.push(' '),
+                    c if c.is_control() => {
+                        let _ = write!(label, "\\x{:02X}", c as u32);
+                    }
+                    c => label.push(c),
+                }
             }
             label
         };
@@ -239,11 +254,12 @@ impl Cell {
             Kind::Default => "DEFAULT".into(),
             Kind::Blob => format!("x'{}'", short()),
             Kind::Text if self.text.is_empty() => "“”".into(),
+            Kind::Text if self.text == "NULL" => "“NULL”".into(),
             _ => short(),
         }
     }
 
-    fn value(&self) -> Result<Value> {
+    pub fn value(&self) -> Result<Value> {
         Ok(match self.kind {
             Kind::Null => Value::Null,
             Kind::Integer => Value::Integer(self.text.trim().parse().context("Enter a whole number.")?),
@@ -317,7 +333,7 @@ pub fn size(cells: &[Cell]) -> usize {
     cells.iter().map(|v| v.text.len()).sum()
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Page {
     pub columns: Vec<String>,
     pub rows: Vec<Record>,
@@ -325,10 +341,10 @@ pub struct Page {
     pub more: bool,
 }
 
-fn page(mut stmt: rusqlite::Statement<'_>, has_id: bool, offset: usize, skip: usize) -> Result<Page> {
+fn page(mut stmt: rusqlite::Statement<'_>, has_id: bool, offset: usize, skip: usize, values: &[Value]) -> Result<Page> {
     let columns = stmt.column_names().into_iter().skip(usize::from(has_id)).map(|s| s.chars().take(256).collect()).collect();
     let mut rows = Vec::new();
-    let mut result = stmt.query([])?;
+    let mut result = stmt.query(params_from_iter(values))?;
     for _ in 0..skip {
         if result.next()?.is_none() {
             break;
@@ -348,7 +364,7 @@ pub struct Table {
     without_rowid: bool,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Column {
     pub name: String,
     pub declared: String,
@@ -358,7 +374,7 @@ pub struct Column {
     pub generated: bool,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Details {
     pub columns: Vec<Column>,
     pub definitions: Vec<(String, String, String)>,
@@ -366,7 +382,7 @@ pub struct Details {
     rowid: Option<&'static str>,
 }
 
-fn ident(name: &str) -> String {
+pub fn ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
@@ -425,31 +441,98 @@ impl Details {
         format!("SELECT {id}* FROM main.{}", ident(name))
     }
 
-    fn keys(&self) -> Vec<usize> {
+    pub fn keys(&self) -> Vec<usize> {
         let mut keys = (0..self.columns.len()).filter(|&i| self.columns[i].key > 0).collect::<Vec<_>>();
         keys.sort_by_key(|&i| self.columns[i].key);
         keys
     }
 
-    fn browse(&self, db: &Connection, location: &Location) -> Result<Page> {
-        let keys = self.rowid.map(str::to_owned).unwrap_or_else(|| self.keys().iter().map(|&i| ident(&self.columns[i].name)).collect::<Vec<_>>().join(", "));
-        let order = if keys.is_empty() { String::new() } else { format!(" ORDER BY {keys}") };
-        let sql = format!("{}{order} LIMIT {} OFFSET {}", self.select(&location.name), PAGE + 1, location.offset);
-        page(db.prepare_with_flags(&sql, PrepFlags::SQLITE_PREPARE_NO_VTAB)?, self.rowid.is_some(), location.offset, 0)
+    fn browse(&self, db: &Connection, at: &Location, filter: &Filter) -> Result<Page> {
+        let (sql, values) = self.listing(&at.name, filter)?;
+        let sql = format!("{sql} LIMIT {} OFFSET {}", PAGE + 1, at.offset);
+        page(db.prepare_with_flags(&sql, PrepFlags::SQLITE_PREPARE_NO_VTAB)?, self.rowid.is_some(), at.offset, 0, &values)
+    }
+
+    fn listing(&self, name: &str, filter: &Filter) -> Result<(String, Vec<Value>)> {
+        let mut order = Vec::new();
+        if let Some((index, ascending)) = filter.sort {
+            let name = &self.columns.get(index).context("Choose a sort column.")?.name;
+            order.push(format!("{} {}", ident(name), if ascending { "ASC" } else { "DESC" }));
+        }
+        if let Some(id) = self.rowid {
+            order.push(id.to_owned());
+        } else {
+            order.extend(self.keys().iter().map(|&i| ident(&self.columns[i].name)));
+        }
+        let mut sql = self.select(name);
+        let mut predicates = Vec::new();
+        let mut values = Vec::new();
+        if !filter.search.is_empty() {
+            let mut parts = self
+                .columns
+                .iter()
+                .filter(|column| filter.column.as_ref().is_none_or(|name| name == &column.name))
+                .map(|column| format!("instr(lower(CAST({} AS TEXT)), lower(?1)) > 0", ident(&column.name)))
+                .collect::<Vec<_>>();
+            ensure!(!parts.is_empty(), "Choose a search column.");
+            // Keep the expression below the depth limit on wide tables.
+            while parts.len() > 1 {
+                parts = parts.chunks(2).map(|pair| format!("({})", pair.join(" OR "))).collect();
+            }
+            values.push(Value::Text(filter.search.clone()));
+            predicates.extend(parts);
+        }
+        for (name, cell) in &filter.equals {
+            ensure!(self.columns.iter().any(|column| name == &column.name), "The filter column no longer exists.");
+            predicates.push(format!("{} IS ?", ident(name)));
+            values.push(cell.value()?);
+        }
+        if !predicates.is_empty() {
+            sql.push_str(&format!(" WHERE {}", predicates.join(" AND ")));
+        }
+        if !order.is_empty() {
+            sql.push_str(&format!(" ORDER BY {}", order.join(", ")));
+        }
+        Ok((sql, values))
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Filter {
+    pub search: String,
+    pub column: Option<String>,
+    pub sort: Option<(usize, bool)>,
+    pub equals: Vec<(String, Cell)>,
+}
+
+#[derive(Clone, Debug)]
 pub struct Browser {
     pub at: Location,
     pub tables: Vec<Table>,
     pub schema: Option<Details>,
     pub page: Option<Page>,
     pub issue: Option<String>,
+    pub example: Option<String>,
+    pub read_only: bool,
+}
+
+impl Browser {
+    pub fn remote(label: String, name: String, tables: Vec<(String, bool)>, columns: Vec<Column>, definitions: Vec<(String, String, String)>, page: Option<Page>) -> Self {
+        let file = File { path: label.into(), device: 0, inode: 0 };
+        let at = Location { file, name, offset: page.as_ref().map_or(0, |p| p.offset), version: 0 };
+        let tables = tables.into_iter().map(|(name, view)| Table { name, view, without_rowid: true }).collect();
+        let schema = (!columns.is_empty()).then_some(Details { columns, definitions, read_only: Some("Remote tables are read-only."), rowid: None });
+        Self { at, tables, schema, page, issue: None, example: None, read_only: true }
+    }
 }
 
 pub fn browse(file: File, name: &str, offset: usize, stop: &Arc<AtomicBool>) -> Result<Browser> {
+    browse_filtered(file, name, offset, &Filter::default(), stop)
+}
+
+pub fn browse_filtered(file: File, name: &str, offset: usize, filter: &Filter, stop: &Arc<AtomicBool>) -> Result<Browser> {
     let mut db = file.connect(false, stop)?;
+    let read_only = file.read_only()?;
     let tx = db.transaction()?;
     let version = tx.query_row("PRAGMA main.schema_version", [], |r| r.get(0))?;
     let tables = tables(&tx)?;
@@ -464,8 +547,13 @@ pub fn browse(file: File, name: &str, offset: usize, stop: &Arc<AtomicBool>) -> 
         }
         at.name.clone_from(&table.name);
         match details(&tx, table) {
-            Ok(info) => {
-                match info.browse(&tx, &at) {
+            Ok(mut info) => {
+                if read_only {
+                    info.read_only = Some("This database is read-only.");
+                }
+                let fallback = Filter::default();
+                let active = if table.name == name { filter } else { &fallback };
+                match info.browse(&tx, &at, active) {
                     Ok(data) => page = Some(data),
                     Err(e) => issue = Some(e.to_string()),
                 }
@@ -476,7 +564,7 @@ pub fn browse(file: File, name: &str, offset: usize, stop: &Arc<AtomicBool>) -> 
     }
     check_stop(stop)?;
     tx.commit()?;
-    Ok(Browser { at, tables, schema, page, issue })
+    Ok(Browser { at, tables, schema, page, issue, example: None, read_only })
 }
 
 fn read_query(ctx: AuthContext<'_>) -> Authorization {
@@ -543,15 +631,19 @@ fn read_query(ctx: AuthContext<'_>) -> Authorization {
 }
 
 pub fn query(file: &File, sql: &str, offset: usize, stop: &Arc<AtomicBool>) -> Result<Page> {
-    let sql = sql.trim();
-    let first = sql.split(|ch: char| !ch.is_ascii_alphabetic()).next().unwrap_or_default();
+    read(file, sql, offset, false, stop)
+}
+
+pub fn read(file: &File, sql: &str, offset: usize, plan: bool, stop: &Arc<AtomicBool>) -> Result<Page> {
+    ensure!(sql.len() <= 32768 && !sql.contains('\0'), "Enter one short SELECT statement.");
+    let (sql, first) = crate::sql::statement(sql)?;
     ensure!(first.eq_ignore_ascii_case("select") || first.eq_ignore_ascii_case("with"), "Start the query with SELECT or WITH.");
-    ensure!(sql.len() <= 32768 && sql.matches(';').count() <= 16 && !sql.contains('\0'), "Enter one short SELECT statement.");
     let db = file.connect(false, stop)?;
     db.authorizer(Some(read_query))?;
-    let stmt = db.prepare_with_flags(sql, PrepFlags::SQLITE_PREPARE_NO_VTAB)?;
+    let source = if plan { format!("EXPLAIN QUERY PLAN {sql}") } else { sql.to_owned() };
+    let stmt = db.prepare_with_flags(&source, PrepFlags::SQLITE_PREPARE_NO_VTAB)?;
     ensure!(stmt.readonly() && stmt.column_count() > 0 && stmt.parameter_count() == 0, "Use one read-only query without parameters.");
-    page(stmt, false, offset, offset)
+    page(stmt, false, offset, offset, &[])
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -580,8 +672,8 @@ fn create_table(tx: &Connection, name: &str, columns: &str) -> Result<()> {
 }
 
 impl Details {
-    fn identify(&self, tx: &Connection, name: &str, original: &Record) -> Result<(String, Vec<Value>)> {
-        ensure!(original.editable() && original.cells.len() == self.columns.len(), "Refresh the row before editing.");
+    fn locate(&self, tx: &Connection, name: &str, original: &Record) -> Result<(String, Vec<Value>)> {
+        ensure!(original.cells.len() == self.columns.len(), "Refresh the row before editing.");
         let (filter, values) = if let Some(alias) = self.rowid {
             (format!("{alias} = ?"), vec![Value::Integer(original.rowid.context("Missing row ID.")?)])
         } else {
@@ -599,7 +691,12 @@ impl Details {
         Ok((filter, values))
     }
 
-    fn change(&self, tx: &Connection, name: &str, change: &Change) -> Result<()> {
+    fn identify(&self, tx: &Connection, name: &str, original: &Record) -> Result<(String, Vec<Value>)> {
+        ensure!(original.editable(), "Refresh the row before editing.");
+        self.locate(tx, name, original)
+    }
+
+    fn change(&self, tx: &Connection, name: &str, change: &Change, written: Option<&Record>) -> Result<Option<Record>> {
         if let Some(reason) = self.read_only {
             bail!("{reason}");
         }
@@ -607,7 +704,7 @@ impl Details {
         let (sql, values) = match change {
             Change::Create { .. } => unreachable!(),
             Change::Delete(original) => {
-                let (filter, values) = self.identify(tx, name, original)?;
+                let (filter, values) = self.identify(tx, name, written.unwrap_or(original))?;
                 (format!("DELETE FROM {target} WHERE {filter}"), values)
             }
             Change::Save { original, cells } => {
@@ -623,10 +720,11 @@ impl Details {
                 }
                 if let Some(original) = original {
                     ensure!(!names.is_empty(), "No values have changed.");
-                    let (filter, keys) = self.identify(tx, name, original)?;
+                    let (filter, keys) = self.identify(tx, name, written.unwrap_or(original))?;
                     values.extend(keys);
                     let assignments = names.iter().map(|n| format!("{n} = ?")).collect::<Vec<_>>().join(", ");
-                    (format!("UPDATE OR ABORT {target} SET {assignments} WHERE {filter}"), values)
+                    let id = self.rowid.map_or(String::new(), |alias| format!("{alias}, "));
+                    (format!("UPDATE OR ABORT {target} SET {assignments} WHERE {filter} RETURNING {id}*"), values)
                 } else if names.is_empty() {
                     (format!("INSERT OR ABORT INTO {target} DEFAULT VALUES"), values)
                 } else {
@@ -636,33 +734,27 @@ impl Details {
             }
         };
         let before = tx.total_changes();
-        let count = tx.prepare_with_flags(&sql, PrepFlags::SQLITE_PREPARE_NO_VTAB)?.execute(params_from_iter(values))?;
-        ensure!(count == 1 && tx.total_changes() == before + 1, "This change would affect other rows. SQLite rolled it back.");
-        Ok(())
+        let mut stmt = tx.prepare_with_flags(&sql, PrepFlags::SQLITE_PREPARE_NO_VTAB)?;
+        let saved = if matches!(change, Change::Save { original: Some(_), .. }) {
+            let mut rows = stmt.query(params_from_iter(values))?;
+            let row = Record::read(rows.next()?.context("Refresh the row before editing.")?, self.rowid.is_some())?;
+            ensure!(rows.next()?.is_none(), "This change would affect other rows. SQLite rolled it back.");
+            Some(row)
+        } else {
+            ensure!(stmt.execute(params_from_iter(values))? == 1, "This change would affect other rows. SQLite rolled it back.");
+            None
+        };
+        ensure!(tx.total_changes() == before + 1, "This change would affect other rows. SQLite rolled it back.");
+        Ok(saved)
     }
 }
 
-pub fn apply(at: &Location, change: &Change, stop: &Arc<AtomicBool>) -> Result<Location> {
-    let mut db = at.file.connect(true, stop)?;
-    ensure!(!db.is_readonly("main")?, "This database is read-only.");
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let version: i64 = tx.query_row("PRAGMA main.schema_version", [], |r| r.get(0))?;
-    ensure!(at.version == version, "The schema has changed. Refresh the database before editing.");
-    let mut next = at.clone();
-    if let Change::Create { name, columns } = change {
-        create_table(&tx, name.trim(), columns)?;
-        next.name = name.trim().to_owned();
-        next.offset = 0;
-    } else {
-        let table = tables(&tx)?.into_iter().find(|t| t.name == at.name).context("The table no longer exists.")?;
-        details(&tx, &table)?.change(&tx, &at.name, change)?;
-    }
-    next.version = tx.query_row("PRAGMA main.schema_version", [], |r| r.get(0))?;
-    at.file.verify()?;
-    check_stop(stop)?;
-    tx.commit()?;
-    Ok(next)
-}
+mod schema;
+pub use schema::*;
+mod tools;
+pub use tools::*;
+mod transaction;
+pub use transaction::{Group, apply, commit};
 
 #[cfg(test)]
 mod tests;

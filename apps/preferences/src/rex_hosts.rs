@@ -141,7 +141,11 @@ pub(super) fn lit(light: olo_rex_manage::Light) -> olo_kit::widgets::Light {
 
 /// A page with no Olo Rex Client to say it: so, and the way to one.
 fn away(ui: &mut Ui, of: &'static str) {
-    let state = EmptyState::new("Olo Rex Client isn’t running").icon("rex").detail(of).action("Open Olo Rex Client", |_, _| rex_live::open_the_app());
+    let state = if rex_live::otalk() {
+        EmptyState::new("Olo Rex Client (otalk)").icon("rex").detail(rex_live::REOPEN)
+    } else {
+        EmptyState::new("Olo Rex Client isn’t running").icon("rex").detail(of).action("Open Olo Rex Client", |_, _| rex_live::open_the_app())
+    };
     // (From one place on every page, whatever the length of what it says:
     // its middle about a third of the way down the page. Centred in the
     // page, a detail of one line stood half a line under one of two, and
@@ -205,6 +209,7 @@ pub fn connection(ui: &mut Ui, st: &State) {
         // (A host just added, with no address yet: the app has nothing
         // to say of it.)
         (None, true) => (olo_kit::widgets::Light::Off, words::of_text("Not connected"), words::of_text("Olo Rex Client connects to a host once it has an address.")),
+        (None, false) if rex_live::otalk() => (olo_kit::widgets::Light::Off, words::of_text("Not connected"), words::of_text(rex_live::REOPEN)),
         (None, false) => (olo_kit::widgets::Light::Off, words::of_text("Olo Rex Client isn’t running"), words::of_text("It holds the connections to your hosts. Open it to connect to them.")),
     };
     let disconnects = row.as_ref().is_some_and(|h| h.disconnects);
@@ -213,7 +218,7 @@ pub fn connection(ui: &mut Ui, st: &State) {
     // is: one thing to do, named one way on the page.)
     let failed = row.as_ref().is_some_and(|h| !h.disconnects && h.trouble.is_some());
     let wide = ["Connect", "Disconnect", "Try Again"].iter().map(|label| olo_kit::widgets::button_width(label, false)).fold(0.0_f32, f32::max);
-    let button = if there {
+    let button = if there || rex_live::otalk() {
         let host = key.clone();
         let label = if disconnects {
             "Disconnect"
@@ -277,6 +282,7 @@ pub fn host_page(ui: &mut Ui, st: &mut State, far: bool, settings: Vec<Element>)
             (_, true, true) => (olo_kit::widgets::Light::Down, words::tr("Olo Rex Client and Preferences are of different releases: open both again").into()),
             (Some(h), ..) => (lit(h.light), h.state.clone()),
             (None, true, _) => (olo_kit::widgets::Light::Off, words::tr("Not connected").into()),
+            (None, false, _) if rex_live::otalk() => (olo_kit::widgets::Light::Off, words::tr("Not connected").into()),
             (None, false, _) => (olo_kit::widgets::Light::Off, words::tr("Olo Rex Client isn’t running").into()),
         };
         // Under the head, why there is no more to the page than its

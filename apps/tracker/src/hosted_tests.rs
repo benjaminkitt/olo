@@ -100,5 +100,49 @@ fn a_hosted_folder_has_tracker_menus_and_keeps_paths_out_of_script_events() {
         assert_eq!(view, ViewMode::MiniIcons);
         assert!(!navigator);
     }
+    // A personal app can keep its list in one mode and show its own
+    // navigation commands, or just the file view with no surrounding UI.
+    use olo_kit::parts::Part;
+    let leaf = |kind: &str| Part { kind: kind.into(), ..Part::default() };
+    let mut items = leaf("FolderItems");
+    items.props.insert("fixed".into(), true.into());
+    let mut navigator = leaf("FolderNavigator");
+    navigator.children = vec![leaf("FolderHome"), leaf("FolderLocation"), leaf("FolderQuickLook"), leaf("FolderInfo")];
+    let mut count = leaf("FolderStatus");
+    count.children.push(leaf("FolderCount"));
+    let inspection = Part { children: vec![count, navigator, items.clone()], ..leaf("FolderModel") };
+    let (mode, other, root) = lint::drawn(&window, move |cx| {
+        cx.update_main_view(|h: &mut Host, cx| {
+            h.pane.update(cx, |folder, cx| {
+                folder.set_composition(Some(Arc::new(inspection)), cx);
+                folder.configure("list", false, cx);
+                folder.configure("list", true, cx);
+                let other = folder.otalk_command("view-icons", cx);
+                (folder.view, other, folder.opaque_state().unwrap())
+            })
+        })
+        .unwrap()
+    });
+    assert_eq!(mode, ViewMode::List);
+    assert!(!other);
+    let kept: SavedFolder = serde_json::from_str(&root).unwrap();
+    assert_eq!(kept.root_path(), fs::home());
+    let controls = || lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+    let nodes = controls();
+    let button = |name: &str| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name)).unwrap();
+    let location = nodes.iter().find(|n| n.name.as_deref().is_some_and(|s| s.starts_with("Path: "))).unwrap();
+    assert!(!location.clickable);
+    assert!(button("Home").x < location.x && location.x < button("Quick Look").x);
+    assert!(button("Quick Look").x < button("Get Info").x);
+    assert!(!nodes.iter().any(|n| n.name.as_deref() == Some("Back")));
+    assert!(nodes.iter().any(|n| n.name.as_deref() == Some("1 item") && n.y < location.y));
+
+    let minimal = Part { children: vec![items], ..leaf("FolderModel") };
+    window.update(move |h, cx| h.pane.update(cx, |folder, cx| folder.set_composition(Some(Arc::new(minimal)), cx)));
+    let nodes = controls();
+    assert!(nodes.iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains("Private note"))));
+    assert!(!nodes.iter().any(|n| matches!(n.name.as_deref(), Some("Home" | "1 item" | "Quick Look" | "Get Info"))));
+    let events = lint::drawn(&window, |cx| cx.update_main_view(|h: &mut Host, _| h.changes.clone()).unwrap());
+    assert!(events.iter().all(|s| matches!(s.as_str(), "navigated" | "mini" | "list" | "navigator-off" | "navigator-on")));
     window.close();
 }

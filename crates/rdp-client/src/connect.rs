@@ -51,6 +51,12 @@ pub(crate) async fn connect(options: Options, emit: &mut dyn FnMut(Event)) -> Re
     emit(Event::Certificate { fingerprint, reply });
     let pending = approve(pending, decision, &options, &certificate).await?;
     let cert = Certificate::from_der(&certificate).map_err(|_| "The remote computer’s certificate is invalid.")?;
+    // A certificate or its approval can expire while the user is
+    // comparing fingerprints or waiting for a replacement connection.
+    valid_at(&cert, UnixTime::now()).map_err(|_| "The remote computer’s certificate is invalid.")?;
+    if options.authorization.as_ref().is_some_and(|allowed| !allowed()) {
+        return Err("This permission changed. Review it again.".into());
+    }
     let public_key = cert.tbs_certificate().subject_public_key_info().subject_public_key.as_bytes().ok_or("The certificate has no usable public key.")?.to_vec();
 
     emit(Event::Authenticating);
@@ -110,6 +116,17 @@ async fn negotiate(options: &Options) -> Result<Pending, String> {
     .map_err(|_| "The remote computer took too long to connect.")?
 }
 
+fn valid_at(cert: &Certificate, now: UnixTime) -> Result<(), rustls::Error> {
+    let validity = cert.tbs_certificate().validity();
+    if now.as_secs() < validity.not_before.to_unix_duration().as_secs() {
+        return Err(rustls::CertificateError::NotValidYet.into());
+    }
+    if now.as_secs() > validity.not_after.to_unix_duration().as_secs() {
+        return Err(rustls::CertificateError::Expired.into());
+    }
+    Ok(())
+}
+
 /// A self-signed RDP certificate gets its identity from the fingerprint
 /// check in approve(). Rustls still verifies the server's handshake signature.
 #[derive(Debug)]
@@ -118,13 +135,7 @@ struct ForApproval(WebPkiSupportedAlgorithms);
 impl ServerCertVerifier for ForApproval {
     fn verify_server_cert(&self, leaf: &CertificateDer<'_>, _: &[CertificateDer<'_>], _: &ServerName<'_>, _: &[u8], now: UnixTime) -> Result<ServerCertVerified, rustls::Error> {
         let cert = Certificate::from_der(leaf).map_err(|_| rustls::CertificateError::BadEncoding)?;
-        let validity = cert.tbs_certificate().validity();
-        if now.as_secs() < validity.not_before.to_unix_duration().as_secs() {
-            return Err(rustls::CertificateError::NotValidYet.into());
-        }
-        if now.as_secs() > validity.not_after.to_unix_duration().as_secs() {
-            return Err(rustls::CertificateError::Expired.into());
-        }
+        valid_at(&cert, now)?;
         Ok(ServerCertVerified::assertion())
     }
 
@@ -238,3 +249,6 @@ fn config(width: u16, height: u16) -> Config {
         rdp_version: gcc::RdpVersion::V5_PLUS,
     }
 }
+
+#[cfg(test)]
+mod tests;

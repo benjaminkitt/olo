@@ -70,8 +70,8 @@ pub enum QuickMsg {
     Show(u64, Entry, u64),
     /// A remote file fetched to a local cache copy for preview.
     RemoteReady(u64, Result<PathBuf, String>),
-    /// A remote folder listed and converted into a preview body off the UI thread.
-    RemoteListing(u64, Result<Body, String>),
+    /// A project or remote folder decoded on a worker for this visit.
+    Prepared(u64, Result<Body, String>),
     /// The opener label ("Open with …") resolved off the UI thread for `generation`.
     OpenerReady(u64, Option<String>),
     /// The destination of a local picture, before starting its load.
@@ -380,7 +380,7 @@ impl QuickLook {
         let preview = match &src {
             LoadSource::Local(local) => {
                 let it = item_at(&entry, local.clone());
-                cx.new_view(|cx| if editable { PreviewView::new_pending(it, generation, false, cx) } else { PreviewView::new(it, generation, false, cx) })
+                cx.new_view(|cx| if editable || entry.kind.is_project() { PreviewView::new_pending(it, generation, false, cx) } else { PreviewView::new(it, generation, false, cx) })
             }
             LoadSource::RemoteFile(_) | LoadSource::RemoteDir(_) => {
                 let it = item(&entry);
@@ -399,7 +399,7 @@ impl QuickLook {
         });
         let remote_cancel = Arc::new(AtomicBool::new(false));
         let remote_wake = Arc::new(CancelWake::new());
-        Self::spawn_remote(src, generation, remote_cancel.clone(), remote_wake.clone(), cx);
+        Self::spawn_external(src, entry.kind, generation, remote_cancel.clone(), remote_wake.clone(), cx);
         // Dragging the picture out where it doesn't pan: the file.
         let me = cx.view_ref();
         preview.update(cx, |p, cx| {
@@ -449,8 +449,11 @@ impl QuickLook {
         }
     }
 
-    fn spawn_remote(src: LoadSource, generation: u64, cancel: Arc<AtomicBool>, wake: Arc<CancelWake>, cx: &mut Cx<Self>) {
+    fn spawn_external(src: LoadSource, kind: fs::Kind, generation: u64, cancel: Arc<AtomicBool>, wake: Arc<CancelWake>, cx: &mut Cx<Self>) {
         match src {
+            LoadSource::Local(path) if kind.is_project() => {
+                cx.work(move || crate::projects::quick_look(&path, kind, &cancel), move |body| QuickMsg::Prepared(generation, body));
+            }
             LoadSource::Local(_) => {}
             LoadSource::RemoteFile(rp) => {
                 let to = cx.messenger();
@@ -466,7 +469,7 @@ impl QuickLook {
                 std::thread::spawn(move || {
                     let res = crate::rex::list_cancellable(&rp, false, &cancel, Some(&wake)).map(|list| remote_listing_body(list.entries));
                     if !cancel.load(Ordering::Acquire) {
-                        to.send(QuickMsg::RemoteListing(generation, res));
+                        to.send(QuickMsg::Prepared(generation, res));
                     }
                 });
             }
@@ -491,14 +494,14 @@ impl QuickLook {
             // Keep the previous body until the picture arrives. Ignore
             // any late reply from the previous item's load.
             LoadSource::Local(_) if editable => self.supersede(cx),
-            LoadSource::Local(local) => {
+            LoadSource::Local(local) if !entry.kind.is_project() => {
                 let it = item_at(&entry, local.clone());
                 self.preview.update(cx, |p, cx| p.retarget(it, generation, cx));
             }
-            LoadSource::RemoteFile(_) | LoadSource::RemoteDir(_) => {
+            LoadSource::Local(_) | LoadSource::RemoteFile(_) | LoadSource::RemoteDir(_) => {
                 let it = item(&entry);
                 self.preview.update(cx, |p, cx| p.begin_pending(it, generation, cx));
-                Self::spawn_remote(src, generation, self.remote_cancel.clone(), self.remote_wake.clone(), cx);
+                Self::spawn_external(src, entry.kind, generation, self.remote_cancel.clone(), self.remote_wake.clone(), cx);
             }
         }
         let opener = fast_opener_name(&entry);
@@ -743,6 +746,9 @@ impl QuickLook {
             (p.has_text(), p.has_text_selection(cx), p.finding(cx), p.has_picture_text(cx))
         };
         let mut edit = Menu::new("Edit").item(if selected { "Copy" } else { "Copy File" }, "copy").key("c");
+        if olo_folder_view::holder().hosted() {
+            edit.set_command_profile("olo.tracker");
+        }
         // (The text in a picture, once read: all of it selected too.)
         if picture_text && !text {
             edit = edit.item("Select All", "select-all").key("a");
@@ -786,6 +792,9 @@ impl View for QuickLook {
                     return;
                 }
                 match res {
+                    Ok(local) if self.entry.kind.is_project() => {
+                        Self::spawn_external(LoadSource::Local(local), self.entry.kind, generation, self.remote_cancel.clone(), self.remote_wake.clone(), cx);
+                    }
                     Ok(local) => {
                         let it = item_at(&self.entry, local);
                         self.preview.update(cx, |p, cx| p.retarget(it, generation, cx));
@@ -798,7 +807,7 @@ impl View for QuickLook {
                 }
                 cx.invalidate();
             }
-            QuickMsg::RemoteListing(generation, res) => {
+            QuickMsg::Prepared(generation, res) => {
                 if generation != self.generation {
                     return;
                 }
@@ -926,7 +935,7 @@ impl View for QuickLook {
         // saved.
         let pw = m::CONTROL_HEIGHT + 4.0;
         // (Not for a broken link or while opener resolution is still in flight.)
-        let pop = !self.entry.is_dir && !self.entry.broken && !self.opener_pending && self.opener.as_deref() != Some("Viewer");
+        let pop = !self.entry.kind.is_project() && !self.entry.is_dir && !self.entry.broken && !self.opener_pending && self.opener.as_deref() != Some("Viewer");
         let rotate = self.shown && self.picture.is_some() && self.preview.read(cx).is_image();
         let note = match &self.failed {
             Some(why) => why.clone(),
@@ -1070,6 +1079,9 @@ impl View for QuickLook {
                             let p = q.preview.read(cx);
                             if p.shows_picture() {
                                 let mut menu = p.image_view().read(cx).zoom_menu();
+                                if olo_folder_view::holder().hosted() {
+                                    menu.set_command_profile("olo.tracker");
+                                }
                                 olo_kit::menu::resolve(std::slice::from_mut(&mut menu), false);
                                 olo_kit::menu::context_menu(cx, menu, e.position, olo_kit::menu::on_command);
                             }
@@ -1161,6 +1173,50 @@ mod tests {
 
     /// Ends a test that would wait for ever.
     const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+
+    #[test]
+    fn quick_look_shows_a_read_only_project_then_inspects_comparison_names_without_opening_inputs() {
+        if olo_kit::lint::own_program("quicklook::tests::quick_look_shows_a_read_only_project_then_inspects_comparison_names_without_opening_inputs").is_some() {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        // A personal app can open Quick Look while using another
+        // editor's shortcuts in its main window.
+        olo_folder_view::set_holder(crate::holder::Tracker { hosted: true });
+        olo_kit::keys::use_command_profile("olo.otalk");
+        let dir = crate::test_dir::new("quick-look-project-");
+        let first = dir.path().join("Example.olodraw");
+        let second = dir.path().join("Proof.olocompare");
+        std::fs::write(&first, br#"{"version":1,"objects":[]}"#).unwrap();
+        let compare = serde_json::json!({"format":1,"compare":true,"mode":"files","paths":["/missing/First.txt","/absent/Second.txt"]});
+        std::fs::write(&second, serde_json::to_vec(&compare).unwrap()).unwrap();
+        let one = fs::entry_on_worker(&first).unwrap();
+        let two = fs::entry_on_worker(&second).unwrap();
+        assert_eq!(items::icon_of(&two), "query");
+        assert_eq!(olo_xdg::mime::from_name(&two.name).as_deref(), Some("application/x-olo-compare"));
+        let w = olo_kit::open_window(window_options("Project".into()), move |cx| QuickLook::new(1, one, 1, cx));
+        olo_kit::lint::until_drawn(&w, "the first project", |q, _| q.shown);
+        let shortcut = olo_kit::lint::drawn(&w, |cx| olo_kit::menu::shortcut_command(cx, &olo_kit::Keystroke::parse("ctrl-0").unwrap()));
+        assert_eq!(shortcut.as_deref(), Some("zoom-100"));
+        assert!(olo_kit::lint::drawn(&w, |cx| cx
+            .update_main_view(|q: &mut QuickLook, cx| {
+                let preview = q.preview.read(cx);
+                q.picture.is_none() && matches!(preview.body(),Some(Body::Image{note,..}) if note.contains("960"))
+            })
+            .unwrap()));
+        w.update(move |q, cx| q.retarget(1, two, 2, cx));
+        olo_kit::lint::until_drawn(&w, "the comparison summary", |q, _| q.generation == 2 && q.shown);
+        let text = olo_kit::lint::drawn(&w, |cx| {
+            cx.update_main_view(|q: &mut QuickLook, cx| {
+                q.command("select-all", cx);
+                q.preview.read(cx).selected_text(cx)
+            })
+            .unwrap()
+        });
+        w.close();
+        assert!(text.contains("First.txt") && text.contains("Second.txt"), "{text}");
+        assert!(!text.contains("/missing/") && !text.contains("/absent/"), "{text}");
+    }
 
     #[test]
     fn quick_look_copies_the_folder_after_showing_selected_text() {

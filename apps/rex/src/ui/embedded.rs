@@ -3,6 +3,11 @@
 
 use super::*;
 
+#[path = "personal_tools.rs"]
+mod personal_tools;
+#[path = "session_colors.rs"]
+mod session_colors;
+
 #[derive(Default)]
 pub(super) struct Presentation {
     pub navigator: Option<navigation_rail::Navigator>,
@@ -25,6 +30,7 @@ pub(super) struct Presentation {
     pub waiting_for_tab: bool,
     pub presented_on: Option<olo_rex_client::ControlClient>,
     pub last_navigation: Option<&'static str>,
+    pub(super) colors: session_colors::Colors,
     pub(super) guide: onboarding::Guide,
     pub waiting: Option<(&'static str, tokio::sync::oneshot::Sender<()>)>,
 }
@@ -61,6 +67,8 @@ impl HostVisits {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TerminalSheet {
+    Setup,
+    SessionColors,
     Appearance,
     QuickApply,
     QuickShortcut,
@@ -80,6 +88,8 @@ pub enum TerminalSheet {
 impl TerminalSheet {
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
+            "setup" => Self::Setup,
+            "session-colors" => Self::SessionColors,
             "appearance" => Self::Appearance,
             "quick-apply" => Self::QuickApply,
             "quick-shortcut" => Self::QuickShortcut,
@@ -100,6 +110,8 @@ impl TerminalSheet {
     pub fn title(self) -> &'static str {
         match self {
             Self::Host(_, title) => title,
+            Self::Setup => "Get Started…",
+            Self::SessionColors => "Session Color…",
             Self::Appearance => "Appearance…",
             Self::QuickApply => "Apply",
             Self::QuickShortcut => "Keyboard Shortcuts…",
@@ -151,6 +163,9 @@ impl TerminalSurface {
                     let _ = sender.send(id.0);
                 }
             });
+        }
+        if crate::alternate::personal() {
+            cx.on_next_frame(move |_| personal_tools::mounted());
         }
         Self(child)
     }
@@ -275,6 +290,8 @@ impl TerminalSurface {
     pub fn open_tool(&self, sheet: TerminalSheet, data: &str, cx: &mut WindowCx) {
         self.0.update(cx, |p, cx| {
             let result = match sheet {
+                TerminalSheet::Setup => return p.execute_action("client.onboarding", None, cx),
+                TerminalSheet::SessionColors => return cx.emit("session-colors".to_owned()),
                 TerminalSheet::Host(id, _) => return p.open_host_tool(id, cx),
                 TerminalSheet::QuickShortcut => {
                     if data.is_empty() && crate::alternate::desktop_profile() {
@@ -444,6 +461,71 @@ mod navigation_tests {
         let sessions = NavigationItem::new("Sessions", "sessions", "", NavigationList::HostTree, None).unwrap();
         let activity = NavigationItem::new("Activity", "activity", "", NavigationList::ActivityList, None).unwrap();
         TerminalLayout { resume: String::new(), navigator: Some(Navigator::new(mode, vec![sessions, activity]).unwrap()), panes: WorkspaceArea::default(), status: None, menus: vec![] }
+    }
+
+    #[test]
+    fn session_colors_follow_the_same_session_into_a_pinned_window_without_revealing_its_location() {
+        let Some(desk) = client_tests::Desk::open_otalk("ui::embedded::navigation_tests::session_colors_follow_the_same_session_into_a_pinned_window_without_revealing_its_location") else { return };
+        TerminalSurface::prepare_session_colors(crate::alternate::profile().unwrap());
+        for name in ["private-host", "another-host"] {
+            let mut host = crate::hub::HostRuntime::test_connected(name, Default::default());
+            host.session_summaries.push(olo_rex_client::SessionSummary { session_id: "private-session".into(), label: "Private name".into() });
+            desk.hub.state.lock().unwrap().hosts.insert(name.to_owned(), host);
+        }
+        let open = || {
+            olo_kit::open_window(WindowOptions::new("Colors", 760., 480.), |cx| {
+                let surface = TerminalSurface::new(cx, None, None);
+                surface.subscribe(cx, |w: &mut Host, event, _| {
+                    if event.starts_with("session:") || event.starts_with("session-color:") {
+                        w.requests.push(event.clone());
+                    }
+                });
+                Host { surface, requests: Vec::new() }
+            })
+        };
+        let drain = |w: &olo_kit::WindowHandle<Host>| drawn(w, |cx| cx.update_main_view(|w: &mut Host, _| std::mem::take(&mut w.requests)).unwrap());
+        let select = |w: &olo_kit::WindowHandle<Host>, host: &'static str, id: Option<&'static str>, pinned: bool| {
+            w.update(move |w, cx| {
+                w.requests.clear();
+                w.surface.0.update(cx, |v, cx| {
+                    v.presentation.pinned = pinned.then(|| serde_json::from_value(serde_json::json!({"address":{"host":host,"session":id,"tab":"hidden-tab"},"quick":true})).unwrap());
+                    v.active_host = if pinned { "other-host" } else { host }.into();
+                    v.active_session = if pinned { None } else { id.map(str::to_owned) };
+                    v.resolve_active_session();
+                    v.report_session(cx);
+                    v.report_session(cx);
+                });
+            });
+            drain(w)
+        };
+        let first = open();
+        let pin = open();
+        drawn(&first, |_| ());
+        drawn(&pin, |_| ());
+        let events = select(&first, "private-host", Some("private-session"), false);
+        assert_eq!(events.len(), 1);
+        let key = events[0].strip_prefix("session:").unwrap();
+        assert_eq!(key.len(), 32);
+        assert!(key.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(select(&pin, "private-host", Some("private-session"), true), events);
+        let request = format!("{key}:#2255aa");
+        let post = |request: String| {
+            first.update(move |w, cx| w.surface.session_color(&request, cx));
+            drawn(&first, |_| ());
+        };
+        post(request.clone());
+        assert!(drain(&pin).is_empty(), "the restored frame replayed a color request");
+        post(String::new());
+        post(request.clone());
+        post(request.clone());
+        assert_eq!(drain(&pin), [format!("session-color:{request}")]);
+        assert_ne!(select(&first, "another-host", Some("private-session"), false), events);
+        post(format!("{key}:"));
+        assert!(drain(&pin).is_empty(), "an old picker reset another session");
+        assert_eq!(select(&first, "private-host", Some("private-session"), false), events);
+        assert_eq!(select(&first, "local", None, false), ["session:"]);
+        first.close();
+        pin.close();
     }
 
     #[test]

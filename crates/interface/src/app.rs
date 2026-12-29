@@ -634,6 +634,7 @@ impl WindowSpec {
             fullscreen: self.fullscreen,
             foreign_parent: self.foreign_parent.clone(),
             opener: None,
+            independent: false,
             session_lock_output: self.session_lock_output,
             background: self.background,
             decorations: WindowDecorations::Server,
@@ -770,6 +771,17 @@ pub const DISPLAY_RT_PRIORITY: u32 = 9;
 /// Opens a window on a looper of its own (see [`AppCx::open_window`]).
 /// From any thread of a running program.
 pub fn open_window<V: View>(options: WindowSpec, build: impl FnOnce(&mut Cx<V>) -> V + Send + 'static) -> WindowHandle<V> {
+    open_on_looper(None, options, build)
+}
+
+/// Open a dialog on its own looper over a particular window. If the
+/// parent has closed, the dialog opens on its own unless it closes with
+/// its parent, in which case it never opens.
+pub fn open_window_over<V: View>(parent: WindowId, options: WindowSpec, build: impl FnOnce(&mut Cx<V>) -> V + Send + 'static) -> WindowHandle<V> {
+    open_on_looper(Some(parent), options, build)
+}
+
+fn open_on_looper<V: View>(parent: Option<WindowId>, options: WindowSpec, build: impl FnOnce(&mut Cx<V>) -> V + Send + 'static) -> WindowHandle<V> {
     let id = display().next_window_id();
     // (BeOS named a window's thread "w>" and its title.)
     let name = format!("w>{}", options.title);
@@ -788,9 +800,22 @@ pub fn open_window<V: View>(options: WindowSpec, build: impl FnOnce(&mut Cx<V>) 
         // running long; its program ended only stuck, 30 s).
         crate::guard_ui_thread(WINDOW_RT_PRIORITY);
         let title = options.title.clone();
+        let mut params = options.params();
+        if let Some(parent) = parent
+            && !params.no_parent
+            && params.foreign_parent.is_none()
+        {
+            params.opener = Some(parent);
+            params.independent = true;
+            if params.kind == WindowKind::Normal && params.dialog.is_none() {
+                params.kind = WindowKind::Floating;
+            }
+        }
         // (A window that can't be opened gives its count back: `Asked`.)
-        if let Err(e) = crate::window::open(looper, id, options.params(), title, build, Some(asked)) {
-            tracing::error!("a window couldn't be opened: {e:#}");
+        if let Err(e) = crate::window::open(looper, id, params, title, build, Some(asked)) {
+            if !e.is::<crate::display::ParentClosed>() {
+                tracing::error!("a window couldn't be opened: {e:#}");
+            }
             looper.quit();
             return;
         }

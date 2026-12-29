@@ -1,6 +1,8 @@
 //! Wire version 1. The request ID belongs to the caller. A draft ID refers
 //! to immutable edits on one revision, including edits that failed to compile.
 
+use std::collections::BTreeMap;
+
 use otalk_check::{Expectation, Fixture, Step};
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
@@ -31,7 +33,29 @@ pub struct Request {
 #[serde(rename_all = "snake_case", tag = "op", deny_unknown_fields)]
 pub enum Operation {
     Discover,
+    /// Find editable blocks, insertion points and checks in the installed
+    /// sources. The optional query narrows the results to a task.
+    Outline {
+        #[serde(default)]
+        query: String,
+    },
     Requests,
+    /// Inspect a pending App Update question. Read one file or block at a time.
+    UpdateInfo {
+        request: String,
+        path: Option<String>,
+    },
+    /// Try a complete merge with example data. Only submit queues an answer.
+    UpdatePlan {
+        request: String,
+        #[serde(default)]
+        choices: BTreeMap<String, UpdateChoice>,
+        #[serde(default)]
+        edits: Vec<Edit>,
+        summary: Option<String>,
+        #[serde(default)]
+        submit: bool,
+    },
     /// Save a checked draft as a local reply for review. The active app stays open.
     Reply {
         request: String,
@@ -136,6 +160,7 @@ impl Operation {
             self,
             Self::Create { .. }
                 | Self::Reply { .. }
+                | Self::UpdatePlan { submit: true, .. }
                 | Self::Batch { .. }
                 | Self::ProposeMapping { .. }
                 | Self::Repair { .. }
@@ -146,6 +171,20 @@ impl Operation {
                 | Self::Redo
         )
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateSide {
+    Mine,
+    Update,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum UpdateChoice {
+    Side(UpdateSide),
+    Merge { merge: String },
 }
 
 /// A batch or repair can include several edits. For a `check` edit, send

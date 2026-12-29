@@ -1,0 +1,36 @@
+check rdp.resolution "Keep the requested resolution across window sizes and restarts." {
+    expect screen.checked("1280 × 800")
+    click("1600 × 900")
+    resize(346, 220)
+    expect screen.checked("1600 × 900")
+    click("1920 × 1080")
+    restart()
+    expect screen.checked("1920 × 1080")
+    expect screen.checked("Fit to window")
+}
+
+check rdp.scale "Switch between the scale menu in a tile and the buttons in a wide window." {
+    resize(346, 220)
+    click("Actual pixels")
+    resize(920, 648)
+    expect screen.checked("Actual pixels")
+    restart()
+    expect screen.checked("Actual pixels")
+    click("Fit to window")
+    expect screen.checked("Fit to window")
+    expect screen.checked("1280 × 800")
+}
+
+check rdp.session "Choose a size for the next connection without leaving the current one." {
+    given phase = "connected"
+    resize(920, 648)
+    expect screen.has("Next connection")
+    resize(346, 220)
+    expect screen.has("Next")
+    click("1600 × 900")
+    expect screen.text("display") == "connected"
+    restart()
+    expect screen.text("display") == "idle"
+    expect screen.checked("1600 × 900")
+    expect screen.has("Size")
+}

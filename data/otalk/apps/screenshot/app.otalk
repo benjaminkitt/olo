@@ -7,6 +7,8 @@ app Screenshot {
     keep pointer = false "Include the mouse pointer"
     keep delay = "0" "Seconds to wait before capture"
     keep format = 0 "Image format"
+    keep recording = true "Offer screen recording beside Copy"
+    keep detailsBelow = true "Show the capture status below both panes"
     state filename = ""
     state nameEdited = false
     state nameIssue = ""
@@ -38,7 +40,23 @@ app Screenshot {
         }
     }
 
-    view for lines screenshot.options, screenshot.save, screenshot.preview {
+    action choosePreset(windowOnly: Bool, showPointer: Bool, seconds: Int) for line screenshot.presets {
+        if busy { return }
+        active = windowOnly
+        border = true
+        pointer = showPointer
+        delay = "{seconds}"
+    }
+
+    action useSuggestedName() for line screenshot.save {
+        if busy || proposal.is_empty { return }
+        filename = proposal
+        nameEdited = false
+    }
+
+    view for lines screenshot.options, screenshot.save, screenshot.preview, screenshot.presets {
+        capturePresets()
+
         let seconds = delay.trim().int ?? -1
         Panel(density: .compact) {
             Split(balance: .even) {
@@ -87,10 +105,37 @@ app Screenshot {
                     }
                 }
             }
-            CaptureActions(id: "actions", name: "Screenshot actions")
+            if detailsBelow && !window.short { CaptureCaption(id: "capture-status") }
+            captureActions(recording)
         }
     }
 }
+
+view capturePresets() for lines screenshot.save, screenshot.presets {
+    Commands("Presets", id: "presets") {
+        Button("Whole Screen", id: "screen-preset", disabled: busy, press: () => choosePreset(false, false, 0))
+        Button("Window with Border", id: "window-preset", disabled: busy, press: () => choosePreset(true, false, 0))
+        Button("Pointer after 5 Seconds", id: "pointer-preset", disabled: busy, press: () => choosePreset(false, true, 5))
+        Button("Use Suggested Name", id: "suggestion", disabled: busy || proposal.is_empty || !nameEdited,
+            press: useSuggestedName)
+        Button("Show Record Button", id: "show-recording", selected: recording, press: () => recording = !recording)
+        Button("Status Below Settings", id: "status-below", selected: detailsBelow, press: () => detailsBelow = !detailsBelow)
+        // @anchor capture-menu
+    }
+}
+
+// @id capture-actions
+view captureActions(showRecording: Bool) for lines screenshot.preview, screenshot.presets {
+    ActionBar(id: "actions", name: "Screenshot actions", position: .end) {
+        if window.roomy { CopyScreenshot(id: "copy-picture") }
+        if showRecording { ScreenRecording(id: "record-screen") }
+        if window.roomy { Space() }
+        TakeScreenshot(id: "take-picture")
+        if !window.roomy { CopyScreenshot(id: "copy-picture") }
+        SaveScreenshot(id: "save-picture")
+    }
+}
+// @end
 
 // @id delay-preset
 fn delayPreset() -> Int? for line screenshot.options { none }

@@ -8,7 +8,7 @@ use crate::{
 };
 
 const FIRST: [&str; 3] = ["otalk-ask", "otalk-source", "otalk-rules"];
-const LAST: [&str; 2] = ["otalk-layers", "otalk-access"];
+const LAST: [&str; 3] = ["otalk-layers", "otalk-access", "otalk-update"];
 const CREATE: &str = "otalk-new-app";
 const RULE: &str = "otalk-rule:";
 

@@ -5,6 +5,7 @@ mod art;
 mod broker;
 mod context;
 mod desktop;
+mod documents;
 mod editor;
 mod exchange;
 mod host;
@@ -42,6 +43,7 @@ const HELP: &str = "\
   rex commands                Inspect local command declarations for the connected server
   rex keymap                  Inspect shortcuts, including your own arguments
   rex perform                 Read one local Rex intent as JSON from standard input
+  document APP [--window ID]  Read one JSON request on stdin. Reads and each kind of edit have separate permissions.
   open rex --quick-terminal   Show or hide the pinned local terminal
   open rex /path/to/folder    Open a local folder in the installed client
   provider-demo planner|availability   Use synthetic records
@@ -87,7 +89,7 @@ const HELP: &str = "\
   offer FILE | send ALIAS ADDRESS FILE SHA256 | receive ALIAS ADDRESS SHA256
   inbox | received SHA256
   client                      Read versioned JSON requests, one per line
-  guide [TOPIC]               Start with guide api for agent requests
+  guide [TOPIC]               Use change for requests, update for conflicts, models for new apps
 
 Use a separate profile for tests. Removing an app preserves its data and personal source.
 ";
@@ -249,6 +251,13 @@ fn run(args: Vec<String>) -> Result<()> {
         ["inspect-layer", path] => return output(&Layer::open(path)?.preview()?),
         ["pack", source, file] => return output(&Package::open(source)?.pack(file)?),
         ["pack-layer", source, file] => return output(&Layer::open(source)?.pack(file)?),
+        _ => (),
+    }
+    // A desktop app can install a private Rex profile long after startup.
+    // Use the same host registration for initial and later installs.
+    otalk_package::observe_live_inputs(broker::live_inputs);
+    otalk_package::coordinate_activation(activation::coordinate);
+    match args {
         ["demo", id, "--no-open"] => {
             let path = path.context("Choose a new profile with --profile for this demo.")?;
             return output(&broker::initialize_demo(path, id)?);
@@ -272,8 +281,6 @@ fn run(args: Vec<String>) -> Result<()> {
             if id == "inspector" {
                 return broker::inspector(&Profile::new(Some(path))?);
             }
-            otalk_package::observe_live_inputs(broker::live_inputs);
-            otalk_package::coordinate_activation(activation::coordinate);
             return desktop::open(Profile::new(Some(path))?, id, &[]);
         }
         ["demo", ..] => bail!("Choose one demo or a sample profile and an app. See {} help.", program_name()),
@@ -283,11 +290,11 @@ fn run(args: Vec<String>) -> Result<()> {
         }
         _ => (),
     }
-    otalk_package::observe_live_inputs(broker::live_inputs);
-    otalk_package::coordinate_activation(activation::coordinate);
     let profile = Profile::new(path)?;
     let reg = profile.registry();
     match args {
+        ["document", id] => output(&documents::call(&profile, id, None)?),
+        ["document", id, "--window", n] => output(&documents::call(&profile, id, Some(n))?),
         ["rex", "inventory" | "commands" | "keymap" | "perform"] => output(&terminal::call(&profile, args[1])?),
         ["new-app"] | ["new-app", _] => new_window::open(profile, args.get(1).copied()),
         ["new-apps"] => output(&new_app::list(&profile)?),

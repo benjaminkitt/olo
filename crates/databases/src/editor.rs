@@ -5,14 +5,25 @@ use super::{Change, Cx, Done, Kind, ListModel, Record, Workspace, db, open_alert
 
 impl Workspace {
     pub(super) fn writable(&self) -> bool {
-        self.free() && self.mode == "browse" && self.browser.as_ref().is_some_and(|db| db.page.is_some() && db.schema.as_ref().is_some_and(|info| info.read_only.is_none()))
+        self.free()
+            && self.remote.is_none()
+            && !self.history.showing
+            && self.mode == "browse"
+            && self.browser.as_ref().is_some_and(|db| db.page.is_some() && db.schema.as_ref().is_some_and(|info| info.read_only.is_none()))
     }
 
     pub(super) fn selected(&self) -> Option<&Record> {
-        self.browser.as_ref()?.page.as_ref()?.rows.get(self.rows.selected_row()?).filter(|r| r.editable())
+        let index = self.rows.selected_row()?;
+        if self.mode != "browse" || self.grid.deleted.get(index) == Some(&true) {
+            return None;
+        }
+        self.row_at(index).filter(|r| r.editable())
     }
 
     pub(super) fn valid_draft(&self, change: &Change) -> bool {
+        if !self.can_write() {
+            return false;
+        }
         match change {
             Change::Create { name, columns } => name.chars().count() <= 128 && columns.chars().count() <= 2048,
             Change::Save { original, cells } => {
@@ -29,9 +40,10 @@ impl Workspace {
     }
 
     pub(super) fn start_draft(&mut self, change: Change, field: usize, cx: &mut Cx<Self>) {
-        if !self.free() || self.browser.is_none() || !self.valid_draft(&change) {
+        if !self.free() || !self.can_write() || self.history.showing || !self.valid_draft(&change) {
             return;
         }
+        self.revision = self.revision.wrapping_add(1);
         self.fields = ListModel::new(false);
         self.draft = Some(change);
         if let Some(Change::Create { name, columns }) = &self.draft {
@@ -100,6 +112,7 @@ impl Workspace {
         if kind == Kind::Preview || kind == Kind::Default && original.is_some() {
             return;
         }
+        self.revision = self.revision.wrapping_add(1);
         cell.kind = kind;
         if matches!(kind, Kind::Default | Kind::Null) {
             cell.text.clear();
@@ -120,12 +133,16 @@ impl Workspace {
         if matches!(cell.kind, Kind::Null | Kind::Default) {
             cell.kind = Kind::Text;
         }
+        self.revision = self.revision.wrapping_add(1);
         cell.text = text.to_owned();
         cx.invalidate();
     }
 
     pub(super) fn clear_draft(&mut self, cx: &mut Cx<Self>) {
         self.draft = None;
+        self.grid.inline = None;
+        self.grid.cell.update(cx, super::TextField::clear_secret);
+        self.revision = self.revision.wrapping_add(1);
         for field in [&self.name, &self.columns, &self.value] {
             field.update(cx, |f, cx| f.clear_secret(cx));
         }
@@ -160,6 +177,22 @@ impl Workspace {
 
     fn commit(&mut self, change: Change, cx: &mut Cx<Self>) {
         let Some(db) = &self.browser else { return };
+        if !self.can_write() {
+            return;
+        }
+        if self.history.active {
+            let label = match &change {
+                Change::Create { .. } => "Create Table",
+                Change::Save { original: Some(_), .. } => "Edit Row",
+                Change::Save { .. } => "Add Row",
+                Change::Delete(_) => "Delete Row",
+            };
+            let group = db::Group::new(&db.at, &olo_kit::words::tr(label), vec![change]);
+            if self.stage(group, false, cx) {
+                self.clear_draft(cx);
+            }
+            return;
+        }
         let mut at = db.at.clone();
         if matches!(change, Change::Delete(_)) && db.page.as_ref().is_some_and(|p| !p.more && p.rows.len() == 1) {
             at.offset = at.offset.saturating_sub(db::PAGE);
@@ -173,6 +206,21 @@ impl Workspace {
         }
         let Some(row) = self.selected().cloned() else { return };
         let Some(db) = &self.browser else { return };
+        let selected = self.rows.selected_rows();
+        if selected.len() > 1 {
+            let changes = selected.iter().map(|&i| self.row_at(i).filter(|r| r.editable() && self.grid.deleted.get(i) != Some(&true)).cloned().map(Change::Delete)).collect::<Option<Vec<_>>>();
+            if let Some(changes) = changes {
+                let group = db::Group::new(&db.at, &olo_kit::tr!("Delete rows"), changes);
+                self.stage(group, true, cx);
+            } else {
+                self.error("Select complete rows that haven’t been deleted.", cx);
+            }
+            return;
+        }
+        if self.history.active {
+            self.commit(Change::Delete(row), cx);
+            return;
+        }
         let title = db.at.name.chars().take(96).collect::<String>();
         let number = db.at.offset + self.rows.selected_row().unwrap_or(0) + 1;
         let detail: String = row.cells.iter().take(3).map(db::Cell::display).collect::<Vec<_>>().join(" · ").chars().take(120).collect();

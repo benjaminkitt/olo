@@ -226,6 +226,44 @@ fn a_toolbar_keeps_each_caption_with_its_menu_when_the_pairs_wrap() {
 }
 
 #[test]
+fn a_toolbar_shares_space_between_translated_choices_and_wraps_the_caption_with_its_control() {
+    let _lint = Lint::new();
+    let hub = open_source(
+        r#"app Studio {
+            state tab = 0
+            state scale = 0
+            view { Panel {
+                Toolbar {
+                    Choices(["Spuren", "Eingang", "Mischpult", "Effekte", "Marken", "Transkript", "Mediathek", "Verlauf"],
+                        tab, presentation: .segments, name: "Bearbeitung", change: i => tab = i)
+                    Text("Wellenform", align: .end)
+                    Choices(["Voller Bereich", "An Spitzen anpassen", "Leise Stellen betonen"],
+                        scale, presentation: .segments, name: "Skalierung der Wellenform", change: i => scale = i)
+                }
+            } }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    for scale in SCALES {
+        for width in [1104, 346, 1280] {
+            let nodes = room(w, width, 480, scale);
+            let first = named(&nodes, if width == 346 { "Bearbeitung" } else { "Spuren" });
+            let label = named(&nodes, "Wellenform");
+            let choice = named(&nodes, if width == 1280 { "Voller Bereich" } else { "Skalierung der Wellenform" });
+            near(label.y + label.height / 2., choice.y + choice.height / 2., "waveform caption");
+            assert!(right(label) <= choice.x);
+            inside(choice, width, 480);
+            if width == 346 {
+                assert!(label.y >= bottom(first));
+            } else {
+                near(first.y, choice.y, "editing panel and waveform scale");
+            }
+        }
+    }
+    w.close();
+}
+
+#[test]
 fn a_menu_keeps_focus_when_the_window_hides_its_caption() {
     let _lint = Lint::new();
     let hub = open_source(

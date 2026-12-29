@@ -19,6 +19,48 @@ fn a_restored_empty_preview_waits_for_new_screenshot() {
 }
 
 #[test]
+fn revocation_cancels_a_countdown_and_keeps_the_already_approved_picture() {
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("capture-access");
+    let access = RememberedAccess::open(dir.path(), "test", "capture", "example");
+    access.remember(PREVIEW, PREVIEW_LABEL).unwrap();
+    let current = access.clone();
+    let w = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 360., 210.), move |_| {
+        let mut session = CaptureSession::empty();
+        session.remembered = current;
+        session.app = "Test".into();
+        session
+    });
+    let (epoch, serial) = olo_kit::lint::drawn(&w, |cx| {
+        cx.update_main_view(|s: &mut CaptureSession, cx| {
+            let source = Arc::new(Picture { image: image::RgbaImage::new(8, 4), png: vec![] });
+            s.message(CaptureMessage(Event::Taken(s.epoch, Ok(source))), cx);
+            s.settings.delay = 60;
+            s.request(cx);
+            assert!(matches!(s.pending, Some(Pending::Countdown(_))));
+            (s.epoch, s.serial)
+        })
+        .unwrap()
+    });
+    access.revoke(PREVIEW).unwrap();
+    olo_kit::lint::drawn(&w, move |cx| {
+        cx.update_main_view(|s: &mut CaptureSession, cx| {
+            s.access_changed(cx);
+            s.message(CaptureMessage(Event::Tick(serial, 42)), cx);
+            let late = Arc::new(Picture { image: image::RgbaImage::new(12, 8), png: vec![] });
+            s.message(CaptureMessage(Event::Taken(epoch, Ok(late))), cx);
+            assert!(!s.busy && s.pending.is_none());
+            assert_eq!(s.picture.as_ref().unwrap().image.dimensions(), (8, 4));
+            s.request(cx);
+            assert!(matches!(s.pending, Some(Pending::First(_))));
+            s.answer(s.serial, false, cx);
+        })
+        .unwrap()
+    });
+    w.close();
+}
+
+#[test]
 fn a_record_command_belongs_to_the_native_menu_only() {
     let blank = Allowed { idle: true, capture: true, ..Allowed::default() };
     assert!(blank.allows("capture-new"));
@@ -169,7 +211,7 @@ fn a_capture_replaces_the_drawing_before_the_preview_is_ready() {
             assert_eq!(s.preview_look(None), PreviewLook::Empty);
 
             let source = Arc::new(Picture { image: image::RgbaImage::new(8, 4), png: vec![] });
-            s.message(CaptureMessage(Event::Taken(Ok(source.clone()))), cx);
+            s.message(CaptureMessage(Event::Taken(s.epoch, Ok(source.clone()))), cx);
             s.room = (160., 90.);
             let key = (s.taken, (8, 4));
             assert_eq!(s.previews.want(key, None), Some(key));
@@ -197,7 +239,7 @@ fn a_capture_replaces_the_drawing_before_the_preview_is_ready() {
             // asked for its first thumbnail.
             let late = (s.taken, (4, 2));
             assert_eq!(s.previews.want(late, Some(key)), Some(late));
-            s.message(CaptureMessage(Event::Taken(Ok(source.clone()))), cx);
+            s.message(CaptureMessage(Event::Taken(s.epoch, Ok(source.clone()))), cx);
             s.message(CaptureMessage(Event::Preview(late, preview_of(&source.image, 4, 2))), cx);
             assert!(s.preview.is_none() && !s.previews.making);
             assert_eq!(s.preview_look(None), PreviewLook::Pending);
@@ -257,4 +299,64 @@ fn a_format_change_reports_only_the_new_name_issue() {
     assert_eq!(shot.name_issue, Some(work::NameIssue::Control));
     assert!(shot.configure_name("  ", 0));
     assert_eq!(shot.name_issue, Some(work::NameIssue::Empty));
+}
+
+#[test]
+fn rearranged_capture_controls_share_the_preview_and_the_pending_form_guard() {
+    use olo_kit::lint::{Lint, drawn, nodes, until_drawn};
+
+    struct Host {
+        parts: CaptureParts,
+        separate: bool,
+    }
+
+    impl View for Host {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let column = div().flex().flex_col().size_full().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).child(div().flex_1().min_h_0().child(self.parts.preview()));
+            if self.separate {
+                column.child(self.parts.caption()).child(div().flex().gap(px(m::SPACING)).child(self.parts.take_button()).child(self.parts.copy_button()).child(self.parts.save_button()))
+            } else {
+                column.child(self.parts.actions())
+            }
+        }
+    }
+
+    let _lint = Lint::new();
+    let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 610., 290.), |cx| {
+        let session = cx.new_view(|_| CaptureSession::empty());
+        let parts = CaptureParts::attach(cx, session);
+        parts.set_caption_separate(true, cx);
+        parts.session.update(cx, |s, cx| {
+            s.configure(false, true, false, 0, "test", 0, cx);
+            let source = Arc::new(Picture { image: image::RgbaImage::new(64, 32), png: vec![] });
+            s.message(CaptureMessage(Event::Taken(s.epoch, Ok(source))), cx);
+        });
+        Host { parts, separate: true }
+    });
+    until_drawn(&window, "the independent copy button", |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some("Copy to Clipboard") && n.enabled));
+    let shown = nodes(&window);
+    let button = |label: &str| shown.iter().find(|n| n.name.as_deref() == Some(label));
+    assert!(button("New Screenshot").unwrap().x < button("Copy to Clipboard").unwrap().x);
+    assert!(button("Record…").is_none());
+    assert!(!button("Save").unwrap().enabled);
+    assert_eq!(shown.iter().filter(|n| n.name.as_deref() == Some("64 × 32 px")).count(), 1);
+
+    drawn(&window, |cx| {
+        cx.update_main_view(|w: &mut Host, cx| {
+            w.parts.session.update(cx, |s, cx| s.pending_form(true, cx));
+            w.parts.set_caption_separate(false, cx);
+            w.separate = false;
+            cx.invalidate();
+        })
+        .unwrap();
+    });
+    until_drawn(&window, "the grouped recording button", |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some("Record…") && !n.enabled));
+    let shown = nodes(&window);
+    for name in ["New Screenshot", "Copy to Clipboard", "Record…", "Save"] {
+        assert!(!shown.iter().find(|n| n.name.as_deref() == Some(name)).unwrap().enabled);
+    }
+    assert_eq!(shown.iter().filter(|n| n.name.as_deref() == Some("64 × 32 px")).count(), 1);
+    window.close();
 }

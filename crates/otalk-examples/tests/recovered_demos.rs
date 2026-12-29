@@ -9,7 +9,8 @@ use otalk_runtime::{Runtime, View};
 use serde_json::{Value, json};
 
 fn app(id: &str, version: u32) -> Result<Runtime> {
-    let package = if version == 1 { Package::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("history").join(format!("{id}-v1")))? } else { demo(id)? };
+    let current = demo(id)?;
+    let package = if version == current.manifest.version { current } else { Package::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("history").join(format!("{id}-v{version}")))? };
     assert_eq!(package.manifest.version, version);
     Ok(Runtime::new(Arc::new(package.effective(&[])?.compile(&[])?))?)
 }
@@ -18,7 +19,7 @@ fn reopen(id: &str, old: &Runtime) -> Result<Runtime> {
     let temp = tempfile::tempdir()?;
     let saved = temp.path().join("window.json");
     fs::write(&saved, serde_json::to_vec(&old.window_state())?)?;
-    let mut current = app(id, 2)?;
+    let mut current = app(id, demo(id)?.manifest.version)?;
     current.restore_window(&serde_json::from_slice(&fs::read(saved)?)?)?;
     current.render(720., 560.)?;
     assert!(current.next_wake().is_none());
@@ -90,7 +91,7 @@ fn screenshot(version: u32, name: Option<&str>) -> Result<Runtime> {
 #[test]
 fn screenshot_keeps_the_full_name_when_a_narrow_window_reopens() -> Result<()> {
     let name = "Réserve naturelle, sentier des Chênes, observation du matin 2026-12-27";
-    for version in [1, 2] {
+    for version in 1..=demo("screenshot")?.manifest.version {
         let mut next = screenshot(version, Some(name))?;
         let view = next.render(320., 240.)?;
         let field = view.walk().find(|n| n.key == "filename").unwrap();
@@ -105,7 +106,7 @@ fn screenshot_keeps_the_full_name_when_a_narrow_window_reopens() -> Result<()> {
 
 #[test]
 fn a_new_suggestion_replaces_only_the_old_suggestion() -> Result<()> {
-    for version in [1, 2] {
+    for version in 1..=demo("screenshot")?.manifest.version {
         let mut next = screenshot(version, None)?;
         report(&mut next, "screenshot2", None, false)?;
         assert_eq!(next.state()["filename"], "screenshot2");
@@ -118,7 +119,7 @@ fn a_new_suggestion_replaces_only_the_old_suggestion() -> Result<()> {
 
 #[test]
 fn an_explicitly_cleared_name_stays_empty_when_the_folder_replies() -> Result<()> {
-    for version in [1, 2] {
+    for version in 1..=demo("screenshot")?.manifest.version {
         let mut next = screenshot(version, Some(""))?;
         let view = report(&mut next, "screenshot2", Some("empty"), false)?;
         assert_eq!(next.state()["filename"], "");
@@ -129,7 +130,7 @@ fn an_explicitly_cleared_name_stays_empty_when_the_folder_replies() -> Result<()
 
 #[test]
 fn a_matching_suggestion_cannot_turn_a_typed_name_back_into_a_default() -> Result<()> {
-    for version in [1, 2] {
+    for version in 1..=demo("screenshot")?.manifest.version {
         let mut next = screenshot(version, Some("screenshot2"))?;
         report(&mut next, "screenshot2", None, false)?;
         let mut next = reopen("screenshot", &next)?;

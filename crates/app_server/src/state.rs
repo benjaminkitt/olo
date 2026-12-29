@@ -115,19 +115,43 @@ pub struct ClientState {
     pub proxied: bool,
     pub(crate) connected: Connected,
     pub(crate) launched: OnceLock<DesktopChild>,
-    /// One of Olo's own programs (`is_olo_program`) connected straight to
-    /// app_server, as found when it connected: offered
-    /// olo_raise_group_v1 (raise_group.rs).
+    /// One of Olo's own programs (`is_olo_program`) connected straight
+    /// to app_server. See `direct_client`.
     pub(crate) ours: std::sync::atomic::AtomicBool,
+    /// The standalone or development OTalk host is installed as
+    /// `otalk`. It can choose its own border without acquiring any
+    /// of the other privileges of a desktop program.
+    pub(crate) otalk: std::sync::atomic::AtomicBool,
     /// The order of the client's last raise group raised: one of an
     /// order no higher is superseded (raise_group.rs).
     pub(crate) raised: std::sync::Mutex<Option<u32>>,
 }
 
-/// Whether process `pid` is one of Olo's own programs: its executable
-/// named olo-… or tabula-….
+fn program_name(pid: i32) -> Option<String> {
+    let executable = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    Some(executable.file_name()?.to_str()?.to_owned())
+}
+
+fn olo_name(name: &str) -> bool {
+    name.starts_with("olo-") || name.starts_with("tabula-")
+}
+
+/// Whether process `pid` is one of Olo's own programs.
 pub(crate) fn is_olo_program(pid: i32) -> bool {
-    std::fs::read_link(format!("/proc/{pid}/exe")).ok().and_then(|p| p.file_name()?.to_str().map(|n| n.starts_with("olo-") || n.starts_with("tabula-"))).unwrap_or(false)
+    program_name(pid).is_some_and(|name| olo_name(&name))
+}
+
+impl ClientState {
+    pub(crate) fn direct_program(&self, name: &str) {
+        use std::sync::atomic::Ordering;
+        self.ours.store(olo_name(name), Ordering::Relaxed);
+        self.otalk.store(name == "otalk", Ordering::Relaxed);
+    }
+}
+
+/// Only a direct connection without a security context.
+pub(crate) fn direct_client(client: &Client) -> Option<&ClientState> {
+    client.get_data::<ClientState>().filter(|c| !c.proxied && c.security_context.is_none())
 }
 
 /// A client accepted on app_server's direct socket: whether it is one of
@@ -135,8 +159,9 @@ pub(crate) fn is_olo_program(pid: i32) -> bool {
 fn accept_direct(dh: &mut DisplayHandle, stream: std::os::unix::net::UnixStream) -> std::io::Result<()> {
     let state = Arc::new(ClientState::default());
     let client = dh.insert_client(stream, state.clone())?;
-    let ours = client.get_credentials(dh).is_ok_and(|c| is_olo_program(c.pid));
-    state.ours.store(ours, std::sync::atomic::Ordering::Relaxed);
+    if let Some(name) = client.get_credentials(dh).ok().and_then(|c| program_name(c.pid)) {
+        state.direct_program(&name);
+    }
     Ok(())
 }
 
@@ -165,6 +190,7 @@ pub(crate) struct LayerAreas {
     pub usable: Option<Rectangle<i32, Logical>>,
     pub free: Option<Rectangle<i32, Logical>>,
     pub deskbar: Option<olo_protocol::deskbar::Spot>,
+    pub deskbar_absent: bool,
     pub panels: [Vec<(String, i32)>; 4],
     pub gone: [Option<(String, i32)>; 4],
 }
@@ -1942,6 +1968,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         // Several windows of one of Olo's own programs raised as one act
         // (Tracker's reveal of files in several folders).
         crate::raise_group::init::<BackendData>(&dh);
+        crate::window_style::init::<BackendData>(&dh);
         let foreign_toplevel_list_state = ForeignToplevelListState::new::<Self>(&dh);
 
         // init input

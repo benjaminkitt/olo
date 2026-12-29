@@ -43317,3 +43317,3987 @@ Closing…
 
 This file isn’t a readable SQLite database.
 无法将此文件作为 SQLite 数据库读取。
+
+A pivot table groups by this column.
+有数据透视表按此列分组。
+
+A pivot table uses all the data you would delete.
+有数据透视表使用了即将删除的所有数据。
+
+A pivot table uses this measure.
+有数据透视表使用此列的值。
+
+A workbook can contain up to 128 sheets.
+一个工作簿最多可包含 128 张工作表。
+
+AAC export needs libfdk-aac. You can export a WAV file instead.
+导出 AAC 需要 libfdk-aac。您可以改为导出 WAV 文件。
+
+Above and Left of Selection
+选区上方和左侧
+
+Across
+列字段
+
+Activate
+激活
+
+Activate for This Session…
+在本次会话中激活…
+
+Activate “{} {}” for this session?
+在本次会话中激活“{} {}”？
+
+Active Sheet
+活动工作表
+
+Active Sheet as CSV…
+将活动工作表导出为 CSV…
+
+Active for this session
+仅本次会话有效
+
+Add Audio Track
+添加音轨
+
+Add Audio Track…
+添加音轨…
+
+Add Chart
+添加图表
+
+Add Column
+添加列
+
+Add Foreign Key
+添加外键
+
+Add Marker
+添加标记
+
+Add Mask
+添加蒙版
+
+Add Page
+添加页面
+
+Add Row
+添加行
+
+Add Shape
+添加形状
+
+Add Sheet
+添加工作表
+
+Add Tag
+添加标签
+
+Add Template
+添加模板
+
+Add Track
+添加音轨
+
+Add a page
+添加页面
+
+Add marker
+添加标记
+
+Add to Collection
+添加到收藏集
+
+Add to Favorites
+添加到个人收藏
+
+Add track
+添加音轨
+
+Adding audio…
+正在添加音频…
+
+Adjust Axis
+调整轴
+
+Adjustment
+调整
+
+Adjustments
+调整
+
+Airbrush
+喷枪
+
+Align
+对齐
+
+Alignment
+对齐方式
+
+All Files
+所有文件
+
+All classes
+所有类别
+
+All collections
+所有收藏集
+
+All columns
+所有列
+
+All languages
+所有语言
+
+All tags
+所有标签
+
+All unsaved edits and conflict choices in this comparison will be lost.
+本次比较中未保存的编辑和冲突解决方案将全部丢失。
+
+All weights
+所有字重
+
+Allow One Edit?
+允许编辑一次吗？
+
+Allow One Read?
+允许读取一次吗？
+
+Alternates
+替代字形
+
+Amount
+强度
+
+An agent wants to read this document. The reply can include its contents.
+智能体要读取此文档。回复中可能包含文档内容。
+
+An agent wants to run “{}” on this document. No file will be saved.
+智能体要对此文档执行“{}”。不会保存任何文件。
+
+Another window is updating the font collections.
+另一个窗口正在更新字体收藏集。
+
+Apply Changes
+应用更改
+
+Apply EQ
+应用均衡器
+
+Apply Filters
+应用筛选条件
+
+Apply Gain
+应用增益
+
+Apply Mask
+应用蒙版
+
+Apply Patch
+应用补丁
+
+Apply Patch…
+应用补丁…
+
+Apply Pattern
+应用模式
+
+Apply Routing
+应用通道分配
+
+Apply gain
+应用增益
+
+Apply these changes?
+应用这些更改？
+
+Approval Flow
+审批流程
+
+Approved?
+已批准？
+
+Arabic
+阿拉伯语
+
+Arrange
+排列
+
+Artboard
+画板
+
+Ascending
+升序
+
+Assets
+资源
+
+Audio Project
+音频项目
+
+Back Up Database
+备份数据库
+
+Back Up Database…
+备份数据库…
+
+Bar
+柱形图
+
+Base
+基准
+
+Bass
+低音
+
+Begin Transaction
+开始事务
+
+Bilinear
+双线性
+
+Black point
+黑场
+
+Blend Mode
+混合模式
+
+Blink
+交替
+
+Block size
+块大小
+
+Blur
+模糊
+
+Borders
+边框
+
+Both
+两者
+
+Both copies were kept. Check “{}”. {}
+已保留两份副本。请检查“{}”。{}
+
+Brush
+画笔
+
+Bytes {} to {}
+字节 {} 至 {}
+
+CSV keeps the active sheet’s entries only. It omits formatting, charts, rules and other sheets.
+CSV 仅保留活动工作表的输入内容，不包含格式、图表、规则和其他工作表。
+
+Canvas Size
+画布大小
+
+Canvas Size…
+画布大小…
+
+Cell
+单元格
+
+Cell color
+单元格颜色
+
+Cell size
+单元格大小
+
+Cell value
+单元格值
+
+Change Chart
+修改图表
+
+Change Handles
+更改控制柄
+
+Change Layer
+更改图层
+
+Change Object
+更改对象
+
+Change Size
+更改大小
+
+Change Weight
+更改字重
+
+Change title
+更改标题
+
+Changed regions
+更改区域
+
+Changes
+更改
+
+Channel routing
+通道分配
+
+Channels
+声道
+
+Chart
+图表
+
+Chart Type
+图表类型
+
+Chart {}
+图表 {}
+
+Charts
+图表
+
+Charts…
+图表…
+
+Check Integrity
+检查完整性
+
+Check the font, size and number format.
+请检查字体、字号和数字格式。
+
+Check the list entries, limits or condition.
+请检查列表项、上下限或条件。
+
+Check the number or enter a color as #RRGGBB.
+请检查数字或输入 #RRGGBB 格式的颜色。
+
+Check these tables: {}
+请检查这些表：{}
+
+Checkbox
+复选框
+
+Checking database…
+正在检查数据库…
+
+Checking patch context…
+正在检查补丁上下文…
+
+Checking the destination…
+正在检查目标…
+
+Chinese
+中文
+
+Choose Common Ancestor
+选择共同祖先
+
+Choose Common Ancestor…
+选择共同祖先…
+
+Choose Folder…
+选择文件夹…
+
+Choose Git File…
+选择 Git 文件…
+
+Choose PNG, JPEG, WebP, TIFF, BMP or GIF for the exported image.
+请选择 PNG、JPEG、WebP、TIFF、BMP 或 GIF 格式导出图像。
+
+Choose Recordings Folder
+选择录音文件夹
+
+Choose UTF-8 text up to 8 MiB.
+请选择不超过 8 MiB 的 UTF-8 文本。
+
+Choose WAV, FLAC, MP3, AAC, M4A or Ogg.
+请选择 WAV、FLAC、MP3、AAC、M4A 或 Ogg。
+
+Choose a File in a Git Working Tree
+选择 Git 工作树中的文件
+
+Choose a GIMP palette with up to 64 colors.
+请选择最多包含 64 种颜色的 GIMP 调色板。
+
+Choose a PDF file.
+请选择 PDF 文件。
+
+Choose a Tables workbook to keep all sheets, formatting and charts.
+选择 Tables 工作簿以保留所有工作表、格式和图表。
+
+Choose a UTF-8 patch.
+请选择 UTF-8 补丁。
+
+Choose a UTF-8 text file.
+请选择 UTF-8 文本文件。
+
+Choose a Value
+选择值
+
+Choose a Whisper Model
+选择 Whisper 模型
+
+Choose a chart.
+请选择图表。
+
+Choose a column inside the selected range.
+请选择选区内的列。
+
+Choose a column width from 16 to 2,048 points.
+请选择16 到 2,048 磅的列宽。
+
+Choose a common ancestor first.
+请先选择共同祖先。
+
+Choose a completion
+选择补全项
+
+Choose a delimiter that gives at most 1,024 columns.
+请选择能生成最多 1,024 列的分隔符。
+
+Choose a destination other than the opposite file.
+请选择另一侧文件以外的目标。
+
+Choose a destination within the sheet.
+请选择工作表内的目标位置。
+
+Choose a different file for the image. This file holds your painting’s layers.
+请选择其他文件来保存图像。此文件包含画作的图层。
+
+Choose a different file to keep the original workbook.
+请选择其他文件以保留原工作簿。
+
+Choose a different name to keep your editable drawing.
+请选择其他名称以保留可编辑的绘图。
+
+Choose a file in a Git working tree.
+请选择 Git 工作树中的文件。
+
+Choose a file in this working tree.
+请选择此工作树中的文件。
+
+Choose a file up to 24 MiB.
+请选择不超过 24 MiB 的文件。
+
+Choose a font size from 5 to 96.
+请选择5 到 96 之间的字号。
+
+Choose a highlight color.
+请选择突出显示颜色。
+
+Choose a larger sheet or a smaller type size.
+请选择较大的纸张或较小的字号。
+
+Choose a local Whisper model
+选择本地 Whisper 模型
+
+Choose a local Whisper model in GGML format.
+请选择 GGML 格式的本地 Whisper 模型。
+
+Choose a margin from 0 to 144 points.
+请选择0 到 144 磅的页边距。
+
+Choose a mono or stereo recording.
+请选择单声道或立体声录音。
+
+Choose a name ending in “.gpl”.
+请选择以“.gpl”结尾的名称。
+
+Choose a named range.
+请选择命名区域。
+
+Choose a page range within this sheet.
+请选择此工作表内的页码范围。
+
+Choose a pivot table to refresh.
+请选择要刷新的数据透视表。
+
+Choose a recordings folder
+请选择录音文件夹
+
+Choose a row height from 12 to 1,024 points.
+请选择12 到 1,024 磅的行高。
+
+Choose a shape to add it to this page.
+选择要添加到本页的形状。
+
+Choose a smaller print area or fewer repeating headers.
+请选择较小的打印区域或减少重复标题。
+
+Choose a smaller range or a valid cell format.
+请选择较小的区域或有效的单元格格式。
+
+Choose a source with a header, data rows and the selected columns.
+请选择包含标题、数据行和所选列的数据源。
+
+Choose a supported specimen edit.
+请选择支持的样张编辑操作。
+
+Choose a unified patch for one file.
+请选择单个文件的统一格式补丁。
+
+Choose a unique sheet name of up to 63 characters.
+请选择不超过 63 个字符的唯一工作表名称。
+
+Choose a valid operation and text range.
+请选择有效的操作和文本范围。
+
+Choose a valid saved comparison.
+请选择有效的已保存比较。
+
+Choose a visible pixel layer or mask.
+请选择可见的像素图层或蒙版。
+
+Choose a visible, unlocked layer to draw.
+请选择可见且未锁定的图层进行绘制。
+
+Choose an audio file smaller than 256 MiB.
+请选择小于 256 MiB 的音频文件。
+
+Choose an audio file to add as a track.
+请选择要添加为音轨的音频文件。
+
+Choose at least one column to import.
+请选择至少一列以导入。
+
+Choose at least two rows and a column to sort by.
+请选择至少两行和一个排序依据列。
+
+Choose fewer files. Together they exceed 128 MiB.
+请减少文件数量。文件总大小超过 128 MiB。
+
+Choose fewer groups or column labels for this pivot table.
+请选择更少的组或数据透视表列标签。
+
+Choose one or two files, two folders or a pair and their common ancestor.
+请选择一或两个文件、两个文件夹，或两个文件及其共同祖先。
+
+Choose two separate folders.
+请选择两个独立的文件夹。
+
+Choose up to 128 repeating rows.
+请选择最多 128 行重复行。
+
+Choose up to 32 repeating columns.
+请选择最多 32 列重复列。
+
+Choose up to {} font files at a time.
+一次最多选择 {} 个字体文件。
+
+Class
+类别
+
+Clear Clipping
+清除削波提示
+
+Clear Formatting
+清除格式
+
+Clear Guides
+清除参考线
+
+Clear Recent Files
+清除最近文件列表
+
+Click for a corner or drag for a curve. Click the first point to close the path. Enter finishes an open path.
+单击添加角点，拖动绘制曲线。单击起点闭合路径，按 Enter 保持开放并完成。
+
+Clip
+削波
+
+Clone stamp
+仿制图章
+
+Close Query Tab
+关闭查询标签页
+
+Close a query tab before opening another.
+请先关闭一个查询标签页，再打开新标签页。
+
+Close or Open Path
+闭合或打开路径
+
+Cloud
+云
+
+Collection or tag
+收藏集或标签
+
+Collections
+收藏集
+
+Color wheel
+色轮
+
+Colors per channel
+每通道颜色数
+
+Column Type
+列类型
+
+Column type
+列类型
+
+Combine Paths
+合并路径
+
+Combining paths…
+正在合并路径…
+
+Comma
+逗号
+
+Commit all {} operations? You can’t undo them after they’re saved.
+提交全部 {} 项操作吗？保存后无法撤销。
+
+Commit saves all operations together.
+提交会同时保存所有操作。
+
+Commit this transaction before adding more changes.
+请先提交此事务，再添加更多更改。
+
+Committing changes…
+正在提交更改…
+
+Commit…
+提交…
+
+Common ancestor
+共同祖先
+
+Compact Database
+压缩数据库
+
+Compact Database…
+压缩数据库…
+
+Compact this database? SQLite rebuilds the file and may change row IDs.
+压缩此数据库吗？SQLite 将重建文件，行 ID 可能会改变。
+
+Compare Git Revisions…
+比较 Git 版本…
+
+Compare Schemas
+比较架构
+
+Compare Schemas…
+比较架构…
+
+Comparing Git revisions…
+正在比较 Git 版本…
+
+Comparison tools
+比较工具
+
+Complete Word
+补全单词
+
+Compressor
+压缩器
+
+Condition
+条件
+
+Conditional Color
+条件着色
+
+Conflict {} of {} · {} unresolved
+冲突 {} / {} · {} 个未解决
+
+Connect to Server
+连接到服务器
+
+Connect to Server…
+连接到服务器…
+
+Connections are read-only and require a trusted TLS certificate. The password stays in memory until you disconnect.
+连接仅供读取，并且需要受信任的 TLS 证书。密码会保留在内存中，直到断开连接。
+
+Connector
+连接线
+
+Contrast
+对比度
+
+Convert SVG masks, clips and filters to paths before importing.
+导入前请将 SVG 蒙版、剪裁和滤镜转换为路径。
+
+Convert to Path
+转换为路径
+
+Copied specimen
+已复制样张
+
+Copy Change to Left
+将更改复制到左侧
+
+Copy Change to Right
+将更改复制到右侧
+
+Copy Left Image
+复制左侧图像
+
+Copy Merged
+合并复制
+
+Copy Right Image
+复制右侧图像
+
+Copy Specimen
+复制样张
+
+Copy a WAV recording first.
+请先复制一段 WAV 录音。
+
+Copy a bitmap image first.
+请先复制位图。
+
+Copy drawing objects, an image or text to paste here.
+请先复制要粘贴的绘图对象、图像或文本。
+
+Copy from “{}” to “{}”
+从“{}”复制到“{}”
+
+Copy these changes before closing.
+请先复制这些更改，再关闭窗口。
+
+Copy to Left
+复制到左侧
+
+Copy to Right
+复制到右侧
+
+Copying image…
+正在复制图像…
+
+Copying objects…
+正在复制对象…
+
+Couldn’t discard the recovery copy.
+无法丢弃恢复副本。
+
+Couldn’t open this file.
+无法打开此文件。
+
+Couldn’t read Git revision “{}”. {}
+无法读取 Git 版本“{}”。{}
+
+Couldn’t read the recovery folder.
+无法读取恢复文件夹。
+
+Couldn’t recover this document.
+无法恢复此文档。
+
+Couldn’t restore this working copy.
+无法恢复此工作副本。
+
+Couldn’t save a recovery copy.
+无法保存恢复副本。
+
+Couldn’t update recent files.
+无法更新最近文件列表。
+
+Create Chart…
+创建图表…
+
+Create Index
+创建索引
+
+Create Pivot Table
+创建数据透视表
+
+Create file
+创建文件
+
+Create folder
+创建文件夹
+
+Crop to Selection
+裁剪到选区
+
+Currency
+货币
+
+Curves
+曲线
+
+Custom Size…
+自定义大小…
+
+Darken
+变暗
+
+Dashed
+虚线
+
+Database tools
+数据库工具
+
+Database type:
+数据库类型：
+
+Database:
+数据库：
+
+Deactivate
+停用
+
+Deactivate Font…
+停用字体…
+
+Deactivate “{} {}”?
+停用“{} {}”？
+
+Default value
+默认值
+
+Define
+定义
+
+Define Name
+定义名称
+
+Define Name…
+定义名称…
+
+Delete Columns
+删除列
+
+Delete Layer
+删除图层
+
+Delete Node
+删除节点
+
+Delete Page
+删除页面
+
+Delete Rows
+删除行
+
+Delete Sheet
+删除工作表
+
+Delete rows
+删除行
+
+Delimited Text
+分隔文本
+
+Delimiter
+分隔符
+
+Descending
+降序
+
+Desktop · {}
+桌面 · {}
+
+Discard Changes…
+放弃更改…
+
+Discard Copy
+丢弃副本
+
+Discard all pending changes and unsaved queries?
+放弃所有待处理的更改和未保存的查询吗？
+
+Discard all pending changes?
+放弃所有待处理的更改吗？
+
+Discard all unsaved queries?
+放弃所有未保存的查询吗？
+
+Discard all {} pending operations?
+放弃全部 {} 项待处理操作吗？
+
+Discard changes?
+放弃更改？
+
+Discard the unsaved query in this tab?
+放弃此标签页中未保存的查询吗？
+
+Discretionary ligatures
+可选连字
+
+Dismiss
+关闭
+
+Distraction-Free Mode
+专注模式
+
+Distribute
+分布
+
+Distribute Horizontally
+水平分布
+
+Distribute Vertically
+垂直分布
+
+Drag a node or handle. Double-click an edge to add a node or a node to change its handles.
+拖动节点或控制柄。双击边缘添加节点，双击节点更改其控制柄。
+
+Drag a vertical guide. Hold Shift for a horizontal guide or Alt to remove one.
+拖动放置垂直参考线。按住 Shift 放置水平参考线，按住 Alt 移除参考线。
+
+Drag around objects or Shift-click to select several.
+拖动框选或按住 Shift 单击以选择多个对象。
+
+Draw Path
+绘制路径
+
+Draw Shape
+绘制形状
+
+Draw can open files up to 32 MiB.
+Draw 可打开最大 32 MiB 的文件。
+
+Draw couldn’t copy the selected objects.
+Draw 无法复制所选对象。
+
+Drop Column
+删除列
+
+Drop Index
+删除索引
+
+Dropdown List
+下拉列表
+
+Dropping a column deletes all its values.
+删除列会同时删除其中的所有值。
+
+Duplicate Sheet
+复制工作表
+
+Duplicates
+重复项
+
+Edit Both Sides
+编辑两侧
+
+Edit Label
+编辑标签
+
+Edit Mask
+编辑蒙版
+
+Edit Nodes
+编辑节点
+
+Edit Path
+编辑路径
+
+Edit Range
+编辑区域
+
+Edit Row
+编辑行
+
+Edit Schema…
+编辑架构…
+
+Edit Specimen
+编辑样张
+
+Edit Text…
+编辑文字…
+
+Edit marker
+编辑标记
+
+Edit metadata
+编辑元数据
+
+Edit notes
+编辑备注
+
+Edit or rasterize the text before painting on this layer.
+在此图层上绘画前，请先编辑文字或将其栅格化。
+
+Edit “{}”
+编辑“{}”
+
+Effects
+效果
+
+Embed the linked images in the SVG before importing.
+导入前请将链接图像嵌入 SVG。
+
+Encoding
+编码
+
+English
+英语
+
+Enter a branch, tag or commit.
+请输入分支、标签或提交。
+
+Enter a column letter, such as B.
+请输入列字母，例如 B。
+
+Enter a page size from 48 to 16384 pt.
+请输入 48 到 16384 点的页面尺寸。
+
+Enter a server, port, database, username and password.
+输入服务器、端口、数据库、用户名和密码。
+
+Enter a six-digit hexadecimal color, such as #486481.
+请输入六位十六进制颜色值，例如 #486481。
+
+Enter a value or condition to filter by.
+请输入筛选值或条件。
+
+Enter text to find.
+请输入要查找的文本。
+
+Enter text, a font and a size from 1 to 512 pixels.
+请输入文字，选择字体，并将字号设为 1 至 512 像素。
+
+Equalizer
+均衡器
+
+Eraser
+橡皮擦
+
+Example
+示例
+
+Excel Workbook…
+Excel 工作簿…
+
+Exclude files and folders
+排除文件和文件夹
+
+Exclude names
+排除名称
+
+Export Audio
+导出音频
+
+Export Audio…
+导出音频…
+
+Export CSV
+导出 CSV
+
+Export CSV…
+导出 CSV…
+
+Export Image
+导出图像
+
+Export Image…
+导出图像…
+
+Export JSON
+导出 JSON
+
+Export JSON…
+导出 JSON…
+
+Export PDF
+导出 PDF
+
+Export PDF…
+导出 PDF…
+
+Export Patch
+导出补丁
+
+Export Patch…
+导出补丁…
+
+Export filtered rows
+导出筛选后的行
+
+Exported {} rows.
+已导出 {} 行。
+
+Exporting audio…
+正在导出音频…
+
+Exporting drawing…
+正在导出绘图…
+
+Fade In
+淡入
+
+Fade Out
+淡出
+
+Fade in
+淡入
+
+Fade out
+淡出
+
+Families
+字体系列
+
+Favorite
+收藏
+
+Fill Series
+填充序列
+
+Filter Families
+筛选字体系列
+
+Filter Rows
+筛选行
+
+Filter by Value
+按值筛选
+
+Filter rows
+筛选行
+
+Filters
+筛选条件
+
+Find and Replace
+查找和替换
+
+Find and Replace…
+查找和替换…
+
+Find recordings
+查找录音
+
+Finding character…
+正在查找字符…
+
+Finding inputs…
+正在查找输入…
+
+Finding recordings…
+正在查找录音…
+
+Finding…
+正在查找…
+
+Finish Path
+完成路径
+
+Finish the current operation first.
+请先完成当前操作。
+
+Firewall
+防火墙
+
+First Column
+首列
+
+Fit Images
+适应图像大小
+
+Fit Project
+显示整个项目
+
+Fit to width
+适应宽度
+
+Flatten Image
+拼合图像
+
+Flowchart
+流程图
+
+Flower Study
+花卉习作
+
+Fold Unchanged Lines
+折叠未更改行
+
+Follow Key
+按键跳转
+
+Follow Key…
+按键跳转…
+
+Font Book couldn’t copy the specimen.
+字体册无法复制样张。
+
+Font Book couldn’t locate a private folder for these fonts.
+字体册找不到用于存放这些字体的专用文件夹。
+
+Font Book will delete the temporary copy. The original stays where it is.
+字体册将删除临时副本。原文件将保留在原处。
+
+Font Inspector
+字体检查器
+
+Font Tools
+字体工具
+
+Font family
+字体系列
+
+Font size
+字号
+
+For AAC, use a standard sample rate between 8 and 48 kHz.
+AAC 请使用 8 至 48 kHz 之间的标准采样率。
+
+For Excel, use sheet names up to 31 characters without brackets, slashes, colons, question marks or asterisks.
+Excel 工作表名称不能超过 31 个字符，且不能包含方括号、斜杠、冒号、问号或星号。
+
+Foreign key
+外键
+
+Format
+格式
+
+Format Cells
+设置单元格格式
+
+Format Cells…
+设置单元格格式…
+
+Format SQL
+格式化 SQL
+
+Freeze Panes
+冻结窗格
+
+From table
+源表
+
+From the ferry we could see the whole city. Sunlight reflected off the upper floors and the last of the fog lifted from the bay.
+从渡轮上可以看见整座城市。阳光映在高楼的窗户上，海湾上最后一缕雾气也散了。
+
+From “{}”
+从“{}”
+
+Gain
+增益
+
+Gamma × 100
+伽马 × 100
+
+Git
+Git
+
+Go to Range
+转到区域
+
+Go to frame
+转到帧
+
+Gradient
+渐变
+
+Grayscale
+灰度
+
+Greek
+希腊语
+
+Grid lines
+网格线
+
+Group by
+分组依据
+
+Hardness
+硬度
+
+Header row
+标题行
+
+Heading
+标题
+
+Headphone monitoring
+耳机监听
+
+Headphones disconnected.
+耳机已断开连接。
+
+Hebrew
+希伯来语
+
+Height:
+高度：
+
+Hexadecimal
+十六进制
+
+Hide Columns
+隐藏列
+
+Hide Inspector
+隐藏检查器
+
+Hide Panels
+隐藏面板
+
+Hide Rows
+隐藏行
+
+Highlight
+突出显示
+
+Highlight Whole Words
+突出显示整个单词
+
+Highlight whole words
+突出显示整个单词
+
+Highlights
+高光
+
+Hindi
+印地语
+
+Hue
+色相
+
+Ignore Case
+忽略大小写
+
+Ignore Line Endings
+忽略行尾
+
+Ignore Whitespace
+忽略空白字符
+
+Ignore pattern
+忽略模式
+
+Image Size
+图像大小
+
+Image Size…
+图像大小…
+
+Import CSV
+导入 CSV
+
+Import CSV…
+导入 CSV…
+
+Import JSON
+导入 JSON
+
+Import JSON…
+导入 JSON…
+
+Import SVG
+导入 SVG
+
+Import SVG…
+导入 SVG…
+
+Import Text
+导入文本
+
+Import Text…
+导入文本…
+
+Import rows
+导入行
+
+Import {} rows
+导入 {} 行
+
+Include names
+包含名称
+
+Input gain
+输入增益
+
+Input or Output
+输入或输出
+
+Input unavailable
+输入不可用
+
+Insert Columns
+插入列
+
+Insert Node
+插入节点
+
+Insert Rows
+插入行
+
+Inserting here would push data off the sheet.
+在此处插入会使数据超出工作表范围。
+
+Inspect Value…
+查看值…
+
+Inspector
+检查器
+
+Install Fonts
+安装字体
+
+Install {} font files for your account? The originals stay where they are.
+为你的账户安装 {} 个字体文件？原文件将保留在原处。
+
+Integrity Check
+完整性检查
+
+Internet
+互联网
+
+Intersect
+交集
+
+Invert Colors
+反相
+
+Keep at least one row and column visible.
+请至少保留一行和一列可见。
+
+Keep at least one sheet in the workbook.
+工作簿中至少需要一张工作表。
+
+Keep original in “{}”
+将原件保留在“{}”
+
+Korean
+韩语
+
+Landscape
+横向
+
+Language sample
+语言示例
+
+Lasso
+套索
+
+Layer Mask
+图层蒙版
+
+Left branch
+左侧分支
+
+Left revision
+左侧版本
+
+Left text
+左侧文本
+
+Levels
+色阶
+
+Library
+录音库
+
+Lighten
+变亮
+
+Line endings
+行尾
+
+Line {}, column {} · {}
+第 {} 行，第 {} 列 · {}
+
+Lining
+等高数字
+
+List items
+列表项
+
+Loading fonts…
+正在加载字体…
+
+Loading image…
+正在载入图像…
+
+Lock Alpha
+锁定透明度
+
+Lock Object
+锁定对象
+
+Locked
+已锁定
+
+Lower
+下移
+
+Magic wand
+魔棒
+
+Margin
+页边距
+
+Marker name
+标记名称
+
+Marker {}
+标记 {}
+
+Markers
+标记
+
+Master volume
+主音量
+
+Merge
+合并
+
+Merge Down
+向下合并
+
+Merge from Git Base
+从 Git 基准合并
+
+Merge result
+合并结果
+
+Merging changes…
+正在合并更改…
+
+Middle
+居中
+
+Midrange
+中音
+
+Midtones
+中间调
+
+Minimum gap
+最短静音时长
+
+Missing characters
+缺失字符
+
+Mixer
+混音器
+
+Monospace
+等宽
+
+Mountain Lake
+山间湖泊
+
+Move Columns
+移动列
+
+Move Layer
+移动图层
+
+Move Left
+左移
+
+Move Page
+移动页面
+
+Move Right
+右移
+
+Move Rows
+移动行
+
+Move Selection Here
+将所选对象移到此处
+
+Move clip
+移动片段
+
+Move the clip to a gap long enough to hold it.
+请将片段移到足够长的空隙中。
+
+Move to Layer
+移到图层
+
+Multiply
+正片叠底
+
+Name, character or U+0041
+名称、字符或 U+0041
+
+Named ranges
+命名区域
+
+Navigator
+导航器
+
+Nearest neighbor
+最近邻
+
+Needs Review
+待检查
+
+New Query Tab
+新建查询标签页
+
+New Shapes
+新建形状
+
+New name
+新名称
+
+Next Marker
+下一个标记
+
+Next Region
+下一区域
+
+No change selected.
+未选择更改。
+
+No conflict selected.
+未选择冲突。
+
+No differences with these filters.
+使用这些筛选条件时没有差异。
+
+No fonts are available.
+没有可用字体。
+
+No indexes
+没有索引
+
+No markers
+暂无标记
+
+No matching cells.
+没有匹配的单元格。
+
+No matching columns, tables or keywords.
+没有匹配的列、表或关键字。
+
+No matching font
+无匹配字体
+
+No matching recordings
+没有匹配的录音
+
+No numeric values
+无数值
+
+No objects on this layer
+此图层没有对象
+
+No pending changes.
+没有待处理的更改。
+
+No quiet section matches these settings.
+没有符合这些设置的静音段。
+
+No tables found
+未找到表
+
+No transcript
+暂无转写
+
+Noise and silence
+噪声与静音
+
+Noise floor
+底噪
+
+Normalize
+标准化
+
+Number format
+数字格式
+
+Numerals
+数字
+
+Objects
+对象
+
+Office Network
+办公网络
+
+Oldstyle
+旧式数字
+
+Opacity (%)
+不透明度 (%)
+
+Open Comparison
+打开比较
+
+Open Comparison…
+打开比较…
+
+Open Palette
+打开调色板
+
+Open Palette…
+打开调色板…
+
+Open Query
+打开查询
+
+Open Query…
+打开查询…
+
+Open Recent
+打开最近使用的文件
+
+Open Recording
+打开录音
+
+Open a copy of “{}” with your unsaved changes? The original file will stay unchanged.
+要打开“{}”的副本并保留未保存的更改吗？原文件将保持不变。
+
+Open or record audio first.
+请先打开或录制音频。
+
+Open these comparison inputs?
+打开这些比较项？
+
+Open two text files first.
+请先打开两个文本文件。
+
+OpenDocument Spreadsheet…
+OpenDocument 电子表格…
+
+OpenType
+OpenType
+
+Opening comparison…
+正在打开比较…
+
+Opening input…
+正在打开输入…
+
+Operation
+操作
+
+Optimize Database
+优化数据库
+
+Optimize Database…
+优化数据库…
+
+Outside image
+图像外
+
+Overlay
+叠加
+
+Page Setup
+页面设置
+
+Page Setup…
+页面设置…
+
+Page height
+页面高度
+
+Page width
+页面宽度
+
+Paint and Font Book can use a temporary copy until you deactivate it or sign out.
+画图和字体册可使用临时副本，直到你停用字体或退出登录。
+
+Paint couldn’t copy the image to the clipboard.
+Paint 无法将图像复制到剪贴板。
+
+Paint couldn’t save the palette. Choose another file.
+Paint 无法保存调色板。请选择其他文件。
+
+Palette
+调色板
+
+Pan
+平移
+
+Paper
+纸张
+
+Parent table
+父表
+
+Paste Specimen
+粘贴样张
+
+Paste rows
+粘贴行
+
+Pasting objects…
+正在粘贴对象…
+
+Patch context differs at line {}.
+补丁上下文在第 {} 行不匹配。
+
+Pen
+钢笔
+
+Pencil
+铅笔
+
+Pending changes
+待处理的更改
+
+Pending changes · {}
+待处理的更改 · {}
+
+Percent
+百分比
+
+Pick color
+取色
+
+Pie
+饼图
+
+Pin Face
+固定字形样式
+
+Pin View
+固定视图
+
+Pin up to three faces, then choose another family to compare. Pair uses the first pin for body text.
+最多固定三种字形样式，然后选择另一个字体系列进行对比。“搭配”会将第一个固定的样式用于正文。
+
+Pinned Faces
+已固定的字形样式
+
+Pinned View
+已固定的视图
+
+Pivot Table
+数据透视表
+
+Pivot Table…
+数据透视表…
+
+Pixel
+像素
+
+Pixel Art
+像素画
+
+Pixel Grid
+像素网格
+
+Pixelate
+像素化
+
+Place Guide
+放置参考线
+
+Place Image
+置入图像
+
+Place Image…
+置入图像…
+
+Place the text inside the canvas.
+请将文字放在画布内。
+
+Plan
+执行计划
+
+Plan {}
+执行计划 {}
+
+Posterize
+色调分离
+
+Preparing folder changes…
+正在准备文件夹更改…
+
+Preparing rows…
+正在准备行…
+
+Preparing specimen…
+正在准备样张…
+
+Preparing the comparison…
+正在准备比较…
+
+Preparing the patch…
+正在准备补丁…
+
+Preview Left to Right…
+预览从左到右…
+
+Preview Right to Left…
+预览从右到左…
+
+Previous Marker
+上一个标记
+
+Previous Region
+上一区域
+
+Print Specimen
+打印样张
+
+Print area
+打印区域
+
+Printing…
+正在打印…
+
+Processing audio…
+正在处理音频…
+
+Processing file…
+正在处理文件…
+
+Properties
+属性
+
+Proposed migration
+建议的迁移
+
+Publish
+发布
+
+Query History
+查询历史
+
+Query plan
+查询计划
+
+Query {}
+查询 {}
+
+Queue
+队列
+
+Radius
+半径
+
+Raise
+上移
+
+Range name
+区域名称
+
+Rasterize Text
+栅格化文字
+
+Ratio
+比率
+
+Reading Git branches…
+正在读取 Git 分支…
+
+Reading clipboard…
+正在读取剪贴板…
+
+Reading query…
+正在读取查询…
+
+Reading relationships…
+正在读取关系…
+
+Reading text…
+正在读取文本…
+
+Reading value…
+正在读取值…
+
+Recent
+最近使用
+
+Record a new track at the cursor
+从光标处录制新音轨
+
+Recording source
+录音来源
+
+Recording tools
+录音工具
+
+Recordings
+录音
+
+Recover
+恢复
+
+Recover Document
+恢复文档
+
+Recover Documents
+恢复文档
+
+Recovered changes
+已恢复的更改
+
+Reduce Noise
+降噪
+
+Reduce noise
+降噪
+
+Refresh Automatically
+自动刷新
+
+Refresh Inputs
+刷新输入
+
+Refresh Pivot Table
+刷新数据透视表
+
+Refresh automatically
+自动刷新
+
+Region {} of {} · ({}, {}) to ({}, {})
+区域 {} / {} · ({}, {}) 到 ({}, {})
+
+Regular expression
+正则表达式
+
+Related rows
+关联行
+
+Relationships
+关系
+
+Relationships…
+关系…
+
+Remote tables are read-only.
+远程表为只读。
+
+Remove Chart
+移除图表
+
+Remove Effects
+移除效果
+
+Remove Fonts
+移除字体
+
+Remove Fonts…
+移除字体…
+
+Remove Guide
+移除参考线
+
+Remove Mask
+移除蒙版
+
+Remove Name
+移除名称
+
+Remove Rules
+移除规则
+
+Remove Silence
+移除静音
+
+Remove Track
+移除音轨
+
+Remove effects
+移除效果
+
+Remove from Favorites
+取消收藏
+
+Remove marker
+移除标记
+
+Remove silence
+移除静音
+
+Remove track
+移除音轨
+
+Remove {} files from your account? You can restore them from Removed.
+从你的账户中移除 {} 个文件？你可以从“已移除”中恢复这些文件。
+
+Rename Column
+重命名列
+
+Rename Layer
+重命名图层
+
+Rename Page
+重命名页面
+
+Rename Sheet
+重命名工作表
+
+Rename track
+重命名音轨
+
+Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
+请使用同一配置重新打开 Olo Rex Client (otalk)，以重新连接此窗口。
+
+Repeat columns
+重复列
+
+Repeat rows
+重复行
+
+Replace All
+全部替换
+
+Replace Text
+替换文本
+
+Replace and keep backup
+替换并保留备份
+
+Replace the selected swatch
+替换所选色样
+
+Resampling
+重采样
+
+Reset Clone Source
+重置仿制源
+
+Reset Typography
+重置排版
+
+Resize Cells
+调整单元格大小
+
+Resize Page
+调整页面大小
+
+Resize Selection
+调整选区大小
+
+Resize Selection…
+调整选区大小…
+
+Resolve Conflict
+解决冲突
+
+Restore Fonts
+恢复字体
+
+Restore Fonts…
+恢复字体…
+
+Restore {} font files to your account?
+将 {} 个字体文件恢复到你的账户？
+
+Result {}
+结果 {}
+
+Review Changes…
+查看更改…
+
+Review SQL…
+查看 SQL…
+
+Review the schema changes and back up your database before running this migration.
+运行迁移前，请检查架构更改并备份数据库。
+
+Revise
+修订
+
+Right branch
+右侧分支
+
+Right revision
+右侧版本
+
+Right text
+右侧文本
+
+Roll Back…
+回滚…
+
+Rotate
+旋转
+
+Rotation
+旋转角度
+
+Router
+路由器
+
+Row
+行
+
+Rule
+规则
+
+Run a SELECT to see its rows. SQLite writes go to review.
+运行 SELECT 查看行。SQLite 写入操作会先供您检查。
+
+SQL completion
+SQL 补全
+
+SQL statement
+SQL 语句
+
+SQLite compacted the database.
+SQLite 已压缩数据库。
+
+SQLite found no foreign keys.
+SQLite 未找到外键。
+
+SQLite found no integrity or foreign key errors.
+SQLite 未发现完整性或外键错误。
+
+SQLite updated the query planner statistics.
+SQLite 已更新查询规划器的统计信息。
+
+Sans serif
+无衬线
+
+Saturation
+饱和度
+
+Save Comparison
+保存比较
+
+Save Comparison…
+保存比较…
+
+Save Left
+保存左侧
+
+Save Left As
+左侧另存为
+
+Save Merge Result
+保存合并结果
+
+Save Migration
+保存迁移脚本
+
+Save Migration…
+保存迁移脚本…
+
+Save Palette
+保存调色板
+
+Save Palette…
+保存调色板…
+
+Save Project As
+项目另存为
+
+Save Query
+保存查询
+
+Save Query As…
+另存查询为…
+
+Save Result…
+保存结果…
+
+Save Right
+保存右侧
+
+Save Right As
+右侧另存为
+
+Save Value
+保存值
+
+Save Value…
+保存值…
+
+Save a Tables workbook to keep charts, rules, pivot settings and the print layout.
+请保存为 Tables 工作簿以保留图表、规则、数据透视表设置和打印布局。
+
+Save or discard your edits before switching comparisons.
+切换比较前，请保存或放弃编辑。
+
+Save the result separately to keep both inputs and the common ancestor.
+请单独保存结果，以保留两个输入文件及共同祖先。
+
+Saved Comparison
+已保存的比较
+
+Saved PDF
+已保存 PDF
+
+Saved. Backup in “{}”.
+已保存。备份位于“{}”。
+
+Saving file…
+正在保存文件…
+
+Saving query…
+正在保存查询…
+
+Scatter
+散点图
+
+Script
+手写体
+
+Search column
+搜索列
+
+Search table
+搜索表
+
+Select a family.
+请选择字体系列。
+
+Select a shorter section to copy.
+请选择较短的片段进行复制。
+
+Select a shorter section to join.
+请选择较短的片段进行合并。
+
+Select a shorter section to remove silence.
+请选择较短的片段来移除静音。
+
+Select a smaller range to fill.
+请选择较小的填充区域。
+
+Select by color
+按颜色选择
+
+Select fewer cells to format.
+请选择更少的单元格设置格式。
+
+Select one SQL statement to run.
+请选择一条要运行的 SQL 语句。
+
+Selecting…
+正在选择…
+
+Selection only
+仅选区
+
+Semicolon
+分号
+
+Sent to printer
+已发送到打印机
+
+Set Cell
+设置单元格
+
+Set Rule
+设置规则
+
+Set peak to −1 dB
+将峰值设为 −1 dB
+
+Shadow
+阴影
+
+Shadows
+阴影
+
+Shapes
+形状
+
+Sharpen
+锐化
+
+Sheet Options…
+工作表选项…
+
+Sheet name
+工作表名称
+
+Shorten the specimen or reduce the type size.
+请缩短样张文字或减小字号。
+
+Show All Columns
+显示所有列
+
+Show All Rows
+显示所有行
+
+Show Inspector
+显示检查器
+
+Show Line Numbers
+显示行号
+
+Show Object
+显示对象
+
+Show Query Plan
+显示查询计划
+
+Show line numbers
+显示行号
+
+Show rulers
+显示标尺
+
+Show {} families
+显示 {} 个字体系列
+
+Skipped columns use their SQLite defaults.
+跳过的列将使用 SQLite 默认值。
+
+Smooth or Corner
+平滑或尖角
+
+Smoothing
+平滑
+
+Smudge
+涂抹
+
+Solo
+独奏
+
+Some formatting could not be preserved.
+部分格式无法保留。
+
+Some formulas use features outside Tables. Check the results before saving.
+部分公式使用了 Tables 不支持的功能。请在保存前检查结果。
+
+Some text can’t be read with this encoding. Choose another encoding.
+使用此编码无法读取部分文本。请选择其他编码。
+
+Sort Rows
+对行排序
+
+Sort and Filter
+排序和筛选
+
+Sort and Filter…
+排序和筛选…
+
+Sound Recorder couldn’t recognize this audio file.
+录音机无法识别此音频文件。
+
+Specimen edits appear here.
+样张编辑记录会显示在这里。
+
+Specimen text
+样张文字
+
+Split
+拆分
+
+Spreadsheet Tools
+电子表格工具
+
+Stage
+暂存
+
+Start or End
+开始或结束
+
+Start the name with a letter or underscore. A name can’t be a cell address.
+名称须以字母或下划线开头，不能使用单元格地址。
+
+Stroke
+描边
+
+Stylistic alternates
+风格替代字形
+
+Subtract
+减去
+
+Summarize by
+汇总方式
+
+Swap Colors
+交换颜色
+
+Swap channels
+交换声道
+
+Synchronize
+同步
+
+Synchronize Scrolling
+同步滚动
+
+Synchronize scrolling
+同步滚动
+
+Syntax Highlighting
+语法高亮
+
+Syntax highlighting
+语法高亮
+
+System font
+系统字体
+
+Tab · {}
+Tab · {}
+
+Table checksums match
+各表的校验和一致
+
+Tables omits macros and links to other workbooks.
+Tables 会忽略宏和指向其他工作簿的链接。
+
+Tables opens the cell data. Some drawings, filters and page settings are omitted.
+Tables 会打开单元格数据，忽略部分绘图、筛选器和页面设置。
+
+Tables skipped names that refer to formulas or unsupported ranges.
+Tables 已跳过引用公式或不支持区域的名称。
+
+Tablet pressure
+笔压
+
+Tabular
+等宽数字
+
+Templates
+模板
+
+Temporary
+临时
+
+Text Style
+文本样式
+
+Text color
+文字颜色
+
+Text comparison supports 100,000 lines and 16 KiB per line.
+文本比较支持 100,000 行，每行最多 16 KiB。
+
+Thai
+泰语
+
+That playback stream has ended. Refresh the inputs.
+该播放流已结束。请刷新输入。
+
+The AAC encoder couldn’t finish this recording.
+AAC 编码器无法完成此录音的编码。
+
+The backup is ready.
+备份已完成。
+
+The channel count or sample rate changes partway through this file.
+此文件的声道数或采样率中途发生变化。
+
+The clipboard did not accept the recording.
+无法将录音复制到剪贴板。
+
+The clipboard doesn’t contain a valid range.
+剪贴板中没有有效的区域。
+
+The clipboard has no text or table that fits this sheet.
+剪贴板中没有适合此工作表的文本或表格。
+
+The database server took too long to respond.
+数据库服务器响应超时。
+
+The decoded recording would exceed 256 MiB.
+解码后的录音将超过 256 MiB。
+
+The destination folder is missing.
+目标文件夹不存在。
+
+The edit history is too large for one project.
+编辑历史记录过大，无法保存在一个项目中。
+
+The encoder couldn’t finish the audio file.
+编码器无法完成音频文件的写入。
+
+The encoder couldn’t open this format at the recording’s sample rate.
+编码器不支持以此录音的采样率打开该格式。
+
+The encoder couldn’t write all the audio samples.
+编码器无法写入全部音频样本。
+
+The file changed. Check “{}” before exporting again.
+文件已更改。再次导出前请检查“{}”。
+
+The files changed on disk. Save a copy before refreshing.
+磁盘上的文件已更改。刷新前请保存副本。
+
+The font collections file is full.
+字体收藏集文件已满。
+
+The image is incomplete or too complex for Draw.
+图像不完整或过于复杂，Draw 无法处理。
+
+The library already contains a copy of this font data.
+字体库中已有这份字体数据的副本。
+
+The merge exceeds 8 MiB or 10,000 conflicts.
+合并超过 8 MiB 或 10,000 个冲突。
+
+The merged text exceeds 8 MiB.
+合并文本超过 8 MiB。
+
+The new column references the parent table’s primary key.
+新列引用父表的主键。
+
+The page range is outside the specimen.
+页码范围超出样张页数。
+
+The pasted range would extend past the sheet.
+粘贴的区域会超出工作表范围。
+
+The patch exceeds 20 MiB.
+补丁超过 20 MiB。
+
+The patched file exceeds 8 MiB.
+应用补丁后的文件超过 8 MiB。
+
+The print area has no visible cells.
+打印区域中没有可见单元格。
+
+The repeating headers fill the page. Choose fewer rows or columns.
+重复标题占满了页面。请减少重复行数或列数。
+
+The replacement would make a cell too long.
+替换后单元格内容会过长。
+
+The result is empty or too complex. The original shapes are unchanged.
+结果为空或过于复杂。原始形状未更改。
+
+The result is too complex for this page.
+结果过于复杂，无法放入本页。
+
+The schemas match.
+架构一致。
+
+The secure connection failed. Check the server name, certificate and sign-in details.
+安全连接失败。请检查服务器名称、证书和登录信息。
+
+The selected group column is empty.
+所选分组列为空。
+
+The selection is already at the edge.
+选区已在边缘。
+
+The selection is no longer available.
+所选内容已不可用。
+
+The selection is silent.
+选区内没有声音。
+
+The selection is too large for this page.
+所选内容过大，无法放入本页。
+
+The selection would be outside the canvas.
+选区将超出画布范围。
+
+The series exceeds the numeric range.
+序列超出数值范围。
+
+The server could not complete this read-only request.
+服务器无法完成此只读请求。
+
+The source sheet is missing.
+找不到源工作表。
+
+The text would be too small. Turn off Fit to Width or select a smaller print area.
+文字会过小。请关闭“适应宽度”或缩小打印区域。
+
+The transcript is too long for this project.
+转写文本过长，无法保存在此项目中。
+
+The value in {} doesn’t meet the validation rule.
+{} 中的值不符合验证规则。
+
+The workbook exceeds 24 MiB.
+工作簿超过 24 MiB。
+
+There are no changes to export.
+没有可导出的更改。
+
+There are no files to copy in this direction.
+没有可向此方向复制的文件。
+
+This Sound Recorder project is damaged or incomplete.
+此录音机项目已损坏或不完整。
+
+This comparison changed. Read it again.
+此比较已更改。请重新读取。
+
+This document is unavailable.
+此文档不可用。
+
+This drawing exceeds the 32 MiB limit.
+此绘图超过 32 MiB 的限制。
+
+This encoder needs libsndfile 1.2 or later. You can export a WAV file instead.
+此编码器需要 libsndfile 1.2 或更高版本。您可以改为导出 WAV 文件。
+
+This file has no supported audio track.
+此文件没有受支持的音轨。
+
+This font family is unavailable.
+此字体系列不可用。
+
+This font has damaged tables. Open it in Font Info to review them.
+此字体有损坏的表。请打开“字体信息”进行检查。
+
+This project has no room for another take.
+此项目没有空间容纳新的录音。
+
+This recording contains invalid samples.
+此录音包含无效样本。
+
+This recording contains no audio.
+此录音不含音频。
+
+This selection cannot take another effect.
+无法向此选区添加更多效果。
+
+This text layer is too large. Reduce the size or shorten the text.
+文字图层过大。请减小字号或缩短文字。
+
+This version is read-only.
+此版本为只读。
+
+This version of Tables can’t read that workbook format.
+此版本的 Tables 无法读取该工作簿格式。
+
+This workbook contains too many cells.
+工作簿中的单元格过多。
+
+This workbook has an invalid sheet, format or range.
+工作簿中的工作表、格式或区域无效。
+
+This workbook has too many names.
+工作簿中的名称过多。
+
+This workbook is incomplete or damaged.
+此工作簿不完整或已损坏。
+
+This workbook is too large to open in Tables.
+此工作簿过大，Tables 无法打开。
+
+Threshold
+阈值
+
+Threshold · {}
+阈值 · {}
+
+To table
+目标表
+
+To “{}”
+到“{}”
+
+Tolerance
+容差
+
+Tool Options
+工具选项
+
+Top Row
+首行
+
+Total
+合计
+
+Track
+音轨
+
+Track mix
+音轨混音
+
+Track name
+音轨名称
+
+Track volume
+音轨音量
+
+Track {}
+音轨 {}
+
+Tracker couldn’t read this project.
+Tracker 无法读取此项目。
+
+Tracks
+音轨
+
+Transaction
+事务
+
+Transcribe
+转写
+
+Transcribe…
+转写…
+
+Transcribing locally…
+正在本地转写…
+
+Transcription needs audio at 8 kHz or higher.
+转写需要采样率至少为 8 kHz 的音频。
+
+Transform
+变换
+
+Transform Selection
+变换选区
+
+Treble
+高音
+
+Turkish
+土耳其语
+
+Two files have the same name or font data. Choose one copy.
+两个文件的名称或字体数据相同。请选择其中一个。
+
+Ukrainian
+乌克兰语
+
+Undo this resolution to choose another version.
+请撤销此冲突解决方案以选择其他版本。
+
+Unfinished edit
+未完成的编辑
+
+Unfreeze Panes
+取消冻结窗格
+
+Unified Diff
+统一差异
+
+Union
+并集
+
+Unique
+唯一
+
+Unlock alpha or rasterize the text before moving selected pixels.
+移动所选像素前，请解锁透明度或将文字栅格化。
+
+Unpin
+取消固定
+
+Unpin Face
+取消固定字形样式
+
+Unpin a face before adding another.
+请先取消固定一种字形样式，再添加其他样式。
+
+Unsaved documents are available.
+有未保存的文档。
+
+Update query planner statistics for this database?
+更新此数据库的查询规划器统计信息吗？
+
+Updated {} of {} files. Stopped at “{}”.\n{}
+已更新 {} 个文件，共 {} 个。在“{}”处停止。\n{}
+
+Updating database…
+正在更新数据库…
+
+Use .olorec for a Sound Recorder project.
+录音机项目请使用 .olorec 扩展名。
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
+使用 .olotables 可保留所有工作表和格式。单张无格式工作表也可存为 .csv。
+
+Use Base
+使用基准
+
+Use Both
+使用两者
+
+Use Color
+使用颜色
+
+Use Import Text to choose the file’s character encoding.
+请使用“导入文本”选择文件编码。
+
+Use Left
+使用左侧
+
+Use Right
+使用右侧
+
+Use Selection
+使用选区
+
+Use a .{} file name for this export.
+请使用以 .{} 结尾的文件名导出。
+
+Use a pattern of at most 1,024 bytes.
+请使用不超过 1,024 字节的模式。
+
+Use an .olotables name to save the workbook, or choose an export format.
+请使用 .olotables 扩展名保存工作簿，或选择导出格式。
+
+Use for Body
+用于正文
+
+Use shorter filename filters.
+请缩短文件名筛选条件。
+
+Use up to 144 points of margin, 128 rows and 32 columns.
+页边距最多 144 磅，最多可重复 128 行和 32 列。
+
+Validation
+数据验证
+
+Validation…
+数据验证…
+
+Value format
+值格式
+
+Values
+值
+
+Vertical Bar
+竖线
+
+Wait for Compare to finish aligning the text.
+请等待文本对齐完成。
+
+Web Application
+Web 应用
+
+Weight
+字重
+
+Whisper found no speech in this mix.
+Whisper 未在此混音中检测到语音。
+
+White
+白色
+
+White point
+白场
+
+Whitespace
+空白字符
+
+Width:
+宽度：
+
+Workbook
+工作簿
+
+Working tree
+工作树
+
+Workstation
+工作站
+
+Write “{}”
+写入“{}”
+
+Writing {} of {} · {}
+正在写入 {} / {} · {}
+
+Writing…
+正在写入…
+
+Yes, No
+是, 否
+
+Zoom in, then drag to pan.
+放大后拖动以平移。
+
+Zoom to Selection
+缩放到选区
+
+Zoom · {}%
+缩放 · {}%
+
+pause
+暂停
+
+track
+音轨
+
+tracks
+音轨
+
+{} isn’t a date.
+{} 不是日期。
+
+{} isn’t a number.
+{} 不是数字。
+
+{} of {} operations completed. “{}” · {}
+完成 {} / {} 个操作。“{}” · {}
+
+{} operations
+{} 个操作
+
+{} operations completed.
+已完成 {} 个操作。
+
+{} regions
+{} 个区域
+
+{} tracks
+{} 条音轨
+
+{} · Window {} · Tab {}
+{} · 窗口 {} · 标签页 {}
+
+{} · {} × {} · {} sheets
+{} · {} × {} · {} 张工作表
+
+{}\n\n{} operations will run. Compare will keep backups for all {} files it replaces. Stopping leaves completed operations in place.
+{}\n\n将执行 {} 个操作。将为全部 {} 个被替换文件保留备份。停止后，已完成的操作仍会保留。
+
+{}… ({} bytes in all)
+{}…（共 {} 字节）
+
+“{}” changed after it was opened. Review the comparison again.
+“{}”打开后已更改。请重新检查比较。
+
+“{}” is protected, linked or not a regular file. Save a copy elsewhere.
+“{}”受保护、有链接或不是普通文件。请在其他位置保存副本。
+
+36 pt / 16 pt
+36 磅 / 16 磅
+
+A foreign key refers to a missing column.
+外键引用的列不存在。
+
+A foreign key refers to a missing table.
+外键引用的表不存在。
+
+A number is not finite.
+存在非有限数值。
+
+Allow Native Controls?
+允许使用原生控件？
+
+Allow “{}” to use {} in this window?
+允许“{}”在此窗口中使用{}？
+
+Broad wash
+宽幅淡彩
+
+Brush presets
+画笔预设
+
+Check the cell value.
+请检查单元格的值。
+
+Check the size and encoding of the imported values.
+请检查导入值的大小和编码。
+
+Choose Use Sample to keep a proof in your draft.
+选择“使用示例”将校样保留在草稿中。
+
+Choose a BLOB.
+请选择一个 BLOB。
+
+Choose a UTF-8 SQL file.
+请选择 UTF-8 编码的 SQL 文件。
+
+Choose a column.
+请选择一列。
+
+Choose a complete value.
+请选择完整的值。
+
+Choose a destination column.
+请选择目标列。
+
+Choose a destination folder.
+请选择目标文件夹。
+
+Choose a file action.
+请选择文件操作。
+
+Choose a filter column.
+请选择筛选列。
+
+Choose a nonempty cell.
+请选择非空单元格。
+
+Choose a read-only SELECT without locks or file operations.
+请选择不涉及锁定或文件操作的只读 SELECT。
+
+Choose a read-only query.
+请选择只读查询。
+
+Choose a relationship for this table.
+请选择此表的关系。
+
+Choose a row with a complete foreign key.
+请选择外键完整的行。
+
+Choose a row.
+请选择一行。
+
+Choose a search column.
+请选择搜索列。
+
+Choose a single SELECT without session variables or escape sequences.
+请选择一条不含会话变量或转义序列的 SELECT 语句。
+
+Choose a sort column.
+请选择排序列。
+
+Choose a table with at most 256 visible columns.
+请选择可见列不超过 256 个的表。
+
+Choose a table, index or row change.
+请选择表、索引或行更改。
+
+Choose a table.
+请选择一个表。
+
+Choose a width on the toolbar to adjust the brush.
+在工具栏中调整画笔宽度。
+
+Choose an editable column.
+请选择可编辑的列。
+
+Choose an editable row.
+请选择可编辑的行。
+
+Choose at most 256 columns.
+最多选择 256 列。
+
+Choose up to 256 columns.
+最多选择 256 列。
+
+Clean edge
+修整边缘
+
+Compact Viewer
+紧凑查看器
+
+Compare Languages
+比较语言
+
+Compare Numbers
+比较数字
+
+Connect to View
+以查看模式连接
+
+Couldn’t open Rex
+无法打开 Rex
+
+Discard…
+放弃…
+
+Editorial Pair
+标题和正文
+
+Enter a name.
+请输入名称。
+
+Fine ink
+细钢笔
+
+Generated columns are read-only.
+生成列为只读。
+
+Give each column a short, nonempty name.
+请为每一列指定简短且非空的名称。
+
+Import a smaller batch of rows.
+请减少每次导入的行数。
+
+Index lookup
+索引查找
+
+Ink and wash
+钢笔淡彩
+
+Invalid decimal value.
+小数值无效。
+
+Invalid text value.
+文本值无效。
+
+Make the window larger to see the computer and account.
+请放大窗口以查看计算机和帐户。
+
+Map at least one column.
+请至少映射一列。
+
+Map each destination column only once.
+每个目标列只能映射一次。
+
+Move the contents of {} before expanding the pivot table.
+请先移走 {} 中的内容，再扩展数据透视表。
+
+Open Rex
+打开 Rex
+
+Open a database.
+请打开数据库。
+
+Open the original SQLite table to inspect a large value.
+请打开原始 SQLite 表以查看大值。
+
+Open this Rex tool?
+打开此 Rex 工具吗？
+
+Paste fewer rows at a time.
+请减少每次粘贴的行数。
+
+Paste up to 1 MiB at a time.
+每次最多粘贴 1 MiB。
+
+Paste up to 1,024 rows and 256 columns at a time.
+每次最多粘贴 1,024 行和 256 列。
+
+PostgreSQL environment settings override this connection. Remove the overrides before connecting.
+PostgreSQL 环境设置会覆盖此连接。请在连接前移除这些设置。
+
+Presets
+预设
+
+Proofs
+校样
+
+Recovered changes can only be copied.
+已恢复的更改只能复制。
+
+Recovered copy of “{}”
+“{}”的恢复副本
+
+Refresh the row.
+请刷新该行。
+
+Remote Desktop needs a complete sign-in form and session bar.
+远程桌面需要完整的登录表单和会话栏。
+
+Remove comments and use the server’s identifier quotes.
+请移除注释，并使用服务器规定的标识符引号。
+
+Review Access…
+检查访问权限…
+
+Select a BLOB or text value.
+请选择 BLOB 或文本值。
+
+Select complete rows that haven’t been deleted.
+请选择尚未删除的完整行。
+
+Session Color…
+会话颜色…
+
+Show 1 family
+显示 1 个字体系列
+
+Show Edit Shortcuts
+显示编辑快捷工具
+
+Show Layer Colors
+在图层上方显示颜色
+
+Show Presets
+显示预设
+
+Show Proofs
+显示校样
+
+Show Toolbox
+显示工具箱
+
+Subquery
+子查询
+
+Tabular Numbers
+等宽数字
+
+Tabular numbers apply to pinned faces too.
+固定的字型也会使用等宽数字。
+
+Temporary index
+临时索引
+
+The backup took too long. Try again when the database is idle.
+备份超时。请在数据库空闲时重试。
+
+The controls can connect to a database and run queries you choose.
+你可以连接数据库并运行所选查询。
+
+The controls can connect to a remote desktop you choose.
+你可以连接所选远程桌面。
+
+The controls can preview fonts and ask to install or remove them.
+你可以预览字体。安装或移除字体前会请求确认。
+
+The controls can record audio when you press Record. The app receives display choices only.
+按下“录音”即可录制音频。应用只会收到你选择的显示选项。
+
+The controls can request a screenshot.
+你可以请求截屏。
+
+The controls can show local folders and file details.
+你可以查看本地文件夹和文件详情。
+
+The controls show running programs and their resource use.
+控件会显示正在运行的程序及其资源使用情况。
+
+The database is busy. Try the backup again.
+数据库正忙。请重试备份。
+
+The file contains no rows.
+文件中没有行。
+
+The filter column no longer exists.
+筛选列已不存在。
+
+The key column no longer exists.
+键列已不存在。
+
+The migration script is too large.
+迁移脚本过大。
+
+The night ferry
+夜航渡轮
+
+The parent key is incomplete.
+父键不完整。
+
+The paste extends beyond the editable rows on this page.
+粘贴内容超出了此页的可编辑行范围。
+
+The paste extends beyond the last column.
+粘贴内容超出了最后一列。
+
+The pending changes are full.
+待处理的更改已达上限。
+
+The previous pivot range is unknown. Create a new pivot table.
+无法确定原数据透视表的范围。请新建数据透视表。
+
+The row is unchanged or too large.
+该行未更改或太大。
+
+The schema is too large to compare.
+架构过大，无法比较。
+
+The table changed. Refresh the database.
+表已更改。请刷新数据库。
+
+The tables have no matching columns. Write an explicit data conversion before changing this schema.
+这些表没有匹配的列。更改架构前，请明确指定数据转换方式。
+
+This change would break a foreign key.
+此更改会违反外键约束。
+
+This database has too many relationships to draw.
+数据库中的关系过多，无法绘制。
+
+This document action isn’t available.
+此文档操作不可用。
+
+This edit isn’t available.
+此编辑操作不可用。
+
+This file is too large. Choose a smaller file.
+文件过大。请选择较小的文件。
+
+This statement would change other rows.
+此语句会更改其他行。
+
+Use Sample
+使用示例
+
+Use hexadecimal bytes in $blob.
+请在 $blob 中使用十六进制字节。
+
+Use one statement of at most 32 KiB.
+请使用一条不超过 32 KiB 的语句。
+
+Use one write without parameters or RETURNING.
+请使用一条不含参数或 RETURNING 的写入语句。
+
+View Once
+仅查看一次
+
+View only
+仅查看
+
+You can browse folders and create, move or remove files here. The app receives view settings only.
+你可以在这里浏览文件夹、创建、移动或删除文件。应用只会收到显示设置。
+
+You can open, edit and save documents here. The app receives tool and display choices only.
+你可以在这里打开、编辑和保存文档。应用只会收到你选择的工具和显示选项。
+
+“{}” may open a terminal in this app’s own Rex profile. Shared preferences stay closed. The app can’t see your sessions or choices.
+“{}”可能会在此应用专用的 Rex 配置中打开终端。共享设置会保持关闭。应用无法查看你的会话或选择。
+
+“{}” opens shared desktop preferences and may open a terminal in this app’s own Rex profile. The app can’t see your hosts or choices.
+“{}”会打开桌面共享设置，还可能在此应用专用的 Rex 配置中打开终端。应用无法查看你的主机或选择。
+
+{n} layers
+other: {n} 个图层
+
+{n} pages
+other: {n} 页
+
+{n} objects
+other: {n} 个对象
+
+Open Result Query
+打开结果对应的查询
+
+Open a SQLite database to run queries and review changes.
+打开 SQLite 数据库以运行查询并检查更改。
+
+All windows now use version {}. To restore version {}, choose App Versions in Change App.
+所有窗口现在都使用版本 {}。要恢复版本 {}，请在“Change App”中选择“应用版本”。
+
+App Update
+应用更新
+
+App Versions…
+应用版本…
+
+Binary file ({} bytes)
+二进制文件（{} 字节）
+
+Both you and Olo changed this item. Choose which version to keep.
+你和 Olo 都更改了此项。请选择要保留的版本。
+
+Cancel Edit
+取消编辑
+
+Checking the app and your layers…
+正在检查应用和你的图层…
+
+Choose a version of {}
+选择 {} 的版本
+
+Choose how to handle the older layer.
+请选择如何处理旧图层。
+
+Closing the comparison…
+正在关闭比较…
+
+Closing the review discards your combined text. Your running app stays unchanged.
+关闭检查窗口会丢弃合并后的文本。正在运行的应用保持不变。
+
+Combined source
+合并后的源代码
+
+Comparison closed.
+已关闭比较。
+
+Current version
+当前版本
+
+Discard Combined Source?
+丢弃合并后的源代码？
+
+Included with Olo
+Olo 自带
+
+Join Clips
+合并片段
+
+Layer · {}
+图层 · {}
+
+Letter case
+字母大小写
+
+No file in this version.
+此版本中没有该文件。
+
+No update is available.
+没有可用更新。
+
+Olo combined changes to different lines in {}. Review the result before updating.
+Olo 已合并 {} 中不同行的更改。请在更新前检查合并结果。
+
+Olo found local source edits. Review how they combine with the update.
+Olo 检测到本地源代码有改动。请查看这些改动与更新合并后的结果。
+
+Olo restored version {} and its layers. Choose Review Update in Change App to update again.
+Olo 已恢复版本 {} 及其图层。要再次更新，请在“Change App”中选择“查看更新”。
+
+Open Edit Source to see the whole file.
+打开“Edit Source”即可查看完整文件。
+
+Personal layer
+个人图层
+
+Preparing both versions…
+正在准备两个版本…
+
+Previous version
+上一版本
+
+Proposed version
+建议版本
+
+Removed in this version.
+已在此版本中移除。
+
+Restore Previous Version?
+恢复上一版本？
+
+Restore the app and its layers from before the update. Later edits stay in source history. Your documents stay in place.
+将应用及其图层恢复到更新前的状态。之后的修改仍保留在源代码历史记录中。文档仍在原处。
+
+Restore version {}
+恢复版本 {}
+
+Restore version {} and its layers in every window? Your documents stay in place.
+在所有窗口中恢复版本 {} 及其图层？文档仍在原处。
+
+Restoring the previous version…
+正在恢复上一版本…
+
+Review cancelled.
+已取消检查。
+
+Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
+部分图层是为较早版本编写的。你可以在本次更新中试用这些图层，也可以将其关闭。Olo 会保留它们的源代码。
+
+Stop Comparing
+停止比较
+
+The app stayed on its current version. Check the details in Overview.
+应用仍为当前版本。请在“概览”中查看详情。
+
+The comparison uses example data.
+比较使用示例数据。
+
+The layer’s author has not marked it as compatible with this version. Try it with the new app or turn it off.
+作者尚未将此图层标记为与此版本兼容。请在新应用中试用或将其关闭。
+
+The proposed app did not pass its checks.
+新版本未通过检查。
+
+The proposed app keeps local source edits. Native services may ask for approval when it opens.
+新版本会保留对本地源代码的修改。打开应用时，原生服务可能会请求授权。
+
+The update asks for {}. You choose what to allow.
+此更新请求{}。你可以选择允许哪些权限。
+
+The update includes this layer. You can turn it off and check the update again.
+此更新包含该图层。你可以将其关闭，然后重新检查更新。
+
+The update no longer asks for {}.
+此更新不再请求{}。
+
+This app already has the version included with Olo. You can review earlier edits in Edit Source.
+此应用已是 Olo 自带的版本。你可以在“Edit Source”中查看以往的修改。
+
+This app changed. Refresh the review before continuing.
+此 App 已更改。请刷新检查页面后再继续。
+
+This app’s publisher or original source has changed. Check its source before updating.
+此应用的发布者或原始源代码已更改。请在更新前检查源代码。
+
+This change would interrupt {}.
+此更改会中断 {} 的运行。
+
+This layer was written for version {}.
+此图层是为版本 {} 编写的。
+
+This layer was written for versions {} through {}.
+此图层是为版本 {} 至 {} 编写的。
+
+This layer will be off. Its source and settings stay in your profile.
+此图层将关闭。其源代码和设置会保留在你的个人资料中。
+
+Try Layer
+试用图层
+
+Update App?
+更新应用？
+
+Update all open windows from version {} to {}? You can restore the previous version from Change App.
+将所有打开的窗口从版本 {} 更新到 {}？你可以在“Change App”中恢复上一版本。
+
+Update to version {}
+更新到版本 {}
+
+Updating the open windows…
+正在更新打开的窗口…
+
+Use Combined
+使用合并版
+
+Use Update
+使用更新版
+
+Version {} is active.
+当前使用版本 {}。
+
+Version {} is available from Olo.
+Olo 提供了版本 {}。
+
+What changed
+更改内容
+
+You already turned this layer off. It will stay off.
+你已关闭此图层。它会保持关闭。
+
+Your app
+你的应用
+
+Your documents stayed open.
+文稿仍处于打开状态。
+
+You’re using version {}. Olo includes version {}. Review the changes here or choose Later to keep your version.
+你正在使用版本 {}。Olo 包含版本 {}。在此查看更改，或选取“稍后”保留当前版本。
+
+{} checks passed. No permissions changed.
+{} 项检查已通过。权限未更改。
+
+Save the open documents before replacing this editor.
+请先保存打开的文档，再替换此编辑器。
+
+Select at least one visible cell.
+请至少选择一个可见单元格。
+
+Some unsaved documents need permission to reopen. Cancel and review access to save them, or discard their changes.
+部分未保存的文档需要权限才能重新打开。请取消并检查访问权限以保存文档，或放弃更改。
+
+Copy an image to paste here.
+请先复制要粘贴到此处的图像。
+
+Enter a font weight from 1 to 1000.
+请输入 1 到 1000 之间的字重。
+
+Paste as Image
+粘贴为图像
+
+Agent’s proposal
+智能体的方案
+
+Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.
+请在终端中回答智能体的问题。你可以关闭此窗口，稍后从“Change App”继续查看。
+
+Ask an Agent…
+询问智能体…
+
+Ask for a Revision…
+请求修改…
+
+Cancel Request
+取消请求
+
+Cancel the update request?
+取消更新请求？
+
+Changes to this app
+此应用的更改
+
+Check for Reply
+查看是否有回复
+
+Describe what you’d like the agent to change.
+请说明你希望智能体修改哪些内容。
+
+Hide Code
+隐藏代码
+
+Keep Waiting
+继续等待
+
+Olo can keep your changes with this update.
+这次更新时，Olo 可以保留你的更改。
+
+Only you can approve the update.
+只有你能批准此次更新。
+
+Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
+请对照新版本检查我的更改。如果有冲突，请先问我，再决定哪些更改要保留、调整或舍弃。请用通俗的话解释结果。
+
+Preparing the update for an agent…
+正在为智能体准备更新内容…
+
+Review the proposal and compare the two versions. Nothing has changed yet.
+查看方案并比较两个版本。目前尚未做任何更改。
+
+Review with an agent
+与智能体一起检查
+
+Show Code
+显示代码
+
+Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
+有些更改需要你决定如何处理。智能体可以帮你在本次更新中保留、调整或跳过这些更改。
+
+The agent can no longer submit a reply to this request. Your app will stay as it is.
+智能体无法再回复此请求。你的应用将保持原样。
+
+The agent will ask about conflicts and propose an update. You decide whether to use it.
+智能体会在更改有冲突时询问你，并提出更新方案。是否采用由你决定。
+
+The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
+智能体的方案未通过检查。你可以请求修改，也可以保留当前版本。
+
+The update needs your input.
+你需要决定如何继续更新。
+
+This proposal is out of date. Refresh the review before continuing.
+此方案已过期。请刷新当前页面后再继续。
+
+Waiting for your agent
+正在等待智能体回复
+
+Your changes
+你的更改
+
+Your instructions
+你的指示
+
+Access Not Saved
+未保存访问权限
+
+Access changed. Review the current permissions.
+访问权限已更改。请检查当前权限。
+
+Access revoked.
+已撤销访问权限。
+
+Access updated.
+已更新访问权限。
+
+Add {}
+添加 {}
+
+Align Bottom
+底端对齐
+
+Align Middle
+垂直居中
+
+Align Top
+顶端对齐
+
+Allow This Edit?
+允许此次编辑吗？
+
+Allow This Read?
+允许此次读取吗？
+
+Allow activity readings?
+允许读取活动数据吗？
+
+Allow for 15 Minutes
+允许 15 分钟
+
+Allow for 24 Hours
+允许 24 小时
+
+Allow for an Hour
+允许 1 小时
+
+Allow in This Window
+在此窗口中允许
+
+Allow “{}” to control “{}” with this certificate each time you sign in?
+允许“{}”在你每次登录时使用此证书控制“{}”吗？
+
+Allow “{}” to use {}?
+允许“{}”使用 {} 吗？
+
+Allow “{}” to view “{}” with this certificate each time you sign in?
+允许“{}”在你每次登录时使用此证书查看“{}”的屏幕吗？
+
+Always Allow lets this app take screenshots in any of its windows, including when you open the app.
+选择“始终允许”后，此应用可以在其任一窗口中截屏，包括你打开应用时。
+
+Always Allow applies to all current and future windows of this app.
+“始终允许”适用于此应用当前和今后打开的所有窗口。
+
+Always Allow has no time limit. To revoke it for this caller, run the same review command with “revoke” as the duration.
+“始终允许”没有时间限制。若要撤销此调用方的权限，请再次运行相同的 review 命令，并将时长设为“revoke”。
+
+Always Allow has no time limit. You can revoke this permission in Review Access.
+“始终允许”没有时间限制。你可以在“检查访问权限”中撤销此权限。
+
+Always Allow lets any local client in this account read all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+选择“始终允许”后，此账户中的任何本地客户端都能读取现在和今后启动 {} 时打开的所有文档。你可以在“检查访问权限”中撤销此权限。
+
+Always Allow lets any local client in this account use “{}” on all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+选择“始终允许”后，此账户中的任何本地客户端都能对现在和今后启动 {1} 时打开的所有文档执行“{0}”。你可以在“检查访问权限”中撤销此权限。
+
+Always Allow lets “{}” open this tool each time you choose it.
+选择“始终允许”后，每次你选择此工具时，“{}”都可以打开它。
+
+Always Allow…
+始终允许…
+
+Always allowed
+始终允许
+
+App permissions
+应用权限
+
+CPU, memory and process readings
+CPU、内存和进程数据
+
+Change {}
+更改 {}
+
+Choose Permission…
+选择权限…
+
+Control {}
+控制 {}
+
+Copy Change
+复制更改
+
+Copy text to the clipboard
+将文本复制到剪贴板
+
+Couldn’t save this permission.
+无法保存此权限。
+
+Couldn’t save this permission. Olo will ask again.
+无法保存此权限。Olo 会再次询问。
+
+Delete {}
+删除 {}
+
+Deny Access
+拒绝访问
+
+Duplicate Page
+复制页面
+
+Fields “{}”
+字段“{}”
+
+Layer “{}”
+图层“{}”
+
+Live process monitoring
+实时监控进程
+
+Loading permissions…
+正在加载权限…
+
+Lock Layer
+锁定图层
+
+OTalk Access
+OTalk 访问权限
+
+OTalk couldn’t save this choice. Try again or choose “Allow” for now.
+OTalk 无法保存此选择。请重试，或暂时选择“允许”。
+
+OTalk hides these controls. Allow access again to continue editing unsaved documents.
+OTalk 将隐藏这些控件。如需继续编辑未保存的文档，请再次允许访问。
+
+Olo will ask again before allowing this access.
+Olo 下次允许此访问前会再次询问。
+
+Olo will ask before opening this tool again. Existing windows stay open.
+再次打开此工具前，Olo 会先询问你。已打开的窗口会保持打开状态。
+
+Olo will disconnect sessions using this permission and ask again next time.
+Olo 将断开使用此权限的会话，下次会再次询问。
+
+On behalf of “{}”
+代表“{}”请求
+
+Open {} in Rex
+在 Rex 中打开{}
+
+Read Documents
+读取文档
+
+Read {}
+读取 {}
+
+Review cancelled. Access is unchanged.
+已取消检查。访问权限未更改。
+
+Revoke
+撤销
+
+Revoke Access
+撤销访问权限
+
+Revoke Access?
+撤销访问权限吗？
+
+Revoke Access…
+撤销访问权限…
+
+Revoke “{}” for “{}”?
+撤销“{1}”的“{0}”权限吗？
+
+Revoke…
+撤销…
+
+Revoking access…
+正在撤销访问权限…
+
+Screenshot previews
+截图预览
+
+Select Layer
+选择图层
+
+Select Page
+选择页面
+
+Show notices
+显示通知
+
+Start Monitoring…
+开始监控…
+
+Take a screenshot?
+截取屏幕吗？
+
+The app says “{}”
+应用说明“{}”
+
+The countdown lasts {n} seconds.
+other: 倒计时为 {n} 秒。
+
+This app requests no permissions.
+此应用未请求任何权限。
+
+This permission changed. Review it again.
+此权限已更改。请重新检查。
+
+Trust this certificate?
+信任此证书吗？
+
+Use {} controls
+使用“{}”控件
+
+Use {} from {}
+使用 {1} 提供的 {0}
+
+View {}
+查看 {}
+
+Waiting for confirmation…
+正在等待确认…
+
+You can review the picture before copying or saving it.
+你可以在复制或保存前查看图片。
+
+You’ll still need your password.
+你仍需输入密码。
+
+entries
+条目
+
+projects
+项目
+
+{} ({}) requests “{}”
+{}（{}）请求“{}”权限
+
+“Allow” applies here until you close this window or edit the app. “Always Allow” covers all {} controls in this app, including new windows and updates. You can revoke it in Review Access.
+“允许”仅在此处有效，直到你关闭此窗口或编辑应用。“始终允许”适用于此应用中的所有“{}”控件，在新窗口和更新后仍然有效。你可以在“检查访问权限”中撤销此权限。
+
+“{}” can inspect processes, open files and environment variables your account can read.
+“{}”可以查看你的账户有权读取的进程、打开的文件和环境变量。
+
+“{}” can read CPU and memory use and the names and IDs of your processes.
+“{}”可以读取 CPU 和内存使用情况，以及你运行的进程的名称和 ID。
+
+“{}” will show a screenshot of the active window.
+“{}”将显示当前活动窗口的截图。
+
+“{}” will show a screenshot of the screen under the pointer.
+“{}”将显示指针所在屏幕的截图。
+
+Olo will stop live monitoring and close the process inspectors.
+Olo 会停止实时监控并关闭进程检查器。
+
+Olo will cancel any countdown. Existing screenshot previews stay open.
+Olo 会取消正在进行的倒计时。已打开的截图预览不会关闭。

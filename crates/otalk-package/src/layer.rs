@@ -146,7 +146,13 @@ impl Layer {
                 let (kind, target) = op.split_once(' ').unwrap_or((op, ""));
                 match kind {
                     "spec" | "checks" => ensure!(target.is_empty(), "Remove the argument after @{kind}."),
-                    "add" | "before" | "after" | "replace" | "extend" | "setting" => slug(target)?,
+                    "add" | "before" | "after" | "replace" | "extend" | "setting" => {
+                        let line = i + 2;
+                        if target.is_empty() && kind == "add" {
+                            bail!("Name the new block after @add on line {line}, for example // @add display-choice.");
+                        }
+                        slug(target).map_err(|e| anyhow::anyhow!("@{kind} on line {line} needs an ID. {e}"))?;
+                    }
                     _ => bail!("Unknown layer operation on line {}.", i + 2),
                 }
                 ensure!(seen.insert((kind, target)), "The layer repeats @{op}.");
@@ -273,7 +279,7 @@ impl Layer {
         self.with_header(LayerInfo { name: name.into(), ..self.info.clone() })
     }
 
-    fn with_header(&self, info: LayerInfo) -> Result<Self> {
+    pub(crate) fn with_header(&self, info: LayerInfo) -> Result<Self> {
         let (_, body) = self.source.split_once('\n').context("The layer has no operations.")?;
         let mut out = Self::parse(&format!("// @layer {}\n{body}", serde_json::to_string(&info)?))?;
         out.assets.clone_from(&self.assets);

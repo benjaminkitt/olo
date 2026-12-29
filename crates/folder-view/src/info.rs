@@ -3,7 +3,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::SystemTime,
 };
 
@@ -34,6 +37,7 @@ fn info_height(rows: usize) -> f32 {
 pub enum InfoMsg {
     /// Its folder's size and how many items are in it, counted.
     DirSize(u64, u64),
+    Project(Arc<AtomicBool>, Option<Arc<str>>),
     /// It is in the Trash: where it came from, and when it was put there.
     Trashed(PathBuf, Option<std::time::SystemTime>),
     /// Changes seen on disk.
@@ -74,6 +78,8 @@ pub struct InfoWin {
     host: Option<String>,
     /// What the host said of it, once it has.
     details: Option<Details>,
+    project: Option<Arc<str>>,
+    reading: Option<Arc<AtomicBool>>,
 }
 
 impl InfoWin {
@@ -95,7 +101,29 @@ impl InfoWin {
                 }
             });
         }
-        InfoWin { id, entry, size: None, trashed: None, press: None, told: false, host: None, details: None }
+        let mut v = InfoWin { id, entry, size: None, trashed: None, press: None, told: false, host: None, details: None, project: None, reading: None };
+        v.read_project(cx);
+        v
+    }
+
+    fn read_project(&mut self, cx: &mut Cx<Self>) {
+        if let Some(previous) = self.reading.take() {
+            previous.store(true, Ordering::Release);
+        }
+        self.project = None;
+        if self.host.is_some() || !self.entry.kind.is_project() || self.entry.broken || self.entry.downloading.is_some() || fs::is_remote(&self.entry.path) {
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.reading = Some(cancel.clone());
+        let entry = self.entry.clone();
+        cx.work(
+            move || {
+                let summary = crate::holder().project_summary(&entry, &cancel);
+                (cancel, summary)
+            },
+            |(cancel, summary)| InfoMsg::Project(cancel, summary),
+        );
     }
 
     /// Of an item on host `host` (by its name), whose [`Details`] come by
@@ -167,6 +195,9 @@ impl InfoWin {
         let location = fs::parent_of(&e.path).map(|p| fs::display_path(&p)).unwrap_or_default();
         let created = if remote { None } else { std::fs::metadata(&e.path).ok().and_then(|md| md.created().ok()) };
         let mut rows = vec![("Size:", size_text)];
+        if let Some(summary) = &self.project {
+            rows.push(("Project:", summary.to_string()));
+        }
         match &self.trashed {
             // (In the Trash: where it was, and when it went there, not the
             // Trash's own folder, which says nothing.)
@@ -194,12 +225,31 @@ impl View for InfoWin {
     fn message(&mut self, message: InfoMsg, cx: &mut Cx<Self>) {
         match message {
             InfoMsg::DirSize(b, n) => self.size = Some((b, n)),
+            InfoMsg::Project(cancel, summary) => {
+                if cancel.load(Ordering::Acquire) {
+                    return;
+                }
+                self.reading = None;
+                self.project = summary;
+            }
             InfoMsg::Trashed(from, when) => self.trashed = Some((from, when)),
             InfoMsg::Changed(changes) => {
                 let mut reread = Vec::new();
                 match crate::now_on_disk(&changes, &self.entry.path, &mut reread) {
                     Some(None) => return cx.close_window(),
-                    Some(Some(e)) => self.entry = e,
+                    Some(Some(e)) => {
+                        let changed = self.entry.path != e.path
+                            || self.entry.modified != e.modified
+                            || self.entry.size != e.size
+                            || self.entry.kind != e.kind
+                            || self.entry.ident != e.ident
+                            || self.entry.downloading != e.downloading
+                            || self.entry.broken != e.broken;
+                        self.entry = e;
+                        if changed {
+                            self.read_project(cx);
+                        }
+                    }
                     None => {
                         if !reread.is_empty() {
                             to_hub(FolderAsk::Reread(reread));
@@ -215,6 +265,9 @@ impl View for InfoWin {
     }
 
     fn window_closing(&mut self, _: &mut Cx<Self>) {
+        if let Some(previous) = self.reading.take() {
+            previous.store(true, Ordering::Release);
+        }
         to_hub(FolderAsk::Closed(self.id));
     }
 

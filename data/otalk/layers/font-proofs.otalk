@@ -1,0 +1,88 @@
+// @layer {"id":"font-proofs","name":"Type proofs","app":"fontbook","origin":"olo","version":1,"host":[1,1],"base":[2,2]}
+// @add proof-panel
+keep showProofs = true "Show the proof samples beside the font preview"
+// @add proof-sample
+state proofSample = ""
+// @extend font-preview
+fn fontPreview(saved: Text, pages: List<Text>) -> Text for lines fontbook.library, fontbook.proofs {
+    if proofSample.is_empty { base(saved, pages) } else { proofSample }
+}
+// @after change-font-view
+proofSample = ""
+// @after font-commands
+    Button("Compare Languages", id: "language-proof", selected: proofSample == "compare:languages",
+        press: () => proofSample = "compare:languages")
+    Button("Compare Numbers", id: "number-proof", selected: proofSample == "compare:figures",
+        press: () => proofSample = "compare:figures")
+    Button("Editorial Pair", id: "editorial-proof", selected: proofSample == "pair:editorial",
+        press: () => proofSample = "pair:editorial")
+    Line()
+    Button("Show Proofs", id: "show-proofs", selected: showProofs,
+        press: () => showProofs = !showProofs)
+    Line()
+// @replace font-tools
+view fontTools() for lines fontbook.controls, fontbook.proofs {
+    ToolStrip(name: "Font Tools", id: "font-tools") {
+        ToolButton("font-pin", "copy", id: "pin-proof")
+        ToolButton("font-pins", "windows", toggle: true)
+        ToolButton("font-typeset", "format-bold", toggle: true)
+        Line()
+        outputTools()
+        Line()
+        historyTools()
+        Space()
+        ToolButton("font-families", "font", toggle: true)
+        ToolButton("font-filters", "query", toggle: true)
+        ToolButton("open", "folder-open")
+    }
+}
+// @after font-inspector
+if showProofs && window.wide {
+    Pane(.inspector, name: "Proofs", id: "proofs") {
+        Text("Proofs", id: "proof-title", emphasis: true)
+        Button("Compare Languages", id: "languages", selected: proofSample == "compare:languages",
+            press: () => proofSample = "compare:languages")
+        Text("Café Αθήνα Москва 東京")
+        Line()
+        Button("Compare Numbers", id: "figures", selected: proofSample == "compare:figures",
+            press: () => proofSample = "compare:figures")
+        Text("Tabular numbers apply to pinned faces too.", id: "number-note")
+        Line()
+        Button("Editorial Pair", id: "editorial", selected: proofSample == "pair:editorial",
+            press: () => proofSample = "pair:editorial")
+        Text("36 pt / 16 pt", id: "proof-sizes")
+        Line()
+        Text("Choose Use Sample to keep a proof in your draft.", id: "proof-help")
+    }
+}
+// @spec
+- Proofs compares scripts or tabular numbers and pairs a 36 pt title with 16 pt text. Choose Use Sample to keep a proof. {fontbook.proofs}
+// @checks
+check fontbook.proofs "Preview a proof without replacing the saved view." {
+    resize(1100, 700)
+    expect screen.has("pin-proof")
+    expect !screen.has("favorite-tool")
+    click("Glyphs")
+    click("languages")
+    expect screen.text("browser") == "compare:languages"
+    expect screen.checked("Compare")
+    expect screen.has("proof-actions")
+    expect !screen.has("sample-editor")
+    click("figures")
+    expect screen.text("browser") == "compare:figures"
+    resize(350, 220)
+    expect !screen.has("figures")
+    click("editorial-proof")
+    expect screen.text("browser") == "pair:editorial"
+    expect screen.checked("Pair")
+    click("Font Info")
+    expect screen.text("browser") == "info"
+    expect !screen.has("proof-actions")
+    click("number-proof")
+    restart()
+    expect screen.text("browser") == "info"
+    resize(1100, 700)
+    click("show-proofs")
+    expect !screen.has("figures")
+    expect screen.count("browser") == 1
+}

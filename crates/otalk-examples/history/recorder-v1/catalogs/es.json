@@ -1,0 +1,8 @@
+{
+  "editor.name": "Grabación",
+  "scale.name": "Escala de la forma de onda",
+  "scale.options.0": "Escala completa",
+  "scale.options.1": "Ajustar a picos",
+  "scale.options.2": "Sonidos suaves",
+  "scale-label.content": "Forma de onda"
+}

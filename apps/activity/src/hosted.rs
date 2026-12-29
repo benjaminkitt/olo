@@ -8,15 +8,20 @@ use std::{
 };
 
 use olo_kit::{
-    Cx, Element, IntoElement as _, Menu, Messenger, WindowHandle, agent, metrics as m,
-    widgets::{Alert, EmptyState, StringView, alert::open_protected_alert},
+    Cx, Element, IntoElement as _, Menu, Messenger, WindowHandle, agent,
+    app_access::RememberedAccess,
+    metrics as m,
+    widgets::{Alert, EmptyState, StringView, alert::open_protected_alert_over},
 };
 
 use crate::{Activity, Hub, Msg, Receivers, Section, Settings, Shared, helper, pollers, sample};
 
+const LIVE: &str = "activity:live";
+const LIVE_LABEL: &str = "Live process monitoring";
+
 /// An inspector or a worker can outlive the view that asked for it.
 /// Its messages belong to that view alone, even after a new one opens.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Route {
     Standalone,
     Live(u64),
@@ -24,6 +29,15 @@ pub(super) enum Route {
 }
 
 impl Route {
+    // The same view may start a fresh session after permission is revoked.
+    // Replies from its previous sampler and dialogs belong to the old one.
+    pub(super) fn for_session(self, message: Msg) -> Msg {
+        match self {
+            Self::Live(id) => Msg::ForSession(id, Box::new(message)),
+            _ => message,
+        }
+    }
+
     pub(super) fn send(self, message: Msg) {
         match self {
             Self::Standalone => crate::tell(message),
@@ -76,11 +90,23 @@ pub(super) fn preferences() -> PathBuf {
     olo_xdg::config_dir().join(format!("activity-{id}.json"))
 }
 
+pub(super) struct MonitorTarget {
+    pub(super) view: Messenger<Msg>,
+    remembered: RememberedAccess,
+    epoch: u64,
+}
+
+impl MonitorTarget {
+    fn current(&self) -> bool {
+        self.remembered.epoch(LIVE) == self.epoch
+    }
+}
+
 struct Attachment {
     shared: Shared,
     control: sample::Control,
     receivers: Receivers,
-    target: Messenger<Msg>,
+    target: MonitorTarget,
 }
 
 enum Event {
@@ -94,12 +120,16 @@ enum Event {
 /// starts no workers. Each live child has its own permission lifetime.
 #[derive(Default)]
 pub struct HostedActivity {
-    hub: Option<Hub>,
+    windows: std::collections::HashMap<Route, Hub>,
 }
 
 impl HostedActivity {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn accepts(message: &(dyn Any + Send)) -> bool {
+        message.is::<Event>() || message.is::<Msg>()
     }
 
     pub fn message(&mut self, message: Box<dyn Any + Send>) {
@@ -108,7 +138,7 @@ impl HostedActivity {
             Err(message) => {
                 // A save error from the shared supervisor settings panel.
                 if let Some(Msg::Alert(text)) = message.downcast_ref::<Msg>()
-                    && let Some(hub) = &self.hub
+                    && let Some(hub) = self.windows.values().next()
                 {
                     hub.alert(text.clone());
                 }
@@ -118,21 +148,21 @@ impl HostedActivity {
         match event {
             Event::Open(attachment) => {
                 let Attachment { shared, control, receivers, target } = *attachment;
-                if control.stopped.load(Ordering::Acquire) || !matches!(shared.route, Route::Live(_)) {
+                if control.stopped.load(Ordering::Acquire) || !target.current() || !matches!(shared.route, Route::Live(_)) {
                     return;
                 }
-                self.end();
+                self.end(shared.route);
                 let mut hub = Hub::start(shared, control, receivers);
                 hub.attached = Some(target);
-                self.hub = Some(hub);
+                self.windows.insert(hub.shared.route, hub);
             }
             Event::Message(route, message) => {
-                if let Some(hub) = self.hub.as_mut().filter(|h| h.shared.route == route && !h.control.stopped.load(Ordering::Acquire)) {
+                if let Some(hub) = self.live(route) {
                     hub.receive(*message);
                 }
             }
             Event::Helper(route, result) => {
-                let Some(hub) = self.hub.as_mut().filter(|h| h.shared.route == route && !h.control.stopped.load(Ordering::Acquire)) else { return };
+                let Some(hub) = self.live(route) else { return };
                 match result {
                     Ok(helper) => hub.helper = Some(helper),
                     Err(error) => {
@@ -142,15 +172,24 @@ impl HostedActivity {
                 }
             }
             Event::Close(route) => {
-                if self.hub.as_ref().is_some_and(|h| h.shared.route == route) {
-                    self.end();
-                }
+                self.end(route);
             }
         }
     }
 
-    fn end(&mut self) {
-        if let Some(hub) = self.hub.take() {
+    // A worker or an inspector can reply before the host has forwarded
+    // a revocation to its view. Check here before handling that reply.
+    fn live(&mut self, route: Route) -> Option<&mut Hub> {
+        let hub = self.windows.get(&route)?;
+        if hub.control.stopped.load(Ordering::Acquire) || hub.attached.as_ref().is_none_or(|target| !target.current()) {
+            self.end(route);
+            return None;
+        }
+        self.windows.get_mut(&route)
+    }
+
+    fn end(&mut self, route: Route) {
+        if let Some(hub) = self.windows.remove(&route) {
             hub.control.stopped.store(true, Ordering::Release);
             for (_, inspector) in hub.inspectors {
                 inspector.close();
@@ -161,12 +200,19 @@ impl HostedActivity {
 
 impl Drop for HostedActivity {
     fn drop(&mut self) {
-        self.end();
+        while let Some(route) = self.windows.keys().copied().next() {
+            self.end(route);
+        }
     }
 }
 
 pub(super) struct Browser {
+    pub(super) card_scrolls: Vec<olo_kit::ScrollHandle>,
+    pub(super) tree: Option<std::sync::Arc<olo_kit::parts::Part>>,
     receivers: Option<Receivers>,
+    remembered: RememberedAccess,
+    epoch: u64,
+    app: String,
     prompt: Option<WindowHandle<Alert>>,
     loading: bool,
     unavailable: bool,
@@ -186,11 +232,40 @@ impl Browser {
 }
 
 impl Activity {
-    /// Start with a consent panel. A script can set a page, never choose
-    /// Start Monitoring or grant access to this window.
+    /// Opening a page never starts monitoring. A person must use Start
+    /// Monitoring even when the app has standing permission.
     pub fn embedded(cx: &mut Cx<Self>) -> Self {
+        Self::embedded_with_access(cx, RememberedAccess::default(), String::new())
+    }
+
+    pub fn embedded_with_access(cx: &mut Cx<Self>, remembered: RememberedAccess, app: String) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        Self::browser(Route::Live(NEXT.fetch_add(1, Ordering::Relaxed)), cx)
+        let mut view = Self::browser(Route::Live(NEXT.fetch_add(1, Ordering::Relaxed)), cx);
+        let browser = view.browser.as_mut().unwrap();
+        browser.epoch = remembered.epoch(LIVE);
+        browser.remembered = remembered;
+        browser.app = app;
+        view
+    }
+
+    /// Revocation closes the sampler, helper and inspectors through the
+    /// same path as closing this view. Keep the app's chosen layout.
+    pub fn access_changed(&mut self, cx: &mut Cx<Self>) {
+        let Some(browser) = &mut self.browser else { return };
+        if !matches!(self.route, Route::Live(_)) || browser.epoch == browser.remembered.epoch(LIVE) {
+            return;
+        }
+        let mut next = Self::embedded_with_access(cx, browser.remembered.clone(), browser.app.clone());
+        let fresh = next.browser.as_mut().unwrap();
+        fresh.order = std::mem::take(&mut browser.order);
+        fresh.requested = browser.requested;
+        fresh.tree = browser.tree.take();
+        next.settings.section = self.settings.section;
+        if let Some(dialog) = self.tune.take() {
+            dialog.close(cx);
+        }
+        *self = next;
+        cx.invalidate();
     }
 
     /// Fixed local readings for previews and isolated screens.
@@ -206,7 +281,20 @@ impl Activity {
         let (pollers, receivers) = pollers();
         let mut app = Self::new(Shared::new(settings, route), control, Default::default(), pollers, cx);
         let receivers = (route != Route::Example).then_some(receivers);
-        app.browser = Some(Browser { receivers, prompt: None, loading: false, unavailable: false, requested: None, order: Vec::new(), examples: Vec::new() });
+        app.browser = Some(Browser {
+            card_scrolls: Vec::new(),
+            tree: None,
+            receivers,
+            remembered: Default::default(),
+            epoch: 0,
+            app: String::new(),
+            prompt: None,
+            loading: false,
+            unavailable: false,
+            requested: None,
+            order: Vec::new(),
+            examples: Vec::new(),
+        });
         app
     }
 
@@ -238,20 +326,27 @@ impl Activity {
             panel = panel.action(
                 "Start Monitoring…",
                 cx.listener(|a: &mut Self, _, cx| {
+                    a.access_changed(cx);
                     let Some(browser) = a.browser.as_mut() else { return };
                     if browser.loading || browser.receivers.is_none() || browser.prompt.is_some() || agent::invoking() || !cx.is_window_active() {
                         return;
                     }
+                    if browser.remembered.allows(LIVE) {
+                        a.prepare_monitoring(false, cx);
+                        return;
+                    }
+                    let route = a.route;
                     let reply = cx.messenger();
-                    browser.prompt = Some(open_protected_alert(
-                        "Activity (otalk)",
-                        "activity",
-                        "Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.",
-                        &["Start Monitoring", "Cancel"],
-                        move |choice| {
-                            reply.send(Msg::MonitoringApproved(choice == Some(0)));
-                        },
-                    ));
+                    let enabled = browser.remembered.enabled();
+                    let (message, buttons): (String, &[&str]) = if enabled {
+                        let question = olo_kit::tr!("“{}” can inspect processes, open files and environment variables your account can read.", browser.app);
+                        (format!("{}\n\n{}", question, olo_kit::tr!("Always Allow applies to all current and future windows of this app.")), &["Allow in This Window", "Always Allow", "Cancel"])
+                    } else {
+                        ("Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.".into(), &["Start Monitoring", "Cancel"])
+                    };
+                    browser.prompt = Some(open_protected_alert_over(cx.window_id(), "Activity (otalk)", "activity", &message, buttons, move |choice| {
+                        reply.send(route.for_session(Msg::MonitoringApproved(choice)));
+                    }));
                 }),
             );
         } else {
@@ -260,30 +355,51 @@ impl Activity {
         Some(panel.into_element())
     }
 
-    pub(super) fn monitoring_approved(&mut self, allowed: bool, cx: &mut Cx<Self>) {
+    pub(super) fn monitoring_approved(&mut self, choice: Option<usize>, cx: &mut Cx<Self>) {
         let Some(browser) = self.browser.as_mut() else { return };
-        if browser.prompt.take().is_none() || !allowed || browser.receivers.is_none() || cfg!(test) {
+        if browser.prompt.take().is_none() || browser.receivers.is_none() || cfg!(test) {
             return;
         }
+        let enabled = browser.remembered.enabled();
+        match choice {
+            Some(0) => self.prepare_monitoring(false, cx),
+            Some(1) if enabled => self.prepare_monitoring(true, cx),
+            _ => {}
+        }
+    }
+
+    fn prepare_monitoring(&mut self, persist: bool, cx: &mut Cx<Self>) {
+        let Some(browser) = self.browser.as_mut() else { return };
         browser.loading = true;
+        let remembered = browser.remembered.clone();
+        let epoch = browser.epoch;
+        let route = self.route;
+        let stopped = self.control.stopped.clone();
         cx.invalidate();
         cx.work(
-            || {
-                if !olo_system::env::at_the_computer() {
-                    return None;
+            move || {
+                if !olo_system::env::at_the_computer() || stopped.load(Ordering::Acquire) || remembered.epoch(LIVE) != epoch {
+                    return Ok(None);
+                }
+                if persist {
+                    remembered.remember_at(LIVE, LIVE_LABEL, epoch)?;
                 }
                 let mut settings = olo_kit::store::load::<Settings>(&preferences()).map(Settings::migrate).unwrap_or_else(|| Settings { ask_full_access: false, ..Default::default() });
                 settings.helper_available = Some(helper::way() == helper::Way::Pkexec);
-                Some(Box::new(settings))
+                Ok(Some(Box::new(settings)))
             },
-            Msg::Preferences,
+            move |settings| route.for_session(Msg::Preferences(settings)),
         );
     }
 
-    pub(super) fn start_embedded(&mut self, settings: Option<Box<Settings>>, cx: &mut Cx<Self>) {
+    pub(super) fn start_embedded(&mut self, settings: Result<Option<Box<Settings>>, String>, cx: &mut Cx<Self>) {
         let Some(browser) = self.browser.as_mut().filter(|b| b.loading) else { return };
         browser.loading = false;
         cx.invalidate();
+        let settings = match settings {
+            Ok(settings) => settings,
+            Err(message) => return crate::alert(&message, cx),
+        };
         let Some(mut settings) = settings else {
             browser.unavailable = true;
             return;
@@ -296,16 +412,23 @@ impl Activity {
         let shared = Shared::new(self.settings.clone(), self.route);
         self.clock = shared.clock;
         self.control.interval_ms.store(self.settings.interval_ms, Ordering::Relaxed);
-        olo_kit::proxy().send(Event::Open(Box::new(Attachment { shared, control: self.control.clone(), receivers, target: cx.messenger() })));
+        let target = MonitorTarget { view: cx.messenger(), remembered: browser.remembered.clone(), epoch: browser.epoch };
+        olo_kit::proxy().send(Event::Open(Box::new(Attachment { shared, control: self.control.clone(), receivers, target })));
         self.wants_changed();
         if self.settings.ask_full_access && self.settings.can_ask() {
             let route = self.route;
-            let prompt =
-                open_protected_alert("Activity (otalk)", "authentication", "Full access lets Activity inspect and change other users’ processes.", &["Get Full Access…", "Cancel"], move |choice| {
+            let prompt = open_protected_alert_over(
+                cx.window_id(),
+                "Activity (otalk)",
+                "authentication",
+                "Full access lets Activity inspect and change other users’ processes.",
+                &["Get Full Access…", "Cancel"],
+                move |choice| {
                     if choice == Some(0) {
                         route.send(Msg::GetAccess(Vec::new()));
                     }
-                });
+                },
+            );
             if let Some(browser) = &mut self.browser {
                 browser.prompt = Some(prompt);
             }
@@ -473,8 +596,74 @@ mod tests {
         assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.contains("Map Studio"))));
     }
 
+    #[test]
+    fn moving_network_to_the_top_keeps_the_selection_without_repeating_hardware() {
+        let nodes = Lint::new().tree_after(
+            &WindowOptions::new("Activity (otalk)", 900., 620.),
+            |cx| Parent(cx.new_view(Activity::example)),
+            |parent, cx| parent.0.update(cx, |app, cx| app.configure("Overview", &["Network".into()], cx)),
+        );
+        let mut pages = nodes.iter().filter(|n| n.role == "ListItem");
+        assert_eq!(pages.next().and_then(|n| n.name.as_deref()), Some("Network"));
+        assert!(pages.next().is_some_and(|n| n.name.as_deref() == Some("Overview") && n.selected == Some(true)));
+        assert!(!nodes.iter().any(|n| n.role == "Heading" && n.name.as_deref() == Some("Hardware")));
+    }
+
+    #[test]
+    fn the_process_list_keeps_the_requested_graph_and_tile_in_script_order() {
+        use olo_kit::parts::Part;
+        let part = |kind: &str| Part { kind: kind.into(), key: kind.into(), ..Default::default() };
+        let mut graph = part("ResourceGraph");
+        graph.props.insert("sources".into(), serde_json::json!(["cpu"]));
+        let mut memory = part("ResourceTile");
+        memory.props.insert("source".into(), "Memory".into());
+        let layout = Part { children: vec![graph, part("ProcessList"), memory], ..part("MonitorModel") };
+        crate::monitor::validate_monitor(&layout).unwrap();
+        let nodes = Lint::new().tree_after(
+            &WindowOptions::new("Resource detail", 800., 800.),
+            |cx| Parent(cx.new_view(Activity::example)),
+            move |parent, cx| {
+                parent.0.update(cx, |app, cx| app.set_composition(Some(std::sync::Arc::new(layout)), cx));
+            },
+        );
+        let position =
+            |role: &str, name: &str| nodes.iter().position(|node| node.role == role && node.name.as_deref().is_some_and(|s| s.contains(name))).unwrap_or_else(|| panic!("Missing {name} in {role}"));
+        let row = position("Row", "Map Studio");
+        assert!(position("Heading", "CPU") < row && row < position("Heading", "Memory"));
+        assert!(!nodes.iter().any(|n| n.role == "Heading" && n.name.as_deref() == Some("Disks")));
+    }
+
     fn on_processes<T: Send + 'static>(window: &WindowHandle<Parent>, f: impl FnOnce(&mut Activity, &mut Cx<Activity>) -> T + Send + 'static) -> T {
         lint::drawn(window, move |cx| cx.update_main_view(|parent: &mut Parent, cx| parent.0.update(cx, f)).unwrap())
+    }
+
+    #[test]
+    fn revoking_live_access_stops_the_session_and_rejects_late_replies() {
+        let _lint = Lint::new();
+        let dir = crate::test_dir::new("monitor-access");
+        let access = RememberedAccess::open(dir.path(), "test", "monitor", "example");
+        access.remember(LIVE, LIVE_LABEL).unwrap();
+        let current = access.clone();
+        let window = olo_kit::open_window(WindowOptions::new("Activity (otalk)", 900., 620.), move |cx| Parent(cx.new_view(move |cx| Activity::embedded_with_access(cx, current, "Test".into()))));
+        let (route, stopped) = on_processes(&window, |app, cx| {
+            app.configure("Processes", &[], cx);
+            app.browser.as_mut().unwrap().receivers.take();
+            app.message(app.route.for_session(Msg::Background(vec!["Example".to_owned()].into())), cx);
+            assert!(!app.background.is_empty());
+            (app.route, app.control.stopped.clone())
+        });
+        access.revoke(LIVE).unwrap();
+        on_processes(&window, move |app, cx| {
+            app.access_changed(cx);
+            app.message(route.for_session(Msg::Background(vec!["Late".to_owned()].into())), cx);
+            app.message(route.for_session(Msg::Access(crate::Access::Full)), cx);
+            assert!(app.waiting_for_start() && app.background.is_empty());
+            assert_eq!(app.access, crate::Access::Mine);
+            assert_eq!(app.settings.section, Section::Processes);
+            assert!(!app.otalk_command("full-access", cx));
+        });
+        assert!(stopped.load(Ordering::Acquire));
+        window.close();
     }
 
     fn press(window: &WindowHandle<Parent>, key: &'static str) {

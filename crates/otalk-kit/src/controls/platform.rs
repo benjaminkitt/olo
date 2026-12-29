@@ -3,8 +3,17 @@
 //! Menu commands, file paths, process handles and pictures stay here.
 
 pub(crate) use documents::component as document;
+pub(crate) use models::{DocumentModels, DocumentSurface, primary_document};
+pub(crate) use services::service_model;
+pub(crate) use tabs::Reply as DocumentReply;
 pub(crate) use themes::Target as ThemeTarget;
 mod documents;
+mod mixed;
+mod models;
+pub(crate) mod rex_tools;
+mod sample;
+mod services;
+mod tabs;
 mod themes;
 
 use super::*;
@@ -15,12 +24,28 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Clone, Copy)]
+pub(crate) struct Presentation<'a> {
+    pub(crate) options: &'a crate::Options,
+    pub(crate) host: Foundation,
+    pub(crate) serial: u64,
+    pub(crate) changed: bool,
+    pub(crate) saved: Option<&'a Value>,
+    pub(crate) files: &'a crate::native::Files,
+    pub(crate) models: &'a DocumentModels,
+}
+
 #[derive(Default)]
 pub(crate) struct Platform {
+    pub(crate) sample: bool,
+    mixed: mixed::Mixed,
+    primary: Option<String>,
+    service_target: Option<(String, String)>,
+    models: DocumentModels,
     session: Option<Session>,
     binding: Option<Arc<()>>,
     pending: Option<String>,
-    menu_choice: Option<Box<(Instant, ToolChoice)>>,
+    menu_choice: Option<Box<(Instant, MenuTool)>>,
     pub(crate) workspace: Option<olo_rex::NewWorkspace>,
     requested: String,
     capture_on_open: bool,
@@ -34,7 +59,7 @@ enum Session {
     Files(Child<olo_tracker::FolderPane>),
     Activity(Child<olo_activity::Activity>),
     RemoteDisplay(Child<olo_remote_display::RemoteDisplay>),
-    Workspace(documents::Workspace),
+    Workspace(Box<tabs::Tabs>),
     Disk(Child<olo_disk_usage::UsagePane>),
     Capture(olo_screenshot::CaptureParts),
 }
@@ -42,6 +67,7 @@ enum Session {
 pub(super) fn component(n: &Node) -> bool {
     matches!(n.kind.as_str(), "FolderView" | "ActivityBrowser" | "RemoteDisplay" | "TerminalLayout" | "VolumePicker" | "UsageMap" | "CapturePreview" | "CaptureDestination" | "CaptureActions")
         || document(&n.kind)
+        || services::provider(&n.kind).is_some()
 }
 
 // A native child belongs to a single visible slot. An enclosing script
@@ -52,12 +78,14 @@ fn safe(n: &Node, host: Foundation, blocked: bool, seen: &mut HashSet<String>) -
         if document(&n.kind) {
             return false;
         }
-        if host == Foundation::RemoteDisplay && (n.kind != "RemoteDisplay" || !n.children.is_empty() || !n.callbacks.contains_key("change")) {
+        if host == Foundation::RemoteDisplay && (!(n.kind == "DisplayModel" || n.kind == "RemoteDisplay" && n.children.is_empty()) || !n.callbacks.contains_key("change")) {
             return false;
         }
         return !blocked && n.callbacks.keys().all(|name| name == "change") && seen.insert(n.kind.clone());
     }
-    let blocked = blocked || !n.callbacks.is_empty() || !matches!(n.kind.as_str(), "Panel" | "Split" | "Pane" | "Section" | "ItemList" | "Form" | "Labeled" | "FieldRow" | "Column" | "Row");
+    let blocked = blocked
+        || !n.callbacks.is_empty()
+        || !matches!(n.kind.as_str(), "Panel" | "Split" | "Pane" | "Workspace" | "ActionBar" | "Section" | "ItemList" | "Form" | "Labeled" | "FieldRow" | "Column" | "Row");
     n.children.iter().all(|c| safe(c, host, blocked, seen))
 }
 
@@ -75,17 +103,22 @@ pub(crate) fn slot(view: &View, host: Foundation) -> Option<&Node> {
     let mut nodes = view.walk().filter(|n| {
         !n.flag("away")
             && match host {
-                Foundation::Files => n.kind == "FolderView",
-                Foundation::Activity => n.kind == "ActivityBrowser",
+                Foundation::Files => matches!(n.kind.as_str(), "FolderView" | "FolderModel"),
+                Foundation::Activity => matches!(n.kind.as_str(), "ActivityBrowser" | "MonitorModel"),
                 Foundation::RemoteDisplay => {
-                    n.kind == "RemoteDisplay" && otalk_lang::library::REMOTE_RESOLUTIONS.contains(&n.string("resolution")) && n.props.get("fit").is_some_and(Value::is_boolean)
+                    matches!(n.kind.as_str(), "RemoteDisplay" | "DisplayModel")
+                        && otalk_lang::library::REMOTE_RESOLUTIONS.contains(&n.string("resolution"))
+                        && n.props.get("fit").is_some_and(Value::is_boolean)
                 }
                 Foundation::Rex => n.kind == "TerminalLayout",
-                Foundation::Storage => matches!(n.kind.as_str(), "VolumePicker" | "UsageMap"),
+                Foundation::Storage => matches!(n.kind.as_str(), "VolumePicker" | "UsageMap" | "UsageModel"),
                 Foundation::Capture => n.kind == "CapturePreview",
                 _ => false,
             }
     });
+    if host == Foundation::Capture && !services::capture_layout(view) {
+        return None;
+    }
     let first = nodes.next()?;
     nodes.next().is_none().then_some(first)
 }
@@ -104,9 +137,11 @@ fn terminal_body(view: &View, sheet: Option<&str>) -> bool {
             return false;
         }
         match n.kind.as_str() {
-            "Title" | "Commands" => false,
+            "Title" | "WindowStyle" | "Commands" => false,
             "TerminalLayout" => n.children.iter().any(|child| child.kind == "PaneContent" && visible(child, sheet)),
-            "TerminalTool" => sheet.is_none_or(|id| n.string("sheet") == id && n.callbacks.is_empty() && n.string("data").is_empty()),
+            "TerminalTool" | "RexHostTool" | "RexSessionTool" | "RexSetupTool" => {
+                sheet.is_none_or(|id| rex_tools::tool_name(n).unwrap_or_else(|| n.string("sheet")) == id && n.callbacks.is_empty() && n.string("data").is_empty())
+            }
             _ => sheet.is_none() && (!n.callbacks.is_empty() || n.needs_row_tab_order()) || n.children.iter().any(|child| visible(child, sheet)),
         }
     }
@@ -114,6 +149,9 @@ fn terminal_body(view: &View, sheet: Option<&str>) -> bool {
 }
 
 fn terminal_sheet(n: &Node) -> Option<olo_rex::TerminalSheet> {
+    if n.kind != "TerminalTool" {
+        return rex_tools::sheet(n);
+    }
     let sheet = olo_rex::TerminalSheet::named(n.string("sheet"))?;
     let data = n.string("data");
     (data.is_empty() || (sheet == olo_rex::TerminalSheet::QuickApply && data.len() <= 1024)).then_some(sheet)
@@ -134,7 +172,7 @@ pub(super) struct TerminalTarget {
 
 impl TerminalTarget {
     fn available(n: &Node) -> bool {
-        n.kind == "TerminalTool" && !n.flag("away") && !n.flag("hidden") && !n.flag("disabled") && n.callbacks.is_empty()
+        matches!(n.kind.as_str(), "TerminalTool" | "RexHostTool" | "RexSessionTool" | "RexSetupTool") && !n.flag("away") && !n.flag("hidden") && !n.flag("disabled") && n.callbacks.is_empty()
     }
 
     fn new(n: &Node, binding: &Arc<()>) -> Option<Self> {
@@ -156,6 +194,11 @@ impl TerminalTarget {
             pane.open_tool(self.sheet, &self.data, cx);
         }
     }
+}
+
+pub(super) enum MenuTool {
+    Terminal(ToolChoice),
+    Personal(Arc<rex_tools::Request>),
 }
 
 pub(super) struct ToolChoice {
@@ -208,24 +251,61 @@ impl Platform {
         self.pending = Some(state);
     }
 
+    pub(crate) fn tabs(&self) -> Option<&tabs::Tabs> {
+        let Some(Session::Workspace(tabs)) = &self.session else { return None };
+        Some(tabs)
+    }
+
+    pub(crate) fn tabs_mut(&mut self) -> Option<&mut tabs::Tabs> {
+        let Some(Session::Workspace(tabs)) = &mut self.session else { return None };
+        Some(tabs)
+    }
+
     pub(crate) fn open_files(&self, files: Vec<std::path::PathBuf>, cx: &mut WindowCx) {
-        if let Some(Session::Workspace(p)) = &self.session {
-            p.open_files(files, cx);
+        if let Some(p) = self.tabs() {
+            p.active().open_files(files, cx);
         }
     }
 
     fn forward(w: &mut Window, binding: &Arc<()>, event: &str, cx: &mut Cx<Window>) {
-        if !w.controls.platform.binding.as_ref().is_some_and(|id| Arc::ptr_eq(id, binding)) {
-            return;
+        let p = &w.controls.platform;
+        let direct = p.binding.as_ref().is_some_and(|id| Arc::ptr_eq(id, binding));
+        let target = if direct { p.service_target.as_ref().map(|(k, t)| (k.as_str(), t.as_str())) } else { p.mixed.route(binding) };
+        if let Some((key, kind)) = target {
+            if services::accepts(kind, event) {
+                let (key, kind) = (key.to_owned(), kind.to_owned());
+                w.model_event(&key, &kind, event, Arc::downgrade(binding), cx);
+            }
+        } else if direct {
+            w.native_event(event, Arc::downgrade(binding), cx);
         }
-        w.native_event(event, Arc::downgrade(binding), cx);
     }
 
-    pub(crate) fn sync(&mut self, host: Foundation, view: &View, saved: Option<&Value>, changed: bool, cx: &mut Cx<Window>) {
+    pub(crate) fn access_changed(&self, cx: &mut WindowCx) {
+        match &self.session {
+            Some(Session::Activity(child)) => child.update(cx, |app, cx| app.access_changed(cx)),
+            Some(Session::RemoteDisplay(child)) => child.update(cx, |display, cx| display.access_changed(cx)),
+            Some(Session::Capture(parts)) => parts.session.update(cx, |capture, cx| capture.access_changed(cx)),
+            _ => {}
+        }
+        self.mixed.access_changed(cx);
+    }
+
+    pub(crate) fn sync(&mut self, view: &View, frame: Presentation<'_>, cx: &mut Cx<Window>) {
+        let root = slot(view, frame.host);
+        self.primary = frame.models.primary_key(frame.host).map(str::to_owned);
+        self.mixed.sync(view, frame, cx);
+        self.sync_one(view, frame, root, cx);
+    }
+
+    fn sync_one(&mut self, view: &View, frame: Presentation<'_>, root: Option<&Node>, cx: &mut Cx<Window>) {
+        let Presentation { host, serial, changed, saved, files, models, options } = frame;
+        self.models = models.clone();
         // Reattaching a preview after a live edit must not ask again.
         let request_capture = self.take_capture_request();
         self.layout_error = None;
-        let Some(n) = slot(view, host) else {
+        let Some(n) = root.filter(|n| !models.pending(&n.key)) else {
+            self.service_target = None;
             self.remove_display(cx);
             if host == Foundation::RemoteDisplay {
                 self.layout_error = Some(
@@ -244,6 +324,8 @@ impl Platform {
             self.requested.clear();
             return;
         };
+        let tree = models.get(&n.key);
+        self.service_target = tree.filter(|t| t.kind != "DocumentModel").map(|_| (n.key.clone(), n.kind.clone()));
         // Validate the full description before changing the running surface.
         // A rejected edit must not replace a shell or trigger a command.
         let mut layout = None;
@@ -291,12 +373,16 @@ impl Platform {
                 }
                 Foundation::Activity => {
                     let sample = std::env::var_os("OLO_TEST_DESKTOP").is_some();
-                    let pane = cx.new_view(move |cx| if sample { olo_activity::Activity::example(cx) } else { olo_activity::Activity::embedded(cx) });
+                    let access = options.remembered.clone();
+                    let title = crate::bridge::model_access::requester(options);
+                    let pane = cx.new_view(move |cx| if sample { olo_activity::Activity::example(cx) } else { olo_activity::Activity::embedded_with_access(cx, access, title) });
                     cx.subscribe(&pane, move |w, e: &String, cx| Self::forward(w, &id, e, cx));
                     Session::Activity(pane)
                 }
                 Foundation::RemoteDisplay => {
-                    let pane = cx.new_view(olo_remote_display::RemoteDisplay::new);
+                    let access = options.remembered.clone();
+                    let title = crate::bridge::model_access::requester(options);
+                    let pane = cx.new_view(move |cx| olo_remote_display::RemoteDisplay::with_access(cx, access, title));
                     cx.subscribe(&pane, move |w, phase: &String, cx| {
                         if matches!(phase.as_str(), "idle" | "connecting" | "certificate" | "authenticating" | "connected" | "failed") {
                             Self::forward(w, &id, phase, cx);
@@ -308,13 +394,24 @@ impl Platform {
                     Session::RemoteDisplay(pane)
                 }
                 Foundation::Capture => {
-                    let parts = if request_capture { olo_screenshot::CaptureParts::new(cx) } else { olo_screenshot::CaptureParts::restored(cx) };
+                    let parts = olo_screenshot::CaptureParts::with_access(cx, request_capture, options.remembered.clone(), crate::bridge::model_access::requester(options));
                     cx.subscribe(&parts.session, move |w, e: &olo_screenshot::CaptureChanged, cx| Self::forward(w, &id, &e.0, cx));
                     Session::Capture(parts)
                 }
-                host if host.workspace().is_some() => Session::Workspace(documents::Workspace::mount(host, &id, saved, cx)),
+                host if host.workspace().is_some() => Session::Workspace(Box::new(tabs::Tabs::mount(host, n.string("mode"), mixed::tab_state(frame, n), files.layout().as_ref(), cx))),
                 _ => unreachable!(),
             });
+        }
+        if let Some(Session::Workspace(c)) = &mut self.session {
+            c.composition(models.get(&n.key), serial, cx);
+            // A resize can finish while the child is reporting a new
+            // mode. Replaying the old mode would clear Compare's files.
+            let mode = n.string("mode");
+            if mounting || self.requested != mode {
+                mode.clone_into(&mut self.requested);
+                c.configure(mode, serial, cx);
+            }
+            return;
         }
         match self.session.as_ref().unwrap() {
             Session::Terminal(c) => {
@@ -326,6 +423,7 @@ impl Platform {
                     self.pane_scroll = Some((page.to_owned(), ScrollHandle::new()));
                 }
                 c.configure(n.string("navigation"), page, layout.expect("checked terminal layout"), cx);
+                c.session_color(&workspace::session_color(n), cx);
                 // Changing the pane invalidates its native view. Do it when
                 // the VM presents a new view, never during a repaint.
                 c.pane_content(slot, Self::content, cx);
@@ -350,21 +448,20 @@ impl Platform {
                     });
                 }
             }
-            Session::Files(c) => c.update(cx, |p, cx| p.configure(n.string("mode"), n.flag("navigator"), cx)),
+            Session::Files(c) => c.update(cx, |p, cx| {
+                p.set_composition(tree.cloned(), cx);
+                p.configure(n.string("mode"), n.flag("navigator"), cx)
+            }),
             Session::Activity(c) => {
                 let sections = n.props.get("sections").and_then(Value::as_array).into_iter().flatten().take(32).filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>();
-                c.update(cx, |p, cx| p.configure(n.string("section"), &sections, cx));
+                c.update(cx, |p, cx| {
+                    p.set_composition(tree.cloned(), cx);
+                    p.configure(n.string("section"), &sections, cx)
+                });
             }
-            Session::Workspace(c) => {
-                // A resize can finish while the child is reporting a new
-                // mode. Replaying the old mode would clear Compare's files.
-                let mode = n.string("mode");
-                if mounting || self.requested != mode {
-                    mode.clone_into(&mut self.requested);
-                    c.configure(mode, cx);
-                }
-            }
+            Session::Workspace(_) => unreachable!(),
             Session::RemoteDisplay(c) => c.update(cx, |p, cx| {
+                p.set_composition(tree.cloned(), cx);
                 p.configure(n.string("resolution"), n.flag("fit"), cx);
                 // A new VM may have restored a phase from before the upgrade.
                 if mounting || changed {
@@ -372,7 +469,10 @@ impl Platform {
                 }
             }),
             Session::Disk(c) => {
-                c.update(cx, |p, cx| p.configure(n.flag("collector"), cx));
+                c.update(cx, |p, cx| {
+                    p.set_composition(tree.filter(|_| n.kind == "UsageModel").cloned(), cx);
+                    p.configure(n.flag("collector"), cx)
+                });
                 let action = n.string("action");
                 if self.requested != action {
                     self.requested = action.to_owned();
@@ -387,6 +487,7 @@ impl Platform {
             Session::Capture(parts) => {
                 let name = view.walk().find(|c| c.kind == "CaptureDestination").map_or("", |c| c.string("name"));
                 parts.set_folder_name(name, cx);
+                parts.set_caption_separate(view.walk().any(|c| c.kind == "CaptureCaption" && !c.flag("away")), cx);
                 parts.session.update(cx, |p, cx| {
                     p.set_preview_name(n.string("name"), cx);
                     p.configure(
@@ -404,14 +505,16 @@ impl Platform {
     }
 
     pub(crate) fn state(&self, cx: &WindowCx) -> Value {
-        match self.session.as_ref() {
+        let mut state = match self.session.as_ref() {
             Some(Session::Terminal(c)) => serde_json::json!({"workspace":c.snapshot(cx)}),
             Some(Session::Files(pane)) => serde_json::json!({"folder":pane.read(cx).opaque_state()}),
             Some(Session::RemoteDisplay(pane)) => serde_json::json!({"display":pane.read(cx).snapshot(cx)}),
             Some(Session::Workspace(pane)) => pane.state(cx),
             Some(Session::Disk(pane)) => serde_json::json!({"disk":pane.read(cx).otalk_save()}),
             _ => Value::Null,
-        }
+        };
+        self.mixed.state(&mut state, cx);
+        state
     }
 
     pub(super) fn terminal_target(&self, n: &Node) -> Option<TerminalTarget> {
@@ -460,34 +563,63 @@ impl Platform {
         .flatten()
     }
 
-    pub(super) fn element(&self, n: &Node) -> Element {
+    pub(super) fn element(&self, n: &Node, cx: &Cx<Window>) -> Element {
+        if self.sample
+            && let Some(illustration) = sample::model(n, cx)
+        {
+            return illustration;
+        }
+        if self.models.reserved(&n.key) {
+            return olo_kit::widgets::inline_error("Save the open documents before replacing this editor.");
+        }
+        if self.models.pending(&n.key) {
+            return Window::model_gate(n, cx);
+        }
+        if self.primary.as_deref() != Some(n.key.as_str())
+            && let Some(item) = self.mixed.element(n, &self.models, cx)
+        {
+            return item;
+        }
         if let Some(reason) = &self.layout_error {
             return olo_kit::widgets::inline_error(reason.to_owned());
         }
         let body = match (&self.session, n.kind.as_str()) {
             (Some(Session::Terminal(p)), "TerminalLayout") => p.element(),
-            (Some(Session::Files(p)), "FolderView") => p.element(),
-            (Some(Session::Activity(p)), "ActivityBrowser") => p.element(),
-            (Some(Session::RemoteDisplay(p)), "RemoteDisplay") => p.element(),
-            (Some(Session::Workspace(p)), kind) if p.kind() == kind => p.element(),
-            (Some(Session::Disk(p)), "VolumePicker" | "UsageMap") => p.element(),
+            (Some(Session::Files(p)), "FolderView" | "FolderModel") => p.element(),
+            (Some(Session::Activity(p)), "ActivityBrowser" | "MonitorModel") => p.element(),
+            (Some(Session::RemoteDisplay(p)), "RemoteDisplay" | "DisplayModel") => p.element(),
+            (Some(Session::Workspace(p)), kind) if p.active().kind() == kind || kind == "DocumentModel" && self.primary.as_deref() == Some(n.key.as_str()) && self.models.get(&n.key).is_some() => {
+                p.active().element()
+            }
+            (Some(Session::Disk(p)), "VolumePicker" | "UsageMap" | "UsageModel") => p.element(),
             (Some(Session::Capture(p)), "CapturePreview") => p.preview(),
             (Some(Session::Capture(p)), "CaptureDestination") => return p.folder(),
             (Some(Session::Capture(p)), "CaptureActions") => return p.actions(),
+            (Some(Session::Capture(p)), "CaptureCaption") => return p.caption(),
+            (Some(Session::Capture(p)), "CopyScreenshot") => return p.copy_button(),
+            (Some(Session::Capture(p)), "ScreenRecording") => return p.recording_button(),
+            (Some(Session::Capture(p)), "TakeScreenshot") => return p.take_button(),
+            (Some(Session::Capture(p)), "SaveScreenshot") => return p.save_button(),
             _ => return div().flex().items_center().justify_center().child(StringView::new("Open this component in its installed desktop app.").lines(3)),
         };
         div().flex().flex_col().flex_1().min_h_0().min_w_0().overflow_hidden().child(body)
     }
 
     pub(crate) fn menus(&self, cx: &mut WindowCx) -> Vec<Menu> {
+        if self.mixed.focused(cx)
+            && let Some(menus) = self.mixed.menus(cx)
+        {
+            return menus;
+        }
         match &self.session {
             Some(Session::Terminal(p)) => p.menus(cx),
-            Some(Session::Files(p)) => p.read(cx).otalk_menus(cx),
-            Some(Session::Activity(p)) => p.read(cx).otalk_menus(),
-            Some(Session::Disk(p)) => p.read(cx).otalk_menus(),
-            Some(Session::Capture(p)) => p.session.read(cx).otalk_menus(),
+            Some(Session::Files(p)) => olo_kit::menu::with_command_profile(p.read(cx).otalk_menus(cx), "olo.tracker"),
+            Some(Session::Activity(p)) => olo_kit::menu::with_command_profile(p.read(cx).otalk_menus(), "olo.activity"),
+            Some(Session::RemoteDisplay(p)) => olo_kit::menu::with_command_profile(p.read(cx).otalk_menus(cx), "olo.remote-desktop"),
+            Some(Session::Disk(p)) => olo_kit::menu::with_command_profile(p.read(cx).otalk_menus(), "olo.disk-usage"),
+            Some(Session::Capture(p)) => olo_kit::menu::with_command_profile(p.session.read(cx).otalk_menus(), "olo.screenshot"),
             Some(Session::Workspace(p)) => p.menus(cx),
-            _ => Vec::new(),
+            None => self.mixed.menus(cx).unwrap_or_default(),
         }
     }
 
@@ -501,11 +633,14 @@ impl Platform {
             Some(Session::Files(_) | Session::Capture(_) | Session::Terminal(_) | Session::RemoteDisplay(_) | Session::Workspace(_)) => false,
             Some(Session::Activity(_)) => key.modifiers.alt && matches!(key.key.as_str(), "left" | "right"),
             Some(Session::Disk(_)) => matches!(key.key.as_str(), "escape" | "backspace") || key.modifiers.control && key.key == "up",
-            _ => true,
+            _ => !self.mixed.guards_keys(),
         }
     }
 
     pub(crate) fn command(&self, cmd: &str, cx: &mut WindowCx) -> bool {
+        if self.mixed.focused(cx) {
+            return self.mixed.command(cmd, cx);
+        }
         match &self.session {
             Some(Session::Terminal(p)) => p.command(cmd, cx),
             Some(Session::Files(p)) => p.update(cx, |p, cx| p.otalk_command(cmd, cx)),
@@ -513,14 +648,14 @@ impl Platform {
             Some(Session::Disk(p)) => p.update(cx, |p, cx| p.otalk_command(cmd, cx)),
             Some(Session::Capture(p)) => p.session.update(cx, |p, cx| p.otalk_command(cmd, cx)),
             Some(Session::RemoteDisplay(p)) => p.update(cx, |p, cx| p.command(cmd, cx)),
-            Some(Session::Workspace(p)) => p.command(cmd, cx),
-            None => false,
+            Some(Session::Workspace(p)) => p.active().command(cmd, cx),
+            None => self.mixed.command(cmd, cx),
         }
     }
 
     // A popup delivers its command before it gives the keyboard back.
     // Let the original workspace publish its focus before opening a tool.
-    pub(super) fn choose_tool(&mut self, choice: ToolChoice, cx: &mut WindowCx) {
+    pub(super) fn choose_tool(&mut self, choice: MenuTool, cx: &mut WindowCx) {
         self.menu_choice = Some(Box::new((Instant::now(), choice)));
         if cx.is_window_active() {
             self.finish_menu(true, cx);
@@ -534,16 +669,23 @@ impl Platform {
                 let (when, choice) = *pending;
                 // A later visit to this window cannot approve a command.
                 if when.elapsed() <= Duration::from_millis(500) && cx.is_window_active() {
-                    cx.update_main_view(|w: &mut Window, cx| choice.invoke(w, cx));
+                    cx.update_main_view(|w: &mut Window, cx| match choice {
+                        MenuTool::Terminal(target) => target.invoke(w, cx),
+                        MenuTool::Personal(request) => request.ask(w, cx),
+                    });
                 }
             });
         }
     }
 
     pub(crate) fn active(&mut self, active: bool, cx: &mut WindowCx) {
+        self.mixed.active(active, cx);
         self.finish_menu(active, cx);
-        if let Some(Session::Workspace(p)) = &self.session {
-            p.active(active, cx);
+        if let Some(Session::Workspace(p)) = &mut self.session {
+            if !active {
+                p.remember_layout(cx);
+            }
+            p.active().active(active, cx);
         }
         if !active && let Some(Session::RemoteDisplay(p)) = &self.session {
             p.update(cx, olo_remote_display::RemoteDisplay::release_input);
@@ -557,31 +699,60 @@ impl Platform {
     }
 
     pub(crate) fn shown(&self, shown: bool, cx: &mut WindowCx) {
+        self.mixed.shown(shown, cx);
         if let Some(Session::Workspace(p)) = &self.session {
-            p.shown(shown, cx);
+            p.active().shown(shown, cx);
         }
     }
 
-    pub(crate) fn suspend(&self, cx: &mut WindowCx) -> bool {
-        let Some(Session::Workspace(p)) = &self.session else { return false };
+    // Keep secondary documents with their own permissions and buffers
+    // when the main tab group loses or regains access.
+    pub(crate) fn swap_siblings(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.mixed, &mut other.mixed);
+    }
+
+    pub(crate) fn suspend(&mut self, cx: &mut WindowCx) -> bool {
+        let suspended = self.mixed.suspend(cx);
+        if matches!(self.session, Some(Session::RemoteDisplay(_))) {
+            self.remove_display(cx);
+        }
+        if matches!(self.session, Some(Session::Activity(_) | Session::Files(_) | Session::Disk(_) | Session::Capture(_))) {
+            if let Some(Session::Files(p)) = &self.session {
+                p.update(cx, |p, cx| p.window_closing(cx));
+            }
+            self.binding = None;
+            self.session = None;
+            self.service_target = None;
+        }
+        let Some(Session::Workspace(p)) = &self.session else { return suspended };
         olo_kit::menu::put_away(cx);
-        p.suspend(cx);
+        p.active().suspend(cx);
         true
     }
 
-    pub(crate) fn close_requested(&self, cx: &mut WindowCx) -> bool {
-        match &self.session {
+    pub(crate) fn close_requested(&mut self, cx: &mut Cx<Window>) -> bool {
+        // A pending Save or Discard for one tab requests close again
+        // through the window. Other editors are staying open.
+        if let Some(Session::Workspace(p)) = &mut self.session
+            && p.closing_tab()
+        {
+            return p.close_requested(cx);
+        }
+        if !self.mixed.close_requested(cx) {
+            return false;
+        }
+        match &mut self.session {
             Some(Session::Workspace(p)) => p.close_requested(cx),
             _ => true,
         }
     }
 
     pub(crate) fn session_blocked(&self, cx: &WindowCx) -> bool {
-        matches!(&self.session, Some(Session::Workspace(p)) if p.session_blocked(cx))
+        self.mixed.blocked(cx) || matches!(&self.session, Some(Session::Workspace(p)) if p.session_blocked(cx))
     }
 
     pub(crate) fn remove_display(&mut self, cx: &mut WindowCx) {
-        if let Some(Session::Workspace(p)) = &self.session {
+        if let Some(Session::Workspace(p)) = &mut self.session {
             self.binding = None;
             p.close(cx);
             self.session = None;
@@ -595,6 +766,7 @@ impl Platform {
     }
 
     pub(crate) fn close(&mut self, cx: &mut WindowCx) {
+        self.mixed.close(cx);
         self.remove_display(cx);
         if let Some(Session::Terminal(p)) = &self.session {
             p.close(cx);
@@ -610,6 +782,7 @@ impl Platform {
     }
 
     pub(crate) fn prepare_upgrade(&self, cx: &mut WindowCx) {
+        self.mixed.prepare_upgrade(cx);
         if let Some(Session::Workspace(p)) = &self.session {
             p.prepare_upgrade(cx);
         }

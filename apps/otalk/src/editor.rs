@@ -3,7 +3,7 @@
 
 use crate::{
     broker::{self, Broker},
-    permission::Review,
+    permission::{Review, operation_label},
     preview,
     profile::Profile,
 };
@@ -36,12 +36,23 @@ impl TrustedHost for Editor {
         let draft = broker::load(&self.profile, &self.app, false)?;
         let source = draft.effective()?;
         let program = otalk_tools::compile(&self.profile.registry(), &draft)?;
+        if program.needs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let revision = draft.expected.as_deref().context("Review the installed version of this app.")?;
+        let standing = self.owner.always_allowed(&self.app, revision)?;
         let uses = source.layer_uses(&program);
         let mut result = vec![];
         for (index, need) in program.needs.iter().enumerate() {
             let owner = source.layer_at(need.at.start as usize).unwrap_or_default();
+            let action = operation_label(&need.access);
+            let key = need.access.to_string();
             let mut add = |layer: &str| -> Result<()> {
-                let label = if layer.is_empty() { need.access.to_string() } else { format!("{layer} · {}", need.access) };
+                let mut label = if layer.is_empty() { action.clone() } else { format!("{layer} · {action}") };
+                if standing.contains(&(layer.to_owned(), key.clone())) {
+                    label.push_str(" · ");
+                    label.push_str(olo_kit::tr!("Always allowed"));
+                }
                 let operation = serde_json::to_string(&(&draft.expected, index + 1, layer))?;
                 result.push(Permission { operation, label });
                 Ok(())
@@ -56,11 +67,11 @@ impl TrustedHost for Editor {
         Ok(result)
     }
 
-    fn review(&self, operation: &str, revoke: bool) -> Result<()> {
+    fn review(&self, operation: &str, revoke: bool, window: otalk_kit::ReviewWindow) -> Result<()> {
         ensure!(self.permissions()?.iter().any(|r| r.operation == operation), "Access changed. Review the current requests.");
         let review = Review::for_window(&self.profile, &self.app, operation)?;
-        let response = self.owner.review(if revoke { review.revoke() } else { review })?;
-        ensure!(response["changed"] == true, "Review cancelled. Access is unchanged.");
+        let response = self.owner.review_over(if revoke { review.revoke() } else { review }, window)?;
+        ensure!(response["changed"] == true, olo_kit::tr!("Review cancelled. Access is unchanged."));
         Ok(())
     }
 

@@ -462,6 +462,9 @@ impl Session {
         let entire = Harness::ALL.iter().map(|h| button_width(h.name(), false)).sum::<f32>() + 4. * m::TIGHT;
         for group in Harness::ALL.chunks(if width >= entire { 5 } else { 3 }) {
             let mut buttons = row();
+            if group.len() == Harness::ALL.len() && width - entire < m::SPACING {
+                buttons = buttons.justify_between();
+            }
             for h in group.iter().copied() {
                 let installed = self.choices.available[h as usize];
                 let mut button = Button::new(h.name()).enabled(free && installed).on_click(cx.listener(move |v: &mut Self, _, cx| v.attach(Choice::Start(h, v.launch.clone()), cx)));

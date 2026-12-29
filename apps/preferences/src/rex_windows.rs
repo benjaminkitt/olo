@@ -105,6 +105,8 @@ fn no_page(other: bool, page: Page, needs: &'static str) -> Element {
     let p = theme::palette();
     let why = if other || rex_live::from_before(page) {
         "Olo Rex Client and Preferences are of different releases. Quit both and open them again."
+    } else if !rex_live::there() && rex_live::otalk() {
+        rex_live::REOPEN
     } else if !rex_live::there() {
         needs
     } else {
@@ -174,6 +176,10 @@ impl AccountWindow {
 impl View for AccountWindow {
     type Message = AccountMsg;
 
+    fn save_state(&mut self, _: &mut Cx<Self>) -> Option<String> {
+        serde_json::to_string(&rex_live::saved_account()?).ok()
+    }
+
     fn window_closing(&mut self, _: &mut Cx<Self>) {
         rex_live::window_closed(Page::Account);
     }
@@ -191,7 +197,7 @@ impl View for AccountWindow {
             AccountMsg::Do(AccountDo::Host) => {
                 if let Of::Said(page) = rex_live::account() {
                     // (The host's own page, in the pane.)
-                    crate::prefs().handle_args(&["rex".to_owned(), "--tab".to_owned(), format!("host:{}", page.shown.key)]);
+                    crate::prefs().handle_args(&["rex".to_owned(), "--tab".to_owned(), olo_rex_manage::host_tab(&page.shown.key, None)]);
                 }
             }
             AccountMsg::Do(what) => rex_live::account_do(&what),
@@ -200,7 +206,15 @@ impl View for AccountWindow {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        match rex_live::account() {
+        let account = rex_live::account();
+        if rex_live::otalk()
+            && matches!(&account, Of::Nothing)
+            && let Some(rex_live::Said::Problem(title, _)) = rex_live::said(Page::Account)
+        {
+            let p = theme::palette();
+            return div().w_full().bg(style::c(p.panel_background)).p(px(olo_kit::metrics::WINDOW_INSET)).child(StringView::new(title).color(style::c(p.failure)).wrap(true));
+        }
+        match account {
             Of::Said(page) => div().w_full().bg(style::c(theme::palette().panel_background)).child(account_panel::render_account_panel(
                 &page.stands,
                 &page.shown,
@@ -209,6 +223,43 @@ impl View for AccountWindow {
             said => no_page(matches!(said, Of::Other), Page::Account, "Olo Rex Client isn’t running. It asks the host how its account stands: open it, and this fills in."),
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn an_otalk_account_resumes_only_in_its_own_profile_and_only_while_open() {
+    use olo_kit::lint;
+    use olo_rex_manage::Profile;
+    let name = "rex_windows::an_otalk_account_resumes_only_in_its_own_profile_and_only_while_open";
+    let dir = tempfile::Builder::new().prefix("account-handoff-").tempdir_in("/var/tmp").unwrap();
+    if lint::own_program_with(name, |child| {
+        child.env_clear().env("OLO_PREFS_DEMO_REX", "plain").env("OLO_HEADLESS", "1");
+        if let Some(lib) = std::env::var_os("LD_LIBRARY_PATH") {
+            child.env("LD_LIBRARY_PATH", lib);
+        }
+        for key in ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_DATA_HOME"] {
+            child.env(key, dir.path());
+        }
+        child.env("OLO_REX_MANAGE_SOCK", dir.path().join("no-client"));
+    })
+    .is_some()
+    {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    let profile = Profile::Otalk(71);
+    rex_live::set_profile(profile);
+    let mut prefs = crate::lint::fresh_prefs();
+    let window = olo_kit::open_window(account_options(), |cx| AccountWindow::of("work:lab", cx));
+    let state = lint::drawn(&window, |cx| cx.update_main_view(|v: &mut AccountWindow, cx| v.save_state(cx)).unwrap().unwrap());
+    let saved = prefs.save_state(&[state]).unwrap();
+    assert_eq!(crate::restored_windows(&saved, profile).unwrap().1.as_deref(), Some("work:lab"));
+    for other in [Profile::Desktop, Profile::Otalk(72)] {
+        assert!(crate::restored_windows(&saved, other).unwrap().1.is_none());
+    }
+    window.close();
+    let closed = prefs.save_state(&[]).unwrap();
+    assert!(crate::restored_windows(&closed, profile).is_none());
 }
 
 // ---- A host's agent settings
@@ -683,12 +734,28 @@ pub(crate) fn add_host_options() -> WindowOptions {
 /// up to run Rex where it is reached over SSH.
 pub fn open_add_host() {
     rex_live::window_open_once(Page::Setup, || ADD_HOST.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|w| w.is_open()));
-    ADD_HOST.open(add_host_options, |cx| AddHostWindow::new(cx), || AddHostMsg::Changed);
+    ADD_HOST.open(
+        add_host_options,
+        |cx| {
+            let mut window = AddHostWindow::new(cx);
+            // OTalk keeps Save without connecting as the initial action.
+            // Selecting SSH setup only reveals the server mode choices.
+            if rex_live::otalk() {
+                window.saved_only = true;
+                window.set_up = false;
+            }
+            window
+        },
+        || AddHostMsg::Changed,
+    );
 }
 
 /// OTalk has its own connection manager. Saving a host here needs
 /// only the desktop settings, even if the native client is also open.
 pub(crate) fn open_saved_host() {
+    if rex_live::otalk() {
+        return open_add_host();
+    }
     SAVE_HOST.open(add_host_options, |cx| AddHostWindow { saved_only: true, set_up: false, ..AddHostWindow::new(cx) }, || AddHostMsg::Changed);
 }
 
@@ -731,6 +798,10 @@ impl AddHostWindow {
         let address = self.address.read(cx).text();
         if self.saved_only { crate::rex::saved_address(address) } else { setup::address(address) }
     }
+
+    fn disconnected(&self, cx: &Cx<Self>) -> bool {
+        self.saved_only && !(self.set_up && matches!(self.kind(cx), setup::Address::Ssh(_)))
+    }
 }
 
 impl View for AddHostWindow {
@@ -739,14 +810,22 @@ impl View for AddHostWindow {
     fn window_closing(&mut self, _: &mut Cx<Self>) {
         // (The app lets the host being set up go: work that changes
         // nothing there is ended, a step being carried out is let finish.)
-        if !self.saved_only {
+        if !self.saved_only || rex_live::otalk() {
             rex_live::window_closed(Page::Setup);
         }
     }
 
     fn message(&mut self, message: AddHostMsg, cx: &mut Cx<Self>) {
-        if self.saved_only {
+        if self.disconnected(cx) {
             match message {
+                AddHostMsg::SetUp(true) if rex_live::otalk() && rex_live::there() && matches!(self.kind(cx), setup::Address::Ssh(_)) => {
+                    self.set_up = true;
+                }
+                AddHostMsg::Changed if rex_live::otalk() && matches!(rex_live::setup(), Of::Said(_)) => {
+                    self.set_up = true;
+                    self.saved_only = false;
+                    cx.send(AddHostMsg::Changed);
+                }
                 AddHostMsg::Done(false) => cx.request_close(),
                 AddHostMsg::Done(true) if !self.added => {
                     let address = self.address.read(cx).text().to_owned();
@@ -810,8 +889,9 @@ impl View for AddHostWindow {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
-        let said = if self.saved_only { Of::Nothing } else { rex_live::setup() };
-        if !self.saved_only && (matches!(said, Of::Other) || rex_live::from_before(Page::Setup) || !rex_live::there()) {
+        let disconnected = self.disconnected(cx);
+        let said = if disconnected { Of::Nothing } else { rex_live::setup() };
+        if !disconnected && (matches!(said, Of::Other) || rex_live::from_before(Page::Setup) || !rex_live::there()) {
             return no_page(matches!(said, Of::Other), Page::Setup, "Olo Rex Client isn’t running. It adds the host, sets it up and connects to it: open it, then add the host here.");
         }
         // (It fills its window: an alert shorter than the window's least
@@ -824,14 +904,15 @@ impl View for AddHostWindow {
                     &self.name,
                     &self.address,
                     &self.kind(cx),
-                    (!self.saved_only).then_some(self.mode),
+                    (!disconnected).then_some(self.mode),
+                    disconnected && rex_live::otalk() && rex_live::there() && !rex_live::from_before(Page::Setup),
                     self.set_up,
                     cx.msg_with(|i: &usize| AddHostMsg::Mode(*i)),
                     cx.msg_with(|on: &bool| AddHostMsg::SetUp(*on)),
                     cx.msg_with(|add: &bool| AddHostMsg::Done(*add)),
                 );
                 // (Why the app wouldn't add it, under the form.)
-                let response = if self.saved_only { None } else { rex_live::said(Page::Setup) };
+                let response = if disconnected { None } else { rex_live::said(Page::Setup) };
                 match response {
                     Some(rex_live::Said::Problem(title, why)) => div().w_full().flex().flex_col().child(form).child(
                         div().w_full().px(px(olo_kit::metrics::WINDOW_INSET)).pb(px(olo_kit::metrics::WINDOW_INSET)).child(
@@ -856,7 +937,7 @@ impl View for AddHostWindow {
             .on_key_down(cx.listener(|v: &mut Self, e: &KeyDownEvent, cx| {
                 if e.keystroke.key == "escape" {
                     cx.stop_propagation();
-                    if v.saved_only {
+                    if v.disconnected(cx) {
                         cx.send(AddHostMsg::Done(false));
                         return;
                     }

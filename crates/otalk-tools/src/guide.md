@@ -1,5 +1,9 @@
 # Edit an otalk app
 
+For an app update conflict, use `otalk guide update`. Ask which features to adapt or drop and wait for the person's answer.
+For other pending requests use `otalk guide change` and the compact `outline` request. For new compositions use `otalk guide models`. For a Rex change use `otalk guide rex`.
+For a remembered menu choice use `otalk guide layers`. For a read or edit in a running document window use `otalk guide documents`.
+
 The editing protocol and host API are both at version 1. Run
 `otalk --profile /absolute/path client` with an experimental profile you
 control. Send one JSON object per line. The reply includes the request
@@ -10,6 +14,28 @@ An unsupported version returns `unsupported_version` and the host's version.
 Opening a window requires **Enable OTalk** in **Preferences ▸ Experimental**
 on that desktop. Leave the choice to the user. You can run the client,
 check source and preview a draft without opening a window.
+
+## Review access
+
+The person can allow a request temporarily, choose **Always Allow**
+when offered or decline. **Always Allow** remembers only the access
+described in that prompt for that app in this profile. A compatible
+update in place can keep it. A new installation, another publisher or
+a copy in a different profile needs its own decisions. Letting a
+personal app show Tables controls leaves permission for an agent to
+read Tables documents unchanged.
+
+Agents must never approve their own requests. Stop on refusal or
+revocation. A remembered choice can skip a prompt in other windows
+and on later launches. Stay within the task the person requested.
+
+To review a decision, right-click the title tab or the app's Deskbar
+button and choose **Change App ▸ Review Access…**. For a game, use
+**Change Game**. Under **Always allowed**, select the action, choose
+**Revoke Access…**, then **Revoke** or **Cancel**. For records, use
+**App permissions**. See `otalk guide documents` for document actions,
+`otalk guide models` for services and `otalk guide data` for records
+and requests from another app.
 
 ## Build a native window
 
@@ -211,6 +237,12 @@ runs saved checks. A `check` edit in a `batch` adds a check to the draft.
 Use a new name under the rule. Reusing the rule ID and name replaces
 that check’s steps.
 
+For Activity, `screen.names("ListItem")` includes the section names
+in order when navigation is visible. `screen.names("Option")` gives
+the option labels of `Choices` controls. Check what the app shows
+without calling the app's private functions. See `otalk guide update`
+for an example that checks the first section and the page that opens.
+
 To try this example offline, choose a new absolute path for `$profile`
 and run `otalk --profile "$profile" demo upkeep --no-open`. Start the
 client in that profile. Send `discover` with `"app":"upkeep"` and use
@@ -282,8 +314,8 @@ and send `repair` with the corrected suffix.
 
 ## Try layers in Tracker, DiskUsage, Activity and Screenshot
 
-Use version 2 of the chosen demo. Keep the shipped files intact so the
-desktop recognizes its native controls. Take `$app` and `$id` from the
+Use version 2 or 3 of the chosen demo. Keep its edit points so
+the same layer works after an update. Take `$app` and `$id` from the
 layer header and `$base` from the app's `discover` reply. Encode the whole
 layer as a JSON string for `$layer`.
 
@@ -300,7 +332,7 @@ defaults. With `initialView` set to `columns`, `props.navigator` on
 `folder` changes from `true` to `false`.
 
 ```otalk-layer
-// @layer {"id":"quiet-folders","name":"Quiet folders","app":"tracker","origin":"local","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"quiet-folders","name":"Quiet folders","app":"tracker","origin":"local","version":1,"host":[1,1],"base":[2,3]}
 // @extend initial-navigator
 fn initialNavigator(mode: Text) -> Bool for line tracker.navigator {
     if mode == "columns" { false } else { base(mode) }
@@ -315,7 +347,7 @@ Start new windows with the Collector hidden. Send the picker a synthetic
 `ready` event to see `props.collector` on `usage` without scanning a disk.
 
 ```otalk-layer
-// @layer {"id":"more-space","name":"Show the Collector on demand","app":"diskusage","origin":"local","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"more-space","name":"Show the Collector on demand","app":"diskusage","origin":"local","version":1,"host":[1,1],"base":[2,3]}
 // @replace initial-collector
 fn initialCollector() -> Bool for line diskusage.details { false }
 ```
@@ -329,7 +361,7 @@ and check that `props.section` on `browser` stays `CPU` while the order
 in `props.sections` changes.
 
 ```otalk-layer
-// @layer {"id":"graphs-first","name":"Graphs first","app":"activity","origin":"local","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"graphs-first","name":"Graphs first","app":"activity","origin":"local","version":1,"host":[1,1],"base":[2,3]}
 // @replace page-order
 fn pageOrder() -> List<Text> for line activity.pages {
     ["Graphs", "Memory"]
@@ -345,7 +377,7 @@ seconds. The button replaces even an invalid entry when pressed.
 It never starts a capture.
 
 ```otalk-layer
-// @layer {"id":"quick-delay","name":"Delay preset","app":"screenshot","origin":"local","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"quick-delay","name":"Delay preset","app":"screenshot","origin":"local","version":1,"host":[1,1],"base":[2,3]}
 // @replace delay-preset
 fn delayPreset() -> Int? for line screenshot.options { 5 }
 ```
@@ -354,8 +386,12 @@ fn delayPreset() -> Int? for line screenshot.options { 5 }
 
 ## Answer a local request
 
-Send `requests` with the app ID to read pending changes someone requested
-in the editor. Prepare a draft with `batch` and check the result. Send
+Send `requests` with the app ID to find the named question. For an ID
+beginning with `update-<version>-`, follow `otalk guide update`. Ask about
+each conflict in everyday language before proposing an `update_plan`.
+The person decides whether to install it.
+
+For other requests, prepare a draft with `batch` and check the result. Send
 `reply` with the app ID, current `base`, request ID in `request` and the
 checked draft ID in `draft`. The reply stays in this profile. The person
 who requested the change can review and apply that exact draft later.

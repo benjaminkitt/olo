@@ -121,7 +121,7 @@ pub(crate) enum Msg {
     Done(Kind, u64, Box<Response>, Option<Work>, Option<String>),
     Host(changes::Finish),
     Compared(String),
-    QuestionWatch(String, Option<olo_kit::watch::Watch>),
+    QuestionWatch(String, Option<olo_kit::watch::Watch>, bool),
     QuestionChanged(String),
     ReviewChanged(String),
     Progress(Event),
@@ -911,7 +911,7 @@ impl View for Author {
         match message {
             Msg::Host(finish) => self.finished(finish, cx),
             Msg::Compared(id) => self.compared(&id, cx),
-            Msg::QuestionWatch(id, watch) => self.watching_question(&id, watch, cx),
+            Msg::QuestionWatch(id, watch, changed) => self.watching_question(&id, watch, changed, cx),
             Msg::QuestionChanged(id) => self.question_changed(&id, cx),
             Msg::ReviewChanged(id) => self.review_changed(&id, cx),
             Msg::Exported(outcome) => {
@@ -1142,7 +1142,7 @@ impl View for Author {
     }
 
     fn save_state(&mut self, _: &mut Cx<Self>) -> Option<String> {
-        serde_json::to_string(&self.work).ok()
+        if self.changes.active() || self.changes.open_after_load { serde_json::to_string(&crate::drafts::Panel::Ask(self.work.clone())).ok() } else { serde_json::to_string(&self.work).ok() }
     }
 }
 

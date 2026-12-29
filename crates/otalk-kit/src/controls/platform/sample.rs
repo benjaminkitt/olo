@@ -1,0 +1,1124 @@
+//! A preview can show how a proposed set of parts fits together without
+//! mounting an editor. Only drawing instructions survive this conversion.
+//! There are no callbacks, document handles or service requests in a sample.
+
+use super::*;
+use olo_activity::{Section, example_series};
+use olo_kit::{
+    Bounds, FontWeight, Hsla, Painter, PathBuilder,
+    palette::{Hue, Palette},
+    widgets::charts,
+    words::tr,
+};
+
+type Rect = Bounds<Pixels>;
+
+#[derive(Hash)]
+enum Piece {
+    Stack(bool, Vec<Self>),
+    Strip(Vec<Mark>),
+    Rail(Vec<Mark>),
+    Navigation(Vec<Section>, Section),
+    Tiles(usize, Vec<Self>),
+    Panel(Vec<&'static str>),
+    Art(Scene),
+}
+
+#[derive(Hash)]
+enum Mark {
+    Icon(&'static str),
+    Tool(&'static str, bool),
+    Text(String),
+    Line,
+    Space,
+}
+
+#[derive(Hash)]
+enum Scene {
+    Drawing,
+    Painting(u8, bool),
+    Sheet(bool),
+    Wave(bool, bool, bool),
+    Difference,
+    Records,
+    Specimen,
+    Folder(bool),
+    Processes(usize),
+    Reading(&'static str, String, bool, Vec<&'static str>),
+    Disk,
+    Usage,
+    Desktop,
+    Login,
+    Console,
+}
+
+fn visible(n: &Node) -> bool {
+    !n.flag("hidden") && !n.flag("away") && !n.flag("secret")
+}
+
+fn label(n: &Node) -> &'static str {
+    match n.kind.as_str() {
+        "DocumentModel" => match n.string("provider") {
+            "paint" => tr("Paint"),
+            "tables" => tr("Tables"),
+            "recorder" => tr("Sound Recorder"),
+            "databases" => tr("Databases"),
+            "fontbook" => tr("Font Book"),
+            "compare" => tr("Compare"),
+            "draw" => tr("Draw"),
+            _ => tr("Document"),
+        },
+        "VectorCanvas" => tr("Draw"),
+        "PaintCanvas" => tr("Paint"),
+        "WaveEditor" => tr("Sound Recorder"),
+        "SheetEditor" => tr("Tables"),
+        "DatabaseBrowser" => tr("Databases"),
+        "ComparisonView" => tr("Compare"),
+        "FontBrowser" => tr("Font Book"),
+        "FolderModel" | "FolderView" => tr("Tracker"),
+        "MonitorModel" | "ActivityBrowser" => tr("Activity"),
+        "DisplayModel" | "RemoteDisplay" => tr("Remote Desktop"),
+        "UsageModel" | "UsageMap" | "VolumePicker" => tr("DiskUsage"),
+        "TerminalLayout" => tr("Terminal"),
+        _ => tr("Screenshot"),
+    }
+}
+
+// Use the same vocabulary as the live palette. An unrecognised tool
+// can never supply an icon path or execute its command.
+fn tool(n: &Node, current: &str) -> Mark {
+    let id = n.string("tool");
+    let glyph = match id {
+        "brush" | "airbrush" => "✎",
+        "pixel" => "▪",
+        "pen" | "nodes" => "⌘",
+        "erase" => "▱",
+        "line" | "straight" => "╱",
+        "box" | "rectangle" | "square" => "□",
+        "ellipse" | "circle" => "○",
+        "diamond" => "◇",
+        "arrow" => "↗",
+        "elbow" => "↳",
+        "text" => "T",
+        "select" => "↖",
+        "pan" | "move" => "↔",
+        "fill" => "◆",
+        "pick" => "◩",
+        "guides" => "┼",
+        _ => "·",
+    };
+    Mark::Tool(glyph, id == current)
+}
+
+fn panel(n: &Node) -> &'static str {
+    match n.kind.as_str() {
+        "TableNavigator" => tr("Tables"),
+        "MonitorNavigation" => tr("Activity"),
+        "FontPanel" | "FontList" => tr("Font Book"),
+        "AudioInspector" => tr("Sound Recorder"),
+        "VectorLayers" | "LayerList" => tr("Layers"),
+        "BitmapPanel" | "VectorPanel" => match n.string("section") {
+            "layers" => tr("Layers"),
+            "brush" => tr("Brush"),
+            "color" => tr("Color"),
+            "history" => tr("History"),
+            "pages" => tr("Page"),
+            _ => tr("Properties"),
+        },
+        "VectorColors" | "CellColors" | "BitmapSwatches" | "InkPalette" | "BitmapInks" => tr("Color"),
+        "VectorType" | "CellTypography" | "LayerText" => tr("Text"),
+        "VectorGeometry" | "ArtboardSize" | "CellDimensions" => tr("Size"),
+        "RecordingSource" | "StereoInput" => tr("Input"),
+        "BrushHardness" | "BrushOpacity" | "BrushSpacing" => tr("Brush"),
+        "SheetHistory" | "BitmapHistory" | "VectorHistory" | "AudioHistory" => tr("History"),
+        _ => tr("Properties"),
+    }
+}
+
+fn reading(keys: &[&str], plot: bool) -> Scene {
+    let tile = keys.first().copied().unwrap_or("CPU");
+    let keys = match tile {
+        "CPU" => &["cpu", "cpu-system", "cpu-iowait"][..],
+        "Memory" => &["memory", "cached"],
+        "Network" => &["net-rx", "net-tx"],
+        "Disks" => &["disk-read", "disk-write"],
+        "GPU" => &["gpu-busy"],
+        "Sensors" => &["battery"],
+        _ => keys,
+    };
+    let Some(main) = example_series(keys[0]) else {
+        // The example notebook has no clocks or power counters for some
+        // devices. Show the missing measurement without drawing made-up data.
+        let name = match tile {
+            "cpu-freq" => tr("CPU frequency"),
+            "gpu-power" => tr("GPU"),
+            "psi-cpu" => tr("CPU pressure"),
+            "psi-memory" | "psi-memory-full" => tr("Memory pressure"),
+            "psi-io" | "psi-io-full" => tr("I/O pressure"),
+            _ => tr("Activity"),
+        };
+        return Scene::Reading(name, tr("Unavailable").into(), false, vec![]);
+    };
+    let mut value = main.values[60];
+    let name = match main.key {
+        "net-rx" | "net-tx" if keys.contains(&"net-rx") && keys.contains(&"net-tx") => {
+            if let Some(other) = example_series(if main.key == "net-rx" { "net-tx" } else { "net-rx" }) {
+                value += other.values[60]
+            }
+            tr("Network")
+        }
+        "disk-read" | "disk-write" if keys.contains(&"disk-read") && keys.contains(&"disk-write") => {
+            if let Some(other) = example_series(if main.key == "disk-read" { "disk-write" } else { "disk-read" }) {
+                value += other.values[60]
+            }
+            tr("Disks")
+        }
+        "battery" => tr("Battery"),
+        "gpu-busy" => "GPU",
+        "memory" => tr("Memory"),
+        "temperature" => tr("Temperature"),
+        "cpu-user" => tr("User time"),
+        "cpu-system" => tr("System time"),
+        "net-rx" => tr("Network receive"),
+        "net-tx" => tr("Network send"),
+        "disk-read" => tr("Disk read"),
+        "disk-write" => tr("Disk write"),
+        _ => tr(main.name),
+    };
+    let sources = keys.iter().take(8).filter_map(|&k| example_series(k).map(|s| s.key)).collect();
+    Scene::Reading(name, main.format(value), plot, sources)
+}
+
+fn navigation(n: &Node) -> Piece {
+    let selected = Section::ALL.into_iter().find(|s| s.name().eq_ignore_ascii_case(n.string("section"))).unwrap_or_default();
+    let mut order = Section::ALL.to_vec();
+    if let Some(names) = n.props.get("sections").and_then(Value::as_array) {
+        order.sort_by_key(|s| names.iter().take(32).position(|v| v.as_str().is_some_and(|k| k.eq_ignore_ascii_case(s.name()))).unwrap_or(usize::MAX));
+    }
+    Piece::Navigation(order, selected)
+}
+
+// The older browser supplies a section and an order, with no child parts.
+fn browser(n: &Node) -> Piece {
+    let side = navigation(n);
+    let card = |key: &str| Piece::Art(reading(&[key], true));
+    let processes = || Piece::Art(Scene::Processes(6));
+    let body = match n.string("section") {
+        "Processes" | "Supervisor" => vec![processes()],
+        "Memory" => vec![card("Memory"), card("cached")],
+        "CPU" => vec![card("CPU"), card("cpu-user"), card("load")],
+        "Network" => vec![card("Network"), processes()],
+        "Disks" => vec![card("Disks"), card("disk-write")],
+        "GPU" => vec![card("GPU"), card("gpu-memory"), processes()],
+        "Sensors" => vec![card("battery"), card("temperature")],
+        "Graphs" => vec![card("CPU"), card("Memory"), card("Network")],
+        "Displays" | "Inputs" | "AI" | "System" => vec![Piece::Art(fact(n.string("section")))],
+        _ => vec![Piece::Tiles(3, ["CPU", "Memory", "Network", "Disks", "GPU", "Sensors"].map(card).into()), processes()],
+    };
+    Piece::Stack(true, vec![side, Piece::Stack(false, body)])
+}
+
+fn fact(key: &str) -> Scene {
+    let (name, value) = match key {
+        "Displays" => (tr("Display"), "60 Hz"),
+        "Inputs" => (tr("Input"), "998/s"),
+        "AI" => (tr("Latency"), "16 ms"),
+        "IdleStates" => (tr("Idle"), "62%"),
+        "MemoryPressure" => (tr("Memory pressure"), "0.4%"),
+        "FanSpeeds" => (tr("Sensors"), "1120 rpm"),
+        "SupervisorStatus" => (tr("Supervisor"), tr("On")),
+        _ => (tr("Computer"), "Olo"),
+    };
+    Scene::Reading(name, value.to_owned(), false, vec![])
+}
+
+struct Layout<'a> {
+    root: &'a Node,
+    provider: &'a str,
+    mode: &'a str,
+    remaining: usize,
+}
+
+impl Layout<'_> {
+    fn mark(&self, n: &Node) -> Option<Mark> {
+        Some(match n.kind.as_str() {
+            "ToolButton" => Mark::Icon(super::models::preview_icon(self.provider, n.string("command"), n.string("icon"))?),
+            "Line" => Mark::Line,
+            "Space" => Mark::Space,
+            "CellAddress" => Mark::Text("C1".into()),
+            "FormulaBar" => Mark::Text("=A1*B1".into()),
+            "FormulaAction" => Mark::Text("ƒx".into()),
+            "VectorWidth" => Mark::Text("3 pt".into()),
+            "VectorStroke" | "BitmapInkMenu" => Mark::Tool("■", false),
+            "VectorFill" => Mark::Tool("◩", false),
+            "VectorZoom" | "AudioZoom" | "ImageZoom" | "BitmapZoom" => Mark::Text("100%".into()),
+            "VectorDimensions" | "BitmapDimensions" | "RemoteDimensions" => Mark::Text("960 × 600".into()),
+            "RecordButton" => Mark::Tool("●", false),
+            "PlaybackButton" => Mark::Tool("▶", false),
+            "StopButton" => Mark::Tool("■", false),
+            "PauseRecording" => Mark::Tool("Ⅱ", false),
+            "RepeatPlayback" => Mark::Tool("↻", false),
+            "PlaybackSpeed" => Mark::Text("1×".into()),
+            "RecordingStatus" => Mark::Text("00:05 / 00:12".into()),
+            "SheetTabs" => Mark::Text(format!("{} 1", tr("Sheet"))),
+            "ArtboardPicker" | "PageNavigation" => Mark::Text(format!("{} 1", tr("Page"))),
+            "FolderHome" => Mark::Icon("folder"),
+            "FolderBack" => Mark::Tool("←", false),
+            "FolderForward" => Mark::Tool("→", false),
+            "FolderUp" => Mark::Tool("↑", false),
+            "FolderRefresh" => Mark::Tool("↻", false),
+            "FolderLocation" | "UsagePath" => Mark::Text(tr("Home").into()),
+            "FolderCount" => Mark::Text("4".into()),
+            "FolderFreeSpace" => Mark::Text("48 GB".into()),
+            "ProcessSearch" | "FontSearch" | "TableFilter" => Mark::Text(tr("Search").into()),
+            "InspectProcess" => Mark::Text(tr("Inspect").into()),
+            "QuitProcess" => Mark::Text(tr("Quit").into()),
+            "ForceQuitProcess" => Mark::Text(tr("Force Quit").into()),
+            "ComparisonSource" => Mark::Text(if n.string("side") == "left" { "A.txt" } else { "B.txt" }.into()),
+            "SwapSources" => Mark::Tool("⇄", false),
+            "ChangeNavigation" => Mark::Text("↑   1 / 2   ↓".into()),
+            "ConnectedComputer" => Mark::Text("studio.example".into()),
+            "DisconnectButton" => Mark::Text(tr("Disconnect").into()),
+            "WorkbookTitle" | "VectorFileStatus" | "BitmapTitle" | "ConnectionPicker" => Mark::Text(tr("Untitled").into()),
+            "SelectionSummary" => Mark::Text("Σ 48".into()),
+            _ => return None,
+        })
+    }
+
+    fn piece(&mut self, n: &Node, depth: usize) -> Option<Piece> {
+        if self.remaining == 0 || depth > 16 || !visible(n) {
+            return None;
+        }
+        self.remaining -= 1;
+        let children = || n.children.iter().filter(|c| visible(c)).take(256);
+        let kind = n.kind.as_str();
+        let group = |parts: Vec<Piece>, across| (!parts.is_empty()).then_some(Piece::Stack(across, parts));
+        let selected = self.mode.split(['/', ':']).next().unwrap_or("");
+        let scene = match kind {
+            "VectorCanvas" | "VectorPage" => Scene::Drawing,
+            "PaintCanvas" | "BitmapSurface" => {
+                let width = self.mode.split_once('/').and_then(|(_, s)| s.parse::<u8>().ok()).unwrap_or(5);
+                Scene::Painting(width.clamp(1, 49), selected == "erase")
+            }
+            "SheetEditor" | "SheetGrid" => Scene::Sheet(n.flag("formulas") || self.mode == "formulas"),
+            "WaveEditor" | "TrackTimeline" => Scene::Wave(n.flag("ruler"), n.flag("markers"), n.flag("channels")),
+            "ComparisonView" | "DiffEditor" | "DiffLines" => Scene::Difference,
+            "DatabaseBrowser" | "DataGrid" => Scene::Records,
+            "FontBrowser" | "FontProof" => Scene::Specimen,
+            "FolderView" | "FolderItems" | "FolderEntries" => Scene::Folder(self.mode == "icons"),
+            "RemoteScreen" | "RemoteDisplay" | "CapturePreview" | "ComparedImage" => Scene::Desktop,
+            "DisplayLogin" => Scene::Login,
+            "TerminalLayout" => Scene::Console,
+            "VolumePicker" | "UsageRings" | "UsageMap" => Scene::Disk,
+            "UsageList" => Scene::Usage,
+            "ActivityBrowser" => return Some(browser(n)),
+            "MonitorNavigation" => return Some(navigation(self.root)),
+            "BusyProcesses" => Scene::Processes(match n.usize("rows") {
+                0 => 6,
+                r => r.min(12),
+            }),
+            "ProcessList" | "SupervisorFindings" | "BackgroundJobs" | "NetworkPrograms" | "GraphicsPrograms" => Scene::Processes(8),
+            "ResourceValue" | "ResourceTile" => reading(&[n.string("source")], kind == "ResourceTile" && n.props.get("graph").is_none_or(|g| g != false)),
+            "ResourceGraph" => {
+                let keys = n.props.get("sources").and_then(Value::as_array).into_iter().flatten().take(8).filter_map(Value::as_str).collect::<Vec<_>>();
+                reading(&keys, true)
+            }
+            "ProcessorUse" => reading(&["CPU"], true),
+            "ProcessorCores" => reading(&["cpu0", "cpu1", "cpu2", "cpu3"], true),
+            "GraphCollection" => return group(["CPU", "Memory", "Network"].map(|s| Piece::Art(reading(&[s], true))).into(), false),
+            "MemoryUse" => reading(&["Memory"], true),
+            "MemoryCounters" => reading(&["cached"], false),
+            "NetworkLinks" | "NetworkConnections" => reading(&["Network"], true),
+            "DriveActivity" | "VolumeSpace" => reading(&["Disks"], true),
+            "ProcessorSpeeds" => reading(&["cpu-freq"], false),
+            "SystemLoad" => reading(&["load"], false),
+            "CompressedSwap" => reading(&["swap"], false),
+            "StoragePressure" => reading(&["psi-io"], false),
+            "GraphicsLoad" => reading(&["GPU"], true),
+            "GraphicsReadings" => reading(&["gpu-memory"], false),
+            "DisplayFrames" | "FrameCapture" => fact("Displays"),
+            "PointerReports" | "TouchpadReports" | "InputCounts" => fact("Inputs"),
+            "CommandSuggestions" | "SuggestionLatency" | "SuggestionTraining" => fact("AI"),
+            "SensorReadings" => reading(&["temperature"], true),
+            "BatteryLevel" => reading(&["battery"], true),
+            "ResourcePressure" => reading(&["psi-cpu"], false),
+            "ComputerInfo" | "KernelSettings" | "SupervisorStatus" | "FanSpeeds" | "MemoryPressure" | "IdleStates" => fact(kind),
+            "VectorPalette" | "BitmapToolbox" => return Some(Piece::Rail(children().take(32).map(|c| tool(c, selected)).collect())),
+            "VectorInspector" | "BitmapInspector" | "SheetInspector" | "ComparisonInspector" | "AudioInspector" | "TableNavigator" | "FontPanel" | "FontList" => {
+                if kind == "FontPanel" || kind == "FontList" {
+                    return Some(Piece::Panel(vec![tr("Families"), "Noto Sans", "Noto Serif", "Noto Mono"]));
+                }
+                if kind == "TableNavigator" {
+                    return Some(Piece::Panel(vec![tr("Tables"), "flowers", "species"]));
+                }
+                let mut items = Vec::new();
+                for child in children().take(16) {
+                    items.push(panel(child));
+                    if matches!(child.kind.as_str(), "VectorPanel" | "BitmapPanel") {
+                        items.extend(child.children.iter().filter(|c| visible(c)).take(8).map(panel));
+                        break;
+                    }
+                }
+                if items.is_empty() {
+                    items.push(panel(n))
+                }
+                items.dedup();
+                return Some(Piece::Panel(items));
+            }
+            "ReadingGrid" => {
+                let cols = match n.usize("columns") {
+                    0 => 3,
+                    n => n.min(4),
+                };
+                let cells = children().filter_map(|c| self.piece(c, depth + 1)).collect::<Vec<_>>();
+                return (!cells.is_empty()).then_some(Piece::Tiles(cols, cells));
+            }
+            _ => {
+                if let Some(m) = self.mark(n) {
+                    return Some(Piece::Strip(vec![m]));
+                }
+                let across = matches!(
+                    kind,
+                    "Row"
+                        | "ToolStrip"
+                        | "VectorPickers"
+                        | "VectorDesk"
+                        | "VectorStatus"
+                        | "BitmapDesk"
+                        | "BitmapStatus"
+                        | "SheetSplit"
+                        | "DatabaseSplit"
+                        | "AudioWorkspace"
+                        | "AudioTransport"
+                        | "ComparisonArea"
+                        | "FontSplit"
+                        | "UsageSplit"
+                        | "FolderNavigator"
+                        | "FolderStatus"
+                        | "DisplayBar"
+                        | "ProcessActions"
+                        | "ProcessTools"
+                );
+                let mut parts = Vec::new();
+                // The native split shows one tab at a time.
+                let mut family_panel = false;
+                for c in children() {
+                    if self.remaining == 0 {
+                        break;
+                    }
+                    if c.kind == "FontPanel" && std::mem::replace(&mut family_panel, true) {
+                        continue;
+                    }
+                    if c.kind == "FolderNavigator" && n.props.get("navigator").is_some_and(|v| v == false) {
+                        continue;
+                    }
+                    if c.kind == "ToolStrip" && !c.string("scope").is_empty() {
+                        continue;
+                    }
+                    if c.kind == "DisplayLogin" && n.string("value") == "connected" {
+                        continue;
+                    }
+                    if kind == "DisplayModel" && n.string("value") != "connected" && c.kind != "DisplayLogin" {
+                        continue;
+                    }
+                    if c.kind == "TableNavigator" && n.props.get("show_tables").is_some_and(|a| a == false) {
+                        continue;
+                    }
+                    let Some(part) = self.piece(c, depth + 1) else { continue };
+                    if across && let Piece::Strip(marks) = part {
+                        if let Some(Piece::Strip(tail)) = parts.last_mut() { tail.extend(marks) } else { parts.push(Piece::Strip(marks)) }
+                    } else {
+                        parts.push(part)
+                    }
+                }
+                if matches!(kind, "MonitorModel" | "ComparisonArea") && parts.len() > 1 {
+                    if let Some(index) = parts.iter().position(|part| matches!(part, Piece::Panel(_) | Piece::Navigation(..))) {
+                        let side = parts.remove(index);
+                        let column = Piece::Stack(false, parts);
+                        return group(if index == 0 { vec![side, column] } else { vec![column, side] }, true);
+                    }
+                    return group(parts, false);
+                }
+                if parts.len() == 1 {
+                    return parts.pop();
+                }
+                return group(parts, across);
+            }
+        };
+        Some(Piece::Art(scene))
+    }
+}
+
+fn slice(b: Rect, across: bool, offset: f32, length: f32) -> Rect {
+    if across {
+        Rect::from_corners(point(b.left() + px(offset), b.top()), point(b.left() + px(offset + length), b.bottom()))
+    } else {
+        Rect::from_corners(point(b.left(), b.top() + px(offset)), point(b.right(), b.top() + px(offset + length)))
+    }
+}
+
+fn well(g: &Painter, b: Rect) -> Rect {
+    style::inset(g, style::inset(g, b, 1.), 2.)
+}
+
+fn tile_columns(max: usize, count: usize, width: f32, height: f32) -> usize {
+    // A short gallery needs room for a sparkline below each title and
+    // a process row below the tiles. Let more tiles share each row.
+    let cell = if height < 7. * m::CONTROL_HEIGHT { 84. } else { 110. };
+    let fitting = ((width + m::TIGHT) / (cell + m::TIGHT)) as usize;
+    fitting.max(1).min(max).min(count)
+}
+
+fn text(g: &mut Painter, b: Rect, value: &str, align: style::Align, bold: bool, ink: Hsla) {
+    if b.size.height < px(m::LABEL_ROW) || b.size.width < px(m::LABEL_ROW) {
+        return;
+    }
+    let x = match align {
+        style::Align::Left => b.left() + px(4.),
+        style::Align::Center => b.center().x,
+        style::Align::Right => b.right() - px(4.),
+    };
+    let font = style::ui_font(if bold { FontWeight::BOLD } else { FontWeight::NORMAL });
+    style::label_fit(g, x, b.center().y, align, value.to_owned(), style::SMALL_SIZE, font, ink, b.size.width - px(8.));
+}
+
+fn icon_middle(g: &Painter, row: Rect) -> Pixels {
+    style::baseline_at(g, row.center().y, style::SMALL_SIZE) - px(style::SMALL_SIZE * style::CAP_HEIGHT * 0.5)
+}
+
+fn marks(g: &mut Painter, b: Rect, p: &Palette, items: &[Mark], across: bool) {
+    let extent = f32::from(if across { b.size.width } else { b.size.height });
+    let pitch = m::CONTROL_HEIGHT;
+    let mut next = 0.;
+    for m in items {
+        let width = match m {
+            Mark::Text(s) => f32::from(style::text_width(s.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) + m::SPACING,
+            Mark::Space | Mark::Line => m::TIGHT,
+            _ => pitch,
+        };
+        if next + width > extent {
+            break;
+        }
+        let cell = slice(b, across, next, width);
+        next += width;
+        match m {
+            Mark::Space => {}
+            Mark::Line => style::vline(g, cell.center().x, cell.top() + px(4.), cell.bottom() - px(4.), style::c(p.control_border)),
+            Mark::Icon(icon) => {
+                icons::paint(g, style::snap_centred(g, cell.center(), 16., 16.), icon);
+            }
+            Mark::Tool(glyph, on) => {
+                if *on {
+                    style::fill_rect(g, style::snap(g, cell.inset(px(m::TIGHT * 0.5))), style::c(p.list_selected_background))
+                }
+                text(g, cell, glyph, style::Align::Center, true, style::c(if *on { p.list_selected_item_text } else { p.panel_text }));
+            }
+            Mark::Text(s) => text(g, slice(cell, true, 2., width - 4.), s, style::Align::Left, false, style::c(p.panel_text)),
+        }
+    }
+}
+
+impl Piece {
+    fn paint(&self, g: &mut Painter, b: Rect, p: &Palette) {
+        if b.size.width < px(8.) || b.size.height < px(8.) {
+            return;
+        }
+        match self {
+            Self::Art(scene) => scene.paint(g, b, p),
+            Self::Strip(items) => marks(g, b, p, items, true),
+            Self::Rail(items) => marks(g, b, p, items, false),
+            Self::Navigation(items, current) => {
+                // Use the same top and row height as the neighbouring tile.
+                let pane = well(g, b);
+                olo_kit::review::own_grid(g, pane);
+                for (i, section) in items.iter().enumerate() {
+                    let top = i as f32 * m::LIST_ROW;
+                    if pane.size.height < px(top + m::LIST_ROW) {
+                        break;
+                    }
+                    let row = slice(pane, false, top, m::LIST_ROW);
+                    let active = section == current;
+                    let title = tr(section.name());
+                    if active {
+                        style::fill_rect(g, row, style::c(p.list_selected_background))
+                    }
+                    let icon = if row.size.width >= px(98.) { m::LIST_ROW } else { 0. };
+                    if icon > 0. {
+                        let at = point(slice(row, true, 0., icon).center().x, icon_middle(g, row));
+                        icons::paint(g, style::snap_centred(g, at, 16., 16.), section.icon());
+                    }
+                    let label = slice(row, true, icon, f32::from(row.size.width) - icon);
+                    text(g, label, title, style::Align::Left, active, style::c(if active { p.list_selected_item_text } else { p.panel_text }));
+                    g.agent(olo_kit::agent::Node { role: "ListItem", name: Some(title.into()), selected: Some(active), enabled: false, bounds: row, ..Default::default() });
+                }
+            }
+            Self::Tiles(max, items) => {
+                let w = f32::from(b.size.width);
+                let cols = tile_columns(*max, items.len(), w, f32::from(b.size.height));
+                let rows = items.len().div_ceil(cols);
+                let h = f32::from(b.size.height);
+                let gap = m::TIGHT;
+                let dx = (w + m::TIGHT) / cols as f32;
+                let dy = (h + gap) / rows as f32;
+                for (i, card) in items.iter().enumerate() {
+                    let row = slice(b, false, (i / cols) as f32 * dy, dy - gap);
+                    let rect = slice(row, true, (i % cols) as f32 * dx, dx - m::TIGHT);
+                    olo_kit::review::own_grid(g, rect);
+                    card.paint(g, rect, p);
+                }
+            }
+            Self::Panel(items) => {
+                let row = m::LIST_ROW;
+                let ink = style::c(p.panel_text);
+                let column = slice(b, true, 2., f32::from(b.size.width) - 4.);
+                for (i, s) in items.iter().enumerate() {
+                    let top = i as f32 * row;
+                    if b.size.height < px(top + row) {
+                        break;
+                    }
+                    text(g, slice(column, false, top, row), s, style::Align::Left, i == 0, ink);
+                }
+            }
+            Self::Stack(across, items) => {
+                let len = f32::from(if *across { b.size.width } else { b.size.height });
+                if let [cards @ Self::Tiles(..), Self::Art(Scene::Processes(_))] = items.as_slice()
+                    && !*across
+                    && len < 5. * m::LIST_ROW + m::SECTION
+                {
+                    cards.paint(g, b, p);
+                    return;
+                }
+                // Reading tiles share their own row and column grid.
+                if *across && items.iter().all(|part| matches!(part, Self::Art(Scene::Reading(..)))) {
+                    olo_kit::review::own_grid(g, b);
+                }
+                let extent = |part: &Self| match part {
+                    Self::Panel(_) if *across => (len * 0.24).min(140.),
+                    Self::Navigation(..) if *across => (len * 0.30).min(134.),
+                    Self::Rail(_) if *across => m::CONTROL_HEIGHT,
+                    Self::Strip(_) if !*across => m::CONTROL_HEIGHT,
+                    Self::Art(Scene::Reading(_, _, false, _)) if !*across && items.len() > 1 => m::LIST_ROW,
+                    _ => 0.,
+                };
+                // Fold side and status controls before taking the space
+                // needed to see the drawing, grid or readings.
+                let count = items.iter().filter(|c| extent(c) == 0.).count();
+                let gap = if count > 1 && len > count as f32 * m::CONTROL_HEIGHT { m::TIGHT } else { 0. };
+                let available = len - gap * count.saturating_sub(1) as f32;
+                let budget = if count == 0 { available } else { (available - 2. * m::CONTROL_HEIGHT).max(0.) };
+                let fit = |c: &Self, left: &mut f32| {
+                    let size = extent(c);
+                    if size > *left || (matches!(c, Self::Panel(_) | Self::Navigation(..)) && size < 60.) {
+                        return 0.;
+                    }
+                    *left -= size;
+                    size
+                };
+                let mut left = budget;
+                for c in items {
+                    fit(c, &mut left);
+                }
+                // Keep a sparkline visible in every row of a reading grid
+                // when the process table also needs a heading and a row.
+                let weight = |part: &Self| match part {
+                    Self::Tiles(max, cards) if !*across => {
+                        let cols = tile_columns(*max, cards.len(), f32::from(b.size.width), f32::from(b.size.height));
+                        (cards.len().div_ceil(cols) as f32 * 0.8).max(1.)
+                    }
+                    Self::Stack(false, rows) if !*across && rows.len() > 1 => (rows.len() as f32 * 0.8).max(1.),
+                    _ => 1.,
+                };
+                let total = items.iter().filter(|c| extent(c) == 0.).map(weight).sum::<f32>();
+                let flex = (available - budget + left) / total.max(1.);
+                let mut left = budget;
+                let mut next = 0.;
+                let mut started = false;
+                for c in items {
+                    let size = if extent(c) == 0. {
+                        if started {
+                            next += gap
+                        }
+                        started = true;
+                        flex * weight(c)
+                    } else {
+                        fit(c, &mut left)
+                    };
+                    c.paint(g, slice(b, *across, next, size), p);
+                    next += size;
+                }
+            }
+        }
+    }
+}
+
+fn grid(g: &mut Painter, b: Rect, p: &Palette, cells: &[&[&str]], select: bool) {
+    let rows = cells.len();
+    let cols = cells[0].len();
+    let width = f32::from(b.size.width);
+    let row = m::LIST_ROW;
+    let line = style::c(olo_kit::palette::mix(p.document_background, p.document_text, 0.2));
+    let nums = select && width >= 144.;
+    let start = if nums { m::CONTROL_HEIGHT } else { 0. };
+    let step = (width - start) / (cols - usize::from(nums)) as f32;
+    let visible = rows.min((f32::from(b.size.height) / row) as usize);
+    olo_kit::review::own_grid(g, b);
+    for (i, values) in cells.iter().take(visible).enumerate() {
+        let band = slice(b, false, i as f32 * row, row);
+        for (j, value) in values.iter().enumerate() {
+            if select && !nums && j == 0 {
+                continue;
+            }
+            let (x, w) = if nums && j == 0 { (0., start) } else { (start + step * (j - usize::from(nums)) as f32, step) };
+            let cell = slice(band, true, x, w);
+            let header = i == 0 || (j == 0 && select);
+            let current = select && i == 1 && j == 3;
+            if header || current {
+                style::fill_rect(g, cell, style::c(if current { p.list_selected_background } else { p.panel_background }))
+            }
+            let ink = if header {
+                p.panel_text
+            } else if current {
+                p.list_selected_item_text
+            } else {
+                p.document_text
+            };
+            let align = if select && header {
+                style::Align::Center
+            } else if j > 0 && !header {
+                style::Align::Right
+            } else {
+                style::Align::Left
+            };
+            text(g, cell, value, align, header, style::c(ink));
+            if current {
+                style::frame_rect(g, cell, style::c(p.keyboard_navigation))
+            }
+            if j > 0 {
+                style::vline(g, cell.left(), cell.top(), cell.bottom(), line)
+            }
+        }
+        if b.bottom() - band.bottom() >= px(m::TIGHT) {
+            style::hline_above(g, band.left(), band.right(), band.bottom(), line);
+        }
+    }
+}
+
+fn picture(g: &mut Painter, b: Rect, p: &Palette, stroke: u8, erase: bool) {
+    let pos = |x: f32, y: f32| point(b.left() + b.size.width * x, b.top() + b.size.height * y);
+    let paint = |h| style::c(p.hue(h));
+    style::fill_rect(g, b, paint(Hue::Blue).opacity(0.13));
+    let size = f32::from(b.size.height.min(b.size.width));
+    style::dot(g, pos(0.72, 0.25), size * 0.26, paint(Hue::Orange));
+    for (shade, points) in [
+        (Hue::Blue, &[(0., 0.58), (0.28, 0.18), (0.53, 0.5), (0.62, 0.39), (0.85, 0.64), (1., 0.46), (1., 0.76), (0., 0.76)][..]),
+        (Hue::Teal, &[(0., 0.42), (0.38, 0.65), (0.72, 0.49), (1., 0.58), (1., 0.8), (0., 0.8)][..]),
+    ] {
+        let mut area = PathBuilder::fill();
+        let points: Vec<_> = points.iter().map(|&(x, y)| pos(x, y)).collect();
+        area.add_polygon(&points, true);
+        if let Ok(path) = area.build_for_frame() {
+            g.paint_path(path, paint(shade).opacity(0.84))
+        }
+    }
+    style::fill_rect(g, Rect::from_corners(pos(0., 0.72), b.bottom_right()), paint(Hue::Blue).opacity(0.42));
+    let mut path = PathBuilder::stroke(px(f32::from(stroke).min(size * 0.11)));
+    path.move_to(pos(0.08, 0.77));
+    path.cubic_bezier_to(pos(0.90, 0.85), pos(0.27, 0.61), pos(0.51, 1.04));
+    if let Ok(path) = path.build_for_frame() {
+        g.paint_path(path, if erase { style::c(p.document_background) } else { paint(Hue::Purple) });
+    }
+}
+
+fn diagram(g: &mut Painter, b: Rect, p: &Palette) {
+    // The labels have their own diagram coordinates.
+    olo_kit::review::own_grid(g, b);
+    let w = b.size.width;
+    let h = b.size.height;
+    let pos = |x: f32, y: f32| point(b.left() + w * x, b.top() + h * y);
+    for (x, label, hue) in [(0.05, "A", Hue::Blue), (0.39, "B", Hue::Teal), (0.73, "C", Hue::Purple)] {
+        let cell = Rect::from_corners(pos(x, 0.31), pos(x + 0.22, 0.69));
+        let color = style::c(p.hue(hue));
+        style::fill_rect(g, cell, color.opacity(0.18));
+        style::frame_rect(g, cell, color);
+        text(g, cell, label, style::Align::Center, true, style::c(p.document_text));
+        if x < 0.7 {
+            let ink = style::c(p.document_text);
+            g.paint_segment(pos(x + 0.22, 0.5), pos(x + 0.34, 0.5), px(1.5), false, ink);
+            for y in [0.46, 0.54] {
+                g.paint_segment(pos(x + 0.31, y), pos(x + 0.34, 0.5), px(1.5), false, ink)
+            }
+        }
+    }
+}
+
+fn trace(g: &mut Painter, b: Rect, p: &Palette, keys: &[&str]) {
+    if b.size.height < px(6.) || b.size.width < px(6.) {
+        return;
+    }
+    let signals = || keys.iter().filter_map(|&key| example_series(key));
+    let ceiling = signals().map(|s| s.ceiling).fold(1., f64::max);
+    for (j, s) in signals().enumerate() {
+        let ink = match s.key {
+            "memory" | "gpu-memory" => p.hue(Hue::Purple),
+            "net-rx" => p.hue(Hue::Teal),
+            "disk-read" => p.hue(Hue::Brown),
+            "gpu-busy" => p.hue(Hue::Pink),
+            "battery" => p.hue(Hue::Green),
+            "temperature" => p.hue(Hue::Orange),
+            "cpu-iowait" | "disk-write" | "swap" => olo_kit::palette::mix(style::neutral_bar_rgba(p), p.document_text, 0.5),
+            "cpu-system" | "cached" | "net-tx" | "battery-power" => style::neutral_bar_rgba(p),
+            _ => p.hue([Hue::Blue, Hue::Teal, Hue::Purple, Hue::Orange, Hue::Pink, Hue::Brown, Hue::Green, Hue::Gray][j % 8]),
+        };
+        let points = std::array::from_fn::<_, 61, _>(|i| (i as f64, (s.values[i] / ceiling) as f32));
+        charts::paint_trace(g, b, &points, 60., 60., style::c(ink), j == 0);
+    }
+}
+
+fn processes(g: &mut Painter, b: Rect, p: &Palette, count: usize) {
+    let mut rows = vec![[tr("Processes").to_owned(), "CPU".to_owned(), tr("Memory").to_owned()]];
+    for (name, cpu, mib) in olo_activity::EXAMPLE_PROCESSES.into_iter().take(count) {
+        rows.push([name.to_owned(), style::percent(cpu, 0), olo_kit::files::format_size(mib << 20)]);
+    }
+    let cells = rows.iter().map(|line| line.each_ref().map(String::as_str)).collect::<Vec<_>>();
+    let refs = cells.iter().map(|row| row.as_slice()).collect::<Vec<_>>();
+    grid(g, b, p, &refs, false);
+}
+
+impl Scene {
+    fn paint(&self, g: &mut Painter, b: Rect, p: &Palette) {
+        let reading = matches!(self, Self::Reading(_, _, false, _));
+        let ink = style::c(if reading { p.panel_text } else { p.document_text });
+        let blue = style::c(p.hue(Hue::Blue));
+        let row = m::LIST_ROW;
+        let raw = b;
+        let b = if reading {
+            b
+        } else {
+            let b = style::inset(g, b, 1.);
+            style::sunken(g, b, p, false);
+            let b = style::inset(g, b, 2.);
+            style::fill_rect(g, b, style::c(p.document_background));
+            b
+        };
+        let line = |i: usize| slice(b, false, i as f32 * row, row);
+        let room = (f32::from(b.size.height) / row) as usize;
+        let left = style::Align::Left;
+        let right = style::Align::Right;
+        let center = style::Align::Center;
+        match *self {
+            Self::Drawing => diagram(g, b, p),
+            Self::Painting(width, erase) => picture(g, b, p, width, erase),
+            Self::Sheet(formulas) => {
+                let amounts = if formulas { ["=A1*B1", "=A2*B2", "=A3*B3", "=A4*B4"] } else { ["48", "42", "27", "55"] };
+                grid(
+                    g,
+                    b,
+                    p,
+                    &[
+                        &["", "A", "B", "C"],
+                        &["1", "12", "4", amounts[0]],
+                        &["2", "7", "6", amounts[1]],
+                        &["3", "9", "3", amounts[2]],
+                        &["4", "11", "5", amounts[3]],
+                        &["5", "", "", ""],
+                        &["6", "", "", ""],
+                        &["7", "", "", ""],
+                        &["8", "", "", ""],
+                    ],
+                    true,
+                );
+            }
+            Self::Records => grid(g, b, p, &[&["id", tr("Name"), tr("Value")], &["1", "Iris", "24"], &["2", "Viola", "13"], &["3", "Aster", "21"]], false),
+            Self::Processes(count) => processes(g, b, p, count),
+            Self::Usage => grid(g, b, p, &[&[tr("Folders"), tr("Size")], &[tr("Pictures"), "42 GB"], &[tr("Music"), "30 GB"], &[tr("Documents"), "18 GB"], &[tr("Other"), "10 GB"]], false),
+            Self::Difference => grid(g, b, p, &[&["A.txt", "B.txt"], &["1   128", "1   128"], &["2   − 256", "2   + 512"], &["3   512", "3   512"]], false),
+            Self::Console => {
+                for (i, s) in ["$ printf 'Olo'", "Olo", "$ ▌"].iter().take(room).enumerate() {
+                    text(g, line(i), s, left, false, ink)
+                }
+            }
+            Self::Wave(ruler, markers, stereo) => {
+                let offset = if ruler && room >= 3 {
+                    let head = slice(line(0), true, f32::from(raw.left() - b.left()) + 2., f32::from(raw.size.width) - 4.);
+                    text(g, head, "0:00", left, false, ink);
+                    if b.size.width > px(96.) {
+                        text(g, head, "0:12", right, false, ink)
+                    }
+                    row
+                } else {
+                    0.
+                };
+                let n = if stereo { 2 } else { 1 };
+                let width = f32::from(b.size.width);
+                let step = (f32::from(b.size.height) - offset) / (n as f32);
+                for lane in 0..n {
+                    let y = b.top() + px(offset + (lane as f32 + 0.5) * step);
+                    for i in 1..((width * 0.5) as usize).min(2048) {
+                        let t = i as f32 * 2. / width;
+                        let x = b.left() + px(2. * i as f32);
+                        let level = 0.04 + 0.44 * (t * 11.5).sin().abs() * (t * 107. + lane as f32).cos().abs();
+                        let height = px(level * step);
+                        style::vline(g, x, y - height, y + height, blue);
+                    }
+                }
+                if markers {
+                    style::vline(g, b.left() + b.size.width * 0.42, b.top() + px(offset), b.bottom(), style::c(p.hue(Hue::Orange)))
+                }
+            }
+            Self::Specimen => {
+                let size = (f32::from(b.size.height) * 0.38).min(f32::from(b.size.width) * 0.34).min(82.);
+                if size >= style::SMALL_SIZE {
+                    let family = style::ui_font(FontWeight::BOLD);
+                    style::label_fit(g, b.center().x, b.center().y, center, "Aa", size, family, ink, b.size.width - px(4.));
+                }
+                if room >= 5 {
+                    text(g, slice(b, false, f32::from(b.size.height) - row, row), "Aa Bb Cc 0123", center, false, ink)
+                }
+            }
+            Self::Folder(icons_only) => {
+                let across = if icons_only { (f32::from(b.size.width) / 96.).floor().clamp(1., 4.) as usize } else { 1 };
+                let pitch = if icons_only { row * 2. } else { row };
+                for (i, s) in [tr("Pictures"), tr("Documents"), "A.txt", "B.png"].into_iter().enumerate() {
+                    let y = pitch * (i / across) as f32;
+                    if px(y + pitch) > b.size.height {
+                        break;
+                    }
+                    let w = f32::from(b.size.width) / across as f32;
+                    let slot = slice(slice(b, false, y, pitch), true, (i % across) as f32 * w, w);
+                    let point = if icons_only { point(slot.center().x, slot.top() + px(10.)) } else { point(b.left() + px(11.), icon_middle(g, slot)) };
+                    icons::paint(
+                        g,
+                        style::snap_centred(g, point, 16., 16.),
+                        if i < 2 {
+                            "folder"
+                        } else if i == 2 {
+                            "document"
+                        } else {
+                            "image"
+                        },
+                    );
+                    if icons_only { text(g, slice(slot, false, row, row), s, center, false, ink) } else { text(g, slice(slot, true, 22., w - 22.), s, left, false, ink) }
+                }
+            }
+            Self::Reading(title, ref value, plot, ref series) => {
+                let h = f32::from(b.size.height);
+                let mut top = 0.;
+                if h >= m::LABEL_ROW {
+                    let w = f32::from(raw.size.width) - 4.;
+                    let head = slice(slice(b, false, 0., row.min(h)), true, f32::from(raw.left() - b.left()) + 2., w);
+                    g.agent(olo_kit::agent::Node { role: if plot { "Graph" } else { "Status" }, name: Some(title.into()), value: Some(value.clone().into()), bounds: b, ..Default::default() });
+                    let value_width = f32::from(style::text_width(value.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) + m::SPACING;
+                    let title_width = f32::from(style::text_width(title, style::SMALL_SIZE, style::ui_font(FontWeight::BOLD)));
+                    let show = w >= value_width + title_width + 8.;
+                    let stacked = !show && h >= 3. * row && w >= value_width;
+                    top = if stacked { 2. * row } else { row };
+                    text(g, slice(head, true, 0., if show { w - value_width } else { w }), title, left, true, ink);
+                    if show {
+                        text(g, head, value, right, false, ink)
+                    }
+                    if stacked {
+                        text(g, slice(head, false, row, row), value, left, false, ink)
+                    }
+                }
+                if plot && h > top {
+                    trace(g, slice(b, false, top, h - top), p, series)
+                }
+            }
+            Self::Disk => {
+                let radius = b.size.height.min(b.size.width) * 0.42;
+                let mut at = -std::f32::consts::FRAC_PI_2;
+                for (share, hue) in [(0.42, Hue::Blue), (0.30, Hue::Teal), (0.18, Hue::Purple), (0.10, Hue::Orange)] {
+                    let turn = share * std::f32::consts::TAU;
+                    g.paint_sector(b.center(), radius * 0.46, radius, at, turn, style::c(p.hue(hue)));
+                    at += turn;
+                }
+            }
+            Self::Desktop => {
+                picture(g, b, p, 1, false);
+                let mut window = Rect::from_corners(point(b.left() + b.size.width * 0.18, b.top() + b.size.height * 0.14), point(b.left() + b.size.width * 0.78, b.top() + b.size.height * 0.73));
+                style::fill_rect(g, window, style::c(p.panel_background));
+                style::frame_rect(g, window, style::c(p.control_border));
+                window = style::inset(g, window, 4.);
+                if window.size.height >= px(12.) && window.size.width >= px(12.) {
+                    trace(g, window, p, &["cpu"])
+                }
+            }
+            Self::Login => {
+                let width = f32::from(b.size.width).min(260.);
+                let block = slice(b, true, (f32::from(b.size.width) - width) * 0.5, width);
+                let top = (f32::from(b.size.height) - 4. * row).max(0.) * 0.5;
+                for (i, (field, value)) in [(tr("Computer"), "studio.example"), (tr("Account"), "demo"), (tr("Password"), "••••••")].into_iter().take(room).enumerate() {
+                    let band = slice(block, false, top + i as f32 * row, row);
+                    let split = (width * 0.48).round();
+                    text(g, slice(band, true, 0., split), field, right, true, ink);
+                    text(g, slice(band, true, split, width - split), value, left, false, ink);
+                }
+                if room >= 4 {
+                    text(g, slice(block, false, top + 3. * row, row), tr("Connect"), center, true, style::secondary_on(p, p.document_background))
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn model(n: &Node, _cx: &Cx<Window>) -> Option<Element> {
+    let caption = match n.kind.as_str() {
+        "CopyScreenshot" => Some("Copy"),
+        "TakeScreenshot" => Some("Take Screenshot"),
+        "SaveScreenshot" => Some("Save"),
+        "ScreenRecording" => Some("Record Screen"),
+        "CaptureActions" => Some("Take Screenshot"),
+        _ => None,
+    };
+    if !visible(n) {
+        return Some(div().hidden());
+    }
+    if let Some(text) = caption {
+        return Some(Button::new(text).enabled(false).into_element());
+    }
+    if matches!(n.kind.as_str(), "CaptureCaption" | "CaptureDestination") {
+        return Some(StringView::new(tr("Example")).dim(true).small(true).into_element());
+    }
+
+    let mut layout = Layout { root: n, provider: n.string("provider"), mode: n.string("mode"), remaining: 256 };
+    let body = layout.piece(n, 0)?;
+    let title = match n.string("name") {
+        name if !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control) => name.to_owned(),
+        _ => label(n).to_owned(),
+    };
+    let example = tr("Example");
+    let key = style::key((&body, &title, example));
+    let name = title.clone();
+    let picture = canvas(move |g, b| {
+        let p = theme::palette();
+        let h = f32::from(b.size.height);
+        let w = f32::from(b.size.width);
+        if h < m::LABEL_ROW || w < m::LABEL_ROW {
+            return;
+        }
+        let bar = m::LIST_ROW.min(h);
+        let heading = slice(slice(b, false, 0., bar), true, 2., w - 4.);
+        let reserve = f32::from(style::text_width(example, style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) + m::SPACING;
+        text(g, heading, example, style::Align::Right, false, style::secondary_text(&p));
+        if w > reserve + m::LABEL_ROW {
+            text(g, slice(heading, true, 0., w - reserve - 4.), &title, style::Align::Left, true, style::c(p.panel_text));
+        }
+        if h > bar {
+            body.paint(g, slice(b, false, bar, h - bar), &p)
+        }
+    })
+    .paint_key(key)
+    .absolute()
+    .inset_0();
+    let mut item = div().relative().min_h_0().min_w_0().flex_1().overflow_hidden().agent("Image", name).agent_value(example).agent_clickable(false).child(picture);
+    item.style().align_self = Some(olo_kit::AlignSelf::Stretch);
+    Some(item)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Desktop, Hub};
+    use olo_kit::{Proxy, View as _, agent, lint, words::tr};
+    use otalk_lang::{Inputs, compile};
+    use std::sync::Arc;
+
+    #[test]
+    fn a_mixed_preview_shows_both_surfaces_without_live_tools_or_access() -> anyhow::Result<()> {
+        let _lint = lint::Lint::new();
+        let app = r#"app Sketchbook {
+            state sketch = "brush"
+            state display = "values"
+            state both = true
+            state showMonitor = false
+            state old = false
+            state page = "Overview"
+            view {
+                Panel {
+                    Toolbar {
+                        Button("Grid", id: "grid", press: () => both = false)
+                        Button("Readings", id: "readings", press: () => showMonitor = true)
+                        Button("Previous", id: "previous", press: () => old = true)
+                    }
+                    if old {
+                        ActivityBrowser(page, ["Graphs", "Memory", "Overview"], id: "older", change: chosen => page = chosen)
+                    } else if showMonitor {
+                        MonitorModel(page, ["Graphs", "Memory", "Overview"], id: "monitor") {
+                            MonitorNavigation()
+                            ResourceGraph(["net-rx", "net-tx"], height: 64)
+                            ResourceGraph(["cpu"], height: 64)
+                            ResourceValue("memory")
+                        }
+                    } else {
+                        Row(grow: 1, gap: 12) {
+                            if both {
+                                DocumentModel(provider: "paint", mode: "{sketch}/5", id: "pad", name: "Sketch",
+                                    grow: 1, change: tool => sketch = tool) { BitmapSurface() }
+                            }
+                            DocumentModel(provider: "tables", mode: display, id: "ledger", name: "Budget",
+                                grow: 1, change: value => display = value) {
+                                ToolStrip { ToolButton("save", "save-document") }
+                                SheetGrid()
+                            }
+                        }
+                    }
+                }
+            }
+        }"#;
+        let program = Arc::new(compile(Inputs { app, ..Default::default() }).map_err(|e| anyhow::anyhow!(e.show()))?);
+        let folder = tempfile::tempdir()?;
+        let mut desktop = Desktop::new("olo.otalk-example", "Sketchbook", move || Ok(otalk_runtime::Runtime::new(program.clone())?))
+            .preview()
+            .size(480., 220.)
+            .access(|| panic!("A preview requested access"), |_| panic!("A preview opened the permission panel"))
+            .drafts(folder.path())
+            .inspection(folder.path());
+        desktop.isolate_preview();
+        let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+        hub.open(None);
+        let window = &hub.windows[&1];
+        let wait = |count| {
+            lint::until_drawn(window, "the preview images", move |_, cx| {
+                cx.agent_nodes().iter().filter(|n| n.role == "Image" && n.value.as_ref().is_some_and(|v| v.as_str() == tr("Example"))).count() == count
+            })
+        };
+        wait(2);
+        let images = || lint::drawn(window, |cx| agent::tree(cx).nodes.into_iter().filter(|n| n.role == "Image").collect::<Vec<_>>());
+        let panels = images();
+        assert_eq!(panels[0].name.as_deref(), Some("Sketch"));
+        assert_eq!(panels[1].name.as_deref(), Some("Budget"));
+        assert!(panels[0].x + panels[0].width <= panels[1].x);
+        assert!(panels.iter().all(|p| p.width > 120. && p.height > 80. && !p.clickable));
+        lint::drawn(window, |cx| {
+            cx.update_main_view(|w: &mut super::Window, cx| {
+                assert!(w.controls.platform.state(cx).is_null());
+                assert!(!w.controls.platform.command("save", cx));
+                assert!(w.command("otalk:grid", cx));
+            })
+            .unwrap()
+        });
+        wait(1);
+        let grid = images();
+        assert_eq!(grid[0].name.as_deref(), Some("Budget"));
+        assert!(grid[0].width > panels[1].width);
+        lint::drawn(window, |cx| {
+            assert!(cx.update_main_view(|w: &mut super::Window, cx| w.command("otalk:readings", cx)).unwrap());
+        });
+        lint::until_drawn(window, "the monitor illustration", |_, cx| cx.agent_nodes().iter().any(|n| n.role == "Image" && n.name.as_ref().is_some_and(|v| v.as_str() == tr("Activity"))));
+        let sections = lint::drawn(window, |cx| agent::tree(cx).nodes.into_iter().filter(|n| matches!(n.role.as_str(), "Graph" | "Status")).collect::<Vec<_>>());
+        let labels = sections.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>();
+        assert_eq!(labels, [tr("Network"), "CPU", tr("Memory")]);
+        assert!(sections.windows(2).all(|w| w[0].y + w[0].height <= w[1].y));
+        assert!(sections.iter().all(|n| !n.clickable && n.value.is_some() && n.height >= super::m::LABEL_ROW));
+        let pages = || lint::drawn(window, |cx| agent::tree(cx).nodes.into_iter().filter(|n| n.role == "ListItem").take(3).map(|n| (n.name, n.selected, n.clickable)).collect::<Vec<_>>());
+        let expected = vec![(Some(tr("Graphs").to_owned()), Some(false), false), (Some(tr("Memory").to_owned()), Some(false), false), (Some(tr("Overview").to_owned()), Some(true), false)];
+        assert_eq!(pages(), expected);
+        lint::drawn(window, |cx| {
+            assert!(cx.update_main_view(|w: &mut super::Window, cx| w.command("otalk:previous", cx)).unwrap());
+        });
+        lint::until_drawn(window, "the earlier six Activity cards", |_, cx| cx.agent_nodes().iter().filter(|n| n.role == "Graph").count() == 6);
+        assert_eq!(pages(), expected);
+        assert_eq!(std::fs::read_dir(folder.path())?.count(), 0);
+        window.close();
+        Ok(())
+    }
+}

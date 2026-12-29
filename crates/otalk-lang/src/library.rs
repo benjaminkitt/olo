@@ -11,35 +11,110 @@ use crate::types::{Enum, Field, Record, Type, Types};
 
 pub const PRELUDE: &str = include_str!("prelude.otalk");
 const LIBRARY: &str = include_str!("library.txt");
-const ELEMENTS: &str = include_str!("elements.txt");
+const ELEMENTS: &str = concat!(include_str!("elements.txt"), "\n", include_str!("document_parts.txt"));
 
 pub const MAX_CONTEXT_ITEMS: usize = 32;
 pub const MAX_CONTEXT_LABEL_BYTES: usize = 160;
 pub const MAX_DRAG_BYTES: usize = 1024;
 pub const REMOTE_RESOLUTIONS: [&str; 3] = ["1280x800", "1600x900", "1920x1080"];
 
+/// A new composition and an earlier release of the same editor share
+/// their document state, mode names and action permissions.
+pub fn document_kind(provider: &str) -> Option<&'static str> {
+    Some(match provider {
+        "draw" => "VectorCanvas",
+        "recorder" => "WaveEditor",
+        "tables" => "SheetEditor",
+        "compare" => "ComparisonView",
+        "databases" => "DatabaseBrowser",
+        "fontbook" => "FontBrowser",
+        "paint" => "PaintCanvas",
+        _ => return None,
+    })
+}
+
+/// The generator appends document_parts.txt after all standalone controls.
+pub fn document_part(kind: &str) -> bool {
+    Control::lookup(kind).is_some_and(|c| c as u16 >= Control::ToolStrip as u16)
+}
+
 /// The only values a native editor can report to an OTalk layer.
 pub fn workspace_choice(kind: &str, choice: &str) -> bool {
     match kind {
-        "VectorCanvas" => matches!(choice, "select" | "rectangle" | "ellipse" | "diamond" | "line" | "arrow" | "text"),
-        "WaveEditor" => matches!(choice, "linear" | "auto" | "quiet"),
-        "SheetEditor" => matches!(choice, "values" | "formulas"),
-        "ComparisonView" => matches!(choice, "files" | "folders" | "images"),
+        "VectorCanvas" => matches!(
+            choice,
+            "select"
+                | "rectangle"
+                | "ellipse"
+                | "diamond"
+                | "line"
+                | "arrow"
+                | "text"
+                | "pen"
+                | "nodes"
+                | "elbow"
+                | "pan"
+                | "library"
+                | "guides"
+                | "square"
+                | "circle"
+                | "straight"
+                | "horizontal-guide"
+                | "direct"
+        ),
+        "WaveEditor" => matches!(choice, "linear" | "auto" | "quiet") || recorder_panel(choice),
+        "SheetEditor" => matches!(choice, "values" | "formulas" | "format" | "data" | "charts" | "history" | "sheet" | "rules" | "find" | "pivot" | "page"),
+        "ComparisonView" => matches!(choice, "files" | "folders" | "images" | "edit" | "unified" | "merge" | "overlay" | "reveal" | "blink" | "difference"),
         "DatabaseBrowser" => matches!(choice, "browse" | "schema" | "query"),
-        "FontBrowser" => matches!(choice, "specimen" | "glyphs" | "info"),
-        "PaintCanvas" => matches!(choice, "brush" | "pixel" | "line" | "box" | "erase" | "fill" | "pick" | "select"),
+        "FontBrowser" => matches!(choice, "specimen" | "glyphs" | "info" | "compare" | "pair" | "interface"),
+        "PaintCanvas" => matches!(
+            choice,
+            "brush" | "pixel" | "line" | "box" | "erase" | "fill" | "pick" | "select" | "move" | "ellipse" | "lasso" | "wand" | "color" | "gradient" | "airbrush" | "clone" | "smudge" | "text" | "pan"
+        ),
         _ => false,
     }
+}
+
+fn recorder_panel(panel: &str) -> bool {
+    matches!(panel, "tracks" | "input" | "mixer" | "effects" | "markers" | "transcript" | "library" | "history")
 }
 
 /// Draw and Paint keep the grid and stroke width in their toolbars.
 /// Changing the tool on the canvas leaves those settings alone.
 pub fn workspace_mode(kind: &str, mode: &str) -> bool {
     match kind {
-        "VectorCanvas" => workspace_choice(kind, mode.strip_suffix(":grid").unwrap_or(mode)),
+        "VectorCanvas" => {
+            let (tool, snap) = mode.split_once(':').unwrap_or((mode, "grid"));
+            workspace_choice(kind, tool) && matches!(snap, "grid" | "smart" | "grid-smart")
+        }
+        "WaveEditor" => {
+            let (scale, panel) = mode.split_once(':').unwrap_or((mode, "tracks"));
+            matches!(scale, "linear" | "auto" | "quiet") && recorder_panel(panel)
+        }
+        "FontBrowser" => workspace_choice(kind, mode) || matches!(mode, "compare:languages" | "compare:figures" | "pair:editorial"),
         "PaintCanvas" => mode.split_once('/').is_some_and(|(tool, width)| workspace_choice(kind, tool) && matches!(width, "1" | "3" | "5" | "9" | "15" | "25" | "49")),
         _ => workspace_choice(kind, mode),
     }
+}
+
+/// A literal, a value computed during a saved check and a mode sent to
+/// a running editor must choose from the same set of tools.
+pub fn check_document_mode(provider: &str, mode: &str) -> Result<(), &'static str> {
+    let Some(kind) = document_kind(provider) else {
+        return Err("Choose draw, recorder, tables, compare, databases, fontbook or paint for `DocumentModel`.");
+    };
+    if workspace_mode(kind, mode) {
+        return Ok(());
+    }
+    Err(match provider {
+        "draw" => "Choose a drawing tool such as `select`, `pen` or `rectangle:grid`.",
+        "recorder" => "Choose `linear`, `auto` or `quiet`, optionally with a panel such as `auto:mixer`.",
+        "tables" => "Choose a sheet mode such as `values`, `formulas` or `charts`.",
+        "compare" => "Choose a comparison mode such as `files`, `folders` or `images`.",
+        "databases" => "Choose `browse`, `schema` or `query` for a database.",
+        "fontbook" => "Choose a font preview such as `specimen`, `glyphs` or `info`.",
+        _ => "Give the painting tool a width, for example `brush/5` or `pixel/1`.",
+    })
 }
 
 /// The compiler checks literals. The kit checks values computed by a view.

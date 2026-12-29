@@ -1,0 +1,87 @@
+// @layer {"id":"recorder-dialogue","name":"Dialogue editor","app":"recorder","origin":"olo","version":1,"host":[1,1],"base":[2,2]}
+// @add dialogue-tools
+keep dialogueTools = true "Show speech controls in the mixer"
+// @after recorder-presets
+            Line()
+            Button("Dialogue Tools", id: "dialogue-tools", selected: dialogueTools,
+                press: () => dialogueTools = !dialogueTools) for line recorder.dialogue
+// @replace waveform-layout
+fn waveformLayout(width: Num, wide: Bool, roomy: Bool) -> WaveformLayout for lines recorder.tools, recorder.scale, recorder.dialogue {
+    WaveformLayout(panelSegments: wide, scaleSegments: width >= 1060, scaleLabel: roomy || (dialogueTools && width >= 480))
+}
+// @replace effect-settings
+fn settings(preset: Text) -> EffectSettings for lines recorder.presets, recorder.dialogue {
+    if dialogueTools && preset == "speech" {
+        return EffectSettings(gain: -3, bass: -4, middle: 3, treble: 1, threshold: -20, ratio: 3, floor: -44, gap: 700)
+    }
+    standardSettings(preset)
+}
+// @replace transport
+view transport() for lines recorder.editor, recorder.layout, recorder.dialogue {
+    AudioTransport(id: "transport") {
+        PlaybackButton(id: "listen")
+        StopButton(id: "stop")
+        RecordButton(id: "record")
+        PauseRecording()
+        RecordingLevels()
+        RepeatPlayback()
+        if window.width >= 620 { PlaybackSpeed() }
+        Space()
+        AudioButton("open")
+        if window.wide {
+            AudioButton("split", id: "cut-point")
+            AudioButton("join")
+        }
+        AudioButton("save")
+    }
+}
+// @replace mixer
+view mixer() for lines recorder.tools, recorder.dialogue {
+    TrackSelector()
+    TrackName()
+    Row {
+        TrackMute()
+        TrackSolo()
+    }
+    TrackVolume()
+    if dialogueTools {
+        let voice = settings("speech")
+        SelectionGain(db: voice.gain, id: "voice-gain")
+        AudioButton("gain")
+        CompressorThreshold(db: voice.threshold)
+        CompressorRatio(ratio: voice.ratio)
+        AudioButton("compress")
+        AudioButton("transcribe")
+    } else {
+        StereoPan(id: "stereo-pan")
+        ChannelRouting(selection: false)
+        MasterVolume()
+    }
+}
+// @spec
+- Dialogue Tools sets Speech gain to −3 dB and adds gain, compression and transcription to Mixer. Turn it off for pan and routing. {recorder.dialogue}
+// @checks
+check recorder.dialogue "Adjust a voice track without losing the selection or starting a recording." {
+    resize(1100, 600)
+    click("Mixer")
+    expect screen.has("voice-gain")
+    expect screen.has("cut-point")
+    expect screen.has("listen")
+    expect screen.count("timeline") == 1
+    click("speech")
+    expect screen.has("compressor")
+    click("Mixer")
+    resize(520, 380)
+    expect screen.has("scale-label")
+    click("dialogue-tools")
+    expect !screen.has("scale-label")
+    expect screen.has("stereo-pan")
+    expect !screen.has("voice-gain")
+    resize(346, 220)
+    expect !screen.has("cut-point")
+    expect screen.has("record")
+    expect screen.has("stop")
+    restart()
+    expect screen.has("stereo-pan")
+    expect screen.text("editor") == "linear:mixer"
+}

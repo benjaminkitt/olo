@@ -29,6 +29,7 @@ pub struct RemoteSurface {
     room: Size<Pixels>,
     scroll: ScrollHandle,
     cursor_hidden: bool,
+    view_only: bool,
     input: input::Held,
     /// The picture relative to the canvas. Its position in the window can
     /// change as the canvas scrolls without another paint.
@@ -58,6 +59,7 @@ impl RemoteSurface {
             room: Size::default(),
             scroll: ScrollHandle::new(),
             cursor_hidden: false,
+            view_only: false,
             input: input::Held::default(),
             picture: Cell::new(None),
             target: Cell::new(None),
@@ -104,6 +106,19 @@ impl RemoteSurface {
             self.resize(cx);
         } else {
             cx.invalidate_at_frame();
+        }
+    }
+
+    /// Keep the local scroll bars working while blocking pointer,
+    /// keyboard and text input to the remote computer.
+    pub fn set_view_only(&mut self, only: bool, cx: &mut Cx<Self>) {
+        if self.view_only != only {
+            if only {
+                self.release_input(cx);
+                self.input = Default::default();
+            }
+            self.view_only = only;
+            cx.invalidate();
         }
     }
 
@@ -162,12 +177,21 @@ impl RemoteSurface {
         // While resizing, keep the previous image under the pointer.
         let image = self.scaled.as_ref().filter(|image| target == Some(dimensions(image))).unwrap_or(src);
         let _ = g.paint_image(pic, Default::default(), image.clone(), 0, false);
-        if self.cursor_hidden {
+        if self.cursor_hidden && !self.view_only {
             g.set_cursor_style(CursorStyle::None, pic);
         }
         agent::record(
             g,
-            agent::Node { role: "Image", name: Some("Remote Desktop".into()), value: Some(format!("{w} × {h}").into()), bounds: pic, clickable: true, enabled: true, focused, ..Default::default() },
+            agent::Node {
+                role: "Image",
+                name: Some("Remote Desktop".into()),
+                value: Some(format!("{w} × {h}").into()),
+                bounds: pic,
+                clickable: !self.view_only,
+                enabled: true,
+                focused,
+                ..Default::default()
+            },
         );
     }
 
@@ -218,6 +242,7 @@ impl View for RemoteSurface {
             self.scaled.as_ref().map(|f| f.id),
             self.fit,
             self.cursor_hidden,
+            self.view_only,
             focused,
         )));
         if !self.fit
@@ -233,7 +258,7 @@ impl View for RemoteSurface {
             .vertical(down)
             .focused(focused && cx.is_window_active())
             .background(palette.shade(palette.panel_background, 1.18))
-            .child(Self::pointer(canvas, cx));
+            .child(if self.view_only { canvas } else { Self::pointer(canvas, cx) });
         let release = cx.listener(|v, _: &bool, cx| v.release_input(cx));
         let root = div()
             .size_full()
@@ -254,7 +279,7 @@ impl View for RemoteSurface {
                 }
             }))
             .child(well);
-        Self::keyboard(root, cx)
+        if self.view_only { root } else { Self::keyboard(root, cx) }
     }
 }
 

@@ -22,6 +22,7 @@ pub fn render_add_host_panel(
     address_field: &Child<TextField>,
     kind: &crate::setup::Address,
     mode: impl Into<Option<olo_rex_client::ServerMode>>,
+    can_set_up: bool,
     set_up: bool,
     on_mode: impl Fn(&usize, &mut WindowCx) + 'static,
     on_set_up: impl Fn(&bool, &mut WindowCx) + 'static,
@@ -68,6 +69,9 @@ pub fn render_add_host_panel(
                     .child(under(StringView::new(says).dim(true))),
             )
             .child(div().pl(px(divider)).child(CheckBox::new("Set Rex up there if it needs it", set_up && over_ssh).id("add-host-set-up").enabled(over_ssh).on_toggle(on_set_up)))
+    } else if can_set_up && matches!(kind, Address::Ssh(_)) {
+        form.child(div().pl(px(divider)).child(CheckBox::new("Set Rex up there if it needs it", false).id("add-host-set-up").on_toggle(on_set_up)))
+            .child(under(StringView::new("To connect later, choose Connect to Host… in Olo Rex Client.").dim(true)))
     } else {
         form.child(under(StringView::new("To connect later, choose Connect to Host… in Olo Rex Client.").dim(true)))
     };

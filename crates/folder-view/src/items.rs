@@ -60,6 +60,7 @@ pub fn small_of(e: &Entry) -> Option<crate::thumbs::Of> {
     match e.kind {
         olo_kit_base::files::Kind::Image => Some(crate::thumbs::Of::Picture),
         olo_kit_base::files::Kind::Video => Some(crate::thumbs::Of::Video),
+        kind if kind.is_project() && !e.broken && e.downloading.is_none() => Some(crate::thumbs::Of::Project(kind)),
         _ => None,
     }
 }

@@ -1,4 +1,4 @@
-//! Ask about unsaved work before replacing the canvas. A PNG is an
+//! Ask about unsaved work before replacing the canvas. A flat image is an
 //! import. Only a layered file can become the target of a later Save.
 
 use std::path::PathBuf;
@@ -26,6 +26,8 @@ pub(super) enum Purpose {
     Open,
     Save(After),
     Export,
+    LoadPalette,
+    SavePalette,
 }
 
 impl Workspace {
@@ -79,13 +81,18 @@ impl Workspace {
         self.work("Opening file panel…", cx, move |stop| {
             let dir = path.as_ref().and_then(|p| p.parent()).map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("/"));
             let panel = match purpose {
-                Purpose::Open => FilePanel::open(dir).types(&["olopaint", "png"]),
+                Purpose::LoadPalette => FilePanel::open(dir).types(&["gpl"]),
+                Purpose::SavePalette => FilePanel::save(dir, "Palette.gpl").types(&["gpl"]),
+                Purpose::Open => FilePanel::open(dir).types(&["olopaint", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp"]),
                 Purpose::Save(_) | Purpose::Export => {
                     let stem = path.as_ref().and_then(|p| p.file_stem()).map(display_basename).unwrap_or_else(|| words::tr("Untitled").to_owned());
-                    let (ext, format) = if matches!(purpose, Purpose::Export) { ("png", "PNG") } else { ("olopaint", "Paint") };
-                    let choice = Choice { id: "format".into(), label: words::tr("Format:").to_owned(), options: vec![(ext.into(), format.into())], value: ext.into() };
-                    let extensions = Extensions { option: ext.into(), extensions: vec![ext.into()], added: true };
-                    FilePanel::save(dir, format!("{stem}.{ext}")).types(&[ext]).format(choice, vec![extensions])
+                    let formats: &[(&str, &str, &[&str])] = if matches!(purpose, Purpose::Export) { format::FORMATS } else { &[("olopaint", "Paint", &["olopaint"])] };
+                    let ext = formats[0].0;
+                    let options = formats.iter().map(|&(id, name, _)| (id.into(), name.into())).collect();
+                    let choice = Choice { id: "format".into(), label: words::tr("Format:").to_owned(), options, value: ext.into() };
+                    let extensions = formats.iter().map(|&(id, _, names)| Extensions { option: id.into(), extensions: names.iter().map(|&s| s.into()).collect(), added: true }).collect();
+                    let types = formats.iter().flat_map(|f| f.2).copied().collect::<Vec<_>>();
+                    FilePanel::save(dir, format!("{stem}.{ext}")).types(&types).format(choice, extensions)
                 }
             };
             bitmap::check(stop)?;
@@ -96,8 +103,10 @@ impl Workspace {
     pub(super) fn show_panel(&mut self, purpose: Purpose, panel: FilePanel, cx: &mut Cx<Self>) {
         let title = match purpose {
             Purpose::Open => "Open",
+            Purpose::LoadPalette => "Open Palette",
+            Purpose::SavePalette => "Save Palette",
             Purpose::Save(_) => "Save As",
-            Purpose::Export => "Export PNG",
+            Purpose::Export => "Export Image",
         };
         let messenger = cx.messenger();
         self.modal = true;
@@ -138,8 +147,17 @@ impl Workspace {
         };
         match purpose {
             Purpose::Open => self.load(path, cx),
+            Purpose::LoadPalette => self.work("Opening…", cx, move |stop| Ok(Outcome::Palette(super::Palette::load(&path, stop)?))),
+            Purpose::SavePalette => {
+                let palette = self.palette.clone();
+                let expected = answer.replacing;
+                self.work("Saving…", cx, move |stop| {
+                    palette.save(&path, expected, stop)?;
+                    Ok(Outcome::Exported)
+                });
+            }
             Purpose::Export if self.identity.is_some() && self.identity == answer.replacing => {
-                self.error("Choose a different file for the PNG. This file holds your painting’s layers.", cx);
+                self.error("Choose a different file for the image. This file holds your painting’s layers.", cx);
             }
             _ => self.write(path, answer.replacing, purpose, cx),
         }
@@ -158,7 +176,7 @@ impl Workspace {
     fn write(&mut self, path: PathBuf, expected: Option<Identity>, purpose: Purpose, cx: &mut Cx<Self>) {
         let doc = self.doc.clone();
         let export = matches!(purpose, Purpose::Export);
-        self.work(if export { "Exporting PNG…" } else { "Saving…" }, cx, move |stop| {
+        self.work(if export { "Exporting…" } else { "Saving…" }, cx, move |stop| {
             let id = format::write(&doc, &path, expected, export, stop)?;
             Ok(match purpose {
                 Purpose::Save(after) => Outcome::Saved(path, id, after),

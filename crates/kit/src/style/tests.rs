@@ -133,6 +133,14 @@ fn command_keeps_its_loops_open() {
 
 use super::*;
 
+#[test]
+fn a_single_line_caption_can_show_a_filename_or_diagnostic_with_line_breaks() {
+    let font = ui_font(FontWeight::NORMAL);
+    for (source, shown) in [("April\nnotes.txt", "April notes.txt"), ("Bad range\r\n[ä", "Bad range  [ä")] {
+        assert_eq!(text_width(source, PLAIN_SIZE, font.clone()), text_width(shown, PLAIN_SIZE, font.clone()));
+    }
+}
+
 /// A selection without the keyboard: in a light look six lightness units
 /// under its ground (a panel, a white list) and paler than the focused
 /// selection on a white list; in a dark look halfway back to its ground.

@@ -119,10 +119,12 @@ fn management_rejects_links_and_a_different_file_under_the_same_name() {
 fn the_specimen_uses_the_selected_weight_and_the_glyph_grid_maps_real_characters() {
     let running = AtomicBool::new(false);
     let font = face(&fixture(), Source::Bundled);
-    let mut request = Request { font, mode: Mode::Specimen, sample: "A".into(), size: 36, weight: 200, scale: 1.5, page: 0, ink: [0, 0, 0, 255] };
+    let mut draft = studio::Draft { size: 36, weight: 200, ..Default::default() };
+    draft.samples[0] = "A".into();
+    let mut request = Request { font, mode: Mode::Specimen, draft, others: vec![], inks: [[0; 4]; 4], scale: 1.5, page: 0, ink: [0, 0, 0, 255], generation: 0 };
     let light = request.render(None, &running).unwrap();
     let ink = |sheet: &Sheet| sheet.lines[0].items[0].image.as_ref().unwrap().image.as_bytes(0).unwrap().chunks_exact(4).map(|pixel| u64::from(pixel[3])).sum::<u64>();
-    request.weight = 800;
+    request.draft.weight = 800;
     let bold = request.render(Some(light.data.clone()), &running).unwrap();
     assert!(ink(&bold) > ink(&light));
     request.mode = Mode::Glyphs;
@@ -130,4 +132,482 @@ fn the_specimen_uses_the_selected_weight_and_the_glyph_grid_maps_real_characters
     assert!(grid.glyphs.iter().any(|(ch, image)| *ch == 'A' && image.is_some()));
     assert!(grid.data.chars.iter().any(|(ch, _)| *ch == 'ß'));
     assert!(!grid.data.chars.iter().any(|(ch, _)| *ch == '\u{10FFFF}'));
+}
+
+#[test]
+fn layered_color_glyphs_reach_the_proof_and_the_character_grid() {
+    // The Fedora emoji fixture is optional on other desktops.
+    let source = Path::new("/usr/share/fonts/google-noto-color-emoji-fonts/Noto-COLRv1.ttf");
+    if !source.is_file() {
+        return;
+    }
+    let root = scratch();
+    let copy = root.path().join("Trial.ttf");
+    fs::copy(source, &copy).unwrap();
+    let running = AtomicBool::new(false);
+    let mut request = proof_request();
+    request.font = face(&copy, Source::Opened);
+    request.mode = Mode::Specimen;
+    request.draft.samples[0] = "🙂".into();
+    let proof = request.render(None, &running).unwrap();
+    let colored = |picture: &preview::Picture| picture.image.as_bytes(0).unwrap().chunks_exact(4).any(|rgba| rgba[3] > 0 && rgba[0] != rgba[2]);
+    assert!(proof.lines[0].items.iter().filter_map(|item| item.image.as_ref()).any(colored));
+    let (_, index) = proof.data.find("U+1F642", None, &running).unwrap();
+    request.page = index / preview::PAGE;
+    request.mode = Mode::Glyphs;
+    let grid = request.render(Some(proof.data), &running).unwrap();
+    assert!(grid.glyphs.iter().any(|(ch, image)| *ch == '🙂' && image.as_ref().is_some_and(colored)));
+}
+
+#[test]
+fn text_layers_preserve_ink_alpha_and_place_each_line_below_the_last() {
+    let font = face(&fixture(), Source::Bundled);
+    let options = text::Options::default();
+    let paint = text::Paint { size: 32., scale: 1., ink: [12, 56, 204, 128], weight: 400, options: &options };
+    let stop = AtomicBool::new(false);
+    let single = text::bitmap(&font, "Ag", paint, &stop).unwrap();
+    let pair = text::bitmap(&font, "Ag\nBrilliant", paint, &stop).unwrap();
+    assert!(pair.width > single.width && pair.height >= single.height * 2);
+    let stride = 4 * pair.width as usize;
+    for (i, row) in single.rgba.chunks_exact(4 * single.width as usize).enumerate() {
+        assert_eq!(row, &pair.rgba[i * stride..i * stride + row.len()]);
+    }
+    assert!(pair.rgba[stride * single.height as usize..].chunks_exact(4).any(|p| p == [12, 56, 204, 128]));
+}
+
+#[test]
+fn batch_review_rejects_duplicate_or_damaged_fonts_and_keeps_temporary_copies_separate() {
+    let dir = scratch();
+    let a = dir.path().join("Sans.ttf");
+    let b = dir.path().join("Mono.ttf");
+    let home = dir.path().join("local");
+    let runtime = dir.path().join("session");
+    fs::copy(fixture(), &a).unwrap();
+    fs::copy(&a, &b).unwrap();
+    let original = fs::read(&a).unwrap();
+    let stop = AtomicBool::new(false);
+    let prepare = || manage::prepare(vec![a.clone(), b.clone()], None, &stop, |_, _| {});
+    assert!(prepare().is_err());
+    let mut damaged = original.clone();
+    // Corrupt a directory checksum without changing the face the preview reads.
+    damaged[16] ^= 1;
+    fs::write(&b, damaged).unwrap();
+    assert!(!face(&b, Source::Opened).issues.is_empty());
+    assert!(prepare().is_err());
+    assert!(!home.exists());
+
+    fs::copy(fixture().with_file_name("NotoSansMono[wght].ttf"), &b).unwrap();
+    let changes = prepare().unwrap();
+    manage::apply(changes, &home, &stop, |_, _| {}).unwrap();
+    let installed = [a.clone(), b.clone()].map(|path| face(&home.join(library::ACTIVE).join(path.file_name().unwrap()), Source::Managed));
+    let remove = installed.iter().map(|f| Change::for_font(f).unwrap()).collect();
+    manage::apply(remove, &home, &stop, |_, _| {}).unwrap();
+    assert!(installed.iter().all(|f| !f.path.exists()));
+    assert_eq!(fs::read_dir(home.join(library::REMOVED)).unwrap().count(), 2);
+    let opened = face(&a, Source::Opened);
+    let activate = manage::prepare(vec![a.clone()], Some(opened.stamp), &stop, |_, _| {}).unwrap();
+    let path = manage::apply(activate, &runtime, &stop, |_, _| {}).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(path.starts_with(runtime.join(library::TEMPORARY)));
+    let deactivate = Change::Deactivate(face(&path, Source::Session));
+    assert!(deactivate.apply(&home, &stop).is_err());
+    deactivate.apply(&runtime, &stop).unwrap();
+    assert!(!path.exists());
+    assert_eq!(fs::read(&a).unwrap(), original);
+}
+
+#[test]
+fn shared_collections_survive_other_windows_and_filter_the_actual_characters_and_weights() {
+    use collections::{Edit, Groups, Query};
+    let dir = scratch();
+    let path = dir.path().join("Font Book/groups.json");
+    let a = face(&fixture(), Source::Bundled);
+    let b = face(&fixture().with_file_name("NotoSansMono[wght].ttf"), Source::Bundled);
+    Groups::change(&path, a.family.clone(), Edit::Favorite(true)).unwrap();
+    for font in [&a, &b] {
+        Groups::change(&path, font.family.clone(), Edit::Group { tag: false, name: "Publication".into(), add: true }).unwrap();
+    }
+    Groups::change(&path, b.family.clone(), Edit::Group { tag: true, name: "Terminal".into(), add: true }).unwrap();
+    let saved = Groups::read(&path).unwrap();
+    let fonts = vec![a.clone(), b.clone()];
+    let query = Query { class: 3, weight: 7, language: collections::LANGUAGES.iter().position(|l| l.0 == "German").unwrap(), collection: "Publication".into(), ..Query::default() };
+    let result = query.filtered(fonts.clone(), &saved, 0, "terminal");
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].name, b.family);
+    assert_eq!(Query::default().filtered(fonts.clone(), &saved, 5, "")[0].name, a.family);
+    let duplicate = dir.path().join("duplicate.ttf");
+    fs::copy(fixture(), &duplicate).unwrap();
+    let mut fonts = fonts;
+    fonts.push(face(&duplicate, Source::Opened));
+    let duplicates = Query::default().filtered(fonts, &saved, 6, "");
+    assert_eq!(duplicates.len(), 1);
+    assert_eq!(duplicates[0].styles.len(), 2);
+    fs::write(&path, b"incomplete file").unwrap();
+    assert!(Groups::change(&path, "New".into(), Edit::Favorite(true)).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"incomplete file");
+}
+
+fn proof_request() -> Request {
+    let font = face(&fixture(), Source::Bundled);
+    let mono = face(&fixture().with_file_name("NotoSansMono[wght].ttf"), Source::Bundled);
+    let mut draft = studio::Draft::default();
+    draft.samples[0] = "Office & file".into();
+    draft.samples[1] = "Several lines of text for testing how the body type reads.".into();
+    let pin = draft.pin(&mono);
+    Request { font, mode: Mode::Compare, draft, others: vec![(mono, pin)], inks: [[0, 0, 0, 255]; 4], scale: 1., page: 0, ink: [0, 0, 0, 255], generation: 1 }
+}
+
+#[test]
+fn proof_views_compare_the_same_text_then_pair_distinct_text_and_find_named_glyphs() {
+    let stop = AtomicBool::new(false);
+    let mut request = proof_request();
+    let comparison = request.render(None, &stop).unwrap();
+    assert_eq!(comparison.labels.len(), 2);
+    assert!(comparison.lines.len() >= 6);
+    assert!(comparison.lines.chunks_exact(2).all(|row| row[0].text == row[1].text));
+    assert!(comparison.lines.iter().any(|l| l.text == request.draft.samples[1]));
+    assert_ne!(comparison.lines[0].layout(800.).width, comparison.lines[1].layout(800.).width);
+    let data = comparison.data;
+    let mut languages = request.clone();
+    let latin = face(&fixture().with_file_name("Sora[wght].ttf"), Source::Bundled);
+    languages.others = vec![(latin.clone(), languages.draft.pin(&latin))];
+    languages.draft.samples[0] = studio::LANGUAGE_SAMPLE.into();
+    let proof = languages.render(Some(data.clone()), &stop).unwrap();
+    assert!(!proof.unsupported[0].contains('Α'));
+    assert!(proof.unsupported[1].contains('Α'));
+    assert_eq!(proof.lines[0].text, proof.lines[1].text);
+    for name in ["ß", "U+00DF", "LATIN SMALL LETTER SHARP S", "small sharp"] {
+        assert_eq!(data.find(name, None, &stop).unwrap().0, 'ß');
+    }
+    request.mode = Mode::Pair;
+    let pair = request.render(Some(data.clone()), &stop).unwrap();
+    assert_eq!(pair.lines[1].text, request.draft.samples[1]);
+    let joined = pair.lines[0].items.len();
+    request.draft.options.ligatures = false;
+    let separate = request.render(Some(data.clone()), &stop).unwrap();
+    assert!(separate.lines[0].items.len() > joined);
+    request.mode = Mode::Interface;
+    request.draft.samples[2] = "Save a copy".into();
+    request.draft.samples[3] = "ls -l".into();
+    let mockup = request.render(Some(data), &stop).unwrap();
+    assert_eq!(mockup.lines[2].text, "Save a copy");
+    assert!(mockup.lines[3].text.ends_with("ls -l"));
+    let symbols = face(&fixture().with_file_name("NotoSansSymbols2-Regular.ttf"), Source::Bundled);
+    let other = (0x2100..=0x1ffff).filter_map(char::from_u32).find(|&ch| symbols.covers(ch) && !request.font.covers(ch)).unwrap();
+    request.mode = Mode::Specimen;
+    request.draft.samples[0] = format!("A{other}{other}");
+    let mut sheet = request.render(None, &stop).unwrap();
+    sheet.check_coverage(&[symbols.clone()], &request.draft, &stop);
+    assert_eq!(sheet.missing.len(), 1);
+    assert!(sheet.missing[0].1.as_ref().unwrap().contains(&symbols.family));
+}
+
+#[test]
+fn exact_face_export_offers_formatted_text_and_an_image_and_never_overwrites_an_unreviewed_pdf() {
+    let dir = scratch();
+    let stop = AtomicBool::new(false);
+    let mut request = proof_request();
+    request.draft.samples[3] = "unrelated text".into();
+    let clip = proof::copy(request.clone(), &stop).unwrap();
+    assert_eq!(clip.text().unwrap(), "Office & file");
+    assert!(clip.entries().iter().any(|entry| matches!(entry,olo_kit::ClipboardEntry::Data(data) if data.mime=="image/png" && data.bytes.starts_with(b"\x89PNG"))));
+    assert!(clip.entries().iter().any(|entry| matches!(entry,olo_kit::ClipboardEntry::Data(data) if data.mime=="text/html" && String::from_utf8_lossy(&data.bytes).contains("Office &amp; file"))));
+    let specimen = |clip: &olo_kit::ClipboardItem| -> Value {
+        clip.entries()
+            .iter()
+            .find_map(|entry| match entry {
+                olo_kit::ClipboardEntry::Data(data) if data.mime == proof::MIME => {
+                    assert!(data.bytes.len() <= 64 << 10);
+                    let text = std::str::from_utf8(&data.bytes).unwrap();
+                    assert!(!text.contains("unrelated text") && !text.contains(".ttf"));
+                    serde_json::from_str(text).ok()
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let heading = specimen(&clip);
+    assert_eq!(heading["version"], 1);
+    assert_eq!(heading["text"], "Office & file");
+    assert_eq!(heading["family"], request.font.family);
+    assert_eq!(heading["style"], request.font.style);
+    assert!(!heading.to_string().contains("Several lines"));
+    assert_eq!(studio::Draft::decode(&heading).unwrap().samples[0], "Office & file");
+    let mut pair = request.clone();
+    pair.mode = Mode::Pair;
+    pair.draft.role = 1;
+    pair.others[0].1.weight = 700;
+    let body = specimen(&proof::copy(pair, &stop).unwrap());
+    assert_eq!(body["text"], request.draft.samples[1]);
+    assert_eq!(body["family"], request.others[0].0.family);
+    assert_eq!(body["weight"], 700);
+    assert_eq!(body["pointSize"], request.draft.body_size);
+    assert_eq!(body["mono"], true);
+    assert_eq!(body["color"], json!([0, 0, 0, 255]));
+    assert!(!body.to_string().contains("Office & file"));
+    let pages = proof::pages(request, olo_print::PAPERS[0], &stop, |_, _| {}).unwrap();
+    let rows = pages.iter().flat_map(|p| p.items.iter()).filter(|item| matches!(item, olo_print::Item::Image { .. })).count();
+    assert!(rows >= 6, "A comparison prints both faces at display and reading sizes");
+    let pdf = olo_print::pdf(&pages, "Face comparison").unwrap();
+    assert!(pdf.starts_with(b"%PDF"));
+    let path = dir.path().join("Comparison.pdf");
+    proof::save(&path, None, &pdf, &stop).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), pdf);
+    let expected = olo_kit::files::Identity::at(&path).unwrap();
+    fs::rename(&path, dir.path().join("first.pdf")).unwrap();
+    fs::write(&path, b"Newer copy").unwrap();
+    assert!(proof::save(&path, expected, &pdf, &stop).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"Newer copy");
+}
+
+#[test]
+fn private_preview_edits_are_undoable_and_crash_recovery_never_reopens_the_source() {
+    use olo_kit::{
+        WindowOptions,
+        lint::{self, drawn},
+    };
+    let _lint = lint::Lint::new();
+    let dir = scratch();
+    let path = dir.path().join("Trial.ttf");
+    fs::copy(fixture(), &path).unwrap();
+    let open = || olo_kit::open_window(WindowOptions::new("Font Book", 860., 540.), Workspace::empty);
+    let first = open();
+    let source = path.clone();
+    first.update(move |v, cx| v.open_files(vec![source], cx));
+    lint::until_drawn(&first, "a private preview", |v, _| v.sheet.is_some() && !v.document_paths().is_empty());
+    let edit = |request: Value| drawn(&first, move |cx| cx.update_main_view(|v: &mut Workspace, cx| v.agent_document(&request, cx)).unwrap());
+    let original = edit(json!({"action":"inspect"})).unwrap();
+    assert!(original.get("familyCount").is_none() && original.get("families").is_none());
+    let page = edit(json!({"action":"inspect","limit":1})).unwrap();
+    assert_eq!(page["families"].as_array().unwrap().len(), 1);
+    assert_eq!(page["revision"], original["revision"]);
+    first.update(|v, cx| v.configure("interface", cx));
+    let ui = edit(json!({"action":"inspect"})).unwrap();
+    assert_ne!(original["revision"], ui["revision"]);
+    assert!(edit(json!({"action":"edit","op":"size","size":56,"revision":original["revision"]})).is_err());
+    assert_eq!(edit(json!({"action":"inspect"})).unwrap()["activeSize"], 14);
+    first.update(|v, cx| v.configure("specimen", cx));
+    assert!(edit(json!({"action":"edit","op":"install","path":path})).is_err());
+    assert!(edit(json!({"action":"edit","op":"axis","tag":"wght","value":9999})).is_err());
+    let edited = edit(json!({"action":"edit","op":"sample","role":"Heading","text":"Private specimen"})).unwrap();
+    assert_eq!(edited["draft"]["samples"][0], "Private specimen");
+    let sized = edit(json!({"action":"edit","op":"size","size":56,"revision":edited["revision"]})).unwrap();
+    assert_eq!(sized["draft"]["size"], 56);
+    assert!(edit(json!({"action":"edit","op":"undo","revision":edited["revision"]})).is_err());
+    let undone = edit(json!({"action":"edit","op":"undo"})).unwrap();
+    assert_eq!(undone["draft"]["size"], 28);
+    assert_eq!(undone["draft"]["samples"][0], "Private specimen");
+    assert_eq!(edit(json!({"action":"edit","op":"redo"})).unwrap()["draft"]["size"], 56);
+    let capture = drawn(&first, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.recovery(cx)).unwrap());
+    first.close();
+    let mut state = capture();
+    assert!(!state.to_string().contains("Trial.ttf"));
+    state["preview"] = json!({"path":path});
+    fs::remove_file(&path).unwrap();
+    let next = open();
+    let recovered = drawn(&next, move |cx| cx.update_main_view(|v: &mut Workspace, cx| (v.recover(&state, cx), v.recovery_revision(cx), v.document_paths(), v.snapshot(cx))).unwrap());
+    next.close();
+    assert!(recovered.0 && recovered.1.is_some());
+    assert!(recovered.2.is_empty());
+    assert_eq!(recovered.3["sample"], "Private specimen");
+    assert_eq!(recovered.3["size"], 56);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_clean_launch_restores_the_inspector_without_carrying_over_the_previous_draft() {
+    use olo_kit::{
+        WindowOptions,
+        lint::{self, drawn},
+    };
+    let _lint = lint::Lint::new();
+    let open = || olo_kit::open_window(WindowOptions::new("Font Book", 940., 540.), Workspace::empty);
+    let first = open();
+    let layout = drawn(&first, |cx| {
+        cx.update_main_view(|v: &mut Workspace, cx| {
+            v.command("font-typeset", cx);
+            v.studio.pane = v.studio.pane.clone().restored(Some(287.), false);
+            v.agent_document(&json!({"action":"edit","op":"sample","text":"Private draft"}), cx).unwrap();
+            v.layout_preferences()
+        })
+        .unwrap()
+    });
+    first.close();
+    assert!(!layout.to_string().contains("Private draft"));
+    let next = open();
+    let restored = drawn(&next, move |cx| {
+        cx.update_main_view(|v: &mut Workspace, cx| {
+            v.restore_layout_preferences(&layout, cx);
+            v.snapshot(cx)
+        })
+        .unwrap()
+    });
+    next.close();
+    assert_eq!(restored["paneWidth"], 287.);
+    assert_eq!(restored["panel"], 1);
+    assert_eq!(restored["sample"], "");
+}
+
+#[test]
+fn a_proof_requires_a_click_and_one_undo_restores_the_previous_specimen() {
+    use olo_kit::{
+        MouseButton, WindowOptions, agent,
+        lint::{self, DRAWN_GUARD, drawn},
+        point, px,
+    };
+    let _lint = lint::Lint::new();
+    let dir = scratch();
+    let path = dir.path().join("Preview.ttf");
+    fs::copy(fixture(), &path).unwrap();
+    let companion = face(&fixture().with_file_name("Sora[wght].ttf"), Source::Bundled);
+    let window = olo_kit::open_window(WindowOptions::new("Font Book", 760., 560.), Workspace::empty);
+    window.update(move |v, cx| {
+        v.fonts = vec![companion];
+        v.open_files(vec![path], cx);
+    });
+    lint::until_drawn(&window, "the font preview", |v, _| v.sheet.is_some());
+    let choose = |mode: &'static str, copy: &'static str| {
+        window.update(move |v, cx| {
+            v.configure(mode, cx);
+            v.configure(mode, cx);
+        });
+        lint::until_drawn(&window, "the proof sample", move |v, _| v.rendering.is_none() && v.sheet.as_ref().and_then(|s| s.lines.first()).is_some_and(|line| line.text.contains(copy)));
+    };
+    let click = |name: &'static str| {
+        let at = drawn(&window, move |cx| {
+            let node = agent::tree(cx).nodes.into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name) && n.enabled).unwrap();
+            point(px(node.x + node.width / 2.), px(node.y + node.height / 2.))
+        });
+        for down in [true, false] {
+            drawn(&window, move |cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(DRAWN_GUARD).unwrap();
+        }
+    };
+    let snapshot = || drawn(&window, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.snapshot(cx)).unwrap());
+    let original = snapshot();
+    choose("compare:languages", "Αθήνα");
+    let top =
+        drawn(&window, |cx| agent::tree(cx).nodes.into_iter().filter(|node| node.role == "Image" && node.value.as_deref() == Some(studio::LANGUAGE_SAMPLE)).map(|node| node.y).collect::<Vec<_>>());
+    assert_eq!(top.len(), 2);
+    assert_eq!(top[0], top[1], "Unequal warnings must not stagger the samples");
+    assert_eq!(snapshot()["dirty"], false);
+    assert_eq!(snapshot()["draft"], original["draft"]);
+    click("Cancel");
+    window.update(|v, cx| {
+        v.agent_document(&json!({"action":"edit","op":"sample","text":"Private title"}), cx).unwrap();
+    });
+    let prior = snapshot();
+    choose("compare:figures", "11.11");
+    assert_eq!(snapshot()["sample"], "Private title");
+    click("Use Sample");
+    let figures = snapshot();
+    assert_eq!(figures["draft"]["options"]["numerals"], "tnum");
+    assert_eq!(figures["size"], 24);
+    window.update(|v, cx| {
+        v.command("undo", cx);
+    });
+    assert_eq!(snapshot()["draft"], prior["draft"]);
+    choose("pair:editorial", "The night ferry");
+    click("Use Sample");
+    assert_eq!(snapshot()["size"], 36);
+    window.update(|v, cx| {
+        v.command("undo", cx);
+    });
+    assert_eq!(snapshot()["draft"], prior["draft"]);
+    window.close();
+}
+
+#[test]
+fn a_found_glyph_stays_in_view_while_moving_between_displays() {
+    use olo_kit::{
+        WindowOptions, agent,
+        lint::{self, drawn},
+    };
+    let _lint = lint::Lint::new();
+    let dir = scratch();
+    let path = dir.path().join("Preview.ttf");
+    fs::copy(fixture(), &path).unwrap();
+    let open = || olo_kit::open_window(WindowOptions::new("Font Book", 760., 500.), Workspace::empty);
+    let mut window = open();
+    window.update(move |v, cx| {
+        v.configure("glyphs", cx);
+        v.open_files(vec![path], cx);
+    });
+    lint::until_drawn(&window, "the character grid", |v, _| v.sheet.as_ref().is_some_and(|s| !s.glyphs.is_empty()));
+    window.update(|v, cx| {
+        v.jump.update(cx, |field, cx| field.set_text("U+00E9", cx));
+        v.find_character(cx);
+    });
+    for (scale, restore) in [(1., false), (1.75, false), (1., true)] {
+        if restore {
+            let saved = drawn(&window, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.snapshot(cx)).unwrap());
+            window.close();
+            window = open();
+            window.update(move |v, cx| {
+                v.configure("glyphs", cx);
+                v.restore(&saved, cx);
+            });
+        }
+        drawn(&window, move |cx| cx.set_headless_scale(scale));
+        lint::until_drawn(&window, "é at the new scale", move |v, cx| {
+            cx.scale_factor() == scale && v.marked == Some('é') && v.rendering.is_none() && v.sheet.as_ref().is_some_and(|s| !s.glyphs.is_empty())
+        });
+        drawn(&window, |cx| {
+            let nodes = agent::tree(cx).nodes;
+            let named = |name: &str| nodes.iter().find(|n| n.name.as_deref() == Some(name)).unwrap();
+            let glyph = named("U+00E9");
+            let search = named("Find character");
+            assert_eq!(search.value.as_deref(), Some("U+00E9"));
+            assert_eq!(glyph.checked, Some(true));
+            assert_eq!(nodes.iter().filter(|n| n.name.as_deref().is_some_and(|s| s.starts_with("U+")) && n.checked == Some(true)).count(), 1);
+            assert!(glyph.y >= search.y + search.height);
+            assert!(glyph.y + glyph.height <= named("Install Font…").y);
+        });
+    }
+    window.close();
+}
+
+#[test]
+fn rearranging_the_controls_keeps_the_same_font_and_editable_specimen() {
+    use olo_kit::{
+        WindowOptions, agent,
+        lint::{self, drawn},
+        parts::Part,
+    };
+    let _lint = lint::Lint::new();
+    let dir = scratch();
+    let path = dir.path().join("Local.ttf");
+    fs::copy(fixture(), &path).unwrap();
+    let window = olo_kit::open_window(WindowOptions::new("Font Book", 920., 570.), Workspace::empty);
+    window.update(move |v, cx| v.open_files(vec![path], cx));
+    lint::until_drawn(&window, "the local font", |v, _| v.sheet.is_some());
+    window.update(|v, cx| {
+        v.agent_document(&json!({"action":"edit","op":"sample","text":"Harbor lights"}), cx).unwrap();
+    });
+    lint::until_drawn(&window, "the new title", |v, _| v.sheet.as_ref().and_then(|s| s.lines.first()).is_some_and(|l| l.text == "Harbor lights"));
+    let controls = |below: bool| {
+        let leaf = |kind: &str| Part { kind: kind.to_owned(), ..Part::default() };
+        let editor = if below { Part { children: vec![leaf("SpecimenEditor"), leaf("SpecimenSize")], ..leaf("Row") } } else { leaf("SpecimenEditor") };
+        let proof = leaf("FontProof");
+        let children = if below { vec![proof, editor] } else { vec![editor, proof] };
+        Arc::new(Part { children, ..leaf("DocumentModel") })
+    };
+    let inspect = || drawn(&window, |cx| agent::tree(cx).nodes);
+    for below in [true, false] {
+        let tree = controls(below);
+        window.update(move |v, cx| v.set_composition(Some(tree), cx));
+        let nodes = inspect();
+        let title = |role: &str| nodes.iter().find(|n| n.role == role && n.value.as_deref() == Some("Harbor lights")).unwrap().y;
+        assert_eq!(title("TextInput") > title("Image"), below);
+        if !below {
+            // An editor on its own line leaves the rest of the window
+            // to the proof, even outside Font Book's usual control row.
+            assert!(title("Image") - title("TextInput") < 3. * olo_kit::metrics::CONTROL_HEIGHT);
+        }
+        assert!(!nodes.iter().any(|n| n.role == "Toolbar" || matches!(n.name.as_deref(), Some("Specimen text" | "Find a font" | "Install Font…"))));
+    }
+    window.update(|v, cx| v.set_composition(None, cx));
+    let legacy = inspect();
+    assert!(legacy.iter().any(|n| n.role == "Toolbar"));
+    assert!(legacy.iter().any(|n| n.role == "Image" && n.value.as_deref() == Some("Harbor lights")));
+    window.close();
 }

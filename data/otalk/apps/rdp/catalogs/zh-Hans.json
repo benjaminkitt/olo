@@ -1,0 +1,20 @@
+{
+  "bar-top.label": "会话栏置顶",
+  "display.name": "远程桌面",
+  "resolution-label.content.case.0": "下次连接",
+  "resolution-label.content.case.1": "分辨率",
+  "resolution.name": "分辨率",
+  "resolution.options.0": "1280 × 800",
+  "resolution.options.1": "1600 × 900",
+  "resolution.options.2": "1920 × 1080",
+  "scale.name": "缩放",
+  "scale.options.0": "适应窗口",
+  "scale.options.1": "实际像素",
+  "session-menu.label": "会话",
+  "show-size.label": "显示桌面大小",
+  "show-tips.label": "显示登录提示",
+  "size-label.content.case.0": "下次",
+  "size-label.content.case.1": "大小",
+  "view-only.label": "仅查看",
+  "viewer-mode.label": "紧凑查看器"
+}

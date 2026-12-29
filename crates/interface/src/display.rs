@@ -163,6 +163,10 @@ pub(crate) struct Follows {
     closing: bool,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("the parent window has closed")]
+pub(crate) struct ParentClosed;
+
 impl OnDisplay {
     pub(crate) fn open_window(&mut self, id: WindowId, params: WindowParams, link: WindowLink) -> Result<crate::stage::Opened> {
         let fullscreen = params.fullscreen;
@@ -174,7 +178,13 @@ impl OnDisplay {
             Some(c) => c.parent_for(&params),
             None => params.opener.filter(|opener| !params.no_parent && self.stages.get(opener).is_some_and(|stage| !stage.is_closed())),
         });
-        let owner = params.opener.filter(|_| !params.closes_with_parent && matches!(params.kind, crate::WindowKind::Normal | crate::WindowKind::Floating | crate::WindowKind::PopUp));
+        // The owner may have closed while the dialog's looper started.
+        // A dependent dialog must not outlive it, even for its first frame.
+        if params.independent && follows == Some(None) {
+            return Err(ParentClosed.into());
+        }
+        let owner =
+            params.opener.filter(|_| !params.independent && !params.closes_with_parent && matches!(params.kind, crate::WindowKind::Normal | crate::WindowKind::Floating | crate::WindowKind::PopUp));
         let looper = link.looper.clone();
         let window = self.client.open_window(id, params)?;
         // (Asked for with its first commit: app_server gives it the

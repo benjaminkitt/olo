@@ -152,6 +152,9 @@ fn hit<'a>(parent: Option<Hit<'a>>, n: &'a Node) -> Option<Hit<'a>> {
 fn options(n: &Node) -> &[J] {
     let key = match n.kind.as_str() {
         "ActivityBrowser" => "sections",
+        "MonitorModel" if n.children.iter().any(|child| child.kind == "MonitorNavigation" && child.props.get("hidden") != Some(&J::Bool(true)) && child.props.get("away") != Some(&J::Bool(true))) => {
+            "sections"
+        }
         "Breakdown" if n.children.is_empty() => "labels",
         "Choices" => "options",
         _ => return &[],
@@ -229,7 +232,7 @@ pub(crate) fn observe(vm: &mut Vm, name: Step, first: &str) -> Res {
                 if toggle {
                     return true;
                 }
-                if n.kind == "ActivityBrowser" {
+                if matches!(n.kind.as_str(), "ActivityBrowser" | "MonitorModel") {
                     return option && n.props.get("section").and_then(J::as_str) == Some(first);
                 }
                 let selected = n.props.get(if n.kind == "Breakdown" { "selected" } else { "chosen" }).and_then(J::as_u64);
@@ -249,8 +252,18 @@ pub(crate) fn observe(vm: &mut Vm, name: Step, first: &str) -> Res {
                 if n.kind == "ToggleMatrix" {
                     toggle_matrix::names(vm, n, first, &mut names)?;
                 }
-                if role("ListItem") && n.kind == "Breakdown" {
-                    names.extend(options(n).iter().filter_map(J::as_str).filter(|s| !s.is_empty()).map(Value::text));
+                // Flat lists, section menus and choices expose their entries
+                // as labels on a single node. Use the same order as click.
+                if role(if n.kind == "Choices" { "Option" } else { "ListItem" }) {
+                    let labels = options(n);
+                    if !labels.is_empty() {
+                        vm.items(names.len() + labels.len())?;
+                        vm.spend(labels.len())?;
+                        for text in labels.iter().filter_map(J::as_str).filter(|s| !s.is_empty()) {
+                            vm.charge(40 + text.len())?;
+                            names.push(Value::text(text));
+                        }
+                    }
                 }
                 if role("Label")
                     && let Some(label) = empty_label(n)
@@ -1158,7 +1171,7 @@ impl View {
         let selected = lookup.select((at - 1) as usize, |by| {
             visible_with(self, None, hit).flat_map(move |(n, hit)| {
                 let clickable = match n.kind.as_str() {
-                    "ActivityBrowser" => false,
+                    "ActivityBrowser" | "MonitorModel" => false,
                     "DataTable" | "Breakdown" | "Choices" | "ToggleMatrix" => n.callbacks.contains_key(press),
                     _ if n.is_input() => n.callbacks.contains_key("change") || n.multiline() && !n.unavailable(),
                     "Text" if matches!(hit, Some(Hit::Cell { .. })) => true,
@@ -1228,7 +1241,7 @@ impl View {
         }
         let (event, args) = if let Some(index) = choice {
             match n.kind.as_str() {
-                "ActivityBrowser" => ("change", vec![J::from(name)]),
+                "ActivityBrowser" | "MonitorModel" => ("change", vec![J::from(name)]),
                 "Breakdown" => ("select", vec![J::from(index)]),
                 "Choices" if n.props.get("chosen").and_then(J::as_u64) == Some(index as u64) => return Ok(InputAction::default()),
                 _ => ("change", vec![J::from(index)]),

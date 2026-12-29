@@ -127,7 +127,10 @@ pub fn prepare_trial(registry: &Registry, draft: &Draft, fixture: &mut otalk_che
 pub(crate) fn options(effective: &Effective, imports: &Imports, observed: Option<&LiveInputs>) -> Result<Options> {
     // Saved checks start with empty, synthetic records. Ordinary live edits
     // do not change their inputs. Grants and schema changes do.
-    let access = (&effective.access, &effective.layer_access, observed.map(|o| (&o.schema, &o.grants)));
+    // A new layer with no permissions has no effect on access. Its
+    // source still contributes to the digest of the checked program.
+    let requests: BTreeMap<_, _> = effective.layer_access.iter().filter(|(_, grants)| !grants.is_empty()).collect();
+    let access = (&effective.access, requests, observed.map(|o| (&o.schema, &o.grants)));
     let access = hex::encode(Sha256::digest(serde_json::to_vec(&access)?));
     Ok(Options {
         access,

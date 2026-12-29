@@ -33,7 +33,21 @@ use crate::{
     view::{AnyView, Child, Cx, View, ViewSlot},
 };
 
+/// Color choices local to a window and the popups it opens. The kit
+/// supplies contrast and the current look for unspecified roles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ControlColors {
+    pub menu_highlight: Option<[u8; 3]>,
+    pub focus_ring: Option<[u8; 3]>,
+}
+
+/// The window currently drawing or handling input on this thread.
+pub fn control_colors() -> ControlColors {
+    COLORS.get()
+}
+
 thread_local! {
+    static COLORS: std::cell::Cell<ControlColors> = const {std::cell::Cell::new(ControlColors{menu_highlight:None,focus_ring:None})};
     static TEXT: std::cell::RefCell<Option<Arc<WindowTextSystem>>> = const { std::cell::RefCell::new(None) };
     static SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
     static SIZE: std::cell::Cell<Size<Pixels>> = const { std::cell::Cell::new(Size { width: Pixels(0.), height: Pixels(0.) }) };
@@ -138,6 +152,8 @@ pub(crate) struct WindowCore {
     /// The width a wrapping Frame gives to the views inside it.
     pub(crate) content_width: Option<Pixels>,
     pub(crate) title: SharedString,
+    active_border: Option<[u8; 3]>,
+    control_colors: ControlColors,
     pub(crate) surface_id: Option<u32>,
     /// The display it's on, in points, if that's known.
     pub(crate) display: Option<Bounds<Pixels>>,
@@ -243,6 +259,7 @@ pub(crate) struct WindowCore {
     /// itself, `click_at`).
     pub(crate) mouse_from: u64,
     input_key: Option<crate::platform::PhysicalKey>,
+    tablet_pressure: Option<f32>,
     compose_alt: crate::platform::AltKeys,
     pub(crate) captured_keys: Vec<(Option<u32>, String)>,
     key_cancel: Option<fn(&mut WindowCx)>,
@@ -472,9 +489,11 @@ impl<V: View> LocalWindow<V> {
 pub(crate) fn with_window<R>(looper: &mut Looper, id: WindowId, f: impl FnOnce(&mut WindowCx) -> R) -> Option<R> {
     let mut core = looper.state_mut::<Windows>()?.map.remove(&id)?;
     let outer = (SCALE.with(|s| s.replace(core.gfx.scale_factor)), SIZE.with(|s| s.replace(core.size)));
+    let previous = COLORS.replace(core.control_colors);
     core.entered = Instant::now();
     let result = f(&mut WindowCx { core: &mut core, looper });
     core.busy += core.entered.elapsed();
+    COLORS.set(previous);
     SCALE.with(|s| s.set(outer.0));
     SIZE.with(|s| s.set(outer.1));
     for timer in core.ended_timers.drain(..) {
@@ -770,6 +789,8 @@ impl WindowCore {
             size: opened.size,
             content_width: None,
             title,
+            active_border: None,
+            control_colors: ControlColors::default(),
             surface_id: opened.surface_id,
             display: opened.display,
             refresh_mhz: opened.refresh_mhz,
@@ -812,6 +833,7 @@ impl WindowCore {
             mouse: Point::default(),
             mouse_from: 0,
             input_key: None,
+            tablet_pressure: None,
             compose_alt: Default::default(),
             captured_keys: Vec::new(),
             key_cancel: None,
@@ -1555,16 +1577,22 @@ impl<'a> WindowCx<'a> {
     fn handle(&mut self, event: WindowEvent) {
         self.core.started.get_or_insert_with(Instant::now);
         match event {
-            WindowEvent::Input(input, number, command, keycode) => {
+            WindowEvent::Input(input, number, command, detail) => {
                 self.core.answered = self.core.answered.max(number);
                 use crate::PlatformInput as I;
                 if matches!(input, I::MouseMove(_) | I::PointerArrived(_) | I::MouseDown(_) | I::MouseUp(_) | I::MouseExited(_) | I::ScrollWheel(_) | I::Pinch(_) | I::FileDrop(_)) {
                     self.core.mouse_from = number;
                 }
                 crate::platform::taking_input(command);
-                self.core.input_key = keycode;
+                use crate::platform::InputDetail;
+                match detail {
+                    Some(InputDetail::Key(key)) => self.core.input_key = Some(key),
+                    Some(InputDetail::Pen(pressure)) => self.core.tablet_pressure = pressure,
+                    None => {}
+                }
                 self.dispatch_input(input);
                 self.core.input_key = None;
+                self.core.tablet_pressure = None;
             }
             WindowEvent::Ime(ime) => self.dispatch_ime(ime),
             WindowEvent::Drawn(drawn) => self.offscreen_drawn(drawn),
@@ -2458,6 +2486,12 @@ impl<'a> WindowCx<'a> {
         self.core.window_listeners.iter().any(|id| self.core.nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.default_key && !i.disabled) && self.core.is_attached(*id))
     }
 
+    /// Tip pressure from 0 to 1 during a pen event. A mouse or a tool
+    /// without a pressure axis returns None.
+    pub fn tablet_pressure(&self) -> Option<f32> {
+        self.core.tablet_pressure
+    }
+
     /// The evdev key number during a Wayland key event. Use it for a
     /// physical key position such as a web page's KeyboardEvent.code.
     /// Input method commits and synthetic kit events have no hardware key.
@@ -2723,6 +2757,9 @@ impl<'a> WindowCx<'a> {
                 if let Some(core) = self.looper.state_mut::<Windows>().and_then(|w| w.map.get_mut(&id)) {
                     core.owner = owned.then_some(owner);
                     core.menu = menu;
+                    if menu {
+                        core.control_colors = self.core.control_colors;
+                    }
                 }
                 Some(LocalWindow { id, _view: std::marker::PhantomData })
             }
@@ -3604,6 +3641,26 @@ impl<'a> WindowCx<'a> {
         self.core.title.clone()
     }
 
+    /// Set window-local sRGB colors. Newly opened menus inherit these
+    /// choices, while other windows and alerts keep their own palette.
+    pub fn set_control_colors(&mut self, colors: ControlColors) {
+        if self.core.control_colors != colors {
+            self.core.control_colors = colors;
+            COLORS.set(colors);
+            self.refresh();
+        }
+    }
+
+    /// Choose the sRGB accent of this window’s frame while it has
+    /// focus. Pass `None` to follow the desktop theme again. A new
+    /// window starts with the theme, including one restored on reload.
+    pub fn set_active_border(&mut self, color: Option<[u8; 3]>) {
+        if self.core.active_border != color {
+            self.core.active_border = color;
+            self.on_display(move |window| window.set_active_border(color));
+        }
+    }
+
     pub fn set_window_title(&mut self, title: impl Into<SharedString>) {
         let title = title.into();
         if self.core.title != title {
@@ -3629,6 +3686,11 @@ impl<'a> WindowCx<'a> {
     /// [`Self::cancel_deferred_close`] to keep the window and cancel Quit.
     pub fn defer_close(&mut self) {
         self.core.deferred_close = true;
+    }
+
+    /// A tab is waiting for a save operation or a decision before closing.
+    pub fn close_deferred(&self) -> bool {
+        self.core.deferred_close
     }
 
     /// Decline the pending close once. A resident app can then stay

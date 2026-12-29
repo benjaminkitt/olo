@@ -40,6 +40,18 @@ mod wire {
 
 use wire::{olo_raise_group_manager_v1::OloRaiseGroupManagerV1, olo_raise_group_v1::OloRaiseGroupV1};
 
+#[allow(non_upper_case_globals, non_camel_case_types, unused_imports, dead_code, missing_docs, clippy::all)]
+mod style_wire {
+    use wayland_client::{self, protocol::*};
+    pub mod __interfaces {
+        use wayland_client::{backend as wayland_backend, protocol::__interfaces::*};
+        wayland_scanner::generate_interfaces!("../interface/protocols/olo-window-style-v1.xml");
+    }
+    use self::__interfaces::*;
+    wayland_scanner::generate_client_code!("../interface/protocols/olo-window-style-v1.xml");
+}
+use style_wire::olo_window_style_v1::OloWindowStyleV1;
+
 #[derive(Default)]
 struct Heard {
     /// Binds `olo_raise_group_manager_v1`, as Olo's kit does.
@@ -61,6 +73,7 @@ struct Heard {
     dialogs: Option<XdgWmDialogV1>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     manager: Option<OloRaiseGroupManagerV1>,
+    style: Option<OloWindowStyleV1>,
     synced: usize,
     /// Each surface made, by its number.
     surfaces: Vec<wl_surface::WlSurface>,
@@ -94,6 +107,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Heard {
                 "xdg_wm_base" => c.shell = Some(registry.bind(name, version.min(6), qh, ())),
                 "zxdg_decoration_manager_v1" => c.decorations = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_dialog_v1" => c.dialogs = Some(registry.bind(name, 1, qh, ())),
+                "olo_window_style_v1" => c.style = Some(registry.bind(name, 1, qh, ())),
                 "olo_raise_group_manager_v1" => {
                     c.offered = true;
                     if c.raises {
@@ -208,6 +222,7 @@ delegate_noop!(Heard: ignore XdgWmDialogV1);
 delegate_noop!(Heard: ignore XdgDialogV1);
 delegate_noop!(Heard: ignore OloRaiseGroupManagerV1);
 delegate_noop!(Heard: ignore OloRaiseGroupV1);
+delegate_noop!(Heard: ignore OloWindowStyleV1);
 
 /// One program: a Wayland connection, its surfaces and what it heard.
 struct Program {
@@ -233,6 +248,10 @@ impl Program {
     /// A program connected as `state` says, offered the raise-group
     /// global or not as `offered` says (and taking it when it is).
     fn connect_as(rig: &mut Rig, app_id: &'static str, state: ClientState, offered: bool) -> Self {
+        Self::connect_with_globals(rig, app_id, state, offered, offered)
+    }
+
+    fn connect_with_globals(rig: &mut Rig, app_id: &'static str, state: ClientState, offered: bool, style: bool) -> Self {
         let (server, peer) = UnixStream::pair().unwrap();
         let client = rig.state.display_handle.insert_client(server, std::sync::Arc::new(state)).unwrap().id();
         let connection = Connection::from_socket(peer).unwrap();
@@ -242,6 +261,7 @@ impl Program {
         program.sync(rig);
         program.sync(rig);
         assert_eq!(program.heard.offered, offered, "{app_id} was offered the raise-group global, or not, as it should be");
+        assert_eq!(program.heard.style.is_some(), style, "only a direct Olo or OTalk client can style its windows");
         assert!(program.heard.keyboard.is_some(), "the program has the seat's keyboard");
         program
     }
@@ -446,6 +466,48 @@ fn window(rig: &Rig, id: u64) -> crate::shell::WindowElement {
 /// so (`WindowElement::set_activate`).
 fn active(rig: &Rig, id: u64) -> bool {
     window(rig, id).decoration().focused
+}
+
+#[test]
+fn active_borders_follow_focus_and_stay_with_their_own_toplevel() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::active_borders_follow_focus_and_stay_with_their_own_toplevel", || {
+        let mut rig = Rig::start();
+        let host = ClientState::default();
+        host.direct_program("otalk");
+        let mut first = Program::connect_with_globals(&mut rig, "olo.otalk.rex", host, false, true);
+        let mut second = Program::connect(&mut rig, "olo.test.second", true);
+        let (one, two, other) = (first.open(&mut rig), first.open(&mut rig), second.open(&mut rig));
+        let style = first.heard.style.clone().unwrap();
+        let peer = second.heard.style.clone().unwrap();
+        let palette = crate::theme::palette();
+        let colors = |rig: &Rig, id| window(rig, id).decoration().frame_colors(&palette);
+        style.set_active_border(&first.heard.surfaces[0], 0x245ab0);
+        style.set_active_border(&first.heard.surfaces[1], 0xa04f27);
+        first.sync(&mut rig);
+        rig.request_ok(Request::Activate { id: other });
+        assert_eq!(colors(&rig, one), palette.frame_unfocused);
+        assert_eq!(colors(&rig, two), palette.frame_unfocused);
+        assert_eq!(colors(&rig, other), palette.frame_focused);
+        peer.set_active_border(&second.heard.surfaces[0], 0x207652);
+        second.sync(&mut rig);
+        assert_eq!(colors(&rig, other)[2], [0x20, 0x76, 0x52, 255]);
+
+        rig.request_ok(Request::Activate { id: one });
+        assert_eq!(colors(&rig, one)[2], [0x24, 0x5a, 0xb0, 255]);
+        assert_eq!(colors(&rig, one)[0], palette.frame_focused[0]);
+        assert_eq!(colors(&rig, other), palette.frame_unfocused);
+        rig.request_ok(Request::Minimize { id: one });
+        style.set_active_border(&first.heard.surfaces[0], 0x70208c);
+        first.sync(&mut rig);
+        rig.request_ok(Request::Activate { id: two });
+        assert_eq!(colors(&rig, two)[2], [0xa0, 0x4f, 0x27, 255]);
+        style.reset_active_border(&first.heard.surfaces[1]);
+        first.sync(&mut rig);
+        assert_eq!(colors(&rig, two), palette.frame_focused);
+        rig.request_ok(Request::Activate { id: one });
+        assert_eq!(colors(&rig, one)[2], [0x70, 0x20, 0x8c, 255]);
+        assert_eq!(colors(&rig, two), palette.frame_unfocused);
+    });
 }
 
 #[test]
@@ -1821,7 +1883,8 @@ fn a_window_away_as_it_draws_is_placed_where_it_will_show() {
         let dialog = notes.surface();
         let dialog_id = notes.begin_child(&mut rig, dialog, Some(away));
         notes.draw(&mut rig, dialog);
-        let away_from = |rig: &Rig| (rig.state.workspace_of(&window(rig, dialog_id)), window(rig, dialog_id).meta().minimized.get(), rig.state.space.element_location(&window(rig, dialog_id)).is_some());
+        let away_from =
+            |rig: &Rig| (rig.state.workspace_of(&window(rig, dialog_id)), window(rig, dialog_id).meta().minimized.get(), rig.state.space.element_location(&window(rig, dialog_id)).is_some());
         assert_eq!(away_from(&rig), (1, false, false), "the dialog stayed where its window isn't");
         rig.request_ok(Request::SwitchWorkspace { index: 1, output: Some(display.name()) });
         assert_eq!(top(&rig, 2), vec![dialog_id, away_id], "the dialog isn't over its window where it went");
@@ -1969,7 +2032,11 @@ fn a_window_moved_to_another_display_takes_its_alerts() {
         assert_eq!(frame(&rig, kept_id).loc, crate::layout::over_parent(folder_at, frame(&rig, kept_id).size), "the alert still where it was put isn't over its window");
         assert_eq!(frame(&rig, moved_id).loc, folder_at.loc + offset, "the alert the person moved didn't keep its place beside its window");
         let away = window(&rig, away_id);
-        assert_eq!((away.meta().minimized.get(), rig.state.display_of(&away).as_ref(), rig.state.workspace_of(&away)), (true, Some(&big), ws), "the minimized alert isn't minimized on the other display");
+        assert_eq!(
+            (away.meta().minimized.get(), rig.state.display_of(&away).as_ref(), rig.state.workspace_of(&away)),
+            (true, Some(&big), ws),
+            "the minimized alert isn't minimized on the other display"
+        );
         assert_eq!(focused(&rig), Some(kept_id), "the alert with the keyboard lost it");
     });
 }
@@ -2087,7 +2154,11 @@ fn a_dialog_minimized_before_it_drew_stays_minimized() {
         older.done();
         notes.sync(&mut rig);
         tick(&mut rig);
-        assert_eq!((minimized(&rig, front_dialog_id), focused(&rig), active(&rig, front_id)), ((true, false), Some(front_id), true), "a superseded act's minimized dialog over the window with the keyboard");
+        assert_eq!(
+            (minimized(&rig, front_dialog_id), focused(&rig), active(&rig, front_id)),
+            ((true, false), Some(front_id), true),
+            "a superseded act's minimized dialog over the window with the keyboard"
+        );
         assert!(!notes.entered(&mut rig).contains(&front_dialog), "a superseded act's minimized dialog was given the keyboard");
     });
 }
@@ -2636,32 +2707,36 @@ fn an_acts_new_folders_take_their_tabs_in_its_order() {
 /// before an act's new folder made while it was on its way back.
 #[test]
 fn a_window_coming_back_keeps_its_tab_before_an_acts_new_folder() {
-    crate::test_panels::isolated_with_env("input_handler::touch_input_tests::raise_group_tests::a_window_coming_back_keeps_its_tab_before_an_acts_new_folder", &[("WAYLAND_DISPLAY", "wayland-raise")], || {
-        let mut rig = Rig::start();
-        let mut before = Program::connect(&mut rig, "olo.test.tracker", true);
-        let x = before.surface();
-        let x_id = before.make(&mut rig, x);
-        // (A tab place past any given out here so far.)
-        window(&rig, x_id).meta().tab_order.set(1 << 40);
-        rig.state.save_layout();
-        before.quit(&mut rig);
-        rig.state.layout = crate::layout::load();
-        assert!(!rig.state.layout.is_empty(), "the window's place wasn't saved");
-        let mut tracker = Program::connect(&mut rig, "olo.test.tracker", true);
-        let (x, a) = (tracker.surface(), tracker.surface());
-        // The act made, then the window coming back put back, then the
-        // act's new folder. (Made first, the new folder would take the
-        // window's place: a returning window's title may change.)
-        let act = tracker.group();
-        tracker.sync(&mut rig);
-        let x_id = tracker.make(&mut rig, x);
-        tracker.add(&act, a, 0);
-        let a_id = tracker.make(&mut rig, a);
-        act.done();
-        tracker.sync(&mut rig);
-        tick(&mut rig);
-        assert_eq!(tabs(&rig, x_id), vec![x_id, a_id]);
-    });
+    crate::test_panels::isolated_with_env(
+        "input_handler::touch_input_tests::raise_group_tests::a_window_coming_back_keeps_its_tab_before_an_acts_new_folder",
+        &[("WAYLAND_DISPLAY", "wayland-raise")],
+        || {
+            let mut rig = Rig::start();
+            let mut before = Program::connect(&mut rig, "olo.test.tracker", true);
+            let x = before.surface();
+            let x_id = before.make(&mut rig, x);
+            // (A tab place past any given out here so far.)
+            window(&rig, x_id).meta().tab_order.set(1 << 40);
+            rig.state.save_layout();
+            before.quit(&mut rig);
+            rig.state.layout = crate::layout::load();
+            assert!(!rig.state.layout.is_empty(), "the window's place wasn't saved");
+            let mut tracker = Program::connect(&mut rig, "olo.test.tracker", true);
+            let (x, a) = (tracker.surface(), tracker.surface());
+            // The act made, then the window coming back put back, then the
+            // act's new folder. (Made first, the new folder would take the
+            // window's place: a returning window's title may change.)
+            let act = tracker.group();
+            tracker.sync(&mut rig);
+            let x_id = tracker.make(&mut rig, x);
+            tracker.add(&act, a, 0);
+            let a_id = tracker.make(&mut rig, a);
+            act.done();
+            tracker.sync(&mut rig);
+            tick(&mut rig);
+            assert_eq!(tabs(&rig, x_id), vec![x_id, a_id]);
+        },
+    );
 }
 
 /// A superseded act's alert placed directly over its folder, behind the
@@ -2972,12 +3047,16 @@ fn a_superseded_acts_new_folders_take_their_tabs_in_its_order(a_first: bool) {
 
 #[test]
 fn a_superseded_acts_new_folders_take_their_tabs_in_its_order_a_first() {
-    isolated("input_handler::touch_input_tests::raise_group_tests::a_superseded_acts_new_folders_take_their_tabs_in_its_order_a_first", || a_superseded_acts_new_folders_take_their_tabs_in_its_order(true));
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_superseded_acts_new_folders_take_their_tabs_in_its_order_a_first", || {
+        a_superseded_acts_new_folders_take_their_tabs_in_its_order(true)
+    });
 }
 
 #[test]
 fn a_superseded_acts_new_folders_take_their_tabs_in_its_order_b_first() {
-    isolated("input_handler::touch_input_tests::raise_group_tests::a_superseded_acts_new_folders_take_their_tabs_in_its_order_b_first", || a_superseded_acts_new_folders_take_their_tabs_in_its_order(false));
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_superseded_acts_new_folders_take_their_tabs_in_its_order_b_first", || {
+        a_superseded_acts_new_folders_take_their_tabs_in_its_order(false)
+    });
 }
 
 /// A dialog held for its window, made larger by a subsurface drawing on
@@ -3133,12 +3212,16 @@ fn a_group_keeps_showing_its_front_while_a_tab_come_forward_waits(close_x: bool)
 
 #[test]
 fn a_group_keeps_showing_its_front_while_a_tab_come_forward_waits_x_kept() {
-    isolated("input_handler::touch_input_tests::raise_group_tests::a_group_keeps_showing_its_front_while_a_tab_come_forward_waits_x_kept", || a_group_keeps_showing_its_front_while_a_tab_come_forward_waits(false));
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_group_keeps_showing_its_front_while_a_tab_come_forward_waits_x_kept", || {
+        a_group_keeps_showing_its_front_while_a_tab_come_forward_waits(false)
+    });
 }
 
 #[test]
 fn a_group_keeps_showing_its_front_while_a_tab_come_forward_waits_x_closed() {
-    isolated("input_handler::touch_input_tests::raise_group_tests::a_group_keeps_showing_its_front_while_a_tab_come_forward_waits_x_closed", || a_group_keeps_showing_its_front_while_a_tab_come_forward_waits(true));
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_group_keeps_showing_its_front_while_a_tab_come_forward_waits_x_closed", || {
+        a_group_keeps_showing_its_front_while_a_tab_come_forward_waits(true)
+    });
 }
 
 /// A tab that was its group's front, back in front after it was away
@@ -3467,17 +3550,23 @@ fn a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group(unmaps: Unma
 
 #[test]
 fn a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group_front() {
-    isolated("input_handler::touch_input_tests::raise_group_tests::a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group_front", || a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group(Unmaps::Front));
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group_front", || {
+        a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group(Unmaps::Front)
+    });
 }
 
 #[test]
 fn a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group_front_alone() {
-    isolated("input_handler::touch_input_tests::raise_group_tests::a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group_front_alone", || a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group(Unmaps::FrontAlone));
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group_front_alone", || {
+        a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group(Unmaps::FrontAlone)
+    });
 }
 
 #[test]
 fn a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group_waiting() {
-    isolated("input_handler::touch_input_tests::raise_group_tests::a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group_waiting", || a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group(Unmaps::Waiting));
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group_waiting", || {
+        a_window_unmapped_with_its_toplevel_kept_isnt_shown_by_its_group(Unmaps::Waiting)
+    });
 }
 
 /// A wait to show begun by a paint, before the turn of the loop that
@@ -3572,7 +3661,11 @@ fn held_dialogs_get_the_keyboard_once_as_they_come_up() {
             tick(&mut rig);
             let order = if late_drawn_first { "the later made drawn first" } else { "the earlier made drawn first" };
             assert_eq!((front(&rig)[0], focused(&rig), active(&rig, other_id)), (other_id, Some(other_id), true), "{order}: the window given the keyboard lost it");
-            assert_eq!([place(&rig, last_id) + 1, place(&rig, first_id) + 1], [place(&rig, first_id), place(&rig, w_id)], "{order}: the dialogs aren't directly over their window in the order they drew");
+            assert_eq!(
+                [place(&rig, last_id) + 1, place(&rig, first_id) + 1],
+                [place(&rig, first_id), place(&rig, w_id)],
+                "{order}: the dialogs aren't directly over their window in the order they drew"
+            );
             assert_eq!((active(&rig, first_id), active(&rig, last_id), notes.entered(&mut rig)), (false, false, vec![]), "{order}: a dialog had the keyboard or looked as if it had");
         }
         // Its window given the keyboard back while it waited.
@@ -3587,7 +3680,11 @@ fn held_dialogs_get_the_keyboard_once_as_they_come_up() {
         notes.entered(&mut rig);
         notes.draw(&mut rig, back);
         tick(&mut rig);
-        assert_eq!((front(&rig)[0], focused(&rig), notes.entered(&mut rig)), (back_dialog_id, Some(back_dialog_id), vec![back_dialog]), "its window with the keyboard, the dialog didn't come up with it");
+        assert_eq!(
+            (front(&rig)[0], focused(&rig), notes.entered(&mut rig)),
+            (back_dialog_id, Some(back_dialog_id), vec![back_dialog]),
+            "its window with the keyboard, the dialog didn't come up with it"
+        );
         // A dialog over a held dialog, both held for their window: with
         // the window given the keyboard back, the one in front comes up
         // with it, the keyboard going once, to it; with another window
@@ -3611,8 +3708,16 @@ fn held_dialogs_get_the_keyboard_once_as_they_come_up() {
             tick(&mut rig);
             let chain = [place(&rig, u_id), place(&rig, d_id), place(&rig, p_id)];
             if other_keeps {
-                assert_eq!((front(&rig)[0], focused(&rig), [chain[0] + 1, chain[1] + 1]), (other_id, Some(other_id), [chain[1], chain[2]]), "with another window keeping the keyboard, the chain isn't directly over its window under that window");
-                assert_eq!((active(&rig, u_id), active(&rig, d_id), notes.entered(&mut rig)), (false, false, vec![]), "with another window keeping the keyboard, a dialog of the chain had it or looked as if it had");
+                assert_eq!(
+                    (front(&rig)[0], focused(&rig), [chain[0] + 1, chain[1] + 1]),
+                    (other_id, Some(other_id), [chain[1], chain[2]]),
+                    "with another window keeping the keyboard, the chain isn't directly over its window under that window"
+                );
+                assert_eq!(
+                    (active(&rig, u_id), active(&rig, d_id), notes.entered(&mut rig)),
+                    (false, false, vec![]),
+                    "with another window keeping the keyboard, a dialog of the chain had it or looked as if it had"
+                );
             } else {
                 assert_eq!((chain, focused(&rig)), ([0, 1, 2], Some(u_id)), "the dialog over a held dialog didn't come up in front with the keyboard");
                 assert_eq!((active(&rig, u_id), active(&rig, d_id), notes.entered(&mut rig)), (true, false, vec![u]), "the keyboard didn't go once, to the dialog in front");
@@ -3630,7 +3735,11 @@ fn held_dialogs_get_the_keyboard_once_as_they_come_up() {
         notes.entered(&mut rig);
         notes.reparent(&mut rig, moved, Some(given));
         tick(&mut rig);
-        assert_eq!((front(&rig)[0], focused(&rig), notes.entered(&mut rig)), (moved_id, Some(moved_id), vec![moved]), "given a window with the keyboard for its parent, the dialog didn't come up with it");
+        assert_eq!(
+            (front(&rig)[0], focused(&rig), notes.entered(&mut rig)),
+            (moved_id, Some(moved_id), vec![moved]),
+            "given a window with the keyboard for its parent, the dialog didn't come up with it"
+        );
     });
 }
 

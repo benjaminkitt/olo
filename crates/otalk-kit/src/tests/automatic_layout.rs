@@ -14,6 +14,8 @@ mod form_stops;
 mod item_list;
 #[path = "automatic_layout/list_navigation.rs"]
 mod list_navigation;
+#[path = "automatic_layout/models.rs"]
+mod models;
 #[path = "automatic_layout/toggle_matrix.rs"]
 mod toggle_matrix;
 #[path = "automatic_layout/toolbar.rs"]
@@ -2321,7 +2323,7 @@ const COMPONENTS: &str = r#"app Components {
             PaintCanvas("brush/5", change: s => label=s)
             TerminalTool("devices")
             TerminalTool("quick-apply", data: to_text(label), name: "Apply")
-            TerminalLayout(navigation: "sessions", setup: "welcome", resume: "welcome", change: s => label=s) {
+            TerminalLayout(navigation: "sessions", setup: "welcome", resume: "welcome", session_color: "", change: s => label=s) {
                 Navigator(mode: "sessions") {
                     NavigationItem("Sessions", key: "sessions", icon: "terminal") { HostTree(preview_rows: 2); NavigationAction("Add Host…", command: "app.add_host") }
                     NavigationItem("Activity", key: "activity", icon: "pulse") { ActivityList(preview_rows: 4, minimap: true) }
@@ -2448,6 +2450,7 @@ fn the_native_gallery_exercises_every_registered_control_argument_and_choice() {
         (PORTIONS, "Portions"),
         (ARCADE, "Coin"),
         (COMPONENTS, "Heading"),
+        (models::SERVICES, "Native controls"),
         (MANIFEST, "Totals"),
         (small_dashboard.as_str(), "Totals"),
         (large_dashboard.as_str(), "Totals"),
@@ -2475,6 +2478,7 @@ fn the_native_gallery_exercises_every_registered_control_argument_and_choice() {
         }
         w.close();
     }
+    models::documents(&mut seen);
     let gaps = expected().difference(&seen).cloned().collect::<Vec<_>>();
     assert!(gaps.is_empty(), "Add native gallery examples for {}", gaps.join(", "));
 }

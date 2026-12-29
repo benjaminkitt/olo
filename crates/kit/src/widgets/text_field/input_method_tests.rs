@@ -595,3 +595,36 @@ fn what_an_input_method_composes_over_a_selection_undoes_in_one_step() {
     }
     window.close();
 }
+
+#[test]
+fn multiline_highlighting_follows_input_and_excludes_composition() {
+    use std::{
+        rc::Rc,
+        sync::{Arc, Mutex},
+    };
+    let _lint = crate::lint::Lint::new();
+    let seen = Arc::new(Mutex::new(String::new()));
+    let observed = seen.clone();
+    let window = crate::open_window(crate::WindowOptions::new("Query", 220., 100.), move |cx| {
+        let field = text_field(cx, |f| f.multiline(false).with_text("SELECT '東京'\n"));
+        field.update(cx, |f, cx| {
+            f.set_colors(
+                Some(Rc::new(move |text, p| {
+                    *observed.lock().unwrap() = text.to_owned();
+                    vec![(0..6, crate::style::c(p.navigation_base))]
+                })),
+                cx,
+            )
+        });
+        field.focus(cx);
+        Form { field, changes: 0 }
+    });
+    let deadline = Instant::now() + crate::lint::DRAWN_GUARD;
+    crate::lint::settle(&window);
+    assert_eq!(*seen.lock().unwrap(), "SELECT '東京'\n");
+    on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Mark("仮".into())));
+    assert_eq!(*seen.lock().unwrap(), "SELECT '東京'\n");
+    on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert("FROM towns".into())));
+    assert_eq!(*seen.lock().unwrap(), "SELECT '東京'\nFROM towns");
+    window.close();
+}

@@ -10,6 +10,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use olo_kit::{RenderImage, pictures};
 use serde::{Deserialize, Serialize};
 
+use super::{layers::Properties, selection::Selection};
+
 pub type Pixel = [u8; 4];
 pub const CLEAR: Pixel = [0; 4];
 pub const SIDE: usize = 64;
@@ -33,6 +35,13 @@ impl Area {
         Self { first: Dot(x.min(u), y.min(v)), last: Dot(x.max(u), y.max(v)) }
     }
 
+    pub fn width(self) -> usize {
+        self.last.0 - self.first.0 + 1
+    }
+    pub fn height(self) -> usize {
+        self.last.1 - self.first.1 + 1
+    }
+
     pub fn contains(self, Dot(x, y): Dot) -> bool {
         (self.first.0..=self.last.0).contains(&x) && (self.first.1..=self.last.1).contains(&y)
     }
@@ -48,21 +57,49 @@ pub enum Tool {
     Fill,
     Pick,
     Select,
+    Move,
+    Ellipse,
+    Lasso,
+    Wand,
+    Color,
+    Gradient,
+    Airbrush,
+    Clone,
+    Smudge,
+    Text,
+    Pan,
 }
 
 impl Tool {
+    pub const ALL: [(Self, &'static str, &'static str, &'static str); 19] = [
+        (Self::Brush, "brush", "Brush", "b"),
+        (Self::Pixel, "pixel", "Pencil", "p"),
+        (Self::Line, "line", "Line", "l"),
+        (Self::Box, "box", "Rectangle", "r"),
+        (Self::Erase, "erase", "Eraser", "e"),
+        (Self::Fill, "fill", "Fill", "f"),
+        (Self::Pick, "pick", "Pick color", "i"),
+        (Self::Select, "select", "Select", "s"),
+        (Self::Move, "move", "Move", "m"),
+        (Self::Ellipse, "ellipse", "Ellipse", "o"),
+        (Self::Lasso, "lasso", "Lasso", "a"),
+        (Self::Wand, "wand", "Magic wand", "w"),
+        (Self::Color, "color", "Select by color", "c"),
+        (Self::Gradient, "gradient", "Gradient", "g"),
+        (Self::Airbrush, "airbrush", "Airbrush", "j"),
+        (Self::Clone, "clone", "Clone stamp", "k"),
+        (Self::Smudge, "smudge", "Smudge", "u"),
+        (Self::Text, "text", "Text", "t"),
+        (Self::Pan, "pan", "Pan", "h"),
+    ];
     pub fn parse(name: &str) -> Option<Self> {
-        Some(match name {
-            "brush" => Self::Brush,
-            "pixel" => Self::Pixel,
-            "line" => Self::Line,
-            "box" => Self::Box,
-            "erase" => Self::Erase,
-            "fill" => Self::Fill,
-            "pick" => Self::Pick,
-            "select" => Self::Select,
-            _ => return None,
-        })
+        Self::ALL.iter().find(|a| a.1 == name).map(|a| a.0)
+    }
+    pub fn label(self) -> &'static str {
+        Self::ALL.iter().find(|a| a.0 == self).unwrap().2
+    }
+    pub fn selection(self) -> bool {
+        matches!(self, Self::Select | Self::Ellipse | Self::Lasso | Self::Wand | Self::Color)
     }
 }
 
@@ -87,7 +124,7 @@ impl Clone for Tile {
 }
 
 impl Tile {
-    fn new(pixels: Vec<Pixel>) -> Self {
+    pub fn new(pixels: Vec<Pixel>) -> Self {
         Self { pixels, image: OnceLock::new(), text: OnceLock::new() }
     }
 
@@ -142,12 +179,13 @@ pub struct Layer {
     pub visible: bool,
     pub opacity: u8,
     pub tiles: Vec<Arc<Tile>>,
+    pub mask: Option<Vec<Arc<Tile>>>,
+    pub props: Properties,
 }
 
 impl Layer {
-    fn solid(number: u32, count: usize, pixel: Pixel) -> Self {
-        let block = Arc::new(Tile::new(vec![pixel; SIDE * SIDE]));
-        Self { number, label: String::new(), visible: true, opacity: 100, tiles: vec![block; count] }
+    pub fn solid(number: u32, count: usize, pixel: Pixel) -> Self {
+        Self { number, label: String::new(), visible: true, opacity: 100, tiles: Self::blank_plane(count, pixel), mask: None, props: Properties::default() }
     }
 
     pub fn valid_label(text: &str) -> bool {
@@ -164,8 +202,20 @@ impl Layer {
         }
     }
 
-    pub fn pixel(&self, cols: usize, Dot(x, y): Dot) -> Pixel {
-        self.tiles[(y / SIDE) * cols + x / SIDE].pixels[(y % SIDE) * SIDE + x % SIDE]
+    pub fn pixel(&self, cols: usize, p: Dot) -> Pixel {
+        Self::read(&self.tiles, cols, p)
+    }
+
+    pub fn write(tiles: &mut [Arc<Tile>], cols: usize, Dot(x, y): Dot, ink: Pixel) {
+        let tile = &mut tiles[(y / SIDE) * cols + x / SIDE];
+        let offset = (y % SIDE) * SIDE + x % SIDE;
+        if tile.pixels[offset] != ink {
+            Arc::make_mut(tile).edit()[offset] = ink;
+        }
+    }
+
+    pub fn read(tiles: &[Arc<Tile>], cols: usize, Dot(x, y): Dot) -> Pixel {
+        tiles[(y / SIDE) * cols + x / SIDE].pixels[(y % SIDE) * SIDE + x % SIDE]
     }
 
     pub fn from_pixels(width: usize, height: usize, rgba: &[Pixel]) -> Self {
@@ -206,6 +256,8 @@ pub struct Document {
     pub height: usize,
     pub layers: Vec<Layer>,
     pub active: usize,
+    pub selection: Option<Selection>,
+    pub composite: super::compositor::Composite,
 }
 
 impl Document {
@@ -217,7 +269,7 @@ impl Document {
         assert!(Self::fits(width, height, 2));
         let count = width.div_ceil(SIDE) * height.div_ceil(SIDE);
         let layers = vec![Layer::solid(0, count, [255; 4]), Layer::solid(1, count, CLEAR)];
-        Self { width, height, layers, active: 1 }
+        Self { width, height, layers, active: 1, selection: None, composite: Default::default() }
     }
 
     pub fn cols(&self) -> usize {
@@ -228,27 +280,40 @@ impl Document {
         Area { first: Dot(0, 0), last: Dot(self.width - 1, self.height - 1) }
     }
 
+    pub fn bounds(&self) -> Area {
+        self.selection.as_ref().map_or_else(|| self.area(), |s| s.area)
+    }
+    pub fn selected(&self, point: Dot) -> bool {
+        self.selection.as_ref().is_none_or(|s| s.contains(point))
+    }
+
     pub fn current(&self) -> &Layer {
         &self.layers[self.active]
     }
 
     pub fn prepare_tiles(&self, stop: &AtomicBool) -> Result<(), String> {
         for layer in &self.layers {
-            for tile in &layer.tiles {
+            for tile in layer.tiles.iter().chain(layer.mask.iter().flatten()) {
                 check(stop)?;
                 tile.image();
                 tile.text();
+            }
+        }
+        if self.composite_needed() {
+            for id in 0..self.current().tiles.len() {
+                check(stop)?;
+                self.composite_tile(id);
             }
         }
         Ok(())
     }
 
     pub fn can_add(&self) -> bool {
-        Self::fits(self.width, self.height, self.layers.len() + 1)
+        self.layers.len() < 16 && self.room_for(1)
     }
 
     pub fn add(&mut self, duplicate: bool) {
-        if !self.can_add() {
+        if !self.can_add() || (duplicate && self.current().mask.is_some() && !self.room_for(2)) {
             return;
         }
         let number = (1..).find(|n| !self.layers.iter().any(|layer| layer.number == *n)).unwrap();
@@ -258,26 +323,25 @@ impl Document {
     }
 
     pub fn sample(&self, at: Dot) -> Pixel {
-        let mut below = CLEAR;
         let cols = self.cols();
-        for layer in self.layers.iter().filter(|l| l.visible && l.opacity > 0) {
-            let top = layer.pixel(cols, at);
-            let a = (u32::from(top[3]) * u32::from(layer.opacity) + 50) / 100;
-            if a == 0 {
-                continue;
+        self.layers.iter().fold(CLEAR, |below, layer| layer.composited(cols, at, below))
+    }
+
+    fn span(&mut self, cols: usize, y: usize, left: usize, right: usize, ink: Pixel) {
+        let props = &self.current().props;
+        if !props.lock_alpha && !props.edit_mask && self.selection.as_ref().is_none_or(Selection::rectangular) {
+            self.layers[self.active].span(cols, y, left, right, ink);
+        } else {
+            for x in left..=right {
+                if self.selected(Dot(x, y)) {
+                    self.layers[self.active].put(cols, Dot(x, y), ink);
+                }
             }
-            let b = u32::from(below[3]) * (255 - a);
-            let alpha = a * 255 + b;
-            for c in 0..3 {
-                below[c] = ((u32::from(top[c]) * a * 255 + u32::from(below[c]) * b + alpha / 2) / alpha) as u8;
-            }
-            below[3] = ((alpha + 127) / 255) as u8;
         }
-        below
     }
 
     pub fn stroke(&mut self, a: Dot, b: Dot, nib: Nib) {
-        if !self.current().visible {
+        if !self.current().editable() {
             return;
         }
         if nib.tool == Tool::Box {
@@ -318,7 +382,7 @@ impl Document {
             }
         }
         for (offset, (left, right)) in spans.into_iter().enumerate() {
-            self.layers[self.active].span(cols, low + offset, left.max(nib.clip.first.0), right.min(nib.clip.last.0), ink);
+            self.span(cols, low + offset, left.max(nib.clip.first.0), right.min(nib.clip.last.0), ink);
         }
     }
 
@@ -326,51 +390,45 @@ impl Document {
         let cols = self.cols();
         for y in area.first.1..=area.last.1 {
             check(stop)?;
-            self.layers[self.active].span(cols, y, area.first.0, area.last.0, CLEAR);
+            self.span(cols, y, area.first.0, area.last.0, CLEAR);
         }
         Ok(())
     }
 
-    // A pixel changes colour before it enters the queue, so no pixel
-    // can enter twice, even when the fill surrounds an island.
     pub fn fill(&mut self, at: Dot, nib: Nib, stop: &AtomicBool) -> Result<(), String> {
-        let cols = self.cols();
-        let layer = &mut self.layers[self.active];
-        let old = layer.pixel(cols, at);
-        if !layer.visible || old == nib.ink || !nib.clip.contains(at) {
+        if !self.current().editable() || !self.selected(at) || !nib.clip.contains(at) {
             return Ok(());
         }
-        let mut queue = Vec::new();
-        let visit = |q: &mut Vec<(u16, u16)>, x, y| {
-            q.push((x as u16, y as u16));
-        };
-        visit(&mut queue, at.0, at.1);
-        layer.span(cols, at.1, at.0, at.0, nib.ink);
-        let mut processed = 0usize;
-        while let Some((x, y)) = queue.pop() {
-            if processed.is_multiple_of(4096) {
-                check(stop)?;
-            }
-            processed += 1;
-            let (x, y) = (usize::from(x), usize::from(y));
-            for p in [Dot(x.wrapping_sub(1), y), Dot(x + 1, y), Dot(x, y.wrapping_sub(1)), Dot(x, y + 1)] {
-                if nib.clip.contains(p) && layer.pixel(cols, p) == old {
-                    layer.span(cols, p.1, p.0, p.0, nib.ink);
-                    visit(&mut queue, p.0, p.1);
-                }
-            }
+        let cols = self.cols();
+        let mut view = self.clone();
+        if view.selection.is_none() {
+            view.selection = Some(nib.clip.into());
         }
+        let Some(region) = Selection::color(&view, at, 0, true, true, stop)? else {
+            return Ok(());
+        };
+        let old = self.selection.replace(region);
+        let area = self.bounds();
+        for y in area.first.1..=area.last.1 {
+            check(stop)?;
+            self.span(cols, y, area.first.0, area.last.0, nib.ink);
+        }
+        self.selection = old;
         Ok(())
     }
 
     // Bound retained history by the tiles a revision keeps alive, even
     // when a whole layer is removed or a region is filled at once.
-    fn difference(&self, other: &Self) -> usize {
+    pub(super) fn difference(&self, other: &Self) -> usize {
         self.layers
             .iter()
-            .map(|layer| match other.layers.iter().find(|l| l.number == layer.number) {
-                None => layer.tiles.len(),
-                Some(l) => layer.tiles.iter().zip(&l.tiles).filter(|(a, b)| !Arc::ptr_eq(a, b)).count(),
+            .map(|layer| {
+                let next = other.layers.iter().find(|l| l.number == layer.number);
+                let changed = |tiles: &[Arc<Tile>], others: Option<&[Arc<Tile>]>| {
+                    let others = others.unwrap_or_default();
+                    tiles.iter().enumerate().filter(|(i, tile)| others.get(*i).is_none_or(|b| !Arc::ptr_eq(tile, b))).count()
+                };
+                changed(&layer.tiles, next.map(|l| l.tiles.as_slice())) + changed(layer.mask.as_deref().unwrap_or_default(), next.and_then(|l| l.mask.as_deref()))
             })
             .sum()
     }
@@ -380,19 +438,20 @@ pub fn check(stop: &AtomicBool) -> Result<(), String> {
     if stop.load(Ordering::Relaxed) { Err(CANCELLED.to_owned()) } else { Ok(()) }
 }
 
-struct Step {
-    document: Document,
-    revision: u64,
-    cost: usize,
+pub(super) struct Step {
+    pub(super) name: String,
+    pub(super) document: Document,
+    pub(super) revision: u64,
+    pub(super) cost: usize,
 }
 
 #[derive(Default)]
 pub struct History {
-    undo: Vec<Step>,
-    redo: Vec<Step>,
-    revision: u64,
-    seq: u64,
-    saved: Option<u64>,
+    pub(super) undo: Vec<Step>,
+    pub(super) redo: Vec<Step>,
+    pub(super) revision: u64,
+    pub(super) seq: u64,
+    pub(super) saved: Option<u64>,
 }
 
 impl History {
@@ -413,13 +472,18 @@ impl History {
         self.saved = Some(self.revision);
     }
 
-    pub fn record(&mut self, old: Document, current: &Document) {
+    pub fn record(&mut self, mut old: Document, current: &Document, name: &'static str) {
         let cost = old.difference(current).max(current.difference(&old));
-        if cost == 0 && old.layers.iter().zip(&current.layers).all(|(a, b)| (a.number, &a.label, a.visible, a.opacity) == (b.number, &b.label, b.visible, b.opacity)) {
+        if cost == 0
+            && old.width == current.width
+            && old.height == current.height
+            && old.layers.iter().zip(&current.layers).all(|(a, b)| (a.number, &a.label, a.visible, a.opacity, &a.props) == (b.number, &b.label, b.visible, b.opacity, &b.props))
+        {
             return;
         }
+        old.composite = Default::default();
         self.redo.clear();
-        self.undo.push(Step { document: old, revision: self.revision, cost });
+        self.undo.push(Step { name: name.to_owned(), document: old, revision: self.revision, cost });
         while self.undo.len() > 80 || self.undo.iter().map(|s| s.cost).sum::<usize>() > MAX_TILES {
             self.undo.remove(0);
         }
@@ -427,11 +491,43 @@ impl History {
         self.revision = self.seq;
     }
 
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn position(&self) -> usize {
+        self.undo.len()
+    }
+    pub fn len(&self) -> usize {
+        self.undo.len() + 1 + self.redo.len()
+    }
+    pub fn entry<'a>(&'a self, current: &'a Document, i: usize) -> Option<(&'a str, &'a Document, u64)> {
+        let (doc, version) = if i < self.position() {
+            let s = self.undo.get(i)?;
+            (&s.document, s.revision)
+        } else if i == self.position() {
+            (current, self.revision)
+        } else {
+            let s = self.redo.iter().rev().nth(i - self.position() - 1)?;
+            (&s.document, s.revision)
+        };
+        // A bounded history may have dropped the original painting,
+        // including when only the nearest steps fit in an upgrade.
+        let name = if i == 0 {
+            if version == 0 { "Original" } else { "Earlier" }
+        } else if i <= self.position() {
+            self.undo[i - 1].name.as_str()
+        } else {
+            self.redo.iter().rev().nth(i - self.position() - 1)?.name.as_str()
+        };
+        Some((name, doc, version))
+    }
+
     pub fn step(&mut self, current: &mut Document, forward: bool) {
         let (from, to) = if forward { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
         if let Some(mut step) = from.pop() {
             std::mem::swap(&mut step.document, current);
             std::mem::swap(&mut step.revision, &mut self.revision);
+            step.document.composite = Default::default();
             to.push(step);
         }
     }

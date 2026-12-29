@@ -1,0 +1,20 @@
+{
+  "bar-top.label": "Barre de session en haut",
+  "display.name": "Bureau à distance",
+  "resolution-label.content.case.0": "Prochaine connexion",
+  "resolution-label.content.case.1": "Résolution",
+  "resolution.name": "Résolution",
+  "resolution.options.0": "1280 × 800",
+  "resolution.options.1": "1600 × 900",
+  "resolution.options.2": "1920 × 1080",
+  "scale.name": "Échelle",
+  "scale.options.0": "Ajuster à la fenêtre",
+  "scale.options.1": "Taille réelle",
+  "session-menu.label": "Session",
+  "show-size.label": "Afficher la taille du bureau",
+  "show-tips.label": "Afficher les conseils de connexion",
+  "size-label.content.case.0": "Suivante",
+  "size-label.content.case.1": "Taille",
+  "view-only.label": "Affichage seul",
+  "viewer-mode.label": "Vue compacte"
+}

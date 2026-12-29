@@ -154,7 +154,7 @@ impl Registry {
             Ok(candidate) => {
                 let phases: &[Phase] = if editor.is_err() {
                     &[Phase::Ready, Phase::Cancelled]
-                } else if immediate && COORDINATOR.get().is_some() {
+                } else if immediate && self.coordinator().is_some() {
                     &[Phase::Ready, Phase::Waiting]
                 } else {
                     &[Phase::Ready]
@@ -323,7 +323,7 @@ impl Registry {
     /// The guard runs under the registry lock before publishing the receipt.
     /// It must not take that lock again or wait for the windows.
     pub fn commit_checked(&self, candidate: &Candidate, current: &LiveInputs, guard: impl FnOnce() -> Result<()>) -> Result<Receipt> {
-        let Some(coordinate) = COORDINATOR.get() else { return self.decide(candidate, current, guard) };
+        let Some(coordinate) = self.coordinator() else { return self.decide(candidate, current, guard) };
         self.waiting(candidate)?;
         let finish = match coordinate(&self.root, candidate) {
             Ok(finish) => finish,

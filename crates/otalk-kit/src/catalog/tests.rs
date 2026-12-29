@@ -1,5 +1,6 @@
 use super::*;
 use crate::controls::Props as _;
+use crate::controls::platform::rex_tools::tool_name;
 use otalk_lang::{Inputs, compile};
 use otalk_runtime::Runtime;
 use serde_json::json;
@@ -301,8 +302,7 @@ fn german_rex_migration_offers_the_matching_recovery_on_the_same_workspace() -> 
         let shortcuts = view.walk().find(|n| n.key == "migration-shortcuts");
         assert_eq!(shortcuts.is_some(), review, "{status}");
         if let Some(button) = shortcuts {
-            assert_eq!(button.kind, "TerminalTool");
-            assert_eq!(button.string("sheet"), "shortcuts");
+            assert_eq!(tool_name(button), Some("shortcuts"));
             assert_eq!(button.string("name"), "Tastenkürzel …");
             assert!(button.callbacks.is_empty() && button.string("data").is_empty());
         }
@@ -313,8 +313,9 @@ fn german_rex_migration_offers_the_matching_recovery_on_the_same_workspace() -> 
                 "loaded" => "migration-return",
                 _ => "migration-reload",
             };
-            let tool = view.walk().find(|n| n.kind == "TerminalTool" && n.key.starts_with("migration-")).unwrap();
+            let tool = view.walk().find(|n| n.key.starts_with("migration-") && tool_name(n).is_some()).unwrap();
             assert_eq!(tool.key, first, "{status}");
+            assert_eq!(tool_name(tool), Some(if first == "migration-shortcuts" { "shortcuts" } else { first }));
             assert!(!tool.flag("disabled"));
         }
         if status == "problems" {
@@ -322,8 +323,8 @@ fn german_rex_migration_offers_the_matching_recovery_on_the_same_workspace() -> 
             let mut wide = vm.render(840., 560.)?;
             words.translate(&mut wide, vm.program());
             assert!(wide.walk().find(|n| n.key == "migration-status").unwrap().text().contains("„Nächstes Problem“"));
-            let tools: Vec<_> = wide.walk().filter(|n| n.kind == "TerminalTool" && n.key.starts_with("migration-")).map(|n| n.key.as_str()).collect();
-            assert_eq!(tools, ["migration-return", "migration-shortcuts", "migration-dismiss", "migration-reload"]);
+            let tools: Vec<_> = wide.walk().filter(|n| n.key.starts_with("migration-")).filter_map(tool_name).collect();
+            assert_eq!(tools, ["migration-return", "shortcuts", "migration-dismiss", "migration-reload"]);
             // The next callback must come from the most recent render.
             view = wide;
         }
@@ -370,8 +371,12 @@ fn german_rex_setup_and_host_guidance_follow_the_current_page() -> Result<()> {
     assert_eq!(access.walk().find(|n| n.key == "access-host").unwrap().text(), "Ausgewählter Host");
     let sharing = access.walk().find(|n| n.key == "access-sharing").unwrap().text();
     assert!(sharing.contains("„Bildschirm teilen“") && sharing.contains("„Teilen“ oder „Abbrechen“"), "{sharing}");
-    let sheets = access.walk().filter(|n| n.kind == "TerminalTool").map(|n| n.string("sheet")).collect::<Vec<_>>();
-    assert_eq!(sheets, ["host-grants", "host-access", "host-sound", "host-notifications"]);
+    let sheets = access.walk().filter_map(tool_name).collect::<Vec<_>>();
+    assert_eq!(sheets, ["host-remote-access", "host-grants", "host-access", "host-sound", "host-notifications"]);
+    test_language::in_language("de", || {
+        let labels = access.walk().filter_map(crate::controls::platform::rex_tools::sheet).map(|sheet| olo_kit::words::tr(sheet.title())).collect::<Vec<_>>();
+        assert_eq!(labels, ["Fernzugriff …", "Host-Berechtigungen …", "Gerätezugriff …", "Toneinstellungen …", "Benachrichtigungen…"]);
+    });
     Ok(())
 }
 
@@ -811,21 +816,34 @@ fn a_publisher_does_not_translate_a_layer_using_the_same_pattern() -> Result<()>
     base.files.insert("app.otalk".into(), app.into_bytes());
     base.files.insert("catalogs/en.json".into(), br#"{"time.content":"{n} min"}"#.to_vec());
     base.files.insert("catalogs/de.json".into(), br#"{"time.content":"{n} Min."}"#.to_vec());
-    let mut draft = registry.propose(base)?;
-    draft.put(Layer::parse(
-        r#"// @layer {"app":"counter","id":"extra","name":"Extra row","origin":"local","version":1,"host":[1,1],"base":[1,1]}
+    let mut draft = registry.propose(base.clone())?;
+    const EXTRA: &str = r#"// @layer {"app":"counter","id":"extra","name":"Extra row","origin":"local","version":1,"host":[1,1],"base":[1,1]}
 // @after buttons
 Text("{2} min", id: "time-{2}")
-"#,
-    )?)?;
+"#;
+    draft.put(Layer::parse(EXTRA)?)?;
     let live = registry.activate(&draft, "person", |e| Ok(Proof::new(&e.compile(&[])?)))?;
-    let mut words = Catalog::load(dir.path(), "counter", &live.revision, "de")?;
+    let mut words = Catalog::load(dir.path(), "counter", &live.revision, "de", None)?;
     let mut vm = Runtime::new(Arc::new(draft.effective()?.compile(&[])?)).unwrap();
     vm.open().unwrap();
     let mut view = vm.render(500., 400.).unwrap();
     words.translate(&mut view, vm.program());
     assert_eq!(view.walk().find(|n| n.key == "time-1").unwrap().text(), "1 Min.");
     assert_eq!(view.walk().find(|n| n.key == "time-2").unwrap().text(), "2 min");
+    let release = crate::updates::Releases::for_app(&registry, base, |_, _| Ok(true), BTreeMap::from([("extra", EXTRA)]))?;
+    let mut words = Catalog::load(dir.path(), "counter", &live.revision, "de", release.as_deref())?;
+    let mut view = vm.render(500., 400.).unwrap();
+    words.translate(&mut view, vm.program());
+    assert_eq!(view.walk().find(|n| n.key == "time-2").unwrap().text(), "2 Min.");
+    let mut personal = registry.edit("counter")?;
+    personal.put(Layer::parse(&EXTRA.replace("{2}", "{3}"))?)?;
+    let changed = registry.activate(&personal, "person", |e| Ok(Proof::new(&e.compile(&[])?)))?;
+    let mut words = Catalog::load(dir.path(), "counter", &changed.revision, "de", release.as_deref())?;
+    let mut vm = Runtime::new(Arc::new(personal.effective()?.compile(&[])?)).unwrap();
+    vm.open().unwrap();
+    let mut view = vm.render(500., 400.).unwrap();
+    words.translate(&mut view, vm.program());
+    assert_eq!(view.walk().find(|n| n.key == "time-3").unwrap().text(), "3 min");
     Ok(())
 }
 

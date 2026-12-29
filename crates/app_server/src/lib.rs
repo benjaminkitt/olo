@@ -102,6 +102,7 @@ pub mod virtual_keyboard;
 pub mod wallpaper;
 pub mod window_drop;
 mod window_name;
+mod window_style;
 pub mod xcursor;
 pub mod zoom;
 

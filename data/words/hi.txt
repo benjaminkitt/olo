@@ -43689,3 +43689,3991 @@ Closing…
 
 This file isn’t a readable SQLite database.
 इस फ़ाइल को SQLite डेटाबेस के रूप में नहीं पढ़ा जा सकता।
+
+A pivot table groups by this column.
+एक पिवट तालिका इसी स्तंभ से समूह बनाती है।
+
+A pivot table uses all the data you would delete.
+एक पिवट तालिका हटाया जाने वाला सारा डेटा इस्तेमाल करती है।
+
+A pivot table uses this measure.
+एक पिवट तालिका मान के लिए इस स्तंभ का इस्तेमाल करती है।
+
+A workbook can contain up to 128 sheets.
+एक कार्यपुस्तिका में 128 तक शीट हो सकती हैं।
+
+AAC export needs libfdk-aac. You can export a WAV file instead.
+AAC निर्यात के लिए libfdk-aac चाहिए। आप WAV फ़ाइल निर्यात कर सकते हैं।
+
+Above and Left of Selection
+चयन के ऊपर और बाईं ओर
+
+Across
+स्तंभों में
+
+Activate
+सक्रिय करें
+
+Activate for This Session…
+इस सत्र के लिए सक्रिय करें…
+
+Activate “{} {}” for this session?
+इस सत्र के लिए “{} {}” सक्रिय करें?
+
+Active Sheet
+सक्रिय शीट
+
+Active Sheet as CSV…
+सक्रिय शीट CSV के रूप में…
+
+Active for this session
+इस सत्र में सक्रिय
+
+Add Audio Track
+ऑडियो ट्रैक जोड़ें
+
+Add Audio Track…
+ऑडियो ट्रैक जोड़ें…
+
+Add Chart
+चार्ट जोड़ें
+
+Add Column
+कॉलम जोड़ें
+
+Add Foreign Key
+बाहरी कुंजी जोड़ें
+
+Add Marker
+चिह्न जोड़ें
+
+Add Mask
+मास्क जोड़ें
+
+Add Page
+पेज जोड़ें
+
+Add Row
+पंक्ति जोड़ें
+
+Add Shape
+आकृति जोड़ें
+
+Add Sheet
+शीट जोड़ें
+
+Add Tag
+टैग जोड़ें
+
+Add Template
+टेम्पलेट जोड़ें
+
+Add Track
+ट्रैक जोड़ें
+
+Add a page
+पेज जोड़ें
+
+Add marker
+चिह्न जोड़ें
+
+Add to Collection
+संग्रह में जोड़ें
+
+Add to Favorites
+पसंदीदा में जोड़ें
+
+Add track
+ट्रैक जोड़ें
+
+Adding audio…
+ऑडियो जोड़ा जा रहा है…
+
+Adjust Axis
+अक्ष बदलें
+
+Adjustment
+समायोजन
+
+Adjustments
+समायोजन
+
+Airbrush
+एयरब्रश
+
+Align
+संरेखित करें
+
+Alignment
+संरेखण
+
+All Files
+सभी फ़ाइलें
+
+All classes
+सभी वर्ग
+
+All collections
+सभी संग्रह
+
+All columns
+सभी कॉलम
+
+All languages
+सभी भाषाएँ
+
+All tags
+सभी टैग
+
+All unsaved edits and conflict choices in this comparison will be lost.
+इस तुलना के बिना सहेजे बदलाव और टकराव के फ़ैसले मिट जाएँगे।
+
+All weights
+सभी मोटाइयाँ
+
+Allow One Edit?
+एक बदलाव की अनुमति दें?
+
+Allow One Read?
+एक बार पढ़ने की अनुमति दें?
+
+Alternates
+वैकल्पिक रूप
+
+Amount
+मात्रा
+
+An agent wants to read this document. The reply can include its contents.
+एक एजेंट यह दस्तावेज़ पढ़ना चाहता है। जवाब में इसकी सामग्री शामिल हो सकती है।
+
+An agent wants to run “{}” on this document. No file will be saved.
+एक एजेंट इस दस्तावेज़ पर “{}” चलाना चाहता है। कोई फ़ाइल नहीं सहेजी जाएगी।
+
+Another window is updating the font collections.
+दूसरी विंडो फ़ॉन्ट संग्रह अपडेट कर रही है।
+
+Apply Changes
+बदलाव लागू करें
+
+Apply EQ
+इक्वलाइज़र लगाएँ
+
+Apply Filters
+फ़िल्टर लागू करें
+
+Apply Gain
+गेन लगाएँ
+
+Apply Mask
+मास्क लागू करें
+
+Apply Patch
+पैच लागू करें
+
+Apply Patch…
+पैच लागू करें…
+
+Apply Pattern
+पैटर्न लागू करें
+
+Apply Routing
+चैनल आवंटन लागू करें
+
+Apply gain
+गेन लगाएँ
+
+Apply these changes?
+ये बदलाव लागू करें?
+
+Approval Flow
+अनुमोदन प्रक्रिया
+
+Approved?
+स्वीकृत है?
+
+Arabic
+अरबी
+
+Arrange
+व्यवस्थित करें
+
+Artboard
+आर्टबोर्ड
+
+Ascending
+आरोही
+
+Assets
+संसाधन
+
+Audio Project
+ऑडियो प्रोजेक्ट
+
+Back Up Database
+डेटाबेस का बैकअप लें
+
+Back Up Database…
+डेटाबेस का बैकअप लें…
+
+Bar
+पट्टी
+
+Base
+आधार
+
+Bass
+बास
+
+Begin Transaction
+लेन-देन शुरू करें
+
+Bilinear
+द्विरेखीय
+
+Black point
+काला बिंदु
+
+Blend Mode
+मिश्रण मोड
+
+Blink
+बारी-बारी
+
+Block size
+ब्लॉक का आकार
+
+Blur
+धुंधलापन
+
+Borders
+बॉर्डर
+
+Both
+दोनों
+
+Both copies were kept. Check “{}”. {}
+दोनों प्रतियाँ रखी गई हैं। “{}” जाँचें। {}
+
+Brush
+ब्रश
+
+Bytes {} to {}
+बाइट {} से {}
+
+CSV keeps the active sheet’s entries only. It omits formatting, charts, rules and other sheets.
+CSV में सिर्फ़ सक्रिय शीट की प्रविष्टियाँ रहेंगी। फ़ॉर्मैट, चार्ट, नियम और दूसरी शीट शामिल नहीं होंगी।
+
+Canvas Size
+कैनवस का आकार
+
+Canvas Size…
+कैनवस का आकार…
+
+Cell
+सेल
+
+Cell color
+सेल का रंग
+
+Cell size
+सेल का आकार
+
+Cell value
+सेल का मान
+
+Change Chart
+चार्ट बदलें
+
+Change Handles
+हैंडल बदलें
+
+Change Layer
+परत बदलें
+
+Change Object
+ऑब्जेक्ट बदलें
+
+Change Size
+आकार बदलें
+
+Change Weight
+मोटाई बदलें
+
+Change title
+शीर्षक बदलें
+
+Changed regions
+बदले हुए क्षेत्र
+
+Changes
+बदलाव
+
+Channel routing
+चैनल आवंटन
+
+Channels
+चैनल
+
+Chart
+चार्ट
+
+Chart Type
+चार्ट का प्रकार
+
+Chart {}
+चार्ट {}
+
+Charts
+चार्ट
+
+Charts…
+चार्ट…
+
+Check Integrity
+अखंडता जाँचें
+
+Check the font, size and number format.
+फ़ॉन्ट, आकार और संख्या का फ़ॉर्मैट जाँचें।
+
+Check the list entries, limits or condition.
+सूची, सीमाएँ या शर्त जाँचें।
+
+Check the number or enter a color as #RRGGBB.
+संख्या जाँचें या रंग #RRGGBB के रूप में लिखें।
+
+Check these tables: {}
+इन तालिकाओं की जाँच करें: {}
+
+Checkbox
+चेकबॉक्स
+
+Checking database…
+डेटाबेस जाँचा जा रहा है…
+
+Checking patch context…
+पैच का संदर्भ जाँचा जा रहा है…
+
+Checking the destination…
+गंतव्य जाँचा जा रहा है…
+
+Chinese
+चीनी
+
+Choose Common Ancestor
+साझा मूल चुनें
+
+Choose Common Ancestor…
+साझा मूल चुनें…
+
+Choose Folder…
+फ़ोल्डर चुनें…
+
+Choose Git File…
+Git फ़ाइल चुनें…
+
+Choose PNG, JPEG, WebP, TIFF, BMP or GIF for the exported image.
+छवि निर्यात करने के लिए PNG, JPEG, WebP, TIFF, BMP या GIF चुनें।
+
+Choose Recordings Folder
+रिकॉर्डिंग फ़ोल्डर चुनें
+
+Choose UTF-8 text up to 8 MiB.
+अधिकतम 8 MiB का UTF-8 पाठ चुनें।
+
+Choose WAV, FLAC, MP3, AAC, M4A or Ogg.
+WAV, FLAC, MP3, AAC, M4A या Ogg चुनें।
+
+Choose a File in a Git Working Tree
+Git कार्यशील ट्री में फ़ाइल चुनें
+
+Choose a GIMP palette with up to 64 colors.
+अधिकतम 64 रंगों वाला GIMP पैलेट चुनें।
+
+Choose a PDF file.
+PDF फ़ाइल चुनें।
+
+Choose a Tables workbook to keep all sheets, formatting and charts.
+सभी शीट, फ़ॉर्मैट और चार्ट रखने के लिए Tables कार्यपुस्तिका चुनें।
+
+Choose a UTF-8 patch.
+UTF-8 पैच चुनें।
+
+Choose a UTF-8 text file.
+UTF-8 पाठ फ़ाइल चुनें।
+
+Choose a Value
+मान चुनें
+
+Choose a Whisper Model
+Whisper मॉडल चुनें
+
+Choose a chart.
+चार्ट चुनें।
+
+Choose a column inside the selected range.
+चुनी गई रेंज का स्तंभ चुनें।
+
+Choose a column width from 16 to 2,048 points.
+16 से 2,048 पॉइंट तक स्तंभ की चौड़ाई चुनें।
+
+Choose a common ancestor first.
+पहले साझा मूल चुनें।
+
+Choose a completion
+सुझाव चुनें
+
+Choose a delimiter that gives at most 1,024 columns.
+ऐसा विभाजक चुनें जिससे अधिकतम 1,024 स्तंभ बनें।
+
+Choose a destination other than the opposite file.
+दूसरी ओर की फ़ाइल से अलग गंतव्य चुनें।
+
+Choose a destination within the sheet.
+शीट के अंदर कोई स्थान चुनें।
+
+Choose a different file for the image. This file holds your painting’s layers.
+छवि के लिए दूसरी फ़ाइल चुनें। इस फ़ाइल में आपके चित्र की परतें हैं।
+
+Choose a different file to keep the original workbook.
+मूल कार्यपुस्तिका बनाए रखने के लिए दूसरी फ़ाइल चुनें।
+
+Choose a different name to keep your editable drawing.
+संपादन योग्य चित्र बनाए रखने के लिए दूसरा नाम चुनें।
+
+Choose a file in a Git working tree.
+Git कार्यशील ट्री में फ़ाइल चुनें।
+
+Choose a file in this working tree.
+इस कार्यशील ट्री में फ़ाइल चुनें।
+
+Choose a file up to 24 MiB.
+24 MiB तक की फ़ाइल चुनें।
+
+Choose a font size from 5 to 96.
+5 से 96 तक का फ़ॉन्ट आकार चुनें।
+
+Choose a highlight color.
+हाइलाइट का रंग चुनें।
+
+Choose a larger sheet or a smaller type size.
+बड़ा कागज़ या छोटा फ़ॉन्ट आकार चुनें।
+
+Choose a local Whisper model
+स्थानीय Whisper मॉडल चुनें
+
+Choose a local Whisper model in GGML format.
+GGML प्रारूप का स्थानीय Whisper मॉडल चुनें।
+
+Choose a margin from 0 to 144 points.
+0 से 144 पॉइंट तक हाशिया चुनें।
+
+Choose a mono or stereo recording.
+मोनो या स्टीरियो रिकॉर्डिंग चुनें।
+
+Choose a name ending in “.gpl”.
+ऐसा नाम चुनें जिसके अंत में “.gpl” हो।
+
+Choose a named range.
+नाम वाली रेंज चुनें।
+
+Choose a page range within this sheet.
+इस शीट की पृष्ठ रेंज चुनें।
+
+Choose a pivot table to refresh.
+अपडेट करने के लिए पिवट तालिका चुनें।
+
+Choose a recordings folder
+रिकॉर्डिंग का फ़ोल्डर चुनें
+
+Choose a row height from 12 to 1,024 points.
+12 से 1,024 पॉइंट तक पंक्ति की ऊँचाई चुनें।
+
+Choose a shape to add it to this page.
+इस पेज पर जोड़ने के लिए आकृति चुनें।
+
+Choose a smaller print area or fewer repeating headers.
+छोटा प्रिंट क्षेत्र या कम दोहराए जाने वाले शीर्षक चुनें।
+
+Choose a smaller range or a valid cell format.
+छोटी रेंज या मान्य सेल फ़ॉर्मैट चुनें।
+
+Choose a source with a header, data rows and the selected columns.
+शीर्षक, डेटा पंक्तियों और चुने गए स्तंभों वाला स्रोत चुनें।
+
+Choose a supported specimen edit.
+नमूने में समर्थित बदलाव चुनें।
+
+Choose a unified patch for one file.
+एक फ़ाइल का एकीकृत पैच चुनें।
+
+Choose a unique sheet name of up to 63 characters.
+शीट के लिए 63 वर्ण तक का अलग नाम चुनें।
+
+Choose a valid operation and text range.
+मान्य क्रिया और पाठ सीमा चुनें।
+
+Choose a valid saved comparison.
+सहेजी गई मान्य तुलना चुनें।
+
+Choose a visible pixel layer or mask.
+कोई दिखाई देने वाली पिक्सेल परत या मास्क चुनें।
+
+Choose a visible, unlocked layer to draw.
+चित्र बनाने के लिए दिखाई देने वाली अनलॉक परत चुनें।
+
+Choose an audio file smaller than 256 MiB.
+256 MiB से छोटी ऑडियो फ़ाइल चुनें।
+
+Choose an audio file to add as a track.
+ट्रैक के रूप में जोड़ने के लिए ऑडियो फ़ाइल चुनें।
+
+Choose at least one column to import.
+आयात के लिए कम से कम एक स्तंभ चुनें।
+
+Choose at least two rows and a column to sort by.
+कम से कम दो पंक्तियाँ और क्रम का एक स्तंभ चुनें।
+
+Choose fewer files. Together they exceed 128 MiB.
+कम फ़ाइलें चुनें। इनका कुल आकार 128 MiB से ज़्यादा है।
+
+Choose fewer groups or column labels for this pivot table.
+इस पिवट तालिका के लिए कम समूह या स्तंभ लेबल चुनें।
+
+Choose one or two files, two folders or a pair and their common ancestor.
+एक या दो फ़ाइलें, दो फ़ोल्डर या दो फ़ाइलें और उनका साझा मूल चुनें।
+
+Choose two separate folders.
+दो अलग फ़ोल्डर चुनें।
+
+Choose up to 128 repeating rows.
+दोहराने के लिए 128 तक पंक्तियाँ चुनें।
+
+Choose up to 32 repeating columns.
+दोहराने के लिए 32 तक स्तंभ चुनें।
+
+Choose up to {} font files at a time.
+एक बार में अधिकतम {} फ़ॉन्ट फ़ाइलें चुनें।
+
+Class
+वर्ग
+
+Clear Clipping
+क्लिपिंग संकेत हटाएँ
+
+Clear Formatting
+फ़ॉर्मैट हटाएँ
+
+Clear Guides
+गाइड हटाएँ
+
+Clear Recent Files
+हाल की फ़ाइलों की सूची साफ़ करें
+
+Click for a corner or drag for a curve. Click the first point to close the path. Enter finishes an open path.
+कोने के लिए क्लिक करें या वक्र के लिए खींचें। पथ बंद करने के लिए पहले बिंदु पर क्लिक करें। खुला रखने के लिए Enter दबाएँ।
+
+Clip
+क्लिपिंग
+
+Clone stamp
+क्लोन स्टैम्प
+
+Close Query Tab
+क्वेरी टैब बंद करें
+
+Close a query tab before opening another.
+नया क्वेरी टैब खोलने से पहले एक टैब बंद करें।
+
+Close or Open Path
+पथ बंद करें या खोलें
+
+Cloud
+क्लाउड
+
+Collection or tag
+संग्रह या टैग
+
+Collections
+संग्रह
+
+Color wheel
+रंग चक्र
+
+Colors per channel
+प्रति चैनल रंग
+
+Column Type
+स्तंभ का प्रकार
+
+Column type
+कॉलम का प्रकार
+
+Combine Paths
+पथ मिलाएँ
+
+Combining paths…
+पथ मिलाए जा रहे हैं…
+
+Comma
+अल्पविराम
+
+Commit all {} operations? You can’t undo them after they’re saved.
+सभी {} कार्रवाइयाँ कमिट करें? सहेजने के बाद इन्हें वापस नहीं लिया जा सकता।
+
+Commit saves all operations together.
+कमिट करने पर सभी कार्रवाइयाँ एक साथ सहेजी जाती हैं।
+
+Commit this transaction before adding more changes.
+और बदलाव जोड़ने से पहले यह लेन-देन कमिट करें।
+
+Committing changes…
+बदलाव कमिट हो रहे हैं…
+
+Commit…
+कमिट करें…
+
+Common ancestor
+साझा मूल
+
+Compact Database
+डेटाबेस का आकार घटाएँ
+
+Compact Database…
+डेटाबेस का आकार घटाएँ…
+
+Compact this database? SQLite rebuilds the file and may change row IDs.
+डेटाबेस का आकार घटाएँ? SQLite फ़ाइल फिर से बनाएगा और पंक्ति आईडी बदल सकती हैं।
+
+Compare Git Revisions…
+Git संस्करणों की तुलना करें…
+
+Compare Schemas
+स्कीमा की तुलना करें
+
+Compare Schemas…
+स्कीमा की तुलना करें…
+
+Comparing Git revisions…
+Git संस्करणों की तुलना हो रही है…
+
+Comparison tools
+तुलना के उपकरण
+
+Complete Word
+शब्द पूरा करें
+
+Compressor
+कंप्रेसर
+
+Condition
+शर्त
+
+Conditional Color
+शर्त के आधार पर रंग
+
+Conflict {} of {} · {} unresolved
+टकराव {} / {} · {} अनसुलझे
+
+Connect to Server
+सर्वर से कनेक्ट करें
+
+Connect to Server…
+सर्वर से कनेक्ट करें…
+
+Connections are read-only and require a trusted TLS certificate. The password stays in memory until you disconnect.
+कनेक्शन सिर्फ़ पढ़ने के लिए हैं और उनके लिए भरोसेमंद TLS प्रमाणपत्र ज़रूरी है। कनेक्शन टूटने तक पासवर्ड मेमोरी में रहता है।
+
+Connector
+कनेक्टर
+
+Contrast
+कंट्रास्ट
+
+Convert SVG masks, clips and filters to paths before importing.
+आयात से पहले SVG मास्क, क्लिप और फ़िल्टर को पथ में बदलें।
+
+Convert to Path
+पथ में बदलें
+
+Copied specimen
+नमूना कॉपी किया
+
+Copy Change to Left
+बदलाव बाईं ओर कॉपी करें
+
+Copy Change to Right
+बदलाव दाईं ओर कॉपी करें
+
+Copy Left Image
+बाईं छवि कॉपी करें
+
+Copy Merged
+मिलाकर कॉपी करें
+
+Copy Right Image
+दाईं छवि कॉपी करें
+
+Copy Specimen
+नमूना कॉपी करें
+
+Copy a WAV recording first.
+पहले WAV रिकॉर्डिंग कॉपी करें।
+
+Copy a bitmap image first.
+पहले बिटमैप छवि कॉपी करें।
+
+Copy drawing objects, an image or text to paste here.
+यहाँ चिपकाने के लिए ऑब्जेक्ट, छवि या टेक्स्ट कॉपी करें।
+
+Copy from “{}” to “{}”
+“{}” से “{}” में कॉपी करें
+
+Copy these changes before closing.
+बंद करने से पहले ये बदलाव कॉपी करें।
+
+Copy to Left
+बाईं ओर कॉपी करें
+
+Copy to Right
+दाईं ओर कॉपी करें
+
+Copying image…
+छवि कॉपी हो रही है…
+
+Copying objects…
+ऑब्जेक्ट कॉपी किए जा रहे हैं…
+
+Couldn’t discard the recovery copy.
+पुनर्प्राप्ति प्रति नहीं हटा सके।
+
+Couldn’t open this file.
+यह फ़ाइल नहीं खोल सके।
+
+Couldn’t read Git revision “{}”. {}
+Git संस्करण “{}” पढ़ा नहीं जा सका। {}
+
+Couldn’t read the recovery folder.
+पुनर्प्राप्ति फ़ोल्डर नहीं पढ़ सके।
+
+Couldn’t recover this document.
+यह दस्तावेज़ वापस नहीं पा सके।
+
+Couldn’t restore this working copy.
+यह कार्यशील प्रति बहाल नहीं हो सकी।
+
+Couldn’t save a recovery copy.
+पुनर्प्राप्ति के लिए प्रति नहीं सहेज सके।
+
+Couldn’t update recent files.
+हाल की फ़ाइलों की सूची अपडेट नहीं कर सके।
+
+Create Chart…
+चार्ट बनाएँ…
+
+Create Index
+इंडेक्स बनाएँ
+
+Create Pivot Table
+पिवट तालिका बनाएँ
+
+Create file
+फ़ाइल बनाएँ
+
+Create folder
+फ़ोल्डर बनाएँ
+
+Crop to Selection
+चयन के अनुसार काटें
+
+Currency
+मुद्रा
+
+Curves
+वक्र
+
+Custom Size…
+मनचाहा आकार…
+
+Darken
+गहरा करें
+
+Dashed
+डैश वाली
+
+Database tools
+डेटाबेस टूल
+
+Database type:
+डेटाबेस का प्रकार:
+
+Database:
+डेटाबेस:
+
+Deactivate
+निष्क्रिय करें
+
+Deactivate Font…
+फ़ॉन्ट निष्क्रिय करें…
+
+Deactivate “{} {}”?
+“{} {}” निष्क्रिय करें?
+
+Default value
+डिफ़ॉल्ट मान
+
+Define
+तय करें
+
+Define Name
+नाम तय करें
+
+Define Name…
+नाम तय करें…
+
+Delete Columns
+स्तंभ हटाएँ
+
+Delete Layer
+परत मिटाएँ
+
+Delete Node
+नोड मिटाएँ
+
+Delete Page
+पेज मिटाएँ
+
+Delete Rows
+पंक्तियाँ हटाएँ
+
+Delete Sheet
+शीट हटाएँ
+
+Delete rows
+पंक्तियाँ मिटाएँ
+
+Delimited Text
+विभाजक वाला टेक्स्ट
+
+Delimiter
+विभाजक
+
+Descending
+अवरोही
+
+Desktop · {}
+डेस्कटॉप · {}
+
+Discard Changes…
+बदलाव हटाएँ…
+
+Discard Copy
+प्रति हटाएँ
+
+Discard all pending changes and unsaved queries?
+सभी लंबित बदलाव और बिना सहेजी क्वेरी छोड़ें?
+
+Discard all pending changes?
+सभी लंबित बदलाव छोड़ें?
+
+Discard all unsaved queries?
+सभी बिना सहेजी क्वेरी छोड़ें?
+
+Discard all {} pending operations?
+सभी {} लंबित कार्रवाइयाँ छोड़ें?
+
+Discard changes?
+बदलाव हटाएँ?
+
+Discard the unsaved query in this tab?
+इस टैब की बिना सहेजी क्वेरी छोड़ें?
+
+Discretionary ligatures
+वैकल्पिक संयुक्ताक्षर
+
+Dismiss
+हटाएँ
+
+Distraction-Free Mode
+एकाग्रता मोड
+
+Distribute
+वितरित करें
+
+Distribute Horizontally
+क्षैतिज रूप से बाँटें
+
+Distribute Vertically
+लंबवत बाँटें
+
+Drag a node or handle. Double-click an edge to add a node or a node to change its handles.
+नोड या हैंडल खींचें। नोड जोड़ने के लिए किनारे पर और हैंडल बदलने के लिए नोड पर डबल-क्लिक करें।
+
+Drag a vertical guide. Hold Shift for a horizontal guide or Alt to remove one.
+लंबवत गाइड खींचें। क्षैतिज गाइड के लिए Shift और हटाने के लिए Alt दबाए रखें।
+
+Drag around objects or Shift-click to select several.
+एक से अधिक ऑब्जेक्ट चुनने के लिए घेरा खींचें या Shift दबाकर क्लिक करें।
+
+Draw Path
+पथ बनाएँ
+
+Draw Shape
+आकृति बनाएँ
+
+Draw can open files up to 32 MiB.
+Draw में 32 MiB तक की फ़ाइलें खुलती हैं।
+
+Draw couldn’t copy the selected objects.
+Draw चुने गए ऑब्जेक्ट कॉपी नहीं कर सका।
+
+Drop Column
+कॉलम हटाएँ
+
+Drop Index
+इंडेक्स हटाएँ
+
+Dropdown List
+ड्रॉपडाउन सूची
+
+Dropping a column deletes all its values.
+कॉलम हटाने से उसके सभी मान मिट जाते हैं।
+
+Duplicate Sheet
+शीट की प्रति बनाएँ
+
+Duplicates
+डुप्लिकेट
+
+Edit Both Sides
+दोनों ओर संपादित करें
+
+Edit Label
+लेबल बदलें
+
+Edit Mask
+मास्क संपादित करें
+
+Edit Nodes
+नोड बदलें
+
+Edit Path
+पथ बदलें
+
+Edit Range
+सेल रेंज संपादित करें
+
+Edit Row
+पंक्ति संपादित करें
+
+Edit Schema…
+स्कीमा संपादित करें…
+
+Edit Specimen
+नमूना संपादित करें
+
+Edit Text…
+पाठ संपादित करें…
+
+Edit marker
+चिह्न संपादित करें
+
+Edit metadata
+मेटाडेटा संपादित करें
+
+Edit notes
+नोट संपादित करें
+
+Edit or rasterize the text before painting on this layer.
+इस परत पर रंगने से पहले पाठ संपादित करें या इसे पिक्सेल में बदलें।
+
+Edit “{}”
+“{}” संपादित करें
+
+Effects
+प्रभाव
+
+Embed the linked images in the SVG before importing.
+आयात से पहले लिंक की गई छवियाँ SVG में एम्बेड करें।
+
+Encoding
+एन्कोडिंग
+
+English
+अंग्रेज़ी
+
+Enter a branch, tag or commit.
+शाखा, टैग या कमिट दर्ज करें।
+
+Enter a column letter, such as B.
+स्तंभ का अक्षर डालें, जैसे B।
+
+Enter a page size from 48 to 16384 pt.
+पेज का आकार 48 से 16384 pt के बीच लिखें।
+
+Enter a server, port, database, username and password.
+सर्वर, पोर्ट, डेटाबेस, उपयोगकर्ता नाम और पासवर्ड दर्ज करें।
+
+Enter a six-digit hexadecimal color, such as #486481.
+छह अंकों का हेक्स रंग डालें, जैसे #486481।
+
+Enter a value or condition to filter by.
+फ़िल्टर के लिए मान या शर्त डालें।
+
+Enter text to find.
+खोजने के लिए टेक्स्ट डालें।
+
+Enter text, a font and a size from 1 to 512 pixels.
+पाठ दर्ज करें और फ़ॉन्ट व 1 से 512 पिक्सेल तक का आकार चुनें।
+
+Equalizer
+इक्वलाइज़र
+
+Eraser
+रबर
+
+Example
+उदाहरण
+
+Excel Workbook…
+Excel कार्यपुस्तिका…
+
+Exclude files and folders
+फ़ाइलें और फ़ोल्डर छोड़ें
+
+Exclude names
+नाम छोड़ें
+
+Export Audio
+ऑडियो निर्यात करें
+
+Export Audio…
+ऑडियो निर्यात करें…
+
+Export CSV
+CSV निर्यात करें
+
+Export CSV…
+CSV निर्यात करें…
+
+Export Image
+छवि निर्यात करें
+
+Export Image…
+छवि निर्यात करें…
+
+Export JSON
+JSON निर्यात करें
+
+Export JSON…
+JSON निर्यात करें…
+
+Export PDF
+PDF निर्यात करें
+
+Export PDF…
+PDF निर्यात करें…
+
+Export Patch
+पैच निर्यात करें
+
+Export Patch…
+पैच निर्यात करें…
+
+Export filtered rows
+फ़िल्टर की गई पंक्तियाँ निर्यात करें
+
+Exported {} rows.
+{} पंक्तियाँ निर्यात की गईं।
+
+Exporting audio…
+ऑडियो निर्यात हो रहा है…
+
+Exporting drawing…
+चित्र निर्यात किया जा रहा है…
+
+Fade In
+धीरे आवाज़ बढ़ाएँ
+
+Fade Out
+धीरे आवाज़ घटाएँ
+
+Fade in
+धीरे आवाज़ बढ़ाएँ
+
+Fade out
+धीरे आवाज़ घटाएँ
+
+Families
+फ़ॉन्ट परिवार
+
+Favorite
+पसंदीदा
+
+Fill Series
+श्रृंखला भरें
+
+Filter Families
+परिवार फ़िल्टर करें
+
+Filter Rows
+पंक्तियाँ फ़िल्टर करें
+
+Filter by Value
+मान के अनुसार फ़िल्टर करें
+
+Filter rows
+पंक्तियाँ फ़िल्टर करें
+
+Filters
+फ़िल्टर
+
+Find and Replace
+खोजें और बदलें
+
+Find and Replace…
+खोजें और बदलें…
+
+Find recordings
+रिकॉर्डिंग खोजें
+
+Finding character…
+वर्ण खोज रहे हैं…
+
+Finding inputs…
+इनपुट खोजे जा रहे हैं…
+
+Finding recordings…
+रिकॉर्डिंग खोजी जा रही हैं…
+
+Finding…
+खोज जारी है…
+
+Finish Path
+पथ पूरा करें
+
+Finish the current operation first.
+पहले मौजूदा क्रिया पूरी करें।
+
+Firewall
+फ़ायरवॉल
+
+First Column
+पहला स्तंभ
+
+Fit Images
+छवियाँ फ़िट करें
+
+Fit Project
+पूरा प्रोजेक्ट दिखाएँ
+
+Fit to width
+चौड़ाई में फ़िट करें
+
+Flatten Image
+परतें मिलाएँ
+
+Flowchart
+फ़्लोचार्ट
+
+Flower Study
+पुष्प चित्र
+
+Fold Unchanged Lines
+अपरिवर्तित पंक्तियाँ समेटें
+
+Follow Key
+कुंजी से जुड़ी पंक्तियाँ देखें
+
+Follow Key…
+कुंजी से जुड़ी पंक्तियाँ देखें…
+
+Font Book couldn’t copy the specimen.
+फ़ॉन्ट संग्रह नमूना कॉपी नहीं कर सका।
+
+Font Book couldn’t locate a private folder for these fonts.
+फ़ॉन्ट संग्रह को इन फ़ॉन्ट के लिए निजी फ़ोल्डर नहीं मिला।
+
+Font Book will delete the temporary copy. The original stays where it is.
+फ़ॉन्ट संग्रह अस्थायी कॉपी मिटाएगा। मूल फ़ाइल अपनी जगह रहेगी।
+
+Font Inspector
+फ़ॉन्ट निरीक्षक
+
+Font Tools
+फ़ॉन्ट औज़ार
+
+Font family
+फ़ॉन्ट परिवार
+
+Font size
+फ़ॉन्ट आकार
+
+For AAC, use a standard sample rate between 8 and 48 kHz.
+AAC के लिए 8 से 48 kHz के बीच की मानक सैंपल दर चुनें।
+
+For Excel, use sheet names up to 31 characters without brackets, slashes, colons, question marks or asterisks.
+Excel के लिए शीट का नाम 31 वर्ण तक रखें। कोष्ठक, स्लैश, कोलन, प्रश्न चिह्न या तारांकन न डालें।
+
+Foreign key
+बाहरी कुंजी
+
+Format
+प्रारूप
+
+Format Cells
+सेल फ़ॉर्मैट करें
+
+Format Cells…
+सेल फ़ॉर्मैट करें…
+
+Format SQL
+SQL का प्रारूप बदलें
+
+Freeze Panes
+फलक फ़्रीज़ करें
+
+From table
+स्रोत तालिका
+
+From the ferry we could see the whole city. Sunlight reflected off the upper floors and the last of the fog lifted from the bay.
+फ़ेरी से पूरा शहर दिख रहा था। ऊपरी मंज़िलों पर धूप चमक रही थी और खाड़ी पर छाई आख़िरी धुंध छँट रही थी।
+
+From “{}”
+“{}” से
+
+Gain
+गेन
+
+Gamma × 100
+गामा × 100
+
+Git
+Git
+
+Go to Range
+रेंज पर जाएँ
+
+Go to frame
+फ़्रेम पर जाएँ
+
+Gradient
+ग्रेडिएंट
+
+Grayscale
+धूसर रंग
+
+Greek
+यूनानी
+
+Grid lines
+ग्रिड रेखाएँ
+
+Group by
+समूह का आधार
+
+Hardness
+कठोरता
+
+Header row
+शीर्षक पंक्ति
+
+Heading
+शीर्षक
+
+Headphone monitoring
+हेडफ़ोन पर सुनें
+
+Headphones disconnected.
+हेडफ़ोन डिस्कनेक्ट हो गए।
+
+Hebrew
+हिब्रू
+
+Height:
+ऊँचाई:
+
+Hexadecimal
+हेक्साडेसिमल
+
+Hide Columns
+स्तंभ छिपाएँ
+
+Hide Inspector
+निरीक्षक छिपाएँ
+
+Hide Panels
+पैनल छिपाएँ
+
+Hide Rows
+पंक्तियाँ छिपाएँ
+
+Highlight
+हाइलाइट
+
+Highlight Whole Words
+पूरे शब्द उभारें
+
+Highlight whole words
+पूरे शब्द उभारें
+
+Highlights
+उजले भाग
+
+Hindi
+हिन्दी
+
+Hue
+वर्ण
+
+Ignore Case
+छोटे-बड़े अक्षर अनदेखे करें
+
+Ignore Line Endings
+पंक्ति अंत अनदेखे करें
+
+Ignore Whitespace
+खाली जगह अनदेखी करें
+
+Ignore pattern
+पैटर्न अनदेखा करें
+
+Image Size
+छवि का आकार
+
+Image Size…
+छवि का आकार…
+
+Import CSV
+CSV आयात करें
+
+Import CSV…
+CSV आयात करें…
+
+Import JSON
+JSON आयात करें
+
+Import JSON…
+JSON आयात करें…
+
+Import SVG
+SVG आयात करें
+
+Import SVG…
+SVG आयात करें…
+
+Import Text
+टेक्स्ट आयात करें
+
+Import Text…
+टेक्स्ट आयात करें…
+
+Import rows
+पंक्तियाँ आयात करें
+
+Import {} rows
+{} पंक्तियाँ आयात करें
+
+Include names
+नाम शामिल करें
+
+Input gain
+इनपुट गेन
+
+Input or Output
+इनपुट या आउटपुट
+
+Input unavailable
+इनपुट उपलब्ध नहीं
+
+Insert Columns
+स्तंभ डालें
+
+Insert Node
+नोड डालें
+
+Insert Rows
+पंक्तियाँ डालें
+
+Inserting here would push data off the sheet.
+यहाँ डालने से कुछ डेटा शीट से बाहर हो जाएगा।
+
+Inspect Value…
+मान जाँचें…
+
+Inspector
+निरीक्षक
+
+Install Fonts
+फ़ॉन्ट स्थापित करें
+
+Install {} font files for your account? The originals stay where they are.
+अपने खाते के लिए {} फ़ॉन्ट फ़ाइलें स्थापित करें? मूल फ़ाइलें अपनी जगह रहेंगी।
+
+Integrity Check
+अखंडता जाँच
+
+Internet
+इंटरनेट
+
+Intersect
+प्रतिच्छेद
+
+Invert Colors
+रंग उलटें
+
+Keep at least one row and column visible.
+कम से कम एक पंक्ति और एक स्तंभ दिखने दें।
+
+Keep at least one sheet in the workbook.
+कार्यपुस्तिका में कम से कम एक शीट रखें।
+
+Keep original in “{}”
+मूल “{}” में रखें
+
+Korean
+कोरियाई
+
+Landscape
+लैंडस्केप
+
+Language sample
+भाषा का नमूना
+
+Lasso
+लैसो
+
+Layer Mask
+परत का मास्क
+
+Left branch
+बाईं शाखा
+
+Left revision
+बायाँ संस्करण
+
+Left text
+बायाँ पाठ
+
+Levels
+स्तर
+
+Library
+संग्रह
+
+Lighten
+हल्का करें
+
+Line endings
+पंक्ति अंत
+
+Line {}, column {} · {}
+पंक्ति {}, कॉलम {} · {}
+
+Lining
+एकसमान ऊँचाई
+
+List items
+सूची के आइटम
+
+Loading fonts…
+फ़ॉन्ट लोड हो रहे हैं…
+
+Loading image…
+छवि लोड हो रही है…
+
+Lock Alpha
+अल्फ़ा लॉक करें
+
+Lock Object
+ऑब्जेक्ट लॉक करें
+
+Locked
+लॉक है
+
+Lower
+नीचे करें
+
+Magic wand
+जादुई छड़ी
+
+Margin
+हाशिया
+
+Marker name
+चिह्न का नाम
+
+Marker {}
+चिह्न {}
+
+Markers
+चिह्न
+
+Master volume
+मुख्य वॉल्यूम
+
+Merge
+मिलाएँ
+
+Merge Down
+नीचे की परत में मिलाएँ
+
+Merge from Git Base
+Git आधार से मिलाएँ
+
+Merge result
+मिलाने का परिणाम
+
+Merging changes…
+बदलाव मिलाए जा रहे हैं…
+
+Middle
+मध्य
+
+Midrange
+मध्य आवृत्तियाँ
+
+Midtones
+मध्य स्वर
+
+Minimum gap
+न्यूनतम विराम
+
+Missing characters
+अनुपलब्ध वर्ण
+
+Mixer
+मिक्सर
+
+Monospace
+समान चौड़ाई
+
+Mountain Lake
+पहाड़ी झील
+
+Move Columns
+स्तंभ खिसकाएँ
+
+Move Layer
+परत खिसकाएँ
+
+Move Left
+बाएँ खिसकाएँ
+
+Move Page
+पेज खिसकाएँ
+
+Move Right
+दाएँ खिसकाएँ
+
+Move Rows
+पंक्तियाँ खिसकाएँ
+
+Move Selection Here
+चयन यहाँ लाएँ
+
+Move clip
+क्लिप खिसकाएँ
+
+Move the clip to a gap long enough to hold it.
+क्लिप को ऐसी जगह खिसकाएँ जहाँ उसके लिए पर्याप्त समय हो।
+
+Move to Layer
+परत पर ले जाएँ
+
+Multiply
+गुणा करें
+
+Name, character or U+0041
+नाम, वर्ण या U+0041
+
+Named ranges
+नाम वाली रेंज
+
+Navigator
+नेविगेटर
+
+Nearest neighbor
+निकटतम पिक्सेल
+
+Needs Review
+जाँच बाकी है
+
+New Query Tab
+नया क्वेरी टैब
+
+New Shapes
+नई आकृतियाँ
+
+New name
+नया नाम
+
+Next Marker
+अगला चिह्न
+
+Next Region
+अगला क्षेत्र
+
+No change selected.
+कोई बदलाव नहीं चुना।
+
+No conflict selected.
+कोई टकराव नहीं चुना।
+
+No differences with these filters.
+इन फ़िल्टर के साथ कोई अंतर नहीं है।
+
+No fonts are available.
+कोई फ़ॉन्ट उपलब्ध नहीं है।
+
+No indexes
+कोई इंडेक्स नहीं
+
+No markers
+कोई चिह्न नहीं
+
+No matching cells.
+कोई मेल खाता सेल नहीं मिला।
+
+No matching columns, tables or keywords.
+कोई मेल खाता कॉलम, तालिका या कीवर्ड नहीं मिला।
+
+No matching font
+कोई फ़ॉन्ट नहीं मिला
+
+No matching recordings
+कोई मेल खाती रिकॉर्डिंग नहीं
+
+No numeric values
+कोई संख्यात्मक मान नहीं
+
+No objects on this layer
+इस परत पर कोई ऑब्जेक्ट नहीं है
+
+No pending changes.
+कोई बदलाव लंबित नहीं है।
+
+No quiet section matches these settings.
+इन सेटिंग के अनुरूप कोई शांत हिस्सा नहीं मिला।
+
+No tables found
+कोई तालिका नहीं मिली
+
+No transcript
+कोई प्रतिलेख नहीं
+
+Noise and silence
+शोर और मौन
+
+Noise floor
+शोर स्तर
+
+Normalize
+स्तर सामान्य करें
+
+Number format
+संख्या का फ़ॉर्मैट
+
+Numerals
+अंक
+
+Objects
+ऑब्जेक्ट
+
+Office Network
+कार्यालय नेटवर्क
+
+Oldstyle
+पारंपरिक अंक
+
+Opacity (%)
+अपारदर्शिता (%)
+
+Open Comparison
+तुलना खोलें
+
+Open Comparison…
+तुलना खोलें…
+
+Open Palette
+पैलेट खोलें
+
+Open Palette…
+पैलेट खोलें…
+
+Open Query
+क्वेरी खोलें
+
+Open Query…
+क्वेरी खोलें…
+
+Open Recent
+हाल की फ़ाइल खोलें
+
+Open Recording
+रिकॉर्डिंग खोलें
+
+Open a copy of “{}” with your unsaved changes? The original file will stay unchanged.
+क्या बिना सहेजे बदलावों के साथ “{}” की एक प्रति खोलें? मूल फ़ाइल नहीं बदलेगी।
+
+Open or record audio first.
+पहले ऑडियो खोलें या रिकॉर्ड करें।
+
+Open these comparison inputs?
+तुलना के लिए ये आइटम खोलें?
+
+Open two text files first.
+पहले दो पाठ फ़ाइलें खोलें।
+
+OpenDocument Spreadsheet…
+OpenDocument स्प्रेडशीट…
+
+OpenType
+OpenType
+
+Opening comparison…
+तुलना खुल रही है…
+
+Opening input…
+इनपुट खुल रहा है…
+
+Operation
+कार्रवाई
+
+Optimize Database
+डेटाबेस अनुकूलित करें
+
+Optimize Database…
+डेटाबेस अनुकूलित करें…
+
+Outside image
+छवि के बाहर
+
+Overlay
+परतें
+
+Page Setup
+पृष्ठ सेटअप
+
+Page Setup…
+पृष्ठ सेटअप…
+
+Page height
+पेज की ऊँचाई
+
+Page width
+पेज की चौड़ाई
+
+Paint and Font Book can use a temporary copy until you deactivate it or sign out.
+पेंट और फ़ॉन्ट संग्रह अस्थायी कॉपी का इस्तेमाल कर सकते हैं। यह आपके निष्क्रिय करने या साइन आउट करने तक उपलब्ध रहेगी।
+
+Paint couldn’t copy the image to the clipboard.
+Paint छवि को क्लिपबोर्ड में कॉपी नहीं कर सका।
+
+Paint couldn’t save the palette. Choose another file.
+Paint पैलेट नहीं सहेज सका। दूसरी फ़ाइल चुनें।
+
+Palette
+पैलेट
+
+Pan
+पैन
+
+Paper
+कागज़
+
+Parent table
+मूल तालिका
+
+Paste Specimen
+नमूना चिपकाएँ
+
+Paste rows
+पंक्तियाँ चिपकाएँ
+
+Pasting objects…
+ऑब्जेक्ट चिपकाए जा रहे हैं…
+
+Patch context differs at line {}.
+पंक्ति {} पर पैच का संदर्भ अलग है।
+
+Pen
+पेन
+
+Pencil
+पेंसिल
+
+Pending changes
+लंबित बदलाव
+
+Pending changes · {}
+लंबित बदलाव · {}
+
+Percent
+प्रतिशत
+
+Pick color
+रंग चुनें
+
+Pie
+वृत्त
+
+Pin Face
+शैली पिन करें
+
+Pin View
+दृश्य पिन करें
+
+Pin up to three faces, then choose another family to compare. Pair uses the first pin for body text.
+तीन तक शैलियाँ पिन करें, फिर तुलना के लिए दूसरा परिवार चुनें। जोड़ी में मुख्य पाठ के लिए पहली पिन की गई शैली लगेगी।
+
+Pinned Faces
+पिन की गई शैलियाँ
+
+Pinned View
+पिन किया गया दृश्य
+
+Pivot Table
+पिवट तालिका
+
+Pivot Table…
+पिवट तालिका…
+
+Pixel
+पिक्सेल
+
+Pixel Art
+पिक्सेल कला
+
+Pixel Grid
+पिक्सेल ग्रिड
+
+Pixelate
+पिक्सेलेट करें
+
+Place Guide
+गाइड लगाएँ
+
+Place Image
+छवि लगाएँ
+
+Place Image…
+छवि लगाएँ…
+
+Place the text inside the canvas.
+पाठ को कैनवस के अंदर रखें।
+
+Plan
+योजना
+
+Plan {}
+योजना {}
+
+Posterize
+रंगों की संख्या घटाएँ
+
+Preparing folder changes…
+फ़ोल्डर के बदलाव तैयार हो रहे हैं…
+
+Preparing rows…
+पंक्तियाँ तैयार हो रही हैं…
+
+Preparing specimen…
+नमूना तैयार हो रहा है…
+
+Preparing the comparison…
+तुलना तैयार हो रही है…
+
+Preparing the patch…
+पैच तैयार हो रहा है…
+
+Preview Left to Right…
+बाएँ से दाएँ पूर्वावलोकन…
+
+Preview Right to Left…
+दाएँ से बाएँ पूर्वावलोकन…
+
+Previous Marker
+पिछला चिह्न
+
+Previous Region
+पिछला क्षेत्र
+
+Print Specimen
+नमूना प्रिंट करें
+
+Print area
+प्रिंट क्षेत्र
+
+Printing…
+प्रिंट हो रहा है…
+
+Processing audio…
+ऑडियो संसाधित हो रहा है…
+
+Processing file…
+फ़ाइल संसाधित हो रही है…
+
+Properties
+गुण
+
+Proposed migration
+प्रस्तावित माइग्रेशन
+
+Publish
+प्रकाशित करें
+
+Query History
+क्वेरी का इतिहास
+
+Query plan
+क्वेरी योजना
+
+Query {}
+क्वेरी {}
+
+Queue
+कतार
+
+Radius
+त्रिज्या
+
+Raise
+ऊपर करें
+
+Range name
+रेंज का नाम
+
+Rasterize Text
+पाठ को पिक्सेल में बदलें
+
+Ratio
+अनुपात
+
+Reading Git branches…
+Git शाखाएँ पढ़ी जा रही हैं…
+
+Reading clipboard…
+क्लिपबोर्ड पढ़ा जा रहा है…
+
+Reading query…
+क्वेरी पढ़ी जा रही है…
+
+Reading relationships…
+संबंध पढ़े जा रहे हैं…
+
+Reading text…
+टेक्स्ट पढ़ा जा रहा है…
+
+Reading value…
+मान पढ़ा जा रहा है…
+
+Recent
+हाल के
+
+Record a new track at the cursor
+कर्सर से नया ट्रैक रिकॉर्ड करें
+
+Recording source
+रिकॉर्डिंग स्रोत
+
+Recording tools
+रिकॉर्डिंग उपकरण
+
+Recordings
+रिकॉर्डिंग
+
+Recover
+वापस पाएँ
+
+Recover Document
+दस्तावेज़ वापस पाएँ
+
+Recover Documents
+दस्तावेज़ वापस पाएँ
+
+Recovered changes
+बहाल किए गए बदलाव
+
+Reduce Noise
+शोर घटाएँ
+
+Reduce noise
+शोर घटाएँ
+
+Refresh Automatically
+अपने आप ताज़ा करें
+
+Refresh Inputs
+इनपुट रीफ़्रेश करें
+
+Refresh Pivot Table
+पिवट तालिका अपडेट करें
+
+Refresh automatically
+अपने आप ताज़ा करें
+
+Region {} of {} · ({}, {}) to ({}, {})
+क्षेत्र {} / {} · ({}, {}) से ({}, {})
+
+Regular expression
+रेगुलर एक्सप्रेशन
+
+Related rows
+संबंधित पंक्तियाँ
+
+Relationships
+संबंध
+
+Relationships…
+संबंध…
+
+Remote tables are read-only.
+रिमोट तालिकाएँ सिर्फ़ पढ़ी जा सकती हैं।
+
+Remove Chart
+चार्ट हटाएँ
+
+Remove Effects
+प्रभाव हटाएँ
+
+Remove Fonts
+फ़ॉन्ट हटाएँ
+
+Remove Fonts…
+फ़ॉन्ट हटाएँ…
+
+Remove Guide
+गाइड हटाएँ
+
+Remove Mask
+मास्क हटाएँ
+
+Remove Name
+नाम हटाएँ
+
+Remove Rules
+नियम हटाएँ
+
+Remove Silence
+मौन हटाएँ
+
+Remove Track
+ट्रैक हटाएँ
+
+Remove effects
+प्रभाव हटाएँ
+
+Remove from Favorites
+पसंदीदा से हटाएँ
+
+Remove marker
+चिह्न हटाएँ
+
+Remove silence
+मौन हटाएँ
+
+Remove track
+ट्रैक हटाएँ
+
+Remove {} files from your account? You can restore them from Removed.
+अपने खाते से {} फ़ाइलें हटाएँ? आप उन्हें “हटाए गए” से बहाल कर सकते हैं।
+
+Rename Column
+कॉलम का नाम बदलें
+
+Rename Layer
+परत का नाम बदलें
+
+Rename Page
+पेज का नाम बदलें
+
+Rename Sheet
+शीट का नाम बदलें
+
+Rename track
+ट्रैक का नाम बदलें
+
+Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
+इस विंडो को फिर जोड़ने के लिए उसी प्रोफ़ाइल से Olo Rex Client (otalk) दोबारा खोलें।
+
+Repeat columns
+स्तंभ दोहराएँ
+
+Repeat rows
+पंक्तियाँ दोहराएँ
+
+Replace All
+सभी बदलें
+
+Replace Text
+पाठ बदलें
+
+Replace and keep backup
+बदलें और बैकअप रखें
+
+Replace the selected swatch
+चुना हुआ रंग बदलें
+
+Resampling
+पुनर्नमूनाकरण
+
+Reset Clone Source
+क्लोन स्रोत रीसेट करें
+
+Reset Typography
+टाइपोग्राफ़ी रीसेट करें
+
+Resize Cells
+सेल का आकार बदलें
+
+Resize Page
+पेज का आकार बदलें
+
+Resize Selection
+चयन का आकार बदलें
+
+Resize Selection…
+चयन का आकार बदलें…
+
+Resolve Conflict
+टकराव सुलझाएँ
+
+Restore Fonts
+फ़ॉन्ट बहाल करें
+
+Restore Fonts…
+फ़ॉन्ट बहाल करें…
+
+Restore {} font files to your account?
+अपने खाते में {} फ़ॉन्ट फ़ाइलें बहाल करें?
+
+Result {}
+परिणाम {}
+
+Review Changes…
+बदलावों की समीक्षा करें…
+
+Review SQL…
+SQL की समीक्षा करें…
+
+Review the schema changes and back up your database before running this migration.
+माइग्रेशन चलाने से पहले स्कीमा के बदलावों की समीक्षा करें और डेटाबेस का बैकअप लें।
+
+Revise
+संशोधित करें
+
+Right branch
+दाईं शाखा
+
+Right revision
+दायाँ संस्करण
+
+Right text
+दायाँ पाठ
+
+Roll Back…
+लेन-देन वापस लें…
+
+Rotate
+घुमाएँ
+
+Rotation
+घुमाव
+
+Router
+राउटर
+
+Row
+पंक्ति
+
+Rule
+नियम
+
+Run a SELECT to see its rows. SQLite writes go to review.
+पंक्तियाँ देखने के लिए SELECT चलाएँ। SQLite में बदलाव समीक्षा के लिए भेजे जाते हैं।
+
+SQL completion
+SQL सुझाव
+
+SQL statement
+SQL कथन
+
+SQLite compacted the database.
+SQLite ने डेटाबेस का आकार घटा दिया है।
+
+SQLite found no foreign keys.
+SQLite को कोई बाहरी कुंजी नहीं मिली।
+
+SQLite found no integrity or foreign key errors.
+SQLite को अखंडता या बाहरी कुंजी की कोई त्रुटि नहीं मिली।
+
+SQLite updated the query planner statistics.
+SQLite ने क्वेरी प्लानर के आँकड़े अपडेट कर दिए हैं।
+
+Sans serif
+बिना सेरिफ़
+
+Saturation
+संतृप्ति
+
+Save Comparison
+तुलना सहेजें
+
+Save Comparison…
+तुलना सहेजें…
+
+Save Left
+बाईं ओर सहेजें
+
+Save Left As
+बाईं ओर इस रूप में सहेजें
+
+Save Merge Result
+मिलाने का परिणाम सहेजें
+
+Save Migration
+माइग्रेशन सहेजें
+
+Save Migration…
+माइग्रेशन सहेजें…
+
+Save Palette
+पैलेट सहेजें
+
+Save Palette…
+पैलेट सहेजें…
+
+Save Project As
+प्रोजेक्ट इस रूप में सहेजें
+
+Save Query
+क्वेरी सहेजें
+
+Save Query As…
+क्वेरी इस रूप में सहेजें…
+
+Save Result…
+परिणाम सहेजें…
+
+Save Right
+दाईं ओर सहेजें
+
+Save Right As
+दाईं ओर इस रूप में सहेजें
+
+Save Value
+मान सहेजें
+
+Save Value…
+मान सहेजें…
+
+Save a Tables workbook to keep charts, rules, pivot settings and the print layout.
+चार्ट, नियम, पिवट सेटिंग और प्रिंट लेआउट रखने के लिए Tables कार्यपुस्तिका सहेजें।
+
+Save or discard your edits before switching comparisons.
+तुलना बदलने से पहले बदलाव सहेजें या हटाएँ।
+
+Save the result separately to keep both inputs and the common ancestor.
+दोनों इनपुट और साझा मूल रखने के लिए परिणाम अलग से सहेजें।
+
+Saved Comparison
+सहेजी गई तुलना
+
+Saved PDF
+PDF सहेजा गया
+
+Saved. Backup in “{}”.
+सहेजा गया। बैकअप “{}” में है।
+
+Saving file…
+फ़ाइल सहेजी जा रही है…
+
+Saving query…
+क्वेरी सहेजी जा रही है…
+
+Scatter
+प्रकीर्णन
+
+Script
+हस्तलिखित
+
+Search column
+खोज का कॉलम
+
+Search table
+तालिका में खोजें
+
+Select a family.
+फ़ॉन्ट परिवार चुनें।
+
+Select a shorter section to copy.
+कॉपी करने के लिए छोटा हिस्सा चुनें।
+
+Select a shorter section to join.
+जोड़ने के लिए छोटा हिस्सा चुनें।
+
+Select a shorter section to remove silence.
+मौन हटाने के लिए छोटा हिस्सा चुनें।
+
+Select a smaller range to fill.
+भरने के लिए छोटी रेंज चुनें।
+
+Select by color
+रंग से चुनें
+
+Select fewer cells to format.
+फ़ॉर्मैट करने के लिए कम सेल चुनें।
+
+Select one SQL statement to run.
+चलाने के लिए एक SQL कथन चुनें।
+
+Selecting…
+चयन हो रहा है…
+
+Selection only
+केवल चयन
+
+Semicolon
+अर्धविराम
+
+Sent to printer
+प्रिंटर को भेजा गया
+
+Set Cell
+सेल सेट करें
+
+Set Rule
+नियम तय करें
+
+Set peak to −1 dB
+शिखर −1 dB पर सेट करें
+
+Shadow
+छाया
+
+Shadows
+छायाएँ
+
+Shapes
+आकृतियाँ
+
+Sharpen
+तीखा करें
+
+Sheet Options…
+शीट के विकल्प…
+
+Sheet name
+शीट का नाम
+
+Shorten the specimen or reduce the type size.
+नमूना छोटा करें या फ़ॉन्ट का आकार घटाएँ।
+
+Show All Columns
+सभी स्तंभ दिखाएँ
+
+Show All Rows
+सभी पंक्तियाँ दिखाएँ
+
+Show Inspector
+निरीक्षक दिखाएँ
+
+Show Line Numbers
+पंक्ति संख्या दिखाएँ
+
+Show Object
+ऑब्जेक्ट दिखाएँ
+
+Show Query Plan
+क्वेरी योजना दिखाएँ
+
+Show line numbers
+पंक्ति संख्या दिखाएँ
+
+Show rulers
+रूलर दिखाएँ
+
+Show {} families
+{} फ़ॉन्ट परिवार दिखाएँ
+
+Skipped columns use their SQLite defaults.
+छोड़े गए कॉलम में SQLite के डिफ़ॉल्ट मान इस्तेमाल होंगे।
+
+Smooth or Corner
+चिकना या कोना
+
+Smoothing
+चिकनापन
+
+Smudge
+रंग फैलाएँ
+
+Solo
+अकेला
+
+Some formatting could not be preserved.
+कुछ फ़ॉर्मैट सुरक्षित नहीं रखे जा सके।
+
+Some formulas use features outside Tables. Check the results before saving.
+कुछ फ़ॉर्मूलों की सुविधाएँ Tables में उपलब्ध नहीं हैं। सहेजने से पहले परिणाम जाँचें।
+
+Some text can’t be read with this encoding. Choose another encoding.
+इस एन्कोडिंग से कुछ टेक्स्ट नहीं पढ़ा जा सकता। दूसरी एन्कोडिंग चुनें।
+
+Sort Rows
+पंक्तियाँ क्रम में लगाएँ
+
+Sort and Filter
+क्रम और फ़िल्टर
+
+Sort and Filter…
+क्रम और फ़िल्टर…
+
+Sound Recorder couldn’t recognize this audio file.
+रिकॉर्डर इस ऑडियो फ़ाइल को पहचान नहीं सका।
+
+Specimen edits appear here.
+नमूने में किए गए बदलाव यहाँ दिखेंगे।
+
+Specimen text
+नमूना पाठ
+
+Split
+विभाजित करें
+
+Spreadsheet Tools
+स्प्रेडशीट के औज़ार
+
+Stage
+लंबित रखें
+
+Start or End
+शुरू या अंत
+
+Start the name with a letter or underscore. A name can’t be a cell address.
+नाम अक्षर या अंडरस्कोर से शुरू करें। सेल के पते को नाम न बनाएँ।
+
+Stroke
+स्ट्रोक
+
+Stylistic alternates
+वैकल्पिक शैलियाँ
+
+Subtract
+घटाएँ
+
+Summarize by
+सारांश का आधार
+
+Swap Colors
+रंग अदलें
+
+Swap channels
+चैनल बदलें
+
+Synchronize
+सिंक करें
+
+Synchronize Scrolling
+साथ स्क्रॉल करें
+
+Synchronize scrolling
+साथ स्क्रॉल करें
+
+Syntax Highlighting
+सिंटैक्स हाइलाइटिंग
+
+Syntax highlighting
+सिंटैक्स हाइलाइटिंग
+
+System font
+सिस्टम फ़ॉन्ट
+
+Tab · {}
+टैब · {}
+
+Table checksums match
+तालिकाओं के चेकसम मेल खाते हैं
+
+Tables omits macros and links to other workbooks.
+Tables मैक्रो और अन्य कार्यपुस्तिकाओं के लिंक छोड़ देता है।
+
+Tables opens the cell data. Some drawings, filters and page settings are omitted.
+Tables सेल का डेटा खोलता है। कुछ चित्र, फ़िल्टर और पृष्ठ सेटिंग शामिल नहीं हैं।
+
+Tables skipped names that refer to formulas or unsupported ranges.
+Tables ने फ़ॉर्मूलों या असमर्थित रेंज से जुड़े नाम छोड़ दिए।
+
+Tablet pressure
+पेन का दबाव
+
+Tabular
+समान चौड़ाई
+
+Templates
+टेम्पलेट
+
+Temporary
+अस्थायी
+
+Text Style
+टेक्स्ट शैली
+
+Text color
+टेक्स्ट का रंग
+
+Text comparison supports 100,000 lines and 16 KiB per line.
+पाठ तुलना की सीमा 1,00,000 पंक्तियाँ और 16 KiB प्रति पंक्ति है।
+
+Thai
+थाई
+
+That playback stream has ended. Refresh the inputs.
+यह प्लेबैक समाप्त हो गया। इनपुट रीफ़्रेश करें।
+
+The AAC encoder couldn’t finish this recording.
+AAC एनकोडर यह रिकॉर्डिंग पूरी नहीं कर सका।
+
+The backup is ready.
+बैकअप तैयार है।
+
+The channel count or sample rate changes partway through this file.
+इस फ़ाइल के बीच में चैनलों की संख्या या सैंपल दर बदलती है।
+
+The clipboard did not accept the recording.
+क्लिपबोर्ड ने रिकॉर्डिंग स्वीकार नहीं की।
+
+The clipboard doesn’t contain a valid range.
+क्लिपबोर्ड में मान्य रेंज नहीं है।
+
+The clipboard has no text or table that fits this sheet.
+क्लिपबोर्ड में ऐसा टेक्स्ट या तालिका नहीं है जो इस शीट में समा सके।
+
+The database server took too long to respond.
+डेटाबेस सर्वर ने जवाब देने में बहुत देर की।
+
+The decoded recording would exceed 256 MiB.
+डिकोड होने पर रिकॉर्डिंग 256 MiB से बड़ी होगी।
+
+The destination folder is missing.
+गंतव्य फ़ोल्डर नहीं मिला।
+
+The edit history is too large for one project.
+एक प्रोजेक्ट के लिए संपादन इतिहास बहुत बड़ा है।
+
+The encoder couldn’t finish the audio file.
+एनकोडर ऑडियो फ़ाइल पूरी नहीं कर सका।
+
+The encoder couldn’t open this format at the recording’s sample rate.
+एनकोडर इस सैंपल दर पर यह प्रारूप नहीं खोल सका।
+
+The encoder couldn’t write all the audio samples.
+एनकोडर सभी ऑडियो सैंपल नहीं लिख सका।
+
+The file changed. Check “{}” before exporting again.
+फ़ाइल बदल गई है। दोबारा निर्यात करने से पहले “{}” जाँचें।
+
+The files changed on disk. Save a copy before refreshing.
+डिस्क पर फ़ाइलें बदल गई हैं। ताज़ा करने से पहले प्रति सहेजें।
+
+The font collections file is full.
+फ़ॉन्ट संग्रह की फ़ाइल भर गई है।
+
+The image is incomplete or too complex for Draw.
+छवि अधूरी है या Draw के लिए बहुत जटिल है।
+
+The library already contains a copy of this font data.
+लाइब्रेरी में इस फ़ॉन्ट डेटा की एक कॉपी पहले से है।
+
+The merge exceeds 8 MiB or 10,000 conflicts.
+मर्ज में 8 MiB या 10,000 टकराव की सीमा पार हो गई।
+
+The merged text exceeds 8 MiB.
+मिलाया गया पाठ 8 MiB से बड़ा है।
+
+The new column references the parent table’s primary key.
+नया कॉलम मूल तालिका की प्राथमिक कुंजी से जुड़ा है।
+
+The page range is outside the specimen.
+पृष्ठ सीमा नमूने से बाहर है।
+
+The pasted range would extend past the sheet.
+चिपकाई गई रेंज शीट की सीमा से बाहर जाएगी।
+
+The patch exceeds 20 MiB.
+पैच 20 MiB से बड़ा है।
+
+The patched file exceeds 8 MiB.
+पैच लगी फ़ाइल 8 MiB से बड़ी है।
+
+The print area has no visible cells.
+प्रिंट क्षेत्र में कोई सेल दिखाई नहीं देता।
+
+The repeating headers fill the page. Choose fewer rows or columns.
+दोहराए गए शीर्षकों से पृष्ठ भर गया। कम पंक्तियाँ या स्तंभ चुनें।
+
+The replacement would make a cell too long.
+बदलने के बाद सेल का टेक्स्ट बहुत लंबा हो जाएगा।
+
+The result is empty or too complex. The original shapes are unchanged.
+परिणाम खाली या बहुत जटिल है। मूल आकृतियाँ नहीं बदलीं।
+
+The result is too complex for this page.
+इस पेज के लिए परिणाम बहुत जटिल है।
+
+The schemas match.
+दोनों स्कीमा मेल खाते हैं।
+
+The secure connection failed. Check the server name, certificate and sign-in details.
+सुरक्षित कनेक्शन विफल रहा। सर्वर का नाम, प्रमाणपत्र और लॉगिन विवरण जाँचें।
+
+The selected group column is empty.
+समूह के लिए चुना गया स्तंभ खाली है।
+
+The selection is already at the edge.
+चयन पहले से किनारे पर है।
+
+The selection is no longer available.
+चयन अब उपलब्ध नहीं है।
+
+The selection is silent.
+चुने हुए हिस्से में आवाज़ नहीं है।
+
+The selection is too large for this page.
+चयन इस पेज के लिए बहुत बड़ा है।
+
+The selection would be outside the canvas.
+चयन कैनवस से बाहर हो जाएगा।
+
+The series exceeds the numeric range.
+यह श्रृंखला संख्या की सीमा से बाहर है।
+
+The server could not complete this read-only request.
+सर्वर यह रीड-ओनली अनुरोध पूरा नहीं कर सका।
+
+The source sheet is missing.
+स्रोत शीट नहीं मिली।
+
+The text would be too small. Turn off Fit to Width or select a smaller print area.
+टेक्स्ट बहुत छोटा हो जाएगा। “चौड़ाई में फ़िट करें” बंद करें या छोटा प्रिंट क्षेत्र चुनें।
+
+The transcript is too long for this project.
+प्रतिलेख इस प्रोजेक्ट के लिए बहुत लंबा है।
+
+The value in {} doesn’t meet the validation rule.
+{} का मान सत्यापन नियम से मेल नहीं खाता।
+
+The workbook exceeds 24 MiB.
+कार्यपुस्तिका 24 MiB से बड़ी है।
+
+There are no changes to export.
+निर्यात करने के लिए कोई बदलाव नहीं है।
+
+There are no files to copy in this direction.
+इस दिशा में कॉपी करने के लिए कोई फ़ाइल नहीं है।
+
+This Sound Recorder project is damaged or incomplete.
+यह रिकॉर्डर प्रोजेक्ट क्षतिग्रस्त या अधूरा है।
+
+This comparison changed. Read it again.
+यह तुलना बदल गई। इसे फिर पढ़ें।
+
+This document is unavailable.
+यह दस्तावेज़ उपलब्ध नहीं है।
+
+This drawing exceeds the 32 MiB limit.
+यह चित्र 32 MiB की सीमा से बड़ा है।
+
+This encoder needs libsndfile 1.2 or later. You can export a WAV file instead.
+इस एनकोडर के लिए libsndfile 1.2 या नया संस्करण चाहिए। आप WAV फ़ाइल निर्यात कर सकते हैं।
+
+This file has no supported audio track.
+इस फ़ाइल में कोई समर्थित ऑडियो ट्रैक नहीं है।
+
+This font family is unavailable.
+यह फ़ॉन्ट परिवार उपलब्ध नहीं है।
+
+This font has damaged tables. Open it in Font Info to review them.
+इस फ़ॉन्ट में कुछ तालिकाएँ खराब हैं। इनकी जाँच के लिए फ़ॉन्ट की जानकारी खोलें।
+
+This project has no room for another take.
+इस प्रोजेक्ट में और रिकॉर्डिंग के लिए जगह नहीं है।
+
+This recording contains invalid samples.
+इस रिकॉर्डिंग में अमान्य सैंपल हैं।
+
+This recording contains no audio.
+इस रिकॉर्डिंग में ऑडियो नहीं है।
+
+This selection cannot take another effect.
+इस चयन पर और प्रभाव नहीं लगाए जा सकते।
+
+This text layer is too large. Reduce the size or shorten the text.
+यह टेक्स्ट परत बहुत बड़ी है। आकार घटाएँ या पाठ छोटा करें।
+
+This version is read-only.
+यह संस्करण केवल पढ़ने के लिए है।
+
+This version of Tables can’t read that workbook format.
+Tables का यह संस्करण इस कार्यपुस्तिका का फ़ॉर्मैट नहीं पढ़ सकता।
+
+This workbook contains too many cells.
+इस कार्यपुस्तिका में बहुत ज़्यादा सेल हैं।
+
+This workbook has an invalid sheet, format or range.
+कार्यपुस्तिका में अमान्य शीट, फ़ॉर्मैट या रेंज है।
+
+This workbook has too many names.
+इस कार्यपुस्तिका में बहुत ज़्यादा नाम हैं।
+
+This workbook is incomplete or damaged.
+यह कार्यपुस्तिका अधूरी या क्षतिग्रस्त है।
+
+This workbook is too large to open in Tables.
+यह कार्यपुस्तिका Tables में खोलने के लिए बहुत बड़ी है।
+
+Threshold
+सीमा
+
+Threshold · {}
+सीमा मान · {}
+
+To table
+गंतव्य तालिका
+
+To “{}”
+“{}” में
+
+Tolerance
+सहनशीलता
+
+Tool Options
+औज़ार विकल्प
+
+Top Row
+पहली पंक्ति
+
+Total
+कुल
+
+Track
+ट्रैक
+
+Track mix
+ट्रैक मिक्स
+
+Track name
+ट्रैक का नाम
+
+Track volume
+ट्रैक का वॉल्यूम
+
+Track {}
+ट्रैक {}
+
+Tracker couldn’t read this project.
+ट्रैकर यह प्रोजेक्ट नहीं पढ़ सका।
+
+Tracks
+ट्रैक
+
+Transaction
+लेन-देन
+
+Transcribe
+प्रतिलेख बनाएँ
+
+Transcribe…
+प्रतिलेख बनाएँ…
+
+Transcribing locally…
+इस डिवाइस पर प्रतिलेख बन रहा है…
+
+Transcription needs audio at 8 kHz or higher.
+प्रतिलेखन के लिए कम से कम 8 kHz का ऑडियो चाहिए।
+
+Transform
+रूपांतरित करें
+
+Transform Selection
+चयन बदलें
+
+Treble
+ऊँची आवृत्तियाँ
+
+Turkish
+तुर्की
+
+Two files have the same name or font data. Choose one copy.
+दो फ़ाइलों का नाम या फ़ॉन्ट डेटा एक जैसा है। एक कॉपी चुनें।
+
+Ukrainian
+यूक्रेनी
+
+Undo this resolution to choose another version.
+दूसरा संस्करण चुनने के लिए यह फ़ैसला पूर्ववत करें।
+
+Unfinished edit
+अधूरा संपादन
+
+Unfreeze Panes
+फलक अनफ़्रीज़ करें
+
+Unified Diff
+एकीकृत अंतर
+
+Union
+संघ
+
+Unique
+अद्वितीय
+
+Unlock alpha or rasterize the text before moving selected pixels.
+चुने हुए पिक्सेल खिसकाने से पहले अल्फ़ा अनलॉक करें या पाठ को पिक्सेल में बदलें।
+
+Unpin
+पिन हटाएँ
+
+Unpin Face
+शैली का पिन हटाएँ
+
+Unpin a face before adding another.
+एक और शैली जोड़ने से पहले किसी शैली का पिन हटाएँ।
+
+Unsaved documents are available.
+सहेजे बिना छूटे दस्तावेज़ उपलब्ध हैं।
+
+Update query planner statistics for this database?
+इस डेटाबेस के क्वेरी प्लानर के आँकड़े अपडेट करें?
+
+Updated {} of {} files. Stopped at “{}”.\n{}
+{} फ़ाइलें अपडेट हुईं, कुल {} थीं। “{}” पर रुक गया।\n{}
+
+Updating database…
+डेटाबेस अपडेट हो रहा है…
+
+Use .olorec for a Sound Recorder project.
+रिकॉर्डर प्रोजेक्ट के लिए .olorec का उपयोग करें।
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
+सभी शीट और फ़ॉर्मैट रखने के लिए .olotables चुनें। बिना फ़ॉर्मैट की एक शीट .csv में भी सहेज सकते हैं।
+
+Use Base
+आधार लें
+
+Use Both
+दोनों लें
+
+Use Color
+रंग लगाएँ
+
+Use Import Text to choose the file’s character encoding.
+फ़ाइल की एन्कोडिंग चुनने के लिए “टेक्स्ट आयात करें” का उपयोग करें।
+
+Use Left
+बायाँ लें
+
+Use Right
+दायाँ लें
+
+Use Selection
+चयन इस्तेमाल करें
+
+Use a .{} file name for this export.
+निर्यात के लिए फ़ाइल नाम के अंत में .{} लगाएँ।
+
+Use a pattern of at most 1,024 bytes.
+अधिकतम 1,024 बाइट का पैटर्न इस्तेमाल करें।
+
+Use an .olotables name to save the workbook, or choose an export format.
+कार्यपुस्तिका को .olotables नाम से सहेजें या निर्यात फ़ॉर्मैट चुनें।
+
+Use for Body
+मुख्य पाठ के लिए उपयोग करें
+
+Use shorter filename filters.
+फ़ाइल नाम के छोटे फ़िल्टर इस्तेमाल करें।
+
+Use up to 144 points of margin, 128 rows and 32 columns.
+अधिकतम 144 पॉइंट हाशिया, 128 पंक्तियाँ और 32 स्तंभ रखें।
+
+Validation
+सत्यापन
+
+Validation…
+सत्यापन…
+
+Value format
+मान का प्रारूप
+
+Values
+मान
+
+Vertical Bar
+खड़ी रेखा
+
+Wait for Compare to finish aligning the text.
+पाठ की पंक्तियाँ मिलने तक प्रतीक्षा करें।
+
+Web Application
+वेब ऐप
+
+Weight
+मोटाई
+
+Whisper found no speech in this mix.
+Whisper को इस मिक्स में कोई बोली नहीं मिली।
+
+White
+सफ़ेद
+
+White point
+सफ़ेद बिंदु
+
+Whitespace
+खाली जगह
+
+Width:
+चौड़ाई:
+
+Workbook
+कार्यपुस्तिका
+
+Working tree
+कार्यशील ट्री
+
+Workstation
+वर्कस्टेशन
+
+Write “{}”
+“{}” लिखें
+
+Writing {} of {} · {}
+लिखा जा रहा है {} / {} · {}
+
+Writing…
+लिखा जा रहा है…
+
+Yes, No
+हाँ, नहीं
+
+Zoom in, then drag to pan.
+ज़ूम इन करें, फिर खिसकाने के लिए खींचें।
+
+Zoom to Selection
+चयन बड़ा करें
+
+Zoom · {}%
+ज़ूम · {}%
+
+pause
+विराम
+
+track
+ट्रैक
+
+tracks
+ट्रैक
+
+{} isn’t a date.
+{} तारीख नहीं है।
+
+{} isn’t a number.
+{} संख्या नहीं है।
+
+{} of {} operations completed. “{}” · {}
+{} / {} क्रियाएँ पूरी हुईं। “{}” · {}
+
+{} operations
+{} क्रियाएँ
+
+{} operations completed.
+{} क्रियाएँ पूरी हुईं।
+
+{} regions
+{} क्षेत्र
+
+{} tracks
+{} ट्रैक
+
+{} · Window {} · Tab {}
+{} · विंडो {} · टैब {}
+
+{} · {} × {} · {} sheets
+{} · {} × {} · {} शीट
+
+{}\n\n{} operations will run. Compare will keep backups for all {} files it replaces. Stopping leaves completed operations in place.
+{}\n\n{} क्रियाएँ चलेंगी। बदली गई सभी {} फ़ाइलों का बैकअप रखा जाएगा। रोकने पर पूरी हो चुकी क्रियाएँ बनी रहेंगी।
+
+{}… ({} bytes in all)
+{}… (कुल {} बाइट)
+
+“{}” changed after it was opened. Review the comparison again.
+खोलने के बाद “{}” बदल गई। तुलना फिर जाँचें।
+
+“{}” is protected, linked or not a regular file. Save a copy elsewhere.
+“{}” सुरक्षित, लिंक की गई या असामान्य फ़ाइल है। प्रति कहीं और सहेजें।
+
+36 pt / 16 pt
+36 पॉइंट / 16 पॉइंट
+
+A foreign key refers to a missing column.
+बाहरी कुंजी जिस कॉलम से जुड़ी है वह मौजूद नहीं है।
+
+A foreign key refers to a missing table.
+बाहरी कुंजी जिस तालिका से जुड़ी है वह मौजूद नहीं है।
+
+A number is not finite.
+एक संख्या परिमित नहीं है।
+
+Allow Native Controls?
+मूल कंट्रोल इस्तेमाल करने दें?
+
+Allow “{}” to use {} in this window?
+क्या “{}” को इस विंडो में {} इस्तेमाल करने दें?
+
+Broad wash
+चौड़ा रंग
+
+Brush presets
+ब्रश प्रीसेट
+
+Check the cell value.
+सेल का मान जाँचें।
+
+Check the size and encoding of the imported values.
+आयात किए गए मानों का आकार और एन्कोडिंग जाँचें।
+
+Choose Use Sample to keep a proof in your draft.
+मसौदे में नमूना रखने के लिए “नमूना अपनाएँ” चुनें।
+
+Choose a BLOB.
+BLOB चुनें।
+
+Choose a UTF-8 SQL file.
+UTF-8 में एन्कोड की गई SQL फ़ाइल चुनें।
+
+Choose a column.
+कॉलम चुनें।
+
+Choose a complete value.
+पूरा मान चुनें।
+
+Choose a destination column.
+गंतव्य कॉलम चुनें।
+
+Choose a destination folder.
+गंतव्य फ़ोल्डर चुनें।
+
+Choose a file action.
+फ़ाइल की कार्रवाई चुनें।
+
+Choose a filter column.
+फ़िल्टर के लिए कॉलम चुनें।
+
+Choose a nonempty cell.
+भरा हुआ सेल चुनें।
+
+Choose a read-only SELECT without locks or file operations.
+लॉक या फ़ाइल कार्रवाइयों के बिना सिर्फ़ पढ़ने वाला SELECT चुनें।
+
+Choose a read-only query.
+सिर्फ़ पढ़ने वाली क्वेरी चुनें।
+
+Choose a relationship for this table.
+इस तालिका का संबंध चुनें।
+
+Choose a row with a complete foreign key.
+पूरी बाहरी कुंजी वाली पंक्ति चुनें।
+
+Choose a row.
+पंक्ति चुनें।
+
+Choose a search column.
+खोजने के लिए कॉलम चुनें।
+
+Choose a single SELECT without session variables or escape sequences.
+सत्र वेरिएबल या एस्केप अनुक्रम के बिना एक SELECT चुनें।
+
+Choose a sort column.
+क्रम में लगाने के लिए कॉलम चुनें।
+
+Choose a table with at most 256 visible columns.
+अधिकतम 256 दिखाई देने वाले कॉलम वाली तालिका चुनें।
+
+Choose a table, index or row change.
+तालिका, इंडेक्स या पंक्ति में बदलाव चुनें।
+
+Choose a table.
+तालिका चुनें।
+
+Choose a width on the toolbar to adjust the brush.
+टूलबार पर ब्रश की चौड़ाई चुनें।
+
+Choose an editable column.
+संपादन योग्य कॉलम चुनें।
+
+Choose an editable row.
+संपादन योग्य पंक्ति चुनें।
+
+Choose at most 256 columns.
+अधिकतम 256 कॉलम चुनें।
+
+Choose up to 256 columns.
+अधिकतम 256 कॉलम चुनें।
+
+Clean edge
+साफ़ किनारा
+
+Compact Viewer
+कॉम्पैक्ट व्यूअर
+
+Compare Languages
+भाषाओं की तुलना करें
+
+Compare Numbers
+अंकों की तुलना करें
+
+Connect to View
+देखने के लिए कनेक्ट करें
+
+Couldn’t open Rex
+Rex नहीं खुल सका
+
+Discard…
+छोड़ें…
+
+Editorial Pair
+शीर्षक और मुख्य पाठ
+
+Enter a name.
+नाम दर्ज करें।
+
+Fine ink
+बारीक रेखा
+
+Generated columns are read-only.
+जनरेट किए गए कॉलम सिर्फ़ पढ़े जा सकते हैं।
+
+Give each column a short, nonempty name.
+हर कॉलम को एक छोटा नाम दें। कोई नाम खाली न छोड़ें।
+
+Import a smaller batch of rows.
+एक बार में कम पंक्तियाँ आयात करें।
+
+Index lookup
+इंडेक्स से खोज
+
+Ink and wash
+स्याही और हल्का रंग
+
+Invalid decimal value.
+दशमलव मान अमान्य है।
+
+Invalid text value.
+टेक्स्ट मान अमान्य है।
+
+Make the window larger to see the computer and account.
+कंप्यूटर और खाता देखने के लिए विंडो बड़ी करें।
+
+Map at least one column.
+कम से कम एक कॉलम मैप करें।
+
+Map each destination column only once.
+हर गंतव्य कॉलम को सिर्फ़ एक बार मैप करें।
+
+Move the contents of {} before expanding the pivot table.
+पिवट टेबल बढ़ाने से पहले {} की सामग्री दूसरी जगह ले जाएँ।
+
+Open Rex
+Rex खोलें
+
+Open a database.
+डेटाबेस खोलें।
+
+Open the original SQLite table to inspect a large value.
+बड़ा मान देखने के लिए मूल SQLite तालिका खोलें।
+
+Open this Rex tool?
+क्या यह Rex टूल खोलें?
+
+Paste fewer rows at a time.
+एक बार में कम पंक्तियाँ चिपकाएँ।
+
+Paste up to 1 MiB at a time.
+एक बार में अधिकतम 1 MiB चिपकाएँ।
+
+Paste up to 1,024 rows and 256 columns at a time.
+एक बार में अधिकतम 1,024 पंक्तियाँ और 256 कॉलम चिपकाएँ।
+
+PostgreSQL environment settings override this connection. Remove the overrides before connecting.
+PostgreSQL के परिवेश की सेटिंग इस कनेक्शन पर लागू हो रही हैं। कनेक्ट करने से पहले उन्हें हटाएँ।
+
+Presets
+प्रीसेट
+
+Proofs
+मुद्रण नमूने
+
+Recovered changes can only be copied.
+बहाल किए गए बदलाव सिर्फ़ कॉपी किए जा सकते हैं।
+
+Recovered copy of “{}”
+“{}” की पुनर्प्राप्त कॉपी
+
+Refresh the row.
+पंक्ति रीफ़्रेश करें।
+
+Remote Desktop needs a complete sign-in form and session bar.
+रिमोट डेस्कटॉप के लिए पूरा साइन-इन फ़ॉर्म और सत्र पट्टी चाहिए।
+
+Remove comments and use the server’s identifier quotes.
+टिप्पणियाँ हटाएँ और पहचानकर्ताओं के लिए सर्वर के उद्धरण चिह्न इस्तेमाल करें।
+
+Review Access…
+ऐक्सेस की समीक्षा करें…
+
+Select a BLOB or text value.
+BLOB या टेक्स्ट मान चुनें।
+
+Select complete rows that haven’t been deleted.
+ऐसी पूरी पंक्तियाँ चुनें जिन्हें हटाया नहीं गया है।
+
+Session Color…
+सत्र का रंग…
+
+Show 1 family
+1 फ़ॉन्ट परिवार दिखाएँ
+
+Show Edit Shortcuts
+संपादन के शॉर्टकट दिखाएँ
+
+Show Layer Colors
+परतों के रंग दिखाएँ
+
+Show Presets
+प्रीसेट दिखाएँ
+
+Show Proofs
+मुद्रण नमूने दिखाएँ
+
+Show Toolbox
+टूलबॉक्स दिखाएँ
+
+Subquery
+उपक्वेरी
+
+Tabular Numbers
+समान चौड़ाई के अंक
+
+Tabular numbers apply to pinned faces too.
+पिन किए गए फ़ॉन्ट में भी अंकों की चौड़ाई समान होगी।
+
+Temporary index
+अस्थायी इंडेक्स
+
+The backup took too long. Try again when the database is idle.
+बैकअप में बहुत देर लगी। डेटाबेस खाली होने पर फिर कोशिश करें।
+
+The controls can connect to a database and run queries you choose.
+आप किसी डेटाबेस से जुड़ सकते हैं और अपनी चुनी हुई क्वेरी चला सकते हैं।
+
+The controls can connect to a remote desktop you choose.
+आप अपनी पसंद के रिमोट डेस्कटॉप से जुड़ सकते हैं।
+
+The controls can preview fonts and ask to install or remove them.
+आप फ़ॉन्ट का नमूना देख सकते हैं। उन्हें इंस्टॉल करने या हटाने से पहले आपसे पूछा जाएगा।
+
+The controls can record audio when you press Record. The app receives display choices only.
+रिकॉर्ड दबाने पर ऑडियो रिकॉर्ड हो सकता है। ऐप को केवल डिस्प्ले के विकल्प मिलते हैं।
+
+The controls can request a screenshot.
+आप स्क्रीनशॉट का अनुरोध कर सकते हैं।
+
+The controls can show local folders and file details.
+आप स्थानीय फ़ोल्डर और फ़ाइलों की जानकारी देख सकते हैं।
+
+The controls show running programs and their resource use.
+इन कंट्रोल से चालू प्रोग्राम और उनके संसाधनों का इस्तेमाल दिखता है।
+
+The database is busy. Try the backup again.
+डेटाबेस व्यस्त है। बैकअप फिर से लें।
+
+The file contains no rows.
+फ़ाइल में कोई पंक्ति नहीं है।
+
+The filter column no longer exists.
+फ़िल्टर वाला कॉलम अब मौजूद नहीं है।
+
+The key column no longer exists.
+कुंजी वाला कॉलम अब मौजूद नहीं है।
+
+The migration script is too large.
+माइग्रेशन स्क्रिप्ट बहुत बड़ी है।
+
+The night ferry
+रात की नाव
+
+The parent key is incomplete.
+मूल कुंजी अधूरी है।
+
+The paste extends beyond the editable rows on this page.
+चिपकाने का डेटा इस पेज की संपादन योग्य पंक्तियों से ज़्यादा है।
+
+The paste extends beyond the last column.
+चिपकाने का डेटा आखिरी कॉलम से आगे जाता है।
+
+The pending changes are full.
+और बदलाव लंबित नहीं रख सकते।
+
+The previous pivot range is unknown. Create a new pivot table.
+पिवट की पिछली रेंज पता नहीं है। नई पिवट टेबल बनाएँ।
+
+The row is unchanged or too large.
+पंक्ति में कोई बदलाव नहीं हुआ है या यह बहुत बड़ी है।
+
+The schema is too large to compare.
+स्कीमा तुलना करने के लिए बहुत बड़ा है।
+
+The table changed. Refresh the database.
+तालिका बदल गई है। डेटाबेस रीफ़्रेश करें।
+
+The tables have no matching columns. Write an explicit data conversion before changing this schema.
+तालिकाओं में कोई मेल खाता कॉलम नहीं है। स्कीमा बदलने से पहले डेटा बदलने का तरीका लिखें।
+
+This change would break a foreign key.
+इस बदलाव से फ़ॉरेन की का नियम टूटेगा।
+
+This database has too many relationships to draw.
+इस डेटाबेस में दिखाने के लिए बहुत ज़्यादा संबंध हैं।
+
+This document action isn’t available.
+यह दस्तावेज़ कार्रवाई उपलब्ध नहीं है।
+
+This edit isn’t available.
+यह संपादन उपलब्ध नहीं है।
+
+This file is too large. Choose a smaller file.
+यह फ़ाइल बहुत बड़ी है। छोटी फ़ाइल चुनें।
+
+This statement would change other rows.
+इस कथन से दूसरी पंक्तियाँ भी बदल जाएँगी।
+
+Use Sample
+नमूना अपनाएँ
+
+Use hexadecimal bytes in $blob.
+$blob में हेक्साडेसिमल बाइट इस्तेमाल करें।
+
+Use one statement of at most 32 KiB.
+अधिकतम 32 KiB का एक कथन इस्तेमाल करें।
+
+Use one write without parameters or RETURNING.
+पैरामीटर या RETURNING के बिना एक लेखन कथन इस्तेमाल करें।
+
+View Once
+एक बार देखें
+
+View only
+केवल देखें
+
+You can browse folders and create, move or remove files here. The app receives view settings only.
+यहाँ आप फ़ोल्डर देख सकते हैं और फ़ाइलें बना सकते हैं, हटा सकते हैं या दूसरी जगह ले जा सकते हैं। ऐप को सिर्फ़ दृश्य की सेटिंग मिलती हैं।
+
+You can open, edit and save documents here. The app receives tool and display choices only.
+आप यहाँ दस्तावेज़ खोल, बदल और सहेज सकते हैं। ऐप को केवल आपके चुने हुए टूल और डिस्प्ले विकल्प मिलते हैं।
+
+“{}” may open a terminal in this app’s own Rex profile. Shared preferences stay closed. The app can’t see your sessions or choices.
+“{}” इस ऐप की अपनी Rex प्रोफ़ाइल में टर्मिनल खोल सकता है। साझा प्राथमिकताएँ बंद रहेंगी। ऐप आपके सत्र या आपके चुनाव नहीं देख सकता।
+
+“{}” opens shared desktop preferences and may open a terminal in this app’s own Rex profile. The app can’t see your hosts or choices.
+“{}” डेस्कटॉप की साझा प्राथमिकताएँ खोलता है और इस ऐप की अपनी Rex प्रोफ़ाइल में टर्मिनल भी खोल सकता है। ऐप आपके होस्ट या आपके चुनाव नहीं देख सकता।
+
+{n} layers
+one: {n} परत
+other: {n} परतें
+
+{n} pages
+one: {n} पेज
+other: {n} पेज
+
+{n} objects
+one: {n} ऑब्जेक्ट
+other: {n} ऑब्जेक्ट
+
+Open Result Query
+नतीजे की क्वेरी खोलें
+
+Open a SQLite database to run queries and review changes.
+क्वेरी चलाने और बदलाव जाँचने के लिए SQLite डेटाबेस खोलें।
+
+All windows now use version {}. To restore version {}, choose App Versions in Change App.
+अब सभी विंडो में संस्करण {} चल रहा है। संस्करण {} बहाल करने के लिए “Change App” में “ऐप के संस्करण” चुनें।
+
+App Update
+ऐप का अपडेट
+
+App Versions…
+ऐप के संस्करण…
+
+Binary file ({} bytes)
+बाइनरी फ़ाइल ({} बाइट)
+
+Both you and Olo changed this item. Choose which version to keep.
+आप और Olo, दोनों ने इस आइटम में बदलाव किए हैं। चुनें कि कौन सा संस्करण रखना है।
+
+Cancel Edit
+संपादन रद्द करें
+
+Checking the app and your layers…
+ऐप और आपकी परतों की जाँच हो रही है…
+
+Choose a version of {}
+{} का संस्करण चुनें
+
+Choose how to handle the older layer.
+चुनें कि पुरानी परत का क्या करना है।
+
+Closing the comparison…
+तुलना बंद हो रही है…
+
+Closing the review discards your combined text. Your running app stays unchanged.
+समीक्षा बंद करने पर मिला हुआ पाठ हट जाएगा। चल रहे ऐप में कोई बदलाव नहीं होगा।
+
+Combined source
+मिलाया गया स्रोत कोड
+
+Comparison closed.
+तुलना बंद कर दी गई।
+
+Current version
+मौजूदा संस्करण
+
+Discard Combined Source?
+मिलाया गया सोर्स कोड त्यागें?
+
+Included with Olo
+Olo में शामिल
+
+Join Clips
+क्लिप जोड़ें
+
+Layer · {}
+परत · {}
+
+Letter case
+बड़े और छोटे अक्षर
+
+No file in this version.
+इस संस्करण में यह फ़ाइल नहीं है।
+
+No update is available.
+कोई अपडेट उपलब्ध नहीं है।
+
+Olo combined changes to different lines in {}. Review the result before updating.
+Olo ने {} की अलग-अलग पंक्तियों में हुए बदलाव मिला दिए हैं। अपडेट से पहले नतीजा जाँचें।
+
+Olo found local source edits. Review how they combine with the update.
+Olo को सोर्स कोड में स्थानीय बदलाव मिले हैं। देखें कि ये अपडेट के साथ कैसे जुड़ेंगे।
+
+Olo restored version {} and its layers. Choose Review Update in Change App to update again.
+Olo ने संस्करण {} और उसकी परतें बहाल कर दी हैं। फिर से अपडेट करने के लिए “Change App” में “अपडेट की समीक्षा करें” चुनें।
+
+Open Edit Source to see the whole file.
+पूरी फ़ाइल देखने के लिए “Edit Source” खोलें।
+
+Personal layer
+निजी परत
+
+Preparing both versions…
+दोनों संस्करण तैयार हो रहे हैं…
+
+Previous version
+पिछला संस्करण
+
+Proposed version
+प्रस्तावित संस्करण
+
+Removed in this version.
+इस संस्करण में हटा दिया गया।
+
+Restore Previous Version?
+पिछला संस्करण बहाल करें?
+
+Restore the app and its layers from before the update. Later edits stay in source history. Your documents stay in place.
+ऐप और उसकी परतों को अपडेट से पहले की स्थिति में बहाल करें। बाद के बदलाव स्रोत कोड के इतिहास में रहेंगे। आपके दस्तावेज़ अपनी जगह पर रहेंगे।
+
+Restore version {}
+संस्करण {} बहाल करें
+
+Restore version {} and its layers in every window? Your documents stay in place.
+सभी विंडो में संस्करण {} और उसकी परतें बहाल करें? आपके दस्तावेज़ अपनी जगह पर रहेंगे।
+
+Restoring the previous version…
+पिछला संस्करण बहाल हो रहा है…
+
+Review cancelled.
+समीक्षा रद्द कर दी गई।
+
+Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
+कुछ परतें पुराने संस्करण के लिए बनाई गई थीं। उन्हें इस अपडेट के साथ आज़माएँ या बंद करें। Olo उनका स्रोत कोड सुरक्षित रखेगा।
+
+Stop Comparing
+तुलना रोकें
+
+The app stayed on its current version. Check the details in Overview.
+ऐप का मौजूदा संस्करण ही रखा गया है। विवरण के लिए “अवलोकन” देखें।
+
+The comparison uses example data.
+तुलना में नमूना डेटा इस्तेमाल होता है।
+
+The layer’s author has not marked it as compatible with this version. Try it with the new app or turn it off.
+परत के लेखक ने इसे इस संस्करण के साथ संगत नहीं बताया है। इसे नए ऐप में आज़माएँ या बंद कर दें।
+
+The proposed app did not pass its checks.
+प्रस्तावित ऐप जाँच में सफल नहीं हुआ।
+
+The proposed app keeps local source edits. Native services may ask for approval when it opens.
+प्रस्तावित ऐप में स्रोत कोड के स्थानीय बदलाव बने रहेंगे। ऐप खुलने पर नेटिव सेवाएँ आपकी अनुमति माँग सकती हैं।
+
+The update asks for {}. You choose what to allow.
+अपडेट में {} की अनुमति माँगी गई है। आप चुनें कि क्या अनुमति देनी है।
+
+The update includes this layer. You can turn it off and check the update again.
+इस अपडेट में यह परत शामिल है। आप इसे बंद करके अपडेट फिर से जाँच सकते हैं।
+
+The update no longer asks for {}.
+अपडेट के लिए अब {} की ज़रूरत नहीं है।
+
+This app already has the version included with Olo. You can review earlier edits in Edit Source.
+ऐप में पहले से ही Olo के साथ मिला संस्करण है। पिछले बदलाव “Edit Source” में देखें।
+
+This app changed. Refresh the review before continuing.
+ऐप बदल गया है। आगे बढ़ने से पहले समीक्षा ताज़ा करें।
+
+This app’s publisher or original source has changed. Check its source before updating.
+इस ऐप का प्रकाशक या मूल स्रोत कोड बदल गया है। अपडेट करने से पहले स्रोत कोड जाँचें।
+
+This change would interrupt {}.
+इस बदलाव से {} का काम रुक जाएगा।
+
+This layer was written for version {}.
+यह परत संस्करण {} के लिए बनाई गई थी।
+
+This layer was written for versions {} through {}.
+यह परत संस्करण {} से {} तक के लिए बनाई गई थी।
+
+This layer will be off. Its source and settings stay in your profile.
+यह परत बंद हो जाएगी। इसका स्रोत कोड और सेटिंग्स आपकी प्रोफ़ाइल में बने रहेंगे।
+
+Try Layer
+परत आज़माएँ
+
+Update App?
+ऐप अपडेट करें?
+
+Update all open windows from version {} to {}? You can restore the previous version from Change App.
+सभी खुली विंडो को संस्करण {} से {} पर अपडेट करें? आप “Change App” से पिछला संस्करण बहाल कर सकते हैं।
+
+Update to version {}
+संस्करण {} पर अपडेट करें
+
+Updating the open windows…
+खुली विंडो अपडेट हो रही हैं…
+
+Use Combined
+मिला हुआ कोड अपनाएँ
+
+Use Update
+अपडेट अपनाएँ
+
+Version {} is active.
+संस्करण {} चालू है।
+
+Version {} is available from Olo.
+Olo पर संस्करण {} उपलब्ध है।
+
+What changed
+क्या बदला
+
+You already turned this layer off. It will stay off.
+आपने यह परत पहले ही बंद कर दी थी। यह बंद रहेगी।
+
+Your app
+आपका ऐप
+
+Your documents stayed open.
+आपके दस्तावेज़ खुले रहे।
+
+You’re using version {}. Olo includes version {}. Review the changes here or choose Later to keep your version.
+आप संस्करण {} इस्तेमाल कर रहे हैं। Olo में संस्करण {} शामिल है। बदलाव यहाँ देखें या अपना संस्करण रखने के लिए “बाद में” चुनें।
+
+{} checks passed. No permissions changed.
+{} जाँचें सफल रहीं। अनुमतियाँ नहीं बदलीं।
+
+Save the open documents before replacing this editor.
+इस एडिटर को बदलने से पहले खुले दस्तावेज़ सहेजें।
+
+Select at least one visible cell.
+कम से कम एक दिखाई देने वाला सेल चुनें।
+
+Some unsaved documents need permission to reopen. Cancel and review access to save them, or discard their changes.
+कुछ बिना सहेजे दस्तावेज़ फिर से खोलने के लिए अनुमति चाहिए। उन्हें सहेजने के लिए रद्द करके ऐक्सेस की समीक्षा करें या उनके बदलाव छोड़ दें।
+
+Copy an image to paste here.
+यहाँ चिपकाने के लिए कोई चित्र कॉपी करें।
+
+Enter a font weight from 1 to 1000.
+फ़ॉन्ट की मोटाई के लिए 1 से 1000 तक की संख्या दर्ज करें।
+
+Paste as Image
+चित्र के रूप में चिपकाएँ
+
+Agent’s proposal
+एजेंट का प्रस्ताव
+
+Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.
+टर्मिनल में एजेंट के सवालों के जवाब दें। आप समीक्षा बंद करके बाद में “Change App” से इसे फिर खोल सकते हैं।
+
+Ask an Agent…
+एजेंट से पूछें…
+
+Ask for a Revision…
+बदलाव का अनुरोध करें…
+
+Cancel Request
+अनुरोध रद्द करें
+
+Cancel the update request?
+अपडेट का अनुरोध रद्द करें?
+
+Changes to this app
+इस ऐप में बदलाव
+
+Check for Reply
+जवाब जाँचें
+
+Describe what you’d like the agent to change.
+बताएँ कि आप एजेंट से क्या बदलवाना चाहते हैं।
+
+Hide Code
+कोड छिपाएँ
+
+Keep Waiting
+इंतज़ार जारी रखें
+
+Olo can keep your changes with this update.
+इस अपडेट में Olo आपके बदलाव बनाए रख सकता है।
+
+Only you can approve the update.
+सिर्फ़ आप ही अपडेट को मंज़ूरी दे सकते हैं।
+
+Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
+कृपया मेरे बदलावों की तुलना नए संस्करण से करें। अगर कोई टकराव हो, तो क्या रखना, बदलना या हटाना है, यह तय करने से पहले मुझसे पूछें। नतीजा आसान भाषा में समझाएँ।
+
+Preparing the update for an agent…
+एजेंट के लिए अपडेट तैयार किया जा रहा है…
+
+Review the proposal and compare the two versions. Nothing has changed yet.
+प्रस्ताव देखें और दोनों संस्करणों की तुलना करें। अभी कुछ भी नहीं बदला है।
+
+Review with an agent
+एजेंट के साथ समीक्षा करें
+
+Show Code
+कोड दिखाएँ
+
+Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
+आपको अपने कुछ बदलावों के बारे में फ़ैसला करना है। एजेंट उन्हें इस अपडेट में रखने, ज़रूरत के मुताबिक ढालने या छोड़ने में आपकी मदद कर सकता है।
+
+The agent can no longer submit a reply to this request. Your app will stay as it is.
+एजेंट अब इस अनुरोध का जवाब नहीं दे सकता। आपका ऐप जैसा है वैसा ही रहेगा।
+
+The agent will ask about conflicts and propose an update. You decide whether to use it.
+अगर बदलाव आपस में टकराते हैं, तो एजेंट आपसे पूछेगा और अपडेट सुझाएगा। आप तय करेंगे कि इसे लागू करना है या नहीं।
+
+The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
+एजेंट का प्रस्ताव जाँच में विफल रहा। बदलाव का अनुरोध करें या अपना मौजूदा संस्करण रखें।
+
+The update needs your input.
+अपडेट के लिए आपका फ़ैसला ज़रूरी है।
+
+This proposal is out of date. Refresh the review before continuing.
+यह प्रस्ताव पुराना हो गया है। आगे बढ़ने से पहले समीक्षा रीफ़्रेश करें।
+
+Waiting for your agent
+आपके एजेंट के जवाब का इंतज़ार है
+
+Your changes
+आपके बदलाव
+
+Your instructions
+आपके निर्देश
+
+Access Not Saved
+अनुमति सेव नहीं हुई
+
+Access changed. Review the current permissions.
+पहुँच बदल गई है। मौजूदा अनुमतियों की समीक्षा करें।
+
+Access revoked.
+पहुँच वापस ले ली गई।
+
+Access updated.
+पहुँच अपडेट हो गई।
+
+Add {}
+{} जोड़ें
+
+Align Bottom
+नीचे संरेखित करें
+
+Align Middle
+लंबवत बीच में संरेखित करें
+
+Align Top
+ऊपर संरेखित करें
+
+Allow This Edit?
+इस बदलाव की अनुमति दें?
+
+Allow This Read?
+इसे पढ़ने की अनुमति दें?
+
+Allow activity readings?
+गतिविधि के आँकड़े पढ़ने दें?
+
+Allow for 15 Minutes
+15 मिनट की अनुमति दें
+
+Allow for 24 Hours
+24 घंटे की अनुमति दें
+
+Allow for an Hour
+एक घंटे की अनुमति दें
+
+Allow in This Window
+इस विंडो में अनुमति दें
+
+Allow “{}” to control “{}” with this certificate each time you sign in?
+हर बार साइन इन करने पर “{}” को इस प्रमाणपत्र के साथ “{}” को नियंत्रित करने की अनुमति दें?
+
+Allow “{}” to use {}?
+“{}” को {} इस्तेमाल करने की अनुमति दें?
+
+Allow “{}” to view “{}” with this certificate each time you sign in?
+हर बार साइन इन करने पर “{}” को इस प्रमाणपत्र के साथ “{}” की स्क्रीन देखने की अनुमति दें?
+
+Always Allow lets this app take screenshots in any of its windows, including when you open the app.
+“हमेशा अनुमति दें” चुनने पर यह ऐप अपनी किसी भी विंडो में स्क्रीनशॉट ले सकता है, तब भी जब आप ऐप खोलते हैं।
+
+Always Allow applies to all current and future windows of this app.
+“हमेशा अनुमति दें” इस ऐप की सभी मौजूदा और नई विंडो पर लागू होता है।
+
+Always Allow has no time limit. To revoke it for this caller, run the same review command with “revoke” as the duration.
+“हमेशा अनुमति दें” की कोई समय सीमा नहीं है। अनुरोध करने वाले इस ऐप की पहुँच वापस लेने के लिए वही review कमांड दोबारा चलाएँ और अवधि में “revoke” दें।
+
+Always Allow has no time limit. You can revoke this permission in Review Access.
+“हमेशा अनुमति दें” की कोई समय सीमा नहीं है। “ऐक्सेस की समीक्षा करें” में आप यह अनुमति वापस ले सकते हैं।
+
+Always Allow lets any local client in this account read all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+“हमेशा अनुमति दें” चुनने पर इस खाते का कोई भी स्थानीय क्लाइंट {} में खुले सभी दस्तावेज़ अभी और ऐप को दोबारा खोलने पर भी पढ़ सकेगा। “ऐक्सेस की समीक्षा करें” में आप यह अनुमति वापस ले सकते हैं।
+
+Always Allow lets any local client in this account use “{}” on all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+“हमेशा अनुमति दें” चुनने पर इस खाते का कोई भी स्थानीय क्लाइंट {1} में खुले सभी दस्तावेज़ों पर “{0}” का इस्तेमाल अभी और ऐप को दोबारा खोलने पर भी कर सकेगा। “ऐक्सेस की समीक्षा करें” में आप यह अनुमति वापस ले सकते हैं।
+
+Always Allow lets “{}” open this tool each time you choose it.
+“हमेशा अनुमति दें” चुनने पर “{}” यह टूल हर बार खोल सकेगा जब आप इसे चुनेंगे।
+
+Always Allow…
+हमेशा अनुमति दें…
+
+Always allowed
+हमेशा अनुमति है
+
+App permissions
+ऐप की अनुमतियाँ
+
+CPU, memory and process readings
+CPU, मेमोरी और प्रक्रियाओं के आँकड़े
+
+Change {}
+{} बदलें
+
+Choose Permission…
+अनुमति चुनें…
+
+Control {}
+{} को नियंत्रित करें
+
+Copy Change
+बदलाव कॉपी करें
+
+Copy text to the clipboard
+टेक्स्ट क्लिपबोर्ड पर कॉपी करें
+
+Couldn’t save this permission.
+यह अनुमति सेव नहीं हो सकी।
+
+Couldn’t save this permission. Olo will ask again.
+यह अनुमति सेव नहीं हो सकी। Olo फिर से पूछेगा।
+
+Delete {}
+{} मिटाएँ
+
+Deny Access
+पहुँच न दें
+
+Duplicate Page
+पेज की प्रतिलिपि बनाएँ
+
+Fields “{}”
+फ़ील्ड “{}”
+
+Layer “{}”
+परत “{}”
+
+Live process monitoring
+प्रक्रियाओं की लाइव निगरानी
+
+Loading permissions…
+अनुमतियाँ लोड हो रही हैं…
+
+Lock Layer
+परत लॉक करें
+
+OTalk Access
+OTalk की अनुमतियाँ
+
+OTalk couldn’t save this choice. Try again or choose “Allow” for now.
+OTalk यह विकल्प सेव नहीं कर सका। फिर से कोशिश करें या फ़िलहाल “अनुमति दें” चुनें।
+
+OTalk hides these controls. Allow access again to continue editing unsaved documents.
+OTalk इन नियंत्रणों को छिपा देता है। बिना सहेजे दस्तावेज़ों में बदलाव जारी रखने के लिए दोबारा अनुमति दें।
+
+Olo will ask again before allowing this access.
+यह अनुमति देने से पहले Olo फिर से पूछेगा।
+
+Olo will ask before opening this tool again. Existing windows stay open.
+Olo इस टूल को दोबारा खोलने से पहले पूछेगा। पहले से खुली विंडो खुली रहेंगी।
+
+Olo will disconnect sessions using this permission and ask again next time.
+Olo इस अनुमति का इस्तेमाल करने वाले सत्रों का कनेक्शन बंद कर देगा और अगली बार फिर से पूछेगा।
+
+On behalf of “{}”
+“{}” की ओर से
+
+Open {} in Rex
+Rex में {} खोलें
+
+Read Documents
+दस्तावेज़ पढ़ें
+
+Read {}
+{} पढ़ें
+
+Review cancelled. Access is unchanged.
+समीक्षा रद्द हो गई। पहुँच में कोई बदलाव नहीं हुआ।
+
+Revoke
+अनुमति वापस लें
+
+Revoke Access
+पहुँच वापस लें
+
+Revoke Access?
+पहुँच वापस लें?
+
+Revoke Access…
+पहुँच वापस लें…
+
+Revoke “{}” for “{}”?
+“{1}” से “{0}” की अनुमति वापस लें?
+
+Revoke…
+अनुमति वापस लें…
+
+Revoking access…
+पहुँच वापस ली जा रही है…
+
+Screenshot previews
+स्क्रीनशॉट का पूर्वावलोकन
+
+Select Layer
+परत चुनें
+
+Select Page
+पेज चुनें
+
+Show notices
+सूचनाएँ दिखाएँ
+
+Start Monitoring…
+निगरानी शुरू करें…
+
+Take a screenshot?
+स्क्रीनशॉट लें?
+
+The app says “{}”
+ऐप का कहना है “{}”
+
+The countdown lasts {n} seconds.
+one: उलटी गिनती {n} सेकंड चलेगी।
+other: उलटी गिनती {n} सेकंड चलेगी।
+
+This app requests no permissions.
+यह ऐप कोई अनुमति नहीं माँगता।
+
+This permission changed. Review it again.
+यह अनुमति बदल गई है। इसकी फिर से समीक्षा करें।
+
+Trust this certificate?
+इस प्रमाणपत्र पर भरोसा करें?
+
+Use {} controls
+{} के नियंत्रण इस्तेमाल करें
+
+Use {} from {}
+{1} से {0} इस्तेमाल करें
+
+View {}
+{} देखें
+
+Waiting for confirmation…
+पुष्टि का इंतज़ार है…
+
+You can review the picture before copying or saving it.
+कॉपी या सेव करने से पहले आप तस्वीर देख सकते हैं।
+
+You’ll still need your password.
+आपको तब भी अपना पासवर्ड देना होगा।
+
+entries
+प्रविष्टियाँ
+
+projects
+प्रोजेक्ट
+
+{} ({}) requests “{}”
+{} ({}) ने “{}” की अनुमति माँगी है
+
+“Allow” applies here until you close this window or edit the app. “Always Allow” covers all {} controls in this app, including new windows and updates. You can revoke it in Review Access.
+“अनुमति दें” इस विंडो को बंद करने या ऐप में बदलाव करने तक यहाँ लागू रहता है। “हमेशा अनुमति दें” इस ऐप के सभी {} नियंत्रणों पर लागू होता है, नई विंडो में और अपडेट के बाद भी। “ऐक्सेस की समीक्षा करें” में आप यह अनुमति वापस ले सकते हैं।
+
+“{}” can inspect processes, open files and environment variables your account can read.
+“{}” उन प्रक्रियाओं, खुली फ़ाइलों और एनवायरमेंट वैरिएबल की जाँच कर सकता है जिन्हें आपका खाता पढ़ सकता है।
+
+“{}” can read CPU and memory use and the names and IDs of your processes.
+“{}” CPU और मेमोरी का इस्तेमाल और आपकी प्रक्रियाओं के नाम और आईडी पढ़ सकता है।
+
+“{}” will show a screenshot of the active window.
+“{}” सक्रिय विंडो का स्क्रीनशॉट दिखाएगा।
+
+“{}” will show a screenshot of the screen under the pointer.
+“{}” उस स्क्रीन का स्क्रीनशॉट दिखाएगा जिस पर पॉइंटर है।
+
+Olo will stop live monitoring and close the process inspectors.
+Olo लाइव निगरानी रोक देगा और प्रक्रियाओं के निरीक्षक बंद कर देगा।
+
+Olo will cancel any countdown. Existing screenshot previews stay open.
+Olo चल रही उलटी गिनती रद्द कर देगा। स्क्रीनशॉट के पूर्वावलोकन खुले रहेंगे।

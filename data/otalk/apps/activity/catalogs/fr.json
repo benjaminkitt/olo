@@ -1,0 +1,16 @@
+{
+  "actions.label": "Afficher les actions des processus",
+  "all-readings.label": "Toutes les mesures",
+  "browser.name": "Activité",
+  "busiest.label": "Afficher les processus les plus actifs",
+  "captions.label": "Afficher les descriptions",
+  "compute.label": "Processeur et mémoire",
+  "cores.label": "Afficher les cœurs du processeur",
+  "defaults.label": "Réinitialiser la disposition",
+  "filters.label": "Afficher les filtres de processus",
+  "io.label": "Réseau et disques",
+  "layout-menu.label": "Disposition",
+  "legends.label": "Afficher les légendes",
+  "navigation.label": "Afficher la navigation",
+  "show-pulse.label": "Graphiques du réseau et du processeur"
+}

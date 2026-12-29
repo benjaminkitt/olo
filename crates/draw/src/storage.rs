@@ -13,15 +13,27 @@ use olo_kit::files::{
     entry::{Entry, Refused, System},
 };
 
-use super::document::{Drawing, HEIGHT, Kind, Pt, WIDTH, arrowhead};
+use super::{
+    document::{Board, Drawing, Kind, arrowhead},
+    formats,
+    paths::{Contour, midpoint},
+};
 
-const MAX_BYTES: u64 = 1 << 20;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Output {
+    Drawing,
+    Svg,
+    Png,
+    Pdf,
+}
 
-fn cancelled(stop: &AtomicBool) -> io::Result<()> {
+pub const MAX_BYTES: u64 = 32 << 20;
+
+pub fn cancelled(stop: &AtomicBool) -> io::Result<()> {
     if stop.load(Ordering::Acquire) { Err(io::ErrorKind::Interrupted.into()) } else { Ok(()) }
 }
 
-pub fn open(path: &Path, stop: &AtomicBool) -> io::Result<(Drawing, Identity)> {
+pub fn read(path: &Path, stop: &AtomicBool) -> io::Result<(Vec<u8>, Identity)> {
     cancelled(stop)?;
     let entry = Entry::open_to_read(path)?.ok_or(io::ErrorKind::NotFound)?;
     let file = entry.read_file()?;
@@ -32,26 +44,43 @@ pub fn open(path: &Path, stop: &AtomicBool) -> io::Result<(Drawing, Identity)> {
     }
     cancelled(stop)?;
     if id.size > MAX_BYTES || bytes.len() as u64 > MAX_BYTES {
-        return Err(io::Error::other(olo_kit::tr!("Draw can open drawings up to 1 MiB.")));
+        return Err(io::Error::other(olo_kit::tr!("Draw can open files up to 32 MiB.")));
     }
     if id != Identity::of(&file.metadata()?) || id.size != bytes.len() as u64 {
         return Err(io::Error::other(olo_kit::tr!("The file changed while Draw was reading it. Open it again.")));
     }
-    let drawing: Drawing = serde_json::from_slice(&bytes).map_err(|_| io::Error::other(olo_kit::tr!("Choose a drawing saved by Draw (.olodraw).")))?;
+    Ok((bytes, id))
+}
+
+pub fn parse(bytes: &[u8]) -> io::Result<Drawing> {
+    let drawing: Drawing = serde_json::from_slice(bytes).map_err(|_| io::Error::other(olo_kit::tr!("Choose a drawing saved by Draw (.olodraw).")))?;
     if !drawing.valid() {
         return Err(io::Error::other(olo_kit::tr!("Draw can’t open this version of the document or read all its shapes.")));
     }
+    Ok(drawing)
+}
+
+pub fn open(path: &Path, stop: &AtomicBool) -> io::Result<(Drawing, Identity)> {
+    let (bytes, id) = read(path, stop)?;
+    let drawing = parse(&bytes)?;
+    formats::prepare(&drawing, stop)?;
     Ok((drawing, id))
 }
 
-pub fn save(drawing: &Drawing, path: &Path, replace: Option<Identity>, export: bool, stop: &AtomicBool) -> io::Result<Identity> {
+pub fn save(drawing: &Drawing, path: &Path, replace: Option<Identity>, output: Output, stop: &AtomicBool) -> io::Result<Identity> {
     cancelled(stop)?;
     if !drawing.valid() {
         return Err(io::Error::other(olo_kit::tr!("The drawing contains a shape that can’t be saved.")));
     }
-    let data = if export { svg(drawing).into_bytes() } else { serde_json::to_vec(drawing)? };
-    if !export && data.len() as u64 > MAX_BYTES {
-        return Err(io::Error::other(olo_kit::tr!("This drawing exceeds the 1 MiB limit.")));
+    formats::prepare(drawing, stop)?;
+    let data = match output {
+        Output::Drawing => serde_json::to_vec(drawing)?,
+        Output::Svg => svg(drawing, true, true).into_bytes(),
+        Output::Png => formats::png(drawing, false, stop)?,
+        Output::Pdf => super::pdf::export(drawing, stop)?,
+    };
+    if output == Output::Drawing && data.len() as u64 > MAX_BYTES {
+        return Err(io::Error::other(olo_kit::tr!("This drawing exceeds the 32 MiB limit.")));
     }
     let entry = if replace.is_some() {
         let entry = Entry::open(path)?.ok_or(io::ErrorKind::NotFound)?;
@@ -84,57 +113,156 @@ fn color([r, g, b]: [u8; 3]) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-fn polygon(svg: &mut String, points: &[Pt], attrs: &str) {
-    let _ = write!(svg, "<polygon {attrs} points=\"");
-    for p in points {
-        let _ = write!(svg, "{},{} ", p.x, p.y);
-    }
-    svg.push_str("\"/>\n");
+pub fn font_attribute(family: &str, mono: bool) -> String {
+    let fallback = if mono { "monospace" } else { "sans-serif" };
+    let escaped = escape(family).replace('"', "&quot;").replace('\\', "\\\\").replace('\'', "\\'");
+    format!("'{escaped}', {fallback}")
 }
 
-fn svg(drawing: &Drawing) -> String {
-    let mut svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}">
-<rect width="100%" height="100%" fill="white"/>
-"#
-    );
-    for o in &drawing.objects {
+fn path_data(curves: &[Contour]) -> String {
+    let mut data = String::new();
+    for c in curves {
+        if let Some(k) = c.nodes.first() {
+            let _ = write!(&mut data, "M {} {} ", k.p.x, k.p.y);
+        }
+        for (a, b) in c.edges() {
+            if a.outgoing == a.p && b.incoming == b.p {
+                let _ = write!(&mut data, "L {} {} ", b.p.x, b.p.y);
+            } else {
+                let _ = write!(&mut data, "C {} {}, {} {}, {} {} ", a.outgoing.x, a.outgoing.y, b.incoming.x, b.incoming.y, b.p.x, b.p.y);
+            }
+        }
+        if c.closed {
+            data.push('Z');
+        }
+    }
+    data
+}
+
+pub fn escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// Preserve editable text in SVG. The renderer uses the actual glyph
+/// outlines for variable weight faces before it places them on a page.
+pub fn svg(board: &Board, paper: bool, measured: bool) -> String {
+    scene(board, paper, measured, false)
+}
+pub fn rendered_scene(board: &Board, paper: bool, measured: bool) -> String {
+    scene(board, paper, measured, true)
+}
+
+fn scene(board: &Board, paper: bool, measured: bool, outline: bool) -> String {
+    let (width, height) = (board.width, board.height);
+    let mut out = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{width}" height="{height}" viewBox="0 0 {width} {height}">"#);
+    if paper {
+        out.push_str(r#"<rect width="100%" height="100%" fill="white"/>"#);
+    }
+    for (i, o) in board.objects.iter().enumerate() {
+        if !board.visible(i) {
+            continue;
+        }
+        let line = o.kind.line();
+        let route = if line { board.route(o) } else { Vec::new() };
+        let mut fill = if line { "none".to_owned() } else { o.ink.fill().map(color).unwrap_or_else(|| "none".into()) };
+        if !line
+            && o.ink.filled
+            && let Some(end) = o.ink.gradient
+        {
+            let _ = write!(
+                &mut out,
+                r#"<defs><linearGradient id="g{i}" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0" stop-color="{fill}"/><stop offset="1" stop-color="{}"/></linearGradient></defs>"#,
+                color(end)
+            );
+            fill = format!("url(#g{i})");
+        }
         let stroke = color(o.ink.stroke());
-        let fill = o.ink.fill().map(color).unwrap_or_else(|| "none".into());
         let width = o.ink.width;
-        let attrs = format!(r#"fill="{fill}" stroke="{stroke}" stroke-width="{width}""#);
-        let c = o.center();
-        let r = o.radius();
+        let dash = if o.ink.dashed && width > 0 { format!(r#" stroke-dasharray="{} {}""#, u16::from(width) * 3, u16::from(width) * 2) } else { String::new() };
+        let attrs = format!(r#"fill="{fill}" fill-rule="evenodd" stroke="{stroke}" stroke-width="{width}"{dash}"#);
+        let center = if line { midpoint(&route) } else { o.center() };
+        let frame = o.frame();
+        let _ = write!(&mut out, r#"<g opacity="{}">"#, f32::from(o.ink.opacity) / 100.);
+        if o.ink.shadow && o.kind != Kind::Text {
+            let curves = if line { vec![Contour::poly(route.iter().copied(), false)] } else { o.contours() };
+            let face = if line || (!o.ink.filled && o.kind != Kind::Image) { "none" } else { "black" };
+            let _ = write!(&mut out, r#"<path transform="translate(4 5)" opacity="0.216" fill="{face}" fill-rule="evenodd" stroke="black" stroke-width="{width}" d="{}"/>"#, path_data(&curves));
+        }
         match o.kind {
-            Kind::Rectangle => {
-                let a = o.bounds()[0];
-                let _ = writeln!(svg, r#"<rect x="{}" y="{}" width="{}" height="{}" {attrs}/>"#, a.x, a.y, 2. * r.x, 2. * r.y);
-            }
-            Kind::Ellipse => {
-                let _ = writeln!(svg, r#"<ellipse cx="{}" cy="{}" rx="{}" ry="{}" {attrs}/>"#, c.x, c.y, r.x, r.y);
-            }
-            Kind::Diamond => polygon(&mut svg, &o.outline(), &attrs),
             Kind::Text => {}
-            Kind::Line | Kind::Arrow => {
-                let [a, b] = drawing.ends(o);
-                let _ = writeln!(svg, r#"<line x1="{}" y1="{}" x2="{}" y2="{}" {attrs}/>"#, a.x, a.y, b.x, b.y);
-                if o.kind == Kind::Arrow {
-                    polygon(&mut svg, &arrowhead(a, b, width), &format!(r#"fill="{stroke}""#));
+            Kind::Image => {
+                if let Some(pic) = &o.image {
+                    let _ = write!(
+                        &mut out,
+                        r#"<image transform="rotate({} {} {})" x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="none" xlink:href="data:image/png;base64,{}"/>"#,
+                        o.angle,
+                        center.x,
+                        center.y,
+                        frame.0.x,
+                        frame.0.y,
+                        frame.size().x,
+                        frame.size().y,
+                        pic.png
+                    );
                 }
+            }
+            Kind::Line | Kind::Arrow | Kind::Elbow => {
+                if let [a, b] = &route[..] {
+                    let _ = writeln!(&mut out, r#"<line x1="{}" y1="{}" x2="{}" y2="{}" {attrs}/>"#, a.x, a.y, b.x, b.y);
+                } else {
+                    let _ = write!(&mut out, r#"<path d="{}" {attrs}/>"#, path_data(&[Contour::poly(route.iter().copied(), false)]));
+                }
+                if o.kind.connector()
+                    && width > 0
+                    && let [.., a, b] = &route[..]
+                {
+                    let data = path_data(&[Contour::poly(arrowhead(*a, *b, width), true)]);
+                    let _ = write!(&mut out, r#"<path d="{data}" fill="{stroke}"/>"#);
+                }
+            }
+            _ => {
+                let _ = write!(&mut out, r#"<path d="{}" {attrs}/>"#, path_data(&o.contours()));
             }
         }
         if !o.label.is_empty() {
-            let label = o.label.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+            let label = escape(&o.label);
             let ink = color(o.ink.text(o.kind));
-            let _ = writeln!(
-                svg,
-                r#"<text x="{}" y="{}" xml:space="preserve" text-anchor="middle" dominant-baseline="central" font-family="Noto Sans, sans-serif" font-size="{}" fill="{ink}">{label}</text>"#,
-                c.x,
-                c.y,
-                o.label_size()
-            );
+            let font = font_attribute(o.text.family(), o.text.mono);
+            let weight = o.text.weight();
+            let italic = if o.text.italic { "italic" } else { "normal" };
+            let room = o.label_room();
+            let (align, x) = match if line { 0 } else { o.text.align } {
+                -1 => ("start", center.x - room.x * 0.5),
+                1 => ("end", center.x + room.x * 0.5),
+                _ => ("middle", center.x),
+            };
+            let size = if measured { o.label_size() } else { o.nominal().min(room.y).min(room.x / (o.label.chars().count() as f32 * 0.6)) };
+            if line {
+                let w = if measured { f32::from(olo_kit::style::text_width(o.label.clone(), size, o.text.font())) } else { o.label.chars().count() as f32 * size * 0.6 } + 6.;
+                let _ = write!(&mut out, r#"<rect x="{}" y="{}" width="{w}" height="{}" fill="white"/>"#, center.x - w * 0.5, center.y - size * 0.7, size * 1.4);
+            }
+            let turn = if o.angle == 0. { String::new() } else { format!(r#" transform="rotate({} {} {})""#, o.angle, center.x, center.y) };
+            if outline
+                && (weight != 400 || !o.text.family.is_empty())
+                && let Some((curves, advance)) = formats::Label::for_object(o).shaped()
+            {
+                let width = size * advance;
+                let cx = match align {
+                    "start" => x + width * 0.5,
+                    "end" => x - width * 0.5,
+                    _ => x,
+                };
+                let _ = write!(&mut out, r#"<g{turn}><path transform="translate({cx} {}) scale({size})" fill="{ink}" d="{}"/></g>"#, center.y, path_data(&curves));
+            } else {
+                let _ = write!(
+                    &mut out,
+                    r#"<text id="label-{i}"{turn} x="{x}" y="{}" xml:space="preserve" text-anchor="{align}" dominant-baseline="central" font-family="{font}" font-weight="{weight}" font-style="{italic}" font-size="{size}" fill="{ink}">{label}</text>"#,
+                    center.y
+                );
+            }
         }
+        out.push_str("</g>\n");
     }
-    svg.push_str("</svg>\n");
-    svg
+    out.push_str("</svg>\n");
+    out
 }

@@ -360,7 +360,7 @@ impl Catalog {
         }
     }
 
-    pub(crate) fn load(profile: &Path, app: &str, revision: &str, language: &str) -> Result<Self> {
+    pub(crate) fn load(profile: &Path, app: &str, revision: &str, language: &str, bundled: Option<&crate::updates::Releases>) -> Result<Self> {
         if language == "en" {
             return Ok(Self::default());
         }
@@ -368,7 +368,13 @@ impl Catalog {
         let mut catalog = Self::read(&installed.base.files, language);
         if !catalog.language.is_empty() && !installed.layers.is_empty() {
             let effective = installed.effective()?;
-            catalog.layers = effective.origins().map(|(span, _)| span).collect();
+            // A bundled catalog can cover the captions shipped with
+            // its example layers. Never bind a translated action to a
+            // personal edit, including a copy with the same layer ID.
+            let sources = bundled.and_then(|release| release.catalog_sources(&installed.base));
+            let translated: std::collections::BTreeSet<_> =
+                installed.layers.iter().filter(|layer| sources.and_then(|all| all.get(layer.info().id.as_str())).copied() == Some(layer.source())).map(|layer| layer.info().id.as_str()).collect();
+            catalog.layers = effective.origins().filter_map(|(span, id)| (!translated.contains(id)).then_some(span)).collect();
             catalog.composed = Some(effective.source);
         }
         Ok(catalog)

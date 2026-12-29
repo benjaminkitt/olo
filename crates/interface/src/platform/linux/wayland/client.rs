@@ -1,3 +1,5 @@
+mod tablet;
+
 use anyhow::Context as _;
 use std::{
     cell::{RefCell, RefMut},
@@ -133,6 +135,8 @@ pub struct Globals {
     /// Olo: whether a person sees a window (olo-surface-sight-v1,
     /// `WindowCx::watch_sight`): app_server's direct socket alone has it.
     pub sight: Option<super::sight::OloSurfaceSightManagerV1>,
+    /// Olo asks app_server to accent the active frame of a toplevel.
+    pub window_style: Option<super::window_style::OloWindowStyleV1>,
     /// Olo: Deskbar's Close All as one request (olo-close-group-v1,
     /// `on_close_all_requested`). Bound, it tells app_server this program
     /// takes one; only app_server's direct socket has it. Nothing is asked
@@ -178,6 +182,7 @@ impl Globals {
             subcompositor: globals.bind(&qh, 1..=1, ()).ok(),
             linux_dmabuf: super::dmabuf::Dmabuf::bind(&globals, &qh),
             sight: globals.bind(&qh, 1..=1, ()).ok(),
+            window_style: globals.bind(&qh, 1..=1, ()).ok(),
             close_group: globals.bind(&qh, 1..=1, ()).ok(),
             raise_group: globals.bind(&qh, 1..=1, ()).ok(),
             session_end: globals.bind(&qh, 1..=1, ()).ok(),
@@ -434,6 +439,7 @@ pub(crate) struct WaylandClientState {
     click: ClickState,
     repeat: KeyRepeat,
     pub modifiers: Modifiers,
+    pens: FxHashMap<ObjectId, tablet::Pen>,
     pub capslock: Capslock,
     axis_source: AxisSource,
     /// Olo: what the scroll going on comes from (fingers, their glide).
@@ -602,7 +608,7 @@ fn parent_window<'a>(state: &'a WaylandClientState, params: &WindowParams) -> Op
     }
     let opened_from = params.opener.and_then(|opener| state.windows.values().find(|w| w.handle() == opener)).filter(|w| w.toplevel().is_some());
     let keyboard = || state.keyboard_focused_window.as_ref().filter(|w| w.toplevel().is_some());
-    opened_from.or_else(|| if params.closes_with_parent && params.opener.is_some() { None } else { keyboard() })
+    opened_from.or_else(|| if params.independent || params.closes_with_parent && params.opener.is_some() { None } else { keyboard() })
 }
 
 /// This struct is required to conform to Rust's orphan rules, so we can dispatch on the state but hand the
@@ -1293,6 +1299,7 @@ impl WaylandClient {
             .unwrap();
 
         let seat = seat.unwrap();
+        tablet::bind(&globals, &seat, &qh);
         let globals = Globals::new(globals, common.foreground_executor.clone(), qh.clone(), seat.clone());
         // Olo: each display's size in points, read with the rest below.
         #[allow(clippy::mutable_key_type)]
@@ -1313,6 +1320,7 @@ impl WaylandClient {
         // thread of the `blocking` pool waking in every app.)
 
         let mut state = Rc::new(RefCell::new(WaylandClientState {
+            pens: FxHashMap::default(),
             serial_tracker: SerialTracker::new(),
             globals,
             gpu_context: None,
@@ -1862,6 +1870,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
 }
 
 delegate_noop!(WaylandClientStatePtr: ignore xdg_activation_v1::XdgActivationV1);
+delegate_noop!(WaylandClientStatePtr: ignore super::window_style::OloWindowStyleV1);
 delegate_noop!(WaylandClientStatePtr: ignore super::raise_group::OloRaiseGroupManagerV1);
 delegate_noop!(WaylandClientStatePtr: ignore super::raise_group::OloRaiseGroupV1);
 delegate_noop!(WaylandClientStatePtr: ignore zwp_pointer_gestures_v1::ZwpPointerGesturesV1);
@@ -2834,6 +2843,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 // came in: app_server's word that the pointer was brought
                 // here, not the window appearing under it.)
                 let arrived = state.entered_at.take() == state.mouse_location;
+                // app_server moves the pointer with the pen. The tablet
+                // frame carries the same point and its pressure together.
+                if state.button_pressed.is_none() && state.pens.values().any(|pen| pen.down) {
+                    return;
+                }
 
                 if let Some(window) = state.mouse_focused_window.clone() {
                     if state.keyboard_focused_window.as_ref().is_some_and(|keyboard_window| window.ptr_eq(keyboard_window)) {

@@ -47,6 +47,21 @@ static CACHE: Mutex<Option<HashMap<Key, Slot>>> = Mutex::new(None);
 static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static WAKE: OnceLock<Proxy> = OnceLock::new();
 
+/// Get Info can use the facts from a thumbnail at any scale.
+pub fn summary(path: &Path, modified: Option<SystemTime>) -> Option<Arc<str>> {
+    let cache = CACHE.lock().ok()?;
+    cache.as_ref()?.iter().find_map(|((file, _, _, at), slot)| {
+        if file == path
+            && *at == modified
+            && let Slot::Ready(Some(thumb), _) = slot
+        {
+            thumb.summary.clone()
+        } else {
+            None
+        }
+    })
+}
+
 /// Who to tell when one is ready (sent [`crate::ToHub::Thumb`]).
 pub fn init(proxy: Proxy) {
     let _ = WAKE.set(proxy);
@@ -201,6 +216,7 @@ fn keep(path: &Path, px: u32, at: Option<SystemTime>, small: &image::RgbaImage) 
 fn whole(path: &Path, of: Of) -> Option<image::DynamicImage> {
     match of {
         Of::Picture => olo_images::open(path).ok().map(|(img, _)| img),
+        Of::Project(_) => None,
         Of::Video => {
             let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let Ok(olo_preview::Update::Body(olo_preview::Body::Media(m))) = olo_preview::media::video(path, &cancel) else { return None };
@@ -225,13 +241,23 @@ fn fitted(img: &image::RgbaImage, px: u32) -> image::RgbaImage {
 /// a side at `scale`, as the kit draws it (BGRA).
 fn make(path: &Path, of: Of, px: u32, scale: f32, at: Option<SystemTime>) -> Option<Thumb> {
     let side = standard(px).1;
-    let small = match kept(path, px, at) {
-        Some(small) => small,
-        None => {
-            let small = fitted(&whole(path, of)?.to_rgba8(), side);
-            let _ = keep(path, px, at, &small);
-            small
-        }
+    // Project summaries can contain document titles and file names.
+    // Keep those with the image in the bounded memory cache only.
+    let (small, summary) = if let Of::Project(kind) = of {
+        let (image, note) = crate::projects::thumbnail(path, kind, px)?;
+        (image, Some(Arc::<str>::from(note)))
+    } else {
+        (
+            match kept(path, px, at) {
+                Some(small) => small,
+                None => {
+                    let small = fitted(&whole(path, of)?.to_rgba8(), side);
+                    let _ = keep(path, px, at, &small);
+                    small
+                }
+            },
+            None,
+        )
     };
     let whole = whole_times((small.width(), small.height()), scale);
     // (A tiny one as it is: its pixels drawn whole times, at paint.)
@@ -249,7 +275,7 @@ fn make(path: &Path, of: Of, px: u32, scale: f32, at: Option<SystemTime>) -> Opt
     for p in img.as_chunks_mut::<4>().0 {
         p.swap(0, 2);
     }
-    Some(Thumb { image: Arc::new(RenderImage::new([image::Frame::new(img)])), size, whole })
+    Some(Thumb { image: Arc::new(RenderImage::new([image::Frame::new(img)])), size, whole, summary })
 }
 
 /// The file at `path` made small for a box `px` device pixels a side at
@@ -291,11 +317,64 @@ pub fn of(path: &Path, of: Of, px: u32, scale: f32) -> Option<Thumb> {
     None
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use olo_folder_view::thumbs::THUMB;
+
+    #[test]
+    fn project_thumbnails_keep_file_kinds_exact_pixels_and_column_facts() {
+        let dir = crate::test_dir::new("tracker-projects-");
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 2, 1);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.set_color(png::ColorType::Rgba);
+            let mut out = encoder.write_header().unwrap();
+            out.write_image_data(&[200, 12, 8, 255, 12, 130, 1, 255]).unwrap();
+        }
+        let mut painting = b"OloPaint\x01".to_vec();
+        for n in [2u32, 1, 1, 0, 1] {
+            painting.extend_from_slice(&n.to_le_bytes());
+        }
+        painting.extend_from_slice(&[1, 100]);
+        painting.extend_from_slice(&(png.len() as u32).to_le_bytes());
+        painting.extend_from_slice(&png);
+        let waveform = vec![[-80, 65]; 256];
+        let summary = serde_json::to_vec(&serde_json::json!({"title":"Voice", "notes":"", "frames":44100,"rate":44100,"tracks":1,"waveform":waveform})).unwrap();
+        let mut recorder = b"OLREC1\r\n".to_vec();
+        recorder.extend_from_slice(&(summary.len() as u32).to_le_bytes());
+        recorder.extend_from_slice(&summary);
+        let book = br#"{"format":1,"active":0,"names":{},"sheets":[{"name":"Budget","csv":"Cash,32"}]}"#.to_vec();
+        let draw = br#"{"version":1,"objects":[]}"#.to_vec();
+        for (name, bytes, icon, mime, fact) in [
+            ("Diagram.olodraw", draw, "ruler", "application/x-olo-draw", "960"),
+            ("Map.OLOPAINT", painting, "image", "application/x-olo-paint", "2 × 1"),
+            ("Year.olotables", book, "spreadsheet", "application/x-olo-tables", "Budget"),
+            ("Music.olorec", recorder, "microphone", "audio/x-olo-recorder", "44100"),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            if name.ends_with(".olorec") {
+                // Large takes come after the summary and should stay unread.
+                std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(200 << 20).unwrap();
+            }
+            let entry = crate::fs::entry_on_worker(&path).unwrap();
+            assert_eq!(crate::items::icon_of(&entry), icon, "{name}");
+            assert_eq!(olo_xdg::mime::from_name(name).as_deref(), Some(mime));
+            let of = crate::items::small_of(&entry).unwrap();
+            let thumb = make(&path, of, 80, 2., entry.modified).unwrap_or_else(|| panic!("no thumbnail for {name}"));
+            assert!(thumb.summary.as_deref().unwrap().contains(fact), "{name}");
+            let info = olo_folder_view::Holder::project_summary(&crate::holder::Tracker { hosted: false }, &entry, &std::sync::atomic::AtomicBool::new(false));
+            assert_eq!(info, thumb.summary, "Get Info disagrees with the last column for {name}");
+            assert!(thumb.size.0.max(thumb.size.1) <= 80);
+            if name.ends_with(".OLOPAINT") {
+                assert_eq!(thumb.image.as_bytes(0).unwrap(), &[8, 12, 200, 255, 1, 130, 12, 255]);
+            }
+            std::fs::write(&path, b"broken project").unwrap();
+            assert!(make(&path, of, 80, 2., None).is_none());
+        }
+    }
 
     /// The cache's names, as every desktop makes them.
     #[test]

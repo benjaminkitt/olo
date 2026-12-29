@@ -31,6 +31,7 @@ const MAX_FILES: usize = 128;
 
 #[derive(Clone, Default)]
 pub(crate) struct Cancellation {
+    parent: Option<olo_kit::WindowId>,
     pub(crate) stop: Arc<AtomicBool>,
     pub(crate) stop_desktop: Arc<AtomicBool>,
     panel: Arc<Mutex<Option<WindowHandle<PanelView>>>>,
@@ -40,6 +41,11 @@ pub(crate) struct Cancellation {
 }
 
 impl Cancellation {
+    pub(crate) fn bind_window(&mut self, cx: &olo_kit::WindowCx) {
+        self.parent = Some(cx.window_id());
+        self.surface.store(cx.surface_id().unwrap_or_default(), Ordering::Relaxed);
+    }
+
     pub(crate) fn cancel(&self) {
         self.stop.store(true, Ordering::Relaxed);
         self.close_desktop();
@@ -69,6 +75,7 @@ impl Cancellation {
 
 #[derive(Clone)]
 pub(crate) struct Choices {
+    pub(crate) remembered: olo_kit::app_access::RememberedAccess,
     app: String,
     pub(crate) live_clock: bool,
     grants: Arc<Mutex<HashMap<String, Grant>>>,
@@ -90,6 +97,7 @@ struct Grant {
 impl Choices {
     pub(crate) fn new(cancel: Cancellation) -> Self {
         Self {
+            remembered: Default::default(),
             live_clock: false,
             app: String::new(),
             grants: Arc::default(),
@@ -129,8 +137,9 @@ impl Choices {
         if closed() {
             return Ok(cancelled);
         }
+        let parent = self.cancel.parent.ok_or("The file panel closed.")?;
         let (send, receive) = mpsc::channel();
-        let handle = file_panel::show(title.to_owned(), panel, move |answer| {
+        let handle = file_panel::show_over(parent, title.to_owned(), panel, move |answer| {
             let _ = send.send(answer);
         });
         {

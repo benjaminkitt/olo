@@ -25,7 +25,7 @@ fn visible(n: &Node) -> bool {
 // Only a single readout with an optional keypad can size its window
 // from the number of rows. A readout in another view is an ordinary field.
 fn calculator(view: &View) -> Option<(&Node, Option<&Node>)> {
-    let mut roots = view.nodes.iter().filter(|n| visible(n) && !matches!(n.kind.as_str(), "Title" | "Commands"));
+    let mut roots = view.nodes.iter().filter(|n| visible(n) && !matches!(n.kind.as_str(), "Title" | "WindowStyle" | "Commands"));
     let panel = roots.next().filter(|n| n.kind == "Panel" && !n.flag("disabled"))?;
     if roots.next().is_some() {
         return None;

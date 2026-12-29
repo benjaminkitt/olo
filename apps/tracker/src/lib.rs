@@ -27,6 +27,7 @@ mod filemanager;
 mod holder;
 mod ops;
 mod panels;
+mod projects;
 mod quicklook;
 mod rex;
 mod thumbs;
@@ -1738,17 +1739,36 @@ impl HostedFolders {
         olo_preview::audio::set_identity("Tracker (otalk)", "otalk");
     }
 
+    /// Register the process callbacks before the first FolderPane asks
+    /// to be added. A mixed app can wait for that request to start its
+    /// folder watcher and notification service.
+    pub fn prepare_host() {
+        static READY: std::sync::Once = std::sync::Once::new();
+        READY.call_once(|| {
+            olo_folder_view::set_holder(holder::Tracker { hosted: true });
+            olo_folder_view::remote::set(olo_kit_base::tracker::RemoteScheme::Rex, holder::Rex);
+            thumbs::init(olo_kit::proxy());
+        });
+    }
+
     pub fn new() -> Self {
-        olo_folder_view::set_holder(holder::Tracker { hosted: true });
-        olo_folder_view::remote::set(olo_kit_base::tracker::RemoteScheme::Rex, holder::Rex);
-        thumbs::init(olo_kit::proxy());
+        Self::prepare_host();
         let watcher = watch::Watcher::new(|changes| to_hub(ToHub::Changed(changes)));
         let notes = Notifier::new(olo_kit::proxy(), "Tracker (otalk)", olo_kit::app_id());
         Self(Hub::new(Default::default(), watcher, notes))
     }
 
+    /// A notification from another service must not start Tracker.
+    pub fn is_request(message: &(dyn std::any::Any + Send)) -> bool {
+        message.is::<ToHub>()
+    }
+
+    pub fn accepts(message: &(dyn std::any::Any + Send)) -> bool {
+        Self::is_request(message) || message.is::<NoteEvent>()
+    }
+
     pub fn message(&mut self, message: Box<dyn std::any::Any + Send>) {
-        if message.is::<ToHub>() || message.is::<NoteEvent>() {
+        if Self::accepts(message.as_ref()) {
             self.0.message(message);
         }
     }

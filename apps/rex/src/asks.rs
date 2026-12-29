@@ -90,7 +90,7 @@ pub fn show_account(hub: &Arc<RexHub>, key: Option<&str>) -> bool {
 /// computer.)
 pub fn open_account(hub: &Arc<RexHub>, key: &str) {
     if show_account(hub, Some(key)) {
-        olo_kit::app_menu::open_settings(&format!("rex/host:{key}:account"));
+        crate::alternate::open_settings(&format!("rex/{}", olo_rex_manage::host_tab(key, Some("account"))));
     }
 }
 
@@ -110,7 +110,7 @@ pub fn account_do(hub: &Arc<RexHub>, what: AccountDo) {
         }
         // (Other windows of Preferences': its own to open where it is
         // the one asking; asked by anybody else, opened there.)
-        AccountDo::Repos => olo_kit::app_menu::open_settings("rex/repos"),
+        AccountDo::Repos => crate::alternate::open_settings("rex/repos"),
         AccountDo::Carry => {
             if let Some(key) = key() {
                 open_carry(hub, &key);
@@ -118,7 +118,7 @@ pub fn account_do(hub: &Arc<RexHub>, what: AccountDo) {
         }
         AccountDo::Host => {
             if let Some(key) = key() {
-                olo_kit::app_menu::open_settings(&format!("rex/host:{key}"));
+                crate::alternate::open_settings(&format!("rex/{}", olo_rex_manage::host_tab(&key, None)));
             }
         }
     }
@@ -155,7 +155,7 @@ pub fn show_carry(hub: &Arc<RexHub>, key: Option<&str>) -> bool {
 /// Opens the agent settings of the host `key`, in Preferences.
 pub fn open_carry(hub: &Arc<RexHub>, key: &str) {
     if show_carry(hub, Some(key)) {
-        olo_kit::app_menu::open_settings(&format!("rex/host:{key}:carry"));
+        crate::alternate::open_settings(&format!("rex/{}", olo_rex_manage::host_tab(key, Some("carry"))));
     }
 }
 
@@ -314,7 +314,7 @@ pub fn show_move(hub: &Arc<RexHub>, key: Option<&str>) -> bool {
 /// if there is one), in Preferences.
 pub fn open_move(hub: &Arc<RexHub>, key: &str) {
     if show_move(hub, Some(key)) {
-        olo_kit::app_menu::open_settings("rex/move");
+        crate::alternate::open_settings("rex/move");
     }
 }
 
@@ -336,7 +336,7 @@ pub fn move_do(hub: &Arc<RexHub>, what: MoveDo) {
         // (No other host to move to: Add Host, this move given up.)
         MoveDo::AddHost => {
             crate::moving::cancel(hub);
-            olo_kit::app_menu::open_settings("rex/add-host");
+            crate::alternate::open_settings("rex/add-host");
         }
         // (Refused: the move given up, begun again for another host;
         // nothing was changed on either.)

@@ -5,14 +5,57 @@ app FontBook {
     height 620
 
     keep mode = "specimen" "Font preview"
+    keep samples = true "Show each family in its own typeface"
+    keep twoColumns = false "Compare at most two faces side by side"
+    keep management = true "Show font management buttons under the preview"
+    keep tools = true "Show the font toolbar"
 
-    view for lines fontbook.views, fontbook.library {
-        let pages = ["specimen", "glyphs", "info"]
-        let index = pages.index_of(mode) ?? 0
-        Panel(density: .compact) {
+    // @id font-preview
+    fn fontPreview(saved: Text, pages: List<Text>) -> Text for line fontbook.library {
+        pages[pages.index_of(saved) ?? 0]
+    }
+    // @end
+
+    action chooseFontView(next: Text) for line fontbook.views {
+        // @anchor change-font-view
+        mode = next
+    }
+
+    view for lines fontbook.views, fontbook.library, fontbook.controls, fontbook.options {
+        let pages = ["specimen", "compare", "pair", "interface", "glyphs", "info"]
+        let active = fontPreview(mode, pages)
+        let index = pages.index_of(active.split(by: ":")[0]) ?? 0
+        let page = pages[index]
+
+        Commands("Library", id: "library-menu") {
+            // @anchor font-commands
+            Button("Show Font Samples", id: "show-samples", selected: samples,
+                press: () => samples = !samples)
+            Button("Compare in Two Columns", id: "two-columns", selected: twoColumns,
+                press: () => twoColumns = !twoColumns)
+            Line()
+            Button("Show Font Tools", id: "show-tools", selected: tools,
+                press: () => tools = !tools)
+            Button("Show Font Actions", id: "show-management", selected: management,
+                press: () => management = !management)
+        }
+        Workspace(density: .compact) {
             fontViews(pages, index)
-            FontBrowser(pages[index], name: "Font library", id: "browser", value: pages[index],
-                change: next => mode = next)
+            Pane(.document) {
+                DocumentModel(provider: "fontbook", mode: active, name: "Font library",
+                    id: "browser", value: active, change: next => chooseFontView(next)) {
+                    if tools && !window.short { fontTools() }
+                    FontSplit(id: "font-split") {
+                        fontPanels(samples)
+                        fontDocument(page, active != page, twoColumns)
+                    }
+                    Row {
+                        FontStatus(id: "font-status")
+                        if management && !window.shallow { FontManagement(id: "font-actions") }
+                    }
+                }
+            }
+            // @anchor font-inspector
         }
     }
 }
@@ -20,9 +63,108 @@ app FontBook {
 // @id font-views
 view fontViews(pages: List<Text>, index: Int) for line fontbook.views {
     Toolbar {
-        Choices(["Specimen", "Glyphs", "Font Info"], index, id: "mode", name: "View",
-            presentation: if window.narrow { .menu } else { .auto },
-            change: i => mode = pages[i])
+        Choices(["Specimen", "Compare", "Pair", "Interface", "Glyphs", "Font Info"], index, id: "mode", name: "View",
+            presentation: if window.wide { .segments } else { .menu },
+            change: i => chooseFontView(pages[i]))
+    }
+}
+// @end
+
+// @id font-tools
+view fontTools() for line fontbook.controls {
+    ToolStrip(name: "Font Tools", id: "font-tools") {
+        ToolButton("font-families", "font", toggle: true)
+        ToolButton("font-filters", "query", toggle: true)
+        ToolButton("font-typeset", "format-bold", toggle: true)
+        ToolButton("font-collections", "folder", toggle: true)
+        ToolButton("font-pins", "windows", toggle: true)
+        Line()
+        ToolButton("font-pin", "copy")
+        ToolButton("font-favorite", "idea", id: "favorite-tool")
+        Line()
+        historyTools()
+        Line()
+        outputTools()
+        Space()
+        ToolButton("open", "folder-open")
+        ToolButton("install", "installer")
+    }
+}
+// @end
+
+view historyTools() for line fontbook.controls {
+    ToolButton("undo", "undo")
+    ToolButton("redo", "redo")
+    ToolButton("font-history", "datetime", toggle: true)
+}
+
+view outputTools() for line fontbook.controls {
+    ToolButton("copy-specimen", "text")
+    ToolButton("export-pdf", "pdf")
+    ToolButton("print", "printer")
+}
+
+// @id font-panels
+view fontPanels(drawSamples: Bool) for lines fontbook.controls, fontbook.options {
+    FontPanel(page: "families", id: "library") {
+        if window.narrow {
+            Row {
+                FontSearch(id: "font-search", grow: 1)
+                FontScope(id: "font-scope")
+            }
+        } else {
+            FontScope(id: "font-scope")
+            FontSearch(id: "font-search")
+        }
+        FontList(samples: drawSamples, id: "families")
+    }
+    FontPanel(page: "typography", id: "typography") {
+        VariationAxes(id: "axes")
+        OpenTypeFeatures(id: "features")
+    }
+    FontPanel(page: "collections", id: "collections") {
+        FontFavorite(id: "favorite")
+        FontCollections(id: "memberships")
+    }
+    FontPanel(page: "pins", id: "pins") { PinnedFaces(id: "pinned-faces") }
+    FontPanel(page: "history", id: "history") { FontHistory(id: "specimen-history") }
+    FontPanel(page: "filters", id: "filters") { fontFilters() }
+}
+// @end
+
+// @id font-filters
+view fontFilters() for line fontbook.controls {
+    FontClassFilter(id: "class-filter")
+    FontWeightFilter(id: "weight-filter")
+    FontLanguageFilter(id: "language-filter")
+    FontGroupFilter(id: "group-filter")
+}
+// @end
+
+// @id font-document
+view fontDocument(page: Text, proof: Bool, paired: Bool) for lines fontbook.controls, fontbook.options {
+    Column(grow: 1) {
+        FontFacePicker(id: "face-picker")
+        if proof {
+            FontProofActions(id: "proof-actions")
+        } else if page == "glyphs" {
+            GlyphSearch(id: "glyph-search")
+        } else if page == "info" {
+            FontFileName(id: "file-name")
+        } else {
+            sampleFields()
+        }
+        FontProof(columns: if paired { 2 } else { 4 }, id: "proof")
+    }
+}
+// @end
+
+// @id sample-fields
+view sampleFields() for line fontbook.controls {
+    Row {
+        SpecimenRole(id: "sample-role")
+        SpecimenEditor(id: "sample-editor")
+        SpecimenSize(id: "sample-size")
     }
 }
 // @end

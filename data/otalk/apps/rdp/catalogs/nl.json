@@ -1,0 +1,20 @@
+{
+  "bar-top.label": "Sessiebalk bovenaan",
+  "display.name": "Extern bureaublad",
+  "resolution-label.content.case.0": "Volgende verbinding",
+  "resolution-label.content.case.1": "Resolutie",
+  "resolution.name": "Resolutie",
+  "resolution.options.0": "1280 × 800",
+  "resolution.options.1": "1600 × 900",
+  "resolution.options.2": "1920 × 1080",
+  "scale.name": "Schaal",
+  "scale.options.0": "In venster passen",
+  "scale.options.1": "Ware grootte",
+  "session-menu.label": "Sessie",
+  "show-size.label": "Bureaubladgrootte tonen",
+  "show-tips.label": "Aanmeldtips tonen",
+  "size-label.content.case.0": "Volgende",
+  "size-label.content.case.1": "Grootte",
+  "view-only.label": "Alleen kijken",
+  "viewer-mode.label": "Compacte weergave"
+}

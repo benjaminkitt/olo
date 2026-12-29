@@ -12,11 +12,15 @@ use std::{
 use olo_kit::tr;
 use rustix::fs::{self, CWD, Dir, OFlags, ResolveFlags};
 
-use crate::{Mode, files::Lines, images::Images};
+use crate::{
+    Mode,
+    files::{Filters, Lines, Version},
+    images::Images,
+};
 
 pub(crate) enum Report {
     Files(Lines),
-    Folders(Vec<Entry>),
+    Folders(std::sync::Arc<Vec<Entry>>),
     Images(std::sync::Arc<Images>),
 }
 
@@ -38,6 +42,7 @@ pub(crate) struct Entry {
     pub sizes: [Option<u64>; 2],
     pub status: Status,
     pub reason: Option<String>,
+    pub versions: [Option<Version>; 2],
 }
 
 impl Entry {
@@ -47,7 +52,7 @@ impl Entry {
 }
 
 pub(crate) struct Job<'a> {
-    stop: &'a AtomicBool,
+    pub stop: &'a AtomicBool,
     notify: &'a mut dyn FnMut(String, Vec<Entry>),
     last: Instant,
     pending: Vec<Entry>,
@@ -71,7 +76,7 @@ impl Job<'_> {
 // Pin the object before opening it for I/O. Opening a device or FIFO
 // to check its type can block. Keep links in the tree unfollowed,
 // including when someone opens a row later.
-fn pin(path: &Path) -> io::Result<File> {
+pub(crate) fn pin(path: &Path) -> io::Result<File> {
     let flags = OFlags::PATH | OFlags::CLOEXEC | OFlags::NOFOLLOW;
     Ok(fs::openat2(CWD, path, flags, fs::Mode::empty(), ResolveFlags::NO_SYMLINKS)?.into())
 }
@@ -87,11 +92,20 @@ pub(crate) fn open(path: &Path) -> Result<File, String> {
     pin(path).and_then(|p| readable(&p)).map_err(|why| tr!("Couldn’t open “{}”. {}", path.display(), why))
 }
 
-pub(crate) fn compare(mode: Mode, paths: &[PathBuf; 2], stop: &AtomicBool, mut notify: impl FnMut(String, Vec<Entry>)) -> Result<Report, String> {
+#[cfg(test)]
+pub(crate) fn compare(mode: Mode, paths: &[PathBuf; 2], stop: &AtomicBool, notify: impl FnMut(String, Vec<Entry>)) -> Result<Report, String> {
+    run(mode, paths, &Filters::default(), None, stop, notify)
+}
+
+pub(crate) fn run(mode: Mode, paths: &[PathBuf; 2], filters: &Filters, page: Option<u64>, stop: &AtomicBool, mut notify: impl FnMut(String, Vec<Entry>)) -> Result<Report, String> {
     let mut job = Job { stop, notify: &mut notify, last: Instant::now(), pending: Vec::new() };
     job.check()?;
     match mode {
-        Mode::Files => crate::files::compare(paths, &mut job).map(Report::Files),
+        Mode::Files => match page {
+            Some(at) => crate::files::page(paths, at, &mut job),
+            None => crate::files::compare(paths, filters, &mut job),
+        }
+        .map(Report::Files),
         Mode::Images => crate::images::compare(paths, &mut job).map(std::sync::Arc::new).map(Report::Images),
         Mode::Folders => {
             let directory = |path: &Path| {
@@ -103,17 +117,33 @@ pub(crate) fn compare(mode: Mode, paths: &[PathBuf; 2], stop: &AtomicBool, mut n
             };
             let left = directory(&paths[0])?;
             let right = directory(&paths[1])?;
-            let mut tree = Tree { buffers: [vec![0; 64 << 10], vec![0; 64 << 10]], ..Tree::default() };
+            let mut tree = Tree { buffers: [vec![0; 64 << 10], vec![0; 64 << 10]], include: globs(&filters.include)?, exclude: globs(&filters.exclude)?, ..Tree::default() };
             tree.walk([Some(&left), Some(&right)], Path::new(""), 0, &mut job)?;
             job.check()?;
             tree.entries.sort_by_key(|row| row.status);
-            Ok(Report::Folders(tree.entries))
+            Ok(Report::Folders(std::sync::Arc::new(tree.entries)))
         }
     }
 }
 
+fn globs(text: &str) -> Result<Option<globset::GlobSet>, String> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    if text.len() > 2048 {
+        return Err(tr!("Use shorter filename filters.").into());
+    }
+    let mut set = globset::GlobSetBuilder::new();
+    for part in text.split([';', ',']).map(str::trim).filter(|s| !s.is_empty()) {
+        set.add(globset::GlobBuilder::new(part).literal_separator(true).build().map_err(|e| e.to_string())?);
+    }
+    set.build().map(Some).map_err(|e| e.to_string())
+}
+
 #[derive(Default)]
 struct Tree {
+    include: Option<globset::GlobSet>,
+    exclude: Option<globset::GlobSet>,
     entries: Vec<Entry>,
     names: usize,
     path_bytes: usize,
@@ -126,7 +156,7 @@ impl Tree {
         if parent.as_os_str().is_empty() {
             return Err(why);
         }
-        let row = Entry { path: parent.to_owned(), sizes: [None; 2], status: Status::Unreadable, reason: Some(why) };
+        let row = Entry { path: parent.to_owned(), sizes: [None; 2], status: Status::Unreadable, reason: Some(why), versions: [None; 2] };
         job.pending.push(row.clone());
         self.entries.push(row);
         Ok(false)
@@ -163,12 +193,18 @@ impl Tree {
         }
         for name in names {
             let path = parent.join(&name);
+            let matches = |set: &globset::GlobSet| set.is_match(&path) || set.is_match(Path::new(&name));
+            if self.exclude.as_ref().is_some_and(matches) {
+                continue;
+            }
+            let included = self.include.as_ref().is_none_or(matches);
             job.progress(|| tr!("Checking “{}”…", path.display()))?;
             let pair = dirs.map(|dir| dir.map(|dir| node(dir, &name)).transpose().map(Option::flatten));
-            let mut row = Entry { path, sizes: [None; 2], status: Status::Unreadable, reason: None };
+            let mut row = Entry { path, sizes: [None; 2], status: Status::Unreadable, reason: None, versions: [None; 2] };
             match pair {
                 [Ok(left), Ok(right)] => {
                     let pair = [left.as_ref(), right.as_ref()];
+                    row.versions = pair.map(|item| item.map(|(_, m)| Version::of(m)));
                     row.sizes = pair.map(|item| item.filter(|(_, m)| m.is_file()).map(|(_, m)| m.len()));
                     let folders = pair.map(|item| item.filter(|(_, m)| m.is_dir()).map(|(f, _)| f));
                     if folders.iter().any(Option::is_some) {
@@ -179,6 +215,9 @@ impl Tree {
                         if folders.iter().all(Option::is_some) && self.entries.len() > before {
                             continue;
                         }
+                    }
+                    if !included {
+                        continue;
                     }
                     let kinds = pair.map(|item| item.map(|(_, m)| m.file_type()));
                     row.status = if kinds.iter().flatten().any(|kind| kind.is_symlink()) {

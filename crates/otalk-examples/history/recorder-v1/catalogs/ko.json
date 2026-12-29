@@ -1,0 +1,8 @@
+{
+  "editor.name": "녹음",
+  "scale.name": "파형 배율",
+  "scale.options.0": "전체 범위",
+  "scale.options.1": "최댓값에 맞춤",
+  "scale.options.2": "작은 소리 강조",
+  "scale-label.content": "파형"
+}

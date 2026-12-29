@@ -10,6 +10,7 @@ name = "olo-rex"
 path = "src/main.rs"
 
 [dependencies]
+blake3 = "1"
 olo-deskbar-item = { path = "../../crates/deskbar-item" }
 olo-system.workspace = true
 olo-agent-screen.workspace = true

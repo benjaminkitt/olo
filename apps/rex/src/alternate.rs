@@ -7,6 +7,39 @@ use std::sync::{
 };
 
 static PROFILE: OnceLock<PathBuf> = OnceLock::new();
+static PERSONAL: OnceLock<bool> = OnceLock::new();
+
+/// A tool opened by another app uses its own installed copy of Rex.
+pub(crate) fn personal() -> bool {
+    PERSONAL.get() == Some(&true)
+}
+
+fn tool_profile(dir: &Path) -> io::Result<bool> {
+    let Some(root) = dir.parent().and_then(Path::parent).filter(|r| r.file_name().is_some_and(|n| n == "rex-tools")) else { return Ok(false) };
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::symlink_metadata(root)?;
+    // SAFETY: geteuid has no arguments.
+    let uid = unsafe { libc::geteuid() };
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut marker = std::fs::File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(root.join(".fixture"))?;
+    let info = marker.metadata()?;
+    let mut contents = [0; 3];
+    if !metadata.is_dir()
+        || metadata.uid() != uid
+        || metadata.mode() & 0o077 != 0
+        || root.canonicalize()? != root
+        || dir != root.join("rex/terminal")
+        || !info.is_file()
+        || info.len() != 3
+        || info.uid() != uid
+        || marker.read_exact(&mut contents).is_err()
+        || contents != *b"rex"
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(true)
+}
 
 // The desktop shortcut always launches the default profile. A separate
 // --profile can show its own panel but must not promise this shortcut.
@@ -119,12 +152,17 @@ impl HostedRex {
     }
 
     pub fn show_window() -> bool {
-        settings::otalk::current().launcher().show_window
+        personal() || settings::otalk::current().launcher().show_window
     }
 
     pub fn prepare(dir: &Path) -> io::Result<Self> {
+        let tool = tool_profile(dir)?;
         std::fs::DirBuilder::new().mode(0o700).recursive(true).create(dir)?;
+        if tool && dir.canonicalize()? != dir {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         PROFILE.set(dir.to_owned()).map_err(|_| io::Error::new(io::ErrorKind::AlreadyExists, "Rex already has a profile."))?;
+        let _ = PERSONAL.set(tool);
         let desktop = olo_xdg::data_dir().join("otalk").canonicalize().is_ok_and(|root| root.join("rex/terminal") == dir);
         let _ = DESKTOP_PROFILE.set(desktop);
         crate::keymap::load_shortcuts(dir);
@@ -149,9 +187,11 @@ impl HostedRex {
     pub fn start(self, saved: &mut Vec<String>) {
         let proxy = olo_kit::proxy();
         let initial = appearance(settings::otalk::current().launcher());
-        if let Ok(item) = DeskbarItem::publish("olo-otalk-rex", olo_kit::tr!("Olo Rex Client (otalk)").to_owned(), initial, move || {
-            proxy.send(ShowWorkspace);
-        }) {
+        if !personal()
+            && let Ok(item) = DeskbarItem::publish("olo-otalk-rex", olo_kit::tr!("Olo Rex Client (otalk)").to_owned(), initial, move || {
+                proxy.send(ShowWorkspace);
+            })
+        {
             let _ = DESKBAR.set(item);
             olo_kit::on_looper_exit(|| {
                 if let Some(item) = DESKBAR.get() {
@@ -165,7 +205,9 @@ impl HostedRex {
             let row = saved.remove(i);
             serde_json::from_str::<SavedAppState>(&row[HANDOFF.len()..]).ok()
         });
-        crate::restore_connections(state.as_ref());
+        if !personal() {
+            crate::restore_connections(state.as_ref());
+        }
         olo_screen_pane::screens::clear_controlled_by_me();
         // The kit sets the real application ID between prepare and start.
         apply_terminal_keys(&self.1);
@@ -179,7 +221,15 @@ impl HostedRex {
             if sidebar_changed {
                 ui::preferences::sidebar_changed();
             }
-            ui::follow_desktop_settings(&s.rex);
+            if personal() {
+                let mut scoped = s.rex;
+                scoped.kept.clear();
+                scoped.kept_forwards.clear();
+                scoped.carry_choices.clear();
+                ui::follow_desktop_settings(&scoped);
+            } else {
+                ui::follow_desktop_settings(&s.rex);
+            }
         });
     }
 
@@ -233,12 +283,31 @@ const HANDOFF: &str = "rex-host-v1:";
 /// and Agent Screens. Give this instance its own endpoints in the same
 /// protected runtime directory.
 pub(crate) fn endpoint(path: PathBuf) -> PathBuf {
-    let Some(dir) = profile() else { return path };
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut hash = DefaultHasher::new();
-    dir.hash(&mut hash);
-    path.hash(&mut hash);
-    path.with_file_name(format!("rex-{:016x}", hash.finish()))
+    olo_rex_manage::Profile::for_endpoint(profile(), &path).endpoint(&path)
+}
+
+/// The management service and its Preferences windows share an identifier.
+/// Other panels (Keyboard, Sound, Notifications) still open on the desktop.
+pub(crate) fn preferences(panel: &str, tab: Option<&str>) -> Result<(), String> {
+    let program = olo_xdg::find_program("olo-preferences").ok_or("Couldn’t find Preferences.")?;
+    let destination = olo_rex_manage::Profile::for_endpoint(profile(), &olo_rex_manage::socket_path());
+    let mut argv = vec![program.into_os_string()];
+    argv.extend(destination.preferences_args(panel, tab).into_iter().map(std::ffi::OsString::from));
+    olo_xdg::open::spawn(&argv).map_err(|e| e.to_string())
+}
+
+pub(crate) fn open_settings(target: &str) {
+    if profile().is_none() {
+        return olo_kit::app_menu::open_settings(target);
+    }
+    let target = target.to_owned();
+    olo_kit::app_kit::pool::run(move || {
+        let (panel, tab) = target.split_once('/').map_or((target.as_str(), None), |(p, t)| (p, Some(t)));
+        if let Err(why) = preferences(panel, tab) {
+            tracing::warn!("Couldn’t open Rex preferences. {why}");
+        }
+    })
+    .detach();
 }
 
 /// These paths belong only in shells created on this computer.

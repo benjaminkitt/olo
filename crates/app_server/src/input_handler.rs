@@ -2339,6 +2339,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
             match evt.tip_state() {
                 TabletToolTipState::Down => {
+                    // libinput can report the first pressure on the tip
+                    // event itself. Send it in the same frame as Down.
+                    if evt.pressure_has_changed() {
+                        tool.axis(self, tablet::tool::AxisFrame { pressure: Some(evt.pressure()), ..Default::default() });
+                    }
                     tool.down(self, &tablet::tool::DownEvent { serial, time: evt.time() });
 
                     // change the keyboard focus
@@ -3255,7 +3260,12 @@ impl AnvilState<UdevData> {
 
         self.absolute_mouse_motion(pointer_location, evt.time());
     }
+}
 
+// The test seat and the hardware seat deliver the same proximity,
+// axis and tip events to tablet clients.
+#[cfg(feature = "udev")]
+impl<BackendData: Backend> AnvilState<BackendData> {
     fn on_tablet_tool_axis<B: InputBackend>(&mut self, evt: B::TabletToolAxisEvent) {
         let tablet_seat = self.seat.tablet_seat();
         if evt.wheel_has_changed() && evt.wheel_delta() != 0.0 {
@@ -3334,7 +3344,10 @@ impl AnvilState<UdevData> {
             }
         }
     }
+}
 
+#[cfg(feature = "udev")]
+impl AnvilState<UdevData> {
     fn on_tablet_button<B: InputBackend>(&mut self, evt: B::TabletToolButtonEvent) {
         if evt.button_state() == smithay::backend::input::ButtonState::Pressed {
             self.security_key_taps.interrupted();
@@ -3587,6 +3600,10 @@ mod deliverable_tests {
         assert!(super::deliverable(&S::Key { key: 30, pressed: true }, gone));
     }
 }
+
+#[cfg(all(test, feature = "udev"))]
+#[path = "tablet_input_tests.rs"]
+mod tablet_input_tests;
 
 #[cfg(all(test, feature = "udev"))]
 #[path = "touch_input_tests.rs"]

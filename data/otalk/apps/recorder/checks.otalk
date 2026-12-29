@@ -9,7 +9,7 @@ check recorder.scale "Keep the same scale in a narrow window and after reopening
     expect screen.checked("Quiet detail")
 }
 
-check recorder.editor "Only the waveform scale passes to the editor." {
+check recorder.editor "Keep recording controls separate from the waveform scale." {
     expect screen.text("editor") == "linear"
     click("Quiet detail")
     expect screen.text("editor") == "quiet"
@@ -17,4 +17,73 @@ check recorder.editor "Only the waveform scale passes to the editor." {
     expect screen.text("editor") == "auto"
     click("Full scale")
     expect screen.text("editor") == "linear"
+}
+
+check recorder.tools "Switch editing panels without changing the waveform scale." {
+    click("Fit peaks")
+    click("Mixer")
+    expect screen.text("editor") == "auto:mixer"
+    resize(346, 220)
+    click("Effects")
+    click("Quiet detail")
+    restart()
+    expect screen.checked("Effects")
+    expect screen.text("editor") == "quiet:effects"
+    click("Input")
+    expect screen.text("editor") == "quiet:input"
+    click("Markers")
+    expect screen.text("editor") == "quiet:markers"
+    click("Transcript")
+    expect screen.text("editor") == "quiet:transcript"
+    click("Library")
+    expect screen.text("editor") == "quiet:library"
+    click("History")
+    expect screen.text("editor") == "quiet:history"
+    click("Tracks")
+    expect screen.text("editor") == "quiet"
+}
+
+check recorder.layout "Rearrange the timeline while keeping recording controls together." {
+    resize(980, 620)
+    expect screen.has("edit-tools")
+    expect screen.has("record")
+    expect screen.has("stop")
+    expect !screen.has("sound-inspector")
+    click("Mixer")
+    click("transport-first")
+    click("edits")
+    click("ruler")
+    click("channels")
+    expect screen.checked("Transport Above Tracks")
+    expect !screen.checked("Time Ruler")
+    expect !screen.checked("Separate Stereo Channels")
+    expect screen.has("sound-inspector")
+    expect !screen.has("edit-tools")
+    click("edits")
+    resize(346, 220)
+    expect !screen.has("edit-tools")
+    expect screen.count("timeline") == 1
+    expect screen.count("transport") == 1
+    resize(980, 620)
+    restart()
+    expect screen.has("edit-tools")
+    expect screen.checked("Transport Above Tracks")
+    expect screen.has("record")
+    expect screen.has("stop")
+}
+
+check recorder.presets "Set up the effects panel without editing the audio." {
+    click("Quiet detail")
+    click("speech")
+    expect screen.text("editor") == "quiet:effects"
+    expect screen.has("equalizer")
+    click("Tracks")
+    expect !screen.has("equalizer")
+    click("field")
+    restart()
+    expect screen.checked("Field Recording")
+    expect screen.text("editor") == "quiet:effects"
+    expect screen.has("compressor")
+    click("flat")
+    expect screen.checked("Flat")
 }

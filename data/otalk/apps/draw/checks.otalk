@@ -1,4 +1,4 @@
-check draw.tools "Keep the same tool when the toolbar folds into a menu." {
+check draw.tools "Keep the same tool when the snapping controls fold into a menu." {
     expect screen.checked("Rectangle")
     click("Ellipse")
     resize(346, 220)
@@ -30,4 +30,75 @@ check draw.canvas "Use the tool selected on the canvas after a keyboard shortcut
     expect screen.text("drawing") == "text:grid"
     click("Rectangle")
     expect screen.text("drawing") == "rectangle:grid"
+}
+
+check draw.grid "Keep both kinds of snapping when the toolbar changes size." {
+    click("Smart guides")
+    click("Connector")
+    expect screen.text("drawing") == "elbow:grid-smart"
+    resize(346, 220)
+    expect screen.checked("Both")
+    click("Smart")
+    click("Nodes")
+    expect screen.text("drawing") == "nodes:smart"
+    click("Free")
+    click("Pen")
+    expect screen.text("drawing") == "pen"
+    resize(1056, 720)
+    restart()
+    expect !screen.checked("Snap to grid")
+    expect !screen.checked("Smart guides")
+}
+
+check draw.tools "Keep tool options separate and switch between straight and routed arrows." {
+    resize(1056, 720)
+    click("Square")
+    expect screen.text("drawing") == "square:grid"
+    click("Ellipse")
+    expect !screen.checked("Circle")
+    click("Circle")
+    resize(346, 220)
+    expect screen.text("drawing") == "circle:grid"
+    resize(1056, 720)
+    click("Rectangle")
+    expect screen.checked("Square")
+    click("Arrow")
+    click("Right angles")
+    expect screen.text("drawing") == "elbow:grid"
+    click("Select")
+    click("Select inside groups")
+    expect screen.text("drawing") == "direct:grid"
+    click("Pen")
+    click("Finish path")
+    expect screen.text("drawing") == "direct:grid"
+}
+
+check draw.layout "Hide individual bars, keep the page and choose a snapping preset." {
+    resize(1100, 720)
+    expect screen.has("glyph-pen")
+    expect screen.has("pickers")
+    expect screen.has("measurements")
+    click("show-tools")
+    click("show-status")
+    click("show-palette")
+    expect !screen.has("palette")
+    expect !screen.has("pickers")
+    expect !screen.has("status")
+    expect screen.count("page") == 1
+    restart()
+    expect !screen.has("palette")
+    click("diagram-tools")
+    expect screen.has("glyph-elbow")
+    expect screen.text("drawing") == "elbow:grid-smart"
+    click("show-tools")
+    expect !screen.has("fill")
+    click("curve-tools")
+    expect screen.text("drawing") == "pen"
+    expect screen.has("fill")
+    resize(346, 220)
+    expect !screen.has("palette")
+    expect screen.count("page") == 1
+    click("show-status")
+    resize(1100, 720)
+    expect screen.has("measurements")
 }

@@ -21,9 +21,9 @@ use olo_kit::{
 
 use super::{
     Workspace,
-    document::Drawing,
+    document::{Board, Drawing, Object},
     editing::{Editor, Page},
-    storage,
+    formats, paths, storage,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -40,6 +40,15 @@ pub enum Operation {
     Open,
     Save,
     Export,
+    Png,
+    Pdf,
+    Place,
+    Import,
+    Combine,
+    Copy,
+    Cut,
+    Paste,
+    Prepare,
 }
 
 impl Operation {
@@ -48,15 +57,29 @@ impl Operation {
             Self::Open => "Open Drawing",
             Self::Save => "Save Drawing",
             Self::Export => "Export SVG",
+            Self::Png => "Export PNG",
+            Self::Pdf => "Export PDF",
+            Self::Place => "Place Image",
+            Self::Import => "Import SVG",
+            Self::Combine => "Combine Paths",
+            Self::Copy => "Copy",
+            Self::Cut => "Cut",
+            Self::Paste => "Paste",
+            Self::Prepare => "Open Drawing",
         }
     }
 
     fn panel(self, name: String, dir: Option<PathBuf>) -> FilePanel {
         let dir = dir.unwrap_or_else(save_folder::documents);
-        if self == Self::Open {
-            return FilePanel::open(dir).types(&["olodraw"]);
-        }
-        let (ext, label) = if self == Self::Save { ("olodraw", "Draw (.olodraw)") } else { ("svg", "SVG (.svg)") };
+        let (ext, label) = match self {
+            Self::Open => return FilePanel::open(dir).types(&["olodraw", "svg"]),
+            Self::Place => return FilePanel::open(dir).types(&["png", "jpg", "jpeg", "bmp", "webp", "gif", "tif", "tiff"]),
+            Self::Import => return FilePanel::open(dir).types(&["svg"]),
+            Self::Save => ("olodraw", "Draw (.olodraw)"),
+            Self::Png => ("png", "PNG (.png)"),
+            Self::Pdf => ("pdf", "PDF (.pdf)"),
+            _ => ("svg", "SVG (.svg)"),
+        };
         let mut filename = PathBuf::from(name);
         filename.set_extension(ext);
         let format = Choice { id: "format".into(), label: words::tr("Format:").into(), options: vec![(ext.into(), label.into())], value: ext.into() };
@@ -64,14 +87,26 @@ impl Operation {
     }
 }
 
-enum Reply {
+pub(super) enum Reply {
+    Board(io::Result<Board>),
+    Prepared(io::Result<()>),
+    Merged(io::Result<Object>),
+    Copied(bool),
+    ClipboardSent,
+    Outlines(Vec<(formats::Label, Vec<paths::Contour>)>),
     Panel(FilePanel),
     Chosen(Answer),
     Opened(PathBuf, io::Result<(Drawing, Identity)>),
     Written(PathBuf, io::Result<Identity>),
 }
 
-pub struct Message(Reply);
+pub struct Message(pub(super) Reply);
+
+impl Message {
+    pub(super) fn outlines(labels: Vec<(formats::Label, Vec<paths::Contour>)>) -> Self {
+        Self(Reply::Outlines(labels))
+    }
+}
 
 #[derive(Default)]
 pub enum Pending {
@@ -94,6 +129,11 @@ impl Pending {
             Self::Work(Operation::Open, ..) => Some("Opening drawing…"),
             Self::Work(Operation::Save, ..) => Some("Saving drawing…"),
             Self::Work(Operation::Export, ..) => Some("Exporting SVG…"),
+            Self::Work(Operation::Png | Operation::Pdf, ..) => Some("Exporting drawing…"),
+            Self::Work(Operation::Import | Operation::Place | Operation::Prepare, ..) => Some("Loading image…"),
+            Self::Work(Operation::Combine, ..) => Some("Combining paths…"),
+            Self::Work(Operation::Copy | Operation::Cut, ..) => Some("Copying objects…"),
+            Self::Work(Operation::Paste, ..) => Some("Pasting objects…"),
             _ => None,
         }
     }
@@ -117,7 +157,7 @@ impl Workspace {
         }
         let Some(path) = files.into_iter().next().filter(|path| path.is_absolute()) else { return };
         self.editor.cancel();
-        if self.apply_label(cx) {
+        if self.finish_pen(false, cx) && self.apply_fields(cx) && self.apply_label(cx) {
             self.requested = Some(path);
             self.leave(After::Requested, cx);
         }
@@ -142,6 +182,9 @@ impl Workspace {
 
     fn show_document(&mut self, page: Page, location: Option<(PathBuf, Identity)>, cx: &mut Cx<Self>) {
         self.editor = Editor::loaded(page, false);
+        self.node = None;
+        self.pen = Default::default();
+        self.inspector.list = olo_kit::widgets::ListModel::new(false);
         self.location = location;
         self.zoom = 0;
         self.scroll = olo_kit::ScrollHandle::new();
@@ -165,7 +208,7 @@ impl Workspace {
             _ => return false,
         }
         self.editor.cancel();
-        if !self.apply_label(cx) {
+        if !self.finish_pen(false, cx) || !self.apply_fields(cx) || !self.apply_label(cx) {
             return false;
         }
         if !self.editor.dirty() {
@@ -221,15 +264,23 @@ impl Workspace {
         let location = self.location.as_ref().map(|(_, identity)| *identity);
         cx.work(
             move || {
-                if op == Operation::Open {
-                    let result = storage::open(&path, &stop);
-                    Reply::Opened(path, result)
+                let svg = path.extension().is_some_and(|s| s.eq_ignore_ascii_case("svg"));
+                if matches!(op, Operation::Place | Operation::Import) || op == Operation::Open && svg {
+                    let result = storage::read(&path, &stop).and_then(|(bytes, _)| formats::import(&bytes, op != Operation::Place, &stop));
+                    Reply::Board(result)
+                } else if op == Operation::Open {
+                    Reply::Opened(path.clone(), storage::open(&path, &stop))
                 } else {
-                    let export = op == Operation::Export;
-                    let result = if export && id.is_some() && id == location {
-                        Err(io::Error::other(olo_kit::tr!("Choose a different name for the SVG to keep your editable drawing.")))
+                    let output = match op {
+                        Operation::Save => storage::Output::Drawing,
+                        Operation::Png => storage::Output::Png,
+                        Operation::Pdf => storage::Output::Pdf,
+                        _ => storage::Output::Svg,
+                    };
+                    let result = if op != Operation::Save && id.is_some() && id == location {
+                        Err(io::Error::other(olo_kit::tr!("Choose a different name to keep your editable drawing.")))
                     } else {
-                        storage::save(&drawing, &path, id, export, &stop)
+                        storage::save(&drawing, &path, id, output, &stop)
                     };
                     Reply::Written(path, result)
                 }
@@ -239,10 +290,89 @@ impl Workspace {
         cx.invalidate();
     }
 
+    pub(super) fn begin(&mut self, op: Operation, cx: &mut Cx<Self>) -> Arc<AtomicBool> {
+        let stop = Arc::new(AtomicBool::new(false));
+        self.pending = Pending::Work(op, After::Stay, stop.clone());
+        cx.invalidate();
+        stop
+    }
+    pub(super) fn combine_paths(&mut self, op: &str, cx: &mut Cx<Self>) {
+        let page = &self.editor.page;
+        if page.selection.len() < 2 || !page.selection.iter().all(|&i| page.drawing.objects[i].closed()) {
+            return;
+        }
+        let objects = page.sorted().into_iter().map(|i| page.drawing.objects[i].clone()).collect();
+        let op = op.to_owned();
+        let stop = self.begin(Operation::Combine, cx);
+        cx.work(move || paths::combine(objects, &op, &stop), |result| Message(Reply::Merged(result)));
+    }
+    pub(super) fn prepare_images(&mut self, cx: &mut Cx<Self>) {
+        let d = self.editor.page.drawing.clone();
+        if !d.pages.iter().flat_map(|p| &p.objects).any(|o| o.image.is_some()) {
+            return;
+        }
+        let stop = self.begin(Operation::Prepare, cx);
+        cx.work(move || formats::prepare(&d, &stop), |result| Message(Reply::Prepared(result)));
+    }
+
     pub(super) fn received(&mut self, message: Message, cx: &mut Cx<Self>) {
+        if let Reply::Outlines(labels) = message.0 {
+            self.outlines.extend(labels);
+            self.shaping = false;
+            cx.invalidate();
+            return;
+        }
+        if matches!(&message.0, Reply::ClipboardSent) {
+            return;
+        }
         let pending = std::mem::take(&mut self.pending);
         let mut error = None;
+        let mut warning = None;
         match (message.0, pending) {
+            (Reply::Prepared(Ok(())), Pending::Work(Operation::Prepare, _, _)) => {}
+            (Reply::Board(Ok(board)), Pending::Work(Operation::Open, _, stop)) if !stop.load(Ordering::Acquire) => {
+                let mut d = Drawing::default();
+                d.pages[0] = Arc::new(board);
+                self.show_document(Page::new(d), None, cx);
+                self.editor = Editor::loaded(self.editor.page.clone(), true);
+            }
+            (Reply::Board(Ok(mut board)), Pending::Work(op, _, stop)) if !stop.load(Ordering::Acquire) => {
+                let offset = formats::fit_to_page(&mut board, self.editor.page.drawing.size(), op != Operation::Paste);
+                if self.editor.edit(op.title(), |p| p.insert(board, offset)) {
+                    self.choose_mode("select", true, cx);
+                    self.focus.focus(cx);
+                } else {
+                    warning = Some(words::tr("The selection is too large for this page.").to_owned());
+                }
+            }
+            (Reply::Merged(Ok(o)), Pending::Work(Operation::Combine, _, stop)) if !stop.load(Ordering::Acquire) => {
+                if !self.editor.edit("Combine Paths", |p| {
+                    let selected = p.selection.clone();
+                    let first = *selected.iter().min().unwrap();
+                    p.revise().objects[first] = o;
+                    for obj in &mut p.revise().objects {
+                        obj.links = obj.links.map(|link| link.map(|i| if selected.contains(&i) { first } else { i }));
+                        if obj.links[0] == obj.links[1] && obj.links[0].is_some() {
+                            obj.links[1] = None;
+                        }
+                    }
+                    p.selection = vec![first];
+                    let keep: Vec<_> = (0..p.drawing.objects.len()).filter(|&i| i == first || !selected.contains(&i)).collect();
+                    p.apply_order(&keep);
+                }) {
+                    warning = Some(words::tr("The result is too complex for this page.").to_owned());
+                }
+            }
+            (Reply::Copied(ok), Pending::Work(op, _, stop)) if !stop.load(Ordering::Acquire) => {
+                if !ok {
+                    warning = Some(words::tr("Draw couldn’t copy the selected objects.").to_owned());
+                } else if op == Operation::Cut {
+                    self.editor.edit("Cut", Page::remove_selected);
+                }
+            }
+            (Reply::Board(Err(why)) | Reply::Merged(Err(why)) | Reply::Prepared(Err(why)), Pending::Work(_, _, stop)) if why.kind() != io::ErrorKind::Interrupted && !stop.load(Ordering::Acquire) => {
+                warning = Some(why.to_string());
+            }
             (Reply::Panel(panel), Pending::Work(op, after, stop)) if !stop.load(Ordering::Acquire) => {
                 let to = cx.messenger();
                 if file_panel::show_here(cx, op.title(), panel, move |answer| {
@@ -263,7 +393,7 @@ impl Workspace {
                 }
             }
             (Reply::Opened(path, Ok((drawing, id))), Pending::Work(Operation::Open, _, stop)) if !stop.load(Ordering::Acquire) => {
-                self.show_document(Page { drawing: Arc::new(drawing), selection: None }, Some((path, id)), cx);
+                self.show_document(Page::new(drawing), Some((path, id)), cx);
             }
             (Reply::Written(path, Ok(id)), Pending::Work(op, after, stop)) => {
                 if op == Operation::Save {
@@ -281,13 +411,16 @@ impl Workspace {
             }
             _ => cx.cancel_deferred_close(),
         }
+        if let Some(why) = warning {
+            open_alert(cx, "Draw (otalk)", "stop", &why, &["OK"], |_, _| {});
+        }
         if let Some((op, path, why)) = error {
             cx.cancel_deferred_close();
             let name = path.file_name().map(display_basename).unwrap_or_default();
             let headline = match op {
                 Operation::Open => tr!("Couldn’t open “{}”.", name),
                 Operation::Save => tr!("Couldn’t save “{}”.", name),
-                Operation::Export => tr!("Couldn’t export “{}”.", name),
+                _ => tr!("Couldn’t export “{}”.", name),
             };
             open_alert(cx, "Draw (otalk)", "stop", &format!("{headline}\n\n{why}"), &["OK"], |_, _| {});
         }

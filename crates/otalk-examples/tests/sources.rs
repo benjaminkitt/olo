@@ -202,7 +202,7 @@ fn activity_page_priorities_keep_the_other_sections_and_window_history() -> Resu
     let activity = demo("activity")?;
     let base = Arc::new(activity.effective(&[])?.compile(&[])?);
     let layer = Layer::parse(
-        r#"// @layer {"id":"priority","name":"Priority pages","app":"activity","origin":"local","version":1,"host":[1,1],"base":[2,2]}
+        r#"// @layer {"id":"priority","name":"Priority pages","app":"activity","origin":"local","version":1,"host":[1,1],"base":[2,3]}
 // @replace page-order
 fn pageOrder() -> List<Text> for line activity.pages {
     ["Graphs", "Unknown", "Graphs", "Memory"]
@@ -780,12 +780,37 @@ fn levels() -> List<Stage> {{
 }
 
 #[test]
+fn editor_layers_keep_the_native_document_in_small_tiles_and_request_no_new_access() -> Result<()> {
+    for (id, source) in otalk_examples::demo_layers() {
+        if id == "sam-trails" {
+            continue;
+        }
+        let layer = Layer::parse(source)?;
+        let app = demo(&layer.info().app)?;
+        let program = verify(&app, &[layer], &Options::default())?;
+        assert!(program.needs.is_empty() && program.dependencies.is_empty() && program.offers.is_empty());
+        let mut runtime = otalk_runtime::Runtime::new(program)?;
+        runtime.open()?;
+        for width in [1060., 346., 840.] {
+            let view = runtime.render(width, 500.)?;
+            let slots: Vec<_> = view
+                .walk()
+                .filter(|n| matches!(n.kind.as_str(), "DocumentModel" | "TerminalLayout" | "FolderModel" | "MonitorModel" | "DisplayModel" | "VolumePicker" | "UsageModel" | "CapturePreview"))
+                .collect();
+            assert_eq!(slots.len(), 1, "{id} at {width}");
+            assert!(slots[0].callbacks.contains_key("change"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_game_layer_adds_art_levels_and_movement_without_host_changes() -> Result<()> {
     let sam = demo("sam")?;
     let guide = include_str!("../../otalk-lang/src/guide/games.md");
     let examples = guide.split("```otalk-layer\n").skip(1).map(|part| part.split_once("```").unwrap().0);
     let mut checked = Vec::new();
-    for source in otalk_examples::demo_layers().into_iter().map(|(_, text)| text).chain(examples) {
+    for source in otalk_examples::demo_layers().into_iter().filter_map(|(id, text)| (id == "sam-trails").then_some(text)).chain(examples) {
         let layer = Layer::parse(source)?;
         let base = verify(&sam, &[], &Options::default())?;
         let layered = verify(&sam, &[layer], &Options::default())?;

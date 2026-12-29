@@ -31,7 +31,7 @@ struct Held {
 }
 
 fn accepts(node: &Node) -> bool {
-    node.kind != "Title" && !node.flag("away") && !node.flag("secret") && !node.flag("disabled") && !node.flag("hidden")
+    !matches!(node.kind.as_str(), "Title" | "WindowStyle") && !node.flag("away") && !node.flag("secret") && !node.flag("disabled") && !node.flag("hidden")
 }
 
 // A disabled container has no live callbacks. Its descendants can

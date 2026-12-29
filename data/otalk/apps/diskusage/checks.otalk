@@ -48,3 +48,45 @@ check diskusage.details "Keep Stop available during removal, even with the Colle
     click("Stop")
     expect screen.has("usage")
 }
+
+check diskusage.display "Choose displays independently and restore them without leaving a folder." {
+    given stage = "ready-inside"
+    expect screen.has("pair")
+    expect screen.has("sizes")
+    expect screen.has("rings-5")
+    click("list-first")
+    click("one")
+    expect screen.has("rings-1")
+    expect screen.checked("list-first")
+    click("only-list")
+    expect !screen.has("rings-1")
+    expect !screen.has("pair")
+    expect screen.has("sizes")
+    click("only-rings")
+    click("three")
+    expect !screen.has("sizes")
+    expect screen.has("rings-3")
+    expect screen.has("progress")
+    click("reset-display")
+    expect screen.has("pair")
+    expect screen.has("rings-5")
+    expect !screen.checked("list-first")
+}
+
+check diskusage.display "Keep display choices through a restart while the scan stays private." {
+    given stage = "ready"
+    given collector = true
+    click("only-list")
+    click("counts")
+    click("details")
+    expect !screen.has("item-details")
+    click("path")
+    expect !screen.has("folder")
+    click("compact")
+    restart()
+    expect screen.has("picker")
+    expect screen.checked("only-list")
+    expect screen.checked("compact")
+    expect !screen.checked("counts")
+    expect !screen.has("usage")
+}

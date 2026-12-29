@@ -45,7 +45,7 @@ pub(crate) fn exited(key: &BlockKey, control: &ControlClient) {
 }
 
 impl RexWindow {
-    pub(crate) fn watch_last_tab(&mut self, shown: Option<&(String, SessionView)>) {
+    pub(crate) fn watch_last_tab(&mut self, parent: olo_kit::WindowId, shown: Option<&(String, SessionView)>) {
         let last = &mut self.presentation.last;
         let Some((host, session)) = shown.filter(|_| {
             self.window_active
@@ -110,7 +110,7 @@ impl RexWindow {
         }
         *last = None;
         let (window, host, session) = (self.id, host.clone(), session.clone());
-        widgets::alert::open_protected_alert("Close Empty Session", "warning", &message, &["Close Session", "Keep Session"], move |answer| {
+        widgets::alert::open_protected_alert_over(parent, "Close Empty Session", "warning", &message, &["Close Session", "Keep Session"], move |answer| {
             if answer == Some(0) {
                 ProviderRun::pending(the_hub().close_empty_session(&host, &session, &connection, seconds)).local(window);
             }

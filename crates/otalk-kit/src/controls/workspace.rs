@@ -67,7 +67,25 @@ fn navigator(n: &Node) -> Result<Navigator, String> {
 
 fn area(n: &Node) -> Result<WorkspaceArea, String> {
     let mut parts = vec![];
-    for c in children(n, &["TabStrip", "Breadcrumbs", "FindBar", "PaneGrid"])? {
+    let grid = one(n, "PaneGrid")?;
+    let actions = |kind: &str, key: &str, old: &str| -> Result<Vec<String>, String> {
+        let mut items = Vec::new();
+        for action in n.children.iter().filter(|p| p.kind == kind) {
+            children(action, &[])?;
+            if grid.props.contains_key(old) {
+                return Err(format!("Choose {kind} or PaneGrid.{old}, not both."));
+            }
+            items.push(text(action, key));
+        }
+        if let Some(values) = grid.props.get(old).and_then(|v| v.as_array()) {
+            items.extend(values.iter().filter_map(|s| s.as_str().map(str::to_owned)));
+        }
+        Ok(items)
+    };
+    for c in children(n, &["TabStrip", "Breadcrumbs", "FindBar", "PaneGrid", "PaneHeaderAction", "MinimizedPaneAction"])? {
+        if matches!(c.kind.as_str(), "PaneHeaderAction" | "MinimizedPaneAction") {
+            continue;
+        }
         let on = |p| !c.props.contains_key(p) || c.flag(p);
         parts.push(match c.kind.as_str() {
             "TabStrip" => PaneControl::TabStrip {
@@ -84,8 +102,8 @@ fn area(n: &Node) -> Result<WorkspaceArea, String> {
             "FindBar" => PaneControl::FindBar,
             "PaneGrid" => PaneControl::PaneGrid {
                 corner: text(c, "corner"),
-                taskbar: c.props.get("taskbar").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|s| s.as_str().map(str::to_owned)).collect(),
-                actions: c.props.get("actions").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|s| s.as_str().map(str::to_owned)).collect(),
+                taskbar: actions("MinimizedPaneAction", "action", "taskbar")?,
+                actions: actions("PaneHeaderAction", "command", "actions")?,
                 empty: match c.string("empty") {
                     "" => "none",
                     value => value,
@@ -95,7 +113,6 @@ fn area(n: &Node) -> Result<WorkspaceArea, String> {
             _ => unreachable!(),
         });
     }
-    let grid = one(n, "PaneGrid")?;
     let thickness = grid.props.get("cursor_thickness").map(|v| v.as_f64().ok_or("Use a number for cursor thickness.")).transpose()?;
     WorkspaceArea::new(parts)?.with_cursor(thickness, grid.flag("cursor_rounded"), grid.flag("cursor_glide"))
 }
@@ -213,12 +230,21 @@ fn pane_child(n: &Node) -> bool {
     }
     match n.kind.as_str() {
         "Button" => n.children.is_empty() && n.callbacks.keys().all(|name| name == "press"),
-        "TerminalTool" => {
+        "TerminalTool" | "RexSetupTool" | "RexSessionTool" => {
+            let sheet = if n.kind == "TerminalTool" { olo_rex::TerminalSheet::named(n.string("sheet")) } else { super::platform::rex_tools::sheet(n) };
             n.children.is_empty()
                 && n.callbacks.is_empty()
                 && n.string("data").is_empty()
-                && olo_rex::TerminalSheet::named(n.string("sheet"))
-                    .is_some_and(|sheet| !matches!(sheet, olo_rex::TerminalSheet::QuickApply | olo_rex::TerminalSheet::QuickShortcut | olo_rex::TerminalSheet::Host(..)))
+                && sheet.is_some_and(|sheet| {
+                    !matches!(
+                        sheet,
+                        olo_rex::TerminalSheet::QuickApply
+                            | olo_rex::TerminalSheet::QuickShortcut
+                            | olo_rex::TerminalSheet::Host(..)
+                            | olo_rex::TerminalSheet::Setup
+                            | olo_rex::TerminalSheet::SessionColors
+                    )
+                })
         }
         "Icon" => {
             let name = n.string("icon");
@@ -230,9 +256,24 @@ fn pane_child(n: &Node) -> bool {
     }
 }
 
+pub(super) fn session_color(n: &Node) -> String {
+    if let Some(request) = n.children.iter().find(|c| c.kind == "RexSessionColor") { format!("{}:{}", request.string("session"), request.string("color")) } else { text(n, "session_color") }
+}
+
 impl Description {
     pub(super) fn read(n: &Node) -> Result<Self, String> {
-        children(n, &["Navigator", "WorkspaceArea", "StatusLine", "AppMenu", "KeyBindings", "CommandBrowser", "PreferenceBook", "ReportBook", "PaneContent"])?;
+        children(n, &["Navigator", "WorkspaceArea", "StatusLine", "AppMenu", "KeyBindings", "CommandBrowser", "PreferenceBook", "ReportBook", "PaneContent", "RexSessionColor"])?;
+        if let Some(request) = optional(n, "RexSessionColor")? {
+            children(request, &[])?;
+            let (key, color) = (request.string("session"), request.string("color"));
+            if n.props.contains_key("session_color")
+                || key.len() != 32
+                || !key.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                || !color.is_empty() && !(color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return Err("Use one session color for the current selection.".into());
+            }
+        }
         if let Some(content) = optional(n, "PaneContent")? {
             children(content, &["Panel"])?;
             if content.string("slot") != "setup" || !pane_child(one(content, "Panel")?) {

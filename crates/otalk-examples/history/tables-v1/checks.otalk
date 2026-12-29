@@ -1,0 +1,23 @@
+check tables.display "Keep the display choice through resizing and reopening." {
+    expect screen.checked("Values")
+    expect screen.text("sheet") == "values"
+    resize(346, 220)
+    click("Formulas")
+    expect screen.text("sheet") == "formulas"
+    restart()
+    expect screen.checked("Formulas")
+    resize(904, 596)
+    expect screen.text("sheet") == "formulas"
+    click("Values")
+    expect screen.text("sheet") == "values"
+}
+
+check tables.edit "Show the hint for the current display when there is room." {
+    resize(904, 596)
+    expect screen.has("Start a formula with =, as in =SUM(A1:A4).")
+    click("Formulas")
+    expect screen.has("Select a cell to see its result below.")
+    resize(346, 220)
+    expect !screen.has("Select a cell to see its result below.")
+    expect screen.checked("Formulas")
+}

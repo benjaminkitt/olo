@@ -1038,7 +1038,9 @@ fn draw_preview(g: &mut Painter, e: &Entry, rect: Bounds<Pixels>) {
     let area = Bounds::from_corners(point(rect.left() + px(m::WINDOW_INSET), rect.top() + px(m::WINDOW_INSET)), point(rect.right() - px(m::WINDOW_INSET), rect.bottom() - px(m::WINDOW_INSET)));
     let image_box = Bounds { origin: point(area.center().x - px(PREVIEW_IMAGE / 2.0), area.top()), size: size(px(PREVIEW_IMAGE), px(PREVIEW_IMAGE * 0.75)) };
     let scale = g.scale_factor();
-    let thumb = (!fs::is_remote(&e.path) && e.kind == Kind::Image).then(|| crate::thumbs::get(&e.path, (PREVIEW_IMAGE * scale).round() as u32)).flatten();
+    let px_side = (PREVIEW_IMAGE * scale).round() as u32;
+    let project = (!fs::is_remote(&e.path) && e.kind.is_project()).then(|| crate::thumbs::of(&e.path, items::small_of(e)?, px_side, 1.)).flatten();
+    let thumb = project.as_ref().map(|p| p.image.clone()).or_else(|| (!fs::is_remote(&e.path) && e.kind == Kind::Image).then(|| crate::thumbs::get(&e.path, px_side)).flatten());
     match thumb {
         Some(img) => {
             let s = img.size(0);
@@ -1069,6 +1071,18 @@ fn draw_preview(g: &mut Painter, e: &Entry, rect: Bounds<Pixels>) {
     let plain = style::ui_font(FontWeight::NORMAL);
     style::label(g, area.center().x, y + px(m::LABEL_ROW / 2.0), Align::Center, e.kind_text(), style::PLAIN_SIZE, plain.clone(), style::disabled_text(&p));
     y += px(m::LABEL_ROW + m::SPACING);
+    if let Some(note) = project.as_ref().and_then(|p| p.summary.as_deref()) {
+        let room = area.bottom() - y - px(3. * m::LABEL_ROW + m::SPACING);
+        let rows = (f32::from(room) / m::LABEL_ROW).floor().clamp(0., 2.) as usize;
+        if rows > 0 {
+            for line in items::wrap_lines(note, &plain, area.size.width, rows) {
+                let at = style::label(g, area.center().x, y + px(m::LABEL_ROW / 2.), Align::Center, line.clone(), style::PLAIN_SIZE, plain.clone(), style::c(p.document_text));
+                olo_kit::agent::record(g, olo_kit::agent::Node::label(line, at));
+                y += px(m::LABEL_ROW);
+            }
+            y += px(m::SPACING);
+        }
+    }
     let created = if fs::is_remote(&e.path) { None } else { std::fs::metadata(&e.path).ok().and_then(|md| md.created().ok()) };
     let facts = [("Size", e.size_text()), ("Created", fs::format_time(created)), ("Modified", fs::format_time(e.modified))];
     let widest = facts.iter().map(|(_, v)| style::text_width(v.clone(), style::SMALL_SIZE, plain.clone())).fold(px(0.0), |a, b| a.max(b));

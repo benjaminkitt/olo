@@ -43,7 +43,8 @@ fn active(list: &[WindowInfo]) -> Result<u64> {
 
 fn windows(client: &mut Client) -> Result<Vec<WindowInfo>> {
     let list = capture::windows(client).map_err(|_| CAPTURE)?;
-    if list.iter().any(|w| w.pid == Some(std::process::id() as i32) && !w.minimized && matches!(w.title.as_str(), PERMISSION | COUNTDOWN)) {
+    let questions = [PERMISSION, COUNTDOWN, olo_kit::words::tr(PERMISSION), olo_kit::words::tr(COUNTDOWN)];
+    if list.iter().any(|w| w.pid == Some(std::process::id() as i32) && !w.minimized && questions.contains(&w.title.as_str())) {
         return Err("Wait for the screenshot question to close and try again.");
     }
     Ok(list)
@@ -108,16 +109,18 @@ impl Picture {
     }
 }
 
-pub(super) fn take(surface: u32, settings: Settings, closed: &AtomicBool) -> Result<Arc<Picture>> {
-    running(closed)?;
+pub(super) fn take(surface: u32, settings: Settings, closed: &AtomicBool, remembered: &RememberedAccess, epoch: u64) -> Result<Arc<Picture>> {
+    let check = || if remembered.epoch(PREVIEW) == epoch { running(closed) } else { Err("Cancelled") };
+    check()?;
     saved::put_away();
     let dir = tempfile::Builder::new().prefix("otalk-shot-").permissions(Permissions::from_mode(0o700)).tempdir_in(olo_protocol::runtime_dir()).map_err(|_| CAPTURE)?;
     let path = dir.path().join("picture.png");
     aside(surface, closed, |client, list| {
         let window = if settings.window { Some(active(list)?) } else { None };
+        check()?;
         capture::request_image(client, &settings, window, &path).map_err(|_| CAPTURE)
     })?;
-    running(closed)?;
+    check()?;
     Picture::read(&path).map(Arc::new)
 }
 
@@ -196,7 +199,18 @@ impl Destination {
             Held::File(id) => Some(id),
             Held::Other => return Err("A folder or link already uses this name."),
         };
-        Ok(Self { entry, replacing, format })
+        let destination = Self { entry, replacing, format };
+        destination.check_writable()?;
+        Ok(destination)
+    }
+
+    fn check_writable(&self) -> Result<()> {
+        // A writable folder also permits renaming a read-only file. Check
+        // the file itself before asking and after the encoder finishes.
+        if self.replacing.is_some() && (!self.entry.writable() || self.entry.mode().map_err(|_| SAVE)?.is_some_and(|mode| mode & 0o222 == 0)) {
+            return Err(SAVE);
+        }
+        Ok(())
     }
 
     fn folder_changed(entry: &Entry, folder: &Folder) -> Result<bool> {
@@ -210,12 +224,14 @@ impl Destination {
 
     fn write(&self, picture: &Picture, closed: &AtomicBool) -> Result<FileId> {
         running(closed)?;
+        self.check_writable()?;
         let mut draft = self.entry.draft(0o600).map_err(|_| SAVE)?;
         capture::encode(&picture.image, || Ok(picture.png.as_slice()), self.format, draft.file()).map_err(|_| SAVE)?;
         running(closed)?;
         draft.seal(None).map_err(|_| SAVE)?;
         let id = FileId::of_file(draft.file()).ok_or(SAVE)?;
         running(closed)?;
+        self.check_writable()?;
         match self.replacing {
             Some(old) => self.entry.replace(draft, &old, &System),
             None => self.entry.put_new(draft, &System),
@@ -468,6 +484,12 @@ mod tests {
         let file = path.join("Picture.png");
         let closed = AtomicBool::new(false);
         fs::write(&file, b"old").unwrap();
+        let approved = Destination::open(folder.clone(), "Picture", Format::Png).unwrap();
+        fs::set_permissions(&file, Permissions::from_mode(0o444)).unwrap();
+        assert!(Destination::open(folder.clone(), "Picture", Format::Png).is_err());
+        assert!(approved.write(&picture, &closed).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"old");
+        fs::set_permissions(&file, Permissions::from_mode(0o600)).unwrap();
         let dest = Destination::open(folder.clone(), "Picture", Format::Png).unwrap();
         fs::write(&file, b"changed by someone else").unwrap();
         assert!(dest.write(&picture, &closed).is_err());

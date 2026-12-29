@@ -3,7 +3,6 @@
 //! missing character from another family. Both hide gaps in a specimen.
 
 use std::{
-    collections::HashMap,
     io,
     sync::{
         Arc,
@@ -11,13 +10,14 @@ use std::{
     },
 };
 
-use olo_kit::{RenderImage, pictures};
-use skrifa::MetadataProvider;
-use swash::{
-    FontRef,
-    scale::{Render, ScaleContext, Scaler, Source, StrikeWith, image::Content},
+use crate::{
+    studio::{Draft, Pin},
+    text::Paint,
 };
-use ttf_parser::{Tag, name_id};
+use olo_kit::RenderImage;
+use skrifa::MetadataProvider;
+use swash::{FontRef, scale::ScaleContext};
+use ttf_parser::name_id;
 
 use crate::library::{self, Font};
 
@@ -31,6 +31,9 @@ pub enum Mode {
     Specimen,
     Glyphs,
     Info,
+    Compare,
+    Pair,
+    Interface,
 }
 
 impl Mode {
@@ -38,6 +41,9 @@ impl Mode {
         match value {
             "glyphs" => Self::Glyphs,
             "info" => Self::Info,
+            "compare" => Self::Compare,
+            "pair" => Self::Pair,
+            "interface" => Self::Interface,
             _ => Self::Specimen,
         }
     }
@@ -47,6 +53,9 @@ impl Mode {
             Self::Specimen => "specimen",
             Self::Glyphs => "glyphs",
             Self::Info => "info",
+            Self::Compare => "compare",
+            Self::Pair => "pair",
+            Self::Interface => "interface",
         }
     }
 }
@@ -55,12 +64,13 @@ impl Mode {
 pub struct Request {
     pub font: Font,
     pub mode: Mode,
-    pub sample: String,
-    pub size: u16,
-    pub weight: u16,
+    pub draft: Draft,
+    pub others: Vec<(Font, Pin)>,
+    pub inks: [[u8; 4]; 4],
     pub page: usize,
     pub scale: f32,
     pub ink: [u8; 4],
+    pub generation: u64,
 }
 
 pub struct Loaded {
@@ -73,6 +83,10 @@ pub struct Loaded {
 pub struct Sheet {
     pub data: Arc<Loaded>,
     pub lines: Vec<Line>,
+    pub labels: Vec<String>,
+    pub unsupported: Vec<String>,
+    pub missing: Vec<(char, Option<String>)>,
+    pub copies: Vec<String>,
     pub glyphs: Vec<(char, Option<Picture>)>,
 }
 
@@ -149,25 +163,36 @@ impl Request {
             None => Arc::new(Loaded::open(self.font.clone())?),
         };
         let mut lines = Vec::new();
+        let mut labels = Vec::new();
+        let draft = &self.draft;
+        let size = f32::from(draft.size);
         let mut glyphs = Vec::new();
         let mut context = ScaleContext::new();
         let raw = FontRef::from_index(&data.bytes, self.font.index as usize).ok_or_else(invalid)?;
-        let weight = f32::from(self.weight);
+        let paint = Paint { size, ink: self.ink, scale: self.scale, weight: draft.weight, options: &draft.options };
         let check = || if stop.load(Ordering::Relaxed) { Err(io::Error::from(io::ErrorKind::Interrupted)) } else { Ok(()) };
         check()?;
         match self.mode {
             Mode::Specimen => {
-                let mut face = rustybuzz::Face::from_slice(&data.bytes, self.font.index).ok_or_else(invalid)?;
-                face.set_variations(&[rustybuzz::Variation { tag: Tag::from_bytes(b"wght"), value: weight }]);
+                let face = ttf_parser::Face::parse(&data.bytes, self.font.index).map_err(|_| invalid())?;
                 let supports = |s: &str| s.chars().all(|ch| ch.is_whitespace() || face.glyph_index(ch).is_some());
                 let mut rows = Vec::new();
-                if !self.sample.is_empty() {
-                    rows.push((self.sample.clone(), f32::from(self.size)));
+                if !draft.samples[draft.role].is_empty() || draft.role != 0 {
+                    rows.push((draft.text(draft.role).to_owned(), size));
                 } else if let Some(text) = [olo_kit::words::tr(SAMPLE), SAMPLE].into_iter().find(|s| supports(s)) {
-                    rows.push((text.to_owned(), f32::from(self.size)));
+                    rows.push((text.to_owned(), size));
                 }
                 if "AaGg".chars().all(|c| face.glyph_index(c).is_some()) {
-                    rows.extend([("Aa Bb Gg".into(), 72.), ("ABCDEFGHIJKLMNOPQRSTUVWXYZ".into(), 24.), ("abcdefghijklmnopqrstuvwxyz".into(), 24.), ("0123456789 & @ # % ? !".into(), 24.)]);
+                    rows.extend([
+                        ("Aa Bb Gg".into(), 64.),
+                        (draft.text((draft.role + 1) % 4).to_owned(), 18.),
+                        ("ABCDEFGHIJKLMNOPQRSTUVWXYZ".into(), 22.),
+                        ("abcdefghijklmnopqrstuvwxyz".into(), 22.),
+                        ("0123456789 & @ # % ? !".into(), 22.),
+                    ]);
+                } else if self.font.covers('🙂') {
+                    rows.push(("🙂🌱⛵🐧🚲🌙".chars().filter(|&ch| self.font.covers(ch)).collect(), 56.));
+                    rows.push((data.chars.iter().map(|p| p.0).filter(|&ch| olo_emoji::starts_emoji(ch, None)).take(36).collect(), 24.));
                 } else {
                     let mut chars = data.chars.iter().map(|(c, _)| *c).filter(|ch| !ch.is_whitespace());
                     rows.push((chars.by_ref().take(6).collect(), 56.));
@@ -178,63 +203,145 @@ impl Request {
                     if text.is_empty() {
                         continue;
                     }
-                    let mut buffer = rustybuzz::UnicodeBuffer::new();
-                    buffer.push_str(&text);
-                    buffer.guess_segment_properties();
-                    let shaped = rustybuzz::shape(&face, &[], buffer);
-                    let factor = size / face.units_per_em() as f32;
-                    let mut scaler = context.builder(raw).size(size * self.scale).hint(true).variations([("wght", weight)]).build();
-                    let mut seen = HashMap::new();
-                    let mut items = Vec::new();
-                    for (glyph, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()).take(1024) {
-                        check()?;
-                        let id = glyph.glyph_id as u16;
-                        let image = seen.entry(id).or_insert_with(|| self.rasterize(&mut scaler, id)).clone();
-                        items.push(Item {
-                            space: text.get(glyph.cluster as usize..).is_some_and(|s| s.starts_with(char::is_whitespace)),
-                            advance: pos.x_advance as f32 * factor,
-                            dx: pos.x_offset as f32 * factor,
-                            dy: pos.y_offset as f32 * factor,
-                            image,
-                        });
-                    }
-                    lines.push(Line { text, size, items });
+                    lines.push(Paint { size, ..paint }.shape(&data.bytes, self.font.index, &text, stop)?);
                 }
             }
+            Mode::Compare | Mode::Pair => {
+                let pair = self.mode == Mode::Pair;
+                let mut extra = [Vec::new(), Vec::new(), Vec::new()];
+                let mut specimens = |paint: Paint<'_>, bytes: &[u8], index: u32| -> io::Result<()> {
+                    if !pair {
+                        let paragraph = draft.text(if draft.role == 1 { 0 } else { 1 });
+                        for (row, (size, text)) in
+                            extra.iter_mut().zip([(f32::from(draft.body_size), paragraph), (16., "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz"), (18., "0123456789 & @ # % ? !")])
+                        {
+                            check()?;
+                            row.push(Paint { size, ..paint }.shape(bytes, index, text, stop)?);
+                        }
+                    }
+                    Ok(())
+                };
+                let text = draft.text(if pair { 0 } else { draft.role });
+                lines.push(paint.shape(&data.bytes, self.font.index, text, stop)?);
+                labels.push(face_label(&self.font, draft.weight));
+                specimens(paint, &data.bytes, self.font.index)?;
+                for (font, pin) in self.others.iter().take(if pair { 1 } else { 3 }) {
+                    check()?;
+                    let bytes = if font == &self.font { None } else { Some(library::read(&font.path, Some(font.stamp))?.1) };
+                    let alternate = Paint { options: &pin.options, weight: pin.weight, size: if pair { f32::from(draft.body_size) } else { size }, ..paint };
+                    let copy = if pair { draft.text(1) } else { text };
+                    let bytes = bytes.as_deref().unwrap_or(&data.bytes);
+                    lines.push(alternate.shape(bytes, font.index, copy, stop)?);
+                    specimens(alternate, bytes, font.index)?;
+                    labels.push(face_label(font, pin.weight));
+                }
+                lines.extend(extra.into_iter().flatten());
+                if pair && lines.len() == 1 {
+                    lines.push(Paint { size: f32::from(draft.body_size), ..paint }.shape(&data.bytes, self.font.index, draft.text(1), stop)?);
+                    labels.push(labels[0].clone());
+                }
+            }
+            Mode::Interface => {
+                let menu = ["File", "Edit", "View", "Window"].map(olo_kit::words::tr).join("     ");
+                let title = if draft.samples[0].is_empty() { self.font.family.as_str() } else { draft.text(0) };
+                let terminal = format!("$ {}", draft.text(3));
+                for (i, copy) in [title, menu.as_str(), draft.text(2), terminal.as_str()].into_iter().enumerate() {
+                    check()?;
+                    let ui = Paint { size: f32::from(draft.ui_size), ink: self.inks[i], ..paint };
+                    lines.push(ui.shape(&data.bytes, self.font.index, copy, stop)?);
+                }
+                let body = Paint { size: f32::from(draft.ui_size), ..paint };
+                lines.push(body.shape(&data.bytes, self.font.index, draft.text(1), stop)?);
+                lines.push(Paint { ink: self.inks[2], ..body }.shape(&data.bytes, self.font.index, olo_kit::words::tr("Show Preview"), stop)?);
+            }
             Mode::Glyphs => {
-                let mut scaler = context.builder(raw).size(26. * self.scale).hint(true).variations([("wght", weight)]).build();
+                let paint = Paint { size: 26., ..paint };
+                let color = crate::text::color_source(raw, self.font.index);
+                let mut scaler = context.builder(raw).size(paint.size * self.scale).hint(true).variations(paint.variations()).build();
                 let page = self.page.min(data.chars.len().saturating_sub(1) / PAGE);
                 for &(ch, id) in data.chars.iter().skip(page * PAGE).take(PAGE) {
                     check()?;
-                    glyphs.push((ch, self.rasterize(&mut scaler, id)));
+                    glyphs.push((ch, paint.glyph(&mut scaler, id, color)));
                 }
             }
             Mode::Info => {}
         }
-        Ok(Sheet { data, lines, glyphs })
+        // Keep the missing glyphs in the actual proof. Show which
+        // characters they represent beside each face, using Olo’s text.
+        let unsupported = std::iter::once(&self.font)
+            .chain(self.others.iter().map(|(f, _)| f))
+            .zip(lines.iter().take(labels.len()))
+            .map(|(font, line)| {
+                let mut seen = std::collections::BTreeSet::new();
+                line.text.chars().filter(|&ch| !ch.is_whitespace() && !font.covers(ch) && seen.insert(ch)).take(24).collect::<String>()
+            })
+            .collect();
+        Ok(Sheet { data, lines, glyphs, labels, unsupported, missing: Vec::new(), copies: Vec::new() })
     }
+}
 
-    fn rasterize(&self, scaler: &mut Scaler<'_>, id: u16) -> Option<Picture> {
-        let glyph = Render::new(&[Source::ColorOutline(0), Source::ColorBitmap(StrikeWith::BestFit), Source::Outline]).default_color(self.ink).render(scaler, id)?;
-        let p = glyph.placement;
-        if p.width == 0 || p.height == 0 || p.width > 1024 || p.height > 1024 {
+fn face_label(font: &Font, weight: u16) -> String {
+    if font.weights.len() > 1 { format!("{} {} · {weight}", font.family, font.style) } else { format!("{} {}", font.family, font.style) }
+}
+
+impl Sheet {
+    pub fn check_coverage(&mut self, fonts: &[Font], draft: &Draft, stop: &AtomicBool) {
+        let selected = &self.data.font;
+        let mut missing = std::collections::BTreeSet::new();
+        let custom = if self.lines.is_empty() { draft.text(draft.role) } else { &self.lines[0].text };
+        for c in custom.chars().filter(|c| !c.is_whitespace()) {
+            if stop.load(Ordering::Relaxed) || self.missing.len() >= 64 {
+                break;
+            }
+            if !selected.covers(c) && missing.insert(c) {
+                let fallback = fonts
+                    .iter()
+                    .filter(|font| font.source != library::Source::Removed && font.covers(c))
+                    .min_by_key(|f| (f.mono != selected.mono, f.class != selected.class, f.weight.abs_diff(draft.weight), f.source));
+                self.missing.push((c, fallback.map(|f| face_label(f, f.weight))));
+            }
+        }
+        self.copies = fonts.iter().filter(|font| font.key == selected.key && font.path != selected.path).take(16).map(|font| font.path.to_string_lossy().into_owned()).collect();
+    }
+}
+
+pub fn unicode(ch: char) -> String {
+    let code = format!("U+{:04X}", ch as u32);
+    unicode_names2::name(ch).map_or_else(|| code.clone(), |name| format!("{code} · {name}"))
+}
+
+impl Loaded {
+    pub fn find(&self, query: &str, after: Option<char>, stop: &AtomicBool) -> Option<(char, usize)> {
+        let query = query.trim();
+        if query.is_empty() {
             return None;
         }
-        let bytes = match glyph.content {
-            Content::Mask => {
-                let [r, g, b, _] = self.ink;
-                glyph.data.iter().flat_map(|&a| [b, g, r, a]).collect()
-            }
-            Content::Color => {
-                let mut data = glyph.data;
-                for rgba in data.chunks_exact_mut(4) {
-                    rgba.swap(0, 2);
-                }
-                data
-            }
-            Content::SubpixelMask => return None,
+        let prefix = query.strip_prefix("U+").or_else(|| query.strip_prefix("u+")).or_else(|| query.strip_prefix("0x"));
+        let exact = if query.chars().count() == 1 {
+            query.chars().next()
+        } else if prefix.is_some() || (query.len() >= 4 && query.bytes().all(|c| c.is_ascii_hexdigit()) && query.bytes().any(|c| c.is_ascii_digit())) {
+            u32::from_str_radix(prefix.unwrap_or(query), 16).ok().and_then(char::from_u32)
+        } else {
+            unicode_names2::character(query)
         };
-        let image = pictures::from_bgra(p.width, p.height, bytes)?;
-        Some(Picture { image, width: p.width as f32 / self.scale, height: p.height as f32 / self.scale, left: p.left as f32 / self.scale, top: p.top as f32 / self.scale })
+        if let Some(ch) = exact {
+            return self.chars.binary_search_by_key(&ch, |&(c, _)| c).ok().map(|i| (ch, i));
+        }
+        let upper = query.to_uppercase();
+        let words: Vec<_> = upper.split_whitespace().collect();
+        let start = after.map_or(0, |ch| self.chars.partition_point(|&(c, _)| c <= ch));
+        for i in (start..self.chars.len()).chain(0..start) {
+            if stop.load(Ordering::Relaxed) {
+                return None;
+            }
+            let ch = self.chars[i].0;
+            if let Some(name) = unicode_names2::name(ch) {
+                let name = name.to_string();
+                if words.iter().all(|w| name.contains(w)) {
+                    return Some((ch, i));
+                }
+            }
+        }
+        None
     }
 }

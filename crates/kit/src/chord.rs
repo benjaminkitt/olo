@@ -204,12 +204,13 @@ pub(crate) fn press(event: &KeyDownEvent, cx: &mut WindowCx) -> bool {
     if event.is_held || m.platform || cx.window_state::<State>().remote {
         return false;
     }
-    let Some((_, raw, _)) = menu::chord_bar(cx) else { return false };
+    let Some((menus, raw, _)) = menu::chord_bar(cx) else { return false };
+    let owner = menu::command_profile(menus);
     if raw && keys::command_key() && m.control && !crate::right_control_held() {
         return false;
     }
     let groups = &mut cx.window_state::<State>().groups;
-    let Some(choices) = keys.iter().map(|key| groups.choices(*key, raw).to_vec()).find(|c| !c.is_empty()) else { return false };
+    let Some(choices) = keys.iter().map(|key| groups.choices_for(owner, *key, raw).to_vec()).find(|c| !c.is_empty()) else { return false };
     let Some((menus, _, _)) = menu::chord_bar(cx) else { return false };
     let items = choices.into_iter().filter_map(|choice| action(menus, choice)).collect::<Vec<_>>();
     if items.is_empty() {

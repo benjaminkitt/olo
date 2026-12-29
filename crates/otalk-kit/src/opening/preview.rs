@@ -19,7 +19,8 @@ pub(super) fn size(program: &Program) -> Option<(f32, f32)> {
     let mut split = false;
     let mut capture = None;
     let mut form = false;
-    let mut footer = false;
+    let mut footer = None;
+    let mut separate_caption = false;
     let mut needs_capture = false;
     let mut above = false;
     let mut labels = 0;
@@ -89,9 +90,23 @@ pub(super) fn size(program: &Program) -> Option<(f32, f32)> {
             (Some(Labeled), Stepper | Choices | Slider | Button) => {}
             (Some(Labeled), Text) if index("lines").is_none() && index("size").is_none() => {}
             (Some(Labeled), CaptureDestination) => needs_capture = true,
-            (Some(Panel), CaptureActions | ActionBar) if !footer => {
+            (Some(Panel), CaptureCaption) => {
+                needs_capture = true;
+                separate_caption = true;
+            }
+            (Some(ActionBar), CopyScreenshot | ScreenRecording | TakeScreenshot | SaveScreenshot) => {
+                needs_capture = true;
+                let label = match kind {
+                    CopyScreenshot => "Copy",
+                    ScreenRecording => "Record",
+                    TakeScreenshot => "New Screenshot",
+                    _ => "Save",
+                };
+                actions += (caption(label) + 2. * m::CONTROL_PAD).max(m::BUTTON_MIN_WIDTH) + m::SPACING;
+            }
+            (Some(Panel), CaptureActions | ActionBar) if footer.is_none() => {
                 needs_capture |= kind == CaptureActions;
-                footer = true;
+                footer = Some(kind);
             }
             (Some(ActionBar), Button) => actions += (literal("label").map_or(0., caption) + 2. * m::CONTROL_PAD).max(m::BUTTON_MIN_WIDTH) + m::SPACING,
             (Some(ActionBar), Space) => actions += m::SPACING,
@@ -114,7 +129,7 @@ pub(super) fn size(program: &Program) -> Option<(f32, f32)> {
     let form = controls as f32 * m::CONTROL_HEIGHT + (rows + 2 * lines - 1) as f32 * m::TIGHT;
     // Give the picture and its caption the same depth as the settings.
     // A long form can still scroll without making the window wider.
-    let caption = if capture { m::LABEL_ROW + m::TIGHT } else { 0. };
+    let caption = if capture && !separate_caption { m::LABEL_ROW + m::TIGHT } else { 0. };
     let margins = 2. * inset + m::SECTION;
     let picture_width = ((form - caption) * 16. / 10.).floor();
     let label_column = if above { 0. } else { label + m::SPACING };
@@ -131,7 +146,14 @@ pub(super) fn size(program: &Program) -> Option<(f32, f32)> {
     // same field share this space.
     let help = if message { m::TIGHT + 2. * (style::PLAIN_SIZE * style::LINE_HEIGHT).ceil() } else { 0. };
     let bar = if capture { 0. } else { m::MENU_BAR_HEIGHT };
-    let buttons = if footer { m::STACK + m::CONTROL_HEIGHT } else { 0. };
-    let height = bar + 2. * inset + (form + help).max(picture) + buttons;
+    // Screenshot's compact panel uses a stack gap above its status
+    // line. The action bar below it has the standard window inset.
+    let status = if separate_caption { m::STACK + m::LABEL_ROW } else { 0. };
+    let buttons = match footer {
+        Some(ActionBar) if capture => m::WINDOW_INSET + m::CONTROL_HEIGHT,
+        Some(_) => m::STACK + m::CONTROL_HEIGHT,
+        None => 0.,
+    };
+    let height = bar + 2. * inset + (form + help).max(picture) + status + buttons;
     (width <= WIDE.0 && height <= WIDE.1).then_some((width, height))
 }

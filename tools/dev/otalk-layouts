@@ -223,7 +223,7 @@ def captions(app, language):
         "upkeep": ("Decrease {}", "Increase {}", "Calendar for {}", *SHORT_MONTHS, "{0} {1} {2}"),
         "calculator": ("Undo", "Redo", "Copy", "Paste"),
         "rdp": (*RDP_FIELDS, "Password", "Connect"),
-        "screenshot": ("Record…", "New Screenshot", "Save", "Copy to Clipboard", "Cancelled",
+        "screenshot": ("Take a screenshot?", "Record…", "New Screenshot", "Save", "Copy to Clipboard", "Cancelled",
                        "Copied to the clipboard", "Saved and copied to the clipboard"),
     }
     if app in native:
@@ -703,8 +703,16 @@ def screenshot_fit_errors(nodes, content, text):
     top = min(n["y"] for n in actions)
     if any(n["y"] > top + 1 for n in actions):
         yield "The opening size should let the action buttons share a row."
+    # A separate caption describes the current capture. Older layouts put
+    # this inside the preview, with the buttons directly under the form.
+    form = find("Group", "Screenshot settings")
+    edge = form["y"] + form["height"] if form else folder["y"] + folder["height"]
+    caption = next((n for n in nodes if n["role"] == "Label" and visible(n, content)
+                    and edge <= n["y"] < top and abs(n["x"] + n["width"] / 2 - content["width"] / 2) <= 1), None)
+    if caption and not 8 <= top - caption["y"] - caption["height"] <= folder["height"]:
+        yield "The capture caption should have a clear gap above the action row."
     # Allow the ordinary stack gap and a two-line filename warning.
-    gap = top - folder["y"] - folder["height"]
+    gap = (caption["y"] if caption else top) - folder["y"] - folder["height"]
     if gap < 8 or gap > 2.5 * folder["height"]:
         yield f"Unexpected space below the destination at the opening size ({gap:g} points)."
 
@@ -1910,7 +1918,7 @@ class Layouts(otalk["Session"]):
 
         def question():
             return next((w for w in self.windows() if w["focused"] and not w.get("settling")
-                         and w.get("surface") and w["title"] == "Take a screenshot?"), None)
+                         and w.get("surface") and w["title"] == self.text("Take a screenshot?")), None)
 
         until = time.monotonic() + 20
         while not (window := question()):

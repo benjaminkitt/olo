@@ -710,19 +710,14 @@ impl IntoElement for ScrollView {
             });
         }
         let backdrop = canvas(move |g, b| {
-            let p = theme::palette();
             let inner = style::inset(g, b, if border { 2.0 } else { 0.0 });
             crate::review::scroll_area(g, Bounds::from_corners(point(inner.left(), inner.top() + px(above)), point(inner.right(), inner.bottom() - px(below))));
-            let (r, bt) = (if vbar { px(SCROLL_BAR) } else { px(0.0) }, if hbar { px(SCROLL_BAR) } else { px(0.0) });
             // (Under the bars too, which paint their own track over it:
             // stopped at a bar's edge, a point count off the device
             // pixels, it left a pixel's seam at 1.75×, where layout put
             // the bar a pixel further on.)
             if let Some(bg) = background {
                 style::fill_rect(g, inner, style::c(bg));
-            }
-            if vbar && hbar {
-                corner_tile(g, Bounds::from_corners(point(inner.right() - r, inner.bottom() - bt), inner.bottom_right()), &p);
             }
         })
         .paint_key(style::key((border, vbar, hbar, background, above.to_bits(), below.to_bits())))
@@ -752,6 +747,12 @@ impl IntoElement for ScrollView {
         }
         if hbar {
             root = root.child(div().absolute().left(px(inset)).bottom(px(inset)).right(px(corner(vbar))).h(px(SCROLL_BAR)).child(ScrollBar::horizontal(&self.handle)));
+        }
+        if vbar && hbar {
+            // Layout rounds each shared edge in device space. The backdrop
+            // receives only the rounded outer box, which cannot recover
+            // where layout put the bars when they span 17½ or 24½ pixels.
+            root = root.child(canvas(|g, b| corner_tile(g, b, &theme::palette())).paint_key(0).absolute().right(px(inset)).bottom(px(inset)).size(px(SCROLL_BAR)));
         }
         root.child(frame)
     }

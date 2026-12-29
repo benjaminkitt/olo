@@ -528,11 +528,22 @@ type OnDone = Box<dyn FnOnce(Answer) + Send>;
 /// once (Cancelled if the window is closed), on the panel's looper, and
 /// the window closes.
 pub fn show(title: impl Into<SharedString>, panel: FilePanel, on_done: impl FnOnce(Answer) + Send + 'static) -> WindowHandle<PanelView> {
+    show_in(panel_options(title, &panel), panel, on_done)
+}
+
+/// Open a panel on its own looper over the requesting window, even
+/// if the user has switched windows. Closing the parent cancels the panel.
+pub fn show_over(parent: crate::WindowId, title: impl Into<SharedString>, panel: FilePanel, on_done: impl FnOnce(Answer) + Send + 'static) -> WindowHandle<PanelView> {
+    let options = panel_options(title, &panel).closes_with_parent();
+    crate::open_window_over(parent, options, build_panel(panel, on_done))
+}
+
+fn panel_options(title: impl Into<SharedString>, panel: &FilePanel) -> WindowOptions {
     let mut options = window_options(title);
     if let Some(size) = panel.size {
         options.size = size;
     }
-    show_in(options, panel, on_done)
+    options
 }
 
 /// A panel's window, titled `title`, for [`show_in`] (to open it over
@@ -545,12 +556,16 @@ pub fn window_options(title: impl Into<SharedString>) -> WindowOptions {
 /// A window that can't be opened answers Cancelled, as one closed before
 /// an answer does.
 pub fn show_in(options: WindowOptions, panel: FilePanel, on_done: impl FnOnce(Answer) + Send + 'static) -> WindowHandle<PanelView> {
+    crate::open_window(options, build_panel(panel, on_done))
+}
+
+fn build_panel(panel: FilePanel, on_done: impl FnOnce(Answer) + Send + 'static) -> impl FnOnce(&mut Cx<PanelView>) -> PanelView + Send + 'static {
     let mut unanswered = Unanswered { on_done: Some(Box::new(on_done)), cancelled: Some(cancelled(&panel)) };
-    crate::open_window(options, move |cx| {
+    move |cx| {
         cx.activate_window();
         let on_done = unanswered.on_done.take().expect("a panel's view is built once");
         PanelView::new(panel, on_done, cx)
-    })
+    }
 }
 
 /// A panel's answer while its window is being opened: Cancelled, if it

@@ -4,6 +4,13 @@ mod line;
 mod line_layout;
 mod line_wrapper;
 
+// A one-line label can contain a file name or a diagnostic copied
+// verbatim from a worker. Keep every UTF-8 byte offset used by text
+// runs, the caret and find highlights. Wrapped text has its own path.
+fn single_line(text: SharedString) -> SharedString {
+    if text.contains(['\r', '\n']) { text.replace(['\r', '\n'], " ").into() } else { text }
+}
+
 pub use font_fallbacks::*;
 pub use font_features::*;
 pub use line::*;
@@ -623,11 +630,10 @@ impl WindowTextSystem {
     /// Shape the given line, at the given font_size, for painting to the screen.
     /// Subsets of the line can be styled independently with the `runs` parameter.
     ///
-    /// Note that this method can only shape a single line of text. It will panic
-    /// if the text contains newlines. If you need to shape multiple lines of text,
-    /// use [`Self::shape_text`] instead.
+    /// A carriage return or newline occupies a space on this line.
+    /// Use [`Self::shape_text`] to lay out multiple lines.
     pub fn shape_line(&self, text: SharedString, font_size: Pixels, runs: &[TextRun], force_width: Option<Pixels>) -> ShapedLine {
-        debug_assert!(text.find('\n').is_none(), "text argument should not contain newlines");
+        let text = single_line(text);
 
         let layout = self.layout_line_as(&text, font_size, runs, force_width);
 
@@ -639,7 +645,7 @@ impl WindowTextSystem {
     /// [`TextSystem::layout_secret_line`], so no cache keeps its text. The
     /// line itself holds it: let go of it with what showed the secret.
     pub fn shape_secret_line(&self, text: SharedString, font_size: Pixels, runs: &[TextRun]) -> ShapedLine {
-        debug_assert!(text.find('\n').is_none(), "text argument should not contain newlines");
+        let text = single_line(text);
 
         let layout = Arc::new(self.layout_secret_line(&text, font_size, runs));
 

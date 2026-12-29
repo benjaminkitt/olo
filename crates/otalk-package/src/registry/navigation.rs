@@ -34,6 +34,26 @@ pub(super) struct Movement {
 }
 
 impl Registry {
+    /// Return the installed source immediately before the most recent
+    /// publisher update. A subsequent personal edit is part of the
+    /// history of the new version and can still be reached with Undo.
+    pub fn before_update(&self, app: &str, cancelled: impl Fn() -> bool) -> Result<Option<Draft>> {
+        let live = self.status(app)?;
+        let head = self.read_revision(app, &live.revision)?;
+        let mut previous = head.parent;
+        while let Some(id) = previous {
+            ensure!(!cancelled(), "Review cancelled.");
+            let row = self.read_revision(app, &id)?;
+            if row.snapshot.published != head.snapshot.published {
+                let mut draft = self.restore_snapshot(&live, row.snapshot, false)?;
+                draft.rollback = true;
+                return Ok((draft.base.manifest.version < live.version).then_some(draft));
+            }
+            previous = row.parent;
+        }
+        Ok(None)
+    }
+
     /// Prepare the previous source for the usual checks and publication.
     pub fn undo(&self, app: &str) -> Result<Draft> {
         self.navigate(app, false)

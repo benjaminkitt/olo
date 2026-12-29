@@ -27,8 +27,11 @@ app Notes {
 ```
 
 Both `copy(text)` and `clipboard.put(clip)` require permission to write plain
-text to the clipboard. The host asks for a separate grant for notifications.
-In a check, `clipboard.fill` and `clipboard.now` use the check's own clipboard.
+text to the clipboard. Notifications require a separate permission.
+**Always Allow** for one operation leaves the other unchanged. Agents
+must leave each decision to the person, who can revoke it through
+**Review Access…**. In a check, `clipboard.fill` and `clipboard.now`
+use the check's own clipboard.
 
 ## Let the window handle Undo and Redo
 

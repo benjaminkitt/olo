@@ -284,6 +284,12 @@ pub fn open(vm: &mut Vm, m: &mut Machine, _n: u32, used: &ElementUse, args: Vec<
         }
     }
     match node.kind.as_str() {
+        "DocumentModel" => {
+            let value = |key: &str| node.props.get(key).and_then(J::as_str).unwrap_or_default();
+            if let Err(reason) = otalk_lang::library::check_document_mode(value("provider"), value("mode")) {
+                return stop(reason);
+            }
+        }
         "Playfield" => playfield::world(&node)?,
         "Sprite" => {
             let cells = builder(vm)?.sprites.sprite(&mut node)?;

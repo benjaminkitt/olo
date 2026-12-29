@@ -4,6 +4,104 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-29
+
+### A shared workspace keeps its unsaved sheet
+
+*02:59*
+
+The first cell kept its value when Databases opened on the left. Withdrawing access to either editor leaves the other available.
+
+![A shared workspace keeps its unsaved sheet](2026-12-29/025904-a-shared-workspace-keeps-its-unsaved-sheet.png)
+
+### Revoke one permission in every window
+
+*02:59*
+
+Review Access lists reading and editing separately. Revoking Edit Cell leaves the reading permission in place. The next edit asks again.
+
+![Revoke one permission in every window](2026-12-29/025904-revoke-one-permission-in-every-window.png)
+
+### Remember one kind of edit in Tables
+
+*02:59*
+
+Allow Once approves this cell edit. Always Allow covers Edit Cell across all documents in Tables for local clients in this account. Reading a sheet requires its own permission.
+
+![Remember one kind of edit in Tables](2026-12-29/025903-remember-one-kind-of-edit-in-tables.png)
+
+### A review that stays clear of Deskbar
+
+*01:45*
+
+The same request in Tables opens the agent chooser with its whole frame visible. The right edge stops four points short of Deskbar.
+
+![A review that stays clear of Deskbar](2026-12-29/014540-a-review-that-stays-clear-of-deskbar.png)
+
+### A growing review under Deskbar
+
+*01:45*
+
+The agent chooser used to grow over the right edge of this private desktop. Deskbar covered 164 points of the review.
+
+![A growing review under Deskbar](2026-12-29/014540-a-growing-review-under-deskbar.png)
+
+### Keep a personal page order in Activity
+
+*01:45*
+
+An agent checked a proposal that keeps Network first and brings in the new Layout menu. Compare opens both versions with example readings. Only Update changes the running app.
+
+![Keep a personal page order in Activity](2026-12-29/014540-keep-a-personal-page-order-in-activity.png)
+
+### Compare an OTalk update before accepting it
+
+*00:52*
+
+Activity shows the current and proposed versions with the same example readings. The current version keeps two pinned pages. You can try a layer, turn it off or leave the app as it is.
+
+![Compare an OTalk update before accepting it](2026-12-29/005225-compare-an-otalk-update-before-accepting-it.png)
+
+### Chart a range in Tables
+
+*00:52*
+
+The bars use the selected print names and quantities. A separate Sales column multiplies each quantity by its price.
+
+![Chart a range in Tables](2026-12-29/005225-chart-a-range-in-tables.png)
+
+### Paste an editable Font Book specimen in Draw
+
+*00:52*
+
+Draw kept the Sora family, weight and size. Paste as Image keeps the original pixels when the font is unavailable.
+
+![Paste an editable Font Book specimen in Draw](2026-12-29/005225-paste-an-editable-font-book-specimen-in-draw.png)
+
+### A recorder and a sheet in Listening Log
+
+*00:52*
+
+An agent built this app from recording and spreadsheet controls. Switch to one pane on a narrow screen and return to the same cells in the other.
+
+![A recorder and a sheet in Listening Log](2026-12-29/005225-a-recorder-and-a-sheet-in-listening-log.png)
+
+### Choose what Activity shows
+
+*00:52*
+
+An OTalk layer puts network and processor graphs above memory use and the busiest processes. The Layout menu switches back to the usual overview. This test desktop shows sample readings.
+
+![Choose what Activity shows](2026-12-29/005225-choose-what-activity-shows.png)
+
+### Rex remembers each session’s color
+
+*00:52*
+
+The Session Color command changes the menu highlight and the active window border. A second window on the same session follows the choice.
+
+![Rex remembers each session’s color](2026-12-29/005225-rex-remembers-each-session-s-color.png)
+
 ## 2026-12-28
 
 ### Paint with named layers

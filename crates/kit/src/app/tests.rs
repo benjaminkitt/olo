@@ -1,6 +1,63 @@
 use super::*;
 use crate::widgets::SCROLL_BAR;
 
+#[cfg(feature = "lint")]
+#[test]
+fn a_separate_dialog_follows_the_parent_it_was_opened_over() {
+    use crate::{
+        file_panel::{self, FilePanel, PanelResult},
+        lint::{Lint, drawn, on},
+        widgets::alert::open_protected_alert_over,
+    };
+    use std::sync::mpsc::{self, channel};
+
+    const WAIT: Duration = Duration::from_secs(30);
+    struct Panel;
+    impl View for Panel {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            div().size_full().into_element()
+        }
+    }
+
+    let _lint = Lint::new();
+    let folder = tempfile::tempdir().unwrap();
+    let document = || open_window(WindowOptions::new("Document", 420., 300.), |_| Panel);
+    let first = document();
+    let other = document();
+    let parent = drawn(&first, |cx| cx.window_id());
+    drawn(&other, |_| ());
+    let review = open_window_over(parent, WindowOptions::new("Review", 320., 200.).dialog(), |_| Panel);
+    let (choose, choices) = channel();
+    let question = open_protected_alert_over(parent, "Allow One Edit?", "warning", "Edit A1?", &["Allow Once", "Cancel"], move |choice| {
+        let _ = choose.send(choice);
+    });
+    let (answer, answers) = channel();
+    let panel = file_panel::show_over(parent, "Open", FilePanel::open(folder.path()), move |a| {
+        let _ = answer.send(a.result);
+    });
+    drawn(&review, |_| ());
+    drawn(&question, |_| ());
+    drawn(&panel, |_| ());
+    let close = |w: &WindowHandle<Panel>| on(w, |cx| cx.close_window_seen()).unwrap().recv_timeout(WAIT).unwrap();
+    close(&other);
+    assert!(drawn(&question, |cx| crate::agent::tree(cx).nodes.is_empty()));
+    drawn(&panel, |_| ());
+    close(&first);
+    assert!(matches!(choices.recv_timeout(WAIT), Err(mpsc::RecvTimeoutError::Disconnected) | Ok(None)));
+    assert!(matches!(answers.recv_timeout(WAIT), Ok(PanelResult::Cancelled)));
+    // A worker can finish preparing the panel after its parent closes.
+    // It still needs an answer, without putting a stray panel on screen.
+    let (late, result) = channel();
+    let unopened = file_panel::show_over(parent, "Open", FilePanel::open(folder.path()), move |a| {
+        let _ = late.send(a.result);
+    });
+    assert!(on(&unopened, |_| ()).is_none());
+    assert!(matches!(result.recv_timeout(WAIT), Ok(PanelResult::Cancelled)));
+    drawn(&review, |_| ());
+    close(&review);
+}
+
 #[test]
 fn only_an_independent_floating_panel_can_keep_its_position() {
     let panel = || WindowOptions::new("Settings", 400., 300.).floating();

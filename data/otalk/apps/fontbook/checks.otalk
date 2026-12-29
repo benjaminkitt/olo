@@ -1,5 +1,11 @@
 check fontbook.views "Remember the font view in a tile and when the window reopens." {
     expect screen.text("browser") == "specimen"
+    click("Compare")
+    expect screen.text("browser") == "compare"
+    click("Pair")
+    expect screen.text("browser") == "pair"
+    click("Interface")
+    expect screen.text("browser") == "interface"
     click("Glyphs")
     resize(346, 220)
     expect screen.checked("Glyphs")
@@ -19,4 +25,43 @@ check fontbook.library "A saved view the browser can’t show falls back to the 
     expect screen.text("browser") == "specimen"
     click("Glyphs")
     expect screen.text("browser") == "glyphs"
+}
+
+check fontbook.controls "Each preview has its own controls and stays usable in a short tile." {
+    resize(960, 580)
+    expect screen.has("font-tools")
+    expect screen.has("sample-editor")
+    expect screen.count("proof") == 1
+    click("Glyphs")
+    expect screen.has("glyph-search")
+    expect !screen.has("sample-editor")
+    resize(346, 220)
+    expect !screen.has("font-tools")
+    expect screen.has("glyph-search")
+    click("Font Info")
+    expect screen.has("file-name")
+    expect !screen.has("glyph-search")
+    click("Pair")
+    expect screen.has("sample-size")
+    expect screen.count("proof") == 1
+}
+
+check fontbook.options "The library remembers comparison and toolbar choices." {
+    resize(940, 620)
+    click("Compare")
+    click("two-columns")
+    click("show-samples")
+    click("show-management")
+    click("show-tools")
+    restart()
+    expect screen.text("browser") == "compare"
+    expect screen.checked("two-columns")
+    expect !screen.checked("show-samples")
+    expect !screen.has("font-actions")
+    expect !screen.has("font-tools")
+    expect screen.has("families")
+    click("show-management")
+    click("show-tools")
+    expect screen.has("font-actions")
+    expect screen.has("font-tools")
 }

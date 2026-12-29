@@ -27,7 +27,7 @@ fn try_layer(app: &str, id: &str, key: &str) -> Result<(Value, Value)> {
         .find(|layer| layer.info().id == id)
         .with_context(|| format!("Missing {id} layer"))?;
     assert_eq!(layer.info().app, app);
-    assert_eq!(layer.info().base, [2, 2]);
+    assert!((layer.info().base[0]..=layer.info().base[1]).contains(&original.manifest.version));
     let template = text.replace("$app", app).replace("$base", &active.revision).replace("$id", id).replace("\"$layer\"", &serde_json::to_string(layer.source())?);
     let example = |name: &str, draft: &str| -> Result<Value> {
         let request =

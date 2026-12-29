@@ -8,6 +8,75 @@ use olo_kit::{
 };
 use olo_kit_base::keys;
 
+/// In a personal app Duplicate can act on a file or a drawing. Its keys
+/// follow focus in the window that received the press.
+#[test]
+fn duplicate_follows_the_focused_menu_owner_in_each_window() {
+    use olo_kit::{app_menu, lint, menu};
+
+    if lint::own_program("duplicate_follows_the_focused_menu_owner_in_each_window").is_some() {
+        return;
+    }
+    const FILES: &str = "olo.tracker";
+    const DRAW: &str = "olo.draw";
+    struct Desk {
+        owner: &'static str,
+        seen: Vec<(&'static str, String)>,
+    }
+    fn menus(owner: &'static str) -> Vec<Menu> {
+        let mut file = Menu::new("File").app_items(None);
+        if owner == FILES {
+            file = file.item("Get Info", "info").key("i");
+        }
+        let edit = Menu::new("Edit").item("Duplicate", "duplicate").key("d");
+        menu::with_command_profile(vec![file.close_quit(), edit], owner)
+    }
+    impl View for Desk {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            div().size_full().child(MenuBar::of(self, cx, |v, _| menus(v.owner)))
+        }
+
+        fn command(&mut self, command: &str, _: &mut Cx<Self>) -> bool {
+            self.seen.push((self.owner, command.to_owned()));
+            true
+        }
+    }
+
+    let _lint = Lint::new();
+    keys::set_app_id("personal.desk");
+    keys::use_command_profile("olo.otalk");
+    let mut profile = olo_protocol::KeyboardProfile::default();
+    profile.shortcuts.insert("tracker.info".into(), vec!["Shift+Cmd+I".into()]);
+    profile.shortcuts.insert("tracker.duplicate".into(), vec!["Cmd+D F".into()]);
+    profile.shortcuts.insert("draw.duplicate".into(), vec!["Cmd+D D".into()]);
+    keys::set(&profile);
+    let mut bar = menus(FILES);
+    menu::resolve(&mut bar, false);
+    assert_eq!(app_menu::review(&bar), Vec::new());
+    assert_eq!(bar[0].find_action("info").unwrap().shortcut, Some(keys::Shortcut::command(olo_kit::keys::evdev("i")).shifted()));
+
+    let open = || olo_kit::open_window(WindowOptions::new("Desk", 420., 240.), |_| Desk { owner: FILES, seen: Vec::new() });
+    let first = open();
+    let second = open();
+    let press = |window: &WindowHandle<Desk>, key: &'static str| {
+        lint::drawn(window, move |cx| cx.headless_key(key)).recv_timeout(Duration::from_secs(10)).unwrap();
+    };
+    press(&first, "ctrl-d");
+    first.update(|v, _| v.owner = DRAW);
+    press(&first, "f");
+    press(&first, "ctrl-d");
+    press(&first, "d");
+    press(&second, "ctrl-d");
+    press(&second, "f");
+    let seen = |window: &WindowHandle<Desk>| lint::drawn(window, |cx| cx.update_main_view(|v: &mut Desk, _| v.seen.clone()).unwrap());
+    assert_eq!(seen(&first), [(DRAW, "duplicate".to_owned())]);
+    assert_eq!(seen(&second), [(FILES, "duplicate".to_owned())]);
+    first.close();
+    second.close();
+}
+
 struct Target {
     focus: FocusHandle,
     enabled: bool,
@@ -129,7 +198,9 @@ fn a_picture_without_a_bar_takes_the_terminal_command_key_on_first_offer_and_ref
     // In the view, lookup reads the first offer. Outside it the kit asks
     // for fresh menus, as it does when the key arrives from app_server.
     let (tx, rx) = mpsc::channel();
-    w.update(move |_, cx| { let _ = tx.send(lookup(cx)); });
+    w.update(move |_, cx| {
+        let _ = tx.send(lookup(cx));
+    });
     assert_eq!(rx.recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap().as_deref(), Some("zoom-100"));
     assert_eq!(olo_kit::lint::drawn(&w, lookup).as_deref(), Some("zoom-100"));
     w.close();

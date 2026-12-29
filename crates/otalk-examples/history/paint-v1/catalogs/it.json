@@ -1,0 +1,21 @@
+{
+  "canvas.name": "Immagine",
+  "size.name": "Spessore del tratto",
+  "size.options.0": "1 px",
+  "size.options.1": "3 px",
+  "size.options.2": "5 px",
+  "size.options.3": "9 px",
+  "size.options.4": "15 px",
+  "size.options.5": "25 px",
+  "size.options.6": "49 px",
+  "tool.name": "Strumento",
+  "tool.options.0": "Pennello",
+  "tool.options.1": "Pixel",
+  "tool.options.2": "Linea",
+  "tool.options.3": "Rettangolo",
+  "tool.options.4": "Gomma",
+  "tool.options.5": "Riempi",
+  "tool.options.6": "Contagocce",
+  "tool.options.7": "Seleziona",
+  "width-label.content": "Larghezza"
+}

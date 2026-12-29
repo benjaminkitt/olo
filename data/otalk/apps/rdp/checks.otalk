@@ -34,3 +34,29 @@ check rdp.session "Choose a size for the next connection without leaving the cur
     expect screen.checked("1600 × 900")
     expect screen.has("Size")
 }
+
+check rdp.layout "Keep viewing and layout choices without carrying over a connection." {
+    resize(920, 648)
+    expect screen.has("secure-keys")
+    expect screen.has("sign-in-tips")
+    expect screen.has("remote-size")
+    click("view-only")
+    click("bar-top")
+    click("show-tips")
+    expect !screen.has("secure-keys")
+    expect !screen.has("sign-in-tips")
+    resize(346, 220)
+    expect !screen.has("remote-size")
+    expect screen.count("remote-screen") == 1
+    expect screen.has("disconnect")
+    resize(920, 648)
+    restart()
+    expect screen.checked("bar-top")
+    expect screen.checked("view-only")
+    expect screen.text("display") == "idle"
+    expect screen.has("remote-size")
+    click("show-size")
+    expect !screen.has("remote-size")
+    click("view-only")
+    expect screen.has("secure-keys")
+}

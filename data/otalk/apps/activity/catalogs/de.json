@@ -1,3 +1,16 @@
 {
-  "browser.name": "Aktivität"
+  "actions.label": "Prozessaktionen anzeigen",
+  "all-readings.label": "Alle Messwerte",
+  "browser.name": "Aktivität",
+  "busiest.label": "Aktivste Prozesse anzeigen",
+  "captions.label": "Beschreibungen anzeigen",
+  "compute.label": "CPU und Speicher",
+  "cores.label": "CPU-Kerne anzeigen",
+  "defaults.label": "Anordnung zurücksetzen",
+  "filters.label": "Prozessfilter anzeigen",
+  "io.label": "Netzwerk und Laufwerke",
+  "layout-menu.label": "Anordnung",
+  "legends.label": "Legenden anzeigen",
+  "navigation.label": "Navigation anzeigen",
+  "show-pulse.label": "Netzwerk- und CPU-Diagramme"
 }

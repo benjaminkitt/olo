@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
-use otalk_package::{Draft, Effective};
+use otalk_package::{Draft, Effective, Registry};
 use otalk_store::{Long, Parts, Ready, Scope, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -23,7 +23,7 @@ use crate::wire;
 const PROTOCOL: u32 = 1;
 
 fn hello(profile: &Profile) -> Value {
-    json!({"profile":profile.key,"protocol":PROTOCOL})
+    json!({"profile":profile.key,"protocol":PROTOCOL,"permission_labels":true})
 }
 
 fn compatible(profile: &Profile, greeting: &Value) -> Result<()> {
@@ -40,11 +40,11 @@ pub fn initialize(path: &Path, name: &str) -> Result<Value> {
         "blank" | "large" => Sample::Blank,
         _ => bail!("Choose atlas, rae, blank or large."),
     };
-    new_fixture(path, name, |p, store| {
+    new_fixture(path, name, |p, registry, store| {
         // Only these three embedded programs receive sample access. A marker
         // file, publisher string or launch cannot grant it.
         for package in otalk_examples::embedded()? {
-            let ready = install_sample(p, store, package)?;
+            let ready = install_sample(p, registry, store, package)?;
             for n in &ready.program.needs {
                 store.grant(&ready, &n.access, Long::Always, now())?;
             }
@@ -58,28 +58,28 @@ pub fn initialize(path: &Path, name: &str) -> Result<Value> {
 
 pub fn initialize_demo(path: &Path, id: &str) -> Result<Value> {
     let package = otalk_examples::demo(id)?;
-    new_fixture(path, id, |p, store| {
-        let ready = install_sample(p, store, package)?;
+    new_fixture(path, id, |p, registry, store| {
+        let ready = install_sample(p, registry, store, package)?;
         ensure!(ready.program.needs.is_empty(), "The {id} demo requests access.");
         Ok(())
     })
 }
 
-fn install_sample(profile: &Profile, store: &Store, package: otalk_package::Package) -> Result<Arc<Ready>> {
-    let registry = profile.registry();
+fn install_sample(profile: &Profile, registry: &Registry, store: &Store, package: otalk_package::Package) -> Result<Arc<Ready>> {
     let draft = registry.propose(package)?;
-    let installed = otalk_tools::activate(&registry, &draft, "sample")?;
+    let installed = otalk_tools::activate(registry, &draft, "sample")?;
     bind(profile, store, &installed.id, false, &installed.revision)
 }
 
-fn new_fixture(path: &Path, name: &str, setup: impl FnOnce(&Profile, &Store) -> Result<()>) -> Result<Value> {
+fn new_fixture(path: &Path, name: &str, setup: impl FnOnce(&Profile, &Registry, &Store) -> Result<()>) -> Result<Value> {
     ensure!(path.is_absolute() && !path.try_exists()?, "Choose a new, absolute path for the sample profile.");
     let parent = path.parent().context("Choose a new directory.")?;
     let staging = tempfile::Builder::new().permissions(std::fs::Permissions::from_mode(0o700)).prefix(".otalk-").tempdir_in(parent)?;
+    let registry = Registry::in_staging(&staging)?;
     let p = Profile::new(Some(staging.path()))?;
     profile::export(&p.root.join(".fixture"), name.as_bytes())?;
     let store = Store::open(&p.records()?)?;
-    setup(&p, &store)?;
+    setup(&p, &registry, &store)?;
     drop(store);
     let installed = p.registry().list()?;
     // Reserve the destination atomically. A concurrent init must not replace it.
@@ -254,6 +254,7 @@ enum Request {
     Hello,
     Inputs(String),
     MissingRead(String),
+    AlwaysAllowed { id: String, revision: String },
     PreviousBases(String, i64),
     Context { app: String, base: String, draft: String, kinds: Vec<String> },
     Migration { id: String, draft: String },
@@ -262,12 +263,18 @@ enum Request {
     Inspect,
     Inspector(otalk_inspector::Request),
     Review(crate::permission::Review),
+    WindowReview(crate::permission::Review, String),
     Undo(i64),
 }
 
 fn handle(p: &Profile, store: &Store, request: Request) -> Result<Value> {
     match request {
         Request::Hello => Ok(hello(p)),
+        Request::AlwaysAllowed { id, revision } => {
+            let ready = store.bound(&id)?;
+            ensure!(ready.version.parts.extra.get("otalk_revision").and_then(Value::as_str) == Some(&revision), "The app changed. Reload its permissions.");
+            Ok(serde_json::to_value(store.always_allowed(&ready)?)?)
+        }
         Request::MissingRead(id) => crate::permission::missing_read(p, store, &id),
         Request::Context { app, base, draft, kinds } => {
             crate::context::verify(store, p, &app, &base, &draft, &kinds)?;
@@ -300,13 +307,21 @@ fn handle(p: &Profile, store: &Store, request: Request) -> Result<Value> {
             Ok(serde_json::to_value(otalk_package::LiveInputs { schema: schema.to_string(), records: records.to_string(), grants })?)
         }
         Request::Bind { id, revision, safe } => Ok(json!(bind(p, store, &id, safe, &revision)?.version.id)),
-        Request::Review(_) => bail!("The permission worker must handle this request."),
+        Request::Review(_) | Request::WindowReview(..) => bail!("The permission worker must handle this request."),
         Request::Deactivate { id, remove } => {
             let reg = p.registry();
             let status = reg.status(&id)?;
             ensure!(status.installed, "{id} is already removed.");
+            // Reserve the installation until its receipt is retired.
+            // A running host can still hold unsaved work and cached grants.
+            let lease;
             if remove {
                 reg.can_remove(&id)?;
+                lease = p.lock(&format!("app-{id}"))?;
+                lease.try_lock().with_context(|| format!("Close all windows of {id} before removing it."))?;
+                // Personal source and history can survive an uninstall.
+                // A later installation must ask for native access again.
+                olo_kit::app_access::RememberedAccess::clear(&p.root.join(&id)).map_err(anyhow::Error::msg)?;
             } else {
                 reg.can_disable(&id)?;
             }
@@ -331,6 +346,7 @@ type Reply = std::result::Result<Value, String>;
 
 pub struct Broker {
     _lease: File,
+    permission_labels: bool,
     control: PathBuf,
     pub socket: PathBuf,
 }
@@ -342,13 +358,14 @@ impl Broker {
         let lease = profile.lock("lease")?;
         lease.lock_shared()?;
         let dir = profile.run()?;
-        let broker = Self { _lease: lease, control: dir.join("control"), socket: dir.join("data") };
+        let mut broker = Self { _lease: lease, permission_labels: false, control: dir.join("control"), socket: dir.join("data") };
         match UnixStream::connect(&broker.control) {
             Ok(connection) => {
                 wire::configure(&connection)?;
                 wire::send(&connection, &Request::Hello)?;
                 let hello = wire::receive::<Reply>(&connection)?.map_err(anyhow::Error::msg)?;
                 compatible(profile, &hello)?;
+                broker.permission_labels = hello["permission_labels"] == true;
             }
             Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => {
                 let (reader, writer) = UnixStream::pair()?;
@@ -368,6 +385,7 @@ impl Broker {
                 });
                 let greeting = wire::receive::<Reply>(&reader).context("The data owner stopped during startup.")?.map_err(anyhow::Error::msg)?;
                 compatible(profile, &greeting)?;
+                broker.permission_labels = greeting["permission_labels"] == true;
             }
             Err(e) => return Err(e.into()),
         }
@@ -380,6 +398,11 @@ impl Broker {
 
     pub fn review(&self, request: crate::permission::Review) -> Result<Value> {
         self.request(Request::Review(request))
+    }
+
+    pub fn review_over(&self, request: crate::permission::Review, window: otalk_kit::ReviewWindow) -> Result<Value> {
+        let (stream, handle) = window.connect(&self.control)?;
+        Self::send(stream, Request::WindowReview(request, handle))
     }
 
     pub fn migration(&self, id: &str, draft: &str) -> Result<Value> {
@@ -395,6 +418,16 @@ impl Broker {
         Ok(())
     }
 
+    pub fn always_allowed(&self, id: &str, revision: &str) -> Result<BTreeSet<(String, String)>> {
+        // An owner from before the upgrade can still serve other windows.
+        // Keep its original picker until the owner restarts.
+        if !self.permission_labels {
+            return Ok(BTreeSet::new());
+        }
+        let approved = self.request(Request::AlwaysAllowed { id: id.into(), revision: revision.into() })?;
+        Ok(serde_json::from_value(approved)?)
+    }
+
     pub fn missing_read(&self, id: &str) -> Result<Option<otalk_kit::AccessRequest>> {
         let reply = self.request(Request::MissingRead(id.to_owned()))?;
         if reply.is_null() {
@@ -407,9 +440,12 @@ impl Broker {
     }
 
     fn request(&self, request: Request) -> Result<Value> {
-        let stream = UnixStream::connect(&self.control)?;
+        Self::send(UnixStream::connect(&self.control)?, request)
+    }
+
+    fn send(stream: UnixStream, request: Request) -> Result<Value> {
         wire::configure(&stream)?;
-        if matches!(request, Request::Review(_) | Request::Inspector(_)) {
+        if matches!(request, Request::Review(_) | Request::WindowReview(..) | Request::Inspector(_)) {
             stream.set_read_timeout(Some(std::time::Duration::from_secs(190)))?;
         }
         wire::send(&stream, &request)?;
@@ -508,7 +544,7 @@ pub fn serve(profile: &Profile) -> Result<()> {
                 Err(_) => break,
             };
             let request = wire::configure(&socket).and_then(|_| wire::receive(&socket));
-            if matches!(request, Ok(Request::Review(_) | Request::Inspector(_) | Request::Migration { .. } | Request::Context { .. })) {
+            if matches!(request, Ok(Request::Review(_) | Request::WindowReview(..) | Request::Inspector(_) | Request::Migration { .. } | Request::Context { .. })) {
                 workers.retain(|job| !job.is_finished());
                 if workers.len() >= 4 {
                     answer(&socket, Err("Wait for an inspection or transfer to finish.".into()));
@@ -516,11 +552,13 @@ pub fn serve(profile: &Profile) -> Result<()> {
                 }
                 let (profile, store, gate) = (p.clone(), store.clone(), reviewing.clone());
                 workers.push(std::thread::spawn(move || {
+                    let review = |check: crate::permission::Review, parent| {
+                        let _guard = gate.try_lock().map_err(|_| anyhow::anyhow!("Finish reviewing the previous request first."))?;
+                        check.ask(&profile, &store, parent)
+                    };
                     let response = match request {
-                        Ok(Request::Review(check)) => match gate.try_lock() {
-                            Ok(_guard) => check.ask(&profile, &store),
-                            Err(_) => Err(anyhow::anyhow!("Finish reviewing the previous request first.")),
-                        },
+                        Ok(Request::Review(check)) => review(check, None),
+                        Ok(Request::WindowReview(check, handle)) => review(check, Some((&socket, handle))),
                         other => other.and_then(|req| handle(&profile, &store, req)),
                     };
                     answer(&socket, response.map_err(|e| format!("{e:#}")));
@@ -554,6 +592,34 @@ fn answer(socket: &UnixStream, reply: Reply) {
 mod tests {
     use super::*;
     use otalk_lang::access::Access;
+
+    #[test]
+    fn uninstall_waits_for_open_documents_and_retires_saved_permissions() -> Result<()> {
+        let parent = tempfile::tempdir()?;
+        let path = parent.path().join("p");
+        initialize_demo(&path, "tables")?;
+        let profile = Profile::new(Some(&path))?;
+        let store = Store::open(&profile.records()?)?;
+        let dir = path.join("tables");
+        let package = otalk_examples::demo("tables")?;
+        let open = || olo_kit::app_access::RememberedAccess::open(&dir, &profile.key, "tables", &package.manifest.publisher);
+        let access = open();
+        access.remember("agent:inspect", "Read a document").unwrap();
+        let window = crate::desktop::lease(&profile, "tables", false)?;
+        let remove = || handle(&profile, &store, Request::Deactivate { id: "tables".into(), remove: true });
+        assert!(remove().is_err());
+        assert!(load(&profile, "tables", false).is_ok());
+        assert!(open().allows("agent:inspect"));
+        drop(window);
+        remove()?;
+        assert!(!access.allows("agent:inspect"));
+        install_sample(&profile, &profile.registry(), &store, package.clone())?;
+        let installed = open();
+        assert!(installed.enabled());
+        assert!(!installed.allows("agent:inspect"));
+        assert!(access.remember("agent:inspect", "Read a document").is_err());
+        Ok(())
+    }
 
     #[test]
     fn each_demo_gets_a_new_profile_with_one_app() -> Result<()> {

@@ -1,32 +1,257 @@
 app Draw {
     title "Draw (otalk)"
     icon "ruler"
-    width 960
-    height 690
+    width 1056
+    height 720
 
     state tool = "rectangle"
     keep snap = true "Snap shapes and line ends to the grid"
+    keep smart = false "Snap to shapes, guides and equal spacing"
+    keep square = false "Keep rectangles square"
+    keep circle = false "Keep ellipses circular"
+    keep straight = false "Keep lines horizontal or vertical"
+    keep horizontal = false "Add horizontal guides by default"
+    keep direct = false "Select individual objects inside groups"
+    keep showTools = true "Show the drawing toolbar"
+    keep showPalette = true "Show the tool palette beside the page"
+    keep showStatus = true "Show the page name and size below the drawing"
 
-    view for lines draw.tools, draw.grid, draw.canvas {
-        let tools = ["select", "rectangle", "ellipse", "diamond", "line", "arrow", "text"]
+    view for lines draw.tools, draw.grid, draw.canvas, draw.layout {
+        let tools = ["select", "rectangle", "ellipse", "diamond", "line", "arrow", "text",
+            "pen", "nodes", "elbow", "pan", "library", "guides"]
         let index = tools.index_of(tool) ?? 0
-        let active = tools[index]
-        let mode = if snap { "{active}:grid" } else { active }
+        let mode = drawingMode(tools[index])
+        drawingCommands()
         Panel(density: .compact) {
             drawingTools(tools, index)
-            VectorCanvas(mode, id: "drawing", name: "Drawing", value: mode,
-                change: next => tool = next)
+            DocumentModel(provider: "draw", mode: mode, id: "drawing", name: "Drawing", value: mode,
+                change: next => tool = next) {
+                if showTools && window.height >= 244 { drawingActions() }
+                VectorDesk {
+                    let trailing = inspectorOnRight()
+                    if !trailing { drawingInspector() }
+                    if showPalette && !window.narrow && window.height >= 300 {
+                        VectorPalette(id: "palette") {
+                            for choice in paletteTools() {
+                                VectorTool(choice, id: "glyph-{choice}")
+                            }
+                        }
+                    }
+                    VectorPage(id: "page")
+                    if trailing { drawingInspector() }
+                }
+                if showStatus && window.height >= 250 { drawingStatus() }
+            }
         }
     }
 }
 
+fn drawingMode(chosen: Text) -> Text for lines draw.tools, draw.grid {
+    let active = if chosen == "rectangle" && square { "square" }
+        else if chosen == "ellipse" && circle { "circle" }
+        else if chosen == "line" && straight { "straight" }
+        else if chosen == "guides" && horizontal { "horizontal-guide" }
+        else if chosen == "select" && direct { "direct" }
+        else { chosen }
+    let suffix = if snap {
+        if smart { ":grid-smart" } else { ":grid" }
+    } else {
+        if smart { ":smart" } else { "" }
+    }
+    "{active}{suffix}"
+}
+
+fn snappingIndex() -> Int for line draw.grid {
+    if snap { if smart { 3 } else { 1 } } else { if smart { 2 } else { 0 } }
+}
+
+action applySnapping(index: Int) for line draw.grid {
+    snap = index == 1 || index == 3
+    smart = index >= 2
+}
+
+action diagramTools() for lines draw.layout, draw.grid {
+    showPalette = true
+    applySnapping(3)
+    tool = "elbow"
+    // @anchor diagram-chosen
+}
+
+action curveTools() for lines draw.layout, draw.grid {
+    showPalette = true
+    applySnapping(0)
+    tool = "pen"
+    // @anchor curve-chosen
+}
+
+// @id drawing-commands
+view drawingCommands() for line draw.layout {
+    Commands("View", id: "view") {
+        Button("Drawing toolbar", id: "show-tools", selected: showTools,
+            press: () => showTools = !showTools)
+        Button("Tool palette", id: "show-palette", selected: showPalette,
+            press: () => showPalette = !showPalette)
+        Button("Status bar", id: "show-status", selected: showStatus,
+            press: () => showStatus = !showStatus)
+        Line()
+        Button("Diagram tools", id: "diagram-tools", press: diagramTools)
+        Button("Curve tools", id: "curve-tools", press: curveTools)
+        // @anchor drawing-view-actions
+    }
+}
+// @end
+
+// @id palette-tools
+fn paletteTools() -> List<Text> for lines draw.tools, draw.layout {
+    ["select", "nodes", "pen", "rectangle", "ellipse", "diamond",
+        "line", "arrow", "elbow", "text", "guides", "pan", "library"]
+}
+// @end
+
+// @id drawing-actions
+view drawingActions() for lines draw.layout, draw.canvas {
+    VectorPickers(id: "pickers") {
+        ToolStrip(name: "Drawing tools", id: "actions") {
+            ToolButton("new", "new-document")
+            ToolButton("open", "folder-open")
+            ToolButton("save", "save-document")
+            Line()
+            ToolButton("undo", "undo")
+            ToolButton("redo", "redo")
+            Line()
+            ToolButton("inspector", "preferences", toggle: true)
+            ToolButton("panel:4", "process")
+            ToolButton("place", "image")
+            ToolButton("rulers", "ruler", toggle: true)
+        }
+        ToolStrip(scope: "field", id: "field-actions") {
+            Line()
+            ToolButton("cut", "cut")
+            ToolButton("copy", "copy")
+            ToolButton("paste", "paste")
+        }
+        ToolStrip(scope: "selection", id: "shape-actions") {
+            Line()
+            ToolButton("label", "text")
+            ToolButton("duplicate", "copy")
+            ToolButton("delete", "trash-empty")
+        }
+        Line()
+        VectorStroke()
+        VectorWidth()
+        if !["line", "arrow", "elbow", "text"].contains(tool) { VectorFill(id: "fill") }
+        Space()
+        Line()
+        VectorZoom()
+    }
+}
+// @end
+
+// @id inspector-side
+fn inspectorOnRight() -> Bool for line draw.layout { false }
+// @end
+
+// @id drawing-inspector
+view drawingInspector() for lines draw.layout, draw.canvas {
+    VectorInspector {
+        VectorPanel("properties", id: "properties") {
+            drawingProperties()
+        }
+        VectorPanel("layers", id: "layers") {
+            VectorLayers()
+            VectorLayerOrder()
+            VectorObjects()
+        }
+        VectorPanel("pages", id: "pages") {
+            ArtboardSize()
+            ArtboardOrder()
+            ArtboardGuides()
+        }
+        VectorPanel("history", id: "history") {
+            VectorHistory()
+        }
+        VectorPanel("shapes", id: "shapes") {
+            symbolLibraries()
+        }
+        VectorPanel("templates", id: "templates") {
+            templatePages()
+        }
+    }
+}
+// @end
+
+// @id drawing-properties
+view drawingProperties() for lines draw.layout, draw.canvas {
+    VectorGeometry()
+    VectorColors()
+    VectorEffects(id: "effects")
+    VectorType()
+}
+// @end
+
+// @id symbol-libraries
+view symbolLibraries() for line draw.canvas {
+    VectorSymbols("flowchart", id: "flowchart")
+    VectorSymbols("network", id: "network")
+    VectorSymbols("architecture", id: "architecture")
+}
+// @end
+
+// @id template-pages
+view templatePages() for line draw.canvas {
+    Text("Add a page", emphasis: true, id: "add-page")
+    VectorTemplate("approval", id: "approval")
+    VectorTemplate("office", id: "office")
+    VectorTemplate("web", id: "web")
+    VectorTemplate("mountain", id: "mountain")
+    VectorTemplate("flower", id: "flower")
+}
+// @end
+
+// @id drawing-status
+view drawingStatus() for lines draw.layout, draw.canvas {
+    VectorStatus(id: "status") {
+        ArtboardPicker()
+        VectorFileStatus()
+        if window.width >= 610 { VectorDimensions(id: "measurements") }
+    }
+}
+// @end
+
 // @id drawing-tools
 view drawingTools(tools: List<Text>, index: Int) for lines draw.tools, draw.grid {
+    let snapping = snappingIndex()
     Toolbar {
-        Choices(["Select", "Rectangle", "Ellipse", "Diamond", "Line", "Arrow", "Text"], index,
-            name: "Drawing tool", id: "tool", presentation: if window.roomy { .segments } else { .menu },
+        Choices(["Select", "Rectangle", "Ellipse", "Diamond", "Line", "Arrow", "Text",
+            "Pen", "Nodes", "Connector", "Pan", "Shapes", "Guides"], index,
+            name: "Drawing tool", id: "tool", presentation: .menu,
             change: i => tool = tools[i])
-        Check(snap, label: "Snap to grid", id: "snap", change: on => snap = on)
+        if window.narrow {
+            Choices(["Free", "Grid", "Smart", "Both"], snapping,
+                name: "Snapping", id: "snapping", presentation: .menu,
+                change: applySnapping)
+        } else {
+            Check(snap, label: "Snap to grid", id: "snap", change: on => snap = on)
+            Check(smart, label: "Smart guides", id: "smart", change: on => smart = on)
+        }
+        if window.wide {
+            if tool == "rectangle" {
+                Check(square, id: "square", label: "Square", change: on => square = on)
+            } else if tool == "ellipse" {
+                Check(circle, id: "circle", label: "Circle", change: on => circle = on)
+            } else if tool == "line" {
+                Check(straight, id: "axis", label: "Horizontal or vertical", change: on => straight = on)
+            } else if tool == "guides" {
+                Check(horizontal, id: "horizontal", label: "Horizontal", change: on => horizontal = on)
+            } else if tool == "select" {
+                Check(direct, id: "direct", label: "Select inside groups", change: on => direct = on)
+            } else if tool == "arrow" || tool == "elbow" {
+                Check(tool == "elbow", id: "corner", label: "Right angles",
+                    change: on => tool = if on { "elbow" } else { "arrow" })
+            } else if tool == "pen" {
+                Button("Finish path", id: "finish", press: () => tool = "select")
+            }
+        }
     }
 }
 // @end

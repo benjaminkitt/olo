@@ -74,7 +74,11 @@ pub fn keyed_as(command: &str) -> &str {
 /// alone, every app's first settings item said its keys weren't there:
 /// the live lint, 2026-11-29.)
 pub fn in_profile(command: &str) -> bool {
-    olo_kit_base::keys::known(keyed_as(command), false).is_some()
+    in_profile_for(None, command)
+}
+
+fn in_profile_for(owner: Option<&'static str>, command: &str) -> bool {
+    olo_kit_base::keys::known_for(owner, keyed_as(command), false).is_some()
 }
 
 /// The panel ⌘, opens in the window `cx`: its own bar's first enabled
@@ -502,10 +506,11 @@ pub fn review(menus: &[Menu]) -> Vec<(String, String)> {
     // (Asked of a program that has said which app it is: the layout
     // lint draws windows with no app round them, whose own keys nothing
     // could look up; the live lint and `tsession review` ask the app.)
+    let owner = crate::menu::command_profile(menus);
     let app = !olo_kit_base::keys::app_id().is_empty();
     for menu in menus.iter().filter(|_| app) {
         for a in actions(menu) {
-            if a.shortcut.is_some() && !in_profile(a.keyed_as.unwrap_or(&a.command)) {
+            if a.shortcut.is_some() && !in_profile_for(owner, a.keyed_as.unwrap_or(&a.command)) {
                 say(format!("{} ▸ {}: its keys aren’t in the keyboard profile (olo_protocol::app_keys, command “{}”)", menu.title, a.label, a.command));
             }
         }

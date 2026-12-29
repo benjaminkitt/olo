@@ -386,10 +386,9 @@ impl TextField {
         if self.text.is_empty() {
             return self.hint_rows(width);
         }
-        let run = TextRun { len: self.text.len(), font: self.face(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
-        olo_interface::thread_text_system()
-            .shape_text(SharedString::from(self.text.clone()), px(self.font_size), &[run], Some(width), None)
-            .map_or(1, |lines| lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum::<usize>().max(1))
+        let text: SharedString = self.shown().into();
+        let runs = self.wrapped_runs(&text);
+        olo_interface::thread_text_system().shape_text(text, px(self.font_size), &runs, Some(width), None).map_or(1, |lines| lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum::<usize>().max(1))
     }
 
     /// What it shows, dim, while it's empty.
@@ -1648,8 +1647,8 @@ impl TextField {
         let Some(width) = self.laid_width.get() else { return root };
         let lh = TextField::line_height_for(cx.scale_factor(), self.font_size);
         let text: SharedString = self.shown().into();
-        let run = TextRun { len: text.len(), font: self.face(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
-        let lines: Vec<WrappedLine> = olo_interface::thread_text_system().shape_text(text, px(self.font_size), &[run], Some(width), None).map(|l| l.into_vec()).unwrap_or_default();
+        let runs = self.wrapped_runs(&text);
+        let lines: Vec<WrappedLine> = olo_interface::thread_text_system().shape_text(text, px(self.font_size), &runs, Some(width), None).map(|l| l.into_vec()).unwrap_or_default();
         *self.paragraphs.borrow_mut() = lines;
         self.line_height.set(lh);
         // (Empty, as tall as its hint shows, wrapped.)
@@ -1670,6 +1669,54 @@ impl TextField {
         if self.enabled { style::secondary_on(p, p.document_background) } else { style::disabled_text(p) }
     }
 
+    // Layout and paint must agree on span boundaries. They can affect
+    // shaping even when each span uses the same font.
+    fn styled_runs(&self, text: &str, run: TextRun, palette: &olo_theme::Palette, scale: f32) -> Vec<TextRun> {
+        let spans = match (&self.colors, self.marked.is_none() && !self.password && !self.secret && self.enabled) {
+            (Some(f), true) => f(text, palette),
+            _ => Vec::new(),
+        };
+        match self.marked.clone().filter(|_| !self.password) {
+            None if !spans.is_empty() => {
+                let mut out = Vec::new();
+                let mut at = 0;
+                for (r, ink) in spans {
+                    if r.start < at || r.end > text.len() || r.start >= r.end || !text.is_char_boundary(r.start) || !text.is_char_boundary(r.end) {
+                        continue;
+                    }
+                    if r.start > at {
+                        out.push(TextRun { len: r.start - at, ..run.clone() });
+                    }
+                    out.push(TextRun { len: r.end - r.start, color: ink, ..run.clone() });
+                    at = r.end;
+                }
+                if at < text.len() {
+                    out.push(TextRun { len: text.len() - at, ..run.clone() });
+                }
+                out
+            }
+            Some(m) => [
+                TextRun { len: m.start, ..run.clone() },
+                TextRun { len: m.end - m.start, underline: Some(UnderlineStyle { color: Some(run.color), thickness: px(style::line_pixels(scale) / scale), wavy: false }), ..run.clone() },
+                TextRun { len: text.len() - m.end, ..run.clone() },
+            ]
+            .into_iter()
+            .filter(|r| r.len > 0)
+            .collect(),
+            None => vec![run],
+        }
+    }
+
+    fn wrapped_runs(&self, text: &str) -> smallvec::SmallVec<[TextRun; 1]> {
+        let mut run = TextRun { len: text.len(), font: self.face(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
+        if self.colors.is_none() && self.marked.is_none() {
+            return smallvec::smallvec![run];
+        }
+        let palette = theme::palette();
+        run.color = self.color.unwrap_or(style::c(palette.document_text));
+        smallvec::SmallVec::from_vec(self.styled_runs(text, run, &palette, olo_interface::scale_factor()))
+    }
+
     /// Draws the text, the selection and the caret.
     fn paint(&self, g: &mut Painter, bounds: Bounds<Pixels>) {
         if self.multiline {
@@ -1688,40 +1735,7 @@ impl TextField {
         .into();
         let run = TextRun { len: text.len(), font: field.face(), color, background_color: None, underline: None, strikethrough: None, size: None };
         let plain = run.clone();
-        // Coloured parts (not while composing, or a password's).
-        let spans = match (&field.colors, field.marked.is_none() && !field.password && field.enabled) {
-            (Some(f), true) => f(&text, &palette),
-            _ => Vec::new(),
-        };
-        let runs = match field.marked.clone().filter(|_| !field.password) {
-            None if !spans.is_empty() => {
-                let mut out = Vec::new();
-                let mut at = 0;
-                for (r, ink) in spans {
-                    if r.start < at || r.end > text.len() || r.start >= r.end {
-                        continue;
-                    }
-                    if r.start > at {
-                        out.push(TextRun { len: r.start - at, ..run.clone() });
-                    }
-                    out.push(TextRun { len: r.end - r.start, color: ink, ..run.clone() });
-                    at = r.end;
-                }
-                if at < text.len() {
-                    out.push(TextRun { len: text.len() - at, ..run.clone() });
-                }
-                out
-            }
-            Some(m) => [
-                TextRun { len: m.start, ..run.clone() },
-                TextRun { len: m.end - m.start, underline: Some(UnderlineStyle { color: Some(color), thickness: style::hairline(g), wavy: false }), ..run.clone() },
-                TextRun { len: text.len() - m.end, ..run.clone() },
-            ]
-            .into_iter()
-            .filter(|r| r.len > 0)
-            .collect(),
-            None => vec![run],
-        };
+        let runs = self.styled_runs(&text, run, &palette, g.scale_factor());
         let size_px = field.font_size;
         // (A secret's own text, not its bullets: laid out with none of it
         // kept, and noted nowhere.)
@@ -1837,17 +1851,7 @@ impl TextField {
         let text: SharedString = field.shown().into();
         let font = field.face();
         let run = TextRun { len: text.len(), font: font.clone(), color, background_color: None, underline: None, strikethrough: None, size: None };
-        let runs = match field.marked.clone().filter(|_| !field.password) {
-            Some(m) => [
-                TextRun { len: m.start, ..run.clone() },
-                TextRun { len: m.end - m.start, underline: Some(UnderlineStyle { color: Some(color), thickness: style::hairline(g), wavy: false }), ..run.clone() },
-                TextRun { len: text.len() - m.end, ..run.clone() },
-            ]
-            .into_iter()
-            .filter(|r| r.len > 0)
-            .collect(),
-            None => vec![run],
-        };
+        let runs = self.styled_runs(&text, run, &palette, g.scale_factor());
         let size_px = field.font_size;
         let lh = TextField::line_height_for(g.scale_factor(), size_px);
         let paragraphs: Vec<olo_interface::WrappedLine> = g.text_system().shape_text(text.clone(), px(size_px), &runs, Some(bounds.size.width), None).map(|l| l.into_vec()).unwrap_or_default();

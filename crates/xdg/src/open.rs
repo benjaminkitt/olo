@@ -346,6 +346,11 @@ fn ours_ranked(mime: &str) -> Vec<(u8, &'static str)> {
     let in_chain = |kinds: &[&str]| kinds.iter().any(|k| names(k, mime) || broader.iter().any(|t| names(k, t)));
     let mut out: Vec<(u8, &'static str)> = Vec::new();
     for app in OPENS {
+        // Viewer plays individual sounds. Its audio wildcard must leave
+        // multitrack projects to a launcher that declares the project type.
+        if app.bin == "olo-viewer" && mime == mime::RECORDER_PROJECT {
+            continue;
+        }
         if app.opens.iter().any(|k| names(k, mime)) {
             out.push((0, app.bin));
         } else if app.narrower.iter().any(|k| broader.iter().any(|t| t == k)) {
@@ -2058,6 +2063,41 @@ mod tests {
 
     const FIXTURE_KIND: &str = "application/x-olo-default-app-fixture";
     const OTHER_CHOICE: &[u8] = b"[Default Applications]\nimage/png=other.desktop;\n";
+
+    #[test]
+    fn a_recording_project_opens_in_its_registered_editor_while_wav_still_uses_viewer() {
+        crate::in_environment(
+            &["sound project"],
+            |_, root| {
+                let mut env = crate::private_env(root);
+                env.push(("PATH", root.join("bin").into()));
+                env.push(("XDG_DATA_DIRS", root.join("other").into()));
+                env.push(("XDG_CONFIG_DIRS", root.join("etc").into()));
+                env
+            },
+            |_, root| {
+                let apps = root.join("home/.local/share/applications");
+                fs::create_dir_all(&apps).unwrap();
+                fs::create_dir_all(root.join("bin")).unwrap();
+                symlink(std::env::current_exe().unwrap(), root.join("bin/olo-viewer")).unwrap();
+                fs::write(
+                    apps.join("olo.otalk.recorder.desktop"),
+                    "[Desktop Entry]\nType=Application\nName=Sound Recorder\nExec=otalk open recorder %F\nMimeType=audio/x-olo-recorder;audio/x-wav;\nX-Olo-Otalk=olo.otalk.recorder\n",
+                )
+                .unwrap();
+                let file = root.join("Harbor trip.olorec");
+                fs::write(&file, b"OLREC1\r\n").unwrap();
+                let project = Target::Path(file.clone());
+                experimental::set_otalk_enabled(true);
+                let OpenPlan::DesktopEntry { argv, entry } = resolve_open_plan(&project).unwrap() else { panic!("Viewer claimed a recording project") };
+                assert_eq!(entry.name, "Sound Recorder");
+                assert_eq!(argv.last(), Some(&file.into_os_string()));
+                assert!(matches!(handler("audio/x-wav"), Some(Handler::Ours("olo-viewer"))));
+                experimental::set_otalk_enabled(false);
+                assert!(resolve_open_plan(&project).is_err());
+            },
+        );
+    }
 
     #[test]
     fn looking_up_a_choice_skips_a_fifo_list() {

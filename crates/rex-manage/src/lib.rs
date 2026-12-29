@@ -110,6 +110,8 @@ use serde::{Deserialize, Serialize};
 
 mod otalk;
 pub use otalk::{Otalk, choose_otalk_agent, choose_otalk_agent_at};
+mod profile;
+pub use profile::{Profile, host_tab};
 
 /// The protocol's number, said in `hello`. Counted up when a client
 /// built for the one before could no longer make sense of a page, or
@@ -556,6 +558,10 @@ impl Client {
     /// [`Client::connect`], to the socket at `path`.
     pub fn connect_at(path: &std::path::Path, heard: impl Fn(Tell) + Send + 'static, gone: impl FnOnce() + Send + 'static) -> Option<Client> {
         let stream = UnixStream::connect(path).ok()?;
+        #[cfg(target_os = "linux")]
+        if rustix::net::sockopt::socket_peercred(&stream).ok()?.uid != rustix::process::geteuid() {
+            return None;
+        }
         let reading = stream.try_clone().ok()?;
         std::thread::Builder::new()
             .name("rex-manage".into())

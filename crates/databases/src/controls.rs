@@ -4,25 +4,34 @@ use std::sync::atomic::Ordering;
 
 use olo_kit::{
     Child, Cx, Element, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _, ScrollHandle, Styled as _, View as _, canvas, div, icons, metrics as m, px, style, theme, tr,
-    widgets::{ArrowButton, Button, Column, ColumnListView, EmptyState, MenuField, ScrollView, StringView, TextControl, TextField, button_row, divider_for, heading, inline_error, turning_of},
+    widgets::{
+        ArrowButton, Button, Column, ColumnListView, EmptyState, MenuField, ScrollView, StringView, TextControl, TextField, ToolBar, button_row, divider_for, heading, inline_error,
+        side_divider_within, turning_of,
+    },
     words,
 };
 
 use super::{Browser, Change, Kind, Page, Workspace, db};
 
-fn row() -> Element {
+// Reserve the default ring above and below the whole row. The native
+// document clips at its edge, and pickers share the buttons’ baseline.
+pub(super) fn action_footer(row: Element) -> Element {
+    row.mt(px(olo_kit::widgets::DEFAULT_RING)).mb(px(olo_kit::widgets::DEFAULT_RING))
+}
+
+pub(super) fn row() -> Element {
     div().w_full().flex().flex_row().items_center().gap(px(m::TIGHT)).flex_shrink_0()
 }
 
-fn pane() -> Element {
+pub(super) fn pane() -> Element {
     div().flex_1().min_w_0().min_h_0().flex().flex_col().gap(px(m::TIGHT))
 }
 
-fn well() -> Element {
+pub(super) fn well() -> Element {
     div().flex_1().min_h_0().min_w_0().overflow_hidden()
 }
 
-fn multiline(cx: &Cx<Workspace>, field: &Child<TextField>, scroll: &ScrollHandle, height: f32) -> Element {
+pub(super) fn multiline(cx: &Cx<Workspace>, field: &Child<TextField>, scroll: &ScrollHandle, height: f32) -> Element {
     let focus = field.downgrade();
     div().h(px(height)).w_full().min_w_0().flex_shrink_0().child(
         ScrollView::new(scroll).auto_hide(true).focused(field.is_focused(cx)).background(theme::palette().document_background).child(
@@ -32,7 +41,7 @@ fn multiline(cx: &Cx<Workspace>, field: &Child<TextField>, scroll: &ScrollHandle
 }
 
 impl Workspace {
-    fn button(&self, label: &'static str, action: &'static str, enabled: bool, cx: &Cx<Self>) -> Button {
+    pub(super) fn button(&self, label: &'static str, action: &'static str, enabled: bool, cx: &Cx<Self>) -> Button {
         Button::new(label).enabled(enabled).on_click(cx.listener(move |v, _, cx| {
             v.command(action, cx);
         }))
@@ -72,34 +81,70 @@ impl Workspace {
                 .child(StringView::new(name).dim(true).name(true).centred(true))
                 .child(button_row().child(discard).child(retry));
         }
-        let Some(db) = &self.browser else { return self.welcome(width, height, cx) };
+        if (self.tools.diagram.is_some() || self.history.showing)
+            && let Some(content) = self.composition_panel(width, height, cx)
+        {
+            return content;
+        }
+        if self.tools.open() {
+            return self.tool_panel(width, height, cx);
+        }
+        if self.history.showing {
+            return self.history_panel(width, height, cx);
+        }
+        let Some(db) = &self.browser else {
+            if let Some(content) = self.composition_panel(width, height, cx) {
+                return content;
+            }
+            if self.mode == "query" && (self.dirty_sql() || self.book.editors.len() > 1) {
+                return self.query_panel(width, height, cx);
+            }
+            return self.welcome(width, height, true, cx);
+        };
         match &self.draft {
             Some(Change::Create { .. }) => return self.create_form(height, cx),
-            Some(Change::Save { original, cells }) => return self.row_form(db, cells, original.is_none(), width, height, cx),
+            Some(Change::Save { original, cells }) if self.grid.inline.is_none() => return self.row_form(db, cells, original.is_none(), width, height, cx),
             _ => {}
         }
-        let wide = width >= 710. && height >= 210. && !db.tables.is_empty();
+        if let Some(content) = self.composition_panel(width, height, cx) {
+            return content;
+        }
+        let wide = !self.focus_mode && !self.sidebar.collapsed() && width >= 710. && height >= 210. && !db.tables.is_empty();
         let mut body = pane().w_full();
-        if height >= 210. || wide || db.tables.is_empty() {
-            let file = db.at.file.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let mut bar = row().child(div().flex_1().min_w_0().child(StringView::new(file).name(true).bold(true)));
-            if width >= 610. {
-                bar = bar.child(self.button("New Database…", "new-database", self.free(), cx));
-            }
-            if width >= 490. && !db.tables.is_empty() {
-                bar = bar.child(self.button("New Table…", "new-table", self.free(), cx));
-            }
-            body = body.child(bar.child(self.button("Open…", "open", self.free(), cx)).child(self.button("Refresh", "refresh", self.free(), cx)));
+        if !self.focus_mode && (height >= 286. || db.tables.is_empty() && self.mode != "query") {
+            let bar = ToolBar::new(
+                "db-tools",
+                "Database tools",
+                cx.listener(|v, command: &str, cx| {
+                    v.command(command, cx);
+                }),
+            )
+            .command("open", "folder-open")
+            .command("connect", "network")
+            .separator();
+            let bar = match self.mode {
+                "query" => bar.command("new-query", "new-document").command("save-query", "save-document").command("format", "styled-edit").command("plan", "list-bullets"),
+                "schema" => bar.command("new-table", "insert-table").command("design", "styled-edit").command("relationships", "network").command("compare-schema", "document"),
+                _ => bar.command("find", "query").command("add-row", "new-document").command("edit-row", "styled-edit").command("delete-row", "trash-empty"),
+            };
+            let bar = bar.separator().command("undo", "undo").command("redo", "redo").command("review", "list-numbers").menus(&self.menus(cx));
+            body = body.child(row().child(self.connection_menu((width * 0.31).clamp(100., 248.), cx)).child(div().flex_1().min_w_0().child(bar)));
+        }
+        if let Some(changes) = self.transaction_bar(width, cx) {
+            body = body.child(changes);
         }
         if db.tables.is_empty() && self.mode != "query" {
+            if !self.can_write() {
+                return body.child(well().child(EmptyState::new("No tables found").icon("database").compact(height < 260.)));
+            }
             return body.child(well().child(
                 EmptyState::new("No tables yet").icon("database").detail("Create a table to start adding rows.").compact(height < 260.).action("New Table…", cx.listener(|v, _, cx| v.new_table(cx))),
             ));
         }
-        let side = (width * 0.23).clamp(154., 238.);
+        let side = self.sidebar.shown(width, 430.);
         let content_width = if wide { width - side - m::SECTION } else { width };
         let mut content = pane();
-        if !wide && !db.tables.is_empty() && (self.mode != "query" || height >= 220.) {
+        if !wide && !self.focus_mode && !db.tables.is_empty() && (self.mode != "query" || height >= 312.) && (height >= 215. || !self.grid.finding && !self.history.active) {
             let mut bar = row().child(self.object_menu(db, (width * 0.54).clamp(100., 320.), cx));
             if self.mode == "schema" && height < 285. {
                 bar = bar.child(self.toggle_schema(cx));
@@ -111,6 +156,9 @@ impl Workspace {
         if wide && self.mode == "schema" && height < 285. {
             content = content.child(row().child(self.toggle_schema(cx)));
         }
+        if self.mode == "browse" && self.grid.finding {
+            content = content.child(self.search_bar(content_width, cx));
+        }
         content = match self.mode {
             "query" => content.child(self.query_panel(content_width, height, cx)),
             "schema" if db.schema.is_some() => content.child(self.schema_panel(db, content_width, height, cx)),
@@ -118,13 +166,36 @@ impl Workspace {
             _ => content.child(inline_error(db.issue.clone().unwrap_or_else(|| "Refresh the database to see the latest rows.".into()))),
         };
         if wide {
-            body.child(div().flex_1().min_h_0().flex().flex_row().gap(px(m::SECTION)).child(div().w(px(side)).flex_shrink_0().child(self.object_list(db, cx))).child(content))
+            body.child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_row()
+                    .gap(px(m::SECTION))
+                    .child(div().w(px(side)).flex_shrink_0().child(self.object_list(db, cx)))
+                    .child(content)
+                    .child(side_divider_within(&self.sidebar, side + m::SECTION / 2., "Tables and views", cx.listener(|_, _, cx| cx.invalidate()))),
+            )
         } else {
             body.child(content)
         }
     }
 
-    fn welcome(&self, width: f32, height: f32, cx: &Cx<Self>) -> Element {
+    pub(super) fn transaction_bar(&self, width: f32, cx: &Cx<Self>) -> Option<Element> {
+        if !self.history.active {
+            return None;
+        }
+        let count = self.history.groups.len();
+        let mut changes = row().child(div().flex_1().min_w_0().child(StringView::new(tr!("Pending changes · {}", count)).bold(true).cut(true)));
+        if width > 508. {
+            changes = changes.child(self.button("Roll Back…", "rollback", self.free(), cx));
+        }
+        Some(changes.child(self.button("Review…", "review", self.free(), cx)).child(self.button("Commit…", "commit", self.free() && count > 0 && !self.history.detached, cx)))
+    }
+
+    pub(super) fn welcome(&self, width: f32, height: f32, server: bool, cx: &Cx<Self>) -> Element {
         let mut center = div().w_full().max_w(px(448.)).flex().flex_col().items_center().gap(px(m::TIGHT));
         if height >= 195. {
             center = center.child(
@@ -143,7 +214,7 @@ impl Workspace {
             let detail = match self.mode {
                 "schema" if width < 410. => "Open a SQLite database to inspect its schema.",
                 "schema" => "Open a SQLite database to inspect its tables, views and indexes.",
-                "query" => "Open a SQLite database to run a read-only query.",
+                "query" => "Open a SQLite database to run queries and review changes.",
                 _ => "Open a SQLite database to browse its tables and edit rows.",
             };
             center = center.child(StringView::new(detail).dim(true).centred(true).lines(2));
@@ -154,17 +225,27 @@ impl Workspace {
             new = self.button("New…", "new-database", self.free(), cx);
             open = self.button("Open…", "open", self.free(), cx);
         }
-        center = center.child(div().flex().items_center().justify_center().gap(px(m::SPACING)).mt(px(m::TIGHT)).child(new).child(open.default(true)));
+        let connect = self.button("Connect to Server…", "connect", self.can_switch(), cx);
+        let actions = div().flex().items_center().justify_center().gap(px(m::SPACING)).mt(px(m::TIGHT));
+        let required = connect.natural_width() + new.natural_width() + open.natural_width() + 2. * m::SPACING + 6.;
+        if server && required <= width.min(448.) {
+            center = center.child(actions.child(connect).child(new).child(open.default(true)));
+        } else {
+            center = center.child(actions.child(new).child(open.default(true)));
+            if server && height >= 238. {
+                center = center.child(div().mt(px(m::TIGHT)).child(connect));
+            }
+        }
         div().size_full().flex().flex_col().items_center().justify_center().pb(px((height - 200.).max(0.) / 4.)).child(center)
     }
 
-    fn object_menu(&self, db: &Browser, width: f32, cx: &Cx<Self>) -> MenuField {
+    pub(super) fn object_menu(&self, db: &Browser, width: f32, cx: &Cx<Self>) -> MenuField {
         let selected = db.tables.iter().position(|t| t.name == db.at.name).unwrap_or(0);
         let labels = db.tables.iter().map(|t| style::one_line(&t.name).into_owned().into()).collect();
         MenuField::new("db-object", labels, selected).opens_below().width(width).name("Table or view").on_change(cx.listener(|v, &index, cx| v.select_table(index, cx)))
     }
 
-    fn object_list(&self, db: &Browser, cx: &Cx<Self>) -> ColumnListView<Self> {
+    pub(super) fn object_list(&self, db: &Browser, cx: &Cx<Self>) -> ColumnListView<Self> {
         ColumnListView::new(cx, "db-objects", &self.objects, vec![Column::new("Tables and views", 130.).no_sort()], db.tables.len(), |v, cell, g| {
             let Some(t) = v.browser.as_ref().and_then(|b| b.tables.get(cell.row)) else { return };
             let name = style::one_line(&t.name);
@@ -184,36 +265,33 @@ impl Workspace {
         }))
     }
 
-    fn query_panel(&self, width: f32, height: f32, cx: &Cx<Self>) -> Element {
-        let mut body = pane();
-        let tall = height >= 310.;
-        if tall {
-            body = body.child(heading("Read-only query"));
-        }
-        let mut bar = row().child(div().flex_1().min_w_0().child(multiline(cx, &self.sql, &self.sql_scroll, if tall { 72. } else { 33. })));
-        let run = self.button("Run", "run-query", self.free() && !self.sql.read(cx).text().trim().is_empty(), cx);
-        bar = bar.child(run.min_width(58.));
-        body = body.child(bar);
-        if let Some(page) = &self.results {
-            body.child(self.data(page, width, cx))
-        } else if tall {
-            body.child(well().child(EmptyState::new("Query results").icon("query").detail("Run one SELECT or WITH statement. Results appear here in pages of 64 rows.")))
-        } else {
-            body.child(StringView::new("Run a read-only SELECT or WITH statement.").dim(true).cut_words(true))
-        }
-    }
-
-    fn toggle_schema(&self, cx: &Cx<Self>) -> Button {
+    pub(super) fn toggle_schema(&self, cx: &Cx<Self>) -> Button {
         Button::new(if self.show_sql { "Columns" } else { "Definition" }).on_click(cx.listener(|v, _, cx| {
             v.show_sql = !v.show_sql;
             cx.invalidate();
         }))
     }
 
-    fn schema_panel(&self, db: &Browser, width: f32, height: f32, cx: &Cx<Self>) -> Element {
+    pub(super) fn schema_panel(&self, db: &Browser, width: f32, height: f32, cx: &Cx<Self>) -> Element {
         if height < 285. && self.show_sql {
             return well().child(&self.definitions);
         }
+        let mut body = pane().child(self.schema_columns(db, width, true, cx));
+        if height >= 285. {
+            body = body.child(self.schema_definition(height));
+        }
+        body
+    }
+
+    pub(super) fn schema_definition(&self, height: f32) -> Element {
+        let mut content = pane();
+        if height >= 285. {
+            content = content.child(heading("SQL definitions").height(m::CONTROL_HEIGHT));
+        }
+        content.child(well().child(&self.definitions))
+    }
+
+    pub(super) fn schema_columns(&self, db: &Browser, width: f32, compact: bool, cx: &Cx<Self>) -> Element {
         let Some(info) = &db.schema else { return pane() };
         let columns = vec![
             Column::new("Column", (width * 0.30).max(105.)).no_sort(),
@@ -234,20 +312,61 @@ impl Workspace {
             };
             cell.text(g, text);
         });
-        let mut body = pane().child(well().child(list));
-        if height >= 285. {
-            body = body.child(div().mt(px(m::TIGHT)).child(heading("SQL definitions"))).child(well().child(&self.definitions));
-        }
-        body
+        well().child(if compact { list } else { list.row_height(m::CONTROL_HEIGHT + m::TIGHT) })
     }
 
-    fn data(&self, page: &Page, width: f32, cx: &Cx<Self>) -> Element {
+    pub(super) fn data(&self, page: &Page, width: f32, cx: &Cx<Self>) -> Element {
+        let mut footer = row();
+        if let Some(actions) = self.row_actions(width, cx) {
+            footer = footer.child(actions);
+        }
+        pane().child(self.data_grid(page, width, true, cx)).child(footer.child(self.page_navigation(page, cx)))
+    }
+
+    pub(super) fn data_grid(&self, page: &Page, width: f32, compact: bool, cx: &Cx<Self>) -> Element {
         let query = self.mode == "query";
         let model = if query { &self.result_rows } else { &self.rows };
         let widths = if query { &self.result_widths } else { &self.row_widths };
-        let columns = widths.borrow_mut().columns(page, width, cx.scale_factor());
-        let list = ColumnListView::new(cx, if query { "db-results" } else { "db-rows" }, model, columns, page.rows.len(), |v, cell, g| {
-            let Some(c) = v.visible_page().and_then(|p| p.rows.get(cell.row)).and_then(|r| r.cells.get(cell.column)) else { return };
+        let marked = !query && (self.grid.overlays.iter().any(Option::is_some) || self.grid.deleted.contains(&true));
+        let mark = if marked { 2. * m::CELL_INSET + m::TIGHT } else { 0. };
+        let mut measured = widths.borrow_mut().columns(page, width - mark, cx.scale_factor());
+        if let Some(first) = measured.first_mut() {
+            first.width += mark;
+        }
+        let columns: std::rc::Rc<[Column]> = measured.into();
+        let mut area = well();
+        if !query && let Some(index) = self.grid.inline {
+            let column = self.field;
+            let visible = columns.clone();
+            // Resizing can put the active cell outside the visible columns.
+            // Follow the viewport, leaving manual scrolls alone.
+            area = area.on_bounds_changed(cx.listener(move |v, _: &olo_kit::Bounds<olo_kit::Pixels>, cx| {
+                if v.grid.inline != Some(index) || v.field != column {
+                    return;
+                }
+                let cell = v.rows.cell_bounds(&visible, index, column);
+                let scroll = v.rows.scroll();
+                scroll.reveal_across(cx, cell.left(), cell.right());
+                scroll.reveal(cx, cell.top(), cell.bottom());
+            }));
+        }
+        let hit = columns.clone();
+        let context_hit = hit.clone();
+        let mut list = ColumnListView::new(cx, if query { "db-results" } else { "db-rows" }, model, columns, page.rows.len(), |v, cell, g| {
+            if v.grid.inline == Some(cell.row) && v.field == cell.column {
+                return;
+            }
+            let Some(c) = v.row_at(cell.row).and_then(|r| r.cells.get(cell.column)) else { return };
+            if v.mode != "query" && cell.column == 0 {
+                if v.grid.deleted.get(cell.row) == Some(&true) {
+                    cell.text(g, format!("− {}", c.display()));
+                    return;
+                }
+                if v.grid.overlays.get(cell.row).is_some_and(Option::is_some) {
+                    cell.text(g, format!("• {}", c.display()));
+                    return;
+                }
+            }
             if !cell.selected && matches!(c.kind, Kind::Null | Kind::Preview) {
                 cell.text_with(g, c.display(), style::ui_font(FontWeight::NORMAL), style::secondary_on(&theme::palette(), cell.ground));
             } else {
@@ -256,21 +375,79 @@ impl Workspace {
         })
         .empty_text(if query { "The query returned no rows." } else { "This table has no rows." })
         .on_select(cx.listener(|_, _, cx| cx.invalidate()))
-        .on_open(cx.listener(|v, _, cx| v.edit(true, cx)))
-        .on_context(cx.listener(|v, &(_, at), cx| {
+        .on_press(cx.asks(move |v, &(index, at): &(usize, olo_kit::Point<olo_kit::Pixels>), _| {
+            if v.grid.inline.is_some() {
+                return true;
+            }
+            v.grid_hit(&hit, index, at);
+            false
+        }))
+        .on_open(cx.listener(|v, _, cx| v.edit_cell(cx)))
+        .on_context(cx.listener(move |v, &(index, at), cx| {
+            if v.grid.inline.is_some() {
+                return;
+            }
+            v.grid_hit(&context_hit, index, at);
             let mut menu = olo_kit::Menu::new("").item("Copy Row", "copy-row").enabled(v.copy_source(cx).is_some());
+            menu = menu.item("Inspect Value…", "inspect-value");
+            if v.mode == "browse" {
+                menu = menu.item("Filter by Value", "filter-value");
+                if v.remote.is_none() {
+                    menu = menu.item("Follow Key…", "follow");
+                }
+            }
             if v.writable() {
                 let editable = v.selected().is_some();
-                menu = menu.separator().item("Edit Row…", "edit-row").enabled(editable).item("Delete Row…", "delete-row").enabled(editable);
+                menu = menu
+                    .item("Paste", "paste")
+                    .enabled(super::grid::can_paste())
+                    .separator()
+                    .item("Edit Cell", "edit-cell")
+                    .enabled(editable)
+                    .item("Edit Row…", "edit-row")
+                    .enabled(editable)
+                    .item("Delete Row…", "delete-row")
+                    .enabled(editable);
             }
             let dispatch = cx.listener(|v, command: &str, cx| {
                 v.command(command, cx);
             });
             olo_kit::menu::context_menu(cx, menu, at, dispatch);
         }));
-        let mut footer = row();
-        let read_only = if query { None } else { self.browser.as_ref().and_then(|b| b.schema.as_ref()).and_then(|s| s.read_only) };
-        if !query && read_only.is_none() {
+        if !query {
+            list = list.on_sort(cx.listener(|v, _, cx| {
+                if !v.free() {
+                    v.rows.state_mut().sort = v.grid.filter.sort;
+                    return;
+                }
+                v.grid.filter.sort = v.rows.state().sort;
+                v.refresh_grid(cx);
+            }));
+            if let Some(index) = self.grid.inline {
+                // Match the file panel’s in-place name editor. Its field
+                // stays inside a standard list row as the table scrolls.
+                let frame = canvas(|g, b| {
+                    let p = theme::palette();
+                    style::fill_rect(g, b, style::c(p.document_background));
+                    style::frame_rect(g, b, style::c(p.keyboard_navigation));
+                })
+                .absolute()
+                .inset_0();
+                let field = div().relative().size_full().child(frame).child(div().absolute().top_0().bottom_0().left(px(m::CELL_INSET)).right(px(m::CELL_INSET)).child(&self.grid.cell));
+                list = list.over_cell(index, self.field, field);
+            }
+        }
+        area.child(if compact { list } else { list.row_height(m::CONTROL_HEIGHT + m::TIGHT) })
+    }
+
+    pub(super) fn row_actions(&self, width: f32, cx: &Cx<Self>) -> Option<Element> {
+        let mut footer = div().flex().items_center().gap(px(m::TIGHT)).flex_shrink_0();
+        if self.mode != "browse" || self.browser.as_ref()?.schema.as_ref()?.read_only.is_some() {
+            return None;
+        }
+        if self.grid.inline.is_some() {
+            footer = footer.child(Button::new("Cancel").on_click(cx.listener(|v, _, cx| v.cancel_draft(cx)))).child(self.button("Stage", "save", self.can_save(), cx));
+        } else {
             let writable = self.writable();
             let selected = writable && self.selected().is_some();
             let add = self.button("Add Row…", "add-row", writable, cx);
@@ -286,13 +463,19 @@ impl Workspace {
             } else {
                 let add = self.button("Add…", "add-row", writable, cx).min_width(54.);
                 let edit = self.button("Edit…", "edit-row", selected, cx).min_width(54.);
-                let both = add.natural_width() + edit.natural_width() <= room + 32.;
+                let both = add.natural_width() + edit.natural_width() <= room;
                 footer = footer.child(add);
                 if both {
                     footer = footer.child(edit);
                 }
             }
         }
+        Some(footer)
+    }
+
+    pub(super) fn page_navigation(&self, page: &Page, cx: &Cx<Self>) -> Element {
+        let query = self.mode == "query";
+        let read_only = if query { None } else { self.browser.as_ref().and_then(|b| b.schema.as_ref()).and_then(|s| s.read_only) };
         let count = match page.rows.len() {
             0 => tr!("0 rows").into(),
             1 => tr!("Row {}", page.offset + 1),
@@ -305,11 +488,15 @@ impl Workspace {
         } else {
             count
         };
-        footer = footer
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(m::TIGHT))
             .child(div().flex_1().min_w_0().child(StringView::new(text).dim(true).cut_words(true).right(true)))
             .child(ArrowButton::back("Previous Page").enabled(self.free() && page.offset > 0).on_click(cx.listener(|v, _, cx| v.turn_page(false, cx))))
-            .child(ArrowButton::on("Next Page").enabled(self.free() && page.more).on_click(cx.listener(|v, _, cx| v.turn_page(true, cx))));
-        pane().child(well().child(list)).child(footer)
+            .child(ArrowButton::on("Next Page").enabled(self.free() && page.more).on_click(cx.listener(|v, _, cx| v.turn_page(true, cx))))
     }
 
     fn form_actions(&self, label: &'static str, cx: &Cx<Self>) -> Element {
@@ -336,7 +523,7 @@ impl Workspace {
         let mut form = pane().w_full();
         if height >= 196. {
             let title = if adding { tr!("Add a row to “{}”", db.at.name) } else { tr!("Edit a row in “{}”", db.at.name) };
-            form = form.child(heading(title).cut(true));
+            form = form.child(heading(title).height(m::CONTROL_HEIGHT).cut(true));
         }
         if height >= 235. {
             let cols = vec![Column::new("Column", (width * 0.28).max(92.)).no_sort(), Column::new("Type", 94.).no_sort(), Column::new("Value", 108.).no_sort()];
@@ -391,7 +578,8 @@ impl Workspace {
         } else {
             32.
         };
-        form.child(bar).child(multiline(cx, &self.value, &self.value_scroll, lines)).child(self.form_actions(if adding { "Insert Row" } else { "Save Row" }, cx))
+        let actions = self.form_actions(if adding { "Insert Row" } else { "Save Row" }, cx);
+        form.child(bar).child(multiline(cx, &self.value, &self.value_scroll, lines)).child(action_footer(actions))
     }
 }
 
@@ -404,7 +592,7 @@ pub(super) struct Widths {
 }
 
 impl Widths {
-    fn columns(&mut self, page: &Page, width: f32, scale: f32) -> Vec<Column> {
+    pub(super) fn columns(&mut self, page: &Page, width: f32, scale: f32) -> Vec<Column> {
         if self.scale != scale || self.measured.len() != page.columns.len() {
             self.scale = scale;
             self.measured = page
@@ -441,7 +629,10 @@ impl Widths {
             .zip(&page.columns)
             .map(|(&(w, number), title)| {
                 let room = if number { w } else { w + (spare * w / text).floor() };
-                let column = Column::new(style::one_line(title).into_owned(), room).no_sort();
+                // Keep neighboring column edges on whole device pixels
+                // when a horizontal scroll changes the row origin.
+                let room = (room * scale).round() / scale;
+                let column = Column::new(style::one_line(title).into_owned(), room);
                 if number { column.right() } else { column }
             })
             .collect()

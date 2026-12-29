@@ -202,7 +202,7 @@ impl Panel {
         let to = cx.messenger();
         let (send, answer) = tokio::sync::oneshot::channel();
         let reply = std::sync::Mutex::new(Some(send));
-        let prompt = widgets::alert::open_protected_alert(title, "warning", question, &[verb, "Cancel"], move |answer| {
+        let prompt = widgets::alert::open_protected_alert_over(cx.window_id(), title, "warning", question, &[verb, "Cancel"], move |answer| {
             if let Some(send) = reply.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 let _ = send.send(answer == Some(0));
             }

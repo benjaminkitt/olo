@@ -273,6 +273,7 @@ impl View for ServerWindow {
             said => {
                 let why = match said {
                     Of::Other => "Olo Rex Client and Preferences are of different releases. Quit both and open them again.",
+                    _ if !rex_live::there() && rex_live::otalk() => rex_live::REOPEN,
                     _ if !rex_live::there() => "Olo Rex Client isn’t running. It looks after the host’s Rex server: open it, then open this again.",
                     _ => "Asking Olo Rex Client…",
                 };

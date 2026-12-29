@@ -1,31 +1,47 @@
 //! A kit view for a remote desktop. The host can choose the display size
 //! and listen for phase changes. Only the native form starts a connection.
 
+mod composition;
 mod controls;
 mod surface;
+#[cfg(test)]
+mod tests;
+mod trust;
 
+use composition::Layout;
+pub use composition::valid_composition;
 pub use olo_rdp_client::{Frame, Input};
 pub use surface::RemoteSurface;
 
 use std::sync::{Arc, Mutex};
 
 use olo_kit::{
-    Bounds, Child, Cx, Element, FocusHandle, InteractiveElement as _, KeyDownEvent, ParentElement as _, Pixels, Size, Styled as _, View, WindowCx, div,
+    Bounds, Child, Cx, Element, FocusHandle, InteractiveElement as _, KeyDownEvent, ParentElement as _, Pixels, Size, Styled as _, View, WindowCx,
+    app_access::RememberedAccess,
+    div,
     widgets::{TextField, TextFieldEvent},
 };
 use olo_rdp_client::{Client, Event, Options};
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
+use trust::{Challenge, Trust};
 
 enum State {
     Form(Option<String>),
     Connecting,
-    Certificate(String, oneshot::Sender<bool>),
+    Certificate(Challenge),
     SigningIn,
     Desktop(Child<RemoteSurface>, u16, u16),
 }
 
+struct Destination {
+    computer: String,
+    username: String,
+}
+
 pub struct RemoteDisplay {
+    destination: Option<Destination>,
+    layout: Option<Layout>,
+    view_only: bool,
     computer: Child<TextField>,
     username: Child<TextField>,
     password: Child<TextField>,
@@ -36,21 +52,38 @@ pub struct RemoteDisplay {
     state: State,
     client: Option<Client>,
     attempt: u64,
+    trust: Trust,
 }
 
 impl RemoteDisplay {
     pub fn new(cx: &mut Cx<Self>) -> Self {
-        let computer = cx.new_view(|_| TextField::new().name("Computer").hint("Host name or IP address").max_len(320).keeps_enter());
-        let username = cx.new_view(|_| TextField::new().name("Username").max_len(512).keeps_enter());
+        Self::with_access(cx, RememberedAccess::default(), String::new())
+    }
+
+    /// Supply the installed app's permission store and trusted display name.
+    pub fn with_access(cx: &mut Cx<Self>, remembered: RememberedAccess, title: String) -> Self {
+        // The form prints the complete value under a shortened field
+        // before it accepts a password.
+        let computer = cx.new_view(|_| TextField::new().name("Computer").may_shorten().no_controls().hint("Host name or IP address").max_len(320).keeps_enter());
+        let username = cx.new_view(|_| TextField::new().name("Username").may_shorten().no_controls().max_len(512).keeps_enter());
         let password = cx.new_view(|_| TextField::new().name("Password").password(true).secret(true).max_len(4096).keeps_enter());
         for (i, field) in [&computer, &username, &password].into_iter().enumerate() {
             cx.subscribe(field, move |v: &mut Self, e: &TextFieldEvent, cx| {
                 if !matches!(v.state, State::Form(_)) {
                     return;
                 }
+                // Even an empty field can have a paste on its way for
+                // the previous computer or account.
+                if i < 2 && matches!(e, TextFieldEvent::Changed) {
+                    v.password.update(cx, TextField::clear_secret);
+                }
                 match e {
                     TextFieldEvent::Entered if i == 0 => v.username.focus(cx),
-                    TextFieldEvent::Entered if i == 1 => v.password.focus(cx),
+                    TextFieldEvent::Entered if i == 1 => {
+                        if v.password.read(cx).enabled() {
+                            v.password.focus(cx);
+                        }
+                    }
                     TextFieldEvent::Entered => v.connect(cx),
                     _ if matches!(v.state, State::Form(Some(_))) => v.show(State::Form(None), cx),
                     _ => cx.invalidate(),
@@ -58,7 +91,22 @@ impl RemoteDisplay {
             });
         }
         computer.focus(cx);
-        Self { computer, username, password, focus: FocusHandle::new(), available: Size::default(), resolution: (1280, 800), fit: true, state: State::Form(None), client: None, attempt: 0 }
+        Self {
+            destination: None,
+            layout: Some(Layout::default()),
+            view_only: false,
+            computer,
+            username,
+            password,
+            focus: FocusHandle::new(),
+            available: Size::default(),
+            resolution: (1280, 800),
+            fit: true,
+            state: State::Form(None),
+            client: None,
+            attempt: 0,
+            trust: Trust::new(remembered, title),
+        }
     }
 
     /// Fit changes the current view. Resolution takes effect at the next connection.
@@ -76,12 +124,21 @@ impl RemoteDisplay {
         }
     }
 
+    fn identity<'a>(&'a self, cx: &'a WindowCx) -> (&'a str, &'a str) {
+        if let Some(target) = &self.destination { (&target.computer, &target.username) } else { (self.computer.read(cx).text(), self.username.read(cx).text()) }
+    }
+
     /// Only the native host receives these two fields on a window restart.
     pub fn snapshot(&self, cx: &WindowCx) -> Value {
-        json!({"computer": self.computer.read(cx).text(), "username": self.username.read(cx).text()})
+        let (computer, username) = self.identity(cx);
+        json!({"computer":computer,"username":username})
     }
 
     pub fn restore(&mut self, saved: &Value, cx: &mut Cx<Self>) {
+        if !matches!(self.state, State::Form(_)) {
+            return;
+        }
+        self.password.update(cx, TextField::clear_secret);
         for (key, field, limit) in [("computer", &self.computer, 320), ("username", &self.username, 512)] {
             if let Some(value) = saved[key].as_str().filter(|s| s.len() <= limit && !s.chars().any(char::is_control)) {
                 field.update(cx, |field, cx| field.set_text(value, cx));
@@ -106,6 +163,11 @@ impl RemoteDisplay {
 
     fn show(&mut self, state: State, cx: &mut Cx<Self>) {
         let previous = self.phase();
+        // A field can still have a paste in flight. The review and
+        // session bar must identify the same computer we connected to.
+        if matches!(self.state, State::Form(_)) && !matches!(state, State::Form(_)) {
+            self.destination = Some(Destination { computer: self.computer.read(cx).text().trim().to_owned(), username: self.username.read(cx).text().trim().to_owned() });
+        }
         self.state = state;
         if self.phase() != previous {
             cx.emit(self.phase().to_owned());
@@ -114,11 +176,15 @@ impl RemoteDisplay {
     }
 
     fn ready(&self, cx: &WindowCx) -> bool {
-        !self.computer.read(cx).text().trim().is_empty() && !self.username.read(cx).text().trim().is_empty() && !self.password.read(cx).text().is_empty()
+        self.layout.is_some()
+            && self.password.read(cx).enabled()
+            && !self.computer.read(cx).text().trim().is_empty()
+            && !self.username.read(cx).text().trim().is_empty()
+            && !self.password.read(cx).text().is_empty()
     }
 
     fn connect(&mut self, cx: &mut Cx<Self>) {
-        if !matches!(self.state, State::Form(_)) || !self.ready(cx) {
+        if olo_kit::agent::invoking() || !matches!(self.state, State::Form(_)) || !self.ready(cx) {
             return;
         }
         let (width, height) = self.resolution;
@@ -136,7 +202,7 @@ impl RemoteDisplay {
         // Keep one pending picture per activation. A slow window must not
         // queue a desktop-sized allocation for each update on the wire.
         let mut pending = Arc::new(Mutex::new(None));
-        let result = Client::start(options, move |event| {
+        let result = Client::start(options.before_sign_in(self.trust.check()), move |event| {
             if let Event::Frame(frame) = event {
                 let pending = Arc::clone(&pending);
                 if pending.lock().unwrap().replace(frame).is_none() {
@@ -168,7 +234,7 @@ impl RemoteDisplay {
 
     fn receive(&mut self, event: Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Certificate { fingerprint, reply } => self.show(State::Certificate(fingerprint, reply), cx),
+            Event::Certificate { fingerprint, reply } => self.certificate(fingerprint, reply, cx),
             Event::Authenticating => self.show(State::SigningIn, cx),
             Event::Connected { width, height } => {
                 if let State::Desktop(surface, w, h) = &mut self.state {
@@ -186,6 +252,7 @@ impl RemoteDisplay {
                     }
                 });
                 surface.update(cx, |v, cx| {
+                    v.set_view_only(self.view_only, cx);
                     v.set_fit(self.fit, cx);
                     v.focus(cx);
                 });
@@ -201,16 +268,12 @@ impl RemoteDisplay {
         }
     }
 
-    fn approve(&mut self, attempt: u64, cx: &mut Cx<Self>) {
-        if self.attempt == attempt && matches!(self.state, State::Certificate(..)) {
-            if let State::Certificate(_, reply) = std::mem::replace(&mut self.state, State::Connecting) {
-                let _ = reply.send(true);
-            }
-            self.show(State::SigningIn, cx);
-        }
-    }
-
     fn send(&mut self, input: Input, cx: &mut Cx<Self>) {
+        // Permit releases already queued when an interactive view
+        // switched to watching. No new input can start after that.
+        if self.view_only && !matches!(input, Input::Button { pressed: false, .. } | Input::Key { pressed: false, .. } | Input::Character { pressed: false, .. }) {
+            return;
+        }
         if let Some(client) = &self.client
             && let Err(why) = client.send(input)
         {
@@ -228,6 +291,12 @@ impl RemoteDisplay {
     fn disconnect(&mut self, error: Option<String>, cx: &mut Cx<Self>) {
         self.release_input(cx);
         self.client = None;
+        self.trust.reset();
+        if let Some(destination) = self.destination.take() {
+            self.computer.update(cx, |f, cx| f.set_text(destination.computer, cx));
+            self.username.update(cx, |f, cx| f.set_text(destination.username, cx));
+        }
+        self.view_only = self.layout.as_ref().is_some_and(|l| l.view_only);
         self.attempt += 1;
         olo_kit::menu::chord_context(cx, Some(0), 0.);
         self.show(State::Form(error), cx);

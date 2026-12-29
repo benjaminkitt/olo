@@ -43692,3 +43692,3991 @@ Fermeture…
 
 This file isn’t a readable SQLite database.
 Impossible de lire ce fichier comme une base de données SQLite.
+
+A pivot table groups by this column.
+Un tableau croisé dynamique regroupe les données par cette colonne.
+
+A pivot table uses all the data you would delete.
+Un tableau croisé dynamique utilise toutes les données à supprimer.
+
+A pivot table uses this measure.
+Un tableau croisé dynamique utilise cette colonne de valeurs.
+
+A workbook can contain up to 128 sheets.
+Un classeur peut contenir jusqu’à 128 feuilles.
+
+AAC export needs libfdk-aac. You can export a WAV file instead.
+L’export AAC nécessite libfdk-aac. Vous pouvez exporter au format WAV.
+
+Above and Left of Selection
+Au-dessus et à gauche de la sélection
+
+Across
+En colonnes
+
+Activate
+Activer
+
+Activate for This Session…
+Activer pour cette session…
+
+Activate “{} {}” for this session?
+Activer « {} {} » pour cette session ?
+
+Active Sheet
+Feuille active
+
+Active Sheet as CSV…
+Feuille active en CSV…
+
+Active for this session
+Active pour cette session
+
+Add Audio Track
+Ajouter une piste audio
+
+Add Audio Track…
+Ajouter une piste audio…
+
+Add Chart
+Ajouter un graphique
+
+Add Column
+Ajouter une colonne
+
+Add Foreign Key
+Ajouter une clé étrangère
+
+Add Marker
+Ajouter un repère
+
+Add Mask
+Ajouter un masque
+
+Add Page
+Ajouter une page
+
+Add Row
+Ajouter une ligne
+
+Add Shape
+Ajouter une forme
+
+Add Sheet
+Ajouter une feuille
+
+Add Tag
+Ajouter une étiquette
+
+Add Template
+Ajouter un modèle
+
+Add Track
+Ajouter une piste
+
+Add a page
+Ajouter une page
+
+Add marker
+Ajouter un repère
+
+Add to Collection
+Ajouter à la collection
+
+Add to Favorites
+Ajouter aux favoris
+
+Add track
+Ajouter une piste
+
+Adding audio…
+Ajout du son…
+
+Adjust Axis
+Ajuster l’axe
+
+Adjustment
+Réglage
+
+Adjustments
+Réglages
+
+Airbrush
+Aérographe
+
+Align
+Aligner
+
+Alignment
+Alignement
+
+All Files
+Tous les fichiers
+
+All classes
+Toutes les catégories
+
+All collections
+Toutes les collections
+
+All columns
+Toutes les colonnes
+
+All languages
+Toutes les langues
+
+All tags
+Toutes les étiquettes
+
+All unsaved edits and conflict choices in this comparison will be lost.
+Toutes les modifications et résolutions de conflits non enregistrées seront perdues.
+
+All weights
+Toutes les graisses
+
+Allow One Edit?
+Autoriser une modification ?
+
+Allow One Read?
+Autoriser une lecture ?
+
+Alternates
+Variantes
+
+Amount
+Intensité
+
+An agent wants to read this document. The reply can include its contents.
+Un agent souhaite lire ce document. La réponse peut inclure son contenu.
+
+An agent wants to run “{}” on this document. No file will be saved.
+Un agent souhaite exécuter « {} » sur ce document. Aucun fichier ne sera enregistré.
+
+Another window is updating the font collections.
+Une autre fenêtre met à jour les collections de polices.
+
+Apply Changes
+Appliquer les modifications
+
+Apply EQ
+Appliquer l’égalisation
+
+Apply Filters
+Appliquer les filtres
+
+Apply Gain
+Appliquer le gain
+
+Apply Mask
+Appliquer le masque
+
+Apply Patch
+Appliquer le correctif
+
+Apply Patch…
+Appliquer le correctif…
+
+Apply Pattern
+Appliquer le motif
+
+Apply Routing
+Appliquer le routage
+
+Apply gain
+Appliquer le gain
+
+Apply these changes?
+Appliquer ces modifications ?
+
+Approval Flow
+Circuit d’approbation
+
+Approved?
+Approuvé ?
+
+Arabic
+Arabe
+
+Arrange
+Organiser
+
+Artboard
+Plan de travail
+
+Ascending
+Croissant
+
+Assets
+Ressources
+
+Audio Project
+Projet audio
+
+Back Up Database
+Sauvegarder la base
+
+Back Up Database…
+Sauvegarder la base…
+
+Bar
+Barres
+
+Base
+Base
+
+Bass
+Graves
+
+Begin Transaction
+Démarrer une transaction
+
+Bilinear
+Bilinéaire
+
+Black point
+Point noir
+
+Blend Mode
+Mode de fusion
+
+Blink
+Alterner
+
+Block size
+Taille des blocs
+
+Blur
+Flou
+
+Borders
+Bordures
+
+Both
+Les deux
+
+Both copies were kept. Check “{}”. {}
+Les deux copies ont été conservées. Vérifiez « {} ». {}
+
+Brush
+Pinceau
+
+Bytes {} to {}
+Octets {} à {}
+
+CSV keeps the active sheet’s entries only. It omits formatting, charts, rules and other sheets.
+Le CSV conserve uniquement les données de la feuille active. La mise en forme, les graphiques, les règles et les autres feuilles sont omis.
+
+Canvas Size
+Taille du canevas
+
+Canvas Size…
+Taille du canevas…
+
+Cell
+Cellule
+
+Cell color
+Couleur de cellule
+
+Cell size
+Taille de cellule
+
+Cell value
+Valeur de la cellule
+
+Change Chart
+Modifier le graphique
+
+Change Handles
+Modifier les poignées
+
+Change Layer
+Modifier le calque
+
+Change Object
+Modifier l’objet
+
+Change Size
+Modifier la taille
+
+Change Weight
+Modifier la graisse
+
+Change title
+Modifier le titre
+
+Changed regions
+Zones modifiées
+
+Changes
+Modifications
+
+Channel routing
+Routage des canaux
+
+Channels
+Canaux
+
+Chart
+Graphique
+
+Chart Type
+Type de graphique
+
+Chart {}
+Graphique {}
+
+Charts
+Graphiques
+
+Charts…
+Graphiques…
+
+Check Integrity
+Vérifier l’intégrité
+
+Check the font, size and number format.
+Vérifiez la police, sa taille et le format des nombres.
+
+Check the list entries, limits or condition.
+Vérifiez les entrées de la liste, les limites ou la condition.
+
+Check the number or enter a color as #RRGGBB.
+Vérifiez le nombre ou saisissez une couleur au format #RRGGBB.
+
+Check these tables: {}
+Vérifiez ces tables : {}
+
+Checkbox
+Case à cocher
+
+Checking database…
+Vérification de la base…
+
+Checking patch context…
+Vérification du contexte du correctif…
+
+Checking the destination…
+Vérification de la destination…
+
+Chinese
+Chinois
+
+Choose Common Ancestor
+Choisir l’ancêtre commun
+
+Choose Common Ancestor…
+Choisir l’ancêtre commun…
+
+Choose Folder…
+Choisir un dossier…
+
+Choose Git File…
+Choisir un fichier Git…
+
+Choose PNG, JPEG, WebP, TIFF, BMP or GIF for the exported image.
+Choisissez PNG, JPEG, WebP, TIFF, BMP ou GIF pour exporter l’image.
+
+Choose Recordings Folder
+Choisir le dossier des enregistrements
+
+Choose UTF-8 text up to 8 MiB.
+Choisissez un texte UTF-8 de 8 Mio maximum.
+
+Choose WAV, FLAC, MP3, AAC, M4A or Ogg.
+Choisissez WAV, FLAC, MP3, AAC, M4A ou Ogg.
+
+Choose a File in a Git Working Tree
+Choisir un fichier de l’arbre de travail Git
+
+Choose a GIMP palette with up to 64 colors.
+Choisissez une palette GIMP de 64 couleurs au maximum.
+
+Choose a PDF file.
+Choisissez un fichier PDF.
+
+Choose a Tables workbook to keep all sheets, formatting and charts.
+Choisissez un classeur Tables pour conserver les feuilles, la mise en forme et les graphiques.
+
+Choose a UTF-8 patch.
+Choisissez un correctif UTF-8.
+
+Choose a UTF-8 text file.
+Choisissez un fichier texte UTF-8.
+
+Choose a Value
+Choisir une valeur
+
+Choose a Whisper Model
+Choisir un modèle Whisper
+
+Choose a chart.
+Choisissez un graphique.
+
+Choose a column inside the selected range.
+Choisissez une colonne de la plage sélectionnée.
+
+Choose a column width from 16 to 2,048 points.
+Choisissez une largeur de colonne de 16 à 2 048 points.
+
+Choose a common ancestor first.
+Choisissez d’abord un ancêtre commun.
+
+Choose a completion
+Choisir une suggestion
+
+Choose a delimiter that gives at most 1,024 columns.
+Choisissez un séparateur donnant au plus 1 024 colonnes.
+
+Choose a destination other than the opposite file.
+Choisissez une autre destination que le fichier d’en face.
+
+Choose a destination within the sheet.
+Choisissez une destination dans la feuille.
+
+Choose a different file for the image. This file holds your painting’s layers.
+Choisissez un autre fichier pour l’image. Celui-ci contient les calques de votre peinture.
+
+Choose a different file to keep the original workbook.
+Choisissez un autre fichier pour conserver le classeur d’origine.
+
+Choose a different name to keep your editable drawing.
+Choisissez un autre nom pour conserver le dessin modifiable.
+
+Choose a file in a Git working tree.
+Choisissez un fichier de l’arbre de travail Git.
+
+Choose a file in this working tree.
+Choisissez un fichier de cet arbre de travail.
+
+Choose a file up to 24 MiB.
+Choisissez un fichier de 24 Mio maximum.
+
+Choose a font size from 5 to 96.
+Choisissez une taille de police de 5 à 96.
+
+Choose a highlight color.
+Choisissez une couleur de surlignage.
+
+Choose a larger sheet or a smaller type size.
+Choisissez un papier plus grand ou réduisez la taille du texte.
+
+Choose a local Whisper model
+Choisir un modèle Whisper local
+
+Choose a local Whisper model in GGML format.
+Choisissez un modèle Whisper local au format GGML.
+
+Choose a margin from 0 to 144 points.
+Choisissez une marge de 0 à 144 points.
+
+Choose a mono or stereo recording.
+Choisissez un enregistrement mono ou stéréo.
+
+Choose a name ending in “.gpl”.
+Choisissez un nom se terminant par « .gpl ».
+
+Choose a named range.
+Choisissez une plage nommée.
+
+Choose a page range within this sheet.
+Choisissez une plage de pages de cette feuille.
+
+Choose a pivot table to refresh.
+Choisissez un tableau croisé dynamique à actualiser.
+
+Choose a recordings folder
+Choisissez un dossier d’enregistrements
+
+Choose a row height from 12 to 1,024 points.
+Choisissez une hauteur de ligne de 12 à 1 024 points.
+
+Choose a shape to add it to this page.
+Choisissez une forme à ajouter à cette page.
+
+Choose a smaller print area or fewer repeating headers.
+Choisissez une zone d’impression plus petite ou moins d’en-têtes à répéter.
+
+Choose a smaller range or a valid cell format.
+Choisissez une plage plus petite ou un format de cellule valide.
+
+Choose a source with a header, data rows and the selected columns.
+Choisissez une source avec un en-tête, des lignes de données et les colonnes sélectionnées.
+
+Choose a supported specimen edit.
+Choisissez une modification du spécimen prise en charge.
+
+Choose a unified patch for one file.
+Choisissez un correctif unifié pour un seul fichier.
+
+Choose a unique sheet name of up to 63 characters.
+Choisissez un nom de feuille unique de 63 caractères maximum.
+
+Choose a valid operation and text range.
+Choisissez une opération et une plage de texte valides.
+
+Choose a valid saved comparison.
+Choisissez une comparaison enregistrée valide.
+
+Choose a visible pixel layer or mask.
+Choisissez un calque de pixels ou un masque visible.
+
+Choose a visible, unlocked layer to draw.
+Choisissez un calque visible et déverrouillé pour dessiner.
+
+Choose an audio file smaller than 256 MiB.
+Choisissez un fichier audio de moins de 256 Mio.
+
+Choose an audio file to add as a track.
+Choisissez un fichier audio à ajouter comme piste.
+
+Choose at least one column to import.
+Choisissez au moins une colonne à importer.
+
+Choose at least two rows and a column to sort by.
+Choisissez au moins deux lignes et une colonne de tri.
+
+Choose fewer files. Together they exceed 128 MiB.
+Sélectionnez moins de fichiers. Leur taille totale dépasse 128 Mio.
+
+Choose fewer groups or column labels for this pivot table.
+Choisissez moins de groupes ou d’étiquettes de colonne pour ce tableau croisé.
+
+Choose one or two files, two folders or a pair and their common ancestor.
+Choisissez un ou deux fichiers, deux dossiers ou deux fichiers et leur ancêtre commun.
+
+Choose two separate folders.
+Choisissez deux dossiers distincts.
+
+Choose up to 128 repeating rows.
+Choisissez au plus 128 lignes à répéter.
+
+Choose up to 32 repeating columns.
+Choisissez au plus 32 colonnes à répéter.
+
+Choose up to {} font files at a time.
+Sélectionnez jusqu’à {} fichiers de polices à la fois.
+
+Class
+Catégorie
+
+Clear Clipping
+Effacer l’alerte d’écrêtage
+
+Clear Formatting
+Effacer la mise en forme
+
+Clear Guides
+Effacer les repères
+
+Clear Recent Files
+Effacer la liste des fichiers récents
+
+Click for a corner or drag for a curve. Click the first point to close the path. Enter finishes an open path.
+Cliquez pour un angle ou faites glisser pour une courbe. Le premier point ferme le tracé. Entrée le laisse ouvert.
+
+Clip
+Écrêtage
+
+Clone stamp
+Tampon de clonage
+
+Close Query Tab
+Fermer l’onglet de requête
+
+Close a query tab before opening another.
+Fermez un onglet de requête avant d’en ouvrir un autre.
+
+Close or Open Path
+Fermer ou ouvrir le tracé
+
+Cloud
+Nuage
+
+Collection or tag
+Collection ou étiquette
+
+Collections
+Collections
+
+Color wheel
+Cercle chromatique
+
+Colors per channel
+Couleurs par canal
+
+Column Type
+Type de colonne
+
+Column type
+Type de colonne
+
+Combine Paths
+Combiner les tracés
+
+Combining paths…
+Combinaison des tracés…
+
+Comma
+Virgule
+
+Commit all {} operations? You can’t undo them after they’re saved.
+Valider les {} opérations ? Une fois enregistrées, elles seront irréversibles.
+
+Commit saves all operations together.
+La validation enregistre toutes les opérations ensemble.
+
+Commit this transaction before adding more changes.
+Validez la transaction avant d’ajouter des modifications.
+
+Committing changes…
+Validation des modifications…
+
+Commit…
+Valider…
+
+Common ancestor
+Ancêtre commun
+
+Compact Database
+Compacter la base
+
+Compact Database…
+Compacter la base…
+
+Compact this database? SQLite rebuilds the file and may change row IDs.
+Compacter la base ? SQLite reconstruira le fichier et pourra modifier les identifiants des lignes.
+
+Compare Git Revisions…
+Comparer les révisions Git…
+
+Compare Schemas
+Comparer les schémas
+
+Compare Schemas…
+Comparer les schémas…
+
+Comparing Git revisions…
+Comparaison des révisions Git…
+
+Comparison tools
+Outils de comparaison
+
+Complete Word
+Compléter le mot
+
+Compressor
+Compresseur
+
+Condition
+Condition
+
+Conditional Color
+Couleur conditionnelle
+
+Conflict {} of {} · {} unresolved
+Conflit {} sur {} · {} non résolus
+
+Connect to Server
+Se connecter au serveur
+
+Connect to Server…
+Se connecter au serveur…
+
+Connections are read-only and require a trusted TLS certificate. The password stays in memory until you disconnect.
+Les connexions en lecture seule exigent un certificat TLS de confiance. Le mot de passe reste en mémoire jusqu’à la déconnexion.
+
+Connector
+Connecteur
+
+Contrast
+Contraste
+
+Convert SVG masks, clips and filters to paths before importing.
+Convertissez les masques, découpes et filtres SVG en tracés avant l’importation.
+
+Convert to Path
+Convertir en tracé
+
+Copied specimen
+Spécimen copié
+
+Copy Change to Left
+Copier la modification à gauche
+
+Copy Change to Right
+Copier la modification à droite
+
+Copy Left Image
+Copier l’image de gauche
+
+Copy Merged
+Copier avec fusion
+
+Copy Right Image
+Copier l’image de droite
+
+Copy Specimen
+Copier le spécimen
+
+Copy a WAV recording first.
+Copiez d’abord un enregistrement WAV.
+
+Copy a bitmap image first.
+Copiez d’abord une image matricielle.
+
+Copy drawing objects, an image or text to paste here.
+Copiez des objets, une image ou du texte à coller ici.
+
+Copy from “{}” to “{}”
+Copier de « {} » vers « {} »
+
+Copy these changes before closing.
+Copiez ces modifications avant de fermer.
+
+Copy to Left
+Copier à gauche
+
+Copy to Right
+Copier à droite
+
+Copying image…
+Copie de l’image…
+
+Copying objects…
+Copie des objets…
+
+Couldn’t discard the recovery copy.
+Impossible de supprimer la copie de récupération.
+
+Couldn’t open this file.
+Impossible d’ouvrir ce fichier.
+
+Couldn’t read Git revision “{}”. {}
+Impossible de lire la révision Git « {} ». {}
+
+Couldn’t read the recovery folder.
+Impossible de lire le dossier de récupération.
+
+Couldn’t recover this document.
+Impossible de récupérer ce document.
+
+Couldn’t restore this working copy.
+Impossible de restaurer cette copie de travail.
+
+Couldn’t save a recovery copy.
+Impossible d’enregistrer une copie de récupération.
+
+Couldn’t update recent files.
+Impossible de mettre à jour la liste des fichiers récents.
+
+Create Chart…
+Créer un graphique…
+
+Create Index
+Créer un index
+
+Create Pivot Table
+Créer un tableau croisé dynamique
+
+Create file
+Créer un fichier
+
+Create folder
+Créer un dossier
+
+Crop to Selection
+Rogner selon la sélection
+
+Currency
+Devise
+
+Curves
+Courbes
+
+Custom Size…
+Taille personnalisée…
+
+Darken
+Assombrir
+
+Dashed
+Tirets
+
+Database tools
+Outils de base de données
+
+Database type:
+Type de base :
+
+Database:
+Base de données :
+
+Deactivate
+Désactiver
+
+Deactivate Font…
+Désactiver la police…
+
+Deactivate “{} {}”?
+Désactiver « {} {} » ?
+
+Default value
+Valeur par défaut
+
+Define
+Définir
+
+Define Name
+Définir un nom
+
+Define Name…
+Définir un nom…
+
+Delete Columns
+Supprimer les colonnes
+
+Delete Layer
+Supprimer le calque
+
+Delete Node
+Supprimer le nœud
+
+Delete Page
+Supprimer la page
+
+Delete Rows
+Supprimer les lignes
+
+Delete Sheet
+Supprimer la feuille
+
+Delete rows
+Supprimer les lignes
+
+Delimited Text
+Texte délimité
+
+Delimiter
+Séparateur
+
+Descending
+Décroissant
+
+Desktop · {}
+Bureau · {}
+
+Discard Changes…
+Abandonner les modifications…
+
+Discard Copy
+Supprimer la copie
+
+Discard all pending changes and unsaved queries?
+Abandonner les modifications en attente et les requêtes non enregistrées ?
+
+Discard all pending changes?
+Abandonner toutes les modifications en attente ?
+
+Discard all unsaved queries?
+Abandonner toutes les requêtes non enregistrées ?
+
+Discard all {} pending operations?
+Abandonner les {} opérations en attente ?
+
+Discard changes?
+Abandonner les modifications ?
+
+Discard the unsaved query in this tab?
+Abandonner la requête non enregistrée de cet onglet ?
+
+Discretionary ligatures
+Ligatures facultatives
+
+Dismiss
+Fermer
+
+Distraction-Free Mode
+Mode sans distraction
+
+Distribute
+Répartir
+
+Distribute Horizontally
+Répartir horizontalement
+
+Distribute Vertically
+Répartir verticalement
+
+Drag a node or handle. Double-click an edge to add a node or a node to change its handles.
+Faites glisser un nœud ou une poignée. Double-cliquez sur un bord pour ajouter un nœud ou sur un nœud pour modifier ses poignées.
+
+Drag a vertical guide. Hold Shift for a horizontal guide or Alt to remove one.
+Faites glisser un repère vertical. Maintenez Maj pour un repère horizontal ou Alt pour le supprimer.
+
+Drag around objects or Shift-click to select several.
+Encadrez les objets ou maintenez Maj et cliquez pour en sélectionner plusieurs.
+
+Draw Path
+Tracer un chemin
+
+Draw Shape
+Tracer une forme
+
+Draw can open files up to 32 MiB.
+Draw ouvre les fichiers jusqu’à 32 Mio.
+
+Draw couldn’t copy the selected objects.
+Draw n’a pas pu copier les objets sélectionnés.
+
+Drop Column
+Supprimer la colonne
+
+Drop Index
+Supprimer l’index
+
+Dropdown List
+Liste déroulante
+
+Dropping a column deletes all its values.
+Supprimer une colonne efface toutes ses valeurs.
+
+Duplicate Sheet
+Dupliquer la feuille
+
+Duplicates
+Doublons
+
+Edit Both Sides
+Modifier les deux côtés
+
+Edit Label
+Modifier le libellé
+
+Edit Mask
+Modifier le masque
+
+Edit Nodes
+Modifier les nœuds
+
+Edit Path
+Modifier le tracé
+
+Edit Range
+Modifier la plage
+
+Edit Row
+Modifier la ligne
+
+Edit Schema…
+Modifier le schéma…
+
+Edit Specimen
+Modifier le spécimen
+
+Edit Text…
+Modifier le texte…
+
+Edit marker
+Modifier le repère
+
+Edit metadata
+Modifier les métadonnées
+
+Edit notes
+Modifier les notes
+
+Edit or rasterize the text before painting on this layer.
+Modifiez ou pixellisez le texte avant de peindre sur ce calque.
+
+Edit “{}”
+Modifier « {} »
+
+Effects
+Effets
+
+Embed the linked images in the SVG before importing.
+Incorporez les images liées dans le SVG avant l’importation.
+
+Encoding
+Encodage
+
+English
+Anglais
+
+Enter a branch, tag or commit.
+Saisissez une branche, une étiquette ou un commit.
+
+Enter a column letter, such as B.
+Saisissez une lettre de colonne, par exemple B.
+
+Enter a page size from 48 to 16384 pt.
+Indiquez une taille de page comprise entre 48 et 16384 pt.
+
+Enter a server, port, database, username and password.
+Saisissez le serveur, le port, la base, le nom d’utilisateur et le mot de passe.
+
+Enter a six-digit hexadecimal color, such as #486481.
+Saisissez une couleur hexadécimale à six chiffres, par exemple #486481.
+
+Enter a value or condition to filter by.
+Saisissez une valeur ou une condition de filtrage.
+
+Enter text to find.
+Saisissez le texte à rechercher.
+
+Enter text, a font and a size from 1 to 512 pixels.
+Saisissez le texte et choisissez une police et une taille de 1 à 512 pixels.
+
+Equalizer
+Égaliseur
+
+Eraser
+Gomme
+
+Example
+Exemple
+
+Excel Workbook…
+Classeur Excel…
+
+Exclude files and folders
+Exclure des fichiers et dossiers
+
+Exclude names
+Exclure les noms
+
+Export Audio
+Exporter le son
+
+Export Audio…
+Exporter le son…
+
+Export CSV
+Exporter au format CSV
+
+Export CSV…
+Exporter au format CSV…
+
+Export Image
+Exporter l’image
+
+Export Image…
+Exporter l’image…
+
+Export JSON
+Exporter au format JSON
+
+Export JSON…
+Exporter au format JSON…
+
+Export PDF
+Exporter en PDF
+
+Export PDF…
+Exporter en PDF…
+
+Export Patch
+Exporter le correctif
+
+Export Patch…
+Exporter le correctif…
+
+Export filtered rows
+Exporter les lignes filtrées
+
+Exported {} rows.
+{} lignes exportées.
+
+Exporting audio…
+Exportation du son…
+
+Exporting drawing…
+Exportation du dessin…
+
+Fade In
+Fondu d’entrée
+
+Fade Out
+Fondu de sortie
+
+Fade in
+Fondu d’entrée
+
+Fade out
+Fondu de sortie
+
+Families
+Familles
+
+Favorite
+Favori
+
+Fill Series
+Compléter la série
+
+Filter Families
+Filtrer les familles
+
+Filter Rows
+Filtrer les lignes
+
+Filter by Value
+Filtrer par valeur
+
+Filter rows
+Filtrer les lignes
+
+Filters
+Filtres
+
+Find and Replace
+Rechercher et remplacer
+
+Find and Replace…
+Rechercher et remplacer…
+
+Find recordings
+Rechercher des enregistrements
+
+Finding character…
+Recherche du caractère…
+
+Finding inputs…
+Recherche des entrées…
+
+Finding recordings…
+Recherche des enregistrements…
+
+Finding…
+Recherche…
+
+Finish Path
+Terminer le tracé
+
+Finish the current operation first.
+Terminez d’abord l’opération en cours.
+
+Firewall
+Pare-feu
+
+First Column
+Première colonne
+
+Fit Images
+Ajuster les images
+
+Fit Project
+Afficher tout le projet
+
+Fit to width
+Ajuster à la largeur
+
+Flatten Image
+Aplatir l’image
+
+Flowchart
+Organigramme
+
+Flower Study
+Étude florale
+
+Fold Unchanged Lines
+Replier les lignes inchangées
+
+Follow Key
+Suivre la clé
+
+Follow Key…
+Suivre la clé…
+
+Font Book couldn’t copy the specimen.
+Livre des polices n’a pas pu copier le spécimen.
+
+Font Book couldn’t locate a private folder for these fonts.
+Livre des polices n’a pas trouvé de dossier privé pour ces polices.
+
+Font Book will delete the temporary copy. The original stays where it is.
+Livre des polices supprimera la copie temporaire. L’original restera à sa place.
+
+Font Inspector
+Inspecteur de polices
+
+Font Tools
+Outils de polices
+
+Font family
+Famille de polices
+
+Font size
+Taille de police
+
+For AAC, use a standard sample rate between 8 and 48 kHz.
+Pour l’AAC, utilisez une fréquence d’échantillonnage standard entre 8 et 48 kHz.
+
+For Excel, use sheet names up to 31 characters without brackets, slashes, colons, question marks or asterisks.
+Dans Excel, limitez les noms des feuilles à 31 caractères, sans crochets, barres obliques, deux-points, points d’interrogation ni astérisques.
+
+Foreign key
+Clé étrangère
+
+Format
+Format
+
+Format Cells
+Formater les cellules
+
+Format Cells…
+Formater les cellules…
+
+Format SQL
+Mettre en forme le SQL
+
+Freeze Panes
+Figer les volets
+
+From table
+Table source
+
+From the ferry we could see the whole city. Sunlight reflected off the upper floors and the last of the fog lifted from the bay.
+Du ferry, on voyait toute la ville. Le soleil se reflétait aux étages supérieurs et la brume finissait de se lever sur la baie.
+
+From “{}”
+Depuis « {} »
+
+Gain
+Gain
+
+Gamma × 100
+Gamma × 100
+
+Git
+Git
+
+Go to Range
+Atteindre la plage
+
+Go to frame
+Aller à la trame
+
+Gradient
+Dégradé
+
+Grayscale
+Niveaux de gris
+
+Greek
+Grec
+
+Grid lines
+Quadrillage
+
+Group by
+Grouper par
+
+Hardness
+Dureté
+
+Header row
+Ligne d’en-tête
+
+Heading
+Titre
+
+Headphone monitoring
+Écoute au casque
+
+Headphones disconnected.
+Le casque a été déconnecté.
+
+Hebrew
+Hébreu
+
+Height:
+Hauteur :
+
+Hexadecimal
+Hexadécimal
+
+Hide Columns
+Masquer les colonnes
+
+Hide Inspector
+Masquer l’inspecteur
+
+Hide Panels
+Masquer les panneaux
+
+Hide Rows
+Masquer les lignes
+
+Highlight
+Surlignage
+
+Highlight Whole Words
+Surligner les mots entiers
+
+Highlight whole words
+Surligner les mots entiers
+
+Highlights
+Hautes lumières
+
+Hindi
+Hindi
+
+Hue
+Teinte
+
+Ignore Case
+Ignorer la casse
+
+Ignore Line Endings
+Ignorer les fins de ligne
+
+Ignore Whitespace
+Ignorer les espaces
+
+Ignore pattern
+Ignorer le motif
+
+Image Size
+Taille de l’image
+
+Image Size…
+Taille de l’image…
+
+Import CSV
+Importer un CSV
+
+Import CSV…
+Importer un CSV…
+
+Import JSON
+Importer un fichier JSON
+
+Import JSON…
+Importer un fichier JSON…
+
+Import SVG
+Importer un SVG
+
+Import SVG…
+Importer un SVG…
+
+Import Text
+Importer du texte
+
+Import Text…
+Importer du texte…
+
+Import rows
+Importer les lignes
+
+Import {} rows
+Importer {} lignes
+
+Include names
+Inclure les noms
+
+Input gain
+Gain d’entrée
+
+Input or Output
+Entrée ou sortie
+
+Input unavailable
+Entrée indisponible
+
+Insert Columns
+Insérer des colonnes
+
+Insert Node
+Insérer un nœud
+
+Insert Rows
+Insérer des lignes
+
+Inserting here would push data off the sheet.
+L’insertion ferait sortir des données de la feuille.
+
+Inspect Value…
+Examiner la valeur…
+
+Inspector
+Inspecteur
+
+Install Fonts
+Installer les polices
+
+Install {} font files for your account? The originals stay where they are.
+Installer {} fichiers de polices pour votre compte ? Les originaux resteront à leur place.
+
+Integrity Check
+Vérification de l’intégrité
+
+Internet
+Internet
+
+Intersect
+Intersection
+
+Invert Colors
+Inverser les couleurs
+
+Keep at least one row and column visible.
+Gardez au moins une ligne et une colonne visibles.
+
+Keep at least one sheet in the workbook.
+Conservez au moins une feuille dans le classeur.
+
+Keep original in “{}”
+Conserver l’original dans « {} »
+
+Korean
+Coréen
+
+Landscape
+Paysage
+
+Language sample
+Exemple de langue
+
+Lasso
+Lasso
+
+Layer Mask
+Masque de calque
+
+Left branch
+Branche de gauche
+
+Left revision
+Révision de gauche
+
+Left text
+Texte de gauche
+
+Levels
+Niveaux
+
+Library
+Bibliothèque
+
+Lighten
+Éclaircir
+
+Line endings
+Fins de ligne
+
+Line {}, column {} · {}
+Ligne {}, colonne {} · {}
+
+Lining
+Chiffres alignés
+
+List items
+Éléments de liste
+
+Loading fonts…
+Chargement des polices…
+
+Loading image…
+Chargement de l’image…
+
+Lock Alpha
+Verrouiller l’alpha
+
+Lock Object
+Verrouiller l’objet
+
+Locked
+Verrouillé
+
+Lower
+Descendre
+
+Magic wand
+Baguette magique
+
+Margin
+Marge
+
+Marker name
+Nom du repère
+
+Marker {}
+Repère {}
+
+Markers
+Repères
+
+Master volume
+Volume général
+
+Merge
+Fusionner
+
+Merge Down
+Fusionner avec le calque inférieur
+
+Merge from Git Base
+Fusionner depuis la base Git
+
+Merge result
+Résultat de la fusion
+
+Merging changes…
+Fusion des modifications…
+
+Middle
+Milieu
+
+Midrange
+Médiums
+
+Midtones
+Tons moyens
+
+Minimum gap
+Silence minimal
+
+Missing characters
+Caractères manquants
+
+Mixer
+Mixage
+
+Monospace
+Chasse fixe
+
+Mountain Lake
+Lac de montagne
+
+Move Columns
+Déplacer les colonnes
+
+Move Layer
+Déplacer le calque
+
+Move Left
+Déplacer à gauche
+
+Move Page
+Déplacer la page
+
+Move Right
+Déplacer à droite
+
+Move Rows
+Déplacer les lignes
+
+Move Selection Here
+Déplacer la sélection ici
+
+Move clip
+Déplacer le clip
+
+Move the clip to a gap long enough to hold it.
+Déplacez le clip vers un espace assez long pour le contenir.
+
+Move to Layer
+Déplacer vers le calque
+
+Multiply
+Produit
+
+Name, character or U+0041
+Nom, caractère ou U+0041
+
+Named ranges
+Plages nommées
+
+Navigator
+Navigateur
+
+Nearest neighbor
+Plus proche voisin
+
+Needs Review
+À vérifier
+
+New Query Tab
+Nouvel onglet de requête
+
+New Shapes
+Nouvelles formes
+
+New name
+Nouveau nom
+
+Next Marker
+Repère suivant
+
+Next Region
+Zone suivante
+
+No change selected.
+Aucune modification sélectionnée.
+
+No conflict selected.
+Aucun conflit sélectionné.
+
+No differences with these filters.
+Aucune différence avec ces filtres.
+
+No fonts are available.
+Aucune police n’est disponible.
+
+No indexes
+Aucun index
+
+No markers
+Aucun repère
+
+No matching cells.
+Aucune cellule ne correspond.
+
+No matching columns, tables or keywords.
+Aucune colonne, table ou mot-clé ne correspond.
+
+No matching font
+Aucune police compatible
+
+No matching recordings
+Aucun enregistrement correspondant
+
+No numeric values
+Aucune valeur numérique
+
+No objects on this layer
+Aucun objet sur ce calque
+
+No pending changes.
+Aucune modification en attente.
+
+No quiet section matches these settings.
+Aucun silence ne correspond à ces réglages.
+
+No tables found
+Aucune table trouvée
+
+No transcript
+Aucune transcription
+
+Noise and silence
+Bruit et silence
+
+Noise floor
+Bruit de fond
+
+Normalize
+Normaliser
+
+Number format
+Format des nombres
+
+Numerals
+Chiffres
+
+Objects
+Objets
+
+Office Network
+Réseau du bureau
+
+Oldstyle
+Chiffres elzéviriens
+
+Opacity (%)
+Opacité (%)
+
+Open Comparison
+Ouvrir une comparaison
+
+Open Comparison…
+Ouvrir une comparaison…
+
+Open Palette
+Ouvrir une palette
+
+Open Palette…
+Ouvrir une palette…
+
+Open Query
+Ouvrir une requête
+
+Open Query…
+Ouvrir une requête…
+
+Open Recent
+Ouvrir un élément récent
+
+Open Recording
+Ouvrir un enregistrement
+
+Open a copy of “{}” with your unsaved changes? The original file will stay unchanged.
+Ouvrir une copie de « {} » avec vos modifications non enregistrées ? Le fichier d’origine restera intact.
+
+Open or record audio first.
+Ouvrez ou enregistrez d’abord du son.
+
+Open these comparison inputs?
+Ouvrir ces éléments à comparer ?
+
+Open two text files first.
+Ouvrez d’abord deux fichiers texte.
+
+OpenDocument Spreadsheet…
+Classeur OpenDocument…
+
+OpenType
+OpenType
+
+Opening comparison…
+Ouverture de la comparaison…
+
+Opening input…
+Ouverture de l’entrée…
+
+Operation
+Opération
+
+Optimize Database
+Optimiser la base
+
+Optimize Database…
+Optimiser la base…
+
+Outside image
+Hors image
+
+Overlay
+Superposer
+
+Page Setup
+Mise en page
+
+Page Setup…
+Mise en page…
+
+Page height
+Hauteur de page
+
+Page width
+Largeur de page
+
+Paint and Font Book can use a temporary copy until you deactivate it or sign out.
+Paint et Livre des polices peuvent utiliser une copie temporaire jusqu’à sa désactivation ou votre déconnexion.
+
+Paint couldn’t copy the image to the clipboard.
+Paint n’a pas pu copier l’image dans le presse-papiers.
+
+Paint couldn’t save the palette. Choose another file.
+Paint n’a pas pu enregistrer la palette. Choisissez un autre fichier.
+
+Palette
+Palette
+
+Pan
+Déplacer
+
+Paper
+Papier
+
+Parent table
+Table parente
+
+Paste Specimen
+Coller le spécimen
+
+Paste rows
+Coller les lignes
+
+Pasting objects…
+Collage des objets…
+
+Patch context differs at line {}.
+Le contexte du correctif diffère à la ligne {}.
+
+Pen
+Plume
+
+Pencil
+Crayon
+
+Pending changes
+Modifications en attente
+
+Pending changes · {}
+Modifications en attente · {}
+
+Percent
+Pourcentage
+
+Pick color
+Pipette
+
+Pie
+Secteurs
+
+Pin Face
+Épingler le style
+
+Pin View
+Épingler la vue
+
+Pin up to three faces, then choose another family to compare. Pair uses the first pin for body text.
+Épinglez jusqu’à trois styles, puis choisissez une autre famille à comparer. Associer utilise le premier style épinglé pour le corps du texte.
+
+Pinned Faces
+Styles épinglés
+
+Pinned View
+Vue épinglée
+
+Pivot Table
+Tableau croisé dynamique
+
+Pivot Table…
+Tableau croisé dynamique…
+
+Pixel
+Pixel
+
+Pixel Art
+Dessin au pixel
+
+Pixel Grid
+Grille de pixels
+
+Pixelate
+Pixelliser
+
+Place Guide
+Placer un repère
+
+Place Image
+Placer une image
+
+Place Image…
+Placer une image…
+
+Place the text inside the canvas.
+Placez le texte dans le canevas.
+
+Plan
+Plan
+
+Plan {}
+Plan {}
+
+Posterize
+Postériser
+
+Preparing folder changes…
+Préparation des changements de dossiers…
+
+Preparing rows…
+Préparation des lignes…
+
+Preparing specimen…
+Préparation du spécimen…
+
+Preparing the comparison…
+Préparation de la comparaison…
+
+Preparing the patch…
+Préparation du correctif…
+
+Preview Left to Right…
+Aperçu de gauche à droite…
+
+Preview Right to Left…
+Aperçu de droite à gauche…
+
+Previous Marker
+Repère précédent
+
+Previous Region
+Zone précédente
+
+Print Specimen
+Imprimer le spécimen
+
+Print area
+Zone d’impression
+
+Printing…
+Impression…
+
+Processing audio…
+Traitement du son…
+
+Processing file…
+Traitement du fichier…
+
+Properties
+Propriétés
+
+Proposed migration
+Migration proposée
+
+Publish
+Publier
+
+Query History
+Historique des requêtes
+
+Query plan
+Plan de requête
+
+Query {}
+Requête {}
+
+Queue
+File d’attente
+
+Radius
+Rayon
+
+Raise
+Monter
+
+Range name
+Nom de plage
+
+Rasterize Text
+Pixelliser le texte
+
+Ratio
+Rapport
+
+Reading Git branches…
+Lecture des branches Git…
+
+Reading clipboard…
+Lecture du presse-papiers…
+
+Reading query…
+Lecture de la requête…
+
+Reading relationships…
+Lecture des relations…
+
+Reading text…
+Lecture du texte…
+
+Reading value…
+Lecture de la valeur…
+
+Recent
+Récents
+
+Record a new track at the cursor
+Enregistrer une piste à partir du curseur
+
+Recording source
+Source d’enregistrement
+
+Recording tools
+Outils d’enregistrement
+
+Recordings
+Enregistrements
+
+Recover
+Récupérer
+
+Recover Document
+Récupérer le document
+
+Recover Documents
+Récupérer des documents
+
+Recovered changes
+Modifications récupérées
+
+Reduce Noise
+Réduire le bruit
+
+Reduce noise
+Réduire le bruit
+
+Refresh Automatically
+Actualiser automatiquement
+
+Refresh Inputs
+Actualiser les entrées
+
+Refresh Pivot Table
+Actualiser le tableau croisé dynamique
+
+Refresh automatically
+Actualiser automatiquement
+
+Region {} of {} · ({}, {}) to ({}, {})
+Zone {} sur {} · ({}, {}) à ({}, {})
+
+Regular expression
+Expression régulière
+
+Related rows
+Lignes associées
+
+Relationships
+Relations
+
+Relationships…
+Relations…
+
+Remote tables are read-only.
+Les tables distantes sont en lecture seule.
+
+Remove Chart
+Supprimer le graphique
+
+Remove Effects
+Supprimer les effets
+
+Remove Fonts
+Retirer les polices
+
+Remove Fonts…
+Retirer les polices…
+
+Remove Guide
+Supprimer le repère
+
+Remove Mask
+Supprimer le masque
+
+Remove Name
+Supprimer le nom
+
+Remove Rules
+Supprimer les règles
+
+Remove Silence
+Supprimer les silences
+
+Remove Track
+Supprimer la piste
+
+Remove effects
+Supprimer les effets
+
+Remove from Favorites
+Retirer des favoris
+
+Remove marker
+Supprimer le repère
+
+Remove silence
+Supprimer les silences
+
+Remove track
+Supprimer la piste
+
+Remove {} files from your account? You can restore them from Removed.
+Retirer {} fichiers de votre compte ? Vous pourrez les restaurer depuis « Supprimées ».
+
+Rename Column
+Renommer la colonne
+
+Rename Layer
+Renommer le calque
+
+Rename Page
+Renommer la page
+
+Rename Sheet
+Renommer la feuille
+
+Rename track
+Renommer la piste
+
+Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
+Rouvrez Olo Rex Client (otalk) avec le même profil pour reconnecter cette fenêtre.
+
+Repeat columns
+Répéter les colonnes
+
+Repeat rows
+Répéter les lignes
+
+Replace All
+Tout remplacer
+
+Replace Text
+Remplacer le texte
+
+Replace and keep backup
+Remplacer et sauvegarder
+
+Replace the selected swatch
+Remplacer l’échantillon sélectionné
+
+Resampling
+Rééchantillonnage
+
+Reset Clone Source
+Réinitialiser la source du tampon
+
+Reset Typography
+Réinitialiser la typographie
+
+Resize Cells
+Redimensionner les cellules
+
+Resize Page
+Redimensionner la page
+
+Resize Selection
+Redimensionner la sélection
+
+Resize Selection…
+Redimensionner la sélection…
+
+Resolve Conflict
+Résoudre le conflit
+
+Restore Fonts
+Restaurer les polices
+
+Restore Fonts…
+Restaurer les polices…
+
+Restore {} font files to your account?
+Restaurer {} fichiers de polices dans votre compte ?
+
+Result {}
+Résultat {}
+
+Review Changes…
+Vérifier les modifications…
+
+Review SQL…
+Vérifier le SQL…
+
+Review the schema changes and back up your database before running this migration.
+Vérifiez les modifications du schéma et sauvegardez la base avant de lancer la migration.
+
+Revise
+Réviser
+
+Right branch
+Branche de droite
+
+Right revision
+Révision de droite
+
+Right text
+Texte de droite
+
+Roll Back…
+Annuler la transaction…
+
+Rotate
+Faire pivoter
+
+Rotation
+Rotation
+
+Router
+Routeur
+
+Row
+Ligne
+
+Rule
+Règle
+
+Run a SELECT to see its rows. SQLite writes go to review.
+Exécutez SELECT pour voir les lignes. Vous pourrez vérifier les écritures SQLite avant de les valider.
+
+SQL completion
+Complétion SQL
+
+SQL statement
+Instruction SQL
+
+SQLite compacted the database.
+SQLite a compacté la base de données.
+
+SQLite found no foreign keys.
+SQLite n’a trouvé aucune clé étrangère.
+
+SQLite found no integrity or foreign key errors.
+SQLite n’a détecté aucune erreur d’intégrité ni de clé étrangère.
+
+SQLite updated the query planner statistics.
+SQLite a mis à jour les statistiques du planificateur de requêtes.
+
+Sans serif
+Sans empattement
+
+Saturation
+Saturation
+
+Save Comparison
+Enregistrer la comparaison
+
+Save Comparison…
+Enregistrer la comparaison…
+
+Save Left
+Enregistrer à gauche
+
+Save Left As
+Enregistrer à gauche sous
+
+Save Merge Result
+Enregistrer le résultat de la fusion
+
+Save Migration
+Enregistrer la migration
+
+Save Migration…
+Enregistrer la migration…
+
+Save Palette
+Enregistrer la palette
+
+Save Palette…
+Enregistrer la palette…
+
+Save Project As
+Enregistrer le projet sous
+
+Save Query
+Enregistrer la requête
+
+Save Query As…
+Enregistrer la requête sous…
+
+Save Result…
+Enregistrer le résultat…
+
+Save Right
+Enregistrer à droite
+
+Save Right As
+Enregistrer à droite sous
+
+Save Value
+Enregistrer la valeur
+
+Save Value…
+Enregistrer la valeur…
+
+Save a Tables workbook to keep charts, rules, pivot settings and the print layout.
+Enregistrez un classeur Tables pour conserver les graphiques, les règles, les paramètres des tableaux croisés et la mise en page.
+
+Save or discard your edits before switching comparisons.
+Enregistrez ou abandonnez les modifications avant de changer de comparaison.
+
+Save the result separately to keep both inputs and the common ancestor.
+Enregistrez le résultat séparément pour conserver les deux sources et l’ancêtre commun.
+
+Saved Comparison
+Comparaison enregistrée
+
+Saved PDF
+PDF enregistré
+
+Saved. Backup in “{}”.
+Enregistré. Sauvegarde dans « {} ».
+
+Saving file…
+Enregistrement du fichier…
+
+Saving query…
+Enregistrement de la requête…
+
+Scatter
+Nuage de points
+
+Script
+Cursive
+
+Search column
+Colonne de recherche
+
+Search table
+Rechercher dans la table
+
+Select a family.
+Sélectionnez une famille.
+
+Select a shorter section to copy.
+Sélectionnez un passage plus court à copier.
+
+Select a shorter section to join.
+Sélectionnez un passage plus court à fusionner.
+
+Select a shorter section to remove silence.
+Sélectionnez un passage plus court pour supprimer les silences.
+
+Select a smaller range to fill.
+Choisissez une plage plus petite à remplir.
+
+Select by color
+Sélection par couleur
+
+Select fewer cells to format.
+Choisissez moins de cellules à formater.
+
+Select one SQL statement to run.
+Sélectionnez une seule instruction SQL à exécuter.
+
+Selecting…
+Sélection…
+
+Selection only
+Sélection uniquement
+
+Semicolon
+Point-virgule
+
+Sent to printer
+Envoyé à l’imprimante
+
+Set Cell
+Définir la cellule
+
+Set Rule
+Définir la règle
+
+Set peak to −1 dB
+Régler la crête à −1 dB
+
+Shadow
+Ombre
+
+Shadows
+Ombres
+
+Shapes
+Formes
+
+Sharpen
+Renforcer la netteté
+
+Sheet Options…
+Options de la feuille…
+
+Sheet name
+Nom de la feuille
+
+Shorten the specimen or reduce the type size.
+Raccourcissez le spécimen ou réduisez la taille du texte.
+
+Show All Columns
+Afficher toutes les colonnes
+
+Show All Rows
+Afficher toutes les lignes
+
+Show Inspector
+Afficher l’inspecteur
+
+Show Line Numbers
+Afficher les numéros de ligne
+
+Show Object
+Afficher l’objet
+
+Show Query Plan
+Afficher le plan de requête
+
+Show line numbers
+Afficher les numéros de ligne
+
+Show rulers
+Afficher les règles
+
+Show {} families
+Afficher {} familles
+
+Skipped columns use their SQLite defaults.
+Les colonnes ignorées prennent leurs valeurs SQLite par défaut.
+
+Smooth or Corner
+Lisse ou anguleux
+
+Smoothing
+Lissage
+
+Smudge
+Doigt
+
+Solo
+Solo
+
+Some formatting could not be preserved.
+Une partie de la mise en forme n’a pas pu être conservée.
+
+Some formulas use features outside Tables. Check the results before saving.
+Certaines formules utilisent des fonctions non prises en charge par Tables. Vérifiez les résultats avant d’enregistrer.
+
+Some text can’t be read with this encoding. Choose another encoding.
+Une partie du texte est illisible avec cet encodage. Choisissez-en un autre.
+
+Sort Rows
+Trier les lignes
+
+Sort and Filter
+Trier et filtrer
+
+Sort and Filter…
+Trier et filtrer…
+
+Sound Recorder couldn’t recognize this audio file.
+L’Enregistreur ne reconnaît pas ce fichier audio.
+
+Specimen edits appear here.
+Les modifications du spécimen s’affichent ici.
+
+Specimen text
+Texte du spécimen
+
+Split
+Scinder
+
+Spreadsheet Tools
+Outils de feuille de calcul
+
+Stage
+Préparer
+
+Start or End
+Début ou fin
+
+Start the name with a letter or underscore. A name can’t be a cell address.
+Commencez le nom par une lettre ou un tiret bas. N’utilisez pas d’adresse de cellule.
+
+Stroke
+Contour
+
+Stylistic alternates
+Variantes stylistiques
+
+Subtract
+Soustraire
+
+Summarize by
+Synthétiser par
+
+Swap Colors
+Permuter les couleurs
+
+Swap channels
+Permuter les canaux
+
+Synchronize
+Synchroniser
+
+Synchronize Scrolling
+Synchroniser le défilement
+
+Synchronize scrolling
+Synchroniser le défilement
+
+Syntax Highlighting
+Coloration syntaxique
+
+Syntax highlighting
+Coloration syntaxique
+
+System font
+Police système
+
+Tab · {}
+Tab · {}
+
+Table checksums match
+Les sommes de contrôle des tables correspondent
+
+Tables omits macros and links to other workbooks.
+Tables ignore les macros et les liens vers d’autres classeurs.
+
+Tables opens the cell data. Some drawings, filters and page settings are omitted.
+Tables ouvre les données des cellules. Certains dessins, filtres et réglages de page sont ignorés.
+
+Tables skipped names that refer to formulas or unsupported ranges.
+Tables a ignoré les noms renvoyant à des formules ou à des plages non prises en charge.
+
+Tablet pressure
+Pression du stylet
+
+Tabular
+Tabulaires
+
+Templates
+Modèles
+
+Temporary
+Temporaires
+
+Text Style
+Style du texte
+
+Text color
+Couleur du texte
+
+Text comparison supports 100,000 lines and 16 KiB per line.
+La comparaison accepte 100 000 lignes et 16 Kio par ligne.
+
+Thai
+Thaï
+
+That playback stream has ended. Refresh the inputs.
+Cette lecture est terminée. Actualisez les entrées.
+
+The AAC encoder couldn’t finish this recording.
+L’encodeur AAC n’a pas pu terminer cet enregistrement.
+
+The backup is ready.
+La sauvegarde est terminée.
+
+The channel count or sample rate changes partway through this file.
+Le nombre de canaux ou la fréquence d’échantillonnage varie dans ce fichier.
+
+The clipboard did not accept the recording.
+Impossible de copier l’enregistrement dans le presse-papiers.
+
+The clipboard doesn’t contain a valid range.
+Le presse-papiers ne contient pas de plage valide.
+
+The clipboard has no text or table that fits this sheet.
+Aucun texte ou tableau du presse-papiers ne tient dans cette feuille.
+
+The database server took too long to respond.
+Le serveur de base de données a mis trop de temps à répondre.
+
+The decoded recording would exceed 256 MiB.
+L’enregistrement décodé dépasserait 256 Mio.
+
+The destination folder is missing.
+Le dossier de destination est introuvable.
+
+The edit history is too large for one project.
+L’historique des modifications est trop volumineux pour un seul projet.
+
+The encoder couldn’t finish the audio file.
+L’encodeur n’a pas pu finaliser le fichier audio.
+
+The encoder couldn’t open this format at the recording’s sample rate.
+L’encodeur ne gère pas ce format à la fréquence d’échantillonnage de l’enregistrement.
+
+The encoder couldn’t write all the audio samples.
+L’encodeur n’a pas pu écrire tous les échantillons audio.
+
+The file changed. Check “{}” before exporting again.
+Le fichier a changé. Vérifiez « {} » avant de réexporter.
+
+The files changed on disk. Save a copy before refreshing.
+Les fichiers ont changé sur le disque. Enregistrez une copie avant d’actualiser.
+
+The font collections file is full.
+Le fichier des collections de polices est plein.
+
+The image is incomplete or too complex for Draw.
+L’image est incomplète ou trop complexe pour Draw.
+
+The library already contains a copy of this font data.
+La bibliothèque contient déjà une copie de ces données de police.
+
+The merge exceeds 8 MiB or 10,000 conflicts.
+La fusion dépasse 8 Mio ou 10 000 conflits.
+
+The merged text exceeds 8 MiB.
+Le texte fusionné dépasse 8 Mio.
+
+The new column references the parent table’s primary key.
+La nouvelle colonne référence la clé primaire de la table parente.
+
+The page range is outside the specimen.
+La plage de pages dépasse le spécimen.
+
+The pasted range would extend past the sheet.
+La plage collée dépasserait les limites de la feuille.
+
+The patch exceeds 20 MiB.
+Le correctif dépasse 20 Mio.
+
+The patched file exceeds 8 MiB.
+Le fichier corrigé dépasse 8 Mio.
+
+The print area has no visible cells.
+La zone d’impression ne contient aucune cellule visible.
+
+The repeating headers fill the page. Choose fewer rows or columns.
+Les en-têtes répétés occupent toute la page. Choisissez moins de lignes ou de colonnes.
+
+The replacement would make a cell too long.
+Le texte de remplacement serait trop long pour une cellule.
+
+The result is empty or too complex. The original shapes are unchanged.
+Le résultat est vide ou trop complexe. Les formes d’origine restent intactes.
+
+The result is too complex for this page.
+Le résultat est trop complexe pour cette page.
+
+The schemas match.
+Les schémas sont identiques.
+
+The secure connection failed. Check the server name, certificate and sign-in details.
+Échec de la connexion sécurisée. Vérifiez le nom du serveur, le certificat et les identifiants.
+
+The selected group column is empty.
+La colonne de regroupement choisie est vide.
+
+The selection is already at the edge.
+La sélection est déjà au bord.
+
+The selection is no longer available.
+La sélection n’est plus disponible.
+
+The selection is silent.
+La sélection est silencieuse.
+
+The selection is too large for this page.
+La sélection est trop grande pour cette page.
+
+The selection would be outside the canvas.
+La sélection serait en dehors du canevas.
+
+The series exceeds the numeric range.
+La série dépasse les limites numériques.
+
+The server could not complete this read-only request.
+Le serveur n’a pas pu terminer cette requête en lecture seule.
+
+The source sheet is missing.
+La feuille source est introuvable.
+
+The text would be too small. Turn off Fit to Width or select a smaller print area.
+Le texte serait trop petit. Désactivez « Ajuster à la largeur » ou réduisez la zone d’impression.
+
+The transcript is too long for this project.
+La transcription est trop longue pour ce projet.
+
+The value in {} doesn’t meet the validation rule.
+La valeur de {} ne respecte pas la règle de validation.
+
+The workbook exceeds 24 MiB.
+Le classeur dépasse 24 Mio.
+
+There are no changes to export.
+Aucune modification à exporter.
+
+There are no files to copy in this direction.
+Aucun fichier à copier dans ce sens.
+
+This Sound Recorder project is damaged or incomplete.
+Ce projet de l’Enregistreur est endommagé ou incomplet.
+
+This comparison changed. Read it again.
+Cette comparaison a changé. Relisez-la.
+
+This document is unavailable.
+Ce document est indisponible.
+
+This drawing exceeds the 32 MiB limit.
+Ce dessin dépasse la limite de 32 Mio.
+
+This encoder needs libsndfile 1.2 or later. You can export a WAV file instead.
+Cet encodeur nécessite libsndfile 1.2 ou une version ultérieure. Vous pouvez exporter en WAV.
+
+This file has no supported audio track.
+Ce fichier ne contient aucune piste audio compatible.
+
+This font family is unavailable.
+Cette famille de polices est indisponible.
+
+This font has damaged tables. Open it in Font Info to review them.
+Cette police contient des tables endommagées. Vérifiez-les dans « Informations ».
+
+This project has no room for another take.
+Ce projet n’a plus de place pour une autre prise.
+
+This recording contains invalid samples.
+Cet enregistrement contient des échantillons non valides.
+
+This recording contains no audio.
+Cet enregistrement ne contient aucun son.
+
+This selection cannot take another effect.
+Impossible d’ajouter un autre effet à cette sélection.
+
+This text layer is too large. Reduce the size or shorten the text.
+Ce calque de texte est trop grand. Réduisez la taille ou raccourcissez le texte.
+
+This version is read-only.
+Cette version est en lecture seule.
+
+This version of Tables can’t read that workbook format.
+Cette version de Tables ne lit pas ce format de classeur.
+
+This workbook contains too many cells.
+Le classeur contient trop de cellules.
+
+This workbook has an invalid sheet, format or range.
+Le classeur contient une feuille, un format ou une plage non valide.
+
+This workbook has too many names.
+Le classeur contient trop de noms.
+
+This workbook is incomplete or damaged.
+Ce classeur est incomplet ou endommagé.
+
+This workbook is too large to open in Tables.
+Ce classeur est trop volumineux pour Tables.
+
+Threshold
+Seuil
+
+Threshold · {}
+Seuil · {}
+
+To table
+Table cible
+
+To “{}”
+Vers « {} »
+
+Tolerance
+Tolérance
+
+Tool Options
+Options de l’outil
+
+Top Row
+Première ligne
+
+Total
+Total
+
+Track
+Piste
+
+Track mix
+Mixage de piste
+
+Track name
+Nom de piste
+
+Track volume
+Volume de la piste
+
+Track {}
+Piste {}
+
+Tracker couldn’t read this project.
+Tracker n’a pas pu lire ce projet.
+
+Tracks
+Pistes
+
+Transaction
+Transaction
+
+Transcribe
+Transcrire
+
+Transcribe…
+Transcrire…
+
+Transcribing locally…
+Transcription locale…
+
+Transcription needs audio at 8 kHz or higher.
+La transcription nécessite un son à 8 kHz ou plus.
+
+Transform
+Transformer
+
+Transform Selection
+Transformer la sélection
+
+Treble
+Aigus
+
+Turkish
+Turc
+
+Two files have the same name or font data. Choose one copy.
+Deux fichiers ont le même nom ou les mêmes données de police. Choisissez une seule copie.
+
+Ukrainian
+Ukrainien
+
+Undo this resolution to choose another version.
+Annulez cette résolution pour choisir une autre version.
+
+Unfinished edit
+Modification en cours
+
+Unfreeze Panes
+Libérer les volets
+
+Unified Diff
+Diff unifié
+
+Union
+Union
+
+Unique
+Unique
+
+Unlock alpha or rasterize the text before moving selected pixels.
+Déverrouillez le canal alpha ou pixellisez le texte avant de déplacer les pixels sélectionnés.
+
+Unpin
+Détacher
+
+Unpin Face
+Détacher le style
+
+Unpin a face before adding another.
+Détachez un style avant d’en ajouter un autre.
+
+Unsaved documents are available.
+Des documents non enregistrés sont disponibles.
+
+Update query planner statistics for this database?
+Mettre à jour les statistiques du planificateur de requêtes de cette base ?
+
+Updated {} of {} files. Stopped at “{}”.\n{}
+{} fichiers mis à jour sur {}. Arrêt à « {} ».\n{}
+
+Updating database…
+Mise à jour de la base…
+
+Use .olorec for a Sound Recorder project.
+Utilisez .olorec pour un projet de l’Enregistreur.
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
+Utilisez .olotables pour conserver toutes les feuilles et leur mise en forme. Une feuille sans mise en forme peut aussi être enregistrée en .csv.
+
+Use Base
+Utiliser la base
+
+Use Both
+Utiliser les deux
+
+Use Color
+Utiliser la couleur
+
+Use Import Text to choose the file’s character encoding.
+Utilisez « Importer du texte » pour choisir l’encodage du fichier.
+
+Use Left
+Utiliser la gauche
+
+Use Right
+Utiliser la droite
+
+Use Selection
+Utiliser la sélection
+
+Use a .{} file name for this export.
+Pour cet export, utilisez un nom de fichier se terminant par .{}.
+
+Use a pattern of at most 1,024 bytes.
+Utilisez un motif de 1 024 octets maximum.
+
+Use an .olotables name to save the workbook, or choose an export format.
+Utilisez l’extension .olotables pour enregistrer le classeur ou choisissez un format d’exportation.
+
+Use for Body
+Utiliser pour le corps du texte
+
+Use shorter filename filters.
+Raccourcissez les filtres de noms de fichiers.
+
+Use up to 144 points of margin, 128 rows and 32 columns.
+Limitez la marge à 144 points, les lignes à 128 et les colonnes à 32.
+
+Validation
+Validation
+
+Validation…
+Validation…
+
+Value format
+Format de valeur
+
+Values
+Valeurs
+
+Vertical Bar
+Barre verticale
+
+Wait for Compare to finish aligning the text.
+Attendez la fin de l’alignement du texte.
+
+Web Application
+Application web
+
+Weight
+Graisse
+
+Whisper found no speech in this mix.
+Whisper n’a détecté aucune parole dans ce mixage.
+
+White
+Blanc
+
+White point
+Point blanc
+
+Whitespace
+Espaces
+
+Width:
+Largeur :
+
+Workbook
+Classeur
+
+Working tree
+Arbre de travail
+
+Workstation
+Poste de travail
+
+Write “{}”
+Écrire « {} »
+
+Writing {} of {} · {}
+Écriture de {} sur {} · {}
+
+Writing…
+Écriture…
+
+Yes, No
+Oui, Non
+
+Zoom in, then drag to pan.
+Agrandissez la vue, puis faites glisser pour la déplacer.
+
+Zoom to Selection
+Zoom sur la sélection
+
+Zoom · {}%
+Zoom · {} %
+
+pause
+pause
+
+track
+piste
+
+tracks
+pistes
+
+{} isn’t a date.
+{} n’est pas une date.
+
+{} isn’t a number.
+{} n’est pas un nombre.
+
+{} of {} operations completed. “{}” · {}
+{} opérations sur {} terminées. « {} » · {}
+
+{} operations
+{} opérations
+
+{} operations completed.
+{} opérations terminées.
+
+{} regions
+{} zones
+
+{} tracks
+{} pistes
+
+{} · Window {} · Tab {}
+{} · Fenêtre {} · Onglet {}
+
+{} · {} × {} · {} sheets
+{} · {} × {} · Feuilles {}
+
+{}\n\n{} operations will run. Compare will keep backups for all {} files it replaces. Stopping leaves completed operations in place.
+{}\n\n{} opérations seront exécutées. Les {} fichiers remplacés seront sauvegardés. L’arrêt conservera les opérations terminées.
+
+{}… ({} bytes in all)
+{}… ({} octets au total)
+
+“{}” changed after it was opened. Review the comparison again.
+« {} » a changé depuis son ouverture. Vérifiez à nouveau la comparaison.
+
+“{}” is protected, linked or not a regular file. Save a copy elsewhere.
+« {} » est protégé, lié ou n’est pas un fichier ordinaire. Enregistrez une copie ailleurs.
+
+36 pt / 16 pt
+36 pt / 16 pt
+
+A foreign key refers to a missing column.
+Une clé étrangère référence une colonne absente.
+
+A foreign key refers to a missing table.
+Une clé étrangère référence une table absente.
+
+A number is not finite.
+Un nombre n’est pas fini.
+
+Allow Native Controls?
+Autoriser les commandes natives ?
+
+Allow “{}” to use {} in this window?
+Autoriser « {} » à utiliser {} dans cette fenêtre ?
+
+Broad wash
+Lavis large
+
+Brush presets
+Préréglages de pinceau
+
+Check the cell value.
+Vérifiez la valeur de la cellule.
+
+Check the size and encoding of the imported values.
+Vérifiez la taille et l’encodage des valeurs importées.
+
+Choose Use Sample to keep a proof in your draft.
+Choisissez « Utiliser l’exemple » pour garder l’épreuve dans votre brouillon.
+
+Choose a BLOB.
+Choisissez un BLOB.
+
+Choose a UTF-8 SQL file.
+Choisissez un fichier SQL en UTF-8.
+
+Choose a column.
+Choisissez une colonne.
+
+Choose a complete value.
+Choisissez une valeur complète.
+
+Choose a destination column.
+Choisissez une colonne de destination.
+
+Choose a destination folder.
+Choisissez un dossier de destination.
+
+Choose a file action.
+Choisissez une opération sur le fichier.
+
+Choose a filter column.
+Choisissez une colonne à filtrer.
+
+Choose a nonempty cell.
+Choisissez une cellule non vide.
+
+Choose a read-only SELECT without locks or file operations.
+Choisissez un SELECT en lecture seule sans verrou ni opération sur les fichiers.
+
+Choose a read-only query.
+Choisissez une requête en lecture seule.
+
+Choose a relationship for this table.
+Choisissez une relation pour cette table.
+
+Choose a row with a complete foreign key.
+Choisissez une ligne avec une clé étrangère complète.
+
+Choose a row.
+Choisissez une ligne.
+
+Choose a search column.
+Choisissez une colonne de recherche.
+
+Choose a single SELECT without session variables or escape sequences.
+Choisissez un seul SELECT sans variable de session ni séquence d’échappement.
+
+Choose a sort column.
+Choisissez une colonne de tri.
+
+Choose a table with at most 256 visible columns.
+Choisissez une table de 256 colonnes visibles au maximum.
+
+Choose a table, index or row change.
+Choisissez une modification de table, d’index ou de ligne.
+
+Choose a table.
+Choisissez une table.
+
+Choose a width on the toolbar to adjust the brush.
+Réglez la largeur du pinceau dans la barre d’outils.
+
+Choose an editable column.
+Choisissez une colonne modifiable.
+
+Choose an editable row.
+Choisissez une ligne modifiable.
+
+Choose at most 256 columns.
+Choisissez jusqu’à 256 colonnes.
+
+Choose up to 256 columns.
+Choisissez jusqu’à 256 colonnes.
+
+Clean edge
+Bord net
+
+Compact Viewer
+Vue compacte
+
+Compare Languages
+Comparer les langues
+
+Compare Numbers
+Comparer les chiffres
+
+Connect to View
+Se connecter en lecture seule
+
+Couldn’t open Rex
+Impossible d’ouvrir Rex
+
+Discard…
+Abandonner…
+
+Editorial Pair
+Titre et corps de texte
+
+Enter a name.
+Saisissez un nom.
+
+Fine ink
+Trait fin
+
+Generated columns are read-only.
+Les colonnes générées sont en lecture seule.
+
+Give each column a short, nonempty name.
+Donnez un nom court et non vide à chaque colonne.
+
+Import a smaller batch of rows.
+Importez moins de lignes à la fois.
+
+Index lookup
+Recherche par index
+
+Ink and wash
+Encre et lavis
+
+Invalid decimal value.
+Valeur décimale non valide.
+
+Invalid text value.
+Valeur de texte non valide.
+
+Make the window larger to see the computer and account.
+Agrandissez la fenêtre pour voir l’ordinateur et le compte.
+
+Map at least one column.
+Associez au moins une colonne.
+
+Map each destination column only once.
+N’associez chaque colonne de destination qu’une fois.
+
+Move the contents of {} before expanding the pivot table.
+Déplacez le contenu de {} avant d’agrandir le tableau croisé.
+
+Open Rex
+Ouvrir Rex
+
+Open a database.
+Ouvrez une base de données.
+
+Open the original SQLite table to inspect a large value.
+Ouvrez la table SQLite d’origine pour examiner une valeur volumineuse.
+
+Open this Rex tool?
+Ouvrir cet outil Rex ?
+
+Paste fewer rows at a time.
+Collez moins de lignes à la fois.
+
+Paste up to 1 MiB at a time.
+Collez jusqu’à 1 Mio à la fois.
+
+Paste up to 1,024 rows and 256 columns at a time.
+Collez jusqu’à 1 024 lignes et 256 colonnes à la fois.
+
+PostgreSQL environment settings override this connection. Remove the overrides before connecting.
+Des variables d’environnement PostgreSQL modifient cette connexion. Retirez-les avant de vous connecter.
+
+Presets
+Préréglages
+
+Proofs
+Épreuves
+
+Recovered changes can only be copied.
+Les modifications récupérées peuvent uniquement être copiées.
+
+Recovered copy of “{}”
+Copie récupérée de « {} »
+
+Refresh the row.
+Actualisez la ligne.
+
+Remote Desktop needs a complete sign-in form and session bar.
+Bureau à distance nécessite un formulaire de connexion complet et une barre de session.
+
+Remove comments and use the server’s identifier quotes.
+Supprimez les commentaires et utilisez les guillemets du serveur pour les identifiants.
+
+Review Access…
+Vérifier l’accès…
+
+Select a BLOB or text value.
+Sélectionnez un BLOB ou une valeur de texte.
+
+Select complete rows that haven’t been deleted.
+Sélectionnez des lignes complètes non supprimées.
+
+Session Color…
+Couleur de session…
+
+Show 1 family
+Afficher 1 famille
+
+Show Edit Shortcuts
+Afficher les raccourcis d’édition
+
+Show Layer Colors
+Afficher les couleurs des calques
+
+Show Presets
+Afficher les préréglages
+
+Show Proofs
+Afficher les épreuves
+
+Show Toolbox
+Afficher les outils
+
+Subquery
+Sous-requête
+
+Tabular Numbers
+Chiffres tabulaires
+
+Tabular numbers apply to pinned faces too.
+Les chiffres tabulaires s’appliquent aussi aux styles épinglés.
+
+Temporary index
+Index temporaire
+
+The backup took too long. Try again when the database is idle.
+La sauvegarde a pris trop de temps. Réessayez lorsque la base sera inactive.
+
+The controls can connect to a database and run queries you choose.
+Vous pouvez vous connecter à une base de données et exécuter les requêtes de votre choix.
+
+The controls can connect to a remote desktop you choose.
+Vous pouvez vous connecter au bureau distant de votre choix.
+
+The controls can preview fonts and ask to install or remove them.
+Vous pouvez prévisualiser les polices et confirmer leur installation ou leur suppression.
+
+The controls can record audio when you press Record. The app receives display choices only.
+Cliquez sur Enregistrer pour capturer le son. L’app reçoit uniquement vos choix d’affichage.
+
+The controls can request a screenshot.
+Vous pouvez demander une capture d’écran.
+
+The controls can show local folders and file details.
+Vous pouvez afficher les dossiers locaux et les détails des fichiers.
+
+The controls show running programs and their resource use.
+Les commandes affichent les programmes en cours et les ressources qu’ils utilisent.
+
+The database is busy. Try the backup again.
+La base est occupée. Relancez la sauvegarde.
+
+The file contains no rows.
+Le fichier ne contient aucune ligne.
+
+The filter column no longer exists.
+La colonne de filtre n’existe plus.
+
+The key column no longer exists.
+La colonne de clé n’existe plus.
+
+The migration script is too large.
+Le script de migration est trop volumineux.
+
+The night ferry
+Le ferry de nuit
+
+The parent key is incomplete.
+La clé parente est incomplète.
+
+The paste extends beyond the editable rows on this page.
+Les données à coller dépassent les lignes modifiables de cette page.
+
+The paste extends beyond the last column.
+Les données à coller dépassent la dernière colonne.
+
+The pending changes are full.
+Il n’y a plus de place pour les modifications en attente.
+
+The previous pivot range is unknown. Create a new pivot table.
+La plage précédente du tableau croisé est inconnue. Créez un nouveau tableau croisé.
+
+The row is unchanged or too large.
+La ligne est inchangée ou trop volumineuse.
+
+The schema is too large to compare.
+Le schéma est trop volumineux pour la comparaison.
+
+The table changed. Refresh the database.
+La table a changé. Actualisez la base de données.
+
+The tables have no matching columns. Write an explicit data conversion before changing this schema.
+Les tables n’ont aucune colonne en commun. Précisez comment convertir les données avant de modifier le schéma.
+
+This change would break a foreign key.
+Cette modification enfreindrait une contrainte de clé étrangère.
+
+This database has too many relationships to draw.
+Cette base contient trop de relations pour le diagramme.
+
+This document action isn’t available.
+Cette action sur le document n’est pas disponible.
+
+This edit isn’t available.
+Cette modification n’est pas disponible.
+
+This file is too large. Choose a smaller file.
+Ce fichier est trop volumineux. Choisissez-en un plus petit.
+
+This statement would change other rows.
+Cette instruction modifierait d’autres lignes.
+
+Use Sample
+Utiliser l’exemple
+
+Use hexadecimal bytes in $blob.
+Utilisez des octets hexadécimaux dans $blob.
+
+Use one statement of at most 32 KiB.
+Utilisez une seule instruction de 32 Kio au maximum.
+
+Use one write without parameters or RETURNING.
+Utilisez une seule instruction d’écriture sans paramètre ni RETURNING.
+
+View Once
+Afficher une fois
+
+View only
+Affichage seul
+
+You can browse folders and create, move or remove files here. The app receives view settings only.
+Vous pouvez parcourir les dossiers et créer, déplacer ou supprimer des fichiers ici. L’app reçoit uniquement les réglages d’affichage.
+
+You can open, edit and save documents here. The app receives tool and display choices only.
+Vous pouvez ouvrir, modifier et enregistrer des documents ici. L’app reçoit uniquement vos choix d’outils et d’affichage.
+
+“{}” may open a terminal in this app’s own Rex profile. Shared preferences stay closed. The app can’t see your sessions or choices.
+« {} » peut ouvrir un terminal dans le profil Rex de cette app. Les préférences partagées resteront fermées. L’app ne verra ni vos sessions ni vos choix.
+
+“{}” opens shared desktop preferences and may open a terminal in this app’s own Rex profile. The app can’t see your hosts or choices.
+« {} » ouvre les préférences partagées du bureau et peut ouvrir un terminal dans le profil Rex de cette app. L’app ne verra ni vos hôtes ni vos choix.
+
+{n} layers
+one: {n} calque
+other: {n} calques
+
+{n} pages
+one: {n} page
+other: {n} pages
+
+{n} objects
+one: {n} objet
+other: {n} objets
+
+Open Result Query
+Ouvrir la requête du résultat
+
+Open a SQLite database to run queries and review changes.
+Ouvrez une base de données SQLite pour exécuter des requêtes et examiner les modifications.
+
+All windows now use version {}. To restore version {}, choose App Versions in Change App.
+Toutes les fenêtres utilisent maintenant la version {}. Pour restaurer la version {}, choisissez « Versions de l’app » dans « Change App ».
+
+App Update
+Mise à jour de l’app
+
+App Versions…
+Versions de l’app…
+
+Binary file ({} bytes)
+Fichier binaire ({} octets)
+
+Both you and Olo changed this item. Choose which version to keep.
+Vous et Olo avez modifié cet élément. Choisissez la version à conserver.
+
+Cancel Edit
+Annuler la modification
+
+Checking the app and your layers…
+Vérification de l’app et de vos calques…
+
+Choose a version of {}
+Choisissez une version de {}
+
+Choose how to handle the older layer.
+Choisissez comment traiter l’ancien calque.
+
+Closing the comparison…
+Fermeture de la comparaison…
+
+Closing the review discards your combined text. Your running app stays unchanged.
+Si vous fermez la vérification, le texte fusionné sera perdu. L’app en cours d’exécution restera inchangée.
+
+Combined source
+Code source fusionné
+
+Comparison closed.
+Comparaison fermée.
+
+Current version
+Version actuelle
+
+Discard Combined Source?
+Abandonner le code source fusionné ?
+
+Included with Olo
+Fournie avec Olo
+
+Join Clips
+Joindre les clips
+
+Layer · {}
+Calque · {}
+
+Letter case
+Casse
+
+No file in this version.
+Cette version ne contient pas ce fichier.
+
+No update is available.
+Aucune mise à jour disponible.
+
+Olo combined changes to different lines in {}. Review the result before updating.
+Olo a fusionné les modifications de différentes lignes dans {}. Vérifiez le résultat avant la mise à jour.
+
+Olo found local source edits. Review how they combine with the update.
+Olo a détecté des modifications locales du code source. Vérifiez leur intégration à la mise à jour.
+
+Olo restored version {} and its layers. Choose Review Update in Change App to update again.
+Olo a restauré la version {} et ses calques. Pour relancer la mise à jour, choisissez « Examiner la mise à jour » dans « Change App ».
+
+Open Edit Source to see the whole file.
+Ouvrez « Edit Source » pour voir tout le fichier.
+
+Personal layer
+Calque personnel
+
+Preparing both versions…
+Préparation des deux versions…
+
+Previous version
+Version précédente
+
+Proposed version
+Version proposée
+
+Removed in this version.
+Supprimé dans cette version.
+
+Restore Previous Version?
+Restaurer la version précédente ?
+
+Restore the app and its layers from before the update. Later edits stay in source history. Your documents stay in place.
+Restaurez l’app et ses calques tels qu’ils étaient avant la mise à jour. Les modifications ultérieures restent dans l’historique du code source. Vos documents restent à leur place.
+
+Restore version {}
+Restaurer la version {}
+
+Restore version {} and its layers in every window? Your documents stay in place.
+Restaurer la version {} et ses calques dans toutes les fenêtres ? Vos documents resteront à leur place.
+
+Restoring the previous version…
+Restauration de la version précédente…
+
+Review cancelled.
+Vérification annulée.
+
+Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
+Certains calques ont été créés pour une version antérieure. Essayez-les avec cette mise à jour ou désactivez-les. Olo conserve leur code source.
+
+Stop Comparing
+Arrêter la comparaison
+
+The app stayed on its current version. Check the details in Overview.
+L’app conserve sa version actuelle. Consultez les détails dans « Vue d’ensemble ».
+
+The comparison uses example data.
+La comparaison utilise des données d’exemple.
+
+The layer’s author has not marked it as compatible with this version. Try it with the new app or turn it off.
+L’auteur du calque n’a pas indiqué qu’il était compatible avec cette version. Essayez-le avec la nouvelle app ou désactivez-le.
+
+The proposed app did not pass its checks.
+L’app proposée n’a pas réussi les vérifications.
+
+The proposed app keeps local source edits. Native services may ask for approval when it opens.
+L’app proposée conserve les modifications locales du code source. À l’ouverture, les services natifs peuvent vous demander une autorisation.
+
+The update asks for {}. You choose what to allow.
+La mise à jour demande {}. Vous choisissez ce que vous autorisez.
+
+The update includes this layer. You can turn it off and check the update again.
+La mise à jour inclut ce calque. Vous pouvez le désactiver et vérifier de nouveau la mise à jour.
+
+The update no longer asks for {}.
+La mise à jour ne demande plus {}.
+
+This app already has the version included with Olo. You can review earlier edits in Edit Source.
+Cette app est déjà à la version fournie avec Olo. Consultez les modifications précédentes dans « Edit Source ».
+
+This app changed. Refresh the review before continuing.
+L’app a changé. Actualisez la liste des changements avant de continuer.
+
+This app’s publisher or original source has changed. Check its source before updating.
+L’éditeur de cette app ou son code source d’origine a changé. Vérifiez le code source avant la mise à jour.
+
+This change would interrupt {}.
+Cette modification interromprait {}.
+
+This layer was written for version {}.
+Ce calque a été conçu pour la version {}.
+
+This layer was written for versions {} through {}.
+Ce calque a été conçu pour les versions {} à {}.
+
+This layer will be off. Its source and settings stay in your profile.
+Ce calque sera désactivé. Son code source et ses réglages resteront dans votre profil.
+
+Try Layer
+Essayer le calque
+
+Update App?
+Mettre à jour l’app ?
+
+Update all open windows from version {} to {}? You can restore the previous version from Change App.
+Mettre à jour toutes les fenêtres ouvertes de la version {} à la version {} ? Vous pourrez rétablir la version précédente dans « Change App ».
+
+Update to version {}
+Mettre à jour vers la version {}
+
+Updating the open windows…
+Mise à jour des fenêtres ouvertes…
+
+Use Combined
+Utiliser la fusion
+
+Use Update
+Utiliser la mise à jour
+
+Version {} is active.
+La version {} est active.
+
+Version {} is available from Olo.
+Olo propose la version {}.
+
+What changed
+Modifications
+
+You already turned this layer off. It will stay off.
+Vous avez déjà désactivé ce calque. Il restera désactivé.
+
+Your app
+Votre app
+
+Your documents stayed open.
+Vos documents sont restés ouverts.
+
+You’re using version {}. Olo includes version {}. Review the changes here or choose Later to keep your version.
+Vous utilisez la version {}. Olo inclut la version {}. Consultez les changements ici ou choisissez « Plus tard » pour garder votre version.
+
+{} checks passed. No permissions changed.
+{} vérifications réussies. Les autorisations n’ont pas changé.
+
+Save the open documents before replacing this editor.
+Enregistrez les documents ouverts avant de remplacer cet éditeur.
+
+Select at least one visible cell.
+Sélectionnez au moins une cellule visible.
+
+Some unsaved documents need permission to reopen. Cancel and review access to save them, or discard their changes.
+Il faut une autorisation pour rouvrir certains documents non enregistrés. Annulez et vérifiez les accès pour les enregistrer, ou abandonnez les modifications.
+
+Copy an image to paste here.
+Copiez une image pour la coller ici.
+
+Enter a font weight from 1 to 1000.
+Saisissez une graisse de police de 1 à 1000.
+
+Paste as Image
+Coller comme image
+
+Agent’s proposal
+Proposition de l’agent
+
+Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.
+Répondez aux questions de l’agent dans le terminal. Vous pouvez fermer cette fenêtre et reprendre l’examen depuis « Change App ».
+
+Ask an Agent…
+Demander à un agent…
+
+Ask for a Revision…
+Demander des modifications…
+
+Cancel Request
+Annuler la demande
+
+Cancel the update request?
+Annuler la demande de mise à jour ?
+
+Changes to this app
+Modifications de cette app
+
+Check for Reply
+Rechercher une réponse
+
+Describe what you’d like the agent to change.
+Décrivez ce que vous souhaitez que l’agent modifie.
+
+Hide Code
+Masquer le code
+
+Keep Waiting
+Continuer à attendre
+
+Olo can keep your changes with this update.
+Olo peut conserver vos modifications lors de cette mise à jour.
+
+Only you can approve the update.
+Vous êtes la seule personne à pouvoir approuver la mise à jour.
+
+Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
+Compare mes modifications à la nouvelle version. En cas de conflit, demande-moi mon avis avant de décider quoi garder, adapter ou écarter. Explique-moi le résultat en termes simples.
+
+Preparing the update for an agent…
+Préparation de la mise à jour pour un agent…
+
+Review the proposal and compare the two versions. Nothing has changed yet.
+Examinez la proposition et comparez les deux versions. Rien n’a encore changé.
+
+Review with an agent
+Examiner avec un agent
+
+Show Code
+Afficher le code
+
+Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
+Pour certaines modifications, c’est à vous de décider. Un agent peut vous aider à les conserver, à les adapter ou à les exclure de cette mise à jour.
+
+The agent can no longer submit a reply to this request. Your app will stay as it is.
+L’agent ne peut plus répondre à cette demande. Votre app restera telle quelle.
+
+The agent will ask about conflicts and propose an update. You decide whether to use it.
+L’agent vous consultera en cas de conflit et proposera une mise à jour. Vous déciderez de l’appliquer ou non.
+
+The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
+La proposition de l’agent n’a pas passé les vérifications. Demandez des modifications ou gardez votre version actuelle.
+
+The update needs your input.
+La mise à jour attend votre décision.
+
+This proposal is out of date. Refresh the review before continuing.
+Cette proposition n’est plus à jour. Actualisez la comparaison avant de continuer.
+
+Waiting for your agent
+En attente de votre agent
+
+Your changes
+Vos modifications
+
+Your instructions
+Vos consignes
+
+Access Not Saved
+Accès non enregistré
+
+Access changed. Review the current permissions.
+L’accès a changé. Vérifiez les autorisations actuelles.
+
+Access revoked.
+Accès révoqué.
+
+Access updated.
+Accès mis à jour.
+
+Add {}
+Ajouter {}
+
+Align Bottom
+Aligner en bas
+
+Align Middle
+Centrer verticalement
+
+Align Top
+Aligner en haut
+
+Allow This Edit?
+Autoriser cette modification ?
+
+Allow This Read?
+Autoriser cette lecture ?
+
+Allow activity readings?
+Autoriser la lecture des données d’activité ?
+
+Allow for 15 Minutes
+Autoriser pendant 15 min
+
+Allow for 24 Hours
+Autoriser pendant 24 h
+
+Allow for an Hour
+Autoriser pendant 1 h
+
+Allow in This Window
+Autoriser dans cette fenêtre
+
+Allow “{}” to control “{}” with this certificate each time you sign in?
+Autoriser « {} » à contrôler « {} » avec ce certificat à chaque connexion ?
+
+Allow “{}” to use {}?
+Autoriser « {} » à utiliser {} ?
+
+Allow “{}” to view “{}” with this certificate each time you sign in?
+Autoriser « {} » à afficher l’écran de « {} » avec ce certificat à chaque connexion ?
+
+Always Allow lets this app take screenshots in any of its windows, including when you open the app.
+« Toujours autoriser » permet à cette app de faire des captures d’écran dans toutes ses fenêtres, y compris à l’ouverture de l’app.
+
+Always Allow applies to all current and future windows of this app.
+« Toujours autoriser » s’applique à toutes les fenêtres actuelles et futures de cette app.
+
+Always Allow has no time limit. To revoke it for this caller, run the same review command with “revoke” as the duration.
+« Toujours autoriser » n’a pas de limite de durée. Pour révoquer l’accès de l’app appelante, relancez la même commande review en indiquant « revoke » comme durée.
+
+Always Allow has no time limit. You can revoke this permission in Review Access.
+« Toujours autoriser » n’a pas de limite de durée. Vous pouvez révoquer cette autorisation dans « Vérifier l’accès ».
+
+Always Allow lets any local client in this account read all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+« Toujours autoriser » permet à tout client local de ce compte de lire tous les documents ouverts dans {}, maintenant et lors des prochains lancements. Vous pouvez révoquer cette autorisation dans « Vérifier l’accès ».
+
+Always Allow lets any local client in this account use “{}” on all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+« Toujours autoriser » permet à tout client local de ce compte d’utiliser « {} » sur tous les documents ouverts dans {}, maintenant et lors des prochains lancements. Vous pouvez révoquer cette autorisation dans « Vérifier l’accès ».
+
+Always Allow lets “{}” open this tool each time you choose it.
+« Toujours autoriser » permet à « {} » d’ouvrir cet outil chaque fois que vous le choisissez.
+
+Always Allow…
+Toujours autoriser…
+
+Always allowed
+Toujours autorisé
+
+App permissions
+Autorisations de l’app
+
+CPU, memory and process readings
+Données du processeur, de la mémoire et des processus
+
+Change {}
+Modifier {}
+
+Choose Permission…
+Choisir une autorisation…
+
+Control {}
+Contrôler {}
+
+Copy Change
+Copier la modification
+
+Copy text to the clipboard
+Copier du texte dans le presse-papiers
+
+Couldn’t save this permission.
+Impossible d’enregistrer cette autorisation.
+
+Couldn’t save this permission. Olo will ask again.
+Impossible d’enregistrer cette autorisation. Olo redemandera votre accord.
+
+Delete {}
+Supprimer {}
+
+Deny Access
+Refuser l’accès
+
+Duplicate Page
+Dupliquer la page
+
+Fields “{}”
+Champs « {} »
+
+Layer “{}”
+Calque « {} »
+
+Live process monitoring
+Suivi des processus en direct
+
+Loading permissions…
+Chargement des autorisations…
+
+Lock Layer
+Verrouiller le calque
+
+OTalk Access
+Accès OTalk
+
+OTalk couldn’t save this choice. Try again or choose “Allow” for now.
+OTalk n’a pas pu enregistrer ce choix. Réessayez ou choisissez « Autoriser » pour le moment.
+
+OTalk hides these controls. Allow access again to continue editing unsaved documents.
+OTalk masque ces commandes. Autorisez à nouveau l’accès pour continuer à modifier les documents non enregistrés.
+
+Olo will ask again before allowing this access.
+Olo redemandera votre accord avant d’autoriser cet accès.
+
+Olo will ask before opening this tool again. Existing windows stay open.
+Olo vous demandera confirmation avant de rouvrir cet outil. Les fenêtres déjà ouvertes le resteront.
+
+Olo will disconnect sessions using this permission and ask again next time.
+Olo déconnectera les sessions qui utilisent cette autorisation et redemandera votre accord la prochaine fois.
+
+On behalf of “{}”
+Pour le compte de « {} »
+
+Open {} in Rex
+Ouvrir {} dans Rex
+
+Read Documents
+Lire les documents
+
+Read {}
+Lire {}
+
+Review cancelled. Access is unchanged.
+Vérification annulée. L’accès reste inchangé.
+
+Revoke
+Révoquer
+
+Revoke Access
+Révoquer l’accès
+
+Revoke Access?
+Révoquer l’accès ?
+
+Revoke Access…
+Révoquer l’accès…
+
+Revoke “{}” for “{}”?
+Révoquer « {} » pour « {} » ?
+
+Revoke…
+Révoquer…
+
+Revoking access…
+Révocation de l’accès…
+
+Screenshot previews
+Aperçus des captures d’écran
+
+Select Layer
+Sélectionner le calque
+
+Select Page
+Sélectionner la page
+
+Show notices
+Afficher les avis
+
+Start Monitoring…
+Démarrer le suivi…
+
+Take a screenshot?
+Faire une capture d’écran ?
+
+The app says “{}”
+L’app indique « {} »
+
+The countdown lasts {n} seconds.
+one: Le compte à rebours dure {n} seconde.
+other: Le compte à rebours dure {n} secondes.
+
+This app requests no permissions.
+Cette app ne demande aucune autorisation.
+
+This permission changed. Review it again.
+Cette autorisation a changé. Vérifiez-la à nouveau.
+
+Trust this certificate?
+Faire confiance à ce certificat ?
+
+Use {} controls
+Utiliser les commandes de {}
+
+Use {} from {}
+Utiliser {} de {}
+
+View {}
+Afficher {}
+
+Waiting for confirmation…
+En attente de confirmation…
+
+You can review the picture before copying or saving it.
+Vous pouvez vérifier l’image avant de la copier ou de l’enregistrer.
+
+You’ll still need your password.
+Votre mot de passe restera nécessaire.
+
+entries
+entrées
+
+projects
+projets
+
+{} ({}) requests “{}”
+{} ({}) demande « {} »
+
+“Allow” applies here until you close this window or edit the app. “Always Allow” covers all {} controls in this app, including new windows and updates. You can revoke it in Review Access.
+« Autoriser » s’applique ici jusqu’à la fermeture de cette fenêtre ou la modification de l’app. « Toujours autoriser » couvre toutes les commandes de {} dans cette app, y compris dans les nouvelles fenêtres et après les mises à jour. Vous pouvez révoquer cette autorisation dans « Vérifier l’accès ».
+
+“{}” can inspect processes, open files and environment variables your account can read.
+« {} » peut consulter les processus, les fichiers ouverts et les variables d’environnement accessibles en lecture à votre compte.
+
+“{}” can read CPU and memory use and the names and IDs of your processes.
+« {} » peut lire l’utilisation du processeur et de la mémoire ainsi que les noms et identifiants de vos processus.
+
+“{}” will show a screenshot of the active window.
+« {} » affichera une capture de la fenêtre active.
+
+“{}” will show a screenshot of the screen under the pointer.
+« {} » affichera une capture de l’écran où se trouve le pointeur.
+
+Olo will stop live monitoring and close the process inspectors.
+Olo arrêtera le suivi en direct et fermera les inspecteurs de processus.
+
+Olo will cancel any countdown. Existing screenshot previews stay open.
+Olo annulera tout compte à rebours en cours. Les aperçus des captures d’écran resteront ouverts.

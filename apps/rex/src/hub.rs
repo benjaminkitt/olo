@@ -5757,7 +5757,9 @@ impl RexHub {
             }
         });
 
-        hub.connect_host("local");
+        if !crate::alternate::personal() {
+            hub.connect_host("local");
+        }
         let auto_hosts: Vec<String> = {
             let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
             let let_go = let_go();
@@ -6273,7 +6275,11 @@ impl RexHub {
         // end on the person's own host.)
         let named = if std::env::var_os("OLO_REX_DEMO_LONG_NAME").is_some() { "build-farm-eu-west-production-01" } else { "dev-box" };
         st.hosts.insert("dev-box".to_owned(), demo_host("dev-box", named, "ssh://you@dev-box.example", HostConnState::Connected, vec![remote]));
-        st.host_order.push("dev-box".to_owned());
+        // A private desktop may already have the demo records in its
+        // preferences. Each simulated host replaces that record in place.
+        if !st.host_order.iter().any(|key| key == "dev-box") {
+            st.host_order.push("dev-box".to_owned());
+        }
         // (`OLO_REX_DEMO_HOSTS=states`: hosts in the other states too,
         // for the Hosts window's pictures: connecting, disconnected, and
         // one that failed with a reason long enough to be cut.)
@@ -6295,7 +6301,9 @@ impl RexHub {
                 ),
             ] {
                 st.hosts.insert(key.to_owned(), demo_host(key, label, endpoint, state, Vec::new()));
-                st.host_order.push(key.to_owned());
+                if !st.host_order.iter().any(|old| old == key) {
+                    st.host_order.push(key.to_owned());
+                }
             }
         }
         if let Some(mode) = crate::activity_screens::demo_screens_mode() {

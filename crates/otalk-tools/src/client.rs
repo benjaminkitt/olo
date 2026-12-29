@@ -161,6 +161,14 @@ impl Client {
         Ok([crate::requests::path(&self.registry, app, question)?, self.registry.active_path(app)?])
     }
 
+    /// Check the short gap between posting a request and installing
+    /// its file watch. An unanswered request needs no extra UI refresh.
+    pub fn still_waiting(&self, app: &str, id: &str, base: &str) -> Result<bool> {
+        let path = crate::requests::path(&self.registry, app, id)?;
+        let item: Value = serde_json::from_slice(&read(&path)?)?;
+        Ok(item["id"] == id && item["base"] == base && item["reply"].is_null() && self.registry.status(app)?.revision == base)
+    }
+
     /// Subscribe before reading the answer. The source and the edits used
     /// to reproduce it live in separate files.
     pub fn review_paths(&self, app: &str, draft: &str) -> Result<[PathBuf; 2]> {
@@ -255,7 +263,19 @@ impl Client {
         if payload.len() > MAX_REQUEST {
             return Ok(Response::empty(req.id.clone()).fail("too_large", "A request can contain up to 4 MiB."));
         }
-        crate::journal::once(&self.registry, &self.folder("requests")?, req, &payload, |reserve| self.dispatch(req, token, reserve, review))
+        let response = crate::journal::once(&self.registry, &self.folder("requests")?, req, &payload, |reserve| self.dispatch(req, token, reserve, review))?;
+        // A cached receipt must expire with the question, even if the agent
+        // repeats its original call after cancellation or a desktop upgrade.
+        if response.ok
+            && let Operation::UpdatePlan { request, .. } = &req.operation
+        {
+            let base = req.base.as_deref().unwrap_or_default();
+            let answer = crate::requests::update_answer(&self.registry, &req.app, request, base);
+            if !answer.is_ok_and(|answer| answer.as_ref().map(|(draft, _)| draft.id.as_str()) == response.result["draft"].as_str()) {
+                return Ok(Response::empty(req.id.clone()).fail("conflict", "This update question or its answer changed. Reopen App Update."));
+            }
+        }
+        Ok(response)
     }
 
     fn dispatch(&self, req: &Request, token: StopFlag, reserve: &dyn Fn(&Receipt) -> Result<()>, review: Option<&str>) -> Response {
@@ -296,7 +316,15 @@ impl Client {
             response.revision = live.expected.clone();
             if (req.operation.writes()
                 || req.base.is_some()
-                || matches!(req.operation, Operation::Preview { draft: Some(_), .. } | Operation::PlanLayer { .. } | Operation::ReadEffective { .. } | Operation::InspectSource { .. }))
+                || matches!(
+                    req.operation,
+                    Operation::UpdateInfo { .. }
+                        | Operation::UpdatePlan { .. }
+                        | Operation::Preview { draft: Some(_), .. }
+                        | Operation::PlanLayer { .. }
+                        | Operation::ReadEffective { .. }
+                        | Operation::InspectSource { .. }
+                ))
                 && req.base != live.expected
             {
                 code = "conflict";
@@ -315,7 +343,16 @@ impl Client {
             };
             match &req.operation {
                 Operation::Requests => crate::requests::pending(&self.registry, app),
+                Operation::UpdateInfo { request, path } => {
+                    code = "rejected";
+                    crate::update::info(&trial, &live, request, path.as_deref())
+                }
+                Operation::UpdatePlan { request, choices, edits, summary, submit } => {
+                    code = "rejected";
+                    crate::update::plan(&trial, &live, request, choices, edits, summary.as_deref(), *submit)
+                }
                 Operation::Reply { request, draft } => {
+                    ensure!(!request.starts_with("update-"), "Use update_plan to answer an App Update request.");
                     let base = req.base.as_deref().context("Send the active revision in base.")?;
                     code = "rejected";
                     let (candidate, _, checked) = self.inspect_saved(&live, draft, &trial)?;
@@ -419,6 +456,7 @@ impl Client {
                 _ => {
                     let view = Inspection::new(&self.registry, app, &live)?;
                     match &req.operation {
+                        Operation::Outline { query } => view.outline(query),
                         Operation::Discover => Ok(self.catalog.describe(view.discover(&self.registry, &self.catalog)?)),
                         Operation::Locate { control } => view.locate(&self.root, req.window.as_deref(), control),
                         Operation::Rule { rule } => view.rule(&self.registry, &self.catalog, rule),

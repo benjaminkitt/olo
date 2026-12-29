@@ -1,0 +1,12 @@
+{
+  "drawing.name": "图形",
+  "snap.label": "吸附到网格",
+  "tool.name": "绘图工具",
+  "tool.options.0": "选择",
+  "tool.options.1": "矩形",
+  "tool.options.2": "椭圆",
+  "tool.options.3": "菱形",
+  "tool.options.4": "直线",
+  "tool.options.5": "箭头",
+  "tool.options.6": "文本"
+}

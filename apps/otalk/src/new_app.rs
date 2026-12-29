@@ -316,6 +316,7 @@ fn check(package: &Package, cancel: &StopFlag) -> Result<Checked> {
     ensure!(checks.passed(), "Add an executable example to checks.otalk.");
     let preview = otalk_check::preview_with(program.clone(), &fixture, &[], &dependencies, cancel.clone())?;
     ensure!(!preview.view.nodes.is_empty(), "Give the app a visible first screen.");
+    otalk_kit::Desktop::validate_model_preview(&program, &preview.view)?;
     running(cancel)?;
     Ok(Checked { program, fixture, access, checks, preview })
 }
@@ -631,6 +632,43 @@ mod tests {
         let text = fs::read_to_string(&path)?;
         ensure!(text.contains(old), "Missing starter text.");
         Ok(fs::write(&path, text.replace(old, new))?)
+    }
+
+    #[test]
+    fn a_new_app_checks_opening_parts_and_the_mode_after_a_saved_click() -> Result<()> {
+        let (_home, _owner, stage, editor) = setup()?;
+        let source = stage.root.join("source");
+        fs::write(
+            source.join("app.otalk"),
+            r#"app Booklets {
+            state display = "specimen"
+            view for line countUp {
+                Panel {
+                    Toolbar { Button("Families", id:"choose", press:()=>display="families") }
+                    DocumentModel(mode:display, provider:"fontbook", id:"book", grow:1, change:next=>display=next) {
+                        FontProof()
+                    }
+                }
+            }
+        }"#,
+        )?;
+        fs::write(
+            source.join("checks.otalk"),
+            r#"check countUp "Display the font" {
+            click("choose")
+            expect screen.has("book")
+        }"#,
+        )?;
+        assert!(preview(&editor, &stage.id).unwrap_err().to_string().contains("specimen"));
+        update(&stage, "app.otalk", "mode:display", "mode:\"families\"")?;
+        assert!(submit(&editor, &stage.id).unwrap_err().to_string().contains("specimen"));
+        update(&stage, "app.otalk", "families", "glyphs")?;
+        update(&stage, "app.otalk", "FontProof()", "BitmapSurface()")?;
+        assert!(submit(&editor, &stage.id).is_err());
+        assert!(!stage.submission().exists());
+        update(&stage, "app.otalk", "BitmapSurface()", "FontProof()")?;
+        assert_eq!(submit(&editor, &stage.id)?["submitted"], true);
+        Ok(())
     }
 
     #[test]

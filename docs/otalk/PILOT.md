@@ -211,9 +211,12 @@ reopens the calculator. If you already have a demo profile, skip
   The default port is 3389. For another port, use `desk.example:3390`
   or `[2001:db8::1]:3390`. On an Olo host, use the password and
   certificate fingerprint in **Preferences ▸ Remote Desktop**.
-  Check all the fingerprint groups before choosing **Connect Once**.
-  Each connection needs a fresh confirmation. The app never saves the
-  password. Choose **Actual pixels** to pan with the scroll bars, or
+  Check all the fingerprint groups before choosing **Connect Once**
+  or **View Once**. To remember this computer, choose **Always Allow…**
+  and confirm the address, port, fingerprint and mode. If one changes,
+  check again. You still enter the password each time. Revoking that
+  choice disconnects any session using it.
+  Choose **Actual pixels** to pan with the scroll bars, or
   **Fit to window** to see the whole screen. The wheel scrolls on the
   remote computer. **Disconnect** returns you to the sign-in form.
 
@@ -222,9 +225,9 @@ pictures. The script sees changes such as the current view mode or
 monitoring page. A private window, safe start or isolated preview
 doesn’t mount these desktop components.
 
-Run `bin/otalk guide layout` for working examples of the controls these
-apps use. A new version of the pilot leaves the installed source in
-existing profiles alone. Use a fresh profile to see the new layouts.
+Use `bin/otalk guide models` for examples and `bin/otalk guide layers`
+to add a switch to Activity. To keep your existing profile, see
+[Bring in a new version](#bring-in-a-new-version-of-an-app).
 
 ## Open and edit files
 
@@ -245,37 +248,217 @@ to add Tables to Deskbar and Tracker’s **Open With** choices. This
 keeps the current default app for CSV files. Use `unregister tables`
 with the same profile to remove the launcher.
 
-* **Draw** (`draw`) draws rectangles, ellipses, diamonds, lines, arrows
-  and text. Drag an arrow from one shape to another, then move a shape
-  with **Select**. The arrow stays attached. Save the editable drawing
-  as `.olodraw`. Export SVG to share the picture.
-* **Sound Recorder** (`recorder`) records from the default microphone.
-  **Play** previews a selection. **Trim** keeps the selected sound.
-  Undo a trim before saving if you need the ends back. The editor opens
-  mono and stereo WAV files and holds up to 256 MiB of audio. Recording
-  uses 48 kHz mono. Test desktops leave the microphone off.
-* **Tables** (`tables`) keeps formulas in the CSV file. Type
-  `=SUM(B2:D2)` in E2, then fill down to total more rows. Switch
-  between **Values** and **Formulas** to check the references. A sheet
-  holds up to 524,288 fields and 8 MiB of CSV text.
-* **Compare** (`compare`) shows changed lines side by side. Choose
-  **Folders** to compare a directory tree by content. Select a changed
-  file and choose **Inspect**. **Images** can show pixel differences.
-  Compare leaves both originals untouched.
-* **Databases** (`databases`) opens SQLite files. Use **Browse** to
-  add, edit or delete rows. Review changes before you apply them.
-  **Schema** shows definitions. **Query** runs a single read-only
-  `SELECT` or `WITH` statement. Views and tables with triggers are
-  read-only in the editor.
-* **Font Book** (`fontbook`) previews a font file before you install
-  it. Type a sample, inspect the glyphs and check the font information.
-  Font Book can remove and restore fonts it installed for you.
-  It leaves system fonts alone.
-* **Paint** (`paint`) creates layered bitmaps and opens still PNGs.
-  Name, reorder and hide layers or adjust their opacity. Save as
-  `.olopaint` to keep layers. Export PNG for a single flattened image.
-  Paint accepts up to 16 layers, 4,096 pixels per side and 32 MiB of
-  layer pixels in total.
+Use the **View** menu to show an inspector or hide it while you
+work. Open another tab to keep two documents in one window. A private
+recovery copy can bring unsaved work back after an interruption.
+Check the recovered copy before choosing a destination.
+
+### Draw (`draw`)
+
+Choose **Tools ▸ Rectangle** and drag to draw a step. Press **F2** to
+label it “Record”, then choose **Apply**. Add a **Diamond** and label
+it “Ready?”. Choose **View ▸ Diagram tools** and drag from the rectangle
+to the diamond. Draw switches to **Connector** and turns on grid snapping
+and smart guides. Press **V** for **Select** and move the diamond. The
+line bends to follow it. Open **View ▸ History** to return to an earlier
+step.
+
+**File ▸ Save** keeps every page, layer and connection editable in
+`.olodraw`. Draw accepts files up to 32 MiB and drawings with up to
+64 pages and 768 objects per page. Large images and complex paths can
+reach the drawing’s memory limit sooner. **Export SVG…** and **Export
+PNG…** write the current page. PNG is limited to 24 million pixels.
+**Export PDF…** includes every page. Hidden layers stay out of exports.
+
+**Edit ▸ Paste** turns a Font Book specimen into an editable label. Choose
+**Paste as Image** to keep the exact appearance of an uninstalled font,
+custom variation axes or OpenType alternates.
+
+To put connectors first, extend `palette-tools` in a personal layer.
+The sample `layers/draw-diagrams.otalk` also moves the inspector to
+the right when you choose **View ▸ Diagram tools**.
+
+### Sound Recorder (`recorder`)
+
+To edit an interview, open **Input** and click **Refresh Inputs**. Choose a
+microphone, a desktop output or a playing application under **Recording
+source**. **Headphone monitoring** works with a microphone and a private
+output such as a headset. If an app stops playing and its stream
+disappears, refresh the inputs and select it again.
+
+Click **Record**. If the meter shows **Clip**, lower **Input gain** and
+click **Clear Clipping**. **Pause** and **Resume** skip a break. **Stop**
+adds the take as a track. Each take can hold 256 MiB. Recording is disabled
+on test desktops.
+
+Drag across a passage and press Space to hear it. Use **Edit ▸ Trim to
+Selection** to keep that passage. To add another voice, click where it
+should start and choose **File ▸ Add Audio Track…**. Balance the tracks in
+**Mixer**.
+
+**File ▸ Save** keeps the takes, edits and history in an `.olorec` project.
+**File ▸ Export Audio…** writes the mix as WAV, FLAC, MP3, Ogg, AAC or M4A.
+Choose **Selection only** for an excerpt. M4A preserves the exact length.
+Raw AAC adds encoder padding. Compressed formats need libsndfile or
+libfdk-aac.
+
+**Sound ▸ Transcribe…** needs a local Whisper GGML model and audio at 8 kHz
+or higher. Pick the model for each job. Click a phrase in **Transcript** to
+jump to it.
+
+The Dialogue editor layer replaces `effect-settings` to set **Presets ▸
+Speech** gain to −3 dB. It calls `standardSettings` for other presets.
+
+### Tables (`tables`)
+
+Track three print orders. Paste this table into A1.
+
+```text
+Print	Sold	Price	Sales
+Ferry	8	12
+Bay	5	16
+Hill	3	20
+```
+
+Enter `=B2*C2` in D2. Type `D2:D4` in the address box, press Enter,
+then choose **Sheet ▸ Fill Down**. Enter `=SUM(D2:D4)` in D5.
+The total should be 236. Switch to **Formulas** to check that D4
+uses B4 and C4.
+
+Select A1:B4 and choose **Data ▸ Charts…**. Pick **Bar**, leave
+**Header row** checked and click **Add Chart**. With A1:B4 selected,
+open **Data ▸ Sort and Filter…**, enter `B` in **Column** and `>=5`
+in **Filter**, then click **Apply**. Reopen **Charts** to see Ferry
+and Bay. The SUM in D5 still includes Hill. **Data ▸ Clear Filter**
+brings it back.
+
+Save as `.olotables` to keep sheets, charts, rules, pivot settings
+and print layout. Open XLSX and ODS files with **File ▸ Open…**.
+Use **File ▸ Export** for a copy and check any compatibility warning.
+CSV keeps one sheet’s entries, including formulas, without formatting.
+Each sheet supports 65,536 rows, 1,024 columns and 524,288 fields.
+
+For an OTalk example, `tables-analysis.otalk` replaces `formula-line`
+to put Average or Count before the formula bar.
+
+### Compare (`compare`)
+
+Choose **Files**, **Folders** or **Images**, then **Choose Left…** and
+**Choose Right…** from **File**.
+
+**Files.** Use **View ▸ Edit Both Sides** to type or **Merge ▸ Copy Change
+to Right** to copy the selected change. **Save Left** and **Save Right**
+write each side separately. Compare edits UTF-8 files up to 8 MiB,
+100,000 lines and 16 KiB per line. Larger files and binary files open in a hex and ASCII view.
+
+For a three-way merge, choose **Merge ▸ Choose Common Ancestor…**.
+Compare combines independent edits. Choose **Left**, **Right**, **Both**
+or **Base** for each conflict, then **Save Result…** to a separate file.
+
+**File ▸ Compare Git Revisions…** compares branches or commits for one
+file. Leave a revision blank for the working tree. Historical versions
+are read-only.
+
+**Images.** Drag the **Reveal** slider or try **Overlay** and **Blink**.
+In **Difference**, white marks changed pixels. Open **View ▸ Inspector**
+to adjust the threshold and inspect pixel values.
+
+**Folders.** Choose **Synchronize ▸ Preview Left to Right…** to review
+each copy. Compare skips links and never deletes destination-only files.
+Stopping leaves completed copies in place.
+
+Confirm writes with **Apply…** and **Apply Changes**. Compare keeps a
+backup beside each file it replaces. **File ▸ Save Comparison…** saves
+paths and settings in an `.olocompare` file. Reopen it with
+**Open Comparison…**.
+
+The `compare-focus` layer replaces `comparison-layout` to move navigation
+above the comparison.
+
+### Databases (`databases`)
+
+Open a SQLite file and choose **Query**. For a table named `orders`,
+try `SELECT count(*) FROM orders`. **SQL ▸ Run Query** runs the
+selection or the whole editor. Use one statement up to 32 KiB.
+**SQL ▸ Show Query Plan** shows SQLite scans and index lookups.
+
+Choose **Transaction ▸ Begin Transaction** before editing several
+rows in **Browse**. Choose **Review Changes…**, then **Commit…** or
+**Roll Back…**. Saving a row form outside a transaction writes
+immediately. Inline edits, pasted rows and SQL writes always wait for
+a commit. Views and tables with triggers are read-only in the grid.
+Edits allow 4 KiB per value and 8 KiB per row.
+
+Under **Database**, choose **Back Up Database…**, then **Compare
+Schemas…**. Pick the SQLite file with the schema you want. Review
+any dropped tables or columns. **Save Migration…** writes a SQL script
+for the open database and leaves both files unchanged. Test the script
+on a copy.
+
+Choose **File ▸ Connect to Server…**. Select PostgreSQL (port 5432)
+or MySQL (3306). Enter the server, port, database, username and password.
+Both require a trusted TLS certificate matching the server name.
+Use a read-only account.
+PostgreSQL lists tables and views across user schemas. MySQL lists them
+in the selected database. Both accept a single read-only `SELECT` or
+`WITH` query with limited functions. **File ▸ Disconnect** releases
+the connection details.
+
+To put results above the SQL editor, change `databaseQuery` in
+`app.otalk` or try the **Data review** layer.
+
+### Font Book (`fontbook`)
+
+Choose **File ▸ Open…** to preview a font without installing it. In
+**Specimen**, type a heading or paragraph. Choose **Font ▸ Typography**
+to adjust a variable font’s weight, width or optical size. The sliders
+and OpenType options depend on the face. Try **Interface** to see the
+type in menus and controls.
+
+Choose **Font ▸ Pin Face**, select another family and open **Compare**
+to read the same text in both. You can pin up to three faces. **Pair**
+uses the first pin for body text. In **Glyphs**, search for a character,
+its name or a code such as `U+00E9`. Click a glyph to copy it.
+
+In **Font ▸ Collections**, enter a name and choose **Add to Collection**
+or **Add Tag**. Use **Font ▸ Filters** to find those families again.
+Choose **File ▸ Print…** or **File ▸ Export PDF…** to share a proof.
+**Glyphs** and **Font Info** print the specimen.
+
+**File ▸ Activate for This Session…** makes a temporary copy for
+Font Book and Paint. **Install Font…** copies fonts into your account
+after confirmation. Font Book removes only copies it manages. Select
+**Removed** to restore one.
+
+The `font-proofs` layer adds **Compare Languages** to **Library** at
+the `font-commands` anchor. Choose **Use Sample** to keep the text.
+
+### Paint (`paint`)
+
+Start a moon icon with **File ▸ New Canvas ▸ 64 × 64 px**.
+Use **Fill** for a dark blue sky. Choose **Layers ▸ Add Layer**.
+Set **Brush** to **49 px** and paint a yellow patch in the middle.
+In **View ▸ Tool Options**, adjust hardness, spacing, opacity and
+smoothing or toggle tablet pressure. Return to **View ▸ Layers**.
+
+Drag **Ellipse** to select a circle inside the patch. Choose
+**Layers ▸ Layer Mask ▸ Add Mask**. The mask hides everything
+outside the circle on this layer. Choose **Brush** again.
+With **Edit Mask** checked, paint black over one side to make a crescent.
+Paint white to reveal the yellow. Clear **Edit Mask** to paint on
+the layer.
+
+**Image ▸ Pixel Art** zooms to 1600%, shows the grid, selects the
+one-pixel pencil and sets nearest-neighbor resizing.
+
+**File ▸ Save** keeps layers, masks and editable text in `.olopaint`.
+**File ▸ Export Image…** combines visible layers. Paint opens and exports
+PNG, JPEG, WebP, TIFF, BMP and GIF. It opens files up to 48 MiB.
+The limit is 4,096 pixels per side. Up to 16 layers and their masks
+share 32 MiB of pixels, counted in 64 × 64 tiles.
+
+The **Ink and wash** OTalk layer extends `brush-plan`. Its **Broad wash**
+preset selects a 49 px airbrush.
 
 ## Try Olo Rex Client in OTalk
 
@@ -300,6 +483,18 @@ Keep the profile. Use these commands on subsequent launches.
 "$host" --profile "$profile" open rex "$HOME"
 "$host" --profile "$profile" open rex --quick-terminal
 ```
+
+Select a session and choose **View ▸ Session Color…**. Pick a color
+and choose **Done**. Switch sessions and back to check the menu
+highlight and active border. **Reset** returns only this session to
+the desktop colors. For a personal preset, ask for a change to
+`session-swatches`. The `session-window-style` view chooses which
+parts of the window use the color.
+
+Choose **Hosts ▸ Add Host…** to add another computer. Select a remote
+host before choosing **Hosts ▸ Set Up This Host’s Account…**.
+**View ▸ Host Tools** opens the tools in this OTalk profile. The
+separate Rex client can stay closed.
 
 **Get Started** walks through appearance, agent integration, importing
 settings and pairing. Close saves your place. Next never grants access,
@@ -403,6 +598,74 @@ To change how the workspace opens, right-click the title tab and choose
 selected when I open a new window.” The change lives in a personal
 layer. The host keeps control of terminal input and permission prompts.
 The separate native Olo Rex Client remains available.
+
+## Bring in a new version of an app
+
+When you upgrade Olo, your OTalk apps keep using their installed
+versions. If Olo recognizes the original package and includes a newer
+one, open the app and choose **Review Update…**. **Later** dismisses
+the offer for this version. To return to it, right-click the title
+tab or the app in Deskbar and choose **Change App ▸ Review Update…**.
+
+If your changes fit the new version, choose **Compare** to see both
+versions with example data. Choose **Update…** and confirm to change
+all open windows. **Cancel** leaves them as they are.
+
+If your changes conflict, choose **Ask an Agent…**. Pick an agent or
+resume its terminal. The agent can see the previous release, your
+source edits and Olo’s update. It asks about the features you use.
+For instance, you might ask it to keep Network first in Activity or
+use the new order and keep your other settings. Tell it which changes
+to adapt or leave out. It can check a proposal without reading your
+documents or updating the app.
+
+The review shows the agent’s summary when the checks pass. Choose
+**Compare** to try the result with example data, **Ask for a Revision…**
+to request another change or **Update…** to accept. You can choose
+**Later** and reopen the review to find the same request or proposal.
+**Cancel Request** stops a pending request from accepting a reply.
+If Olo reloads while you write a revision request, the review returns
+with your instructions. You still decide when to send them.
+The update grants no new permissions. Check the service and window
+before allowing any new access.
+
+**Show Code** opens the source and advanced choices. Choose **Show
+All** for the surrounding lines. **Try Layer** checks a layer against
+the new version. **Turn Off** preserves its source and settings and
+disables layers that need it. **Keep Mine**, **Use Update** and **Edit…**
+let you resolve a source conflict yourself. **Hide Code** returns to the
+summary.
+
+To go back, choose **Change App ▸ App Versions…** and **Restore…**.
+This restores the source and layers from immediately before the update.
+Later source edits remain in the history. Restoring the app leaves
+your saved documents in place. Use the document's own Undo or backup
+to reverse a document edit.
+
+## Work with an open document
+
+An agent can propose an app change without reading your document.
+To work with the document itself, use the installed editor and name
+its profile. For instance, ask Tables for the current selection.
+
+```sh
+printf '%s\n' '{"action":"inspect"}' |
+    bin/otalk --profile "$profiles/otalk-demo-tables" document tables
+```
+
+The editor asks the first time a client wants to read a document
+or perform a particular kind of edit. You can allow one request,
+choose **Always Allow** or cancel. A remembered decision applies to
+**any local client running under your account** and every document
+in this app, including documents you open later. Allowing reads
+leaves edits up to you. Each kind of edit has its own permission.
+
+Declining returns no document data. If several windows can answer, repeat with
+`--window ID` using the intended numeric ID. An edit uses the revision
+from the inspection. Moving to another cell, another tab or another
+window can make the request stale. Inspect again before editing.
+An approved edit participates in the document's Undo history.
+Keep each request within 64 KiB. Inspect only the part you need.
 
 ## Update an older sample profile
 
@@ -672,6 +935,27 @@ with dependencies. No writes or new grants leave the preview.
 
 ## Access and privacy
 
+Choose **Always Allow** to remember the permission in the question.
+It applies to all instances of that kind in this app and profile,
+including windows you open later. For example, allowing Tables
+controls in Listening Log covers every sheet in Listening Log.
+A second app needs its own permission. An agent reading a document
+also needs [separate permission](#work-with-an-open-document).
+
+To change your mind, right-click the window's title tab and choose
+**Change App ▸ Review Access…**. In a game, start with **Change Game**.
+Select the item under **Always allowed**, choose **Revoke Access…**
+and confirm **Revoke**. The change reaches all open windows. An editor
+can hide unsaved work until you allow its controls again. To review
+a record request, use **App permissions** in the same window. The
+picker marks each record operation you always allow. Choose
+**Revoke…** beside that heading to change one of those decisions.
+
+Activity asks separately about live monitoring and readings for a
+script. If you always allow screenshot previews, opening the app can
+take a new screenshot. Choosing where to save it, starting a recording
+and granting wider system access remain separate decisions.
+
 `otalk --profile "$profile" access billing` lists the operations and fields
 requested by Billing. To review the first request for one hour, run
 `otalk --profile "$profile" review billing 1 1h`. A protected window asks
@@ -719,7 +1003,9 @@ conflicts by key with `"take"`, `"skip"` or `{"merge":"replacement text"}`.
 Use `compare-update FILE` to inspect a proposed release. You can pass
 the same choices to both `compare-update` and `update`, for example
 `'{"disable/short-dates":"take"}'` when the comparison reports that
-specific conflict. To check dependencies before changing layers, run
+specific conflict. Use `'{"test/short-dates":"take"}'` to try the
+existing layer with the incoming version instead. Review the checks
+and the resulting source. To check dependencies before changing layers, run
 `plan-layer hours '{"edit":"toggle","layer":"weekly-totals","enabled":false}'`.
 
 For a direct transfer, each participant creates a public card with
@@ -769,8 +1055,9 @@ arguments from `after_checking`. This clears the receipt. It cannot
 undo the action.
 
 `disable APP` stops new launches. `plan-removal APP` lists dependants
-and exports. `remove APP` unregisters the app and keeps its source
-history and data. Reinstall the same package to recover them.
+and exports. Close all windows of the app before running `remove APP`.
+It unregisters the app and clears its remembered permissions. Reinstall
+the same package to recover its source history and data.
 
 ## Recovery limits
 

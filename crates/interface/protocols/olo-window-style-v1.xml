@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="olo_window_style_v1">
+  <copyright>
+    Copyright (c) 2026 the authors of Olo. MIT License (the LICENSE file
+    at the root of Olo's repository).
+  </copyright>
+
+  <interface name="olo_window_style_v1" version="1">
+    <description summary="an accent on the active window's frame">
+      A direct Olo client can choose an accent for each of its own
+      xdg_toplevel surfaces. The compositor draws it while that window
+      is active. The choice belongs to the toplevel and goes away with
+      it. Other surface roles are ignored. Requests take effect without
+      a surface commit.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="release this binding">
+        Existing windows keep their choices.
+      </description>
+    </request>
+
+    <request name="set_active_border">
+      <description summary="choose the focused frame's accent">
+        The low 24 bits are the sRGB colour 0xRRGGBB. The high byte
+        is ignored. The server retains control of the tab, title,
+        buttons, focus state and drag targets.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="rgb" type="uint" summary="opaque sRGB colour"/>
+    </request>
+
+    <request name="reset_active_border">
+      <description summary="use the current theme's frame again"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+</protocol>

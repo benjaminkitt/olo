@@ -88,6 +88,7 @@ pub struct ToolBar {
     tools: Vec<Tool>,
     /// The window's menus' commands by name (what each tool is now).
     actions: HashMap<SharedString, Action>,
+    dynamic: bool,
     vertical: bool,
     /// Under a list, at its foot: no edge of its own ([`Self::at_foot`]).
     foot: bool,
@@ -119,6 +120,7 @@ impl ToolBar {
             name: crate::words::of(name),
             tools: Vec::new(),
             actions: HashMap::new(),
+            dynamic: false,
             vertical: false,
             foot: false,
             length: None,
@@ -126,6 +128,13 @@ impl ToolBar {
             on_command: Rc::new(on_command),
             placed: Default::default(),
         }
+    }
+
+    /// A document can switch from text to an image before its OTalk
+    /// toolbar updates. Offer only commands the current menus recognize.
+    pub(crate) fn dynamic_commands(mut self) -> Self {
+        self.dynamic = true;
+        self
     }
 
     /// What its tools are now: the window's menus (the ones its menu bar
@@ -161,10 +170,29 @@ impl ToolBar {
             walk(m, true, &wanted, &mut found);
         }
         let mut own = [Menu::new(SharedString::default())];
+        if let Some(owner) = menu::command_profile(menus) {
+            own[0].set_command_profile(owner);
+        }
         own[0].items = found.into_iter().map(MenuItem::Action).collect();
         menu::resolve(&mut own, false);
         let [own] = own;
         self.actions = own.items.into_iter().filter_map(|i| if let MenuItem::Action(a) = i { Some((a.command.clone(), a)) } else { None }).collect();
+        if self.dynamic && self.actions.len() != wanted.len() {
+            drop(wanted);
+            let mut gap = true;
+            self.tools.retain(|tool| match tool {
+                Tool::Command { command, .. } if !self.actions.contains_key(command.as_ref()) => false,
+                Tool::Separator | Tool::Space => !std::mem::replace(&mut gap, true),
+                _ => {
+                    gap = false;
+                    true
+                }
+            });
+            while matches!(self.tools.last(), Some(Tool::Space | Tool::Separator)) {
+                self.tools.pop();
+            }
+            self.placed = Default::default();
+        }
         self
     }
 
@@ -286,6 +314,21 @@ impl ToolBar {
         }
     }
 
+    /// A flexible space uses spare room. When it collapses, only the
+    /// normal gap between the two neighbouring tools remains.
+    fn packed(&self, row: &[usize]) -> (f32, usize) {
+        let mut spaces = 0;
+        let mut length = 0.;
+        for &i in row {
+            if matches!(self.tools[i], Tool::Space) {
+                spaces += 1;
+            } else {
+                length += self.tools[i].length();
+            }
+        }
+        (length + GAP * row.len().saturating_sub(spaces + 1) as f32, spaces)
+    }
+
     /// Its tools in rows at `length`: groups (between separators) kept
     /// whole on a row while one fits, each row's separator at its end
     /// dropped, and what doesn't fit in the rows allowed in the » menu.
@@ -299,10 +342,7 @@ impl ToolBar {
                 groups.last_mut().unwrap().push(i);
             }
         }
-        let width = |tools: &[usize]| -> f32 {
-            let real: Vec<f32> = tools.iter().map(|&i| self.tools[i].length()).collect();
-            real.iter().sum::<f32>() + GAP * real.len().saturating_sub(1) as f32
-        };
+        let width = |tools: &[usize]| self.packed(tools).0;
         let separator = |i: &usize| matches!(self.tools[*i], Tool::Separator);
         let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
         let mut more = Vec::new();
@@ -343,13 +383,16 @@ impl ToolBar {
             while !last.is_empty() && width(last) + GAP + MORE > room {
                 more.insert(0, last.pop().unwrap());
             }
-            while last.last().is_some_and(|&i| matches!(self.tools[i], Tool::Separator)) {
+            while last.last().is_some_and(|&i| matches!(self.tools[i], Tool::Separator | Tool::Space)) {
                 last.pop();
             }
         }
         // (Its groups apart in the menu too.)
         more.retain(|&i| !matches!(self.tools[i], Tool::Space));
         rows.retain(|r| !r.is_empty());
+        if rows.is_empty() && !more.is_empty() {
+            rows.push(Vec::new());
+        }
         Placed { rows, more }
     }
 
@@ -414,13 +457,24 @@ impl IntoElement for ToolBar {
             // (Spaced by the bar, not the window's room between controls.)
             let spaced = canvas(|g, b| crate::review::own_grid(g, b)).paint_key(0).absolute().inset_0();
             line = line.relative().gap(px(GAP)).child(spaced);
+            let overflow = k == last && more.is_some();
+            let (packed, spaces) = self.packed(row);
+            let spare = length - 2.0 * m::TIGHT - packed - if overflow { MORE + GAP } else { 0.0 };
+            // Keep an end group separate by at least one tool. A short
+            // spacer would give its neighbours a second, uneven gap.
+            let stretch = spare >= TOOL * spaces.max(1) as f32;
             for &i in row {
-                line = line.child(self.tool(i, vertical));
+                if stretch || !matches!(self.tools[i], Tool::Space) {
+                    line = line.child(self.tool(i, vertical));
+                }
             }
             if k == last
                 && let Some(menu) = more.clone()
             {
-                line = line.child(div().flex_1()).child(more_button(&self.id, menu, vertical, self.on_command.clone()));
+                if stretch && spaces == 0 {
+                    line = line.child(div().flex_1());
+                }
+                line = line.child(more_button(&self.id, menu, vertical, self.on_command.clone()));
             }
             lines.push(line);
         }
@@ -640,6 +694,47 @@ mod tests {
     }
 
     #[test]
+    fn a_tight_row_keeps_even_gaps_and_an_accessible_overflow_menu() {
+        use crate::{
+            Cx, View, WindowOptions,
+            lint::{self, drawn},
+        };
+
+        struct Row(f32, bool);
+        impl View for Row {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let menu = Menu::new("File").item("New", "new").item("Open", "open").item("Save", "save").item("Print", "print");
+                let bar = ToolBar::new("files", "File", |_, _| {}).command("new", "document").command("open", "folder-open");
+                let bar = if self.1 { bar.space() } else { bar };
+                div().w(px(self.0)).child(bar.command("save", "save-document").command("print", "printer").length(self.0).menus(&[menu]))
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(WindowOptions::new("Tools", 320., 120.), |_| Row(106., false));
+        lint::on(&window, |cx| cx.set_headless_scale(1.75));
+        lint::until_drawn(&window, "fractional toolbar scale", |_, cx| cx.scale_factor() == 1.75);
+        for (width, space, count) in [(106., false, 4), (106., true, 4), (110., true, 4), (44., false, 1)] {
+            window.update(move |row, cx| {
+                *row = Row(width, space);
+                cx.invalidate();
+            });
+            let buttons = drawn(&window, |cx| crate::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "Button").collect::<Vec<_>>());
+            assert_eq!(buttons.len(), count);
+            let more = buttons.last().unwrap();
+            assert_eq!(more.name.as_deref(), Some("More Tools"));
+            assert!(more.clickable && more.x + more.width <= width - m::TIGHT + 1.);
+            for pair in buttons.windows(2) {
+                let gap = pair[1].x - pair[0].x - pair[0].width;
+                assert!((gap - GAP).abs() <= 1.0 / 1.75 + 0.01, "{width} pt row has a {gap} pt gap");
+            }
+        }
+        window.close();
+    }
+
+    #[test]
     fn a_tool_is_what_its_menu_says() {
         let menus = [Menu::new("Font").item("Bold", "bold").key("b").checked(true).item("Open…", "open").enabled(false)];
         let b = ToolBar::new("t", "Tools", |_, _| {}).toggle("bold", "format-bold").command("open", "folder-open").menus(&menus);
@@ -648,6 +743,44 @@ mod tests {
         assert!(bold.keys.is_some(), "its keys, as the menu bar shows them");
         assert!(!b.actions["open"].enabled);
         assert_eq!(b.actions.len(), 2, "its own commands, and only those");
+    }
+
+    #[test]
+    fn a_hosted_tool_shows_the_remapped_shortcut_in_more_tools() {
+        use crate::{Cx, View, WindowOptions, lint};
+        use olo_kit_base::keys;
+
+        if lint::own_program("widgets::toolbar::tests::a_hosted_tool_shows_the_remapped_shortcut_in_more_tools").is_some() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        keys::set_app_id("personal.desk");
+        keys::use_command_profile("olo.otalk");
+        let mut profile = olo_protocol::KeyboardProfile::default();
+        profile.shortcuts.insert("font-book.font-favorite".into(), vec!["Shift+Cmd+F9".into()]);
+        keys::set(&profile);
+
+        struct Desk;
+        impl View for Desk {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                div()
+            }
+        }
+
+        let window = crate::open_window(WindowOptions::new("Tools", 300., 120.), |_| Desk);
+        let (bar, more) = lint::drawn(&window, |cx| {
+            let font = Menu::new("Font").item("Add to Favorites", "font-favorite").key("d");
+            let mut menus = menu::with_command_profile(vec![font], "olo.font-book");
+            let tools = ToolBar::new("t", "Tools", |_, _| {}).command("font-favorite", "idea").menus(&menus);
+            let overflow = tools.more_menu(&[0])(cx);
+            menu::resolve(&mut menus, false);
+            (menus[0].entries("").entries[0].keys.clone(), overflow.entries("").entries[0].keys.clone())
+        });
+        window.close();
+        assert!(bar.as_deref().is_some_and(|keys| keys.contains("F9")));
+        assert_eq!(bar, more);
     }
 
     #[test]
@@ -660,7 +793,14 @@ mod tests {
         fn toolbar() -> ToolBar {
             let nested = Menu::new("Nested").item("Hidden Tool", "hidden-tool").item("Hidden Choice", "choice");
             let menus = [Menu::new("Edit").submenu(Menu::new("Unavailable").submenu(nested)).enabled(false), Menu::new("View").item("Visible Choice", "choice")];
-            ToolBar::new("tools", "Tools", |_, _| {}).command("hidden-tool", "document").command("choice", "document").menus(&menus)
+            ToolBar::new("tools", "Tools", |_, _| {})
+                .dynamic_commands()
+                .command("text-only", "text")
+                .separator()
+                .command("hidden-tool", "document")
+                .command("choice", "document")
+                .command("gone", "text")
+                .menus(&menus)
         }
 
         struct Tools;

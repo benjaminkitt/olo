@@ -154,9 +154,14 @@ pub fn show(st: &mut State, name: &str) -> Option<Page> {
 
 fn show_host(st: &mut State, name: &str) -> Option<Page> {
     let rest = name.strip_prefix("host:")?;
-    // Host Permissions appends its page name to the entire saved ID.
-    // Other host commands keep their original first separator.
-    let parts = rest.rsplit_once(':').filter(|(_, tab)| tab.trim().eq_ignore_ascii_case("permissions")).or_else(|| rest.split_once(':'));
+    // IDs may contain colons. Only the final, recognized section is a
+    // route. New launchers append “connection” when opening the host itself.
+    let parts = rest.rsplit_once(':').filter(|(_, tab)| {
+        let tab = tab.trim();
+        matches!(tab, "connection" | "settings" | "server" | "server-update" | "account" | "move" | "carry" | "backup-restore")
+            || tab.eq_ignore_ascii_case("permissions")
+            || olo_rex_panels::records::tab_named(tab).is_some()
+    });
     let (id, tab) = parts.map_or((rest, None), |(id, tab)| (id, Some(tab.trim())));
     st.connection_only = false;
     st.selected = if id.is_empty() || id == "local" { Selection::Local } else { Selection::Host(id.to_owned()) };
@@ -977,6 +982,23 @@ mod tests {
     }
 
     #[test]
+    fn scoped_host_tabs_preserve_the_complete_saved_id() {
+        use olo_rex_manage::{Profile, host_tab};
+        let mut state = State::default();
+        for host in ["team:west", "team:settings", "team:server-update", "team:account", "team:ports:permissions"] {
+            for (tab, expected) in [(None, 0), (Some("settings"), 0), (Some("permissions"), 1), (Some("files"), 4), (Some("backups"), 7)] {
+                let target = Profile::Otalk(0x987654321abcdef0);
+                let args = target.preferences_args("rex", Some(&host_tab(host, tab)));
+                let (profile, panel) = Profile::preferences_request(&args).unwrap();
+                assert_eq!(profile, target);
+                assert_eq!(show(&mut state, &panel[2]), Some(Page::Hosts));
+                assert_eq!(state.selected, Selection::Host(host.into()));
+                assert_eq!(state.detail, Some(expected));
+            }
+        }
+    }
+
+    #[test]
     fn a_host_asked_for_is_chosen_on_hosts() {
         let mut st = State::default();
         assert_eq!((show(&mut st, "host:far"), &st.selected), (Some(Page::Hosts), &Selection::Host("far".into())));
@@ -989,6 +1011,8 @@ mod tests {
             assert_eq!(st.selected, Selection::Host("far".into()));
         }
         assert_eq!((show(&mut st, "host:local"), &st.selected), (Some(Page::Hosts), &Selection::Local));
+        assert_eq!(show(&mut st, "host:local:settings"), Some(Page::Hosts));
+        assert_eq!((&st.selected, st.detail), (&Selection::Local, Some(0)));
         assert_eq!((show(&mut st, "Agents"), &st.selected), (None, &Selection::Local));
     }
 

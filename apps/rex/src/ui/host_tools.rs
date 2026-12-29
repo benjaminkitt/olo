@@ -37,6 +37,7 @@ impl Reported {
 enum Action {
     Command(&'static str),
     Preferences(&'static str, &'static str),
+    Account,
     Restart,
     Edit,
     Routes,
@@ -48,6 +49,9 @@ enum Action {
 }
 
 const TOOLS: &[(&str, &str, Action)] = &[
+    ("host-hosts", "Hosts and Ports…", Action::Preferences("rex", "hosts")),
+    ("host-remote-access", "Remote Access…", Action::Preferences("rex", "remote-access")),
+    ("host-account", "Set Up This Host’s Account…", Action::Account),
     ("host-switch", "Switch Hosts…", Action::Command("client.host.switch")),
     ("host-add", "Add Host…", Action::Command("client.host.add")),
     ("host-connect", "Connect to Host…", Action::Command("client.host.connect")),
@@ -171,7 +175,8 @@ impl Facts {
             return false;
         }
         match name {
-            "host-add" => true,
+            "host-add" | "host-hosts" | "host-remote-access" => true,
+            "host-account" => has("remote"),
             "host-switch" => has("multiple") && !has("pinned"),
             "host-connect" => has("remote") && (has("offline") || has("failed") || has("retry")),
             "host-disconnect" => has("remote") && !has("offline"),
@@ -251,6 +256,13 @@ impl RexWindow {
             return;
         }
         match action {
+            Action::Account => {
+                if let Some(hub) = app_hub()
+                    && super::far_host(&hub, &self.active_host)
+                {
+                    super::open_account(&hub, &self.active_host);
+                }
+            }
             Action::Command(command) => {
                 // Unknown names must not resolve to commands registered by a server.
                 if keymap::action_spec(command).is_some() {

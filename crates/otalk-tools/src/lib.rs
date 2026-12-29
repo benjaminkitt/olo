@@ -14,13 +14,14 @@ mod protocol;
 pub mod requests;
 mod reviews;
 mod trial;
+mod update;
 mod validation;
 
 use anyhow::{Result, ensure};
 use otalk_package::{Draft, Package, Registry};
 
 pub use client::Client;
-pub use protocol::{Edit, Event, Operation, Problem, Request, Response, ReviewKind, VERSION, schema};
+pub use protocol::{Edit, Event, Operation, Problem, Request, Response, ReviewKind, UpdateChoice, UpdateSide, VERSION, schema};
 pub use validation::{
     Measurements, Validation, activate, activate_measured, activate_reviewed, activate_watched, activate_watched_measured, compile, compile_with_imports, dependencies, interfaces, prepare_preview,
     prepare_trial, validate,
@@ -46,6 +47,11 @@ pub fn candidate(registry: &Registry, app: &str, draft_id: &str, base: &str) -> 
 
 pub fn guide(topic: &str) -> String {
     match topic {
+        "change" => include_str!("change.md").into(),
+        "update" => include_str!("update.md").into(),
+        "layers" => include_str!("layers.md").into(),
+        "documents" => include_str!("documents.md").into(),
+        "rex" => include_str!("rex.md").into(),
         "api" => serde_json::to_string_pretty(&schema()).expect("schema"),
         "start" | "" => include_str!("guide.md").into(),
         "language" => otalk_lang::guide::whole(),

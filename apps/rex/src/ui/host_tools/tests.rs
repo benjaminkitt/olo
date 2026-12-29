@@ -104,6 +104,11 @@ fn host_tools_never_accept_a_host_or_command_from_the_page() {
 
 #[test]
 fn permission_tools_have_fixed_targets_and_never_choose_another_host() {
+    assert!(Facts(vec!["remote", "ready"]).admits("host-account"));
+    assert!(Facts(vec!["remote", "offline"]).admits("host-account"));
+    assert!(!Facts(vec!["local", "ready"]).admits("host-account"));
+    assert!(!Facts(vec!["remote", "blocked"]).admits("host-account"));
+    assert!(named("host-account:other").is_none());
     assert!(Facts(vec!["local", "offline"]).admits("host-grants"));
     assert!(Facts(vec!["remote", "saved", "offline"]).admits("host-grants"));
     assert!(!Facts(vec!["remote", "ready"]).admits("host-grants"));

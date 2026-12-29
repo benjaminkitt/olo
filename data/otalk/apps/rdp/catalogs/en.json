@@ -1,14 +1,20 @@
 {
+  "bar-top.label": "Session Bar at Top",
   "display.name": "Remote desktop",
+  "resolution-label.content.case.0": "Next connection",
+  "resolution-label.content.case.1": "Resolution",
   "resolution.name": "Resolution",
   "resolution.options.0": "1280 × 800",
   "resolution.options.1": "1600 × 900",
   "resolution.options.2": "1920 × 1080",
-  "resolution-label.content.case.0": "Next connection",
-  "resolution-label.content.case.1": "Resolution",
   "scale.name": "Scale",
   "scale.options.0": "Fit to window",
   "scale.options.1": "Actual pixels",
+  "session-menu.label": "Session",
+  "show-size.label": "Show Desktop Size",
+  "show-tips.label": "Show Sign-in Tips",
   "size-label.content.case.0": "Next",
-  "size-label.content.case.1": "Size"
+  "size-label.content.case.1": "Size",
+  "view-only.label": "View Only",
+  "viewer-mode.label": "Compact Viewer"
 }

@@ -211,8 +211,8 @@ pub(crate) enum WindowEvent {
     /// right Ctrl (app_server's ⌘) was held as it was made, which by the
     /// time the looper takes it may no longer be so
     /// (`right_control_held`).
-    /// A Wayland key also carries its position and Alt composition choice.
-    Input(PlatformInput, u64, bool, Option<crate::platform::PhysicalKey>),
+    /// A Wayland event can carry a physical key or the pressure of a pen.
+    Input(PlatformInput, u64, bool, Option<crate::platform::InputDetail>),
     Ime(ImeInput),
     /// An offscreen window drew a frame, read back, or couldn't
     /// (`crate::WindowKind::Offscreen`).
@@ -581,11 +581,11 @@ impl Stage {
             let weak = weak.clone();
             move |options| weak.upgrade().is_some_and(|stage| stage.frame(options))
         }));
-        window.on_input_with_keycode(Box::new({
+        window.on_device_input(Box::new({
             let weak = weak.clone();
-            move |input, keycode| {
+            move |input, detail| {
                 if let Some(stage) = weak.upgrade() {
-                    stage.input(input, keycode)
+                    stage.input(input, detail)
                 }
             }
         }));
@@ -793,7 +793,7 @@ impl Stage {
         matters
     }
 
-    fn input(&self, input: PlatformInput, keycode: Option<crate::platform::PhysicalKey>) {
+    fn input(&self, input: PlatformInput, detail: Option<crate::platform::InputDetail>) {
         let id = self.id;
         // (This thread heard the keys: as they are now is as they were
         // when this was made.)
@@ -806,6 +806,13 @@ impl Stage {
                     *self.inside.borrow_mut() = None;
                 } else if !self.motion_matters(event.position, event.modifiers.control || event.modifiers.platform) {
                     self.pointer.set(event.position, self.sent.get());
+                    return;
+                }
+                // Paint needs the pressure and position of every point,
+                // including bends made while the looper drew a frame.
+                if matches!(detail, Some(crate::platform::InputDetail::Pen(_))) {
+                    self.pointer.set(event.position, self.sent.get() + 1);
+                    self.send_input(input, command, detail);
                     return;
                 }
                 // (Motion gathers on its way: the last of it has the
@@ -844,11 +851,11 @@ impl Stage {
                     self.send_input(PlatformInput::ScrollWheel(event), command, None);
                 }
             }
-            other => self.send_input(other, command, keycode),
+            other => self.send_input(other, command, detail),
         }
     }
 
-    fn send_input(&self, input: PlatformInput, command: bool, keycode: Option<crate::platform::PhysicalKey>) {
+    fn send_input(&self, input: PlatformInput, command: bool, detail: Option<crate::platform::InputDetail>) {
         use crate::FileDropEvent;
         self.break_motion();
         let number = self.input_sent();
@@ -864,7 +871,7 @@ impl Stage {
         if action || matches!(input, PlatformInput::ScrollWheel(_) | PlatformInput::Pinch(_)) {
             self.pace.targeted.store(number, Ordering::Release);
         }
-        self.link.send(WindowEvent::Input(input, number, command, keycode));
+        self.link.send(WindowEvent::Input(input, number, command, detail));
     }
 
     /// Offer a full turn to a row scroller or direct listener under the

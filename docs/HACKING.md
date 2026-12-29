@@ -1728,6 +1728,10 @@ the same selection and check that an edit still runs the affected tests.
   including new files in directories they enumerate.
 * For edits to OTalk app source, run [check-source](otalk/README.md#check-an-app-without-a-rust-build)
   with the current host. Check the rebuilt bundle before shipping it.
+  To check a standalone app with layers from disk, run
+  `jato dev run -p otalk-examples --example check_source -- data/otalk/apps/activity data/otalk/layers/activity-pulse.otalk`.
+  It checks the combined source, rules and examples without installing
+  the app. Use a packed layer when it includes assets.
 
 #### Finding the dev programs for tsession
 
@@ -1914,8 +1918,11 @@ The headless OTalk tests opt in on their own private desktop.
 
 With OTalk enabled, the desktop session and Armada both install
 the [otalk skill](../.claude/skills/otalk/SKILL.md).
-It covers creating an app, changing a running one and replying to an
-in-app request. A separately running agent uses the same host’s `client` command
+Rex copies the same file into each change request and New App staging
+folder. Update the source skill and the guides together. Verify the
+actual client prompts on disposable profiles. `guide change` includes
+a checked Rex example. `guide layers` starts with a remembered toggle.
+Use `outline` for edit points and `definition` for the whole target. A separately running agent uses the same host’s `client` command
 on the computer with the named profile.
 
 The [OTalk Rex client](otalk/rex/README.md) keeps the terminal surface
@@ -1932,9 +1939,11 @@ client quits after its drafts reach disk and reconnects to the same shell.
 The [Remote Desktop app](../data/otalk/apps/rdp/app.otalk) runs with
 `otalk --profile PATH demo rdp`. Use a fresh profile. The OTalk toolbar
 sets the resolution for the next connection and the scale of the current
-one. Its `RemoteDisplay` receives only connection phases. The installed
-base must match the embedded app before the host mounts the native view.
-Private windows and previews leave it out.
+one. A `DisplayModel` can combine `DisplayLogin`, `RemoteScreen` and
+`DisplayBar`. Only the connection phase returns to the script. A
+personal app must get approval for the service. A view-only connection
+remains view-only through every layout change until disconnect.
+Private windows and previews cannot start an RDP connection.
 
 To embed a remote screen in another kit window, create an
 `olo_remote_display::RemoteSurface` child, feed it top-down BGRA frames
@@ -1947,7 +1956,10 @@ Forward window deactivation to
 `release_input` too. Use `olo_remote_display::RemoteDisplay` for the
 whole connection form, certificate review and session. Dropping it
 cancels the worker, including a pending sign-in. A restored window has
-the computer and user name but needs a new password and approval.
+the computer and user name but needs a new password. A remembered
+certificate covers one address, port, fingerprint and input mode in
+the app that requested it. Check the dates on every connection.
+Revoking the choice disconnects sessions that rely on it.
 
 Run `jato dev test -p olo-remote-desktop otalk_checks_the_certificate`
 to exchange real RDP input and bitmaps over loopback. Run
@@ -1955,39 +1967,151 @@ to exchange real RDP input and bitmaps over loopback. Run
 with the [dev programs](#finding-the-dev-programs-for-tsession) to check
 the form on a private desktop. That check never submits the password.
 
-The [seven file apps](otalk/PILOT.md#open-and-edit-files) use the
-same kit views from Rust and OTalk. Each crate exports a `Workspace`
-that owns its document, worker jobs and file panels.
+### Compose a document window
 
-| Crate | OTalk control | Native work |
+The [seven file apps](otalk/PILOT.md#open-and-edit-files) put the
+window, tool choices, inspector sections, commands and presets in
+`app.otalk`. Each `DocumentModel` binds one service by provider and ID.
+The service keeps the document, its selection, Undo, any open files
+and jobs that use those files. Keep the ID when moving a surface to
+another pane. Give independent documents different IDs.
+
+| Provider | Some controls it supplies | Examples of work the service owns |
 | --- | --- | --- |
-| `olo-draw` | `VectorCanvas` | Shapes, connectors, labels and SVG export |
-| `olo-sound-recorder` | `WaveEditor` | Capture, playback, waveform selection and WAV editing |
-| `olo-tables` | `SheetEditor` | CSV, formulas and a grid with pinned headers |
-| `olo-compare` | `ComparisonView` | Read-only file, directory and pixel comparisons |
-| `olo-databases` | `DatabaseBrowser` | SQLite schema, queries and row transactions |
-| `olo-font-book` | `FontBrowser` | Font discovery, preview, installation and removal |
-| `olo-paint` | `PaintCanvas` | Tiled layer pixels, bitmap tools and PNG export |
+| `draw` | `VectorPage`, `VectorPalette`, `VectorInspector` | Curve editing, connector routing, SVG and PDF |
+| `recorder` | `AudioTransport`, `TrackTimeline`, `AudioInspector` | Audio streams, mixes, effects and transcription |
+| `tables` | `FormulaBar`, `SheetGrid`, `SheetTabs` | Recalculation, sorting, formatting and workbook files |
+| `compare` | `ComparisonSource`, `DiffLines`, `ComparedImage` | File watches, merges, folder plans and pixel comparison |
+| `databases` | `TableNavigator`, `SqlEditor`, `DataGrid` | Connections, statement cancellation and transactions |
+| `fontbook` | `FontPanel`, `FontProof`, `FontSplit` | Shaping, variable fonts, installation and proof printing |
+| `paint` | `BitmapSurface`, `BitmapToolbox`, `BitmapInspector` | Tiles, selections, layer masks and color conversion |
 
-Create a child with `cx.new_view(olo_draw::Workspace::new)`. Mount
-`child.element()`, call `configure` with a
-[mode](../crates/otalk-lang/src/guide/layout.md#built-in-desktop-views)
-and subscribe to the child's `String` events to update the toolbar.
-Use `menus` and `command` on the same child. Forward activation,
-visibility and close requests. On logout, ask each editable view
-whether `session_blocked` is true. Keep the windows open if anyone
-still has work to save. On upgrade, preserve `snapshot` in the
-window's private handoff and call `restore` once on the new child.
-Stop Recorder's audio streams before saving its state.
+Run `otalk guide models` for two complete examples, including a
+recording timeline next to a spreadsheet. `otalk guide layout` lists
+the accepted modes. The compiler checks literal choices. The runtime
+checks computed values on the frame that uses them. Include clicks
+on alternative pages in a saved check. A preview with one control
+tree can miss an invalid choice on another page.
 
-[The OTalk host](../crates/otalk-kit/src/controls/platform/documents.rs)
-checks the installed base and the visible layout before it attaches a
-native view. A layer can change the toolbar. Its callbacks receive
-only checked mode names. Keep file paths, document bytes, queries,
-microphone samples and pending edits out of the worker and app logs.
-Tracker sends files to the native window through `open_files`. Compare
-opens one pair per window. A restored window uses its handoff and
-ignores the original launch arguments.
+[The shared kit](../crates/kit/src/parts.rs) represents an evaluated
+layout with `olo_kit::parts::Part`. The host validates the provider,
+keys, group nesting and commands. `Part::render` handles shared rows,
+columns, gaps and conditional visibility. The service supplies native
+children for the leaves. Let a tool strip look up commands in the
+owning menu so a remapped shortcut, tooltip and the More menu agree.
+Use `SidePane::trailing` for a right inspector. Restore its width and
+collapsed state before the first layout. A pane containing a second
+editor gives it the remaining height. The editor scrolls its own
+contents. Wrapping that pane as a settings form can collapse a grid
+to zero height.
+
+For a fixed column title over scrolled cells, use
+`ScrollHandle::drawn_offset(scale)`. It gives the signed translation
+in points after snapping to device pixels and includes overscroll.
+Snap the title at its original position, then add that translation.
+Use the same position for hit testing and tips. At 1.75× a long
+database column can expose a one-pixel error after a horizontal scroll.
+
+In Rust, create a child with `cx.new_view(olo_draw::Workspace::new)`.
+Mount `child.element()` and subscribe to the child's `String` events
+to follow the tool. Forward commands, activation, visibility and close
+requests to that child. The owner of a field handles Edit while the
+insertion point is there. A toolbar click keeps File commands with
+the last visible document. Tablet events provide pressure at the tip,
+on motion and on a stationary pressure change. Use the same input path
+as pointer painting and clear pressure when the tip lifts.
+
+[The host](../crates/otalk-kit/src/controls/platform/documents.rs)
+distinguishes the installed editor from a service added to a personal
+app. **Allow** covers one model for the current window and revision.
+**Always Allow** covers that provider in every window of this app.
+A private handoff can retain an unsaved document behind the prompt.
+Only the same provider and key can recover it. Keep file paths, document bytes,
+queries, microphone samples and pending edits out of script callbacks,
+agent trees for protected dialogs and the public window draft.
+On logout check all edited models, including those behind another
+pane. Cancel clears the close decisions already made in this attempt.
+
+Tracker sends files through `open_files`. A restored window uses its
+private handoff and ignores the original launch arguments. To inspect
+an existing selection from an agent, send a JSON object to
+`otalk --profile PATH document APP`. Inspection and each kind of edit
+have their own permission. Changing the selection invalidates a
+pending edit even with **Always Allow**. See
+[the pilot](otalk/PILOT.md#work-with-an-open-document).
+
+### Remember a permission
+
+The installed host opens [`RememberedAccess`](../crates/kit/src/app_access.rs)
+once per app before it starts the window loop. Share its handle with
+each window and worker. Keep it out of OTalk values, previews, private
+windows, safe starts and exported packages. The store checks the
+profile, app, publisher and installation. An uninstall retires the
+store. A copied profile starts without these permissions.
+
+Use a stable key for the capability shown to the person. Read
+`epoch` when opening a protected question. On a worker, call
+`remember_at` or `revoke_at` with that epoch so a stale response
+cannot reverse a more recent decision. An unavailable store still
+allows the temporary choice. Never treat a failed save as consent.
+Recheck the grant before delivering a delayed result. The host's
+`on_change` callback tells open windows and **Review Access…** to
+refresh. Pause the affected controls and retain unsaved edits.
+
+Keep record decisions in `otalk_store`. They include the operation,
+fields, caller and layer. Changing a mapping, choosing a destination,
+overwriting a file and publishing a draft still require their own
+decisions. A service grant cannot resolve any of them.
+
+### Review an OTalk upgrade
+
+Keep the exact manifest, modules, assets, rules, checks and catalogs
+of the previous release in `crates/otalk-examples/history`. Register
+the archived bytes in `matches_demo_base` when changing a published
+version. Upgrades can skip releases. Recognition uses the published
+package retained by the registry. Neither the package name nor a
+matching layer ID is enough. A shipped layer's captions can use the
+matching package catalog only while its entire source still matches.
+
+`Registry::installed_base` checks the active revision and installation
+generation before loading the publisher's exact bytes. Use these bytes
+to choose the desktop host and Tracker file types. Compile the user's
+edited draft. This keeps an installed editor available after an edit to
+its main module. A different package with a familiar name cannot claim
+the editor by copying its source into a personal revision.
+
+`Desktop::bundled` supplies the current release. The update review
+compares it with both the published version and the user's edited
+source. Compare's `merge_text` can combine independent line edits.
+A competing change needs a choice. The user can try a layer whose
+declared range ends at an earlier release. Only the proposed copy's
+range changes. Turning it off keeps the source and settings. Checks
+and the publication barrier still cover every window. Keep the same
+revision through comparison, approval and activation. Restore walks
+past personal edits to the snapshot before the last publisher change.
+
+The first page describes the update without showing source. **Ask an
+Agent…** opens a conversation about the user's features. Use
+`otalk guide update` for the client messages. `update_info` reads the
+requested file at the three revisions. `update_plan` prepares and tests
+a candidate. Submission binds the summary and draft to this request,
+installed generation and bundled release. The desktop checks them again
+when the user confirms **Update…**. Keep conflict text and manual
+choices behind **Show Code**.
+
+Test a reply while the review is closed, an unfinished revision request
+over a reload and a late reply after cancellation. Replacing a proposal
+stages the new question before retiring the old one. An interrupted
+write must leave only one current question. Neither a pending request
+nor an open confirmation grants permission to publish.
+
+For UI tests, install an archived package in a disposable profile,
+open it on a private desktop and choose **Later**. Reopen it and use
+**Change App ▸ Review Update…**. Try **Compare** and **Cancel** before
+updating. Check the active revision, open tabs, pending input and
+permissions before and after a session reload. Then try **Change App
+▸ App Versions…** and restore the earlier package. Cover a declined
+layer and a new edit made while the review is open.
 
 Run `/usr/bin/python3 tools/dev/otalk-layouts draw recorder tables compare databases fontbook paint --small --tiles --matrix`
 with the dev programs. The script changes a toolbar choice and checks
@@ -2209,6 +2333,19 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   `proxy()` gives a thread a `Proxy` whose messages
   `message_handler(app, f)` takes on the app's looper;
   `stay_resident()` keeps it running after its last window closes.
+  For a review on a separate looper, use
+  `open_window_over(parent, options, build)` with the owner's
+  `cx.window_id()` or `handle.id()`. The owner must have opened first.
+  Save its app-specific key across a reload and look up the new handle
+  after the first layout. Use `closes_with_parent()` for a window that
+  should disappear with its owner. `file_panel::show_over` and
+  `widgets::alert::open_protected_alert_over` take the same parent ID.
+  For a protected question in another process, export the requesting
+  window with `cx.export_handle` and use
+  `widgets::alert::open_protected_alert_over_foreign`. OTalk checks
+  the caller against the registered app in that profile. Its broker
+  sends the handle to the permission helper for this request only.
+  Closing the panel disconnects the request and cancels the question.
   An embedded view can give a worker `cx.view_handle()`. Its messages
   and updates go to that child. Removing the child retires the handle's
   target, so late replies cannot reach a replacement. Window operations

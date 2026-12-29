@@ -1,4 +1,4 @@
-//! A CSV save replaces only the file opened here or confirmed in the panel.
+//! A workbook save replaces only the file opened here or confirmed in the panel.
 
 use std::{
     io::{self, Read},
@@ -10,7 +10,10 @@ use olo_kit::files::{
     entry::{Entry, Refused, System},
 };
 
-use crate::sheet::{MAX_BYTES, Sheet};
+use crate::{
+    sheet::Sheet,
+    workbook::{MAX_BOOK, Workbook},
+};
 
 fn describe(error: io::Error) -> String {
     error.to_string()
@@ -18,12 +21,12 @@ fn describe(error: io::Error) -> String {
 
 const CHANGED: &str = "The file changed on disk. Use Save As to choose where to save your changes.";
 
-pub fn open(path: &Path, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<(Sheet, Identity), String> {
+pub fn read(path: &Path, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<(Vec<u8>, Identity), String> {
     let entry = Entry::open_to_read(path).map_err(describe)?.ok_or("The file no longer exists.")?;
     let file = entry.read_file().map_err(describe)?;
     let before = Identity::of(&file.metadata().map_err(describe)?);
     let mut bytes = Vec::new();
-    let mut reader = (&file).take(MAX_BYTES as u64 + 1);
+    let mut reader = (&file).take(MAX_BOOK as u64 + 1);
     let mut buffer = [0; 32 * 1024];
     loop {
         tick(bytes.len())?;
@@ -33,24 +36,54 @@ pub fn open(path: &Path, tick: &mut impl FnMut(usize) -> Result<(), String>) -> 
         }
         bytes.extend_from_slice(&buffer[..n]);
     }
-    if bytes.len() > MAX_BYTES {
-        return Err("Choose a CSV file up to 8 MiB.".into());
+    if bytes.len() > MAX_BOOK {
+        return Err("Choose a file up to 24 MiB.".into());
     }
     if Identity::of(&file.metadata().map_err(describe)?) != before {
         return Err("The file changed while Tables was reading it. Open it again.".into());
     }
-    let text = std::str::from_utf8(&bytes).map_err(|_| "Save the CSV file as UTF-8 text before opening it.")?;
-    Ok((Sheet::from_csv(text, tick)?, before))
+    Ok((bytes, before))
 }
 
-pub fn save(path: &Path, expected: Option<Identity>, sheet: &Sheet, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<Identity, String> {
+pub fn extension(path: &Path) -> String {
+    path.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase()
+}
+
+pub fn open(path: &Path, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<(Workbook, Identity, Vec<String>), String> {
+    let (bytes, stamp) = read(path, tick)?;
+    let mut warnings = Vec::new();
+    let book = match extension(path).as_str() {
+        ext @ ("xlsx" | "ods") => {
+            let (mut book, notes) = crate::office::import(&bytes, ext == "ods", tick)?;
+            book.measure()?;
+            warnings = notes;
+            book
+        }
+        "" if bytes.starts_with(br#"{"format":1,"#) => Workbook::decode(&bytes, tick)?,
+        "olotables" => Workbook::decode(&bytes, tick)?,
+        _ => Workbook::single(Sheet::from_csv(std::str::from_utf8(&bytes).map_err(|_| "Use Import Text to choose the file’s character encoding.")?, tick)?),
+    };
+    Ok((book, stamp, warnings))
+}
+
+pub fn save(path: &Path, expected: Option<Identity>, book: &Workbook, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<Identity, String> {
+    let bytes = match extension(path).as_str() {
+        "csv" if book.simple_csv() => book.sheet().csv(),
+        "csv" => return Err("Choose a Tables workbook to keep all sheets, formatting and charts.".into()),
+        "olotables" | "" => book.encode()?,
+        _ => return Err("Use an .olotables name to save the workbook, or choose an export format.".into()),
+    };
+    write(path, expected, bytes.as_bytes(), tick)
+}
+
+pub fn write(path: &Path, expected: Option<Identity>, data: &[u8], tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<Identity, String> {
     let entry = Entry::open(path).map_err(describe)?.ok_or(CHANGED)?;
     if expected.is_some() && !entry.writable() {
         return Err("This file is read-only. Use Save As to save a copy.".into());
     }
     let mut draft = entry.draft(if expected.is_some() { 0o600 } else { 0o666 }).map_err(describe)?;
     let mut written = 0;
-    for bytes in sheet.csv().as_bytes().chunks(32 * 1024) {
+    for bytes in data.chunks(32 * 1024) {
         tick(written)?;
         draft.write(bytes).map_err(describe)?;
         written += bytes.len();

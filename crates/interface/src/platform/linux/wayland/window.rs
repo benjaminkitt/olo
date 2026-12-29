@@ -47,7 +47,7 @@ use crate::{WindowKind, scene::Scene};
 pub(crate) struct Callbacks {
     request_frame: Option<Box<dyn FnMut(RequestFrameOptions) -> bool>>,
     turn: Option<crate::platform::WheelTurn>,
-    input: Option<Box<dyn FnMut(PlatformInput, Option<crate::platform::PhysicalKey>)>>,
+    input: Option<Box<dyn FnMut(PlatformInput, Option<crate::platform::InputDetail>)>>,
     active_status_change: Option<Box<dyn FnMut(bool)>>,
     hover_status_change: Option<Box<dyn FnMut(bool)>>,
     resize: Option<Box<dyn FnMut(Size<Pixels>, f32)>>,
@@ -2227,12 +2227,16 @@ impl WaylandWindowStatePtr {
     pub fn handle_input(&self, input: PlatformInput) {
         // (What a key types when nothing takes it as a key is put in by
         // the window's looper, which knows what has the keyboard.)
-        self.handle_input_with_keycode(input, None);
+        self.handle_device_input(input, None);
     }
 
     pub(super) fn handle_input_with_keycode(&self, input: PlatformInput, keycode: Option<crate::platform::PhysicalKey>) {
+        self.handle_device_input(input, keycode.map(crate::platform::InputDetail::Key));
+    }
+
+    pub(super) fn handle_device_input(&self, input: PlatformInput, detail: Option<crate::platform::InputDetail>) {
         if let Some(ref mut fun) = self.callbacks.borrow_mut().input {
-            fun(input, keycode);
+            fun(input, detail);
         }
     }
 
@@ -2477,6 +2481,18 @@ impl PlatformWindow for WaylandWindow {
             self.activate();
         }
         added
+    }
+
+    fn set_active_border(&self, color: Option<[u8; 3]>) {
+        let state = self.borrow();
+        if state.toplevel.is_some()
+            && let Some(style) = &state.globals.window_style
+        {
+            match color {
+                Some([r, g, b]) => style.set_active_border(&state.surface, u32::from_be_bytes([0, r, g, b])),
+                None => style.reset_active_border(&state.surface),
+            }
+        }
     }
 
     fn set_title(&mut self, title: &str) {
@@ -2797,10 +2813,10 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn on_input(&self, mut callback: Box<dyn FnMut(PlatformInput)>) {
-        self.on_input_with_keycode(Box::new(move |input, _| callback(input)));
+        self.on_device_input(Box::new(move |input, _| callback(input)));
     }
 
-    fn on_input_with_keycode(&self, callback: Box<dyn FnMut(PlatformInput, Option<crate::platform::PhysicalKey>)>) {
+    fn on_device_input(&self, callback: Box<dyn FnMut(PlatformInput, Option<crate::platform::InputDetail>)>) {
         self.0.callbacks.borrow_mut().input = Some(callback);
     }
 

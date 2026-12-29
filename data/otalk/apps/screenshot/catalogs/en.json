@@ -23,9 +23,17 @@
   "long-name.content": "Shorten the name. The limit is 255 bytes including the extension.",
   "missing-name.content": "Enter a name for the screenshot.",
   "name-label.label": "Name:",
+  "pointer-preset.label": "Pointer after 5 Seconds",
   "pointer.label": "Include mouse pointer",
+  "presets.label": "Presets",
   "preview.name": "Last screenshot",
+  "quick-copy.label": "Quick Copy",
   "range.content": "Enter a delay from 0 to 60 seconds.",
+  "screen-preset.label": "Whole Screen",
   "seconds.content": "seconds",
-  "settings.name": "Screenshot settings"
+  "settings.name": "Screenshot settings",
+  "show-recording.label": "Show Record Button",
+  "status-below.label": "Status Below Settings",
+  "suggestion.label": "Use Suggested Name",
+  "window-preset.label": "Window with Border"
 }

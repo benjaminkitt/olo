@@ -903,7 +903,9 @@ impl View for Frame {
             cx.after(Duration::ZERO, FrameMessage::Displays);
         }
         let mut shown = self.shown(cx);
-        if crate::chord::local() && let Some(panel) = crate::chord::inline(cx) {
+        if crate::chord::local()
+            && let Some(panel) = crate::chord::inline(cx)
+        {
             shown = shown.relative().child(panel);
         }
         // Over all of it: a control lit to say "here" (`spotlight`).
@@ -1157,6 +1159,16 @@ pub fn open_or_raise<V: View>(kept: &mut Option<WindowHandle<V>>, options: Windo
 pub fn open_window<V: View>(options: WindowOptions, build: impl FnOnce(&mut Cx<V>) -> V + Send + 'static) -> WindowHandle<V> {
     let (spec, frame) = framed(options, build);
     olo_interface::open_window(spec, frame).retyped()
+}
+
+/// Open a window on its own looper over a parent identified by
+/// [`WindowCx::window_id`] or [`WindowHandle::id`]. Wait for the parent
+/// to open first. If it has gone, the new window opens on its own.
+/// With [`WindowOptions::closes_with_parent`] it closes when the parent
+/// closes and stays closed if the parent has already gone.
+pub fn open_window_over<V: View>(parent: WindowId, options: WindowOptions, build: impl FnOnce(&mut Cx<V>) -> V + Send + 'static) -> WindowHandle<V> {
+    let (spec, frame) = framed(options, build);
+    olo_interface::open_window_over(parent, spec, frame).retyped()
 }
 
 /// Opens a window on this window's own looper, showing the view `build`

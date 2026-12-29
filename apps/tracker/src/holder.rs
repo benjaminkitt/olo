@@ -44,6 +44,10 @@ impl Holder for Tracker {
         thumbs::of(path, of, px, scale)
     }
 
+    fn project_summary(&self, entry: &Entry, cancel: &AtomicBool) -> Option<std::sync::Arc<str>> {
+        thumbs::summary(&entry.path, entry.modified).or_else(|| crate::projects::summary(&entry.path, entry.kind, cancel).map(Into::into))
+    }
+
     fn thumbs_made(&self) -> u64 {
         thumbs::made()
     }

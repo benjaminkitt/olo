@@ -1,0 +1,36 @@
+app Databases {
+    title "Databases (otalk)"
+    icon "database"
+    width 920
+    height 620
+
+    keep mode = "browse" "Last database view"
+    state previous = "browse"
+
+    action choose(next: Text) for lines databases.views, databases.return {
+        if next == mode || !["browse", "schema", "query"].contains(next) { return }
+        previous = mode
+        mode = next
+    }
+
+    view for lines databases.views, databases.return {
+        let modes = ["browse", "schema", "query"]
+        let selected = modes.index_of(mode) ?? 0
+        Panel(density: .compact) {
+            databaseViews(modes, selected)
+            DatabaseBrowser(modes[selected], id: "browser", name: "Database", value: modes[selected],
+                change: next => choose(next))
+        }
+    }
+}
+
+// @id database-views
+view databaseViews(modes: List<Text>, selected: Int) for lines databases.views, databases.return {
+    Toolbar {
+        Button("Previous View", id: "previous", disabled: mode == previous, press: () => choose(previous))
+        Choices(["Browse", "Schema", "Query"], selected,
+            name: "View", id: "view-mode", presentation: if window.narrow { .menu } else { .auto },
+            change: i => choose(modes[i]))
+    }
+}
+// @end

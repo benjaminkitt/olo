@@ -196,3 +196,41 @@ fn a_column_divider_keeps_dragging_when_the_rows_change() {
     assert_eq!(heading().name.as_deref(), Some(crate::words::tr("Rank")));
     window.close();
 }
+
+#[test]
+fn scrolling_and_resizing_keep_a_title_above_its_values() {
+    struct Sites {
+        list: ListModel,
+        width: f32,
+    }
+    impl View for Sites {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let columns = [Column::new("Species", 160.), Column::new("Site", 110.), Column::new("Date of the last winter survey by the river", 160.)];
+            let list = ColumnListView::new(cx, "survey-sites", &self.list, columns, 1, |_: &Self, cell, g| {
+                cell.text(g, ["Heron", "Willow Marsh", "March 12"][cell.column]);
+            });
+            div().size_full().child(div().w(px(self.width)).h_full().child(list))
+        }
+    }
+
+    let _lint = Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Survey", 390., 160.), |_| Sites { list: ListModel::new(false), width: 360. });
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        drawn(&window, move |cx| cx.set_headless_scale(scale));
+        for width in [286., 360.] {
+            window.update(move |v, cx| {
+                v.width = width;
+                cx.invalidate();
+            });
+            crate::lint::settle(&window);
+            window.update(|v, cx| v.list.scroll().set_offset(cx, point(px(-23.08), px(0.))));
+            crate::lint::settle(&window);
+            let text = drawn(&window, crate::review::drawn_text);
+            let left = |label: &str| text.iter().find(|t| t.label == label).unwrap().left;
+            assert!((left("Site") - left("Willow Marsh")).abs() < 0.01, "scale {scale}, width {width}, {text:?}");
+        }
+    }
+    window.close();
+}

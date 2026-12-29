@@ -25,6 +25,8 @@ fn changes() -> watch::Receiver<()> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Operation {
+    Account,
+    Permissions,
     Switch,
     Connect,
     Disconnect,
@@ -51,6 +53,7 @@ impl Operation {
 
     fn verb(self) -> &'static str {
         match self {
+            Self::Account | Self::Permissions => "Open",
             Self::Switch => "Switch",
             Self::Connect => "Connect",
             Self::Disconnect => "Disconnect",
@@ -63,6 +66,8 @@ impl Operation {
 
     fn eligible(self, local: bool, state: &HostConnState, saved: bool) -> bool {
         match self {
+            Self::Account => !local,
+            Self::Permissions => local || saved,
             Self::Connect => !local && matches!(state, HostConnState::Disconnected | HostConnState::Error(_) | HostConnState::Reconnecting { .. }),
             Self::Disconnect => !local && !matches!(state, HostConnState::Disconnected),
             Self::Remove => !local && saved,
@@ -222,10 +227,11 @@ impl View for Picker {
     }
 }
 
-async fn approved(permit: &Permit, title: &str, question: &str, verb: &str) -> Result<bool, String> {
+async fn approved(win: WinId, permit: &Permit, title: &str, question: &str, verb: &str) -> Result<bool, String> {
+    let parent = wins().map.get(&win).map(|slot| slot.handle.id()).ok_or("The workspace closed.")?;
     let (send, answer) = oneshot::channel();
     let sender = Mutex::new(Some(send));
-    let window = widgets::alert::open_protected_alert(title, "warning", question, &[verb, "Cancel"], move |selected| {
+    let window = widgets::alert::open_protected_alert_over(parent, title, "warning", question, &[verb, "Cancel"], move |selected| {
         if let Some(sender) = sender.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = sender.send(selected == Some(0));
         }
@@ -236,8 +242,8 @@ async fn approved(permit: &Permit, title: &str, question: &str, verb: &str) -> R
     Ok(accepted)
 }
 
-async fn confirm(permit: &Permit, title: &str, question: &str, verb: &str) -> Result<(), String> {
-    if approved(permit, title, question, verb).await? { Ok(()) } else { Err("The request was cancelled.".into()) }
+async fn confirm(win: WinId, permit: &Permit, title: &str, question: &str, verb: &str) -> Result<(), String> {
+    if approved(win, permit, title, question, verb).await? { Ok(()) } else { Err("The request was cancelled.".into()) }
 }
 
 async fn select(win: WinId, choice: Choice, permit: Permit) -> Answer {
@@ -282,11 +288,11 @@ fn forget(hosts: &mut Vec<olo_protocol::RexHost>, expected: &olo_protocol::RexHo
     Ok(())
 }
 
-async fn remove(choice: Choice, permit: Permit) -> Answer {
+async fn remove(win: WinId, choice: Choice, permit: Permit) -> Answer {
     let record = saved::read_record(&choice).await?;
     let destination = format!("{} · {}", record.id, record.endpoint.trim());
     let question = olo_kit::tr!("Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.", choice.label, destination);
-    confirm(&permit, "Remove Host", &question, "Remove Host").await?;
+    confirm(win, &permit, "Remove Host", &question, "Remove Host").await?;
     if !choice.current(Operation::Remove) {
         return Err(GONE.into());
     }
@@ -352,7 +358,7 @@ fn restart_question(address: &str, sessions: usize, shared: bool) -> String {
     olo_kit::tr!("Restart Rex on {}? Open sessions on this server · {}\n{}", address, sessions, olo_kit::words::tr(warning))
 }
 
-async fn restart(choice: Choice, operation: Operation, permit: Permit) -> Answer {
+async fn restart(win: WinId, choice: Choice, operation: Operation, permit: Permit) -> Answer {
     use olo_rex_client::{
         provision::{self, RootBy, Runner},
         tune::RexScope,
@@ -378,7 +384,7 @@ async fn restart(choice: Choice, operation: Operation, permit: Permit) -> Answer
     let sessions = control.session_list().await.map_err(|e| e.to_string())?.payload;
     let shared = over.as_ref().is_some_and(|r| r.rex_scope() == Some(RexScope::Shared));
     let question = restart_question(&choice.address, status.session_count, shared);
-    confirm(&permit, "Restart Rex Server", &question, "Restart").await?;
+    confirm(win, &permit, "Restart Rex Server", &question, "Restart").await?;
     if !choice.current(operation) {
         return Err(GONE.into());
     }
@@ -420,6 +426,12 @@ impl RexWindow {
         self.run_host_action(Operation::RestartSelected, None)
     }
 
+    /// A personal app can offer a tool. Only this native picker sees or
+    /// chooses the destination, even when just one host is eligible.
+    pub(super) fn choose_tool_host(&self, account: bool) -> ProviderRun {
+        self.run_host_action(if account { Operation::Account } else { Operation::Permissions }, None)
+    }
+
     fn run_host_action(&self, operation: Operation, args: Option<&Value>) -> ProviderRun {
         let permit = Permit::current().unwrap_or_default();
         if let Err(why) = permit.waiting() {
@@ -442,7 +454,12 @@ impl RexWindow {
             }
             Ok(Selection::Picker(rows)) => {
                 let index = rows.iter().position(|r| r.key == self.active_host).unwrap_or(0);
-                let window = olo_kit::open_window(WindowOptions::new("Choose a Host", 400., 180.).dialog(), move |_| Picker { choices: rows, index, operation, done: Some(tx) });
+                let window = olo_kit::open_window(WindowOptions::new("Choose a Host", 400., 180.).dialog(), move |cx| {
+                    if matches!(operation, Operation::Account | Operation::Permissions) {
+                        olo_kit::agent::protect(cx, true);
+                    }
+                    Picker { choices: rows, index, operation, done: Some(tx) }
+                });
                 if let Err(why) = permit.prompt(&window) {
                     return ProviderRun::refused(why);
                 }
@@ -455,6 +472,15 @@ impl RexWindow {
                 return Err(GONE.into());
             }
             match operation {
+                Operation::Account | Operation::Permissions => {
+                    permit.begin()?;
+                    if operation == Operation::Account {
+                        super::open_account(hub, &choice.key);
+                    } else {
+                        windows::preferences("rex", Some(olo_rex_manage::host_tab(&choice.key, Some("permissions"))))?;
+                    }
+                    Ok(Value::Null)
+                }
                 Operation::Switch => select(win, choice, permit).await,
                 Operation::Disconnect => {
                     hub.disconnect_host_checked(&choice.key, |state| {
@@ -471,8 +497,8 @@ impl RexWindow {
                     })?;
                     connected(&choice.key, choice.instance, None).await
                 }
-                Operation::Remove => remove(choice, permit).await,
-                Operation::Restart | Operation::RestartSelected => restart(choice, operation, permit).await,
+                Operation::Remove => remove(win, choice, permit).await,
+                Operation::Restart | Operation::RestartSelected => restart(win, choice, operation, permit).await,
                 Operation::Forward | Operation::StopForward => routes::request(&choice.key, operation == Operation::StopForward, permit).await,
             }
         })

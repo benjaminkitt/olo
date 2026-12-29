@@ -116,6 +116,7 @@ struct Live {
     /// The host whose account the app was last asked for, and whose
     /// agent settings: asked for again of an app that comes back.
     account_asked: Option<String>,
+    account_request: Option<u64>,
     carry_asked: Option<String>,
     backup_restore_asked: Option<String>,
     /// The host a move was asked to begin from before any app had said
@@ -146,6 +147,21 @@ struct Live {
 }
 
 static LIVE: OnceLock<Mutex<Live>> = OnceLock::new();
+static PROFILE: OnceLock<olo_rex_manage::Profile> = OnceLock::new();
+
+pub(crate) fn set_profile(profile: olo_rex_manage::Profile) {
+    PROFILE.set(profile).expect("Preferences selects its Rex profile once at startup");
+}
+
+fn profile() -> olo_rex_manage::Profile {
+    PROFILE.get().copied().unwrap_or_default()
+}
+
+pub(crate) fn otalk() -> bool {
+    matches!(profile(), olo_rex_manage::Profile::Otalk(_))
+}
+
+pub(crate) const REOPEN: &str = "Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.";
 
 fn live() -> olo_sync::MutexGuard<'static, Live> {
     LIVE.get_or_init(|| {
@@ -202,6 +218,10 @@ fn asked_pages(live: &Live) -> Vec<Page> {
 fn say_do(live: &mut Live, what: Do) {
     live.next += 1;
     let id = live.next;
+    if otalk() && matches!(what, Do::ShowAccount { .. }) {
+        live.account_request = Some(id);
+        live.said.remove(&Page::Account);
+    }
     if let Some(client) = &live.client {
         let _ = client.say(&Ask::Do { id, what });
     }
@@ -254,7 +274,14 @@ fn heard(epoch: u64, tell: Tell) {
             }
             Tell::Host(said) => live.host = Of::read(said),
             Tell::Server(said) => live.server = Of::read(said),
-            Tell::Account(said) => live.account = Of::read(said),
+            Tell::Account(said) => {
+                let page = Of::<olo_rex_panels::account::Page>::read(said);
+                // An earlier host can finish reporting as this one opens.
+                live.account = match page {
+                    Of::Said(p) if otalk() && Some(p.shown.key.as_str()) != live.account_asked.as_deref() => Of::Nothing,
+                    current => current,
+                };
+            }
             Tell::Carry(said) => live.carry = Of::read(said),
             Tell::Repos(said) => live.repos = Of::read(said),
             Tell::Setup(said) => live.setup = Of::read(said),
@@ -267,6 +294,12 @@ fn heard(epoch: u64, tell: Tell) {
             // (Taken up: what it did shows on the page. A window that
             // waits on it is told: Add Host closes once its host is
             // taken.)
+            Tell::Done { id } if live.account_request == Some(id) => live.account_request = None,
+            Tell::Failed { id, title, why } if live.account_request == Some(id) => {
+                live.account_request = None;
+                live.account = Of::Nothing;
+                live.said.insert(Page::Account, Said::Problem(title, why));
+            }
             Tell::Done { id } => {
                 let Some(page) = live.asks.get(&id).copied().filter(|page| live.windows.contains(page)) else { return };
                 if !live.taken.contains(&page) {
@@ -328,7 +361,7 @@ fn wait_for_the_app(live: &mut Live) {
     if live.watch.is_some() {
         return;
     }
-    let socket = olo_rex_manage::socket_path();
+    let socket = profile().management_socket();
     let Some(folder) = socket.parent().map(std::path::Path::to_path_buf) else { return };
     live.watch = olo_kit::watch::watch(vec![folder], move |changed| {
         // (That folder is everybody's: only the socket's own coming is news.)
@@ -340,13 +373,18 @@ fn wait_for_the_app(live: &mut Live) {
             }
         }
     });
+    // The client may have finished starting between the first connect
+    // and registration of the watch. Cover that gap without polling.
+    if live.client.is_none() && live.watch.is_some() {
+        connect(live);
+    }
 }
 
 /// Connects, and says which pages are shown. False where no app answers.
 fn connect(live: &mut Live) -> bool {
     live.epoch += 1;
     let epoch = live.epoch;
-    let Some(client) = Client::connect(move |tell| heard(epoch, tell), move || gone(epoch)) else { return false };
+    let Some(client) = Client::connect_at(&profile().management_socket(), move |tell| heard(epoch, tell), move || gone(epoch)) else { return false };
     // (The pages every app has; a host's own once its hello has said it
     // has them.)
     live.protocol = 0;
@@ -592,7 +630,7 @@ pub fn window_closed(page: Page) {
         return;
     }
     match page {
-        Page::Account => (live.account, live.account_asked) = (Of::Nothing, None),
+        Page::Account => (live.account, live.account_asked, live.account_request) = (Of::Nothing, None, None),
         Page::Carry => (live.carry, live.carry_asked) = (Of::Nothing, None),
         Page::Setup => live.setup = Of::Nothing,
         Page::Move => (live.moving, live.move_asked) = (Of::Nothing, None),
@@ -615,6 +653,32 @@ pub fn window_closed(page: Page) {
 pub fn from_before(page: Page) -> bool {
     let live = live();
     live.demo.is_none() && live.client.is_some() && live.protocol != 0 && live.protocol < page.since()
+}
+
+/// The private handoff records the target of the open account window.
+/// It never carries an account report, a setup choice or an action.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SavedAccount {
+    otalk_profile: u64,
+    host: String,
+}
+
+impl SavedAccount {
+    pub(crate) fn host_for(self, profile: olo_rex_manage::Profile) -> Option<String> {
+        (profile == olo_rex_manage::Profile::Otalk(self.otalk_profile)
+            && (1..=256).contains(&self.host.len())
+            && !matches!(self.host.as_str(), "." | ".." | "local")
+            && !self.host.chars().any(char::is_control))
+        .then_some(self.host)
+    }
+}
+
+pub(crate) fn saved_account() -> Option<SavedAccount> {
+    let olo_rex_manage::Profile::Otalk(otalk_profile) = profile() else { return None };
+    let live = live();
+    let host = live.account_asked.as_deref()?;
+    (host.len() <= 256).then(|| SavedAccount { otalk_profile, host: host.to_owned() })
 }
 
 /// A host's account, as the app last said it.
@@ -830,7 +894,8 @@ pub fn ask(page: Page, what: Do) {
     live.asks.insert(id, page);
     let sent = live.client.as_ref().is_some_and(|client| client.say(&Ask::Do { id, what }));
     if !sent {
-        live.said.insert(page, Said::Problem(olo_kit::words::tr("Olo Rex Client isn’t running").into(), None));
+        let why = if otalk() { REOPEN } else { "Olo Rex Client isn’t running" };
+        live.said.insert(page, Said::Problem(olo_kit::words::tr(why).into(), None));
     }
 }
 
@@ -848,6 +913,9 @@ pub fn forget(page: Page) {
 
 /// Opens Olo Rex Client (the pages fill in when it is up).
 pub fn open_the_app() {
+    if otalk() {
+        return;
+    }
     if let Err(e) = olo_xdg::spawn_detached("olo-rex") {
         tracing::warn!("olo-rex: {e}");
     }
@@ -1380,6 +1448,95 @@ fn enrich_demo_backups(hosts: &mut HashMap<String, HostPage>, restore: &mut Opti
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn otalk_account_and_setup_reconnect_only_to_the_originating_profile() {
+        use super::*;
+        use olo_rex_manage::Profile;
+        use std::{
+            io::{BufRead as _, BufReader, Write as _},
+            os::unix::net::{UnixListener, UnixStream},
+            time::{Duration, Instant},
+        };
+
+        let root = tempfile::Builder::new().prefix("rex-prefs-").tempdir_in("/var/tmp").unwrap();
+        let test = "rex_live::tests::otalk_account_and_setup_reconnect_only_to_the_originating_profile";
+        let ran = olo_kit::lint::own_program_with(test, |command| {
+            command.env_clear().env("OLO_HEADLESS", "1");
+            if let Some(lib) = std::env::var_os("LD_LIBRARY_PATH") {
+                command.env("LD_LIBRARY_PATH", lib);
+            }
+            for key in ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_DATA_HOME"] {
+                command.env(key, root.path());
+            }
+            command.env("OLO_REX_MANAGE_SOCK", root.path().join("desktop.sock"));
+        });
+        if ran.is_some() {
+            return;
+        }
+        let base = olo_rex_manage::socket_path();
+        assert_eq!(base, std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("desktop.sock"));
+        assert!(base.starts_with("/var/tmp") && std::env::var_os("WAYLAND_DISPLAY").is_none());
+        let standalone = UnixListener::bind(&base).unwrap();
+        standalone.set_nonblocking(true).unwrap();
+        let target = Profile::for_endpoint(Some(&root.path().join("terminal")), &base);
+        let launch = target.preferences_args("rex", Some(&olo_rex_manage::host_tab("work:lab", Some("account"))));
+        let (profile, args) = Profile::preferences_request(&launch).unwrap();
+        assert_eq!(args[2], "host:work:lab:account");
+        set_profile(profile);
+        // Headless Preferences ordinarily uses the demo instead of any socket.
+        // In this child both endpoints belong to this test's temporary folder.
+        assert!(LIVE.set(Mutex::new(Live::default())).is_ok());
+        let private = UnixListener::bind(target.endpoint(&base)).unwrap();
+        private.set_nonblocking(true).unwrap();
+        window_open(Page::Account);
+        window_open(Page::Setup);
+        show_account("work:lab");
+
+        let next = |peer: &mut BufReader<UnixStream>| {
+            let mut line = String::new();
+            peer.read_line(&mut line).expect("the private client should get the next subscription");
+            serde_json::from_str::<Ask>(&line).unwrap()
+        };
+        for attempt in 0..2 {
+            let until = Instant::now() + Duration::from_secs(3);
+            let mut peer = loop {
+                match private.accept() {
+                    Ok((peer, _)) => break peer,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
+                    Err(e) => panic!("waiting for Preferences to connect to the OTalk Rex profile: {e}"),
+                }
+            };
+            peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            peer.write_all(b"{\"hello\":{\"version\":\"fixture\",\"protocol\":5}}\n").unwrap();
+            let mut peer = BufReader::new(peer);
+            loop {
+                let Ask::Show(pages) = next(&mut peer) else { panic!("expected page subscription") };
+                if !pages.is_empty() {
+                    assert_eq!(pages, [Page::Account, Page::Setup]);
+                    break;
+                }
+            }
+            assert!(matches!(next(&mut peer),Ask::Do{what:Do::ShowAccount{host:Some(host)},..} if host=="work:lab"));
+            assert_eq!(standalone.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+            if attempt == 1 {
+                show_account("missing");
+                let Ask::Do { id, what: Do::ShowAccount { host: Some(host) } } = next(&mut peer) else { panic!("expected an account request") };
+                assert_eq!(host, "missing");
+                let failure = Tell::Failed { id, title: "No such host".into(), why: None };
+                writeln!(peer.get_mut(), "{}", serde_json::to_string(&failure).unwrap()).unwrap();
+                let until = Instant::now() + Duration::from_secs(2);
+                while said(Page::Account).is_none() && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert!(matches!(said(Page::Account), Some(Said::Problem(title, _)) if title == "No such host"));
+                assert!(matches!(account(), Of::Nothing));
+                window_closed(Page::Setup);
+                window_closed(Page::Account);
+                assert!(saved_account().is_none());
+            }
+        }
+    }
+
     /// The pane's lint and its pictures draw a far host's page from
     /// copies of what the app's demo says (`fixtures/`). A record that
     /// changes shape without the copies written again would leave them

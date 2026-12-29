@@ -287,7 +287,7 @@ pub fn settings_path() -> PathBuf {
 impl Settings {
     pub fn load() -> Self {
         let path = settings_path();
-        let native = crate::alternate::profile().map(|_| olo_xdg::config_dir().join("rex.json"));
+        let native = crate::alternate::profile().filter(|_| !crate::alternate::personal()).map(|_| olo_xdg::config_dir().join("rex.json"));
         Self::read_profile(&path, native.as_deref())
     }
 

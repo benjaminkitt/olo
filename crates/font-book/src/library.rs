@@ -18,6 +18,7 @@ use std::{
 };
 
 use rustix::fs::{Mode, OFlags, open};
+use serde::Serialize;
 use serde_json::{Value, json};
 use skrifa::MetadataProvider;
 use ttf_parser::{Face, Tag, name_id};
@@ -27,10 +28,12 @@ const MAX_BYTES: u64 = 64 << 20;
 const MAX_FACES: usize = 16_384;
 pub const ACTIVE: &str = "fonts/Font Book";
 pub const REMOVED: &str = "olo/Removed Fonts";
+pub const TEMPORARY: &str = "olo-active-fonts";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Source {
     Opened,
+    Session,
     Managed,
     Personal,
     Bundled,
@@ -42,6 +45,7 @@ impl Source {
     pub fn title(self) -> &'static str {
         olo_kit::words::tr(match self {
             Self::Opened => "Opened file",
+            Self::Session => "Active for this session",
             Self::Managed => "Font Book",
             Self::Personal => "User",
             Self::Bundled => "Olo",
@@ -51,7 +55,7 @@ impl Source {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Stamp {
     dev: u64,
     ino: u64,
@@ -66,7 +70,16 @@ impl From<&Metadata> for Stamp {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Axis {
+    pub tag: String,
+    pub name: String,
+    pub min: f32,
+    pub default: f32,
+    pub max: f32,
+}
+
+#[derive(Clone, Debug)]
 pub struct Entry {
     pub path: PathBuf,
     pub stamp: Stamp,
@@ -79,11 +92,132 @@ pub struct Entry {
     pub weights: Vec<u16>,
     pub variable: bool,
     pub mono: bool,
+    pub sloped: bool,
     pub glyphs: u16,
+    pub class: &'static str,
+    pub axes: Vec<Axis>,
+    pub features: Vec<String>,
+    pub key: String,
+    pub issues: Vec<String>,
+    coverage: Vec<(u32, u32)>,
     search: String,
 }
 
 pub type Font = Arc<Entry>;
+
+// The stamp and content ID include everything used to build a face.
+// Comparing previews should never walk both Unicode coverage tables.
+impl PartialEq for Entry {
+    fn eq(&self, other: &Self) -> bool {
+        self.stamp == other.stamp && self.source == other.source && self.key == other.key && self.path == other.path
+    }
+}
+impl Eq for Entry {}
+
+impl Entry {
+    pub fn covers(&self, ch: char) -> bool {
+        let code = ch as u32;
+        self.coverage.get(self.coverage.partition_point(|&(_, end)| end < code)).is_some_and(|&(start, _)| start <= code)
+    }
+
+    pub fn samples(&self) -> String {
+        for (script, sample) in [
+            ("arabic", "أب"),
+            ("naskh", "أب"),
+            ("armenian", "Աա"),
+            ("bengali", "অআ"),
+            ("cherokee", "ᎠᎡ"),
+            ("cjk jp", "あい"),
+            ("cjk kr", "한글"),
+            ("cjk", "文字"),
+            ("devanagari", "अआ"),
+            ("ethiopic", "ሀለ"),
+            ("georgian", "აბ"),
+            ("greek", "Αα"),
+            ("gujarati", "અઆ"),
+            ("hebrew", "אב"),
+            ("kannada", "ಅಆ"),
+            ("malayalam", "അആ"),
+            ("tamil", "அஆ"),
+            ("telugu", "అఆ"),
+            ("thai", "กข"),
+            ("emoji", "🙂"),
+        ] {
+            if self.search.contains(script) && sample.chars().all(|ch| self.covers(ch)) {
+                return sample.into();
+            }
+        }
+        if self.covers('A') && self.covers('a') {
+            return "Aa".into();
+        }
+        let mapped = self.coverage.iter().flat_map(|&(start, end)| start..=end).filter_map(char::from_u32).filter(|c| !c.is_control() && !c.is_whitespace());
+        let letters: String = mapped.clone().filter(|c| c.is_alphabetic()).take(2).collect();
+        if letters.is_empty() { mapped.take(2).collect() } else { letters }
+    }
+
+    pub fn supports_weight(&self, value: u16) -> bool {
+        value == self.weight || self.axes.iter().any(|a| a.tag == "wght" && (a.min..=a.max).contains(&f32::from(value)))
+    }
+}
+
+// Noto Sans Mono leaves post.isFixedPitch unset. Its OS/2 PANOSE
+// proportion names the fixed pitch even though some symbols span two cells.
+fn fixed_pitch(face: &Face<'_>) -> bool {
+    face.is_monospaced() || face.raw_face().table(Tag::from_bytes(b"OS/2")).is_some_and(|table| table.get(32) == Some(&2) && table.get(35) == Some(&9))
+}
+
+fn category(face: &Face<'_>, family: &str) -> &'static str {
+    let os2 = face.raw_face().table(Tag::from_bytes(b"OS/2")).unwrap_or_default();
+    let family = family.to_lowercase();
+    match (os2.get(32), os2.get(33), os2.get(30)) {
+        (Some(3), _, _) | (_, _, Some(10)) => "Script",
+        (Some(2), Some(11..=15), _) | (_, _, Some(8)) => "Sans serif",
+        (Some(2), Some(2..=10), _) | (_, _, Some(1..=5 | 7)) => "Serif",
+        _ if family.contains("sans") => "Sans serif",
+        _ if family.contains("serif") => "Serif",
+        _ if ["script", "hand", "cursive"].iter().any(|word| family.contains(word)) => "Script",
+        _ => "Other",
+    }
+}
+
+// A head table's checksum is calculated with checkSumAdjustment set to zero.
+// Collections often share tables across faces, so check each byte range once.
+fn validate(face: &Face<'_>, cache: &mut HashMap<(u32, u32, bool), u32>) -> Vec<String> {
+    let raw = face.raw_face();
+    let mut issues = Vec::new();
+    let mut seen = HashSet::new();
+    let mut budget = raw.data.len();
+    for record in raw.table_records {
+        if !seen.insert(record.tag) || record.length as usize > budget {
+            issues.push(record.tag.to_string());
+            break;
+        }
+        budget -= record.length as usize;
+        let start = record.offset as usize;
+        let Some(bytes) = raw.data.get(start..start.saturating_add(record.length as usize)) else {
+            issues.push(record.tag.to_string());
+            continue;
+        };
+        let head = record.tag == Tag::from_bytes(b"head");
+        let sum = cache.entry((record.offset, record.length, head)).or_insert_with(|| {
+            bytes.chunks(4).enumerate().fold(0_u32, |sum, (index, chunk)| {
+                if head && index == 2 {
+                    return sum;
+                }
+                let mut word = [0; 4];
+                word[..chunk.len()].copy_from_slice(chunk);
+                sum.wrapping_add(u32::from_be_bytes(word))
+            })
+        });
+        if *sum != record.check_sum {
+            issues.push(record.tag.to_string());
+        }
+        if issues.len() == 8 {
+            break;
+        }
+    }
+    issues
+}
 
 /// A file picked for preview can share its family and style with an
 /// installed font. Only the original file can resume this preview.
@@ -141,7 +275,7 @@ pub struct Family {
     pub styles: Vec<Font>,
 }
 
-pub const FILTERS: &[&str] = &["All Fonts", "My Fonts", "Fixed Width", "Variable", "Removed"];
+pub const FILTERS: &[&str] = &["All Fonts", "My Fonts", "Fixed Width", "Variable", "Removed", "Favorites", "Duplicates", "Needs Review", "Temporary"];
 
 pub fn families(entries: &[Font], filter: usize, search: &str) -> Vec<Family> {
     let search = search.to_lowercase();
@@ -153,6 +287,7 @@ pub fn families(entries: &[Font], filter: usize, search: &str) -> Vec<Family> {
             2 => face.mono && face.source != Source::Removed,
             3 => face.variable && face.source != Source::Removed,
             4 => face.source == Source::Removed,
+            8 => face.source == Source::Session,
             _ => face.source != Source::Removed,
         };
         if show && words.iter().all(|word| face.search.contains(word)) {
@@ -163,7 +298,7 @@ pub fn families(entries: &[Font], filter: usize, search: &str) -> Vec<Family> {
         .into_iter()
         .map(|(name, mut styles)| {
             styles.sort_by(|a, b| {
-                let key = |f: &Entry| (f.style != "Regular", f.weight.abs_diff(400), f.source);
+                let key = |f: &Entry| (f.style != "Regular", f.sloped, f.weight.abs_diff(400), f.source);
                 key(a).cmp(&key(b)).then_with(|| a.style.cmp(&b.style)).then_with(|| a.path.cmp(&b.path))
             });
             Family { name: name.to_owned(), styles }
@@ -216,6 +351,8 @@ pub fn inspect(path: &Path, stamp: Stamp, bytes: &[u8], source: Source) -> io::R
     if !(1..=128).contains(&faces) || !accepts(path) {
         return Err(invalid());
     }
+    let digest = blake3::hash(bytes).to_hex();
+    let mut sums = HashMap::new();
     (0..faces)
         .map(|index| {
             let face = Face::parse(bytes, index).map_err(|_| invalid())?;
@@ -240,8 +377,49 @@ pub fn inspect(path: &Path, stamp: Stamp, bytes: &[u8], source: Source) -> io::R
                 weights.sort_unstable();
                 weights.dedup();
             }
+            let mut coverage: Vec<(u32, u32)> = Vec::new();
+            for (code, glyph) in font.charmap().mappings().take(0x110000) {
+                if glyph.to_u32() == 0 || glyph.to_u32() >= u32::from(face.number_of_glyphs()) || char::from_u32(code).is_none() {
+                    continue;
+                }
+                if let Some((_, last)) = coverage.last_mut()
+                    && code == *last + 1
+                {
+                    *last = code;
+                } else {
+                    coverage.push((code, code));
+                }
+            }
+            if coverage.is_empty() {
+                return Err(invalid());
+            }
+            let class = category(&face, &family);
+            let axes = face
+                .variation_axes()
+                .into_iter()
+                .filter(|a| a.min_value < a.max_value && (a.min_value..=a.max_value).contains(&a.def_value))
+                .take(32)
+                .map(|a| Axis { tag: a.tag.to_string(), name: name(&face, a.name_id).unwrap_or_else(|| a.tag.to_string()), min: a.min_value, default: a.def_value, max: a.max_value })
+                .collect();
+            let mut features = Vec::new();
+            if let Some(table) = t.gsub {
+                for feature in table.features.into_iter().take(1024) {
+                    let tag = feature.tag.to_string();
+                    if !features.contains(&tag) && features.len() < 128 {
+                        features.push(tag);
+                    }
+                }
+                features.sort_unstable();
+            }
+            let issues = validate(&face, &mut sums);
             let search = format!("{family} {style} {}", path.file_name().unwrap_or_default().to_string_lossy()).to_lowercase();
             Ok(Arc::new(Entry {
+                key: format!("{digest}-{index}"),
+                axes,
+                class,
+                coverage,
+                features,
+                issues,
                 path: path.to_owned(),
                 stamp,
                 index,
@@ -252,7 +430,8 @@ pub fn inspect(path: &Path, stamp: Stamp, bytes: &[u8], source: Source) -> io::R
                 weight,
                 weights,
                 variable: face.is_variable(),
-                mono: face.is_monospaced(),
+                mono: fixed_pitch(&face),
+                sloped: face.is_italic() || face.is_oblique(),
                 glyphs: face.number_of_glyphs(),
                 search,
             }))
@@ -267,8 +446,17 @@ pub struct Batch {
     pub complete: bool,
 }
 
+pub fn session_root() -> Option<PathBuf> {
+    let runtime = olo_xdg::runtime_dir();
+    let meta = runtime.symlink_metadata().ok()?;
+    (meta.is_dir() && meta.uid() == rustix::process::geteuid().as_raw() && meta.mode() & 0o077 == 0).then_some(runtime)
+}
+
 pub fn roots() -> Vec<(PathBuf, Source)> {
     let mut roots = Vec::new();
+    if let Some(runtime) = session_root() {
+        roots.push((runtime.join(TEMPORARY), Source::Session));
+    }
     let user = olo_xdg::user_data_home();
     if let Some(home) = &user {
         roots.push((home.join(ACTIVE), Source::Managed));
@@ -328,7 +516,7 @@ pub fn scan(roots: Vec<(PathBuf, Source)>, previous: Vec<Font>, cancel: &AtomicB
                     skipped += 1;
                     continue;
                 };
-                if kind.is_dir() && depth < 16 && !matches!(source, Source::Removed | Source::Managed) {
+                if kind.is_dir() && depth < 16 && !matches!(source, Source::Removed | Source::Managed | Source::Session) {
                     stack.push((item.path(), depth + 1));
                 } else if kind.is_file() && accepts(&item.path()) {
                     let path = item.path();

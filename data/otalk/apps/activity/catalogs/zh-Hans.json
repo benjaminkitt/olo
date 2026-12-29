@@ -1,0 +1,16 @@
+{
+  "actions.label": "显示进程操作",
+  "all-readings.label": "所有读数",
+  "browser.name": "活动",
+  "busiest.label": "显示最繁忙的进程",
+  "captions.label": "显示说明",
+  "compute.label": "CPU 和内存",
+  "cores.label": "显示 CPU 核心",
+  "defaults.label": "重置布局",
+  "filters.label": "显示进程筛选器",
+  "io.label": "网络和驱动器",
+  "layout-menu.label": "布局",
+  "legends.label": "显示图例",
+  "navigation.label": "显示导航",
+  "show-pulse.label": "网络和 CPU 图表"
+}

@@ -22,11 +22,14 @@
 mod actions;
 mod details;
 mod example;
+pub use example::{EXAMPLE_PROCESSES, ExampleSeries, example_series};
 // (Its GPUs, shared with Deskbar's widgets.)
 use olo_system::gpu_load as gpus;
 mod helper;
 mod hosted;
 mod inspector;
+mod monitor;
+pub use monitor::{monitor_section, validate_monitor};
 use olo_system::netdiag;
 mod palms;
 mod processes;
@@ -112,7 +115,7 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 14] = [
+    pub const ALL: [Section; 14] = [
         Section::Overview,
         Section::Processes,
         Section::Supervisor,
@@ -151,7 +154,7 @@ impl Section {
         }
     }
 
-    fn icon(self) -> &'static str {
+    pub fn icon(self) -> &'static str {
         match self {
             Section::Overview => "activity",
             Section::Processes => "process",
@@ -250,9 +253,10 @@ fn settings_path() -> std::path::PathBuf {
 /// What the app is told (through its proxy, by the samplers, the helper
 /// and its windows), and what it tells the main window.
 pub enum Msg {
-    MonitoringApproved(bool),
+    ForSession(u64, Box<Msg>),
+    MonitoringApproved(Option<usize>),
     /// The embedded view's own preferences, read after Start Monitoring.
-    Preferences(Option<Box<Settings>>),
+    Preferences(Result<Option<Box<Settings>>, String>),
     /// From the sampler here (false) or the helper's (true).
     Sources(Vec<Source>, bool),
     Sample(Box<Sample>, bool),
@@ -1016,19 +1020,18 @@ impl Activity {
         if self.example_data() || self.waiting_for_start() {
             return;
         }
-        let section = self.settings.section;
         self.control.interval_ms.store(self.settings.interval_ms, Ordering::Relaxed);
         // Processes always (the overview's busiest, and looking back);
         // connections and the GPU's users only while they show.
         self.control.want_processes.store(true, Ordering::Relaxed);
-        self.control.want_connections.store(section == Section::Network, Ordering::Relaxed);
+        self.control.want_connections.store(self.wants_section(Section::Network), Ordering::Relaxed);
         // (Processes show each GPU's use too.)
-        self.control.want_gpu_clients.store(matches!(section, Section::Gpu | Section::Processes), Ordering::Relaxed);
-        let _ = self.frames.send(FramesAsk::Want(matches!(section, Section::Displays | Section::Inputs)));
+        self.control.want_gpu_clients.store(self.wants_section(Section::Gpu) || self.wants_section(Section::Processes), Ordering::Relaxed);
+        let _ = self.frames.send(FramesAsk::Want(self.wants_section(Section::Displays) || self.wants_section(Section::Inputs)));
         // (The pad's touches judged as the filter does, only while shown.)
         let route = self.route;
-        self.palm_watch.want(section == Section::Inputs, move |s| route.send(Msg::Palms(s)));
-        let _ = self.model_ask.send(section == Section::Ai);
+        self.palm_watch.want(self.wants_section(Section::Inputs), move |s| route.send(Msg::Palms(s)));
+        let _ = self.model_ask.send(self.wants_section(Section::Ai));
         // (The helper, if it measures, hears of it from the app.)
         route.send(Msg::Wants);
     }
@@ -1162,9 +1165,9 @@ impl Activity {
             open.close(cx);
         }
         let value = self.system.tunables.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone()).unwrap_or_default();
-        let (name, main) = (name.to_owned(), cx.messenger());
+        let (name, main, route) = (name.to_owned(), cx.messenger(), self.route);
         let options = WindowOptions { fixed: true, ..WindowOptions::new(olo_kit::tr!("Set {}", name), 420.0, 150.0).dialog() };
-        self.tune = olo_kit::open_window_here(cx, options, move |cx| Tune::new(name, value, main, cx));
+        self.tune = olo_kit::open_window_here(cx, options, move |cx| Tune::new(name, value, main, route, cx));
     }
 
     /// A command by name: a menu's, a button's, a row's.
@@ -1284,7 +1287,7 @@ impl Activity {
             self.reveal_selected = true;
             return self.set_section(Section::Processes, cx);
         }
-        let in_processes = self.settings.section == Section::Processes;
+        let in_processes = self.wants_section(Section::Processes);
         let chosen = if in_processes { self.chosen() } else { Vec::new() };
         match command {
             "add-graph" => {
@@ -1349,32 +1352,38 @@ impl Activity {
 
     /// The main window's menu bar.
     pub fn menus(&self) -> Vec<Menu> {
-        let chosen = if self.settings.section == Section::Processes { self.chosen() } else { Vec::new() };
+        let chosen = if self.wants_section(Section::Processes) { self.chosen() } else { Vec::new() };
         menus(&self.settings, &self.sections(), self.access, &chosen, &self.nices(&chosen), self.background(&chosen), false)
     }
 
     /// The sidebar, each row with its figure now.
-    fn sidebar(&self, sections: &[Section], cx: &mut Cx<Self>) -> Element {
-        let mut heading = None;
+    fn sidebar(&self, sections: &[Section], headings: bool, cx: &mut Cx<Self>) -> Element {
+        const LABELS: [&str; 3] = ["Activity", "Hardware", "System"];
+        let group = |s: &Section| match s {
+            Section::Overview | Section::Processes | Section::Supervisor => 0,
+            Section::System | Section::Graphs => 2,
+            _ => 1,
+        };
+        // Moving Network ahead of Overview splits Hardware in two.
+        // Preserve the requested order as a flat list in that case.
+        let groups = || sections.chunk_by(move |a, b| group(a) == group(b));
+        let mut seen = [false; LABELS.len()];
+        let headings = headings && groups().all(|pages| !std::mem::replace(&mut seen[group(&pages[0])], true));
         let mut rows: Vec<Row> = Vec::new();
         let mut index_of: Vec<Option<Section>> = Vec::new();
-        for s in sections {
-            let group = match s {
-                Section::Overview | Section::Processes | Section::Supervisor => "Activity",
-                Section::System | Section::Graphs => "System",
-                _ => "Hardware",
-            };
-            if heading != Some(group) {
-                heading = Some(group);
-                rows.push(Row::heading(group));
+        for pages in groups() {
+            if headings {
+                rows.push(Row::heading(LABELS[group(&pages[0])]));
                 index_of.push(None);
             }
-            let value = sections::sidebar_value(self, *s);
-            let row = Row::new(s.icon(), s.name());
-            rows.push(if value.is_empty() { row } else { row.value(value) });
-            index_of.push(Some(*s));
+            for s in pages {
+                let value = sections::sidebar_value(self, *s);
+                let row = Row::new(s.icon(), s.name());
+                rows.push(if value.is_empty() { row } else { row.value(value) });
+                index_of.push(Some(*s));
+            }
         }
-        let chosen = index_of.iter().position(|s| *s == Some(self.settings.section)).unwrap_or(1);
+        let chosen = index_of.iter().position(|s| *s == Some(self.settings.section)).unwrap_or(usize::from(headings));
         Sidebar::new("activity-sections", rows, chosen)
             .on_choose(cx.listener(move |a: &mut Activity, i: &usize, cx| {
                 if let Some(Some(s)) = index_of.get(*i) {
@@ -1417,8 +1426,21 @@ impl View for Activity {
     type Message = Msg;
 
     fn message(&mut self, msg: Msg, cx: &mut Cx<Self>) {
+        let msg = match msg {
+            Msg::ForSession(id, msg) => {
+                self.access_changed(cx);
+                if self.route != Route::Live(id) {
+                    if let Msg::Preferences(Err(message)) = *msg {
+                        alert(&message, cx);
+                    }
+                    return;
+                }
+                *msg
+            }
+            other => other,
+        };
         match msg {
-            Msg::MonitoringApproved(allowed) => return self.monitoring_approved(allowed, cx),
+            Msg::MonitoringApproved(choice) => return self.monitoring_approved(choice, cx),
             Msg::Preferences(settings) => return self.start_embedded(settings, cx),
             Msg::Sources(s, from_helper) => self.take_sources(s, from_helper),
             Msg::Sample(s, from_helper) => return self.take_sample(*s, from_helper, cx),
@@ -1431,7 +1453,7 @@ impl View for Activity {
                 // changed. Each asking drew the whole window again, 6%
                 // more work with nothing to show for it.)
                 let rows = |a: &Activity| (sections::sidebar_value(a, Section::Displays), sections::sidebar_value(a, Section::Inputs));
-                let (shown, before) = (matches!(self.settings.section, Section::Displays | Section::Inputs), rows(self));
+                let (shown, before) = (self.wants_section(Section::Displays) || self.wants_section(Section::Inputs), rows(self));
                 // Each figure kept over time, for the sections' graphs.
                 let t = self.t();
                 let mut keep = |key: String, v: f64| {
@@ -1483,7 +1505,7 @@ impl View for Activity {
                 self.model_known = true;
                 self.model_on = on;
                 self.model = stats;
-                if self.settings.section != Section::Ai && before.as_deref() == Some(sections::sidebar_value(self, Section::Ai).as_str()) {
+                if !self.wants_section(Section::Ai) && before.as_deref() == Some(sections::sidebar_value(self, Section::Ai).as_str()) {
                     return;
                 }
             }
@@ -1531,17 +1553,31 @@ impl View for Activity {
             self.settings.section = Section::Overview;
         }
         let bar = self.browser.is_none().then(|| MenuBar::of(self, cx, |v, _| v.menus()));
-        let (shows_sidebar, width) = section_layout(f32::from(cx.viewport_size().width));
+        let room = f32::from(cx.viewport_size().width);
+        let navigation = self.layout().and_then(|p| p.find("MonitorNavigation"));
+        let show_navigation = self.layout().is_none() || navigation.is_some();
+        let headings = navigation.is_none_or(|p| monitor::enabled(p, "headings"));
+        let side = navigation.and_then(|n| n.number("width")).unwrap_or(SIDEBAR_WIDTH);
+        let (shows_sidebar, width) = if !show_navigation {
+            (false, room)
+        } else if side == SIDEBAR_WIDTH {
+            section_layout(room)
+        } else if room >= side + CONTENT_LEAST {
+            (true, room - side)
+        } else {
+            (false, room)
+        };
+
         let mut pane = div().flex_1().min_h_0();
         let content = if self.sources.is_empty() {
             div().into_any_element()
         } else if !available && self.browser.is_some() {
             olo_kit::widgets::EmptyState::new("Page unavailable").into_element()
-        } else if self.settings.section == Section::Processes {
+        } else if self.wants_section(Section::Processes) {
             // Only the search field, list and actions need a window inset.
             // In a narrow window the section menu supplies the space above.
             pane = pane.px(px(m::WINDOW_INSET)).pb(px(m::WINDOW_INSET));
-            if shows_sidebar {
+            if shows_sidebar || !show_navigation {
                 pane = pane.pt(px(m::SPACING));
             }
             processes::view(self, width - 2.0 * m::WINDOW_INSET, cx)
@@ -1551,8 +1587,8 @@ impl View for Activity {
         let mut row = div().flex_1().min_h_0().flex().flex_row();
         let mut column = div().flex_1().min_w_0().h_full().flex().flex_col();
         if shows_sidebar {
-            row = row.child(div().w(px(SIDEBAR_WIDTH)).h_full().flex_shrink_0().child(self.sidebar(&sections, cx)));
-        } else {
+            row = row.child(div().w(px(side)).h_full().flex_shrink_0().child(self.sidebar(&sections, headings, cx)));
+        } else if show_navigation {
             let names = sections.iter().map(|s| s.name().into()).collect::<Vec<_>>();
             let at = sections.iter().position(|s| *s == self.settings.section).unwrap_or(0);
             let chooser = MenuField::new("activity-section", names, at).name("Section").on_change(cx.listener(move |a: &mut Activity, i: &usize, cx| {
@@ -1576,6 +1612,7 @@ impl View for Activity {
 
 /// The dialog setting one of the kernel's tunables.
 struct Tune {
+    route: Route,
     name: String,
     field: Child<TextField>,
     /// The main window, which does it.
@@ -1589,13 +1626,13 @@ enum TuneMsg {
 }
 
 impl Tune {
-    fn new(name: String, value: String, main: olo_kit::Messenger<Msg>, cx: &mut Cx<Self>) -> Tune {
+    fn new(name: String, value: String, main: olo_kit::Messenger<Msg>, route: Route, cx: &mut Cx<Self>) -> Tune {
         let field = text_field(cx, |f| f.name("Value").hint("A value").with_text(value));
         field.update(cx, |f, cx| f.select_all_text(cx));
         // (Set only once there's a value.)
         cx.subscribe(&field, |_: &mut Tune, _: &TextFieldEvent, cx| cx.invalidate());
         field.focus(cx);
-        Tune { name, field, main, focus: FocusHandle::new() }
+        Tune { route, name, field, main, focus: FocusHandle::new() }
     }
 
     fn done(&mut self, set: bool, cx: &mut Cx<Self>) {
@@ -1604,7 +1641,7 @@ impl Tune {
             return;
         }
         if set {
-            self.main.send(Msg::Do(vec![Action::Sysctl { name: self.name.clone(), value }]));
+            self.main.send(self.route.for_session(Msg::Do(vec![Action::Sysctl { name: self.name.clone(), value }])));
         }
         cx.close_window();
     }
@@ -1651,7 +1688,7 @@ impl View for Tune {
 /// windows, each told what it shows.
 struct Hub {
     main: Option<WindowHandle<Activity>>,
-    attached: Option<olo_kit::Messenger<Msg>>,
+    attached: Option<hosted::MonitorTarget>,
     _watching: Arc<std::sync::OnceLock<Option<olo_kit::watch::Watch>>>,
     /// What the main window is made with, until it is (it's made once:
     /// the app ends when it closes).
@@ -1737,7 +1774,9 @@ impl Hub {
         if olo_kit::raise(self.main.as_ref()) {
             return;
         }
-        let Some(pollers) = self.pollers.take() else { return };
+        let Some(pollers) = self.pollers.take() else {
+            return;
+        };
         let (shared, control, sources) = (self.shared.clone(), self.control.clone(), self.sources.clone());
         let options = WindowOptions::new("Activity Monitor", 900.0, 620.0).min_size(MIN_WIDTH, MIN_HEIGHT).keep_size("main");
         self.main = Some(olo_kit::open_window(options, move |cx| Activity::new(shared, control, sources, pollers, cx)));
@@ -1745,7 +1784,7 @@ impl Hub {
 
     fn to_main(&self, msg: Msg) {
         if let Some(part) = &self.attached {
-            part.send(msg);
+            part.view.send(self.shared.route.for_session(msg));
         } else if let Some(main) = &self.main {
             main.messenger().send(msg);
         }
@@ -1832,7 +1871,9 @@ impl Hub {
     }
 
     fn act(&mut self, actions: Vec<Action>) {
-        let Some(h) = self.helper.as_ref().filter(|_| self.shared.access == Access::Full) else { return };
+        let Some(h) = self.helper.as_ref().filter(|_| self.shared.access == Access::Full) else {
+            return;
+        };
         for action in actions {
             self.next_action += 1;
             h.send(&ToHelper::Act { id: self.next_action, action });
@@ -2007,7 +2048,9 @@ impl Hub {
             Ok(launch) => return self.follow_args(&launch.args),
             Err(other) => other,
         };
-        let Ok(msg) = message.downcast::<Msg>() else { return };
+        let Ok(msg) = message.downcast::<Msg>() else {
+            return;
+        };
         self.receive(*msg);
     }
 
@@ -2046,7 +2089,7 @@ impl Hub {
             // (The pollers', which only the main window shows.)
             msg @ (Msg::Frames(..) | Msg::Model(..) | Msg::Palms(..)) => self.to_main(msg),
             Msg::Alert(message) => self.alert(message),
-            Msg::MonitoringApproved(_) | Msg::Preferences(_) | Msg::Access(_) | Msg::Do(_) | Msg::Said(_) => {}
+            Msg::ForSession(..) | Msg::MonitoringApproved(_) | Msg::Preferences(_) | Msg::Access(_) | Msg::Do(_) | Msg::Said(_) => {}
         }
     }
 }
@@ -2129,7 +2172,9 @@ mod command_tests {
         let mut seen = 0;
         for menu in process.items.into_iter().filter_map(|i| if let MenuItem::Submenu(menu) = i { Some(menu) } else { None }) {
             for item in menu.items {
-                let MenuItem::Action(item) = item else { continue };
+                let MenuItem::Action(item) = item else {
+                    continue;
+                };
                 assert_eq!(processes(&item.command, &others).as_deref(), Some(&shown[..]), "{}", item.command);
                 seen += 1;
             }

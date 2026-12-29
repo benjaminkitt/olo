@@ -1,0 +1,229 @@
+ToolStrip(scope: Text) { } | Arrange ToolButton, Line and Space in a native toolbar. Draw can switch between field and selection toolbars as focus moves.
+ToolButton(command: Text, icon: Text, toggle: Bool) | requires command icon | Use the editor command's registered icon. The model supplies its label, shortcut and enabled state.
+
+VectorPickers() { } | Combine Draw style and zoom pickers with a ToolStrip. The combined toolbar folds into an overflow menu.
+VectorStroke() | Choose the current stroke color.
+VectorWidth() | Choose a stroke width in points.
+VectorFill() | Switch between a filled shape and an outline.
+VectorZoom() | Fit the page or choose a zoom level.
+VectorDesk() { } | Put a resizable VectorInspector and a VectorPalette next to the VectorPage.
+VectorPage() | Edit the active Draw page, paths, labels and connectors.
+VectorPalette() { } | Arrange VectorTool buttons in one or two columns beside the drawing.
+VectorTool(tool: Text) | requires tool | Choose a drawing tool by name, such as pen, nodes or elbow.
+VectorInspector() { } | Put VectorPanel sections in a resizable inspector.
+VectorPanel(section: Text) { } | requires section | Add properties, layers, pages, history, shapes or templates to the Draw inspector.
+VectorGeometry() | Edit the selection position, size and angle.
+VectorColors() | Edit stroke, fill and gradient colors and opacity.
+VectorEffects() | Set the stroke width, dash pattern and shadow.
+VectorType() | Change label size, alignment and type style.
+VectorLayers() | Select, name, lock or hide layers.
+VectorLayerOrder() | Add, delete and reorder layers or move a selection to another layer.
+VectorObjects() | Select, lock or hide objects within the active layer.
+ArtboardSize() | Select and name a page and edit its dimensions.
+ArtboardOrder() | Add, copy, reorder or remove pages.
+ArtboardGuides() | Show rulers and place or clear guides.
+VectorHistory() | Inspect and revisit named edits in Draw.
+VectorSymbols(collection: Text) | requires collection | Insert editable symbols from flowchart, network or architecture.
+VectorTemplate(preset: Text) | requires preset | Insert an editable approval, office, web, mountain or flower page.
+VectorStatus() { } | Arrange page navigation, file status and selection measurements below the drawing.
+ArtboardPicker() | Select a page by name.
+VectorFileStatus() | Show the drawing name and unsaved changes.
+VectorDimensions() | Show the selection dimensions or page size in points.
+
+AudioWorkspace() { } | Lay out a track timeline next to an optional resizable audio inspector.
+AudioInspector(scroll: Bool) { } | Group controls for sound editing. Show the pane on its own in a narrow window.
+TrackTimeline(ruler: Bool, markers: Bool, channels: Bool) | Select, move and zoom clips. The waveform scale comes from the document model.
+RecordingStatus() | Show the project name, selection times, input activity and file progress.
+AudioNotice() | Report errors from a recording or edit.
+AudioZoom() | Zoom to the selection, zoom by steps or fit the project.
+AudioTransport() { } | Keep the transport controls in reach in a narrow window.
+RecordButton() | Start a new take from the chosen source only on a direct user gesture.
+PlaybackButton() | Play the selection or continue from the cursor.
+StopButton() | Stop playback or recording, or cancel a background operation.
+PauseRecording() | Pause or resume the active recording.
+RepeatPlayback() | Loop the selection or the rest of the project.
+PlaybackSpeed() | Adjust playback speed without changing pitch.
+RecordingLevels() | Show live peak levels and clipping on each input channel.
+AudioButton(command: Text) | requires command | Offer a built-in audio edit or file choice with its native label and availability.
+RecordingSource() | Choose a microphone, desktop monitor or application stream.
+StereoInput() | Record one or two channels.
+InputGain() | Adjust the input gain in decibels.
+HeadphoneMonitor() | Send microphone audio to a private output while recording.
+TrackSelector() | Choose the track to edit.
+TrackName() | Rename the active track.
+TrackMute() | Silence the active track in the mix.
+TrackSolo() | Listen to selected tracks in isolation.
+ChannelRouting(selection: Bool) | Route channels for the active track or the selected clips.
+TrackVolume() | Set the gain of the active track.
+StereoPan() | Place the active track in the stereo mix.
+MasterVolume() | Set the output level of the mix.
+SelectionGain(db: Num) | Set the initial gain for the selected clips.
+EqualizerBand(band: Text, db: Num) | requires band | Adjust the low, middle or high band.
+CompressorThreshold(db: Num) | Set the level at which compression starts.
+CompressorRatio(ratio: Num) | Set how strongly to compress peaks.
+NoiseFloor(db: Num) | Set the threshold for noise reduction and silence detection.
+SilenceDuration(ms: Num) | Set how long a quiet section must last before removal.
+FramePosition() | Seek to an exact sample frame.
+MarkerName() | Name a new marker or rename one at the cursor.
+MarkerList() | Jump to a named marker.
+TranscriptList() | Seek to a timed phrase from the local transcript.
+TranscriptDetail() | Read and copy the current phrase.
+RecordingMetadata() | Edit the project title and notes.
+RecordingFolder() | Choose or refresh the local recordings folder.
+RecordingSearch() | Find recordings by title, filename or notes.
+RecordingList() | Browse and open recordings from the chosen folder.
+AudioHistory() | Undo or redo several audio edits.
+
+SheetGrid(formulas: Bool, references: Bool) | Select and edit visible workbook cells, resize rows and columns and drag the fill handle.
+CellAddress() | Go to a cell, range or workbook name.
+FormulaBar(completion: Bool, references: Bool) | Edit the selected cell with optional formula completion and colored references.
+FormulaAction(function: Text) | requires function | Insert a supported aggregate formula for the selected range.
+SheetTabs() | Switch sheets in the active workbook.
+WorkbookTitle() | Show the current document name and whether it has edits.
+SelectionSummary(statistics: Bool) | Show the selected result or a range summary.
+FormulaHints() | Show the current completion or argument hint while entering a formula.
+SheetProgress() | Show progress and stop a pending workbook operation.
+SheetSplit() { } | Place a resizable SheetInspector beside a document column. In narrow windows show one at a time.
+SheetInspector() { } | Group workbook controls in the active inspector and scroll them when needed.
+CellTypography() | Choose a font and size for selected cells.
+CellColors() | Edit the text and background colors of selected cells.
+NumberFormats() | Choose a number, currency, percent, date or custom format.
+SheetSettings() | Rename or duplicate the current sheet.
+RangeNames() | Define, remove or visit a named range.
+CellDimensions() | Change the selected row heights and column widths.
+SortRows() | Sort the selected records by a column.
+RowFilter() | Filter the selected records with a text or numeric condition.
+CellValidation() | Set validation, choices or conditional colors for a range.
+FindCells(replace: Bool) | Find text in this sheet and optionally replace it.
+PivotFields() | Choose the groups, measure and aggregate for a pivot table.
+ChartPreview() | Draw the selected chart from the calculated range.
+ChartSettings() | Edit the chart title, source, type and header setting.
+PrintArea() | Choose paper, margins and the print area.
+PrintHeaders() | Set repeated rows, repeated columns and grid lines.
+SheetHistory() | Move between named workbook revisions.
+SheetCommand(command: Text) | requires command | Run a supported workbook edit from a button with its native label.
+
+ComparisonArea() { } | Split the results from a resizable inspector. Empty states and write confirmations stay native.
+ComparisonSource(side: Text) | requires side | Choose a left or right input and show its name and edited state.
+SwapSources() | Exchange the two inputs.
+FolderReturn() | Return from an opened entry to its folder comparison.
+DiffLines() | Show line differences or paged hexadecimal and ASCII bytes.
+DiffEditor(side: Text) | requires side | Show an editable left, right or result text pane with line highlighting and linked scrolling.
+MergeProgress() | Show the current conflict and how many still need a choice.
+MergeChoice(choice: Text) | requires choice | Resolve the current conflict with left, right, both or base.
+SaveMergeResult() | Choose a separate destination for a resolved merge.
+FolderEntries() | Show recursive folder differences and open matching pairs.
+ComparedImage(side: Text) | requires side | Show the left or right image, or both in a shared view.
+ComparisonStatus() | Show the current change, byte range, folder or image counts.
+ChangeNavigation() | Move to the previous or next change, conflict, page or image region.
+FolderDifferenceFilter() | Limit the list to differing entries.
+InspectEntry() | Compare the selected pair of files.
+ImageMix() | Slide the reveal boundary or set overlay opacity.
+ImageZoom() | Zoom both sources or fit them to the view.
+ComparisonInspector() { } | Group options, history and revision controls in a resizable pane.
+ComparisonOptions() { } | Choose which settings appear together in the options pane.
+ComparisonSetting(option: Text) | requires option | Toggle a comparison rule or editor setting.
+ComparisonPattern(kind: Text) | requires kind | Edit the ignore, include or exclude pattern.
+ApplyPatterns() | Recompare the current inputs with the chosen patterns.
+FolderCopyPreview(side: Text) | requires side | Preview changes to the left or right folder.
+ComparisonHistory() | Select an undo step by name.
+GitRevisions() { } | Compose revision selectors, comparisons and common ancestor actions.
+GitFile() | Choose a file in a local Git working tree.
+GitRevision(side: Text) | requires side | Pick a branch or enter a revision for one side.
+GitCompare() | Compare selected revisions or the working tree.
+GitMergeBase() | Use the shared Git ancestor for a three-way merge.
+ImageThreshold() | Adjust the minimum pixel change to count.
+ImageRegions() | Show changed regions and navigate between them.
+PixelInspector() | Show the source coordinates and color of a pixel on both sides.
+
+DatabaseStart(server: Bool) | Open a SQLite file, create one or offer a private server sign-in when no database is active.
+ConnectionPicker(span: Num) | Switch between local files and live server sessions. No paths or account details go to the script.
+DatabaseSplit(show_tables: Bool) { } | Put TableNavigator beside a column of controls. In small windows the table picker sits above the column.
+TableNavigator() | Choose a table or view in the active connection.
+TableFilter() | Pick a column and search the whole table. Find opens these controls.
+DataGrid(source: Text, compact: Bool) | requires source | Show editable records, schema columns or query results. Use records, columns or results to match the selected view.
+RowActions() | Add, edit or delete selected SQLite rows. An active cell has Stage and Cancel instead.
+PageNavigation() | Show the visible range and page through records or query results.
+SchemaDefinition() | Read the selected table, view, trigger and index definitions.
+SqlTabs() | Switch, reorder and close query editors with independent undo histories.
+SqlEditor(lines: Int) | Edit SQL privately with syntax colors. Choose 1 to 16 visible lines.
+SqlActions(plan: Bool) | Run the current statement. Offer a query plan when supported.
+SqlMessages() | Show SQL errors with their location and offer completion candidates.
+ResultTabs() | Revisit results and query plans independently of the editor.
+TransactionBar() | Show the pending operation count and offer review, commit and rollback.
+TransactionReview() { } | Arrange the history, selected change and transaction controls while reviewing a batch.
+OperationList() | Select a pending operation by table and action.
+ChangePreview() | Inspect original and edited values or proposed SQL privately.
+TransactionActions() | Undo or redo operations, return to the grid, commit or discard.
+RelationshipInspector() { } | Arrange the relationship diagram, foreign key list and navigation while inspecting keys.
+RelationshipMap() | Draw linked tables and key columns with the selected relationship highlighted.
+RelationshipList() | Select a foreign key by source, target or column pair.
+RelationshipActions() | Follow a complete key to matching records or return to the previous view.
+
+FontSplit() { } | Put FontPanel pages beside the remaining controls. The divider resizes the inspector and narrow tiles show one pane at a time.
+FontPanel(page: Text) { } | requires page | Add one inspector page to FontSplit. Choose families, typography, collections, pins, history or filters.
+FontScope() | Choose the active library, including favorites, duplicates, removed fonts and temporary fonts.
+FontSearch() | Filter the family list by family, style or tag.
+FontList(samples: Bool) | Browse families and their style counts. Set samples to true to draw the family name in its own face.
+VariationAxes() | Adjust a variable face’s weight, width, slant and other design axes.
+OpenTypeFeatures() | Choose ligatures, stylistic alternates and numeral forms supported by this face.
+FontFavorite() | Mark the selected family as a favorite.
+FontCollections() | Add a family to collections and tags and change its membership.
+PinnedFaces() | Pin faces with their variations or choose the body face for a pair.
+FontHistory() | Undo or redo named specimen edits.
+FontClassFilter() | Filter by type classification.
+FontWeightFilter() | Filter families by available weights.
+FontLanguageFilter() | Filter families by the characters needed for a language.
+FontGroupFilter() | Narrow the family list by collection and tag.
+FontFacePicker() | Choose a style and weight for the selected family.
+SpecimenRole() | Choose which heading, paragraph, interface or code sample to edit.
+SpecimenEditor() | Edit the active sample without exposing its contents to a layer.
+SpecimenSize() | Set the preview size for the active sample.
+FontProofActions() | Cancel a proof or adopt it as one undoable edit when the user presses Use Sample.
+GlyphSearch() | Find a character by name or Unicode value and step through glyph pages.
+FontFileName() | Show the selected font file’s name inside the native view.
+FontProof(columns: Int) | Limit a comparison to one through four columns. Render the active specimen, comparison, pair, interface, glyph grid or font information.
+FontStatus() | Show progress and font details and offer Stop during a job.
+FontManagement() | Offer installation, removal and restoration with a native confirmation.
+
+BitmapDesk() { } | Arrange a resizable BitmapInspector, a BitmapToolbox and a BitmapSurface.
+BitmapSurface() | Draw on the active bitmap and edit its selection.
+BitmapToolbox() { } | Arrange BitmapTool buttons in a compact strip beside the image.
+BitmapTool(tool: Text) | requires tool | Select a painting tool by name, such as brush, clone or lasso.
+BitmapInspector() { } | Collect BitmapPanel sections in a resizable inspector.
+BitmapPanel(section: Text) { } | requires section | Group controls under layers, brush, color, effects, history or navigator.
+BitmapSwatches(rows: Int) | Choose the painting color from the first rows of the current palette.
+LayerHeading() | Show the layers heading with buttons to add and remove layers.
+LayerList() | Select a layer by its thumbnail or drag it to change the stacking order.
+LayerBlend() | Set the blend mode of the active layer.
+LayerOpacity() | Set layer opacity without changing its pixels.
+LayerVisibility() | Show or hide the selected layer.
+LayerAlpha() | Lock the alpha channel while painting on a layer.
+LayerMask() | Add a mask or switch between painting the layer and its mask.
+LayerOrder() | Move the selected layer up or down.
+LayerText() | Edit the lettering on a text layer.
+BrushHardness() | Choose how hard the edges of brush marks are.
+BrushSpacing() | Set the spacing between brush marks.
+BrushOpacity() | Set the opacity of a stroke.
+BrushSmoothing() | Smooth the path of a moving brush.
+BrushPressure() | Let pen pressure change the size and opacity of brush marks.
+ColorTolerance() | Choose how closely a color selection matches the sampled pixel.
+CloneSource() | Clear the sample point for the clone stamp.
+BitmapInks() | Show and swap the foreground and background colors.
+HueWheel() | Set hue and saturation with a color wheel.
+InkChannel(channel: Text) | requires channel | Set the hue, saturation or value of the current color.
+InkPalette() | Select or replace swatches in the active palette.
+RecentInks() | Reuse colors from recent strokes.
+InkRamps() | Adjust the red, green and blue components of the current color.
+BitmapFilter() | Choose a color adjustment or pixel filter.
+FilterCurve() | Preview the current tone curve.
+FilterSettings() | Adjust the parameters of the selected filter.
+ApplyFilter() | Apply the selected filter to the current layer or selection.
+BitmapHistory() | Select a named edit by its thumbnail to undo or redo changes.
+BitmapNavigator() | Move the visible area of a zoomed image in a small overview.
+BitmapStatus() { } | Arrange bitmap status and zoom controls in an adaptive row.
+BitmapTitle() | Show the painting name and any unsaved changes.
+BitmapDimensions() | Show the image width and height in pixels.
+BitmapZoom() | Fit the image to the window or choose a pixel scale.
+BitmapInkMenu() | Choose a paint color when the inspector is folded.
+BitmapAction(command: Text) | requires command | Offer a supported Paint command with its native label and availability.

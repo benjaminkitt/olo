@@ -258,7 +258,8 @@ fn natural(n: &Node) -> f32 {
         "ThemeTool" => button_width(olo_rex::preferences::ThemeEdit::label(n.string("operation")).unwrap_or("Unavailable"), false),
         "ColorPicker" if n.flag("plane") => colors::side(false),
         "ColorPicker" => 160.,
-        "TerminalTool" => button_width(platform::terminal_title(n), false),
+        "TerminalTool" | "RexSessionTool" | "RexHostTool" | "RexSetupTool" => button_width(platform::terminal_title(n), false),
+        "ScreenRecording" | "CopyScreenshot" | "TakeScreenshot" | "SaveScreenshot" => olo_screenshot::CaptureParts::button_width(&n.kind).unwrap_or(m::BUTTON_MIN_WIDTH),
         "Button" => button_width_of(if n.string("label").is_empty() { n.label() } else { n.string("label") }.to_owned(), false),
         "Check" | "Switch" => check_box_width(n.string("label")),
         // Reserve the widest menu option before fitting neighboring segments.
@@ -315,8 +316,22 @@ fn automatic_heading(row: &Node) -> bool {
         })
 }
 
-fn named_menu(n: &Node) -> bool {
-    n.kind == "Choices" && n.string("presentation") == "menu" && !n.string("name").is_empty() && !components::explicit_width(n)
+fn bare_control(n: &Node) -> bool {
+    !n.flag("away") && !components::explicit_width(n) && components::inset(n) == 0. && components::margins(n, 0.) == (0., 0.)
+}
+
+fn named_choice(n: &Node) -> bool {
+    n.kind == "Choices" && !n.string("name").is_empty() && bare_control(n)
+}
+
+fn choice_caption(label: &Node, field: &Node) -> bool {
+    label.kind == "Text"
+        && named_choice(field)
+        && (label.string("align") == "end" || label.string("content") == field.string("name"))
+        && bare_control(label)
+        && line_control(label)
+        && !bold(label)
+        && label.callbacks.is_empty()
 }
 
 // A caption repeated as the menu's accessible name belongs to that
@@ -327,14 +342,7 @@ fn menu_pairs(row: &Node) -> bool {
         && !row.props.contains_key("gap")
         && row.children.chunks(2).all(|pair| {
             let [label, field] = pair else { return false };
-            label.kind == "Text"
-                && named_menu(field)
-                && field.string("name") == label.string("content")
-                && line_control(label)
-                && !bold(label)
-                && label.callbacks.is_empty()
-                && !components::explicit_width(label)
-                && pair.iter().all(|c| !c.flag("away") && components::inset(c) == 0. && components::margins(c, 0.) == (0., 0.))
+            field.string("presentation") == "menu" && field.string("name") == label.string("content") && choice_caption(label, field)
         })
 }
 
@@ -376,7 +384,7 @@ fn button_gap(row: &Node, width: f32, gap: f32) -> Option<f32> {
 }
 
 fn children(n: &Node) -> impl DoubleEndedIterator<Item = &Node> {
-    n.children.iter().filter(|c| !matches!(c.kind.as_str(), "Title" | "Commands") && !c.flag("away"))
+    n.children.iter().filter(|c| !matches!(c.kind.as_str(), "Title" | "WindowStyle" | "Commands") && !c.flag("away"))
 }
 
 pub(super) fn preview_form(n: &Node) -> Option<&Node> {
@@ -458,7 +466,7 @@ pub(super) fn form_rows(n: &Node) -> impl Iterator<Item = &Node> {
     children(n)
         .filter(|c| c.kind != "Line")
         .flat_map(|c| if c.kind == "Form" { c.children.as_slice() } else { std::slice::from_ref(c) })
-        .filter(|c| !matches!(c.kind.as_str(), "Title" | "Commands") && !c.flag("away"))
+        .filter(|c| !matches!(c.kind.as_str(), "Title" | "WindowStyle" | "Commands") && !c.flag("away"))
 }
 
 fn form_list(n: &Node) -> bool {
@@ -533,6 +541,10 @@ fn fills(n: &Node) -> bool {
             | "UsageMap"
             | "FolderView"
             | "ActivityBrowser"
+            | "FolderModel"
+            | "MonitorModel"
+            | "DisplayModel"
+            | "UsageModel"
             | "RemoteDisplay"
             | "TerminalLayout"
             | "CapturePreview"
@@ -582,11 +594,19 @@ fn divider() -> Element {
 // height when stacked, leaving the editor the rest.
 fn panes<'a>(n: &Node, outer: f32, flow: Flow<'a>, mut draw: impl FnMut(&Node, bool, Flow<'a>) -> Element) -> Element {
     let visible = n.visible_children(flow.viewport.0, flow.viewport.1);
+    let inspector = n.native_inspector();
     let members = || visible.clone().filter(|c| c.kind == "Pane");
     let count = members().count();
     let room = (flow.width - (count.saturating_sub(1) as f32) * m::SECTION).max(1.);
     let across = count > 1 && room >= 3. * m::BUTTON_MIN_WIDTH * count as f32 && outer >= 720.;
+    let is_inspector = |pane: &Node| inspector.is_some_and(|side| std::ptr::eq(side, pane));
     let share = |i: usize, pane: &Node| {
+        // A short list of presets should leave room for the native layers
+        // or family list. The app can still request a different balance.
+        if across && count == 2 && inspector.is_some() && n.string("balance").is_empty() {
+            let side = 3. * m::BUTTON_MIN_WIDTH;
+            return if is_inspector(pane) { side } else { room - side };
+        }
         let prefer = match n.string("balance") {
             "leading" => i == 0,
             "trailing" => i + 1 == count,
@@ -608,6 +628,8 @@ fn panes<'a>(n: &Node, outer: f32, flow: Flow<'a>, mut draw: impl FnMut(&Node, b
         let width = if across { room * weight / total } else { flow.width };
         let mut inside = flow.inside(width);
         inside.stacked = !across && count > 1;
+        // Keep long preset lists inside their own pane in a short tile.
+        inside.form_slot = is_inspector(pane);
         // A command at the bottom of a form ends that pane's section.
         // A list across the divider has its own rows and baselines.
         let item = draw(pane, false, inside).relative().child(canvas(olo_kit::review::container).paint_key(0).absolute().inset_0());
@@ -665,6 +687,7 @@ fn distance(previous: &str, next: &Node, gap: f32, short: bool) -> f32 {
         ("", _) => 0.,
         ("Readout", "Keypad") => m::WINDOW_INSET,
         ("TabBar", _) | (_, "Help" | "Problem") => m::TIGHT,
+        ("Toolbar", kind) if platform::document(kind) => m::TIGHT,
         ("Toolbar", "TabBar") => gap.min(m::SPACING),
         ("ActionBar", "Form" | "Section") | ("Section", "Section") if !short => m::SECTION,
         ("ItemList", "ActionBar") if next.string("position") == "start" => m::SPACING.min(gap),
@@ -863,7 +886,7 @@ impl Controls {
             "Workspace" | "Pane" | "Panel" | "Section" | "Form" => {
                 root = root.flex_col().gap(px(0.));
                 let mut inside = flow.inside(width);
-                inside.wrap = n.kind == "Confirmation";
+                inside.wrap = n.kind == "Confirmation" || (flow.form_slot && kind == "Pane");
                 let pane = matches!(kind, "Panel" | "Pane");
                 let mut panel_inset = 0.;
                 if flow.month_space.is_some() && matches!(kind, "Form" | "Section") && date_picker::contains(n) {
@@ -872,7 +895,10 @@ impl Controls {
                 if matches!(kind, "Panel" | "Workspace") {
                     // Give the list room for whole rows beneath its toolbar.
                     let commands = shallow && children(n).next().is_some_and(|first| first.kind == "Toolbar") && children(n).any(fills);
-                    let inset = if commands { m::SPACING } else { inset };
+                    // Native editors already space their controls and reserve
+                    // the edge of a canvas, table or waveform for scrolling.
+                    let editor = matches!(flow.density, Density::Compact) && children(n).any(|c| platform::document(&c.kind));
+                    let inset = if editor || commands { m::SPACING } else { inset };
                     panel_inset = inset;
                     if n.number("pad").is_none() {
                         root = root.p(px(inset));
@@ -902,7 +928,7 @@ impl Controls {
                     root = root.child(stretch(div(), 1.));
                 }
                 if pane && self.month.single {
-                    let last = n.visible_children(flow.viewport.0, height).rfind(|c| !matches!(c.kind.as_str(), "Title" | "Commands"));
+                    let last = n.visible_children(flow.viewport.0, height).rfind(|c| !matches!(c.kind.as_str(), "Title" | "WindowStyle" | "Commands"));
                     // A flexible sibling consumes the remaining height.
                     // It can shrink to zero before the footer moves.
                     let flexible = children(n).any(|c| c.number("grow").is_some_and(|grow| grow > 0.) || fills(c) && automatic(c));
@@ -912,7 +938,7 @@ impl Controls {
                     inside.month_space = if flexible || natural { None } else { last.and_then(|child| self.month.available(n, child, panel_inset)) };
                 }
                 let mut packed = false;
-                let mut visible = n.visible_children(flow.viewport.0, height).filter(|c| !matches!(c.kind.as_str(), "Title" | "Commands")).peekable();
+                let mut visible = n.visible_children(flow.viewport.0, height).filter(|c| !matches!(c.kind.as_str(), "Title" | "WindowStyle" | "Commands")).peekable();
                 let mut joined = false;
                 while let Some(c) = visible.next() {
                     let mut child = if kind == "Workspace" && c.kind == "Pane" {
@@ -1182,15 +1208,25 @@ impl Controls {
                 let gaps = count.saturating_sub(1) as f32;
                 let toolbar = n.kind == "Toolbar";
                 let width = if toolbar || actions { (width - components::inset(n)).max(1.) } else { width };
+                // Let choices expand in source order. Reserve enough room
+                // for every later menu, including its longest translation.
+                let competing = toolbar && children(n).filter(|c| c.kind == "Choices").nth(1).is_some();
+                let mut reserved = Vec::new();
                 let natural_width: f32 = toolbar_items(n, scale)
                     .map(|(child, fixed)| {
                         let (left, right) = if toolbar || actions {
-                            let ring = if actions && child.kind == "Button" && child.string("kind") == "main" { olo_kit::widgets::DEFAULT_RING } else { 0. };
+                            let ring = if actions && (child.kind == "SaveScreenshot" || child.kind == "Button" && child.string("kind") == "main") { olo_kit::widgets::DEFAULT_RING } else { 0. };
                             components::margins(child, ring)
                         } else {
                             (0., 0.)
                         };
-                        let size = fixed.unwrap_or_else(|| natural(child));
+                        let size = if competing && child.kind == "Choices" {
+                            let size = if components::explicit_width(child) { natural(child) } else { components::menu_width(child) };
+                            reserved.push(size);
+                            size
+                        } else {
+                            fixed.unwrap_or_else(|| natural(child))
+                        };
                         size + left + right
                     })
                     .sum();
@@ -1254,25 +1290,32 @@ impl Controls {
                 };
                 let mut remaining = !(toolbar && stepper_label(n));
                 let paired = toolbar && menu_pairs(n);
+                let can_pair = toolbar && n.string("subject").is_empty() && !n.props.contains_key("gap");
                 let mut caption = None;
+                let mut align_end = false;
                 if paired {
                     root = root.gap_x(px(2. * gap));
                 }
                 let folded = selector.is_some();
                 let mut apart = false;
                 let separate = actions && n.string("position").is_empty() && !children(n).any(|c| c.kind == "Space");
-                for (index, (c, fixed)) in toolbar_items(n, scale).enumerate() {
-                    if paired && c.kind == "Text" {
+                let mut widths = reserved.into_iter();
+                let mut occupied = natural_width;
+                let mut items = toolbar_items(n, scale).enumerate().peekable();
+                while let Some((index, (c, fixed))) = items.next() {
+                    if can_pair && items.peek().is_some_and(|(_, (next, _))| choice_caption(c, next)) {
                         // Leave a device pixel for snapping the caption edges.
                         let name_width = (natural(c) + 1. / scale).min(width);
                         caption = Some(self.element(c, false, selected, gestures, flow.inside(width), cx).w(px(name_width)).flex_shrink_0());
+                        align_end = remaining && c.string("align") == "end";
+                        remaining &= !align_end;
                         continue;
                     }
                     if matches!(fitted, Some(Compact::More(kept)) if kept == commands) {
                         root = root.child(components::remaining(n, commands, width, cx));
                         break;
                     }
-                    if matches!(c.kind.as_str(), "Button" | "TerminalTool") {
+                    if matches!(c.kind.as_str(), "Button" | "TerminalTool" | "RexHostTool" | "RexSessionTool" | "RexSetupTool") {
                         commands += 1;
                     }
                     if folded && tab(c) {
@@ -1289,7 +1332,9 @@ impl Controls {
                         apart = false;
                     }
                     apart |= separate && c.string("kind") == "destructive";
-                    let room = if c.kind == "Choices" { (width - (natural_width - natural(c)) - gaps * space).max(m::BUTTON_MIN_WIDTH).min(width) } else { width };
+                    let choice = c.kind == "Choices";
+                    let reserved = if choice { widths.next().unwrap_or_else(|| natural(c)) } else { 0. };
+                    let room = if choice { (width - (occupied - reserved) - gaps * space).max(m::BUTTON_MIN_WIDTH).min(width) } else { width };
                     let mut cell = flow.inside(room);
                     cell.limit = Some(if tab(c) { cap.min(width) } else { width });
                     cell.document = flow.document && tab(c);
@@ -1310,16 +1355,17 @@ impl Controls {
                     cell.center = cell.flexible && count == 3 && children(n).next().is_some_and(|c| c.kind == "Button") && children(n).last().is_some_and(|c| c.kind == "Button");
                     remaining &= !cell.flexible;
                     let mut item = self.element(c, true, selected, gestures, cell, cx);
-                    if c.kind == "Choices"
-                        && let Some(room) = gap_room
-                    {
-                        // Read the width of the control that actually fit,
-                        // whether it drew segments or a menu.
+                    if choice && (competing || gap_room.is_some()) {
+                        // Replace this control's reservation with the width
+                        // of its actual segments or its folded menu.
                         use olo_kit::{AbsoluteLength, DefiniteLength, Length};
-                        gap_room = match item.style().size.width {
-                            Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(w)))) => Some(room - f32::from(w)),
-                            _ => None,
-                        };
+                        if let Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(w)))) = item.style().size.width {
+                            let extra = f32::from(w) - reserved;
+                            occupied += extra;
+                            gap_room = gap_room.map(|room| room - extra);
+                        } else {
+                            gap_room = None;
+                        }
                     }
                     if let Some(size) = fixed {
                         item = item.w(px(size));
@@ -1343,10 +1389,14 @@ impl Controls {
                     if tabs && flow.document && !folded && !cell.document && c.kind == "Button" {
                         item = item.mb(px(m::TIGHT));
                     }
-                    if toolbar && named_menu(c) && components::inset(c) == 0. && components::margins(c, 0.) == (0., 0.) {
-                        // Keep the menu under the same parent when a narrower
-                        // window hides its caption, so it keeps the keyboard.
-                        let field = div().id(c.key.clone()).flex().flex_wrap().items_center().max_w(px(width)).flex_shrink_0().gap(px(m::TIGHT));
+                    if toolbar && named_choice(c) {
+                        // Wrap caption and control together. A stable parent
+                        // keeps focus when the window hides the caption.
+                        let mut field = div().id(c.key.clone()).flex().flex_wrap().items_center().max_w(px(width)).flex_shrink_0().gap(px(m::TIGHT));
+                        if align_end {
+                            field = field.flex_grow().justify_end();
+                            align_end = false;
+                        }
                         item = field.children(caption.take()).child(item);
                     }
                     root = root.child(item);

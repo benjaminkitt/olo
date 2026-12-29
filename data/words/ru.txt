@@ -44433,3 +44433,3999 @@ Closing…
 
 This file isn’t a readable SQLite database.
 Не удалось прочитать этот файл как базу данных SQLite.
+
+A pivot table groups by this column.
+Сводная таблица группирует данные по этому столбцу.
+
+A pivot table uses all the data you would delete.
+Сводная таблица использует все удаляемые данные.
+
+A pivot table uses this measure.
+Сводная таблица использует значения этого столбца.
+
+A workbook can contain up to 128 sheets.
+В книге может быть до 128 листов.
+
+AAC export needs libfdk-aac. You can export a WAV file instead.
+Для экспорта в AAC нужна libfdk-aac. Можно экспортировать файл WAV.
+
+Above and Left of Selection
+Выше и левее выделения
+
+Across
+По столбцам
+
+Activate
+Активировать
+
+Activate for This Session…
+Активировать на этот сеанс…
+
+Activate “{} {}” for this session?
+Активировать «{} {}» на этот сеанс?
+
+Active Sheet
+Активный лист
+
+Active Sheet as CSV…
+Активный лист в CSV…
+
+Active for this session
+Активен на время сеанса
+
+Add Audio Track
+Добавить аудиодорожку
+
+Add Audio Track…
+Добавить аудиодорожку…
+
+Add Chart
+Добавить диаграмму
+
+Add Column
+Добавить столбец
+
+Add Foreign Key
+Добавить внешний ключ
+
+Add Marker
+Добавить метку
+
+Add Mask
+Добавить маску
+
+Add Page
+Добавить страницу
+
+Add Row
+Добавить строку
+
+Add Shape
+Добавить фигуру
+
+Add Sheet
+Добавить лист
+
+Add Tag
+Добавить тег
+
+Add Template
+Добавить шаблон
+
+Add Track
+Добавить дорожку
+
+Add a page
+Добавить страницу
+
+Add marker
+Добавить метку
+
+Add to Collection
+Добавить в коллекцию
+
+Add to Favorites
+Добавить в избранное
+
+Add track
+Добавить дорожку
+
+Adding audio…
+Добавление звука…
+
+Adjust Axis
+Настроить ось
+
+Adjustment
+Коррекция
+
+Adjustments
+Коррекция
+
+Airbrush
+Аэрограф
+
+Align
+Выровнять
+
+Alignment
+Выравнивание
+
+All Files
+Все файлы
+
+All classes
+Все классы
+
+All collections
+Все коллекции
+
+All columns
+Все столбцы
+
+All languages
+Все языки
+
+All tags
+Все теги
+
+All unsaved edits and conflict choices in this comparison will be lost.
+Все несохранённые правки и решения конфликтов в этом сравнении будут потеряны.
+
+All weights
+Любая насыщенность
+
+Allow One Edit?
+Разрешить одно изменение?
+
+Allow One Read?
+Разрешить однократное чтение?
+
+Alternates
+Варианты
+
+Amount
+Сила
+
+An agent wants to read this document. The reply can include its contents.
+Агент хочет прочитать этот документ. Ответ может содержать данные из документа.
+
+An agent wants to run “{}” on this document. No file will be saved.
+Агент хочет выполнить команду «{}» для этого документа. Файлы не будут сохранены.
+
+Another window is updating the font collections.
+В другом окне обновляются коллекции шрифтов.
+
+Apply Changes
+Применить изменения
+
+Apply EQ
+Применить эквалайзер
+
+Apply Filters
+Применить фильтры
+
+Apply Gain
+Применить усиление
+
+Apply Mask
+Применить маску
+
+Apply Patch
+Применить патч
+
+Apply Patch…
+Применить патч…
+
+Apply Pattern
+Применить шаблон
+
+Apply Routing
+Назначить каналы
+
+Apply gain
+Применить усиление
+
+Apply these changes?
+Применить эти изменения?
+
+Approval Flow
+Порядок согласования
+
+Approved?
+Одобрено?
+
+Arabic
+Арабский
+
+Arrange
+Упорядочить
+
+Artboard
+Монтажная область
+
+Ascending
+По возрастанию
+
+Assets
+Ресурсы
+
+Audio Project
+Аудиопроект
+
+Back Up Database
+Создать резервную копию базы
+
+Back Up Database…
+Создать резервную копию базы…
+
+Bar
+Столбчатая
+
+Base
+Основа
+
+Bass
+Низкие частоты
+
+Begin Transaction
+Начать транзакцию
+
+Bilinear
+Билинейная
+
+Black point
+Точка чёрного
+
+Blend Mode
+Режим наложения
+
+Blink
+Чередование
+
+Block size
+Размер блока
+
+Blur
+Размытие
+
+Borders
+Границы
+
+Both
+Оба
+
+Both copies were kept. Check “{}”. {}
+Обе копии сохранены. Проверьте «{}». {}
+
+Brush
+Кисть
+
+Bytes {} to {}
+Байты от {} до {}
+
+CSV keeps the active sheet’s entries only. It omits formatting, charts, rules and other sheets.
+В CSV сохраняются только данные активного листа. Форматирование, диаграммы, правила и другие листы не сохраняются.
+
+Canvas Size
+Размер холста
+
+Canvas Size…
+Размер холста…
+
+Cell
+Ячейка
+
+Cell color
+Цвет ячейки
+
+Cell size
+Размер ячейки
+
+Cell value
+Значение ячейки
+
+Change Chart
+Изменить диаграмму
+
+Change Handles
+Изменить маркеры
+
+Change Layer
+Изменить слой
+
+Change Object
+Изменить объект
+
+Change Size
+Изменить размер
+
+Change Weight
+Изменить насыщенность
+
+Change title
+Изменить название
+
+Changed regions
+Изменённые области
+
+Changes
+Изменения
+
+Channel routing
+Назначение каналов
+
+Channels
+Каналы
+
+Chart
+Диаграмма
+
+Chart Type
+Тип диаграммы
+
+Chart {}
+Диаграмма {}
+
+Charts
+Диаграммы
+
+Charts…
+Диаграммы…
+
+Check Integrity
+Проверить целостность
+
+Check the font, size and number format.
+Проверьте шрифт, размер и числовой формат.
+
+Check the list entries, limits or condition.
+Проверьте список, пределы или условие.
+
+Check the number or enter a color as #RRGGBB.
+Проверьте число или укажите цвет в формате #RRGGBB.
+
+Check these tables: {}
+Проверьте таблицы: {}
+
+Checkbox
+Флажок
+
+Checking database…
+Проверка базы данных…
+
+Checking patch context…
+Проверка контекста патча…
+
+Checking the destination…
+Проверка места назначения…
+
+Chinese
+Китайский
+
+Choose Common Ancestor
+Выбрать общего предка
+
+Choose Common Ancestor…
+Выбрать общего предка…
+
+Choose Folder…
+Выбрать папку…
+
+Choose Git File…
+Выбрать файл Git…
+
+Choose PNG, JPEG, WebP, TIFF, BMP or GIF for the exported image.
+Для экспорта изображения выберите PNG, JPEG, WebP, TIFF, BMP или GIF.
+
+Choose Recordings Folder
+Выбрать папку записей
+
+Choose UTF-8 text up to 8 MiB.
+Выберите текст UTF-8 размером до 8 МиБ.
+
+Choose WAV, FLAC, MP3, AAC, M4A or Ogg.
+Выберите WAV, FLAC, MP3, AAC, M4A или Ogg.
+
+Choose a File in a Git Working Tree
+Выбрать файл в рабочем дереве Git
+
+Choose a GIMP palette with up to 64 colors.
+Выберите палитру GIMP не более чем с 64 цветами.
+
+Choose a PDF file.
+Выберите PDF-файл.
+
+Choose a Tables workbook to keep all sheets, formatting and charts.
+Выберите книгу Tables, чтобы сохранить все листы, форматирование и диаграммы.
+
+Choose a UTF-8 patch.
+Выберите патч в UTF-8.
+
+Choose a UTF-8 text file.
+Выберите текстовый файл UTF-8.
+
+Choose a Value
+Выбрать значение
+
+Choose a Whisper Model
+Выбрать модель Whisper
+
+Choose a chart.
+Выберите диаграмму.
+
+Choose a column inside the selected range.
+Выберите столбец в выделенном диапазоне.
+
+Choose a column width from 16 to 2,048 points.
+Выберите ширину столбца от 16 до 2048 пунктов.
+
+Choose a common ancestor first.
+Сначала выберите общего предка.
+
+Choose a completion
+Выберите вариант дополнения
+
+Choose a delimiter that gives at most 1,024 columns.
+Выберите разделитель, дающий не более 1024 столбцов.
+
+Choose a destination other than the opposite file.
+Выберите другой путь, отличный от файла на другой стороне.
+
+Choose a destination within the sheet.
+Выберите место на листе.
+
+Choose a different file for the image. This file holds your painting’s layers.
+Выберите другой файл для изображения. В этом файле хранятся слои рисунка.
+
+Choose a different file to keep the original workbook.
+Выберите другой файл, чтобы сохранить исходную книгу.
+
+Choose a different name to keep your editable drawing.
+Выберите другое имя, чтобы сохранить редактируемый рисунок.
+
+Choose a file in a Git working tree.
+Выберите файл в рабочем дереве Git.
+
+Choose a file in this working tree.
+Выберите файл в этом рабочем дереве.
+
+Choose a file up to 24 MiB.
+Выберите файл не более 24 МиБ.
+
+Choose a font size from 5 to 96.
+Выберите размер шрифта от 5 до 96.
+
+Choose a highlight color.
+Выберите цвет выделения.
+
+Choose a larger sheet or a smaller type size.
+Выберите бумагу большего формата или уменьшите шрифт.
+
+Choose a local Whisper model
+Выбрать локальную модель Whisper
+
+Choose a local Whisper model in GGML format.
+Выберите локальную модель Whisper в формате GGML.
+
+Choose a margin from 0 to 144 points.
+Выберите поле от 0 до 144 пунктов.
+
+Choose a mono or stereo recording.
+Выберите монофоническую или стереофоническую запись.
+
+Choose a name ending in “.gpl”.
+Выберите имя с расширением «.gpl».
+
+Choose a named range.
+Выберите именованный диапазон.
+
+Choose a page range within this sheet.
+Выберите диапазон страниц этого листа.
+
+Choose a pivot table to refresh.
+Выберите сводную таблицу для обновления.
+
+Choose a recordings folder
+Выберите папку с записями
+
+Choose a row height from 12 to 1,024 points.
+Выберите высоту строки от 12 до 1024 пунктов.
+
+Choose a shape to add it to this page.
+Выберите фигуру для этой страницы.
+
+Choose a smaller print area or fewer repeating headers.
+Выберите меньшую область печати или меньше повторяющихся заголовков.
+
+Choose a smaller range or a valid cell format.
+Выберите меньший диапазон или допустимый формат ячейки.
+
+Choose a source with a header, data rows and the selected columns.
+Выберите источник с заголовком, строками данных и выбранными столбцами.
+
+Choose a supported specimen edit.
+Выберите допустимое изменение образца.
+
+Choose a unified patch for one file.
+Выберите единый патч для одного файла.
+
+Choose a unique sheet name of up to 63 characters.
+Выберите уникальное имя листа длиной до 63 символов.
+
+Choose a valid operation and text range.
+Укажите допустимое действие и диапазон текста.
+
+Choose a valid saved comparison.
+Выберите подходящее сохранённое сравнение.
+
+Choose a visible pixel layer or mask.
+Выберите видимый растровый слой или маску.
+
+Choose a visible, unlocked layer to draw.
+Для рисования выберите видимый незаблокированный слой.
+
+Choose an audio file smaller than 256 MiB.
+Выберите аудиофайл размером менее 256 МиБ.
+
+Choose an audio file to add as a track.
+Выберите аудиофайл для новой дорожки.
+
+Choose at least one column to import.
+Выберите хотя бы один столбец для импорта.
+
+Choose at least two rows and a column to sort by.
+Выберите не менее двух строк и столбец для сортировки.
+
+Choose fewer files. Together they exceed 128 MiB.
+Выберите меньше файлов. Их общий размер превышает 128 МиБ.
+
+Choose fewer groups or column labels for this pivot table.
+Выберите меньше групп или меток столбцов для этой сводной таблицы.
+
+Choose one or two files, two folders or a pair and their common ancestor.
+Выберите один или два файла, две папки или пару файлов и их общего предка.
+
+Choose two separate folders.
+Выберите две отдельные папки.
+
+Choose up to 128 repeating rows.
+Выберите до 128 повторяющихся строк.
+
+Choose up to 32 repeating columns.
+Выберите до 32 повторяющихся столбцов.
+
+Choose up to {} font files at a time.
+За раз можно выбрать до {} файлов шрифтов.
+
+Class
+Класс
+
+Clear Clipping
+Сбросить перегрузку
+
+Clear Formatting
+Очистить форматирование
+
+Clear Guides
+Удалить направляющие
+
+Clear Recent Files
+Очистить список недавних файлов
+
+Click for a corner or drag for a curve. Click the first point to close the path. Enter finishes an open path.
+Щелчок создаёт угол, перетаскивание создаёт кривую. Первая точка замыкает контур. Enter оставляет его открытым.
+
+Clip
+Перегрузка
+
+Clone stamp
+Штамп
+
+Close Query Tab
+Закрыть вкладку запроса
+
+Close a query tab before opening another.
+Закройте одну из вкладок запросов, прежде чем открыть новую.
+
+Close or Open Path
+Замкнуть или разомкнуть контур
+
+Cloud
+Облако
+
+Collection or tag
+Коллекция или тег
+
+Collections
+Коллекции
+
+Color wheel
+Цветовой круг
+
+Colors per channel
+Цветов на канал
+
+Column Type
+Тип столбца
+
+Column type
+Тип столбца
+
+Combine Paths
+Объединить контуры
+
+Combining paths…
+Объединение контуров…
+
+Comma
+Запятая
+
+Commit all {} operations? You can’t undo them after they’re saved.
+Зафиксировать все операции ({})? После сохранения отменить их нельзя.
+
+Commit saves all operations together.
+При фиксации все операции сохраняются вместе.
+
+Commit this transaction before adding more changes.
+Зафиксируйте транзакцию, прежде чем добавлять изменения.
+
+Committing changes…
+Фиксация изменений…
+
+Commit…
+Зафиксировать…
+
+Common ancestor
+Общий предок
+
+Compact Database
+Сжать базу данных
+
+Compact Database…
+Сжать базу данных…
+
+Compact this database? SQLite rebuilds the file and may change row IDs.
+Сжать базу данных? SQLite пересоздаст файл. Идентификаторы строк могут измениться.
+
+Compare Git Revisions…
+Сравнить версии Git…
+
+Compare Schemas
+Сравнить схемы
+
+Compare Schemas…
+Сравнить схемы…
+
+Comparing Git revisions…
+Сравнение версий Git…
+
+Comparison tools
+Инструменты сравнения
+
+Complete Word
+Дополнить слово
+
+Compressor
+Компрессор
+
+Condition
+Условие
+
+Conditional Color
+Цвет по условию
+
+Conflict {} of {} · {} unresolved
+Конфликт {} из {} · не решено {}
+
+Connect to Server
+Подключиться к серверу
+
+Connect to Server…
+Подключиться к серверу…
+
+Connections are read-only and require a trusted TLS certificate. The password stays in memory until you disconnect.
+Подключение доступно только для чтения и требует доверенного сертификата TLS. Пароль остаётся в памяти до отключения.
+
+Connector
+Соединитель
+
+Contrast
+Контраст
+
+Convert SVG masks, clips and filters to paths before importing.
+Перед импортом преобразуйте маски, обрезки и фильтры SVG в контуры.
+
+Convert to Path
+Преобразовать в контур
+
+Copied specimen
+Образец скопирован
+
+Copy Change to Left
+Копировать изменение влево
+
+Copy Change to Right
+Копировать изменение вправо
+
+Copy Left Image
+Копировать левое изображение
+
+Copy Merged
+Копировать видимое
+
+Copy Right Image
+Копировать правое изображение
+
+Copy Specimen
+Скопировать образец
+
+Copy a WAV recording first.
+Сначала скопируйте запись WAV.
+
+Copy a bitmap image first.
+Сначала скопируйте растровое изображение.
+
+Copy drawing objects, an image or text to paste here.
+Скопируйте объекты, изображение или текст для вставки.
+
+Copy from “{}” to “{}”
+Копировать из «{}» в «{}»
+
+Copy these changes before closing.
+Перед закрытием скопируйте изменения.
+
+Copy to Left
+Копировать влево
+
+Copy to Right
+Копировать вправо
+
+Copying image…
+Копирование изображения…
+
+Copying objects…
+Копирование объектов…
+
+Couldn’t discard the recovery copy.
+Не удалось удалить копию для восстановления.
+
+Couldn’t open this file.
+Не удалось открыть этот файл.
+
+Couldn’t read Git revision “{}”. {}
+Не удалось прочитать версию Git «{}». {}
+
+Couldn’t read the recovery folder.
+Не удалось прочитать папку восстановления.
+
+Couldn’t recover this document.
+Не удалось восстановить этот документ.
+
+Couldn’t restore this working copy.
+Не удалось восстановить рабочую копию.
+
+Couldn’t save a recovery copy.
+Не удалось сохранить копию для восстановления.
+
+Couldn’t update recent files.
+Не удалось обновить список недавних файлов.
+
+Create Chart…
+Создать диаграмму…
+
+Create Index
+Создать индекс
+
+Create Pivot Table
+Создать сводную таблицу
+
+Create file
+Создать файл
+
+Create folder
+Создать папку
+
+Crop to Selection
+Обрезать по выделению
+
+Currency
+Валюта
+
+Curves
+Кривые
+
+Custom Size…
+Другой размер…
+
+Darken
+Затемнение
+
+Dashed
+Пунктир
+
+Database tools
+Инструменты базы данных
+
+Database type:
+Тип базы данных:
+
+Database:
+База данных:
+
+Deactivate
+Деактивировать
+
+Deactivate Font…
+Деактивировать шрифт…
+
+Deactivate “{} {}”?
+Деактивировать «{} {}»?
+
+Default value
+Значение по умолчанию
+
+Define
+Задать
+
+Define Name
+Задать имя
+
+Define Name…
+Задать имя…
+
+Delete Columns
+Удалить столбцы
+
+Delete Layer
+Удалить слой
+
+Delete Node
+Удалить узел
+
+Delete Page
+Удалить страницу
+
+Delete Rows
+Удалить строки
+
+Delete Sheet
+Удалить лист
+
+Delete rows
+Удалить строки
+
+Delimited Text
+Текст с разделителями
+
+Delimiter
+Разделитель
+
+Descending
+По убыванию
+
+Desktop · {}
+Рабочий стол · {}
+
+Discard Changes…
+Отменить изменения…
+
+Discard Copy
+Удалить копию
+
+Discard all pending changes and unsaved queries?
+Отменить все ожидающие изменения и несохранённые запросы?
+
+Discard all pending changes?
+Отменить все ожидающие изменения?
+
+Discard all unsaved queries?
+Отменить все несохранённые запросы?
+
+Discard all {} pending operations?
+Отменить все ожидающие операции ({})?
+
+Discard changes?
+Отменить изменения?
+
+Discard the unsaved query in this tab?
+Отменить несохранённый запрос на этой вкладке?
+
+Discretionary ligatures
+Дополнительные лигатуры
+
+Dismiss
+Закрыть
+
+Distraction-Free Mode
+Режим без отвлечений
+
+Distribute
+Распределить
+
+Distribute Horizontally
+Распределить по горизонтали
+
+Distribute Vertically
+Распределить по вертикали
+
+Drag a node or handle. Double-click an edge to add a node or a node to change its handles.
+Перетащите узел или маркер. Двойной щелчок по ребру добавит узел, по узлу изменит его маркеры.
+
+Drag a vertical guide. Hold Shift for a horizontal guide or Alt to remove one.
+Перетащите вертикальную направляющую. Удерживайте Shift для горизонтальной или Alt для удаления.
+
+Drag around objects or Shift-click to select several.
+Обведите объекты рамкой или щёлкайте по ним с зажатой клавишей Shift.
+
+Draw Path
+Нарисовать контур
+
+Draw Shape
+Нарисовать фигуру
+
+Draw can open files up to 32 MiB.
+Draw открывает файлы до 32 МиБ.
+
+Draw couldn’t copy the selected objects.
+Draw не удалось скопировать выбранные объекты.
+
+Drop Column
+Удалить столбец
+
+Drop Index
+Удалить индекс
+
+Dropdown List
+Выпадающий список
+
+Dropping a column deletes all its values.
+При удалении столбца удаляются все его значения.
+
+Duplicate Sheet
+Дублировать лист
+
+Duplicates
+Дубликаты
+
+Edit Both Sides
+Изменить обе стороны
+
+Edit Label
+Изменить подпись
+
+Edit Mask
+Редактировать маску
+
+Edit Nodes
+Изменить узлы
+
+Edit Path
+Изменить контур
+
+Edit Range
+Изменить диапазон
+
+Edit Row
+Изменить строку
+
+Edit Schema…
+Изменить схему…
+
+Edit Specimen
+Изменить образец
+
+Edit Text…
+Изменить текст…
+
+Edit marker
+Изменить метку
+
+Edit metadata
+Изменить метаданные
+
+Edit notes
+Изменить заметки
+
+Edit or rasterize the text before painting on this layer.
+Перед рисованием на этом слое измените текст или растрируйте его.
+
+Edit “{}”
+Изменить «{}»
+
+Effects
+Эффекты
+
+Embed the linked images in the SVG before importing.
+Перед импортом внедрите связанные изображения в SVG.
+
+Encoding
+Кодировка
+
+English
+Английский
+
+Enter a branch, tag or commit.
+Введите ветку, тег или коммит.
+
+Enter a column letter, such as B.
+Введите букву столбца, например B.
+
+Enter a page size from 48 to 16384 pt.
+Задайте размер страницы от 48 до 16384 пт.
+
+Enter a server, port, database, username and password.
+Введите сервер, порт, базу данных, имя пользователя и пароль.
+
+Enter a six-digit hexadecimal color, such as #486481.
+Введите цвет из шести шестнадцатеричных цифр, например #486481.
+
+Enter a value or condition to filter by.
+Введите значение или условие фильтра.
+
+Enter text to find.
+Введите текст для поиска.
+
+Enter text, a font and a size from 1 to 512 pixels.
+Введите текст, выберите шрифт и размер от 1 до 512 пикселей.
+
+Equalizer
+Эквалайзер
+
+Eraser
+Ластик
+
+Example
+Пример
+
+Excel Workbook…
+Книга Excel…
+
+Exclude files and folders
+Исключить файлы и папки
+
+Exclude names
+Исключить имена
+
+Export Audio
+Экспорт звука
+
+Export Audio…
+Экспорт звука…
+
+Export CSV
+Экспорт в CSV
+
+Export CSV…
+Экспорт в CSV…
+
+Export Image
+Экспорт изображения
+
+Export Image…
+Экспорт изображения…
+
+Export JSON
+Экспорт в JSON
+
+Export JSON…
+Экспорт в JSON…
+
+Export PDF
+Экспорт в PDF
+
+Export PDF…
+Экспорт в PDF…
+
+Export Patch
+Экспортировать патч
+
+Export Patch…
+Экспортировать патч…
+
+Export filtered rows
+Экспорт отфильтрованных строк
+
+Exported {} rows.
+Экспортировано строк: {}.
+
+Exporting audio…
+Экспорт звука…
+
+Exporting drawing…
+Экспорт рисунка…
+
+Fade In
+Плавное нарастание
+
+Fade Out
+Плавное затухание
+
+Fade in
+Плавное нарастание
+
+Fade out
+Плавное затухание
+
+Families
+Семейства
+
+Favorite
+В избранном
+
+Fill Series
+Заполнить ряд
+
+Filter Families
+Фильтр семейств
+
+Filter Rows
+Фильтр строк
+
+Filter by Value
+Фильтр по значению
+
+Filter rows
+Фильтр строк
+
+Filters
+Фильтры
+
+Find and Replace
+Поиск и замена
+
+Find and Replace…
+Поиск и замена…
+
+Find recordings
+Найти записи
+
+Finding character…
+Поиск символа…
+
+Finding inputs…
+Поиск входов…
+
+Finding recordings…
+Поиск записей…
+
+Finding…
+Поиск…
+
+Finish Path
+Завершить контур
+
+Finish the current operation first.
+Сначала завершите текущую операцию.
+
+Firewall
+Межсетевой экран
+
+First Column
+Первый столбец
+
+Fit Images
+Вписать изображения
+
+Fit Project
+Показать весь проект
+
+Fit to width
+По ширине
+
+Flatten Image
+Свести изображение
+
+Flowchart
+Блок-схема
+
+Flower Study
+Этюд цветка
+
+Fold Unchanged Lines
+Свернуть неизменённые строки
+
+Follow Key
+Перейти по ключу
+
+Follow Key…
+Перейти по ключу…
+
+Font Book couldn’t copy the specimen.
+Не удалось скопировать образец из каталога шрифтов.
+
+Font Book couldn’t locate a private folder for these fonts.
+Каталог шрифтов не нашёл личную папку для этих шрифтов.
+
+Font Book will delete the temporary copy. The original stays where it is.
+Каталог шрифтов удалит временную копию. Исходный файл останется на месте.
+
+Font Inspector
+Инспектор шрифтов
+
+Font Tools
+Инструменты шрифтов
+
+Font family
+Гарнитура
+
+Font size
+Размер шрифта
+
+For AAC, use a standard sample rate between 8 and 48 kHz.
+Для AAC нужна стандартная частота дискретизации от 8 до 48 кГц.
+
+For Excel, use sheet names up to 31 characters without brackets, slashes, colons, question marks or asterisks.
+Для Excel используйте имена листов до 31 символа без скобок, косых черт, двоеточий, вопросительных знаков и звёздочек.
+
+Foreign key
+Внешний ключ
+
+Format
+Формат
+
+Format Cells
+Формат ячеек
+
+Format Cells…
+Формат ячеек…
+
+Format SQL
+Форматировать SQL
+
+Freeze Panes
+Закрепить области
+
+From table
+Исходная таблица
+
+From the ferry we could see the whole city. Sunlight reflected off the upper floors and the last of the fog lifted from the bay.
+С парома был виден весь город. В окнах верхних этажей отражалось солнце, над заливом рассеивались последние клочья тумана.
+
+From “{}”
+Из «{}»
+
+Gain
+Усиление
+
+Gamma × 100
+Гамма × 100
+
+Git
+Git
+
+Go to Range
+Перейти к диапазону
+
+Go to frame
+Перейти к кадру
+
+Gradient
+Градиент
+
+Grayscale
+Оттенки серого
+
+Greek
+Греческий
+
+Grid lines
+Линии сетки
+
+Group by
+Группировать по
+
+Hardness
+Жёсткость
+
+Header row
+Строка заголовков
+
+Heading
+Заголовок
+
+Headphone monitoring
+Прослушивание в наушниках
+
+Headphones disconnected.
+Наушники отключены.
+
+Hebrew
+Иврит
+
+Height:
+Высота:
+
+Hexadecimal
+Шестнадцатеричный
+
+Hide Columns
+Скрыть столбцы
+
+Hide Inspector
+Скрыть инспектор
+
+Hide Panels
+Скрыть панели
+
+Hide Rows
+Скрыть строки
+
+Highlight
+Выделение
+
+Highlight Whole Words
+Выделить слова целиком
+
+Highlight whole words
+Выделить слова целиком
+
+Highlights
+Света
+
+Hindi
+Хинди
+
+Hue
+Тон
+
+Ignore Case
+Игнорировать регистр
+
+Ignore Line Endings
+Игнорировать окончания строк
+
+Ignore Whitespace
+Игнорировать пробелы
+
+Ignore pattern
+Игнорировать шаблон
+
+Image Size
+Размер изображения
+
+Image Size…
+Размер изображения…
+
+Import CSV
+Импорт из CSV
+
+Import CSV…
+Импорт из CSV…
+
+Import JSON
+Импорт из JSON
+
+Import JSON…
+Импорт из JSON…
+
+Import SVG
+Импорт SVG
+
+Import SVG…
+Импорт SVG…
+
+Import Text
+Импорт текста
+
+Import Text…
+Импорт текста…
+
+Import rows
+Импорт строк
+
+Import {} rows
+Импорт строк ({})
+
+Include names
+Включить имена
+
+Input gain
+Усиление входа
+
+Input or Output
+Ввод или вывод
+
+Input unavailable
+Вход недоступен
+
+Insert Columns
+Вставить столбцы
+
+Insert Node
+Вставить узел
+
+Insert Rows
+Вставить строки
+
+Inserting here would push data off the sheet.
+При вставке данные выйдут за пределы листа.
+
+Inspect Value…
+Просмотреть значение…
+
+Inspector
+Инспектор
+
+Install Fonts
+Установить шрифты
+
+Install {} font files for your account? The originals stay where they are.
+Установить файлы шрифтов ({}) для вашей учётной записи? Оригиналы останутся на месте.
+
+Integrity Check
+Проверка целостности
+
+Internet
+Интернет
+
+Intersect
+Пересечение
+
+Invert Colors
+Инвертировать цвета
+
+Keep at least one row and column visible.
+Оставьте видимыми хотя бы одну строку и один столбец.
+
+Keep at least one sheet in the workbook.
+Оставьте в книге хотя бы один лист.
+
+Keep original in “{}”
+Сохранить оригинал в «{}»
+
+Korean
+Корейский
+
+Landscape
+Альбомная
+
+Language sample
+Образец языка
+
+Lasso
+Лассо
+
+Layer Mask
+Маска слоя
+
+Left branch
+Левая ветка
+
+Left revision
+Левая версия
+
+Left text
+Текст слева
+
+Levels
+Уровни
+
+Library
+Медиатека
+
+Lighten
+Осветление
+
+Line endings
+Окончания строк
+
+Line {}, column {} · {}
+Строка {}, столбец {} · {}
+
+Lining
+Маюскульные цифры
+
+List items
+Элементы списка
+
+Loading fonts…
+Загрузка шрифтов…
+
+Loading image…
+Загрузка изображения…
+
+Lock Alpha
+Заблокировать альфа-канал
+
+Lock Object
+Заблокировать объект
+
+Locked
+Заблокирован
+
+Lower
+Опустить
+
+Magic wand
+Волшебная палочка
+
+Margin
+Поле
+
+Marker name
+Название метки
+
+Marker {}
+Метка {}
+
+Markers
+Метки
+
+Master volume
+Общая громкость
+
+Merge
+Слияние
+
+Merge Down
+Объединить с нижним
+
+Merge from Git Base
+Слить от общей базы Git
+
+Merge result
+Результат слияния
+
+Merging changes…
+Слияние изменений…
+
+Middle
+Посередине
+
+Midrange
+Средние частоты
+
+Midtones
+Средние тона
+
+Minimum gap
+Минимальная пауза
+
+Missing characters
+Отсутствующие символы
+
+Mixer
+Микшер
+
+Monospace
+Моноширинный
+
+Mountain Lake
+Горное озеро
+
+Move Columns
+Переместить столбцы
+
+Move Layer
+Переместить слой
+
+Move Left
+Сдвинуть влево
+
+Move Page
+Переместить страницу
+
+Move Right
+Сдвинуть вправо
+
+Move Rows
+Переместить строки
+
+Move Selection Here
+Переместить выделение сюда
+
+Move clip
+Переместить фрагмент
+
+Move the clip to a gap long enough to hold it.
+Переместите фрагмент в подходящий по длине промежуток.
+
+Move to Layer
+Переместить на слой
+
+Multiply
+Умножение
+
+Name, character or U+0041
+Название, символ или U+0041
+
+Named ranges
+Именованные диапазоны
+
+Navigator
+Навигатор
+
+Nearest neighbor
+Ближайший сосед
+
+Needs Review
+Требует проверки
+
+New Query Tab
+Новая вкладка запроса
+
+New Shapes
+Новые фигуры
+
+New name
+Новое имя
+
+Next Marker
+Следующая метка
+
+Next Region
+Следующая область
+
+No change selected.
+Изменение не выбрано.
+
+No conflict selected.
+Конфликт не выбран.
+
+No differences with these filters.
+С этими фильтрами различий нет.
+
+No fonts are available.
+Нет доступных шрифтов.
+
+No indexes
+Нет индексов
+
+No markers
+Нет меток
+
+No matching cells.
+Совпадений нет.
+
+No matching columns, tables or keywords.
+Нет подходящих столбцов, таблиц или ключевых слов.
+
+No matching font
+Подходящих шрифтов нет
+
+No matching recordings
+Подходящих записей нет
+
+No numeric values
+Нет чисел
+
+No objects on this layer
+На этом слое нет объектов
+
+No pending changes.
+Нет ожидающих изменений.
+
+No quiet section matches these settings.
+Нет тихих участков с такими параметрами.
+
+No tables found
+Таблицы не найдены
+
+No transcript
+Нет расшифровки
+
+Noise and silence
+Шум и тишина
+
+Noise floor
+Уровень шума
+
+Normalize
+Нормализовать
+
+Number format
+Числовой формат
+
+Numerals
+Цифры
+
+Objects
+Объекты
+
+Office Network
+Офисная сеть
+
+Oldstyle
+Минускульные цифры
+
+Opacity (%)
+Непрозрачность (%)
+
+Open Comparison
+Открыть сравнение
+
+Open Comparison…
+Открыть сравнение…
+
+Open Palette
+Открыть палитру
+
+Open Palette…
+Открыть палитру…
+
+Open Query
+Открыть запрос
+
+Open Query…
+Открыть запрос…
+
+Open Recent
+Открыть недавние
+
+Open Recording
+Открыть запись
+
+Open a copy of “{}” with your unsaved changes? The original file will stay unchanged.
+Открыть копию «{}» с несохранёнными изменениями? Исходный файл останется без изменений.
+
+Open or record audio first.
+Сначала откройте или запишите звук.
+
+Open these comparison inputs?
+Открыть эти объекты для сравнения?
+
+Open two text files first.
+Сначала откройте два текстовых файла.
+
+OpenDocument Spreadsheet…
+Таблица OpenDocument…
+
+OpenType
+OpenType
+
+Opening comparison…
+Открытие сравнения…
+
+Opening input…
+Открытие входа…
+
+Operation
+Операция
+
+Optimize Database
+Оптимизировать базу данных
+
+Optimize Database…
+Оптимизировать базу данных…
+
+Outside image
+Вне изображения
+
+Overlay
+Наложение
+
+Page Setup
+Параметры страницы
+
+Page Setup…
+Параметры страницы…
+
+Page height
+Высота страницы
+
+Page width
+Ширина страницы
+
+Paint and Font Book can use a temporary copy until you deactivate it or sign out.
+Редактор Paint и каталог шрифтов смогут использовать временную копию, пока вы не деактивируете её или не выйдете из системы.
+
+Paint couldn’t copy the image to the clipboard.
+Paint не удалось скопировать изображение в буфер обмена.
+
+Paint couldn’t save the palette. Choose another file.
+Paint не удалось сохранить палитру. Выберите другой файл.
+
+Palette
+Палитра
+
+Pan
+Сдвиг
+
+Paper
+Бумага
+
+Parent table
+Родительская таблица
+
+Paste Specimen
+Вставить образец
+
+Paste rows
+Вставить строки
+
+Pasting objects…
+Вставка объектов…
+
+Patch context differs at line {}.
+Контекст патча отличается в строке {}.
+
+Pen
+Перо
+
+Pencil
+Карандаш
+
+Pending changes
+Ожидающие изменения
+
+Pending changes · {}
+Ожидающие изменения · {}
+
+Percent
+Процент
+
+Pick color
+Пипетка
+
+Pie
+Круговая
+
+Pin Face
+Закрепить начертание
+
+Pin View
+Закрепить вид
+
+Pin up to three faces, then choose another family to compare. Pair uses the first pin for body text.
+Закрепите до трёх начертаний и выберите другое семейство для сравнения. В режиме «Сочетания» первое начертание используется для основного текста.
+
+Pinned Faces
+Закреплённые начертания
+
+Pinned View
+Закреплённый вид
+
+Pivot Table
+Сводная таблица
+
+Pivot Table…
+Сводная таблица…
+
+Pixel
+Пиксель
+
+Pixel Art
+Пиксельная графика
+
+Pixel Grid
+Пиксельная сетка
+
+Pixelate
+Пикселизация
+
+Place Guide
+Поставить направляющую
+
+Place Image
+Разместить изображение
+
+Place Image…
+Разместить изображение…
+
+Place the text inside the canvas.
+Разместите текст в пределах холста.
+
+Plan
+План
+
+Plan {}
+План {}
+
+Posterize
+Постеризация
+
+Preparing folder changes…
+Подготовка изменений папок…
+
+Preparing rows…
+Подготовка строк…
+
+Preparing specimen…
+Подготовка образца…
+
+Preparing the comparison…
+Подготовка сравнения…
+
+Preparing the patch…
+Подготовка патча…
+
+Preview Left to Right…
+Просмотр слева направо…
+
+Preview Right to Left…
+Просмотр справа налево…
+
+Previous Marker
+Предыдущая метка
+
+Previous Region
+Предыдущая область
+
+Print Specimen
+Напечатать образец
+
+Print area
+Область печати
+
+Printing…
+Печать…
+
+Processing audio…
+Обработка звука…
+
+Processing file…
+Обработка файла…
+
+Properties
+Свойства
+
+Proposed migration
+Предлагаемая миграция
+
+Publish
+Опубликовать
+
+Query History
+История запросов
+
+Query plan
+План запроса
+
+Query {}
+Запрос {}
+
+Queue
+Очередь
+
+Radius
+Радиус
+
+Raise
+Поднять
+
+Range name
+Имя диапазона
+
+Rasterize Text
+Растрировать текст
+
+Ratio
+Степень сжатия
+
+Reading Git branches…
+Чтение веток Git…
+
+Reading clipboard…
+Чтение буфера обмена…
+
+Reading query…
+Чтение запроса…
+
+Reading relationships…
+Чтение связей…
+
+Reading text…
+Чтение текста…
+
+Reading value…
+Чтение значения…
+
+Recent
+Недавние
+
+Record a new track at the cursor
+Записать новую дорожку с позиции курсора
+
+Recording source
+Источник записи
+
+Recording tools
+Инструменты записи
+
+Recordings
+Записи
+
+Recover
+Восстановить
+
+Recover Document
+Восстановить документ
+
+Recover Documents
+Восстановить документы
+
+Recovered changes
+Восстановленные изменения
+
+Reduce Noise
+Подавить шум
+
+Reduce noise
+Подавить шум
+
+Refresh Automatically
+Обновлять автоматически
+
+Refresh Inputs
+Обновить входы
+
+Refresh Pivot Table
+Обновить сводную таблицу
+
+Refresh automatically
+Обновлять автоматически
+
+Region {} of {} · ({}, {}) to ({}, {})
+Область {} из {} · от ({}, {}) до ({}, {})
+
+Regular expression
+Регулярное выражение
+
+Related rows
+Связанные строки
+
+Relationships
+Связи
+
+Relationships…
+Связи…
+
+Remote tables are read-only.
+Удалённые таблицы доступны только для чтения.
+
+Remove Chart
+Удалить диаграмму
+
+Remove Effects
+Удалить эффекты
+
+Remove Fonts
+Удалить шрифты
+
+Remove Fonts…
+Удалить шрифты…
+
+Remove Guide
+Убрать направляющую
+
+Remove Mask
+Удалить маску
+
+Remove Name
+Удалить имя
+
+Remove Rules
+Удалить правила
+
+Remove Silence
+Удалить тишину
+
+Remove Track
+Удалить дорожку
+
+Remove effects
+Удалить эффекты
+
+Remove from Favorites
+Убрать из избранного
+
+Remove marker
+Удалить метку
+
+Remove silence
+Удалить тишину
+
+Remove track
+Удалить дорожку
+
+Remove {} files from your account? You can restore them from Removed.
+Удалить файлы ({}) из вашей учётной записи? Их можно восстановить в разделе «Удалённые».
+
+Rename Column
+Переименовать столбец
+
+Rename Layer
+Переименовать слой
+
+Rename Page
+Переименовать страницу
+
+Rename Sheet
+Переименовать лист
+
+Rename track
+Переименовать дорожку
+
+Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
+Чтобы снова подключить окно, откройте Olo Rex Client (otalk) с тем же профилем.
+
+Repeat columns
+Повторять столбцы
+
+Repeat rows
+Повторять строки
+
+Replace All
+Заменить всё
+
+Replace Text
+Заменить текст
+
+Replace and keep backup
+Заменить с резервной копией
+
+Replace the selected swatch
+Заменить выбранный образец
+
+Resampling
+Интерполяция
+
+Reset Clone Source
+Сбросить источник штампа
+
+Reset Typography
+Сбросить типографику
+
+Resize Cells
+Изменить размер ячеек
+
+Resize Page
+Изменить размер страницы
+
+Resize Selection
+Масштабировать выделение
+
+Resize Selection…
+Масштабировать выделение…
+
+Resolve Conflict
+Разрешить конфликт
+
+Restore Fonts
+Восстановить шрифты
+
+Restore Fonts…
+Восстановить шрифты…
+
+Restore {} font files to your account?
+Восстановить файлы шрифтов ({}) в вашей учётной записи?
+
+Result {}
+Результат {}
+
+Review Changes…
+Проверить изменения…
+
+Review SQL…
+Проверить SQL…
+
+Review the schema changes and back up your database before running this migration.
+Перед миграцией проверьте изменения схемы и создайте резервную копию базы данных.
+
+Revise
+Доработать
+
+Right branch
+Правая ветка
+
+Right revision
+Правая версия
+
+Right text
+Текст справа
+
+Roll Back…
+Откатить…
+
+Rotate
+Повернуть
+
+Rotation
+Поворот
+
+Router
+Маршрутизатор
+
+Row
+Строка
+
+Rule
+Правило
+
+Run a SELECT to see its rows. SQLite writes go to review.
+Выполните SELECT, чтобы увидеть строки. Изменения SQLite сначала попадут на проверку.
+
+SQL completion
+Дополнение SQL
+
+SQL statement
+Инструкция SQL
+
+SQLite compacted the database.
+SQLite сжал базу данных.
+
+SQLite found no foreign keys.
+SQLite не нашёл внешних ключей.
+
+SQLite found no integrity or foreign key errors.
+SQLite не обнаружил ошибок целостности или внешних ключей.
+
+SQLite updated the query planner statistics.
+SQLite обновил статистику планировщика запросов.
+
+Sans serif
+Без засечек
+
+Saturation
+Насыщенность
+
+Save Comparison
+Сохранить сравнение
+
+Save Comparison…
+Сохранить сравнение…
+
+Save Left
+Сохранить слева
+
+Save Left As
+Сохранить слева как
+
+Save Merge Result
+Сохранить результат слияния
+
+Save Migration
+Сохранить миграцию
+
+Save Migration…
+Сохранить миграцию…
+
+Save Palette
+Сохранить палитру
+
+Save Palette…
+Сохранить палитру…
+
+Save Project As
+Сохранить проект как
+
+Save Query
+Сохранить запрос
+
+Save Query As…
+Сохранить запрос как…
+
+Save Result…
+Сохранить результат…
+
+Save Right
+Сохранить справа
+
+Save Right As
+Сохранить справа как
+
+Save Value
+Сохранить значение
+
+Save Value…
+Сохранить значение…
+
+Save a Tables workbook to keep charts, rules, pivot settings and the print layout.
+Сохраните книгу Tables, чтобы оставить диаграммы, правила, настройки сводных таблиц и макет печати.
+
+Save or discard your edits before switching comparisons.
+Перед сменой сравнения сохраните или отмените правки.
+
+Save the result separately to keep both inputs and the common ancestor.
+Сохраните результат отдельно, чтобы оставить оба исходных файла и общего предка.
+
+Saved Comparison
+Сохранённое сравнение
+
+Saved PDF
+PDF сохранён
+
+Saved. Backup in “{}”.
+Сохранено. Резервная копия в «{}».
+
+Saving file…
+Сохранение файла…
+
+Saving query…
+Сохранение запроса…
+
+Scatter
+Точечная
+
+Script
+Рукописный
+
+Search column
+Столбец поиска
+
+Search table
+Поиск по таблице
+
+Select a family.
+Выберите семейство.
+
+Select a shorter section to copy.
+Выберите более короткий фрагмент для копирования.
+
+Select a shorter section to join.
+Выберите более короткий фрагмент для объединения.
+
+Select a shorter section to remove silence.
+Выберите более короткий фрагмент для удаления тишины.
+
+Select a smaller range to fill.
+Выберите меньший диапазон для заполнения.
+
+Select by color
+Выбор по цвету
+
+Select fewer cells to format.
+Выберите меньше ячеек для форматирования.
+
+Select one SQL statement to run.
+Выберите одну инструкцию SQL для выполнения.
+
+Selecting…
+Выделение…
+
+Selection only
+Только выделение
+
+Semicolon
+Точка с запятой
+
+Sent to printer
+Отправлено на принтер
+
+Set Cell
+Задать значение
+
+Set Rule
+Задать правило
+
+Set peak to −1 dB
+Установить пиковый уровень −1 дБ
+
+Shadow
+Тень
+
+Shadows
+Тени
+
+Shapes
+Фигуры
+
+Sharpen
+Повысить резкость
+
+Sheet Options…
+Параметры листа…
+
+Sheet name
+Имя листа
+
+Shorten the specimen or reduce the type size.
+Сократите образец или уменьшите шрифт.
+
+Show All Columns
+Показать все столбцы
+
+Show All Rows
+Показать все строки
+
+Show Inspector
+Показать инспектор
+
+Show Line Numbers
+Показать номера строк
+
+Show Object
+Показать объект
+
+Show Query Plan
+Показать план запроса
+
+Show line numbers
+Показать номера строк
+
+Show rulers
+Показать линейки
+
+Show {} families
+Показать семейств: {}
+
+Skipped columns use their SQLite defaults.
+В пропущенных столбцах используются значения SQLite по умолчанию.
+
+Smooth or Corner
+Сгладить или заострить
+
+Smoothing
+Сглаживание
+
+Smudge
+Размазывание
+
+Solo
+Соло
+
+Some formatting could not be preserved.
+Часть форматирования не удалось сохранить.
+
+Some formulas use features outside Tables. Check the results before saving.
+В некоторых формулах используются возможности, недоступные в Tables. Проверьте результаты перед сохранением.
+
+Some text can’t be read with this encoding. Choose another encoding.
+Часть текста не читается в этой кодировке. Выберите другую.
+
+Sort Rows
+Сортировать строки
+
+Sort and Filter
+Сортировка и фильтр
+
+Sort and Filter…
+Сортировка и фильтр…
+
+Sound Recorder couldn’t recognize this audio file.
+Приложению звукозаписи не удалось распознать аудиофайл.
+
+Specimen edits appear here.
+Здесь появятся изменения образца.
+
+Specimen text
+Текст образца
+
+Split
+Разделить
+
+Spreadsheet Tools
+Инструменты таблицы
+
+Stage
+Подготовить
+
+Start or End
+Начало или конец
+
+Start the name with a letter or underscore. A name can’t be a cell address.
+Начните имя с буквы или подчёркивания. Адрес ячейки нельзя использовать как имя.
+
+Stroke
+Обводка
+
+Stylistic alternates
+Стилистические варианты
+
+Subtract
+Вычесть
+
+Summarize by
+Итоговая функция
+
+Swap Colors
+Поменять цвета местами
+
+Swap channels
+Поменять каналы местами
+
+Synchronize
+Синхронизировать
+
+Synchronize Scrolling
+Синхронная прокрутка
+
+Synchronize scrolling
+Синхронная прокрутка
+
+Syntax Highlighting
+Подсветка синтаксиса
+
+Syntax highlighting
+Подсветка синтаксиса
+
+System font
+Системный шрифт
+
+Tab · {}
+Tab · {}
+
+Table checksums match
+Контрольные суммы таблиц совпадают
+
+Tables omits macros and links to other workbooks.
+Tables пропускает макросы и ссылки на другие книги.
+
+Tables opens the cell data. Some drawings, filters and page settings are omitted.
+Tables открывает данные ячеек. Часть рисунков, фильтров и параметров страницы пропускается.
+
+Tables skipped names that refer to formulas or unsupported ranges.
+Tables пропустил имена, ссылающиеся на формулы или неподдерживаемые диапазоны.
+
+Tablet pressure
+Нажим пера
+
+Tabular
+Табличные
+
+Templates
+Шаблоны
+
+Temporary
+Временные
+
+Text Style
+Стиль текста
+
+Text color
+Цвет текста
+
+Text comparison supports 100,000 lines and 16 KiB per line.
+Можно сравнить до 100 000 строк по 16 КиБ.
+
+Thai
+Тайский
+
+That playback stream has ended. Refresh the inputs.
+Поток воспроизведения завершён. Обновите входы.
+
+The AAC encoder couldn’t finish this recording.
+Кодировщик AAC не смог завершить обработку записи.
+
+The backup is ready.
+Резервная копия готова.
+
+The channel count or sample rate changes partway through this file.
+Число каналов или частота дискретизации меняется в середине файла.
+
+The clipboard did not accept the recording.
+Не удалось скопировать запись в буфер обмена.
+
+The clipboard doesn’t contain a valid range.
+В буфере обмена нет допустимого диапазона.
+
+The clipboard has no text or table that fits this sheet.
+В буфере обмена нет текста или таблицы, которые поместятся на этом листе.
+
+The database server took too long to respond.
+Сервер базы данных не ответил вовремя.
+
+The decoded recording would exceed 256 MiB.
+После декодирования запись превысит 256 МиБ.
+
+The destination folder is missing.
+Папка назначения отсутствует.
+
+The edit history is too large for one project.
+История изменений слишком велика для одного проекта.
+
+The encoder couldn’t finish the audio file.
+Кодировщик не смог завершить запись аудиофайла.
+
+The encoder couldn’t open this format at the recording’s sample rate.
+Кодировщик не поддерживает этот формат при частоте дискретизации записи.
+
+The encoder couldn’t write all the audio samples.
+Кодировщик не смог записать все звуковые отсчёты.
+
+The file changed. Check “{}” before exporting again.
+Файл изменился. Проверьте «{}» перед повторным экспортом.
+
+The files changed on disk. Save a copy before refreshing.
+Файлы на диске изменились. Перед обновлением сохраните копию.
+
+The font collections file is full.
+Файл коллекций шрифтов заполнен.
+
+The image is incomplete or too complex for Draw.
+Изображение неполное или слишком сложное для Draw.
+
+The library already contains a copy of this font data.
+В библиотеке уже есть копия данных этого шрифта.
+
+The merge exceeds 8 MiB or 10,000 conflicts.
+Слияние превышает 8 МиБ или 10 000 конфликтов.
+
+The merged text exceeds 8 MiB.
+Объединённый текст превышает 8 МиБ.
+
+The new column references the parent table’s primary key.
+Новый столбец ссылается на первичный ключ родительской таблицы.
+
+The page range is outside the specimen.
+Указанных страниц нет в образце.
+
+The pasted range would extend past the sheet.
+Вставляемый диапазон выйдет за пределы листа.
+
+The patch exceeds 20 MiB.
+Патч превышает 20 МиБ.
+
+The patched file exceeds 8 MiB.
+Файл после применения патча превышает 8 МиБ.
+
+The print area has no visible cells.
+В области печати нет видимых ячеек.
+
+The repeating headers fill the page. Choose fewer rows or columns.
+Повторяющиеся заголовки занимают всю страницу. Выберите меньше строк или столбцов.
+
+The replacement would make a cell too long.
+После замены текст в ячейке будет слишком длинным.
+
+The result is empty or too complex. The original shapes are unchanged.
+Результат пуст или слишком сложен. Исходные фигуры не изменены.
+
+The result is too complex for this page.
+Результат слишком сложен для этой страницы.
+
+The schemas match.
+Схемы совпадают.
+
+The secure connection failed. Check the server name, certificate and sign-in details.
+Не удалось установить защищённое соединение. Проверьте имя сервера, сертификат и данные для входа.
+
+The selected group column is empty.
+Выбранный столбец группировки пуст.
+
+The selection is already at the edge.
+Выделение уже у края.
+
+The selection is no longer available.
+Выделение больше недоступно.
+
+The selection is silent.
+В выделенном фрагменте нет звука.
+
+The selection is too large for this page.
+Выделение слишком велико для этой страницы.
+
+The selection would be outside the canvas.
+Выделение окажется за пределами холста.
+
+The series exceeds the numeric range.
+Ряд выходит за пределы числового диапазона.
+
+The server could not complete this read-only request.
+Сервер не смог выполнить запрос на чтение.
+
+The source sheet is missing.
+Исходный лист не найден.
+
+The text would be too small. Turn off Fit to Width or select a smaller print area.
+Текст будет слишком мелким. Отключите «По ширине» или уменьшите область печати.
+
+The transcript is too long for this project.
+Расшифровка слишком длинная для этого проекта.
+
+The value in {} doesn’t meet the validation rule.
+Значение в {} не соответствует правилу проверки.
+
+The workbook exceeds 24 MiB.
+Размер книги превышает 24 МиБ.
+
+There are no changes to export.
+Нет изменений для экспорта.
+
+There are no files to copy in this direction.
+Нет файлов для копирования в этом направлении.
+
+This Sound Recorder project is damaged or incomplete.
+Проект звукозаписи повреждён или неполон.
+
+This comparison changed. Read it again.
+Сравнение изменилось. Прочитайте его ещё раз.
+
+This document is unavailable.
+Этот документ недоступен.
+
+This drawing exceeds the 32 MiB limit.
+Рисунок превышает ограничение в 32 МиБ.
+
+This encoder needs libsndfile 1.2 or later. You can export a WAV file instead.
+Кодировщику нужна libsndfile 1.2 или новее. Можно экспортировать файл WAV.
+
+This file has no supported audio track.
+В файле нет поддерживаемых аудиодорожек.
+
+This font family is unavailable.
+Это семейство шрифтов недоступно.
+
+This font has damaged tables. Open it in Font Info to review them.
+В шрифте есть повреждённые таблицы. Проверьте их в разделе «О шрифте».
+
+This project has no room for another take.
+В проекте нет места для новой записи.
+
+This recording contains invalid samples.
+Запись содержит недопустимые звуковые отсчёты.
+
+This recording contains no audio.
+В записи нет звука.
+
+This selection cannot take another effect.
+К выделенному фрагменту нельзя добавить ещё один эффект.
+
+This text layer is too large. Reduce the size or shorten the text.
+Текстовый слой слишком велик. Уменьшите размер или сократите текст.
+
+This version is read-only.
+Эта версия доступна только для чтения.
+
+This version of Tables can’t read that workbook format.
+Эта версия Tables не читает такой формат книги.
+
+This workbook contains too many cells.
+В книге слишком много ячеек.
+
+This workbook has an invalid sheet, format or range.
+В книге недопустимый лист, формат или диапазон.
+
+This workbook has too many names.
+В книге слишком много имён.
+
+This workbook is incomplete or damaged.
+Эта книга неполна или повреждена.
+
+This workbook is too large to open in Tables.
+Книга слишком велика для открытия в Tables.
+
+Threshold
+Порог
+
+Threshold · {}
+Порог · {}
+
+To table
+Целевая таблица
+
+To “{}”
+В «{}»
+
+Tolerance
+Допуск
+
+Tool Options
+Параметры инструмента
+
+Top Row
+Верхняя строка
+
+Total
+Итого
+
+Track
+Дорожка
+
+Track mix
+Сведение дорожки
+
+Track name
+Название дорожки
+
+Track volume
+Громкость дорожки
+
+Track {}
+Дорожка {}
+
+Tracker couldn’t read this project.
+Tracker не смог прочитать проект.
+
+Tracks
+Дорожки
+
+Transaction
+Транзакция
+
+Transcribe
+Расшифровать
+
+Transcribe…
+Расшифровать…
+
+Transcribing locally…
+Расшифровка на устройстве…
+
+Transcription needs audio at 8 kHz or higher.
+Для расшифровки нужен звук с частотой от 8 кГц.
+
+Transform
+Преобразовать
+
+Transform Selection
+Преобразовать выделение
+
+Treble
+Высокие частоты
+
+Turkish
+Турецкий
+
+Two files have the same name or font data. Choose one copy.
+В двух файлах совпадают имена или данные шрифта. Выберите одну копию.
+
+Ukrainian
+Украинский
+
+Undo this resolution to choose another version.
+Отмените это решение, чтобы выбрать другую версию.
+
+Unfinished edit
+Незавершённая правка
+
+Unfreeze Panes
+Снять закрепление
+
+Unified Diff
+Единое сравнение
+
+Union
+Объединение
+
+Unique
+Уникальное
+
+Unlock alpha or rasterize the text before moving selected pixels.
+Перед перемещением выделенных пикселей разблокируйте альфа-канал или растрируйте текст.
+
+Unpin
+Открепить
+
+Unpin Face
+Открепить начертание
+
+Unpin a face before adding another.
+Открепите одно начертание, прежде чем добавить другое.
+
+Unsaved documents are available.
+Есть несохранённые документы.
+
+Update query planner statistics for this database?
+Обновить статистику планировщика запросов для этой базы данных?
+
+Updated {} of {} files. Stopped at “{}”.\n{}
+Обновлено файлов: {} из {}. Остановка на «{}».\n{}
+
+Updating database…
+Обновление базы данных…
+
+Use .olorec for a Sound Recorder project.
+Для проекта звукозаписи используйте .olorec.
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
+Чтобы сохранить все листы и форматы, используйте .olotables. Один лист без форматирования можно сохранить в .csv.
+
+Use Base
+Использовать основу
+
+Use Both
+Использовать оба
+
+Use Color
+Применить цвет
+
+Use Import Text to choose the file’s character encoding.
+Выберите кодировку файла в разделе «Импорт текста».
+
+Use Left
+Использовать левую
+
+Use Right
+Использовать правую
+
+Use Selection
+Использовать выделение
+
+Use a .{} file name for this export.
+Для экспорта укажите имя файла с расширением .{}.
+
+Use a pattern of at most 1,024 bytes.
+Используйте шаблон до 1024 байт.
+
+Use an .olotables name to save the workbook, or choose an export format.
+Сохраните книгу с расширением .olotables или выберите формат экспорта.
+
+Use for Body
+Для основного текста
+
+Use shorter filename filters.
+Сократите фильтры имён файлов.
+
+Use up to 144 points of margin, 128 rows and 32 columns.
+Укажите поля до 144 пунктов, до 128 строк и 32 столбцов.
+
+Validation
+Проверка данных
+
+Validation…
+Проверка данных…
+
+Value format
+Формат значения
+
+Values
+Значения
+
+Vertical Bar
+Вертикальная черта
+
+Wait for Compare to finish aligning the text.
+Дождитесь окончания выравнивания текста.
+
+Web Application
+Веб-приложение
+
+Weight
+Насыщенность
+
+Whisper found no speech in this mix.
+Whisper не обнаружил речи в этом миксе.
+
+White
+Белый
+
+White point
+Точка белого
+
+Whitespace
+Пробелы
+
+Width:
+Ширина:
+
+Workbook
+Книга
+
+Working tree
+Рабочее дерево
+
+Workstation
+Рабочая станция
+
+Write “{}”
+Записать «{}»
+
+Writing {} of {} · {}
+Запись {} из {} · {}
+
+Writing…
+Запись…
+
+Yes, No
+Да, Нет
+
+Zoom in, then drag to pan.
+Увеличьте масштаб и перетащите холст.
+
+Zoom to Selection
+Увеличить выделение
+
+Zoom · {}%
+Масштаб · {} %
+
+pause
+пауза
+
+track
+дорожка
+
+tracks
+дорожки
+
+{} isn’t a date.
+{} не содержит дату.
+
+{} isn’t a number.
+{} не содержит число.
+
+{} of {} operations completed. “{}” · {}
+Выполнено {} из {} операций. «{}» · {}
+
+{} operations
+Операций {}
+
+{} operations completed.
+Выполнено операций {}.
+
+{} regions
+Областей {}
+
+{} tracks
+Дорожек {}
+
+{} · Window {} · Tab {}
+{} · Окно {} · Вкладка {}
+
+{} · {} × {} · {} sheets
+{} · {} × {} · Листов {}
+
+{}\n\n{} operations will run. Compare will keep backups for all {} files it replaces. Stopping leaves completed operations in place.
+{}\n\nБудет выполнено операций {}. Сохранятся резервные копии всех заменённых файлов ({}). Остановка не отменит выполненные операции.
+
+{}… ({} bytes in all)
+{}… (всего {} байт)
+
+“{}” changed after it was opened. Review the comparison again.
+«{}» изменился после открытия. Снова проверьте сравнение.
+
+“{}” is protected, linked or not a regular file. Save a copy elsewhere.
+«{}» защищён, связан с другим файлом или не является обычным файлом. Сохраните копию в другом месте.
+
+36 pt / 16 pt
+36 пт / 16 пт
+
+A foreign key refers to a missing column.
+Внешний ключ ссылается на отсутствующий столбец.
+
+A foreign key refers to a missing table.
+Внешний ключ ссылается на отсутствующую таблицу.
+
+A number is not finite.
+Число не является конечным.
+
+Allow Native Controls?
+Разрешить встроенные элементы управления?
+
+Allow “{}” to use {} in this window?
+Разрешить «{}» использовать {} в этом окне?
+
+Broad wash
+Широкая размывка
+
+Brush presets
+Наборы кистей
+
+Check the cell value.
+Проверьте значение ячейки.
+
+Check the size and encoding of the imported values.
+Проверьте размер и кодировку импортированных значений.
+
+Choose Use Sample to keep a proof in your draft.
+Выберите «Применить образец», чтобы оставить пробу в черновике.
+
+Choose a BLOB.
+Выберите BLOB.
+
+Choose a UTF-8 SQL file.
+Выберите файл SQL в кодировке UTF-8.
+
+Choose a column.
+Выберите столбец.
+
+Choose a complete value.
+Выберите полное значение.
+
+Choose a destination column.
+Выберите целевой столбец.
+
+Choose a destination folder.
+Выберите целевую папку.
+
+Choose a file action.
+Выберите действие с файлом.
+
+Choose a filter column.
+Выберите столбец для фильтрации.
+
+Choose a nonempty cell.
+Выберите непустую ячейку.
+
+Choose a read-only SELECT without locks or file operations.
+Выберите SELECT только для чтения без блокировок и операций с файлами.
+
+Choose a read-only query.
+Выберите запрос только для чтения.
+
+Choose a relationship for this table.
+Выберите связь для этой таблицы.
+
+Choose a row with a complete foreign key.
+Выберите строку с полным внешним ключом.
+
+Choose a row.
+Выберите строку.
+
+Choose a search column.
+Выберите столбец для поиска.
+
+Choose a single SELECT without session variables or escape sequences.
+Выберите один SELECT без переменных сеанса и управляющих последовательностей.
+
+Choose a sort column.
+Выберите столбец для сортировки.
+
+Choose a table with at most 256 visible columns.
+Выберите таблицу с 256 видимыми столбцами или меньше.
+
+Choose a table, index or row change.
+Выберите изменение таблицы, индекса или строки.
+
+Choose a table.
+Выберите таблицу.
+
+Choose a width on the toolbar to adjust the brush.
+Выберите ширину кисти на панели инструментов.
+
+Choose an editable column.
+Выберите доступный для изменения столбец.
+
+Choose an editable row.
+Выберите доступную для изменения строку.
+
+Choose at most 256 columns.
+Выберите не более 256 столбцов.
+
+Choose up to 256 columns.
+Выберите не более 256 столбцов.
+
+Clean edge
+Чёткий край
+
+Compact Viewer
+Компактный просмотр
+
+Compare Languages
+Сравнить языки
+
+Compare Numbers
+Сравнить цифры
+
+Connect to View
+Подключиться для просмотра
+
+Couldn’t open Rex
+Не удалось открыть Rex
+
+Discard…
+Отменить…
+
+Editorial Pair
+Заголовок и текст
+
+Enter a name.
+Введите имя.
+
+Fine ink
+Тонкое перо
+
+Generated columns are read-only.
+Вычисляемые столбцы доступны только для чтения.
+
+Give each column a short, nonempty name.
+Задайте каждому столбцу короткое непустое имя.
+
+Import a smaller batch of rows.
+Импортируйте меньше строк за раз.
+
+Index lookup
+Поиск по индексу
+
+Ink and wash
+Тушь и размывка
+
+Invalid decimal value.
+Недопустимое десятичное значение.
+
+Invalid text value.
+Недопустимое текстовое значение.
+
+Make the window larger to see the computer and account.
+Увеличьте окно, чтобы увидеть компьютер и учётную запись.
+
+Map at least one column.
+Сопоставьте хотя бы один столбец.
+
+Map each destination column only once.
+Каждый целевой столбец можно сопоставить только один раз.
+
+Move the contents of {} before expanding the pivot table.
+Переместите содержимое ячейки {} перед расширением сводной таблицы.
+
+Open Rex
+Открыть Rex
+
+Open a database.
+Откройте базу данных.
+
+Open the original SQLite table to inspect a large value.
+Для просмотра большого значения откройте исходную таблицу SQLite.
+
+Open this Rex tool?
+Открыть этот инструмент Rex?
+
+Paste fewer rows at a time.
+Вставляйте меньше строк за раз.
+
+Paste up to 1 MiB at a time.
+Вставляйте не более 1 МиБ за раз.
+
+Paste up to 1,024 rows and 256 columns at a time.
+Вставляйте не более 1 024 строк и 256 столбцов за раз.
+
+PostgreSQL environment settings override this connection. Remove the overrides before connecting.
+Переменные окружения PostgreSQL переопределяют параметры подключения. Удалите их перед подключением.
+
+Presets
+Наборы
+
+Proofs
+Пробы
+
+Recovered changes can only be copied.
+Восстановленные изменения можно только скопировать.
+
+Recovered copy of “{}”
+Восстановленная копия «{}»
+
+Refresh the row.
+Обновите строку.
+
+Remote Desktop needs a complete sign-in form and session bar.
+Для удалённого рабочего стола нужны полная форма входа и панель сеанса.
+
+Remove comments and use the server’s identifier quotes.
+Удалите комментарии и используйте принятые на сервере кавычки для идентификаторов.
+
+Review Access…
+Проверить доступ…
+
+Select a BLOB or text value.
+Выберите BLOB или текстовое значение.
+
+Select complete rows that haven’t been deleted.
+Выберите полные строки, которые не были удалены.
+
+Session Color…
+Цвет сеанса…
+
+Show 1 family
+Показать 1 семейство
+
+Show Edit Shortcuts
+Показать панель правки
+
+Show Layer Colors
+Показать цвета над слоями
+
+Show Presets
+Показать наборы
+
+Show Proofs
+Показать пробы
+
+Show Toolbox
+Показать инструменты
+
+Subquery
+Подзапрос
+
+Tabular Numbers
+Табличные цифры
+
+Tabular numbers apply to pinned faces too.
+Табличные цифры применяются и к закреплённым начертаниям.
+
+Temporary index
+Временный индекс
+
+The backup took too long. Try again when the database is idle.
+Резервное копирование заняло слишком много времени. Повторите попытку, когда база освободится.
+
+The controls can connect to a database and run queries you choose.
+Вы можете подключиться к базе данных и выполнить выбранные запросы.
+
+The controls can connect to a remote desktop you choose.
+Вы можете подключиться к выбранному удалённому рабочему столу.
+
+The controls can preview fonts and ask to install or remove them.
+Вы можете просмотреть шрифты. Для их установки или удаления потребуется подтверждение.
+
+The controls can record audio when you press Record. The app receives display choices only.
+Нажмите «Записать», чтобы записать звук. Приложение получает только параметры отображения.
+
+The controls can request a screenshot.
+Вы можете запросить снимок экрана.
+
+The controls can show local folders and file details.
+Вы можете просматривать локальные папки и сведения о файлах.
+
+The controls show running programs and their resource use.
+Здесь видны запущенные программы и используемые ими ресурсы.
+
+The database is busy. Try the backup again.
+База данных занята. Повторите резервное копирование.
+
+The file contains no rows.
+Файл не содержит строк.
+
+The filter column no longer exists.
+Столбец фильтра больше не существует.
+
+The key column no longer exists.
+Ключевой столбец больше не существует.
+
+The migration script is too large.
+Сценарий миграции слишком велик.
+
+The night ferry
+Ночной паром
+
+The parent key is incomplete.
+Родительский ключ неполный.
+
+The paste extends beyond the editable rows on this page.
+Вставляемые данные выходят за пределы редактируемых строк этой страницы.
+
+The paste extends beyond the last column.
+Вставляемые данные выходят за последний столбец.
+
+The pending changes are full.
+Достигнут предел ожидающих изменений.
+
+The previous pivot range is unknown. Create a new pivot table.
+Предыдущий диапазон сводной таблицы неизвестен. Создайте новую сводную таблицу.
+
+The row is unchanged or too large.
+Строка не изменилась или слишком велика.
+
+The schema is too large to compare.
+Схема слишком велика для сравнения.
+
+The table changed. Refresh the database.
+Таблица изменилась. Обновите базу данных.
+
+The tables have no matching columns. Write an explicit data conversion before changing this schema.
+У таблиц нет общих столбцов. Перед изменением схемы задайте явное преобразование данных.
+
+This change would break a foreign key.
+Это изменение нарушит ограничение внешнего ключа.
+
+This database has too many relationships to draw.
+В базе слишком много связей для диаграммы.
+
+This document action isn’t available.
+Это действие с документом недоступно.
+
+This edit isn’t available.
+Это изменение недоступно.
+
+This file is too large. Choose a smaller file.
+Файл слишком велик. Выберите файл поменьше.
+
+This statement would change other rows.
+Эта инструкция изменит и другие строки.
+
+Use Sample
+Применить образец
+
+Use hexadecimal bytes in $blob.
+В $blob задайте байты в шестнадцатеричном виде.
+
+Use one statement of at most 32 KiB.
+Используйте одну инструкцию размером не более 32 КиБ.
+
+Use one write without parameters or RETURNING.
+Используйте одну инструкцию записи без параметров и RETURNING.
+
+View Once
+Посмотреть один раз
+
+View only
+Только просмотр
+
+You can browse folders and create, move or remove files here. The app receives view settings only.
+Здесь можно просматривать папки, создавать, перемещать и удалять файлы. Приложение получает только настройки отображения.
+
+You can open, edit and save documents here. The app receives tool and display choices only.
+Здесь можно открывать, редактировать и сохранять документы. Приложение получает только выбранные инструменты и параметры отображения.
+
+“{}” may open a terminal in this app’s own Rex profile. Shared preferences stay closed. The app can’t see your sessions or choices.
+«{}» может открыть терминал в профиле Rex этого приложения. Общие настройки останутся закрытыми. Приложение не увидит ваши сеансы и выбранные параметры.
+
+“{}” opens shared desktop preferences and may open a terminal in this app’s own Rex profile. The app can’t see your hosts or choices.
+«{}» откроет общие настройки рабочего стола и может открыть терминал в профиле Rex этого приложения. Приложение не увидит ваши хосты и выбранные параметры.
+
+{n} layers
+one: {n} слой
+few: {n} слоя
+many: {n} слоёв
+other: {n} слоя
+
+{n} pages
+one: {n} страница
+few: {n} страницы
+many: {n} страниц
+other: {n} страницы
+
+{n} objects
+one: {n} объект
+few: {n} объекта
+many: {n} объектов
+other: {n} объекта
+
+Open Result Query
+Открыть запрос результата
+
+Open a SQLite database to run queries and review changes.
+Откройте базу данных SQLite, чтобы выполнять запросы и проверять изменения.
+
+All windows now use version {}. To restore version {}, choose App Versions in Change App.
+Во всех окнах теперь используется версия {}. Чтобы восстановить версию {}, выберите «Версии приложения» в меню «Change App».
+
+App Update
+Обновление приложения
+
+App Versions…
+Версии приложения…
+
+Binary file ({} bytes)
+Двоичный файл ({} байт)
+
+Both you and Olo changed this item. Choose which version to keep.
+Вы и Olo изменили этот элемент. Выберите, какую версию оставить.
+
+Cancel Edit
+Отменить правку
+
+Checking the app and your layers…
+Проверка приложения и ваших слоёв…
+
+Choose a version of {}
+Выберите версию «{}»
+
+Choose how to handle the older layer.
+Выберите, что делать со старым слоем.
+
+Closing the comparison…
+Закрытие сравнения…
+
+Closing the review discards your combined text. Your running app stays unchanged.
+Если закрыть окно проверки, объединённый текст будет потерян. Запущенное приложение не изменится.
+
+Combined source
+Объединённый исходный код
+
+Comparison closed.
+Сравнение закрыто.
+
+Current version
+Текущая версия
+
+Discard Combined Source?
+Отбросить объединённый код?
+
+Included with Olo
+В составе Olo
+
+Join Clips
+Объединить клипы
+
+Layer · {}
+Слой · {}
+
+Letter case
+Регистр букв
+
+No file in this version.
+В этой версии файла нет.
+
+No update is available.
+Обновлений нет.
+
+Olo combined changes to different lines in {}. Review the result before updating.
+Olo объединила изменения в разных строках файла {}. Проверьте результат перед обновлением.
+
+Olo found local source edits. Review how they combine with the update.
+Olo обнаружил локальные правки исходного кода. Проверьте, как они объединятся с обновлением.
+
+Olo restored version {} and its layers. Choose Review Update in Change App to update again.
+Olo восстановил версию {} и её слои. Чтобы снова обновить приложение, выберите «Просмотреть обновление» в меню «Change App».
+
+Open Edit Source to see the whole file.
+Откройте «Edit Source», чтобы увидеть весь файл.
+
+Personal layer
+Личный слой
+
+Preparing both versions…
+Подготовка обеих версий…
+
+Previous version
+Предыдущая версия
+
+Proposed version
+Предлагаемая версия
+
+Removed in this version.
+Удалено в этой версии.
+
+Restore Previous Version?
+Восстановить предыдущую версию?
+
+Restore the app and its layers from before the update. Later edits stay in source history. Your documents stay in place.
+Восстановите приложение и его слои в том виде, в каком они были до обновления. Более поздние правки сохранятся в истории исходного кода. Документы останутся на месте.
+
+Restore version {}
+Восстановить версию {}
+
+Restore version {} and its layers in every window? Your documents stay in place.
+Восстановить версию {} и её слои во всех окнах? Документы останутся на месте.
+
+Restoring the previous version…
+Восстановление предыдущей версии…
+
+Review cancelled.
+Проверка отменена.
+
+Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
+Некоторые слои созданы для более ранней версии. Попробуйте их с этим обновлением или отключите. Olo сохранит их исходный код.
+
+Stop Comparing
+Остановить сравнение
+
+The app stayed on its current version. Check the details in Overview.
+У приложения осталась текущая версия. Подробности на вкладке «Обзор».
+
+The comparison uses example data.
+Для сравнения используются примеры данных.
+
+The layer’s author has not marked it as compatible with this version. Try it with the new app or turn it off.
+Автор слоя не указал, совместим ли он с этой версией. Попробуйте слой в новом приложении или выключите его.
+
+The proposed app did not pass its checks.
+Предложенная версия приложения не прошла проверку.
+
+The proposed app keeps local source edits. Native services may ask for approval when it opens.
+Предложенная версия сохраняет локальные изменения исходного кода. При запуске приложения встроенные службы могут запросить разрешение.
+
+The update asks for {}. You choose what to allow.
+Обновление запрашивает {}. Вы сами решаете, что разрешить.
+
+The update includes this layer. You can turn it off and check the update again.
+Этот слой входит в обновление. Его можно выключить и снова проверить обновление.
+
+The update no longer asks for {}.
+Обновление больше не запрашивает {}.
+
+This app already has the version included with Olo. You can review earlier edits in Edit Source.
+Уже установлена версия приложения из комплекта Olo. Предыдущие правки можно просмотреть в разделе «Edit Source».
+
+This app changed. Refresh the review before continuing.
+Приложение изменилось. Обновите список изменений, прежде чем продолжить.
+
+This app’s publisher or original source has changed. Check its source before updating.
+Изменился издатель или исходный код приложения. Проверьте код перед обновлением.
+
+This change would interrupt {}.
+Это изменение прервёт работу {}.
+
+This layer was written for version {}.
+Этот слой создан для версии {}.
+
+This layer was written for versions {} through {}.
+Этот слой создан для версий с {} по {}.
+
+This layer will be off. Its source and settings stay in your profile.
+Слой будет выключен. Его исходный код и настройки останутся в вашем профиле.
+
+Try Layer
+Попробовать слой
+
+Update App?
+Обновить приложение?
+
+Update all open windows from version {} to {}? You can restore the previous version from Change App.
+Обновить все открытые окна с версии {} до {}? Предыдущую версию можно восстановить в меню «Change App».
+
+Update to version {}
+Обновить до версии {}
+
+Updating the open windows…
+Обновление открытых окон…
+
+Use Combined
+Принять объединение
+
+Use Update
+Принять обновление
+
+Version {} is active.
+Сейчас используется версия {}.
+
+Version {} is available from Olo.
+В Olo доступна версия {}.
+
+What changed
+Изменения
+
+You already turned this layer off. It will stay off.
+Вы уже отключили этот слой. Он останется отключённым.
+
+Your app
+Ваше приложение
+
+Your documents stayed open.
+Документы остались открытыми.
+
+You’re using version {}. Olo includes version {}. Review the changes here or choose Later to keep your version.
+Сейчас у вас версия {}. В Olo входит версия {}. Просмотрите изменения здесь или выберите «Позже», чтобы оставить свою версию.
+
+{} checks passed. No permissions changed.
+Проверок пройдено: {}. Разрешения не изменились.
+
+Save the open documents before replacing this editor.
+Перед заменой редактора сохраните открытые документы.
+
+Select at least one visible cell.
+Выберите хотя бы одну видимую ячейку.
+
+Some unsaved documents need permission to reopen. Cancel and review access to save them, or discard their changes.
+Чтобы снова открыть некоторые несохранённые документы, нужно разрешение. Отмените закрытие и проверьте доступ для сохранения документов или откажитесь от изменений.
+
+Copy an image to paste here.
+Скопируйте изображение, чтобы вставить его сюда.
+
+Enter a font weight from 1 to 1000.
+Введите насыщенность шрифта от 1 до 1000.
+
+Paste as Image
+Вставить как изображение
+
+Agent’s proposal
+Предложение агента
+
+Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.
+Ответьте на вопросы агента в терминале. Можно закрыть это окно и вернуться к проверке через меню «Change App».
+
+Ask an Agent…
+Спросить агента…
+
+Ask for a Revision…
+Попросить внести правки…
+
+Cancel Request
+Отменить запрос
+
+Cancel the update request?
+Отменить запрос на обновление?
+
+Changes to this app
+Изменения в приложении
+
+Check for Reply
+Проверить, есть ли ответ
+
+Describe what you’d like the agent to change.
+Опишите, что агенту нужно изменить.
+
+Hide Code
+Скрыть код
+
+Keep Waiting
+Подождать ещё
+
+Olo can keep your changes with this update.
+При этом обновлении Olo может сохранить ваши изменения.
+
+Only you can approve the update.
+Только вы можете одобрить обновление.
+
+Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
+Сравни мои изменения с новой версией. Если возникнут конфликты, спроси меня, прежде чем решать, что сохранить, доработать или убрать. Объясни результат простыми словами.
+
+Preparing the update for an agent…
+Подготовка обновления для агента…
+
+Review the proposal and compare the two versions. Nothing has changed yet.
+Изучите предложение и сравните две версии. Изменения ещё не внесены.
+
+Review with an agent
+Проверить вместе с агентом
+
+Show Code
+Показать код
+
+Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
+Для некоторых изменений нужно принять решение. Агент поможет сохранить их, адаптировать или не включать в это обновление.
+
+The agent can no longer submit a reply to this request. Your app will stay as it is.
+Агент больше не может ответить на этот запрос. Приложение останется без изменений.
+
+The agent will ask about conflicts and propose an update. You decide whether to use it.
+Агент спросит вас о конфликтах и предложит обновление. Вы решите, применять ли его.
+
+The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
+Предложение агента не прошло проверку. Попросите внести правки или оставьте текущую версию.
+
+The update needs your input.
+Для обновления нужно ваше решение.
+
+This proposal is out of date. Refresh the review before continuing.
+Это предложение устарело. Обновите данные для проверки, прежде чем продолжить.
+
+Waiting for your agent
+Ожидание ответа агента
+
+Your changes
+Ваши изменения
+
+Your instructions
+Ваши инструкции
+
+Access Not Saved
+Доступ не сохранён
+
+Access changed. Review the current permissions.
+Доступ изменился. Проверьте действующие разрешения.
+
+Access revoked.
+Доступ отозван.
+
+Access updated.
+Доступ обновлён.
+
+Add {}
+Добавлять {}
+
+Align Bottom
+По нижнему краю
+
+Align Middle
+По центру по вертикали
+
+Align Top
+По верхнему краю
+
+Allow This Edit?
+Разрешить это изменение?
+
+Allow This Read?
+Разрешить чтение?
+
+Allow activity readings?
+Разрешить чтение данных об активности?
+
+Allow for 15 Minutes
+Разрешить на 15 минут
+
+Allow for 24 Hours
+Разрешить на 24 часа
+
+Allow for an Hour
+Разрешить на час
+
+Allow in This Window
+Разрешить в этом окне
+
+Allow “{}” to control “{}” with this certificate each time you sign in?
+Разрешить приложению «{}» при каждом входе управлять «{}» с этим сертификатом?
+
+Allow “{}” to use {}?
+Разрешить «{}» использовать {}?
+
+Allow “{}” to view “{}” with this certificate each time you sign in?
+Разрешить приложению «{}» при каждом входе просматривать экран «{}» с этим сертификатом?
+
+Always Allow lets this app take screenshots in any of its windows, including when you open the app.
+Если выбрать «Всегда разрешать», приложение сможет делать снимки экрана в любом своём окне, в том числе при запуске.
+
+Always Allow applies to all current and future windows of this app.
+«Всегда разрешать» действует во всех открытых и будущих окнах этого приложения.
+
+Always Allow has no time limit. To revoke it for this caller, run the same review command with “revoke” as the duration.
+У разрешения «Всегда разрешать» нет срока действия. Чтобы отозвать доступ для вызвавшего приложения, повторите ту же команду review, указав «revoke» вместо срока действия.
+
+Always Allow has no time limit. You can revoke this permission in Review Access.
+У разрешения «Всегда разрешать» нет срока действия. Отозвать разрешение можно в разделе «Проверить доступ».
+
+Always Allow lets any local client in this account read all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+Если выбрать «Всегда разрешать», любой локальный клиент этой учётной записи сможет читать все документы, открытые в {}, сейчас и при следующих запусках. Отозвать разрешение можно в разделе «Проверить доступ».
+
+Always Allow lets any local client in this account use “{}” on all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+Если выбрать «Всегда разрешать», любой локальный клиент этой учётной записи сможет применять «{}» ко всем документам, открытым в {}, сейчас и при следующих запусках. Отозвать разрешение можно в разделе «Проверить доступ».
+
+Always Allow lets “{}” open this tool each time you choose it.
+Если выбрать «Всегда разрешать», приложение «{}» сможет открывать этот инструмент каждый раз, когда вы его выбираете.
+
+Always Allow…
+Всегда разрешать…
+
+Always allowed
+Всегда разрешено
+
+App permissions
+Разрешения приложения
+
+CPU, memory and process readings
+Данные о процессоре, памяти и процессах
+
+Change {}
+Изменять {}
+
+Choose Permission…
+Выбрать разрешение…
+
+Control {}
+Управление {}
+
+Copy Change
+Копировать изменение
+
+Copy text to the clipboard
+Копировать текст в буфер обмена
+
+Couldn’t save this permission.
+Не удалось сохранить это разрешение.
+
+Couldn’t save this permission. Olo will ask again.
+Не удалось сохранить это разрешение. Olo спросит снова.
+
+Delete {}
+Удалять {}
+
+Deny Access
+Запретить доступ
+
+Duplicate Page
+Дублировать страницу
+
+Fields “{}”
+Поля «{}»
+
+Layer “{}”
+Слой «{}»
+
+Live process monitoring
+Наблюдение за процессами в реальном времени
+
+Loading permissions…
+Загрузка разрешений…
+
+Lock Layer
+Заблокировать слой
+
+OTalk Access
+Доступ OTalk
+
+OTalk couldn’t save this choice. Try again or choose “Allow” for now.
+OTalk не удалось сохранить выбор. Повторите попытку или пока выберите «Разрешить».
+
+OTalk hides these controls. Allow access again to continue editing unsaved documents.
+OTalk скроет эти элементы управления. Чтобы продолжить работу с несохранёнными документами, снова разрешите доступ.
+
+Olo will ask again before allowing this access.
+Прежде чем разрешить этот доступ, Olo снова спросит вас.
+
+Olo will ask before opening this tool again. Existing windows stay open.
+Перед следующим открытием этого инструмента Olo запросит разрешение. Открытые окна останутся открытыми.
+
+Olo will disconnect sessions using this permission and ask again next time.
+Olo отключит сеансы, использующие это разрешение, и в следующий раз спросит снова.
+
+On behalf of “{}”
+От имени «{}»
+
+Open {} in Rex
+Открыть {} в Rex
+
+Read Documents
+Чтение документов
+
+Read {}
+Читать {}
+
+Review cancelled. Access is unchanged.
+Проверка отменена. Доступ не изменился.
+
+Revoke
+Отозвать
+
+Revoke Access
+Отозвать доступ
+
+Revoke Access?
+Отозвать доступ?
+
+Revoke Access…
+Отозвать доступ…
+
+Revoke “{}” for “{}”?
+Отозвать разрешение «{}» у приложения «{}»?
+
+Revoke…
+Отозвать…
+
+Revoking access…
+Отзыв доступа…
+
+Screenshot previews
+Предпросмотр снимков экрана
+
+Select Layer
+Выбрать слой
+
+Select Page
+Выбрать страницу
+
+Show notices
+Показывать уведомления
+
+Start Monitoring…
+Начать наблюдение…
+
+Take a screenshot?
+Сделать снимок экрана?
+
+The app says “{}”
+Сообщение приложения «{}»
+
+The countdown lasts {n} seconds.
+one: Обратный отсчёт длится {n} секунду.
+few: Обратный отсчёт длится {n} секунды.
+many: Обратный отсчёт длится {n} секунд.
+other: Обратный отсчёт длится {n} секунды.
+
+This app requests no permissions.
+Это приложение не запрашивает разрешений.
+
+This permission changed. Review it again.
+Это разрешение изменилось. Проверьте его ещё раз.
+
+Trust this certificate?
+Доверять этому сертификату?
+
+Use {} controls
+Использовать элементы управления {}
+
+Use {} from {}
+Использовать {} из {}
+
+View {}
+Просмотр {}
+
+Waiting for confirmation…
+Ожидание подтверждения…
+
+You can review the picture before copying or saving it.
+Перед копированием или сохранением можно проверить снимок.
+
+You’ll still need your password.
+Пароль по-прежнему потребуется.
+
+entries
+записи
+
+projects
+проекты
+
+{} ({}) requests “{}”
+{} ({}) запрашивает разрешение «{}»
+
+“Allow” applies here until you close this window or edit the app. “Always Allow” covers all {} controls in this app, including new windows and updates. You can revoke it in Review Access.
+«Разрешить» действует здесь, пока вы не закроете это окно или не измените приложение. «Всегда разрешать» действует для всех элементов управления {} в этом приложении, в том числе в новых окнах и после обновлений. Отозвать разрешение можно в разделе «Проверить доступ».
+
+“{}” can inspect processes, open files and environment variables your account can read.
+«{}» может просматривать процессы, открытые файлы и переменные окружения, доступные для чтения вашей учётной записи.
+
+“{}” can read CPU and memory use and the names and IDs of your processes.
+«{}» может видеть загрузку процессора, использование памяти, имена и идентификаторы ваших процессов.
+
+“{}” will show a screenshot of the active window.
+«{}» покажет снимок активного окна.
+
+“{}” will show a screenshot of the screen under the pointer.
+«{}» покажет снимок экрана, на котором находится указатель.
+
+Olo will stop live monitoring and close the process inspectors.
+Olo остановит наблюдение в реальном времени и закроет окна просмотра процессов.
+
+Olo will cancel any countdown. Existing screenshot previews stay open.
+Olo отменит обратный отсчёт. Окна предпросмотра снимков экрана останутся открытыми.

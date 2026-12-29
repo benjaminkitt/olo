@@ -13,11 +13,15 @@ use olo_kit::files::{
 };
 use png::{BitDepth, ColorType};
 
-use super::bitmap::{Document, Dot, Layer, Pixel, TOO_LARGE, check};
+use super::{
+    bitmap::{Document, Dot, Layer, MAX_TILES, Pixel, SIDE, TOO_LARGE, check},
+    layers::Properties,
+};
+use image::{DynamicImage, ImageDecoder as _, ImageFormat};
 
 const MAGIC: &[u8] = b"OloPaint";
 const BAD: &str = "This file is incomplete or uses a format Paint can’t read.";
-const LIMIT: usize = 48 << 20;
+pub const LIMIT: usize = 48 << 20;
 
 fn message(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -70,7 +74,7 @@ fn decode_png(data: &[u8], expected: Option<(usize, usize)>, stop: &AtomicBool) 
     Ok((w, h, layer))
 }
 
-fn png(doc: &Document, source: Option<&Layer>, stop: &AtomicBool) -> Result<Vec<u8>, String> {
+pub fn png(doc: &Document, source: Option<&Layer>, stop: &AtomicBool) -> Result<Vec<u8>, String> {
     let mut pixels: Vec<Pixel> = Vec::with_capacity(doc.width * doc.height);
     let cols = doc.cols();
     for y in 0..doc.height {
@@ -96,16 +100,79 @@ fn count(bytes: &mut &[u8]) -> Result<usize, String> {
     Ok(u32::from_le_bytes(n.try_into().map_err(|_| BAD)?) as usize)
 }
 
+pub const FORMATS: &[(&str, &str, &[&str])] =
+    &[("png", "PNG", &["png"]), ("jpg", "JPEG", &["jpg", "jpeg"]), ("webp", "WebP", &["webp"]), ("tif", "TIFF", &["tif", "tiff"]), ("bmp", "BMP", &["bmp"]), ("gif", "GIF", &["gif"])];
+
+fn read_picture(data: &[u8], stop: &AtomicBool) -> Result<(usize, usize, Layer), String> {
+    check(stop)?;
+    let kind = image::guess_format(data).map_err(|_| BAD)?;
+    if kind == ImageFormat::Png {
+        return decode_png(data, None, stop);
+    }
+    if !matches!(kind, ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Tiff | ImageFormat::Bmp | ImageFormat::Gif) {
+        return Err(BAD.into());
+    }
+    let mut reader = image::ImageReader::with_format(Cursor::new(data), kind);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(96 << 20);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().map_err(|_| BAD)?;
+    let (width, height) = decoder.dimensions();
+    if !Document::fits(width as usize, height as usize, 1) || decoder.total_bytes() > 64 << 20 {
+        return Err(TOO_LARGE.into());
+    }
+    let orientation = decoder.orientation().map_err(|_| BAD)?;
+    check(stop)?;
+    let mut image = DynamicImage::from_decoder(decoder).map_err(|_| BAD)?;
+    check(stop)?;
+    image.apply_orientation(orientation);
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let bytes = image.into_rgba8().into_raw();
+    check(stop)?;
+    Ok((w, h, Layer::from_pixels(w, h, bytes.as_chunks::<4>().0)))
+}
+
+fn export_picture(doc: &Document, path: &Path, stop: &AtomicBool) -> Result<Vec<u8>, String> {
+    let kind = ImageFormat::from_path(path).map_err(|_| BAD)?;
+    if kind == ImageFormat::Png {
+        return png(doc, None, stop);
+    }
+    let mut rgba = Vec::with_capacity(doc.width * doc.height * 4);
+    for y in 0..doc.height {
+        check(stop)?;
+        for x in 0..doc.width {
+            let mut pixel = doc.sample(Dot(x, y));
+            if kind == ImageFormat::Jpeg {
+                pixel = super::layers::Blend::Normal.over([255; 4], pixel);
+            }
+            rgba.extend_from_slice(&pixel);
+        }
+    }
+    let image = image::RgbaImage::from_raw(doc.width as u32, doc.height as u32, rgba).ok_or(BAD)?;
+    let mut bytes = Cursor::new(Vec::new());
+    let image = DynamicImage::ImageRgba8(image);
+    if kind == ImageFormat::Jpeg {
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 95);
+        encoder.encode_image(&image.into_rgb8()).map_err(message)?;
+    } else {
+        image.write_to(&mut bytes, kind).map_err(message)?;
+    }
+    check(stop)?;
+    Ok(bytes.into_inner())
+}
+
 pub fn decode(bytes: &[u8], stop: &AtomicBool) -> Result<(Document, bool), String> {
     if bytes.len() > LIMIT {
         return Err("Choose a file smaller than 48 MiB.".into());
     }
     let Some(mut data) = bytes.strip_prefix(MAGIC) else {
-        let (width, height, layer) = decode_png(bytes, None, stop)?;
-        return Ok((Document { width, height, layers: vec![layer], active: 0 }, true));
+        let (width, height, layer) = read_picture(bytes, stop)?;
+        return Ok((Document { width, height, layers: vec![layer], active: 0, selection: None, composite: Default::default() }, true));
     };
     let version = *data.split_off_first().ok_or(BAD)?;
-    if !matches!(version, 1 | 2) {
+    if !matches!(version, 1..=3) {
         return Err(BAD.into());
     }
     let width = count(&mut data)?;
@@ -118,6 +185,7 @@ pub fn decode(bytes: &[u8], stop: &AtomicBool) -> Result<(Document, bool), Strin
     if active >= total {
         return Err(BAD.into());
     }
+    let mut planes = total;
     let mut layers = Vec::<Layer>::with_capacity(total);
     for _ in 0..total {
         check(stop)?;
@@ -137,15 +205,39 @@ pub fn decode(bytes: &[u8], stop: &AtomicBool) -> Result<(Document, bool), Strin
             }
             name.trim().to_owned()
         };
+        let (props, mask) = if version == 3 {
+            let length = count(&mut data)?;
+            if length > 32768 {
+                return Err(BAD.into());
+            }
+            let props: Properties = serde_json::from_slice(data.split_off(..length).ok_or(BAD)?).map_err(|_| BAD)?;
+            let size = count(&mut data)?;
+            if !props.valid(size > 0) {
+                return Err(BAD.into());
+            }
+            let mask = if size > 0 {
+                planes += 1;
+                if planes * width.div_ceil(SIDE) * height.div_ceil(SIDE) > MAX_TILES {
+                    return Err(TOO_LARGE.into());
+                }
+                let raw = data.split_off(..size).ok_or(BAD)?;
+                Some(decode_png(raw, Some((width, height)), stop)?.2.tiles)
+            } else {
+                None
+            };
+            (props, mask)
+        } else {
+            (Properties::default(), None)
+        };
         let len = count(&mut data)?;
         let layer = data.split_off(..len).ok_or(BAD)?;
         let (_, _, raw) = decode_png(layer, Some((width, height)), stop)?;
-        layers.push(Layer { number, label, visible: visible != 0, opacity, ..raw });
+        layers.push(Layer { number, label, visible: visible != 0, opacity, mask, props, ..raw });
     }
     if !data.is_empty() {
         return Err(BAD.into());
     }
-    Ok((Document { width, height, layers, active }, false))
+    Ok((Document { width, height, layers, active, selection: None, composite: Default::default() }, false))
 }
 
 pub fn open(path: &Path, stop: &AtomicBool) -> Result<(Document, Option<Identity>), String> {
@@ -170,9 +262,13 @@ pub fn open(path: &Path, stop: &AtomicBool) -> Result<(Document, Option<Identity
 
 pub fn write(doc: &Document, path: &Path, replacing: Option<Identity>, export: bool, stop: &AtomicBool) -> Result<Identity, String> {
     check(stop)?;
-    let expected = if export { "png" } else { "olopaint" };
-    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(expected)) {
-        return Err(olo_kit::tr!("Choose a name ending in “.{}”.", expected));
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    if export {
+        if !FORMATS.iter().flat_map(|f| f.2).any(|e| e.eq_ignore_ascii_case(ext)) {
+            return Err("Choose PNG, JPEG, WebP, TIFF, BMP or GIF for the exported image.".into());
+        }
+    } else if !ext.eq_ignore_ascii_case("olopaint") {
+        return Err(olo_kit::tr!("Choose a name ending in “.{}”.", "olopaint"));
     }
     let entry = if replacing.is_some() {
         Entry::open(path).map_err(message)?.ok_or("The destination no longer exists.")?
@@ -184,13 +280,13 @@ pub fn write(doc: &Document, path: &Path, replacing: Option<Identity>, export: b
     }
     let mut draft = entry.draft(0o600).map_err(message)?;
     if export {
-        for part in png(doc, None, stop)?.chunks(64 * 1024) {
+        for part in export_picture(doc, path, stop)?.chunks(64 * 1024) {
             check(stop)?;
             draft.write(part).map_err(message)?;
         }
     } else {
         draft.write(MAGIC).map_err(message)?;
-        draft.write(&[2]).map_err(message)?;
+        draft.write(&[3]).map_err(message)?;
         for n in [doc.width, doc.height, doc.layers.len(), doc.active] {
             draft.write(&(n as u32).to_le_bytes()).map_err(message)?;
         }
@@ -199,6 +295,23 @@ pub fn write(doc: &Document, path: &Path, replacing: Option<Identity>, export: b
             draft.write(&layer.number.to_le_bytes()).map_err(message)?;
             draft.write(&[u8::from(layer.visible), layer.opacity, u8::try_from(layer.label.len()).map_err(|_| BAD)?]).map_err(message)?;
             draft.write(layer.label.as_bytes()).map_err(message)?;
+            let properties = serde_json::to_vec(&layer.props).map_err(message)?;
+            if properties.len() > 32768 || !layer.props.valid(layer.mask.is_some()) {
+                return Err(BAD.into());
+            }
+            draft.write(&(properties.len() as u32).to_le_bytes()).map_err(message)?;
+            draft.write(&properties).map_err(message)?;
+            let mask = if let Some(plane) = &layer.mask {
+                let mask = Layer { tiles: plane.clone(), ..layer.clone() };
+                png(doc, Some(&mask), stop)?
+            } else {
+                Vec::new()
+            };
+            draft.write(&(mask.len() as u32).to_le_bytes()).map_err(message)?;
+            for part in mask.chunks(64 * 1024) {
+                check(stop)?;
+                draft.write(part).map_err(message)?;
+            }
             draft.write(&(image.len() as u32).to_le_bytes()).map_err(message)?;
             for part in image.chunks(64 * 1024) {
                 check(stop)?;
@@ -219,4 +332,25 @@ pub fn write(doc: &Document, path: &Path, replacing: Option<Identity>, export: b
         _ => "Paint couldn’t save the file here. Choose another folder.".to_owned(),
     })?;
     Ok(identity)
+}
+
+/// Tracker calls this on a worker. A preview never reopens the path,
+/// looks up a font or evaluates a document command.
+pub fn preview(bytes: &[u8], edge: u32) -> Option<(Vec<u8>, u32, u32, String)> {
+    if edge == 0 || !bytes.starts_with(MAGIC) {
+        return None;
+    }
+    let (doc, _) = decode(bytes, &AtomicBool::new(false)).ok()?;
+    let (w, h) = (doc.width, doc.height);
+    let factor = (edge.min(4096) as f64 / (w.max(h) as f64)).min(1.);
+    let (width, height) = ((w as f64 * factor).round().max(1.) as usize, (h as f64 * factor).round().max(1.) as usize);
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            rgba.extend_from_slice(&doc.sample(Dot((2 * x + 1) * w / (2 * width), (2 * y + 1) * h / (2 * height))));
+        }
+    }
+    let layers = olo_kit::words::count(doc.layers.len() as u64, "{n} layer", "{n} layers");
+    let info = format!("{w} × {h} px · {layers}");
+    Some((rgba, width as u32, height as u32, info))
 }

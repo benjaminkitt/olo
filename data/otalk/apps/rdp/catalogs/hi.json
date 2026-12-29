@@ -1,0 +1,20 @@
+{
+  "bar-top.label": "सत्र पट्टी ऊपर रखें",
+  "display.name": "रिमोट डेस्कटॉप",
+  "resolution-label.content.case.0": "अगला कनेक्शन",
+  "resolution-label.content.case.1": "रिज़ॉल्यूशन",
+  "resolution.name": "रिज़ॉल्यूशन",
+  "resolution.options.0": "1280 × 800",
+  "resolution.options.1": "1600 × 900",
+  "resolution.options.2": "1920 × 1080",
+  "scale.name": "स्केल",
+  "scale.options.0": "विंडो में फ़िट करें",
+  "scale.options.1": "वास्तविक पिक्सेल",
+  "session-menu.label": "सत्र",
+  "show-size.label": "डेस्कटॉप का आकार दिखाएँ",
+  "show-tips.label": "साइन-इन के सुझाव दिखाएँ",
+  "size-label.content.case.0": "अगला",
+  "size-label.content.case.1": "आकार",
+  "view-only.label": "केवल देखें",
+  "viewer-mode.label": "कॉम्पैक्ट व्यूअर"
+}

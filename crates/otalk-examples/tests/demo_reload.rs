@@ -86,8 +86,9 @@ fn expired_history_and_an_unsubmitted_expression_start_at_the_newest_result() ->
 }
 
 #[test]
-fn both_screenshot_versions_read_reports_with_or_without_a_name_issue() -> Result<()> {
-    for package in [v1("screenshot")?, demo("screenshot")?] {
+fn screenshot_versions_read_reports_with_or_without_a_name_issue() -> Result<()> {
+    let second = Package::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("history/screenshot-v2"))?;
+    for package in [v1("screenshot")?, second, demo("screenshot")?] {
         let mut app = Runtime::new(Arc::new(package.effective(&[])?.compile(&[])?))?;
         app.open()?;
         for (busy, filename) in [(true, "First"), (false, "Next")] {
@@ -101,7 +102,7 @@ fn both_screenshot_versions_read_reports_with_or_without_a_name_issue() -> Resul
             let result = app.render(720., 560.)?;
             assert_eq!(app.state()["busy"], busy);
             assert_eq!(result.walk().find(|n| n.key == "filename").unwrap().text(), filename);
-            assert_eq!(result.walk().any(|n| n.key == "long-name"), busy && package.manifest.version == 2);
+            assert_eq!(result.walk().any(|n| n.key == "long-name"), busy && package.manifest.version >= 2);
         }
     }
     Ok(())

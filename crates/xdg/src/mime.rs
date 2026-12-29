@@ -161,6 +161,9 @@ fn glob_match(pattern: &[char], name: &[char]) -> bool {
 /// A backup of Olo's settings (Preferences ▸ Backup opens it).
 pub const SETTINGS_BACKUP: &str = "application/x-olo-backup";
 
+/// An editable multitrack project. It needs a project reader to play it.
+pub const RECORDER_PROJECT: &str = "audio/x-olo-recorder";
+
 /// The type the file name suggests, if any: highest weight wins, then the
 /// longest pattern (so `*.tar.gz` beats `*.gz`).
 pub fn from_name(name: &str) -> Option<String> {
@@ -180,6 +183,15 @@ pub fn from_name(name: &str) -> Option<String> {
     }
     if lower.ends_with(".olopaint") {
         return Some("application/x-olo-paint".into());
+    }
+    if lower.ends_with(".olotables") {
+        return Some("application/x-olo-tables".into());
+    }
+    if lower.ends_with(".olorec") {
+        return Some(RECORDER_PROJECT.into());
+    }
+    if lower.ends_with(".olocompare") {
+        return Some("application/x-olo-compare".into());
     }
     // Shared MIME databases can list only .sqlite3. Databases saves
     // .sqlite too. Leave generic .db files to content detection.

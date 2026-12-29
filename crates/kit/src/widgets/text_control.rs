@@ -64,7 +64,7 @@ impl TextControl {
     /// `LABEL_GAP`): what goes under the field and with it (an inline
     /// error) starts there.
     pub fn label_room(label: &str) -> f32 {
-        f32::from(style::text_width(crate::words::of(label.to_owned()), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + m::LABEL_GAP
+        f32::from(style::text_width(crate::words::of_text(label), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + m::LABEL_GAP
     }
 }
 

@@ -1,8 +1,9 @@
 # Kinds, permissions and offers
 
 A `kind` declares shared records. Each has an `id` of type `Id<Kind>`.
-Declare the operations and fields the app needs and explain why. The host
-decides whether to grant them. A `must` rule applies to every write.
+Declare the operations and fields the app needs and explain why. The
+person decides whether to grant access. A `must` rule applies to every
+write.
 
 ```otalk
 app Report {
@@ -17,6 +18,31 @@ kind Entry {
     must minutes >= 0 because "Time cannot be negative."
 }
 ```
+
+## Review a record permission
+
+In the installed app, the person can right-click the title tab,
+choose **Change App ▸ Review Access…**, select an operation under
+**App permissions** and choose **Review…**. **Allow for 15 Minutes**
+and **Always Allow** cover the same operation, fields, layer and
+caller shown in the prompt. **Always Allow** has no time limit.
+A change that requests more access needs another review. **Cancel**
+leaves access unchanged. The person can use **Revoke…** to withdraw
+permission. Agents must never approve their own requests or work
+around a refusal.
+
+When the person starts a review in the terminal with
+`review APP NUMBER PERIOD [LAYER|-] [CALLER]`, the selected
+temporary period (`once`, `15m`, `1h` or `day`) appears alongside
+**Always Allow**. The `always` argument
+offers 15 minutes as the temporary choice. The returned `decision`
+reports the choice the person made. To withdraw a caller-specific
+grant, the person runs the same review with `revoke` in place of
+`PERIOD`, keeping the app, number, layer and caller. Use `-` for no
+layer when supplying a caller. Denial and revocation never offer a
+grant.
+
+## Offers
 
 An `offer` publishes a typed operation. A caller imports it with a declaration
 such as `needs Report.total because "To compute the invoice"`. Its compiler

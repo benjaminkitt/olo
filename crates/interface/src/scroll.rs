@@ -231,9 +231,10 @@ impl ScrollHandle {
         self.0.shown.get()
     }
 
-    // The stage moves each scroller by whole device pixels, including
-    // during a glide. Hits, tips and agent bounds need that same shift.
-    pub(crate) fn drawn_offset(&self, scale: f32) -> Point<Pixels> {
+    /// The shift the stage draws at the window's scale, in points and
+    /// rounded to whole device pixels. Use it to align a fixed header,
+    /// a hit target or a tip with scrolling content, even during a glide.
+    pub fn drawn_offset(&self, scale: f32) -> Point<Pixels> {
         let shown = self.visual_offset();
         let snap = |v: Pixels| px((v.0 * scale).round() / scale);
         point(snap(shown.x), snap(shown.y))

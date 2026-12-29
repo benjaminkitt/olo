@@ -27,6 +27,12 @@ pub struct Image {
     pub rgba: Vec<u8>,
 }
 
+#[derive(Clone, Copy)]
+enum GlyphSize {
+    Height(u32),
+    Em(f32),
+}
+
 impl ColorFont {
     /// The font in `data` (face `index`), if it has colour glyphs.
     pub fn new(data: Vec<u8>, index: u32) -> Option<ColorFont> {
@@ -93,6 +99,14 @@ impl ColorFont {
         self.paint(glyph, height, fg, None)
     }
 
+    /// Paint an already shaped glyph from a borrowed font file. The
+    /// image and its baseline use device pixels at the requested em size.
+    /// No font data survives the call.
+    pub fn render_glyph(data: &[u8], index: u32, glyph: u32, pixels_per_em: f32, fg: [u8; 4]) -> Option<(Image, f32)> {
+        let font = FontRef::from_index(data, index).ok()?;
+        Self::paint_face(font, glyph, GlyphSize::Em(pixels_per_em), fg, None)
+    }
+
     /// Check the font once, on the worker that loads it.
     pub fn has_window_palette(&self) -> bool {
         *self.window_palette.get_or_init(|| crate::window_name::matches_font(self.data, self.index))
@@ -114,17 +128,31 @@ impl ColorFont {
     }
 
     fn paint(&self, glyph: u32, height: u32, fg: [u8; 4], window: Option<(&[crate::window_name::Override], crate::WindowBackground)>) -> Option<Image> {
-        let font = self.font();
+        Self::paint_face(self.font(), glyph, GlyphSize::Height(height), fg, window).map(|(image, _)| image)
+    }
+
+    fn paint_face(font: FontRef<'_>, glyph: u32, size: GlyphSize, fg: [u8; 4], window: Option<(&[crate::window_name::Override], crate::WindowBackground)>) -> Option<(Image, f32)> {
         let colors = ColorGlyphCollection::new(&font);
         let color = colors.get(GlyphId::new(glyph))?;
         let metrics = font.metrics(Size::unscaled(), LocationRef::default());
         let span = metrics.ascent - metrics.descent;
+        let height = match size {
+            GlyphSize::Height(h) => h,
+            GlyphSize::Em(ppem) => (ppem * span / f32::from(metrics.units_per_em)).round() as u32,
+        };
         if span <= 0.0 || height == 0 {
             return None;
         }
         let scale = height as f32 / span;
         let advance = font.glyph_metrics(Size::unscaled(), LocationRef::default()).advance_width(GlyphId::new(glyph)).unwrap_or(span);
         let width = (advance * scale).round().max(1.0) as u32;
+        let layer_limit = match size {
+            GlyphSize::Height(_) => usize::MAX,
+            // The file being previewed controls both metrics and paint
+            // depth. Bound the combined layer and mask storage to 64 MiB.
+            GlyphSize::Em(_) if width > 2048 || height > 2048 => return None,
+            GlyphSize::Em(_) => (64 << 20) / (4 * width as usize * height as usize),
+        };
         let mut palette: Vec<Color> = font.color_palettes().get(0).map(|p| p.colors().iter().map(|c| Color::from_rgba8(c.red, c.green, c.blue, c.alpha)).collect()).unwrap_or_default();
         if let Some((colours, background)) = window {
             for &(index, day, dusk) in colours {
@@ -143,12 +171,17 @@ impl ColorFont {
             palette,
             fg: Color::from_rgba8(fg[0], fg[1], fg[2], fg[3]),
             layers: vec![Pixmap::new(width, height)?],
+            layer_limit,
+            exceeded: false,
             transforms: vec![Transform::from_row(scale, 0.0, 0.0, -scale, 0.0, metrics.ascent * scale)],
             clips: Vec::new(),
         };
         color.paint(LocationRef::default(), &mut painter).ok()?;
+        if painter.exceeded {
+            return None;
+        }
         let pixmap = painter.layers.swap_remove(0);
-        Some(Image { width, height, rgba: pixmap.take() })
+        Some((Image { width, height, rgba: pixmap.take() }, metrics.ascent * scale))
     }
 }
 
@@ -204,11 +237,18 @@ struct Painter<'a> {
     palette: Vec<Color>,
     fg: Color,
     layers: Vec<Pixmap>,
+    layer_limit: usize,
+    exceeded: bool,
     transforms: Vec<Transform>,
     clips: Vec<Mask>,
 }
 
 impl Painter<'_> {
+    fn can_push(&mut self) -> bool {
+        self.exceeded |= self.layers.len() + self.clips.len() >= self.layer_limit;
+        !self.exceeded
+    }
+
     fn transform(&self) -> Transform {
         *self.transforms.last().expect("base transform")
     }
@@ -229,6 +269,9 @@ impl Painter<'_> {
     }
 
     fn push_clip(&mut self, path: Option<Path>) {
+        if !self.can_push() {
+            return;
+        }
         let (w, h) = self.size();
         let t = self.transform();
         let mask = match (self.clips.last(), path) {
@@ -394,17 +437,23 @@ impl ColorPainter for Painter<'_> {
     }
 
     fn fill(&mut self, brush: Brush<'_>) {
+        if self.exceeded {
+            return;
+        }
         let Some(shader) = self.shader(brush) else { return };
         let (w, h) = self.size();
         let paint = Paint { shader, anti_alias: true, ..Default::default() };
-        let mask = self.clips.last().cloned();
+        let mask = self.clips.last();
         let layer = self.layers.last_mut().expect("base layer");
         if let Some(r) = Rect::from_xywh(0.0, 0.0, w as f32, h as f32) {
-            layer.fill_rect(r, &paint, Transform::identity(), mask.as_ref());
+            layer.fill_rect(r, &paint, Transform::identity(), mask);
         }
     }
 
     fn push_layer(&mut self, _mode: CompositeMode) {
+        if !self.can_push() {
+            return;
+        }
         let (w, h) = self.size();
         self.layers.push(Pixmap::new(w, h).expect("non-empty"));
     }

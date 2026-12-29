@@ -5,6 +5,7 @@ mod connect;
 mod input;
 mod session;
 
+use sha2::{Digest as _, Sha256};
 use std::net::{IpAddr, SocketAddr};
 use tokio::sync::{mpsc, oneshot};
 use zeroize::Zeroizing;
@@ -16,6 +17,46 @@ pub struct Options {
     password: Zeroizing<String>,
     width: u16,
     height: u16,
+    authorization: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+}
+
+fn endpoint(address: &str) -> Result<(String, u16), String> {
+    let invalid = "Enter a computer name or IP address. Use a port from 1 to 65535.";
+    let (host, port) = if let Ok(socket) = address.parse::<SocketAddr>() {
+        (socket.ip().to_string(), socket.port())
+    } else if let Ok(ip) = address.parse::<IpAddr>() {
+        (ip.to_string(), 3389)
+    } else if let Some(ip) = address.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        (ip.parse::<std::net::Ipv6Addr>().map_err(|_| invalid)?.to_string(), 3389)
+    } else {
+        let (host, port) = match address.split_once(':') {
+            Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => (host, port.parse().map_err(|_| invalid)?),
+            Some(_) => return Err(invalid.into()),
+            None => (address, 3389),
+        };
+        if rustls::pki_types::ServerName::try_from(host).is_err() {
+            return Err(invalid.into());
+        }
+        (host.to_owned(), port)
+    };
+    if port == 0 {
+        return Err(invalid.into());
+    }
+    Ok((host, port))
+}
+
+/// Bind a certificate approval to the exact spelling shown at sign-in
+/// and the actual port. A short fingerprint in a menu is never a match.
+pub fn certificate_id(address: &str, fingerprint: &str) -> Option<String> {
+    if !address.is_ascii() || address.len() > 320 {
+        return None;
+    }
+    let (_, port) = endpoint(address).ok()?;
+    if fingerprint.len() != 95 || !fingerprint.bytes().enumerate().all(|(i, b)| if i % 3 == 2 { b == b':' } else { b.is_ascii_digit() || (b'A'..=b'F').contains(&b) }) {
+        return None;
+    }
+    let digest = Sha256::new().chain_update(address.as_bytes()).chain_update(port.to_be_bytes()).chain_update(fingerprint.as_bytes()).finalize();
+    Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 impl Options {
@@ -25,27 +66,7 @@ impl Options {
         let password = Zeroizing::new(password);
         let address = address.trim();
         let username = username.trim();
-        let invalid = "Enter a computer name or IP address. Use a port from 1 to 65535.";
-        let (host, port) = if let Ok(socket) = address.parse::<SocketAddr>() {
-            (socket.ip().to_string(), socket.port())
-        } else if let Ok(ip) = address.parse::<IpAddr>() {
-            (ip.to_string(), 3389)
-        } else if let Some(ip) = address.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            (ip.parse::<std::net::Ipv6Addr>().map_err(|_| invalid)?.to_string(), 3389)
-        } else {
-            let (host, port) = match address.split_once(':') {
-                Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => (host, port.parse().map_err(|_| invalid)?),
-                Some(_) => return Err(invalid.into()),
-                None => (address, 3389),
-            };
-            if rustls::pki_types::ServerName::try_from(host).is_err() {
-                return Err(invalid.into());
-            }
-            (host.to_owned(), port)
-        };
-        if port == 0 {
-            return Err(invalid.into());
-        }
+        let (host, port) = endpoint(address)?;
         if username.is_empty() || username.len() > 512 || username.chars().any(char::is_control) || username.split('\\').any(str::is_empty) || username.matches('\\').count() > 1 {
             return Err("Enter a user name or a domain and user name separated by a backslash.".into());
         }
@@ -55,7 +76,14 @@ impl Options {
         if !(200..=8192).contains(&width) || !(200..=8192).contains(&height) || u32::from(width) * u32::from(height) > 16_777_216 {
             return Err("Choose a supported desktop size.".into());
         }
-        Ok(Self { host, port, username: username.to_owned(), password, width, height })
+        Ok(Self { host, port, username: username.to_owned(), password, width, height, authorization: None })
+    }
+
+    /// Recheck a revocable decision on the connection worker after any
+    /// TLS reconnect and before releasing credentials to the peer.
+    pub fn before_sign_in(mut self, authorized: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.authorization = Some(Box::new(authorized));
+        self
     }
 }
 

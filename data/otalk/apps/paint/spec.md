@@ -1,7 +1,8 @@
 # Paint (otalk)
-Paint on transparent layers or open a PNG.
+Paint on transparent layers, edit text and export a finished image.
 
 ## Controls
-- Fill recolors a connected area on one layer. Pick color samples all visible layers. Select limits edits to a rectangle. Escape clears it. {paint.tools}
-- Width sets the brush, line, rectangle and eraser diameter. Pixel always paints one pixel. Paint remembers the tool and width when the window reopens. {paint.width}
-- Save keeps every layer in a Paint file. Export PNG combines visible layers. The native canvas keeps pixels and paths out of OTalk. {paint.canvas}
+- Select a rectangle, ellipse, lasso or matching colors. Move the selection or transform it from Edit. Escape clears it. {paint.tools}
+- Width sets the diameter for strokes, the eraser and the clone stamp. Pixel always paints one pixel. Paint remembers the tool and width. {paint.width}
+- Save keeps layers, masks and editable text. Export Image combines visible layers. The native canvas keeps pixels and paths out of OTalk. {paint.canvas}
+- Presets shows or hides the toolbox, editing shortcuts and colors above Layers. Tool options follow the selected tool. {paint.layout}

@@ -1,0 +1,20 @@
+{
+  "bar-top.label": "세션 표시줄을 위에 표시",
+  "display.name": "원격 데스크톱",
+  "resolution-label.content.case.0": "다음 연결",
+  "resolution-label.content.case.1": "해상도",
+  "resolution.name": "해상도",
+  "resolution.options.0": "1280 × 800",
+  "resolution.options.1": "1600 × 900",
+  "resolution.options.2": "1920 × 1080",
+  "scale.name": "배율",
+  "scale.options.0": "창에 맞추기",
+  "scale.options.1": "실제 픽셀",
+  "session-menu.label": "세션",
+  "show-size.label": "데스크톱 크기 보기",
+  "show-tips.label": "로그인 도움말 보기",
+  "size-label.content.case.0": "다음",
+  "size-label.content.case.1": "크기",
+  "view-only.label": "보기 전용",
+  "viewer-mode.label": "간결한 보기"
+}

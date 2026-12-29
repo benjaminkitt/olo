@@ -1,0 +1,8 @@
+{
+  "display.name": "Mostra",
+  "display.options.0": "Valori",
+  "display.options.1": "Formule",
+  "hint.content.case.0": "Seleziona una cella per vedere il risultato in basso.",
+  "hint.content.case.1": "Inizia la formula con =, ad esempio =SUM(A1:A4).",
+  "sheet.name": "Foglio di calcolo"
+}

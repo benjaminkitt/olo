@@ -5,27 +5,305 @@ app Tables {
     height 596
 
     keep showFormulas = false "Show the formulas entered in cells"
+    keep inspector = "grid" "Workbook inspector to open"
+    keep inspectorRight = false "Put the inspector to the right of the grid"
+    keep toolsVisible = true "Show editing tools"
+    keep entryVisible = true "Show the cell address and formula bar"
+    keep summaryVisible = true "Show the selection summary"
+    keep calculateTotals = true "Calculate the sum and count of a selection"
+    keep suggestions = true "Suggest functions and show their arguments"
+    keep coloredReferences = true "Match formulas to their cells by color"
+    keep quickFunction = "sum" "Function for the formula bar"
 
-    view for lines tables.display, tables.edit {
-        let mode = if showFormulas { "formulas" } else { "values" }
+    // @id sheet-choice
+    action showSheetPart(next: Text) for lines tables.display, tables.edit {
+        if next == "formulas" || next == "values" {
+            showFormulas = next == "formulas"
+            inspector = "grid"
+            return
+        }
+        if panels().contains(next) { inspector = next }
+    }
+    // @end
+
+    action chooseFunction(next: Text) for line tables.formulas {
+        quickFunction = supportedFunction(next)
+        entryVisible = true
+    }
+
+    action resetSheetLayout() for lines tables.layout, tables.formulas {
+        inspectorRight = false
+        toolsVisible = true
+        entryVisible = true
+        summaryVisible = true
+        calculateTotals = true
+        suggestions = true
+        coloredReferences = true
+        quickFunction = "sum"
+        inspector = "grid"
+    }
+
+    view for lines tables.display, tables.edit, tables.layout, tables.formulas, tables.data, tables.print {
+        let choices = panels()
+        let selected = choices.index_of(inspector) ?? 0
+        let panel = choices[selected]
+        let mode = activeDisplay(panel, showFormulas)
+        let aggregate = supportedFunction(quickFunction)
+        sheetCommands(aggregate)
         Panel(density: .compact) {
-            displayOptions()
-            SheetEditor(mode, id: "sheet", name: "Spreadsheet", value: mode,
-                change: next => showFormulas = next == "formulas")
+            displayOptions(choices, selected)
+            // @anchor sheet-companion
+            DocumentModel(provider: "tables", mode: mode, id: "sheet", name: "Spreadsheet", value: mode,
+                change: next => showSheetPart(next)) {
+                if toolsVisible && window.height >= 316 { editingTools() }
+                SheetSplit(grow: 1, id: "sheet-split") {
+                    if !inspectorRight && panel != "grid" { sheetControls(panel) }
+                    Column(grow: 1, id: "sheet-content") {
+                        if entryVisible { formulaLine(aggregate, suggestions, coloredReferences) }
+                        SheetGrid(formulas: showFormulas, references: coloredReferences, id: "cells", grow: 1)
+                    }
+                    if inspectorRight && panel != "grid" { sheetControls(panel) }
+                }
+                sheetFooter(suggestions, summaryVisible, calculateTotals)
+            }
         }
     }
 }
 
+fn panels() -> List<Text> for line tables.edit {
+    ["grid", "format", "data", "charts", "history", "sheet", "rules", "find", "pivot", "page"]
+}
+
+fn activeDisplay(panel: Text, show: Bool) -> Text for lines tables.display, tables.edit {
+    if panel == "grid" { if show { "formulas" } else { "values" } } else { panel }
+}
+
+fn supportedFunction(name: Text) -> Text for line tables.formulas {
+    if ["sum", "average", "count", "min", "max"].contains(name) { name } else { "sum" }
+}
+
 // @id display-options
-view displayOptions() for lines tables.display, tables.edit {
+view displayOptions(panes: List<Text>, selected: Int) for lines tables.display, tables.edit {
     Toolbar {
         Choices(["Values", "Formulas"], if showFormulas { 1 } else { 0 },
             name: "Show", id: "display", presentation: if window.roomy { .auto } else { .menu },
-            change: i => showFormulas = i == 1)
-        if window.roomy {
-            Text(if showFormulas { "Select a cell to see its result below." } else { "Start a formula with =, as in =SUM(A1:A4)." },
-                id: "hint", align: .end)
-        }
+            change: i => showSheetPart(if i == 1 { "formulas" } else { "values" }))
+        Choices(["Grid", "Format", "Data", "Charts", "History", "Sheet", "Rules", "Find", "Pivot", "Page"], selected,
+            name: "Inspector", id: "inspector", presentation: .menu,
+            change: i => showSheetPart(panes[i]))
+    }
+}
+// @end
+
+// @id sheet-commands
+view sheetCommands(aggregate: Text) for lines tables.formulas, tables.layout {
+    Commands("Worksheet", id: "worksheet") {
+        Button("Inspector on Right", id: "on-right", selected: inspectorRight, press: () => inspectorRight = !inspectorRight)
+        Button("Show Tools", id: "show-tools", selected: toolsVisible, press: () => toolsVisible = !toolsVisible)
+        Button("Show Formula Bar", id: "show-entry", selected: entryVisible, press: () => entryVisible = !entryVisible)
+        Button("Show Summary", id: "show-summary", selected: summaryVisible, press: () => summaryVisible = !summaryVisible)
+        Button("Calculate Totals", id: "show-totals", selected: calculateTotals, disabled: !summaryVisible,
+            press: () => calculateTotals = !calculateTotals)
+        Line()
+        Button("Suggest Functions", id: "suggest", selected: suggestions, press: () => suggestions = !suggestions)
+        Button("Color References", id: "colors", selected: coloredReferences, press: () => coloredReferences = !coloredReferences)
+        Line()
+        Button("Quick Sum", id: "use-sum", selected: aggregate == "sum", press: () => chooseFunction("sum"))
+        Button("Quick Average", id: "use-average", selected: aggregate == "average", press: () => chooseFunction("average"))
+        Button("Quick Count", id: "use-count", selected: aggregate == "count", press: () => chooseFunction("count"))
+        Button("Quick Minimum", id: "use-min", selected: aggregate == "min", press: () => chooseFunction("min"))
+        Button("Quick Maximum", id: "use-max", selected: aggregate == "max", press: () => chooseFunction("max"))
+        Line()
+        Button("Reset Layout", id: "reset-layout", press: resetSheetLayout)
+        // @anchor workbook-commands
+    }
+}
+// @end
+
+// @id editing-tools
+view editingTools() for line tables.layout {
+    ToolStrip(name: "Spreadsheet Tools", id: "tools") {
+        ToolButton("open", "folder-open")
+        ToolButton("save", "save-document")
+        Line()
+        ToolButton("undo", "undo")
+        ToolButton("redo", "redo")
+        Line()
+        ToolButton("bold", "format-bold", toggle: true)
+        ToolButton("italic", "format-italic", toggle: true)
+        ToolButton("underline", "format-underline", toggle: true)
+        Line()
+        ToolButton("align-left", "align-left", toggle: true)
+        ToolButton("align-center", "align-center", toggle: true)
+        ToolButton("align-right", "align-right", toggle: true)
+        Line()
+        ToolButton("format", "font")
+        ToolButton("data", "query")
+        ToolButton("add-sheet", "insert-table")
+        Space()
+        ToolButton("print", "printer")
+        ToolButton("history", "datetime", toggle: true)
+        ToolButton("sidebar", "preferences", toggle: true)
+    }
+}
+// @end
+
+// @id formula-line
+view formulaLine(aggregate: Text, help: Bool, colors: Bool) for lines tables.layout, tables.formulas {
+    Row(id: "entry") {
+        CellAddress(id: "address")
+        FormulaBar(completion: help, references: colors, grow: 1, id: "formula")
+        FormulaAction(aggregate, id: "quick-{aggregate}")
+    }
+}
+// @end
+
+// @id sheet-footer
+view sheetFooter(help: Bool, summary: Bool, totals: Bool) for lines tables.layout, tables.formulas {
+    Row(id: "status") {
+        SheetProgress()
+        if help { FormulaHints(id: "hints") }
+        SheetTabs(id: "sheets")
+        WorkbookTitle(id: "title")
+        if summary { SelectionSummary(statistics: totals, id: "summary") }
+    }
+}
+// @end
+
+// @id sheet-inspector
+view sheetControls(panel: Text) for lines tables.edit, tables.data, tables.print {
+    SheetInspector(id: "side") {
+        if panel == "format" { cellFormat() }
+        if panel == "sheet" { sheetSettings() }
+        if panel == "data" { dataTools() }
+        if panel == "rules" { validationTools() }
+        if panel == "find" { searchTools() }
+        if panel == "pivot" { pivotTools() }
+        if panel == "charts" { chartTools() }
+        if panel == "page" { pageTools() }
+        if panel == "history" { SheetHistory(id: "steps", grow: 1) }
+    }
+}
+// @end
+
+// @id cell-format
+view cellFormat() for line tables.edit {
+    CellTypography(id: "font")
+    Row(wrap: true) {
+        SheetCommand("bold")
+        SheetCommand("italic")
+        SheetCommand("underline")
+    }
+    CellColors()
+    NumberFormats(id: "numbers")
+    Row(wrap: true) {
+        SheetCommand("number")
+        SheetCommand("currency")
+        SheetCommand("percent")
+        SheetCommand("date")
+    }
+    Row(wrap: true) {
+        SheetCommand("apply-format")
+        SheetCommand("clear-format")
+    }
+}
+// @end
+
+// @id sheet-settings
+view sheetSettings() for line tables.edit {
+    SheetSettings(id: "sheet-name")
+    Row(wrap: true) {
+        SheetCommand("rename-sheet")
+        SheetCommand("duplicate-sheet")
+    }
+    RangeNames(id: "names")
+    Row(wrap: true) {
+        SheetCommand("define-name")
+        SheetCommand("remove-name")
+    }
+    CellDimensions()
+    Row(wrap: true) {
+        SheetCommand("resize-cells")
+        SheetCommand("freeze")
+    }
+}
+// @end
+
+// @id data-tools
+view dataTools() for line tables.data {
+    // @anchor before-sorting
+    SortRows(id: "sort")
+    Row(wrap: true) {
+        SheetCommand("sort-asc")
+        SheetCommand("sort-desc")
+    }
+    RowFilter(id: "filter")
+    Row(wrap: true) {
+        SheetCommand("filter")
+        SheetCommand("clear-filter")
+    }
+    Row(wrap: true) {
+        SheetCommand("rules")
+        SheetCommand("pivot")
+    }
+}
+// @end
+
+// @id validation-tools
+view validationTools() for line tables.data {
+    CellValidation(id: "validation")
+    Row(wrap: true) {
+        SheetCommand("apply-rule")
+        SheetCommand("remove-rule")
+    }
+}
+// @end
+
+// @id search-tools
+view searchTools() for line tables.data {
+    FindCells(replace: true, id: "search")
+    Row(wrap: true) {
+        SheetCommand("find-previous")
+        SheetCommand("find-again")
+    }
+    Row(wrap: true) {
+        SheetCommand("replace")
+        SheetCommand("replace-all")
+    }
+}
+// @end
+
+// @id pivot-tools
+view pivotTools() for line tables.data {
+    PivotFields(id: "groups")
+    Row(wrap: true) {
+        SheetCommand("create-pivot")
+        SheetCommand("refresh-pivot")
+    }
+}
+// @end
+
+// @id chart-tools
+view chartTools() for line tables.data {
+    ChartPreview(id: "plot")
+    ChartSettings(id: "chart-settings")
+    Row(wrap: true) {
+        SheetCommand("add-chart")
+        SheetCommand("change-chart")
+        SheetCommand("remove-chart")
+    }
+}
+// @end
+
+// @id page-tools
+view pageTools() for line tables.print {
+    PrintArea(id: "page-area")
+    SheetCommand("use-area")
+    PrintHeaders(id: "page-headers")
+    Row(wrap: true) {
+        SheetCommand("apply-page")
+        SheetCommand("print")
+        SheetCommand("export-pdf")
     }
 }
 // @end

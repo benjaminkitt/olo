@@ -46,6 +46,92 @@ fn shipped_workspace_declares_every_preference_and_command_surface() {
 }
 
 #[test]
+fn a_session_style_layer_can_color_the_border_and_menu_without_overriding_keyboard_focus() {
+    let layer = otalk_package::Layer::parse(
+        r##"// @layer {"id":"ocean","name":"Ocean","app":"rex","origin":"local","version":1,"host":[1,1],"base":[3,4]}
+// @replace session-window-style
+view sessionWindowStyle(chosen: Color) for line rex.accent {
+    WindowStyle(menu_highlight: chosen, active_border: read_color("#105959") ?? chosen)
+}
+"##,
+    )
+    .unwrap();
+    let package = Package::open(std::path::Path::new("../../data/otalk/apps/rex")).unwrap();
+    let program = package.effective(&[layer]).unwrap().compile(&[]).unwrap();
+    let mut vm = otalk_runtime::Runtime::new(std::sync::Arc::new(program)).unwrap();
+    vm.open().unwrap();
+    vm.advance(0).unwrap();
+    let key = "1234567890abcdef1234567890abcdef";
+    for event in [format!("session:{key}"), format!("session-color:{key}:#006a6a")] {
+        let change = vm.render(960., 600.).unwrap().walk().find(|n| n.key == "workspace").unwrap().callbacks["change"];
+        vm.invoke(change, &[event.into()]).unwrap();
+    }
+    let rendered = vm.render(960., 600.).unwrap();
+    let style = rendered.nodes.iter().find(|n| n.kind == "WindowStyle").unwrap();
+    assert_eq!(style.string("menu_highlight"), "#006a6a");
+    assert_eq!(style.string("active_border"), "#105959");
+    assert!(style.string("accent").is_empty() && style.string("focus_ring").is_empty());
+    let reset = rendered.walk().find(|n| n.key == "workspace").unwrap().callbacks["change"];
+    vm.invoke(reset, &[format!("session-color:{key}:").into()]).unwrap();
+    assert!(vm.render(960., 600.).unwrap().nodes.iter().all(|n| n.kind != "WindowStyle"));
+}
+
+#[test]
+fn rex_remembers_each_sessions_accent_and_accepts_another_windows_reset_without_an_echo() {
+    use otalk_runtime::Runtime;
+    fn act(vm: &mut Runtime, id: &str, change: Option<&str>) {
+        let node = vm.render(346., 220.).unwrap().walk().find(|n| n.key == id).unwrap().clone();
+        if let Some(value) = change {
+            vm.invoke(node.callbacks["change"], &[value.into()]).unwrap();
+        } else {
+            vm.invoke(node.callbacks["press"], &[]).unwrap();
+        }
+    }
+    fn check(vm: &mut Runtime, accent: Option<&str>, request: &str) {
+        let view = vm.render(1080., 700.).unwrap();
+        assert_eq!(view.nodes.iter().find(|n| n.kind == "WindowStyle").map(|s| s.string("accent")), accent);
+        let pane = crate::controls::platform::slot(&view, crate::Foundation::Rex).unwrap();
+        assert_eq!(session_color(pane), request);
+        Description::read(pane).unwrap();
+        if !request.is_empty() {
+            let mut old = pane.clone();
+            old.props.insert("session_color".into(), request.into());
+            assert!(Description::read(&old).is_err(), "two simultaneous color sources");
+            old.children.retain(|n| n.kind != "RexSessionColor");
+            Description::read(&old).unwrap();
+            assert_eq!(session_color(&old), request);
+        }
+    }
+    let package = Package::open(std::path::Path::new("../../data/otalk/apps/rex")).unwrap();
+    let program = std::sync::Arc::new(package.effective(&[]).unwrap().compile(&[]).unwrap());
+    let mut vm = Runtime::new(program.clone()).unwrap();
+    vm.open().unwrap();
+    vm.advance(0).unwrap();
+    let a = "1234567890abcdef1234567890abcdef";
+    let b = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    act(&mut vm, "workspace", Some(&format!("session:{a}")));
+    act(&mut vm, "session-color", None);
+    act(&mut vm, "session-wheel", Some("#2255aa"));
+    check(&mut vm, Some("#2255aa"), &format!("{a}:#2255aa"));
+    act(&mut vm, "workspace", Some(&format!("session-color:{a}:#2255aa")));
+    check(&mut vm, Some("#2255aa"), "");
+    act(&mut vm, "workspace", Some(&format!("session:{b}")));
+    check(&mut vm, None, "");
+    act(&mut vm, "workspace", Some(&format!("session-color:{b}:#117733")));
+    check(&mut vm, Some("#117733"), "");
+    let mut restored = Runtime::new(program).unwrap();
+    restored.restore_window(&vm.window_state()).unwrap();
+    act(&mut restored, "workspace", Some(&format!("session:{a}")));
+    check(&mut restored, Some("#2255aa"), "");
+    act(&mut restored, "workspace", Some(&format!("session-color:{a}:")));
+    check(&mut restored, None, "");
+    act(&mut restored, "workspace", Some(&format!("session:{b}")));
+    check(&mut restored, Some("#117733"), "");
+    act(&mut restored, "workspace", Some("session:"));
+    check(&mut restored, None, "");
+}
+
+#[test]
 fn quick_terminal_keys_appear_only_for_the_desktop_profile_and_leave_a_pending_layout_alone() {
     use otalk_runtime::Runtime;
     use serde_json::json;
@@ -242,7 +328,7 @@ fn setup_samples_follow_the_active_page_and_do_not_choose_any_tool() {
         let layout = tree.walk().find(|n| n.kind == "TerminalLayout").unwrap();
         assert_eq!(Description::read(layout).unwrap().layout.resume, "finish");
         assert_eq!(tree.walk().any(|n| n.key == "setup-palette-chord"), example);
-        assert_eq!(tree.walk().filter(|n| n.kind == "TerminalTool").map(|n| n.string("sheet")).collect::<Vec<_>>(), ["shortcuts"]);
+        assert_eq!(tree.walk().filter_map(crate::controls::platform::rex_tools::tool_name).collect::<Vec<_>>(), ["shortcuts"]);
     }
     send(&mut vm, "setup:welcome");
     send(&mut vm, r#"setup-keys:{"palette":"late","newWindow":""}"#);
@@ -303,12 +389,11 @@ fn setup_reopens_the_saved_page_and_never_launches_a_sheet_from_a_step_event() {
         assert_eq!(layout.string("setup"), step);
         let tools = tree
             .walk()
-            .filter(|n| n.kind == "TerminalTool")
-            .map(|n| {
-                let sheet = n.string("sheet");
+            .filter_map(|n| {
+                let sheet = crate::controls::platform::rex_tools::tool_name(n)?;
                 assert!(olo_rex::TerminalSheet::named(sheet).is_some());
                 assert!(n.callbacks.is_empty());
-                sheet
+                Some(sheet)
             })
             .collect::<Vec<_>>();
         assert_eq!(tools, sheets);
@@ -383,6 +468,25 @@ fn cursor_settings_follow_the_otalk_view_and_validate_live_edits() {
     let grid = panes.children.iter_mut().find(|n| n.kind == "PaneGrid").unwrap();
     grid.props.insert("cursor_thickness".into(), 3.5.into());
     assert!(area(&panes).is_err());
+}
+
+#[test]
+fn individual_pane_actions_share_the_existing_layout_and_reject_unknown_commands() {
+    let tree = evaluated();
+    let mut parts = one(&tree, "WorkspaceArea").unwrap().clone();
+    let shipped = area(&parts).unwrap();
+    let commands = |kind: &str, key: &str| parts.children.iter().filter(|n| n.kind == kind).map(|n| text(n, key)).collect::<Vec<_>>();
+    let buttons = commands("PaneHeaderAction", "command");
+    let dock = commands("MinimizedPaneAction", "action");
+    assert!(buttons.iter().any(|s| s == "pane.split.down") && dock.iter().any(|s| s == "restore_all"));
+    parts.children.iter_mut().find(|n| n.kind == "PaneGrid").unwrap().props.insert("actions".into(), serde_json::json!(buttons));
+    assert!(area(&parts).is_err());
+    parts.children.retain(|n| !matches!(n.kind.as_str(), "PaneHeaderAction" | "MinimizedPaneAction"));
+    parts.children.iter_mut().find(|n| n.kind == "PaneGrid").unwrap().props.insert("taskbar".into(), serde_json::json!(dock));
+    assert_eq!(area(&parts).unwrap(), shipped);
+    let mut invalid = one(&tree, "WorkspaceArea").unwrap().clone();
+    invalid.children.iter_mut().find(|n| n.kind == "PaneHeaderAction").unwrap().props.insert("command".into(), "host.account".into());
+    assert!(area(&invalid).is_err());
 }
 
 #[test]

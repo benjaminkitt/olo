@@ -1,0 +1,16 @@
+{
+  "actions.label": "Procesacties tonen",
+  "all-readings.label": "Alle metingen",
+  "browser.name": "Activiteit",
+  "busiest.label": "Actiefste processen tonen",
+  "captions.label": "Beschrijvingen tonen",
+  "compute.label": "CPU en geheugen",
+  "cores.label": "CPU-kernen tonen",
+  "defaults.label": "Indeling herstellen",
+  "filters.label": "Procesfilters tonen",
+  "io.label": "Netwerk en schijven",
+  "layout-menu.label": "Indeling",
+  "legends.label": "Legenda’s tonen",
+  "navigation.label": "Navigatie tonen",
+  "show-pulse.label": "Netwerk- en CPU-grafieken"
+}

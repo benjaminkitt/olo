@@ -156,7 +156,7 @@ pub fn apply(rex: &RexSettings, s: &mut Settings) -> Changes {
             label: if h.label.trim().is_empty() { h.endpoint.clone() } else { h.label.clone() },
             endpoint: h.endpoint.trim().to_owned(),
             icon: None,
-            auto_connect: h.connect_at_start,
+            auto_connect: h.connect_at_start && !crate::alternate::personal(),
             ssh_agent_socket: None,
         })
         .collect();

@@ -349,6 +349,7 @@ impl Author {
     fn follow_question(&mut self, serial: String, cx: &mut Cx<Self>) {
         let Some(question) = self.work.question.as_ref() else { return };
         let id = question.request.id.clone();
+        let base = question.request.base.clone();
         self.changes.session = Some(serial.clone());
         let app = self.work.app.clone();
         let client = self.client.clone();
@@ -356,20 +357,25 @@ impl Author {
         let notice = serial.clone();
         cx.work(
             move || {
-                let paths = client.question_paths(&app, &id).ok()?;
-                watch::watch(paths, move |_| {
-                    to.send(Msg::QuestionChanged(notice.clone()));
-                })
+                let watch = client.question_paths(&app, &id).ok().and_then(|paths| {
+                    watch::watch(paths, move |_| {
+                        to.send(Msg::QuestionChanged(notice.clone()));
+                    })
+                });
+                let changed = !client.still_waiting(&app, &id, &base).unwrap_or(false);
+                (watch, changed)
             },
-            move |watch| Msg::QuestionWatch(serial, watch),
+            move |(watch, changed)| Msg::QuestionWatch(serial, watch, changed),
         );
     }
 
-    pub(super) fn watching_question(&mut self, serial: &str, watch: Option<watch::Watch>, cx: &mut Cx<Self>) {
+    pub(super) fn watching_question(&mut self, serial: &str, watch: Option<watch::Watch>, changed: bool, cx: &mut Cx<Self>) {
         if self.changes.session.as_deref() == Some(serial) {
             self.changes.watching = watch;
-            // A reply may have arrived before the watch was installed.
-            self.question_changed(serial, cx);
+            // Preserve a picker error until the reply actually changes.
+            if changed {
+                self.question_changed(serial, cx);
+            }
         }
     }
 
@@ -457,7 +463,7 @@ impl Author {
     pub(super) fn change_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
         let Some(actions) = &self.changes.actions else { return false };
         if command == "review-access" {
-            actions.hub.send(HubEvent::Author("otalk-access".into()));
+            actions.hub.send(HubEvent::Author(crate::drafts::Owner::Author, "otalk-access".into()));
             return true;
         }
         if command == "defer-change" && self.changes.embedded() && self.changes.mode == Mode::Waiting && self.changes.cancel() {
@@ -658,6 +664,11 @@ impl Author {
                     _ if self.changes.embedded() => String::new(),
                     _ => "No reply yet. Your request is saved here.".into(),
                 };
+                // The agent can answer a saved request from any local client.
+                // Watch the question even when this window has no terminal.
+                if !cancelled && self.changes.session.is_none() {
+                    self.follow_question(request_id(), cx);
+                }
             }
             Ok(Answer::Reply { .. }) | Err(_) if cancelled && self.changes.mode == Mode::Waiting => self.status = "Check cancelled.".into(),
             Ok(Answer::Reply { review, description }) => {
@@ -1001,7 +1012,7 @@ mod tests {
             Ok(vec![Permission { label: "Read entries".into(), operation: "selected".into() }])
         }
 
-        fn review(&self, operation: &str, revoke: bool) -> Result<()> {
+        fn review(&self, operation: &str, revoke: bool, _: crate::ReviewWindow) -> Result<()> {
             self.changes.send(format!("Confirm {operation} {revoke}"))?;
             Ok(())
         }
@@ -1227,7 +1238,7 @@ mod tests {
         let root = tempfile::tempdir()?;
         let (send, observe) = mpsc::channel();
         let host = Arc::new(Local { registry: Registry::new(root.path()), changes: send, unavailable: false.into() });
-        let access = permissions::open("Counter", host);
+        let access = permissions::open("Counter", host, crate::drafts::Owner::Author, None, Default::default());
         let wait = || lint::until_drawn(&access, "the available review actions", |w, _| w.available());
         wait();
         assert!(observe.try_recv().is_err());
@@ -1256,8 +1267,6 @@ mod tests {
         lint::until_drawn(&editor, "the typed question", |a, _| a.work.question.as_ref().is_some_and(|q| q.request.text == "Name the number."));
         lint::drawn(&editor, |cx| cx.update_main_view(|a: &mut Author, cx| assert!(a.command("send-request", cx))).unwrap());
         lint::until_drawn(&editor, "the saved question", |a, _| a.request.is_none());
-        // Follow a real reply file without opening an agent session.
-        lint::drawn(&editor, |cx| cx.update_main_view(|a: &mut Author, cx| a.follow_question("test".to_owned(), cx)).unwrap());
         lint::until_drawn(&editor, "the unanswered request", |a, _| a.changes.watching.is_some() && a.request.is_none());
         let item = &requests::pending(&registry, "counter")?["requests"][0];
         let agent = Client::new(root.path());
@@ -1343,8 +1352,7 @@ mod tests {
             operation: Operation::Reply { request: request["id"].as_str().unwrap().into(), draft: draft.into() },
         });
         assert!(reply.ok, "{reply:?}");
-        assert!(command(&editor, "check-reply"));
-        wait(&editor);
+        lint::until_drawn(&editor, "a reply to the saved request", |a, _| a.request.is_none() && a.changes.mode == Mode::Reply);
         let display = details(&editor);
         assert!(display.contains("Installed") && display.contains("Each press adds one."), "{display}");
         assert!(display.lines().take(5).any(|s| s.starts_with("Proposed")));

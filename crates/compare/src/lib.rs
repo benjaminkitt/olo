@@ -1,16 +1,25 @@
-//! A read-only comparison view. The host chooses a mode. The native
-//! window owns the file panels, the selected paths and the results.
+//! Native comparison and merge documents. OTalk changes presentation.
+//! File selections, working text, reviews and write permissions stay here.
 
+mod actions;
+mod composition;
 mod controls;
+mod editor;
 mod engine;
 mod files;
+mod git;
 mod images;
+mod inspector;
+mod merge;
+mod patch;
 mod results;
+mod session;
 #[cfg(test)]
 mod tests;
+mod write;
 
 use std::{
-    path::{Component, Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -18,15 +27,27 @@ use std::{
 };
 
 use olo_kit::{
-    Cx, Element, FocusHandle, LocalWindow, Menu, Pixels, ScrollHandle, Size, View, WindowCx,
+    Cx, Element, FocusHandle, LocalWindow, Pixels, ScrollHandle, Size, View, WindowCx,
     file_panel::{self, FilePanel, PanelResult, PanelView},
     tr,
-    widgets::ListModel,
+    widgets::{ListModel, alert::open_protected_alert_over},
 };
-use serde_json::{Value, json};
 
+use actions::Purpose;
+use editor::Editing;
 use engine::{Entry, Report, Status};
-use images::{Preview, Request};
+use files::{Filters, Lines};
+use images::Preview;
+use inspector::{Inspector, Section};
+pub use merge::changed_lines;
+
+/// Combine independent and identical line changes on a worker. A conflict
+/// returns None so the caller can ask for a choice without inserting
+/// markers into the document. Line endings stay as supplied.
+pub fn merge_text(base: &str, local: &str, incoming: &str, stop: &AtomicBool) -> Result<Option<String>, String> {
+    let (text, merge) = merge::three_way(base, [local, incoming], stop)?;
+    Ok(merge.conflicts.is_empty().then_some(text))
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Mode {
@@ -40,23 +61,15 @@ impl Mode {
     fn parse(name: &str) -> Self {
         match name {
             "folders" => Self::Folders,
-            "images" => Self::Images,
+            "images" | "overlay" | "reveal" | "blink" | "difference" => Self::Images,
             _ => Self::Files,
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Files => "files",
-            Self::Folders => "folders",
-            Self::Images => "images",
         }
     }
 }
 
 struct FolderVisit {
     paths: [PathBuf; 2],
-    entries: Option<Vec<Entry>>,
+    entries: Option<Arc<Vec<Entry>>>,
     list: ListModel,
 }
 
@@ -67,10 +80,19 @@ pub struct Workspace {
     report: Option<Report>,
     list: ListModel,
     changes_only: bool,
-    difference: bool,
+    filters: Filters,
+    editing: Editing,
+    merge_requested: bool,
+    inspector: Inspector,
+    distraction_free: bool,
+    revision: u64,
+    image: images::Options,
     preview: Option<Preview>,
     sizing: bool,
+    composition: Option<Arc<olo_kit::parts::Part>>,
+    surface: Size<Pixels>,
     canvas: Size<Pixels>,
+    image_bounds: [std::cell::Cell<olo_kit::Bounds<Pixels>>; 2],
     wells: [ScrollHandle; 2],
     focus: FocusHandle,
     room: Size<Pixels>,
@@ -78,24 +100,40 @@ pub struct Workspace {
     stop: Arc<AtomicBool>,
     progress: Option<String>,
     problem: Option<String>,
+    notice: Option<String>,
     panel: Option<LocalWindow<PanelView>>,
+    review: Option<Arc<write::Plan>>,
+    review_list: ListModel,
+    writing: bool,
+    confirming: bool,
+    approved_close: bool,
+    watcher: Option<olo_kit::watch::Watch>,
+    watch_generation: u64,
+    refresh_pending: bool,
+    auto_refresh: bool,
+    stale: bool,
+    visible: bool,
+    blink_timer: Option<olo_kit::TimerId>,
 }
 
-/// Worker replies carry the comparison that requested them. A late panel
-/// answer or finished preview cannot replace a newer selection.
 pub struct Update(u64, Event);
+type Apply = Box<dyn FnOnce(&mut Workspace, &mut Cx<Workspace>) + Send>;
 
 enum Event {
-    Open([PathBuf; 2], Result<Mode, String>),
-    Panel(usize, Box<FilePanel>),
-    Picked(usize, PanelResult),
+    Panel(Purpose, Box<FilePanel>),
+    Picked(Purpose, PanelResult),
     Progress(String, Vec<Entry>),
-    Finished(Result<Report, String>, Option<usize>),
     Preview(Option<Preview>),
+    Analyzed(u64, Result<Lines, String>),
+    Apply(Apply),
+    Approval(bool),
+    Discard(bool, bool),
+    External,
+    Watching(Option<olo_kit::watch::Watch>),
 }
 
 impl Workspace {
-    pub fn new(_: &mut Cx<Self>) -> Self {
+    pub fn new(cx: &mut Cx<Self>) -> Self {
         Self {
             mode: Mode::Files,
             paths: Default::default(),
@@ -103,10 +141,19 @@ impl Workspace {
             report: None,
             list: ListModel::new(false),
             changes_only: false,
-            difference: false,
+            filters: Filters::default(),
+            editing: Editing::default(),
+            merge_requested: false,
+            inspector: Inspector::new(cx),
+            distraction_free: false,
+            revision: 0,
+            image: Default::default(),
             preview: None,
             sizing: false,
             canvas: Size::default(),
+            composition: None,
+            surface: Size::default(),
+            image_bounds: Default::default(),
             wells: [ScrollHandle::new(), ScrollHandle::new()],
             focus: FocusHandle::new(),
             room: Size::default(),
@@ -114,137 +161,172 @@ impl Workspace {
             stop: Arc::new(AtomicBool::new(false)),
             progress: None,
             problem: None,
+            notice: None,
             panel: None,
+            review: None,
+            review_list: ListModel::new(false),
+            writing: false,
+            confirming: false,
+            approved_close: false,
+            watcher: None,
+            watch_generation: 0,
+            refresh_pending: false,
+            auto_refresh: true,
+            stale: false,
+            visible: true,
+            blink_timer: None,
         }
     }
 
-    /// Tracker hands the native host one pair per window.
-    pub fn open_files(&mut self, files: Vec<PathBuf>, cx: &mut Cx<Self>) {
-        self.reset(cx);
-        self.folders = None;
-        self.paths = Default::default();
-        if !(1..=2).contains(&files.len()) || files.iter().any(|path| !path.is_absolute()) {
-            self.problem = Some(tr!("Choose one or two files or folders.").into());
-        } else {
-            let task = self.task;
-            let mut paths = [PathBuf::new(), PathBuf::new()];
-            for (side, path) in files.into_iter().enumerate() {
-                paths[side] = path;
-            }
-            self.progress = Some(tr!("Opening…").into());
-            cx.work(
-                move || {
-                    let mode = engine::mode_for(&paths);
-                    (paths, mode)
-                },
-                move |(paths, mode)| Update(task, Event::Open(paths, mode)),
-            );
+    /// Tracker passes left, right, and optionally a common ancestor.
+    pub fn open_files(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
+        if self.session_blocked(cx) {
+            return;
         }
-        cx.invalidate();
-    }
-
-    /// A mode change from OTalk never starts a file operation.
-    pub fn configure(&mut self, mode: &str, cx: &mut Cx<Self>) {
-        let next = Mode::parse(mode);
-        if self.mode == next {
+        if !(1..=3).contains(&paths.len()) || paths.iter().any(|path| !path.is_absolute()) {
+            self.problem = Some(tr!("Choose one or two files, two folders or a pair and their common ancestor.").into());
+            cx.invalidate();
+            return;
+        }
+        if paths.len() == 1 && paths[0].extension().is_some_and(|e| e.eq_ignore_ascii_case("olocompare")) {
+            self.read_session(paths[0].clone(), cx);
             return;
         }
         self.reset(cx);
-        self.paths = Default::default();
-        self.mode = next;
-        self.difference = false;
-        if next == Mode::Folders
-            && let Some(visit) = self.folders.take()
-        {
-            self.paths = visit.paths;
-            self.list = visit.list;
-            self.report = visit.entries.map(Report::Folders);
+        self.folders = None;
+        let pair = [paths[0].clone(), paths.get(1).cloned().unwrap_or_default()];
+        let base = paths.get(2).cloned();
+        self.background(
+            tr!("Opening…"),
+            move |_, _| engine::mode_for(&pair).map(|mode| (mode, pair, base)),
+            |v, (mode, pair, base), cx| {
+                v.mode = mode;
+                v.paths = pair;
+                v.merge_requested = base.is_some() && mode == Mode::Files;
+                if v.merge_requested {
+                    v.editing.ancestor = base;
+                }
+                v.start(None, cx);
+                v.publish_mode(cx);
+            },
+            cx,
+        );
+    }
+
+    fn display_mode(&self) -> &'static str {
+        match self.mode {
+            Mode::Images => self.image.kind.name(),
+            Mode::Folders => "folders",
+            Mode::Files if self.editing.merging() || self.merge_requested => "merge",
+            Mode::Files if self.editing.visible => "edit",
+            Mode::Files if self.editing.unified => "unified",
+            _ => "files",
         }
-        cx.invalidate();
     }
 
-    /// Private window handoff. OTalk only receives `Mode::name`.
-    pub fn snapshot(&self, _: &WindowCx) -> Value {
-        let paths = |paths: &[PathBuf; 2]| paths.each_ref().map(|p| p.to_str().map_or_else(|| olo_kit::files::file_uri(p), str::to_owned));
-        let saved = json!({
-            "mode": self.mode.name(), "paths": paths(&self.paths),
-            "folders": self.folders.as_ref().map(|visit| paths(&visit.paths)),
-            "selection": self.list.selected_row(), "changesOnly": self.changes_only,
-            "difference": self.difference, "compare": self.report.is_some() || self.progress.is_some(),
-        });
-        if saved.to_string().len() <= 32 << 10 { saved } else { json!({"mode": self.mode.name()}) }
-    }
-
-    pub fn restore(&mut self, state: &Value, cx: &mut Cx<Self>) {
-        self.reset(cx);
-        self.mode = Mode::parse(state["mode"].as_str().unwrap_or_default());
-        self.paths = saved_paths(&state["paths"]).unwrap_or_default();
-        self.folders = saved_paths(&state["folders"]).map(|paths| FolderVisit { paths, entries: None, list: ListModel::new(false) });
-        self.difference = state["difference"] == true;
-        self.changes_only = state["changesOnly"] == true;
-        if state["compare"] == true && self.ready() {
-            self.start(state["selection"].as_u64().and_then(|n| n.try_into().ok()), cx);
+    // The original ComparisonView accepts only these three names. Sending
+    // it a subview such as “difference” would switch it back to Files and
+    // discard the image pair. DocumentModel has the full set of choices.
+    fn script_mode(&self) -> &'static str {
+        if self.composition.is_some() {
+            return self.display_mode();
         }
-        cx.invalidate();
+        match self.mode {
+            Mode::Files => "files",
+            Mode::Folders => "folders",
+            Mode::Images => "images",
+        }
     }
 
-    pub fn menus(&self, _: &WindowCx) -> Vec<Menu> {
-        let idle = self.progress.is_none() && self.panel.is_none();
-        let file = Menu::new("File")
-            .app_items(None)
-            .item("New Window", "new-window")
-            .keyed_as("new")
-            .separator()
-            .item("Choose Left…", "choose-left")
-            .keyed_as("open")
-            .enabled(idle)
-            .item("Choose Right…", "choose-right")
-            .enabled(idle)
-            .item("Swap Sides", "swap")
-            .enabled(idle && self.ready())
-            .item("Compare Again", "refresh")
-            .key("r")
-            .enabled(idle && self.ready())
-            .item("Stop", "stop")
-            .enabled(self.progress.is_some())
-            .close_quit();
-        let mut view = Menu::new("View")
-            .item("Files", "files")
-            .checked(self.mode == Mode::Files)
-            .item("Folders", "folders")
-            .checked(self.mode == Mode::Folders)
-            .item("Images", "images")
-            .checked(self.mode == Mode::Images)
-            .separator();
-        view = match self.mode {
-            Mode::Files => {
-                let changes = matches!(self.report, Some(Report::Files(ref lines)) if !lines.binary && !lines.hunks.is_empty());
-                view.item("Previous Change", "previous").keyed_as("find-previous").enabled(changes).item("Next Change", "next").keyed_as("find-again").enabled(changes)
+    fn publish_mode(&self, cx: &mut Cx<Self>) {
+        cx.emit(self.script_mode().to_owned());
+    }
+
+    /// Selecting a view is side-effect free. Only a native command can
+    /// choose an input, start a merge or accept a write.
+    pub fn configure(&mut self, mode: &str, cx: &mut Cx<Self>) {
+        if mode != self.script_mode() {
+            self.select_view(mode, cx);
+        }
+    }
+
+    fn select_view(&mut self, mode: &str, cx: &mut Cx<Self>) {
+        if mode == self.display_mode() {
+            return;
+        }
+        let next = Mode::parse(mode);
+        if !self.idle() || self.composing(cx) || (next != self.mode && self.editing.dirty()) || (self.editing.merging() && self.editing.dirty()) {
+            self.notice = Some(tr!("Save or discard your edits before switching comparisons.").into());
+            self.publish_mode(cx);
+            cx.invalidate();
+            return;
+        }
+        if next != self.mode {
+            self.reset(cx);
+            self.paths = Default::default();
+            self.mode = next;
+            if next == Mode::Folders
+                && let Some(visit) = self.folders.take()
+            {
+                self.paths = visit.paths;
+                self.list = visit.list;
+                self.report = visit.entries.map(Report::Folders);
+                self.watch(cx);
             }
-            Mode::Folders => {
-                let inspect = idle && self.selected().is_some_and(Entry::can_open);
-                view.item("Differences Only", "changes-only")
-                    .checked(self.changes_only)
-                    .enabled(idle)
-                    .item("Compare as Files", "inspect-files")
-                    .enabled(inspect)
-                    .item("Compare as Images", "inspect-images")
-                    .enabled(inspect)
+        }
+        if self.editing.merging() && mode != "merge" {
+            if let Some(draft) = &mut self.editing.draft {
+                draft.merge = None;
             }
-            Mode::Images => view.item("Show Difference", "difference").checked(self.difference).enabled(matches!(self.report, Some(Report::Images(_)))),
-        };
-        vec![file, view]
+            self.editing.active = 1;
+            self.editing.history = Default::default();
+        }
+        let previous_row = self.current_row();
+        self.merge_requested = mode == "merge";
+        self.editing.visible = mode == "edit" || (self.merge_requested && self.editing.merging());
+        self.editing.unified = mode == "unified";
+        if self.mode == Mode::Files && self.editing.draft.is_some() && !self.editing.merging() {
+            self.go(previous_row, cx);
+            if self.editing.visible {
+                self.editing.editors[self.editing.active].focus(cx);
+            }
+        }
+        if self.mode == Mode::Images {
+            self.image.kind = images::Display::parse(mode);
+        }
+        self.blink(cx);
+        cx.invalidate();
     }
 
     fn ready(&self) -> bool {
         self.paths.iter().all(|p| !p.as_os_str().is_empty())
     }
+    fn idle(&self) -> bool {
+        self.panel.is_none() && self.progress.is_none() && !self.confirming && !self.writing && self.review.is_none()
+    }
+    fn composing(&self, cx: &WindowCx) -> bool {
+        self.editing.editors.iter().any(|e| e.is_composing() || e.is_dragging()) || self.inspector.composing(cx)
+    }
+    fn clean(&self, cx: &WindowCx) -> bool {
+        self.idle() && !self.editing.dirty() && !self.composing(cx)
+    }
+    fn lines(&self) -> Option<&Lines> {
+        if let Some(Report::Files(lines)) = &self.report { Some(lines) } else { None }
+    }
+    fn aligned(&self) -> bool {
+        self.editing.pending.is_none()
+            && self.lines().and_then(|l| l.source.as_ref()).zip(self.editing.draft.as_ref()).is_some_and(|(p, d)| Arc::ptr_eq(&p[0], &d.text[0]) && Arc::ptr_eq(&p[1], &d.text[1]))
+    }
 
     fn cancel(&mut self, cx: &mut Cx<Self>) {
         self.stop.store(true, Ordering::Relaxed);
         self.task += 1;
+        self.stop = Arc::new(AtomicBool::new(false));
         self.progress = None;
         self.sizing = false;
+        if let Some(stop) = self.editing.pending.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
         if let Some(panel) = self.panel.take() {
             panel.close(cx);
         }
@@ -252,38 +334,112 @@ impl Workspace {
 
     fn reset(&mut self, cx: &mut Cx<Self>) {
         self.cancel(cx);
-        self.stop = Arc::new(AtomicBool::new(false));
+        self.unwatch();
+        let mut clean = Editing::default();
+        // A Git refresh can replace the draft without moving either
+        // editor. The canvas reports its bounds only when they change.
+        // Keep those controls and clear their text, selections and undo.
+        if self.editing.visible && self.editing.draft.is_some() {
+            std::mem::swap(&mut clean.editors, &mut self.editing.editors);
+            for editor in &mut clean.editors {
+                editor.reset("");
+            }
+        }
+        self.editing = clean;
+        self.merge_requested = false;
         self.list = ListModel::new(false);
         self.problem = None;
+        self.notice = None;
         self.report = None;
         self.preview = None;
+        self.review = None;
+        self.stale = false;
+        self.image.reset();
+        self.blink(cx);
+        self.revision = self.revision.wrapping_add(1);
     }
 
-    fn choose(&mut self, side: usize, cx: &mut Cx<Self>) {
-        if self.progress.is_some() || self.panel.is_some() {
-            return;
-        }
-        self.task += 1;
-        self.sizing = false;
-        let (task, mode) = (self.task, self.mode);
-        let start = self.paths[side].parent().or_else(|| self.paths[1 - side].parent()).unwrap_or(Path::new("")).to_owned();
-        self.progress = Some(tr!("Opening the file panel…").into());
+    fn background<T: Send + 'static>(
+        &mut self,
+        status: &str,
+        work: impl FnOnce(&AtomicBool, &mut dyn FnMut(String)) -> Result<T, String> + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Cx<Self>) + Send + 'static,
+        cx: &mut Cx<Self>,
+    ) {
+        self.cancel(cx);
+        self.notice = None;
+        self.problem = None;
+        self.progress = Some(status.to_owned());
+        self.focus.focus(cx);
+        let resume_diff = self.editing.draft.is_some() && !self.aligned();
+        let (task, stop, notify) = (self.task, self.stop.clone(), cx.messenger());
         cx.work(
             move || {
-                let panel = match mode {
-                    Mode::Folders => FilePanel::folder(start),
-                    Mode::Images => FilePanel::open(start).types(&["png", "jpg", "jpeg", "gif", "bmp", "webp", "tiff", "tif", "ico"]),
-                    Mode::Files => FilePanel::open(start),
-                };
-                Box::new(panel.app("olo-compare"))
+                let mut last = std::time::Instant::now();
+                work(&stop, &mut |status| {
+                    if last.elapsed() >= std::time::Duration::from_millis(110) {
+                        notify.send(Update(task, Event::Progress(status, vec![])));
+                        last = std::time::Instant::now();
+                    }
+                })
             },
-            move |panel| Update(task, Event::Panel(side, panel)),
+            move |result| {
+                Update(
+                    task,
+                    Event::Apply(Box::new(move |v, cx| {
+                        v.progress = None;
+                        v.writing = false;
+                        match result {
+                            Ok(value) => done(v, value, cx),
+                            Err(why) => {
+                                if v.report.is_some() || v.editing.draft.is_some() {
+                                    v.notice = Some(why);
+                                } else {
+                                    v.problem = Some(why);
+                                }
+                            }
+                        }
+                        if resume_diff && v.task == task && v.idle() && !v.aligned() && v.editing.pending.is_none() {
+                            v.rediff(cx);
+                        }
+                    })),
+                )
+            },
         );
         cx.invalidate();
     }
 
     fn start(&mut self, selection: Option<usize>, cx: &mut Cx<Self>) {
+        self.read(selection, None, cx);
+    }
+
+    fn reset_for_refresh(&mut self, cx: &mut Cx<Self>) {
+        let visible = self.editing.visible;
+        let unified = self.editing.unified;
+        let folded = self.editing.folded;
+        let numbers = self.editing.show_numbers;
+        let linked = self.editing.linked;
+        let ancestor = self.editing.ancestor.take();
+        let merge = self.merge_requested;
         self.reset(cx);
+        self.editing.visible = visible;
+        self.editing.unified = unified;
+        self.editing.folded = folded;
+        self.editing.linked = linked;
+        self.editing.show_numbers = numbers;
+        self.merge_requested = merge;
+        self.editing.ancestor = ancestor;
+    }
+
+    fn read(&mut self, selection: Option<usize>, page: Option<u64>, cx: &mut Cx<Self>) {
+        if self.editing.dirty() || self.writing {
+            return;
+        }
+        // An edit on the other side may still be redoable after an
+        // automatic refresh. Never replay it against a different file.
+        let history =
+            if self.stale && self.editing.history.count() > 0 && !self.editing.merging() { self.editing.draft.as_ref().map(|d| (d.versions, std::mem::take(&mut self.editing.history))) } else { None };
+        self.reset_for_refresh(cx);
         if self.ready() {
             self.progress = Some(
                 match self.mode {
@@ -294,16 +450,29 @@ impl Workspace {
                 .into(),
             );
             self.focus.focus(cx);
-            let (task, mode, paths) = (self.task, self.mode, self.paths.clone());
+            let (task, mode, paths, filters) = (self.task, self.mode, self.paths.clone(), self.filters.clone());
             let notify = cx.messenger();
             let stop = self.stop.clone();
             cx.work(
                 move || {
-                    engine::compare(mode, &paths, &stop, |status, rows| {
+                    engine::run(mode, &paths, &filters, page, &stop, |status, rows| {
                         notify.send(Update(task, Event::Progress(status, rows)));
                     })
                 },
-                move |result| Update(task, Event::Finished(result, selection)),
+                move |result| {
+                    Update(
+                        task,
+                        Event::Apply(Box::new(move |v, cx| {
+                            v.finish(result, selection, cx);
+                            if let Some((versions, history)) = history
+                                && let Some(d) = &v.editing.draft
+                                && history.applies_to(&versions, d)
+                            {
+                                v.editing.history = history;
+                            }
+                        })),
+                    )
+                },
             );
         }
         cx.invalidate();
@@ -321,53 +490,125 @@ impl Workspace {
         let Some(Report::Folders(entries)) = self.report.take() else { return };
         self.folders = Some(FolderVisit { paths: std::mem::replace(&mut self.paths, paths), entries: Some(entries), list: self.list.clone() });
         self.mode = mode;
-        self.difference = false;
+        self.image.kind = images::Display::Pair;
         self.start(None, cx);
-        cx.emit(self.mode.name().to_owned());
+        self.publish_mode(cx);
     }
 
-    fn step(&mut self, forward: bool, cx: &mut Cx<Self>) {
-        let Some(Report::Files(lines)) = &self.report else { return };
-        if lines.hunks.is_empty() || lines.binary {
-            return;
+    fn current_row(&self) -> usize {
+        let row = self.list.selected_row().unwrap_or(0);
+        if self.editing.visible {
+            return row;
         }
-        let at = self.list.selected_row().unwrap_or(0);
-        let i = if forward { lines.hunks.partition_point(|n| *n <= at) % lines.hunks.len() } else { (lines.hunks.partition_point(|n| *n < at) + lines.hunks.len() - 1) % lines.hunks.len() };
-        let row = lines.hunks[i];
-        self.list.select_row(row);
-        self.list.reveal(cx, row);
-        self.list.focus(cx);
+        if let Some(lines) = self.lines() {
+            if self.editing.unified {
+                return lines.unified.get(row).map(|v| v.0).unwrap_or(row);
+            }
+            if self.editing.folded {
+                return lines.compact.get(row).copied().unwrap_or(row);
+            }
+        }
+        row
+    }
+
+    fn go(&mut self, row: usize, cx: &mut Cx<Self>) {
+        let Some(Report::Files(lines)) = &self.report else { return };
+        let shown = if self.editing.visible {
+            for side in 0..2 {
+                let at = lines.offset_at(side, row);
+                self.editing.select(side, at..at);
+            }
+            row
+        } else if self.editing.unified {
+            lines.unified_at.get(row).copied().unwrap_or(row)
+        } else if self.editing.folded {
+            lines.compact.partition_point(|&i| i < row)
+        } else {
+            row
+        };
+        self.list.select_row(shown);
+        self.list.reveal(cx, shown);
+        if !self.editing.visible {
+            self.list.focus(cx);
+        }
         cx.invalidate();
     }
 
-    fn request(&self, scale: f32) -> Option<Request> {
-        let width = (f32::from(self.canvas.width) * scale).round() as u32;
-        let height = (f32::from(self.canvas.height) * scale).round() as u32;
-        (width != 0 && height != 0).then_some(Request { room: (width, height), difference: self.difference })
-    }
-
-    fn fit(&mut self, cx: &mut Cx<Self>) {
-        let Some(Report::Images(images)) = &self.report else { return };
-        let Some(request) = self.request(cx.scale_factor()) else { return };
-        if self.sizing || self.preview.as_ref().is_some_and(|p| p.request == request) {
+    fn step(&mut self, forward: bool, cx: &mut Cx<Self>) {
+        if self.editing.merging() {
+            if let Some(merge) = self.editing.draft.as_mut().and_then(|d| d.merge.as_mut()) {
+                Arc::make_mut(merge).next(forward);
+            }
+            self.editing.follow_conflict();
+            cx.invalidate();
             return;
         }
-        self.sizing = true;
-        let (task, images, stop) = (self.task, images.clone(), self.stop.clone());
-        cx.work(move || images.preview(request, &stop), move |preview| Update(task, Event::Preview(preview)));
-    }
-}
-
-fn saved_paths(state: &Value) -> Option<[PathBuf; 2]> {
-    let parse = |value: &Value| {
-        let s = value.as_str()?;
-        if s.len() > 3 * 4096 + 7 || s.contains('\0') {
-            return None;
+        let Some(lines) = self.lines() else { return };
+        if lines.hunks.is_empty() {
+            return;
         }
-        let path = if s.starts_with("file:///") && !s.contains(['\r', '\n']) { olo_kit::files::uri_list_paths(s).pop()? } else { PathBuf::from(s) };
-        (s.is_empty() || (path.as_os_str().len() < 4096 && path.is_absolute() && !path.components().any(|c| c == Component::ParentDir))).then_some(path)
-    };
-    Some([parse(&state[0])?, parse(&state[1])?])
+        let at = self.current_row();
+        let i = if forward { lines.hunks.partition_point(|n| *n <= at) % lines.hunks.len() } else { (lines.hunks.partition_point(|n| *n < at) + lines.hunks.len() - 1) % lines.hunks.len() };
+        self.go(lines.hunks[i], cx);
+    }
+
+    fn finish(&mut self, result: Result<Report, String>, selection: Option<usize>, cx: &mut Cx<Self>) {
+        self.progress = None;
+        self.list = ListModel::new(false);
+        match result {
+            Ok(report) => {
+                let (len, current) = match &report {
+                    Report::Files(lines) => {
+                        self.editing.from_report(lines);
+                        (lines.rows.len(), lines.hunks.first().copied())
+                    }
+                    Report::Folders(rows) => (if self.changes_only { rows.partition_point(|r| r.status != Status::Same) } else { rows.len() }, Some(0)),
+                    Report::Images(_) => (0, None),
+                };
+                self.report = Some(report);
+                if let Some(row) = selection.filter(|row| *row < len).or(current).filter(|row| *row < len) {
+                    if self.mode == Mode::Files {
+                        self.go(row, cx);
+                    } else {
+                        self.list.select_row(row);
+                        self.list.reveal(cx, row);
+                    }
+                }
+                self.watch(cx);
+                self.blink(cx);
+                if self.merge_requested
+                    && self.editing.draft.is_some()
+                    && let Some(path) = self.editing.ancestor.clone()
+                {
+                    self.begin_merge(Some(path), cx);
+                }
+            }
+            Err(why) => {
+                self.report = None;
+                self.problem = Some(why);
+            }
+        }
+    }
+
+    fn discard(&mut self, close: bool, cx: &mut Cx<Self>) {
+        if self.confirming || self.writing {
+            return;
+        }
+        let owner = cx.messenger();
+        let task = self.task;
+        self.confirming = true;
+        open_protected_alert_over(
+            cx.window_id(),
+            tr!("Discard changes?"),
+            "warning",
+            tr!("All unsaved edits and conflict choices in this comparison will be lost."),
+            &["Discard", "Cancel"],
+            move |answer| {
+                owner.send(Update(task, Event::Discard(answer == Some(0), close)));
+            },
+        );
+        cx.invalidate();
+    }
 }
 
 impl Drop for Workspace {
@@ -378,123 +619,117 @@ impl Drop for Workspace {
 
 impl View for Workspace {
     type Message = Update;
-
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
-        let idle = self.progress.is_none() && self.panel.is_none();
-        match command {
-            "choose-left" => self.choose(0, cx),
-            "choose-right" => self.choose(1, cx),
-            "swap" if idle && self.ready() => {
-                self.paths.swap(0, 1);
-                self.start(None, cx);
-            }
-            "refresh" if idle && self.ready() => self.start(None, cx),
-            "stop" if self.progress.is_some() => self.reset(cx),
-            "previous" => self.step(false, cx),
-            "next" => self.step(true, cx),
-            "files" | "folders" | "images" if self.mode.name() != command => {
-                self.configure(command, cx);
-                cx.emit(command.to_owned());
-            }
-            "inspect-files" if idle => self.inspect(Some(Mode::Files), cx),
-            "inspect-images" if idle => self.inspect(Some(Mode::Images), cx),
-            "inspect" if idle => self.inspect(None, cx),
-            "changes-only" if idle && self.mode == Mode::Folders => {
-                self.changes_only = !self.changes_only;
-                if self.changes_only && self.selected().is_some_and(|row| row.status == Status::Same) {
-                    self.list = ListModel::new(false);
-                }
-            }
-            "difference" if matches!(self.report, Some(Report::Images(_))) => self.difference = !self.difference,
-            _ => return false,
+        self.perform(command, cx)
+    }
+
+    fn close_requested(&mut self, cx: &mut Cx<Self>) -> bool {
+        if std::mem::take(&mut self.approved_close) {
+            return true;
         }
-        cx.invalidate();
-        true
+        if self.writing || self.confirming || self.composing(cx) {
+            return false;
+        }
+        if self.editing.dirty() {
+            cx.defer_close();
+            self.discard(true, cx);
+            false
+        } else {
+            true
+        }
     }
 
     fn window_closing(&mut self, cx: &mut Cx<Self>) {
+        self.visible = false;
         self.cancel(cx);
+        self.blink(cx);
+        self.unwatch();
+    }
+    fn window_shown(&mut self, shown: bool, cx: &mut Cx<Self>) {
+        self.visible = shown;
+        self.blink(cx);
     }
 
     fn message(&mut self, Update(task, event): Update, cx: &mut Cx<Self>) {
+        if matches!(event, Event::External) {
+            if self.watch_generation == task {
+                self.changed_on_disk(cx);
+            }
+            return;
+        }
+        if let Event::Watching(watch) = event {
+            if self.watch_generation == task {
+                self.watcher = watch;
+            }
+            return;
+        }
         if self.task != task {
             return;
         }
         match event {
-            Event::Open(paths, mode) => {
-                self.progress = None;
-                match mode {
-                    Ok(mode) => {
-                        if mode != self.mode {
-                            self.mode = mode;
-                            cx.emit(mode.name().to_owned());
-                        }
-                        self.paths = paths;
-                        self.start(None, cx);
-                    }
-                    Err(why) => self.problem = Some(why),
-                }
-            }
-            Event::Panel(side, panel) => {
+            Event::Panel(purpose, panel) => {
                 self.progress = None;
                 let owner = cx.messenger();
-                let title = if side == 0 { tr!("Choose Left") } else { tr!("Choose Right") };
-                self.panel = file_panel::show_here(cx, title, *panel, move |answer| {
-                    owner.send(Update(task, Event::Picked(side, answer.result)));
+                self.panel = file_panel::show_here(cx, purpose.title(), *panel, move |answer| {
+                    owner.send(Update(task, Event::Picked(purpose, answer.result)));
                 });
                 if self.panel.is_none() {
-                    self.problem = Some(tr!("Couldn’t open the file panel.").into());
+                    self.notice = Some(tr!("Couldn’t open the file panel.").into());
                 }
             }
-            Event::Picked(side, result) => {
+            Event::Picked(purpose, result) => {
                 self.panel = None;
                 if let PanelResult::Chosen(path) = result {
-                    self.paths[side] = path;
-                    self.start(None, cx);
+                    self.picked(purpose, path, cx);
+                } else if !self.aligned() && self.editing.draft.is_some() {
+                    self.rediff(cx);
                 }
             }
-            Event::Progress(text, batch) => {
-                self.progress = Some(text);
+            Event::Progress(status, batch) => {
+                self.progress = Some(status);
                 if !batch.is_empty()
-                    && let Report::Folders(rows) = self.report.get_or_insert_with(|| Report::Folders(Vec::new()))
+                    && let Report::Folders(rows) = self.report.get_or_insert_with(|| Report::Folders(Arc::default()))
                 {
-                    rows.extend(batch);
-                }
-            }
-            Event::Finished(result, selection) => {
-                self.progress = None;
-                self.list = ListModel::new(false);
-                match result {
-                    Ok(report) => {
-                        let (len, current) = match &report {
-                            Report::Files(lines) => (lines.rows.len(), lines.hunks.first().copied()),
-                            Report::Folders(rows) => (if self.changes_only { rows.partition_point(|r| r.status != Status::Same) } else { rows.len() }, Some(0)),
-                            Report::Images(_) => (0, None),
-                        };
-                        if let Some(row) = selection.filter(|row| *row < len).or(current).filter(|row| *row < len) {
-                            self.list.select_row(row);
-                            self.list.reveal(cx, row);
-                        }
-                        self.report = Some(report);
-                    }
-                    Err(error) => {
-                        self.report = None;
-                        self.problem = Some(error);
-                    }
+                    Arc::make_mut(rows).extend(batch);
                 }
             }
             Event::Preview(preview) => {
                 self.sizing = false;
                 if preview.is_none() {
-                    self.report = None;
                     self.problem = Some(tr!("Couldn’t make a preview of these images.").into());
+                    self.report = None;
                 }
                 self.preview = preview;
             }
+            Event::Analyzed(id, result) => self.accept_analysis(id, result, cx),
+            Event::Apply(apply) => apply(self, cx),
+            Event::Approval(approved) => {
+                self.confirming = false;
+                if approved {
+                    self.commit(cx);
+                }
+            }
+            Event::Discard(approved, close) => {
+                self.confirming = false;
+                if approved && close {
+                    self.approved_close = true;
+                    cx.close_window();
+                } else if approved {
+                    let revisions = self.git_revisions();
+                    self.reset(cx);
+                    if let Some(refs) = revisions {
+                        self.compare_git(self.paths.clone(), refs, None, cx);
+                    } else if self.ready() {
+                        self.start(None, cx);
+                    }
+                } else if close {
+                    cx.cancel_deferred_close();
+                }
+            }
+            Event::External | Event::Watching(_) => {}
         }
         cx.invalidate();
     }
-
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         self.fit(cx);
         self.controls(cx)

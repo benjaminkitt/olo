@@ -6,6 +6,21 @@ check rex.layout "A new window follows the saved layout." {
     expect screen.checked("Tabs")
 }
 
+check rex.accent "Choose and reset the window color without leaving the session." {
+    given sessionKey = "1234567890abcdef1234567890abcdef"
+    click("session-color")
+    let original = screen.text("session-hex")
+    fill("session-wheel", with: "#2266cc")
+    expect screen.text("session-hex") == "#2266cc"
+    resize(346, 220)
+    expect screen.count("workspace") == 1
+    click("session-reset")
+    expect screen.text("session-hex") == original
+    click("session-done")
+    expect !screen.has("session-wheel")
+    expect screen.count("workspace") == 1
+}
+
 check rex.focus "Leave the Activity list and come back to it." {
     given layout = workspaceLayout("activity")
     click("Focus")
@@ -217,6 +232,7 @@ check rex.hosts "An interrupted connection keeps the stop action." {
 check rex.hosts "Editing a disconnected host does not remove it or retry a connection." {
     given hostFlags = ["remote", "offline", "saved"]
     given hostPage = "account"
+    expect screen.has("host-account")
     expect screen.has("host-edit")
     expect screen.has("host-remove")
     expect !screen.has("host-connect")
@@ -541,4 +557,28 @@ check rex.quick "A floating window remembers its size." {
     click("Size")
     expect screen.has("quick-free")
     expect !screen.has("quick-size")
+}
+
+check rex.hosts "Keep account setup off the local host." {
+    given hostFlags = ["local", "ready", "pair"]
+    given hostPage = "account"
+    expect screen.has("host-pair")
+    expect !screen.has("host-account")
+}
+
+check rex.accent "Let the user choose a session before opening the color editor." {
+    given waitingForSession = true
+    expect screen.has("session-wait")
+    expect !screen.has("session-wheel")
+    click("session-cancel")
+    expect !screen.has("session-wait")
+}
+
+check rex.accent "Switch to the host controls while waiting for a session." {
+    given waitingForSession = true
+    click("host-tools")
+    expect screen.has("host-page")
+    expect !screen.has("session-wait")
+    click("close-host-tools")
+    expect !screen.has("session-wait")
 }
