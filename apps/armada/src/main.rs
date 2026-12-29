@@ -11063,9 +11063,16 @@ fn fill_field_title(key: &str) -> Option<&'static str> {
     }
 }
 
+/// An older host can list the same field more than once. Both menus
+/// keep its first position when drawing and when accepting a choice.
+fn distinct_vault_fields(item: &VaultItemSummary) -> impl Iterator<Item = &String> {
+    let mut seen = HashSet::new();
+    item.field_keys.iter().filter(move |&key| seen.insert(key))
+}
+
 /// The fields of `item` the fill sheet offers: its own, or a password where it names none.
 fn fill_fields(item: &VaultItemSummary) -> Vec<String> {
-    if item.field_keys.is_empty() { vec!["password".into()] } else { item.field_keys.clone() }
+    if item.field_keys.is_empty() { vec!["password".into()] } else { distinct_vault_fields(item).cloned().collect() }
 }
 
 /// The field of `item` the fill sheet chooses first: its password where it has one.

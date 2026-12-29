@@ -4614,7 +4614,7 @@ mod tests {
         let (window, _, dir) = screens_on_a_host(|_| (true, String::new()));
         let item: VaultItemSummary = serde_json::from_value(serde_json::json!({
             "tree_id":"website", "item_id":"shop", "title":"Storefront", "category":"login",
-            "created_by":"dana", "created_at":0, "updated_at":0, "source_op_ref":"op://example/shop", "field_keys":[KEY]
+            "created_by":"dana", "created_at":0, "updated_at":0, "source_op_ref":"op://example/shop", "field_keys":[KEY, "totp", "totp"]
         }))
         .unwrap();
         let snapshot = VaultSnapshot { tree_id: "website".into(), shared_with_project: true, items: vec![item.clone()], ..Default::default() };
@@ -4639,6 +4639,11 @@ mod tests {
         let (nodes, _) = drawn_sized(&window, 1060., 680., |nodes| nodes.iter().any(|node| fields(node)));
         assert!(!nodes.iter().any(|node| node.value.as_deref() == Some(KEY)));
         drawn_sized(&window, 1060., 680., |nodes| nodes.iter().any(|node| fields(node) && node.value.as_deref() == Some("Recovery code")));
+        let menu = crate::projects::test_host::open_field(&window, olo_kit::words::label_name(olo_kit::tr!("Field:"))).expect("the fill field menu");
+        let entries = crate::projects::test_host::read_menu(&menu);
+        assert_eq!(entries, ["✓ Recovery code".to_owned(), olo_kit::tr!("One-Time Code").to_owned()]);
+        assert!(crate::projects::test_host::choose(&window, "1"));
+        drawn_sized(&window, 1060., 680., |nodes| nodes.iter().any(|n| fields(n) && n.value.as_deref() == Some(olo_kit::tr!("One-Time Code"))));
         window.close();
         assert!(asked.try_iter().any(|request| matches!(request, Request::VaultOutline { .. })));
     }
